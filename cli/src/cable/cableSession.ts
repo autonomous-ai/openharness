@@ -4129,7 +4129,8 @@ export class CableSession {
       decide({ outcome: 'failed', code: level.speech ? 'speech_no_words' : seconds < 1 ? 'too_short' : 'silent', agentId: turn.agentId })
       cancelOthers()
       // Two seconds of speech to Chief came back as no word, and they heard nothing (2026-12-31): it asks for them once more. A cough, or one word, is shorter.
-      if (tooMany || (note && note.to === undefined && level.speech && level.spoken >= CHIEF_UNREAD_MS)) await toChief('', undefined, true)
+      // Where nobody spoke there is nothing to ask for: a sound of which it made words up is no word.
+      if (level.speech && (tooMany || (note && note.to === undefined && level.spoken >= CHIEF_UNREAD_MS))) await toChief('', undefined, true)
       else await reply({ t: 'voice.error', message: "Didn't catch that" })
       return
     }
