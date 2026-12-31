@@ -384,9 +384,10 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
   story('Chief begins once in ten minutes for the same thing, whatever becomes of Harness and of the clock meanwhile', async (it) => {
     const site = await it.agent('site')
     await it.plug()
+    await it.hands()
     it.pro.swipe('light')
     await it.goesOn(site, PHONE.words)
-    await until('Chief to begin', () => begun(it) === 1 || null, 110_000, 50)
+    await until('Chief to begin', async () => { await it.hands(); return begun(it) === 1 || null }, 110_000, 1_000)
     await until('the talk to be over', () => it.pro.talks[0].over, 40_000, 50)
     const again = async (what: string, ms = 32_000) => {
       it.pro.swipe('decisions')
