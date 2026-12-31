@@ -250,9 +250,10 @@ export function openEngine({ folder, log, package: pinned, install }: {
   // goes every other one: who skipped a release has one that no pin names.
   const removeOthers = async (): Promise<void> => {
     const root = join(folder, 'engine'), own = basename(dirname(file!))
-    for (const one of await readdir(root, { withFileTypes: true })) {
-      if (one.isDirectory() && !one.name.startsWith('.') && one.name !== own) await rm(join(root, one.name), { recursive: true, force: true, maxRetries: 3, retryDelay: 50 })
-    }
+    const others = (await readdir(root, { withFileTypes: true })).filter((one) => one.isDirectory() && !one.name.startsWith('.') && one.name !== own)
+    // One that is held keeps no other.
+    const gone = await Promise.allSettled(others.map((one) => rm(join(root, one.name), { recursive: true, force: true, maxRetries: 3, retryDelay: 50 })))
+    for (const one of gone) if (one.status === 'rejected') throw one.reason
   }
   const retire = () => {
     if (isAlone || !taken || retiring || users || stop.signal.aborted) return
