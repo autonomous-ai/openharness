@@ -664,7 +664,9 @@ Chief to devices:
   conversation, a file or its engine's store, as they are written (`listen/own/own.ts`): what an agent says inside a turn is
   there within a second too. The daemon is not asked for them. It tells the states, as they change (`listen/own/states.ts`): one
   that ended is told as such once its last words are here. At the first start the last day of every conversation is read: all
-  before the newest turn comes as a change marked `older`, and is no news. A message has the time its engine wrote beside it.
+  before the newest turn comes as a change marked `older`, and is no news. Of those outside Harness, whom a computer may have a hundred of, a start
+  reads the last 2 MB each, the newest first, and 60 MB all together; nothing long is begun while they talk with Chief. Of the others it hears
+  what comes, and reads what there was once they speak of that agent (`Reader.asksAbout`), as long as nothing newer of it is kept. A message has the time its engine wrote beside it.
   No command an agent runs is kept. Where the person has a Pro on another computer only, Listen runs alone here
   (`harness __chief alone`), with no model, and nothing thinks or speaks.
 - **What an agent tells between two calls** is read as well (`listen/history.ts`). Claude Code keeps it among its thoughts, where it

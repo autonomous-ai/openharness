@@ -20,6 +20,7 @@ import { openOthers } from './others.js'
 import { harnessAgents, type HarnessAgents } from './own/harness.js'
 import { openOutside } from './own/outside.js'
 import { openOwn, type OwnOptions, type OwnParts } from './own/own.js'
+import { isOutsideId } from '../shared/outsideFile.js'
 import { openStates, STATES_PACE, type StatesOptions, type StatesPace } from './own/states.js'
 import { openStores } from './own/stores.js'
 import { openPresence, type Seen } from './presence.js'
@@ -142,6 +143,9 @@ export async function createReader({ folder, log, past, forgotten, wrote, readsA
   clearTimeout(late)
   save()
 
+  /** What is being read of an agent as they ask about it. */
+  const asking = new Map<string, Promise<void>>()
+
   return {
     readsOutside: true,
     readOutside: () => readsApps?.(),
@@ -151,6 +155,7 @@ export async function createReader({ folder, log, past, forgotten, wrote, readsA
     async read(id, options) {
       const agent = agentOf(id)
       if (!agent) return []
+      if (asking.has(id)) await Promise.race([asking.get(id), new Promise<void>((done) => { setTimeout(done, FRESH_MS).unref() })])
       if (agent.machine === machineId && agent.state === 'working' && options?.before === undefined) await Promise.race([own.stands(id, 'work'), new Promise<void>((done) => { setTimeout(done, FRESH_MS).unref() })])
       return kept.read(agent.machine, id, options)
     },
@@ -159,11 +164,17 @@ export async function createReader({ folder, log, past, forgotten, wrote, readsA
     machines,
     accounts: () => accountsOf([{ machine: machine.name, accounts: states.accounts() }, ...others?.accounts() ?? []], now()),
     past,
+    asksAbout(ids) {
+      for (const id of ids) if (isOutsideId(id) && !asking.has(id)) asking.set(id, own.ask(id).finally(() => asking.delete(id)))
+    },
     presence: person.now,
     followPresence(told) { watchers.add(told); return () => { watchers.delete(told) } },
     followDesk(touched) { atDesk.add(touched); return () => { atDesk.delete(touched) } },
     followHands(did) { withHands.add(did); return () => { withHands.delete(did) } },
     line(line) {
+      // A note for one agent is no talk with Chief.
+      if (('touch' in line && (line.touch === 'next' || (line.touch === 'talk' && !('to' in line)))) || 'speaks' in line) own.talks(true)
+      else if ('over' in line) own.talks(false)
       if ('words' in line) others?.line(line)
       else if ('locked' in line) person.locked(line.locked)
       // `speaking` tells of the microphone, which opens by itself after whatever Chief says: no sign of them.

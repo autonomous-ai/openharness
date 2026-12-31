@@ -135,3 +135,18 @@ describe('one in another app that waits for them there', () => {
     expect(took).toEqual([])
   })
 })
+
+describe('what was left unread of one as Chief began', () => {
+  it('is read as they speak of it: by its name, and then by "it"', async () => {
+    const asked: string[][] = []
+    reader.asksAbout = (ids) => { asked.push([...ids]) }
+    says = 'It works on the guide.'
+    talk.line({ perhaps: { id: 'half', text: 'What does Docs' } })
+    expect(asked).toEqual([[docs.id]])
+    await say('What does Docs do now?')
+    expect(asked.at(-1)).toEqual([docs.id])
+    asked.length = 0
+    await say('And why does it do that?')
+    expect(asked).toEqual([[docs.id]])
+  })
+})

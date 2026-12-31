@@ -19,7 +19,8 @@ import type { Place } from './types.js'
 export type FilePlace = Extract<Place, { at: number }>
 /** What the core's events last said of an agent; 'untold' where none tells, and its file is read at each growth. */
 export type AgentStands = 'work' | 'rest' | 'untold'
-export interface FileConversation { key: string; engine: AgentEngine; path: string; place?: FilePlace }
+/** [most]: its first reading takes so many bytes of its end, and no more. */
+export interface FileConversation { key: string; engine: AgentEngine; path: string; place?: FilePlace; most?: number }
 /** `changedAt`: when the file was last written, in ms, for a line that tells no time. `isOld`: only to be read with, as
  *  Cursor's before the place its reading goes on from. */
 export interface FileNews { key: string; line: string; place: FilePlace; changedAt: number; isOld?: true }
@@ -133,9 +134,9 @@ async function bytesAt(handle: FileHandle, position: number, length: number): Pr
  *  begins with. `check` and then the follower are answered from it, and by the file for all else: so what is told is of the
  *  file that was looked at. Written anew between the two, it was told from the middle of a line (macOS, 2026-12-30).
  *  What was read is given back: emptied, all comes from the file. */
-async function readGrowth(handle: FileHandle, info: BigIntStats, at: number): Promise<unknown[]> {
+async function readGrowth(handle: FileHandle, info: BigIntStats, at: number, most = BLOCK): Promise<unknown[]> {
   const size = Number(info.size), from = Math.max(0, at - HEAD)
-  const parts = [{ from, bytes: await bytesAt(handle, from, Math.min(size, at + BLOCK) - from) }]
+  const parts = [{ from, bytes: await bytesAt(handle, from, Math.min(size, at + most) - from) }]
   if (from) parts.push({ from: 0, bytes: await bytesAt(handle, 0, Math.min(HEAD, size)) })
   const read = handle.read.bind(handle) as (...all: unknown[]) => Promise<unknown>
   handle.stat = (async () => info) as unknown as FileHandle['stat']
@@ -159,8 +160,8 @@ async function lineFrom(handle: FileHandle, from: number, size: number): Promise
 
 /** The start of the first line since [since], looked for from the end. A file whose lines tell no time (Cursor's) is read
  *  whole when it was written since, and not at all when it was not. */
-async function dayFrom(engine: string, handle: FileHandle, { size: bytes, mtimeMs }: BigIntStats, since: number): Promise<number> {
-  const size = Number(bytes), least = Math.max(0, size - BACK_MAX)
+async function dayFrom(engine: string, handle: FileHandle, { size: bytes, mtimeMs }: BigIntStats, since: number, most: number): Promise<number> {
+  const size = Number(bytes), least = Math.max(0, size - most)
   let isDated = false, rest: Buffer = Buffer.alloc(0)
   for (let end = size; end > least;) {
     const start = Math.max(least, end - BLOCK), block = Buffer.concat([await bytesAt(handle, start, end - start), rest])
@@ -398,18 +399,21 @@ export class Files {
       return
     }
     const known = one.known
-    const growth = known && known.at <= size ? await readGrowth(handle, info, known.at) : []
+    const { most = BACK_MAX } = one, isCut = one.most !== undefined && !(known && size - known.at <= most)
+    // What it takes of the end is read once: to find where it begins, and then to be told.
+    const growth = isCut ? await readGrowth(handle, info, size - most, most) : known && known.at <= size ? await readGrowth(handle, info, known.at) : []
     const head = await bytesAt(handle, 0, Math.min(HEAD, size))
     const isSame = known !== undefined && await this.isStill(one.engine, handle, known, info, head)
     // Written anew between the two reads, its lines are those of before.
-    if (!isSame) growth.length = 0
+    if (!isSame && !isCut) growth.length = 0
     if (!isSame || !one.isOpen) {
-      const at = isSame ? known.at : known ? await lineFrom(handle, size - BACK_MAX, size) : await dayFrom(one.engine, handle, info, this.deps.now() - DAY_MS)
+      const at = isSame && !isCut ? known.at : known ? await lineFrom(handle, size - most, size) : await dayFrom(one.engine, handle, info, this.deps.now() - DAY_MS, most)
       const last = await bytesAt(handle, Math.max(0, at - HEAD), Math.min(HEAD, at))
       // One that read meanwhile found the same, and more.
       if (isLeft() || one.known !== known) return
       one.known = { f: nameOf(one.engine, String(info.ino), head.length, digest(head)), at, last }
       one.isOpen = true
+      one.most = undefined
       if (isCursor) one.told = at
       if (known && !isSame) this.deps.anew(one.key, size)
     }
