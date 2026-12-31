@@ -325,7 +325,7 @@ export function outcomeSaid(told: Told[], tongue: Tongue, way = 0, isBrought = f
   const not = told.filter((one) => !one.ok && !one.unknown && !one.resting && !one.over), lost = names(told.filter((one) => one.unknown)), off = names(told.filter((one) => one.resting))
   // The person's answer went nowhere, as its question was not open any more where its agent is (cable/chiefAnswer.ts).
   const over = told.filter((one) => one.over), isAnswer = told.some((one) => one.unknown && one.decision !== undefined)
-  const failed = names(not), blocked = failed.length === 1 ? blockedSaid(failed[0]!, not[0]!.reason, tongue) : undefined
+  const failed = names(not), blocked = failed.length === 1 ? blockedSaid(failed[0]!, not[0]!.reason, tongue, took.length + held.length + waits.length > 0) : undefined
   const out: string[] = []
   if (tongue === 'vi') {
     const nhom = (all: string[]) => some(all, 'và', (n) => `${n} agent khác`)

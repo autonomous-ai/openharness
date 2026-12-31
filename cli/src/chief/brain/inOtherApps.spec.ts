@@ -1,10 +1,12 @@
 /** An agent in another app is one of theirs like any: a question or an order goes to it. One that waits for them there takes nothing, and they hear where to answer it. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { BLOCKED } from '../blocked.js'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes } from './notes.js'
+import { outcomeSaid } from './speech.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder, written } from './testing/fakes.js'
 
@@ -78,6 +80,20 @@ describe('one in another app that no words get to', () => {
     const said = await say('How many pages does Docs have?')
     expect(said).toContain("I can't reach Docs in iTerm, so tell it there.")
     expect(said).not.toMatch(/I'm asking Docs|again\?/)
+  })
+})
+
+describe('an order for two, of whom one takes nothing', () => {
+  const told = (reason: string, more: object = {}) => [{ who: 'Shop', ok: true, ...more }, { who: 'Docs', ok: false, reason }]
+  it.each([
+    [THERE, 'Not sent to Docs. Docs in iTerm needs you. Open it to answer.', 'Chưa gửi cho Docs. Docs trong iTerm đang chờ trả lời. Mở lên để trả lời nhé.'],
+    ["I can't reach Docs in iTerm, so tell it there.", "Not sent to Docs. I can't reach Docs in iTerm, so tell it there.", 'Chưa gửi cho Docs. Không gửi được tới Docs trong iTerm, nói trực tiếp ở đó nhé.'],
+    [BLOCKED.question.reason, "Docs can't take a message right now.", 'Lúc này Docs chưa nhận được tin nhắn.'],
+  ])('is not said to have sent nothing: %s', (reason, en, vi) => {
+    for (const more of [{}, { held: true }]) {
+      expect(outcomeSaid(told(reason, more), 'en')).toMatch(new RegExp(`Shop.*\\[sorry\\] ${en.replace(/[.?]/gu, '\\$&')}$`, 'u'))
+      expect(outcomeSaid(told(reason, more), 'vi')).toMatch(new RegExp(`Shop.*\\[sorry\\] ${vi.replace(/[.?]/gu, '\\$&')}$`, 'u'))
+    }
   })
 })
 
