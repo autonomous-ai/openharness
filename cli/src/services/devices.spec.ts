@@ -39757,6 +39757,33 @@ describe('what finds the agents outside Harness, while Chief listens here (servi
     engine: sessionId === 'typed' ? 'codex' : 'claude', sessionId: sessionId as string, cwd: `/work/${String(sessionId)}`, callerPid: 4300 + n, transcriptPath: `/t/${String(sessionId)}.jsonl`, hostHints: hostHints as Record<string, string>,
   }))
 
+  it('uses the names the dial already knows when Chief first hears the outside agents', async () => {
+    const began = vi.fn(() => ({ stop: vi.fn() }))
+    let first = (): void => {}
+    const all = await computer({ onFirstView: (run) => { first = run }, chief: { start: began, voice: async () => null } })
+    const folder = chiefFolder(all.core.machine.id(), all.core.dataDir)!
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(join(folder, 'pro.json'), JSON.stringify({ [all.core.machine.id()]: new Date().toISOString() }))
+    first()
+    await eventually(() => expect(began).toHaveBeenCalled())
+    await all.plug()
+    await settle()
+    const names = ['Named by the app', 'Tidy up']
+    all.port.observed(hook('session-start'))
+    all.port.observed(HOOKED_THERE[3])
+    await settle()
+    expect((await all.agents()).map(({ name }) => name)).toEqual(expect.arrayContaining(names))
+    const handler = all.listener.given[0]!.handlers.chiefReadsApps as ListenerHandler
+    handler.handle({ type: 'chiefReadsApps' }, never)
+    await eventually(() => expect(outsideLists.open).toHaveBeenCalled())
+    await settle()
+    all.port.observed(hook('turn-start'))
+    all.port.observed({ ...HOOKED_THERE[3]!, event: 'turn-start' })
+    await settle()
+    const entries = outsideLists.open.mock.lastCall![0].entries()
+    expect(entries.filter(({ agent }) => agent.sessionId === HOOKED || agent.sessionId === 'in-chat').map(({ agent }) => agent.name).sort()).toEqual(names)
+  })
+
   it('with no dial each source starts once and its agents are listed, and nothing else of a dial\'s comes with it', async () => {
     const all = await computer()
     all.homes.changed = true

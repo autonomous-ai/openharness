@@ -4373,7 +4373,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   herdr?.onChange(() => part.call('dialogs', () => dialogs?.recheck()))
   // Before the dial's look, which then sees each session the scan found in the terminal it runs in.
   hcSource?.onChange(() => part.call('observed', () => observed!.placeHerdr()))
-  hcSource?.onChange(() => part.call('outside', () => chiefObserved?.placeHerdr()))
+  const placeChiefHerdr = (): void => part.call('outside', () => chiefObserved?.placeHerdr())
+  hcSource?.onChange(placeChiefHerdr)
   hcSource?.onChange(() => part.call('dial', outsideTurn))
   cmuxSource?.onChange(() => part.call('dial', outsideTurn))
   opencode?.onChange(() => part.call('dial', outsideTurn))
@@ -4384,7 +4385,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     observed!.setPaneNames('codex', areAppsChiefs() ? new Map() : codexAppSource!.paneNames(), new Map())
   })
   codexAppSource?.onChange(nameThreads)
-  codexAppSource?.onChange(() => part.call('outside', () => chiefObserved?.setPaneNames('codex', codexAppSource.paneNames(), new Map())))
+  const nameChiefThreads = (): void => part.call('outside', () => {
+    if (codexAppSource) chiefObserved?.setPaneNames('codex', codexAppSource.paneNames(), new Map())
+  })
+  codexAppSource?.onChange(nameChiefThreads)
   codexAppSource?.onChange(() => part.call('dial', outsideTurn))
   ctermSleeping?.onChange(() => part.call('dial', outsideTurn))
   // Before the dial's look, so a hooked copy of a listed chat is named as Orca names it; setPaneNames tells only a change.
@@ -4393,7 +4397,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     observed!.setPaneNames(ORCA_CHAT_ADAPTER, isHidden ? new Map() : orcaChats!.paneNames(), isHidden ? new Map() : orcaChats!.placed())
   })
   orcaChats?.onChange(nameChats)
-  orcaChats?.onChange(() => part.call('outside', () => chiefObserved?.setPaneNames(ORCA_CHAT_ADAPTER, orcaChats.paneNames(), orcaChats.placed())))
+  const nameChiefChats = (): void => part.call('outside', () => {
+    if (orcaChats) chiefObserved?.setPaneNames(ORCA_CHAT_ADAPTER, orcaChats.paneNames(), orcaChats.placed())
+  })
+  orcaChats?.onChange(nameChiefChats)
   // The chats' places in Orca's ring follow Orca's list (rankOrca, below).
   orcaChats?.onChange(() => part.call('orca', () => rankOrca(orcaChats)))
   orcaChats?.onChange(() => part.call('dial', outsideTurn))
@@ -5355,6 +5362,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       if (!isCurrent()) return
       const copy = chiefObserved ??= observeForChief()
       if (!copy) return
+      // A dial may already have the names and places, with no further change to announce them.
+      if (hcSource) placeChiefHerdr()
+      nameChiefThreads()
+      nameChiefChats()
       const outside = everyone(copy)
       outsideList = openOutsideList({
         folder: chiefFolder(machineId, core.dataDir)!, log, entries: () => outside.entries(),
