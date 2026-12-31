@@ -47,7 +47,7 @@ describe('what the words do not show', () => {
   it.each([['is said to last', true], ['has no answer in time', undefined]])('an answer that %s is read back, and goes at the second yes, asked once', async (_, says) => {
     lasts = async () => says
     await ask('The attic list is full of old names. Let them go?')
-    expect(await say('Yes.')).toMatch(/should I ask Docs/i)
+    expect(await say('Yes.')).toBe('Docs: the attic list is full of old names. Let them go?')
     expect(sent()).toEqual([])
     expect(await say('Yes.')).toMatch(/^Sent/)
     expect([sent(), asked.length]).toEqual([['Yes'], 1])
