@@ -569,7 +569,7 @@ static void its_edges_throw_a_shadow(void)
         render(NOW);
         if (by <= POD_NEARLY) CHECK(F.hit_count >= 9 && F.hits[low ? 8 : 0].action == POD_A_FOLLOW && !strcmp(F.hits[low ? 8 : 0].id, low ? "a29" : "a0"));   // which is as good as at rest
         ht_raster(&S, (ht_rect_t){0, 0, POD_W, POD_W}, px);
-        for (int d = 0; d < by; d++) for (int x = 0; x < POD_W; x++) CHECK((px[(low ? LOW - 1 - d : POD_LIVE_TOP + d) * POD_W + x] >> 5 & 63) <= 14);   // no key's rim, which shines
+        for (int d = 0; d < by; d++) for (int x = 0; x < POD_W; x++) CHECK((px[(low ? LOW - 1 - d : POD_LIVE_TOP + d) * POD_W + x] >> 5 & 63) <= 11);   // no key's rim, which shines
     }
     N.away = 0;
 }
@@ -777,7 +777,7 @@ static void the_light_has_its_key_to_itself(void)
                 const uint16_t is = px[y * POD_W + x], was = bare[y * POD_W + x];
                 if (y < at.y || y >= at.y + at.h || x < at.x || x >= at.x + at.w) { CHECK(is == was || y > at.y + at.h || y < at.y || x < at.x || x > at.x); continue; }
                 if (abs(x - cx) > 72 || abs(y - cy) > 72) CHECK(is == was);
-                if (more_of(is, was) < 90 && more_of(was, is) < 90) continue;   // on ivory it is darker
+                if (more_of(is, was) < 90) continue;
                 left = imin(left, x); right = imax(right, x); top = imin(top, y); bottom = imax(bottom, y);
             }
             CHECK(right - left >= 70 && bottom - top >= 70 && right - left <= 136 && bottom - top <= 130);

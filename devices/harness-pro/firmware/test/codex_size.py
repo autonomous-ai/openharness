@@ -3,7 +3,7 @@
 
 Renders the screens that show a Codex pet (test/pod_render.py), measures the pet's ink box in a fixed region around it and
 compares it with test/codex_size_baseline.txt (each side within 3%). --record writes the baseline.
-Ink = a pixel with b > r + 20 that differs by more than 40 (L1) from the region's left-edge pixel of its row: the region
+Ink = a pixel with b > r + 60 (a crystal key is bluish itself) that differs by more than 40 (L1) from the region's left-edge pixel of its row: the region
 holds only the pet and its overlays.
 """
 import subprocess
@@ -30,7 +30,7 @@ def box(im, r):
         rr, rg, rb = px[x0, y]
         for x in range(x0 + 1, x1):
             p = px[x, y]
-            if p[2] > p[0] + 20 and abs(p[0] - rr) + abs(p[1] - rg) + abs(p[2] - rb) > 40:
+            if p[2] > p[0] + 60 and abs(p[0] - rr) + abs(p[1] - rg) + abs(p[2] - rb) > 40:
                 xs.append(x); ys.append(y)
     return (min(xs), min(ys), max(xs) + 1, max(ys) + 1) if xs else (0, 0, 0, 0)
 
