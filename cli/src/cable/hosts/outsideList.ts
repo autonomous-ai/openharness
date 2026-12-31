@@ -39,6 +39,9 @@ const HANGING_MOST = 2
 const READ_MS = 5_000
 /** A hook tells of a prompt this long after it was written, at most. */
 const LATE_MS = 2_000
+/** How long after it was listed a Codex may be told where it is, for all that was typed there to be of that one; and how long nobody may
+ *  have looked at a terminal that a person can leave, for them to have been there all the time. */
+const FOUND_MS = 10_000, UNSEEN_MS = 3 * 60_000
 /** Terminals that nothing here knows are counted in the log up to this many. */
 const UNKNOWN_MOST = 20
 
@@ -140,7 +143,7 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
   /** A question's id is of this run: after another start its prompts are counted from the first. */
   const run = randomUUID()
   let looking: NodeJS.Timeout | undefined, asking: NodeJS.Timeout | undefined, holding: NodeJS.Timeout | undefined, homes = ''
-  let isScanned = false, isOver = false, isReadingTtys = false, hasFailed = false
+  let lookedAt = 0, isScanned = false, isOver = false, isReadingTtys = false, hasFailed = false
   /** The one the others wait for, and how many have not answered. */
   let current: Held | undefined, hanging = 0
   /** The list of processes that was read for an ask, kept no longer than until the next may be, as it has every command line; and when
@@ -186,9 +189,10 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
     let one = held.get(id)
     // One that is over before it was ever seen is nobody to tell of.
     if (!one && agent.ended) return
+    // One that wasn't there at the look before is new, or was another's: its process may be much older.
     one ??= {
       row: { id, engine, conversation, name: '', folder: '', app: '', state, since: iso(agent.lastActivityAt), hasTerminal: false },
-      isServed: false, others: [], heldAt: 0, takenAt: 0, seenBy: now, after: 0, inTerminal: false, ran: false, nth: 0, isListed: false, times: 0, isResting: false, seenAt: now, activeAt: 0, dueAt: Infinity, wait: AGAIN_MS, isAsked: false,
+      isServed: false, others: [], heldAt: 0, takenAt: 0, seenBy: now, after: Math.max(0, lookedAt - LATE_MS), inTerminal: false, ran: false, nth: 0, isListed: false, times: 0, isResting: false, seenAt: now, activeAt: 0, dueAt: Infinity, wait: AGAIN_MS, isAsked: false,
     }
     held.set(id, one)
     // A source may name no process for a while; one that is listed anew, or that anybody may have written, has none but the one it names.
@@ -201,8 +205,10 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
     const isIn = named.length > 0 && named.every((each) => had.includes(each)), isFewer = isIn && named.length < had.length && !one.isPersons
     const isSame = pid === undefined ? !had.length : isKept || (isIn && !isFewer)
     // It ran, and only now is it known where: since it is listed no other had it.
-    const isFound = isServed && !had.length && one.isListed && !one.isResting
-    if (!isSame) one.gone = pid === undefined && one.isPersons ? { process: processNow(one), from: fromOf(one), until: one.until ?? one.heldAt } : undefined
+    const isFound = isServed && !had.length && one.isListed && !one.isResting && now - one.seenBy < FOUND_MS
+    if (!isSame) one.gone = pid === undefined && one.isPersons ? { process: processNow(one), from: fromOf(one), until: one.until ?? (one.canLeave ? one.thereAt : undefined) ?? one.heldAt } : undefined
+    // Another had it since our start: what it wrote is not of the one of before.
+    if (!isSame && had.length) one.was = undefined
     if (isSame && pid !== one.pid) one.generation = undefined
     // Back after it was over, in the same process too: who had it meanwhile nobody saw.
     const isBack = !one.isListed && one.row.state === 'stopped'
@@ -262,6 +268,7 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
         if (own.has(key)) drop(id)
         else if (!listed.has(key)) missing(id, one, pids, now)
       }
+      lookedAt = now
       hasFailed = false
     } catch (error) {
       // Once, not at each hook of every agent.
@@ -405,8 +412,11 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
       if (one.isPersons) one.until ??= Math.max(one.after, one.thereAt ?? writtenAt)
       return
     }
+    const last = one.thereAt ?? writtenAt, isUnseen = one.isPersons && before.canLeave && now - last > UNSEEN_MS
+    // As long as that they may have been away too, and nobody saw it. What they typed a moment ago is why it is looked at.
+    if (isUnseen) one.awayAt = now - LATE_MS
     // They came, or left and came back, one of those between two looks too.
-    if (!one.isPersons || one.until !== undefined || before.came > (one.thereAt ?? writtenAt)) one.after = Math.max(one.after, before.from, one.awayAt ?? 0)
+    if (!one.isPersons || isUnseen || one.until !== undefined || before.came > last) one.after = Math.max(one.after, before.from, one.awayAt ?? 0)
     Object.assign(one, { isPersons: true, canLeave: before.canLeave, thereAt: now, until: undefined })
   }
 
@@ -422,7 +432,8 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
     if (!one.was || !one.generation) return
     const { process: had, after, until } = one.was
     one.was = undefined
-    if (had === processOf(one.pid!, one.generation)) Object.assign(one, { isPersons: true, canLeave: true, seenBy: after, after, until })
+    // They were away: if they are back, nobody saw when.
+    if (had === processOf(one.pid!, one.generation)) Object.assign(one, { isPersons: true, canLeave: true, seenBy: after, after, until, awayAt: until === undefined ? undefined : Date.now() - LATE_MS })
   }
 
   /** What the list of processes and their terminals say of each of [all] now; [isAsk]: of the one that is asked for. Returned are those

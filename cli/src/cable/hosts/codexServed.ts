@@ -29,6 +29,7 @@
  * Asked only for a Codex hook from a caller not yet told, a daemon's session's start, a turn's while it has no client or
  * no tab, and a Codex session the scan finds on no terminal (observed.ts).
  */
+import { resolve } from 'node:path'
 import type { AgentCommandOwnershipSnapshot } from '../../lib/engineBin.js'
 import { commandOf, engineProcessMatch } from '../../lib/processTable.js'
 import { codexServer } from '../../lib/sessionSearch/externals/codex.js'
@@ -198,10 +199,15 @@ async function clientsIn(
   const candidates = rows.filter((row) => tuis.has(row.pid) && !tuis.has(row.ppid)).map((row) => row.pid)
   if (!candidates.length) return found
   if (candidates.length > MAX_CLIENTS) return untold()
-  const cwds = await deps.cwds(candidates)
+  const cwds = new Map(await deps.cwds(candidates))
   // A TUI whose folder could not be read (another user's, an elevated one on Windows) may be a second one in any
   // session's folder: no ask is told then.
   if (candidates.some((pid) => !cwds.has(pid))) return untold()
+  // One that was told its session's folder doesn't go there itself.
+  for (const { pid, args } of rows) {
+    const [, told] = cwds.has(pid) ? /\s(?:-C|--cd)(?:\s+|=)(\S+)/.exec(args) ?? [] : []
+    if (told) cwds.set(pid, await deps.folder(resolve(cwds.get(pid)!, told)))
+  }
   // Each TUI's terminal once, whatever the asks in its folder: the scan asks for each of its sessions at once.
   const ttys = new Map<number, Promise<{ pid: number; tty: string | undefined | null }>>()
   const ttyOf = (pid: number) =>

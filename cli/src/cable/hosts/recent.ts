@@ -132,7 +132,7 @@ function openStore(provider: ExternalProvider, folders: Folders, deps: RecentDep
       memo.prune()
       failed = undefined
     } catch (error) {
-      store.rows = []
+      // Its rows of before stay, a day at most: one read that failed ends no conversation.
       const kind = errorKind(error)
       // One that was locked is asked once more. One that stays so is asked as it changes, like any other.
       if (kind !== failed) {

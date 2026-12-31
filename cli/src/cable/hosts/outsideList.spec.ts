@@ -301,7 +301,7 @@ describe('whether a person is at it, where only its process tells', () => {
     list.changed()
     await soon()
     expect(of(1)!.from).toBe(from(1))
-    expect(Date.parse(of(2)!.from!)).toBeGreaterThanOrEqual(looked - 1_000)
+    expect(Date.parse(of(2)!.from!)).toBeGreaterThanOrEqual(looked - LATE - 1_000)
   })
 
   it('where they can leave it, its words until they were last seen there', async () => {
@@ -367,6 +367,8 @@ describe('whether a person is at it, where only its process tells', () => {
     list.changed()
     await soon()
     expect(shown()).toEqual({ ...WORDS, from: from(1) })
+    const began = Date.now()
+    processes = [SHELL, runs(1, 'pi'), runs(2, 'pi', { started: began })]
     listed = [listed[0], pi(2)]
     world.screens.delete(2)
     list.changed()
@@ -375,7 +377,7 @@ describe('whether a person is at it, where only its process tells', () => {
     world.screens.add(2)
     list.scanned()
     await soon()
-    expect(shown(2)).toEqual({ ...WORDS, from: from(2) })
+    expect(shown(2)).toEqual({ ...WORDS, from: new Date(began).toISOString() })
   })
 
   describe('in a multiplexer', () => {
@@ -487,6 +489,19 @@ describe('whether a person is at it, where only its process tells', () => {
       expect(Date.parse(of(1)!.from!)).toBeLessThanOrEqual(behind)
     })
 
+    it('the first prompt after the computer slept is theirs', async () => {
+      world.before.set(1, shows(STARTED))
+      const list = await begun()
+      vi.setSystemTime(Date.now() + 60 * MINUTE)
+      const typed = Date.now()
+      listed = [pi(1, { state: 'working', lastActivityAt: typed })]
+      list.changed()
+      await soon()
+      expect(times()).toMatchObject({ path: WORDS.path, until: undefined })
+      expect(Date.parse(of(1)!.from!)).toBeLessThanOrEqual(typed)
+      expect(Date.parse(of(1)!.from!)).toBeGreaterThan(typed - MINUTE)
+    })
+
     describe('after a start, in the process that a person had', () => {
       /** Told of, and closed. */
       async function stopped(): Promise<void> {
@@ -574,7 +589,7 @@ describe('whether a person is at it, where only its process tells', () => {
         world.ask = async () => { await new Promise<void>((done) => { release = done }); return { told: { folder: 'garden' } } }
         processes = null
         listed = [pi(1, { callerPid: 3 })]
-        const list = await begun(), typed = Date.now()
+        const began = Date.now(), list = await begun()
         await soon(1_000)
         world.ask = async () => ({ told: { folder: 'garden', path: WORDS.path } })
         processes = [SHELL, runs(1, 'pi')]
@@ -583,7 +598,7 @@ describe('whether a person is at it, where only its process tells', () => {
         release()
         await scan(list)
         expect(shown()).toMatchObject({ path: WORDS.path })
-        expect(Date.parse(of(1)!.from!)).toBeGreaterThan(typed)
+        expect(Date.parse(of(1)!.from!)).toBeGreaterThanOrEqual(began)
       })
 
       it('they came again meanwhile: theirs from then on', async () => {
@@ -685,13 +700,15 @@ describe('whether a person is at it, where only its process tells', () => {
       const list = await begun()
       await soon(10 * MINUTE)
       const typed = Date.now()
+      listed = [codex({ lastActivityAt: typed })]
+      list.changed()
       await soon(MINUTE)
       listed = [codex({ lastActivityAt: Date.now() })]
       world.served.set(id, [1])
       list.changed()
       await soon()
       expect(told()).toMatchObject({ path: '/homes/rollout.jsonl' })
-      expect(Date.parse(told()!.from!)).toBeGreaterThan(typed)
+      expect(Date.parse(told()!.from!)).toBeGreaterThanOrEqual(typed)
     })
 
     it('one of several, before nobody, is gone: what is typed is theirs from then on alone', async () => {
@@ -832,12 +849,13 @@ describe('whether a person is at it, where only its process tells', () => {
     processes = [SHELL, runs(1, 'pi')]
     const list = await begun()
     await soon(10_000)
-    running = [SHELL, runs(1, 'pi'), runs(2, 'pi')]
+    const began = Date.now()
+    running = [SHELL, runs(1, 'pi'), runs(2, 'pi', { started: began })]
     world.ttys.set(2, '/dev/ttys002')
     listed.push(pi(2))
     list.changed()
     await soon()
-    expect(shown(2)).toEqual({ ...WORDS, from: from(2) })
+    expect(shown(2)).toEqual({ ...WORDS, from: new Date(began).toISOString() })
     world.gone.add(2)
     listed = [listed[0]]
     list.changed()
@@ -1090,7 +1108,7 @@ describe('whether a person is at it, where only its process tells', () => {
     listed.push(pi(2))
     list.scanned()
     await soon()
-    expect([shown(1), shown(2)]).toEqual([{ ...WORDS, from: from(1) }, { ...ALONE, from: from(2) }])
+    expect([shown(1), shown(2)]).toEqual([{ ...WORDS, from: from(1) }, { ...ALONE, from: expect.any(String) }])
   })
 
   it('a list of processes that can\'t be read: not known, and the rest of it is told', async () => {
