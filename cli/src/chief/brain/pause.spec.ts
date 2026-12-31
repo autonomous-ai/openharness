@@ -50,8 +50,8 @@ beforeEach(async () => {
   })
 })
 afterEach(async () => { vi.useRealTimers(); await talk.close(); decisions.stop() })
-const beta = (): Decision => decisions.add({
-  kind: 'design', agent: 'site', message: 1, question: 'Open the beta tonight?', options: ['Yes, open it', 'Keep it closed'], facts: ['All 31 checks pass.'], spoken: 'The beta is ready. Open it tonight?', pick: 1, why: 'x', yes: 0, no: 1,
+const beta = (agent = 'site'): Decision => decisions.add({
+  kind: 'design', agent, message: 1, question: 'Open the beta tonight?', options: ['Yes, open it', 'Keep it closed'], facts: ['All 31 checks pass.'], spoken: 'The beta is ready. Open it tonight?', pick: 1, why: 'x', yes: 0, no: 1,
 })
 
 it('what they had said is read once, with what was said before it, and told for that pause', async () => {
@@ -195,6 +195,30 @@ describe('what is over in the middle of a sentence', () => {
       takes = 0
       await says('Yes, open it.', 0.97)
       await vi.waitFor(() => { expect(devices.sends).toMatchObject([{ agentId: 'site', text: expect.stringMatching(/^Yes, open it/) }]) })
+    })
+    it.each(['else', 'later', undefined] as const)('and says nothing more: the question waits, and an hour later Chief begins with it again, as after a mere silence (%s)', async (way) => {
+      vi.useFakeTimers()
+      const site = reader.agents()[0]!, pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+      const hears = async (id: string, text: string, chance: number): Promise<void> => { talk.line({ perhaps: { id, text } }); await pass(50); asked.at(-1)!.is(chance); await pass(50); talk.line({ heard: { id, text } }); await pass(50) }
+      reader.write(site, 'agent', 'All 31 checks pass. Shall I open the beta tonight?')
+      decisions.follow(() => talk.changed())
+      talk.line({ pro: true, quiet: false })
+      talk.line({ locked: false })
+      const d = beta(site.id)
+      await pass(2 * 60_000)
+      await hears('v1', 'Sure.', 0.97)
+      expect(devices.clips.at(-1)).toMatchObject({ about: d.id, text: expect.stringMatching(/Open it tonight\?$/) })
+      const { length } = devices.clips
+      isOrder = false
+      takes = way
+      if (way) await hears('v2', 'Well I think the', 0.04)
+      talk.line({ over: 'silence' })
+      expect([devices.clips.length, devices.sends, decisions.open().map(({ id }) => id)]).toEqual([length, [], [d.id]])
+      await pass(55 * 60_000)
+      expect(devices.clips).toHaveLength(length)
+      await pass(10 * 60_000)
+      expect(devices.clips).toHaveLength(length + 1)
+      expect(devices.clips.at(-1)).toMatchObject({ about: d.id, text: expect.stringContaining('again') })
     })
     it.each(['So the thing with the kitchen is that', 'Let me think.', 'Để coi, cái gì ta'])('with none: "%s"', async (words) => {
       isOrder = false
