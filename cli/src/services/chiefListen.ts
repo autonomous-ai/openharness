@@ -15,7 +15,7 @@ export function openChiefListen(deps: Deps) {
   let states: StatesFile | undefined
   let written = ''
   let previous = new Map<string, string>()
-  const publish = (machine?: string, tookBack?: number[]): void => {
+  const publish = (machine?: string, tookBack?: number[], agents?: string[]): void => {
     const folder = deps.folder()
     if (!folder || !words.isOn) return
     const name = deps.machines.find(deps.self())?.name ?? 'This computer'
@@ -33,7 +33,8 @@ export function openChiefListen(deps: Deps) {
     const changed = new Set([...previous.keys(), ...rows.keys()])
     if (machine) changed.add(machine)
     for (const id of changed) {
-      if (id === machine || previous.get(id) !== rows.get(id)) deps.tell({ words: id, ...(id === machine && tookBack && { tookBack }) })
+      if (id === machine) deps.tell({ words: id, ...(tookBack && { tookBack }), ...(agents && { agents }) })
+      else if (previous.get(id) !== rows.get(id)) deps.tell({ words: id })
     }
     previous = rows
   }

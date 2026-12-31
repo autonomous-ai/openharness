@@ -164,7 +164,7 @@ describe('Listen on the devices side', () => {
       expect(file.computers().map(({ id }) => id)).toEqual(['b', 'c'])
       expect(file.computers()[0]?.rows).toMatchObject([{ id: 'docs', folder: 'shelf', state: 'asking' }])
       await sharing.heard('b', { words })
-      expect(tell.mock.calls.filter(([line]) => 'words' in line)).toEqual([[{ words: 'b' }]])
+      expect(tell.mock.calls.filter(([line]) => 'words' in line)).toEqual([[{ words: 'b', agents: ['docs'] }]])
     } finally { sharing.stop() }
   })
 
