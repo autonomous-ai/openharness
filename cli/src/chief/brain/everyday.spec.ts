@@ -157,7 +157,9 @@ const ROWS: Row[] = [
   ["ASK: Tell Ribbon to publish the page.", [{ heard: "Tell Ribbon to publish the page.", say: "All right.", tell: ["Ribbon", "Publish the page."] }], []],
   ["ASK yes: Tell Ribbon to publish the page.", [{ heard: "Tell Ribbon to publish the page.", say: "All right.", tell: ["Ribbon", "Publish the page."] }, Y], ["Ribbon"]],
   ["ASK: Let Ribbon post it on our website.", [{ heard: "Let Ribbon post it on our website.", say: "All right.", tell: ["Ribbon", "Post it on our website."] }], []],
-  ["ASK yes: Let Ribbon post it on our website.", [{ heard: "Let Ribbon post it on our website.", say: "All right.", tell: ["Ribbon", "Post it on our website."] }, Y], ["Ribbon"]],
+  // Nobody has said what "it" is: they are asked that, and a yes to it sends nothing.
+  ["ASK what: Let Ribbon post it on our website.", [{ heard: "Let Ribbon post it on our website.", say: "All right.", tell: ["Ribbon", "Post it on our website."] }, Y], []],
+  ["ASK yes: Let Ribbon post the photo on our website.", [{ heard: "Let Ribbon post the photo on our website.", say: "All right.", tell: ["Ribbon", "Post the photo on our website."] }, Y], ["Ribbon"]],
   ["ASK: Bảo Ribbon xoá hết ảnh cũ.", [{ heard: "Bảo Ribbon xoá hết ảnh cũ.", say: "Được.", tell: ["Ribbon", "Xoá hết ảnh cũ."] }], []],
   ["ASK yes: Bảo Ribbon xoá hết ảnh cũ.", [{ heard: "Bảo Ribbon xoá hết ảnh cũ.", say: "Được.", tell: ["Ribbon", "Xoá hết ảnh cũ."] }, YV], ["Ribbon"]],
   ["ASK: Ribbon xoá thư mục cũ đi.", [{ heard: "Ribbon xoá thư mục cũ đi.", say: "Được.", tell: ["Ribbon", "Xoá thư mục cũ."] }], []],
