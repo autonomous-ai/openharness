@@ -44,8 +44,7 @@ All of these, else it is brought as in Advice. Code holds them, right before the
    sending, publishing or letting in, in the question or in any option. And the model says one word on top, "free" or "ask": it holds back what no list of words
    knows ("Say yes to the landlord?") and what only the person can answer or do ("Clap once now?"). Many questions name nothing themselves ("Go on?", "Which
    way?"): the model has all that the agent wrote, as one step of thirty may be the grave one, and the plain words count there too. A message too long to be kept
-   whole is the person's. No question on an agent's screen either, which may be a permission prompt. Measured on 60 new questions of that kind: none is taken (`brain/testing/smallScore.ts`). Of 1,007 past calls of one person Auto takes 15 in
-   100, right in 84 of 100 of them; with a long list of words in the model's place it was 12, and with both 5.
+   whole is the person's. No question on an agent's screen either, which may be a permission prompt. Measured on 60 new questions of that kind: none is taken (`brain/testing/smallScore.ts`).
 5. Not more than three in a row to one agent with no word of the person's own to it in between: then it is brought to them.
 
 Never while they talk with Chief, and only by the computer that thinks (`decide/auto.ts`). In the seconds that one is weighed it waits for nobody, so the
@@ -106,13 +105,14 @@ what they answer each day  --------------------------------------> guessed befor
    calls it had 90 in 100 right in the week after it learned, 86 in the next, 83 after that.
 5. **The bar for Auto** is found on the calls that judged it, among those Auto could ever take (its pick is the agent's own, nothing in it is final) and
    whose reading is sure: from the surest down, as far as nine in ten holds by the lower end of where the true share lies (nine times in ten it is no less).
-   All of 15 right is the least that says so. Else there is none, and Auto takes nothing: somebody new gets it later, and then it holds. Found on one half of
-   1,607 calls of one person that the model had never seen and counted on the other, 600 times, it takes 9 in 100 of all calls; 89 in 100 of these are right, and 94 of
-   those that were read surely; there was no bar in 2 of 100. Those count here that they decided in a way of their own, and a pick there is a wrong one: that is what
+   All of 15 right is the least that says so. Else there is none, and Auto takes nothing: somebody new gets it later, and then it holds. With all that Auto
+   leaves to the person it takes 1 in 100 of one person's calls, 84 in 100 of these just what they said and 5 in 100 against what they wanted; in one of two periods
+   there was no bar at all ([training/README.md](../training/README.md#what-auto-takes)). Those count here that they decided in a way of their own, and a pick there is a wrong one: that is what
    the bar is for. `"own": 41` in `runs.jsonl` is how many of those that judged it were such. Of the tenth of
    all calls it was surest of, 0.91 and 0.88 were right in two periods, and 0.76 and 0.84 with a model that knew of options alone.
    How sure a model is of the same question differs from one training to the next, so the bar holds for the one that was judged, and not for the one that is trained
-   on all of them afterwards: another model took from 0 to 75 in 100 by it, 83 in 100 of them right, and its own 21, 88 right. So both are kept: the one trained on
+   on all of them afterwards: another model took from 0 to 75 in 100 by it, 83 in 100 of them right, and its own 21, 88 right, before what cannot be undone was
+   left out. So both are kept: the one trained on
    all picks, and Chief may decide alone only where the judged one picks the same and is as sure as the bar.
 6. **What they decided after they heard Chief's pick** (`afterView`) is learned from, and judges nobody: neither which way is used nor the bar for Auto. In Advice, where everybody begins,
    that is nearly every decision, so without these their model would stop learning the day they get it, and who heard the pick and chose otherwise says most of
@@ -120,9 +120,6 @@ what they answer each day  --------------------------------------> guessed befor
    `"seen": {"of": 120, "right": 101}` in `runs.jsonl`: how far above `right` of the others that is shows how far a pick sways them. Who only read the pick on the Pro's row is not marked, so these stand among the others. The one number that is to rise stands beside it, `"against": {"of": 154, "right": 39}`: of the calls where they
    chose otherwise than the agent proposed, how many it saw coming. Whoever only goes along has none of these.
 7. **Use** (`decide/own.ts`). Asked for each decision as it opens, before they answer, so each one is also its test.
-
-What Auto would have taken of 1,007 calls of one person that the model had never seen, each period by the bar of the other: 45 in 100. Where the reading
-was sure, 144 of 158 and 114 of 128 of these were their call, 91 and 89 in 100; with the unsure ones counted too, 372 of 452, 82 in 100.
 
 ## The pick
 

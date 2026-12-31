@@ -37,7 +37,8 @@ One night alone, by hand: `home/venv/bin/python nightly.py people/kim --zone Asi
    far as nine in ten holds: by the lower end of where the true share lies, nine times in ten it is no less. All of 15 right is the
    least that says so; else there is no such bar. Where they went a way of their own its answer is a wrong one. The bar holds for the
    model that it was found with, so that one says how sure: on 507 calls that none had seen, 56 pairs of two models each, another model
-   took from 0 to 75 in 100 by it, 83 in 100 of them right, and its own 21 in 100, 88 right, 84 in the worst pair (2026-12-31).
+   took from 0 to 75 in 100 by it, 83 in 100 of them right, and its own 21 in 100, 88 right, 84 in the worst pair (2026-12-31),
+   before what cannot be undone was left out.
 6. It prints one line, "recalled 20, trained 26 of the same 40 calls (6 to 0, p 0.03): trained is used", and writes its
    numbers to `runs.jsonl`, also how it did on the held-out calls that they made after they heard Chief's pick (`seen`),
    and on those where they went against what the agent proposed (`against`), all of calls with an option; and how many of those that
@@ -180,21 +181,35 @@ that people always take one of the options. Learned from and asked with `OWN_WAY
 
 | | 780 calls | 827 calls |
 |---|---|---|
-| Which option, where they took one | 397 of 507 | 403 of 500 |
-| What the agent had proposed, and they went along with in their own words | 88 of 93 | 108 of 115 |
+| Which option, where they took one | 397 of 507 | 411 of 500 |
+| What the agent had proposed, and they went along with in their own words | 89 of 93 | 108 of 115 |
 | Of the tenth of all calls it was surest of, right | **0.91** | **0.88** |
 | The same with a model that knows of options alone | 0.76 | 0.84 |
-| Of the surest fifth, right | 0.83 | 0.84 |
-| The tenth and the fifth, read again by hand | 0.92 and 0.84 | 0.89 and 0.86 |
+| Of the surest fifth, right | 0.84 | 0.81 |
 
-Of all calls a way of their own counts as a miss. The bar, found on one half and counted on the other, 600 times: Auto takes 9 in 100 of all calls, 89 in 100 of
-those are right, and 94 of those that were read surely; there was no bar in 2 of 100. With fewer calls to judge it there is none more often: somebody new has Auto
-later.
+Learned twice, once with the end of what the agent wrote beside it, it is the same: 397 and 403.
 
 What they want in place of the options is not guessed: their own words were right in 11 of 136, and options written by a model that knows their past calls held what
 they wanted in 39 of 168, those of one that knows nothing of them in 36.
 
 `made_up.py --elsewhere` writes the decisions of somebody who never takes an option with one kind of thing.
+
+### What Auto takes
+
+898 of the 1,607 are left to the person by their kind or a plain word (`decide/final.ts`), and 254 of the other 709 as the model says "ask". 455 small ones are left,
+28 in 100 of all. Where the pick was not what they said, Qwen4 read, with thought, what they wrote: whether they would have minded that the agent went ahead (turned
+it down, wanted another thing, or had it stopped), only wanted to see or change a part first, or would have been content with it.
+
+| Auto says yes to a small thing where the pick is the agent's own and | of all calls | just what they said | not what they said, and fine to them | they would have minded | see or change a part first |
+|---|---|---|---|---|---|
+| nine in ten hold, as it is built | 1 in 100 (19 of 780, none of 827) | 0.84 | 0.00 | 0.05 | 0.11 |
+| eight in ten hold | 2 in 100 (32, none) | 0.72 | 0.04 | 0.12 | 0.12 |
+| three in four hold | 12 in 100 (71, 117) | 0.75 | 0.02 | 0.18 | 0.05 |
+| nothing else | 26 in 100 (172, 238) | 0.63 | 0.06 | 0.19 | 0.12 |
+
+Which small thing they would have minded can hardly be told beforehand: how sure their own model is tells two of them apart 61 and 57 times in 100 (50 is a coin),
+Qwen4 with thought, the agent's whole message and the 16 nearest past answers 49 and 52, a score learned from eleven things known of the call 57 and 56. It is no
+matter of a larger model.
 
 ## What they ask for with it
 
