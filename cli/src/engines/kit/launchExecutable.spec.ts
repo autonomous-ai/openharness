@@ -229,6 +229,28 @@ it.skipIf(process.platform === 'win32')('reads the launch environment with no te
   expect(files()).toEqual(before)
 })
 
+// The file has a person's PATH and folders in it, so it is gone however the launch's read ends. [rest]: what the shell does once it answered.
+describe.skipIf(process.platform === 'win32')('the file of a launch environment is gone', () => {
+  it.each([
+    ['after an answer', '', true],
+    ['after one cut short', "printf '%s' \"$(head -c 40 \"$file\")\" > \"$file\"", false],
+    ['after one that is larger than 64 KB, which is none', "head -c 70000 /dev/zero | tr '\\0' ' ' >> \"$file\"", false],
+    ['after a shell that failed', 'exit 3', false],
+    ['at the time limit', 'exec sleep 30', false],
+  ])('%s', async (_, rest, isRead) => {
+    await fixture()
+    process.execPath = execPath
+    vi.stubEnv('ADAPTER_DATA_DIR', join(root, 'data'))
+    vi.resetModules()
+    const { launchEnvironment } = await import('./launchExecutable.js')
+    const shell = join(root, 'bash'), seen = join(root, 'seen')
+    writeFileSync(shell, `#!/bin/sh\n/bin/sh -c "$2"\nPATH=/usr/bin:/bin\nfile=$(echo '${join(root, 'data', 'launch')}'/*)\nwc -c < "$file" > '${seen}'\n${rest}\n`, { mode: 0o700 })
+    expect(await launchEnvironment(shell)).toEqual(isRead ? expect.objectContaining({ HOME: root }) : null)
+    expect(Number(readFileSync(seen, 'utf8')), 'it was there').toBeGreaterThan(40)
+    expect(readdirSync(join(root, 'data', 'launch'))).toEqual([])
+  }, 15_000)
+})
+
 // A full disk held every launch, a restart and a resume too, which had needed no file for this: the answer goes through the
 // shell's output then. `ulimit -f 0` lets a shell and what it runs make a file and write nothing to it, as a full disk does.
 describe.skipIf(process.platform === 'win32')('a launch environment with no file to write it to', () => {
