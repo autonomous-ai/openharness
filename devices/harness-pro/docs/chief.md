@@ -376,6 +376,8 @@ agent to agent to see what waits, is what it is there for (owner, 2026-12-29). `
   brought again come all that are brought again within the hour: of several, one opening, never one each. "Later" and
   "not now" are an hour, a time they say is that time ("one second" is two minutes, "next month" the 1st, `brain/when.ts`): then it comes
   back by itself. Of several that they gave a minute for, "later" is to the one before them, and the next comes with it.
+- What has a time of its own is said with it as a clock says it, and with its day (`clockSaid`): "Phone prices need you by 6:30 pm.", "by 9 am tomorrow", and "still need you" where they heard that before. Of anything but
+  about an hour no hour is said: 47 minutes are "in 47 minutes".
 - "Not now, how's the shop?" is an answer to that alone, and Chief begins none for an hour.
 - "Enough for now", "I have to go", "the rest later" and "not now" in the middle of several (`saysEnough`, words.ts) end the talk: nothing
   is answered, sent or put off, and they hear how many wait on their screen. Chief begins none for an hour, "for today" until the

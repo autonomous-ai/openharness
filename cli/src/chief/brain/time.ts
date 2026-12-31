@@ -5,7 +5,6 @@
  */
 import type { Decision } from '../types.js'
 import { isOrder, isQuestion, isYes, plain, understood, type Tongue } from './heard.js'
-import { whenSaid } from './when.js'
 import { led } from './words.js'
 
 const LED = led(['sounds', 'joins', 'calls', 'kind', 'okays', 'yes', 'no', 'stops', 'thinks', 'doubts'])
@@ -46,5 +45,3 @@ export function againAt(d: Pick<Decision, 'due'>, theirs: number | undefined, no
   if (!(due > now && due <= until + (isTheirs ? 1 : 10) * MINUTE)) return { until }
   return { until: Math.max(now + 2 * MINUTE, due - Math.min(15 * MINUTE, (due - now) / 3)), due }
 }
-/** Its own time, in one sentence, where that is sooner than they want it. */
-export const dueSaid = (due: number, now: number, tongue: Tongue): string => tongue === 'vi' ? `[calm] Việc này phải xong ${whenSaid(due, now, tongue)}, nên trước đó sẽ hỏi lại nhé.` : `[calm] It has to be settled ${whenSaid(due, now, tongue)}, so I'll ask you before that.`

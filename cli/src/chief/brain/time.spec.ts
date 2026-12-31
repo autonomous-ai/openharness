@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { againAt, dueSaid, offersToKeep, wantsTime } from './time.js'
+import { dueSaid } from './deadline.js'
+import { againAt, offersToKeep, wantsTime } from './time.js'
 
 const gate = { options: ['Yes, open it', 'No, keep it shut'], spoken: 'The new gate is in. Open it tonight?', yes: 0, no: 1 }
 
@@ -31,8 +32,8 @@ describe('when it comes again', () => {
     expect(againAt({ due: at(15) }, undefined, now)).toEqual({ until: now + 3_600_000 })
   })
   it('and that is told in one sentence', () => {
-    expect(dueSaid(Date.parse(at(21)), now, 'en')).toBe("[calm] It has to be settled tonight at 9, so I'll ask you before that.")
-    expect(dueSaid(Date.parse(at(16, 30)), now, 'en')).toBe("[calm] It has to be settled in 30 minutes, so I'll ask you before that.")
+    expect(dueSaid(Date.parse(at(21)), 'Site', now, 'en')).toBe("[calm] Site needs your answer tonight at 9, so I'll ask you before that.")
+    expect(dueSaid(Date.parse(at(16, 30)), 'Site', now, 'en')).toBe("[calm] Site needs your answer in 30 minutes, so I'll ask you before that.")
   })
 })
 

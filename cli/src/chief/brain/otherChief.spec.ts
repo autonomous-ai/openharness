@@ -17,7 +17,7 @@ import type { Session } from './session.js'
 import { askSaid, backSaid, decidedSaid, heardSaid, isAnswerAlone, knowsSaid, needlessSaid, nothingSaid, onlyThisSaid, optionsSaid, outcomeSaid, SAID, tellSaid, withoutAnswer, type Told } from './speech.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder, obeys, readsHalf } from './testing/fakes.js'
-import { dueSaid } from './time.js'
+import { dueSaid } from './deadline.js'
 import { thenSaid } from './when.js'
 
 const bare = (text: string): string => text.replace(/\[\w+\] ?/g, '')
@@ -120,7 +120,7 @@ describe('what another Chief says beside this one', () => {
   // What code makes for the moment, as it leaves the loudspeaker (voice.ts): "Okay, Site knows." was a yes.
   const at = Date.parse('2026-12-29T14:00:00'), ok = (who: string): Told => ({ who, ok: true })
   const MADE = (tongue: 'en' | 'vi'): string[] => [
-    ...Object.values(SAID).map((one) => one[tongue]), knowsSaid('Kettle', tongue), thenSaid(at + 3_600_000, at, tongue), thenSaid(at + 86_400_000, at, tongue), dueSaid(at + 7 * 3_600_000, at, tongue), askSaid('Kettle', tongue), tellSaid('Kettle', 'use dollars', tongue),
+    ...Object.values(SAID).map((one) => one[tongue]), knowsSaid('Kettle', tongue), thenSaid(at + 3_600_000, at, tongue), thenSaid(at + 86_400_000, at, tongue), dueSaid(at + 7 * 3_600_000, 'Kettle', at, tongue), askSaid('Kettle', tongue), tellSaid('Kettle', 'use dollars', tongue),
     backSaid('Yes, ship it', tongue), ...(tongue === 'vi' ? ['Chưa', 'Không', 'Có'] : ['Not yet', 'No', 'Yes', 'Later']).flatMap((option) => [backSaid(option, tongue), heardSaid(option, tongue)]), optionsSaid(['Yes, ship it', 'Not today'], tongue), ...[0, 1, 2].map((way) => outcomeSaid([ok('Kettle')], tongue, way)), outcomeSaid([ok('Kettle'), ok('Porch')], tongue), onlyThisSaid('Ship it on Friday?', tongue), decidedSaid('the print', 'Yes, print it', tongue),
     nothingSaid({ agents: 0, starting: false }, tongue), nothingSaid({ agents: 3, starting: false }, tongue), greetSaid(1, 'the print', 0, tongue), greetSaid(3, 'the print', 1, tongue), quietSaid(0, tongue), quietSaid(1, tongue), needlessSaid('The label', tongue), ...(['there', 'who', 'how', 'off', 'hears', 'light', 'test', 'this', 'near', 'kept', 'new'] as const).map((what) => ofItselfSaid(what, tongue)),
     introSaid(0, { agents: 21, isReading: true, tongue }), introSaid(2, { agents: 21, isReading: false, tongue }), ...[0, 1, 3].map((n) => restOfFirst(n, false, tongue)),

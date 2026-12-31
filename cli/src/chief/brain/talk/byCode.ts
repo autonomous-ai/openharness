@@ -48,14 +48,14 @@ import { otherThing, thingChosen, twoSaid } from '../otherThing.js'
 import { withChange } from '../withChange.js'
 import { yesWords } from '../ownOffer.js'
 import { goesOf, hasAll, insteadSaid, isHalfLimit, isWrongOne, isOnlyNo, NO_LIMIT, keyOf, limitOf, limitsIt, limitToIdea, namesSaid, repeatsLimit, saysWhole, withLimit, otherAct, yesFirst, yesInItsWords, yesWithMore } from '../second.js'
-import { asksDeadline, asksOnly, asksWho, deadlineSaid, namesDue, spokeOfTime, tooLateSaid } from '../deadline.js'
-import { againAt, dueSaid, offersToKeep, wantsTime } from '../time.js'
+import { dueSaid, asksDeadline, asksOnly, asksWho, deadlineSaid, namesDue, spokeOfTime, tooLateSaid } from '../deadline.js'
+import { againAt, offersToKeep, wantsTime } from '../time.js'
 import { questionOf } from '../sound.js'
 import { asksChief, quietWish, takesBack } from '../quiet.js'
 import { takenFor } from '../unlike.js'
 import { loudness, setLoudness, type Loudness } from '../volume.js'
 import { drops, hasTime, holdsBack, passedOn, proposes } from '../words.js'
-import { wasSaid, asksLater, beforeDeadline, isOnlyOf, laterAt, putsOff, reminderClock, remindsAbout, remindsOf, thenSaid, timeIn } from '../when.js'
+import { wasSaid, asksLater, beforeDeadline, isOnlyOf, laterAt, putsOff, atSaid, clockSaid, remindsAbout, remindsOf, thenSaid, timeIn } from '../when.js'
 import { whoseWork } from '../whose.js'
 import { isOfAnswer } from './byList.js'
 import { BACK_LETTERS, STILL_MS, TABLE_MS, type Talking, type Answering, onlyCameFor, putsOwn } from './talking.js'
@@ -402,7 +402,7 @@ export function openByCode(talk: Talking): ByCode {
     return due === undefined ? said(until) : beforeIt(turn, d, theirs, until, due)
   }
   const beforeIt = (turn: Answering, d: Decision, theirs: number | undefined, until: number, due: number): string =>
-    theirs !== undefined && theirs >= due && whenIn(turn.heard, talk.now()) !== undefined ? tooLateSaid({ theirs, due, until }, talk.nameOf(d.agent), talk.now(), talk.tongue) : dueSaid(due, talk.now(), talk.tongue)
+    theirs !== undefined && theirs >= due && whenIn(turn.heard, talk.now()) !== undefined ? tooLateSaid({ theirs, due, until }, talk.nameOf(d.agent), talk.now(), talk.tongue) : dueSaid(due, talk.nameOf(d.agent), talk.now(), talk.tongue)
   /** It is put off, for as long as they said or an hour, and stays before them: they may have it in a moment. */
   const takeTime = async (turn: Answering, d: Decision): Promise<void> => {
     const now = talk.now(), theirs = timeIn(turn.heard, now), { until, due } = againAt(d, theirs, now)
@@ -1107,9 +1107,9 @@ export function openByCode(talk: Talking): ByCode {
           const reminders = talk.decisions.all().filter((d) => d.until && (d.how === 'later' || (d.brought === 'them' && !d.how)))
           const d = reminders.length === 1 ? reminders[0] : reminders.find((one) => one.id === asked?.id)
           if (d?.until) {
-            const at = Date.parse(d.until), clock = reminderClock(at), topic = inWords(d.topic === undefined ? d.question : topicIn(talk.row(d), tongue), tongue)
-            const text = tongue === 'vi' ? `${at <= now ? 'Đã hẹn' : 'Sẽ'} nhắc về ${topic} lúc ${clock}.`
-              : `${at <= now ? 'I promised to ask' : 'I’ll ask'} about ${topic} at ${clock}.`
+            const at = Date.parse(d.until), clock = atSaid(clockSaid(at, now, tongue), tongue), topic = inWords(d.topic === undefined ? d.question : topicIn(talk.row(d), tongue), tongue)
+            const text = tongue === 'vi' ? `${at <= now ? 'Đã hẹn' : 'Sẽ'} nhắc về ${topic} ${clock}.`
+              : `${at <= now ? 'I promised to ask' : 'I’ll ask'} about ${topic} ${clock}.`
             return did('they ask about the reminder on record', () => talk.finish(turn, text))
           }
         }
@@ -1124,8 +1124,8 @@ export function openByCode(talk: Talking): ByCode {
           }
           if (d && at !== undefined) {
             talk.decisions.close(d.id, 'later', { until: talk.iso(at), isSet: true }, 'they asked for a reminder before the deadline')
-            const clock = reminderClock(at)
-            return did('they name how long before the deadline to ask again', () => talk.finish(turn, tongue === 'vi' ? `Sẽ nhắc lại lúc ${clock}.` : `I’ll remind you at ${clock}.`))
+            const clock = atSaid(clockSaid(at, now, tongue), tongue)
+            return did('they name how long before the deadline to ask again', () => talk.finish(turn, tongue === 'vi' ? `Sẽ nhắc lại ${clock}.` : `I’ll remind you ${clock}.`))
           }
         }
         // Of something of their own there is no clock. It put off the question that was before them, and sounded as if it were set.

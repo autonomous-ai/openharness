@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { laterAt, timeIn, whenSaid } from './when.js'
+import { atSaid, dateSaid, laterAt, timeIn, whenSaid } from './when.js'
 
 /** Tuesday, 29 December 2026, 11:40. */
 const NOW = new Date(2026, 11, 29, 11, 40).getTime()
@@ -50,6 +50,10 @@ describe('they want it brought again', () => {
   })
   it('and hear when that is', () => {
     expect([day(1, 9), day(0, 20), hours(1), hours(1 / 3), day(3, 9), day(1, 9, 30), day(0, 15), day(20, 9)].map((time) => whenSaid(time, NOW, 'en'))).toEqual(['tomorrow at 9', 'tonight at 8', 'in an hour', 'in 20 minutes', 'on Friday at 9', 'tomorrow at 9:30', 'today at 3', 'on January 18'])
+    // Of 47 minutes an hour was said, and "tomorrow at 5" is of the afternoon.
+    expect([hours(47 / 60), hours(54 / 60), hours(1.05), hours(1.4), day(1, 5), day(1, 0, 30)].map((time) => whenSaid(time, NOW, 'en'))).toEqual(['in 47 minutes', 'in 54 minutes', 'in an hour', dateSaid(hours(1.4), NOW, 'en'), 'tomorrow at 5 am', 'tomorrow at 12:30 am'])
+    expect([hours(47 / 60), hours(1), hours(1.4)].map((time) => whenSaid(time, NOW, 'vi'))).toEqual(['47 phút nữa', 'một tiếng nữa', dateSaid(hours(1.4), NOW, 'vi')])
+    expect(['4 pm', 'Friday at 9 am'].map((clock) => atSaid(clock, 'en'))).toEqual(['at 4 pm', 'on Friday at 9 am'])
     expect([hours(1 / 60), hours(1 / 40), hours(1 / 30)].map((time) => whenSaid(time, NOW, 'en'))).toEqual(['in a minute', 'in 2 minutes', 'in 2 minutes'])
     expect([day(1, 9), day(0, 20), hours(1), day(6, 9)].map((time) => whenSaid(time, NOW, 'vi'))).toEqual(['9 giờ sáng mai', '8 giờ tối nay', 'một tiếng nữa', '9 giờ sáng thứ hai'])
   })

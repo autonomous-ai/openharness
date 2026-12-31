@@ -929,7 +929,11 @@ describe('the words it begins with', () => {
     expect(openingSaid(other, { times: 0, isBack: true, tongue: 'en', done: ['Docs'] })).toBe('Welcome back. Docs is done. Shop has a question for you. Want to hear it?')
     expect(openingSaid([{ ...other[0]!, isTold: true }], { times: 0, tongue: 'en' })).toBe('Shop has something for you. Want to hear it?')
     const at = new Date(2026, 5, 1, 18).getTime()
-    expect(openingSaid(other, { times: 0, tongue: 'en', by: at, now: at - 3_600_000 })).toBe('Shop has a question for you, by 18:00.')
+    expect(openingSaid(other, { times: 0, tongue: 'en', by: at, now: at - 3_600_000 })).toBe('Shop has a question for you, by 6 pm.')
+    // The clock as it is said, the day it is on, and never the same line as the time before.
+    const due = (all: Waits[], tongue: 'en' | 'vi', by: number, isAgain = false): string => openingSaid(all, { times: 0, tongue, by, now: at - 3_600_000, isAgain })
+    expect([due(one, 'en', at + 1_800_000), due(one, 'en', at + 1_800_000, true), due(one, 'en', at + 15 * 3_600_000)]).toEqual(['Phone prices need you by 6:30 pm.', 'Phone prices still need you by 6:30 pm.', 'Phone prices need you by 9 am tomorrow.'])
+    expect([due(other, 'en', at, true), due(other, 'vi', at), due(other, 'vi', at, true)]).toEqual(['Shop still needs your answer by 6 pm.', 'Giá điện thoại cần quyết định trước 6 giờ tối.', 'Giá điện thoại vẫn cần quyết định trước 6 giờ tối.'])
     expect(newsAndSaid('Docs is done.', other, { tongue: 'en' })).toBe('Docs is done. And Shop has a question for you. Got a minute?')
     expect(openingSaid(one, { times: 0, tongue: 'en' })).toBe("Hey, got a minute? It's about phone prices.")
     expect(openingSaid(three, { times: 0, tongue: 'en' })).toBe('Got a minute? Three things, phone prices first.')
