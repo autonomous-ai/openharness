@@ -15,7 +15,7 @@ import { onItsScreen } from '../still.js'
 import { isIdea, isOpen, unsayable, unspeakable } from '../check.js'
 import { dropsForNow, IDEA_SAID, ideaBack, ideaLead } from '../initiative.js'
 import type { Again, Sent } from '../deliver.js'
-import { asksStatus, asksTaste, asksHowMuch, asksPicture, asksToHear, clauses, content, isAllDoubted, isOrder, isQuestion, isShaky, plain, saysNot, shares, tongueOf, type Advice, saysThanks } from '../heard.js'
+import { asksFact, asksStatus, asksTaste, asksHowMuch, asksPicture, asksToHear, clauses, content, isAllDoubted, isOrder, isQuestion, isShaky, plain, saysNot, shares, tongueOf, type Advice, saysThanks } from '../heard.js'
 import { enoughUntil, putOffBefore } from '../opening.js'
 import { whomTold } from '../other.js'
 import { asksChief, hushSaid, unsentSaid } from '../quiet.js'
@@ -378,7 +378,10 @@ export function openSays(talk: Talking): Says {
     // Of a question that waits only its own agent knows more, and that knows what "it" is: their own words go, whatever the model makes of them.
     const isIts = offers !== undefined && offer !== undefined && turn.asked !== undefined && !isIdea(turn.asked) && [turn.asked, ...turn.asked.also ?? []].some(({ agent }) => agent === offer.agent) && isQuestion(offer.words) && !/[,;:–—]\s/u.test(questionsIn(turn.heard).replace(/^(?:so|and|but|okay|ok|hmm?|well|oh|right|chief)[,\s]+/iu, '')) && !sentences(turn.heard).some((one) => !one.endsWith('?') && sentences(turn.heard).length > 1 && content(one).length > 0)
       && (isQuestion(turn.heard.replace(/[?\s]+$/u, '')) || asksHowMuch(turn.heard.replace(/[?\s]+$/u, '')))
-    const words = isIts ? questionsIn(turn.heard) || turn.heard : offer?.words ?? crowd?.words, agents = offer ? [offer.agent] : crowd?.agents ?? [], known = new Set(content(turn.heard)), sentence = offers ?? sentences(said).at(-1) ?? ''
+    // Nor are they asked for a yes because the model put their question in other words.
+    const isOwn = !isIts && offers !== undefined && offer !== undefined && offer.decision === undefined && asksFact(turn.heard) && isQuestion(offer.words) && shares(offer.words, turn.heard) && sentences(turn.heard).length === 1 && namedIn(talk.reader.agents(), turn.heard).every(({ id }) => id === offer.agent)
+    const known = new Set(content(turn.heard)), isSame = (offer?.words ?? crowd?.words) !== undefined && content(offer?.words ?? crowd!.words).every((word) => known.has(word))
+    const words = isIts || (isOwn && !isSame) ? questionsIn(turn.heard) || turn.heard : offer?.words ?? crowd?.words, agents = offer ? [offer.agent] : crowd?.agents ?? [], sentence = offers ?? sentences(said).at(-1) ?? ''
     if (words === undefined || !agents.length || agents.length > MOST_ASKED || (offer?.decision !== undefined && !isIts) || !ordersNothing(turn) || !(turn.heard.trimEnd().endsWith('?') || (isIts && (isQuestion(turn.heard) || asksHowMuch(turn.heard))))
       || !(knows || offers !== undefined || mentioned(talk.reader.agents(), turn.heard).some(({ agent }) => agents.includes(agent.id)) || agents.includes(talk.brief.near(turn.heard, 2)?.id ?? '')) || !content(words).every((word) => known.has(word)) || !sentence.endsWith('?') || !said.endsWith(sentence)
       || turn.sent.length || turn.isWhose || turn.vague || isOfLast(turn.heard) || isShaky(turn.heard, turn.unsure)) return undefined

@@ -159,6 +159,9 @@ const HAVE_COME = new RegExp(`${HAVE}(?!(?:them|him|her|it) )(?:[\\p{L}\\p{N}]+ 
 const asksIfDone = (text: string): boolean => { const said = plain(text); return HAVE_THEY.test(said) || HAVE_COME.test(said) || (/\?\s*$/.test(text) && HAVE_DONE.test(said)) }
 /** "phần đó đọc mất mấy giây": the word that asks stands in the middle, and nobody wrote a question mark. Behind "chỉ" it tells, and so it may with a full stop. */
 export const asksHowMuch = (text: string): boolean => !/[.!…]\s*$/.test(text) && /(?:^| )(?<!(?:chỉ|không|chẳng|chưa|cũng|đâu có) )(?:mất|hết|tốn|cần) (?:mấy|bao nhiêu|bao lâu)(?= |$)(?!.* (?:cũng|đâu)(?: |$))/u.test(plain(text))
+const FACT = /(?:^| )(?:when|how (?:many|much|long|far|old|big|often|high|deep)|which|what (?:time|day|date|size|number)|where|bao (?:nhiêu|lâu|giờ|xa)|mấy|(?:hôm|khi|lúc|ngày|tháng|cỡ|chỗ) nào|ở đâu)(?= |$)/u
+/** They ask for one certain thing, a time, a number or a place, and not how something stands. */
+export const asksFact = (text: string): boolean => isQuestion(text) && FACT.test(plain(text)) && !asksStatus(text) && !asksTaste(text) && !asksDecided(text)
 /** They think aloud, and ask nobody: "that saved us a lot last time, or was it the other one.", "một cái ở đâu ta.", "I wonder if Harbor should have waited." With a question mark
  *  it is a question, and "I wonder if the page is up." is one without. */
 const MUSES = /(?!^) or was (?:it|that) the other(?: one)?$|^(?:(?:hm+|so|well|oh|ah) )*i wonder (?:if|whether) (?:\S+ ){1,4}(?:should|shouldn t)(?: not)? have (?:\p{L}{2,}(?:ed|en)|been|gone|done|kept|left|sent|put|told|made|run|shut|built|cut|let|said|held|bought|paid)(?: \S+){0,5}$/u, MUSES_VI = /, [^,]* (?:đâu|gì|nào) ta\.$/iu

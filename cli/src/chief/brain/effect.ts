@@ -7,7 +7,7 @@
  */
 import type { Decision } from '../types.js'
 import { isUndone, whoIn } from './lasting.js'
-import { has, plain } from './heard.js'
+import { asksFact, has, isOrder, plain } from './heard.js'
 import { asDigits } from './sound.js'
 import { prompt } from './prompts.js'
 import { redact } from '../listen/redact.js'
@@ -78,12 +78,17 @@ export async function guardOf(going: Going, access: LookAccess, signal: AbortSig
   return RAISES_LIMIT.test(words) && hasMoney(going.chosen, !SPENDING.test(words))
 }
 
+/** "How many letters went out this week?" changes nothing, and was read back to them for the letters in it (2026-12-31). */
+const onlyAsks = (words: string): boolean => {
+  const [line] = words.split('\n') as [string], asks = /\?\s*$/u.test(line) ? line : / bao nhiêu .*(?:rồi|chưa)[.\s]*$/iu.test(` ${line}`) ? `${line.replace(/[.\s]+$/u, '')}?` : ''
+  return /^[^?.!;,]+\?\s*$/u.test(asks) && asksFact(asks) && !isOrder(asks)
+}
 /** Both are asked at once, so that they wait for the slower of the two and no longer. It goes only where both say so. */
 export const lastsBy = (access: LookAccess, agents: () => string[] = () => []): Lasts => async (going, signal) => {
   const first = async (): Promise<boolean | undefined> => {
     // What code knows by its words no model takes back: "delete the drafts at six" was taken for a draft of the agent's own, and went (2026-12-31).
     if (going.isNamed) return true
-    if (going.isLeft || (!going.d && isUndone(going.chosen))) return false
+    if (going.isLeft || (!going.d && (isUndone(going.chosen) || onlyAsks(going.chosen)))) return false
     const odds = await effectOf(going, access, signal, EFFECT_MS, agents())
     return odds === undefined ? undefined : odds > IS_GRAVE
   }
