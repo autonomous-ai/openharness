@@ -108,7 +108,8 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('LIVE as voice notes on a 
       const got = world.allGiven(docs).slice(had)
       console.log(`${room}, ${isTheirs ? 'behind their words' : 'nobody speaks into it'}: over after ${(ms / 1_000).toFixed(1)} s, it has ${JSON.stringify(got)}`)
       expect(Math.abs(ms - QUIET_MS), 'not after twenty seconds').toBeLessThan(2_500)
-      if (isTheirs) expect(got).toEqual([expect.stringMatching(/Count the pages, please\./)])
+      // It ends with their last word: twenty seconds of the room are no part of it. A word that was being said right then may be.
+      if (isTheirs) expect(got).toEqual([expect.stringMatching(/Count the pages, please\.(?:\s\S+)?$/)])
       else expect(got).toEqual([])
       if (isTheirs) { await green(docs); await hears(docs) }
     }

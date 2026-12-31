@@ -12,6 +12,8 @@ import { until } from './harness/daemon.js'
 
 /** A note with nothing of theirs for so long is over. */
 const QUIET_MS = 20_000
+/** Of their loudness: people farther off, whom the stand-in for the recognizer still makes out (fakeBackend.ts hears nothing below a third). */
+const FAR = 0.35
 /** What the stand-in engine writes while it is at work on something, as Claude Code tells what it does between two calls. */
 const THINKS = /^considering: /
 
@@ -151,7 +153,7 @@ describe.skipIf(!REAL_CLAUDE)('LIVE as voice notes', () => {
     for (const words of ['Tell docs to stop.', 'Hey Chief, what is waiting?', 'Never mind.', 'Go to auto.']) await live.notes(mill, words)
     const at = live.given(mill).length
     await live.records(mill)
-    world.tell('Yes.', pro, 0.3)
+    world.tell('Yes.', pro, FAR)
     await sleep(350)
     await live.presses(mill)
     await until('it to have the yes', () => live.given(mill).length > at || null, 20_000, 10)
@@ -188,21 +190,40 @@ describe.skipIf(!REAL_CLAUDE)('LIVE as voice notes', () => {
     failure()
     await live.clears(harbor, docs, mill)
     for (const isTheirs of [false, true]) {
-      const had = live.given(docs).length
+      const had = live.given(docs).length, turns = world.log.split('voice turn').length
       await live.records(docs)
       if (isTheirs) await live.speaks('Count the pages, please.')
       const at = Date.now()
       while (pro.records && Date.now() - at < 40_000) {
-        world.tell('Did you see the game last night?', pro, 0.12)
+        world.tell('Did you see the game last night?', pro, FAR)
         await sleep(1_500)
       }
       expect(Date.now() - at, 'held open by others').toBeLessThan(QUIET_MS + 4_000)
       await sleep(5_000)
       const got = live.given(docs).slice(had)
-      if (isTheirs) expect([got.length, got[0]]).toEqual([1, expect.stringMatching(/^Count the pages, please\./)])
+      expect(world.log.split('voice turn').slice(turns).join(), 'nobody was made out: this proves nothing').toMatch(/transcript=[1-9]/)
+      if (isTheirs) expect(got).toEqual(['Count the pages, please.'])
       else expect(got).toEqual([])
     }
   }, 150_000)
+
+  it('a note that nobody ended is read once: what a colleague at their desk said into it goes to nobody, and nothing is said of it; one that they ended goes whole, and nobody is asked', async () => {
+    failure()
+    await live.clears(harbor, docs, mill)
+    const { whom } = world.relay
+    onTestFinished(() => { world.relay.whom = whom })
+    world.relay.whom = (heard) => (/lunch/i.test(heard) ? 0.03 : 0.97)
+    for (const isEnded of [false, true]) {
+      const had = live.given(docs).length, heard = pro.heard.length, asked = world.relay.judged.length
+      await live.records(docs)
+      await live.speaks('Are you coming to lunch at one?')
+      if (isEnded) await live.presses(docs)
+      else await until('it to be over', () => isAtRest() || null, 30_000, 20)
+      await sleep(5_000)
+      expect([live.given(docs).slice(had), world.relay.judged.length - asked]).toEqual(isEnded ? [['Are you coming to lunch at one?'], 0] : [[], 1])
+      if (!isEnded) expect([pro.heard.length - heard, pro.news.includes(docs)], 'something was said of it').toEqual([0, false])
+    }
+  }, 120_000)
 
   // ── 3: green ───────────────────────────────────────────────────────────────────────────────────────────────────
   it('what it answers turns its key green and nobody speaks; a press plays it in its own voice, and then the key is black: no microphone, and the next press records', async () => {
