@@ -1555,13 +1555,19 @@ describe('Chief at the devices', () => {
     await port.stop()
   })
 
-  it('words that were held as Harness started again are followed on, and lost with the agent\'s next prompt', async () => {
+  // Only where its conversation was read back to before they were sent is it known that they never came, and may the brain send them again (talk/lost.ts).
+  it.each([
+    ['are followed on, and lost with the agent\'s next prompt', ['Before.'], { reason: 'Harness started again before it took them.', again: true }],
+    ['may have arrived, where what came before them was not read', [], { reason: 'No answer came from it. They may have arrived: look before sending them again.', unknown: true }],
+  ])('words that were held as Harness started again %s: told once, and sent by nobody here', async (_, before, end) => {
     vi.useFakeTimers()
     writeFileSync(join(dataDir, 'chief-held.json'), JSON.stringify({ held: [{ id: 'h1', agentId: 'a1', machine: 'machine-1', words: 'x', size: 9, at: Date.now() - 8_000, said: 'held' }] }))
-    const { lines, open } = begin({ line: daemon(['Another.']) })
+    const rows = [...before.map((ask) => ({ ask, at: Date.now() - 60_000 })), { ask: 'Another.', at: Date.now() }].map((row, turn) => ({ turn, answer: '', ...row }))
+    const { core, lines, open } = begin({ line: daemon([], { session_tail: { rows, hasMore: false } }) })
     open()
-    await vi.advanceTimersByTimeAsync(40_000)
-    expect(lines.at(-1)).toEqual({ sent: { id: 'h1', agentId: 'a1', ok: false, reason: 'Harness started again before it took them.' } })
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(lines.filter((line) => 'sent' in (line as object))).toEqual([{ sent: { id: 'h1', agentId: 'a1', ok: false, ...end } }])
+    expect(core.turns.deliver).not.toHaveBeenCalled()
   })
 
   it('words that were on their way as the person says forget are followed no more', async () => {
@@ -1587,7 +1593,7 @@ describe('Chief at the devices', () => {
     const answer = await (tell('chiefSend', { agentId: 'orca-1', text: 'Open it.' }) as Promise<{ id: string }>)
     expect(answer).toEqual({ ok: true, held: true, id: expect.any(String) })
     say({ kind: 'stayed_busy', name: 'api' })
-    await eventually(() => expect(lines.at(-1)).toEqual({ sent: { id: answer.id, agentId: 'orca-1', ok: false, reason: 'It stayed busy and never took them.' } }))
+    await eventually(() => expect(lines.at(-1)).toEqual({ sent: { id: answer.id, agentId: 'orca-1', ok: false, reason: 'It stayed busy and never took them.', again: true } }))
   })
 
   const TEA = { key: 'Tea?', q: 'Tea?', options: ['Yes', 'No'], multi: false, canText: true }

@@ -150,6 +150,10 @@ const WAITS = /^(?:(?:no|nope|nah|wait|oh|sorry|actually|please|chief|hold (?:on
 export const saysWait = (heard: string): boolean => { const words = plain(heard); return WAITS.test(words) && /(?:^| )(?:wait|hold|hang|khoan)(?= |$)/u.test(words) }
 /** "Oh no.", "no wait", with the next question before them since the same breath: neither its answer nor a word to anybody. */
 export const startles = (heard: string): boolean => { const words = plain(heard); return HALT.test(words) && HALTS.test(words) && words !== 'wait' && !holdsBack(words) && !words.split(' ').every(isNo) }
+/** "Oh no.", and not "Oh, no.", or "Nhầm rồi.": something is wrong, and nobody knows what. It is no answer. */
+export const isDismay = (heard: string): boolean => startles(heard) && !saysWait(heard) && (/^\W*oh\s+no(?!\p{L})/iu.test(heard) || /(?:^| )nhầm(?= |$)/u.test(plain(heard)))
+/** "Actually, no.", "No, sorry.", "Ơ không." to a question is its no. */
+export const isNoAfterAll = (heard: string): boolean => startles(heard) && !saysWait(heard) && !isDismay(heard) && /(?:^| )(?:no|nope|nah|không)(?= |$)/u.test(plain(heard))
 /** "Never mind.", "forget it" may be of whatever was spoken of last, as "cancel that" is not. */
 export const neverMinds = (heard: string): boolean => NEVER.test(plain(heard))
 /** In so many words they want back what went. A no is none: it may be to anything, and by a no nothing goes. */

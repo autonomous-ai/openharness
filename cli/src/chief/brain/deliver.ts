@@ -14,7 +14,7 @@ import { goesAhead } from './choice.js'
 import { forYou } from './forYou.js'
 import type { Left } from './page.js'
 import type { Decisions } from './decisions.js'
-import { isChange } from './change.js'
+import { isChange, startles } from './change.js'
 import { endingIn, endsUnasked } from './ending.js'
 import type { Going, Lasts } from './effect.js'
 import { isFree, isResting, lastingIn, lastingOf, lastingOfIdea } from './lasting.js'
@@ -428,7 +428,8 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     if (option !== undefined && (picked === d!.no || isResting(option))) return true
     // "Wait, not blue.", and "Shall I tell Docs: white instead?" says all of it.
     if (isChange(goes.words) && !holdsLimit(turn.last ?? '')) return true
-    if (turn.last !== undefined && leavesOut(turn.last, question, [...ours(), ...handles(reader.agents()).values()])) { turn.onAsked?.(undefined, d); return false }
+    // "Oh no, sorry." says nothing that would have to stand in it.
+    if (turn.last !== undefined && !startles(turn.last) && leavesOut(turn.last, question, [...ours(), ...handles(reader.agents()).values()])) { turn.onAsked?.(undefined, d); return false }
     if (forgetsLimit(turn, d && option !== undefined && !isIdea(d) ? option : d ? `${goes.words} ${turn.earlier ?? ''}` : goes.words, d, goes.agents)) return false
     const asks = questionsIn(question) || question
     if (d && option !== undefined) {

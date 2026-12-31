@@ -200,4 +200,20 @@ describe('a no to the question before them is its answer, soon after a sending t
     expect(decisions.get(d.id)).toMatchObject({ call: 1, how: 'said' })
     expect(firsts().filter((one) => one.startsWith('Docs'))).toHaveLength(1)
   })
+  const put = async (options: string[], question: string): Promise<string> => {
+    const d = decisions.add({ kind: 'design', agent: docs.id, message: reader.write(docs, 'agent', question).n, question, options, facts: [], spoken: question, pick: 0, yes: 0, no: 1, why: 'x' })
+    talk.line({ touch: 'next', decision: d.id }); await pass(500); return d.id
+  }
+  it.each(['Nhầm rồi.', 'Ơ, nhầm.', 'Khoan, nhầm rồi.'])('"%s" is none', async (words) => {
+    const id = await put(['Có, mở luôn', 'Cứ để đóng'], 'Mở bản thử tối nay nhé?'); await say(words)
+    expect([firsts(), decisions.get(id)!.how]).toEqual([[], undefined])
+  })
+  it.each(['Oh no.', 'Oh no, sorry.', 'Nhầm rồi.'])('nor is "%s", behind a sending: they are asked again', async (words) => {
+    await say('tell Site to add the logo'); await pass(3_000)
+    const id = await put(['Yes, open it', 'Keep it closed'], 'Open the beta tonight?')
+    expect(await say(words)).toMatch(/\?$/)
+    expect([firsts().length, decisions.get(id)!.how]).toEqual([1, undefined])
+    await pass(4_000); await say('Yes.')
+    expect(firsts()[1]).toBe('Docs: Yes, open it')
+  })
 })
