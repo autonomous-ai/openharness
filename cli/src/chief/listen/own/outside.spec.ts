@@ -660,6 +660,42 @@ it('whose the words of a conversation are is kept as long as who had it, however
 })
 
 describe('one conversation, outside and in Harness', () => {
+  it('so it is where it was outside once before', async () => {
+    now = NOW - 20 * MINUTE
+    writeFileSync(path(), typed('mine', FROM + 1))
+    put(inTerminal())
+    start()
+    await until(() => expect(said()).toEqual(['person: mine']))
+    put()
+    inHarness(hasIt(now))
+    await own.settled()
+    now = NOW
+    write(typed('one', NOW - MINUTE), typed('the script\'s', NOW - 1_000))
+    await until(() => expect(said('agent-h')).toEqual(['person: one', 'person: the script\'s']))
+    inHarness()
+    await own.settled()
+    put(inTerminal({ from: iso(NOW) }))
+    await until(() => expect(said('agent-h')).toEqual(['person: one', 'program: the script\'s']))
+  })
+
+  it('but not what they typed once Harness had it again', async () => {
+    writeFileSync(path(), typed('mine', FROM + 1))
+    inHarness(hasIt(FROM))
+    start()
+    await until(() => expect(said('agent-h')).toEqual(['person: mine']))
+    inHarness()
+    await own.settled()
+    inHarness(hasIt(FROM))
+    now += MINUTE
+    write(typed('one', now))
+    await until(() => expect(said('agent-h')).toEqual(['person: mine', 'person: one']))
+    now += MINUTE
+    put(inTerminal({ from: iso(now) }))
+    inHarness(hasIt(FROM))
+    await own.settled()
+    expect(said('agent-h')).toEqual(['person: mine', 'person: one'])
+  })
+
   it('what a script typed as Harness had just let go, which nobody had seen yet, is taken back once it is known to be outside', async () => {
     writeFileSync(path(), typed('mine', FROM + 1))
     inHarness(hasIt(FROM))
