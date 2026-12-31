@@ -1505,8 +1505,8 @@ describe('Chief at the devices', () => {
     // What is shared between their computers: chief/shared.
     expect(tell('chiefWrote')).toBeUndefined()
     expect(await tell('chiefTake', { id: 'd1' })).toEqual({ ok: true })
-    // Reading old sessions is off for a new account.
-    expect(await tell('chiefPast', { machine: core.machine.id(), limit: 5 })).toBe(NOT_NOW)
+    // What they answered in old sessions: chief/decide.
+    expect(await tell('chiefPast', { machine: core.machine.id(), limit: 5 })).toEqual({ answers: [], more: false })
     expect(await tell('chiefForget')).toMatchObject({ ok: expect.any(Boolean) })
   })
 

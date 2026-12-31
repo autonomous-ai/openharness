@@ -20,6 +20,7 @@ import type { Going, Lasts } from './effect.js'
 import { isFree, isResting, lastingIn, lastingOf, lastingOfIdea } from './lasting.js'
 import { hasMore } from './byName.js'
 import { isSameOrder } from './sameOrder.js'
+import { keepsSlip, slipOf } from './slip.js'
 import { forgets, hasAll, holdsLimit, isNoToIt, isYesAlone, leavesOut, repeatsLimit, stands, keyOf, type ReadBack, type Second, limitOf, limitsIt, limitToIdea, withLimit } from './second.js'
 import { afterYes, against, agrees, answersIt, asksAFact, asksMore, asksOfChief, asksWhy, asksWhyNot, asSpoken, beforeDoubt, beginsNo, chooses, clauses, content, doubts, endsAsking, isAbout, isAllDoubted, isBare, isHalf, isLimitAlone, isNo, isOrder, isQuestion, isRetry, isSameWay, isShaky, isTold as knowsOf, isYes, isYesOrNo, misheard, namesThing, optionOf, plain, type Put, readsAsAnswer, readsAsWish, restates, saidOfIt, saysAll, saysNot, saysThere, saysWhat, saysWhen, shares, takenBack, tellsOfOthers, theirWords, tongueOf, unasked, understood, wantsForMe, within, yesAndWhen } from './heard.js'
 import { asksFirst } from './picking.js'
@@ -1017,8 +1018,11 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
           if (!LETS_GO.test(plain(aloudOf(earlier ?? (given !== undefined && isOrder(given) ? given : undefined), heard)))) return no(`"${message}" says yes, and they did not: "${aloud}". Nothing was sent. Write what they said, or answer them.`)
           if (saysWhom.length && !saysNot(heard) && !ids.every((id) => saysWhom.includes(id))) return no(`"${message}" lets that agent go on, and they named ${saysWhom.map((id) => names.get(id) ?? id).join(' and ')}: "${heard}". Nothing was sent to it.`)
         }
+        // "À không" before what they put in its place says no "not".
+        const slip = slipOf(heard), straight = slip?.straight ?? heard
+        if (slip && keepsSlip(message, slip)) return no(`${whom}They put themselves right: "${slip.now}" in place of "${slip.was}". Nothing was sent. Write the order with "${slip.now}", and without the other.`)
         // "Docs can't" says no to Docs, and not to the order.
-        if (!given && !input.isSure && !(picked?.out.length && isSameWay(message, earlier!)) && !isSameWay(message, heard) && !isSameWay(message, clauseOf(earlier ? aloud : heard, words))) {
+        if (!given && !input.isSure && !(picked?.out.length && isSameWay(message, earlier!)) && !isSameWay(message, straight) && !isSameWay(message, slip ? straight : clauseOf(earlier ? aloud : heard, words))) {
           return no(`${whom}"${message}" turns round what they said: "${words}". Nothing was sent. Write it the way they said it, and copy into words only the part that is this order.`)
         }
       }

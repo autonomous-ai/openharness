@@ -6,7 +6,6 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Collect, PastPage } from '../chief/decide/collect.js'
-import type { History } from '../chief/decide/history.js'
 import type { Pages } from '../chief/decide/pages.js'
 import { chiefFolder } from '../chief/folder.js'
 import type { Chosen, Mind } from '../chief/shared/ownModel.js'
@@ -57,7 +56,7 @@ export function createChiefSharing(deps: ChiefSharingDeps): ChiefSharing {
   const lost = new Set<string>()
   const folder = (): string | null => chiefFolder(deps.self(), deps.dataDir)
   const load = (): Promise<Share> => loading ??= import('../chief/shared/share.js').then(({ Share }) => share = new Share({
-    ...deps, folder, history: checkHistory,
+    ...deps, folder,
     computers: () => {
       const { machines, source } = deps.machines.list()
       return source === 'signed-out' ? null : linkedMachines(machines, deps.linked).map(({ machineId }) => ({ id: machineId, isOn: deps.machines.find(machineId)?.state !== 'offline' }))
@@ -67,25 +66,10 @@ export function createChiefSharing(deps: ChiefSharingDeps): ChiefSharing {
   let desk: Promise<WatchDesk> | undefined
   const loadDesk = (): Promise<WatchDesk> => desk ??= import('../chief/watch/remote.js').then(({ createWatchDesk }) => createWatchDesk(folder, (line) => deps.log(`[chief] watch: ${line}`)))
   /** What they answered in old sessions: read at the first question. */
-  let pages: Pages | undefined, isTalking = false, choice: { at: string; history: History } | undefined
-  const checkHistory = (): void => {
-    if (choice && choice.at !== folder()) choice = undefined
-    choice?.history.shared()
-    if (!choice?.history.get()) { pages?.close(); pages = undefined }
-  }
-  const loadPages = async (): Promise<Pages | undefined> => {
-    const [{ openHistory }, { Book }, { openPages }, { openCollect }] = await Promise.all([
-      import('../chief/decide/history.js'), import('../chief/shared/book.js'), import('../chief/decide/pages.js'), import('../chief/decide/collect.js'),
-    ])
-    checkHistory()
-    const at = folder()
-    if (!at) return
-    if (!choice) choice = { at, history: openHistory(new Book(at)) }
-    if (!choice.history.get()) return
-    return pages ??= openPages({
-      self: deps.self, ask: deps.ask, collect: openCollect({ machine: deps.self, places: deps.places, dataDir: deps.dataDir, isTalking: () => isTalking, log: (line) => deps.log(`[chief] ${line}`) }),
-    })
-  }
+  let pages: Promise<Pages> | undefined, isTalking = false
+  const loadPages = (): Promise<Pages> => pages ??= Promise.all([import('../chief/decide/pages.js'), import('../chief/decide/collect.js')]).then(([{ openPages }, { openCollect }]) => openPages({
+    self: deps.self, ask: deps.ask, collect: openCollect({ machine: deps.self, places: deps.places, dataDir: deps.dataDir, isTalking: () => isTalking, log: (line) => deps.log(`[chief] ${line}`) }),
+  }))
   const failed = (error: unknown): void => deps.log(`[chief] share: ${errorKind(error)}`)
   /** In the order they came, also those that came while the code was read. */
   const run = (what: (share: Share) => void): void => { load().then(what).catch(failed) }
@@ -100,7 +84,7 @@ export function createChiefSharing(deps: ChiefSharingDeps): ChiefSharing {
     proWent: () => there((share) => share.proWent()),
     chiefCame: () => run((share) => share.chiefCame()),
     chiefWent: () => there((share) => share.chiefWent()),
-    wrote(to) { checkHistory(); run((share) => share.wrote(to)) },
+    wrote: (to) => run((share) => share.wrote(to)),
     volumeOf: (pro) => share?.volumeOf(pro),
     setVolume: (pro, level) => run((share) => { share.setVolume(pro, level).catch(failed) }),
     isQuiet: () => share?.isQuiet ?? false,
@@ -120,7 +104,7 @@ export function createChiefSharing(deps: ChiefSharingDeps): ChiefSharing {
       }
     },
     async past(machine, ask) {
-      try { return await (await loadPages())?.page(machine, ask) ?? null } catch (error) {
+      try { return await (await loadPages()).page(machine, ask) } catch (error) {
         deps.log(`[chief] past: not read · ${errorKind(error)}`)
         return null
       }
@@ -139,7 +123,7 @@ export function createChiefSharing(deps: ChiefSharingDeps): ChiefSharing {
     heard: async (from, payload) => {
       if (typeof payload === 'object' && payload !== null) {
         if ('watch' in payload) return (await loadDesk()).heard(payload.watch)
-        if ('past' in payload) return (await loadPages())?.heard(payload.past) ?? { ok: false }
+        if ('past' in payload) return (await loadPages()).heard(payload.past)
       }
       return (await load()).heard(from, payload)
     },
@@ -157,8 +141,7 @@ export function createChiefSharing(deps: ChiefSharingDeps): ChiefSharing {
     stop() {
       there((share) => share.stop())
       void desk?.then((one) => one.close()).catch(() => {})
-      pages?.close()
-      pages = choice = undefined
+      void pages?.then((one) => one.close()).catch(() => {})
     },
   }
 }
