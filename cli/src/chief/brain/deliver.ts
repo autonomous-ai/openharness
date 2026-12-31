@@ -22,6 +22,7 @@ import { isCondition, forgets, hasAll, holdsLimit, isHeardWhole, isNoToIt, names
 import { afterYes, against, agrees, answersIt, asksAFact, asksMore, asksOfChief, asksWhy, asksWhyNot, asSpoken, beforeDoubt, beginsNo, chooses, clauses, content, handsOver, leavesIt, doubts, endsAsking, isAbout, isAllDoubted, isBare, isHalf, isLimitAlone, isNo, isOrder, isQuestion, isRetry, isShaky, isTold as knowsOf, isYes, isYesOrNo, misheard, namesThing, optionOf, plain, type PutOf, readsAsAnswer, readsAsWish, restates, saidOfIt, saysAll, saysNot, saysThere, saysWhat, saysWhen, shares, takenBack, tellsOfOthers, theirWords, tongueOf, unasked, understood, wantsForMe, within, yesAndWhen, saysTheOther } from './heard.js'
 import { asksFirst } from './picking.js'
 import { asSaid, bareWords } from './lead.js'
+import { wantsOf } from './could.js'
 import { findAgent, handles, mentioned, NAMED } from './names.js'
 import { byEar } from './nearName.js'
 import { holdsBoth } from './withChange.js'
@@ -634,7 +635,8 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
   const settledIn = (turn: Turn, to: readonly string[], of: Pick<Wanting, 'asks' | 'message'>): Promise<Settled> => {
     const { past, to: names } = writtenOf(turn, to.flatMap((id) => reader.agent(id) ?? []), ''), wanting = { past, said: saidIn(turn), to: names || 'that agent', ...of }, key = JSON.stringify({ ...wanting, said: unclosed(wanting.said) }), all = turn.settled ??= new Map(), known = all.get(key)
     if (known) return known
-    const asked = settles(wanting, turn.signal).catch(() => 'unsure' as const)
+    const form = of.message === undefined || to.length !== 1 ? undefined : wantsOf(wanting.said, reader.agents())
+    const asked = settles({ ...wanting, ...(form?.agent === to[0] && form && { isOrdered: async () => await turn.holdsOrder?.() }) }, turn.signal).catch(() => 'unsure' as const)
     all.set(key, asked)
     // Nobody could tell in time, and there is time still: it is asked once more as that was all they said.
     if (turn.isGuess) void asked.then((how) => { if (how === 'unsure' && turn.isGuess) all.delete(key) })

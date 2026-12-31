@@ -11,7 +11,7 @@ import { chancesOf, twice, type LookAccess } from './reason.js'
 import { startsDoing } from './speech.js'
 
 /** [asks]: the question of that agent, with its options. [message]: what Chief wrote for it, where it is an order. */
-export interface Wanting { past: Written['past']; said: string; to: string; asks?: { question: string; options: readonly string[] }; message?: string }
+export interface Wanting { past: Written['past']; said: string; to: string; asks?: { question: string; options: readonly string[] }; message?: string; /** By its form a question or a wish (`wantsOf`): whether the reader of orders finds one in it. */ isOrdered?: () => Promise<boolean | undefined> }
 const WAYS = ['send', 'hold', 'later', 'open'] as const
 /** `hold`: not to be told now. `later`: another time, or on a word of theirs, which Chief cannot keep. `open`: nothing is decided. `unsure`: nobody could say, or not surely enough. */
 export type Settled = (typeof WAYS)[number] | 'unsure'
@@ -48,10 +48,10 @@ function isPlainOrder(said: string, message: string): boolean {
   const same = new Set(content(message)), all = content(one)
   return one.split(' ').length > 2 && !isQuestion(said) && !doubts(said) && !LEFT_OPEN.test(one) && !NO_WORK.test(one) && startsDoing(one, tongueOf(one)) && all.length > 0 && all.every((word) => same.has(word)) && content(bare(message)).every((word) => all.includes(word))
 }
-/** [settledBy], and what code knows itself: a plain order is not undecided. That it is to wait is for the judge alone. */
-export function settledAs({ said, message, asks }: Pick<Wanting, 'said' | 'message' | 'asks'>, odds: readonly number[]): Settled {
+/** [settledBy], and what code knows itself: a plain order is not undecided, nor is "Can Garden come up with a name?" where the reader of orders finds one in it ([isOrdered]): that was asked back three times of three (2026-12-31). That it is to wait is for the judge alone. */
+export function settledAs({ said, message, asks }: Pick<Wanting, 'said' | 'message' | 'asks'>, odds: readonly number[], isOrdered?: boolean): Settled {
   const is = settledBy(odds), [, hold, later] = odds as [number, number, number, number]
-  return (is === 'open' || is === 'unsure') && odds.some((one) => one > 0) && hold + later < MAY_WAIT && !asks && message !== undefined && isPlainOrder(said, message) ? 'send' : is
+  return (is === 'open' || is === 'unsure') && odds.some((one) => one > 0) && hold + later < MAY_WAIT && !asks && message !== undefined && (isOrdered === true || isPlainOrder(said, message)) ? 'send' : is
 }
 /** Undecided where nobody could say in time: never sent blindly. */
-export const settledOf = async (wanting: Wanting, access: LookAccess, signal: AbortSignal): Promise<Settled> => settledAs(wanting, await twice((timeoutMs, until) => settledOdds(wanting, access, until, timeoutMs), access, signal, SETTLED_MS) ?? [0, 0, 0, 0])
+export const settledOf = async (wanting: Wanting, access: LookAccess, signal: AbortSignal): Promise<Settled> => settledAs(wanting, await twice((timeoutMs, until) => settledOdds(wanting, access, until, timeoutMs), access, signal, SETTLED_MS) ?? [0, 0, 0, 0], await wanting.isOrdered?.())
