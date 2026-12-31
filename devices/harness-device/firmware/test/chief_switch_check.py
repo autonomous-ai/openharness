@@ -30,7 +30,7 @@ code = r'''
 typedef enum { HOME, OTA } view_t;
 typedef enum { A_NONE, A_VOICE_ABORT } action_kind_t;
 typedef struct { action_kind_t kind; } action_t;
-static struct { view_t view; bool voice_open; uint32_t last_touch; } s;
+static struct { view_t view; bool voice_open, voice_waiting; uint32_t last_touch; } s;
 static ht_faces_t faces;
 static ht_glass_t glass;
 static bool sending, full, pressed_woke;
@@ -45,6 +45,7 @@ static void *room;
 static void display_lock(void) { locks++; }
 static void display_unlock(void) { locks--; }
 static bool audio_client_active(void) { return sending; }
+static bool fw_update_active(void) { return false; }
 static void dispatch(action_t a) { assert(locks && a.kind == A_VOICE_ABORT); aborts++; s.voice_open = sending = false; }
 static void glass_news(void) { news++; }
 static void change(void) { changes++; }
@@ -64,7 +65,7 @@ extern bool chief_face_test_no_task;
 const char *model_asked(void *room);
 bool model_linked(const void *room), model_talks(const void *room), model_down(const void *room);
 '''
-for name in ['chief_room', 'habitat_chief_shown', 'habitat_chief_let_go', 'habitat_face_touch_cancel', 'habitat_face_touch',
+for name in ['glass_busy', 'chief_room', 'habitat_chief_shown', 'habitat_chief_let_go', 'habitat_face_touch_cancel', 'habitat_face_touch',
              'ui_chief_welcome', 'ui_chief_unlinked', 'ui_button_quick', 'ui_button_pressed', 'ui_button_released', 'ui_button_held']:
     code += function(name)
 code += r'''
@@ -139,7 +140,7 @@ int main(void)
     const unsigned long dark = draw(true);
     void (*begun)(void *) = chief_face_test_later; assert(begun);
     chief_face_test_later = NULL; ui_chief_welcome(true, false); ui_chief_welcome(true, true); assert(!chief_face_test_later);
-    ui_chief_welcome(false, true); habitat_chief_let_go(); assert(!faces.room);
+    ui_chief_welcome(false, true); habitat_chief_let_go(); assert(!faces.room && !glass_busy());
     ui_chief_welcome(true, true); assert(habitat_chief_shown() && !chief_face_test_later && draw(true) == dark && after(300) == dark);
     begun(NULL); aborts = 1; news = 1;
     const unsigned long none = after(200);          // drawn anew by itself. The wire has not said that he is there: the light is off
@@ -147,8 +148,10 @@ int main(void)
     model_chief(room, true);
     const unsigned long rests = after(1000);
     assert(rests > none + none / 4);
+    assert(!glass_busy());
     touches = 0; tap(233, 233);
     assert(!touches && model_talks(room));
+    assert(glass_busy());   // an open talk keeps the glass lit where the computer is locked, as one with today's face does
     after(100);
     void *was = room;
     ui_chief_welcome(true, false); ui_chief_welcome(true, true);
