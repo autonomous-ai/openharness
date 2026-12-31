@@ -104,7 +104,7 @@ describe('"Why?" behind an order that went', () => {
     if (how === 'before them') { talk.line({ touch: 'next', decision: coats.id }); await pass(3_000); heardAll(); await pass(500) }
     await say(ORDER)
     expect(devices.sends).toHaveLength(1)
-    const said = [await say('Why?', '[calm] That is all I know of it.'), await say('Why?', '[calm] That is all I know of it.')]
+    const said = [await say('Why is that so?', '[calm] That is all I know of it.'), await say('Why?', '[calm] That is all I know of it.')]
     expect(said).toEqual(['Because you asked me to tell shop that.', 'That is all I know of it.'])
     expect(asks.at(-1)).toMatch(/With this they point at what you said last, and at nothing else: "[^"]*Because you asked me to tell shop that\./)
     expect(asks.at(-1)).not.toContain('They were just asked')

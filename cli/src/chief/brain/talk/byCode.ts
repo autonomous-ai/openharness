@@ -46,7 +46,7 @@ import { BYES } from '../../standby.js'
 import { otherThing, thingChosen, twoSaid } from '../otherThing.js'
 import { withChange } from '../withChange.js'
 import { yesWords } from '../ownOffer.js'
-import { hasAll, insteadSaid, isHalfLimit, isWrongOne, isOnlyNo, NO_LIMIT, keyOf, limitOf, limitsIt, limitToIdea, namesSaid, repeatsLimit, saysWhole, withLimit, otherAct, yesFirst, yesWithMore } from '../second.js'
+import { goesOf, hasAll, insteadSaid, isHalfLimit, isWrongOne, isOnlyNo, NO_LIMIT, keyOf, limitOf, limitsIt, limitToIdea, namesSaid, repeatsLimit, saysWhole, withLimit, otherAct, yesFirst, yesInItsWords, yesWithMore } from '../second.js'
 import { asksDeadline, asksOnly, asksWho, deadlineSaid, tooLateSaid } from '../deadline.js'
 import { againAt, dueSaid, offersToKeep, wantsTime } from '../time.js'
 import { questionOf } from '../sound.js'
@@ -866,6 +866,8 @@ export function openByCode(talk: Talking): ByCode {
     const isYesToUnknown = isYes(turn.heard) && SAYS_YES.test(plain(turn.heard)) && !endsAsking(turn.heard) && !isShaky(turn.heard, turn.unsure) && saysUnknown(turn.before)
     if (turn.stands.again && !questionsIn(turn.before) && !isYesToUnknown && !isRetry(turn.heard) && !isNoRetry(turn.heard)) turn.stands = { ...turn.stands, again: undefined }
     if (turn.second) turn.heard = yesWithMore(turn.heard, turn.before) ?? turn.heard
+    const itsWords = goesOf(turn)
+    if (itsWords && !isShaky(turn.heard, turn.unsure) && yesInItsWords(turn.heard, itsWords, turn.second!.agents.map(talk.nameOf))) Object.assign(turn, { whole: undefined, heard: talk.tongue === 'vi' ? 'Ừ.' : 'Yes.' })
     const agreed = turn.second && yesFirst(turn.heard, turn.stands.crowd?.message ?? turn.stands.offer?.words ?? '', talk.tongue)
     if (agreed) Object.assign(turn, { whole: turn.whole ?? turn.heard, heard: agreed })
     const { asked, heard } = turn
