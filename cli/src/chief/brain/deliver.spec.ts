@@ -418,13 +418,19 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
     const camera = reader.add('camera')
     for (const [heard, message, whom, who] of [
       ['Yeah. Tell tell it to check the camera, microphone, and speaker.', 'Check the camera, microphone, and speaker.', docs, 'it'], ['bảo nó kiểm tra camera đi', 'Kiểm tra camera đi.', docs, 'nó'],
-      ['Tell the PM to check the page.', 'Check the page.', site, 'the PM'], ['Tell dogs to stop.', 'Stop.', docs, 'dogs'], ['Make the title shorter, please.', 'Make the title shorter, please.', site, ''],
+      ['Tell the PM to check the page.', 'Check the page.', site, 'the PM'], ['Make the title shorter, please.', 'Make the title shorter, please.', site, ''],
     ] as const) {
       expect(await delivery.tell(turn(heard), { agents: [whom.name], message, who, words: heard }), heard).toMatchObject({ ok: true, sent: [{ agent: whom.id }] })
       expect(devices.sends.at(-1)!.agentId, heard).toBe(whom.id)
       expect(devices.sends.at(-1)!.text.split('\n')[0], heard).toBe(message)
     }
     expect(devices.sends.some((one) => one.agentId === camera.id)).toBe(false)
+  })
+
+  // It went to Docs by the sound of it, and nobody had asked (2026-12-31).
+  it('does not go to one whose name only sounds like what they said', async () => {
+    expect(await delivery.tell(turn('Tell dogs to stop.'), { agents: [docs.name], message: 'Stop.', who: 'dogs', words: 'Tell dogs to stop.' })).toMatchObject({ ok: false, why: expect.stringContaining('whether they mean Docs') })
+    expect(devices.sends).toEqual([])
   })
 
   // "Ask Docs how much space it needs. Don't delete anything." went to Docs as it was, and Docs wrote that it had sent a message to Docs (2026-12-30).

@@ -23,6 +23,7 @@ import { afterYes, against, agrees, answersIt, asksAFact, asksMore, asksOfChief,
 import { asksFirst } from './picking.js'
 import { asSaid, bareWords } from './lead.js'
 import { findAgent, handles, mentioned, NAMED } from './names.js'
+import { byEar } from './nearName.js'
 import { isToAll, leftOut, type Missed, missedIn, namesIn, pickedIn, saysAllDo, themIn, withoutAll, withoutWhom } from './saidWhom.js'
 import { isGiven, isSame, mostly, readingSaid, type Reading, type Way } from './reads.js'
 import { agrees_, leaving, letsGo, saysDone, saysDoneBySelf } from './letgo.js'
@@ -130,6 +131,8 @@ export interface Turn {
   judged?: Set<Promise<void>>
   /** They only paused, and may go on: nothing is sent, decided or kept on it. */
   isGuess?: true
+  /** Those they said it is not for, as Chief asked "Garden?" of a name that nobody has. */
+  notThem?: string[]
   /** The model was asked as they paused: whether it is the one that answers them. Until that is known what it wants done waits. */
   mayAct?: Promise<boolean>
   /** What was asked about each order that the model called, before it is known that they were through (`Delivery.ahead`). */
@@ -1039,6 +1042,13 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
         if (!all.includes(found.agent)) all.push(found.agent)
       }
       const isOffered = said.turn.isOffered === true
+      // "Gordon" is no Garden before they say so: no order goes by the sound of a name, whoever picked it. A question of Chief's that names it has said it for them.
+      const isGiven = input.isById || isOffered || input.isSure, asksOf = before.trimEnd().endsWith('?') ? mentioned(reader.agents(), before).filter(({ score }) => score >= NAMED).map(({ agent }) => agent) : []
+      const doubted = isGiven ? [] : byEar(reader.agents(), aloudOf(earlier, heard)).filter(({ agent }) => to.includes(agent) && (said.turn.notThem?.includes(agent.id) || !asksOf.includes(agent)))
+      if (doubted.length) {
+        const is = doubted.map(({ agent }) => nameOf(agent)).join(' and ')
+        return no(`Nobody is called "${doubted[0]!.heard}". Nothing was sent. ${doubted.some(({ agent }) => said.turn.notThem?.includes(agent.id)) ? `They said that they do not mean ${is}. Ask in one short question who should have it.` : `Ask in one short question whether they mean ${is}, and nothing else.`}`)
+      }
       const named = mentioned(reader.agents(), aloudOf(earlier, heard)).map((one) => one.heard)
       // To "Which one?" a name is the one that they pick, or one that they rule out: "Docs is busy" had sent it to Docs.
       const picked = picks && earlier && !input.isById && !isOffered && !input.isSure ? await pickedIn(reader.agents(), heard, before, (id) => picks({ order: earlier, asked: before, heard, name: names.get(id) ?? id }, said.turn.signal)) : undefined
