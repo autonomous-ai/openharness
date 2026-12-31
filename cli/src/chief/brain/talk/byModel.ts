@@ -6,7 +6,7 @@ import { asksIn, OTHERS_LETTERS, outward } from '../outward.js'
 import type { Decision } from '../../types.js'
 import { EVERYDAY, EXCHANGES, LATELY_MS, oneLine, took, type Since, type Stands, type Talked } from '../brief.js'
 import { alike, isBreach, isIdea } from '../check.js'
-import { answersIt, asksForIt, asksBackground, asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, asksWhatFor, asksWhy, content, doubts, echoes, isAnswer, isForChief, isNote, isOrder, isQuestion, isYesOrNo, leavesIt, ordersIt, passesOn, plain, type Put, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, turnsAway, viewOf, wantsAnswer, wantsMore, wishesForWork, within, wrongTongue, afterYes, isYes } from '../heard.js'
+import { answersIt, asksForIt, asksBackground, asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, asksWhatFor, asksWhy, content, doubts, echoes, isAnswer, isForChief, isNote, isOrder, isQuestion, isYesOrNo, ordersIt, passesOn, plain, type Put, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, turnsAway, viewOf, wantsAnswer, wantsMore, wishesForWork, within, wrongTongue, afterYes, isYes } from '../heard.js'
 import { asSaid } from '../lead.js'
 import { mentioned, NAMED } from '../names.js'
 import { asksPast, dated, followsPast, missingTime, namesPast } from '../back.js'
@@ -639,18 +639,18 @@ export function openByModel(talk: Talking): ByModel {
         }
       }
     }
-    // The question before them is put again once in a talk, and never for words that were no answer to it: people spoke to each other
-    // beside the Pro, and heard three times what the question still was (2026-12-29).
+    // The question before them is put again once in a talk, beside an answer to something else. Where it is all that the model says, that is its answer
+    // to them: a "yes" to "this, or that?" had met silence.
     if (asked && reply.text && !did() && !turn.spoken && !told.view) {
-      const isAsking = isQuestion(heard) || isForChief(heard) || doubts(heard) || leavesIt(heard) || turn.isRefused === true || answersIt(heard, asked) === true
       const all = sentences(reply.text), rest = all.filter((one, i) => (i > 0 && CONFIRMS.test(plain(one))) || !isIts(one)).join(' ')
-      if (rest.length < reply.text.length && (talk.put.has(asked.id) || !isAsking || isChat)) {
-        code.push(isChat ? 'they just talk: what waits is not brought up' : isAsking ? 'the question was put to them again already: it is left out' : 'they gave no answer to it, so the question is not put again')
+      if (rest && rest.length < reply.text.length && (talk.put.has(asked.id) || isChat)) {
+        code.push(isChat ? 'they just talk: what waits is not brought up' : 'the question was put to them again already: it is left out')
         reply.text = rest
-        if (!rest && !turn.words && (turn.clip || ((isQuestion(heard) || isForChief(heard)) && await isMeant()))) {
-          code.push('and nothing is left of its answer: they hear what code knows of it')
-          reply.text = isNote(heard) ? SAID.okay[talk.tongue] : await talk.known(turn) ?? unseen(heard)
-        } else if (!rest && !turn.words) { turn.spoken = true; return await talk.listenOn(isAsking || undefined) }
+      } else if (!rest && !turn.words && !turn.clip && !turn.isMine && ((await talk.oddsOf(turn)) ?? 0) < 0) {
+        // With nobody else heard here lately the judge was not asked yet: people spoke to each other beside the Pro, and heard three times what the question was (2026-12-29).
+        code.push('these words were for somebody else: the question is not put again')
+        turn.spoken = true
+        return await talk.listenOn()
       } else if (rest.length < reply.text.length) talk.put.add(asked.id)
     }
     if (!turn.words && isEcho(reply.text)) {

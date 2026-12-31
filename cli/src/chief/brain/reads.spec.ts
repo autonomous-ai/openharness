@@ -46,6 +46,12 @@ describe('the question to the model', () => {
     await ask({ heard: `use sk-ant-api03-${'Zq7'.repeat(20)}` })
     expect(sent[0]!.messages[1]!.content).not.toContain('Zq7Zq7')
   })
+  // The same six yeses had gone nowhere there too: it was left to code's rules (2026-12-31).
+  it('a model of their own is asked as well, and the one word it writes is what it reads', async () => {
+    vi.stubGlobal('fetch', async (_: string, { body }: { body: string }) => { sent.push(JSON.parse(body)); return new Response(JSON.stringify({ content: [{ type: 'text', text: '1' }] })) })
+    const got = await readsAs({ d, since: [], heard: 'sounds good, go for it' }, { ...model, isTheirs: true }, new AbortController().signal)
+    expect([sent.length, got && isSame(got, 0)]).toEqual([1, true])
+  })
   it('gives nothing where the model told nothing', async () => {
     says = [{ token: 'The', logprob: 0 }]
     expect(await ask()).toBeUndefined()

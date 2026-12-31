@@ -8,7 +8,7 @@ import { asksMore, breaksOff, isQuestion, plain, takenBack } from '../heard.js'
 import { isUntold, questionsIn, sentences } from '../speech.js'
 import { mentioned, NAMED } from '../names.js'
 import { theirPart, whomTold } from '../other.js'
-import { isSame, mostly, type Heard, type Reading, type Way } from '../reads.js'
+import { isSame, mostly, type Heard, type Way } from '../reads.js'
 import type { Answering, Talking } from './talking.js'
 
 /** What stands before them, as the reader has it. [own]: a question of Chief's to send something, or not, to these. Else it is a decision's. */

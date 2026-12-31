@@ -182,7 +182,6 @@ describe('what the second reader has said already', () => {
     await put({ question: 'Put the price page up tonight?', options: ['Yes, put it up', 'No, wait'] })
     const called = `Chief${/^(?:nhớ|lưu)/u.test(words) ? ' ơi' : ''}, ${words}`
     expect(await say(called)).toMatch(/^(?:Noted|Ghi nhận rồi|Put the price page)/)
-    expect(await say(called)).toMatch(/^(?:Noted|Ghi nhận rồi)\.$/)
     for (const own of ['Noted.', "I'll keep it in mind."]) {
       mind = () => `<say>[calm] ${own}</say>`
       expect(await say(called), own).toMatch(/^(?:Noted|Ghi nhận rồi|I'll keep it in mind)\.$/)

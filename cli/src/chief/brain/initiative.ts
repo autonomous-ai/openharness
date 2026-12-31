@@ -2,10 +2,8 @@
  * An idea of Chief's own, once it is open (ideas.ts thinks them up, and opens them as a decision with an `order`): nobody asked for it, and nobody
  * waits. What a yes sends and to whom, what is a no to it, how Chief brings it, and what they say to have one.
  */
-import { ideaWith } from './withChange.js'
 import type { ChiefAgent, Decision } from '../types.js'
 import { content, has, isGladYes, isNo, isQuestion, isYes, isYesOrNo, NOT_THEN, plain, type Put, saysDo, saysWhen, type Tongue, tongueOf, yesAndWhen } from './heard.js'
-import { bareWords } from './lead.js'
 import { inWords } from './picking.js'
 import { mentioned, NAMED } from './names.js'
 import { hasNoTime, isWait } from './opening.js'
