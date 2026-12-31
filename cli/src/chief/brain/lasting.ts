@@ -40,7 +40,7 @@ const ITS: Array<[Lasting, RegExp, RegExp]> = [
   ['delete', /(?:^| )(?:remove|clear|drop|discard|reset) (?:it|them|these|all of (?:it|them))(?= |$)/u, new RegExp(`(?:^| )${THINGS}(?= |$)`, 'u')],
 ]
 /** Nobody outside sees it there. */
-const STAGING = '(?:staging|(?:test|dev|local|trial) (?:server|site|machine|phone|copy|shop)|localhost|sandbox|preview|draft (?:page|site)|(?:laptop|machine|computer) only)'
+const STAGING = '(?:(?:staging|preview|sandbox) (?:sites?|servers?|environment|env|pages?|links?|accounts?|area|version|copy|shop|store|channel|url|box|machine)|staging|(?:test|dev|local|trial) (?:server|site|machine|phone|copy|shop)|localhost|sandbox|preview|draft (?:page|site)|(?:laptop|machine|computer) only)'
 const DRAFT_VI = '(?:lên|vào|ở) (?:(?:trang|bản|chỗ|máy) )?(?:nháp|thử)'
 const TRIAL = new RegExp(`(?:^| )(?:${DRAFT_VI}|trên máy \\S+ thôi)(?= |$)|(?:^| )(?:(?:to|on|in|into|at|for) )(?:the |our |a |my )?${STAGING}(?= |$)|^${STAGING}$`, 'u')
 /** What may stand behind a trial place, or behind a part that does no harm either: when, how, for whom to look, what is not to be, and a job that is weighed by itself. Whatever is not known here is read
@@ -52,13 +52,18 @@ const HARMLESS = [
   /^(?:not|no|nothing|never|don t|do not|without|chưa|đừng|không|khoan|chứ (?:không|chưa|đừng))(?= |$)(?! (?:just|only|chỉ|những))/u,
   // "Once the tests pass", and no word more: "if it looks good the main page" goes on.
   /^(?:if|when|once|as soon as|nếu|khi|khi nào) (?:it|that|they|all|everything|the (?:tests?|checks?|build)|nó|các bài thử|bài thử|thử)(?: (?:is|are|has|have|s|looks?|works?|pass(?:es|ed)?|all|done|finished|ready|good|fine|ok|okay|green|right|xong|đạt|ổn|chạy|được|rồi|hết))+$/u,
+  // "When you are done", "after the tests", "khi nào xong", and no word more.
+  /^(?:when|once|as soon as|after) (?:you|he|she|they)(?: (?:are|re|have|ve|is|has|s))? (?:done|finished|ready|through|fixed (?:it|that|them)|finish|checked (?:it|that|them)|tested (?:it|that|them))(?: with (?:it|that|them))?$/u,
+  /^after (?:the|all|all the) (?:\S+ )?(?:tests?|checks?|build)(?: (?:pass|passes|passed|are done|is done|are green|is green))?$/u, /^(?:khi|khi nào|chừng nào|lúc nào|sau khi) (?:(?:em|nó|làm|sửa|chạy|chạy thử|thử) )*(?:xong|xong hết|xong rồi)$/u,
+  // "Bản nháp của shop": whose trial place that is.
+  /^của \S+$/u,
   // "So I can see it", "to try it", "cho anh xem", "để anh coi thử".
   /^(?:so(?: that)? |for |để |để cho |cho )(?:i|we|me|us|the team|anh|chị|em|mình|tôi|tui|cô|chú)(?: (?:can|could|may|to|look|see|test|try|check|read|review|have a look|take a look|at|it|them|that|first|now|there|on|my|phone|xem|coi|đọc|kiểm|kiểm tra|duyệt|thử|dùng|biết|trước|cái|đã|lại|với|nhé|nha|đi|sao))*$/u,
   // "With the new title": what is on it, not where it goes.
   /^with (?:the|a|an|my|our) (?:\S+ )?(?:titles?|texts?|words?|names?|photos?|pictures?|images?|colou?rs?|prices?|menu|logo|button|frame|header|font)$/u,
   /^to (?:see|try|test|check|review|look at)(?: (?:it|them|that|how|if|looks?|works?|first|there))*$/u,
   // A job of its own: one that cannot be taken back is caught where it is weighed itself.
-  /^(?:(?:i ll|i will|i want to|i d like to|we ll|we will|let me|let us|let s|you|can you|could you|anh|chị|em|mình|để anh|để chị|để em) )?(?:tell|ask|show(?: me| us|$)|get back to me|go on with|move on to the (?:tests?|next)|use the|remove|let me|let us|send me|give me|get me|ping me|call me|say|report|test|try|check|run|look|see|wait|stop|fix|open the|read|review|compare|measure|make sure|make (?:it|them|the \S+(?: \S+)?) (?:\S+er|red|blue|green|black|white|yellow|pink|grey|gray|round|bold)|change|rename|remind me|take a|start|write|add|build|clean|keep|leave|work|continue|finish|báo|nhắn|nói|bảo|gửi (?:anh|chị|em|mình|tôi|tui|cho (?:anh|chị|em|mình|tôi|tui))|chụp|kiểm|thử|chạy|xem|coi|đọc|chờ|đợi|dừng|sửa|đổi|chỉnh|thêm|viết|làm tiếp|mở trang (?:nháp|thử)|test)(?= |$)(?!.* (?:everywhere|live)(?: |$))/u,
+  /^(?:(?:i ll|i will|i want to|i d like to|we ll|we will|let me|let us|let s|you|can you|could you|anh|chị|em|mình|để anh|để chị|để em) )?(?:tell|ask|show(?: me| us|$)|get back to me|go on with|move on to the (?:tests?|next)|use the|remove|let me|let us|send me|give me|get me|ping me|call me|say|report|test|try|check|run|look|see|wait|stop|fix|open the|read|review|compare|measure|make sure|make (?:it|them|the \S+(?: \S+)?) (?:\S+er|red|blue|green|black|white|yellow|pink|grey|gray|round|bold)|change|rename|remind me|take a|start|write|add|build|clean|keep|leave|work|continue|finish|báo|nhắn|nói|bảo|gửi (?:anh|chị|em|mình|tôi|tui|cho (?:anh|chị|em|mình|tôi|tui))|chụp|kiểm|thử|chạy|xem|coi|đọc|chờ|đợi|dừng|sửa|đổi|chỉnh|thêm|viết|làm tiếp|nhờ|kêu|hỏi|mở trang (?:nháp|thử)|test)(?= |$)(?!.* (?:everywhere|live)(?: |$))/u,
   // "And the tests" of "run the checks and the tests", another trial place, and "deploy it there".
   /^(?:(?:the|all|all the|các|mấy) )?(?:tests?|checks?|build|bài thử)$/u, new RegExp(`^(?:(?:đăng|đưa|cả|sang|qua|ra|lên|vào|to|on|in|into|at|for|the|our|a|my|publish|deploy|put|push|it|them|nó) )*(?:${STAGING}|(?:(?:trang|bản|chỗ|máy) )?(?:nháp|thử))$`, 'u'), /^(?:\S+ ){1,4}there$/u,
 ]
