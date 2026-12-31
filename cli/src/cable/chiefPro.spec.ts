@@ -289,6 +289,28 @@ describe('a Pro that says hello', () => {
     expect(pro.opens).toBe(1)
   })
 
+  // Of 45 recordings in a day whose stream was not open yet, 28 came as nothing was said between two (2026-12-31).
+  it('and that of the next one as they are listened to on, with nothing said between', () => {
+    const { desk, plug } = deskOf(), pro = plug()
+    pro.control('talk')
+    pro.pro.begun(); pro.pro.recorded(true)
+    const before = pro.opens
+    pro.pro.listensOn()
+    expect(pro.opens).toBe(before + 1)
+    pro.pro.begun(); pro.pro.recorded(true); pro.pro.heard('Well.', 20)
+    const then = pro.opens
+    desk.end()
+    expect([pro.frames.at(-1), pro.opens]).toEqual([{ t: 'chief.end' }, then + 1])
+    // They tapped: the talk ends behind it, and no microphone opens.
+    pro.pro.begun(); pro.pro.recorded(true); pro.control('last'); pro.pro.heard('Fine.', 20)
+    const shut = pro.opens
+    desk.end()
+    expect(pro.opens).toBe(shut)
+    // Nothing is over that was not begun.
+    desk.end()
+    expect(pro.opens).toBe(shut)
+  })
+
   // Harness ends on purpose (an update, a restart, a quit): each Pro is told at once, and does not open its microphone for nobody for the
   // 15 s it takes to find out by itself (chief-firmware.md, point 4).
   it('Harness ending tells each Pro that Chief is gone, as it closes them', async () => {

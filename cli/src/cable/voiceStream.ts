@@ -8,8 +8,12 @@ import { raisesAny, recordingRate, VoiceSegments, type AgainEnd, type RecordingL
 
 /** The backend's streaming speech socket (backend/src/lib/voiceStreamWs.ts). */
 export const VOICE_STREAM_PATH = '/api/voice-stream-ws'
-/** The upgrade's wait. */
-export const STREAM_OPEN_MS = 3_000
+/** The upgrade's wait, for all that are tried: the sound of so long is sent on as one opens. */
+export const STREAM_OPEN_MS = 6_000
+/** One is open in half a second, and in under one in all of a day's fifty (2026-12-31). Past that it hangs, and another is tried beside it. */
+export const STREAM_BESIDE_MS = 1_000
+/** That other one has so long until a new one takes its place. The first is kept: a line that is only slow gets to its end. */
+export const STREAM_ANEW_MS = 2_000
 /** From the upgrade to `ready`. The backend gives Deepgram 3 s to open and says UPSTREAM_FAILED past them: this only
  *  bounds a backend that says nothing. */
 export const STREAM_READY_MS = 4_000
@@ -101,6 +105,11 @@ export class VoiceStream implements VoiceRecording {
   private queue: Buffer[] = []
   private phase: Phase = 'opening'
   private ws?: WebSocket
+  /** Those that are not open yet, two at most and the oldest first: the first to open is the stream, and the others are let go. */
+  private trying: WebSocket[] = []
+  private beside?: unknown
+  private openedAt = 0
+  private tries = 0
   /** The token the socket was opened with, for the one refresh a 401 earns. */
   private token = ''
   private refreshed = false
@@ -207,7 +216,9 @@ export class VoiceStream implements VoiceRecording {
     this.isVoice = isVoice
     this.endAt = this.now()
     const finished = new Promise<string>((resolve, reject) => { this.waiting = { resolve, reject } })
-    if (this.refusal) this.fail(this.refusal)
+    // Nothing answers, and they are through: the clip waits for no line.
+    if (this.phase === 'opening' && !this.ws && this.endAt - this.openedAt >= STREAM_BESIDE_MS) this.takeOver('open_timeout')
+    else if (this.refusal) this.fail(this.refusal)
     else if (this.batch) this.finishBatch()
     else if (this.short && this.phase === 'live' && !this.confirmed && !this.tentative) {
       this.meter = this.read()
@@ -371,6 +382,9 @@ export class VoiceStream implements VoiceRecording {
   }
 
   private async connect(): Promise<void> {
+    this.openedAt = this.now()
+    this.tries = 0
+    this.triesBeside(STREAM_BESIDE_MS)
     this.opening = this.timer.set(() => { this.opening = undefined; this.takeOver('open_timeout') }, STREAM_OPEN_MS)
     let token: string
     try {
@@ -380,9 +394,26 @@ export class VoiceStream implements VoiceRecording {
     }
     if (this.phase !== 'opening' || this.aborted) return
     this.token = token
+    this.dialOne()
+  }
+
+  private triesBeside(ms: number): void {
+    this.beside = this.timer.set(() => {
+      this.beside = undefined
+      if (this.finishing) return this.takeOver('open_timeout')
+      this.triesBeside(STREAM_ANEW_MS)
+      // Without a token yet there is none to have another beside it.
+      if (!this.trying.length) return
+      this.letGo(this.trying.splice(1))
+      this.dialOne()
+    }, ms)
+  }
+
+  private dialOne(): void {
+    this.tries++
     // Said at the opening, and only with words to name: any other stream is the service's as it always was.
-    const ws = new WebSocket(`${this.dial.url}${this.terms.length ? '&terms=1' : ''}`, [token], { perMessageDeflate: false, maxPayload: MAX_PAYLOAD })
-    this.ws = ws
+    const ws = new WebSocket(`${this.dial.url}${this.terms.length ? '&terms=1' : ''}`, [this.token], { perMessageDeflate: false, maxPayload: MAX_PAYLOAD })
+    this.trying.push(ws)
     let status = 0
     ws.on('unexpected-response', (_request, response) => {
       status = response.statusCode ?? 0
@@ -392,7 +423,9 @@ export class VoiceStream implements VoiceRecording {
     // Every failure ends in `close`, which decides.
     ws.on('error', () => undefined)
     ws.on('open', () => {
-      if (this.ws !== ws) return
+      if (!this.trying.includes(ws)) return
+      this.ws = ws
+      this.trying = this.trying.filter((one) => one !== ws)
       this.clearOpening()
       this.opening = this.timer.set(() => { this.opening = undefined; this.takeOver('ready_timeout') }, STREAM_READY_MS)
     })
@@ -400,9 +433,12 @@ export class VoiceStream implements VoiceRecording {
       if (this.ws === ws && !binary) this.frame(data)
     })
     ws.on('close', () => {
-      if (this.ws !== ws) return
-      this.ws = undefined
-      this.closed(status)
+      const isTried = this.trying.includes(ws)
+      if (this.ws !== ws && !isTried) return
+      if (isTried) this.trying = this.trying.filter((one) => one !== ws)
+      else this.ws = undefined
+      // One that only broke off says nothing of the one beside it.
+      if (status || !this.trying.length) this.closed(status)
     })
   }
 
@@ -602,8 +638,13 @@ export class VoiceStream implements VoiceRecording {
 
   private clearOpening(): void {
     if (this.opening !== undefined) this.timer.clear(this.opening)
-    this.opening = undefined
+    if (this.beside !== undefined) this.timer.clear(this.beside)
+    this.opening = this.beside = undefined
+    this.letGo(this.trying.splice(0))
   }
+
+  /** None is left open that nobody uses. */
+  private letGo(some: WebSocket[]): void { for (const ws of some) ws.terminate() }
 
   private clearFinal(): void {
     if (this.final !== undefined) this.timer.clear(this.final)
@@ -630,7 +671,7 @@ export class VoiceStream implements VoiceRecording {
     const ms = (value: number | undefined) => value === undefined ? '-' : String(Math.round(value))
     const lags = [...this.lags].sort((a, b) => a - b)
     const taken = this.takesTerms === undefined ? '-' : this.takesTerms ? 'yes' : 'no'
-    this.log(`cable: voice stream ${this.terms.length ? `terms=${this.terms.length} taken=${taken} ` : ''}open=${ms(this.openMs)} trip=${ms(this.tripMs)} first=${ms(this.firstMs)} ` +
+    this.log(`cable: voice stream ${this.terms.length ? `terms=${this.terms.length} taken=${taken} ` : ''}${this.tries > 1 ? `tries=${this.tries} ` : ''}open=${ms(this.openMs)} trip=${ms(this.tripMs)} first=${ms(this.firstMs)} ` +
       `lag=${ms(lags[Math.floor(lags.length / 2)])} partials=${this.partials} ` +
       `final=${ms(this.finalMs)} end=${this.end ?? 'error'} kind=${this.kind}`)
     if (this.aheads) this.log(`cable: voice asked ahead · asks=${this.aheads} took=${ms(this.aheadMs)} before=${ms(this.endAt - this.aheadAt)} used=${this.isAheadUsed ? 1 : 0}`)

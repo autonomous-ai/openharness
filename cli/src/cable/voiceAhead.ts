@@ -1,7 +1,7 @@
 /**
  * The stream of the next recording to Chief, open before its microphone is. It takes 0.8 s to open (0.68 to 0.88 in twenty recordings
  * of 2026-12-29), and one short word said in that time was made out late, or by the second transcriber alone. The microphone opens
- * after what Chief says, so that is when one is opened, and as a Pro is plugged in.
+ * after what Chief says, so one is opened as the Pro has all of that, and as they are listened to on with nothing said, and as a Pro is plugged in.
  */
 import type { VoiceRecording } from './voiceSegments.js'
 

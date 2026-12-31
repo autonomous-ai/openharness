@@ -86,7 +86,7 @@ it('and where nobody understood anything, both ways are put to them and none is 
   mind = async (heard) => { await decide(undefined, heard); return '<say>[cheerful] Done.</say>' }
   const back = await say('hm, well, right, the other thing')
   // Or nothing is said, as nobody can follow it.
-  if (back) { expect(back).toMatch(/\?$/); expect(back).toMatch(/leave it|about it\?/i) }
+  if (back) { expect(back).toMatch(/\?$/); expect(back).toMatch(/leave it|about it\?|^I couldn't make that out\. Once more\?$/i) }
   expect(devices.sends).toEqual([])
 })
 

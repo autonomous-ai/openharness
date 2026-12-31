@@ -179,6 +179,7 @@ export function openSays(talk: Talking): Says {
       asking.set(clip.step, { clip, laid, ...(kept && { kept: kept.one, was: kept.was }) })
     }
     talk.stayOn()
+    if (turn && untagged(words.text).trim()) turn.isAnswered = true
     const comes = words.second?.comes, text = comes && clip.text.endsWith(` ${comes}`) ? clip.text.slice(0, -comes.length - 1) : clip.text
     talk.before = words.keeps ? { ...words.keeps, at: talk.now() } : { ...standsOf(heardOf(words)), ...asHeard(text, words.advice), at: talk.now(), step: clip.step }
     if (await taken) return clip.id
@@ -411,9 +412,7 @@ export function openSays(talk: Talking): Says {
       if (turn.spoken || turn.signal.aborted) return
       if (turn.vague === 'much' ? odds === undefined || odds < LIKELY : odds !== undefined && odds < 0) {
         talk.passesOver(turn)
-        turn.spoken = true
-        turn.code.push(`others are about, and it may well be to them (${odds === undefined ? 'no verdict' : odds.toFixed(1)}): nothing is asked back`)
-        return await talk.listenOn()
+        return await talk.leave(turn, { as: 'room', why: `others are about, and it may well be to them (${odds === undefined ? 'no verdict' : odds.toFixed(1)}): nothing is asked back` })
       }
     }
     if (turn.hush !== undefined) return await hushes(turn, [stands.offer, stands.crowd, stands.second, stands.again].some((one) => one !== undefined))
@@ -557,7 +556,7 @@ export function openSays(talk: Talking): Says {
     if (!text.includes('?')) forget(turn, text)
     talk.keep({ ...exchange(turn, behind(text)), ms: talk.now() - turn.since, ...(view && { view: true }), ...(busy && { busy: talk.iso(busy) }), ...(after !== undefined && { hush: true }), ...(told.length && { told }), stands: its }, heardBySession)
     // It was for Chief, and there is nothing to say to it: they are listened to anew.
-    if (!text && !bye && !on) return await talk.listenOn(true)
+    if (!text && !bye && !on) return await talk.leave(turn, { as: turn.wantsNone ? 'heard' : 'nothing', why: 'there is nothing to say to it' })
     const more = { ...(isQuiet && { isLookedAt: true as const }), ...its, from: [turn.step], decision: brought?.id ?? turn.asked?.id, ...(ends && { ends }), ...(quiet !== undefined && { quiet: talk.iso(quiet) }) }
     // A clip that ran dry while the model wrote is over: what comes after it is said by itself.
     // The Pro did not take the first of it: all of it is said, and none of it counts as heard.
