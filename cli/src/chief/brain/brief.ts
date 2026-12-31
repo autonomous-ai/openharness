@@ -23,7 +23,7 @@ import type { Turn } from './deliver.js'
 import { asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, asksWhy, content, doubts, isOrder, isQuestion, leavesIt, plain, wantsMore, type Put, type Tongue, type Advice } from './heard.js'
 import { asSaid } from './lead.js'
 import { mentioned, NAMED, named, namesOf, type Name } from './names.js'
-import { byPlace, inOrderOf, justOf, pointedAt, mayName, saysWhom } from './saidWhom.js'
+import { byPlace, inOrderOf, justOf, whomTheyMean, mayName, saysWhom } from './saidWhom.js'
 import { changeOf, givesIt, slipOf } from './slip.js'
 import type { Notes } from './notes.js'
 import { isBehind, type Behind } from './speech.js'
@@ -483,7 +483,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       const spoken = byPlace(turn.heard) ? inOrderOf(agents, { before: turn.before, talk: turn.talk ?? [] }) : []
       const just = /(?:^| )(?:tell|ask|remind) (?:it|them|that one)(?= )/u.test(plain(turn.heard)) ? justOf(agents, { heard: turn.heard, before: turn.before, talk: turn.talk ?? [] }) : undefined, one = agents.find(({ id }) => id === just)
       if (one) text += `"It" and "them" are ${nameOf(one.id)}, the one that was just spoken of: do not ask which.\n`
-      const are = pointedAt(agents, { heard: turn.heard, before: turn.before, talk: turn.talk ?? [] }), isOpen_ = are.agents.length > are.n
+      const are = whomTheyMean(agents, { heard: turn.heard, before: turn.before, talk: turn.talk ?? [] }), isOpen_ = are.agents.length > are.n
       // Of three it went to the one that the model picked: "do not ask" is only for what can be one alone.
       if (spoken.length > 1) text += `The agents that this talk was about, in the order they came up: ${spoken.map(nameOf).join(', ')}. ${spoken.length === 2 && !isOpen_ ? '"The first one", "the other one" and "the two" are said of these, unless their words are about a question or its options: say which by its name, and do not ask.' : '"The first one" and "the last one" go by that order: say which by its name. Where "the other one", "the two" or "both" may be more than one of these, ask which, with their names, and pick none.'}\n`
       // Its own pick is in nothing the model reads until they ask for it.

@@ -236,7 +236,7 @@ function togetherIn(agents: ChiefAgent[], told: string): string[] {
 }
 /** Whom "the other one", "the two" and "both" are of those just spoken of. [n]: how many they want. Where [agents] are more than that only they can say which; as many: it is these and no other. None: it says
  *  nothing of the kind, or nobody was spoken of. [who]: whom it is for in their own words, as the model copied them. */
-export function pointedAt(agents: ChiefAgent[], { heard, earlier, before = '', talk = [], who }: Pick<Picked, 'heard' | 'earlier' | 'before' | 'talk' | 'who'>): { agents: string[]; n: number } {
+export function whomTheyMean(agents: ChiefAgent[], { heard, earlier, before = '', talk = [], who }: Pick<Picked, 'heard' | 'earlier' | 'before' | 'talk' | 'who'>): { agents: string[]; n: number } {
   const said = plain(heard), none = { agents: [], n: 0 }, runs = new Set(agents.filter(({ state }) => state !== 'gone' && state !== 'stopped').map(({ id }) => id)), picked = { heard, before, talk }
   const { named, not } = namesIn(agents, heard), running = (ids: string[]): string[] => ids.filter((id) => runs.has(id))
   if (earlier !== undefined) {

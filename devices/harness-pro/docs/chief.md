@@ -1049,7 +1049,7 @@ Chief to devices:
 - **Whom an order is for is the model's alone to tell** (`brain/saidWhom.ts`), as they call an agent whatever they like. Code holds the border. "It" is one agent, however many the model
   calls. "Them" and "both" are those just spoken of: the two that they named last, else those that Chief told of, and of one that has written nothing Chief has no news, so that counts for
   nobody. "The first two", "the last one", "the other one", "hai đứa đầu" are those who stand there in what was said last of several, and "the other one" is whom they did not speak of last. Where that,
-  or "both", fits more of them, it goes to nobody, whichever the model picks: "Which one, Site, Shop or Docs?" (`pointedAt`). Where Chief's
+  or "both", fits more of them, it goes to nobody, whichever the model picks: "Which one, Site, Shop or Docs?" (`whomTheyMean`). Where Chief's
   own words left only two, or only one, it is for these and no other. "Both." to that question asks which two, and "All of them." are those it named. Of an order that went in part,
   the part for one who got nothing waits with Chief's question about whom that is (`rest`): "Sent to Site! The other one is Shop, right?" "Yes." sends it to Shop, and Site gets nothing twice.
   A yes to a question with names in it is for these, whatever they had called them before. Where Chief asks only for whom ("Did you mean Site and Docs?"), that yes sends what they had ordered. Another gets nothing, and the model hears whom they mean. With nobody just spoken of, "both" lacks which two, and "them" is asked once: "All eight?", or, of one that the model picked, "Who should I tell?". Words that say all of them
