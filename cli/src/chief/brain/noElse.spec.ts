@@ -78,7 +78,7 @@ it.each(each([
   await say(heard)
   expect(went()).toHaveLength(1)
 })
-it.each([[PAY, 'No, tomorrow.', 'Yes.'], [POST, 'No, to the regulars.', 'Yes.'], [TRẢ, 'Không, mai.', 'Ừ.'], [BACKUP, 'No, until Friday.', 'Yes.'], [PAY, 'No 60.', 'Yes.'], [PAY, 'No I said 60.', 'Yes.'], [BACKUP, 'No, turn it off tomorrow.', 'Yes.']] as Array<[[string, string[]], string, string]>)('and so is what the reader of answers takes for the no: %s "%s"', async ([spoken, options], heard, yes) => {
+it.each([[PAY, 'No, tomorrow.', 'Yes.'], [POST, 'No, to the regulars.', 'Yes.'], [TRẢ, 'Không, mai.', 'Ừ.'], [BACKUP, 'No, until Friday.', 'Yes.'], [PAY, 'No 60.', 'Yes.'], [PAY, 'No, through PayPal.', 'Yes.'], [PAY, 'No, store credit.', 'Yes.'], [PAY, 'No I said 60.', 'Yes.'], [BACKUP, 'No, turn it off tomorrow.', 'Yes.']] as Array<[[string, string[]], string, string]>)('and so is what the reader of answers takes for the no: %s "%s"', async ([spoken, options], heard, yes) => {
   const id = await reads(spoken, options); picks = 1
   expect(await say(heard)).toMatch(/\?$/)
   expect(went()).toEqual([])
