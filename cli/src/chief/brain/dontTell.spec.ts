@@ -173,6 +173,17 @@ describe('where the reader of answers was late to an offer', () => {
     expect(sent().length).toBe(goes)
   })
 })
+describe('a yes with more, of which nobody can tell whether it is to be told', () => {
+  it('has the offer asked once more, and a plain yes to that sends it', async () => {
+    settles = () => 'later'
+    expect(await say('Tell Attic to print the poster.')).toBe('Tell Attic now?')
+    settles = () => 'unsure'; reading = { options: [1, 0], ways }
+    expect(await say('In blue would be good. Keep it to yourself for now.')).toBe('Tell Attic now?')
+    expect(sent()).toEqual([])
+    await say('Yes.')
+    expect(sent().join()).toContain('rint the poster')
+  })
+})
 describe('a yes or a no that ends as a question', () => {
   it.each([['No?', 1, 'No.', 'No, wait'], ['Yes?', 0, 'Yes.', 'Yes, open it'], ['Okay?', 0, 'Yes.', 'Yes, open it'], ['Nope?', 1, 'No.', 'No, wait']] as const)('"%s" is asked back, whatever the reader makes of it, and goes once it is said', async (words, is, then, goes) => {
     const question = 'Open the sale tonight?', options = ['Yes, open it', 'No, wait']

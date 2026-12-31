@@ -720,7 +720,8 @@ export function openByCode(talk: Talking): ByCode {
       // A no to an offer sends nothing anyway, and a plain no or wait to a question is its answer (deliver.ts).
       if ((how === 'hold' || how === 'later') && (it.own ? said?.is !== 1 && said?.is !== 'over' : said?.is === 'own' || said?.asks || talk.delivery.speaksOfTelling(turn, asked!))) return did('they do not want it told now: nothing is sent, and it stays open', () => talk.finish(turn, notToldSaid(to.map(talk.nameOf), talk.tongue), {}))
       // Nobody can tell, and they speak of the telling: what was offered is asked once more.
-      if (it.own && how === 'unsure' && said?.is !== 1) turn.toldNow = said?.is === 0 && !said.asks ? 'send' : 'open'
+      if (it.own && how === 'unsure' && said?.is === 0) said.asks = true
+      else if (it.own && how === 'unsure' && said?.is !== 1) turn.toldNow = 'open'
       else if (how !== 'unsure') turn.toldNow = how
     }
     // Only named to them so far, and answered at once: it was not before them until it was read back whole. Now it is.
