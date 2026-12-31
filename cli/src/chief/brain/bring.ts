@@ -4,7 +4,7 @@
  */
 import { sawOf } from '../shared/saw.js'
 import type { ChiefAgent, ChiefMessage, Decision, Reader } from '../types.js'
-import { alike, checkOpen, invented, isIdea, isOpen, SPOKEN_CHARS, terms, unspeakable, words, type OpenInput, yesAndNo } from './check.js'
+import { alike, checkOpen, FACTS, invented, isIdea, isOpen, SPOKEN_CHARS, terms, unspeakable, words, type OpenInput, yesAndNo } from './check.js'
 import type { Decisions } from './decisions.js'
 import { flat } from './describe.js'
 import type { Answer } from './look.js'
@@ -168,8 +168,9 @@ export function wordings({ name, answers: looks, numbers, theirs, tongue, screen
       by, kind: a.kind, question: a.question || a.asks || spoken, options, spoken, pick: Math.max(0, at(a.pick)), ...takes,
       isPrivate: would.some((look) => look.isPrivate !== false),
       // Another look that would take the same way has a reason for it as good.
-      why: reasonOf([a, ...best.filter((b) => b !== a && alike(b.options[b.pick] ?? '', a.options[a.pick] ?? '') >= SAME)].map((b) => b.pick_why), 'pick', tongue ?? tongueOf(spoken)),
-      because: reasonOf([a, ...best.filter((b) => b !== a)].map((b) => b.why), a.need, tongue ?? tongueOf(spoken)),
+      // In the language it is asked in: in the one they are thought to write a true one was no reason, and its stock sentence none for the question's.
+      why: reasonOf([a, ...best.filter((b) => b !== a && alike(b.options[b.pick] ?? '', a.options[a.pick] ?? '') >= SAME)].map((b) => b.pick_why), 'pick', tongueOf(spoken)),
+      because: reasonOf([a, ...best.filter((b) => b !== a)].map((b) => b.why), a.need, tongueOf(spoken)),
       facts: [a, ...best.filter((b) => b !== a)].flatMap((b) => b.facts),
       topic: a.topic, topics: best.flatMap((b) => (b !== a && b.topic) || []), tone: toneOf(a), due: [a, ...best].map((b) => b.due).find(Boolean) ?? '',
     }
@@ -251,7 +252,7 @@ async function openIt(seen: Seen, desk: Desk): Promise<Brought> {
         code.push(by)
         if (screen && screen.length > 1) code.push('Its options are those open on the screen, word for word: no other can be chosen there.')
         const kept = checked.decision.facts
-        for (const fact of words.facts) if (!kept.some((f) => f === fact || alike(f, fact) >= SAME)) code.push(`Left out, as no message says it: "${fact}"`)
+        for (const fact of words.facts) if (!kept.some((f) => f === fact || alike(f, fact) >= SAME)) code.push(`Left out, as ${kept.length >= FACTS ? `${FACTS} are kept at most` : 'no message says it'}: "${fact}"`)
         for (const id of checked.replaces) {
           decisions.close(id, 'moved_on')
           code.push(`It takes the place of ${id}, which ${name} asked before.`)
