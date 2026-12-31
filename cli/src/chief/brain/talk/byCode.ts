@@ -1032,6 +1032,12 @@ export function openByCode(talk: Talking): ByCode {
     turn.code.push(points === 'last' ? 'they point at what Chief said last: the model is told that, and of no other question' : `they point at ${points.map((one) => `"${asked!.options[one]}"`).join(' and ')}, of which Chief has just spoken: they hear of that, and nothing is chosen`)
     return false
   }
+  /** Their yes to what was asked or offered for one agent, with the name of another behind it (yesForOther). */
+  const forAnother = (turn: Answering): ReturnType<typeof yesForOther> => {
+    const { heard, stands, asked } = turn
+    const isFor = stands.crowd?.agents ?? (stands.offer ? turn.second?.agents ?? [stands.offer.agent] : turn.second?.agents ?? (turn.put?.how === 'back' && asked ? [turn.put.to ?? asked.agent, ...asked.also?.map(({ agent }) => agent) ?? []] : undefined))
+    return isFor && !turn.isWhose && !isShaky(heard, turn.unsure) ? yesForOther((turn.rest || agrees_(heard)) && turn.whole || heard, talk.reader.agents(), isFor, agrees_) : undefined
+  }
   const byCode = async (turn: Answering): Promise<boolean> => {
     // Told that something did not arrive, and asked nothing: "okay" is no order to send it again, and "try again" is. So is a plain yes where nobody knows whether it did.
     const isYesToUnknown = isYes(turn.heard) && SAYS_YES.test(plain(turn.heard)) && !endsAsking(turn.heard) && !isShaky(turn.heard, turn.unsure) && saysUnknown(turn.before)
@@ -1166,7 +1172,8 @@ export function openByCode(talk: Talking): ByCode {
       if (turn.heard !== heard) return await byCode(turn)
       // It is no answer: code answers as if nothing had been asked, and the model knows what was.
       const { stands, second } = turn, isOwn = [stands.offer, stands.crowd, stands.again, second].some((one) => one !== undefined)
-      if (turn.read?.of === heard && typeof turn.read.is !== 'number' && turn.read.is !== 'over' && (isOwn || (asked && turn.read.is === 'else' && !isQuestion(heard)))) {
+      // "Yes, Shop should do it.", to what is for Cleaner, is no answer of a reader's either, and what was offered stays: it is for Shop.
+      if (turn.read?.of === heard && typeof turn.read.is !== 'number' && turn.read.is !== 'over' && !forAnother(turn) && (isOwn || (asked && turn.read.is === 'else' && !isQuestion(heard)))) {
         const were = { asked, stands, second }
         Object.assign(turn, { asked: undefined, second: undefined, stands: { ...stands, offer: undefined, crowd: undefined, again: undefined } })
         const isDone = await byCode(turn)
@@ -1429,13 +1436,23 @@ export function openByCode(talk: Talking): ByCode {
     const manners = heard.replace(NO_LIMIT, ' ').replace(/[\s,.!…–-]+$/u, ''), endsSo = plain(asksIt || turn.before).replace(/ (?:nhé|đúng không|không)$/u, '')
     const isSaidBack = Boolean(itsLimit?.said) && ` ${plain(turn.before)} `.includes(` ${plain(itsLimit!.said)} `), isToThat = isSaidBack && (wasBack || turn.second !== undefined) && ` ${endsSo}`.endsWith(` ${plain(itsLimit!.said)}`)
     const repeated = turn.second && stands.offer?.decision && repeatsLimit(heard, stands.offer.words)
-    // "Yes. Tell Docs.", to what is for Shop: it is read back for Docs, before a full stop makes two of it, and nothing goes to Shop.
-    const isFor_ = stands.crowd?.agents ?? (stands.offer ? turn.second?.agents ?? [stands.offer.agent] : turn.second?.agents ?? (turn.put?.how === 'back' && asked ? [turn.put.to ?? asked.agent, ...asked.also?.map(({ agent }) => agent) ?? []] : undefined))
-    const instead = isFor_ && !turn.isWhose && !isShaky(heard, turn.unsure) ? yesForOther(turn.rest && turn.whole || heard, talk.reader.agents(), isFor_, agrees_) : undefined
-    if (instead) {
-      const words = stands.offer?.words ?? stands.crowd?.message
+    // "Yes. Tell Docs.", to what is for Shop: it is for Docs, before a full stop makes two of it, and nothing goes to Shop. They named who gets it, so it goes at once;
+    // what cannot be taken back is read back for Docs first.
+    const forOther = forAnother(turn)
+    if (forOther) {
+      const instead = forOther.agents, words = stands.offer?.words ?? stands.crowd?.message
       // An answer to a question of that agent's own says nothing to another.
       if (words === undefined || stands.offer?.decision !== undefined) return did('a yes, and the name of another behind it: nothing is sent, and they are asked the same once more', () => talk.finish(turn, questionsIn(turn.before) || turn.before, { ...stands, ...(turn.put && { put: turn.put }), ...(turn.second && { second: turn.second }), ...(asked && { asks: asked.id }) }))
+      if (!turn.second && forOther.isPlain) {
+        const was = { earlier: turn.earlier, isOffered: turn.isOffered, heard: turn.heard, whole: turn.whole }
+        // Nothing but whom it is for is said, so to that one it is a yes alone, and no reader weighs it again.
+        Object.assign(turn, { earlier: words, whole: undefined, heard: talk.tongue === 'vi' ? 'Ừ.' : 'Yes.', ...(instead.length === 1 && { isOffered: true }), ...(stands.offer?.isChiefs && { isChiefs: true, isOwnVoice: talk.isOwnVoice(turn) }) })
+        const given = await talk.delivery.tell(turn, { agents: instead, isById: true, message: words, words: heard, ...(instead.length > 1 && { isSure: true as const }) })
+        Object.assign(turn, { heard: was.heard, whole: was.whole })
+        if (given.ok) return sentThen(turn, 'their yes is for another than it was asked for: it goes to that one', undefined, did)
+        if (turn.asking) return await asks()
+        Object.assign(turn, was)
+      }
       return did('their yes is for another than it was asked for: it is read back for that one, and nothing is sent', () => turn.second ? talk.askSecond(turn, { key: keyOf(instead, words), agents: instead, words })
         : instead.length > 1 ? talk.finish(turn, crowdSaid(instead.length, words, talk.tongue), { crowd: { agents: instead, message: words, words: heard } }) : talk.finish(turn, tellSaid(talk.nameOf(instead[0]!), words, talk.tongue), { offer: { agent: instead[0]!, words } }))
     }

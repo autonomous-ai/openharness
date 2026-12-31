@@ -68,16 +68,20 @@ const AS_WELL = /(?:^| )(?:and|also|too|as well|both|và|cả|cũng|nữa|luôn)
 const OF_ONE = /(?:^| )(?:from|of|by|about|in|at|on|with|like|của|từ|về|ở|trong|như)(?: the)?$/u
 /** What only says that it is to be done, behind whom: "bảo Docs làm đi". */
 const DO_IT = /(?:[\s,]+(?:làm|thay|luôn|đi|nha|nhé|với))+[\s.!…]*$/iu
+/** Behind their yes there is only that those are to have it, or to do it: "tell Docs", "Docs should do it", "để Docs làm đi". One that is only spoken of ("Docs said so", "I'll tell Docs") is asked about. */
+const TO_THEM = /^(?:(?:please|but|and|also|just|mà|thì|nhưng|và) )*(?:(?:tell|ask|have|let|get|to|for|(?:send|give|pass)(?: (?:it|that|this))?(?: on)? to|nhắn|bảo|nói|cho|để|nhờ|kêu|(?:gửi|đưa|giao)(?: cho)?) )?(?:cả )?@(?: (?:and|và|với|,)? ?@)*(?:(?: (?:to|should|can|could|cũng))? (?:do|làm|lo)(?: (?:it|that|this))?| (?:it|that|this))?(?: (?:too|also|as well|instead|please|now|then|both|thay|luôn|đi|nha|nhé|với|nữa|cũng|cả))*$/u
 /**
  * "Yes. Tell Docs.", to what was offered for Shop: a yes, and behind it a name and nothing to do of its own. What was offered is for Docs, then. Behind a full stop the yes
- * had been read by itself, and Shop got it (2026-12-31); the recognizer sets those as it likes. [to]: whom it was for. Undefined where they name no other, or say more of that one.
+ * had been read by itself, and Shop got it (2026-12-31); the recognizer sets those as it likes. [to]: whom it was for. isPlain: nothing else is said, so it can go at once. Undefined where they name no other, or say more of that one.
  */
-export function yesForOther(heard: string, agents: ChiefAgent[], to: readonly string[], agrees: (words: string) => boolean): string[] | undefined {
+export function yesForOther(heard: string, agents: ChiefAgent[], to: readonly string[], agrees: (words: string) => boolean): { agents: string[]; isPlain: boolean } | undefined {
   const [, first = '', then = ''] = /^\s*([^.!?…,]+)[.!…,]+\s+(\S[^]*)$/u.exec(heard) ?? [], behind = afterYes(heard)
   const rest = behind !== heard ? behind : agrees(first) ? then : '', lead = heard.slice(0, heard.length - rest.length)
   if (!rest || isNo(lead) || !(isYes(lead) || agrees(lead)) || isQuestion(rest) || saysNot(rest) || saysThanks(rest)) return undefined
   const all = mentioned(agents, rest).filter(({ score }) => score >= NAMED), named = [...new Set(all.map(({ agent }) => agent.id))]
   // "The ones from Shop." says which, and nobody it is for.
   if (all.some((one) => OF_ONE.test(plain(rest).split(` ${plain(one.heard)}`)[0]!)) || named.every((id) => to.includes(id)) || tellsWhat(rest.replace(DO_IT, ''), all.map((one) => one.heard))) return undefined
-  return AS_WELL.test(plain(rest)) && !(named.length > 1 && !/(?:^| )(?:also|too|as well|cũng|nữa|luôn)(?= |$)/u.test(plain(rest))) ? [...new Set([...to, ...named])] : named
+  const as = plain(rest).replace(/(?<=(?:^| )(?:làm|lo|thay)) luôn(?= |$)/gu, ''), agents_ = AS_WELL.test(as) && !(named.length > 1 && !/(?:^| )(?:also|too|as well|cũng|nữa|luôn)(?= |$)/u.test(as)) ? [...new Set([...to, ...named])] : named
+  const only = all.map((one) => plain(one.heard)).sort((a, b) => b.length - a.length).reduce((left, name) => left.replaceAll(` ${name} `, ' @ '), ` ${plain(rest).replaceAll(' ', '  ')} `).replace(/ +/gu, ' ').trim()
+  return { agents: agents_, isPlain: TO_THEM.test(only) }
 }
