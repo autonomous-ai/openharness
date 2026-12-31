@@ -235,7 +235,7 @@ export class ChiefRelay {
   }
 
   private read(body: string, res: ServerResponse): void {
-    const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }, heard = /They said: "([^]*)"\s*$/.exec(messages.at(-1)!.content)?.[1] ?? '', token = this.reads!(heard)
+    const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }, heard = /They say now: "([^]*)"\s*$/.exec(messages.at(-1)!.content)?.[1] ?? '', token = this.reads!(heard)
     if (token === undefined) { res.writeHead(404).end('{}'); return }
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: token }, logprobs: { content: [{ token, logprob: -0.02, top_logprobs: [{ token, logprob: -0.02 }] }] } }] }))
   }

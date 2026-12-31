@@ -127,6 +127,7 @@ describe('what they answered in old sessions', () => {
     ['it holds a private key', 'use this -----BEGIN KEY----- aGVsbG8='],
     ['Chief decided it for them', 'Open it on Monday. My answer to "Open it now, or on Monday?", given for me by Chief.'],
     ['it was Chief\'s own idea', 'Paint the gate red.\n\nThat is Chief\'s idea, and I said yes to it: "Paint the gate red?"'],
+    ['it was Chief\'s own idea, with what they said to it', 'I said yes to this idea of Chief\'s: "Paint the gate red?"\nI said: "Yes, but only the front."'],
     ['it is only a paste', '<pasted_content id="1a">a long text\nof somebody else</pasted_content>'],
     ['it is only a picture', '[Image #1]'],
     ['it is too long for an answer', 'so many words '.repeat(120)],

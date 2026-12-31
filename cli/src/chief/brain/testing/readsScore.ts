@@ -19,7 +19,7 @@ async function main(): Promise<void> {
   await Promise.all(Array.from({ length: AT_ONCE }, async () => {
     for (let one = left.shift(); one; one = left.shift()) {
       const since = Date.now(), { d, before, heard } = one
-      readings.set(one, await readsAs({ d, before, heard }, access, new AbortController().signal))
+      readings.set(one, await readsAs({ d, since: before === d.spoken ? [] : [{ who: 'Chief', words: before }], heard }, access, new AbortController().signal))
       took.push(Date.now() - since)
     }
   }))

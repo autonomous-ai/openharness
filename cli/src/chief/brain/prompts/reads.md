@@ -1,4 +1,4 @@
-An agent asked a person something, and Chief, a small talking device on their desk, put that question to them. Then the device heard some words. Tell what those words are to that question. A machine turns the sound into text, and mishears some of it.
+An agent asked a person something, and Chief, a small talking device on their desk, put that question to them. They may have talked about it since. Then the device heard some more words. Tell what those are to that question. A machine turns the sound into text, and mishears some of it.
 
 Write one of these:
 1, 2, 3 and so on: they choose just that way, and change nothing about it. They may name the thing first, or say why, before the choice or behind it.

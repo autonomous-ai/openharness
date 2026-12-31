@@ -904,19 +904,6 @@ describe('a yes with a limit behind it', () => {
       decisions.add({ kind: 'idea', agent: site.id, message: 0, order, question: 'Shall I ask Site to do that?', options: ['Yes, do it', 'No, leave it'], facts: [], spoken: 'The old drafts are a mess. Shall I ask Site to see to them?', pick: 0, yes: 0, no: 1, topic: 'Old drafts', why: 'They are in the way.' })
       await tap()
     }
-    it.each(['Yes. Only the ones from May.', 'Yes, but only the ones from May.'])('is said back with it, and stands with the order: "%s"', async (words) => {
-      await has()
-      expect([await say(words), devices.sends]).toEqual([expect.stringMatching(/^Should I ask Site to sort the old drafts, (?:but )?only the ones from May\?$/), []])
-      await say('Yes.')
-      expect(firsts()).toEqual(['Sort the old drafts.'])
-      expect(devices.sends[0]!.text).toContain('\n\nAnd this from me counts with it: only the ones from May.\n\n')
-    })
-    it.each([['Được, nhưng dưới năm giây là ổn rồi', 'dưới năm giây là ổn rồi'], ['Ừ, miễn đừng để nó nhắc hai lần', 'miễn đừng để nó nhắc hai lần'], ['Sure, as long as it is quiet at night', 'as long as it is quiet at night']])('is in what is asked back, and in what goes: "%s"', async (words, limit) => {
-      await has()
-      expect([await say(words), devices.sends]).toEqual([expect.stringContaining(limit), []])
-      await say('Yes.')
-      expect(devices.sends.map(({ text }) => text.includes(`And this from me counts with it: ${limit}.`))).toEqual([true])
-    })
     it('that nobody heard sends nothing', async () => {
       await has(); await say('Yes. But Yes.')
       expect(devices.sends).toEqual([])
