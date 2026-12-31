@@ -541,14 +541,15 @@ export function openSession(options: SessionOptions): Session {
       failures = 0
       replace()
     } else if (tokens > holds) full = true
-    if (full && !options.midway?.()) replace()
+    if ((full || changed()) && !options.midway?.()) replace()
     next()
   }
 
+  /** A newer program is there. It takes over between two turns: what is asked was written for the conversation that is. */
   const changed = (): boolean => !!claude && claude.file !== options.engine?.file()
   const next = (): void => {
     if (turn || closed || !waiting.length) return
-    if ((full || changed()) && !options.midway?.()) replace()
+    if (full && !options.midway?.()) replace()
     const wait = options.waits?.()
     if (wait) return void wait.then(next)
     const asked = waiting.shift()!
@@ -583,6 +584,9 @@ export function openSession(options: SessionOptions): Session {
   const stop = (asked: Turn, why: SessionFailure): void => {
     if (asked.settled) return
     asked.settle(why)
+    // One that never began is held no longer: while the program is fetched, Think asks again and again.
+    const at = waiting.indexOf(asked)
+    if (at >= 0) waiting.splice(at, 1)
     // One that is stopped for what it wrote ends by that.
     if (turn === asked && claude && !asked.strays) interrupt(claude)
   }
