@@ -158,6 +158,50 @@ describe.skipIf(!REAL_CLAUDE)('Their own model builds itself', () => {
     } finally { trainer.close(); await world.close() }
   }, 480_000)
 
+  // Nobody turns it on. For a day there was a word in the settings for that, and whoever had said no, or was never asked, learned nothing.
+  const OLD = process.env.CHIEF_OLD_BUILD
+  it.each([['a brand-new account', undefined], ...(OLD ? [['an update, where it was on', true], ['an update, where it was off', false], ['an update, where nobody had been asked', null]] : [])] as Array<[string, boolean | null | undefined]>)('for everybody, with not a word about it: %s', async (_, before) => {
+    const isNew = before === undefined, world = await ChiefWorld.start(isNew ? { isNew: true, mode: null } : { mode: 'advice', build: OLD! }), story = new StoryMind(), trainer = new ChiefTrainer(), shown: string[] = []
+    const chief = (): string => world.log.split('\n').filter((line) => /\[chief\]|past|train/i.test(line)).slice(-25).join('\n')
+    onTestFailed(() => { console.log(`---- nights ${trainer.nights.length}, read ${past(world).length}\n${chief()}`) })
+    try {
+      reads(world, story, shown)
+      world.relay.trainer = trainer
+      trainer.nightMs = 1_500
+      trainer.picks = () => ({ option: 'Pine', sure: 0.8 })
+      const here = new Shelf(world.daemon, Date.now() - 40 * DAY), site = await world.agent('site')
+      here.claude(1, range(1, 40), 1); here.codex(2, range(41, 80), 5); here.claude(3, range(81, 120), 9)
+      if (!isNew) {
+        const folder = chiefFolder(world.desk.machineId, world.daemon.dataDir)!
+        if (before !== null) new Book(folder).write('settings', { history: before })
+        await world.plug()
+        world.pro.setQuiet(true)
+        if (before) await until('it to learn before the update', () => trainer.nights.length || null, 120_000, 100)
+        else { await sleep(12_000); expect([past(world).length, trainer.nights.length], 'it learned before the update').toEqual([0, 0]) }
+        await world.unplug(world.pro)
+        await world.daemon.stop()
+        world.daemon['options'].scriptPath = process.env.E2E_BUNDLE_PATH!
+        await world.daemon.start()
+        await world.reconnect()
+      }
+      const from = world.log.length
+      await world.plug()
+      if (!isNew) world.pro.setQuiet(true)
+      await until('all of it to be read', () => past(world).length >= 120 || null, 150_000, 100)
+      await until('it to learn', () => trainer.nights.length || null, 60_000, 50)
+      await until('its model to be there', () => trainer.isReady(ownKey(world)) || null, 20_000, 50)
+      await sleep(1_000)
+      if (isNew) world.pro.setQuiet(true)
+      expect(past(world)).toHaveLength(120)
+      expect((await pickOf(world, story, site, 1_001)).by).toBe('own')
+      const said = world.pro.heard.map(({ text }) => text)
+      console.log(`${_}: read ${past(world).length}, nights ${trainer.nights.length}, said ${JSON.stringify(said)}`)
+      expect(said.filter((text) => /old sessions|learn|server/i.test(text)), 'said of it').toEqual([])
+      expect(world.log.slice(from).split('\n').filter((line) => /\[chief\].*(?:fail|error|cannot|could not)/i.test(line))).toEqual([])
+      expect(world.pro.broken).toEqual([])
+    } finally { trainer.close(); await world.close() }
+  }, 480_000)
+
   /** Calls of before, on record already, each a day older than the next: [n] of them, and Chief no longer looks back. */
   const onRecord = (daemon: IsolatedDaemon, machineId: string, n: number, now: number): void => {
     const folder = chiefFolder(machineId, daemon.dataDir)!
