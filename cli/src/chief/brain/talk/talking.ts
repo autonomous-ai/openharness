@@ -169,6 +169,8 @@ export interface Answering extends Turn {
   isHome?: true
   /** How loud their voice was, in dB of full scale. */
   loud?: number
+  /** Words were made out of a recording in which nobody speaks by its sound alone. */
+  isSpeechless?: true
   /** Why these words are for somebody else in the room: nothing is said to them, and no model is asked. */
   forRoom?: string
   /** That is a doubt alone: nothing says whom they are for. */
