@@ -13,11 +13,11 @@ static void keep(int theme, int i, int j, uint32_t rgb)
     *to = j & 1 ? (*to & rgb) + (((*to ^ rgb) & 0xFEFEFE) >> 1) : rgb;
 }
 
-// Its place on this glass. The calls of ph.h say it for the Pro's, whose light stands around (360, 356).
-static struct { int x, y; } place = {233, 233};
+// Its place on this glass, from the middle of the one that ph.h is built for: the trial's is the Pro's.
+static struct { int x, y; } place = {233, 229};
 static void show(ht_scene_t *s, int x, int y, int side, unsigned on_key, unsigned revision)
 {
     (void)s; (void)side; (void)on_key; (void)revision;
-    place.x = x - 360 + 233;
-    place.y = y - 356 + 233;
+    place.x = x - POD_W / 2 + 233;
+    place.y = y - POD_W / 2 + 233;
 }

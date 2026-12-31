@@ -29,7 +29,7 @@ static void near(const char *name, uint32_t now, const uint16_t *pro)
 {
     double square = 0, mean[3] = {0};
     const round_light_box_t at = round_light_box();
-    assert(at.x == (GLASS - SIDE) / 2 && at.y == (GLASS - SIDE) / 2 && at.w == SIDE && at.h == SIDE);
+    assert(at.x == (GLASS - SIDE) / 2 && at.y == (GLASS - SIDE) / 2 - 4 && at.w == SIDE && at.h == SIDE);
     draw(glass, 24);
     for (int y = 0; y < SIDE; y++) for (int x = 0; x < SIDE; x++) {
         int a[3], b[3];

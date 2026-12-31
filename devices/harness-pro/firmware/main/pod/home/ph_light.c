@@ -85,7 +85,7 @@ static void light(ht_scene_t *s, int x, int y, unsigned on_key, int theme, uint3
 
 void ph_light(ht_scene_t *s, uint32_t now, ph_motion_t motion, int energy, int open)
 {
-    light(s,360,356,0,PH_DIM,now,motion,energy,open);
+    light(s,POD_W/2,POD_W/2-4,0,PH_DIM,now,motion,energy,open);
 }
 
 void ph_line_light(ht_scene_t *s, int x, int y, unsigned on_key, uint32_t now, ph_motion_t motion, int energy)
@@ -97,7 +97,7 @@ void ph_line_light(ht_scene_t *s, int x, int y, unsigned on_key, uint32_t now, p
 void ph_sent_light(ht_scene_t *s, uint32_t now, uint32_t age)
 {
     const float t=age<CHIEF_SENT_HOLD_MS ? 0 : (age-CHIEF_SENT_HOLD_MS)/(float)(CHIEF_SENT_MS-CHIEF_SENT_HOLD_MS);
-    light(s,360,356-(int)(560*t*t),0,PH_GREEN,now,PH_LIGHT_IDLE,0,0);
+    light(s,POD_W/2,POD_W/2-4-(int)(560*t*t),0,PH_GREEN,now,PH_LIGHT_IDLE,0,0);
 }
 
 // Then it is there again, out of the dark: in one picture it would jump out.
@@ -117,7 +117,7 @@ int ph_no(uint32_t age)
 
 void ph_off_light(ht_scene_t *s, uint32_t now, uint32_t age)   // nobody is there: grey and still
 {
-    light(s,360+ph_no(age),356,0,PH_OFF,now,PH_LIGHT_IDLE,0,0);
+    light(s,POD_W/2+ph_no(age),POD_W/2-4,0,PH_OFF,now,PH_LIGHT_IDLE,0,0);
 }
 
 // The rim's radius at a shift of 0. The large picture has room around it, for a ring that a voice drives out and its glow.
