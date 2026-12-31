@@ -77,9 +77,12 @@ export function shorter(spoken: string): string {
  * question they answer may have options that begin so: "tonight, or after the sale?" has none.
  */
 export function answers(options: string[], spoken: string): string[] {
-  const bare = namesTwoWays(spoken) ? options.map((o) => o.replace(/^(?:yes|no)\s*[,:–-]\s*(?=\S)/i, '')).map((o) => o.charAt(0).toUpperCase() + o.slice(1)) : options
+  // By the question alone: a name with a mark on it makes no English one Vietnamese.
+  const isVi = tongueOf(questionOf(spoken) || spoken) === 'vi'
+  const bare = namesTwoWays(spoken) ? options.map((o) => o.replace(/^(?:yes|no|có|không)\s*[,:–-]\s*(?=\S)/iu, '')).map((o) => o.charAt(0).toUpperCase() + o.slice(1))
+    : isVi ? options.map((o) => o.replace(/^(?:yes|no)(?=\s*(?:[,:–-]|$))/i, (word) => (word.toLowerCase() === 'yes' ? 'Có' : 'Không'))) : options
   const kept = [...new Map(bare.map((o) => [o.toLowerCase(), o])).values()].slice(0, 4)
-  return kept.length < 2 ? ['Yes', 'No'] : kept
+  return kept.length < 2 ? (isVi ? ['Có', 'Không'] : ['Yes', 'No']) : kept
 }
 
 /**
@@ -126,15 +129,34 @@ function allWays({ question, topic, need, options }: Answer, spoken: string, { t
   return [...(isAsked ? [asks, `${about}${asks}`] : []), `${about}${both}`].map((said) => `${before}${said}`).find((said) => keeps(said) && !unspeakable(said) && !stiff(said, { options, theirs, tongue, topic }))
 }
 
+const ITEM = /^\s*(?:[-*•–]|\(?(?:\d|[a-d])[.)])\s+(?=\S)/i
+/** The ways that the agent names in [wrote], each by the words that no other has: those with an "or" between them in its last question, or else those of a list right beside it. */
+function waysIn(wrote: string): string[][] {
+  const lines = wrote.split('\n').filter((line) => line.trim()), at = lines.findLastIndex((line) => !ITEM.test(line) && line.includes('?')), asks = sentences(lines[at] ?? '').findLast((one) => one.endsWith('?')) ?? ''
+  // What stands before "shall I" is none of them: "The plan is drawn but for the tent, shall I put it on the hill or by the lake?"
+  const put = /\s(?:or|hay|hoặc)\s/iu.test(asks) ? asks.replace(/^.*[,;:]\s+(?=(?:shall|should|do|does|will|would|can|could|may|is|are)\s)/iu, '').split(/\s*,\s*(?:(?:or|hay|hoặc)\s+)?|\s+(?:or|hay|hoặc)\s+/iu) : []
+  let from = at, to = at + 1
+  while (from > 0 && ITEM.test(lines[from - 1]!)) from--
+  while (to < lines.length && ITEM.test(lines[to]!)) to++
+  const list = at < 0 ? [] : from < at ? lines.slice(from, at) : lines.slice(at + 1, to)
+  const all = [put, list.map((line) => line.replace(ITEM, ''))].map((some) => some.map(content).filter((words) => words.length)).find((some) => some.length > 1 && some.length <= 4) ?? []
+  return all.map((words, n) => words.filter((word) => !all.some((other, at) => at !== n && other.includes(word))))
+}
+/** How many of [ways] are not among [options], or are more than there were: "On the hill" and "By the lake" were left of three (2026-12-31). */
+function amiss(options: string[], ways: string[][]): number {
+  const own = options.map(content), lost = ways.filter((words) => words.length && !own.some((option) => option.some((word) => words.includes(word)))).length
+  return lost || (ways.length ? Math.abs(options.length - ways.length) : 0)
+}
+
 /** The looks' words for it, the best first: what a person would say so, then what a yes answers, then what the others would
  *  say too. With none a person would say, the shortest, until it is said better. */
 export function wordings({ name, answers: looks, numbers, theirs, tongue, screen = [], wrote }: Pick<Seen, 'name' | 'answers' | 'numbers' | 'theirs' | 'tongue'> & { screen?: string[]; wrote?: string }): Array<Omit<OpenInput, 'agent' | 'message'> & { by: string }> {
   const would = looks.filter((a) => a.bring)
   const near = new Map(would.map((a) => [a, would.reduce((sum, b) => sum + (a === b ? 0 : alike(choice(a), choice(b))), 0)]))
   const rank = (a: Answer) => (unspeakable(a.spoken) ? 2 : stiff(a.spoken, { options: a.options, theirs, tongue, topic: a.topic }) ? 1 : 0)
-  const most = Math.max(...near.values())
+  const most = Math.max(...near.values()), ways = waysIn(wrote ?? '')
   /** What sets [a] apart from the best, in the order it counts: another choice than the others see is worse than a longer way to say it. */
-  const faults = (a: Answer) => [rank(a), ...(rank(a) === 0 ? [Number(near.get(a)! < most / 2), Number(!!needsWays(a.spoken, a.options)), -near.get(a)!] : [Number(!!tongue && wrongTongue(a.spoken, tongue)), Number(!a.spoken.replace(questionOf(a.spoken), '').trim())]), a.spoken.length]
+  const faults = (a: Answer) => [rank(a), ...(rank(a) === 0 ? [Number(near.get(a)! < most / 2), Number(!!needsWays(a.spoken, a.options)), -near.get(a)!, amiss(a.options, ways)] : [Number(!!tongue && wrongTongue(a.spoken, tongue)), Number(!a.spoken.replace(questionOf(a.spoken), '').trim()), amiss(a.options, ways)]), a.spoken.length]
   const best = would.toSorted((a, b) => { const [x, y] = [faults(a), faults(b)]; return x.map((n, i) => n - (y[i] ?? 0)).find((n) => n !== 0) ?? 0 })
   const waits = waitsOnlySaid(name)
   const look = (a: Answer) => `look ${numbers?.[looks.indexOf(a)] ?? looks.indexOf(a) + 1}`
@@ -228,9 +250,10 @@ async function openIt(seen: Seen, desk: Desk): Promise<Brought> {
   const despite = new Set<string>(), beside = new Set<string>()
   const read = seen.upTo?.n ?? message
   const shown = await shownIn(reader, agent, message), screen = shown?.options
-  // Its message is read once more only where a look has two ways and no "or" between them.
-  const namesOne = (a: Answer): boolean => a.bring && a.options.length > 1 && !a.options.some((option) => YES_OR_NO.test(option)) && !namesTwoWays(a.spoken) && !namesTwoWays(a.question)
-  const wrote = seen.answers.some(namesOne) ? (await reader.read(agent.id, { before: message + 1, limit: 1 })).find((m) => m.n === message)?.text : undefined
+  // Its message is read once more only where a look has two ways and no "or" between them, or one has more of them than another.
+  const hasWays = (a: Answer): boolean => a.bring && a.options.length > 1 && !a.options.some((option) => YES_OR_NO.test(option))
+  const namesOne = (a: Answer): boolean => hasWays(a) && !namesTwoWays(a.spoken) && !namesTwoWays(a.question), isUneven = new Set(seen.answers.filter(hasWays).map((a) => a.options.length)).size > 1
+  const wrote = isUneven || seen.answers.some(namesOne) ? (await reader.read(agent.id, { before: message + 1, limit: 1 })).find((m) => m.n === message)?.text : undefined
   for (const [i, a] of seen.answers.entries()) {
     const why = a.bring && unspeakable(a.spoken)
     if (why) code.push(`The words of look ${seen.numbers?.[i] ?? i + 1} cannot be said aloud: ${why}`)
