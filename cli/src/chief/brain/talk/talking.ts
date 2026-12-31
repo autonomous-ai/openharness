@@ -123,8 +123,6 @@ export interface Answering extends Turn {
   stands: Stands
   /** What code said while nothing else was. It is in the clip, and no part of the answer. */
   held?: string
-  /** That is "I'm passing that on." alone, for a word of theirs that is on its way. */
-  isGot?: true
   /** What Chief had offered to tell an agent, and they said no to in the same breath as this. */
   refused?: Stands['offer']
   /** They are being asked what a second reader was not sure of. */

@@ -125,9 +125,9 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    something says that it is somebody else's: a voice clearly quieter than those that talk with Chief, another person's name, a sign of the room in the words, or
    somebody else heard before in this talk by a voice not known to be as near. With no judge in time, or one that is not sure, they hear one short question back, once in a row.
    So two people who talk to each other hear at most that. This loosens hearing and reading only: what an order takes before it goes is as it was.
-   While something of theirs is talked over, nothing of another agent's stands on the end of an answer (`isDone` in `brain/talk/says.ts`): what Chief came for
-   comes once an order of theirs went, or they take note of what they heard, or thank for it; and where they fall silent instead, in a talk of its own, ten minutes after
-   Chief last began one at the earliest. What is urgent, or a warning, comes behind the first answer. "And the other one?" is then of what was spoken of (`isOfAnswer` in `brain/talk/byList.ts`).
+   While something of theirs is talked over, nothing of another agent's stands on the end of an answer or an order, however urgent it is (`isDone` in `brain/talk/says.ts`): what
+   Chief came for comes once they decided what they were asked, take note of what they heard, thank for it, or ask what waits; and where they fall silent instead, in a talk of its own, ten minutes
+   after Chief last began one at the earliest, or a minute after this one where it is urgent. Only that an agent goes against their own word comes behind the first answer. "And the other one?" is then of what was spoken of (`isOfAnswer` in `brain/talk/byList.ts`).
    Words that only point ("Why that one?", "And the other one?", "Why?") are of what Chief said last (`brain/thatOne.ts`), never of another question that waits or of
    an older choice. Asked how an agent's question stands, Chief tells it with all there is to choose: from then on that one is before them. Of two
    that were just named it asks which is meant, by their names, and what they name then is only what they meant: they hear of it, and nothing is chosen. "Why?" behind an order that
@@ -972,8 +972,8 @@ Chief to devices:
 - **The clock of a turn** runs from their last word, and a slow model is never stopped for being slow: asked again it stands at
   the end of the same line. Nothing said by the fourth second: a few words by code ("I'm checking that for you."), as the first piece of the
   answer's clip, so no microphone opens in between, and only where the words were surely for Chief. An agent takes about three
-  seconds to take their word: a send that is not over in a quarter of one is told by "I'm passing that on." at once, by "Your message is on its way."
-  at the fourth second, and by what came of it, all in one clip. By the tenth, what code
+  seconds to take their word: a send that is not over in a quarter of one is told by "I'm passing that on." at once, and by what came of it, in one clip,
+  and by nothing in between, however long that takes: one order had been told three times. By the tenth, what code
   knows of the agent they ask about, or, where the model has looked, that nobody has said it and whom it could ask. No look after the eighth, and two at most
   (`read_agent`, `search`): asked for the token limit it once searched 45 times and never answered. What it tries to
   send and is refused four times is over as well: the model is stopped at its next tool, and asks them. At the twenty-fifth second it is

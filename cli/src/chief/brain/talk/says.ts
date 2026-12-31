@@ -497,8 +497,9 @@ export function openSays(talk: Talking): Says {
     if (for_) busy ??= putOffBefore(turn.whole ?? turn.heard, talk.now())
     const came = for_ && !stands.opens && !ends && !busy ? talk.openOf(for_) : [], cameFor = came.map((d) => d.id)
     // Not while Chief asks something else first. Nor is what they asked for cut for its sake: it comes after their next word.
-    // Nor on the end of an answer: they are at something, and may go on with it. It comes once an order of theirs went, or they take note of what they heard, or thank for it; what is urgent at once.
-    const isDone = said_ === '' || isBareNoted(talk.feelings.words(said_)) || saysThanks(turn.whole ?? turn.heard) || turn.sent.some((one) => one.ok) || (came[0] !== undefined && (came[0].warning !== undefined || talk.isUrgent(came[0])))
+    // Nor on the end of an answer, or of an order: they are at something, and may go on with it, however urgent this is. It comes once they decided what they were asked, take note of what
+    // they heard, or thank for it. Only that an agent goes against their own word cannot wait for that.
+    const isDone = isDecided || came[0]?.warning !== undefined || (!turn.sent.some((one) => one.ok) && (said_ === '' || isBareNoted(talk.feelings.words(said_)) || saysThanks(turn.whole ?? turn.heard)))
     const isTurn = came.length > 0 && isDone && !said_.includes('?') && [saidIn(turn), became, said_, came[0]!.spoken].join(' ').length <= MOST_LETTERS
     if (isTurn) talk.queue = [...talk.queue, ...cameFor.filter((id) => !talk.queue.includes(id))]
     else if (came.length) stands.cameFor = cameFor
@@ -588,16 +589,14 @@ export function openSays(talk: Talking): Says {
   /** An agent takes three seconds to take their word (the middle of 2026-12-29, 1.1 to 6.8): they hear at once that Chief has it. */
   const got = (turn: Answering): void => {
     if (turn.spoken || turn.clip || turn.signal.aborted || !turn.underway) return
-    turn.isGot = true
     early(turn, GOT[talk.tongue][talk.moments++ % GOT[talk.tongue].length]!, 'their word goes to the agent: they hear at once that Chief has it')
   }
-  /** Nothing was said yet, or no more than "I'm passing that on.": a few words by code. */
+  /** Nothing was said yet: a few words by code. One line is enough while their word goes: they had heard of one order three times (2026-12-31). */
   const hold = (turn: Answering, isLast = false): void => {
     // What may be for somebody else in the room gets no word before the model has said that it is for Chief.
     if (turn.spoken || turn.signal.aborted || (!turn.isOurs && !turn.isMine && !turn.underway)) return
-    if (turn.clip && !(turn.isGot && turn.underway && turn.clip.text === turn.held)) return
+    if (turn.clip) return
     if (turn.isWriting && !turn.underway && !isLast) return void turn.release.push(clearing(setTimeout(() => hold(turn, true), WRITING_MS)))
-    turn.isGot = undefined
     if (turn.underway && !turn.judged?.size) return early(turn, SAID.underway[talk.tongue], 'it is on its way to the agent: they are told that')
     const ways = MOMENTS[talk.tongue][turn.acting || turn.maybe ? 'told' : 'asked']
     early(turn, ways[talk.moments++ % ways.length]!, 'nothing to say yet: they hear that it takes a moment, and the answer comes in the same clip')
@@ -615,7 +614,7 @@ export function openSays(talk: Talking): Says {
     await Promise.allSettled(turn.done.values())
     turn.over.abort()
     const isShut = isShutSince(turn), again = missed(turn), became = [outcome(turn), again.length ? SAID.again[talk.tongue] : ''].filter(Boolean).join(' '), its = standsOf({ again: again.length && !isShut ? again : undefined })
-    talk.keep({ ...exchange(turn, talk.feelings.words([SAID.underway[talk.tongue], became].filter(Boolean).join(' '))), stands: its }, !turn.signal.aborted)
+    talk.keep({ ...exchange(turn, talk.feelings.words([turn.held ?? SAID.underway[talk.tongue], became].filter(Boolean).join(' '))), stands: its }, !turn.signal.aborted)
     // It is quiet by now: that it got there is seen on the screen, and what did not is asked once Chief may speak.
     if (isShut) keepsMissed(turn)
     else if (became && !turn.signal.aborted && !talk.closed) await speak({ text: became, ...its, from: [turn.step] })

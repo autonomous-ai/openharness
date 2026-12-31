@@ -1880,7 +1880,7 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
     expect(talk.turn()!.isLate).toBe(true)
   })
 
-  it('says that their word is on its way when an agent is slow to take it, and what came of it (it was sent twice)', async () => {
+  it('says once that their word goes when an agent is slow to take it, and what came of it (it was sent twice)', async () => {
     let landed = (_: { ok: boolean; reason?: string }): void => {}
     devices.taking = () => new Promise((done) => { landed = done })
     const beta = open(site, 'Open the beta to the testers tonight?', { options: ['Yes', 'Keep it closed'] })
@@ -1888,7 +1888,7 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
     await pass(10)
     hear('yes')
     await pass(4_100)
-    expect(devices.pieces.at(-1)).toMatchObject({ text: 'Your message is on its way.', more: true })
+    expect(devices.pieces.at(-1)).toMatchObject({ text: expect.stringMatching(/^(?:I'm passing that on|They'll have it in a second|I'll get that to them)\.$/), more: true })
     // Said again meanwhile: once is enough.
     hear('yes')
     await pass(100)
@@ -1906,7 +1906,7 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
     await pass(9_000)
     landed({ ok: false, reason: 'It has stopped.' })
     await pass(10)
-    expect(last()).toMatchObject({ text: expect.stringMatching(/^(?:I'm passing that on|They'll have it in a second|I'll get that to them)\. Your message is on its way\. That did not reach Docs\. It has stopped\. Send it again\?$/), answers: expect.any(String) })
+    expect(last()).toMatchObject({ text: expect.stringMatching(/^(?:I'm passing that on|They'll have it in a second|I'll get that to them)\. That did not reach Docs\. It has stopped\. Send it again\?$/), answers: expect.any(String) })
     // The very same words go again with their yes, and never by themselves.
     devices.taking = async () => ({ ok: true })
     hear('yes')
@@ -1925,7 +1925,7 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
     await pass(10)
     hear('yes')
     await pass(25_100)
-    expect(last()).toMatchObject({ text: expect.stringMatching(/^(?:I'm passing that on|They'll have it in a second|I'll get that to them)\. Your message is on its way\.$/) })
+    expect(last()).toMatchObject({ text: expect.stringMatching(/^(?:I'm passing that on|They'll have it in a second|I'll get that to them)\.$/) })
     await pass(15_000)
     landed({ ok: true })
     await pass(10)
