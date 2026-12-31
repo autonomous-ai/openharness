@@ -53,7 +53,7 @@ import { asksChief, quietWish, takesBack } from '../quiet.js'
 import { takenFor } from '../unlike.js'
 import { loudness, setLoudness, type Loudness } from '../volume.js'
 import { drops, hasTime, holdsBack, passedOn, proposes } from '../words.js'
-import { asksLater, beforeDeadline, laterAt, putsOff, reminderClock, remindsOf, thenSaid, timeIn } from '../when.js'
+import { asksLater, beforeDeadline, isOnlyOf, laterAt, putsOff, reminderClock, remindsAbout, remindsOf, thenSaid, timeIn } from '../when.js'
 import { whoseWork } from '../whose.js'
 import { isOfAnswer } from './byList.js'
 import { BACK_LETTERS, STILL_MS, TABLE_MS, type Talking, type Answering, putsOwn } from './talking.js'
@@ -885,6 +885,8 @@ export function openByCode(talk: Talking): ByCode {
       if (put && asksAsWritten(turn.heard)) return did('they ask for it as its agent wrote it', () => talk.finish(turn, talk.asWritten(put).spoken, { asks: put.id }))
       const time = turn.forRoom || turn.isWhose ? undefined : ofDeadline(turn)
       if (time) return did("they ask how long they have, or who moved that: the time is its agent's, and nothing is put off", () => talk.finish(turn, time.said, turn.asked?.id === time.d.id ? { asks: time.d.id } : {}))
+      // Read as an answer it had put off the one before them, and not the one they named.
+      if (!turn.forRoom && !turn.isWhose && !turn.isGuess && !isShaky(turn.heard, turn.unsure) && await remindedOf(turn, did)) return true
       const is = await answered(turn, did, isOver)
       if (is !== undefined) return is
       // A yes or a no that was read is heard as one.
@@ -2060,6 +2062,22 @@ export function openByCode(talk: Talking): ByCode {
       return did(`for somebody else in the room (${turn.forRoom}): nothing is said, and they are not listened to for longer`, () => talk.leave(turn, { as: 'room' }))
     }
     return false
+  }
+
+  /** "Remind me about Docs's question at six": what waits of the one agent, or on the one thing, that they name, whatever else is before them. They had heard that Chief can't set reminders, and
+   *  "remind me at six" was set (2026-12-31). */
+  const remindedOf = async (turn: Answering, did: (line: string, doing: () => Promise<unknown>) => Promise<true>): Promise<boolean> => {
+    const { heard } = turn, of = remindsAbout(heard), now = talk.now(), at = whenIn(heard, now)
+    if (of === undefined || at === undefined || at <= now) return false
+    const waits = talk.decisions.all().filter((d) => isOpen(d) && !isIdea(d)), named = [...new Set(mentioned(talk.reader.agents(), heard).filter(({ score }) => score >= NAMED).map(({ agent }) => agent.id))]
+    if (named.length > 1) return false
+    const its = named.length ? waits.filter((d) => [d.agent, ...(d.also ?? []).map(({ agent }) => agent)].includes(named[0]!)) : waits, onIt = its.filter((d) => namesThing(of, d.topic ?? d.question))
+    // Of one agent all that waits, where they don't say which.
+    const all = onIt.length ? onIt : named.length ? its : []
+    if (!all.length || (!named.length && all.length > 1)) return false
+    if (!isOnlyOf(of, all.map((d) => [talk.nameOf(d.agent), d.topic ?? '', d.question, d.spoken, ...d.options].join(' ')).join(' '))) return false
+    const rows = talk.waits(), said = all.map((d) => askThen(turn, d, at, 'they said when, and of what', () => offSaid(all.map(({ id }) => id), at, rows, now, talk.tongue)))
+    return did('they want what they named brought again then', () => talk.finish(turn, said.at(-1)!))
   }
 
   /** "Get back to me in five minutes", with nothing before them: what was just put off comes then, else what waits first. To what was just

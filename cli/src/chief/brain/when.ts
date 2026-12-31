@@ -15,6 +15,11 @@ const unit = (word: string): number => (word === 'mốt' ? 1 : word === 'tư' ? 
 const counted = (said: string): string => said
   .replace(new RegExp(`(?<=^| )(?:${TEENS.join('|')})(?= |$)`, 'g'), (word) => String(13 + TEENS.indexOf(word)))
   .replace(new RegExp(`(?<=^| )(${TENS.join('|')})(?: (${ONES.join('|')}))?(?= |$)`, 'g'), (_, tens: string, one?: string) => String(20 + 10 * TENS.indexOf(tens) + (one ? unit(one) : 0)))
+  // "Nine zero five", "nine oh five", "chín giờ không năm": the minutes under ten.
+  .replace(new RegExp(`(?<=(?:^| )(?:\\d{1,2}|${ONES.join('|')}|ten|eleven|twelve) )(?:zero|oh?) (${ONES.join('|')}|[1-9])(?= |$)`, 'g'), (_, one: string) => `0${/\d/.test(one) ? one : unit(one)}`)
+  // "6 giờ 5", "sáu giờ năm chiều": five past six.
+  .replace(new RegExp(`(?<= giờ )(${ONES_VI.join('|')}|[1-9])(?= (?:phút|sáng|trưa|chiều|tối|nhé|nha|nay|mai)(?: |$)|$)`, 'gu'), (_, one: string) => `0${/\d/.test(one) ? one : unit(one)}`)
+  .replace(new RegExp(`(?<= giờ )không (${ONES_VI.join('|')}|[1-9])(?= |$)`, 'gu'), (_, one: string) => `0${/\d/.test(one) ? one : unit(one)}`)
   .replace(new RegExp(`(?<=^| )(?:(${ONES_VI.slice(1).join('|')}) mươi|mười)(?: (mốt|tư|lăm|${ONES_VI.join('|')}))?(?= |$)`, 'gu'), (_, tens?: string, one?: string) => String((tens ? unit(tens) * 10 : 10) + (one ? unit(one) : 0)))
 /** The words of [text], with what is a number in figures: "twenty minutes" and "20 minutes" are one. [is]: what a word is as a number, though it may be none ("năm", "a"). */
 export const figures = (text: string): Array<{ word: string; is?: number }> => counted(plain(text)).split(' ').filter(Boolean).map((word) => ({ word, is: number(word) }))
@@ -96,7 +101,7 @@ export function timeIn(text: string, now: number): number | undefined {
   if (says(said, 'in a couple of hours|vài tiếng nữa|một hai tiếng nữa')) return now + 2 * HOUR
   if (says(said, 'in a few hours')) return now + 3 * HOUR
   if (says(said, 'in a couple of (?:days)|vài (?:ngày|hôm) nữa')) return now + 48 * HOUR
-  const span = says(said, `in (?:about )?${N} (minutes?|mins?|hours?|days?|weeks?)`) ?? says(said, `${N} (phút|tiếng|giờ|ngày|tuần) nữa`) ?? says(said, `sau ${N} (phút|tiếng)`)
+  const span = says(said, `in (?:about )?${N} (minutes?|mins?|hours?|days?|weeks?)`) ?? says(said, `${N} (phút|tiếng|giờ|ngày|tuần) (?:nữa|sau(?! (?:bữa|khi|giờ)))`) ?? says(said, `(?:sau|trong|chờ|đợi|thêm|cho|cho (?:anh|chị|em|tôi|mình|tui)) ${N} (phút|tiếng|giờ(?! (?:\\d|rưỡi|sáng|trưa|chiều|tối|đêm)))`)
   if (span) return now + (number(span[1]) ?? 1) * (/^(?:min|phút)/.test(span[2]) ? MINUTE : /^(?:hour|tiếng|giờ)/.test(span[2]) ? HOUR : /^(?:day|ngày)/.test(span[2]) ? 24 * HOUR : 7 * 24 * HOUR)
   if (says(said, 'in half an hour|nửa tiếng nữa|sau nửa tiếng')) return now + 30 * MINUTE
   if (says(said, 'in a (?:few minutes|moment|minute)|vài phút nữa')) return now + 10 * MINUTE
@@ -113,7 +118,8 @@ export function timeIn(text: string, now: number): number | undefined {
     return { day: new Date(now), isToday: true, isNamed: says(said, 'today|tonight|this (?:morning|noon|afternoon|evening)|hôm nay|sáng nay|trưa nay|chiều nay|tối nay|đêm nay') !== null }
   }
   const { day, isToday, isNamed } = dayOf()
-  let said_ = said
+  // "About a page at six" is no one o'clock.
+  let said_ = said.replace(/(?<=^| )about (?=(?:an?|one) (?!(?:am|pm|a m|p m|o clock|oclock|\d{2}|today|tonight|tomorrow|this|in the)(?: |$)))/gu, '')
   const part = says(said, 'morning|sáng') ? 9 : says(said, 'noon|midday|trưa') ? 12 : says(said, 'afternoon|chiều') ? 15 : says(said, 'evening|tonight|night|tối|đêm') ? 20 : undefined
   // "Half past five", "quarter to six". "At ten past six", "until ten to six": "from ten minutes to five" is no time, and "page two past three" none.
   const past = says(said, `(half|quarter) (past|to) ${N}`) ?? says(said, `(?:at|until|till|by|around|about|before|after) (${N}(?: minutes)?) (past|to) ${N}`)
@@ -124,7 +130,7 @@ export function timeIn(text: string, now: number): number | undefined {
     const isTo = past.includes('to'), by = past[1] === 'half' ? 30 : past[1] === 'quarter' ? 15 : number(past[1]!.replace(/ minutes$/u, '')) ?? 0
     said_ = said.replace(past[0], ` at ${(number(past.at(-1)!) ?? 1) - (isTo ? 1 : 0)} ${String(isTo ? 60 - by : by).padStart(2, '0')}`)
   }
-  const clock = says(said_, `(?:at|around|about|by|lúc|khoảng) ${N}(?: (?:giờ|oclock|o clock))?(?: (rưỡi|\\d{2}))?(?: (am|pm|a m|p m))?`) ?? says(said_, `${N} (?:giờ|h|oclock|o clock)(?: (rưỡi|\\d{2}))?(?: (am|pm))?`) ?? says(said_, '(\\d{1,2})()(?: )?(am|pm)')
+  const clock = says(said_, `(?:at|around|about|by|lúc|khoảng) ${N}(?: (?:giờ|oclock|o clock))?(?: (rưỡi|\\d{2}))?(?: (am|pm|a m|p m))?`) ?? says(said_, `${N} (?:giờ|h|oclock|o clock)(?: (rưỡi|\\d{2}))?(?: (am|pm|a m|p m))?`) ?? says(said_, '(\\d{1,2})()(?: )?(am|pm|a m|p m)')
   if (clock) {
     const hour = number(clock[1])!, minute = { rưỡi: 30 }[clock[2] ?? ''] ?? (clock[2] ? Number(clock[2]) : 0)
     if (hour > 23 || minute > 59) return undefined
@@ -255,6 +261,22 @@ const AROUND = '(?:after (?:breakfast|lunch|dinner|work)|sau (?:khi ăn|bữa|gi
 const THEN_AGAIN = new RegExp(`^(?:${AROUND} )+(?:remind (?:me|us)(?: again)?|ask (?:me )?again|(?:nhắc|hỏi)(?: lại)?(?: (?:anh|chị|mình|tôi|em|tui))?(?: lại)?)(?: ${AROUND})*$`, 'u')
 const REMINDS = new RegExp(`^(?<before>(?:${AROUND} )*)(?:(?:remind|wake) (?:me|us)(?: up)?|(?:set|give|need|want) (?:me |up )*(?:an?|another) (?<clock>reminder|alarm|timer)|(?:nhắc|nhắc nhở) (?:lại )?(?:cho )?(?:anh|chị|mình|tôi|em|tui)|(?<wakes>gọi (?:anh|chị|mình|tôi|em|tui) dậy|đánh thức (?:anh|chị|mình|tôi|em|tui)|(?:đặt|hẹn) (?:cái )?(?:báo thức|nhắc hẹn|hẹn giờ)))(?= |$)(?<rest>.*)$`, 'u')
 const ONLY_AROUND = new RegExp(`^(?:${AROUND}(?: |$))*$`, 'u')
+/** "Remind me about the lamp at six", "remind me to answer Docs at six", "sáu giờ nhắc anh vụ cái đèn": of what, in their words, with the time in them. Not what somebody did or said, nor an
+ *  order beside it. */
+const IS_BUSY = /^(?:(?:i m|i am) (?:\S+ )?busy(?: (?:now|right now|so))?|not now|(?:(?:anh|chị|em|tôi|mình|tui) )?(?:đang )?bận(?: rồi| quá| lắm)?) /u
+const REMIND_OF = new RegExp(`^(?<before>(?:${AROUND} )*)(?:remind me|ask me|bring (?:me )?back|nhắc(?: lại)?(?: (?:anh|chị|mình|tôi|em|tui))?|hỏi lại(?: (?:anh|chị|mình|tôi|em|tui))?) (?:(?!about |of |to |về |vụ |chuyện |câu |trả )${AROUND} )*(?:(?:again )?(?:about|of)|to (?:answer|reply to|get back to|respond to|decide(?: on| about)?)|về|(?:về )?(?:vụ|chuyện|câu hỏi)|(?:để )?trả lời)(?= ) (?!what |how |why |who |when |whether |if |cái gì|việc gì)(?<of>.+)$`, 'u')
+export function remindsAbout(text: string): string | undefined {
+  // What is said in another sentence is no part of it: an answer or an order there is not lost.
+  const whole = text.replace(/(?<=\d\s?)([ap])\.\s?m\b\.?/giu, '$1m'), parts = whole.split(/[.!?;…]+\s+/u).map(plain).filter((one) => !ONLY_AROUND.test(one))
+  return parts.length > 1 ? undefined : REMIND_OF.exec(plain(whole).replace(IS_BUSY, ''))?.groups?.of
+}
+const OF_IT = new Set('again question questions decision choice answer pick thing one ones matter issue s waits waiting is câu hỏi chuyện việc vụ của cái quyết định trả lời mới'.split(' '))
+/** Whether [of] names nothing but [its] things, a time and small words: "the meeting with Tower", "Tower at six and stop the build" and "what Tower wrote" say more. */
+export const isOnlyOf = (of: string, its: string): boolean => {
+  const known = new Set(plain(its).split(' ').flatMap((word) => [word, `${word}s`]))
+  return of.replace(new RegExp(`(?<= |^)${AROUND}(?= |$)`, 'gu'), ' ').split(' ').every((word) => word === '' || /^\d+$/u.test(word) || /^(?:zero|oh?|không|[ap]m?|m)$/u.test(word) || OF_IT.has(word) || known.has(word))
+}
+
 /** They want to be reminded of something: of what, and '' where they say only when. "Remind me what Docs did", "remind me about the lamp" and "remind me when
  *  Docs is done" want to be told. */
 export function remindsOf(text: string): string | undefined {

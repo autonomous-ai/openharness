@@ -181,10 +181,10 @@ describe('what a decision is called', () => {
 describe('a time today', () => {
   it.each([
     ['before 17:00', at(17)], ['by 5 pm', at(17)], ['by 5:30pm', at(17, 30)], ['at 9 am', at(9)], ['by 5 o\'clock', at(17)], ['tonight', at(21)], ['by noon', at(12)], ['end of day', at(18)], ['today', at(23, 59)],
-    ['in two hours', at(15, 40)], ['within 30 minutes', at(14, 10)], ['trước 5 giờ chiều', at(17)], ['trước 17h30', at(17, 30)], ['tối nay', at(21)], ['Tuesday 17:00', at(17)],
+    ['in two hours', at(15, 40)], ['within 30 minutes', at(14, 10)], ['trước 5 giờ chiều', at(17)], ['trước 17h30', at(17, 30)], ['tối nay', at(21)], ['Tuesday 17:00', at(17)], ['Tue 17:00', at(17)], ['by 5:30', at(17, 30)], ['trước 5:30', at(17, 30)], ['by 05:30', at(5, 30)],
   ])('is read from "%s"', (said, due) => expect(dueToday(said, at(13, 40), NOW)).toBe(due))
 
-  it.each(['Friday 17:00', 'tomorrow at 9:00', 'next week', 'thứ sáu 17h', 'soon', '14 prices', 'version 2'])('is none in "%s"', (said) => expect(dueToday(said, at(13, 40), NOW)).toBeUndefined())
+  it.each(['trước 9 giờ sáng mai', 'trước 5 giờ chiều mai', 'by 9 am on January 3', 'by 5 pm Fri', '17:00 ngày 3/1', '3 Jan 17:00', 'Friday 17:00', 'tomorrow at 9:00', 'next week', 'thứ sáu 17h', 'soon', '14 prices', 'version 2'])('is none in "%s"', (said) => expect(dueToday(said, at(13, 40), NOW)).toBeUndefined())
   it('is none that was written yesterday', () => expect(dueToday('tonight', new Date(2026, 11, 28, 13).toISOString(), NOW)).toBeUndefined())
 })
 

@@ -9,7 +9,7 @@ import { quoted, shown } from './describe.js'
 import { content, plain } from './heard.js'
 import { stamp } from './page.js'
 import { jsonIn } from './reason.js'
-import { asDigits, dueToday } from './sound.js'
+import { asDigits, dueToday, withoutDots } from './sound.js'
 
 const THEIRS_CHARS = 2_000
 const ITS_CHARS = 700
@@ -117,7 +117,7 @@ const VI_CHOICE = /tôi (?:sẽ )?(?:chọn|lấy|dùng|gộp|làm) .+ nếu (?:
 const STOP = /^you have (.+?) to stop me\b/i
 
 function* sentences(text: string): Generator<string> {
-  for (const line of text.normalize('NFC').split('\n')) {
+  for (const line of withoutDots(text.normalize('NFC')).split('\n')) {
     if (/^\s*>/.test(line)) continue
     const clean = line.replace(/"[^"]*"|“[^”]*”/g, ' ').replace(/[*_]/g, '').replace(/^\s*[-•]\s+/, '')
     for (const sentence of clean.split(/(?<=[.!?;])\s+/)) yield sentence.trim()
