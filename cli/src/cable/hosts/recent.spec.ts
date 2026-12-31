@@ -17,7 +17,7 @@ import { openRecent, type Recent } from './recent.js'
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR
 const realTimeout = setTimeout
 const UUIDS = ['6c3b2a1d-0e9f-4a8b-9c7d-6e5f4a3b2c1d', '7d4c3b2e-1f0a-4b9c-8d7e-6f5a4b3c2d1e']
-let base: string, paths: ExternalPaths, opened: Recent[], logged: string[], own: Array<{ engine: string; sessionId?: string }>
+let base: string, paths: ExternalPaths, opened: Recent[], logged: string[], own: Array<{ engine: string; sessionId?: string; earlierSessionIds?: string[] }>
 /** The lists asked for, by engine, how many are under way, how often it told of a change, and each watch that is held. */
 let lists: string[], under: number, told: number, watches: Array<{ folder: string; changed: (file?: string) => void }>
 /** Finders that a case has in place of the real ones. */
@@ -130,6 +130,9 @@ describe('what is listed', () => {
     expect(said(recent).sort()).toEqual(['talk-2', 'talk-5'])
     own.push({ engine: 'hermes', sessionId: 'talk-4' })
     expect(said(recent)).toEqual(['talk-2'])
+    // One that an agent had before it began another.
+    own.push({ engine: 'pi', sessionId: 'talk-9', earlierSessionIds: ['talk-2'] })
+    expect(said(recent)).toEqual([])
   })
 
   it('the newest fifty', async () => {
