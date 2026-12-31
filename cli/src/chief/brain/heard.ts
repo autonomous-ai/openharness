@@ -238,6 +238,8 @@ export const isNo = (words: string): boolean => HUM_NO.test(words) || (forms(wor
 const ASK_IT = whole('(?:(?:yes|yeah|yep|ok|okay|sure|please|ừ|ờ|vâng|được|có) )*(?:go ahead (?:and )?)?(?:(?:do )?(?:ask|tell)(?: (?:it|them|him|her|that|away))?|(?:hỏi|nói|bảo)(?: (?:đi|nó|giúp|hộ|luôn|xem|thử))*)(?: (?:please|then|now|nhé|nha))*')
 /** Yes, ask it: to "Shall I ask Site?". */
 export const wantsAsked = (words: string): boolean => !isQuestion(words) && (isYes(words) || ASK_IT.test(plain(words)))
+/** "Yes, ask them.": that an agent is to be asked, and not what. */
+export const asksThem = (words: string): boolean => !isQuestion(words) && ASK_IT.test(plain(words)) && /(?:^| )(?:ask|hỏi)(?= |$)/u.test(plain(words))
 /** "That one", "your idea": a yes only where Chief has just put something forward. */
 const TO_WHAT = whole('(?:(?:ok|okay|yes|yeah|alright|sure|right|good|let s|go with|take|go for) )*(?:that one|the same|yours|your (?:pick|idea|choice|suggestion|advice|way|plan|recommendation)|what you (?:said|say|suggest|suggested|think|would do|d do)|as you (?:say|said|suggest|think)|do as you (?:say|said|suggest)|theo (?:ý )?(?:đó|vậy|thế|em|chief)|cái đó)(?: (?:then|please|now|đi|nhé|luôn|nha))*')
 /** A yes that says nothing of what to: "that one" does. */

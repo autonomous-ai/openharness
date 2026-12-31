@@ -573,6 +573,8 @@ export function promisedAsk(text: string, names: readonly string[]): { rest: str
   }).join(' ')
   return has ? { rest, ...(name !== undefined && { name }) } : undefined
 }
+/** "Ask them.", and nobody knows what. */
+export const askWhatSaid = (who: string, tongue: Tongue): string => (tongue === 'vi' ? `[curious] Hỏi ${who} chuyện gì?` : `[curious] What should I ask ${who}?`)
 export const askedSaid = (who: string[], tongue: Tongue): string => (tongue === 'vi' ? `Đã hỏi ${list(who, 'và')}, đang chờ trả lời.`
   : `I've asked ${list(who, 'and')}, and ${who.length > 1 ? 'they have' : 'it has'} not answered yet.`)
 /** They called it off before it went. */

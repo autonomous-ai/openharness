@@ -356,6 +356,24 @@ describe('a half question goes with what it hangs on', () => {
     await say(words); if (!sent().length) await say('Yes, ask it.')
     expect(sent()).toEqual([expect.stringMatching(/^Falcon: About the menu card, folded or flat: /)])
   })
+  // "Should it be flat with a gold edge?" "Yes, ask them." was asked back as "should I tell Docs: yes, ask them?" (2026-12-31).
+  it.each(['Yes, ask them.', 'Ask them.', 'Yes, ask it please.', 'Okay, ask them.'])('and "%s" is the yes to asking what they had just asked, whatever words Chief had for it', async (words) => {
+    const d = await menu(); says = 'A gold edge is something new. Should it be flat with a gold edge?'
+    await say('And a gold edge too?'); if (sent().length) return
+    says = 'To "Menu card" should I tell Falcon: yes, ask them?'
+    expect(await say(words)).toBe("I'm asking Falcon.")
+    expect(sent()).toEqual(['Falcon: About the menu card, folded or flat: a gold edge too?']); expect(decisions.get(d.id)!.how).toBeUndefined()
+  })
+  it('also where what they had asked reads as a wish', async () => {
+    await menu(); says = 'Nobody has said. Which one would you like?'
+    await say('What about a gold edge?'); if (!sent().length) expect(await say('Ask them.')).toBe("I'm asking Falcon.")
+    expect(sent()).toEqual(['Falcon: About the menu card, folded or flat: what about a gold edge?'])
+  })
+  it('and where they had asked nothing it is no yes to anything', async () => {
+    await menu(); says = 'Which one would you like?'
+    await say('I am not sure about that menu.'); expect(await say('Ask them.')).toBe('What should I ask Falcon?')
+    expect(sent()).toEqual([])
+  })
   const CARD = { agent: 'a', question: 'Folded or flat?', spoken: 'Menu card: folded or flat?', options: ['Folded', 'Flat'], topic: 'menu card' }
   it.each(['Can it have a gold edge?', 'How long does it take?', 'When is it due?', 'Is the flat one cheaper?', 'What does the flat one cost?', "What's the flat one made of?", 'Mất bao lâu?', 'Có viền vàng được không?', 'Tấm phẳng làm bằng gì?'])('and one that stands by itself goes as it is: "%s"', (words) => { expect(withWhatOf(words, CARD)).toBe(words) })
   it.each([
