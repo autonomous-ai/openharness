@@ -461,7 +461,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     // It looked all that time and found nothing: that is the answer. An order that was not carried out is told as that.
     // That it is their own model is said once; after it, as any model that does not answer.
     const isTheirsDown = talk.isTheirs === true && !talk.toldTheirs
-    const said = turn.sent.length || turn.words ? '' : own ?? (isActing && !isMissing ? talk.notSent(turn, talk.isCutOff()) : (isMissing ? SAID.missing : talk.isCutOff() && !isTheirsDown ? SAID.offline : error.kind === 'timeout' && talk.wasAtIt(turn) ? SAID.which : isTheirsDown ? SAID.theirsDown : SAID.down)[talk.tongue])
+    const said = turn.sent.length || turn.words ? '' : own ?? (isActing && !isMissing ? talk.notSent(turn, talk.isCutOff()) : (isMissing ? SAID.missing : talk.isCutOff() && !isTheirsDown ? SAID.offline : error.kind === 'timeout' && talk.hasLooked(turn) ? SAID.which : isTheirsDown ? SAID.theirsDown : SAID.down)[talk.tongue])
     if (said === SAID.theirsDown[talk.tongue]) talk.toldTheirs = true
     // What was sent is told, whatever became of the rest. Where the answer had begun, it ends there.
     await talk.finish(turn, said)

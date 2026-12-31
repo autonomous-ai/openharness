@@ -1736,6 +1736,20 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
     }
   })
 
+  it.each([['is gone', 'model'], ['takes too long', 'timeout']] as const)('what it had begun to write is no look: where the model %s behind that, nobody hears that nothing was seen', async (_, kind) => {
+    // The line breaks off in the middle of a word, and from then on nothing answers.
+    mind = (_text, { signal, timeoutMs }) => new Promise((_done, failed) => {
+      const run = { out: asked.length === 1 ? 'The visitors of' : '', ms: 1 }
+      signal?.addEventListener('abort', () => failed(new SessionFailed('cancelled', true, run)))
+      setTimeout(() => failed(new SessionFailed(asked.length === 1 ? 'model' : kind, true, run)), asked.length === 1 ? 100 : kind === 'model' ? 12_000 : timeoutMs)
+    })
+    hear('How many visitors were there?')
+    await pass(40_000)
+    expect(asked).toHaveLength(2)
+    expect(devices.clips.map(({ text }) => text).join(' ')).not.toMatch(/not seen|which/i)
+    expect(last()!.text).toContain("I can't think right now.")
+  })
+
   it('nothing more is looked up after eight', async () => {
     mind = never()
     hear('how is the beta')

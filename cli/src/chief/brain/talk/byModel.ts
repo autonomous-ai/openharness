@@ -79,6 +79,7 @@ interface Written { soFar: string; besideTool: boolean; /** The sentence that wo
 export interface ByModel {
   /** The model looked something up for [turn], or wrote something. */
   wasAtIt(turn: Answering): boolean
+  hasLooked(turn: Answering): boolean
   /** One turn of the model for [turn]: what of it is meant to be heard, and the rest for whoever watches. */
   hearRun(turn: Pick<Answering, 'runs'> | undefined, run: Run | undefined): { said?: string; run?: Run }
   /** The model failed, or wrote nothing to be heard: they hear that it takes a moment, and it is asked once more. */
@@ -848,7 +849,9 @@ export function openByModel(talk: Talking): ByModel {
   }
 
   /** The model looked something up for [turn], or wrote something. */
-  const wasAtIt = (turn: Answering): boolean => (turn.looks?.length ?? 0) > 0 || turn.runs.some((run) => (run.tools?.length ?? 0) > 0 || run.out.trim() !== '')
+  const wasAtIt = (turn: Answering): boolean => hasLooked(turn) || turn.runs.some((run) => run.out.trim() !== '')
+  /** It looked something up: only then can it be said that nothing was seen of it. What it had begun to write before it was gone tells nothing of that. */
+  const hasLooked = (turn: Answering): boolean => (turn.looks?.length ?? 0) > 0 || turn.runs.some((run) => (run.tools?.length ?? 0) > 0)
   /** The model failed, or wrote nothing to be heard: they hear that it takes a moment, and it is asked once more. */
   const onceMore = async (turn: Answering): Promise<void> => {
     turn.code.push('no answer came of that, and code knows none: it is asked once more')
@@ -857,5 +860,5 @@ export function openByModel(talk: Talking): ByModel {
     await byModel(turn)
   }
 
-  return { wasAtIt, hearRun, onceMore, byModel }
+  return { wasAtIt, hasLooked, hearRun, onceMore, byModel }
 }
