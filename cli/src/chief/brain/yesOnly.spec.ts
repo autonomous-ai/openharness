@@ -265,6 +265,19 @@ describe('Chief asks only whom they mean, and they say yes', () => {
     expect([got(), said.includes('?')], said).toEqual([['Garden', 'Kitchen'], false])
     expect(asked.at(-1)).toMatch(/Garden and Kitchen, whom they just named: do not ask/)
   })
+  // The model asked "is that Garden and Kitchen, or all six?" two times of five, of two that they had named a moment ago (2027-01-01).
+  it.each([
+    ['What are Garden and Kitchen doing?', 'The two of them can stop at six.'], ['Garden với Kitchen đang làm gì?', 'Hai đứa sáu giờ thì dừng nhé.'], ['Tell Garden and Kitchen to use the new name.', 'Tell them to rest at five.'], ['Nói Garden và Kitchen dùng tên mới.', 'Bảo tụi nó năm giờ nghỉ.'],
+    ['I want to talk about Garden, Kitchen and Shop.', 'Tell the first two to keep their notes short.'], ['Anh muốn nói về Garden, Kitchen với Shop.', 'Bảo hai đứa đầu ghi chú ngắn thôi.'],
+  ])('"%s" "%s": the model is told which two these are', async (first, heard) => {
+    await again(5); wrote = '<say>I see.</say>'; if (/^(?:Tell|Nói)/u.test(first)) { picks = ['Garden', 'Kitchen']; order = 'Use the new name.' }
+    await say(first); const from = asked.length; await say(heard)
+    expect(asked.slice(from).join('\n')).toMatch(/(?:are|is for) Garden and Kitchen[^\n]*do not ask/)
+  })
+  it.each([['Garden, Kitchen and Shop are slow.', 'Tell them both to stop at six.'], ['What is Garden doing?', 'The two of them can stop at six.']])('and nothing of it where it may be others: "%s" "%s"', async (first, heard) => {
+    await again(5); wrote = '<say>I see.</say>'; await say(first); const from = asked.length; await say(heard)
+    expect(asked.slice(from).join('\n')).not.toMatch(/(?:are|is for) Garden and Kitchen[^\n]*do not ask/)
+  })
   it.each([['Garden and Kitchen, not Shop?', ['Garden', 'Kitchen']], ['You mean Kitchen, not Garden?', ['Kitchen']]])('and who is left out behind them takes nothing from that yes: "%s"', async (question, whom) => {
     await again(4); wrote = `<say>${question}</say>`; await say(whom.length > 1 ? 'Tell both of them to go on.' : 'Tell the other one to go on.'); await say('Yes.')
     expect(got().sort()).toEqual(whom)

@@ -206,6 +206,15 @@ export const inOrderOf = (agents: ChiefAgent[], { before = '', talk = [] }: Pick
 /** They speak of some of those by where they stood, or as two: "which of the two is further along?", "can the first one go on by itself?" */
 const BY_PLACE = /(?:^| )(?:the (?:first|second|third|last|other|former|latter)(?: (?:one|two|agent))?(?= (?:is|has|can|could|should|will|would|does|did|keep|go|go on)(?= |$)|$)|the (?:first|second|third|last|other) (?:one|agent)|(?:of |are |do |can |have |did |will )?the(?:se|m)? two(?: of them)?(?! \p{L}+s(?= |$))|(?:either|neither|both|each|one|which)(?: one)? of (?:them|these|those|the two)|which (?:one|of those|of these)|hai đứa|(?:đứa|con|agent|cái) (?:đầu(?: tiên)?|thứ (?:nhất|hai)|kia|còn lại))(?= |$)/u
 export const byPlace = (heard: string): boolean => BY_PLACE.test(plain(heard))
+/** Those whom "them", "both" or "the first two" can only be: as many as they say were just spoken of, and no other. None: it says nothing of the kind, or it may be others. */
+export function justThose(agents: ChiefAgent[], { heard, before = '', talk = [] }: Pick<Picked, 'heard' | 'before' | 'talk'>): string[] {
+  const said = plain(heard), place = placeIn(said)
+  if (namesIn(agents, heard).named.length || place?.at === 'other' || TOLD_ALL.test(said) || ALL_OF.test(said)) return []
+  if (place) return place.n > 1 ? placed(agents, { before, talk }, place) ?? [] : []
+  if (!TOLD_THEM.test(said) && !TOLD_BOTH.test(said) && !/^(?:cả )?hai đứa(?= |$)/u.test(said)) return []
+  const its = spokenOf(agents, { heard, before, talk, to: [], isAll: false }, 2)
+  return its.length === 2 ? inOrderOf(agents, { before, talk }).filter((id) => its.includes(id)) : []
+}
 /** The one that an order with "it" or "them" is for: nobody else was in the last that was said, or got the last order. */
 export function justOf(agents: ChiefAgent[], { heard, before = '', talk = [] }: Pick<Picked, 'heard' | 'before' | 'talk'>): string | undefined {
   const said = plain(heard), last = talk.at(-1)
