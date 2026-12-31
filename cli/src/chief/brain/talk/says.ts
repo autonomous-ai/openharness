@@ -658,7 +658,7 @@ export function openSays(talk: Talking): Says {
     if (also) {
       // That is the one question then: nothing else is asked, offered or brought, and they are listened to.
       said_ = [...tells, also.text].join(' ')
-      stands = { again: also.again }
+      stands = also.stands ?? { again: also.again }
       mark = goesOn = ends = busy = quiet = undefined
       heardBySession = isModels = false
     }

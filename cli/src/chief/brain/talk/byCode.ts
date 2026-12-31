@@ -101,6 +101,8 @@ const limitOnYes = (words: string, isIts: (before: string) => boolean = () => fa
 const OWN_SENTENCE = /^(?:coming|next|right now|right away|now|at once|for sure|ngay|i|we|you|he|she|it|they|that|this|there|here|let|tôi|mình|anh|chị|em|nó|họ|đó|đây|để)(?= |$)/u
 /** Six words at most, and none that gives an order: "make it five minutes" is about when. */
 const ONLY_WHEN = /^(?!(?:please )?(?:tell|ask|have|send|remind|message|order|let|bảo|nhắn|nhắc|nhờ|gửi|báo) )(?:\S+ ?){1,6}$/u
+/** How a question begins that the recognizer gave no mark. */
+const BEGINS_ASKING = /^(?:(?:and|but|wait|so|oh) )*(?:is|are|was|were|does|did|has|will|would|can|could|should|how|what|who|when|where|why|which) /u
 /** What comes right behind an answer, and holds it back. */
 const HOLDS_IT = /^(?:(?:oh|and|so|well|um|uh|ờ|à) )*(?:but|though|although|only|except|unless|if|when|once|after|before|wait|hold|hang on|stop|no|not|actually|hm+|sorry|just|first|nhưng|mà|khoan|đợi|chờ|nếu|khi|trước|dừng|đừng|khỏi|thôi)(?= |$)/u
 /** A yes, and no word that only takes note: "okay, how is Docs?" */
@@ -1361,6 +1363,15 @@ export function openByCode(talk: Talking): ByCode {
       if (words === undefined || stands.offer?.decision !== undefined) return did('a yes, and the name of another behind it: nothing is sent, and they are asked the same once more', () => talk.finish(turn, questionsIn(turn.before) || turn.before, { ...stands, ...(turn.put && { put: turn.put }), ...(turn.second && { second: turn.second }), ...(asked && { asks: asked.id }) }))
       return did('their yes is for another than it was asked for: it is read back for that one, and nothing is sent', () => turn.second ? talk.askSecond(turn, { key: keyOf(instead, words), agents: instead, words })
         : instead.length > 1 ? talk.finish(turn, crowdSaid(instead.length, words, talk.tongue), { crowd: { agents: instead, message: words, words: heard } }) : talk.finish(turn, tellSaid(talk.nameOf(instead[0]!), words, talk.tongue), { offer: { agent: instead[0]!, words } }))
+    }
+    // "Yes. Is there a copy?", to what cannot be taken back: that had deleted it before they had their answer (2027-01-01). They are answered first, and it is read back behind that.
+    const asksFirst = turn.second && !turn.also && turn.rest === undefined && !turn.isWhose && !turn.forRoom ? /^\s*([^.,;!?…]+)[.,;!…]+\s+(\S[^]*)$/u.exec(heard) : undefined
+    if (asksFirst && agrees_(asksFirst[1]!) && (isQuestion(asksFirst[2]!) || BEGINS_ASKING.test(plain(asksFirst[2]!)))) {
+      const { second, put } = turn, { offer, crowd } = stands
+      turn.code.push('a yes to what cannot be taken back, and a question behind it: that is answered first, nothing goes, and it is read back once more')
+      turn.whole ??= heard
+      Object.assign(turn, { heard: asksFirst[2]!, second: undefined, put: undefined, isBack: undefined, stands: onlyCameFor(turn.stands), also: { text: questionsIn(turn.before) || turn.before, again: [], stands: { ...(offer && { offer }), ...(crowd && { crowd }), second, ...(put && { put }), ...(asked && { asks: asked.id }) } } })
+      return await byCode(turn)
     }
     // "Yes, but ask Site to check first" puts a different job before the one read back.
     // The next yes can authorize only that first job.

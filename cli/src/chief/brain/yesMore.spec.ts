@@ -53,3 +53,48 @@ describe('a yes where the question would have it done, and Chief would not', () 
     expect(went()).toEqual(['Shop: No, keep it closed'])
   })
 })
+
+describe('a yes to what cannot be taken back, and a question behind it', () => {
+  const orders = (to: string[]) => async (): Promise<void> => { const turn = talk.turn(); if (turn && /^Tell Shop/.test(turn.heard)) await delivery.tell(turn, { agents: to, message: 'Delete the old drafts.', words: turn.heard }) }
+  const BACK = /Should I ask Shop to delete the old drafts\?$/
+  it.each(['Yes. Is there a copy?', 'Yes, is there a copy?', 'Yes. Is there a copy', 'Yes. And is there a copy?', 'Yes. Wait, is there a copy?', 'Yeah. Sure there is no copy?', 'Yes. How long does it take?', 'Okay. How is Garden doing?', 'Yes. How is Garden doing?', 'Yes. What else is there?', 'Yes. Garden uses them, right?', 'Ừ. Có bản sao không?'])('"%s" is answered first, nothing goes, and it is read back once more', async (words) => {
+    isWeighty = true; model = orders(['Shop'])
+    expect(await say('Tell Shop to delete the old drafts.')).toMatch(BACK)
+    reply = 'There is none.'
+    const said = await say(words)
+    expect(went()).toEqual([])
+    expect(said.replace(/ Shop /, ' Shop ')).toMatch(words.startsWith('Ừ') ? /Shop.*\?$/ : BACK)
+    await say('Yes.')
+    expect(went()).toEqual(['Shop: Delete the old drafts.'])
+  })
+  it('of an order to two of them neither gets it', async () => {
+    isWeighty = true; model = orders(['Shop', 'Docs'])
+    await say('Tell Shop and Docs to delete the old drafts.')
+    expect(await say('Yes. Is there a copy?')).toMatch(/Shop and Docs.*\?$/)
+    expect(went()).toEqual([])
+    await say('Yes.')
+    expect(went().sort()).toEqual(['Docs: Delete the old drafts.', 'Shop: Delete the old drafts.'])
+  })
+  it('nor does the agent that asked for it', async () => {
+    isWeighty = true
+    await reads(asks(shop, 'Shall I delete the old drafts?', ['Yes, delete them', 'No, keep them'])); await say('Yes.')
+    expect(await say('Yes. Is there a copy?')).toMatch(BACK)
+    expect(went()).toEqual([])
+    await say('Yes.')
+    expect(went()).toEqual(['Shop: Yes, delete them'])
+  })
+  it('a no after the answer sends nothing', async () => {
+    isWeighty = true; model = orders(['Shop'])
+    await say('Tell Shop to delete the old drafts.'); await say('Yes. Is there a copy?'); await say('No.')
+    expect(went()).toEqual([])
+  })
+  it.each(['Yes.', 'Yes. Thanks.', 'Yes. Go ahead.', 'Yes, please.', 'Yes. Delete them.'])('"%s" goes at once', async (words) => {
+    isWeighty = true; model = orders(['Shop'])
+    await say('Tell Shop to delete the old drafts.'); await say(words)
+    expect(went()).toEqual(['Shop: Delete the old drafts.'])
+  })
+  it('and what can be taken back goes with its yes', async () => {
+    await say('Shop could use the short title.'); await say('Yes. How is Garden doing?')
+    expect(went()).toEqual(['Shop: use the short title'])
+  })
+})
