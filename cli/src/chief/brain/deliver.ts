@@ -227,6 +227,19 @@ function unsaidIn(message: string, talk: string): string[] {
   const isKnown = (one: string): boolean => known.some((word) => word === one || (Math.min(word.length, one.length) > 2 && (word.startsWith(one) || one.startsWith(word))))
   return figures(message).filter(({ word, is }) => !(is !== undefined && counted.has(is)) && (/\d/.test(word) || !content(word).every(isKnown))).map(({ word }) => word)
 }
+/** They ask an agent for something: "ask Docs for a list", "get a list from Docs", "xin Docs bản tóm tắt". */
+const ASKS_FOR = [/(?:^| )ask (?:.+? )?for (?<what>.+)$/u, /(?:^| )(?:get|collect|want|need|would like) (?:me |us |to (?:see|have|get) )?(?<what>.+?) from .+$/u, /(?:^| )(?:xin|hỏi|lấy|đòi) (?<what>.+)$/u]
+/** How it can only be carried out: "Send a list." */
+const GIVES = /^\s*(?:please |hãy )?(?:give|send|write|show|gửi|đưa|viết|cho xem|cho)(?= )(?: (?:me|us|anh|chị|em|tôi|mình)(?= ))?/iu
+/** Where what was asked for ends, and what it is about begins. */
+const ABOUT = /(?: (?:of|about|on|for|with|in|by|to|về|của|trong|cho) ).*$/u
+/** [message] without its own first verb where that is only how what they [asked] for is given: "send" had been refused as said by nobody. All else in it is held against their words. */
+function withoutGiving(message: string, asked: string): string {
+  const rest = message.normalize('NFC').replace(GIVES, ''), [head] = content(rest), first = rest.split(/[.!?;,…]/u)[0]!
+  if (rest === message.normalize('NFC') || head === undefined) return message
+  const wants = asked.normalize('NFC').split(/[.!;,…]+/u).filter((one) => !isQuestion(one) || isOrder(one)).flatMap((one) => ASKS_FOR.flatMap((asks) => asks.exec(plain(one))?.groups?.what ?? []))
+  return wants.some((what) => content(what.replace(ABOUT, '')).includes(head) && !unsaidIn(first, what).length) ? rest : message
+}
 const TO_WHOM = new Set('tell ask have get let remind message the my our agent one please to that it him her them bảo nhắn nói hỏi với là cho nó con thằng đứa bên'.split(' '))
 /** It says more than whom it is for: "Docs." and "Tell Docs." are no order. */
 const tellsMore = (message: string, names: string[]): boolean => { const only = new Set(names.flatMap((name) => plain(name).split(' '))); return plain(message).split(' ').some((word) => word !== '' && !TO_WHOM.has(word) && !only.has(word)) }
@@ -1033,7 +1046,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       const aloud = aloudOf(earlier ?? given, heard), asked = said.turn.table ? decisions.get(said.turn.table) : undefined
       if (!isOffered) {
         const said_ = [...lines.flatMap((one) => [one.heard, one.said]), before, earlier, heard, ...(asked ? [asked.spoken, asked.question, ...asked.options, ...asked.facts] : []), ...to.flatMap((agent) => [agent.name, nameOf(agent)])].filter(Boolean).join(' ')
-        const strange = unsaidIn(message, said_)
+        const strange = unsaidIn(withoutGiving(message, aloud), said_)
         if (strange.length) return no(`${whom}${strange.slice(0, 6).map((word) => `"${word}"`).join(', ')}: nobody said that in this talk. Nothing was sent. Write the order again with what they said, and add nothing.`)
         // What Chief itself had just said is theirs once they take it up.
         if (!isSaidNow && given === undefined && (isElse || unsaidIn(message, before).length)) return no(`"${message}" is nothing that they say now: "${heard}". Nothing was sent. An order from before goes once they answer what you asked about it. Else answer what they say.`)
