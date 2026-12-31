@@ -129,6 +129,8 @@ export function openAsksBack(talk: Talking): AsksBack {
     if (!mine.length) return { text }
     turn.code.push('it asked in words alone whether to tell an agent: that is not said, and no yes can be to it')
     const question = mine.at(-1)!, whom = agents.filter(({ id }) => passesOn(question, talk.nameOf(id))), its = whom.length ? whom : namedIn(agents, question), to = its.length === 1 ? its[0] : undefined
+    // They only thought aloud about what they were asked, and its reader found no answer in it: that is no message to anybody, and nobody asks them for one.
+    if (asked && turn.read?.of === turn.heard && turn.read.is === 'else' && !turn.isFound && !isQuestion(turn.heard) && shares(turn.heard, wordsOf(asked))) return { text: left }
     // "Shall I pass that on to Docs?": what they said themselves is what goes, and they hear it whole.
     const own = to && isLoose(question) ? ownWords(turn.heard) : undefined
     if (to && own !== undefined && own.length <= MOST_WHOLE) return putTo(to, own)

@@ -678,6 +678,8 @@ export const restSaid = (half: string, tongue: Tongue): string => {
   const words = (sentences(half).at(-1) ?? half).replace(/[\s.!…,;:?]+$/u, '').split(/\s+/), end = words.slice(-REST_WORDS).join(' ')
   return `[curious] ${end.charAt(0).toUpperCase()}${end.slice(1)}… ${tongue === 'vi' ? 'gì' : 'what'}?`
 }
+/** Chief has asked for the rest so. */
+export const asksRest = (said: string): boolean => /… (?:what|gì)\?$/u.test(said.trim())
 const REST_WORDS = 8
 const HEADS = new Set(content('and but only except unless until if when yes và nhưng chỉ trừ miễn khi nếu ừ'))
 /** Chief could not put all of what they said to them, and asked for it: no yes to that is one to what it had asked before. */

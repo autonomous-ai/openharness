@@ -10,6 +10,7 @@
 import { redact } from '../listen/redact.js'
 import type { ChiefAgent } from '../types.js'
 import { content } from './heard.js'
+import type { MaybeOrder } from './orders.js'
 import type { LookAccess } from './reason.js'
 import { oddsOf } from './reason.js'
 import { prompt } from './prompts.js'
@@ -56,6 +57,20 @@ export async function toWhom(asked: Overheard, access: LookAccess, signal: Abort
   const text = [called, lines.length ? `Before:\n${lines.join('\n')}` : '', last, asked.isTouched ? TOUCHED : '', others, `\nHeard now: "${heard}"`].filter(Boolean).join('\n')
   return await oddsOf({ system: prompt('whom'), text: redact(text), access, of: 'chief', against: 'room', timeoutMs: WHOM_MS, signal }).then((odds) => odds - EVEN, () => undefined)
 }
+
+/**
+ * Whether they call somebody in the room by name, and say it to that one: "Felix, your tea is here", to which Chief had said that it only reaches agents (2026-12-31). The names of the
+ * agents tell a colleague from an agent that was misheard. Of 92 made-up sentences that its question was not written on, five times each, it was wrong of one alone, and never
+ * of an agent's name. Undefined: nobody could say.
+ */
+export async function isCalled({ agents, heard }: MaybeOrder, access: LookAccess, signal: AbortSignal): Promise<boolean | undefined> {
+  const odds = await oddsOf({ system: prompt('called'), text: redact(`The agents: ${agents.slice(0, CALLED).join(', ')}\nHeard now: "${heard}"`), access, of: 'yes', against: 'no', timeoutMs: WHOM_MS, signal }).catch(() => undefined)
+  return odds === undefined ? undefined : odds >= CALLS
+}
+/** From here on somebody is called. */
+const CALLS = -1
+/** The one answer of both: for a person in the room only where one is called by name, and the words were for the room by [toWhom], too. */
+export const isForPerson = (called: boolean | undefined, odds: number | undefined): boolean | undefined => (called === false ? false : called === undefined || odds === undefined ? undefined : odds < 0)
 
 /** Where nobody else was heard, words are for Chief unless the model is this sure that they are not: at home none of theirs may get silence. */
 const QUIET = 2

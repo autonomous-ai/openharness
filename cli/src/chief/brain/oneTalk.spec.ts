@@ -3807,8 +3807,8 @@ describe('the talk', () => {
     expect(heard_.filter((one, i) => one && heard_[i + 1])).toEqual([])
     expect(heard_.join(' ').trim()).toMatch(/^(?:[^?]+… what\?)?$/)
     expect(devices.sends).toHaveLength(1)
-    // What takes it back is that, and not its end.
-    expect(await hears('tell Docs to', 'never mind')).toBe('')
+    // What takes it back is that, and not its end. Chief had asked for the rest of it.
+    expect(await hears('tell Docs to', 'never mind')).toBe('Nothing sent.')
     expect(devices.sends).toHaveLength(1)
   })
 

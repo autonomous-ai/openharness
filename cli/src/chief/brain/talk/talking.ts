@@ -33,6 +33,7 @@ import type { Heard, Reading } from '../reads.js'
 import type { Stated } from '../borne.js'
 import type { Claimed } from '../claims.js'
 import type { Ending } from '../done.js'
+import type { Ends, MaybeGone } from '../gone.js'
 import type { OnQuiet } from '../quietOver.js'
 import type { MaybeOrder } from '../orders.js'
 import type { Ideas } from '../initiative.js'
@@ -210,6 +211,7 @@ export interface Answering extends Turn {
   isFound?: true
   /** What that reader makes of these words: it is asked once. */
   orderIn?: { of: string; says: Promise<boolean | undefined> }
+  personIn?: { of: string; says: Promise<boolean | undefined> }
   /** [maybe] is only what that reader made of them, or could not say: what the model was asked by is the same. */
   isMaybeRead?: true
   /** They answered what they were asked, or gave an order; or it looks as if they gave one. */
@@ -264,6 +266,8 @@ export interface TalkOptions {
   bears?: (asked: Stated, signal: AbortSignal) => Promise<string[]>
   /** Whether what they had asked an agent for is done, by its last words (done.ts). Left out, nobody could say. */
   isDone?: (asked: Ending, signal: AbortSignal) => Promise<boolean>
+  /** Whether they state that what they were asked is done or not needed, or take their answer back (gone.ts). Left out, the reader's word is enough. */
+  ends?: (asked: MaybeGone, signal: AbortSignal) => Promise<Ends | undefined>
   /** Whether these words of an agent tell only of its work, so that others may hear them (aloud.ts). Left out, nobody could say. */
   isWork?: (words: string[], signal: AbortSignal) => Promise<boolean>
   /** Whether the quiet they asked for is over with what they say (quietOver.ts). Left out, nobody could say. */
@@ -272,6 +276,8 @@ export interface TalkOptions {
   claims?: (asked: Claimed, signal: AbortSignal) => Promise<string[]>
   /** Whether an order for an agent is in what they said, where nothing in the words shows it (orders.ts). Left out, nobody could say. */
   orders?: (asked: MaybeOrder, signal: AbortSignal) => Promise<boolean | undefined>
+  /** Whether they call somebody in the room by name, and say it to that one (toWhom.ts). Left out, nobody could say. */
+  called?: (asked: MaybeOrder, signal: AbortSignal) => Promise<boolean | undefined>
   /** How Chief goes about what waits for them (decide/mode.ts). Left out, with the question alone. */
   modes?: Pick<Modes, 'get' | 'set'>
   /** What thinks up ideas of Chief's own (ideas.ts): asked for one, where none is open. Left out, there is none. */
@@ -385,7 +391,7 @@ export interface State {
   /** Their orders and answers of the last day that reached an agent, the newest last. */
   ordered(): Order[]
   /** What they had begun to say when a pause cut it. */
-  short?: { text: string; said: string; at: number; /** The talk, and Chief's last line in it: behind another question, in another talk or once Chief has answered it, it is over. */ to: string; unsure?: string[]; loud?: number }
+  short?: { text: string; said: string; at: number; /** The talk, and Chief's last line in it: behind another question, in another talk or once Chief has answered it, it is over. */ to: string; unsure?: string[]; loud?: number; /** They thought aloud: an answer that comes then stands by itself. */ isAloud?: true }
   /** What was finished while they were away, until they were told. */
   finished: Array<NewSince['finished'][number] & { isDone?: boolean; /** They heard what its agent said of it. */ isTold?: true }>
   /** And what stopped on an error meanwhile. */
