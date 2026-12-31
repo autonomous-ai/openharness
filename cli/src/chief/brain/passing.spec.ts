@@ -67,6 +67,21 @@ describe('what code can tell of a sentence', () => {
     expect(fault('Two more updates come on Friday.', build)).toMatch(/names a day/)
   })
 
+  // "Live since this morning" was said of what went live at 13:40 (2026-12-31).
+  it.each<[string, string, Tongue, number, boolean]>([
+    ['Reminders are live since this morning.', 'Reminders are live since 13:40', 'en', 5, false], ['Nhắc nhở chạy từ sáng nay.', 'Reminders are live since 13:40', 'vi', 5, false], ['The kiln went on this evening.', 'The kiln is on since 13:40', 'en', 5, false],
+    ['The kiln comes on this morning.', 'The kiln comes on tonight', 'en', 5, false], ['Lò nung bật tối nay.', 'The kiln comes on at 15:30', 'vi', 5, false],
+    ['Reminders are live since this afternoon.', 'Reminders are live since 13:40', 'en', 5, true], ['Nhắc nhở chạy từ chiều nay.', 'Reminders are live since 13:40', 'vi', 5, true], ['The kiln comes on tonight.', 'The kiln comes on at 19:30', 'en', 5, true],
+    ['The kiln went on this morning.', 'The kiln is on since this morning', 'en', 5, true], ['Lò nung bật sáng nay.', 'The kiln is on since 9 am', 'vi', 5, true], ['The kiln comes on this evening.', 'The kiln comes on tonight', 'en', 5, true],
+    ['The kiln went on this morning.', 'The kiln is on', 'en', 4 * 60, true], ['The kiln went on this morning.', 'The kiln is on', 'en', 5, false], ['The kiln went on this morning.', 'The kiln is on', 'en', 27 * 60, false],
+    ['Tuyến đêm nay chạy sau nửa đêm.', 'Eight lines run after midnight', 'vi', 26 * 60, true], ['The kiln goes on every morning.', 'The kiln goes on at 7:00 each day', 'en', 5, true],
+    // A time that is still to come is of something else than what is there already.
+    ['The menu page went live this morning.', 'The menu page is live, photos are due by 16:00', 'en', 4 * 60, true], ['Trang thực đơn đã lên sáng nay.', 'The menu page is live, photos are due by 16:00', 'vi', 4 * 60, true],
+    ['The backup runs tonight.', 'The backup runs at 2:00', 'en', 30, true], ['Bản sao lưu chạy đêm nay.', 'The backup runs at 02:00', 'vi', 30, true], ['Lượt chạy dài tiếp tục đêm nay.', 'The long run goes on overnight', 'vi', 30, true],
+    ['Thợ đến chiều nay.', 'Thợ đến lúc 15 giờ', 'vi', 4 * 60, true], ['Thực đơn mới lên chiều nay.', 'Thực đơn mới lên lúc 15h', 'vi', 4 * 60, true],
+    ['Reminders are live since this morning.', 'Reminders are live since 12:20', 'en', 125, false], ['The menu page went live this morning.', 'The menu page went live this morning', 'en', 27 * 60, false], ['The kiln comes on this morning.', 'The kiln comes on tomorrow at 9 am', 'en', 27 * 60, true],
+  ])('"%s" of "%s": a part of the day is that of its time', (said, of, tongue, ago, isSo) => { expect(/part of the day/.test(fault(said, [of], 'Pottery', tongue, ago))).toBe(!isSo) })
+
   it('gives nothing a day that has none, and tells of what was done today', () => {
     expect(fault('The menu page went live today.', live)).toBe('')
     expect(fault('Photos of the cakes are due today.', live)).toMatch(/names a day/)
@@ -278,5 +293,23 @@ describe('the score of it', () => {
     expect(printed[0]).toMatch(/^Shop\n  en  The shop's menu page is live\.\n  vi  Trang thực đơn của Shop đã lên\.\n[^]*"Photos come next\.": it came in one language alone\./)
     expect(printed.filter((line) => line.includes('Not kept: "All is well."'))).toHaveLength(23)
     expect(printed.at(-2)).toMatch(/^How is everything going, en: Nothing waits for you\. /)
+  })
+})
+
+describe('a sentence that only says there is no more to say', () => {
+  it.each<[string, Tongue]>([
+    ["That's all the notes say.", 'en'], ['That is all the notes show.', 'en'], ['Nothing else to report.', 'en'], ['Nothing else is noted.', 'en'], ['There is nothing new to tell.', 'en'], ['Nothing more is known so far.', 'en'],
+    ['Không có gì khác để báo cáo.', 'vi'], ['Ghi chú chỉ có vậy.', 'vi'], ['Chỉ có vậy thôi.', 'vi'], ['Hiện không còn gì mới.', 'vi'], ['Không có gì thêm.', 'vi'],
+    ['Nothing else has happened yet.', 'en'], ['Nothing else is ready yet.', 'en'], ['Nothing more has changed so far.', 'en'], ['Chưa có gì khác xảy ra.', 'vi'], ['Chưa có gì mới xong.', 'vi'],
+    ['Nothing else has been done yet.', 'en'], ['Nothing else has happened since.', 'en'], ['So far, nothing else has happened.', 'en'], ['The notes say nothing more.', 'en'], ['There is no other news.', 'en'], ['No other news yet.', 'en'], ["That's all there is so far.", 'en'],
+    ['Vẫn chưa có gì mới.', 'vi'], ['Hiện chưa có gì khác xảy ra.', 'vi'], ['Ngoài ra chưa có gì mới.', 'vi'], ['Chưa có tin gì mới.', 'vi'], ['Ghi chú không nói gì thêm.', 'vi'],
+  ])('%s', (said, tongue) => { expect(fault(said, ['The gate is painted'], 'Garden', tongue)).toContain('there is no more to say') })
+  it.each<[string, Tongue, string]>([
+    ['Nothing else is ready yet.', 'en', 'Only the gate is ready, nothing else'], ['Nothing new goes in before the fair.', 'en', 'Nothing new goes in before the fair'], ['That is all of the bread sold.', 'en', 'All of the bread is sold'],
+    ['Nothing more is known of the second leak.', 'en', 'Nothing more is known of the second leak'], ['Không có gì mới được bày trước hội chợ.', 'vi', 'Nothing new is shown before the fair'], ['Không còn gì trong kho.', 'vi', 'The store is empty'],
+    ['Nothing else is broken.', 'en', 'Only the gate is broken'], ['Nothing new is ready for the school.', 'en', 'The school waits for its plan'],
+  ])('but not: %s', (said, tongue, of) => { expect(fault(said, [of], 'Garden', tongue)).not.toContain('there is no more to say') })
+  it('nor where its note says "just", or that something else is not there', () => {
+    for (const of of ['The menu page just went live', 'The menu page is live, photos are not in yet']) expect(fault('Nothing else has happened yet.', [of], 'Garden')).toContain('there is no more to say')
   })
 })
