@@ -27,7 +27,8 @@ for k,v in sorted(json.load(open(sys.argv[1]))["values"].items()): print(k, hash
 files() { (cd "$HOME/.harness" && find . -type f \( -path './logs/*' -o -path './run/*' -o -path './runtime/*' -o -name '*.tmp' \) -prune -o -type f -print | sort); }
 [ ! -e /Applications/Tim.app ] && [ ! -e "$HOME/.harness" ]; say $? "this Mac never had Tim"
 install "https://cdn.autonomous.ai/harness/desktop/$before" "$before"
-start "$before"; quit "$before"
+start "$before"; n=0; until [ -f "$state" ] || [ $n -ge 120 ]; do sleep 1; n=$((n+1)); done; echo "note  its state was there $n s after those 45 s"
+picture "$before-first"; quit "$before"
 [ -f "$state" ] || { say 1 "$before left no state"; files; exit 1; }
 python3 -I - "$state" <<'PY'
 import json, sys

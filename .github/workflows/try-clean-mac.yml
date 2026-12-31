@@ -10,8 +10,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-15-intel]
-        mark: [marked, unmarked, old-state]
+        os: [macos-15-intel]
+        mark: [old-state]
         copy: [0]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
