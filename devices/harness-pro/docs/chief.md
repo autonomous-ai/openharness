@@ -1114,6 +1114,11 @@ Chief to devices:
   sentence with the hour, and of an order in the same breath that it is not sent. Nothing is asked before that hour but one plain
   word at a touch, once a minute at most: an allowance may be raised meanwhile, and Chief is back at once. That word has room for a whole turn, as
   the server refuses only what is more than is left of the day; for the same reason a small answer in between does not end it.
+- **Without anybody who listens** (`notHeard` in `cli/src/cable/chiefPro.ts`). Their day of listening may be used up, which the backend says with the hour at which it is new, or the transcriber
+  is out of reach or fails. They hear why, in one sentence behind what is being said, and the talk is over: "I've run out of listening time for today. It's back at 7 in the morning." or "I can't hear
+  you right now. Ask me again in a minute." Until that hour no microphone opens behind anything, each touch is told so at once, and opens a stream beside it: once one listens again the next touch is a
+  talk. What Chief has for them it says all the same. On 2026-12-31 it had been still, the microphone had opened again, and the talk was over 15 s later. A noise that was not made out is
+  still nobody's.
 - <a id="its-own-program"></a>**Its own program** (`engine.ts`, `enginePackage.ts`). Chief runs on a Claude Code of its own, never the person's. It comes from npm
   the first time a Pro is on this computer, or on another while this one thinks, by a fixed address, and runs only where the archive's sha512 and the program's sha256 are
   the ones in the code. A fetch that moves is never cut, however slow; one that is goes on where it stopped, after 5 s, then ever later,

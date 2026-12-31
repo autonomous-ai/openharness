@@ -8,7 +8,7 @@
  * it helps, and a Chief is told from a person by it (brain/room.ts `withoutChiefs`, brain/otherChief.spec.ts). A word or two may be anybody's,
  * and so may some of the others (ANYBODYS): those do no harm where they are heard.
  */
-import { usedUpTexts } from './usedUp.js'
+import { listenedOutTexts, usedUpTexts } from './usedUp.js'
 
 type Said = Record<'en' | 'vi', string>
 
@@ -20,6 +20,8 @@ export const AWAY = {
   /** They had asked something: it is answered once the model is back, by itself. */
   away: { en: "[sorry] I can't think right now. I'll tell you once I'm back.", vi: '[sorry] Giờ chưa trả lời được. Có lại là báo ngay nhé.' },
   down: { en: "[sorry] I can't think right now. Ask me again in a minute.", vi: '[sorry] Giờ chưa trả lời được. Một phút nữa hỏi lại nhé.' },
+  /** What they said was not made out, as nobody who could is in reach. */
+  deaf: { en: "[sorry] I can't hear you right now. Ask me again in a minute.", vi: '[sorry] Giờ chưa nghe được. Một phút nữa hỏi lại nhé.' },
   /** Their own model for talking failed: nothing went to ours in its place (part 9). Said once; after it, `down`. */
   theirsDown: { en: "[sorry] I can't use your Talk model right now.", vi: '[sorry] Hiện không dùng được mô hình Talk.' },
   /** An answer or an order that code alone could not carry out. */
@@ -75,7 +77,7 @@ export const BYES: Record<'en' | 'vi', string[]> = { en: ["[cheerful] I'm here i
 export const STANDBY: Record<'en' | 'vi', readonly string[]> = { en: all('en'), vi: all('vi') }
 function all(tongue: 'en' | 'vi'): string[] {
   const { asked, told } = MOMENTS[tongue]
-  return [...new Set([...[OUT, ...Object.values(AWAY), ...Object.values(SHORT)].map((one) => one[tongue]), ...GOT[tongue], ...asked, ...told, ...BYES[tongue], ...usedUpTexts(tongue)])]
+  return [...new Set([...[OUT, ...Object.values(AWAY), ...Object.values(SHORT)].map((one) => one[tongue]), ...GOT[tongue], ...asked, ...told, ...BYES[tongue], ...usedUpTexts(tongue), ...listenedOutTexts(tongue)])]
 }
 /** What is said in place of [text] where its sound was never made and cannot be now: only of the day's allowance, as the voice may be used up with it. */
 export function inPlaceOf(text: string): string | undefined {
