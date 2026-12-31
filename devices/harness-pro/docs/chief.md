@@ -323,8 +323,8 @@ agent to agent to see what waits, is what it is there for (owner, 2026-12-29). `
 - The examples in `prompts/talk.md` hold no news: {what stands in marks} is taken from what the talk was given (`shapes.spec.ts`). An agent that
   has written nothing yet is given as that, in its line and where a search by its name finds nothing.
 - “Remind me ten minutes before the deadline” gets the clock time back straight away. When the time comes,
-  Chief asks aloud also where nothing was touched for a minute, as they may sit there and read. At an empty desk it waits for
-  their first touch (below). Quiet, a lock, a live talk or a missing Pro still holds it back.
+  Chief asks aloud also where nothing was touched for a minute, as they may sit there and read. At an empty desk too, as they set the time
+  (below). Quiet, a lock, a live talk or a missing Pro still holds it back.
   The decision keeps the time after the row returns, so Chief can say what it promised. An answer ends the reminder.
 - A plan that would break an instruction can need attention even without a question. Chief checks the person's
   recent messages to that agent, their rules and their decisions for it, including any later permission. A row
@@ -368,8 +368,8 @@ agent to agent to see what waits, is what it is there for (owner, 2026-12-29). `
 - Only to somebody at the desk that the Pro stands on (anh Dee, 2026-12-31): the
   keyboard or the mouse of its computer, or the Pro, was touched in the last minute. What they write to an agent is no sign of it, as it comes from a
   phone or another computer too: Chief said "Welcome back" to an empty desk by it. Who sits there and reads for longer hears it at their next touch, two
-  seconds later. After ten minutes without a touch nothing at all is said, no reminder and no warning either: these come with the first touch, where they
-  are still of use. On Windows and Linux nobody can tell when the keyboard was touched: there it is said to whoever did something at any of their
+  seconds later. After ten minutes without a touch nothing is said, and no warning either: these come with the first touch, where they
+  are still of use. Only a time that they set ("I will ask you tonight at 8.") is kept there all the same, by itself; unanswered it still waits, and counts in what is said at the first touch. On Windows and Linux nobody can tell when the keyboard was touched: there it is said to whoever did something at any of their
   computers within the hour. What is said to an empty room is not lost. What waits
   for a pause, though, waits for their next sign then (above).
 - Never while they speak, record or are in a talk, nor within 60 s of one; never quiet, asleep or with the computer locked; nor into

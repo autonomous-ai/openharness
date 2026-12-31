@@ -225,8 +225,8 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
     if (!pro) return { why: 'no Pro is there' }
     if (quiet) return { why: 'the Pro is set quiet' }
     if (locked) return { why: 'the computer is locked' }
-    // A warning has its own clock. Who sits there and touches nothing can still hear it, as they can a reminder; at an empty desk it waits for them as well.
-    if (!there && (isGone || !ids.some((id) => promised(id) || isWarning(id)))) return { why: 'they are away' }
+    // A warning has its own clock. Who sits there and touches nothing can still hear it; at an empty desk it waits for them. A time that they set is kept: they were told that Chief would ask then.
+    if (!there && !ids.some((id) => promised(id) || (!isGone && isWarning(id)))) return { why: 'they are away' }
     if (isTalking) return { why: 'they are talking' }
     if (onLive) return { why: 'they are at LIVE', until: at + BACK_MS }
     if (notYet !== undefined) return { why: 'they have never spoken with Chief: it says who it is first, and what it found once it has read their agents', until: notYet }
@@ -314,6 +314,11 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
     // A warning goes first. Otherwise lead with the answer that frees the most agents, preserving list order on ties.
     ready.sort((a, b) => Number(priority(b)) - Number(priority(a)) || frees.get(b)! - frees.get(a)!)
     ids.splice(0, ids.length, ...ready.filter((id) => !withIt.has(id)))
+    // Nothing else goes to an empty desk with a time they set.
+    if (around().isGone && ids.some(promised)) {
+      for (const id of ids) if (!promised(id)) held(id, 'they are away')
+      ids.splice(0, ids.length, ...ids.filter(promised))
+    }
     if (!returned?.finished && !ids.some((id) => dueAt(id) <= at)) return rest()
     const no = hold(ids)
     if (no) {

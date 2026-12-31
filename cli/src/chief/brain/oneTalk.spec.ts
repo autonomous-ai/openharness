@@ -2057,17 +2057,31 @@ describe('Chief begins', () => {
       expect(last()).toMatch(/phone prices/i)
     })
 
-    it('a reminder too waits for them, and is said to whoever sits there and touches nothing', async () => {
-      const remind = async (ago: number, there: boolean): Promise<void> => {
-        reader.goes({ there, since: iso(ago), lastWord: iso(ago), deskAt: iso(ago) })
-        waits('Phone prices', { brought: 'them', until: iso(-10 * MINUTE) }); talk.changed()
-        await pass(10 * MINUTE + 100)
-      }
-      await remind(15 * MINUTE, false)
+    /** They put it off, for ten minutes. */
+    const off = (topic: string): void => { decisions.close(waits(topic).id, 'later', { until: iso(-10 * MINUTE) }, 'they said when') }
+    it('a time that they set is kept there all the same, alone, and still waits at their first touch', async () => {
+      const left = iso(15 * MINUTE)
+      reader.goes({ there: false, since: left, lastWord: left, deskAt: left })
+      waits('Poster colours'); off('Phone prices'); talk.changed()
+      await pass(9 * MINUTE)
       expect(devices.clips).toEqual([])
-      comes(iso(25 * MINUTE))
+      await pass(2 * MINUTE)
+      expect(devices.clips).toHaveLength(1)
+      expect(last()).toMatch(/phone prices/i); expect(last()).not.toMatch(/poster/i)
+      talk.line({ over: 'silence' })
+      await pass(30 * MINUTE)
+      expect(devices.clips).toHaveLength(1)
+      comes(left)
       await pass(2_100)
-      expect(last()).toMatch(/phone prices/i)
+      expect(devices.clips).toHaveLength(2)
+      expect(last()).toMatch(/poster colours, and one more thing waits/i)
+    })
+    it.each([['quiet', { pro: true, quiet: true }], ['locked', { locked: true }]])('nor is it said while it is %s', async (_, line) => {
+      const left = iso(15 * MINUTE)
+      reader.goes({ there: false, since: left, lastWord: left, deskAt: left }); talk.line(line as never)
+      off('Phone prices'); talk.changed()
+      await pass(12 * MINUTE)
+      expect(devices.clips).toEqual([])
     })
   })
 
