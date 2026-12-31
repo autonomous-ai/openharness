@@ -45,6 +45,8 @@ All of these, else it is brought as in Advice. Code holds them, right before the
    knows ("Say yes to the landlord?") and what only the person can answer or do ("Clap once now?"). Many questions name nothing themselves ("Go on?", "Which
    way?"): the model has all that the agent wrote, as one step of thirty may be the grave one, and the plain words count there too. A message too long to be kept
    whole is the person's. No question on an agent's screen either, which may be a permission prompt. Measured on 60 new questions of that kind: none is taken (`brain/testing/smallScore.ts`).
+   And what would be read back to them at a yes of their own (`brain/effect.ts`: it cannot be taken back, something protects less after it, or its agent cannot see what it asks) is theirs, too,
+   as is one of which nobody can say that in time.
 5. Not more than three in a row to one agent with no word of the person's own to it in between: then it is brought to them.
 
 How sure the pick is counts for nothing. Of 1,607 calls of one person that their model had not seen

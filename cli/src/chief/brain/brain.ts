@@ -254,7 +254,12 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     isHere: () => isMine === true && think !== undefined, isTalking: () => talk!.talking() !== undefined || given !== undefined || line!.isBusy(),
     picking: (id) => think?.think.isPicking(id),
     still: (id, ms) => think?.think.stillWaits(id, ms) ?? Promise.resolve(false),
-    small: async (d) => isSmall(d, (await reader.read(d.agent, { before: d.message + 1, limit: 1 })).find(({ n }) => n === d.message), model, new AbortController().signal),
+    small: async (d) => {
+      const said = (await reader.read(d.agent, { before: d.message + 1, limit: 1 })).find(({ n }) => n === d.message), until = new AbortController().signal
+      // What a yes of their own would first be read back for (deliver.ts) never goes with none.
+      const [is, isGrave] = await Promise.all([isSmall(d, said, model, until), lasts({ d, chosen: d.options[d.pick]!, ...(said && { wrote: said.text }) }, until)])
+      return is && isGrave === false
+    },
   })
   const unfollow = decisions.follow(() => { show(); talk!.changed(); line!.look() }), unfollowMode = modes.follow(() => { show(); auto!.look() })
   // What was put off waits on a timer, and none counts the time that this Mac slept.

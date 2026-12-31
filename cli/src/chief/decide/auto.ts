@@ -98,7 +98,7 @@ export function openAuto({ reader, decisions, devices, modes, isHere, isTalking,
   picking: (id: string) => boolean | undefined
   /** Whether its agent still waits, by what was written since. */
   still: (id: string, ms: number) => Promise<boolean>
-  /** Whether it is a small thing that can be made the other way tomorrow, by the model (final.ts): with no answer it is none. */
+  /** Whether it is a small thing that can be made the other way tomorrow (final.ts), and would go at a bare yes of theirs (brain/effect.ts), by the model: with no answer it is none. */
   small: (d: Decision) => Promise<boolean>
   trace: Trace
   log: Log
