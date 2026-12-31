@@ -11,14 +11,14 @@ import { openTalk, type Talk } from './talk.js'
 import { coded, FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 const NAMES = ['Garden', 'Kitchen', 'Shop', 'Attic', 'Porch', 'Cellar']
-let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, all: ChiefAgent[], clock: number, voices: number, odds: number, lasts: boolean, isDown: boolean, order: string, wrote: string, picks: string[] | undefined, read: Heard[]
+let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, all: ChiefAgent[], clock: number, voices: number, odds: number, lasts: boolean, isDown: boolean, order: string, wrote: string, picks: string[] | undefined, read: Heard[], asked: string[]
 /** The reader takes what begins with a yes, or only names somebody, for a yes. */
 const reading = (one: Heard): Reading => {
   const is = /^(?:no|không)\b/iu.test(one.heard) ? 1 : 0
   return { options: one.d.options.map((_, i) => (i === is ? 0.97 : 0.005)), ways: { own: 0.005, later: 0.005, over: 0.005, else: 0.005 } }
 }
 const begin = async (n: number): Promise<void> => {
-  clock = Date.now(); voices = 0; odds = 4; lasts = false; isDown = false; order = ''; wrote = '<say></say>'; picks = undefined; read = []
+  clock = Date.now(); voices = 0; odds = 4; lasts = false; isDown = false; order = ''; wrote = '<say></say>'; picks = undefined; read = []; asked = []
   const now = (): number => clock, book = new Book(folder(), now)
   reader = new FakeReader(now); devices = new FakeDevices()
   all = NAMES.slice(0, n).map((name) => reader.add(name))
@@ -26,18 +26,18 @@ const begin = async (n: number): Promise<void> => {
   reader.add('Tower')
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {}, now })
   delivery = openDelivery({ reader, decisions, devices, lasts: async ({ chosen }) => lasts && /delete|xoá/iu.test(chosen), settles: async () => (isDown ? 'unsure' : 'send'), fits: async () => (isDown ? undefined : 'so') })
-  const ask = async (asked: string): Promise<{ text: string; tokens: number }> => { const turn = talk.turn(); if (order && turn) { const message = order; order = ''; await delivery.tell(turn, { agents: picks ?? all.map(({ name }) => name), message, words: turn.heard }) } return { text: coded(wrote, asked), tokens: 1 } }
+  const ask = async (text: string): Promise<{ text: string; tokens: number }> => { asked.push(text); const turn = talk.turn(); if (order && turn) { const message = order; order = ''; await delivery.tell(turn, { agents: picks ?? all.map(({ name }) => name), message, words: turn.heard }) } return { text: coded(wrote, text), tokens: 1 } }
   talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask, close: async () => {} }, log: () => {}, now, whom: async () => (isDown ? undefined : odds), claims: async ({ sentences }) => { if (isDown) throw new Error('away'); return [...sentences] }, reads: async (one) => { if (isDown) throw new Error('away'); read.push(one); return reading(one) }, ends: async () => ({ gone: 0, back: 0 }), trace: (step) => step.id ?? 's' })
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false }); talk.line({ touch: 'talk' })
 }
 beforeEach(async () => { await begin(2) })
 afterEach(async () => { await talk.close(); decisions.stop() })
 const again = async (n: number): Promise<void> => { await talk.close(); decisions.stop(); await begin(n) }
-const say = async (text: string): Promise<string> => {
+const say = async (text: string, loud = -20): Promise<string> => {
   const from = devices.clips.length, ends = devices.ends, last = devices.clips.at(-1)
   if (last) talk.line({ said: { id: last.id!, ok: true } })
   clock += 2_000
-  talk.line({ heard: { id: `t${++voices}`, text, loud: -20 } })
+  talk.line({ heard: { id: `t${++voices}`, text, loud } })
   await devices.until(() => devices.clips.length > from || devices.ends > ends)
   while (talk.turn()) await new Promise((done) => setImmediate(done))
   return devices.clips.slice(from).map((clip) => clip.text).join(' ')
@@ -212,6 +212,9 @@ it('the first two of those just told of get it at once', async () => {
 })
 
 describe('Chief asks only whom they mean, and they say yes', () => {
+  /** The model asks, and has called nothing yet. */
+  const onlyAsks = async (heard: string, question: string, message: string, yes: string): Promise<string> => { await again(4); wrote = `<say>${question}</say>`; await say(heard); picks = ['Garden', 'Kitchen']; order = message; return await say(yes) }
+  const tongued = (heard: string): string => (/[ăâđêôơưàảãáạ]/iu.test(heard) ? 'Ừ.' : 'Yes.')
   const FIRST = 'Tell the first two to keep their notes short.', KEEP = 'Keep your notes short.', DAU = 'Bảo hai đứa đầu ghi chú ngắn thôi.', NGAN = 'Ghi chú ngắn thôi.'
   const asks = async (heard: string, question: string, message: string, yes: string, whom = ['Garden', 'Kitchen']): Promise<string> => {
     await again(4); wrote = `<say>${question}</say>`; picks = whom; order = message; await say(heard)
@@ -225,6 +228,65 @@ describe('Chief asks only whom they mean, and they say yes', () => {
   ])('"%s", "%s": it goes at the first yes', async (heard, question, message, yes) => {
     await asks(heard, question, message, yes)
     expect(got()).toEqual(['Garden', 'Kitchen'])
+  })
+  // By a list of words it asked for something else where it was worded another way, and they were asked a second time (2026-12-31).
+  const SO = 'Have those two do the same for the back page.', VAY = 'Nhờ hai đứa nó làm y vậy cho trang bìa.', SAME = 'Do the same for the back page.', Y_VAY = 'Làm y vậy cho trang bìa.'
+  it.each([
+    [VAY, 'Ý là cả Garden lẫn Kitchen, hay chỉ một trong hai?', Y_VAY, 'Ừ.'], [VAY, 'Ý là Garden với Kitchen hả?', Y_VAY, 'Đúng rồi.'], [SO, 'You mean Garden and Kitchen?', SAME, "That's right."],
+    [SO, 'Do you mean both Garden and Kitchen, or only one of the two?', SAME, 'Yes.'],
+  ])('however it was worded: "%s", "%s"', async (heard, question, message, yes) => {
+    const said = await onlyAsks(heard, question, message, yes)
+    expect([got().sort(), /^(?:Sent to|Told|Gửi cho) (?:Garden|Kitchen) (?:and|và) (?:Garden|Kitchen)/u.test(said)], said).toEqual([['Garden', 'Kitchen'], true])
+  })
+  it.each([[SO, 'Should Garden and Kitchen recolour the front page instead?', SAME], [VAY, 'Garden với Kitchen xoá trang cũ luôn nhé?', Y_VAY], [VAY, 'Không phải Garden với Kitchen hả?', Y_VAY], [SO, 'Should I stop Garden and Kitchen?', SAME], [SO, 'So I tell Garden and Kitchen to delete the old page?', SAME], [SO, 'Leave Garden and Kitchen out of it?', SAME], [SO, 'Garden and Kitchen, on Monday?', SAME], [VAY, 'Dừng Garden với Kitchen hả?', Y_VAY]])('and nothing goes by a yes to another act, or to a not: "%s", "%s"', async (heard, question, message) => {
+    await onlyAsks(heard, question, message, tongued(heard))
+    expect(got()).toEqual([])
+  })
+  it.each([[VAY, 'Hôm nay Garden với Kitchen làm nhanh ghê.', Y_VAY], ['Tell both of them to do the same for the back page.', 'Garden and Kitchen were quick today.', SAME], [SO, 'Garden and Kitchen were quick today.', SAME]])('"%s": it is those whom they named just before, also to somebody else, and nothing is asked', async (heard, remark, message) => {
+    await again(4); await people(); odds = -5; expect(await say(remark)).toBe(''); odds = 4
+    wrote = '<say>Which two do you mean?</say>'; picks = ['Garden', 'Kitchen']; order = message; const said = await say(heard)
+    expect([got(), said.includes('?')], said).toEqual([['Garden', 'Kitchen'], false])
+    expect(asked.at(-1)).toMatch(/Garden and Kitchen, whom they just named: do not ask/)
+  })
+  it.each([['Garden and Kitchen, not Shop?', ['Garden', 'Kitchen']], ['You mean Kitchen, not Garden?', ['Kitchen']]])('and who is left out behind them takes nothing from that yes: "%s"', async (question, whom) => {
+    await again(4); wrote = `<say>${question}</say>`; await say(whom.length > 1 ? 'Tell both of them to go on.' : 'Tell the other one to go on.'); await say('Yes.')
+    expect(got().sort()).toEqual(whom)
+  })
+  // What is said in the room is weak news of whom they mean: of others whom Chief just spoke of, only they can say which.
+  const QUICK = 'Garden and Kitchen were quick today.', SAVE = 'Save the page.'
+  const remarked = async (remark: string, told: string, loud?: number): Promise<void> => {
+    await again(4); await people(); for (const one of all.slice(2)) reader.write(one, 'agent', 'The first page is done.'); talk.line({ touch: 'talk' }); wrote = `<say>${told || 'Nothing new.'}</say>`; await say('Who is done?')
+    odds = -5; expect(await say(remark, loud)).toBe(''); odds = 4; wrote = '<say>Which ones do you mean?</say>'
+  }
+  it.each([['Shop and Attic are done.', 'Tell both of them to save the page.', ['Garden', 'Kitchen']], ['Shop and Attic are done.', 'Tell both of them to save the page.', ['Shop', 'Attic']]])('"%s", and two others named in the room: "%s" is asked about, also where the model picks %s', async (told, heard, whom) => {
+    await remarked(QUICK, told); picks = whom; order = SAVE; const said = await say(heard)
+    expect([got(), said.includes('?')], said).toEqual([[], true])
+    expect(asked.at(-1)).not.toMatch(/do not ask/)
+  })
+  it('"them" after one whom Chief told of is still that one', async () => {
+    await remarked(QUICK, 'Shop is done.'); picks = ['Shop']; order = SAVE; await say('Tell them to save the page.')
+    expect(got()).toEqual(['Shop'])
+  })
+  it.each([['we painted the kitchen and dug up the garden last week'], ['I never use Garden or Kitchen for that.'], ['Garden or Kitchen could do that.'], ['Garden and Kitchen are not quick today.'], [QUICK, -48]] as [string, number?][])('"%s" names nobody for them: it is those whom Chief told of', async (remark, loud) => {
+    await remarked(remark, 'Shop and Attic are done.', loud); picks = ['Shop', 'Attic']; order = SAVE; await say('Tell both of them to save the page.')
+    expect(got().sort()).toEqual(['Attic', 'Shop'])
+  })
+  it.each([['Which two, Shop or Attic?', 'Both.'], ['Did you mean Shop and Attic?', 'Yes.']])('and no answer to "%s" is turned by it: "%s"', async (question, answer) => {
+    await again(4); await people(); wrote = `<say>${question}</say>`; await say('Tell both of them to save the page.')
+    odds = -5; await say(QUICK); odds = 4; picks = ['Shop', 'Attic']; order = SAVE; await say(answer)
+    expect(got().sort()).toEqual(['Attic', 'Shop'])
+  })
+  it('and one of these two alone is told: they hear that the other got nothing', async () => {
+    await remarked(QUICK, ''); wrote = '<say></say>'; picks = ['Garden']; order = SAVE; const said = await say('Tell both of them to save the page.')
+    expect([got(), `${said} ${asked.at(-1)}`.includes('Kitchen')], said).toEqual([['Garden'], true])
+  })
+  it('and of a remark nothing else is taken: it is no order, and older than what they told Chief since it counts for nobody', async () => {
+    await again(4); await people(); odds = -5; await say('Garden and Kitchen should delete the old drafts.'); odds = 4
+    picks = ['Garden', 'Kitchen']; order = 'Delete the old drafts.'; await say('Good to know.')
+    expect(got()).toEqual([])
+    wrote = '<say>Shop and Attic are done.</say>'; await say('Who is done?')
+    wrote = '<say></say>'; picks = ['Garden', 'Kitchen']; order = SAME; await say('Tell both of them to do the same for the back page.')
+    expect(got()).toEqual([])
   })
   it.each([
     ['Bảo Garden nghỉ chút, còn đứa kia làm tiếp đi.', 'Đứa kia là Kitchen đúng không?', 'Làm tiếp đi.', 'Ừ.'], ['Bảo đứa kia làm tiếp đi.', 'Là Kitchen phải không?', 'Làm tiếp đi.', 'Đúng rồi.'], ['Tell the other one to go on.', 'The other one is Kitchen, right?', 'Go on.', 'Yes.'], ['Tell the other one to go on.', "That's Kitchen, isn't it?", 'Go on.', 'Yes.'], ['Tell the other one to wait.', 'Is that Kitchen?', 'Wait.', 'Yes.'], ['Bảo đứa kia chờ đi.', 'Là Kitchen phải không?', 'Chờ.', 'Ừ.'],
