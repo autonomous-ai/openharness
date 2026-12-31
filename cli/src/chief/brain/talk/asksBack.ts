@@ -6,7 +6,7 @@ import { isIdea } from '../check.js'
 import type { Stands } from '../brief.js'
 import { endSaid } from '../ending.js'
 import { nameCue } from '../byName.js'
-import { afterYes, breaksOff, content, doubts, forbidden, isAllDoubted, isLedByAnswer, isNo, isOrder, isQuestion, isYes, isYesOrNo, leavesAsIs, ordersIt, plain, saysNot, shares, stopsShort, tongueOf, wishesForWork, within, wrongTongue, type Choice, type Put } from '../heard.js'
+import { afterYes, breaksOff, content, doubts, forbidden, isAllDoubted, isLedByAnswer, isNo, isOrder, isQuestion, isYes, isYesOrNo, leavesAsIs, ordersIt, plain, saysNot, shares, stopsShort, tongueOf, wishesForWork, within, wrongTongue, reportsOf, type Choice, type Put } from '../heard.js'
 import { toldOf } from '../deliver.js'
 import { giveSaid, ideaBack } from '../initiative.js'
 import { agrees_, leaving } from '../letgo.js'
@@ -347,7 +347,7 @@ export function openAsksBack(talk: Talking): AsksBack {
     const isOne = turn.acting || isOrder(words) || wishesForWork(words)
     // Right after a sending "nothing was sent" would sound as if that had not gone: what did not is named.
     if (isCutOff) return !hasGone ? SAID.offlineUnsent[talk.tongue] : isOne ? notSentSaid(words, talk.tongue, true) : SAID.offline[talk.tongue]
-    return hasGone && !isOne ? SAID.okay[talk.tongue] : notSentSaid(words, talk.tongue)
+    return !isOne && (hasGone || reportsOf(words, talk.reader.agents().map(({ id }) => talk.nameOf(id)))) ? SAID.okay[talk.tongue] : notSentSaid(words, talk.tongue)
   }
   const inOwnWords = async (turn: Answering): Promise<void> => {
     const { asked, heard } = turn

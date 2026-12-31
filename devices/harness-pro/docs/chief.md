@@ -937,6 +937,10 @@ Chief to devices:
   need that" tells it that it is not needed. Where the question looks like one they did settle, what is different about this one is
   said once more first: "That was another one. This is a second one, for the tests. Get it?" That others did something ("they opened
   the beta") closes nothing, nor does "nobody did it"; "she told him yesterday" may be of anything, so the second reader is asked.
+- **One question and one agent at a time**: a question that they ask for is read once, in its own words and with no advice; what another
+  agent asks comes with that agent first ("Garden asks: …"). What was just sent is told by its words, also where the agent's name was heard
+  wrong. What has no copy it never advises to delete: it would keep it, and says that this is why. What an agent has said ("Site said the
+  total is wrong") is noted, and is no word for it that did not go.
 - **The clock of a turn** runs from their last word, and a slow model is never stopped for being slow: asked again it stands at
   the end of the same line. Nothing said by the fourth second: a few words by code ("I'm checking that for you."), as the first piece of the
   answer's clip, so no microphone opens in between, and only where the words were surely for Chief. An agent takes about three

@@ -4,7 +4,7 @@
  */
 import type { Raised } from '../opening.js'
 import { errorKind } from '../../../lib/log.js'
-import { adviceSaid, asHeard, pickOf, takes, tookSaid } from '../../decide/advice.js'
+import { adviceSaid, asHeard, heedful, pickOf, takes, tookSaid } from '../../decide/advice.js'
 import { yesTo } from '../../decide/yesTo.js'
 import type { Decision } from '../../types.js'
 import type { Exchange, Stands } from '../brief.js'
@@ -13,7 +13,7 @@ import { onItsScreen } from '../still.js'
 import { isIdea, isOpen, unsayable, unspeakable } from '../check.js'
 import { dropsForNow, IDEA_SAID, ideaBack, ideaLead } from '../initiative.js'
 import type { Again, Sent } from '../deliver.js'
-import { asksPicture, clauses, content, isAllDoubted, isOrder, isQuestion, isShaky, plain, saysNot, shares, tongueOf, type Advice } from '../heard.js'
+import { asksPicture, asksToHear, clauses, content, isAllDoubted, isOrder, isQuestion, isShaky, plain, saysNot, shares, tongueOf, type Advice } from '../heard.js'
 import { enoughUntil, putOffBefore } from '../opening.js'
 import { whomTold } from '../other.js'
 import { asksChief, hasNumber, hushSaid, isPrivate, notAloud, unsentSaid } from '../quiet.js'
@@ -225,8 +225,8 @@ export function openSays(talk: Talking): Says {
     return content(said).some((word) => its.has(word)) || yesTo({ ...d, advice: asked!.advice }, said) !== undefined ? '' : tookSaid(d, option!) ?? ''
   }
   /** What Chief would do of [d], behind its own question where [text] ends in that, and there is room beside the [letters] of the clip. */
-  const adviceTo = (d: Decision | undefined, text: string, letters = text.length): Advice | undefined => {
-    const question = d && (questionsIn(d.spoken) || d.spoken)
+  const adviceTo = (of: Decision | undefined, text: string, letters = text.length): Advice | undefined => {
+    const d = of && heedful(of), question = d && (questionsIn(d.spoken) || d.spoken)
     if (!d || isUntold(d) || !question?.endsWith('?') || !['', ` ${SAID.worksOn[tongueOf(d.spoken)]}`].some((end) => text.endsWith(question + end))) return undefined
     const option = pickOf(d, talk.modes.get(), talk.now()), said = option === undefined ? undefined : adviceSaid(d, option)
     return said !== undefined && letters + 1 + said.length <= MOST_LETTERS && !unsayable(said) ? { option: option!, said } : undefined
@@ -268,13 +268,20 @@ export function openSays(talk: Talking): Says {
   const waitingOf = (one: Sent): string => talk.decisions.open().find((d) => d.id !== one.decision && d.agent === one.agent && d.sent?.some((sent) => sent.agent === one.agent && !sent.ok))?.id ?? one.decision!
   /** What of [turn] did not reach its agent, to be sent again as it is. */
   const missed = (turn: Answering): Again[] => turn.sent.flatMap((one) => (turn.currentFact || one.ok || one.unknown || one.resting || one.over || !one.text ? [] : [{ agent: one.agent, text: one.text, ...(one.mayAgain && { mayAgain: true as const }), ...(one.decision && { decision: waitingOf(one) }) }]))
+  const withName = (d: Decision, text: string): string => {
+    const [, feeling = '', its = text] = /^(\[\w+\] )?([^]*)$/u.exec(text) ?? [], who = talk.nameOf(d.agent)
+    return `${feeling}${tongueOf(d.spoken) === 'vi' ? `${who} hỏi:` : `${who} asks:`} ${its}`
+  }
   /** A decision in its own words, for the voice with its feeling, and that its agent does not stand still where it does not. */
   /** Where others are about it says whose it is: whoever knows that says "Yes, Shop." at once (byName.ts). */
   const words = (d: Decision, isTapped = false): string => {
     const text = plainWords(d, isTapped), who = talk.nameOf(d.agent)
-    if (!talk.isAmong() || isIdea(d) || d.also?.length || hasAll(text, who)) return text
-    const [, feeling = '', its = text] = /^(\[\w+\] )?([^]*)$/u.exec(text) ?? []
-    return `${feeling}${tongueOf(d.spoken) === 'vi' ? `${who} hỏi:` : `${who} asks:`} ${its}`
+    return !talk.isAmong() || isIdea(d) || d.also?.length || hasAll(text, who) ? text : withName(d, text)
+  }
+  /** [text] of [d], with whose it is first where they speak of another agent, or of none: a yes was to a question whose agent they had not heard. */
+  const ofAgent = (d: Decision, text: string, before: string | undefined, heard: string): string => {
+    const who = talk.nameOf(d.agent)
+    return isIdea(d) || d.also?.length || before === d.agent || hasAll(text, who) || hasAll(heard, who) ? text : withName(d, text)
   }
   const plainWords = (d: Decision, isTapped: boolean): string => {
     const late = talk.late.say(d)
@@ -453,7 +460,7 @@ export function openSays(talk: Talking): Says {
       if (left.length) stands.opens = [left[0]!.id]
       talk.some = undefined
     }
-    const its_ = up && (isTold ? questionsIn(up.spoken) || up.spoken : isIdea(up) ? asIdea(up) : words(up))
+    const its_ = up && (isIdea(up) && !isTold ? asIdea(up) : ofAgent(up, isTold ? questionsIn(up.spoken) || up.spoken : words(up), turn.asked?.agent, turn.whole ?? turn.heard))
     // What is put to them is said whole: their own answer gives way to it.
     // Of what went, and of nothing else: what they take back next is that.
     if (became && !said_ && !its_ && turn.sent.some((one) => one.ok)) stands.went = true
@@ -503,7 +510,7 @@ export function openSays(talk: Talking): Says {
     const took = !up && !ends && !busy && !turn.isLast && !its.asks && !its.took && !its.redo && text && !text.includes('?') && !again.length ? talk.tookFirst((on?.text.length ?? 0) + rest.length) : undefined
     if (took) Object.assign(its, { took: took.ids, tells: true })
     const isAlone = its.asks !== undefined && !ends && [its.put, its.offer, its.again, its.isBack, its.later, its.leaves, its.crowd, its.opens].every((one) => !one)
-    const advice = isAlone ? adviceTo(talk.decisions.get(its.asks!), text, (on?.text.length ?? 0) + rest.length) : undefined
+    const advice = isAlone && !asksToHear(turn.whole ?? turn.heard) ? adviceTo(talk.decisions.get(its.asks!), text, (on?.text.length ?? 0) + rest.length) : undefined
     const stands_ = advice ?? (its.asks !== undefined && its.asks === turn.asked?.id && !text.endsWith('?') ? turn.asked.advice : undefined), comes = text.endsWith('?') ? stands.second?.comes : undefined
     // What Chief took, what it would do and what comes of it are said behind the question, and what they answer is that question.
     const behind = (said: string): string => [said, took?.said, advice?.said, comes, bye].filter(Boolean).join(' ')
@@ -624,7 +631,7 @@ export function openSays(talk: Talking): Says {
     const untold = d && isUntold(d) && talk.recent()?.opens?.includes(d.id) ? d : undefined
     if (untold) d = await inItsWords(untold)
     // "Nothing needs you right now. And I had an idea.": both are so.
-    const isAlone = isAsked && d !== undefined && isIdea(d) && !first, own = d && (isIdea(d) ? asIdea(d, isAlone || undefined) : words(d, isTapped))
+    const isAlone = isAsked && d !== undefined && isIdea(d) && !first, before = talk.decisions.get(wasAt() ?? '')?.agent, own = d && (isIdea(d) ? asIdea(d, isAlone || undefined) : before === undefined || isTapped ? words(d, isTapped) : ofAgent(d, words(d), before, heard))
     if (d) talk.lay(d)
     const laid = d && talk.table
     const last = own ?? (untold ? hardToSay(talk.nameOf(untold.agent), talk.tongue) : none), took = talk.tookFirst([first ?? (isAlone ? none : ''), last].filter(Boolean).join(' ').length)
