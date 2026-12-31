@@ -126,7 +126,7 @@ async function ofWords({ said, words, began, project }: PastAnswer, asks: Asks):
   if (!question || options.length < 2 || options.length > OPTIONS || new Set(options).size < options.length) return 'leaves nothing to decide'
 
   const mark = typeof asked?.agent === 'number' && options[asked.agent] !== undefined ? asked.agent : undefined
-  const its = await callOf(said, words, { question, options }, async () => { await free(signal); return proposes({ said, question, options, mark }, checks, signal) }, asks)
+  const its = await callOf(said, words, { question, options }, async () => { await free(signal); return proposes({ said, question, options, mark }, checks, signal, { last: true }) }, asks)
   if (typeof its === 'string') return its
   return { question, options, facts: texts(asked?.facts).slice(0, FACTS).map((fact) => clip(fact, FACT_CHARS)), kind: DECISION_KINDS.find((kind) => kind === asked?.kind) ?? 'other', ...its }
 }

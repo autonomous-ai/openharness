@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { prompt } from '../brain/prompts.js'
 import { proposes } from './proposes.js'
-import type { LookAccess } from '../brain/reason.js'
+import { holdLooks, type LookAccess } from '../brain/reason.js'
 
 const ASKED = { question: 'Paint the fence blue or white?', options: ['Blue', 'White'] }
 const SAID = 'The fence is sanded and dry. I would paint it white, as the gate is white already. Blue is here too, if you like that more. Shall I begin?'
@@ -59,6 +59,22 @@ describe('where it is not sure, two thoughts say it, one with the options the ot
     expect(asked.map(({ path }) => path)).toEqual(['/v1/chat/completions', '/v1/messages', '/v1/messages'])
     expect(asked.slice(1).map(({ text }) => /A\. (.*)\nB\. (.*)$/.exec(text)!.slice(1)).sort()).toEqual([['Blue', 'White'], ['White', 'Blue']])
   })
+})
+// A question that opens while they talk had the look's pick: what each better one waits for was held until the talk was over (2027-01-01).
+it('is thought about while they talk too, and only for the old sessions once that is over', async () => {
+  const release = holdLooks(true)
+  try {
+    words = [{ A: 0.5, B: 0.45, 0: 0.05 }, { A: 0.5, B: 0.45, 0: 0.05 }]; thoughts = ['B', 'A']
+    expect(await Promise.race([read(), new Promise((done) => setTimeout(done, 2_000, 'held'))])).toBe(1)
+    let is: number | undefined
+    const old = proposes({ ...ASKED, said: SAID }, access, new AbortController().signal, { last: true }).then((one) => { is = one })
+    await new Promise((done) => setTimeout(done, 200))
+    // Its one word is in no line, and the two thoughts are.
+    expect([is, asked.length]).toEqual([undefined, 4])
+    release()
+    await old
+    expect([is, asked.length]).toEqual([1, 6])
+  } finally { release() }
 })
 it('is thought about as well where its writer took another for it, and not where it took the same', async () => {
   words = [{ B: 0.9, A: 0.1 }, { B: 0.9, A: 0.1 }]; thoughts = ['A', 'B']

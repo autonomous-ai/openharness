@@ -7,7 +7,7 @@
 import type { Decision } from '../types.js'
 import { quoted } from '../brain/describe.js'
 import { prompt } from '../brain/prompts.js'
-import { chancesOf, LookFailed, reason, type LookAccess } from '../brain/reason.js'
+import { chancesOf, LookFailed, reason, type LookAccess, type Reasoned } from '../brain/reason.js'
 import { laid, letterOf } from './recall.js'
 
 /** Its standing prompt, `prompts/think-proposes.md`. */
@@ -15,13 +15,14 @@ export const PROPOSES_PROMPT = 'think-proposes'
 /** The end of what it wrote: there it says what it would do. */
 const SAID_CHARS = 2_500
 const SURE = 0.6
-/** Nobody waits for it, and what does wait is Chief's pick. */
+/** Chief's pick waits for it, and so may the person. */
 const WORD_MS = 10_000
 const THOUGHT_MS = 30_000
 const THINKING = 1_500
 
-/** The option by its place, -1 for none of them, and undefined where nobody could say. [mark]: what the writer of the options took it for. */
-export async function proposes({ said, question, options, mark }: Pick<Decision, 'question' | 'options'> & { said: string; mark?: number }, access: LookAccess, signal: AbortSignal): Promise<number | undefined> {
+/** The option by its place, -1 for none of them, and undefined where nobody could say. [mark]: what the writer of the options took it for. [turn]: where its thoughts stand in the line: before
+ *  the looks and while they talk, as they are of a question that is open. */
+export async function proposes({ said, question, options, mark }: Pick<Decision, 'question' | 'options'> & { said: string; mark?: number }, access: LookAccess, signal: AbortSignal, turn: Pick<Reasoned, 'first' | 'last'> = { first: true }): Promise<number | undefined> {
   const end = said.trim().slice(-SAID_CHARS)
   if (!end) return undefined
   const system = prompt(PROPOSES_PROMPT), order = options.map((_, option) => option)
@@ -32,7 +33,7 @@ export async function proposes({ said, question, options, mark }: Pick<Decision,
 
   const thought = async (order: number[]): Promise<number | undefined> => {
     try {
-      const { text: written } = await reason({ system, text: text(order), access, thinking: THINKING, maxTokens: THINKING + 500, timeoutMs: THOUGHT_MS, signal, last: true })
+      const { text: written } = await reason({ system, text: text(order), access, thinking: THINKING, maxTokens: THINKING + 500, timeoutMs: THOUGHT_MS, signal, ...turn })
       const named = /(?:^|[^\p{L}\p{N}])([A-Z0])[^\p{L}\p{N}]*$/u.exec(written.trim())?.[1]
       return named === '0' ? -1 : named === undefined ? undefined : order[named.charCodeAt(0) - 65]
     } catch (error) {
