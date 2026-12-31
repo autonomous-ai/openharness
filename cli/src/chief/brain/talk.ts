@@ -1072,10 +1072,14 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     if (turn.isOneWord) return false
     const is = await isBroken(turn), words = turn.whole ?? turn.heard
     if (turn.signal.aborted) return turn.code.push(WENT_ON) > 0
+    // Answered as it stands, what comes next is no rest of it: a clear yes behind it was read as one with it, and asked back.
+    const stands = (): false => { talk.short = undefined; return false }, hasWait = clauses(words).some((one) => isWait(one))
     // The reader of pauses alone has it for a half: "Let me look at them first." was met with silence (2026-12-31).
-    if ((is === 'later' || (is !== true && turn.asked && wantsTime(words, turn.asked))) && !stopsShort(words) && !thinksAloud(words) && !clauses(words).some((one) => isWait(one))) return false
+    if ((is === 'later' || (is !== true && turn.asked && wantsTime(words, turn.asked))) && !stopsShort(words) && !thinksAloud(words) && !hasWait) return stands()
     // "Let me go through Site and Docs." read as half of something, and met silence: "the first two" were nobody then (2026-12-31).
-    if (is !== true && /[.!?]\s*$/u.test(words) && namesIn(words).length > 0 && !leavesAsIs(words) && !leavesAsIs(words, true) && !thinksAloud(words) && !stopsShort(words) && !clauses(words).some((one) => isWait(one))) return false
+    if (is !== true && /[.!?]\s*$/u.test(words) && namesIn(words).length > 0 && !leavesAsIs(words) && !leavesAsIs(words, true) && !thinksAloud(words) && !stopsShort(words) && !hasWait) return stands()
+    // "And how?" is whole, and nothing more came: it met silence too (2026-12-31).
+    if (is !== true && /\?\s*$/u.test(words) && !hasWait && !(words.includes(' ') && stopsShort(words.replace(/\?\s*$/u, '')))) return stands()
     // "Give me a moment… what?" was heard by who only wanted that (2026-12-31).
     if (is !== true) {
       talk.short = is === 'later' || !talk.short ? undefined : { ...talk.short, at: talk.now(), to: saidTo(), isAloud: true }

@@ -112,7 +112,7 @@ describe('beside a question', () => {
     ago(3, site, 'agent', 'The opening moved to nine, as the harbor office is shut until then.')
     ago(1, docs, 'agent', 'The guide is half written.')
     const before = 'The opening moved to nine.'
-    for (const heard of ['Why?', 'And why was that?', 'Vì sao?', 'Tại sao vậy?']) expect(await lines(heard, before)).toEqual(['Site wrote to them: "The opening moved to nine, as the harbor office is shut until then."'])
+    for (const heard of ['Why?', 'And how?', 'And why was that?', 'Vì sao?', 'Tại sao vậy?']) expect(await lines(heard, before)).toEqual(['Site wrote to them: "The opening moved to nine, as the harbor office is shut until then."'])
     expect(await lines('Is the guide done?', before)).toEqual(['they wrote to Docs: "Write the guide."', 'Docs wrote to them: "The guide is half written."'])
     expect(await lines('Why?', 'Anything else?')).toEqual([])
     // Of two sentences they ask on from the last.
