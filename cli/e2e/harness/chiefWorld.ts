@@ -3,8 +3,8 @@
  * daemon, the real devices process and the real Chief process on it; agents in real panes; a Harness Pro on a fake cable
  * (harness/chiefPro.ts); and Chief's model and voice (harness/chiefRelay.ts), which the real Claude Code speaks to.
  *
- * Claude Code is the one real program Chief needs, so the stories run where it is installed, and are skipped elsewhere.
- * Its sign-in is not used: Chief has its own settings folder and its own model, here on 127.0.0.1.
+ * Chief's own Claude Code is a real one (harness/chiefProgram.ts), with its own settings folder and its own model, here on 127.0.0.1.
+ * The stories run where the person has one too, and are skipped elsewhere: a build from before Chief had its own ran on that.
  */
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -20,6 +20,7 @@ import { stepsFolder } from '../../src/chief/watch/store.js'
 import type { Decision, Mode } from '../../src/chief/types.js'
 import { tellDevices } from '../../src/devices/listenerClient.js'
 import { ChiefPro, MACS } from './chiefPro.js'
+import { giveProgram } from './chiefProgram.js'
 import { ChiefRelay } from './chiefRelay.js'
 import { ChiefTrainer } from './chiefTrainer.js'
 import { LocalClient, type Frame } from './client.js'
@@ -90,7 +91,7 @@ function heardOthers({ daemon, machineId }: { daemon: IsolatedDaemon; machineId:
   new Book(folder).write('talk', { t: new Date(Date.now() - 48 * 60 * 60_000).toISOString(), heard: '', said: '', over: true, many: true })
 }
 
-/** Claude Code as Chief starts it is the real one; as an agent, in a pane, the suite's fake, as everywhere. One program by
+/** Claude Code as a Chief from before it had its own starts it is the real one; as an agent, in a pane, the suite's fake, as everywhere. One program by
  *  that name is on a computer, so which it is is told by the arguments only Chief gives. The fake can be made to hang
  *  (`hang`): a stopped process would not do, as tmux and its pane's shell set one going again. */
 function realForChief(daemon: IsolatedDaemon): void {
@@ -146,8 +147,9 @@ export class ChiefWorld {
       CABLE_DISABLE: 'false', HARNESSD_TEST_DIAL_PORT: list,
       ...(options.clock && { NODE_OPTIONS: `--import ${join(CLI_ROOT, 'e2e/harness/clockShift.mjs')}`, E2E_CLOCK_SHIFT_FILE: clock }), ...options.env as Record<string, string>,
     }))
-    const keep = (daemon: IsolatedDaemon) => {
+    const keep = async (daemon: IsolatedDaemon, machineId: string): Promise<void> => {
       realForChief(daemon)
+      await giveProgram(daemon, machineId)
       if (options.key === null) return
       const config = join(daemon.env.HOME!, '.config', 'harness')
       mkdirSync(config, { recursive: true, mode: 0o700 })
@@ -161,12 +163,12 @@ export class ChiefWorld {
         fleet = await startFleet({ mutual: true, envA: env, envB })
         backend = fleet.backend
         desks = [fleet.a, fleet.b]
-        for (const { daemon } of desks) keep(daemon)
+        for (const { daemon, machineId } of desks) await keep(daemon, machineId)
       } else {
         backend = await FakeBackend.start()
         const daemon = await signIn(backend, MACHINE, env)
         daemons.push(daemon)
-        keep(daemon)
+        await keep(daemon, MACHINE.machineId)
         if (options.build) Object.assign(daemon['options'], { scriptPath: options.build })
         await options.before?.(daemon)
         await daemon.start()
