@@ -783,7 +783,8 @@ Chief to devices:
   moment they ask, with the question behind them; asked once more in the same talk, or
   with none written yet, the model that talks says it.
 - **What it is called, and its place in the list** (`brain/list.ts`). `topic`: two to four words, its own among those that
-  wait, the same for as long as it waits. `due`: a time today that a message names. `decisions.open()` is in the order of the
+  wait, the same for as long as it waits. `due`: the time that a message names, read by `dueBy` in `brain/when.ts` from when the message was written:
+  the next such time there is, of that day, the night behind it or the 12 hours after it, and of the day that stands with it. `decisions.open()` is in the order of the
   list: urgent (an agent stands still on it, and its time is within the next 24 hours or was up to an hour ago), then what an
   agent stands still on, then what its agent works on beside; of each the older first. What was asked half an hour or more before
   a Chief was there to open it comes after the rest of each, the newest of it first, and its row says when it was asked.

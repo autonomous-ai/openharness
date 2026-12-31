@@ -8,6 +8,7 @@ import { buildersWords, content, isOtherPart, languageOf, plain, RESTS, tongueOf
 import type { Answer } from './look.js'
 import { jsonIn } from './reason.js'
 import { startsDoing } from './speech.js'
+import { BESIDE } from './when.js'
 import { AFTER_A_THING, BEFORE_A_THING, DOES_VI } from './words.js'
 
 /** Vietnamese writes each syllable as a word. */
@@ -377,62 +378,43 @@ export function ownTopic(said: Array<string | undefined>, d: Pick<Decision, 'que
 
 const MONTH = '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)'
 /** A day that is named, whichever it is. */
-const DAYS = new RegExp(`\\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\\b|\\b(?:mon|tues?|wed|thu(?:rs?)?|fri|sat|sun)\\b(?!['’])|\\btomorrow\\b|\\bnext (?:week|month)\\b|\\b${MONTH}\\.? \\d{1,2}(?:st|nd|rd|th)?\\b(?!:)|\\b\\d{1,2}(?:st|nd|rd|th)? ${MONTH}\\b|\\b\\d{1,2}/\\d{1,2}\\b|ngày (?:mai|mốt|kia|\\d{1,2})|(?<=(?:sáng|trưa|chiều|tối|đêm|giờ|\\d{2}) )mai(?!\\p{L})|(?:tuần|tháng) (?:sau|tới)|thứ (?:hai|ba|tư|năm|sáu|bảy)|chủ nhật`, 'giu')
+const DAYS = new RegExp(`\\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\\b|\\b(?:mon|tues?|wed|thu(?:rs?)?|fri|sat|sun)\\b(?!['’])|\\btomorrow\\b|\\bnext (?:week|month)\\b|\\b${MONTH}\\.? \\d{1,2}(?:st|nd|rd|th)?\\b(?!:)|\\b\\d{1,2}(?:st|nd|rd|th)? ${MONTH}\\b|\\b\\d{1,2}/\\d{1,2}\\b|ngày (?:mai|mốt|kia|\\d{1,2}(?:/\\d{1,2}| tháng \\d{1,2})?)|(?<=(?:sáng|trưa|chiều|tối|đêm|giờ|\\d{2}) )mai(?!\\p{L})|(?:tuần|tháng) (?:sau|tới)|thứ (?:hai|ba|tư|năm|sáu|bảy)|chủ nhật`, 'giu')
 /** A day is named in it. */
 export const namesDay = (text: string): boolean => (text.match(DAYS) ?? []).length > 0
 /** The dots of "5:30 p.m." end no sentence: "by 5:30 p.m. today" was cut in two there, and the time was in neither with what it is for (2026-12-31). */
 export const withoutDots = (text: string): string => text.replace(/(?<=\d\s?)([apAP])\.\s?[mM]\b\.?(\s+(?!(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day|Today|Tomorrow|Tonight)\p{Lu})?/gu, (_, half: string, next = '') => `${half}m${next && `.${next}`}`)
-const CLOCKS = /(?<![\p{L}\d.:]|(?:in|within|trong|sau) )\d{1,2}(?:(?:[:h]| giờ )\d{2}(?!\d)(?:\s*(?:[ap]m|sáng|trưa|chiều|tối)(?!\p{L}))?|\s*(?:[ap]m|o['’]clock|h|giờ(?: rưỡi)?)(?!\p{L}| nữa| đồng hồ)(?:\s*(?:sáng|trưa|chiều|tối)(?!\p{L}))?)|(?<!\p{L})(?:within|trong)(?: the next)? \d+ (?:minutes?|hours?|phút|giờ|tiếng)/giu
-/** Every time of the day that [text] names, each with the days that stand in it. "It needs 3 giờ" is a length. */
+const CLOCKS = /(?<![\p{L}\d.:]|(?:in|within|trong|sau) )\d{1,2}(?:(?:[:h]| giờ )\d{2}(?!\d)(?:\s*(?:[ap]m|sáng|trưa|chiều|tối|đêm|khuya)(?!\p{L}))?|\s*(?:[ap]m|o['’]clock|h|giờ(?: rưỡi)?)(?!\p{L}| nữa| đồng hồ)(?:\s*(?:sáng|trưa|chiều|tối|đêm|khuya)(?!\p{L}))?)|(?<!\p{L})(?:within|trong)(?: the next)? \d+ (?:minutes?|hours?|phút|giờ|tiếng)/giu
+/** The time at [from] to [to] of [text] with its day: what stands right with it, "12:41 am on Friday, January 1". Other days of [text] come [BESIDE] it, as nobody can tell whether they are its own. */
+export function withDay(text: string, from: number, to: number): string {
+  const days = [...text.matchAll(DAYS)].map(({ 0: day, index }) => ({ day, index, end: index + day.length })), its: typeof days = []
+  for (let end = to, next; (next = days.find((one) => one.index >= end && !its.includes(one) && /^[\s,(]*(?:(?:on|of|vào)\s+)?$/iu.test(text.slice(end, one.index)))); end = next.end) its.push(next)
+  for (let start = from, next; (next = days.findLast((one) => one.end <= start && !its.includes(one) && /^[\s,]*(?:(?:at|by|before|around|about|lúc|trước|vào)\s+)*$/iu.test(text.slice(one.end, start)))); start = next.index) its.push(next)
+  const beside = days.filter((one) => !its.includes(one)), time = [text.slice(from, to), ...its.map(({ day }) => day)].join(' ')
+  return its.length || !beside.length ? time : `${time}${BESIDE}${beside.map(({ day }) => day).join(' ')}`
+}
+/** [said], a time that a look copied out of [line], with the day that stands with it there: the clock alone had come of "12:41 am on January 1". */
+export function inItsLine(said: string, line: string): string {
+  const text = withoutDots(line.normalize('NFC')), its = withoutDots(said.normalize('NFC')), clock = new RegExp(CLOCKS.source, 'iu').exec(its)?.[0], at = clock ? text.toLowerCase().indexOf(clock.toLowerCase()) : -1
+  if (at < 0 || namesDay(its)) return its
+  const [found = ''] = withDay(text, at, at + clock!.length).split(BESIDE)
+  return `${its}${found.slice(clock!.length)}`
+}
+/** Every time of the day that [text] names, each with its day ([withDay]). "It needs 3 giờ" is a length. */
 export function clocksIn(text: string): string[] {
-  const said = withoutDots(text.normalize('NFC')), days = said.match(DAYS) ?? []
-  return [...said.matchAll(CLOCKS)].filter(({ 0: time, index }) => !/^(?:within|trong)/iu.test(time) && (!/^\d{1,2}\s*(?:h|giờ(?: rưỡi)?)$/iu.test(time) || /(?:lúc|trước|đến|tới|vào|hạn) $/iu.test(said.slice(0, index)))).map(([time]) => [time, ...days].join(' '))
+  const said = withoutDots(text.normalize('NFC'))
+  return [...said.matchAll(CLOCKS)].filter(({ 0: time, index }) => !/^(?:within|trong)/iu.test(time) && (!/^\d{1,2}\s*(?:h|giờ(?: rưỡi)?)$/iu.test(time) || /(?:lúc|trước|đến|tới|vào|hạn) $/iu.test(said.slice(0, index)))).map(({ 0: time, index }) => withDay(said, index, index + time.length))
 }
 /**
- * The times that [text] names as a last moment, each with the days that stand in it, "5:30 pm Friday": one right behind "by", "before" or "deadline", as the answer to "when is it needed?", or alone. "The
+ * The times that [text] names as a last moment, each with its day, "5:30 pm Friday": one right behind "by", "before" or "deadline", as the answer to "when is it needed?", or alone. "The
  * run at 13:05 was red" and "it needs two hours before it can go out" name none.
  */
 export function lastTimesIn(text: string): string[] {
-  const said = withoutDots(text.normalize('NFC')), days = said.match(DAYS) ?? []
+  const said = withoutDots(text.normalize('NFC'))
   const all = [...said.matchAll(CLOCKS)], isLast = all.map(({ 0: time, index }) => /^(?:within|trong)/iu.test(time) || LAST.test(said.slice(Math.max(0, index - 60), index)) || (said.slice(0, index).trim() === '' && /^(?:,? (?:today|tonight|tomorrow|\p{L}+day|hôm nay|ngày mai|mai))?[.\s]*$/iu.test(said.slice(index + time.length))) || /^(?:,? (?:today|tonight|hôm nay))?,? at the latest/iu.test(said.slice(index + time.length)))
   // "By 5 pm or 6 pm" are two.
-  return all.filter(({ index }, i) => isLast[i] || (i > 0 && isLast[i - 1] && /^\s*(?:or|and|hoặc|hay|và)\s*$/iu.test(said.slice(all[i - 1]!.index + all[i - 1]![0].length, index)))).map(([time]) => [time, ...days].join(' '))
+  return all.filter(({ index }, i) => isLast[i] || (i > 0 && isLast[i - 1] && /^\s*(?:or|and|hoặc|hay|và)\s*$/iu.test(said.slice(all[i - 1]!.index + all[i - 1]![0].length, index)))).map(({ 0: time, index }) => withDay(said, index, index + time.length))
 }
 const LAST = /(?:(?<!\p{L})(?:by|before|until|till|(?:closes?|ends?|expires?|shuts?)(?: at)?|(?:đóng cửa|hết hạn)(?: lúc)?|đến|tới|no later than|due(?: at)?|trước|trễ nhất|chậm nhất|hạn(?: chót| cuối)?(?: trả lời)?|deadline)(?: (?:is|là|vào))*|(?:needed|need it|by when|deadline|until when|due|khi nào cần|cần khi nào|hạn)[^?]{0,40}\?|(?<!\p{L})when (?:is|do|does|must|should)[^?]{0,40}(?:needed|need|due|decide|answer)[^?]{0,20}\?|khi nào[^?]{0,20}cần[^?]{0,20}\?)[:\s]*(?:(?:about|around|lúc|khoảng|\p{L}+day|today|tomorrow|tonight|at|hôm nay)[,\s]+){0,3}$/iu
-/**
- * The time today that [said] names, ISO: "before 17:00", "by 5 pm", "tonight", "trước 5 giờ chiều". [at]: when it was written,
- * which "in two hours" counts from. Undefined for another day, and for none.
- */
-export function dueToday(said: string, at: string, now: number): string | undefined {
-  const text = said.normalize('NFC').toLowerCase().replace(/(?<=\d) giờ (?=\d{2}(?!\d))/gu, ':').replace(/(?<=\d) giờ rưỡi/gu, ':30')
-  const today = new Date(now), day = (hours: number, minutes = 0) => new Date(today.getFullYear(), today.getMonth(), today.getDate(), hours, minutes).getTime()
-  const isToday = new Date(at).toDateString() === today.toDateString()
-  const weekday = today.toLocaleDateString('en-GB', { weekday: 'long' }).toLowerCase()
-  const VI = ['chủ nhật', 'thứ hai', 'thứ ba', 'thứ tư', 'thứ năm', 'thứ sáu', 'thứ bảy'][today.getDay()]
-  if (!isToday || (text.match(DAYS) ?? []).some((name) => name !== VI && !weekday.startsWith(name))) return undefined
-  const clock = /\b(\d{1,2})(?:[:h.](\d{2}))?\s*(am|pm|a\.m\.|p\.m\.|o['’]clock|h\b|giờ)?(?:\s*(sáng|trưa|chiều|tối))?/iu.exec(text)
-  const after = /\b(?:in|within|trong)\s+(?:the next\s+)?(\d+|an?|one|two|three|half an)\s*(minutes?|hours?|phút|giờ|tiếng)/iu.exec(text)
-  const iso = (time: number) => new Date(time).toISOString()
-  if (after) {
-    const count = after[1] === 'half an' ? 0.5 : /^an?$|^one$/.test(after[1]!) ? 1 : after[1] === 'two' ? 2 : after[1] === 'three' ? 3 : Number(after[1])
-    const due = Date.parse(at) + count * (/^(?:minute|phút)/.test(after[2]!) ? 60_000 : 60 * 60_000)
-    return due < day(24) ? iso(due) : undefined
-  }
-  if (clock && (clock[2] || clock[3] || clock[4])) {
-    const [hours, minutes] = [Number(clock[1]), Number(clock[2] ?? 0)]
-    if (hours > 24 || minutes > 59) return undefined
-    const isLate = /^p/.test(clock[3] ?? '') || /chiều|tối/.test(clock[4] ?? '')
-    const isEarly = /^a/.test(clock[3] ?? '') || clock[4] === 'sáng'
-    // "By five", "by 5:30": the next one there is. "05:30" is of the morning.
-    const half = hours < 12 && !isEarly && (isLate || (!/^0/.test(clock[1]!) && day(hours, minutes) < Date.parse(at))) ? 12 : 0
-    return iso(day(hours + half, minutes))
-  }
-  const rough: Array<[RegExp, number]> = [[/\bnoon\b|\bmidday\b|\blunch\b|trưa nay/u, 12], [/\bthis morning\b|sáng nay/u, 12], [/\bthis afternoon\b|\bend of (?:the )?(?:business )?day\b|\beod\b|\bcob\b|\bclose of business\b|chiều nay/u, 18], [/\btonight\b|\bthis evening\b|tối nay|đêm nay/u, 21], [/\btoday\b|\bmidnight\b|hôm nay/u, 24]]
-  const hour = rough.find(([is]) => is.test(text))?.[1]
-  if (hour === undefined) return undefined
-  return iso(Math.min(day(24) - 60_000, day(hour)))
-}
-
 /** What the call that says it shorter is told. */
 export function sayText({ decision: d, why, asked, tongue = tongueOf(d.spoken) }: { decision: Pick<Decision, 'question' | 'options' | 'facts' | 'spoken'>; why: string; asked?: string; tongue?: Tongue }): string {
   return [

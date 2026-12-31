@@ -10,7 +10,8 @@ import { lastingIn } from './lasting.js'
 import { findAgent, handles } from './names.js'
 import { stamp } from './page.js'
 import { deadline, plan } from './still.js'
-import { amounts, asDigits, asSaid, clocksIn, dueToday, lastTimesIn, namesTwoWays, ownTopic, questionOf, reasonOf, toneOf, topicFor, withoutDots, withoutTimes } from './sound.js'
+import { dueBy } from './when.js'
+import { amounts, asDigits, asSaid, clocksIn, inItsLine, lastTimesIn, namesTwoWays, ownTopic, questionOf, reasonOf, toneOf, topicFor, withoutDots, withoutTimes } from './sound.js'
 
 /** What the model gives `open_decision`. */
 export interface OpenInput {
@@ -167,13 +168,13 @@ const OF_DEADLINE = /^(?:deadline|due|hạn(?: chót| cuối)?|[^?]*(?:needed|ne
  * said that there was none and came after it (2026-12-31). One that a fact names goes first. Of several nobody knows which, and one that was over as it was written is none.
  */
 function timeToAnswer(message: ChiefMessage, near: ChiefMessage[], facts: string[], now: number): string | undefined {
-  const timesOf = (m: ChiefMessage): string[] => (m.from !== 'agent' ? [] : linesOf(m.text).filter((line) => /\d/.test(line)).flatMap((line) => { const all = lastTimesIn(line); return all.length && FOR_ANSWER.test(plain(line)) ? (all.length > 1 ? [...all, ''] : all) : [] }).map((time) => { const due = time && dueToday(time, m.at, now); return due && Date.parse(due) > Date.parse(m.at) ? due : '' }))
-  const own = new Set(timesOf(message)), timesIn = (all: string[]): string[] => all.flatMap((time) => dueToday(time, message.at, now) ?? []), known = new Set(facts.flatMap((fact) => timesIn(lastTimesIn(fact))))
+  const timesOf = (m: ChiefMessage): string[] => (m.from !== 'agent' ? [] : linesOf(m.text).filter((line) => /\d/.test(line)).flatMap((line) => { const all = lastTimesIn(line); return all.length && FOR_ANSWER.test(plain(line)) ? (all.length > 1 ? [...all, ''] : all) : [] }).map((time) => { const due = time && dueBy(time, m.at, now); return due && Date.parse(due) > Date.parse(m.at) ? due : '' }))
+  const own = new Set(timesOf(message)), timesIn = (all: string[]): string[] => all.flatMap((time) => dueBy(time, message.at, now) ?? []), known = new Set(facts.flatMap((fact) => timesIn(lastTimesIn(fact))))
   // "I'll choose ginger at 8:18 unless you say otherwise.", and two seconds later "Ginger is the default at 8:18.": the second alone was looked at, and nobody knew of a deadline (2026-12-31).
   const answered = near.findLastIndex((m) => m.from === 'person'), byItself = new Set(near.slice(answered + 1).flatMap((m) => { const at = deadline(m); return at === undefined || at <= Date.parse(m.at) ? [] : new Date(at).toISOString() })), told = new Set(facts.flatMap((fact) => timesIn(clocksIn(fact))))
   const named = new Set((own.size ? [message] : near).flatMap(timesOf).filter((time) => known.has(time)))
   // Its sentence says it in a way that code does not know, and whoever read it wrote down that it is the time.
-  const toldAs = new Set(facts.filter((fact) => OF_DEADLINE.test(fact)).flatMap((fact) => lastTimesIn(fact)).map((time) => dueToday(time, message.at, now) ?? '').filter((time) => time === '' || Date.parse(time) > Date.parse(message.at)))
+  const toldAs = new Set(facts.filter((fact) => OF_DEADLINE.test(fact)).flatMap((fact) => lastTimesIn(fact)).map((time) => dueBy(time, message.at, now) ?? '').filter((time) => time === '' || Date.parse(time) > Date.parse(message.at)))
   const all = named.size ? named : own.size ? own : toldAs.size ? toldAs : new Set([...byItself].filter((time) => told.has(time)))
   return all.size === 1 ? [...all][0] || undefined : undefined
 }
@@ -325,13 +326,13 @@ export async function checkOpen(input: OpenInput, world: World): Promise<Opened 
   const topic = ownTopic([line(input.topic, 80), ...(input.topics ?? [])], { question, spoken }, taken, from.name)
   const said = line(input.due, 80)
   const has = (text: string, some: string) => { const all = new Set(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []); return (some.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).every((w) => all.has(w)) }
-  const wrote = said ? near.findLast((m) => linesOf(m.text).some((line) => has(line, withoutDots(said)) && TO_DECIDE_BY.test(plain(line)))) : undefined
+  const isDueIn = (text: string): boolean => has(text, withoutDots(said)) && TO_DECIDE_BY.test(plain(text)), wrote = said ? near.findLast((m) => linesOf(m.text).some(isDueIn)) : undefined
   const isPlan = message.from === 'agent' && (plan(message.text) || deadline(message) !== undefined)
   const facts: string[] = []
   for (const fact of (Array.isArray(input.facts) ? input.facts : []).map((f) => line(f, FACT_CHARS))) {
     if (facts.length < FACTS && fact && [...near, ...since].some((m) => factHolds(fact, m)) && !facts.some((f) => alike(f, fact) >= ALIKE)) facts.push(fact)
   }
-  const due = (wrote && dueToday(withoutDots(said), wrote.at, world.now)) ?? timeToAnswer(message, near, facts, world.now)
+  const due = (wrote && dueBy(inItsLine(said, linesOf(wrote.text).find(isDueIn)!), wrote.at, world.now)) ?? timeToAnswer(message, near, facts, world.now)
   return { ok: true, replaces, decision: { kind: input.kind as DecisionKind, agent: agent.id, message: message.n, saw: sawOf(message, agent.conversation), ...(also.length ? { also, ...(!unspeakable(question) && { alone: question }) } : {}), question, options, facts, spoken, tone: toneOf({ need: 'choice', kind: input.kind as DecisionKind, tone: line(input.tone, 20) }), topic, ...(isPlan && { isPlan: true as const }), ...(due && { due }), pick, ...yesAndNo(input, spoken, options), why: reasonOf([why], 'pick', tongueOf(spoken)), because: reasonOf([line(input.because, 400)], world.between ? 'between' : 'choice', tongueOf(spoken)) } }
 }
 

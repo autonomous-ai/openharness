@@ -58,30 +58,39 @@ describe('opening a decision', () => {
   })
 
   it('keeps what it is called, its own among those that wait, how it is said, and a time today that a message names', async () => {
-    const of = async (more: Partial<OpenInput>, decisions: Decision[] = [], text = 'The checkout is ready: 212 tests pass. The weekend sale starts Friday. It has to go live before 17:00 or tomorrow.') => {
+    const of = async (more: Partial<OpenInput>, decisions: Decision[] = [], text = 'The checkout is ready: 212 tests pass. The weekend sale starts Friday. It has to go live before 23:00 or tomorrow.') => {
       const done = await checkOpen(input({ facts: [], ...more }), world([agent('shop', [['person', 'Build it'], ['agent', 'x'], ['agent', text]])], decisions))
       if (!done.ok) throw new Error(done.why)
       const { topic, tone, due } = done.decision
       return { topic, tone, due }
     }
-    expect(await of({ topic: 'the checkout launch.', tone: 'curious', due: 'before 17:00' })).toEqual({ topic: 'Checkout launch', tone: 'curious', due: new Date(new Date(now).setHours(17, 0, 0, 0)).toISOString() })
+    expect(await of({ topic: 'the checkout launch.', tone: 'curious', due: 'before 23:00' })).toEqual({ topic: 'Checkout launch', tone: 'curious', due: new Date(new Date(now).setHours(23, 0, 0, 0)).toISOString() })
     expect(await of({ topic: 'Checkout launch', topics: ['Weekend sale'] }, [decision({ id: 'd7', agent: 'other', message: 1, question: 'Which logo?', options: ['Blue', 'Red'], topic: 'Checkout launch' })])).toMatchObject({ topic: 'Weekend sale' })
     // One that is over has given its name back; one that nobody named has the name code gives it.
     expect(await of({ topic: 'Checkout launch' }, [decision({ id: 'd7', agent: 'other', message: 1, question: 'Which logo?', options: ['Blue', 'Red'], topic: 'Checkout launch', how: 'said' })])).toMatchObject({ topic: 'Checkout launch' })
     expect(await of({ topic: 'Logo colour' }, [decision({ id: 'd7', agent: 'other', message: 1, question: 'Which logo colour?', options: ['Blue', 'Red'] })])).toMatchObject({ topic: 'Logo colour, shop' })
     // A time that no message names is none, nor is another day's.
     for (const due of ['before 18:00', 'tomorrow', '', 'soon']) expect([due, (await of({ due })).due]).toEqual([due, undefined])
-    expect((await of({ due: 'before 17:00' }, [], 'It has to go live Friday before 17:00.')).due).toBeDefined()
-    expect((await of({ due: 'Friday before 17:00' }, [], 'It has to go live Friday before 17:00.')).due).toBeUndefined()
+    // Its day is its day, though a look copied the clock alone: Friday's five o'clock had been today's.
+    const far = new Date(now + 3 * 24 * 60 * 60_000).toLocaleDateString('en-US', { weekday: 'long' })
+    for (const due of ['before 23:00', `${far} before 23:00`]) expect([due, (await of({ due }, [], `It has to go live ${far} before 23:00.`)).due]).toEqual([due, undefined])
+  })
+  it.each(['by 12:41 am on January 1', 'by 12:41 am', '12:41 am'])('a time past midnight that a look gave as "%s" is that night\'s', async (due) => {
+    const shop = agent('shop', [['person', 'Build it'], ['agent', 'x'], ['agent', 'Oak or pine? I need your answer by 12:41 am on January 1.']]), wrote = new Date(2026, 11, 31, 23, 46)
+    for (const one of shop.messages) one.at = wrote.toISOString()
+    for (const its of [due, '']) {
+      const done = await checkOpen(input({ facts: ['It is needed by 12:41 am on January 1'], due: its, spoken: 'Oak or pine?' }), { ...world([shop]), now: wrote.getTime() + 60_000 })
+      expect(done.ok && done.decision.due).toBe(new Date(2027, 0, 1, 0, 41).toISOString())
+    }
   })
 
   it.each([
-    ['The subject line is “A walk before 17:00”.', 'before 17:00'],
+    ['The subject line is “A walk before 23:00”.', 'before 23:00'],
     ['The two titles are “A Walk” and “Tonight”.', 'tonight'],
-    ['Tiêu đề là “Nắng trước 17:00”.', 'trước 17:00'],
-    ['The preview says "It ends at 17:00".', '17:00'],
-    ['We last checked it at 17:00.', '17:00'],
-    ['Đã kiểm tra lúc 17:00.', '17:00'],
+    ['Tiêu đề là “Nắng trước 23:00”.', 'trước 23:00'],
+    ['The preview says "It ends at 23:00".', '23:00'],
+    ['We last checked it at 23:00.', '23:00'],
+    ['Đã kiểm tra lúc 23:00.', '23:00'],
   ])('a time mentioned without a deadline in "%s" is no deadline', async (text, due) => {
     const source = agent('shop', [['person', 'Build it'], ['agent', 'x'], ['agent', text]])
     const done = await checkOpen(input({ facts: [], due, spoken: 'Put it live?' }), world([source]))

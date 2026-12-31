@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { adviceSaid } from '../decide/advice.js'
 import { prompt } from './prompts.js'
-import { amounts, asSaid, dueToday, ownTopic, readSaid, reasonOf, sayText, stiff, tappedSaid, theirTongue, toneOf, topicFor, topicFrom, topicOf, toYou, unheard } from './sound.js'
+import { dueBy } from './when.js'
+import { amounts, asSaid, clocksIn, inItsLine, ownTopic, readSaid, reasonOf, sayText, stiff, tappedSaid, theirTongue, toneOf, topicFor, topicFrom, topicOf, toYou, unheard } from './sound.js'
 
 const NOW = new Date(2026, 11, 29, 14, 0).getTime()
 const at = (hours: number, minutes = 0) => new Date(2026, 11, 29, hours, minutes).toISOString()
@@ -181,12 +182,51 @@ describe('what a decision is called', () => {
 
 describe('a time today', () => {
   it.each([
-    ['before 17:00', at(17)], ['by 5 pm', at(17)], ['by 5:30pm', at(17, 30)], ['at 9 am', at(9)], ['by 5 o\'clock', at(17)], ['tonight', at(21)], ['by noon', at(12)], ['end of day', at(18)], ['today', at(23, 59)],
-    ['in two hours', at(15, 40)], ['within 30 minutes', at(14, 10)], ['trước 5 giờ chiều', at(17)], ['trước 17h30', at(17, 30)], ['tối nay', at(21)], ['Tuesday 17:00', at(17)], ['Tue 17:00', at(17)], ['by 5:30', at(17, 30)], ['trước 5:30', at(17, 30)], ['by 05:30', at(5, 30)],
-  ])('is read from "%s"', (said, due) => expect(dueToday(said, at(13, 40), NOW)).toBe(due))
+    ['before 17:00', at(17)], ['by 5 pm', at(17)], ['by 5:30pm', at(17, 30)], ['by 5 o\'clock', at(17)], ['tonight', at(21)], ['end of day', at(18)], ['today', at(23, 59)],
+    ['in two hours', at(15, 40)], ['within 30 minutes', at(14, 10)], ['trước 5 giờ chiều', at(17)], ['trước 17h30', at(17, 30)], ['tối nay', at(21)], ['Tuesday 17:00', at(17)], ['Tue 17:00', at(17)], ['by 5:30', at(17, 30)], ['trước 5:30', at(17, 30)], ['by 12:30 am', new Date(2026, 11, 30, 0, 30).toISOString()], ['trước 2 giờ trưa', at(14)], ['half past five', at(17, 30)], ['by 5.30 pm', at(17, 30)],
+  ])('is read from "%s"', (said, due) => expect(dueBy(said, at(13, 40), NOW)).toBe(due))
 
-  it.each(['trước 9 giờ sáng mai', 'trước 5 giờ chiều mai', 'by 9 am on January 3', 'by 5 pm Fri', '17:00 ngày 3/1', '3 Jan 17:00', 'Friday 17:00', 'tomorrow at 9:00', 'next week', 'thứ sáu 17h', 'soon', '14 prices', 'version 2'])('is none in "%s"', (said) => expect(dueToday(said, at(13, 40), NOW)).toBeUndefined())
-  it('is none that was written yesterday', () => expect(dueToday('tonight', new Date(2026, 11, 28, 13).toISOString(), NOW)).toBeUndefined())
+  it.each(['trước 9 giờ sáng mai', 'trước 5 giờ chiều mai', 'by 9 am on January 3', 'by 5 pm Fri', '17:00 ngày 3/1', '3 Jan 17:00', 'Friday 17:00', 'tomorrow at 9:00', 'next week', 'thứ sáu 17h', 'soon', '14 prices', 'version 2', 'version 2.10', 'by 2 people', 'by 05:30', 'today at 9 am', 'at 9 am', 'by 9 am', 'by noon', 'in a while'])('is none in "%s"', (said) => expect(dueBy(said, at(13, 40), NOW)).toBeUndefined())
+  // Written at 23:46, "by 12:41 am on January 1" was taken for that day's noon: long over as it was asked (2026-12-31).
+  describe('past midnight', () => {
+    const wrote = new Date(2026, 11, 31, 23, 46), next = (hour: number, minute = 0): string => new Date(2027, 0, 1, hour, minute).toISOString(), then = (hour: number, minute = 0): string => new Date(2026, 11, 31, hour, minute).toISOString()
+    const read = (said: string, now = wrote.getTime() + 60_000): string | undefined => dueBy(said, wrote.toISOString(), now)
+    const ROWS: Array<[string, string]> = [
+      ['by 12:41 am', next(0, 41)], ['by 12:41 am on January 1', next(0, 41)], ['January 1, 12:41 am', next(0, 41)], ['by 12:41 am tomorrow', next(0, 41)], ['12:41 am Friday', next(0, 41)], ['by 12:41 am on Friday, January 1', next(0, 41)], ['by 12:41 am on 1 Jan', next(0, 41)], ['by 12:41 am on 1/1', next(0, 41)], ['trước 0:41 ngày 1/1', next(0, 41)], ['trước 0h41 ngày 1 tháng 1', next(0, 41)], ['trước 0h41 ngày mai', next(0, 41)],
+      ['by 12:30 am', next(0, 30)], ['by 1 am', next(1)], ['by 1:10 am', next(1, 10)], ['by 1:10', next(1, 10)], ['by 00:41', next(0, 41)], ['by 12:41', next(0, 41)], ['by 05:30', next(5, 30)], ['by 9:00 am', next(9)], ['tomorrow at 9:00', next(9)], ['trước 9 giờ sáng mai', next(9)], ['by 12 am', next(0)], ['12:01 a.m.', next(0, 1)],
+      ['trước 1 giờ sáng', next(1)], ['trước 1 giờ đêm', next(1)], ['12 giờ đêm', next(0)], ['12 giờ tối nay', next(0)], ['12 giờ rưỡi đêm', next(0, 30)], ['12 giờ 15 khuya', next(0, 15)], ['trước 12 giờ sáng', next(0)], ['tonight at 12', next(0)], ['by 12 tonight', next(0)], ['tonight at 12:30', next(0, 30)], ['đêm nay lúc 12 giờ', next(0)], ['tonight at 1:30', next(1, 30)],
+      ['in two hours', next(1, 46)], ['within 2 hours', next(1, 46)], ['within 30 minutes', next(0, 16)], ['trong 30 phút', next(0, 16)],
+      ['by 11:55 pm on December 31', then(23, 55)], ['by 11:55 pm Thursday', then(23, 55)], ['trước 11 giờ 55 đêm', then(23, 55)], ['by 11:55', then(23, 55)],
+      ['by midnight', then(23, 59)], ['nửa đêm', then(23, 59)], ['trước nửa đêm nay', then(23, 59)], ['tonight', then(23, 59)], ['end of day', then(23, 59)], ['today', then(23, 59)],
+    ]
+    it.each(ROWS)('is read from "%s"', (said, due) => expect(read(said)).toBe(due))
+    it.each(['by 5 pm tomorrow', 'by 12:41 am on January 2', '12:41 am Saturday', 'trước 0:41 ngày 1/2', 'by 12:41 am on December 31', 'by 12:41 am on Friday, January 2', 'tomorrow', 'next week', 'today at 9 am', '12:41 pm', 'by 5 pm', 'by noon', 'trước 12 giờ trưa'])('is none in "%s"', (said) => expect(read(said)).toBeUndefined())
+    it('is the same as it is read after midnight', () => {
+      expect(['by 12:41 am on January 1', 'by 12:41 am', 'in an hour', 'tonight', 'by 11:55 pm'].map((said) => read(said, new Date(2027, 0, 1, 0, 5).getTime()))).toEqual([next(0, 41), next(0, 41), next(0, 46), undefined, undefined])
+    })
+    it('noon is noon, and never lies before what named it', () => {
+      const at11 = (said: string): string | undefined => dueBy(said, then(11), new Date(2026, 11, 31, 11, 1).getTime())
+      expect(['by 12:30 pm', 'by 12:30', 'by noon', '12 giờ trưa', 'trước 12h30 trưa', 'trước 11 giờ 30 trưa', 'by 12:30 pm today', 'by 11:30'].map(at11)).toEqual([then(12, 30), then(12, 30), then(12), then(12), then(12, 30), then(11, 30), then(12, 30), then(11, 30)])
+      for (const said of ROWS.map(([one]) => one)) for (const hour of [0, 6, 12, 18, 23]) { const from = then(hour, 46), due = dueBy(said, from, Date.parse(from)); if (due) expect([said, hour, Date.parse(due) > Date.parse(from)]).toEqual([said, hour, true]) }
+    })
+    it.each(['America/New_York', 'Asia/Ho_Chi_Minh', 'Pacific/Auckland', 'UTC'])('is of the clock of the computer: %s', (zone) => {
+      const was = process.env.TZ
+      try {
+        process.env.TZ = zone
+        const from = new Date(2026, 11, 31, 23, 46)
+        for (const said of ['by 12:41 am on January 1', 'trước 0:41 ngày 1/1', 'by 12:41 am']) { const due = new Date(dueBy(said, from.toISOString(), from.getTime())!); expect([due.getFullYear(), due.getDate(), due.getHours(), due.getMinutes()]).toEqual([2027, 1, 0, 41]) }
+      } finally { if (was === undefined) delete process.env.TZ; else process.env.TZ = was }
+    })
+    it('has the day that stands with it in its line, and none that is of something else', () => {
+      for (const [said, line, all] of [
+        ['12:41 am', 'I need your answer by 12:41 am on January 1, please.', '12:41 am January 1'], ['by 12:41 am', 'Pick one by 12:41 am on Friday, January 1.', 'by 12:41 am Friday January 1'], ['before 17:00', 'It has to go live Friday before 17:00.', 'before 17:00 Friday'], ['trước 0:41', 'Cần chốt trước 0:41 ngày 1/1.', 'trước 0:41 ngày 1/1'],
+        ['by 5 pm', 'The Friday menu needs your pick by 5 pm.', 'by 5 pm'], ['by 5 pm today', 'By 5 pm today.', 'by 5 pm today'], ['tonight', "Friday's list is needed tonight.", 'tonight'],
+      ] as const) expect(inItsLine(said, line), line).toBe(all)
+      expect(clocksIn('I take oak at 12:38 a.m. on January 1.').map((one) => read(one))).toEqual([next(0, 38)])
+      expect(clocksIn('On Saturday the shop is shut, and I take oak at 12:38 am.').map((one) => read(one))).toEqual([undefined])
+    })
+  })
+  it('is none that was written yesterday', () => expect(dueBy('tonight', new Date(2026, 11, 28, 13).toISOString(), NOW)).toBeUndefined())
 })
 
 it('a question is put so that a yes makes the thing happen', () => {

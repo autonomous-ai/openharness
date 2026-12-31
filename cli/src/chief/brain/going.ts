@@ -13,7 +13,7 @@ import { buildersWords, content, plain, tongueOf, type Tongue } from './heard.js
 import { isUrgent } from './list.js'
 import { bare, lineTime, movedAt, OLD_MS, sectionsOf, stamp, waitsOrBroken, type Section } from './page.js'
 import { aloudOf, asOf, daysBetween, daysIn, hasFailed, HANGS, isBroken, fromPoints, isForComputers, isForEar, passingOf, saidOf, sentence, STUCK, troubleOf, waitsForThem } from './passing.js'
-import { dueToday } from './sound.js'
+import { dueBy } from './when.js'
 import { behindSaid, COUNTS, isBehind, type Behind } from './speech.js'
 
 const MINUTE_MS = 60_000
@@ -71,8 +71,8 @@ function datesIn(text: string, now: number): number[] {
 function comesIn(point: string, now: number): number | undefined {
   const at = lineTime(point, now) ?? now, text = asOf(bare(point), at, now)
   if (!text || !DUE.test(text) || SINCE.test(text)) return undefined
-  const today = new Date(now).getDay(), time = dueToday(text, new Date(at).toISOString(), now)
-  if (time) return Date.parse(time) > now ? 0 : undefined
+  const today = new Date(now).getDay(), time = dueBy(text, new Date(at).toISOString(), now)
+  if (time) return Date.parse(time) > now ? daysBetween(now, Date.parse(time)) : undefined
   const days = [...[...daysIn(text, now)].map((day) => (day - today + 7) % 7), ...datesIn(text, now)].filter((one) => one >= 0)
   return days.length ? Math.min(...days) : undefined
 }
