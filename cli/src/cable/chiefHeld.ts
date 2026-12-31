@@ -42,6 +42,8 @@ const LINES = 50
 /** What an agent's computer shows of it: `gone` when it has no such agent, `stopped` when it does not run. */
 export interface Seen {
   state: 'working' | 'waits' | 'draft' | 'rests' | 'stopped' | 'gone'
+  /** Words are on their way to it, or typed there and not taken yet: its screen may still read at rest. */
+  coming?: true
   /** Every prompt in its conversation since the words were sent, by this computer's clock; `at` is missing where its engine
    *  writes no times. None where its computer cannot say. */
   asked?: ReadonlyArray<{ ask: string; at?: number }>

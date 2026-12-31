@@ -22,6 +22,8 @@ export interface Pause {
   aside(aside: { id: string; n: number; text: string; isBefore?: true }): void
   /** They said more, or that was it: what is read of it is of no use any more. */
   over(): void
+  /** They tapped to send: that was all of it, and nobody is asked any more. */
+  sent(): void
   /** What they said last was more likely the half of something than all of it, as it read after up to five seconds: at the first look one whole sentence in ten
    *  reads as half, and after twelve seconds the model lets go of "Tell the cook to" too, which is half a sentence all the same. What only tells something is whole. */
   isHalf(said: string): boolean
@@ -62,6 +64,7 @@ export function openPause(read: (asked: Paused, signal: AbortSignal) => Promise<
   }
   return {
     over,
+    sent() { over(); early = undefined },
     at(id, asked, silentMs = TOLD_MS) {
       if (now?.said === asked.said) {
         now.id = id

@@ -34,6 +34,9 @@ After=network-online.target
 
 [Service]
 WorkingDirectory=$PWD
+# What the libraries keep goes into this folder too, the kernels that Triton and CUDA compile among it: /root is read-only here, and the first night of
+# a new server failed by it. They hold no words of anybody's.
+Environment=HOME=$PWD/home
 ExecStart=$PWD/home/venv/bin/python serve.py $name
 Restart=always
 RestartSec=10

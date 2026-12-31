@@ -1525,6 +1525,20 @@ describe('Chief at the devices', () => {
     expect(of('chief.keys').at(-1)).toEqual({ t: 'chief.keys', ids: ['a1'] })
   })
 
+  it('Chief\'s own words go to no agent that words of theirs are on the way to, though its screen shows none yet', async () => {
+    const own = { agentId: 'a1', text: 'Warm black', decision: 'd1', rests: true }, events = { session_get: { events: [] } }
+    const { core, open, tell } = begin({ line: daemon([], { ...events, agent_close: { activity: 'idle', inputUnderWay: true } }) })
+    open()
+    expect(await tell('chiefSend', own)).toMatchObject({ ok: false })
+    expect(core.turns.deliver).not.toHaveBeenCalled()
+    const free = begin({ line: daemon([], { ...events, agent_close: { activity: 'idle' } }) })
+    free.open()
+    const sent = free.tell('chiefSend', own) as Promise<unknown>
+    await eventually(() => expect(free.core.turns.deliver).toHaveBeenCalledOnce())
+    free.became('started')
+    expect(await sent).toEqual({ ok: true, held: false })
+  })
+
   // Chief said of an agent at rest that it was busy, whenever a loaded computer took longer than that to type.
   it('an agent at rest is not called busy while it is typed into, by its own screen', async () => {
     vi.useFakeTimers()

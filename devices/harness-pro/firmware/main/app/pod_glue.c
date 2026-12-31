@@ -102,7 +102,7 @@ static void draw(pod_ui_t *u, uint32_t now_ms)
     }
 }
 
-// The tile of a line or an open note is always on the glass: a grid that shows another page, or other agents, goes there.
+// The key that does something, or takes a note the old way, is always on the glass: a grid that shows another page, or other agents, goes there.
 static void reveal(pod_ui_t *u, const char *id)
 {
     static const pod_agent_t *list[POD_AGENTS_MAX];   // under the app's lock, as all of this
@@ -141,7 +141,7 @@ void pod_ui_render(pod_ui_t *u, ht_scene_t *scene, uint32_t now_ms)
         u->dirty = false;
         return;
     }
-    // Preserve targets during a gesture, a recording or a receipt. Rank as soon as Live settles; where a tile is a line, on entry alone.
+    // Preserve targets during a gesture, a recording or a receipt. Rank as soon as Live settles; where the computer knows voice notes live_settles does.
     struct pod_chief *c = &u->model.chief;
     if (u->nav.screen == POD_LIVE && on_line(c)) reveal(u, c->line);
     if (u->nav.screen == POD_LIVE && !u->down && !c->lines && !(c->recording && c->direct[0]) && !c->sent_until && pod_ui_at_top(u)) {
@@ -470,6 +470,7 @@ void pod_ui_key_over(pod_ui_t *u, const char *by)
     struct pod_chief *c = &u->model.chief;
     if (hears_chief(c)) {
         if (c->heard_at || c->word_at) sends(c, c->line, clock_of(u));
+        if (c->word_at && !strcmp(by, "tap")) pod_chief_was(c, c->level);
         c->recording = false;
         put(u, POD_FX_VOICE_END, "@chief", by);
     }
