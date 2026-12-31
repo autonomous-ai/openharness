@@ -85,7 +85,7 @@ const A_PATH = /\S*(?:https?:|[\\/]\w|\w_\w)\S*/gu
 export function openSays(talk: Talking): Says {
   /** What Chief had said before the clip of this step. */
   const heardBefore = (step: string): Before | undefined => { const last = talk.before; return last?.step === step ? last.was : last && { ...last, was: undefined } }
-  /** The questions that are before them with a clip that is not over, by its step; and what was kept of it as said, where it was in answer to nothing. */
+  /** The questions that are before them with a clip that is not over, by its step; and what was kept of it as said. */
   const asking = new Map<string, { clip: Clip; laid: Talking['table']; kept?: Exchange; was?: Raised }>()
   /** They never heard it: it is not before them, whatever was said since, and nobody is told that it was said. */
   const takeOff = (step: string): void => {
@@ -94,7 +94,8 @@ export function openSays(talk: Talking): Says {
     if (talk.before?.step === step) talk.before = undefined
     if (laid && talk.table === laid) { talk.table = undefined; talk.askedLast = { id: laid.id, at: talk.now() } }
     if (!kept || !laid) return
-    ;[talk.past, talk.unheard] = [talk.past, talk.unheard].map((all) => all.filter((one) => one !== kept)) as [Exchange[], Exchange[]]
+    // What they said themselves stays.
+    ;[talk.past, talk.unheard] = [talk.past, talk.unheard].map((all) => all.flatMap((one) => (one !== kept ? [one] : kept.heard ? [{ ...kept, said: '' }] : []))) as [Exchange[], Exchange[]]
     // Nor was it put to them, for when Chief brings it up by itself.
     if (was) talk.begun.raised.set(laid.id, was)
     else talk.begun.raised.delete(laid.id)
@@ -639,7 +640,7 @@ export function openSays(talk: Talking): Says {
     talk.keep(one, false)
     const opened = d && talk.about(d.id)
     // They picked it themselves: it is said while it is quiet too, and what is private was asked about first (talk.ts touched).
-    await speak({ text: full, answers, ...its, ...((isTapped || isRead) && { isLookedAt: true as const }), from: opened ? [from, opened] : [from], decision: d?.id, code: d ? ['its own words, written when it was opened', ...(advice ? [`what Chief would do: "${d.options[advice.option]}"`] : [])] : [] }, undefined, laid, heard ? undefined : { one, was })
+    await speak({ text: full, answers, ...its, ...((isTapped || isRead) && { isLookedAt: true as const }), from: opened ? [from, opened] : [from], decision: d?.id, code: d ? ['its own words, written when it was opened', ...(advice ? [`what Chief would do: "${d.options[advice.option]}"`] : [])] : [] }, undefined, laid, { one, was })
   }
   /** What waits after the one before them: first what they picked. */
   const next = async (turn: Answering): Promise<void> => {

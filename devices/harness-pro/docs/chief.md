@@ -198,7 +198,7 @@ that is whole: until then the door gives on none of it, and tells the talk only 
 Whether something was sent, is on its way, did not arrive or was taken back is said by code, from the delivery's own state at that
 moment (`sendingSaid` in `speech.ts`, with `toldSaid` and `notSentSaid` for the words themselves), and never by the model: such a
 sentence of its own is left out, wherever in it that stands: “Done, I've passed that on.” The talk's model reads each before it is heard (`claims.ts`),
-and what an agent did itself stays. Where nothing else is left, Chief asks who should be told, and what. The table is `sending.spec.ts`.
+and what an agent did itself, asks or waits for stays. Where nothing else is left, Chief asks who should be told, and what. The table is `sending.spec.ts`.
 
 - **By a no nothing goes.** "No.", "Don't.", "Later.", "Not yet.", "Thôi.", "Để sau." right after a sending: they hear where that stands ("Shop has
   it."), and no agent hears of it. One that waits behind a question of its agent is taken back, and then that is said. Nobody can tell: that is said. It did
@@ -1076,6 +1076,11 @@ Chief to devices:
   near the voice, and one that names what it is to ("Yes, open it.") goes at once. Chief never says the room back to it. A hum may be
   anybody's: it is a yes to "Got a minute?" alone, and what else
   was asked is asked once more in a few words.
+- **They want to hear the question** (`brain/readOut.ts`): "Yes, read me Shop's question.", "OK, what is it?", "Ừ, đọc câu hỏi của Shop đi." Code reads
+  it out in its own words, with no model asked: behind "Got a minute?" whatever such a yes goes on with, and later wherever they say that it is a question they want. The next they
+  say is to that. What is private is offered first, as ever. Where they say it another way and nothing true is left of what the model told of it, the question itself is read
+  out too; with none open they hear “I have no open question from Shop.” To an answer to what Chief itself has just asked it is not silent: what it makes nothing of
+  it asks back about, in one short question. Only words for somebody else in the room get none.
 - **A room of many** (`openRoom` in `brain/toWhom.ts`): where others were heard twice within eight hours, in the last seven days, whoever stands beside the person is as
   loud as they are, and no loudness tells the two apart, nor what the person says to a colleague. There the model is asked of
   everything but a call by name, the first words after a touch with nobody in between, and a bare yes or no while
