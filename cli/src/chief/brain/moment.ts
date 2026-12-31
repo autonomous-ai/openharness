@@ -90,8 +90,8 @@ export interface Moment {
   ended(how?: 'took' | 'no' | 'silence'): void
   /** The moment as it is, for that line. [didAt]: the last thing Chief saw them do. */
   numbers(didAt: number): number[]
-  /** For [things] together: the most pressing of them decides. */
-  next(things: readonly Waiting[], didAt: number): Next
+  /** For [things] together: the most pressing of them decides. [at]: now, by the clock of whoever asks. */
+  next(things: readonly Waiting[], didAt: number, at?: number): Next
   /** The moment in words, for whoever watches. */
   told(things: readonly Waiting[], didAt: number): string
 }
@@ -149,8 +149,8 @@ export function openMoment(now: () => number = Date.now): Moment {
       open = undefined
     },
     numbers: (didAt) => { const its = signsAt(now(), didAt); return SIGNS.map((sign) => Math.round(its[sign] * 100) / 100) },
-    next(things, didAt) {
-      const from = now(), its = weights(), last = lastWork()
+    next(things, didAt, from = now()) {
+      const its = weights(), last = lastWork()
       const isOne = (at: number): boolean => at - last >= STILL_MS && at - didAt >= DID_MS && chance(signsAt(at, didAt), its) >= needs(things, at)
       let at = from
       while (at < from + AHEAD_MS && !isOne(at)) at += 1_000

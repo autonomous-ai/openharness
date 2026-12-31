@@ -40,6 +40,14 @@ describe('whether now is a moment for a word of Chief', () => {
     expect(isOne()).toBe(true)
   })
 
+  it('is one at the very time that it was asked for, though the clock went on since', () => {
+    let looked = 0
+    moment = known(() => at + looked++)
+    const asked = at + looked
+    looked += 5
+    expect(moment.next([{ since: at, tries: 0 }], 0, asked).at).toBe(asked)
+  })
+
   it('is one right after a prompt went, unless they type on', () => {
     works(MINUTE, { keys: 5 })
     moment.sent(at)
