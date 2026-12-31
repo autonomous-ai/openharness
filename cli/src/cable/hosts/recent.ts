@@ -75,7 +75,7 @@ export interface RecentDeps {
   dataDir: string
   platform: NodeJS.Platform
   /** The conversations of Harness's own agents, those that stopped too. */
-  own(): Iterable<{ engine: string; sessionId?: string | null }>
+  own(): Iterable<{ engine: string; sessionId?: string | null; earlierSessionIds?: readonly string[] }>
   /** One watch (folderWatch.ts), and its stop. */
   watch(folders: readonly string[], changed: (file?: string) => void): () => void
   log: (line: string) => void
@@ -196,7 +196,7 @@ export function openRecent(deps: RecentDeps): Recent {
   /** The newest that are not Harness's own. */
   function listed(): Array<{ store: Store; row: ExternalSession }> {
     const now = Date.now(), own = new Set<string>()
-    for (const { engine, sessionId } of deps.own()) if (sessionId) own.add(keyOf(engine, sessionId))
+    for (const { engine, sessionId, earlierSessionIds = [] } of deps.own()) for (const id of [sessionId, ...earlierSessionIds]) if (id) own.add(keyOf(engine, id))
     return stores.flatMap((store) => store.rows
       .filter(({ mtime, sessionId, aliases = [] }) => now - mtime < DAY_MS && ![sessionId, ...aliases].some((id) => own.has(keyOf(store.engine, id))))
       .map((row) => ({ store, row }))).sort((a, b) => b.row.mtime - a.row.mtime).slice(0, ROWS_MOST)

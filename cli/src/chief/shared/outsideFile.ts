@@ -182,7 +182,7 @@ export function keepOutside({ folder, log }: { folder: string; log: Log }): Outs
   const tell = (next: readonly OutsideRow[]): void => { rows = next; writeIn(NEXT_MS) }
   // Of before this computer started it stays as old as it is, for the reader to tell.
   if (before && !before.isOfBefore) tell(before.rows.map(stopped))
-  return { tell(next) { at = Date.now(); tell(next) }, async close() { isOver = true; stop?.(); clearTimeout(timer); await running; await write() } }
+  return { tell(next) { at = Date.now(); tell(next) }, async close() { isOver = true; stop?.(); clearTimeout(timer); await running; written = undefined; await write() } }
 }
 
 /** [rows]: null until there was a list, whatever is in it. */

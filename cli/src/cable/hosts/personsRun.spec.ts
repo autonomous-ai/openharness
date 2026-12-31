@@ -7,14 +7,13 @@ import type { ProcessEngine } from '../../engines/types.js'
 import { resolveBinaryOnPath } from '../../lib/binaryOnPath.js'
 import type { RunningProcess } from '../../lib/sessionSearch/externals/types.js'
 import { isolatedTmux, type IsolatedTmux } from '../../testing/isolatedTmux.js'
-import { atTheirScreen, isToldByProcess, mayBePersons } from './personsRun.js'
+import { atTheirScreen, isToldByProcess, isUnderApp, mayBePersons } from './personsRun.js'
 
 /** From the process asked for up to the first, each by its command line. */
-function run(engine: ProcessEngine, ...lines: string[]): boolean | undefined {
-  const rows = lines.map((args, n): RunningProcess => (
-    { pid: 100 - n, ppid: n === lines.length - 1 ? 1 : 99 - n, executable: args.split(' ')[0], args }))
-  return mayBePersons(engine, 100, new Map(rows.map((row) => [row.pid, row])))
-}
+const tableOf = (lines: readonly string[]): Map<number, RunningProcess> => new Map(lines.map((args, n) => [100 - n, {
+  pid: 100 - n, ppid: n === lines.length - 1 ? 1 : 99 - n, executable: args.startsWith('/Applications/') ? args : args.split(' ')[0], args,
+}]))
+const run = (engine: ProcessEngine, ...lines: string[]): boolean | undefined => mayBePersons(engine, 100, tableOf(lines))
 const SHELL = '-zsh', APP = '/Applications/iTerm.app/Contents/MacOS/iTerm2'
 
 describe('its command line', () => {
@@ -182,5 +181,20 @@ describe('what is asked of the system', () => {
 
   it('one that doesn\'t answer is not known to be', async () => {
     expect(await atTheirScreen(new Map([[1, '/dev/ttys001']]), none)).toEqual(new Set())
+  })
+})
+
+describe.runIf(process.platform === 'darwin')('run by an app itself', () => {
+  const PYTHON = '/opt/made/Frameworks/Python.framework/Versions/3/Resources/Python.app/Contents/MacOS/Python'
+  it.each<[string, boolean, ...string[]]>([
+    ['its app', true, '/Applications/Claude.app/Contents/MacOS/Claude'],
+    ['an editor whose name is written small', true, '/Applications/Zed.app/Contents/MacOS/zed'],
+    ['an editor\'s helper', true, '/Applications/Made Editor.app/Contents/Frameworks/Code Helper (Plugin).app/Contents/MacOS/Code Helper (Plugin)', '/Applications/Made Editor.app/Contents/MacOS/Electron'],
+    ['a shell in an app', false, SHELL, APP],
+    ['a script in it', false, PYTHON, SHELL, APP],
+    ['a script that nothing is above', false, PYTHON],
+    ['nothing', false],
+  ])('%s: %s', (_, is, ...above) => {
+    expect(isUnderApp(100, tableOf(['claude', ...above]))).toBe(is)
   })
 })

@@ -429,7 +429,8 @@ describe('whether a person is at it, where only its process tells', () => {
     it('they left it to run: what it says is still told of, and until when what is typed was theirs', async () => {
       world.before.set(1, shows(STARTED))
       const list = await begun()
-      expect(times()).toEqual({ path: WORDS.path, from: from(1), until: undefined })
+      const { from: first } = of(1)!
+      expect(times()).toEqual({ path: WORDS.path, from: first, until: undefined })
       await soon(MINUTE)
       await scan(list)
       const seen = Date.now()
@@ -438,7 +439,7 @@ describe('whether a person is at it, where only its process tells', () => {
       await scan(list)
       // By when they were last seen there: a script may have typed ever since.
       const { until } = of(1)!
-      expect(times()).toEqual({ path: WORDS.path, from: from(1), until: expect.any(String) })
+      expect(times()).toEqual({ path: WORDS.path, from: first, until: expect.any(String) })
       expect(Date.parse(until!)).toBeGreaterThanOrEqual(seen - LATE)
       expect(Date.parse(until!)).toBeLessThanOrEqual(seen)
       await soon(MINUTE)
@@ -458,11 +459,11 @@ describe('whether a person is at it, where only its process tells', () => {
       await soon(MINUTE)
       world.before.set(1, null)
       await scan(before)
-      const { until } = of(1)!
+      const { from: first, until } = of(1)!
       await before.close()
       await soon(MINUTE)
       await begun()
-      expect(times()).toEqual({ path: WORDS.path, from: from(1), until })
+      expect(times()).toEqual({ path: WORDS.path, from: first, until })
       const back = Date.now()
       world.before.set(1, shows(back))
       await scan(lists.at(-1)!)
@@ -482,21 +483,21 @@ describe('whether a person is at it, where only its process tells', () => {
 
     it('another of their terminals shows it too: nobody left, and what they typed is theirs', async () => {
       world.before.set(1, shows(STARTED))
-      const list = await begun()
+      const list = await begun(), { from: first } = of(1)!
       await soon(MINUTE)
       world.before.set(1, shows(Date.now(), true, STARTED))
       await scan(list)
-      expect(times()).toEqual({ path: WORDS.path, from: from(1), until: undefined })
+      expect(times()).toEqual({ path: WORDS.path, from: first, until: undefined })
     })
 
     it('at another window of theirs: a script may type into this one, until they are back at it', async () => {
       world.before.set(1, shows(STARTED))
-      const list = await begun()
+      const list = await begun(), { from: first } = of(1)!
       const seen = Date.now()
       await soon(MINUTE)
       world.before.set(1, shows(STARTED, false))
       await scan(list)
-      expect(times()).toEqual({ path: WORDS.path, from: from(1), until: expect.any(String) })
+      expect(times()).toEqual({ path: WORDS.path, from: first, until: expect.any(String) })
       expect(Date.parse(of(1)!.until!)).toBeLessThanOrEqual(seen)
       const behind = Date.now()
       await soon(MINUTE)
@@ -585,9 +586,11 @@ describe('whether a person is at it, where only its process tells', () => {
 
     describe('after a start, in the process that a person had', () => {
       /** Told of, and closed. */
+      let first: string | undefined
       async function stopped(): Promise<void> {
         world.before.set(1, shows(STARTED))
         const before = await begun()
+        first = of(1)!.from
         await before.close()
         await soon(MINUTE)
       }
@@ -597,7 +600,7 @@ describe('whether a person is at it, where only its process tells', () => {
         for (const said of [undefined, shows(STARTED), shows(STARTED, false)]) {
           world.before.set(1, said)
           const list = await begun()
-          expect(times()).toEqual({ path: WORDS.path, from: from(1), until: said?.isInFront === false ? expect.any(String) : undefined })
+          expect(times()).toEqual({ path: WORDS.path, from: first, until: said?.isInFront === false ? expect.any(String) : undefined })
           expect(of(1)!.hasTerminal).toBe(true)
           await list.close()
         }
@@ -613,14 +616,14 @@ describe('whether a person is at it, where only its process tells', () => {
         processes = all
         world.isPsDown = false
         await scan(list)
-        expect(times()).toEqual({ path: WORDS.path, from: from(1), until: undefined })
+        expect(times()).toEqual({ path: WORDS.path, from: first, until: undefined })
       })
 
       it('they left meanwhile: theirs until it was last told of, and no later', async () => {
         await stopped()
         world.before.set(1, null)
         await begun()
-        expect(times()).toEqual({ path: WORDS.path, from: from(1), until: expect.any(String) })
+        expect(times()).toEqual({ path: WORDS.path, from: first, until: expect.any(String) })
         expect(Date.parse(of(1)!.until!)).toBeLessThan(Date.now() - MINUTE / 2)
       })
 
@@ -835,7 +838,7 @@ describe('whether a person is at it, where only its process tells', () => {
       await scan(list)
       world.served.delete(id)
       listed = [codex({ callerPid: 60, lastActivityAt: typed })]
-      processes = [...processes!, runs(60, 'codex app-server', { ppid: 1, tty: null })]
+      processes = [...processes!, APP, runs(60, 'codex app-server', { ppid: 80, tty: null })]
       await scan(list)
       expect(told()).toMatchObject({ path: '/homes/rollout.jsonl' })
       expect(Date.parse(told()!.from!)).toBeGreaterThanOrEqual(typed)
@@ -883,6 +886,8 @@ describe('whether a person is at it, where only its process tells', () => {
       const list = await begun()
       expect(told()!.path).toBeUndefined()
       world.served.delete(id)
+      listed = [codex({ callerPid: 60 })]
+      processes = [...processes!, APP, runs(60, 'codex app-server', { ppid: 80, tty: null })]
       await scan(list)
       expect(told()).toMatchObject({ path: '/homes/rollout.jsonl' })
       expect(told()!.from).toBeUndefined()
@@ -1179,7 +1184,8 @@ describe('whether a person is at it, where only its process tells', () => {
       expect(saved().map((one) => [one.path, one.from])).toEqual([1, 2].map((n) => ['/homes/talk.jsonl', from(n)]))
       await soon(MINUTE)
       hold()
-      processes = [SHELL, runs(1, 'pi', { started: STARTED + 50_000, generation: 'ps:new' })]
+      const began = Date.now()
+      processes = [SHELL, runs(1, 'pi', { started: began, generation: 'ps:new' })]
       world.gone.add(2)
       listed = [pi(1)]
       const { length } = world.told
@@ -1189,7 +1195,7 @@ describe('whether a person is at it, where only its process tells', () => {
       expect(of(2)).toEqual({ ...second, state: 'stopped', hasTerminal: false, until: expect.any(String) })
       release()
       await soon()
-      expect(shown()).toEqual({ ...WORDS, from: from(50) })
+      expect(shown()).toEqual({ ...WORDS, from: iso(began) })
     })
 
     it('after a start: no words of a script\'s that had it as we stopped', async () => {
