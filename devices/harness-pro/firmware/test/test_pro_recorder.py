@@ -147,7 +147,7 @@ static bool audio_capture_room(int16_t *pcm, size_t samples) {
     assert(!mic_open && samples == BLOCK && self->function == capture);
     if (is == ROOM_NONE || (is == ROOM_CLIPS && calls++ % 13 == 0)) return false;
     const int at = (int)atomic_fetch_add(&room_blocks, 1) * BLOCK;
-    for (int i = 0; i < BLOCK; i++) pcm[i] = desk_sample(desk_room(at + i) * 150 + (is == ROOM_EMPTY ? 0 : desk_voice(at + i) * 4000));
+    for (int i = 0; i < BLOCK; i++) pcm[i] = desk_sample(desk_room(at + i) * 150 + (is == ROOM_EMPTY ? 0 : desk_talk(at + i) * 4000));
     return true;
 }
 static bool audio_capture_start(void) {
