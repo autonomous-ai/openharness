@@ -3,6 +3,7 @@
  * agents; the brain reads it, hears the person and keeps the decisions; the devices process lights, speaks and delivers
  * (devices/chiefClient.ts).
  */
+import type { Hands } from './brain/moment.js'
 import type { Book } from './shared/book.js'
 
 /** One thing written in an agent's conversation, as Listen keeps it: a line of `events/<machine>/<agent>.jsonl`. */
@@ -169,6 +170,8 @@ export interface Reader {
   followPresence(changed: (presence: Presence) => void): () => void
   /** Told as something at the desk is touched after a minute without. */
   followDesk?(touched: () => void): () => void
+  /** Told how busy they are at the desk's keyboard and mouse, every five seconds while they are. */
+  followHands?(did: (one: Hands) => void): () => void
   /** Each line of the devices' stream, for what it says of the person (main.ts). */
   line(line: ChiefLine): void
   close(): Promise<void>
