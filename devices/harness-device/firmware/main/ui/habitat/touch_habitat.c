@@ -167,7 +167,8 @@ static void task(void *arg)
 }
 void touch_init(void)
 {
-    assert(xTaskCreatePinnedToCore(task, "habitat_touch", 4096, NULL, 7, &touch_task_handle, 1) ==
+    // A touch of Chief's goes deeper than one of today's face, and a stack cannot wait for the welcome.
+    assert(xTaskCreatePinnedToCore(task, "habitat_touch", 6144, NULL, 7, &touch_task_handle, 1) ==
            pdPASS);
 }
 uint32_t touch_activity_generation(void) { return atomic_load(&presses); }

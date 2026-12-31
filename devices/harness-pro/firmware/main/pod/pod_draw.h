@@ -18,6 +18,8 @@ static inline uint16_t pod_palette_rgb(uint16_t panel) { return __builtin_bswap1
 bool pod_cell16(ht_scene_t *s, int x, int y, const ht_cell_frame_t *f, unsigned zoom16);
 bool pod_cell_flat16(ht_scene_t *s, int x, int y, const ht_cell_frame_t *f, unsigned zoom16, uint16_t ground);
 bool pod_cell_flat(ht_scene_t *s, int x, int y, const ht_cell_frame_t *f, unsigned zoom8, uint16_t ground);
+// Where they are kept, BAKE_ARENA_PX points, in a build that sets that size; any other has its own. What was baked is forgotten.
+void pod_cell_bake_into(uint16_t *arena);
 // Test hooks: forget every baked frame; how many were baked since; the pixels they hold.
 void pod_cell_bake_reset(void);
 unsigned pod_cell_bakes(void);
