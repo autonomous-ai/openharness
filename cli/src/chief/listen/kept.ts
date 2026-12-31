@@ -99,6 +99,16 @@ export function parseLine(line: string): KeptLine | null {
   } catch { return null }
 }
 
+/** Whether [line] is of a command that an agent ran. None is written any more, but the files on people's computers hold such lines
+ *  until they are KEPT_DAYS old. They are no message for anybody: only their numbers count. */
+export const isCall = ({ from }: { from: string }): boolean => from === 'tool'
+
+/** The message in [line]; null for a command's too. */
+export function messageOf(line: string): KeptLine | null {
+  const kept = parseLine(line)
+  return kept && !isCall(kept) ? kept : null
+}
+
 /** A line by where it stands in its file, without its words. */
 export interface Mark { n: number; at: string; start: number; length: number }
 
@@ -249,16 +259,21 @@ export class Kept {
 
   /** Puts [lines] before the oldest there is, numbered up to it, as many as there are numbers for past [after]. */
   prepend(machine: string, agent: string, lines: ReadonlyArray<Omit<KeptLine, 'n'>>, after = 0): KeptLine[] {
-    const there = this.findAll(machine, agent, () => true, '', Infinity)
-    const first = there.at(-1)?.n ?? this.last(machine, agent) + 1, room = first - 1 - after, put = room > 0 ? lines.slice(-room) : []
+    const there = this.all(machine, agent)
+    const first = there[0]?.n ?? this.last(machine, agent) + 1, room = first - 1 - after, put = room > 0 ? lines.slice(-room) : []
     const numbered = put.map((line, i): KeptLine => ({ n: first - put.length + i, ...line }))
-    if (there.length) this.write(machine, agent, [...numbered, ...there.reverse()])
+    if (there.length) this.write(machine, agent, [...numbered, ...there])
     return there.length ? numbered : []
   }
 
   /** Writes each line anew as [amend] has it, and [more] after them. */
   amend(machine: string, agent: string, amend: (line: KeptLine) => KeptLine, more: readonly KeptLine[] = []): void {
-    this.write(machine, agent, [...this.findAll(machine, agent, () => true, '', Infinity).reverse().map(amend), ...more])
+    this.write(machine, agent, [...this.all(machine, agent).map(amend), ...more])
+  }
+
+  /** Every line of its file, the oldest first, for who writes it anew: a command's too, whose number would be given again. */
+  private all(machine: string, agent: string): KeptLine[] {
+    return [...newestFirst(this.path(machine, agent))].flatMap((line) => parseLine(line) ?? []).reverse()
   }
 
   private write(machine: string, agent: string, lines: readonly KeptLine[]): void {
@@ -271,7 +286,7 @@ export class Kept {
     const found: KeptLine[] = []
     let left = count
     for (const line of newestFirst(this.path(machine, agent))) {
-      const kept = parseLine(line)
+      const kept = messageOf(line)
       if (!kept || kept.aside) continue
       found.push(kept)
       if (!kept.update && !--left) break
@@ -284,7 +299,7 @@ export class Kept {
     const found: ChiefMessage[] = []
     for (const line of newestFirst(this.path(machine, agent))) {
       if (by && !line.includes(`"from":"${by}"`)) continue
-      const kept = parseLine(line)
+      const kept = messageOf(line)
       if (!kept || (by && kept.from !== by) || (before !== undefined && kept.n >= before)) continue
       if (after !== undefined && kept.n <= after) break
       found.push(shared(kept))
@@ -305,7 +320,7 @@ export class Kept {
     const needle = JSON.stringify(word).slice(1, -1), found: KeptLine[] = []
     for (const line of newestFirst(this.path(machine, agent))) {
       if (!line.includes(needle)) continue
-      const kept = parseLine(line)
+      const kept = messageOf(line)
       if (!kept) continue
       if (kept.at < since) { if (passesAsides && kept.aside) continue; break }
       if (test(kept) && found.push(kept) >= most) break
@@ -401,7 +416,7 @@ export class Kept {
   /** Its whole lines, newest first, read as far as they are asked for. */
   marks(machine: string, agent: string): Generator<Mark> { return marksIn(this.path(machine, agent)) }
 
-  /** The lines that stand at [marks]. Throws where its file was written anew since. */
+  /** The messages that stand at [marks]. Throws where its file was written anew since. */
   lines(machine: string, agent: string, marks: readonly Mark[]): KeptLine[] {
     const fd = openSync(this.path(machine, agent), 'r')
     try {
@@ -409,7 +424,7 @@ export class Kept {
         const bytes = readAt(fd, start, length + 1)
         // By its end too: one that was put right begins where it did, and has another length.
         if (headOf(bytes)?.n !== n || bytes.indexOf(NEW_LINE) !== length) throw Object.assign(new Error('MOVED'), { code: 'MOVED' })
-        return parseLine(bytes.toString('utf8')) ?? []
+        return messageOf(bytes.toString('utf8')) ?? []
       })
     } finally { closeSync(fd) }
   }
@@ -434,7 +449,7 @@ export class Kept {
 
   /** Takes out what was said at [time] or before. */
   dropUntil(machine: string, agent: string, time: string): void {
-    const lines = this.findAll(machine, agent, () => true, '', Infinity).reverse(), left = lines.filter(({ at }) => at > time)
+    const lines = this.all(machine, agent), left = lines.filter(({ at }) => at > time)
     if (left.length === lines.length) return
     if (left.length) this.write(machine, agent, left)
     else this.forget(machine, agent)
