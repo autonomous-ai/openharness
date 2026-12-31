@@ -209,6 +209,7 @@ void pro_rec_person(unsigned level) { (void)level; }
 unsigned pro_rec_near(void) { return 500; }
 unsigned pro_rec_since(void) { return 500; }
 unsigned pro_rec_loudness(void) { return 0; }
+bool pro_rec_room(void) { return false; }
 // The capture task opened the mic, and (later) the sender finished with the clip.
 static void mic_opens(void) { REC.mic_tried = true; }
 static void sender_done(void) {

@@ -247,8 +247,15 @@ unsigned voice_level_feed(voice_level_t *meter, const int16_t *pcm, size_t sampl
     return value < 64 ? 0 : value < 180 ? 1 : value < 500 ? 2 : value < 1600 ? 3 : 4;
 }
 
+// 1.5 s of voice begin it, and a pause between words takes back a fifth of what it lasts; ten seconds without any end it.
+enum { ROOM_PAUSE = 5, ROOM_VOICED = 150 * ROOM_PAUSE, ROOM_QUIET = 1000 };
+
 bool voice_room_feed(voice_room_t *room, bool near)
 {
-    (void)near;
+    room->quiet = near ? 0 : room->quiet + (room->quiet < ROOM_QUIET);
+    if (near) room->voiced += room->voiced < ROOM_VOICED ? ROOM_PAUSE : 0;
+    else if (room->voiced) room->voiced--;
+    if (room->quiet == ROOM_QUIET) *room = (voice_room_t){.quiet = ROOM_QUIET};
+    else if (room->voiced >= ROOM_VOICED) room->talk = true;
     return room->talk;
 }
