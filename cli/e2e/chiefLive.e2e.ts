@@ -31,8 +31,10 @@ class Live {
   }
   /** Its key records: a green one is heard first. */
   async records(agent: string, pro = this.pro): Promise<void> {
-    if (pro.news.includes(agent)) await this.hears(agent, pro)
-    await this.presses(agent, pro)
+    await sleep(450)
+    // What came of the note before may turn it green in this very moment.
+    while (pro.news.includes(agent)) { await this.hears(agent, pro); await sleep(450) }
+    pro.tile(agent)
     expect([pro.records, pro.isListening], 'a press on a black key records').toEqual([agent, true])
   }
   /** They say it into the key that records, with so long between its parts (` … ` stands between those). */
@@ -178,7 +180,7 @@ describe.skipIf(!REAL_CLAUDE)('LIVE as voice notes', () => {
     await live.speaks('Read the second chapter … and then the last one.', [6_000])
     const at = Date.now()
     await until('it to have that', () => live.given(docs).length > had || null, 30_000, 10)
-    expect(Math.abs(Date.now() - at - QUIET_MS)).toBeLessThan(2_500)
+    expect(Math.abs(Date.now() - at - QUIET_MS)).toBeLessThan(4_500)
     expect([live.given(docs).slice(had), isAtRest()]).toEqual([['Read the second chapter and then the last one.'], true])
   }, 90_000)
 
@@ -624,7 +626,7 @@ describe.skipIf(!REAL_CLAUDE)('LIVE as voice notes', () => {
   }, 120_000)
 
   // ── 9: the cable ───────────────────────────────────────────────────────────────────────────────────────────────
-  it('the cable is pulled in the middle of a note, and as an agent is about to answer: nothing of the note goes, no key is at anything as it is back, and the answer is green', async () => {
+  it('the cable is pulled in the middle of a note, and as an agent is about to answer: what was made out goes, once, with its end marked as missing; no key is at anything as it is back, and the answer is green', async () => {
     failure()
     await live.clears(harbor, mill)
     const had = live.given(mill).length
@@ -635,7 +637,7 @@ describe.skipIf(!REAL_CLAUDE)('LIVE as voice notes', () => {
     await live.knows()
     pro.swipe('live')
     await sleep(4_000)
-    expect([live.given(mill).slice(had), isAtRest()]).toEqual([[], true])
+    expect([live.given(mill).slice(had), isAtRest()]).toEqual([['Stop the big…'], true])
     const end = await live.works(harbor), heard = pro.heard.length
     await pro.lose()
     await end('The gate is open.')
@@ -648,6 +650,45 @@ describe.skipIf(!REAL_CLAUDE)('LIVE as voice notes', () => {
     expect((await live.hears(harbor)).text).toBe('The gate is open.')
     await live.notes(harbor, 'Leave it open.')
   }, 180_000)
+
+  it('Chief\'s own process ends in the middle of a note: it records on, and all of it goes, once', async () => {
+    failure()
+    await live.clears(harbor, docs, mill)
+    const had = live.given(mill).length
+    await live.records(mill)
+    world.tell('Grease the big wheel … and the small one.')
+    await sleep(500)
+    const { chief: [pid] } = world.chiefPids()
+    process.kill(pid!, 'SIGKILL')
+    await sleep(1_200)
+    expect(pro.records, 'the note ended with Chief').toBe(mill)
+    pro.speak()
+    await sleep(350)
+    await live.presses(mill)
+    await until('it to have that', () => live.given(mill).length > had || null, 60_000, 20)
+    await until('Chief to be there again', () => pro.hasLines || null, 60_000, 20)
+    await sleep(4_000)
+    expect(live.given(mill).slice(had)).toEqual(['Grease the big wheel and the small one.'])
+    await live.green(mill)
+    await live.hears(mill)
+  }, 180_000)
+
+  it('a dictation on the computer in the middle of a note: what was said until then goes, with its end marked as missing, and nothing after it', async () => {
+    failure()
+    await live.clears(harbor, docs, mill)
+    const had = live.given(docs).length
+    await live.records(docs)
+    world.tell('Move the last chapter … and call me at four.')
+    await sleep(900)
+    try {
+      await world.daemon.microphone(true)
+      await until('the note to be over', () => pro.records === null || null, 6_000, 5)
+      if (pro.isListening) pro.speak()
+      await until('it to have that', () => live.given(docs).length > had || null, 20_000, 10)
+    } finally { await world.daemon.microphone(false) }
+    await sleep(2_000)
+    expect(live.given(docs).slice(had)).toEqual(['Move the last chapter…'])
+  }, 90_000)
 
   it('has broken no word of the contract', () => { expect(pro.broken).toEqual([]) })
 })

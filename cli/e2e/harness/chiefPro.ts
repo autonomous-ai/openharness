@@ -316,8 +316,9 @@ export class ChiefPro {
   tile(agentId: string): void {
     if (this.image) return
     if (this.screen !== 'live') this.swipe('live')
-    if (this.wishes()) return
-    if (!this.hasLines) throw new Error('no voice notes here: a press on a key records a note the old way')
+    // A note that records is ended whether Chief is there or not.
+    if (!this.records && this.wishes()) return
+    if (!this.records && !this.hasLines) throw new Error('no voice notes here: a press on a key records a note the old way')
     const now = Date.now(), was = this.key
     if (this.isByHabit(agentId) || (!was && now - this.endedAt < MEANT_MS)) return
     this.tiled = { agentId, at: now }
@@ -760,7 +761,11 @@ export class ChiefPro {
       if (isSoon && !this.talk) this.touch()
     }
     // What it was asked or was saying is over with it.
+    // Another app has the computer's microphone from here on: a note ends there, as by the clock.
+    if (message.t === 'chief.over' && this.records) this.sends('time')
+    // A note records on: the devices live on, and have its words. A clip is over with whom it came from.
     if (message.t === 'chief.gone') {
+      if (!this.records) this.rests()
       if (this.isTalker) this.ends('lost')
       this.thinking = null
       this.drop()

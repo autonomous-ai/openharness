@@ -158,7 +158,7 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('LIVE as voice notes on a 
     expect([world.allGiven(mill).slice(had), pro.heard.length, pro.screen.mic, pro.screen.page]).toEqual([['Lower the flag.'], n, false, 'chief'])
   }, 60_000)
 
-  it('the cable is out in the middle of a note: nothing of it goes, no key is at anything as it is back, and the next note works', async () => {
+  it('the cable is out in the middle of a note: what was made out goes, once, with its end marked as missing, no key is at anything as it is back, and the next note works', async () => {
     failure()
     const had = world.allGiven(mill).length
     await records(mill)
@@ -170,7 +170,7 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('LIVE as voice notes on a 
     await sleep(3_000)
     await goes('live')
     await until('the keys', () => keysAt().length >= 3 || null, 30_000, 50)
-    expect([world.allGiven(mill).slice(had), isAtRest()]).toEqual([[], true])
+    expect([world.allGiven(mill).slice(had), isAtRest()]).toEqual([['Break the…'], true])
     await notes(mill, 'Oil the wheel.')
   }, 150_000)
 
