@@ -118,7 +118,7 @@ describe('in a talk', () => {
   it('"it", after two were named, is still open', async () => {
     await say('Docs and Shop still have the old colours.')
     mind = tells(['Docs'], 'Take the new ones.')
-    expect(await say('Tell it to take the new ones.')).toBe('Which one should I tell?')
+    expect(await say('Tell it to take the new ones.')).toBe('Who should I tell?')
     expect(went()).toEqual([])
   })
   it('and of all of them nobody is asked which', async () => {
