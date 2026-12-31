@@ -145,6 +145,8 @@ export interface Answering extends Turn {
   isAfterTouch?: true
   /** Nobody can be sure that it was theirs at all: what it would send is asked first. */
   isWhose?: true
+  /** It cut Chief short while the order before it was still going: it is to that one. */
+  isToSending?: true
   /** It came from much farther away than they mostly are. */
   isAcross?: true
   /** They are for Chief, and nobody doubts it: they name it, or the model that is asked whose they are says so (toWhom.ts). What is for Chief
@@ -222,7 +224,7 @@ export interface Words extends Stands { text: string; answers?: string; from: st
 /** It put something of its own to them: a yes is to that, and not to the question before it. */
 export const putsOwn = ({ offer, crowd, things, again, leaves }: Stands = {}): boolean => [offer, crowd, things, again, leaves].some((one) => one !== undefined)
 /** What of a line stands for their next words. */
-export const standsOf = ({ put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, did, cameFor, picks, rest, queue, reads, replyTo, byName }: Stands): Stands => Object.fromEntries(Object.entries({ put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, did, cameFor, picks, rest, queue, reads, replyTo, byName }).filter(([, one]) => one !== undefined))
+export const standsOf = ({ went, put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, did, cameFor, picks, rest, queue, reads, replyTo, byName }: Stands): Stands => Object.fromEntries(Object.entries({ went, put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, did, cameFor, picks, rest, queue, reads, replyTo, byName }).filter(([, one]) => one !== undefined))
 
 /** What a talk is opened with. */
 export interface TalkOptions {
@@ -330,6 +332,8 @@ export interface State {
   readonly begun: Begun & { raised: Map<string, Raised> }
   /** What Chief last began with, as long as they have said nothing. */
   opened: string[]
+  /** When they last said something to each agent, whatever became of it. */
+  readonly toldAt: Map<string, number>
   /** Words that an agent did not have yet when they were sent, whenever that was: until their end is known. */
   readonly underWay: Map<string, NonNullable<Exchange['sent']>[number]>
   /** [kept]: put off as they want time for it, and what Chief said to that, '' once it was put to them again. In this talk they may still have it. */

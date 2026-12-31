@@ -45,6 +45,8 @@ export interface Sent {
   agent: string
   /** Its second try, by itself: there is no third. */
   isAgain?: true
+  /** It was read back to them first, and went with their yes. */
+  isRead?: true
   /** The very words it was sent, and the decision they answer: sent again as they are when they did not arrive. */
   text?: string
   decision?: string
@@ -373,7 +375,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     turn.onSending?.()
     const go = (): ReturnType<Devices['send']> => devices.send({ agentId: agent, text, ...(machine && { machine }), ...(decision && { decision }), ...(about && { about }) }).catch(() => ({ ok: false }))
     const first = await go(), isTwice = !first.ok && first.again === true && !turn.isResend && !turn.signal.aborted, answer = isTwice ? await go() : first
-    const sent: Sent = { agent, text, ...(isTwice && { isAgain: true as const }), ...(decision && { decision }), ok: answer.ok === true, ...(answer.ok && answer.held && { held: true }), ...(answer.ok && answer.asks && { asks: true as const }), ...(!answer.ok && answer.unknown && { unknown: true as const }), ...(answer.id && { id: answer.id }), ...(!answer.ok && answer.over && { over: answer.over }), ...(!answer.ok && answer.reason && { reason: answer.reason }) }
+    const sent: Sent = { agent, text, ...(isTwice && { isAgain: true as const }), ...(turn.second && { isRead: true as const }), ...(decision && { decision }), ok: answer.ok === true, ...(answer.ok && answer.held && { held: true }), ...(answer.ok && answer.asks && { asks: true as const }), ...(!answer.ok && answer.unknown && { unknown: true as const }), ...(answer.id && { id: answer.id }), ...(!answer.ok && answer.over && { over: answer.over }), ...(!answer.ok && answer.reason && { reason: answer.reason }) }
     turn.sent.push(sent)
     trace({
       id: step, ms: Date.now() - since, title: sent.asks ? `${who} asks something first, and gets it after that` : sent.held ? `${who} is busy, and gets it when its turn ends` : sent.ok ? `${who} took it` : `${who} did not take it`,

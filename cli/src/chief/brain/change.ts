@@ -120,35 +120,51 @@ export function callsSaid(heard: string, decisions: Decision[], tongue: Tongue, 
   return fill(SAID.changedChoice[tongue], { was: option(previous), option: chose }) + why
 }
 /** Whom to tell, in what words, and how that is asked. */
-export interface Change { agents: string[]; words: string; said: string; /** It takes back what went, and says nothing in its place. */ isStop?: true; /** Nothing in it leaves open what they want instead. */ isSure?: boolean }
+export interface Change { agents: string[]; words: string; said: string; /** It takes back what went, and says nothing in its place. */ isStop?: true; /** What they choose in its place, of that question. */ of?: { decision: string; option: number }; /** Nothing in it leaves open what they want instead. */ isSure?: boolean }
 
 /** What goes before the word that counts. */
 const LED = /^(?:(?:no|nope|nah|wait|oh|hey|sorry|hmm?|well|ok|okay|actually|rather|i mean|i meant|i said|make (?:it|that)|let s|go with|use|take|à|ơ|không|khoan|đã|nhầm|không phải|ý là) )+/u
 const NOT = /^(?:not|không phải|đừng) (?:the )?/u
 const OTHER = /^(?:(?:the|cái) )?(?:other|kia)(?: (?:one|cái|cơ))?$/u
 /** They want back what was sent, whatever is before them. */
-const BACK = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'no', 'stops'])}(?:(?:cancel|undo|scratch|revert) (?:that|it|this)|cancel|(?:i )?(?:have |ve )?changed my mind|take (?:it|that) back|don t (?:send|do) (?:it|that)|huỷ (?:nó|đi|cái đó)|hủy (?:nó|đi|cái đó)|rút lại|đổi ý(?: rồi)?|đừng (?:gửi|làm)(?: nữa)?)(?: (?:please|now|again|nhé|đi))*$`, 'u')
+const BACK = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'no', 'stops'], 'hold on|hold it|hang on')}(?:(?:cancel|undo|scratch|revert) (?:that|it|this)|cancel|(?:i )?(?:have |ve )?changed my mind|take (?:it|that) back|don t send (?:it|that)|huỷ (?:nó|đi|cái đó)|hủy (?:nó|đi|cái đó)|rút lại|đổi ý(?: rồi)?|(?:thôi )?đừng gửi(?: nữa)?)(?: (?:please|now|again|nhé|đi))*$`, 'u')
 /** One of these at least is in what halts it: "Sorry" alone halts nothing. */
 const HALTS = /(?:^| )(?:no|nope|nah|wait|not yet|không|khoan|nhầm)(?= |$)/u
 /** And these only where nothing else was asked since, or that in the same breath: "no" alone is its answer. */
 const HALT = /^(?:(?:no|nope|nah|wait|oh|sorry|actually|not yet|à|ơ|không|khoan|đã|nhầm|rồi)(?: |$))+$/u
 
 /** So does this, where nothing was asked since: "never mind", right after "Sent to Van!", was met with silence, and Van went on with it. */
-const NEVER = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays', 'no', 'stops'], 'you know what')}(?:never ?mind|forget (?:it|that|about (?:it|that))|bỏ đi|quên đi)(?: (?:it|that|then|please|now|nhé|đi))*$`, 'u')
+const NEVER = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays', 'no', 'stops'], 'you know what|hold on|hold it|hang on')}(?:never ?mind|forget (?:it|that|about (?:it|that))|bỏ đi|quên đi)(?: (?:it|that|then|please|now|nhé|đi))*$`, 'u')
+
+/** "Không đổi ý.", "Khoan hủy đi." says the opposite, and only a comma tells it from "Không, hủy đi.": without one it takes nothing back. */
+const UNDOES_NOT = /(?:^|[^\p{L}])(?:chưa|đừng|(?<!(?:không|khoan)\s+)(?:không|khoan))\s+(?:huỷ|hủy|rút lại|đổi ý(?!\s+rồi)|bỏ đi|quên đi)/iu
+const wantsBack = (heard: string): boolean => { const words = plain(heard); return !UNDOES_NOT.test(heard.normalize('NFC')) && (BACK.test(words) || NEVER.test(words)) }
 
 /** All of it only stops: "Wait, stop.", "Hold on.", "No, don't do that." What they had said a moment before, and Chief was still thinking about, goes nowhere then. */
 const ONLY_STOPS = /^(?:(?:no|nope|nah|wait|stop|oh|sorry|actually|please|chief|hold (?:on|off|it|that)|hang on|not (?:that|yet|now)|don t(?: do| send)?(?: (?:it|that))?|do not(?: do| send)?(?: (?:it|that))?|(?:leave|stop|scratch|cancel|forget) (?:it|that)|không|khoan|đã|nhầm|thôi|dừng(?: lại)?|đừng|ơi|em|à|ơ)(?: |$))+$/u
 const STOPS = /(?:^| )(?:no|nope|nah|wait|stop|hold|hang|not|don t|leave|scratch|cancel|forget|không|khoan|nhầm|thôi|dừng|đừng)(?= |$)/u
 export const onlyStops = (heard: string): boolean => { const words = plain(heard); return ONLY_STOPS.test(words) && STOPS.test(words) }
 
+/** "Wait." "No, hold on." "Khoan đã." is said to Chief: it holds its tongue, and listens for what comes. */
+const WAITS = /^(?:(?:no|nope|nah|wait|oh|sorry|actually|please|chief|hold (?:on|it)|hang on|à|ơ|không|khoan|đã|nhầm|rồi)(?: |$))+$/u
+export const saysWait = (heard: string): boolean => { const words = plain(heard); return WAITS.test(words) && /(?:^| )(?:wait|hold|hang|khoan)(?= |$)/u.test(words) }
+/** "Oh no.", "no wait", with the next question before them since the same breath: neither its answer nor a word to anybody. */
+export const startles = (heard: string): boolean => { const words = plain(heard); return HALT.test(words) && HALTS.test(words) && words !== 'wait' && !holdsBack(words) && !words.split(' ').every(isNo) }
+/** "Never mind.", "forget it" may be of whatever was spoken of last, as "cancel that" is not. */
+export const neverMinds = (heard: string): boolean => NEVER.test(plain(heard))
+/** In so many words they want back what went. A no is none: it may be to anything, and by a no nothing goes. */
+export const takesBack = (heard: string): boolean => { const words = plain(heard); return wantsBack(heard) || /^(?:(?:no|oh|wait|actually|please|ok|okay|sorry) )*(?:drop|scrap) (?:it|that|this)(?: (?:please|then|now))*$/u.test(words) }
+
 /** They stop what has just been sent, whatever else is before them: "wait, no", "undo that". */
-export const halts = (heard: string): boolean => { const words = plain(heard); return BACK.test(words) || NEVER.test(words) || (HALT.test(words) && HALTS.test(words)) }
+export const halts = (heard: string): boolean => { const words = plain(heard); return wantsBack(heard) || (HALT.test(words) && HALTS.test(words)) }
 
 /** A no with nothing else before them, right after a sending: "Don't.", "Later.", "Để sau." Of a question it would be the answer. */
 const NONE = /^(?:(?:no|nope|nah|oh|wait|actually|please|ok|okay|sorry|thôi|à|ơ|không|khoan) )*(?:(?:do not|don t|dont)(?: (?:send|do|tell|pass)(?: (?:it|that|this|them|him|her))?(?: on)?)?|later|not now|not yet|hold (?:it|on|off)|(?:cancel|drop|scrap) (?:it|that|this)|đừng(?: (?:gửi|nhắn|làm|báo))?(?: (?:nó|nữa|vội|đi))*|thôi|để sau|khoan(?: đã)?|hủy|huỷ)(?: (?:yet|now|please|then|for now|nhé|nha|đi|đã))*$/u
-export const wantsNone = (heard: string): boolean => !/\?\s*$/.test(heard) && (NONE.test(plain(heard)) || halts(heard))
+export const wantsNone = (heard: string): boolean => !/\?\s*$/.test(heard) && ((NONE.test(plain(heard)) && !UNDOES_NOT.test(heard.normalize('NFC'))) || halts(heard))
+/** A no or a wait, and not in so many words that they want it back: nothing goes by it. */
+export const onlyNo = (heard: string): boolean => wantsNone(heard) && !takesBack(heard)
 /** What tells an agent to stop what was just sent, and how they are asked. */
-export const stopping = (who: string, tongue: Tongue): { words: string; said: string } => ({ words: tongue === 'vi' ? 'Dừng việc vừa rồi nhé, đổi ý rồi.' : 'Please stop that: I changed my mind.', said: sendingSaid('gone', who, tongue) })
+export const stopping = (who: string, tongue: Tongue): { words: string; said: string } => ({ words: tongue === 'vi' ? 'Dừng việc vừa rồi nhé, đổi ý rồi.' : 'Please stop that: I changed my mind.', said: tongue === 'vi' ? `[curious] Dừng ${who} nhé?` : `[curious] Stop ${who}?` })
 
 /** The words of a change are Chief's own, and what it asks about it says as much in fewer. */
 export const isChange = (words: string): boolean => /(?:, instead of my last answer\.|, thay cho câu trả lời vừa rồi\.|^Please (?:wait with|stop) that: I changed my mind\.|^(?:Khoan làm|Dừng) việc vừa rồi nhé, đổi ý rồi\.)$/u.test(words)
@@ -168,10 +184,10 @@ export function changeOf(heard: string, last: Gone | undefined, asked: Decision 
     const other = isTwo && (OTHER.test(rest) || (isNot && option === d.call)) ? 1 - d.call : isNot ? undefined : option
     if (other !== undefined && other !== d.call) {
       const wish = bareOption(d.options[other]!), small = wish.replace(/^\p{Lu}(?=\p{Ll})/u, (first) => first.toLowerCase())
-      return { agents: last.agents, isSure: OTHER.test(rest) || (typeof named === 'object' && named.sure), words: isVi ? `${wish}, thay cho câu trả lời vừa rồi.` : `${wish}, instead of my last answer.`, said: isVi ? `[curious] Nhắn ${who}: ${small}, thay cho câu trước nhé?` : `[curious] Shall I tell ${who}: ${small} instead?` }
+      return { agents: last.agents, of: { decision: d.id, option: other }, isSure: OTHER.test(rest) || (typeof named === 'object' && named.sure), words: isVi ? `${wish}, thay cho câu trả lời vừa rồi.` : `${wish}, instead of my last answer.`, said: isVi ? `[curious] Nhắn ${who}: ${small}, thay cho câu trước nhé?` : `[curious] Shall I tell ${who}: ${small} instead?` }
     }
   }
-  if (!BACK.test(said) && !(NEVER.test(said) && (asked === undefined || isFirst)) && !(HALT.test(said) && HALTS.test(said) && (asked === undefined || (isFirst && said !== 'wait' && !said.split(' ').every(isNo))))) return undefined
+  if (UNDOES_NOT.test(heard.normalize('NFC')) || (!BACK.test(said) && !(NEVER.test(said) && (asked === undefined || isFirst)))) return undefined
   const all = last.agents.length === 1 ? who : isVi ? 'họ' : 'them'
   return { agents: last.agents, isStop: true, ...stopping(all, tongue) }
 }

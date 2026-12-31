@@ -70,7 +70,7 @@ export interface Exchange {
   /** An order for an agent is in it, though the words alone do not show it (orders.ts). */
   isOrder?: true
   /** [id]: it was not there yet, so its end is still to come, with what goes again if it never arrives. [asks]: that agent asks something first. */
-  sent?: Array<{ agent: string; ok: boolean; /** Nobody knows whether it arrived. */ unknown?: true; held?: boolean; asks?: true; id?: string; text?: string; /** What it was told, the first line of it, for as long as it is asked about. */ went?: string; decision?: string; unwanted?: true; /** It goes a second time, and there is no third. */ isAgain?: true }>
+  sent?: Array<{ agent: string; ok: boolean; /** Nobody knows whether it arrived. */ unknown?: true; held?: boolean; asks?: true; id?: string; text?: string; /** What it was told, the first line of it, for as long as it is asked about. */ went?: string; decision?: string; unwanted?: true; /** It was read back first, and went with their yes. */ isRead?: true; /** It goes a second time, and there is no third. */ isAgain?: true }>
   ms?: number
   /** How loud their voice was, in dB of full scale, where it surely was theirs. */
   loud?: number
@@ -159,6 +159,8 @@ export interface Stands {
   opens?: string[]
   /** It told what came of an order of theirs, and asked nothing. */
   tells?: true
+  /** It said what became of what they had just sent, and nothing else: what they take back next is that. */
+  went?: true
   /** It told whose work was done while they were away: they may ask whose, or for the words. */
   did?: true
   /** What it had come for, where it had to ask something else first: told after that. */

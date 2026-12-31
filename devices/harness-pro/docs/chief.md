@@ -193,16 +193,21 @@ moment (`sendingSaid` in `speech.ts`, with `toldSaid` and `notSentSaid` for the 
 sentence of its own is left out (`withoutClaims`), wherever in
 the sentence it says so: “Done, I've passed that on.” What an agent did itself stays. Where nothing else is left, Chief asks who should be told, and what. The table is `sending.spec.ts`.
 
-- **A no right after a sending** ("Don't.", "Later.", "Never mind.", also "Thôi.", "Để sau.") is looked up first. Its agent has it, or its
-  own program holds it: taking it back is their order, so that agent is told to stop at once, and they hear so: "It had reached Shop already.
-  I told Shop to stop." So does what they want in its place ("No, I meant white.") go at once, where it can be undone and only one thing can be
-  meant. They are asked first only where these may be somebody else's words, were heard badly or late, or may be to a question put to them since. It waited behind a question: it is
-  taken back, and then that is said. Nobody can tell: that is said. It did not arrive, or was only read back: "Nothing sent."
+- **By a no nothing goes.** "No.", "Don't.", "Later.", "Not yet.", "Thôi.", "Để sau." right after a sending: they hear where that stands ("Shop has
+  it."), and no agent hears of it. One that waits behind a question of its agent is taken back, and then that is said. Nobody can tell: that is said. It did
+  not arrive, or was only read back: "Nothing sent." "Wait.", "Hold on.", "No, wait.", "Khoan đã." is said to Chief: it says nothing, and listens for what comes.
+- **Taking back what went is an order, in so many words** ("Cancel that.", "Undo that.", "Take that back.", "Never mind.", "Don't send it.", "I changed my
+  mind.", "Huỷ cái đó.", "Thôi đừng gửi nữa."). That agent is told to stop at once, and they hear so ("It had reached Shop already. I told Shop to stop."),
+  where the last that Chief said is of that sending and of nothing else, and the judge is sure that it is said to Chief (`SURELY`). Where Chief said something
+  else behind it, or the judge is not sure or gave no verdict, or it was heard badly, late or from afar: "Stop Shop?" Said to somebody in the room: silence.
+  What they choose in its place ("No, the other one.") goes by the same borders, and only where it can be undone, for which the judge has the question beside
+  it; else they are asked. (`howToStop` in `talk/byCode.ts`)
 - **What surely did not arrive goes once more by itself**, the very same words, and never a third time. Refused at the door for a reason that
   passes (another held its pane, its screen could not be read yet), it goes again in the same turn, and "sent" is said of what came of that. Held
   for a busy agent and never taken, it goes again as that is known, and they are told: "Your word to Docs did not arrive the first time. I sent it
-  again." An answer goes again only while its question is open. Nothing goes again by itself over something newer of theirs, once they took it back, nor a word to stop. What cannot be undone once it
-  goes is asked ("Your word to Docs did not arrive. Send it again?"). Refused twice, they are told that and asked nothing: "Try again."
+  again." An answer goes again only while its question is open. Nothing goes again by itself over something newer for that agent, whatever became of that, nor once they said a
+  no, a wait or took it back, nor a word to stop. All that would go is judged, and not only what stands first in it: what cannot be undone once it goes, or went
+  with a yes to what was read back, is asked ("Your word to Docs did not arrive. Send it again?"). Refused twice, they are told that and asked nothing: "Try again."
   sends it, and an "okay" does not. **Where nobody knows whether it arrived, that is said, and nothing goes a second time**: "I can't tell whether
   Docs got your message." (`talk/lost.ts`)
 - **Said while the sending is still going on**, a no and "Did you send it?" wait for its end, ten seconds at most, and then they hear that

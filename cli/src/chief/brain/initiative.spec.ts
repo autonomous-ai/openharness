@@ -98,10 +98,10 @@ describe('a yes', () => {
   it('that its agent did not take waits, and "again" sends the very same', async () => {
     const d = idea(); await put(d)
     devices.taking = async () => ({ ok: false })
-    expect(await say('Yes.')).toMatch(/did not reach Timer.*again\?$/)
+    expect(await say('Yes.')).toBe('That did not reach Timer.')
     expect(decisions.get(d.id)!.how).toBeUndefined()
     devices.taking = async () => ({ ok: true })
-    await say('Yes.')
+    await say('Again.')
     expect(sent().at(-1)).toBe(`Timer: ${ORDER}\n\nThat is Chief's idea, and I said yes to it: "${SPOKEN}" I agreed to that, and to nothing beside it.`)
     expect(decisions.get(d.id)).toMatchObject({ how: 'said', call: 0 })
   })
