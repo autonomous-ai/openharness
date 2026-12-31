@@ -1,7 +1,6 @@
 /**
- * Where this Pro has heard somebody else within seven days, a yes or a no by itself may be anybody's: "Yeah.", at the next desk, right behind
- * "Print it?". There it counts with the agent's name, "Yes, Shop.", and without it Chief asks for that once. Six days of made-up talk beside
- * colleagues, with the real judge: 36 of others' words went to an agent without this, and none with it (2026-12-30). At home a yes is a yes.
+ * A yes that has its agent's name in it, or names whom it is for: "Yes, Shop.", "Yep, that one is for Shop.", "Yes, only for Garden." It needs none (2026-12-31), but nothing
+ * that they say beside their yes goes to the agent as a message.
  */
 import type { ChiefAgent, Decision } from '../types.js'
 import type { Stands } from './brief.js'
@@ -13,8 +12,7 @@ import { asksToHear, isWayOfYes, WAY_WORDS } from './wayOfYes.js'
 /** More than so many are called all of them. */
 const EACH = 2
 
-/** Chief has asked something in what stands before them, also where it went on after its question: "Got a minute? It's about Poster 10.", or how to
- *  confirm it. The one place that says so where others are about. */
+/** Chief has asked something in what stands before them, also where it went on after its question: "Got a minute? It's about Poster 10.". */
 export const hasAsked = (before: string, stands: Pick<Stands, 'opens' | 'reads'>): boolean =>
   questionsIn(before) !== '' || [stands.opens, stands.reads].some((one) => one !== undefined)
 

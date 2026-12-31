@@ -1,4 +1,4 @@
-/** Where others are about Chief speaks to who calls it, says an agent's name or answers what it asked just now, and to nobody else (forIt in talk.ts). */
+/** Where others are about: what of theirs has an answer, and what others say goes to nobody (`isForUs` in talk.ts). Each case says what the judge finds. */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision } from '../types.js'
@@ -41,40 +41,20 @@ const ask = async (question: string, more: Partial<Decision> = {}): Promise<Deci
   return d
 }
 const sent = (): string[] => devices.sends.map((one) => one.text.split('\n')[0]!)
-const CUE = 'To confirm, say “yes, Shop.”', CUE_VI = 'Để xác nhận, nói “ừ, Shop”.'
 const POSTER = 'The poster is ready. Print it?', VI = { options: ['In luôn', 'Khoan đã'] }
 
 describe('where others are about', () => {
   beforeEach(people)
-  it.each([['Yes.', 'Sure.', 'Yes, Shop.', CUE, POSTER, {}, 'Print it now'], ['Ừ.', 'Được.', 'Ừ, Shop.', CUE_VI, 'Xong tấm áp phích rồi. In luôn nhé?', VI, 'In luôn']])('to "%s" the cue is said once for a question: a "%s" later hears nothing, and "%s" goes at once', async (yes, again, named, cue, question, more, goes) => {
-    await ask(question, more)
-    expect(await say(yes)).toBe(cue)
-    expect([await say(again, 12_000), await say(yes, 15_000), sent()]).toEqual(['', '', []])
-    await say(named, 14_000)
-    expect(sent()).toEqual([goes])
-  })
   it('what they ask of an agent is asked of it only once they say so: it may be a colleague that they ask', async () => {
     reply = '<say>Nobody has said that yet.</say>'
     for (const sure of [0.2, 1.5]) { odds = sure; expect(await say(`How many ${sure < 1 ? 'posters' : 'cards'} does Shop have left?`)).not.toContain("I'm asking"); talk.line({ over: 'silence' }) }
     expect(sent()).toEqual([])
   })
-  it('nor is the cue said again after somebody else spoke in between', async () => {
-    await ask(POSTER); await say('Yes.')
-    odds = -5; expect(await say('the printer is out of paper again')).toBe(''); odds = 4
-    expect([await say('Okay.'), sent()]).toEqual(['', []])
-    await say('Yes, Shop.')
-    expect(sent()).toEqual(['Print it now'])
-  })
-  it('the question waits on, and has its cue again once it is asked anew', async () => {
-    const d = await ask(POSTER); await say('Yes.'); await say('Yes.'); talk.line({ over: 'silence' })
-    expect(decisions.open().map(({ id }) => id)).toEqual([d.id])
-    const from = devices.clips.length; talk.line({ touch: 'next', decision: d.id }); await devices.until(() => devices.clips.length > from)
-    expect(await say('Yes.')).toBe(CUE)
-  })
-  it('and so it has where Chief says the question again', async () => {
-    await ask(POSTER); await say('Yes.')
+  it('a yes counts where Chief has said the question again', async () => {
+    await ask(POSTER)
     expect(await say('Can you say that again?')).toContain('Print it?')
-    expect(await say('Yes.')).toBe(CUE)
+    await say('Yes.')
+    expect(sent()).toEqual(['Print it now'])
   })
   it.each(['Not the dry stuff.', 'So let us go on with the next one.', 'You know what I mean, and then you do it.', 'Then put it up in the kitchen.', 'Cứ lấy đi.'])('"%s", to a question or to none: nothing is said, and nothing goes', async (words) => {
     odds = 0.6; reply = 'Shall I tell Shop to do that?'
@@ -87,29 +67,9 @@ describe('where others are about', () => {
     await ask(POSTER); odds = undefined
     expect([await say('Then I am in.'), sent()]).toEqual(['', []])
   })
-  // Chief has asked, also where its words end in no question mark (hasAsked in byName.ts, 2026-12-31).
-  describe.each([['the judge not sure', 0.01], ['no verdict', undefined]] as const)('Chief has asked something, %s', (_how, is) => {
-    it('asked anew, it has its cue again', async () => {
-      await ask(POSTER); expect(await say('Yes.')).toBe(CUE)
-      odds = 4; expect(await say('Can you say that again?')).toMatch(/Print it\?/); odds = is
-      expect([await say('Yes.'), await say('Yes.'), sent()]).toEqual([CUE, '', []])
-    })
-    it.each(['Yes.', 'Read it to me.'])('"%s" to the invitation to hear a private one is heard, and nothing of it is said without the name', async words => {
-      await ask('The pay for Mina is ready. Raise it?', { isPrivate: true } as Partial<Decision>)
-      odds = -5; await say('they moved the desk over there'); odds = is
-      const from = devices.clips.length
-      expect(await say(words)).toBe(CUE); await say('Read it to me.')
-      expect(devices.clips.slice(from).map(({ text }) => text).join(' ')).not.toMatch(/Mina|Raise/)
-      await say('Yes, Shop.'); expect(devices.clips.at(-1)!.text).toMatch(/Raise it\?/)
-    })
-  })
-  // It was offered the same once more, and never read (2026-12-31).
-  it('"Go ahead, read it to me." to that invitation has the cue, and is read with the name', async () => {
+  it('"Go ahead, read it to me." to that invitation has it read', async () => {
     await ask('The pay for Mina is ready. Raise it?', { isPrivate: true } as Partial<Decision>)
-    odds = 6
-    expect(await say('Go ahead, read it to me.')).toBe(CUE)
-    expect(await say('Yes, Shop.')).toMatch(/Raise it\?/)
-    expect(sent()).toEqual([])
+    expect([await say('Go ahead, read it to me.'), sent()]).toEqual([expect.stringMatching(/Raise it\?/), []])
   })
   it.each(['Read it, Docs.', 'Read it to Docs.', 'No, do not read it.', 'Đừng đọc.', 'No, not now.'])('keeps the offer covered even if the model repeats it after "%s"', async words => {
     const d = await ask('The fee is 83 dollars. Use the reserved account?', { isPrivate: true })
@@ -124,13 +84,12 @@ describe('where others are about', () => {
     expect(await say('How is Docs doing?')).toBe(reply)
     expect(sent()).toEqual([])
   })
-  it('nor does a no with no verdict drop an order of theirs that is read back', async () => {
-    await ask(POSTER); await say('On Friday.'); const before = sent().length
-    const asked = devices.clips.at(-1)!.text; expect(asked).toMatch(/^Shall I tell Shop/)
+  it('a no with no verdict drops no order of theirs that is read back', async () => {
+    await say('Tell Shop to delete the May photos.')
     odds = -5; await say('they moved the desk over there'); odds = undefined
-    expect([await say('No.'), sent().length]).toEqual(['', before])
-    await say('Yes, Shop.')
-    expect(sent()).toHaveLength(before + 1)
+    expect([await say('No.'), sent()]).toEqual(['', []])
+    odds = 5; await say('Yes.')
+    expect(sent()).toEqual([expect.stringMatching(/delete the May photos/i)])
   })
   it('nor does a yes with no verdict choose one of several', async () => {
     await ask(POSTER); await ask('The label is ready. Print it?'); talk.line({ over: 'silence' }); talk.line({ touch: 'talk' })
@@ -138,22 +97,12 @@ describe('where others are about', () => {
     odds = -5; await say('they moved the desk over there'); odds = undefined
     expect([await say('Yes.'), sent()]).toEqual(['', []])
   })
-  it.each([[-4, []], [0.5, ['Put the big poster in the window.']]])('an order that a colleague says twice goes to nobody unasked, though the model would send it (%s)', async (is, goes) => {
+  it('an order that a colleague says twice goes to nobody, though the model would send it', async () => {
     const words = 'Put the big poster in the window.'
-    await say('How is Shop?'); odds = is
+    await say('How is Shop?'); odds = -4
     does = async () => { await delivery.tell(talk.turn(), { agents: ['Shop'], message: words, words }) }
     await say(words); await say(words)
-    expect(sent()).toEqual(goes)
-  })
-  it.each([['with no verdict', undefined], ['and the judge against it', -5]])('a yes with the name goes after the cue, long after it, with others in between, %s', async (_how, is) => {
-    await ask(POSTER); expect(await say('Yes.')).toBe(CUE)
-    odds = -5; await say('they moved the desk over there', 6_000); odds = is
-    await say('Yes, Shop.', 9_000)
-    expect(sent()).toEqual(['Print it now'])
-  })
-  it.each([['Yes.', CUE], ['Yes, do it.', CUE], ['Not yet.', CUE.replace('yes,', 'no,')]])('but "%s" to what Chief has just asked has its cue, once, as that sends nothing', async (words, cue) => {
-    await ask(POSTER); odds = -5; await say('they moved the desk over there'); odds = undefined
-    expect([await say(words), await say(words), sent()]).toEqual([cue, '', []])
+    expect(sent()).toEqual([])
   })
   it.each(['Chief?', 'Hey Chief.', 'Chief, what is it about?', 'What is Shop doing?', 'How is Shop?', 'Shop làm tới đâu rồi?'])('"%s" is answered, whatever the judge thinks', async (words) => {
     odds = 0.1
@@ -165,8 +114,8 @@ describe('where others are about', () => {
     await say('Tell Shop to use the short title.')
     expect(sent()).toEqual([expect.stringMatching(/use the short title/i)])
   })
-  it('what the judge had for theirs, only not surely, is answered when it is said again', async () => {
-    odds = -1; await say('the printer is out of paper again'); odds = 0.5; reply = 'It paints the poster.'
+  it('what the judge gave to the room is answered when it is said again', async () => {
+    odds = -1; await say('the printer is out of paper again'); odds = -1.5; reply = 'It paints the poster.'
     expect([await say('it should be blue all over'), await say('it should be blue all over')]).toEqual(['', reply])
   })
   it.each(['Yes, twice.', 'No, in green.'])('"%s" answers what was just asked, with more in it: it does not meet silence', async (words) => {
@@ -209,17 +158,10 @@ describe('where others are about', () => {
     odds = 0.6
     expect(await say(words)).not.toBe('')
   })
-  it('the next morning too, after an answer that they had to say again, a bare yes sends nothing', async () => {
-    clock += 14 * 3_600_000; await ask(POSTER); odds = -1
-    for (let n = 0; n < 2; n++) await say('On Friday.')
-    talk.line({ over: 'silence' }); await ask('The label is ready. Print it?'); odds = -4
-    expect([await say('Yes.'), sent()]).toEqual([CUE, []])
-  })
-  // On made-up orders the real judge was against 22 in 100 of their own, and against about half of those said to a colleague (2026-12-31).
-  it.each(['Tell Shop to use blue.', 'Ask the shop to use blue.'].flatMap((words) => [4, 0.6, -1, -3, undefined].map((says) => [words, says] as const)))('"%s", an order by name, goes at once whatever the judge says: %s', async (words, says) => {
+  it.each(['Tell Shop to use blue.', 'Ask the shop to use blue.'].flatMap((words) => [[words, 4, ['Use blue.']], [words, 0.6, ['Use blue.']], [words, -3, []], [words, undefined, []]] as const))('"%s", an order by name, goes where the judge has it for Chief, and else to nobody: %s', async (words, says, goes) => {
     await say('How is Docs?'); odds = says
     await say(words)
-    expect(sent()).toEqual(['Use blue.'])
+    expect(sent()).toEqual(goes)
   })
   it.each(['Actually, cancel that.', 'Sorry, cancel that.', 'Scratch that.', 'I changed my mind.', 'Bỏ đi.'])('"%s" stops what just went, too', async (words) => {
     await say('Tell Shop to print the poster.'); odds = 0.6

@@ -93,7 +93,7 @@ it('people who speak to each other get nothing, in either language, and the talk
   expect(devices.clips).toHaveLength(clips)
   // And they are not listened to for longer: "yeah …" may have been an answer.
   expect(devices.missed).toBeGreaterThanOrEqual(4)
-  odds = undefined
+  odds = 4
   mind = () => '<say>[cheerful] Shelf waits for the oak.</say>'
   expect(await say('what does Shelf wait for')).toBe('Shelf waits for the oak.')
 })

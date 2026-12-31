@@ -153,9 +153,6 @@ export interface Answering extends Turn {
   isMine?: true
   /** The first they say after they stopped Chief with a touch. */
   isAfterStop?: boolean
-  /** They read as meant for Chief, though a colleague may say the same: "that's Tom's call" to what it asked, or "anything new?" in another
-   *  language than the talk's. */
-  isLikely?: boolean
   /** Lunch, the door, the weather: something in them is the room's, whatever else is in them. */
   isOfRoom?: true
   /** They are, and what makes that sure is that nobody else was heard here lately. */
@@ -224,7 +221,7 @@ export interface Answering extends Turn {
   release: Array<() => void>
 }
 /** What Chief said last. [was]: what it had said before that, while nobody knows yet whether the Pro takes this. */
-export interface Before extends Stands { text: string; /** With what Chief would do behind it, where that was said ([advice]). */ full?: string; at: number; step: string; /** When its last word was out. */ over?: number; was?: Before; /** The line to them broke since. */ broke?: true }
+export interface Before extends Stands { text: string; /** With what Chief would do behind it, where that was said ([advice]). */ full?: string; at: number; step: string; was?: Before; /** The line to them broke since. */ broke?: true }
 /** What Chief says, and what it comes from. [keeps]: their next words are to this, said before it, and not to these. */
 export interface Words extends Stands { text: string; answers?: string; from: string[]; decision?: string; code?: string[]; ends?: true; quiet?: string; /** It was looked at for what is not for aloud (finish). */ isLookedAt?: true; keeps?: Before }
 /** It put something of its own to them: a yes is to that, and not to the question before it. */
@@ -464,7 +461,7 @@ export interface Turns {
   wasOfMany(at: number): void
   /** Others were heard in this talk: written with each line of it, as Chief may stop before its end. */
   withOthers(): { many?: true }
-  looksLike(heard: string, asked: Decision | undefined, earlier: string | undefined): Pick<Answering, 'acting' | 'maybe' | 'isOurs' | 'isSure' | 'isNamed' | 'isLikely' | 'isOfRoom' | 'isHome' | 'forRoom' | 'isDoubt' | 'isCall' | 'isChiefs' | 'mayBeCall'>
+  looksLike(heard: string, asked: Decision | undefined, earlier: string | undefined): Pick<Answering, 'acting' | 'maybe' | 'isOurs' | 'isSure' | 'isNamed' | 'isOfRoom' | 'isHome' | 'forRoom' | 'isDoubt' | 'isCall' | 'isChiefs' | 'mayBeCall'>
   /** Their order that Chief asked back about, when these words answer that. */
   unfinished(): string | undefined
   /** What answers [heard] from now on. [whole]: what they said, where something only led up to that (lead.ts). */

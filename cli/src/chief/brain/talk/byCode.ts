@@ -399,7 +399,10 @@ export function openByCode(talk: Talking): ByCode {
   const whoseWish: ByCode['whoseWish'] = async (turn) => {
     if (!turn.isWhose && turn.odds === undefined) return 'theirs'
     const odds = await talk.oddsOf(turn)
-    return odds === undefined ? 'unknown' : odds >= 0 ? 'theirs' : talk.weighs(turn, odds) >= 0 ? 'unknown' : 'others'
+    if (odds === undefined) return 'unknown'
+    // At home a mode that code knows is theirs, also where the judge leans a little away.
+    const isHeard = odds >= 0 || talk.weighs(turn, odds) >= 0
+    return !isHeard ? 'others' : odds >= 0 || (turn.isSure && !turn.isWhose && !talk.mayBeHeard()) ? 'theirs' : 'unknown'
   }
   /** Whoever is in the room can say "go to auto", and in Auto Chief answers agents by itself. */
   const goesTo = async (turn: Answering, mode: Mode, did: (line: string, doing: () => Promise<unknown>) => Promise<true>): Promise<true> => {
