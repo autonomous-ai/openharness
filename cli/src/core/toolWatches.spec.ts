@@ -98,6 +98,19 @@ describe('a tool\'s watch on the harnesses it named', () => {
       .toEqual(['agent_activity:working', 'agent_activity:unknown', 'agent_activity:working', 'turn_ended:idle', 'turn_ended:idle'])
   })
 
+  it('hears that a harness works as its turn starts, not at the first heartbeat 5 s after, and none of its words', () => {
+    const { watches, sent } = setup()
+    watches.watch('local:t', true, ['a'], true)
+    const starts = activity('a', 'working', 'turn_started')
+    watches.tell({ ...starts, payload: { ...starts.payload, userMessage: 'PRIVATE' } })
+    expect(sent.map(({ frame }) => frame)).toEqual([{ type: 'agent_activity', agentId: 'a', payload: { agentId: 'a', state: 'working' } }])
+    watches.tell(activity('a', 'working', 'turn_heartbeat'))
+    expect(sent).toHaveLength(1)
+    // One that is taken up open: whether it works is looked at.
+    watches.tell({ ...activity('a', 'unknown', 'turn_started'), replay: true })
+    expect(sent.at(-1)!.frame.payload).toEqual({ agentId: 'a', state: 'unknown' })
+  })
+
   it('hears a question and its close once, though the daemon sends each down several paths', () => {
     const { watches, sent } = setup()
     watches.watch('local:t', true, ['a'])
