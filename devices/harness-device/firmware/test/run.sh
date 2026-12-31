@@ -211,7 +211,7 @@ cc -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZ
    -I "$here/../main/chief" -I "$here/../../../harness-pro/firmware/main/display" -I "$here/../../../harness-pro/firmware/main" \
    -o "$out/test_round_key" "$here/test_round_key.c" "$out"/chief/*.o "$out"/chief_{host,cjson}.o "$out/pets.o" -lm
 "$out/test_round_key"
-python3 "$here/test_chief_names.py" "$out"/chief/*.o
+python3 "$here/test_chief_names.py" "$out"/chief/*.o "$out"/chief_sound/*.o
 python3 "$here/chief_switch_check.py" "$out"/chief/*.o "$out"/chief_{host,cjson}.o "$out/pets.o" "$out/chief_face_model.o"
 # Today's pictures and Needs you rows, alone and with that copy in the same program: they are the same.
 today=("$here/test_chief_beside.c" "$here/../main/pet_store.c" "$here/../main/elapsed.c"
@@ -243,6 +243,14 @@ python3 "$here/test_hello_pace.py"
 python3 "$here/test_cable_idle.py"
 python3 "$here/test_fw_update.py"
 python3 "$here/test_cable_logging.py"
+# Chief's sound beside today's, on one set of codecs.
+snd=(-std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}" -I "$here/../../../harness-pro/firmware/test/host_esp"
+     -I "${IDF_PATH:-$HOME/esp/esp-idf-5.5.4}/components/json/cJSON")
+pro="$here/../../../harness-pro/firmware/main"
+chief=("${snd[@]}" -include "$here/../main/chief/chief_build.h" -I "$here/../main/chief" -I "$pro" -I "$pro/board" -I "$pro/sys")
+cc "${snd[@]}" -I "$here/../main" -I "$here/../main/board" -I "$here/../main/chief" -c -o "$out/chief_sound_today.o" "$here/chief_sound_today.c"
+cc "${chief[@]}" -o "$out/test_chief_sound" "$here/test_chief_sound.c" "$here/../main/chief/chief_sound.c" "$out"/chief_sound_today.o "$out"/chief_sound/{beep_tone,speech_power}.o
+"$out/test_chief_sound"
 python3 "$here/test_audio_notify.py"
 python3 "$here/test_audio_init.py"
 python3 "$here/test_audio_stream.py"
