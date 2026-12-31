@@ -1,6 +1,6 @@
 // The figures on Live's keys, cut once on a computer for gen_live_art.py (docs/live-talk.md, "How it looks"): each is drawn two or three times too large by the player that shows it
 // elsewhere (pod_pet.c), its outline smoothed there, and made small by the mean of what each point covers. All of one engine's are of one measure and stand on one line.
-//   live_figures OUT   for each picture a line on stdout, "engine works step step_ms steps nods x y w h", x and y from the middle of the key's face; its points go to OUT, four bytes each:
+//   live_figures OUT SIZE   SIZE: 1, or how large they are beside the Pro's. For each picture a line on stdout, "engine works step step_ms steps nods x y w h", x and y from the middle of the key's face; its points go to OUT, four bytes each:
 //   red, green and blue, the light that comes through the glass, and how much of what lies under it it hides. The lowest bit of that: a dark point by its edge, which on green hides half.
 #include <math.h>
 #include <stdio.h>
@@ -13,12 +13,12 @@
 
 enum { N = 720, FEET = 12 };   // FEET: under the middle of the face
 static const float SHINES = .9f;   // of its light comes through the glass
-typedef struct { const char *engine; pod_scene_t works; int rests_high, works_high, still; bool smooth, nods; } figure_t;   // still: the moment of its loop that it rests in
+typedef struct { const char *engine; pod_scene_t works; int rests_high, works_high, still; bool smooth, nods; float round; } figure_t;   // still: the moment of its loop that it rests in. round: how much of its size it has at work on a round key, whose sides are not as far
 static const figure_t FIGURES[] = {
-    {"claude", POD_SCENE_WORK_ALT, 64, 80, 1440, false, false},
-    {"codex", POD_SCENE_WORK, 80, 82, 0, true, false},
-    {"muse", POD_SCENE_WORK, 82, 84, 3038, true, true},
-    {"fo", POD_SCENE_WORK, 80, 82, 0, true, false},
+    {"claude", POD_SCENE_WORK_ALT, 64, 80, 1440, false, false, .92f},
+    {"codex", POD_SCENE_WORK, 80, 82, 0, true, false, 1},
+    {"muse", POD_SCENE_WORK, 82, 84, 3038, true, true, 1},
+    {"fo", POD_SCENE_WORK, 80, 82, 0, true, false, 1},
 };
 static ht_scene_t S;
 static uint16_t on_black[N * N], on_white[N * N];
@@ -142,7 +142,8 @@ static void cut(const figure_t *f, bool works, int step, int steps, uint32_t ste
 
 int main(int argc, char **argv)
 {
-    if (argc != 2) return 2;
+    if (argc != 3) return 2;
+    const float size = strtof(argv[2], NULL);
     FILE *out = fopen(argv[1], "wb");
     if (!out) return 3;
     for (size_t i = 0; i < sizeof FIGURES / sizeof FIGURES[0]; i++) for (int works = 0; works < 2; works++) {
@@ -153,14 +154,14 @@ int main(int argc, char **argv)
         heal();
         if (f->smooth) smooth();
         bounds(big, .4f, b);
-        const float zoom = (float)(works ? f->works_high : f->rests_high) / (float)(b[3] - b[1]), middle = (float)(b[0] + b[2]) * .5f, foot = (float)b[3];
+        const float zoom = size * (size < 1 && works ? f->round : 1) * (float)(works ? f->works_high : f->rests_high) / (float)(b[3] - b[1]), middle = (float)(b[0] + b[2]) * .5f, foot = (float)b[3];
         uint32_t step_ms = 0;
         const int steps = works ? (int)pod_pet_steps(f->engine, f->works, &step_ms) : 1;
         for (int step = 0; step < steps; step++) {
             large(f, works, (uint32_t)step * step_ms + 1);
             heal();
             if (f->smooth) smooth();
-            small(N / 2 - middle * zoom, N / 2 + FEET - foot * zoom, zoom);
+            small(N / 2 - middle * zoom, N / 2 + FEET * size - foot * zoom, zoom);
             cut(f, works, step, steps, step_ms, out);
         }
     }
