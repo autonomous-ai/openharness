@@ -52,7 +52,8 @@ One that is down stops none of the others. Reading everything costs nothing on o
 a model that is paid for by the word are given what Think has made of it. The small questions of a talk are its own model's too: whether
 words were for Chief, whether they are through, and how a second reader takes an answer. Qwen4 checks beside Ideas whether one is so. Where the key file's relay is not used, all
 three run on Qwen4. And where DeepSeek has no first word for Talk within 5 s, refuses, or breaks off or falls silent for 5 s in its first
-sentence, Qwen4 answers that very request and the next ones for a minute (`brain/door.ts`): the person hears nothing of it. That is only
+sentence, Qwen4 answers that very request and the next ones for a minute (`brain/door.ts`): the person hears nothing of it. Where no word is
+there after 1.5 s Qwen4 is asked beside it, for that request alone: what has its first sentence first is given on, and the other is stopped. Without a word by then twice in a row, it is away for that minute too. That is only
 within Harness's own pair (`isOurs`, `model.ts`): a model the person chose stops where it fails, that mind alone, and nothing of theirs goes
 to ours in its place. Its first word,
 not its status: their service takes a request at once and holds it open until it has its turn. Its first sentence, as nothing is said before
@@ -154,7 +155,8 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    the question lacks ("All except the Saturday people"), nothing goes, and they are asked for the whole. Where the words say nothing of it ("Let them go?" "Yes.") the model of the talk is asked for one word, only of what would
    be sent now (`brain/effect.ts`): it can stop it and send nothing, and with no answer within 2 s it is read back. One slower than 0.7 s is asked for once more, and an
    order whose every word shows that it can be undone ("skip them", "use the short title") waits for none (`isUndone`). Where the model
-   calls an order while it is not known yet that they were through, both questions, and what the agent needs of the rest (`brain/needed.ts`), are asked at once, for four orders at
+   calls an order while it is not known yet that they were through, both questions, what the agent needs of the rest (`brain/needed.ts`), whether the message is what they want now
+   (`brain/fits.ts`) and whether it is open whom they mean (`brain/which.ts`) are asked at once, for four orders at
    most, while the microphone is still open: the first word came 0.6 s later while they stood in a row behind it (2026-12-31). Nothing goes by that answer before they were through. It
    counts once, for the same agents, message and words, and one that failed or was late is asked again (`Delivery.ahead`). What is too long to follow by ear does not go: they are asked to say it shorter.
    Access is asked for since it makes something public, and less protection since it loses what was protected. No other kind is asked twice: everything else just goes.
@@ -273,7 +275,10 @@ said; one more puts it to rest.
   sixth, so 2.44 s behind 20 words and 3.4 s behind 48 and more. A plain yes, no or option to Chief's question is over after 1.05 s, and a tap ends it at once. Of 420 places in long
   dictations where somebody went on behind a whole sentence this lets go at 38 % within 1.5 s, where it was 74 % before (2026-12-31).
 - And the microphone stays open until Chief has what comes next, for 3 s at most, or for that longer breath: his first sentence, a tool he calls, or code that has the answer (`ready`). He thinks from the
-  pause on, about orders too; nothing is sent or done before it is known that this was all, and a word more drops it: all of it is one turn.
+  pause on, about orders too; nothing is sent or done before it is known that this was all, and a word more drops it: all of it is one turn. What else the answer needs is asked
+  there as well: whether a question answers what stands before them, and the model wherever code finds that it has no answer of its own ("What did I decide about the sign?"
+  with nothing decided on it, "How far is Shop?", an order for another agent with a decision before them). Asked only behind the microphone, that was up to 2.2 s of silence after it, 0.5 in the
+  middle, and is 0.04 to 0.13 now where the model is not slow itself (2026-12-31, eleven made-up sentences on the real models).
 - An order or an answer that stops in the middle, and nothing more came of it, is asked for its rest, "Tell the cook to… what?", and what they say then belongs to it. Who only thinks
   aloud or wants time ("Give me a moment", "the short title, how did that one go") hears nothing and is listened to, and the question stands: which it is
   the readers of orders (`orders.ts`) and of answers (`reads.ts`) say. What is heard softer than they are in their pause
@@ -1590,7 +1595,7 @@ Someone with no key file has the model and the voice through their Harness sign-
 
 - **With no voice service** (`cli/src/cable/chiefKept.ts`): the relay refused every request for hours on 2026-12-29, and a person
   who tapped the light got no word and no sign. The sentences for such an hour (`cli/src/chief/standby.ts`, and those that the devices
-  say by themselves, in the language they have) are made once with each voice, one after another, as a Pro comes and as soon as the voice is seen to work, and kept as
+  say by themselves, in both languages and first in the one they have, as they may speak the other) are made once with each voice, one after another, as a Pro comes and as soon as the voice is seen to work, and kept as
   sound on this computer. A piece of a clip that is just one of them is said from there, at once, and so it is when the service
   works.
 

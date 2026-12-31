@@ -10,7 +10,7 @@ import { asksMode, MODE_SAID } from '../../decide/mode.js'
 import { callsChief } from '../lead.js'
 import { SURELY } from '../toWhom.js'
 import { type Exchange, LATELY_MS, type Stands, took } from '../brief.js'
-import { asksApproval, asksChanged, callsSaid, changeOf, meantSaid, isChange, isDismay, isForNext, isNoAfterAll, lastOf, neverMinds, onlyNo, saysWait, startles, STOP_MS, stopping, stopsThat, wantsNone } from '../change.js'
+import { callsSaid, changeOf, meantSaid, isChange, isDismay, isForNext, isNoAfterAll, lastOf, neverMinds, onlyNo, saysWait, startles, STOP_MS, stopping, stopsThat, wantsNone } from '../change.js'
 import { asBehind, behindOf, forOther, turnsRound } from '../behindIt.js'
 import { isBreach, isIdea, isOpen } from '../check.js'
 import { choiceOf, goesAhead } from '../choice.js'
@@ -36,7 +36,7 @@ import { inTime } from '../orders.js'
 import { isForMore, saysAllDo } from '../saidWhom.js'
 import { CHANGE_MS, namesOther, othersNamed, yesOrNoIn, whomTold, answeredLately } from '../other.js'
 import { asksWhatWaits, inWords, leftSaid, moreWaits, offSaid, stillOpenSaid, stuckSaid, wantsTopic } from '../picking.js'
-import { asksWhether, openAskedFor, standsSaid } from '../askedFor.js'
+import { asksOfWork, asksWhether, openAskedFor, standsSaid } from '../askedFor.js'
 import { asksOwn, asksReady, sinceSaid, whetherDone } from '../plain.js'
 import { besideYes } from '../room.js'
 import { asksRest, backSaid, MOST_LETTERS, asksHalf, awaySaid, anotherSaid, halfHeard, sentences, arrivedSaid, canceledSaid, notSentSaid, offerSaid, sendingSaid, stoppedSaid, toldSaid, asksThemAgain, asksWhole, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, knowsSaid, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, saysWaits, takesYes, tellSaid, thatOneSaid, viewSaid, waitsSaid, waitsYet, whichSaid, whySaid, hadNoAnswer, saysUnknown } from '../speech.js'
@@ -132,6 +132,8 @@ export interface ByCode {
   freshOf(heard: string): Fresh | undefined
   /** Who is stuck, where nobody is but those that wait for them. */
   whoWaits(heard: string): string | undefined
+  /** What they decided, where they ask that and it stands there. */
+  whatDecided(heard: string): { is: string; text: string } | undefined
   /** The mode they want, or that they ask which it is (decide/mode.ts); undefined where their words are the answer to what they were asked. */
   wantsMode(turn: Answering): Mode | 'which' | undefined
   /** Whose it is that wants something of Chief itself changed, where nothing goes to an agent. It is theirs once the judge has said that it was to Chief;
@@ -374,6 +376,13 @@ export function openByCode(talk: Talking): ByCode {
     if (said && (isPicture || asksTrouble(own)) && unknownStates({ agents: talk.reader.agents(), page: around.page, marks: talk.notes.marks(), open: around.open, now: around.now, asking: isPicture }).length) return undefined
     // A computer it does not hear from: what is there is as it last was.
     return said && fresh?.away.length ? { ...said, text: `${said.text} ${awaySaid(fresh.away, talk.tongue)}`, code: [...said.code, `Not heard from: ${fresh.away.join(', ')}.`] } : said
+  }
+  const whatDecided = (heard: string): { is: string; text: string } | undefined => {
+    const all = talk.decisions.all(), text = callsSaid(heard, [...all, ...talk.decisions.past().filter(({ call }) => call !== null)], talk.tongue, talk.past, talk.now())
+    if (text) return { is: 'they ask what they decided on this subject', text }
+    if (!asksDecided(heard) || content(heard.replace(/[\p{L}]*(?:decid|quyết|answer|order)\p{L}*/giu, '')).length) return undefined
+    const last = all.filter((d) => (d.how === 'said' || d.how === 'typed') && d.words && d.called).sort((a, b) => (a.called! < b.called! ? -1 : 1)).at(-1)
+    return last && { is: 'they ask what they decided: their last call, and what it was to', text: decidedSaid(inWords(last.topic ?? `${talk.nameOf(last.agent)}'s question`, talk.tongue), last.words!, talk.tongue) }
   }
   const whoWaits = (heard: string): string | undefined => {
     const { theirs, asking, failed } = talk.brief.cannot()
@@ -1822,14 +1831,8 @@ export function openByCode(talk: Talking): ByCode {
         return talk.finish(turn, [isKnown && SAID.otherClosed[talk.tongue], before ? onlyThisSaid(questionsIn(before.spoken) || before.spoken, talk.tongue) : SAID.allForNow[talk.tongue]].filter(Boolean).join(' '), { asks: before?.id })
       })
     }
-    if (asksDecided(heard) || asksChanged(heard) || asksApproval(heard)) {
-      const answer = callsSaid(heard, [...talk.decisions.all(), ...talk.decisions.past().filter(({ call }) => call !== null)], talk.tongue, talk.past, talk.now())
-      if (answer) return did('they ask what they decided on this subject', () => talk.finish(turn, answer, { asks: asked?.id }))
-    }
-    if (asksDecided(heard) && !content(heard.replace(/[\p{L}]*(?:decid|quyết|answer|order)\p{L}*/giu, '')).length) {
-      const last = talk.decisions.all().filter((d) => (d.how === 'said' || d.how === 'typed') && d.words && d.called).sort((a, b) => (a.called! < b.called! ? -1 : 1)).at(-1)
-      if (last) return did('they ask what they decided: their last call, and what it was to', () => talk.finish(turn, decidedSaid(inWords(last.topic ?? `${talk.nameOf(last.agent)}'s question`, talk.tongue), last.words!, talk.tongue), { asks: asked?.id }))
-    }
+    const decided = whatDecided(heard)
+    if (decided) return did(decided.is, () => talk.finish(turn, decided.text, { asks: asked?.id }))
     if (isQuestion(heard) && !turn.acting && !turn.maybe) {
       const said = ` ${plain(heard)} `
       const away = talk.reader.machines().filter(({ name, reachable }) => !reachable && name && said.includes(` ${plain(name)} `)).map(({ name }) => name)
@@ -1855,7 +1858,7 @@ export function openByCode(talk: Talking): ByCode {
       return { who: talk.nameOf(id), state: talk.reader.agent(id)?.state ?? 'gone', ...(last && { sent: { ok: last.ok, held: last.held, ...(last.asks && { asks: last.asks }), ...(last.unwanted && { unwanted: last.unwanted }) } }), ...(wrote && { wrote }) }
     })), talk.tongue, isDid))
     // "Is the demo ready?": what they asked each agent for, against what it has said since. Where that is what is before them, the model has all of it.
-    const what = turn.means ? undefined : asksWhether(heard)
+    const what = turn.means ? undefined : asksOfWork(heard, talk.reader.agents())
     if (what !== undefined && !(asked && shares(what, `${asked.topic ?? ''} ${asked.question} ${asked.spoken}`))) {
       const parts = await askedFor.parts(what, { signal: turn.signal, tongue: talk.tongue })
       if (turn.signal.aborted) return true
@@ -1968,5 +1971,5 @@ export function openByCode(talk: Talking): ByCode {
     await talk.speak({ text, answers: turn.id, keeps: last, from: [turn.step], decision: turn.asked?.id, code: [level === undefined ? 'the Pro did not say how loud it is' : `the volume is ${level} of 10`] })
   }
 
-  return { isTheirAnswer, apart, answersBehind, known, isAt, saidOfOne, thenElse, pageSays, freshOf, whoWaits, wantsMode, whoseWish, byCode }
+  return { isTheirAnswer, apart, answersBehind, known, isAt, saidOfOne, thenElse, pageSays, freshOf, whoWaits, whatDecided, wantsMode, whoseWish, byCode }
 }
