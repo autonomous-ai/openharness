@@ -337,7 +337,7 @@ interface Checks { /** What was asked. */ of: string; says: Promise<boolean | 'b
 interface Weighed { /** What was asked. */ of: string; how: Promise<Fit | undefined>; opens?: Promise<boolean[] | undefined> }
 /** Words that did not reach an agent. */
 export interface Again { agent: string; text: string; decision?: string; /** It surely never got there, and may the next time: no other goes again by itself. */ mayAgain?: true
-  /** It never went, and nobody has judged it: with their yes these words of theirs are heard anew, for this agent and none of [notTo]. */ words?: string; notTo?: string[] }
+  /** It never went, and nobody has judged it: with their yes these words of theirs are heard anew, for this agent and none of [notTo]. */ words?: string; notTo?: string[]; /** What of those was doubted. */ unsure?: string[] }
 
 
 /** An order, or an answer, that has not gone yet: to whom, as the model or code named them, and in what words of theirs. */
@@ -1413,7 +1413,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     return sent
   }
   const again: Delivery['again'] = async (turn, some) => {
-    // What was never judged goes by their own words alone (talk.ts `resumes`).
+    // What was never judged goes by their own words alone (talk.ts `goesAnew`).
     const sent: Sent[] = [], all = some.filter(({ words }) => words === undefined)
     for (const id of new Set(all.map((one) => one.decision))) {
       const d = id === undefined ? undefined : decisions.get(id), its = all.filter((one) => one.decision === id)

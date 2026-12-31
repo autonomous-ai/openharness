@@ -99,6 +99,8 @@ export interface Answering extends Turn {
   isLeftGoing?: true
   /** They call off what they had said in [was], before it went. [waiting]: whom that was for. */
   off?: CalledOff & { was: Answering; waiting: Unsent[] }
+  /** Their words alone, where an order that is written down already is heard once more with them: the record has it once. */
+  saidAs?: string
   /** Code has all of the answer to it. */
   codes?: { text: string; stands?: Stands }
   id: string

@@ -10,6 +10,7 @@ import { yesTo } from '../../decide/yesTo.js'
 import { finishOf } from '../../listen/presence.js'
 import type { ChiefAgent, Decision } from '../../types.js'
 import type { Exchange, Stands } from '../brief.js'
+import { limitsIt } from '../behindIt.js'
 import { shorter } from '../bring.js'
 import { onItsScreen } from '../still.js'
 import { leavesUntold } from '../untold.js'
@@ -18,7 +19,7 @@ import { dropsForNow, IDEA_SAID, ideaBack, ideaLead } from '../initiative.js'
 import type { Again, Sent, ToGo } from '../deliver.js'
 import { asksFact, asksStatus, asksTaste, asksHowMuch, asksPicture, asksToHear, clauses, content, isAllDoubted, isOrder, isQuestion, isShaky, plain, saysNot, shares, tongueOf, type Advice, saysThanks, asksView, isForChief } from '../heard.js'
 import { enoughUntil, putOffBefore } from '../opening.js'
-import { whomTold } from '../other.js'
+import { toldTo, whomTold } from '../other.js'
 import { asksChief, hushSaid, unsentSaid } from '../quiet.js'
 import { leftSaid, thoseSaid } from '../picking.js'
 import { findAgent, handles, mentioned, NAMED, namedIn } from '../names.js'
@@ -88,6 +89,8 @@ export interface Says {
   toGo(turn: Answering): Unsent[]
   /** What they said in [turn] for these agents alone; '' where one of them got a part of it already. */
   wordsFor(turn: Answering, agents: string[]): string
+  /** Who got something of [turn], or gets it now. */
+  gotOf(turn: Answering): string[]
   exchange(turn: Answering, said: string): Exchange
   /** Nothing was said yet: a few words by code, and the answer goes on in the same clip. No microphone opens in between. */
   hold(turn: Answering, isLast?: boolean): void
@@ -303,6 +306,7 @@ export function openSays(talk: Talking): Says {
     return !JOINS_ONLY.test(plain(rest)) || LEANS.test(plain(words)) || mentioned(talk.reader.agents(), words).some(({ agent }) => hasGone(turn, agent.id)) ? '' : words
   }
   const hasGone = ({ sent, done }: Answering, id: string): boolean => sent.some(({ agent }) => agent === id) || [...done.keys()].some((key) => key.startsWith(`tell ${id} `))
+  const gotOf = (turn: Answering): string[] => [...new Set([...turn.sent.map(({ agent }) => agent), ...talk.reader.agents().filter(({ id }) => hasGone(turn, id)).map(({ id }) => id)])]
   const toGo = (turn: Answering): Unsent[] => {
     if (turn.isGuess || turn.spoken || turn.signal.aborted || turn.hush !== undefined || turn.isRooms || turn.isCall) return []
     const agents = talk.reader.agents(), idsOf = (names: readonly string[]): string[] => names.flatMap((one) => {
@@ -316,12 +320,19 @@ export function openSays(talk: Talking): Says {
     })
     const all = [...turn.judged?.values() ?? [], ...called].flatMap(({ agents: names, words, message }) => idsOf(names).map((agent): Unsent => ({ agent, words, ...(message && { message }) })))
     // The model may not have called it yet, or not all of them.
-    for (const words of sentences(turn.whole ?? turn.heard)) for (const agent of isOrder(words) ? whomTold(words, agents) : []) if (!all.some((one) => one.agent === agent) && !hasGone(turn, agent)) all.push({ agent, words })
+    for (const words of sentences(turn.whole ?? turn.heard)) for (const agent of isOrder(words) ? toldTo(words, agents) : []) if (!all.some((one) => one.agent === agent) && !hasGone(turn, agent)) all.push({ agent, words })
     return all.filter((one, i) => all.findIndex(({ agent }) => agent === one.agent) === i)
   }
   const wordsFor = (turn: Answering, only: string[]): string => {
     if (only.some((id) => hasGone(turn, id))) return ''
-    const heard = turn.whole ?? turn.heard, left = sentences(heard).filter((one) => { const to = whomTold(one, talk.reader.agents()); return !to.length || to.some((id) => only.includes(id)) }).join(' ')
+    const heard = turn.whole ?? turn.heard
+    let isOthers = false
+    // "Use the blue can." belongs to the order before it, and goes to nobody else. A limit may be to all of them.
+    const left = sentences(heard).filter((one) => {
+      const to = toldTo(one, talk.reader.agents())
+      if (to.length) isOthers = !to.some((id) => only.includes(id))
+      return !isOthers || (!to.length && (limitsIt(one) || isQuestion(one) || isForChief(one)))
+    }).join(' ')
     // "Tell Site to hang it up." is of what stood before it: all of it is heard then, and the others get nothing by code (`Turn.notTo`).
     return LEANS.test(plain(left)) ? heard : left
   }
@@ -383,7 +394,7 @@ export function openSays(talk: Talking): Says {
     const rest = turn.missed?.length && turn.sent.length ? restOf(talk.reader.agents(), turn.whole ?? turn.heard, turn.missed, new Set(turn.sent.map(({ agent }) => agent)), questionsIn(said)) : undefined
     if (turn.sent.length) talk.lastOrder = { t: talk.iso(turn.since), from: turn.from }
     return {
-      t: talk.iso(turn.since), heard: turn.whole ?? turn.heard, said, ...(turn.isMeasure && turn.loud !== undefined && { loud: turn.loud }), ...(turn.asked && { table: turn.asked.id }), ...(turn.wished && { wished: true }), ...(isDoubted(turn) && { isDoubted: true }), ...(turn.isFound && { isOrder: true }), ...(rest !== undefined && { rest }),
+      t: talk.iso(turn.since), heard: turn.saidAs ?? turn.whole ?? turn.heard, said, ...(turn.isMeasure && turn.loud !== undefined && { loud: turn.loud }), ...(turn.asked && { table: turn.asked.id }), ...(turn.wished && { wished: true }), ...(isDoubted(turn) && { isDoubted: true }), ...(turn.isFound && { isOrder: true }), ...(rest !== undefined && { rest }),
       ...(turn.sent.length && { sent: sentOf(turn.sent, turn.currentFact !== undefined) }),
     }
   }
@@ -862,5 +873,5 @@ export function openSays(talk: Talking): Says {
     await bring([...mine, ...open.slice(at + 1).filter((d) => !mine.includes(d))], at >= 0 ? [SAID.noMore[talk.tongue], behindSaid(left, talk.tongue)].filter(Boolean).join(' ') : nothingSaid(left, talk.tongue), { answers: turn.id, from: turn.step })
   }
 
-  return { speak, openClip, keepsMissed, finish, asPut, bring, next, outcome, missed, hadQuestion, begin, isClosed, ordersLeft, toGo, wordsFor, exchange, hold, watch, cutOff, failed }
+  return { speak, openClip, keepsMissed, finish, asPut, bring, next, outcome, missed, hadQuestion, begin, isClosed, ordersLeft, toGo, wordsFor, gotOf, exchange, hold, watch, cutOff, failed }
 }

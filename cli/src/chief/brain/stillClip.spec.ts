@@ -346,7 +346,8 @@ describe('they call off an order that has not gone', () => {
     hear(BOTH); await pass(12_000)
     isStubborn = true
     hear('Cancel the Garden one. How is Site doing?'); await pass(90_000)
-    expect(went()).toEqual([ORDERS[0].message])
+    // Site is asked how it is, and gets the order once.
+    expect(went().filter((one) => one !== 'How is Site doing?')).toEqual([ORDERS[0].message])
   })
   it('what they want in its place goes to that agent', async () => {
     judgeMs = 14_000
@@ -447,8 +448,8 @@ describe('the talk is taken from them before an order went', () => {
   it('what else they order behind their yes goes too', async () => {
     judgeMs = 20_000
     hear(GARDEN); await pass(12_000); await lost()
-    hear(`Yes, and ${SITE[0]!.toLowerCase()}${SITE.slice(1)}`); quotes = undefined; await pass(60_000)
-    expect(went()).toContain(ORDERS[1].message)
+    hear(`Yes. ${SITE}`); await pass(60_000)
+    expect(went().sort()).toEqual([ORDERS[0].message, ORDERS[1].message])
   })
   it('that agent has another order since: they hear which one never went', async () => {
     judgeMs = 20_000
