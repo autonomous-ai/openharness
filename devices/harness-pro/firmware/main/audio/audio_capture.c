@@ -30,6 +30,7 @@
 
 #ifdef AUDIO_LENT
 #include "chief_codecs.h"
+#include "small_speaker.h"
 #else
 #include "board_pins.h"
 #endif
@@ -225,7 +226,7 @@ bool audio_capture_init(void)
 #define FADE_SAMPLES (AUDIO_SAMPLE_RATE / 100)       // 10 ms
 #define RISE_SAMPLES (AUDIO_SAMPLE_RATE * 3 / 10)    // on a weak port he comes up to his volume over 300 ms
 static atomic_uint s_speech_volume = SPEECH_MOST;
-void audio_speech_volume(unsigned percent) { atomic_store(&s_speech_volume, percent); }
+void audio_speech_volume(unsigned percent) { atomic_store(&s_speech_volume, percent * SPEECH_MOST / 60); }   // the computer's loudest is 60
 static int16_t s_tone[TONE_BLOCK_SAMPLES];
 
 // ---- what the port gives (speech_power.h) ----
@@ -391,6 +392,21 @@ static bool speaker_write(size_t count)
     return false;
 }
 
+// The person cut Chief off, or a recording began.
+static bool words_cut(void) { return atomic_load(&s_silenced) || s_open; }
+
+#ifdef AUDIO_LENT
+// The round dial's amplifier needs a moment after its pin goes high: words that are sent at once lose their beginning.
+static bool speaker_comes_up(void)
+{
+    enum { UP_MS = 200 };
+    bool ok = true;
+    memset(s_tone, 0, sizeof s_tone);
+    for (int ms = 0; ok && ms < UP_MS && !words_cut(); ms += 20) ok = speaker_write(TONE_BLOCK_SAMPLES);
+    return ok;
+}
+#endif
+
 static bool speaker_off(void)
 {
     last_words_phase(LW_VOICE, "beep.pa_off");
@@ -414,9 +430,6 @@ static void play_tone(void)
     (void)speaker_off();
     ESP_LOGI(TAG, "beep");
 }
-
-// The person cut Chief off, or a recording began.
-static bool words_cut(void) { return atomic_load(&s_silenced) || s_open; }
 
 // How loud it is at the microphone while nobody records, as a mean amplitude, and nothing of it is kept: whether a clip could be
 // heard is known from the log alone. The converter's offset and what is under 120 Hz are left out (as voice_buffer.c does).
@@ -466,8 +479,14 @@ static bool play_words(void)
     char crumb[12];
     snprintf(crumb, sizeof crumb, "say.v%u", volume > 100 ? 100 : volume);
     last_words_phase(LW_VOICE, crumb);
+#ifdef AUDIO_LENT
+    ok = ok && speaker_comes_up();
+#endif
     const int64_t on_us = esp_timer_get_time();
     size_t offset = 0, faded = 0;   // the sound comes in over 10 ms, at the start and after each time it ran dry
+#ifdef AUDIO_LENT
+    small_speaker_t small;   // the words are made for it as they are written, 3 ms late: a clip's last 3 are not heard
+#endif
     int64_t fell_us = -1;   // the last step down in a fall that goes on (-1: it does not fall)
     int64_t dry_us = -1;   // since when it has been dry (-1: it is not)
     bool all = false;
@@ -487,6 +506,9 @@ static bool play_words(void)
             continue;
         }
         if (dry_us >= 0) { dry_ms += (unsigned)((now_us - dry_us) / 1000); dry_us = -1; }
+#ifdef AUDIO_LENT
+        if (!offset) small_speaker_starts(&small);
+#endif
         atomic_store(&s_waits, false);
         sound_heard(&sound, (unsigned)have);
         unsigned energy = 0;
@@ -502,6 +524,9 @@ static bool play_words(void)
         // fall over several 20 ms blocks.
         const unsigned level = energy / (unsigned)count * 60 / (sound.rms > 300 ? sound.rms : 300), tail = audio_speech_level() * 3 / 4;
         atomic_store(&s_speech_level, level < tail ? tail : level > 100 ? 100 : level);
+#ifdef AUDIO_LENT
+        small_speaker(&small, s_tone, count);
+#endif
         if (!(ok = speaker_write(count))) break;
         offset += count;
         atomic_store(&s_unheard, false);

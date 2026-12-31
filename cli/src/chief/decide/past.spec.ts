@@ -90,6 +90,14 @@ describe('Chief looks back', () => {
     await isDone()
     expect(seen).toHaveLength(40)
   })
+  it('leaves out an answer that only handed over a password, before a model reads it, and one said before another', async () => {
+    shelf = [typed(4, { said: 'What is the password?', words: 'sunflower' }), typed(3, { began: 'mã là 123456' }), typed(2, { said: 'What is the password?', words: 'sunflower', form: { question: 'What is the password?', options: [{ label: 'sunflower', description: '' }, { label: 'none', description: '' }] } })]
+    const begun: string[] = []
+    reads = (answer) => { begun.push(answer.began); return decided(answer) }
+    open()
+    await isDone()
+    expect([seen, begun]).toEqual([[3, 2], ['', '']])
+  })
   it('once: a second start asks for nothing', async () => {
     open()
     await isDone()

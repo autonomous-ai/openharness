@@ -53,6 +53,9 @@ describe('a value under a name that says what it is', () => {
     [`the key is ${HEX}. try it`, 'the key is [secret]. try it'],
     [`use this token for the shop: ${MIXED.slice(0, 24)}`, 'use this token for the shop: [secret]'],
     [`khoá mới là ${HEX}`, 'khoá mới là [secret]'],
+    ['pass là hunter22x', 'pass là [secret]'], ['pw: hunter22x nhé', 'pw: [secret] nhé'], ['mk: 123456', 'mk: [secret]'], ['mật khẩu wifi là hunter22x', 'mật khẩu wifi là [secret]'], ['mật khẩu máy chủ: hunter22x', 'mật khẩu máy chủ: [secret]'],
+    [`key đây ${HEX}`, 'key đây [secret]'], [`key của tôi là ${HEX}`, 'key của tôi là [secret]'], [`token của anh đây: ${HEX}`, 'token của anh đây: [secret]'],
+    ['ssid=Home psk=sunflower', 'ssid=Home psk=[secret]'], ['host=db user=me password=examplepass dbname=x', 'host=db user=me password=[secret] dbname=x'], ['host=db;password=examplepass', 'host=db;password=[secret]'],
   ])('%s', (text, clean) => { expect(redact(text)).toBe(clean) })
 })
 
@@ -88,6 +91,7 @@ it('is one spelling, whatever way its accents were written', () => {
 })
 
 it.each([
+  'pass: 12 of 12', 'mọi thứ đều pass là được', 'the first pass: tests', 'mật khẩu mới là bắt buộc', 'connect(user=name, password=userpass)', 'password=userpass',
   'token: string', 'password?: string', 'apiKey: process.env.API_KEY', 'const password = getPassword()', 'password: hashedPassword',
   'const token = await getToken()', 'max_tokens=4096', 'tokens: 300,000', 'TOKEN_LIMIT=300000', 'token_expires: 2026-12-29T09:22:00Z',
   'secretName: my-app-secret-1', 'password: the field is empty', 'Password is required', 'Fix the password reset flow', 'needsPassword => \'Needs password\'',

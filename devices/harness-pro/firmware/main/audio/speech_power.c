@@ -1,13 +1,13 @@
 #include "audio/speech_power.h"
 
-enum { LOWER = 45, BETTER_MV = 100 };   // a port that gives that much more is another one, or has nobody else on it any more
+enum { HIGH = 80, LOW = 60, LOWER = 45, BETTER_MV = 100 };   // a port that gives that much more is another one, or has nobody else on it any more
 
 uint64_t speech_power_kept(const speech_power_t *p)
 {
     return p->tries | (uint64_t)p->most << 8 | (uint64_t)p->lost << 16 | (uint64_t)p->tries_mv << 24 | (uint64_t)p->mv << 40;
 }
 
-static unsigned lower(unsigned volume) { return volume > LOWER ? LOWER : volume > SPEECH_LEAST ? SPEECH_LEAST : 0; }
+static unsigned lower(unsigned volume) { return volume > HIGH ? HIGH : volume > LOW ? LOW : volume > LOWER ? LOWER : volume > SPEECH_LEAST ? SPEECH_LEAST : 0; }
 
 // A good port bears the least there is, whatever became of a clip there: at none nothing would be played, so nothing could show that he may speak again.
 static unsigned least(unsigned mv) { return mv < SUPPLY_GOOD_MV ? 0 : SPEECH_LEAST; }
