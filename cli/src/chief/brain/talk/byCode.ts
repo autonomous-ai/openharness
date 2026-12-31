@@ -724,6 +724,8 @@ export function openByCode(talk: Talking): ByCode {
       // Nobody can tell, and they speak of the telling: what was offered is asked once more.
       if (it.own && how === 'unsure' && said?.is === 0) said.asks = true
       else if (it.own && how === 'unsure' && said?.is !== 1) turn.toldNow = 'open'
+      // A plain yes to it is a yes, whatever the judge makes of it: its "open" had eaten that yes, and the order went to nobody.
+      else if (it.own && how === 'open' && said?.is === 0 && !said.asks && !isUnsure(turn.heard) && !isQuestion(turn.heard)) turn.toldNow = 'send'
       else if (how !== 'unsure') turn.toldNow = how
     }
     // Only named to them so far, and answered at once: it was not before them until it was read back whole. Now it is.
