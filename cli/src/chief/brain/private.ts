@@ -105,6 +105,16 @@ export function openPrivacy(agents: () => ChiefAgent[], judge: ((text: string, s
     const check = checks.get(d.id)
     return !check?.public || check.text !== textOf(d)
   }
+  // News is offered at its usual time. Both readings must clear the same report before then.
+  const publicNews = new WeakSet<News>()
+  const reviewNews = (news: News, source: string, signal: AbortSignal) => {
+    if (!judge || news.isPrivate !== false || hasMoney(news.what, true) || PERSONAL.test(plain(news.what))) return
+    const until = Date.now() + 5_000
+    const bounded = AbortSignal.any([signal, stop.signal, AbortSignal.timeout(5_000)])
+    void Promise.all([judge(news.what, bounded), judge(source, bounded)]).then(answers => {
+      if (!bounded.aborted && Date.now() < until && answers.every(answer => verdictOf(answer) === 'no')) publicNews.add(news)
+    }).catch(() => {})
+  }
   // A verdict lasts for these words. A failed check is retried only while its row still needs one.
   const refresh = (asked = false) => {
     if (!judge || stop.signal.aborted) return
@@ -141,7 +151,7 @@ export function openPrivacy(agents: () => ChiefAgent[], judge: ((text: string, s
     }
     if (Number.isFinite(next)) timer = setTimeout(refresh, Math.max(0, next - Date.now()))
   }
-  return { covered, refresh, close: () => { stop.abort(); clearTimeout(timer) } }
+  return { covered, reviewNews, coveredNews: (news: News) => !publicNews.has(news), refresh, close: () => { stop.abort(); clearTimeout(timer) } }
 }
 
 export async function checkNames(d: Matter, agents: ChiefAgent[], ask: ((question: string) => Promise<string>) | undefined, disagree: boolean): Promise<Pick<Matter, 'isPrivate' | 'checkedNames'>> {
@@ -160,12 +170,14 @@ export async function checkNames(d: Matter, agents: ChiefAgent[], ask: ((questio
 
 /** Never "check the screen": what is private is offered aloud, and a yes hears it (owner, 2026-12-30: always voice, never UI). */
 const HEAR: Record<Tongue, string> = { en: 'Want to hear it?', vi: 'Nghe luôn nhé?' }, DETAILS: Record<Tongue, string> = { en: 'Want the details?', vi: 'Nghe chi tiết nhé?' }
-export const screenQuestion = (who: string, tongue: Tongue): string => tongue === 'vi'
-  ? who + ' có câu hỏi. ' + HEAR.vi
-  : who + ' has a question for you. ' + HEAR.en
+const NEWS: Record<Tongue, string> = { en: HEAR.en, vi: 'Nghe luôn không?' }
+/** [isTold]: its agent asked nothing, and that it is theirs to decide Chief found: then it has no question. */
+export const screenQuestion = (who: string, tongue: Tongue, isTold = false): string => isTold ? who + (tongue === 'vi' ? ' có chuyện muốn báo. ' : ' has something for you. ') + NEWS[tongue]
+  : tongue === 'vi' ? who + ' có câu hỏi. ' + HEAR.vi
+    : who + ' has a question for you. ' + HEAR.en
 /** Several of them in one breath, with one question behind them. */
 export const screenAll = (notices: string[], tongue: Tongue): string => notices.length < 2 ? notices.join('')
-  : [...notices.map(one => [HEAR[tongue], DETAILS[tongue]].reduce((said, ask) => said.endsWith(ask) ? said.slice(0, -ask.length).trim() : said, one)), HEAR[tongue]].join(' ')
+  : [...notices.map(one => [HEAR[tongue], NEWS[tongue], DETAILS[tongue]].reduce((said, ask) => said.endsWith(ask) ? said.slice(0, -ask.length).trim() : said, one)), HEAR[tongue]].join(' ')
 
 export function screenWarning(d: Decision, who: string, tongue: Tongue): string {
   const did = d.warning?.did

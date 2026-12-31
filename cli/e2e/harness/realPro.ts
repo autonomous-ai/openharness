@@ -150,12 +150,12 @@ export class RealPro {
 
   private touch(down: number, x: number, y: number, ms: number): void { this.finger.push([down, x, y, Date.now() + ms]) }
   /** On the light, or where they aim. */
-  tap(x = 360, y = 354): void { this.note(`> a tap at ${x}, ${y}`); this.touch(1, x, y, 0); this.touch(0, x, y, 80) }
+  tap(x = 360, y = 354, ms = 80): void { this.note(`> a tap at ${x}, ${y}${ms > 80 ? ` for ${ms} ms` : ''}`); this.touch(1, x, y, 0); this.touch(0, x, y, ms) }
   /** On what does [action]: `decision` a row, `follow` a tile of Live. */
-  tapOn(action: string, id?: string): void {
+  tapOn(action: string, id?: string, ms?: number): void {
     const hit = this.screen.hits.find((one) => one.action === action && (id === undefined || one.id === id))
     if (!hit) throw new Error(`nothing on ${this.screen.page} does ${action} ${id ?? ''}: ${JSON.stringify(this.screen.hits)}`)
-    this.tap(hit.x + (hit.w >> 1), hit.y + (hit.h >> 1))
+    this.tap(hit.x + (hit.w >> 1), hit.y + (hit.h >> 1), ms)
   }
   /** DECISIONS lies left of the light, LIVE right of it: a finger that goes left brings what lies right. */
   swipe(to: 'left' | 'right'): void {

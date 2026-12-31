@@ -79,6 +79,8 @@ export function alsoCalled(agents: ChiefAgent[], heard: string, to: string[]): s
 /** What the model is told of names in their words that stand there as any other word may, in small letters or at the head of a sentence: "cau tìm lỗi đi" was asked back as an order for
  *  nobody it knew. Undefined: there is none. */
 export function mayName(agents: ChiefAgent[], heard: string): string | undefined {
-  const names = handles(agents), some = mentioned(agents, heard).filter(({ agent, heard: word, score }) => score >= NAMED && (score < SURE || (plain(word) === plain(agent.name) && !heard.includes(agent.name))))
-  return some.length ? `One of your agents may be meant by a word here: ${some.map(({ agent, heard: word }) => `"${word}" is ${names.get(agent.id)!}`).join(', ')}.` : undefined
+  const names = handles(agents), all = mentioned(agents, heard).filter(({ score }) => score >= NAMED), some = all.filter(({ agent, heard: word, score }) => score < SURE || (plain(word) === plain(agent.name) && !heard.includes(agent.name)))
+  // Told of one alone, the model took the other for nobody it knew: "Mực và Bống …", "Who is Bống?"
+  const others = [...new Set(all.filter((one) => !some.some(({ agent }) => agent.id === one.agent.id)).map(({ agent }) => names.get(agent.id)!))]
+  return some.length ? `One of your agents may be meant by a word here: ${some.map(({ agent, heard: word }) => `"${word}" is ${names.get(agent.id)!}`).join(', ')}.${others.map((one) => ` ${one} is one of them too.`).join('')}` : undefined
 }

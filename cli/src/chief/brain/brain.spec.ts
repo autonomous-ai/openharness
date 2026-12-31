@@ -2,8 +2,6 @@
 // sessions are by hand here; what they are and do has specs of its own.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Book } from '../shared/book.js'
-import { existsSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { sawOf } from '../shared/saw.js'
 import type { Brain, ChiefAgent } from '../types.js'
 import { openBrain } from './brain.js'
@@ -53,95 +51,6 @@ const there = async (write: (book: Book) => void, on: string | Book = 'bbbbbbbb'
   brain.line({ shared: true })
   await pass(0)
 }
-
-it('history off makes no page request, learning request or training key', async () => {
-  await brain.close()
-  const requests: string[] = []
-  vi.stubGlobal('fetch', async (url: string) => {
-    requests.push(url)
-    return Response.json({ ready: false, learning: false })
-  })
-  try {
-    const past = vi.fn(async () => ({ answers: [], more: false }))
-    const own = vi.fn(() => ({ url: 'http://127.0.0.1:1/own' }))
-    brain = await openBrain({ book: new Book(at), reader: Object.assign(reader, { past }), devices, model: { ...model, own }, log: () => {} })
-    brain.line({ thinks: true })
-    await pass(100)
-    expect([past.mock.calls.length, requests.length, own.mock.calls.length]).toEqual([0, 0, 0])
-    expect(existsSync(join(at, 'past.json'))).toBe(false)
-    const keys: unknown[] = []
-    new Book(at).news('settings', line => { if (line.own) keys.push(line.own) })
-    expect(keys).toEqual([])
-  } finally { vi.unstubAllGlobals() }
-})
-
-describe('old sessions and training', () => {
-  const started = async () => {
-    await brain.close()
-    const past = vi.fn(async () => ({ answers: [], more: false }))
-    const own = vi.fn(() => ({ url: 'http://127.0.0.1:1/own' }))
-    const fetch = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({ ready: false, learning: false }))
-    vi.stubGlobal('fetch', (url: string, init: RequestInit) => url.includes('/own/') ? fetch(url, init) : Response.json({ content: [] }))
-    brain = await openBrain({ book: new Book(at), reader: Object.assign(reader, { past }), devices, model: { ...model, own }, log: () => {} })
-    brain.line({ thinks: true })
-    await pass(100)
-    return { past, own, fetch }
-  }
-  afterEach(() => vi.unstubAllGlobals())
-
-  it.each([{ imported: true }, { by: 'own' }, { enough: true }])('keeps learning with existing evidence %j, unless disabled', async (evidence) => {
-    const book = new Book(at)
-    book.write('decisions', { id: 'd1', t: new Date(START).toISOString(), kind: 'design', agent: site.id, machine: 'm1', message: 7, saw: sawOf(reader.write(site, 'agent', 'Topics or dates?')), question: 'Topics or dates?', options: ['Topics', 'Dates'], facts: [], spoken: 'Topics or dates?', pick: 0, why: '', ...evidence })
-    const { fetch } = await started()
-    expect(fetch).toHaveBeenCalledOnce()
-    book.write('settings', { history: false })
-    const again = await started()
-    expect(again.own).not.toHaveBeenCalled()
-    expect(again.past).not.toHaveBeenCalled()
-  })
-  it('an accepted upload keeps learning on, but never overrides a later off', async () => {
-    const book = new Book(at)
-    book.write('settings', { trained: true })
-    expect((await started()).fetch).toHaveBeenCalledOnce()
-    book.write('settings', { history: false })
-    expect((await started()).fetch).not.toHaveBeenCalled()
-  })
-  it('history off keeps new decisions local even when enough have accumulated to train', async () => {
-    const book = new Book(at)
-    for (let n = 0; n < 300; n++) {
-      const t = new Date(START - (n + 1) * 60_000).toISOString()
-      book.write('decisions', { id: 'd' + n, t, called: t, kind: 'design', agent: site.id, machine: 'm1', message: n + 1, question: 'Topics or dates?', options: ['Topics', 'Dates'], facts: [], spoken: 'Topics or dates?', pick: 0, why: '', call: 1, words: 'Dates', how: 'typed', by: 'm' })
-    }
-    const { fetch, past, own } = await started()
-    await pass(60_000)
-    expect([fetch.mock.calls.length, past.mock.calls.length, own.mock.calls.length]).toEqual([0, 0, 0])
-  })
-  it('a key is no evidence, and a torn setting fails closed', async () => {
-    const book = new Book(at)
-    book.write('settings', { own: 'a'.repeat(43) })
-    expect((await started()).own).not.toHaveBeenCalled()
-    book.write('settings', { history: true })
-    writeFileSync(join(at, 'settings.jsonl'), '{"history":false', { flag: 'a' })
-    expect((await started()).own).not.toHaveBeenCalled()
-  })
-  it('starts and stops with a choice from another computer, including an in-flight request', async () => {
-    const { fetch } = await started()
-    let signal: AbortSignal | undefined
-    fetch.mockImplementationOnce(async (_url: string, init?: RequestInit) => {
-      signal = init?.signal ?? undefined
-      return new Promise<Response>(resolve => signal!.addEventListener('abort', () => resolve(Response.json({ learning: false }))))
-    })
-    const other = new Book(folder('bbbbbbbb'))
-    let changed = ''
-    await there(book => { changed = book.write('settings', { history: true }).w }, other)
-    expect(signal?.aborted).toBe(false)
-    await there(book => book.write('settings', { history: false }, changed), other)
-    expect(signal?.aborted).toBe(true)
-    await pass(60_000)
-    expect(fetch).toHaveBeenCalledOnce()
-    expect(sessions).toContain('think')
-  })
-})
 
 describe('who thinks', () => {
   it('is said by the devices: it opens that session then, and closes it when another computer\'s Chief thinks', async () => {

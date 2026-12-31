@@ -344,7 +344,7 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
     await sleep(700)
     pro.tile(docs)
     await live.listens(docs)
-    const since = pro.heard.length, chimes = pro.chimes.length
+    const since = pro.heard.length
     await live.says(docs, 'Read the second chapter again.')
     expect((await live.hears(docs, since)).text).toMatch(/second chapter/)
     await until('the first to have what was said to it', () => live.given(harbor).length > atHarbor || null, 20_000, 20)
@@ -353,7 +353,7 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
     expect(live.given(harbor).slice(atHarbor)).toEqual(['Put the crane on the left and'])
     expect(live.given(docs).slice(atDocs)).toEqual(['Read the second chapter again.'])
     // Green on the side, with no sound into their talk.
-    expect([pro.line, saidSince(since).length, pro.chimes.length - chimes]).toEqual([docs, 1, 0])
+    expect([pro.line, saidSince(since).length]).toEqual([docs, 1])
     expect((await live.presses(harbor)).text).toMatch(/crane/)
   }, 120_000)
 
@@ -397,13 +397,13 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
   it('a green one says what is new, and they are on its line: they answer without a press, or leave it, and it ends', async () => {
     failure()
     await live.heardAll(harbor, docs, mill)
-    const atDocs = await live.works(docs), atMill = await live.works(mill), heard = pro.heard.length, chimes = pro.chimes.length
+    const atDocs = await live.works(docs), atMill = await live.works(mill), heard = pro.heard.length
     await atDocs('The second chapter is shorter now.')
     await live.green(docs)
     await atMill('The wheel turns again.')
     await live.green(docs, mill)
     await sleep(2_000)
-    expect([saidSince(heard), pro.chimes.slice(chimes)], 'said by itself').toEqual([[], [docs, mill]])
+    expect([saidSince(heard), [docs, mill].filter((id) => !pro.news.includes(id))], 'said by itself, or not green').toEqual([[], []])
     expect((await live.presses(docs)).text).toBe('The second chapter is shorter now.')
     expect(pro.news).not.toContain(docs)
     const since = pro.heard.length
@@ -458,13 +458,13 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
     await live.heardAll(harbor, docs, mill)
     // They ask, say no more, and it works on until long after the line is over.
     const end = await world.works(mill, undefined, '', async (order) => { await live.picksUp(mill); world.tell(order) })
-    const heard = pro.heard.length, chimes = pro.chimes.length
+    const heard = pro.heard.length
     await until('the line to be over', () => pro.talk === null || null, 40_000, 20)
     expect(pro.talks.at(-1)!.over).toBe('silence')
     await end('The wheel is round again.')
     await live.green(mill)
     await sleep(2_500)
-    expect([saidSince(heard), pro.chimes.slice(chimes)], 'said by itself').toEqual([[], [mill]])
+    expect([saidSince(heard), pro.news.includes(mill)], 'said by itself, or not green').toEqual([[], true])
     expect((await live.presses(mill)).text).toBe('The wheel is round again.')
     for (const screen of ['light', 'decisions'] as const) {
       await live.says(docs, `Is the index done, from the ${screen}?`)
@@ -777,12 +777,12 @@ describe.skipIf(!REAL_CLAUDE)('LIVE, a desk phone for agents', () => {
   it('leave to do something: whom they never called is not green for it; one that they called says so once, and is green no more though it waits still', async () => {
     failure()
     await live.heardAll(harbor, docs, mill)
-    const [guard, porter] = await Promise.all([world.agent('guard'), world.agent('porter')]), from = pro.dial.messages.length, chimes = pro.chimes.length
+    const [guard, porter] = await Promise.all([world.agent('guard'), world.agent('porter')]), from = pro.dial.messages.length
     world.desk.window.send('message', { agentId: guard, content: '!permit touch opened' })
     await live.asks(porter, '!permit touch closed')
     await live.green(porter)
     const since = pro.heard.length
-    expect(pro.chimes.slice(chimes)).toContain(porter)
+    expect(pro.news).toContain(porter)
     await sleep(5_000)
     expect(pro.dial.messages.slice(from).some((m) => m.t === 'chief.news' && (m.ids as string[]).includes(guard)), 'green for leave that they never asked for').toBe(false)
     expect((await live.presses(porter)).text).toMatch(/permission.*computer/i)
