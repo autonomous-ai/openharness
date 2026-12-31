@@ -3472,7 +3472,16 @@ static void a_room_again_is_a_start(void *was)
     free(was);
     feed("{\"t\":\"welcome\",\"machine\":{\"id\":\"m1\",\"name\":\"Mac\"}}");
     assert(pro_cable_connected());
-    pro_cable_begin(next);
+    // He goes: the session with him, and a frame or a tick that comes after it finds nothing to look into.
+    pro_cable_end();
+    assert(!pro_cable_connected() && !pro_cable_library_supported());
+    memset(next, 0xa5, pro_cable_room_size());
+    free(next);
+    feed("{\"t\":\"welcome\",\"machine\":{\"id\":\"m1\",\"name\":\"Mac\"}}");
+    pro_cable_tick(NULL);
+    pro_cable_end();
+    assert(!pro_cable_connected());
+    pro_cable_begin(calloc(1, pro_cable_room_size()));
 }
 #endif
 
