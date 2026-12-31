@@ -230,8 +230,8 @@ int main(void)
 
     comes();
     chime("");   // not beside him
-    says(60, "vol45 sound", true);
-    says(33, "vol24 sound", true);
+    says(60, "vol60 sound", true);
+    says(33, "vol33 sound", true);
     // A chime is one that was asked for. As he comes back before the codecs were given back they are his still, and nothing sounds.
     s_us += 2000000;
     clear();
@@ -255,14 +255,14 @@ int main(void)
     CHECK(!s_log[0] && s_mic_open);
     s_blocks = 0;
     s_silence_after = 5;
-    says(60, "vol45 sound", false);   // a touch
+    says(60, "vol60 sound", false);   // a touch
     CHECK(s_blocks == 5);
     s_silence_after = 0;
     goes();
     chime(CHIME);
     today_records();
     comes();
-    says(60, "vol45 sound", true);
+    says(60, "vol60 sound", true);
     goes();
     s_us += 2000000;
     audio_beep();   // asked for while he has no speaker: it is not made up for as he comes
@@ -276,12 +276,12 @@ int main(void)
     CHECK(s_locked);
 
     // The power went as he spoke: what the flash holds then. The next start is quieter, and none of them is silent.
-    for (unsigned tries = 45, i = 0; i < 3; i++, tries = 30) {
+    for (unsigned tries = 60, i = 0; i < 4; i++, tries = i < 2 ? 45 : SPEECH_LEAST) {
         chief_sound_flash = (chief_sound_flash & ~0xFFULL) | tries | (uint64_t)SUPPLY_GOOD_MV << 24;
         for (int start = 0; start < 2; start++) {   // the one after it, and the next, which nothing took
             s_reset = start ? ESP_RST_SW : ESP_RST_POWERON;
             supply_starts();
-            CHECK(speech_power_volume(&s_power, SPEECH_MOST, SUPPLY_GOOD_MV) == SPEECH_LEAST);
+            CHECK(speech_power_volume(&s_power, 60, SUPPLY_GOOD_MV) == (tries == 60 ? 45 : SPEECH_LEAST));
         }
     }
     puts("chief sound: PASS (both drivers on one set of codecs: lent, given back, today's chime and recording as before)");

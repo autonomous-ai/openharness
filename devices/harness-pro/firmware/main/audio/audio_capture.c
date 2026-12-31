@@ -225,7 +225,7 @@ bool audio_capture_init(void)
 #define FADE_SAMPLES (AUDIO_SAMPLE_RATE / 100)       // 10 ms
 #define RISE_SAMPLES (AUDIO_SAMPLE_RATE * 3 / 10)    // on a weak port he comes up to his volume over 300 ms
 static atomic_uint s_speech_volume = SPEECH_MOST;
-void audio_speech_volume(unsigned percent) { atomic_store(&s_speech_volume, percent * SPEECH_MOST / 60); }   // the computer's loudest is 60
+void audio_speech_volume(unsigned percent) { atomic_store(&s_speech_volume, percent); }
 static int16_t s_tone[TONE_BLOCK_SAMPLES];
 
 // ---- what the port gives (speech_power.h) ----
@@ -567,11 +567,6 @@ static void supply_starts(void)
         atomic_store(&s_took_power, true);
         ESP_LOGW(TAG, "the power went as chief spoke, at %u mV: no louder than %u there", s_power.mv, s_power.most);
     }
-#ifdef AUDIO_LENT
-    // The Pro is silent on a port that did not bear the least volume, until one gives more. Here none ever seems to, and a cable pulled as he speaks looks
-    // the same: so each start tries the least again.
-    if (s_power.mv && s_power.most < SPEECH_LEAST) s_power.most = SPEECH_LEAST;
-#endif
     config_save_speech(speech_power_kept(&s_power));
 }
 
