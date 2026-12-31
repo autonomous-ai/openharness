@@ -385,7 +385,10 @@ export function openAsksBack(talk: Talking): AsksBack {
       if (changes(one, d, all[at + 1])) {
         // "The May ones.": may is no word of content to code.
         const its = ` ${plain(held?.said ?? words)} `
-        return !addsNothing(one.heard, d, { said: held?.said ?? words }) || (!content(one.heard).length && !plain(one.heard).split(' ').every((word) => /^(?:yes|no|but|only|just|the|and|i|we|it|of|please|not)$/u.test(word) || its.includes(` ${word} `)))
+        if (!addsNothing(one.heard, d, { said: held?.said ?? words })) return true
+        // "Can you keep the last one?": keep is a word of the other option, and the whole had gone. What they have now tells.
+        const now = madeOf(d)
+        return (now !== undefined && plain(now) !== plain(held?.stands?.offer?.words ?? words) && !plain(one.heard).split(' ').every((word) => its.includes(` ${word} `))) || (!content(one.heard).length && !plain(one.heard).split(' ').every((word) => /^(?:yes|no|but|only|just|the|and|i|we|it|of|please|not)$/u.test(word) || its.includes(` ${word} `)))
       }
     }
     return false
@@ -393,12 +396,12 @@ export function openAsksBack(talk: Talking): AsksBack {
   /** All they said of [d] since it was asked, as one: a limit takes the place of the one before it. Undefined where that is not clear: "Can it go on Monday?". */
   const madeOf = (d: Decision): string | undefined => {
     const yes = talk.tongue === 'vi' ? 'Có' : 'Yes', all = saidOf(d)
-    // They have heard that their no stands, and say yes again: it is put to them as it was before that no.
+    // They have heard that their no stands, or were asked once more behind it, and say yes: it is put to them as it was before that no.
     const isAgain = STANDS.test(talk.past.at(-1)?.said ?? '')
-    let now: string | undefined, isClear = true, last: string | undefined
+    let now: string | undefined, isClear = true, last: string | undefined, isPutOn = false
     for (let at = all.length - 1; at >= 0; at--) {
       const one = all[at]!, isBack = all[at + 1] !== undefined && isReadBack(all[at + 1]!, d)
-      if (wantsAll(one.heard) || (isNo(one.heard) && isYesOrNo(one.heard))) { last = now ?? last; now = undefined }
+      if (wantsAll(one.heard) || (isNo(one.heard) && isYesOrNo(one.heard))) { last = now ?? last; now = undefined; isPutOn = one.said.includes('?') }
       else if (changes(one, d, all[at + 1])) {
         now = limitNow(now ?? yes, one.heard, matterOf_(d), isBack)
         // They asked something, and what they say behind that is how it is to be.
@@ -406,7 +409,7 @@ export function openAsksBack(talk: Talking): AsksBack {
       }
       if (isReadBack(one, d)) { now = one.stands?.offer?.words ?? (one.stands?.put && changes(one, d, all[at + 1]) ? now : undefined); isClear = true }
     }
-    return isClear ? now ?? (isAgain ? last : undefined) : undefined
+    return isClear ? now ?? (isAgain || isPutOn ? last : undefined) : undefined
   }
   const asLimited: AsksBack['asLimited'] = (turn, d, words) => {
     const { text, stands } = secondOf(turn, { key: keyOf([d.agent], words, d.id), agents: [d.agent], words, decision: d.id })

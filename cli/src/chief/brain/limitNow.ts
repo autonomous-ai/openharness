@@ -13,16 +13,27 @@ const OWNER = /(?<![\p{L}\p{N}])\p{L}+['’]s(?![\p{L}\p{N}])/giu
 /** What comes before the thing itself: "No, I mean only the ones from". */
 const LEAD = /^(?:(?:yes|yeah|no|nope|nah|sorry|actually|wait|well|but|and|i mean(?:t)?|make it|có|ừ|không|nhầm|à|nhưng|mà|ý (?:mình|tôi|em|anh|chị) là)(?![\p{L}\p{N}'’])[\s,.;–-]*)+/iu
 const ONLY = /^(?:only|just|chỉ)(?= )/iu, FRAME = /^(?:(?:only|just|chỉ) )?(?:the ones? (?:from|of|in) |(?:from|in|on|of|của|vào) )?/iu
-/** Beside what they had said, and not in its place: "Keep Dana's.", "Not the last one." */
-const BESIDE = /^(?:keep|leave|skip|spare|not|except|without|don['’]?t|do not|also|giữ|chừa|trừ|đừng|không)(?= )/iu, MOST = /^(?:all|everything|tất cả|hết)(?= |$)/iu
+/** Beside what they had said, and not in its place: "Keep Dana's.", "Not the last one.", "Yes, apart from the last one.": in May's place it had let more go than May. */
+const BESIDE = /^(?:keep|leave|skip|spare|save|apart from|besides|anything but|not|except|without|don['’]?t|do not|also|giữ|chừa|trừ|đừng|không)(?= )/iu, MOST = /^(?:all|everything|tất cả|hết)(?= |$)/iu
 const FRAMES = /^(?:only|just|the|a|ones?|from|of|in|on|with|without|not|except|keep|leave|skip|spare|don|t|do|s|all|but|out|chỉ|trừ|giữ|đừng|không|thôi)$/u
 const SENTENCE = /^(?:i|i m|i d|we|we d|you|let s|it s|that s|the ones? (?!(?:from|of|in|on|with) )\p{L}+ \p{L}+$|(?:the|those|these|\p{L}+ s) .*(?:stays?|be kept|remains?)$)(?= |$)/u
 /** "And June.", "June too.": it is put to what they had, and takes the place of nothing. */
 const ADDS = /^(?:(?:yes|yeah|oh|no|có|ừ|à) )*(?:and|plus|also|và|cả|thêm)(?= )| (?:too|as well|also|nữa)$/u, ADDED = /[\s,]+(?:too|as well|also|nữa)$/iu
 /** "Shouldn't the wedding stay?" is how they say that it is to be kept. */
 const STAYS = /^(?:(?:maybe|but|and) )*(?:should|shouldn['’]?t|can|can['’]?t|could|couldn['’]?t) (.+?) (?:stay|be kept|remain)(?: please)?\??$/iu
+/** "My wife wants to keep the first two." */
+const KEEPS = /^(?:\p{L}+ ){1,3}(?:wants?|needs?|has|have|would like) to (?=(?:keep|save|skip|leave|spare) )/iu
 /** "Can we keep Dana's?", "Can we only take the ones from May?": what they ask for is how it is to be. */
 const POLITE = /^(?:(?:please|and|but) )*(?:can|could|shall|should|may|can['’]?t|couldn['’]?t|shouldn['’]?t) (?:we|you|i) (?:please )?(?=(?:keep|skip|spare|leave|only|just) )/iu
+/** "Keep the old drafts.", where the old drafts are all that was asked about, is the other option in their own words, and "not yet" puts it off: put to a delete it had gone with it (2027-01-01). */
+const LATER = /^not (?:yet|now|today|tonight|really|sure|so|at all|again|any ?more|that|this|it)(?= |$)/u, ALL_OF_IT = new Set('keep keeping leave save spare skip not except without don t do delete remove touch also apart from besides anything but the a an my our your those these them they it that this all both every everything of ones one please then there alone as is are now for giữ lại chừa trừ đừng không xoá xóa hết tất cả cả mấy những các cái này đó đi nhé nha ạ'.split(' '))
+/** What is done to, in each sentence that asks for it: "Delete the 40 old drafts from May?" is of drafts, and May is a part of them, as Dana's is of "Dana's, Erin's and Maya's". */
+const thingsOf = (of: string): Set<string> => new Set(of.split(/[.?!;:]\s*/u).flatMap((one) => {
+  if (/^(?:the|there|it|its|they|these|those|a|an|all|some|nobody|no|\d+)(?= )/iu.test(one)) return []
+  const [, thing = one, next = ''] = /^(.+?)(, | (?:and|or|with|without|for|to|of|from|on|in|at|by|that|which|và|với|cho|từ|của|ở) )/iu.exec(one) ?? []
+  return /^(?:, | and | or | và )$/iu.test(next) && !/(?:^| )(?:ones?|them|it)$/iu.test(thing) ? [] : plain(thing).split(' ')
+}))
+const isAllOfIt = (own: string, of: string): boolean => { const its = thingsOf(of), said = plain(own); return !/^not all(?= |$)/u.test(said) && (LATER.test(said) || said.split(' ').every((word) => ALL_OF_IT.has(word) || its.has(word))) }
 type Kind = 'when' | 'sum' | 'which' | 'act'
 const PICKS = /(?:^| )(?:ones?|first|last|half|all|everything|newest|oldest|latest|biggest|smallest|cái|dòng|tấm|bản)(?= |$)/iu
 /** May by itself is when. The ones from May are which of them, on whatever day. "Hide the prices" is something to do, and nothing takes its place. */
@@ -35,6 +46,11 @@ const kindOf = (part: string): Kind => {
 const oneOf = (text: string, of: RegExp): string | undefined => { const all = text.match(of) ?? []; return all.length === 1 ? all[0] : undefined }
 /** [own] is nothing but one of these, and [part] has just one: that one is put there, or beside it where they want it as well. */
 function swapped(part: string, own: string, isMore = false): string | undefined {
+  // "May and June", and then "No, July.": all of it gives way.
+  for (const kind of [MONTH, DAY]) {
+    const two = new RegExp(`(?:${kind.source})(?: (?:and|và) (?:on )?(?:${kind.source}))+`, 'iu').exec(part)?.[0], mine = own.replace(FRAME, '')
+    if (two && oneOf(own, kind) === mine) return part.replace(two, () => (isMore ? `${two} ${kind === MONTH && /tháng/iu.test(two) ? 'và' : 'and'} ${mine}` : mine))
+  }
   const bare = own.replace(FRAME, '').replace(/ (?:only|instead|then|please|thôi)$/iu, '')
   for (const kind of [MONTH, DAY, OWNER, SUM]) {
     const mine = oneOf(bare, kind), old = oneOf(part, kind)
@@ -58,19 +74,20 @@ function swapped(part: string, own: string, isMore = false): string | undefined 
  * back. Undefined: they say nothing of how it is to be, or it is not clear.
  */
 export function limitNow(was: string, heard: string, of: string, isBack = false): string | undefined {
-  const all_ = heard.trim().replace(/[\s.!…,;]+$/u, ''), isAsked = POLITE.test(all_), all = isAsked ? all_.replace(POLITE, '').replace(/[\s?]+$/u, '') : all_, stays = STAYS.exec(all.replace(LEAD, ''))?.[1], isMore = !stays && ADDS.test(plain(all)), own = stays ? `keep ${stays}` : (isMore ? all.replace(ADDED, '') : all).replace(LEAD, '').replace(/^(?:maybe |perhaps |(?:please )?(?:tell|ask) (?:it|them|him|her|\p{Lu}\p{L}+) (?:to )?)+(?=\S)/iu, '').replace(/^(?:Only|Just|The|Keep|Leave|Skip|Spare|Not|Except|Without|Don['’]?t|Do not|All|Everything|On|In|From|To|For|Tomorrow|Chỉ|Giữ|Chừa|Trừ|Đừng|Tất cả|Hết|Mấy|Những|Các|Riêng)(?!\p{L})/u, (one) => one.toLowerCase()), isVi = /^(?:có|ừ)(?!\p{L})/iu.test(was) || /(?:^| )(?:chỉ|nhưng)(?= )/iu.test(was)
+  const all_ = heard.trim().replace(/[\s.!…,;]+$/u, ''), isAsked = POLITE.test(all_), all = isAsked ? all_.replace(POLITE, '').replace(/[\s?]+$/u, '') : all_, stays = STAYS.exec(all.replace(LEAD, ''))?.[1], isMore = !stays && ADDS.test(plain(all)) && !/^(?:and|và) (?:only|just|chỉ) /iu.test(all), own = stays ? `keep ${stays}` : (isMore ? all.replace(ADDED, '') : all).replace(LEAD, '').replace(KEEPS, '').replace(/^(?:maybe |perhaps |(?:please )?(?:tell|ask) (?:it|them|him|her|\p{Lu}\p{L}+) (?:to )?)+(?=\S)/iu, '').replace(/^(?:Only|Just|The|Keep|Leave|Skip|Spare|Save|Apart|Besides|Anything|Not|Except|Without|Don['’]?t|Do not|All|Everything|On|In|From|To|For|Tomorrow|Chỉ|Giữ|Chừa|Trừ|Đừng|Tất cả|Hết|Mấy|Những|Các|Riêng)(?!\p{L})/u, (one) => one.toLowerCase()), isVi = /^(?:có|ừ)(?!\p{L})/iu.test(was) || /(?:^| )(?:chỉ|nhưng)(?= )/iu.test(was)
   const old = was.replace(/[\s.!…]+$/u, ''), at = old.search(/[.!…]?, /u), head = at < 0 ? old : old.slice(0, at), rest = at < 0 ? '' : old.slice(at).replace(/^[.!…]?, /u, '')
   // "On Friday, after lunch" is all one, and theirs: nothing of it is a limit to the rest.
   if (rest && saysWhen(head)) return undefined
   // "Mấy tấm mờ thôi." asks nothing: "mấy" is also how many.
   if (!own || / too (?:late|early|soon|much|many|long)$/iu.test(own) || (isQuestion(heard) && !stays && !isAsked && !/ thôi$/iu.test(own))) return undefined
+  if (BESIDE.test(own) && isAllOfIt(own, of)) return undefined
   // "June.", by itself, is one only where a month stood.
   const parts = rest ? rest.replace(/^(?:but|nhưng) /iu, '').split(/, (?:but |nhưng )?/iu) : [], isOf = narrows(heard, of, isBack) || (rest !== '' && wantsAll(heard))
   if (!isOf && !(isBack && (parts.length ? parts : [head]).some((part) => swapped(part, own, isMore) !== undefined))) return undefined
   if (own.split(/\s+/u).length > 9) return undefined
   // "I only want the ones from May gone.": a sentence of its own is said as they said it, and nothing is put together with it.
   if (SENTENCE.test(plain(own))) return parts.length ? undefined : own
-  const but = isVi ? 'nhưng' : 'but', put = (some: string[]): string => `${head}, ${(/^(?:yes|có|ừ)$/iu.test(head) || /^(?:but|nhưng) /iu.test(rest)) && !MOST.test(some[0]!) && !BESIDE.test(some[0]!) ? `${but} ` : ''}${some.join(', ')}`
+  const but = isVi ? 'nhưng' : 'but', put = (some: string[]): string => `${head}, ${/^not /iu.test(some[0]!) || (/^(?:yes|có|ừ)$/iu.test(head) || /^(?:but|nhưng) /iu.test(rest)) && !MOST.test(some[0]!) && !BESIDE.test(some[0]!) ? `${but} ` : ''}${some.join(', ')}`
   const kind_ = kindOf(own), limits = kind_ === 'when' || MOST.test(own) || BESIDE.test(own) || ONLY.test(own) || / (?:only|thôi)$/iu.test(own) ? own : `${isVi ? 'chỉ' : 'only'} ${own}`
   if (!parts.length) { const other = isBack && !/^(?:yes|có|ừ)$/iu.test(head) ? swapped(head, own) : undefined; return other ?? put([limits]) }
   if (parts.some((part) => plain(part) === plain(own))) return old

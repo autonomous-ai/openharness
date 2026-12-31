@@ -14,6 +14,8 @@ export function refused(heard: string, before: string, past: readonly Exchange[]
     if (now - Date.parse(one.t) > WITHIN_MS || STANDS.test(one.said)) return undefined
     const isIt = isNo(one.heard) && isYesOrNo(one.heard), to = one.stands?.asks === undefined ? undefined : one.sent?.find(({ ok }) => ok), back = past[at - 1]?.stands
     const agent = isIt ? to?.agent ?? (one.sent?.length ? undefined : back?.offer?.agent ?? back?.second?.agents[0]) : undefined
+    // "Nothing sent. Delete them?" asked them once more: their yes is to that.
+    if (isIt && one.said.includes('?')) return undefined
     if (agent !== undefined) { const decision = (to && one.stands?.asks) ?? back?.offer?.decision ?? back?.put?.of; return at === past.length - 1 ? undefined : { agent, ...(decision !== undefined && { decision }), isNo: /^(?:no|nope|nah|không)(?= |$)/u.test(plain(one.heard)) } }
     if (one.said.includes('?') || one.stands?.second || one.sent?.some(({ ok }) => ok)) return undefined
   }

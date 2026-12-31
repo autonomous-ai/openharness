@@ -14,7 +14,7 @@ const ASKS_FOR = /^(?:(?:and|but|so|yes|no|ok|okay) )*(?!(?:can|could|may) i (?:
 const HALF = /^(?:(?:no|yes|only|just|but|make it|pay|delete|do) )*half(?: of (?:it|them|that))?$/u
 /** "My wife took the last one.", "Grab the big one for me." and "The new one broke." have such a one in them, and are of none of these: May was gone for the first (2027-01-01). Only
  *  what is plainly that is left out: a limit that is lost is worse than small talk that is read back. */
-const DID = /(?:^| )(?:took|had|has|got|ate|saw|bought|lost|found|made|broke|came|went|missed|finished|wants|likes|loves)(?= |$)/u, MEANS = /(?:^| )(?:to|only|just) (?:keep|save|spare|skip|leave|delete|remove|pay|publish|send|hide|archive|do)(?= |$)/u
+const DID = /(?:^| )(?:took|had|has|got|ate|saw|bought|lost|found|made|broke|came|went|missed|finished|wants|likes|loves|(?<!^(?:.* )?(?:i|we|you)(?: (?:only|just|really|do|don t|still))* )want)(?= |$)/u, MEANS = /(?:^| )(?:to|only|just) (?:keep|save|spare|skip|leave|delete|remove|pay|publish|send|hide|archive|do)(?= |$)/u
 const HANDS = /^(?:(?:yes|no|but|and|so|well|please|just|can you|could you|will you) )*(?:grab|eat|drink|try|pass|hand|give|bring|buy|fetch|show|take(?! .*ones(?: |$))|get(?! rid ))(?= )|(?:^| )me (?=the )|(?:^| )for me(?: please)?$/u, TOLD = /^(?:broke|fell|died|arrived|failed|ended|finished|started|stopped|came|went|leaked|melted|cracked|burned)(?= |$)/u
 /** "I was thinking only the last two." */
 const LIMITS = /^i (?:was|am|m) (?:thinking|saying|hoping|meaning) (?:of )?(?:only|just)(?= )/u
