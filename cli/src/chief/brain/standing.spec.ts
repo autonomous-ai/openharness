@@ -84,7 +84,7 @@ describe('a question of Chief\'s own, answered in words code does not know', () 
     await say('Yes.')
     expect(sent()).toEqual([expect.stringMatching(/^Docs: Send the letter to ten guests/)])
   })
-  it.each(['Delete that one.', 'Delete those.', 'Delete them, then.'])('"%s" is that option, with nothing of theirs beside it, and "No, keep them after all." is the other', async (words) => {
+  it.each(['Delete that one.', 'Delete those.', 'Delete them, then.', 'Delete them instead.'])('"%s" is that option, with nothing of theirs beside it, and "No, keep them after all." is the other', async (words) => {
     const d = await put({ question: 'Should the old photos be kept or deleted?', options: ['Keep them', 'Delete them'], spoken: 'Should the old photos be kept or deleted?' })
     takes[words] = 1; takes['No, keep them after all.'] = 'own'
     expect(await say(words)).toMatch(/^Should I ask Docs to delete them\?$/)

@@ -377,6 +377,9 @@ export function understood(d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'
     const exact = optionOf(options, form)
     if (exact !== undefined) return { option: exact, sure: true }
   }
+  // "Keep them after all.", "give them away instead.": only that they have changed their mind stands beside it.
+  const bare = plain(words).replace(/(?: (?:after all|instead|rather|please|then))+$/u, ''), settled = bare === plain(words) ? undefined : optionOf(options, bare)
+  if (settled !== undefined) return { option: settled, sure: true }
   // "Perfect, print it.": they like it, and say what they want. "Cool, no." is said back, and "great, but not yet" is clear.
   const wish = words.replace(LIKES_IT, '')
   if (wish !== words && !isYes(words) && !ONLY_OKAY.test(plain(wish))) {

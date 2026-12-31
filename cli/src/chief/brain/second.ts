@@ -257,7 +257,7 @@ function backSaid(who: string, { d, option, heard: all }: Whole, tongue: Tongue)
 }
 /** "Give that one away.", for "Give them away", says nothing beside it: "should I tell Library: give them away, give that one away?" */
 const onlyPoints = (words: string, option: string): boolean => plain(words).replace(/ after all$/, '').split(' ').every((word) => POINTS.has(word) || plain(option).split(' ').includes(word))
-const POINTS = new Set('it them that this those these one ones then please đó này kia cái nó nhé nha đi'.split(' '))
+const POINTS = new Set('it them that this those these one ones then instead please đó này kia cái nó nhé nha đi'.split(' '))
 /** [blind] cannot see what they ask, and say so: what a yes would do nobody knows, and they are told just that. [goes]: what goes to [who]; without it [back], all of it as ever, and that alone where both are
  *  too long. */
 export const blindSaid = (blind: string, who: string, goes: string | undefined, back: string, tongue: Tongue): string => {

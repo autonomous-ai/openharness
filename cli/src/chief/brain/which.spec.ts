@@ -122,7 +122,7 @@ describe('in a talk', () => {
     expect(await say(order)).not.toMatch(/Who should I tell|Nhắn cho ai/u)
     expect([went(), picked]).toEqual([['Shop: How long does it take?'], []])
   })
-  it.each(['Which of the two is further along?', 'Can the first one go on by itself?', 'Do either of them need anything?', 'Is the other one done?', 'Ask the first one whether it can go on by itself.'])('"%s": the model hears whom the talk was about, in order', async (words) => {
+  it.each(['Which of the two is further along?', 'Can the first one go on by itself?', 'Do either of them need anything?', 'Is the other one done?'])('"%s": the model hears whom the talk was about, in order', async (words) => {
     let told = ''
     mind = async () => '<say>Shop has the list.</say>'; await say('How is Shop?')
     mind = async () => '<say>Docs has two pages.</say>'; await say('And Docs?')
@@ -136,6 +136,29 @@ describe('in a talk', () => {
     decisions.add({ kind: 'ship', agent: d.id, message: reader.agent(d.id)!.last, question: 'Paper bags or cloth bags for the bread?', topic: 'Bread bags', spoken: 'Should the bread come in paper bags or in cloth bags?', options: ['Paper bags', 'Cloth bags'], facts: [], pick: 0, why: '', isPrivate: false } as Parameters<Decisions['add']>[0])
     mind = async () => '<say>The bread bags, paper or cloth: Shop waits for that.</say>'
     expect(await say(words)).toMatch(/bread bags/)
+  })
+  it.each([['Ask the first one whether it can go on by itself.', 'Ask Shop whether it can go on by itself.'], ['Tell the other one to stop.', 'Tell Shop to stop.'], ['And ask the second one if it needs anything.', 'And ask Docs if it needs anything.'], ['Ask that one if it can go on.', 'Ask Docs if it can go on.'], ['The first one — ask it whether it can go on by itself.', 'Ask Shop whether it can go on by itself.'], ['The second one, ask them if they need anything.', 'Ask Docs if they need anything.']])('"%s" is heard as "%s"', async (words, as) => {
+    let told = ''
+    mind = async () => '<say>Shop has the list.</say>'; await say('How is Shop?')
+    mind = async () => '<say>Docs has two pages.</say>'; await say('And Docs?')
+    mind = async (text) => { told ||= text; return '<say>Okay.</say>' }
+    await say(words)
+    expect(told).toContain(as)
+  })
+  it('and with nobody spoken of before it is heard as it was said', async () => {
+    let told = ''
+    mind = async (text) => { told ||= text; return '<say>Okay.</say>' }
+    await say('Ask the first one whether it can go on by itself.')
+    expect(told).toContain('Ask the first one whether')
+  })
+  it('"Tell them the second one." is for the one just spoken of: its question is put, and nothing goes to whoever asked before', async () => {
+    const asks = (n: number, question: string, options: string[]): void => { const d = reader.agents()[n]!; reader.write(d, 'agent', question); decisions.add({ kind: 'ship', agent: d.id, message: reader.agent(d.id)!.last, question, topic: question, spoken: question, options, facts: [], pick: 0, why: '', isPrivate: false } as Parameters<Decisions['add']>[0]) }
+    asks(1, 'Should the old books be kept or given away?', ['Keep them', 'Give them away']); asks(2, 'Should the van come on Friday or on Monday?', ['On Friday', 'On Monday'])
+    await say('What does Docs ask?')
+    mind = async () => '<say>Shop waits to hear whether the van comes on Friday or on Monday.</say>'; await say('And what is Shop waiting for?')
+    mind = async () => '<say></say>'
+    expect(await say('Tell them the second one.')).toContain('Should the van come on Friday or on Monday?')
+    expect(went()).toEqual([])
   })
   it('"Ask them how long it takes.": the model hears that this is the one just spoken of', async () => {
     let told = ''
