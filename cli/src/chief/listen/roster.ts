@@ -72,14 +72,11 @@ export function leftAlone(dataDir: string, agentId: string): { engine: string; s
   } catch { return null }
 }
 
-/** A folder's own watch may take so long to take hold, and hears nothing of before (lib/replacedFile.ts). */
-const HOLDS_MS = 1_000
-
 /** Tells [gone] of each agent whose record leaves the folder of the stopped, until the returned function is called: it was deleted
  *  for good, set aside or started again. Of a folder that is moved away, or is another, nothing is told. */
 export function watchStopped(dataDir: string, gone: (agent: string) => void): () => void {
   const folder = join(dataDir, STOPPED)
-  let before = new Set<string>(), itself: bigint | undefined, again: NodeJS.Timeout | undefined
+  let before = new Set<string>(), itself: bigint | undefined
   const look = (): void => {
     const was = { names: before, itself }
     before = new Set()
@@ -91,8 +88,7 @@ export function watchStopped(dataDir: string, gone: (agent: string) => void): ()
     if (itself === was.itself) for (const id of was.names) if (!before.has(id)) gone(id)
   }
   look()
-  const stop = watchReplaced(folder, 200, () => { look(); clearTimeout(again); again = setTimeout(look, HOLDS_MS) })
-  return () => { stop(); clearTimeout(again) }
+  return watchReplaced(folder, 200, look)
 }
 
 /** The cloud agents, written at each change of one by their service (cloud/service.ts). */
