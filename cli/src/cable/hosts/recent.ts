@@ -148,7 +148,7 @@ function openStore(provider: ExternalProvider, folders: Folders, deps: RecentDep
     ask(0)
   }
 
-  const idOf = (folder: string): Promise<string | null> => stat(folder).then(({ ino, birthtimeMs }) => `${ino} ${birthtimeMs}`, () => null)
+  const idOf = (folder: string): Promise<string | null> => stat(folder, { bigint: true }).then(({ ino, birthtimeMs }) => `${ino} ${birthtimeMs}`, () => null)
 
   /** What was written since the list began is told by the look that each new watch gives a moment later (folderWatch.ts). */
   async function hold(): Promise<void> {
