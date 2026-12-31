@@ -439,9 +439,10 @@ export const COUNTS: Record<Tongue, string[]> = {
   vi: Array.from({ length: 50 }, (_, n) => (n < 10 ? SMALL.vi[n]! : [n < 20 ? 'mười' : `${SMALL.vi[Math.floor(n / 10)]} mươi`, n % 10 === 5 ? 'lăm' : n > 20 && n % 10 === 1 ? 'mốt' : SMALL.vi[n % 10]].filter(Boolean).join(' '))),
 }
 /** Which of a few they mean; with none to name, only that. */
-export function whichSaid(names: string[], tongue: Tongue): string {
-  if (names.length < 2 || names.length > 3) return tongue === 'vi' ? 'Agent nào?' : 'Which one?'
+export function whichSaid(names: string[], tongue: Tongue, n = 1): string {
+  if (names.length < 2 || names.length > 3) return tongue === 'vi' ? (n === 2 ? 'Hai agent nào?' : 'Agent nào?') : n === 2 ? 'Which two?' : 'Which one?'
   const all = list(names, tongue === 'vi' ? 'hay' : 'or')
+  if (n === 2) return tongue === 'vi' ? `Hai agent nào, ${all}?` : `Which two, ${all}?`
   return tongue === 'vi' ? `${all.replace(/^\p{Ll}/u, (first) => first.toUpperCase())}?` : `Which one, ${all}?`
 }
 /** An order for many, said back once with how many get it. */

@@ -25,7 +25,7 @@ import { asSaid, bareWords } from './lead.js'
 import { findAgent, handles, mentioned, NAMED } from './names.js'
 import { byEar } from './nearName.js'
 import { holdsBoth } from './withChange.js'
-import { isToAll, justOf, leftOut, type Missed, missedIn, namesIn, pickedIn, saysAllDo, themIn, withoutAll, withoutWhom, partFor } from './saidWhom.js'
+import { isToAll, justOf, leftOut, mayBe, type Missed, missedIn, namesIn, pickedIn, saysAllDo, themIn, withoutAll, withoutWhom, partFor } from './saidWhom.js'
 import { isGiven, isSame, mostly, readingSaid, type Reading, type Way } from './reads.js'
 import { agrees_, leaving, letsGo, saysDone, saysDoneBySelf } from './letgo.js'
 import type { Fit, Written } from './fits.js'
@@ -246,7 +246,7 @@ export interface Turn {
   /** They were asked for just that a moment ago: the judge does not hold it a second time. */
   isAskedBack?: (agents: string[], message: string) => boolean
   /** Told when they left it open which agent an order is for: they are asked. */
-  onWhich?: (message: string) => void
+  onWhich?: (message: string, /** Whom their words may mean, and how many of them. */ some?: { agents: string[]; n: number }) => void
   /** Told when an order is for many: it goes once they said yes to that. */
   onCrowd?: (order: { agents: string[]; message: string; words: string }) => void
 }
@@ -1126,6 +1126,13 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       if (picked?.out.length && goesTo.some((id) => picked.out.includes(id) || (id !== theOther && !picked.named.includes(id)))) {
         const say = (ids: string[], and: string): string => ids.map((id) => names.get(id) ?? id).join(and)
         return no(`They say that it is not for ${say(picked.out, ' or ')}. Nothing was sent. ${theOther !== undefined ? `Of those you asked about ${say([theOther], '')} is left: tell that one now.` : `Ask in one short question which of the others it is for${picked.left.length ? `: ${say(picked.left, ' or ')}` : ''}.`}`)
+      }
+      // "Tell the other one to wait.", after three: it had gone to the one that the model picked.
+      const open = isGiven || earlier || theOther !== undefined ? undefined : mayBe(reader.agents(), { heard, before, talk: said.turn.talk }), spared = open?.agents.length ? namesIn(reader.agents(), heard).named : []
+      if (open?.agents.length && goesTo.some((id) => !spared.includes(id))) {
+        // With one named in the same breath the model asks, behind what it says of that one.
+        if (!spared.length) said.turn.onWhich?.(input.message, open)
+        return no(`"${heard}" fits more than ${open.n === 1 ? 'one' : 'two'} of those you two just spoke of: ${open.agents.map((id) => names.get(id) ?? id).join(', ')}. Nothing was sent. Ask which ${open.n === 1 ? 'one' : 'two'}, with these names.`)
       }
       const whom = input.isById || isOffered || input.isSure || theOther !== undefined || isToAll(reader.agents(), {
         heard, earlier, to: goesTo, isAll, who: input.who, before, talk: said.turn.talk, sent: said.turn.sent.flatMap(({ agent, ok, unknown }) => (ok || unknown ? agent : [])),
