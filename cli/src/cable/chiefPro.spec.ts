@@ -1674,6 +1674,44 @@ describe('what Chief may say in a moment', () => {
     expect([asked, stopped]).toEqual([['Yes, it is.'], []])
   })
 
+  it('is the beginning of a longer one too: only what comes behind it is asked for, at once and in the same feeling', async () => {
+    const { asked, desk, make, pro, says, stopped } = byHand()
+    desk.makes('[calm] Yes, it is.')
+    await settled()
+    await make('[calm] Yes, it is.')
+    expect(says('[calm] Yes, it is. Docs has it too.')).toBe(true)
+    await settled()
+    expect(asked).toEqual(['[calm] Yes, it is.', '[calm] Docs has it too.'])
+    await make('[calm] Docs has it too.')
+    await pass(4_000)
+    expect(pro.spoken!.equals(loud(Buffer.concat([soundOf(1), soundOf(1)])))).toBe(true)
+    expect(stopped).toEqual([])
+  })
+
+  it('and what comes behind it is asked for once more where that failed: they do not hear half an answer', async () => {
+    const { asked, desk, make, pro, says } = byHand()
+    desk.makes('Yes, it is.')
+    await settled()
+    expect(says('Yes, it is. Docs has it too.')).toBe(true)
+    await settled()
+    await make('Docs has it too.', new Error('gone'))
+    await make('Yes, it is.')
+    await settled()
+    expect(asked).toEqual(['Yes, it is.', 'Docs has it too.', 'Docs has it too.'])
+    await make('Docs has it too.')
+    await pass(4_000)
+    expect(pro.spoken!.equals(loud(Buffer.concat([soundOf(1), soundOf(1)])))).toBe(true)
+  })
+
+  it('but not the beginning of another sentence', async () => {
+    const { asked, desk, says, stopped } = byHand()
+    desk.makes('Yes, it')
+    await settled()
+    expect(says('Yes, items are in.')).toBe(true)
+    await settled()
+    expect([asked, stopped]).toEqual([['Yes, it', 'Yes, items are in.'], ['Yes, it']])
+  })
+
   it('goes on as the rest of it comes, where it is said before it is made', async () => {
     const { asked, desk, lines, make, pro, says } = byHand()
     desk.makes('Yes, it is.')

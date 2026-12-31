@@ -25,10 +25,16 @@ beforeEach(async () => {
 afterEach(async () => { await talk.close(); decisions.stop() })
 
 /** Chief's last word is out, and so long after it they have said this. */
-const say = async (text: string, after = 2_000, isOut = true): Promise<string> => {
+const say = async (text: string, after = 2_000, isOut = true, isPaused = false): Promise<string> => {
   const from = devices.clips.length, ends = devices.ends, last = devices.clips.at(-1)
   if (isOut && last) talk.line({ said: { id: last.id!, ok: true } })
   clock += after
+  if (isPaused) {
+    const from = devices.readies.length
+    talk.line({ perhaps: { id: `t${voices + 1}`, text, loud: -20 } })
+    await devices.until(() => devices.readies.length > from)
+    for (let n = 0; n < 20; n++) await new Promise((done) => setImmediate(done))
+  }
   talk.line({ heard: { id: `t${++voices}`, text, loud: -20 } })
   await devices.until(() => devices.clips.length > from || devices.ends > ends)
   while (talk.turn()) await new Promise((done) => setImmediate(done))
@@ -183,6 +189,25 @@ describe('a private one', () => {
     it('nor is the topic where another one that waits may be meant', async () => {
       await ask(OUT, { ...SECRET, topic: 'Pay for Mina' }); await ask('Send the list?', { topic: 'Pay for Mina in May' }); talk.line({ over: 'silence' }); talk.line({ touch: 'talk' })
       expect([await say('What about Pay for Mina?'), sent()]).toEqual([expect.not.stringContaining(OUT), []])
+    })
+    it.each([['Yes.', true], ['Yes, read it to me.', true], ['No.', false], ['Yes, Shop is open till six.', false]])('the voice of what Chief offered is made as they pause behind a yes: "%s"', async (words, isMade) => {
+      const d = await ask(OUT, SECRET); talk.line({ over: 'silence' }); talk.line({ touch: 'talk' }); await say('What needs me?')
+      const from = devices.made.length, heard = devices.pieces.length
+      talk.line({ perhaps: { id: 'p', text: words } }); await devices.until(() => devices.readies.some(([id]) => id === 'p'))
+      expect([devices.made.slice(from).some((one) => one.includes(d.spoken)), devices.pieces.length]).toEqual([isMade, heard])
+    })
+    it.each(['Yes.', 'Okay.'])('but not where somebody else in the room said it: no word of a private one leaves for that: "%s"', async (words) => {
+      const d = await ask(OUT, SECRET); talk.line({ over: 'silence' }); talk.line({ touch: 'talk' }); await say('What needs me?')
+      const from = devices.made.length
+      odds = -5
+      expect(await say(words, 2_000, true, true)).toBe('')
+      expect(devices.made.slice(from).filter((one) => one.includes(d.spoken))).toEqual([])
+    })
+    it.each(['Raise his pay. That waits for you.', 'And what would his pay be?'])('nor does what the model says of one that only they may hear: "%s"', async (words) => {
+      await ask(OUT, SECRET); talk.line({ over: 'silence' }); talk.line({ touch: 'talk' }); reply = words
+      const from = devices.made.length
+      await say('Is the lamp in today?', 2_000, true, true)
+      expect(devices.made.slice(from).filter((one) => one.includes('pay'))).toEqual([])
     })
     it('what Chief offers aloud is heard at a yes, and only then', async () => {
       const d = await ask(OUT, SECRET); talk.line({ over: 'silence' })

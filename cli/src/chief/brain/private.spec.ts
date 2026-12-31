@@ -62,6 +62,21 @@ beforeEach(async () => {
 })
 afterEach(async () => { await talk.close(); decisions.stop(); vi.useRealTimers() })
 
+describe('the voice that is made as they pause', () => {
+  it.each([[false, true], [true, false]])('has the words of what Chief came for, and not once others are about (%s)', async (areOthers, isMade) => {
+    await start(undefined, true)
+    const d = row('Phone prices', { spoken: 'Raise the phone prices by ten?' })
+    await pass(25_000)
+    expect(last()).toMatch(/got a minute\?/i)
+    talk.line({ said: { id: devices.clips.at(-1)!.id!, ok: true } })
+    if (areOthers) { new Book(dir).write('talk', { t: new Date().toISOString(), heard: '', said: '', over: true, many: true }); talk.shared(); await pass(50) }
+    expect(talk.covered(d)).toBe(areOthers)
+    const from = devices.made.length
+    talk.line({ perhaps: { id: 'p', text: 'Yes.' } }); await pass(100)
+    expect(devices.made.slice(from).includes(d.spoken)).toBe(isMade)
+  })
+})
+
 describe('what can be heard', () => {
   const plan = (text: string) => row('Print run', {
     due: new Date(2026, 11, 29, 11, 45).toISOString(),

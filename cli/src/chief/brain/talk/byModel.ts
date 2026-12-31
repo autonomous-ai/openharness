@@ -76,6 +76,17 @@ const SAME_AGAIN = 0.7
 interface Read { isSo?: boolean; word: Promise<boolean> }
 /** A question that asks one thing and no more. "I've told Shop, anything else?" says something as well. */
 const ONLY_ASKS = /^(?:(?![,;:] | [–—-] ).)*\?$/u
+/** So many letters take a second and a half to say, and the voice of what comes behind them is there by then. */
+const BEGINS_LETTERS = 24
+/** The first of [text] that is long enough to begin with: what is offered or asked at its end may still be left out. */
+const beginningOf = (text: string): string => {
+  let first = ''
+  for (const one of sentences(text)) {
+    first = [first, one].filter(Boolean).join(' ')
+    if (first.length >= BEGINS_LETTERS) break
+  }
+  return first
+}
 const IS_SO: Read = { isSo: true, word: Promise.resolve(true) }
 /** What one answer of its has written by now. */
 interface Written { soFar: string; besideTool: boolean; /** The sentence that would begin it, and is read. */ waitsFor?: Read; waitsForOrder?: true; waitsForWho?: true; isOver?: true }
@@ -338,8 +349,10 @@ export function openByModel(talk: Talking): ByModel {
     const hasPair = (one: string): boolean => talk.tongue === 'vi' && saysPair(one)
     /** It tells of a question that waits, and that nobody has put to them: code reads it to them in its own words, and it was heard twice (2026-12-31). */
     const isOfOpen = (one: string): boolean => !asked && !did() && nearTo(talk.decisions.open(), one, 3).length > 0
+    /** It comes near what only they may hear: none of its words leaves for a voice before all of the answer is read. */
+    const isOfCovered = (one: string): boolean => talk.decisions.rows().some((d) => talk.covered(d) && shares(one, `${d.topic ?? ''} ${d.question} ${d.spoken}`))
     /** [one] may be said before the rest is there: it passes all that the whole would have to. A question is said last. */
-    const mayBegin = (one: string): boolean => !isEcho(one) && !isOfOpen(one) && !isIts(one) && !one.endsWith('?') && !saysUnseen(one) && one.length <= MOST_LETTERS && !hasPair(one) && (talk.tongue === 'en' ? !wrongTongue(one, 'en') : tongueOf(one) === 'vi') && !(isOwners && notPlain(one, heard)) && (!turn.past || ofThen(one) === one)
+    const mayBegin = (one: string): boolean => !isEcho(one) && !isOfOpen(one) && !isOfCovered(one) && !isIts(one) && !one.endsWith('?') && !saysUnseen(one) && one.length <= MOST_LETTERS && !hasPair(one) && (talk.tongue === 'en' ? !wrongTongue(one, 'en') : tongueOf(one) === 'vi') && !(isOwners && notPlain(one, heard)) && (!turn.past || ofThen(one) === one)
       && !(background && [asked!.spoken, turn.before].some((said) => said !== '' && saysAgain(one, said, alike, SAME_AGAIN)))
     /** Whether each sentence that it writes is so, as far as it is known: none may have them think that something went which did not (claims.ts). */
     const reads = new Map<string, Read>()
@@ -372,7 +385,7 @@ export function openByModel(talk: Talking): ByModel {
       if (!first || !mayBegin(first)) return
       const its = readOf(first)
       // Its voice takes about as long as the word on it: one after the other, an answer began half a second later (measured with the real model, 2026-12-31).
-      if (made !== first && !(its.isSo && isTheirs)) {
+      if (made !== first && turn.likely === undefined && !(its.isSo && isTheirs)) {
         made = first
         talk.voice.make(first, turn.clip)
       }
@@ -525,6 +538,14 @@ export function openByModel(talk: Talking): ByModel {
     }
     // What is not for Chief, or has its answer from code, has none here.
     early?.comes()
+    // What is said only once it is whole has its voice made as well: they wait for the microphone, and not for that behind it.
+    if (early && !isTheirs && made === undefined && turn.likely === undefined && turn.hush === undefined && !talk.isQuiet() && !turn.stands.reads?.length) {
+      const first = beginningOf(reply.text)
+      if (first && !isOfOpen(first) && !isOfCovered(first)) {
+        made = first
+        talk.voice.make(first)
+      }
+    }
     if (early && !await early.isTheirs) return
     if (called && isBare()) {
       await read()
