@@ -16,6 +16,7 @@ import { isSame, type Way } from '../reads.js'
 import { isAsking } from './standing.js'
 import type { Marked } from '../offerMark.js'
 import { limitOf } from '../second.js'
+import { saysWhen } from '../heard.js'
 import { asksElsewhere } from '../heard.js'
 import { askWhatSaid } from '../speech.js'
 import { asksNow, asTold, yesSaid, yesTo, yesWords } from '../ownOffer.js'
@@ -325,14 +326,21 @@ export function openAsksBack(talk: Talking): AsksBack {
     const its = new Set(content(`${held?.said ?? ''} ${d.question} ${d.spoken} ${d.options.join(' ')}`)), ALL = /(?:^| )(?:all|every|everything|both|tất cả|hết)(?= |$)/u
     return content(words).every((word) => its.has(word)) && (!ALL.test(plain(words)) || ALL.test(plain(held?.said ?? '')))
   }
+  /** "Can it go on Monday?", "Could you do that tomorrow?": they ask, and want it then. A few words lead to the time. */
+  const wantsThen = (heard: string): boolean => {
+    const own = /^(?:can|could|should|may|might|what if) (?:it|they|that|this|we|you|i) (.+)$/u.exec(plain(heard))?.[1]?.split(' ') ?? []
+    return own.slice(0, 5).some((_, at) => saysWhen(own.slice(at).join(' ')))
+  }
   const LIMITS_IT = /(?:^| )(?:only|just|except|but|not|chỉ|trừ|nhưng)(?= )/u
   /** They said since [d] was asked how it is to be, or how not, and neither [held] nor [words] has it: "No, June.", "Can we only take the ones from May?". */
   const leftOut = (d: Decision, held: Exchange | undefined, words: string): boolean => {
     for (const one of [...talk.past].reverse()) {
       if (talk.now() - Date.parse(one.t) > TABLE_MS || one.said === askWhatSaid(talk.nameOf(d.agent), talk.tongue)) return false
       const { heard } = one, said = plain(heard)
-      if (heard === '' || one.sent?.some(({ ok }) => ok) || isYesOrNo(heard) || (isQuestion(heard) && asksElsewhere(heard, d))) continue
-      const limits = limitOf(heard) !== undefined || LIMITS_IT.test(` ${said}`) || (held !== undefined && isNo(heard.split(/[,.;]/u)[0]!))
+      if (heard === '' || one.sent?.some(({ ok }) => ok) || isYesOrNo(heard)) continue
+      const isWhen = wantsThen(heard)
+      if (!isWhen && isQuestion(heard) && asksElsewhere(heard, d)) continue
+      const limits = isWhen || limitOf(heard) !== undefined || LIMITS_IT.test(` ${said}`) || (held !== undefined && isNo(heard.split(/[,.;]/u)[0]!))
       if (limits) return !addsNothing(heard, d, { ...one, said: held?.said ?? words })
     }
     return false
