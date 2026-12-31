@@ -54,6 +54,33 @@ describe('VoiceLevel near', () => {
   })
 })
 
+describe('VoiceLevel in one breath', () => {
+  const tone = (rms: number, ms: number): Buffer => { const pcm = Buffer.alloc(32 * ms); for (let i = 0; i < pcm.length / 2; i++) pcm.writeInt16LE(i % 2 ? rms : -rms, i * 2); return pcm }
+  /** A word as near as they are until 1,000 ms, a pause, and [rms] for [ms] behind it; it is made out 500 ms later. */
+  const follows = (gap: number, rms: number, ms: number): boolean => {
+    const level = new VoiceLevel(16_000)
+    for (const [loud, long] of [[40, 600], [4_000, 400], [40, gap], [rms, ms], [40, 500]] as const) level.add(tone(loud, long))
+    return level.isOneBreath(1_150, 1_000 + gap + ms + 500)
+  }
+  it.each([[0, 1_500, 400, true], [600, 1_500, 400, true], [900, 1_500, 400, false], [1_600, 1_500, 400, false], [300, 60, 200, true], [1_200, 60, 300, false]])('a pause of %i ms and a voice of %i for %i ms: %s', (gap, rms, ms, is) => {
+    expect(follows(gap, rms, ms)).toBe(is)
+  })
+  it('the end of a word that was told while it sounded is no new voice, and one that had just begun is', () => {
+    const level = new VoiceLevel(16_000)
+    for (const [loud, ms] of [[40, 600], [4_000, 500], [40, 300], [4_000, 300], [40, 400]] as const) level.add(tone(loud, ms))
+    expect([level.isNearAnew(1_000), level.isNearAnew(1_440), level.isNearAnew(1_300), level.isNearAnew(1_700)]).toEqual([true, true, true, false])
+    const alone = new VoiceLevel(16_000)
+    for (const [loud, ms] of [[40, 600], [4_000, 500], [40, 700]] as const) alone.add(tone(loud, ms))
+    expect([alone.isNear(1_000), alone.isNearAnew(1_000)]).toEqual([true, false])
+  })
+  it('nothing follows where nobody near has spoken, or long after', () => {
+    const level = new VoiceLevel(16_000)
+    expect(level.isOneBreath(0, 1_000)).toBe(false)
+    for (const [loud, ms] of [[40, 600], [4_000, 400], [1_500, 4_000]] as const) level.add(tone(loud, ms))
+    expect([level.isOneBreath(1_200, 1_800), level.isOneBreath(4_000, 4_600)]).toEqual([true, false])
+  })
+})
+
 describe('VoiceLevel loud', () => {
   /** What is heard for [ms] as loud as [rms], one after the other. */
   const loud = (...parts: Array<[ms: number, rms: number]>): number => {

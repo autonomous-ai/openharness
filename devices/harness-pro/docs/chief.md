@@ -322,7 +322,11 @@ said; one more puts it to rest.
 - An order or an answer that stops in the middle, and nothing more came of it, is asked for its rest, "Tell the cook to… what?", and what they say then belongs to it. Who only thinks
   aloud or wants a moment ("Give me a moment", "the short title, how did that one go") hears nothing and is listened to, and the question stands. A whole sentence with an agent's name in it ("Let me go through Site, Shop and Docs.") is answered, also where the pause read it as half. Who wants to look at it first ("Let me look at them first.") gets a word. Which it is
   the readers of orders (`orders.ts`) and of answers (`reads.ts`) say. What is heard softer than they are in their pause
-  is theirs where the model says so (`{aside}`): who trails off loses no word, and a colleague's stays out. With no reading at all it is over
+  is theirs where the model says so (`{aside}`): who trails off loses no word, and a colleague's stays out. The recognizer tells of a word some time after it was said, so
+  a near voice is looked for from the last word on: "Yes, Shop." had been "Yes." to Chief, 8 times in a day (2026-12-31). A voice drops at the end of a sentence, too: what
+  follows within 0.7 s is theirs, softer or not (`isOneBreath` in `cli/src/cable/voiceLevel.ts`), and left out only where the model hears another and it is three words or more, all told. A hum is nothing. Where nobody
+  could tell whose they were, or words were left out right behind theirs, every word is doubted: a send is read back, a question is answered. What was known at the pause is not told ahead then. In a room where others are known to speak
+  what they say later is no doubt. How many words were kept and left out, and why, is in the log. With no reading at all it is over
   after 2.55 s, 5 s behind one that is overdue, and after 14 s whatever was read.
 - Two Pros, one talk: a tap on the other's light, or on a row there, takes it over, and it goes on from where it stood,
   whichever computers they are on ([One Chief, every computer](#one-chief-every-computer)).

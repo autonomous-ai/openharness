@@ -3228,6 +3228,8 @@ export class CableSession {
       },
       speaks: (wordMs) => this.voiceSegments?.speaks?.(wordMs) ?? false,
       isNear: (fromMs, toMs) => this.voiceSegments?.isNear?.(fromMs, toMs) ?? true,
+      isNearAnew: (fromMs) => this.voiceSegments?.isNearAnew?.(fromMs) ?? true,
+      isOneBreath: (fromMs, toMs) => this.voiceSegments?.isOneBreath?.(fromMs, toMs) ?? false,
       loud: () => this.voiceSegments && loudnessOf(this.voiceSegments.level().loud),
       hasSpeech: () => this.voiceSegments?.level().speech ?? true,
       lines: msg.lines === 'v4',
@@ -3963,7 +3965,7 @@ export class CableSession {
       if (isNewest()) this.voiceAnswer = { frame, at: performance.now() }
       return this.send(frame)
     }
-    const theirs = note?.to === undefined ? chief?.theirs(true) : undefined
+    const theirs = note?.to === undefined ? chief?.theirs(true) : undefined, doubted = note?.to === undefined ? chief?.doubted() : undefined
     /** A note to Chief is over on the Pro with no word of it on the glass, and what it says goes to Chief, in the order it was
      *  said: '' when nothing was made out of it, whatever the reason. [unsure]: the words of it that are doubted. */
     const toChief = async (words: string, unsure?: string[], tooMany = false): Promise<boolean> => {
@@ -3973,9 +3975,9 @@ export class CableSession {
       // Nothing on the Pro waits for a note.
       const sent = note?.to !== undefined || note?.isLate || await isOver()
       if (!current()) return sent
-      const level = segments?.level(), loud = level && loudnessOf(level.loud)
+      const level = segments?.level(), loud = level && loudnessOf(level.loud), said = theirs?.(words, !!segments?.isOther) ?? words
       if (note?.to !== undefined) chief?.noteSaid(note.talk, words, { ms, loud, spokenMs: level?.spoken ?? 0, isHeard: level?.heard ?? false })
-      else chief?.heard(theirs?.(words, !!segments?.isOther) ?? words, ms, note?.known, unsure, note?.isLate, loud, note?.talk, tooMany, level?.speech)
+      else chief?.heard(said, ms, note?.known, doubted?.(said, !!segments?.isOther) ?? unsure, note?.isLate, loud, note?.talk, tooMany, level?.speech)
       return sent
     }
     const isOver = () => reply({ t: 'voice.transcript', agentId: '', text: '', routeId: '' })

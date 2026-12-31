@@ -12,6 +12,12 @@ const SECOND_FRAMES = 50, STEP_FRAMES = 10, LOUD_FRAMES = 10
 const SPOKEN_OVER_ROOM = 3, SPOKEN_OF_VOICE = 0.3, SPOKEN_FRAMES = 3
 /** As the Pro has it too (docs/live-talk.md). */
 const NEAR_OF_VOICE = 0.5
+/** They go on in one breath behind a pause as short as this, and their voice drops for no longer than that. */
+const BREATH_MS = 700, DROPS_MS = 2_500
+/** A word is longer than what the voice before it leaves behind. One too soft to be told from the room was said in that breath where it is made out as soon after it as it takes to say and to tell it. */
+const TAIL_MS = 200, SOFT_MS = BREATH_MS + 1_050
+/** The end of a word that is told already sounds no longer. */
+const ENDS_FRAMES = 15
 /** Two syllables of one word are no further apart. */
 const GAP_FRAMES = 8
 /** A word has sounded for as long before it is made out: what began later is the next one, which nobody has made out. */
@@ -126,10 +132,34 @@ export class VoiceLevel {
 
   /** Whether any of it from [fromMs] to [toMs] was at least half as loud as the loudest voice in it: whoever speaks to the Pro is near it, and others in the room are not. */
   isNear(fromMs: number, toMs = Infinity): boolean { return this.over(NEAR_OF_VOICE * this.loudest(), fromMs, undefined, toMs) > 0 }
+  /** As [isNear], and it began then: a word is told while its end still sounds, and that end is none of the next one. */
+  isNearAnew(fromMs: number): boolean {
+    const near = NEAR_OF_VOICE * this.loudest(), from = Math.max(0, Math.ceil(fromMs / 20))
+    let at = from, before = from
+    while (this.frameRms[before - 1]! > near) before--
+    // What began just before that is the next one already.
+    if ((from - before) * 20 >= MADE_OUT_MS) while (at < from + ENDS_FRAMES && this.frameRms[at]! > near) at++
+    return this.isNear(at * 20)
+  }
+
+  /** What was made out between [fromMs] and [toMs], with nobody near in it, follows the last near voice in one breath: a voice drops at the end of a sentence, and it is still theirs. */
+  isOneBreath(fromMs: number, toMs: number): boolean {
+    const near = NEAR_OF_VOICE * this.loudest(), low = this.lowBar(), end = Math.min(this.frameRms.length, Math.floor(toMs / 20))
+    let last = end - 1
+    while (last >= 0 && !(this.frameRms[last]! > near && this.frameRms[last - 1]! > near && this.frameRms[last - 2]! > near)) last--
+    if (last < 0 || fromMs > last * 20 + DROPS_MS) return false
+    let upTo = last, sounds = 0, beyond = 0
+    for (let i = last + 1; i < end; i++) {
+      if (!(this.frameRms[i]! > low && (this.frameRms[i - 1]! > low || this.frameRms[i + 1]! > low))) continue
+      if ((i - upTo) * 20 > BREATH_MS) beyond += 20
+      else { upTo = i; sounds += 20 }
+    }
+    return sounds >= TAIL_MS ? upTo * 20 > fromMs : beyond < TAIL_MS && toMs - last * 20 <= SOFT_MS
+  }
 
   /** The most ms that somebody may have spoken in it: all that stands over the room, be it ever so low, and all that is loud beside its loudest. A voice below 300 has
    *  nothing of the one, and one in a loud room, or with no quiet around it, nothing of the other: of true sentences 95 % and 60 % were taken for nothing (2026-12-30). */
-  mayHaveSpoken(): number { return this.over(Math.min(OVER_ROOM * this.room(), Math.max(SPEECH_RMS, SPOKEN_OF_VOICE * this.loudest())), 0) }
+  mayHaveSpoken(): number { return this.over(this.lowBar(), 0) }
 
   /** Nothing stood over the room from [fromMs] on, be it ever so low: a voice that has turned away is far below the one before it. */
   isStillFrom(fromMs: number): boolean { return this.over(OVER_ROOM * this.room(), fromMs) === 0 }
@@ -157,6 +187,7 @@ export class VoiceLevel {
     return (last + 1) * 20
   }
 
+  private lowBar(): number { return Math.min(OVER_ROOM * this.room(), Math.max(SPEECH_RMS, SPOKEN_OF_VOICE * this.loudest())) }
   private spokenBar(): number { return Math.max(SPEECH_RMS, SPOKEN_OVER_ROOM * this.room(), SPOKEN_OF_VOICE * this.loudest()) }
 
   // Both are asked for about once a second while somebody speaks to Chief: a typed array sorts its numbers with no call for each two.
