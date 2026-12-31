@@ -427,6 +427,14 @@ export function mentioned(agents: ChiefAgent[], text: string, of: (agent: ChiefA
     .filter((one, index, all) => !all.slice(0, index).some((other) => other.heard !== one.heard && ` ${other.heard} `.includes(` ${one.heard} `)))
 }
 
+const unmarked = (word: string): string => word.normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/g, 'd')
+/** They said its name as it is written, or words of it, and nothing that only sounds so: "Gordon" is no Garden. A recognizer that listens in English writes no marks. */
+export function isItsName(agents: ChiefAgent[], { agent, heard }: Pick<Mention, 'agent' | 'heard'>): boolean {
+  const name = namesOf(agents).get(agent.id)!, own = [name.say, name.full].flatMap((one) => [...tokens(one).map(counted), joined(one)]), its = telling(name.full), words = tokens(heard).filter((word) => !FUNCTION.has(word) && !GENERIC.has(word))
+  const is = (word: string): boolean => own.some((one) => [one, `${one}s`, unmarked(one)].includes(word) || one === `${word}s`)
+  return is(joined(heard)) || ` ${tokens(heard).join(' ')} `.includes(` ${tokens(name.say).join(' ')} `) || joined(heard) === `${its[0]}${its.at(-1)}` || (words.length > 0 && words.every((word) => is(counted(word))))
+}
+
 /** Those that run and are named in what Chief said itself, in that order: its names are written as they are, so nothing is matched
  *  by sound ("said" is no Site). */
 export function namedIn(agents: ChiefAgent[], text: string): ChiefAgent[] {
