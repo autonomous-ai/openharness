@@ -9,6 +9,7 @@ import type { ChiefList, OpenBrain, Trace } from '../types.js'
 import { isIdea, isOpen } from './check.js'
 import { openDecisions } from './decisions.js'
 import { fitOf } from './fits.js'
+import { isMisheard } from './nearName.js'
 import { isOpenWhich } from './which.js'
 import { openDelivery } from './deliver.js'
 import { IDEAS_THINKS, openIdeas, type IdeaMind } from './ideas.js'
@@ -210,6 +211,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     claims: (asked, signal) => unclaimed(asked, word, signal),
     orders: (asked, signal) => isOrdered(asked, word, signal),
     called: (asked, signal) => isCalled(asked, word, signal),
+    isMisheard: (asked, signal) => isMisheard(asked, word, signal),
     tryNow: () => { void reach.tryNow() },
     isMicHeld: () => isMicHeld(),
     watchMic: (told) => watchMic(told, { log }),

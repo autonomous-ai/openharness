@@ -4,7 +4,7 @@ import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
-import { nearIn } from './nearName.js'
+import { barOf, heardAs, type MaybeName, nearIn } from './nearName.js'
 import { openNotes } from './notes.js'
 import type { Heard, Reading } from './reads.js'
 import { openTalk, type Talk } from './talk.js'
@@ -12,6 +12,8 @@ import { coded, FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 const NAMES = ['Docs', 'Shop', 'Garden', 'Bakery', 'Kitchen', 'Radio']
 let seen: string[] = []
+/** What the model says of the word in question, and what it was asked. */
+let is: boolean | undefined, judged: MaybeName[] = []
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, all: ChiefAgent[], clock: number, voices: number, odds: number, lasts: boolean, order: string, wrote: string, picks: string[] | undefined, read: Heard[]
 /** The reader takes what begins with a yes, or only names somebody, for a yes. */
 const reading = (one: Heard): Reading => {
@@ -19,7 +21,7 @@ const reading = (one: Heard): Reading => {
   return { options: one.d.options.map((_, i) => (i === is ? 0.97 : 0.005)), ways: { own: 0.005, later: 0.005, over: 0.005, else: 0.005 } }
 }
 const begin = async (n: number): Promise<void> => {
-  clock = Date.now(); voices = 0; odds = 4; lasts = false; order = ''; wrote = '<say></say>'; picks = undefined; read = []
+  clock = Date.now(); voices = 0; odds = 4; lasts = false; order = ''; wrote = '<say></say>'; picks = undefined; read = []; is = true; judged = []
   const now = (): number => clock, book = new Book(folder(), now)
   reader = new FakeReader(now); devices = new FakeDevices()
   all = NAMES.slice(0, n).map((name) => reader.add(name))
@@ -28,7 +30,7 @@ const begin = async (n: number): Promise<void> => {
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {}, now })
   delivery = openDelivery({ reader, decisions, devices, lasts: async ({ chosen }) => lasts && /delete|xoá/iu.test(chosen) })
   const ask = async (asked: string): Promise<{ text: string; tokens: number }> => { seen.push(asked); const turn = talk.turn(); if (order && turn) { const message = order; order = ''; await delivery.tell(turn, { agents: picks ?? all.map(({ name }) => name), message, words: turn.heard }) } return { text: coded(wrote, asked), tokens: 1 } }
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask, close: async () => {} }, log: () => {}, now, whom: async () => odds, claims: async ({ sentences }) => [...sentences], reads: async (one) => { read.push(one); return reading(one) }, ends: async () => ({ gone: 0, back: 0 }), trace: (step) => step.id ?? 's' })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask, close: async () => {} }, log: () => {}, now, whom: async () => odds, isMisheard: async (one) => { judged.push(one); return is }, claims: async ({ sentences }) => [...sentences], reads: async (one) => { read.push(one); return reading(one) }, ends: async () => ({ gone: 0, back: 0 }), trace: (step) => step.id ?? 's' })
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false }); talk.line({ touch: 'talk' })
 }
 beforeEach(async () => { await begin(2) })
@@ -91,7 +93,7 @@ describe('an order for a name that is none here, and sounds like one', () => {
     expect(got()).toEqual(['Docs'])
   })
   it('two that sound as near are both named, and one of them is what they say', async () => {
-    await again(6); expect(nearIn(all, 'Tell Barkley to wait.')?.agents.map((id) => reader.agent(id)!.name)).toEqual(['Bakery'])
+    await again(6); expect(nearIn(all, 'Tell Jorge to wait.')?.agents.map((id) => reader.agent(id)!.name)).toEqual(['Docs'])
     const some = [...all, reader.add('Dock'), reader.add('Rack')]
     expect(nearIn(some, 'Tell Jorge to wait.')?.agents.map((id) => reader.agent(id)!.name)).toEqual(['Docs', 'Dock'])
   })
@@ -116,9 +118,48 @@ describe('a question about a name that is none here, and sounds like one', () =>
     expect(said).toMatch(now); expect(said).not.toMatch(/^Docs\?|no agent/u)
     if (said === 'It has it since nine.') expect(asked.at(-1)).toMatch(/What did Docs say/u)
   })
-  it.each([['Sót đang làm gì vậy?', /Shop đang làm gì/], ["Read me Backery's question.", /Back?ery's question/]])('"%s" is so near that it is answered at once', async (heard, now) => {
-    await four(); seen = asked; asked.length = 0; wrote = '<say>It hangs the sign.</say>'
-    expect(await say(heard)).not.toMatch(/^Shop\?|^Bakery\?/u)
-    expect(asked.some((one) => now.test(one))).toBe(true)
+})
+describe('a word of its own that sounds like a name', () => {
+  it.each(['Đốt xong rồi.', 'Đọc xong chưa?', 'Bảo đọc lại tờ giá đi.', 'Kêu sốt cao quá đi.', 'What does soap do?'])('"%s" is asked of the model, and is left as it is', async (heard) => {
+    await four(); is = false; seen = []; wrote = '<say>Yes.</say>'
+    expect(await say(heard)).not.toMatch(/Docs|Shop/u)
+    expect(judged).toHaveLength(1)
+    expect(seen.some((one) => /(?:Docs|Shop) (?:xong|lại|cao|do)/u.test(one))).toBe(false)
+  })
+  it('where nobody could say, only what is written as a name is asked for', async () => {
+    await four(); is = undefined
+    expect(await say('Bảo Rốp in lại tờ giá.')).toBe('Docs?')
+    await say('Không.')
+    expect(await say('Bảo rốp in lại tờ giá.')).not.toMatch(/^Docs\?/u)
+    expect(got()).toEqual([])
+  })
+  it('what sounds like no agent is asked of no model', async () => {
+    await four(); await say('Bảo con mèo xuống đi.')
+    expect(judged).toEqual([])
+  })
+})
+describe('in small letters, and split in two', () => {
+  it.each([['Nhờ do xem lại bảng màu.', 'Docs'], ['Kêu sót đóng cái hộp lại.', 'Shop'], ['Xót đang làm gì vậy?', 'Shop'], ['Bảo ga đờm hái cà chua đi.', 'Garden'], ['Ga đơn muốn hỏi gì?', undefined], ['Ga đơn cần thêm gì?', 'Garden'], ['Hỏi by Curry đổi bột chưa.', 'Bakery'], ['Bay Keri vừa nói gì?', 'Bakery']])('"%s" is asked for as %s', async (heard, name) => {
+    await four()
+    if (name) expect(await say(heard)).toBe(`${name}?`)
+    else expect(nearIn(all, heard)).toBeUndefined()
+    expect(got()).toEqual([])
+  })
+  it('a yes to that sends their words with the name in them', async () => {
+    await four(); await say('Bảo ga đờm hái cà chua đi.')
+    wrote = '<say></say>'; picks = ['Garden']; order = 'Hái cà chua đi.'; await say('Ừ.')
+    expect(got()).toEqual(['Garden']); expect(devices.sends[0]!.text).toContain('Bảo Garden hái cà chua đi.')
+  })
+  it('how sure the model has to be goes by how much of the name was heard', async () => {
+    await four()
+    const bar = (heard: string): number => barOf(nearIn(all, heard)!)
+    expect(bar('Kêu sót đóng cái hộp lại.')).toBeGreaterThan(bar('Bảo ga đờm hái cà chua đi.'))
+    expect(bar('Bảo ga đờm hái cà chua đi.')).toBeGreaterThan(bar('Bay Keri vừa nói gì?'))
+    expect(bar('Bảo Rốp in lại tờ giá.')).toBe(bar('Bay Keri vừa nói gì?'))
+  })
+  it('a name is held against as many parts as were heard', () => {
+    expect(heardAs('ga đơn', 'Garden')).toBeGreaterThan(0.8); expect(heardAs('gia đình', 'Garden')).toBeLessThan(0.72); expect(heardAs('ga', 'Garden')).toBeLessThan(0.72)
+    // Of two agents alone, neither a bakery.
+    expect(nearIn(all, 'Bay Keri vừa nói gì?')).toBeUndefined()
   })
 })

@@ -156,9 +156,9 @@ const MOST_JUDGED = 12
 /** While it is put together. */
 type Mutable<T> = { -readonly [K in keyof T]: T[K] }
 
-export function openTalk({ book, reader, decisions, notes, delivery, devices, session, report, ordinary, standing, log, now = Date.now, limits = LIMITS, trace: write = untraced, about = () => undefined, behind = () => ({ agents: 0, starting: false }), still = async () => true, isUrgent = () => false, isOut = () => false, checkOut = async () => isOut(), isCutOff = () => false, whom = async () => undefined, through = async () => undefined, aside = async () => undefined, reads, bears, isDone, ends, isWork, isQuietOver, claims, orders, called, ideas, isElsewhere = false, isTheirs, tryNow = () => {}, ended = () => {}, onLive = () => false, heardThere = () => false, modes = { get: () => 'ask', set: () => {} }, isMicHeld, watchMic = () => () => {} }: TalkOptions): Talk {
+export function openTalk({ book, reader, decisions, notes, delivery, devices, session, report, ordinary, standing, log, now = Date.now, limits = LIMITS, trace: write = untraced, about = () => undefined, behind = () => ({ agents: 0, starting: false }), still = async () => true, isUrgent = () => false, isOut = () => false, checkOut = async () => isOut(), isCutOff = () => false, whom = async () => undefined, through = async () => undefined, aside = async () => undefined, reads, bears, isDone, ends, isWork, isQuietOver, claims, orders, called, isMisheard, ideas, isElsewhere = false, isTheirs, tryNow = () => {}, ended = () => {}, onLive = () => false, heardThere = () => false, modes = { get: () => 'ask', set: () => {} }, isMicHeld, watchMic = () => () => {} }: TalkOptions): Talk {
   const talk = {
-    book, reader, decisions, notes, delivery, devices, session, report, standing, log, now, limits, write, about, behind, still, isUrgent, isOut, checkOut, isCutOff, whom, through, aside, reads, bears, isDone, ends, isQuietOver, claims, orders, called, ideas, isElsewhere, isTheirs, tryNow, ended, onLive, heardThere, modes,
+    book, reader, decisions, notes, delivery, devices, session, report, standing, log, now, limits, write, about, behind, still, isUrgent, isOut, checkOut, isCutOff, whom, through, aside, reads, bears, isDone, ends, isQuietOver, claims, orders, called, isMisheard, ideas, isElsewhere, isTheirs, tryNow, ended, onLive, heardThere, modes,
     endedAt: 0,
     isQuiet: (): boolean => !talk.current?.speaksUp && !talk.hushed?.isOver && (talk.pro?.quiet === true || (talk.hushed !== undefined && now() < talk.hushed.until)),
     toldTheirs: false,
@@ -784,6 +784,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   const asksNear = async (turn: Answering): Promise<boolean> => {
     const near = turn.forRoom ? undefined : nearIn(talk.reader.agents(), turn.heard)
     if (!near) return false
+    // "Đọc xong chưa?" is no question about Docs. Where nobody could say, only what is written as a name is one.
+    const is = await talk.isMisheard?.({ ...near, names: near.agents.map(talk.nameOf) }, turn.signal) ?? near.isWritten
+    if (!is || turn.signal.aborted) return false
     turn.code.push('a name that nobody has sounds like one of theirs: that one is asked for, and what they said is kept')
     await talk.finish(turn, `[curious] ${near.agents.map(talk.nameOf).join(talk.tongue === 'vi' ? ' hay ' : ' or ')}?`, { near })
     return true
@@ -798,11 +801,10 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const asked = isSince ? undefined : talk.onTable()
     let last = isSince || isGiven ? undefined : stood
     // "Ừ", to "Docs?": what they had said, with that name in it. Where people are about a bare yes is nobody's for sure, and it needs the name.
-    const meant = last?.near && !(talk.isAmong() && isYesOrNo(heard)) ? meantBy(last.near, talk.reader.agents(), whole ?? heard) : undefined, sameAs = meant === undefined ? nearIn(talk.reader.agents(), heard) : undefined
-    if (meant !== undefined || sameAs?.isSame) {
-      heard = withName(meant !== undefined ? last!.near! : sameAs!, talk.nameOf(meant ?? sameAs!.agents[0]!))
-      whole = unsure = undefined
-      if (meant !== undefined) last = undefined
+    const meant = last?.near && !(talk.isAmong() && isYesOrNo(heard)) ? meantBy(last.near, talk.reader.agents(), whole ?? heard) : undefined
+    if (meant !== undefined) {
+      heard = withName(last!.near!, talk.nameOf(meant))
+      whole = unsure = last = undefined
     }
     // A new order, or a question, leaves the one before it.
     const earlier = isOrder(heard) || isQuestion(heard) || isOwnAsk(whole ?? heard, talk.past.at(-1)) || isGiven ? undefined : unfinished()
