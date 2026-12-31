@@ -30,7 +30,7 @@ import { handles, type Mention, mentioned, NAMED, named, namedIn, whichOf } from
 import { stamp } from '../page.js'
 import { readRule, type Clarification } from '../rules.js'
 import { nearTo } from '../near.js'
-import { afterPutOff, asksOfItself, asksWhatsNew, busyUntil, enoughUntil, greetSaid, hasNoTime, isAtIt, isBackAgain, isGreeting, isOfItsVoice, isOfTheTalk, isWait, leadsWithYes, ofItselfSaid, quietSaid, saysItself, wantsIt, whenIn } from '../opening.js'
+import { afterPutOff, asksOfItself, asksWhatsNew, busyUntil, enoughUntil, greetSaid, hasNoTime, isAtIt, isBackAgain, isGreeting, isOfItsVoice, isOfTheTalk, isWait, leadsWithYes, ofItselfSaid, quietSaid, setsTime, saysItself, wantsIt, whenIn } from '../opening.js'
 import { couldDo } from '../could.js'
 import { inTime } from '../orders.js'
 import { isForMore, saysAllDo } from '../saidWhom.js'
@@ -349,10 +349,12 @@ export function openByCode(talk: Talking): ByCode {
     await talk.finish(turn, saysDone(turn.heard) && turn.sent.length ? knowsSaid(talk.nameOf(turn.sent[0]!.agent), talk.tongue) : SAID.leave[talk.tongue], { goesOn: true })
   }
 
+  /** They named that time themselves. "One moment" is none. */
+  const theirTime = ({ heard }: Answering, theirs: number | undefined): { isSet?: true } => (theirs !== undefined && setsTime(heard, talk.now()) ? { isSet: true } : {})
   /** Chief asks it again then, or before the time its agent has for it: that is said instead, where it is sooner. */
   const askThen = (turn: Answering, d: Decision, theirs: number | undefined, why: string, said: (until: number) => string): string => {
     const now = talk.now(), { until, due } = againAt(d, theirs, now, LATER_MS)
-    talk.decisions.close(d.id, 'later', { until: talk.iso(until) }, why)
+    talk.decisions.close(d.id, 'later', { until: talk.iso(until), ...(due === undefined && theirTime(turn, theirs)) }, why)
     return due === undefined ? said(until) : beforeIt(turn, d, theirs, until, due)
   }
   const beforeIt = (turn: Answering, d: Decision, theirs: number | undefined, until: number, due: number): string =>
@@ -360,7 +362,7 @@ export function openByCode(talk: Talking): ByCode {
   /** It is put off, for as long as they said or an hour, and stays before them: they may have it in a moment. */
   const takeTime = async (turn: Answering, d: Decision): Promise<void> => {
     const now = talk.now(), theirs = timeIn(turn.heard, now), { until, due } = againAt(d, theirs, now)
-    talk.decisions.close(d.id, 'later', { until: talk.iso(until) }, 'they want time for it')
+    talk.decisions.close(d.id, 'later', { until: talk.iso(until), ...(due === undefined && theirTime(turn, theirs)) }, 'they want time for it')
     await talk.finish(turn, due === undefined ? SAID.time[talk.tongue] : beforeIt(turn, d, theirs, until, due), { asks: d.id })
     talk.table = { id: d.id, at: now, kept: talk.before?.text ?? '' }
   }
@@ -988,7 +990,7 @@ export function openByCode(talk: Talking): ByCode {
             return did('the time before the deadline is unclear', () => talk.finish(turn, tongue === 'vi' ? 'Nhắc lúc mấy giờ?' : 'What time should I remind you?'))
           }
           if (d && at !== undefined) {
-            talk.decisions.close(d.id, 'later', { until: talk.iso(at) }, 'they asked for a reminder before the deadline')
+            talk.decisions.close(d.id, 'later', { until: talk.iso(at), isSet: true }, 'they asked for a reminder before the deadline')
             const clock = reminderClock(at)
             return did('they name how long before the deadline to ask again', () => talk.finish(turn, tongue === 'vi' ? `Sẽ nhắc lại lúc ${clock}.` : `I’ll remind you at ${clock}.`))
           }
@@ -1240,7 +1242,7 @@ export function openByCode(talk: Talking): ByCode {
       // "Just a moment" is for whatever stands before them (below), and "not yet" no moment.
       if (says === 'later' && (!isWait(heard) || /(?:^| )yet(?= |$)/u.test(plain(heard)))) {
         const now = talk.now(), until = seasonIn(heard, now) ?? enoughUntil(heard, now), isNamed = whenIn(heard, now) !== undefined || until - now > 2 * 60 * 60_000
-        talk.decisions.close(idea.id, 'later', { until: talk.iso(until) }, 'they want it another time')
+        talk.decisions.close(idea.id, 'later', { until: talk.iso(until), ...theirTime(turn, until) }, 'they want it another time')
         talk.table = undefined
         return did("Chief's own idea, and they want it another time: it is put off", () => talk.finish(turn, isNamed ? thenSaid(until, now, talk.tongue) : SAID.later[talk.tongue], { goesOn: true }))
       }

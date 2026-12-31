@@ -2057,30 +2057,38 @@ describe('Chief begins', () => {
       expect(last()).toMatch(/phone prices/i)
     })
 
-    /** They put it off, for ten minutes. */
-    const off = (topic: string): void => { decisions.close(waits(topic).id, 'later', { until: iso(-10 * MINUTE) }, 'they said when') }
-    it('a time that they set is kept there all the same, alone, and still waits at their first touch', async () => {
-      const left = iso(15 * MINUTE)
-      reader.goes({ there: false, since: left, lastWord: left, deskAt: left })
-      waits('Poster colours'); off('Phone prices'); talk.changed()
+    /** Put off for ten minutes: by the time they named, or by Chief's own. */
+    const off = (topic: string, isSet?: true): void => { decisions.close(waits(topic).id, 'later', { until: iso(-10 * MINUTE), ...(isSet && { isSet }) }, 'they want it later') }
+    const empty = (): string => { const left = iso(15 * MINUTE); reader.goes({ there: false, since: left, lastWord: left, deskAt: left }); return left }
+    it('a time that they set is kept there all the same: once, alone, and again at their next touch', async () => {
+      const left = empty()
+      waits('Poster colours'); off('Phone prices', true); talk.changed()
       await pass(9 * MINUTE)
       expect(devices.clips).toEqual([])
       await pass(2 * MINUTE)
       expect(devices.clips).toHaveLength(1)
       expect(last()).toMatch(/phone prices/i); expect(last()).not.toMatch(/poster/i)
       talk.line({ over: 'silence' })
-      await pass(30 * MINUTE)
+      await pass(5 * 60 * MINUTE)
       expect(devices.clips).toHaveLength(1)
       comes(left)
       await pass(2_100)
       expect(devices.clips).toHaveLength(2)
-      expect(last()).toMatch(/poster colours, and one more thing waits/i)
+      expect(last()).toMatch(/question about phone prices, and one more thing waits/i)
     })
-    it.each([['quiet', { pro: true, quiet: true }], ['locked', { locked: true }]])('nor is it said while it is %s', async (_, line) => {
-      const left = iso(15 * MINUTE)
-      reader.goes({ there: false, since: left, lastWord: left, deskAt: left }); talk.line(line as never)
+    it('and one that Chief set waits for them', async () => {
+      const left = empty()
       off('Phone prices'); talk.changed()
-      await pass(12 * MINUTE)
+      await pass(60 * MINUTE)
+      expect(devices.clips).toEqual([])
+      comes(left)
+      await pass(2_100)
+      expect(last()).toMatch(/phone prices/i)
+    })
+    it.each([['quiet', { pro: true, quiet: true }], ['locked', { locked: true }]])('nor is theirs said while it is %s', async (_, line) => {
+      empty(); talk.line(line as never)
+      off('Phone prices', true); talk.changed()
+      await pass(60 * MINUTE)
       expect(devices.clips).toEqual([])
     })
   })

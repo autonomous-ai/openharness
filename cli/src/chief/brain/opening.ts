@@ -8,7 +8,7 @@
  * What came of an order of theirs (report.ts) begins one too, under the same rules and together with what else came up. It is
  * news and asks for nothing: it is told once, and once more as they come back where nobody had answered.
  */
-import { beforeNo, doubts, hadEnough, isHum, isNo, isQuestion, isYes, letsItBe, ordersIt, plain, saysNot, type Tongue } from './heard.js'
+import { beforeNo, doubts, hadEnough, has, isHum, isNo, isQuestion, isYes, letsItBe, ordersIt, plain, saysNot, type Tongue } from './heard.js'
 import { COUNTS, SAID } from './speech.js'
 import { AT_DESK_MS } from '../listen/presence.js'
 import { timeIn } from './when.js'
@@ -120,7 +120,7 @@ export interface Opening {
   close(): void
 }
 
-export function openOpening({ waits, isUrgent, deadline = () => undefined, isNews = () => false, isLeave = () => false, isStill = () => true, isIdea = () => false, isWith = () => false, isWarning = () => false, toldOf = (id) => begun().raised.get(id), isFirst = () => false, isBack = () => false, reminder = () => undefined, around, begun, begin, held, isMicHeld = async () => false, now = Date.now }: {
+export function openOpening({ waits, isUrgent, deadline = () => undefined, isNews = () => false, isLeave = () => false, isStill = () => true, isIdea = () => false, isWith = () => false, isSet = () => false, isWarning = () => false, toldOf = (id) => begun().raised.get(id), isFirst = () => false, isBack = () => false, reminder = () => undefined, around, begun, begin, held, isMicHeld = async () => false, now = Date.now }: {
   /** What waits for them, the most pressing first. */
   waits: () => Waits[]
   isUrgent: (id: string) => boolean
@@ -148,6 +148,8 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
   isBack?: (id: string) => boolean
   /** The time of a promise, kept with the decision even once the row has returned. */
   reminder?: (id: string) => number | undefined
+  /** They named the time of it themselves. */
+  isSet?: (id: string) => boolean
   around: () => Around
   begun: () => Begun
   /** Says it, and tells for which of these. Undefined: it was not taken, and nothing was said. */
@@ -192,6 +194,8 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
     const at = reminder(id)
     return at !== undefined && at <= now() && (begun().raised.get(id)?.at ?? 0) < at
   }
+  /** The time that they set, and not one that Chief chose: said at an empty desk too. */
+  const kept = (id: string): boolean => isSet(id) && promised(id)
   const pressing = (id: string): boolean => promised(id) || (isWarning(id) ? deadline(id) === undefined || warning(id) <= now() : isUrgent(id) || warning(id) <= now())
   /** From when on Chief may begin with it. */
   const dueAt = (id: string): number => !returned && working.has(id) ? Math.max(working.get(id)!, due(id)) : due(id)
@@ -226,7 +230,7 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
     if (quiet) return { why: 'the Pro is set quiet' }
     if (locked) return { why: 'the computer is locked' }
     // A warning has its own clock. Who sits there and touches nothing can still hear it; at an empty desk it waits for them. A time that they set is kept: they were told that Chief would ask then.
-    if (!there && !ids.some((id) => promised(id) || (!isGone && isWarning(id)))) return { why: 'they are away' }
+    if (!there && !ids.some((id) => (isGone ? kept(id) : promised(id) || isWarning(id)))) return { why: 'they are away' }
     if (isTalking) return { why: 'they are talking' }
     if (onLive) return { why: 'they are at LIVE', until: at + BACK_MS }
     if (notYet !== undefined) return { why: 'they have never spoken with Chief: it says who it is first, and what it found once it has read their agents', until: notYet }
@@ -310,14 +314,15 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
     // Part 5: they see it there themselves. Leaving it is a prompt to another, or going: the next look is theirs.
     withIt = new Set(ready.filter((id) => isWith(id) && warning(id) > at && !raised(id)?.isTheirs && !isWarning(id) && !promised(id)))
     for (const id of withIt) held(id, 'they are talking with its agent: it waits until they leave it')
-    const priority = (id: string) => promised(id) || (isWarning(id) && dueAt(id) <= at) || (deadline(id) ?? Infinity) <= at + NOTICE_MS
+    // Said at its time, and nobody was there: it is the first they hear of.
+    const priority = (id: string) => promised(id) || (isSet(id) && raised(id)?.isMissed === true) || (isWarning(id) && dueAt(id) <= at) || (deadline(id) ?? Infinity) <= at + NOTICE_MS
     // A warning goes first. Otherwise lead with the answer that frees the most agents, preserving list order on ties.
     ready.sort((a, b) => Number(priority(b)) - Number(priority(a)) || frees.get(b)! - frees.get(a)!)
     ids.splice(0, ids.length, ...ready.filter((id) => !withIt.has(id)))
     // Nothing else goes to an empty desk with a time they set.
-    if (around().isGone && ids.some(promised)) {
-      for (const id of ids) if (!promised(id)) held(id, 'they are away')
-      ids.splice(0, ids.length, ...ids.filter(promised))
+    if (around().isGone && ids.some(kept)) {
+      for (const id of ids) if (!kept(id)) held(id, 'they are away')
+      ids.splice(0, ids.length, ...ids.filter(kept))
     }
     if (!returned?.finished && !ids.some((id) => dueAt(id) <= at)) return rest()
     const no = hold(ids)
@@ -705,6 +710,9 @@ export function whenIn(words: string, at: number): number | undefined {
   if (time === undefined || time <= at) return undefined
   return time - at <= MINUTE_MS ? at + (isWait(words) ? MOMENT_MS : FEW_MS) : time
 }
+const VAGUELY = has('in (?:just )?an? (?:bit|while|little|moment|minute|second|sec|few (?:minutes|mins|hours))|a bit later|later today|soon|(?:lát|chút|tí|xíu|vài phút|vài tiếng) nữa')
+/** They name the time themselves. "In a bit" is an hour because Chief says so. */
+export const setsTime = (words: string, at: number): boolean => !isWait(words) && whenIn(words, at) !== undefined && !VAGUELY.test(plain(words))
 const PUTS_OFF = only(NOT_NOW), HAS_NO_TIME = only(GREETS, YES_THEN, NO_TIME, WAIT, MINUTES, 'please|sorry|i m sorry|xin lỗi|but|nhé|nha|nè|ạ|đi|đã|em|vậy'), SAYS_NO_TIME = only(NO_TIME), NOT_NOW_THEN = only(GREETS, YES_THEN, NOT_NOW, WAIT, MINUTES, 'nhé|nha|nè|ạ|đi|đã|em|vậy')
 
 const HELLO = new RegExp(`^${led(['sounds', 'joins', 'okays'])}(?:${THERE}|(?:hi|hey|hello|hallo|yo|hiya|howdy|morning|good (?:morning|afternoon|evening|day)|chief|chào|xin chào|alo|a lô|allo|ơi|dạ)(?: (?:hi|hey|hello|chief|there|again|you|em|anh|chị|bạn|ơi|nhé|nha))*)$`, 'u')

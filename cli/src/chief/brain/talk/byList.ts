@@ -3,7 +3,7 @@ import { oneLine } from '../brief.js'
 import { isIdea } from '../check.js'
 import { asksAgain, asksElse, asksMore, isNo, letsItBe, shares } from '../heard.js'
 import { mentioned } from '../names.js'
-import { asksWhatSaid, asksWhichOnes, BUSY_MS, busyUntil, isBusy, isWait, opensIt, wantsIt, whenIn, whoseSaid } from '../opening.js'
+import { asksWhatSaid, asksWhichOnes, BUSY_MS, busyUntil, isBusy, isWait, opensIt, setsTime, wantsIt, whenIn, whoseSaid } from '../opening.js'
 import { laterSaid, moreWaits, offSaid, pick, restSaid, topicIn, whatWaits, whichTopicSaid } from '../picking.js'
 import { ownReport } from '../report.js'
 import { READS, wantsRead } from '../readOut.js'
@@ -124,7 +124,7 @@ export function openByList(talk: Talking): ByList {
     // Said back already, or each of them named: it is done. More at once are said back with how many.
     const { later, until } = got
     if (!rest && !opens && (got.rest || later.length > 3)) return did('they put off many: said back with how many', () => talk.finish(turn, got.rest ? restSaid(later.length, until, talk.now(), talk.tongue) : laterSaid(later, until, all, talk.now(), talk.tongue), { rest: { ids: later, until }, asks: asked?.id }))
-    for (const id of later) talk.decisions.close(id, 'later', { until: talk.iso(until) }, 'they said when')
+    for (const id of later) talk.decisions.close(id, 'later', { until: talk.iso(until), ...(setsTime(heard, talk.now()) && { isSet: true as const }) }, 'they said when')
     talk.queue = talk.queue.filter((id) => !later.includes(id))
     const isOff = asked !== undefined && later.includes(asked.id), said = offSaid(rest || opens ? [] : later, until, all, talk.now(), talk.tongue)
     if (isOff) talk.table = undefined

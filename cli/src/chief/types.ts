@@ -473,6 +473,8 @@ export interface Decision {
   tried?: true
   /** Put off: when it comes back, ISO. */
   until?: string
+  /** They named that time themselves ("remind me at eight"), and it is kept at an empty desk too. Not where Chief chose it, or moved it before the deadline. */
+  isSet?: true
   called?: string
   sent?: Array<{ agent: string; ok: boolean; held?: boolean; reason?: string }>
   outcome?: string
