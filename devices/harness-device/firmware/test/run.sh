@@ -203,7 +203,7 @@ python3 "$here/test_chief_sim.py" "$out/chief_sim"
 python3 "$here/../../../harness-pro/firmware/scripts/gen_live_art.py" --round --check
 cc -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}" -include "$here/../main/chief/chief_build.h" \
    -I "$here/../main/chief" -I "$here/../../../harness-pro/firmware/main/display" -I "$here/../../../harness-pro/firmware/main" \
-   -o "$out/test_round_key" "$here/test_round_key.c" "$out"/chief/*.o -lm
+   -o "$out/test_round_key" "$here/test_round_key.c" "$out"/chief/*.o "$out/pets.o" -lm
 "$out/test_round_key"
 python3 "$here/test_chief_names.py" "$out"/chief/*.o
 # Today's pictures and Needs you rows, alone and with that copy in the same program: they are the same.

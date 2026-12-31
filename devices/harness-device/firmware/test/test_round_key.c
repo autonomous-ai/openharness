@@ -8,7 +8,9 @@
 #include "pod/live_art.h"
 #include "pod/pod_draw.h"
 #include "pod/pod_key.h"
+#include "pod/pod_pet.h"
 #include "pod/round_light.h"
+#include "pod/round_pet.h"
 #include "pro_canvas.h"
 
 enum { G = HT_WIDTH, X = 158, Y = 158, CX = X + POD_KEY_W / 2, CY = Y + POD_KEY_H / 2, FACE = 71, RIM = 75 };
@@ -98,6 +100,25 @@ int main(void)
             const pod_key_t k = pod_key_read(&S, X, Y);
             CHECK(k.figure && !strcmp(k.figure, e + 1 < sizeof ENGINES / sizeof *ENGINES ? ENGINES[e] : ""));
             CHECK(k.works == works);
+        }
+    }
+
+    // Their own pets listen and send there, inside the face too, and take as many runs whatever they do.
+    for (int e = 0; e < 5; e++) for (int sends = 0; sends < 2; sends++) {
+        const char *pet = e < 4 ? ENGINES[e] : NULL;
+        uint32_t step = 66;
+        const uint32_t steps = pet ? pod_pet_steps(pet, sends ? POD_SCENE_SEND : POD_SCENE_LISTEN, &step) : 1;
+        CHECK(steps);
+        for (uint32_t n = 0; n < (sends ? steps : steps > 40 ? steps : 40); n++) {
+            begin();
+            pod_key(&S, X, Y, POD_KEY_UP, 0, 0);
+            const int count = S.count;
+            round_pet(&S, CX, Y + POD_KEY_FACE - 2, pet, !sends, 90000 + n * step, n * step);
+            CHECK(S.count == count + 10);
+            paint(one);
+            int changed = 0;
+            for (int i = 0; i < G * G; i++) if (one[i] != black[i]) { CHECK(within(i, FACE)); changed++; }
+            CHECK(pet ? changed > 1500 : !changed);
         }
     }
 

@@ -17,6 +17,7 @@
 #define POD_BOTTOM_Y 401      // as far down as the Pro's 620 of 720
 #define BAKE_ARENA_PX (64 * 1024)   // 128 KB of PSRAM, for the Pro's 720. Full, it starts over
 
+#define POD_PETS_DIAL 1       // the pets are today's dial's own (ui/habitat/pets.c): a second set would not fit
 #define POD_KEY_ROUND 1       // LIVE's keys: discs (pod_key.h), from this dial's own pod/live_art.h and pod/round_key.h
 
 // ---- names ---------------------------------------------------------------------------------------------------
@@ -46,8 +47,6 @@
 #define ht_needs_send chief_ht_needs_send
 #define ht_needs_tick chief_ht_needs_tick
 #define ht_needs_turn chief_ht_needs_turn
-#define ht_pet_count chief_ht_pet_count
-#define ht_pets chief_ht_pets
 #define ht_raster chief_ht_raster
 #define ht_rgb chief_ht_rgb
 #define ht_run_bounds chief_ht_run_bounds
