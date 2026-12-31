@@ -10,6 +10,7 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { describe, expect, it } from 'vitest'
 import { random } from '../src/testing/seeded.js'
+import { StoryMind } from './harness/chiefMind.js'
 import { ChiefWorld, REAL_CLAUDE } from './harness/chiefWorld.js'
 import { until } from './harness/daemon.js'
 
@@ -133,6 +134,7 @@ describe.skipIf(!REAL_CLAUDE)('LIVE on a walk', () => {
       if (last) await until('that key to be first', () => { const id = ids.get(last!)!; return pro.news.includes(id) || pro.order[pro.news.length] === id || null }, 4_000, 20).catch(() => { amiss(`${last} is what they last had to do with, and the keys are ${pro.order.map(nameOf).join(', ')}, ${pro.news.length} green`); last = undefined })
     }
     try {
+      world.relay.mind = new StoryMind().mind
       for (const name of AGENTS) ids.set(name, await world.agent(name))
       await world.plug()
       await until('both to know voice notes', () => pro.hasLines || null, 60_000, 20)
