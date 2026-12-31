@@ -1,9 +1,10 @@
-import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as fsAsync from 'node:fs/promises'
 import { mkdirSync, mkdtempSync, chmodSync, rmSync, symlinkSync, writeFileSync } from 'fs'
 import { homedir, tmpdir } from 'os'
-import { join } from 'path'
-import { listDir } from './fsBrowse.js'
+import { join, parse } from 'path'
+import { env } from '../config/env.js'
+import { listDir, listDrives } from './fsBrowse.js'
 
 vi.mock('node:fs/promises', async importOriginal => {
   const original = await importOriginal<typeof import('node:fs/promises')>()
@@ -117,4 +118,43 @@ describe('listDir', () => {
       expect(await listDir(join(root, 'restricted'))).toEqual({ error: 'PERMISSION_DENIED' })
     },
   )
+})
+
+describe('listDir, asked by the account\'s owner (`anywhere`)', () => {
+  const outside = mkdtempSync(join(tmpdir(), 'harness-fsbrowse-outside-'))
+  mkdirSync(join(outside, 'work'))
+  symlinkSync(outside, join(root, 'way-out'), 'junction')
+  // The fence is under test: the opt-out, set in the environment this runs in, would lift it.
+  const unrestricted = env.HARNESS_FS_BROWSE_UNRESTRICTED
+  beforeEach(() => { env.HARNESS_FS_BROWSE_UNRESTRICTED = undefined })
+  afterEach(() => { env.HARNESS_FS_BROWSE_UNRESTRICTED = unrestricted; vi.restoreAllMocks() })
+  afterAll(() => { rmSync(outside, { recursive: true, force: true }) })
+  const names = (listed: Awaited<ReturnType<typeof listDir>>): string[] | string => 'error' in listed ? listed.error : listed.entries.map(({ name }) => name)
+
+  it('lists a folder outside the home, and one a link in the home points to; nobody else is shown either', async () => {
+    expect(names(await listDir(outside, true))).toEqual(['work'])
+    expect(names(await listDir(join(root, 'way-out'), true))).toEqual(['work'])
+    expect(names(await listDir(outside))).toBe('FORBIDDEN')
+    expect(names(await listDir(join(root, 'way-out')))).toBe('FORBIDDEN')
+    // Above the home by `..`, as it is typed.
+    expect(names(await listDir(`${homedir()}/..`))).toBe('FORBIDDEN')
+    expect(names(await listDir(`${homedir()}/..`, true))).not.toBe('FORBIDDEN')
+  })
+
+  it('goes up to the top of the disk, and still opens in the home folder', async () => {
+    expect(await listDir(parse(outside).root, true)).toMatchObject({ path: parse(outside).root })
+    expect(await listDir('', true)).toMatchObject({ path: homedir() })
+  })
+
+  it('two who ask for one folder at once each get their own answer', async () => {
+    const [owner, other, again] = await Promise.all([listDir(outside, true), listDir(outside), listDir(outside, true)])
+    expect([owner, other, again].map(names)).toEqual([['work'], 'FORBIDDEN', ['work']])
+    const [first, second] = await Promise.all([listDir(outside), listDir(outside, true)])
+    expect([first, second].map(names)).toEqual(['FORBIDDEN', ['work']])
+  })
+
+  it.skipIf(process.platform === 'win32')('a computer with no drives has none to list', async () => {
+    expect(await listDrives()).toEqual({ error: 'INVALID_PATH' })
+    expect(await listDir('/', true)).not.toHaveProperty('drives')
+  })
 })

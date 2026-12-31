@@ -400,6 +400,23 @@ void main() {
       expect(find.text('app is already shared.'), findsOneWidget);
       expect(app.folderSets, hasLength(1));
 
+      // A whole drive, or the whole disk, is not a folder to share.
+      for (final drive in [r'D:\', '/']) {
+        picks.add(drive);
+        await tester.tap(add);
+        await tester.pumpAndSettle();
+        expect(
+          find.text('A whole drive can’t be shared. Choose a folder in it.'),
+          findsOneWidget,
+        );
+        expect(app.folderSets, hasLength(1));
+        // The next one that can be is taken, and the words are gone.
+        picks.add('/Users/dee/code/app');
+        await tester.tap(add);
+        await tester.pumpAndSettle();
+        expect(find.textContaining('A whole drive'), findsNothing);
+      }
+
       // Can edit, from the folder's access menu.
       await tester.tap(
         find.byKey(

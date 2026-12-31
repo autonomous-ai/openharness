@@ -5,8 +5,7 @@ import { deepgramLiveUrl } from './deepgramListen.js'
 
 vi.mock('../config/env.js', () => ({ env: { DEEPGRAM_API_KEY: 'dg-key' } }))
 
-// Customer audio must never train Deepgram's models: every request opts out of its Model Improvement Program. And the words a
-// request says to expect are a person's own: none stands in Deepgram's usage records.
+// Customer audio must never train Deepgram's models: every request opts out of its Model Improvement Program.
 const urls: string[] = []
 
 beforeEach(() => {
@@ -28,7 +27,7 @@ describe('every Deepgram request', () => {
     expect(urls).toHaveLength(1)
     expect(urls[0]).toMatch(/^https:\/\/api\.deepgram\.com\/v1\/listen\?/)
     expect(query(urls[0])).toEqual({
-      model: 'nova-2', language: 'vi', punctuate: 'true', smart_format: 'false', mip_opt_out: 'true', redact_usage: 'true',
+      model: 'nova-2', language: 'vi', punctuate: 'true', smart_format: 'false', mip_opt_out: 'true',
     })
   })
 
@@ -38,7 +37,7 @@ describe('every Deepgram request', () => {
     expect(urls[0]).toMatch(/^https:\/\/api\.deepgram\.com\/v1\/listen\?/)
     expect(query(urls[0])).toEqual({
       model: 'nova-3', language: 'fr', punctuate: 'true', smart_format: 'false',
-      encoding: 'linear16', sample_rate: '8000', channels: '1', mip_opt_out: 'true', redact_usage: 'true',
+      encoding: 'linear16', sample_rate: '8000', channels: '1', mip_opt_out: 'true',
     })
   })
 
@@ -48,8 +47,15 @@ describe('every Deepgram request', () => {
     expect(url).toMatch(/^wss:\/\/api\.deepgram\.com\/v1\/listen\?/)
     expect(query(url)).toEqual({
       model: 'nova-3', language: 'vi', encoding: 'linear16', sample_rate: '16000', channels: '1',
-      interim_results: 'true', punctuate: 'true', smart_format: 'false', endpointing: '300', mip_opt_out: 'true', redact_usage: 'true',
+      interim_results: 'true', punctuate: 'true', smart_format: 'false', endpointing: '300', mip_opt_out: 'true',
     })
     expect(url).not.toContain('dg-key')
+  })
+
+  // The words a stream names are a person's own.
+  it('asks for redacted usage records on a stream that names words, and is the very same request on any other', () => {
+    const plain = 'wss://api.deepgram.com/v1/listen?model=nova-3&language=vi&encoding=linear16&sample_rate=16000&channels=1&interim_results=true&punctuate=true&smart_format=false&endpointing=300&mip_opt_out=true'
+    expect(deepgramLiveUrl({ lang: 'vi', sr: 16000 })).toBe(plain)
+    expect(deepgramLiveUrl({ lang: 'vi', sr: 16000, terms: true })).toBe(`${plain}&redact_usage=true`)
   })
 })

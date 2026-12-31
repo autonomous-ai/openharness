@@ -494,7 +494,9 @@ class MachineSharingFormState extends State<MachineSharingForm> {
         ? typed.substring(0, typed.length - 1)
         : typed;
     String? problem;
-    if (!isAbsoluteGuestPath(path)) {
+    if (RegExp(r'^(?:[A-Za-z]:[/\\]?|[/\\])$').hasMatch(typed)) {
+      problem = 'A whole drive can’t be shared. Choose a folder in it.';
+    } else if (!isAbsoluteGuestPath(path)) {
       problem =
           'Enter the folder’s full path on $_name, like /Users/you/project or C:\\Users\\you\\project.';
     } else if (_folders.any((folder) => folder.path == path)) {
