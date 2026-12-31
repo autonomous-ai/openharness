@@ -39752,6 +39752,19 @@ describe('what finds the agents outside Harness, while Chief listens here (servi
     expect(all.rows().map(({ text }) => text)).not.toContain('Trust this folder?')
   })
 
+  it('on Linux, where neither cmux nor Herdr Core runs, the others start once too, and go on as a dial comes and goes', async () => {
+    const all = await computer({ orca })
+    await all.turned(true)
+    void all.plug()
+    await settle()
+    all.pull()
+    await settle()
+    expect([all.starts(), all.stops()]).toEqual([['claude-app', 'herdr', 'muse', 'opencode'], 0])
+    const { scans } = readers
+    await vi.advanceTimersByTimeAsync(OPEN_SCAN_MS)
+    expect(readers.scans).toBe(scans + 1)
+  })
+
   it('an app installed since Chief listens is found as a dial comes, and one that was there starts no second time', async () => {
     rmSync(OPENCODE, { recursive: true })
     rmSync(dirname(OPENCODE), { recursive: true })

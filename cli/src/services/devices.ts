@@ -4285,16 +4285,15 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // Before the dial's look, so a hooked copy of a listed thread is named as the app names it; setPaneNames tells only a
   // change. No thread is placed at the app's pane: a terminal thread's tap stays its terminal's.
   const nameThreads = (): void => part.call('codex-app', () => {
-    if (codexAppSource) observed!.setPaneNames('codex', areAppsChiefs() ? new Map() : codexAppSource.paneNames(), new Map())
+    observed!.setPaneNames('codex', areAppsChiefs() ? new Map() : codexAppSource!.paneNames(), new Map())
   })
   codexAppSource?.onChange(nameThreads)
   codexAppSource?.onChange(() => part.call('dial', outsideTurn))
   ctermSleeping?.onChange(() => part.call('dial', outsideTurn))
   // Before the dial's look, so a hooked copy of a listed chat is named as Orca names it; setPaneNames tells only a change.
   const nameChats = (): void => part.call('orca-chat', () => {
-    if (!orcaChats) return
     const isHidden = areAppsChiefs()
-    observed!.setPaneNames(ORCA_CHAT_ADAPTER, isHidden ? new Map() : orcaChats.paneNames(), isHidden ? new Map() : orcaChats.placed())
+    observed!.setPaneNames(ORCA_CHAT_ADAPTER, isHidden ? new Map() : orcaChats!.paneNames(), isHidden ? new Map() : orcaChats!.placed())
   })
   orcaChats?.onChange(nameChats)
   // The chats' places in Orca's ring follow Orca's list (rankOrca, below).
@@ -4630,7 +4629,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   }
   // After each change of either: setPaneNames tells only a change, so the two never loop. The source stopping drops its
   // rows, and with them every place.
-  const placeCmux = (): void => part.call('cmux', () => { if (observed && cmuxSource) placeInCmux(observed, cmuxSource) })
+  const placeCmux = (): void => part.call('cmux', () => { if (cmuxSource) placeInCmux(observed!, cmuxSource) })
   if (cmuxSource) {
     observed!.onChange(placeCmux)
     cmuxSource.onChange(placeCmux)
@@ -5313,9 +5312,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     return source.start()
   }
   /** The apps' own sources, for a dial attached here, for Chief, or for both: one that runs already goes on, and each app's
-   *  presence is read again. */
+   *  presence is read again. Called only with the observed agents, with which these sources are. */
   const readApps = (isOn: boolean): Promise<void> => {
-    if (!observed || !opencode || !claudeAppSource || !codexAppSource || !orcaChats) return Promise.resolve()
     // Only with Herdr installed, read at each start as herdr's is: with none, no folder is watched for hc's socket.
     const hcRead = hcSource ? partEnd('herdr-app', () => isOn && herdrApp.binary() ? hcSource.start() : hcSource.stop()) : undefined
     // Only with cmux installed, read at each start as Herdr's is: with none, no folder is watched for its stores, and a
@@ -5328,18 +5326,18 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     }) : undefined
     // With what is under way: the dial may come a moment after Chief listens.
     cmuxListing = isOn ? Promise.all([cmuxListing, cmuxListed]).then(() => {}) : undefined
-    const opencodeRead = partEnd('opencode', () => isOn ? startOn(opencode, opencodeFolders.some((folder) => existsSync(folder))) : opencode.stop())
+    const opencodeRead = partEnd('opencode', () => isOn ? startOn(opencode!, opencodeFolders.some((folder) => existsSync(folder))) : opencode!.stop())
     const claudeRead = partEnd('claude-app', () => isOn
-      ? startOn(claudeAppSource, claudeAppRoots.some(({ watch }) => watch.some((folder) => existsSync(folder)))) : claudeAppSource.stop())
+      ? startOn(claudeAppSource!, claudeAppRoots.some(({ watch }) => watch.some((folder) => existsSync(folder)))) : claudeAppSource!.stop())
     // Only with the ChatGPT app installed, looked for at each start as cmux is: a computer with Codex CLI alone gets
     // no ChatGPT page of threads a tap cannot open. A look that lands after the dial and Chief went, or after a newer
     // look began, starts nothing.
     const codexRead = partEnd('codex-app', () => {
       const look = ++codexAppLooks
-      if (!isOn) return codexAppSource.stop()
+      if (!isOn) return codexAppSource!.stop()
       return chatGptInstalled().then((found) => {
         if (look !== codexAppLooks) return
-        return found ? startOn(codexAppSource, existsSync(codexAppHome)) : codexAppSource.stop()
+        return found ? startOn(codexAppSource!, existsSync(codexAppHome)) : codexAppSource!.stop()
       })
     })
     // Its one read is done as it starts, so the greeting waits for nothing more.
@@ -5348,7 +5346,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // may ask once again under the next dial.
     part.call('orca-chat', () => {
       chatsAsked = new Set()
-      return isOn ? readChats(orcaChats) : orcaChats.stop()
+      return isOn ? readChats(orcaChats!) : orcaChats!.stop()
     })
     const reads = [hcRead, cmuxListed, opencodeRead, claudeRead, codexRead]
     appsRead = Promise.all(isOn ? [appsRead, ...reads] : reads).then(() => {})
