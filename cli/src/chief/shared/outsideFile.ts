@@ -4,7 +4,7 @@
  * What they stand at goes the other way in statesFile.ts. A path is in this file and goes no further.
  */
 import { createHash } from 'node:crypto'
-import { statSync } from 'node:fs'
+import { readFileSync, statSync } from 'node:fs'
 import { uptime } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { PROCESS_ENGINES, type ProcessEngine } from '../../engines/types.js'
@@ -135,6 +135,7 @@ export function keepOutside({ folder, log }: { folder: string; log: Log }): Outs
   const path = join(folder, OUTSIDE_FILE), before = savedIn(path)
   /** Which file is there: another after every write, by whomever. */
   const placeNow = (): string => { try { const { ino, mtimeNs, size } = statSync(path, { bigint: true }); return `${ino} ${mtimeNs} ${size}` } catch { return '' } }
+  const isThere = (content: string): boolean => { try { return readFileSync(path, 'utf8') === content } catch { return false } }
   let at = before?.at ?? 0, rows: readonly OutsideRow[] | undefined, written: string | undefined, place = '', writtenAt = -Infinity
   let stop: (() => void) | undefined, timer: NodeJS.Timeout | undefined, running: Promise<void> | undefined, isDue = false, isOver = false, hasFailed = false
   /** How many rows it could not hold, each number told of once. */
@@ -148,14 +149,17 @@ export function keepOutside({ folder, log }: { folder: string; log: Log }): Outs
     const text = JSON.stringify(whole)
     if (text === written) return true
     writtenAt = performance.now()
+    const content = JSON.stringify({ at: new Date(at).toISOString(), rows: whole })
     try {
-      await atomicWriteFileAsync(path, JSON.stringify({ at: new Date(at).toISOString(), rows: whole }), 'cache')
-      written = text
-      place = placeNow()
+      await atomicWriteFileAsync(path, content, 'cache')
       hasFailed = false
       // From here on, not before: a folder without the file takes a second to be watched, and what went in that time nobody would see.
       if (!isOver) stop ??= watchReplaced(path, AGAIN_MS, look)
-      return true
+      place = placeNow()
+      // Another may be there already, before this one was looked at: that was taken for ours, and stayed for good.
+      const isOurs = isThere(content)
+      written = isOurs ? text : undefined
+      return isOurs
     } catch (error) {
       if (!hasFailed) log(`[chief] the agents outside Harness were not written down, and are tried again · ${errorKind(error)}`)
       hasFailed = true
