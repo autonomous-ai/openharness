@@ -63,6 +63,12 @@ void fw_confirm_boot(bool link_started)
     const esp_partition_t *run = esp_ota_get_running_partition();
     esp_ota_img_states_t st;
     if (!run || esp_ota_get_state_partition(run, &st) != ESP_OK) return;
+#ifdef DEVICE_LIGHT_TRIAL
+    // A trial is never kept: it runs until the dial is unplugged or starts again, and then the image before it is back.
+    // Any state but 1 (pending) says that this bootloader does not do that.
+    ESP_LOGW(TAG, "trial image not confirmed, state %d: the next start is the image before it", (int)st);
+    return;
+#endif
     if (st != ESP_OTA_IMG_PENDING_VERIFY) return;   // not a fresh install — nothing to confirm or roll back
 
     if (!link_started) {
