@@ -855,3 +855,43 @@ describe('an option that says only what is done has its thing from the question'
     expect(back('Delete the blurred photos?', 'Delete the blurred photos?', 'Yes, delete', 'en')).toBe('Should I ask Lamp to delete the blurred photos?')
   })
 })
+
+describe('a payment is read back with its sum, and to whom it goes where that was said', () => {
+  const back = (spoken: string, option: string, heard?: string, question = spoken): string => {
+    const isVi = / (?:nhé|không)\?$/u.test(spoken)
+    return wholeSaid('Lamp', { d: { question, spoken, options: [option, isVi ? 'Chưa' : 'Not yet'], yes: 0, no: 1 } as never, option: 0, heard: heard ?? (isVi ? 'Ừ.' : 'Yes.') }, isVi ? 'vi' : 'en')
+  }
+  // "Bảo Mực đóng cọc, đúng không?" said nothing of the 200 euro (2027-01-01).
+  it.each([
+    ['Đóng tiền cọc phòng 200 euro nhé?', 'Đóng cọc', 'Bảo Lamp đóng tiền cọc phòng 200 euro, đúng không?'],
+    ['Đóng tiền cọc phòng 200 euro nhé?', 'Có, đóng cọc', 'Bảo Lamp đóng tiền cọc phòng 200 euro, đúng không?'],
+    ['Pay the room deposit of 200 euros?', 'Pay the deposit', 'Should I ask Lamp to pay the room deposit of 200 euros?'],
+    ['Khách sạn Biển cần cọc 200 euro. Đóng cọc nhé?', 'Đóng cọc', 'Khách sạn Biển cần cọc 200 euro. Bảo Lamp đóng cọc, đúng không?'],
+    ['Hóa đơn in là 80 đô. Trả nhé?', 'Trả hóa đơn', 'Hóa đơn in là 80 đô. Bảo Lamp trả hóa đơn, đúng không?'],
+    ['Hóa đơn in là 80 đô. Thanh toán nhé?', 'Thanh toán', 'Hóa đơn in là 80 đô. Bảo Lamp thanh toán, đúng không?'],
+    ['The printer sent a bill of 80 dollars. Settle it?', 'Settle the bill', 'The printer sent a bill of 80 dollars. Should I ask Lamp to settle the bill?'],
+    ['The printer sent a bill of 80 dollars. Pay it?', 'Pay the bill', 'The printer sent a bill of 80 dollars. Should I ask Lamp to pay the bill?'],
+    ['The printer wants €80. Pay it?', 'Pay the printer', 'The printer wants €80. Should I ask Lamp to pay the printer?'],
+    ['The larger plan is 30 dollars a month. Buy it?', 'Buy the larger plan', 'The larger plan is 30 dollars a month. Should I ask Lamp to buy the larger plan?'],
+    // Its own name at the head says who pays, and not who gets it: the sum alone is enough.
+    ['Lamp can pay the two open bills now, 80 and 200 dollars. Pay them?', 'Pay the two open bills.', 'Should I ask Lamp to pay the two open bills, 80 and 200 dollars?'],
+    ['Lamp giữ được phòng, cọc 200 euro cho khách sạn Biển. Đóng cọc nhé?', 'Đóng cọc', 'Bảo Lamp đóng cọc, 200 euro cho khách sạn Biển, đúng không?'],
+  ])('"%s" "%s"', (spoken, option, said) => {
+    expect(back(spoken, option)).toBe(said)
+    const short = spoken.split(/(?<=[.!?])\s+/u).at(-1)!
+    expect(back(spoken, option, undefined, short)).toBe(said)
+  })
+  it('it is said once, and a sum of their own or of the option stands alone', () => {
+    expect(back('Pay the 200 euro deposit?', 'Pay 100 euros first')).toBe('Should I ask Lamp to pay 100 euros first?')
+    expect(back('The printer sent a bill of 80 dollars. Settle it?', 'Yes').match(/80 dollars/gu)).toHaveLength(1)
+    expect(back('The printer sent a bill of 80 dollars. Pay it?', 'Pay the bill', 'Yes, but only 40 dollars.')).not.toContain('80 dollars')
+  })
+  it('a second act or a condition of the question is not read back as if it went along', () => {
+    expect(back('Đóng tiền cọc phòng 200 euro rồi đăng bài nhé?', 'Đóng cọc')).toBe('Đóng tiền cọc phòng 200 euro rồi đăng bài: bảo Lamp đóng cọc, đúng không?')
+    expect(back('Pay the 200 euro deposit and publish the page?', 'Pay the deposit')).toBe('Pay the 200 euro deposit and publish the page: should I ask Lamp to pay the deposit?')
+  })
+  it('and what is no payment has no sum behind it', () => {
+    expect(back('The ad for the 200 euro bike is written. Publish it?', 'Publish the ad')).toBe('Should I ask Lamp to publish the ad?')
+    expect(back('Đã có 200 dòng trùng. Xóa nhé?', 'Xóa dòng trùng')).toBe('Bảo Lamp xóa dòng trùng, đúng không?')
+  })
+})

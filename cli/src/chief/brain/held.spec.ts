@@ -322,7 +322,7 @@ describe('what Chief asks back is what their yes is to', () => {
   it.each(['Should I tell Shop?', 'Shall I ask them?', ''])('where nothing is left of what the model says ("%s"), the question that waits is put again, and a yes is to that', async (says) => {
     await ask(...BILLS); reply = says
     expect(await say('Yes, ask Shop as well.')).toMatch(/Pay them\?$/); expect(sent()).toEqual([]); reply = 'I see.'
-    expect(await say('Yes.')).toBe('Should I ask Docs to pay the two open bills?')
+    expect(await say('Yes.')).toBe('Should I ask Docs to pay the two open bills, 80 and 200 dollars?')
     await say('Yes.'); expect(sent()).toEqual([expect.stringMatching(/^Pay the two open bills/)])
   })
   it.each([
