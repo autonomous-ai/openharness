@@ -691,7 +691,8 @@ export function openByCode(talk: Talking): ByCode {
   const waitsForWork = (words: string): boolean => /(?:^| )(?:first|until|till|cho xong|xong đã|xong hãy)(?= |$)/u.test(plain(words)) && !/(?:^| )(?:i|me|my|we|us|our|anh|chị|tôi|mình|tao|remind|nhắc)(?= |$)/u.test(plain(words))
     && !isQuestion(words) && !isWait(words) && !hasNoTime(words) && !asksLater(words) && !wantsTime(words, { options: [], spoken: '' }) && timeIn(words, talk.now()) === undefined
   const answered = async (turn: Answering, did: (line: string, doing: () => Promise<unknown>) => Promise<true>, isOver: (over: 'elsewhere' | 'changed') => Promise<true>): Promise<boolean | undefined> => {
-    if (turn.read?.of === turn.heard) return undefined
+    // "No?" may ask: the reader took it for the no, and it went. It is asked back below, as "Circles?" is.
+    if (turn.read?.of === turn.heard || (endsAsking(turn.heard) && isYesOrNo(unasked(turn.heard)) && !asksByNo(turn.heard))) return undefined
     const it = talk.isOut() ? undefined : talk.putTo(turn)
     if (!it) return undefined
     // "Kêu tụi nó …", to what Chief offered for one of them, had gone to that one alone (2026-12-31). It is an order of its own.

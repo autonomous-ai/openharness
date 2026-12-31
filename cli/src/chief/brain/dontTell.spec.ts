@@ -173,6 +173,19 @@ describe('where the reader of answers was late to an offer', () => {
     expect(sent().length).toBe(goes)
   })
 })
+describe('a yes or a no that ends as a question', () => {
+  it.each([['No?', 1, 'No.', 'No, wait'], ['Yes?', 0, 'Yes.', 'Yes, open it'], ['Okay?', 0, 'Yes.', 'Yes, open it'], ['Nope?', 1, 'No.', 'No, wait']] as const)('"%s" is asked back, whatever the reader makes of it, and goes once it is said', async (words, is, then, goes) => {
+    const question = 'Open the sale tonight?', options = ['Yes, open it', 'No, wait']
+    const d = decisions.add({ kind: 'ship', agent: attic.id, message: reader.write(attic, 'agent', question).n, question, options, facts: [], spoken: question, pick: 0, why: '', isPrivate: false } as Parameters<Decisions['add']>[0])
+    const from = devices.clips.length
+    talk.line({ touch: 'next', decision: d.id }); await devices.until(() => devices.clips.length > from)
+    reading = { options: options.map((_, at) => (at === is ? 1 : 0)), ways }; settles = () => 'send'
+    const said = await say(words)
+    expect([said, sent(), isOpen(d)]).toEqual([expect.stringMatching(/\?$/), [], true])
+    await say(then)
+    expect(sent().join()).toContain(goes)
+  })
+})
 describe('a wait of the thing itself', () => {
   it.each([['send', 1], ['open', 0]] as const)('read as wanting time, and by the judge as %s', async (how, goes) => {
     const d = await ask()
