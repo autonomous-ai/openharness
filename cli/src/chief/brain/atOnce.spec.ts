@@ -126,7 +126,8 @@ describe('thinking aloud', () => {
   it.each(['else', 'later'] as const)('the model makes a guess of it, and the reader takes it for none (%s): no guess is asked, and no yes sends one', async (way) => {
     await ask('Keep the old shelf plan for the attic?', 'Keep the old shelf plan for the attic.', "Don't keep the old shelf plan for the attic.")
     takes = way; reply = 'Sounds like a no, then. Shall I tell Docs to drop the old shelf plan?'
-    expect(await say('The attic. Who even goes up to the attic.')).not.toMatch(/\?/)
+    // That it was not made out may be said (silence.ts), and no guess of it.
+    expect(await say('The attic. Who even goes up to the attic.')).not.toMatch(/shelf plan|Docs/)
     takes = undefined; reply = 'I see.'
     await say('Hm, the attic.')
     expect(sent()).toEqual([])

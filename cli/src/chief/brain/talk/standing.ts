@@ -56,6 +56,7 @@ export function openStanding(talk: Talking): Standing {
     if (breaksOff(heard) && (offer || crowd || stands.second || d || asksHalf(before)) && !turn.forRoom && !turn.isWhose) {
       const isAsked = asksHalf(before)
       turn.code.push(isAsked ? 'they broke off once more: it is let be, and nothing goes' : 'they broke off: they are asked for all of it, and no yes sends anything')
+      if (isAsked) turn.wantsNone = true
       await talk.finish(turn, isAsked ? '' : halfHeard(heard.replace(TRAILS, ''), talk.tongue), { ...(d && !isIdea(d) && { asks: d.id }) })
       return true
     }

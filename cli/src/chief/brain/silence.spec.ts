@@ -41,34 +41,41 @@ const opens = async (more: Partial<Decision> = {}): Promise<void> => {
 
 describe('the four of 2026-12-31', () => {
   it('1: they ask to hear what is private, and its name was heard wrongly', async () => {
-    await wasMany(); await opens({ private: true } as Partial<Decision>); gives = `<say>[calm] ${QUESTION}</say>`
+    await wasMany(); await opens({ isPrivate: true }); gives = `<say>[calm] ${QUESTION}</say>`
     expect(devices.clips.at(-1)?.text).toContain('Want to hear it?')
     expect(await say("Read mebakary's question.")).toContain('a fish or a crab?')
   })
   it("1 again, in English: a yes, and the name heard wrongly behind it", async () => {
-    await wasMany(); await opens({ private: true } as Partial<Decision>); gives = `<say>[calm] Bakery asks whether the sign should show a fish or a crab.</say>`
+    await wasMany(); await opens({ isPrivate: true }); gives = `<say>[calm] Bakery asks whether the sign should show a fish or a crab.</say>`
     expect(await say("Yes. Read Mishak's question.")).toContain('a fish or a crab?')
     expect(devices.sends).toEqual([])
   })
   it('a choice, said to one that they have not heard: they are asked whether they want to hear them first, and nothing goes', async () => {
-    await wasMany(); await opens({ private: true } as Partial<Decision>); gives = `<say>[calm] ${QUESTION}</say>`
+    await wasMany(); await opens({ isPrivate: true }); gives = `<say>[calm] ${QUESTION}</say>`
     expect(await say('Bakery. Go with the second option.')).toBe('Want to hear the two options first?')
     expect(devices.sends).toEqual([])
     expect(await say('Yes, read them.')).toContain('a fish or a crab?')
     expect(devices.sends).toEqual([])
   })
   it.each(['Go ahead, read it to me.', 'Read it to me.', 'Yes, read it out.', 'Yeah, let me hear it.'])('who asks for it right behind the offer hears it, with no second offer and no name: "%s"', async (words) => {
-    await wasMany(); await opens({ private: true } as Partial<Decision>)
+    await wasMany(); await opens({ isPrivate: true })
     expect(await say(words)).toContain('a fish or a crab?')
     expect(devices.sends).toEqual([])
   })
   it.each(['What does Bakery need from me?', "Read me Bakery's question.", 'What does Bakery want?'])('who asks what an agent wants of them hears it, with no second offer: "%s"', async (words) => {
-    await wasMany(); await opens({ private: true } as Partial<Decision>); talk.line({ over: 'silence' }); await pass(1_000); talk.line({ touch: 'talk' }); await pass(100)
+    await wasMany(); await opens({ isPrivate: true }); talk.line({ over: 'silence' }); await pass(1_000); talk.line({ touch: 'talk' }); await pass(100)
     expect(await say(words)).toContain('a fish or a crab?')
     expect(devices.sends).toEqual([])
   })
+  it.each(['No, do not read it.', 'Read it to Garden.', "Don't read that one.", 'Can you close the window?', 'Is that the one for George?', 'Đừng đọc.'])('and nobody else does: "%s"', async (words) => {
+    await wasMany(); await opens({ isPrivate: true }); odds = -1; gives = `<say>[calm] ${QUESTION}</say>`
+    expect(devices.clips.at(-1)?.text).toContain('Want to hear it?')
+    const heard = await say(words)
+    expect(heard).not.toContain('a fish or a crab?')
+    expect(devices.sends).toEqual([])
+  })
   it('"What needs me?" names nobody: what is private is only offered', async () => {
-    await wasMany(); await opens({ private: true } as Partial<Decision>); talk.line({ over: 'silence' }); await pass(1_000); talk.line({ touch: 'talk' }); await pass(100)
+    await wasMany(); await opens({ isPrivate: true }); talk.line({ over: 'silence' }); await pass(1_000); talk.line({ touch: 'talk' }); await pass(100)
     expect(await say('What needs me?')).toBe('Bakery has a question for you. Want to hear it?')
   })
   it('2: the judge takes what they say into "Good time?" for the room\'s', async () => {
@@ -85,6 +92,20 @@ describe('the four of 2026-12-31', () => {
     expect(await say('What time does George have for opening now.')).not.toBe('')
     expect(devices.sends).toEqual([])
   })
+  it('who is far off, and by the sound of it does not speak to it, gets no word', async () => {
+    gives = '<say>[calm] Garden is still at work on the map.</say>'
+    const asks = async (id: string, loud: number): Promise<void> => { talk.line({ heard: { id, text: 'How is Garden doing?', ms: 2_000, loud } }); await pass(8_000) }
+    // Who had it before spoke lower than who has it now.
+    talk.line({ touch: 'talk' }); await pass(100)
+    for (const id of ['low1', 'low2', 'low3']) await asks(id, -36)
+    talk.line({ over: 'silence' }); await pass(120_000)
+    talk.line({ touch: 'talk' }); await pass(100); await asks('near', -25)
+    odds = -1; gives = '<say></say>'
+    const from = devices.clips.length
+    talk.line({ heard: { id: 'far', text: 'Did you bring the ladder?', ms: 2_000, loud: -36, speechless: true } }); await pass(8_000)
+    expect(devices.clips.slice(from).map((one) => one.text).filter(Boolean)).toEqual([])
+    expect(devices.sends).toEqual([])
+  })
   it('where the judge is sure that it is the room\'s, it is, and the reason is written', async () => {
     await wasMany(); await opens(); odds = -2.5
     expect(await say('Can we take the early train then?')).toBe('')
@@ -94,7 +115,7 @@ describe('the four of 2026-12-31', () => {
 
 /** What stands before their words. Every one of them leaves an open talk, with nobody else heard in it. */
 const STANDS: Record<string, () => Promise<void>> = {
-  'a private one that was offered': async () => { await opens({ private: true } as Partial<Decision>) },
+  'a private one that was offered': async () => { await opens({ isPrivate: true }) },
   '"Got a minute?"': async () => { await opens() },
   'the question itself': async () => { await opens(); await say('Yes.') },
   'what it has just answered': async () => { talk.line({ touch: 'talk' }); await pass(100); gives = '<say>[calm] Garden is still at work on the map.</say>'; await say('How is Garden doing?') },
@@ -147,7 +168,10 @@ describe.each(Object.keys(STANDS))('right behind %s, nothing they say meets sile
     if (isMany) await wasMany()
     await STANDS[stands]!(); set()
     const sent = devices.sends.length
-    expect(await say(words)).not.toBe('')
+    const heard = await say(words)
+    expect(heard).not.toBe('')
+    // Where others are about, what is private is heard by who asks for it, and by no other way out of silence.
+    if (isMany && stands === 'a private one that was offered' && !/question/.test(words)) expect(heard).not.toContain('a fish or a crab')
     if (odds !== 4) expect(devices.sends.length).toBe(sent)
   })
 })
