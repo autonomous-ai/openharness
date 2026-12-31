@@ -18,7 +18,7 @@ import { isAsking } from './standing.js'
 import type { Marked } from '../offerMark.js'
 import { asksNow, asTold, yesSaid, yesTo, yesWords } from '../ownOffer.js'
 import { lastingOf } from '../lasting.js'
-import { blindSaid, hasAll, isMore as saysMore, keyOf, limitsIt, limitToIdea, namesSaid, sureSaid, wholeSaid, type Second } from '../second.js'
+import { behindAnswer, blindSaid, hasAll, isMore as saysMore, keyOf, limitsIt, limitToIdea, namesSaid, sureSaid, wholeSaid, type Second } from '../second.js'
 import { SessionFailed } from '../session.js'
 import { asksEither, askSaid, asksSaid, backSaid, bareOption, bothSaid, crowdSaid, few, hasThemDo, heardSaid, MOST_LETTERS, MOST_WHOLE, needlessSaid, notSentSaid, offerSaid, offersToAsk, optionsSaid, passesOn, questionsIn, SAID, sayable, sentences, takesYes, tellAsked, tellSaid, whatSaid } from '../speech.js'
 import { unsaidOfIdea } from '../unsaid.js'
@@ -275,7 +275,7 @@ export function openAsksBack(talk: Talking): AsksBack {
     const isMore = option_ !== undefined && !idea && act === undefined && read(isVi ? 'Có' : 'Yes', option_) !== back, option = isMore ? undefined : idea ? option_ ?? idea.yes ?? 0 : option_
     const text = blind ? blindSaid(namesSaid(blind.who.map(talk.nameOf), talk.tongue), who, !blind.isAll ? undefined : option === undefined ? words_ : bareOption(d!.options[option]!), back, talk.tongue) : back
     // "No, then let it wait" is read back as "wait with it, then let it wait": that goes, without its no.
-    const words = isMore && !isYes(yesOrNoIn(words_) ?? '') && !hasAll(text, words_) && hasAll(text, afterYes(words_)) ? afterYes(words_) : words_, key = isMore ? keyOf(agents, words, decision) : key_
+    const words = isMore && !isYes(yesOrNoIn(words_) ?? '') && !hasAll(text, words_) && hasAll(text, behindAnswer(words_)) ? behindAnswer(words_) : words_, key = isMore ? keyOf(agents, words, decision) : key_
     const whole = plain(text) === plain(turn.before) ? askWhole(turn, d) : undefined
     if (whole) return whole
     // What Chief took for them stays as it is until then (talk/tooks.ts).

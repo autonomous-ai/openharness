@@ -1776,7 +1776,9 @@ export function openByCode(talk: Talking): ByCode {
     // "The docs one, use topics": none of its options, and the answer all the same, as they said the one, or its topic. By its
     // agent's name alone it goes only where it is about that very question; else they are asked.
     // What two ask together, and is for the one they name, is for the delivery to share out: said back without the name it had gone to both.
-    const one_ = saidOfOne(heard, asked), one = one_?.d.also?.length ? undefined : one_, reads = one && readsAsAnswer(one.words, '')
+    const one_ = saidOfOne(heard, asked), one = one_?.d.also?.length ? undefined : one_, read_ = one && readsAsAnswer(one.words, '')
+    // To a question that they have not heard only what says outright what they want is an answer.
+    const reads = read_ === 'maybe' && turn.stands.opens?.includes(one!.d.id) && optionOf(one!.d.options, one!.words) === undefined ? undefined : read_
     if (one && (one.isIt ? reads !== undefined : reads === 'plain')) {
       if (!shaky && one.isIt) {
         const own = await talk.delivery.decide(turn, { decision: one.d.id, words: heard })

@@ -631,6 +631,8 @@ export function openByModel(talk: Talking): ByModel {
         if (!did()) {
           // Of an order they would never hear that it did not go, behind the answer to their question.
           if (verdict && hasBoth && !reply.text.trimEnd().endsWith('?')) reply.text = ''
+          // "So Shop starts at nine." to "Shop starts at eight, I mean nine." only gives their order back, and sounds as if it was done.
+          if (verdict) reply.text = sentences(reply.text).filter((one) => one.endsWith('?') || !echoes(one, heard)).join(' ')
           // "Docs says the total is wrong.": the reader finds no order in it, so nothing is there that did not go.
           const isOnlyTold = verdict === false && isNamed && isStated && !isOwnWish && !isSo && !turn.words
           // "Shop asks whether the sign should say eight." is of a question that waits: they hear that itself, in its own words.
@@ -639,6 +641,12 @@ export function openByModel(talk: Talking): ByModel {
             code.push(`what it said of "${toldOf.topic ?? toldOf.question}" was taken out: the question itself is read out`)
             turn.spoken = true
             return await talk.bring([toldOf], SAID.settled[talk.tongue], { answers: turn.id, from: turn.step, heard })
+          }
+          // What they told behind "Got a minute?" is no order that did not go: what Chief came for comes.
+          if (!reply.text && !isSo && !verdict && !turn.words && !did() && turn.stands.opens && isStated && !isOrder(heard) && !wishesForWork(heard) && !reply.mark) {
+            code.push('they only told something, and wanted nothing sent: what Chief came for is read out')
+            turn.spoken = true
+            return await talk.bring(talk.openOf(turn.stands.opens), SAID.settled[talk.tongue], { answers: turn.id, from: turn.step, heard })
           }
           const wants = wantsRead(heard, talk.reader.agents(), false)
           if (!reply.text && !isSo && !turn.words && wants) {

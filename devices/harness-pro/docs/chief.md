@@ -198,7 +198,7 @@ that is whole: until then the door gives on none of it, and tells the talk only 
 Whether something was sent, is on its way, did not arrive or was taken back is said by code, from the delivery's own state at that
 moment (`sendingSaid` in `speech.ts`, with `toldSaid` and `notSentSaid` for the words themselves), and never by the model: such a
 sentence of its own is left out, wherever in it that stands: “Done, I've passed that on.” The talk's model reads each before it is heard (`claims.ts`),
-and what an agent did itself, asks or waits for stays. Where nothing else is left, Chief asks who should be told, and what. The table is `sending.spec.ts`.
+and what an agent did itself, asks or waits for stays. That one stops or does otherwise from now on is such a sentence too, and so is what only gives their unsent order back. Where nothing else is left, Chief asks who should be told, and what. The table is `sending.spec.ts`.
 
 - **By a no nothing goes.** "No.", "Don't.", "Later.", "Not yet.", "Thôi.", "Để sau." right after a sending: they hear where that stands ("Shop has
   it."), and no agent hears of it. One that waits behind a question of its agent is taken back, and then that is said. Nobody can tell: that is said. It did
@@ -1084,6 +1084,8 @@ Chief to devices:
   say is to that. What is private is offered first, as ever. Where they say it another way and nothing true is left of what the model told of it, the question itself is read
   out too; with none open they hear “I have no open question from Shop.” To an answer to what Chief itself has just asked it is not silent: what it makes nothing of
   it asks back about, in one short question. Only words for somebody else in the room get none.
+- **A remark is no answer** (`saidOfIt` in `brain/heard.ts`): "Shop is the one with the signs." tells of it, and nothing goes. Behind "Got a minute?" the question is read
+  out then. Before they have heard it only what says outright what they want of what it named is an answer: “The sign one, use nine.”
 - **A room of many** (`openRoom` in `brain/toWhom.ts`): where others were heard twice within eight hours, in the last seven days, whoever stands beside the person is as
   loud as they are, and no loudness tells the two apart, nor what the person says to a colleague. There the model is asked of
   everything but a call by name, the first words after a touch with nobody in between, and a bare yes or no while
@@ -1779,7 +1781,7 @@ has it until a release.
   Docs: stop, but only on Friday?" To an agent's own question it goes whole where it was said in one breath, and is asked back behind a full
   stop, which the recognizer writes for a pause, and "if", "when", "after" and "without" right behind the yes are limits too.
   Where the limit breaks off ("Yes. When shop" of "when Shop is done", "Yes, but only") or says nothing, they are asked for it: "I only heard: when shop. Could you say the
-  whole message again?", "But what?". A yes to that sends nothing, and the question is put again (`isHalfLimit` in `second.ts`). What cannot be taken back is read back with whatever stands beside the yes, in one breath or not (`second.ts`).
+  whole message again?", "But what?". A yes to that sends nothing, and the question is put again (`isHalfLimit` in `second.ts`). A "no" that belongs to its words stays with them, in what is read back and in what goes: "No more steps", "không thêm nữa" (`behindAnswer`). What cannot be taken back is read back with whatever stands beside the yes, in one breath or not (`second.ts`).
   The time of each word is not known here.
 
 What it is worth is measured by `backend/src/heardRight.ts`: a folder of recordings with an office under them, each heard twice,

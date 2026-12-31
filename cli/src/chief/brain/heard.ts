@@ -890,6 +890,8 @@ export function saidOf(words: string, names: string[]): string {
 const AS_ONE = '(?:one|thing|question|decision|page|part|agent)', OF = '(?:for|on|about|with|as for|về|cho|còn|với)', A_THE = '(?:the|my|that|cái|con|vụ|bên|việc)'
 const IT_FIRST = new RegExp(`^\\s*(?:(?:and|ok|okay|so|then|now)[,\\s]+)*(${OF}\\s+)?((?:${A_THE}\\s+)?[^,:;.!?]{1,40}?)(?:(\\s+${AS_ONE})\\s*[,:;–-]?|\\s*[,:;–-])\\s+(\\S.*)$`, 'iu')
 const IT_LAST = new RegExp(`^(.*\\S)[,\\s]+(?:for|cho)\\s+((?:${A_THE}\\s+)?[^,:;.!?]{1,40}?)(\\s+${AS_ONE})?\\s*[.!]*$`, 'iu')
+/** "Shop is the one with the signs." tells of it, and is nothing that they want. */
+const TELLS_OF_IT = /^(?:@|it|that|this|he|she|they|these|those|we|i|there|nó|đó|đây|họ) (?:s|is|isn t|was|wasn t|are|re|were|has|had|have|did|does|made|makes|always|never|là|đã|đang|vẫn|từng|có|lúc nào cũng|luôn)(?= |$)/u
 /** What stands between a verb and its thing. */
 const ITS_THING = /^(?:the|that|this|those|these|my|your|his|her|our|their|cái|con|chiếc|mấy)$/u
 /** The verb at [at] is for a thing that nobody had asked about: "hold that door", right after "Send it now, or hold it?", went to the agent
@@ -921,7 +923,9 @@ export function saidOfIt(words: string, { topic, agent, asks }: { topic: string;
     if (!own.length || !own.every((word) => names.has(word) || topics.has(word)) || !/\p{L}/u.test(rest)) return undefined
     return { words: rest.trim(), isIt: isOne || isAbout(rest, asks) }
   }
-  const first = IT_FIRST.exec(said), last = IT_LAST.exec(said)
+  const first = IT_FIRST.exec(said), last = IT_LAST.exec(said), name = plain(agent), tells = (part: string): boolean => { const its = plain(part); return TELLS_OF_IT.test(name && its.startsWith(`${name} `) ? `@${its.slice(name.length)}` : its) }
+  // "It is the docs one, use topics" says what they want behind that, and "Shop is the one with the signs" nothing.
+  if (last ? tells(last[1]!) : plain(said).startsWith(`${name} `) && tells(said)) return undefined
   const isOne = (thing: string | undefined): boolean => thing !== undefined && !/agent/i.test(thing)
   return (first && of(first[2]!, isOne(first[3]), first[4]!)) ?? (last && of(last[2]!, isOne(last[3]), last[1]!)) ?? undefined
 }
