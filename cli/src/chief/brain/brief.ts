@@ -285,6 +285,9 @@ export const oneLine = (text: string, most: number): string => {
 /** An agent's words on one line, as Talk's model of others may be given them (outward.ts). */
 const itsLine = (text: string, most: number): string => outward(text, { most, asks: asksIn(text), flat: true })
 
+/** "What is Shop still waiting for?", "What does Shop need from me?" */
+const WAITS_FOR = /^(?:(?:and|so|ok|okay) )*what (?:is|s|are|does|do|else (?:is|does)) (?!(?:you|we|i|they) )(?:\S+ ){1,4}?(?:wait(?:ing)? (?:for|on)|need(?:ing)?|want(?:ing)?)(?: from me)?(?: (?:now|still))?$/u
+
 /** What came after the page: a model of others reads no code, and a few sentences of a message (outward.ts); in its room, as each part. */
 function sinceText({ news, unread }: Since, nameOf: (id: string) => string): string {
   const who = (m: ChiefMessage, agent: ChiefAgent): string => (m.from === 'person' ? 'they wrote to it' : m.from === 'agent' ? nameOf(agent.id) : 'another agent or a program')
@@ -535,6 +538,8 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
           + (isPast ? '' : 'Answer from it at once, with no tool: from the newest that tells it, as an older one may be over. Only where none of it tells what they ask, and nothing else you were given does, look further.\n')
           + (asksReason(turn.heard) ? 'They ask why. What was written that speaks for it or against it is the answer, also where nobody calls it the reason: say that. Only where nothing of the kind was written has nobody said why.\n' : '')
       }
+      // Of two that one agent waited for only the first was told, 2 times of 15 (2027-01-01).
+      if (WAITS_FOR.test(plain(turn.heard))) text += 'They ask what it waits for: where that is more than one thing, your sentence names each of them, with what there is to choose from.\n'
       // What was written stands before the model from the turn before: it is not found anew for this one.
       if (asksHow(turn.heard) && !turn.before.includes('?')) text += 'They ask how that was done, what you told them last, and not how it stands now: say what was done for it, in the words that were written. Only where nothing of the kind was written has nobody said how.\n'
       if (isPast) text += 'They ask of days that are over, and the page has no more of those: call look_back once, with the words that matter and the days they mean. Say the day with what you tell, and nothing of it as if it were so now.\n'
