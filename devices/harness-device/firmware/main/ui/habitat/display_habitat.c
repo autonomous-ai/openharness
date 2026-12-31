@@ -352,6 +352,11 @@ static uint32_t chief_pass(bool on, bool whole)
     const uint32_t began = now_ms();
     const int64_t began_us = esp_timer_get_time();
     display_lock();
+    if (!habitat_chief_shown()) {   // he went since the render task asked, and his room may be gone
+        display_unlock();
+        atomic_store(&force_frame, true);   // nothing was drawn: whichever face is next comes whole
+        return 1;
+    }
     if (!on) {   // nothing of it is drawn: the wake asks for the whole
         const uint32_t next = chief_face_dark();
         display_unlock();
