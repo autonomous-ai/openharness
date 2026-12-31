@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import type { PageMarks } from '../shared/book.js'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -654,7 +654,9 @@ describe('what two of three looks would bring', () => {
         it.answer(1, 'nine', call)
         await it.turn(5)
         if (minute > 5) { await think!.close(); continue }
-        expect(it.made[1]).toMatchObject({ agent: 'pay', spoken: second.spoken })
+        // Of two prices both are named: a no to "Go with nine?" does not say twelve.
+        expect(it.made[1]).toMatchObject({ agent: 'pay', spoken: second === theirs ? expect.stringMatching(/nine or twelve dollars\?$/) : second.spoken })
+        expect(it.made[1]!.yes).toBe(second === theirs ? undefined : second.yes)
         await think!.close()
       }
     })
@@ -800,11 +802,13 @@ describe('what two of three looks would bring', () => {
     expect(it_.made[0]!.spoken).not.toMatch(/teal|amber/i)
     expect(it_.made[0]).not.toHaveProperty('yes')
     expect(it_.steps.flatMap(({ code = [] }) => code).join(' ')).toContain('were of two matters at once')
+    // What was left out is seen by whoever watches.
+    expect(it_.steps.flatMap(({ code = [] }) => code).join(' ')).toContain('"Amber, gull"')
   })
   describe('that looks like one they settled', () => {
     const KEY = { question: 'Give the shop its key?', options: ['Yes, here it is', 'No, later'], spoken: 'The shop needs its key. Give it now?', topic: 'Shop key', yes: 0, no: 1, kind: 'access' as const }
     const first: Answer = { ...yes, ...KEY, facts: [] }, second: Answer = { ...first, question: 'Give the shop another key, for the tests?', spoken: 'The key was refused all afternoon. Get another one?' }
-    const NEW = { new: 'for the tests', spoken: 'You gave the shop its key. This is a second one, for the tests. Give it one more?', topic: 'Second key, for tests', what_for: 'The tests cannot run without one of their own.', yes: 0, no: 1 }
+    const NEW = { new: 'for the tests', spoken: 'The shop needs a second key, for the tests. Give it one more?', topic: 'Second key, for tests', what_for: 'The tests cannot run without one of their own.', yes: 0, no: 1 }
     const settled = async (unlike: () => string | Promise<string>, { looks = [second, second, second], answer = 'Here it is', ...more }: { looks?: Answer[]; answer?: string } & Partial<ThinkOptions> = {}) => {
       const it = open(kept({ shop: [[-9, 'person', 'Build it'], [0, 'agent', 'I need the key for the shop. Can you give it to me?'], [2, 'person', 'Here it is'], [3, 'agent', 'The key works, the shop is open.'], [60, 'agent', 'I need a second key, for the tests: they cannot use the one of the shop. Can you give me one?']] }), {
         looks: (text) => (text.includes('second key') ? looks : text.includes('Can you give it to me') && !text.includes('works') ? [first, first, first] : three(0)), unlike, ...more,
@@ -2491,6 +2495,21 @@ describe('by itself', () => {
     await vi.advanceTimersByTimeAsync(50)
     expect(third.looked.flatMap(agents).sort()).toEqual(['lead', 'shop'])
     expect(think!.behind()).toMatchObject({ agents: 0 })
+  })
+
+  it('makes one matter of looks that an earlier Chief kept with the options of two', async () => {
+    vi.useFakeTimers({ now: START + MINUTE })
+    const asks = 'The map waits for teal or amber. Which bird goes on the badge, the heron or the gull?', of = kept({ shop: [[-30, 'person', 'Draft the badge'], [0, 'agent', asks]] }), never = () => new Promise<string>(() => {})
+    const two: Answer = { ...yes, kind: 'design', question: 'Badge: heron or gull?', topic: 'Harbour badge bird', options: ['Teal, heron', 'Teal, gull'], spoken: 'The badge has room for one bird. Heron on it?', pick: 0, pick_why: '', yes: 0, facts: [] }
+    open(of, { ...live, folder, reader: clock(of, Date.now()).reader, looks: () => [two, two, two], check: never, answer: never })
+    await vi.advanceTimersByTimeAsync(3_000)
+    await think!.close()
+    const file = join(folder, 'looks.json'), had = JSON.parse(readFileSync(file, 'utf8')) as Record<string, Array<{ answers: Answer[] }>>
+    writeFileSync(file, JSON.stringify({ ...had, shop: had.shop!.map((one) => ({ ...one, answers: [two, two, two] })) }))
+    const second = open(of, { ...live, folder, reader: clock(of, Date.now()).reader, looks: () => [two, two, two], answer: never })
+    await vi.advanceTimersByTimeAsync(50)
+    expect(second.looked).toEqual([])
+    expect(second.made).toMatchObject([{ agent: 'shop', options: ['Heron', 'Gull'] }])
   })
 
   it('holds against such looks what came in the very moment they are taken over', async () => {

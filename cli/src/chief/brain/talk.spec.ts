@@ -2083,10 +2083,13 @@ describe('it begins to speak with its first sentence', () => {
     await devices.until(() => devices.pieces.at(-1)?.text === 'Docs has finished the first page.')
     expect(talk.turn()?.isPlain).toBe(true)
     goOn()
-    // They heard it right before: it is not said again (2026-12-31).
+    // The question they have heard is not read again behind it. A "yes" is to what they have just heard, and sends nothing until they ask for that question.
     expect((await devices.says()).text).toBe('Docs has finished the first page.')
     await answered()
-    expect((await say('yes, open it')).text).toMatch(WENT)
+    hear('yes'); await settle(); await answered()
+    expect([devices.sends.length, decisions.get(beta.id)!.how]).toEqual([0, undefined])
+    expect((await say('What waits?')).text).toMatch(/Open it to the testers tonight\?$/)
+    expect((await say('yes')).text).toMatch(WENT)
     expect(decisions.get(beta.id)).toMatchObject({ how: 'said', call: 0 })
   })
 
@@ -2482,7 +2485,7 @@ describe('it begins to speak with its first sentence', () => {
     const from = devices.pieces.length
     mind = () => 'All 31 passed. Open it tonight?'
     await say('how many checks did it pass')
-    expect(devices.pieces.slice(from).map(({ text, more }) => [text, more === true])).toEqual([['All 31 passed.', true], ['Open it tonight?', false]])
+    expect(devices.pieces.slice(from).map(({ text, more }) => [text, more === true])).toEqual([['All 31 passed.', true], ['', false]])
     expect((await say('yes')).text).toMatch(WENT)
     expect(decisions.get(d.id)).toMatchObject({ call: 0 })
   })

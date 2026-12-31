@@ -132,9 +132,10 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    While something of theirs is talked over, nothing of another agent's stands on the end of an answer or an order, however urgent it is (`isDone` in `brain/talk/says.ts`): what
    Chief came for comes once they decided what they were asked, take note of what they heard, thank for it, or ask what waits; and where they fall silent instead, in a talk of its own, ten minutes
    after Chief last began one at the earliest, or a minute after this one where it is urgent. An order that did not go is asked about first. What has a time, and was not heard by the end of the talk however that ended, comes again within the hour, and at its last useful moment at the latest (`isUnput` in `brain/opening.ts`).
-   That holds for an answer said as the model wrote it, with nothing left to add at its end; for "How fast do you answer?" behind "Got a minute?", which is not asked again; and for "Nothing sent.", behind which
-   what they had been asked comes again only where nothing else was spoken of since. And for the model: a sentence it adds of what another agent wants, which they had not asked about, is dropped as it is said
-   (`withoutOthers` in `brain/talk/says.ts`), unless they ask of everybody, or of whatever is open. What stands behind such a sentence goes with it ("Want to hear it?"), and of "It comes at noon, and Bakery needs your pick." the first half stays. That
+   That holds for an answer said as the model wrote it, with nothing left to add at its end; for "How fast do you answer?" behind "Got a minute?", which is not asked again; and for "Nothing sent.", also with a name
+   ("Cancel that request to Shop."). **Inside a talk an answer is the end.** A question that they have heard waits, and is not read again: not behind an order they call off, nor behind what they ask of it, and Chief does not say again what it would take
+   ("Circles leave less room for names.", with no "Circle or square? I'd say circle."). Their next words are still its answer where that was about it. It is read again where they ask for it, do not know what it is about, or its time is nearly up; where the order they called off was their answer to it; and behind what they asked with a yes, which has not been taken ("Yes, but is it tested?"). And for the model: a sentence it adds of what another agent wants, which they had not asked about, is dropped as it is said
+   (`withoutOthers` in `brain/talk/says.ts`), unless they ask of everybody, or of whatever is open. What stands behind such a sentence goes with it ("Want to hear it?", "I'd say the bird list."), and of "It comes at noon, and Bakery needs your pick." the first half stays. That
    an agent waits for another one, or that Chief offers to ask it, is no such sentence.
    Only that an agent goes against their own word comes behind the first answer. "And the other one?" is then of what was spoken of (`isOfAnswer` in `brain/talk/byList.ts`).
    What is being talked of is known in one place (`matterOf` in `brain/matter.ts`): whose it is, and which question of theirs, with a card or without one, from their words and what
@@ -1039,8 +1040,9 @@ Chief to devices:
   that knows what "it" is: the one that waits for an answer, or that has just got something of theirs. "Yes, ask Numbers." is a yes to
   "Shall I ask Numbers?". What is asked with "that" or "it" ("Who changed that deadline?") is asked of nobody but the agents just spoken of, and no other is offered (`isBesideIt`, `brain/talk/asksBack.ts`).
 - **"I settled that already"** (`brain/letgo.ts`) closes a question at once, and its agent is told that it is settled, where "we do not
-  need that" tells it that it is not needed. Where the question looks like one they did settle, what is different about this one is
-  said once more first: "That was another one. This is a second one, for the tests. Get it?" That others did something ("they opened
+  need that" tells it that it is not needed. Where the question looks like one they did settle, it is named by what is
+  different: "The shop needs a second key, for its tests. Get it?" What they settled is told only where it changes this one ("A new key stops the first one. Make it anyway?"), and a choice of two stays a choice: "Heron, or gull?", never "Heron on it?" (`brain/unlike.ts`).
+  **A card is one matter** (`brain/oneMatter.ts`): where a look made its options of two ("Teal, heron", "Teal, gull", …), those of the one its agent asks about stay, so that no yes answers another. A bundle that the agent offers as one ("red with white, or green with blue?") stays whole. That others did something ("they opened
   the beta") closes nothing, nor does "nobody did it"; "she told him yesterday" may be of anything, so the second reader is asked.
 - **One question and one agent at a time**: a question that they ask for is read once, in its own words and with no advice; what another
   agent asks comes with that agent first ("Garden asks: …"). What was just sent is told by its words, also where the agent's name was heard

@@ -229,6 +229,88 @@ describe('nothing of another agent stands behind an answer, whoever would put it
     expect(heard).not.toMatch(NONE)
     expect(decisions.open()).toHaveLength(1)
   })
+  // Round after round the question that they had heard stood behind "Nothing sent." once more (2026-12-31).
+  const CALLED_OFF = [['Tell Site to delete the old picnic draft.', 'Delete the old picnic draft.', 'Actually, no need.'], ['Tell Site to pay the printer\'s invoice.', 'Pay the printer\'s invoice.', 'Don\'t send that to Site.'], ['Tell Site to publish the tulip newsletter.', 'Publish the tulip newsletter.', 'Cancel that request to Site.'], ['Tell Site to delete the old picnic draft.', 'Delete the old picnic draft.', 'No.'], ['Bảo Site xoá bản nháp cũ.', 'Xoá bản nháp cũ.', 'Thôi khỏi.']] as const
+  it.each(CALLED_OFF.flatMap((one) => [[...one, 0], [...one, 1]] as const))('an order that is read back is called off: the question they have heard is not read again: "%s" (%s) "%s", %i turns behind it', async (words, message, off, between) => {
+    await comes()
+    expect(await say('Yes.')).toContain('a fish or a crab?')
+    if (between) await say(...TURNS[0])
+    tells = message
+    expect(await say(words)).toMatch(/\?$/)
+    const heard = await say(off)
+    expect(devices.sends).toHaveLength(0)
+    expect(heard).toMatch(/Nothing sent|Okay|Chưa gửi|Được/)
+    expect(heard).not.toMatch(NONE)
+    expect(decisions.open()).toHaveLength(1)
+    // It waits on, and they hear it as they ask.
+    expect(await say(words.startsWith('Bảo') ? 'Đọc lại câu hỏi của Bakery đi.' : 'What does Bakery want?')).toMatch(/fish.*crab/)
+  })
+  // "What's the downside of circles?" was answered, and the question that they had just heard was read once more, with what Chief would take (2026-12-31).
+  it.each(["What's the downside of a fish?", 'Who asked for that sign?', 'Tell me more about it.', 'Is the fish harder to paint?'].flatMap((words) => ['', ' Fish or crab?', ' Should it show a fish or a crab?', ' So, a fish or a crab? I would take the fish.'].map((more) => [words, more] as const)))('they ask more of a question they have heard: the answer is the end, and their next words are still its answer: "%s" (the model adds "%s")', async (words, more) => {
+    await comes()
+    expect(await say('Yes.')).toContain('a fish or a crab?')
+    const heard = await say(words, `[calm] The paint has to dry for a day.${more}`)
+    expect(heard).toMatch(/dry for a day\.$/)
+    expect(heard).not.toContain('?')
+    expect(decisions.open()).toHaveLength(1)
+    await say('A crab.')
+    expect(devices.sends).toMatchObject([{ text: expect.stringMatching(/crab/i) }])
+  })
+  it.each(['Sorry, which two?', 'What was that about the sign?', 'What was it you wanted to know?', 'What am I choosing between?', 'What is there to choose?', 'Chọn giữa gì với gì?'])('they ask what there is to choose: it is read again: "%s"', async (words) => {
+    await comes()
+    await say('Yes.')
+    expect(await say(words, '[calm] It is about the sign for the market. A fish or a crab?')).toMatch(/fish or a crab\?/)
+  })
+  it.each([
+    ['A fish or a crab? The crab needs two days more.', 'The crab needs two days more.'], ['A fish or a crab? The fish is my pick.', ''], ['A fish or a crab? My pick would be the fish.', ''],
+    ['A fish or a crab? Or should it show a fish and a crab on two boards?', 'Or should it show a fish and a crab on two boards?'], ['Do you mean the fish or the crab?', 'Do you mean the fish or the crab?'],
+    ['Which one, the fish or the crab?', ''], ['So which should it be, the fish or the crab?', ''],
+  ])('of what stands behind the answer the question goes, and what Chief would take, and nothing else: "%s"', async (more, stays) => {
+    await comes()
+    await say('Yes.')
+    expect(await say('How long does the fish take to dry?', `[calm] The paint dries in a day. ${more}`)).toBe(['The paint dries in a day.', stays].filter(Boolean).join(' '))
+  })
+  it('what they ask of something else goes to the agent of the question only with their yes', async () => {
+    its.write(bakery, 'agent', `The door of the stall does not open well. ${QUESTION}`)
+    decisions.add({ kind: 'design', agent: bakery.id, message: 1, question: QUESTION, options: ['A fish', 'A crab'], facts: [], spoken: QUESTION, pick: 0, why: 'x', yes: 0, topic: 'market sign' })
+    talk.changed(); await pass(25_000)
+    await say('Yes.')
+    await say('When does the fair open?', '[calm] I have not seen anything on that.')
+    expect(devices.sends).toHaveLength(0)
+  })
+  it('they do not know what it is about: it is told, and they are asked', async () => {
+    await comes()
+    await say('Yes.')
+    expect(await say('What is this about?', '[calm] Bakery paints the sign for the market. Should it show a fish or a crab?')).toMatch(/fish or a crab\?/)
+  })
+  it('called off by the name of another agent it is not that order: that one stays before them', async () => {
+    tells = 'Delete the old picnic draft.'
+    await say('Tell Site to delete the old picnic draft.')
+    expect(await say("Don't send that to Garden.")).not.toMatch(/^Nothing sent\.$/)
+    expect(devices.sends).toHaveLength(0)
+  })
+  it.each(['Stop Site.', 'Leave it to Site.', 'Leave that to Site.', "It doesn't matter to Site.", 'Để đó cho Site.', 'Dừng Site lại.', "Don't cancel that request to Site."])('words with its name that call no message off are no such no: "%s"', async (words) => {
+    tells = 'Delete the old picnic draft.'
+    expect(await say('Tell Site to delete the old picnic draft.')).toMatch(/\?$/)
+    expect(await say(words, '[calm] Let me see.')).not.toMatch(/Nothing sent|Chưa gửi gì/)
+    expect(devices.sends).toHaveLength(0)
+  })
+  it.each(["Don't send that to Site yet.", 'Stop that message to Site.', 'Skip that for Site.', 'Đừng gửi tin đó cho Site.'])('and these are: "%s"', async (words) => {
+    tells = 'Delete the old picnic draft.'
+    await say('Tell Site to delete the old picnic draft.')
+    expect(await say(words)).toMatch(/Nothing sent|Chưa gửi/)
+    expect(devices.sends).toHaveLength(0)
+  })
+  // "What time did Docs put on the invitation?" "Noon, as you asked. garden asks: The rose page background is pale. ... Tide chart or bird list? I'd say bird list." (2026-12-31)
+  it.each([
+    ['What time did Site put on the invitation?', 'Noon, as you asked.'], ['What did those two suggest?', 'Site would take the blue one, and Garden the green one.'],
+  ].flatMap(([words, answer]) => ['Bakery asks: The market sign is ready. Should it show a fish or a crab? I would say the fish.', 'Bakery asks: a fish or a crab?', 'And the market sign: a fish or a crab?'].map((more) => [words!, answer!, more] as const)).flatMap((one) => [[...one, false], [...one, true]] as const))('what they ask of the work of one is answered with that alone: "%s" "%s" (the model adds "%s", as it is written: %s)', async (words, answer, more, written) => {
+    await comes(); tells = MESSAGE; await say(ORDER)
+    isWritten = written
+    const heard = await say(words, `[calm] ${answer} ${more}`)
+    expect(heard.replace(/^\[\w+\] /, '')).toBe(answer)
+    expect(decisions.open()).toHaveLength(1)
+  })
   const OF_OTHERS = ['Bakery still needs your pick for the market sign.', 'Bakery asks: a fish or a crab?', 'And the market sign is waiting: a fish or a crab?']
   it.each(OF_OTHERS.flatMap((more) => [[more, false], [more, true]] as const))('nor what the model adds of it: "%s" (as it is written: %s)', async (more, written) => {
     await comes(); isWritten = written
@@ -236,6 +318,10 @@ describe('nothing of another agent stands behind an answer, whoever would put it
     expect(heard).toContain('three rivers by now.')
     expect(heard).not.toMatch(NONE)
     expect(await say('Okay, thanks.')).toContain('a fish or a crab?')
+  })
+  it('what Chief would take of what they asked about is the answer, whatever stands before it', async () => {
+    await comes()
+    expect(await say('Which river should Garden draw?', '[calm] There are three. Bakery still needs your pick for the market sign. I would take the longest river.')).toBe('There are three. I would take the longest river.')
   })
   it('nor where nothing had been begun of it: it stands in the list alone', async () => {
     decisions.add({ kind: 'design', agent: bakery.id, message: its.write(bakery, 'agent', QUESTION).n, question: QUESTION, options: ['A fish', 'A crab'], facts: [], spoken: QUESTION, pick: 0, why: 'x', yes: 0, topic: 'market sign' })

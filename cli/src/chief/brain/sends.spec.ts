@@ -758,11 +758,12 @@ describe('a change of mind just after it was sent, with the next question before
     expect(decisions.get(next.id)).toMatchObject({ how: 'said', call: 0 })
   })
 
-  it('is not sent with their no, and the question is before them again', async () => {
+  it('is not sent with their no, and the question they have heard waits until they ask', async () => {
     const { next } = await both()
     await say('no, I meant white')
-    expect(await say('no')).toBe('Noted. Open it to the testers tonight?')
+    expect(await say('no')).toBe('Noted.')
     expect([devices.sends.length, decisions.get(next.id)!.how]).toEqual([1, undefined])
+    expect(await say('What waits?')).toMatch(/Open it to the testers tonight\?$/)
   })
 
   it('what no list has is asked about as well, whatever a model makes of it', async () => {

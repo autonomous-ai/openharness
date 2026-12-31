@@ -28,7 +28,8 @@ import { asksFirst, stuckSaid, topicsSaid, wantsTopic } from '../picking.js'
 import { othersNamed, whomTold } from '../other.js'
 import { SessionFailed, type Run } from '../session.js'
 import { limitsIt } from '../second.js'
-import { questionOf } from '../sound.js'
+import { namesTwoWays, questionOf } from '../sound.js'
+import { ADVISES } from './says.js'
 import { wantsAll, wantsRead } from '../readOut.js'
 import { leftOutSaid, namedOf } from '../whichOpen.js'
 import { asksOnlyWhom, aloud, askingSaid, asksMeaning, askSaid, nothingWentSaid, untoldSaid, offerSaid, partOf, saysUntold, bareOption, bothSaid, countSaid, crowdSaid, FEW, few, heardSaid, inTongue, isAnswerAlone, isBareNoted, MORE, MOST_LETTERS, noQuestionSaid, notPlain, notSentSaid, endsUntold, offersToAsk, offersToDo, once, optionsSaid, promisesReminder, questionsIn, SAID, sayable, saysAgain, saysUnseen, sentences, takesYes, tellSaid, tellsNothingNew, wholeSoFar, withoutAnswer, whatSaid, promisedAsk, yesInFront } from '../speech.js'
@@ -131,6 +132,10 @@ const behindAgreeing = (one: string, heard: string): string => {
 /** What is said of a thing they had wanted, and names nothing else. */
 const STILL_WANTED = new Set(content('want wanted need needed still again now matter worth follow'))
 /** They ask about [d] itself, and of nothing beside it that only has a word in common with it. */
+/** They ask what they are to choose from, or what it was that they were asked: that is the question once more. */
+const ASKS_IT = new RegExp(['(?:^| )which (?:two|three|ones)$', '(?:^| )what (?:(?:am i|are we) (?:\\S+ )?(?:choosing|picking|deciding|asked)|(?:is|was) there to (?:choose|pick|decide)|(?:is|was) (?:that|it) (?:about|you)|(?:is|was|were|are) (?:the|my|our)(?: \\S+){0,2} (?:question|choices?|options?))(?= |$)', '(?:^| )(?:chọn|câu hỏi)(?: \\S+){0,3} (?:gì|nào)(?= |$)'].join('|'), 'u')
+/** What it asks to know what they mean. "Which one, the fish or the crab?" is the question itself. */
+const asksOwn = (one: string): boolean => asksMeaning(one) && (!namesTwoWays(one) || /\bmean\b|(?:^|[^\p{L}])ý (?:là|bạn|anh|chị|em)(?=$|[^\p{L}])/iu.test(one))
 const asksOfQuestion = (heard: string, d: Decision): boolean => { const its = new Set(content(`${d.question} ${d.topic ?? ''} ${d.options.join(' ')}`)), said = content(heard); return isQuestion(heard) && said.length > 0 && said.every((word) => its.has(word)) }
 
 export function openByModel(talk: Talking): ByModel {
@@ -374,9 +379,11 @@ export function openByModel(talk: Talking): ByModel {
     const itsView = (said: string): PutOf | undefined => (isWhy ? would : told.view && asked ? { of: asked.id, option: viewOf(asked, said), how: 'view' } : undefined)
     /** It had nothing to say to words that nothing says were for it: "A ladder. No." It gave the room back to itself, and heard it for longer. */
     const isEcho = (one: string): boolean => !turn.isOurs && !did() && echoes(one, heard)
+    /** They have heard the question that is before them, know what it is about, and do not ask to hear it. */
+    const isKnown = asked !== undefined && !background && !talk.table?.broke && !asksToHear(heard) && !ASKS_IT.test(plain(heard)) && talk.hasHeard(asked.id)
     /** It puts the question again that is before them, or brings up in small talk what waits. */
     const isIts = (one: string): boolean => asked !== undefined
-      && ((one.endsWith('?') && within(one.replace(STILL, ''), `${asked.spoken} ${asked.question} ${asked.options.join(' ')}`)) || ((STILL.test(one) || isChat) && nearTo([asked], one, 2).length > 0) || (isChat && WAITING.test(one)))
+      && ((one.endsWith('?') && !asksOwn(one) && within(one.replace(STILL, ''), `${asked.spoken} ${asked.question} ${asked.options.join(' ')}`)) || ((STILL.test(one) || isChat) && nearTo([asked], one, 2).length > 0) || (isChat && WAITING.test(one)))
     /** What it says of the past, with its day. */
     const ofThen = (one: string): string | undefined => {
       const found = talk.brief.journal(turn.past)
@@ -971,11 +978,15 @@ export function openByModel(talk: Talking): ByModel {
         reply.text = all.slice(0, at).join(' ')
       }
     }
-    // The question before them is put again once in a talk, beside an answer to something else. Where they ask about it, it stays. Where it is all that the model says, that is its answer
-    // to them: a "yes" to "this, or that?" had met silence.
+    // The question before them that they have heard is not read again behind an answer, with what Chief would take: the answer is the end, and their next words are still to that question
+    // ("Circle or square? I'd say circle.", behind what they had asked of circles, 2026-12-31). It is where they do not know what it is about, or ask for it. Where it is all that the model
+    // says, that is its answer to them: a "yes" to "this, or that?" had met silence.
     if (asked && reply.text && !did() && !turn.spoken && !told.view) {
-      const all = sentences(reply.text), rest = all.filter((one, i) => (i > 0 && CONFIRMS.test(plain(one))) || !isIts(one)).join(' ')
-      if (rest && rest.length < reply.text.length && ((talk.put.has(asked.id) && !asksOfQuestion(heard, asked)) || isChat)) {
+      const all = sentences(reply.text), isAgain = isKnown && !isFirst
+      // "Circle, then?" to "Circle or square?" is no question read again: it asks them of the one.
+      const isRead = (one: string): boolean => isIts(one) && !(isAgain && one.endsWith('?') && !namesTwoWays(one) && namesTwoWays(questionOf(asked.spoken))), at = isAgain ? all.findIndex((one) => isRead(one) && one.endsWith('?')) : -1
+      const rest = all.filter((one, i) => (i > 0 && CONFIRMS.test(plain(one))) || !(isRead(one) || (at > 0 && i > at && ADVISES.test(plain(one))))).join(' ')
+      if (rest && rest.length < reply.text.length && (isAgain || (talk.put.has(asked.id) && !asksOfQuestion(heard, asked)) || isChat)) {
         code.push(isChat ? 'they just talk: what waits is not brought up' : 'the question was put to them again already: it is left out')
         reply.text = rest
       } else if (!rest && !turn.words && !turn.clip && !turn.isMine && ((await talk.oddsOf(turn)) ?? 0) < 0) {
@@ -1030,14 +1041,8 @@ export function openByModel(talk: Talking): ByModel {
       }
       turn.asksWhat = true
     }
-    // The question that they heard right before it is not said once more behind an answer, with what Chief would do: it is before them all the same.
-    const stood = asked && isQuestion(heard) && !isFirst && !background && !asksToHear(heard) && !talk.table?.broke ? questionsIn(asked.spoken) : ''
-    if (stood && reply.text.endsWith(stood) && (turn.words || reply.text !== stood) && plain(turn.before).includes(plain(stood))) {
-      code.push('they have just heard that question: it is not said again behind the answer')
-      reply.text = reply.text.slice(0, -stood.length).trim()
-    }
-    // They know now what it is about, have more of it, or what they asked before their "yes": the question comes again, so that their next one is to that.
-    const again = asked && !turn.spoken && (background || asksMore(heard) || (isFirst && !did())) && (turn.words || reply.text) && !`${turn.words} ${reply.text}`.includes('?') ? questionOf(asked.spoken) : ''
+    // They know now what it is about, have what they asked behind their "yes", which has not been taken, or more of what they have not heard yet: the question comes, so that their next one is to that.
+    const again = asked && !turn.spoken && (background || (isFirst && !did()) || (!isKnown && asksMore(heard))) && (turn.words || reply.text) && !`${turn.words} ${reply.text}`.includes('?') ? questionOf(asked.spoken) : ''
     if (again && tongueOf(again, talk.tongue) === talk.tongue) return await talk.finish(turn, `${reply.text} ${again}`.trim(), { heardBySession: true, isModels: true, mark: reply.mark, asks: asked!.id })
     // Only code brings a question again: what the model promises of a reminder never comes.
     if (!did() && !turn.words && (promisesReminder(whole, ofReminding) || (reply.text && !reply.text.endsWith('?') && remindsOf(heard) !== undefined))) {

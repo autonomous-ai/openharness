@@ -157,7 +157,7 @@ describe('a no', () => {
 })
 
 describe('what they ask about it', () => {
-  it.each([['Why?', /It is your lamp, and your time\./], ['Tell me more.', /It comes late\..*Shall I have Timer end that\?$/], ['What would you do?', /my own idea, so I'd do it\. Nobody waits that long/], ['Who is on it?', /Nobody has it yet: it's my own idea\..*\?$/], ['Who asked for it?', /my own idea/], ['Ai đang làm việc đó?', /Chưa ai làm việc đó: đây là ý của Chief\./]])('"%s"', async (words, says) => {
+  it.each([['Why?', /It is your lamp, and your time\./], ['Tell me more.', /It comes late\.$/], ['What would you do?', /my own idea, so I'd do it\. Nobody waits that long/], ['Who is on it?', /Nobody has it yet: it's my own idea\..*\?$/], ['Who asked for it?', /my own idea/], ['Ai đang làm việc đó?', /Chưa ai làm việc đó: đây là ý của Chief\./]])('"%s"', async (words, says) => {
     const d = idea(); await put(d)
     expect(await say(words)).toMatch(says)
     expect([sent(), decisions.get(d.id)!.how, asked]).toEqual([[], undefined, []])

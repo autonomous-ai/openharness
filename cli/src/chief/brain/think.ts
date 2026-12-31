@@ -752,6 +752,8 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     }
     await lookText(l)
     if (signal.aborted) return
+    // They may be of a Chief that did not hold them to one matter yet.
+    l.answers = l.answers.map((answer) => (answer.bring ? oneMatter(answer, l.about?.text ?? '') : answer))
     // They read no further than that: what came since is held against them as it opens.
     if (l.upTo && l.upTo.at > had.upTo) l.upTo = l.known = l.about
     await theirs(l, signal)
@@ -800,7 +802,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
           const isMadeUp = wrong !== undefined
           if (wrong) doubts.push(`Look ${number} says ${wrong}, so it does not count.`)
           const its_ = answer.bring && !isMadeUp ? oneMatter(answer, l.about?.text ?? '') : answer
-          if (its_ !== answer) doubts.push(`The options of look ${number} were of two matters at once: those of the one its agent asks about stay.`)
+          if (its_ !== answer) doubts.push(`The options of look ${number} were of two matters at once: those of the one its agent asks about stay. They were ${flat(answer.options.map((option) => `"${option}"`).join(', '), 300)}.`)
           l.answers.push(isMadeUp ? { ...answer, bring: false } : its_)
           l.numbers.push(number)
           mute = undefined

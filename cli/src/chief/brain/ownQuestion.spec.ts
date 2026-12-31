@@ -76,6 +76,8 @@ describe('what they ask of a question that waits', () => {
     [FILES, 'Sao phải đổi?', 'Hỏi Falcon nhé?', 'Để hỏi Falcon.'],
     [FILES, 'Sao phải đổi?', 'Hỏi Falcon xem sao phải đổi nhé?', 'Để hỏi Falcon.'],
     [FILES, 'Thế bây giờ nó đang đọc kiểu gì?', 'Chưa ai nói nó đang đọc kiểu gì. Viết lại nhé?', 'Để hỏi Falcon.'],
+    [FILES, 'Thế bây giờ nó đang đọc kiểu gì?', 'Chưa ai nói nó đang đọc kiểu gì.', 'Để hỏi Falcon.'],
+    [TEST, 'What does it run on?', 'Nobody has said what it runs on.', "I'm asking Falcon."],
     [FILES, 'phần đó bây dờ đọc mất mấy giây', 'Hỏi Falcon xem bây giờ mất mấy giây nhé?', 'Để hỏi Falcon.'],
   ])('goes to its agent where the model offers nothing: "%s" "%s" "%s"', async (question, heard, only, last) => {
     const d = await put(question, question === FILES ? ['Viết lại', 'Để vậy'] : ['Yes', 'No'])

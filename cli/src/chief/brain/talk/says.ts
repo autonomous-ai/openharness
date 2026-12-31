@@ -19,7 +19,7 @@ import { asksOwnMind } from '../ownMind.js'
 import { isIdea, isOpen, unsayable, unspeakable } from '../check.js'
 import { dropsForNow, IDEA_SAID, ideaBack, ideaLead } from '../initiative.js'
 import type { Again, Sent, ToGo } from '../deliver.js'
-import { asksOfAll, asksWhatFirst, asksFact, asksStatus, asksTaste, asksHowMuch, asksPicture, asksToHear, clauses, content, isAllDoubted, isOrder, isQuestion, isShaky, plain, saysNot, shares, tongueOf, type Advice, saysThanks, asksView, isForChief, isNo, beginsNo, leavesIt, doubts } from '../heard.js'
+import { within, asksOfAll, asksWhatFirst, asksFact, asksStatus, asksTaste, asksHowMuch, asksPicture, asksToHear, clauses, content, isAllDoubted, isOrder, isQuestion, isShaky, plain, saysNot, shares, tongueOf, type Advice, saysThanks, asksView, isForChief, isNo, beginsNo, leavesIt, doubts } from '../heard.js'
 import { enoughUntil, putOffBefore } from '../opening.js'
 import { toldTo, whomTold } from '../other.js'
 import { asksChief, hushSaid, unsentSaid } from '../quiet.js'
@@ -58,6 +58,8 @@ const HEARD_MS = 3_000
 const WISHES = 'needs?|wants?|waits?|waiting|asks?|asked|asking|questions?|cần|muốn|chờ|đợi|hỏi|câu hỏi', ASKED_FOR = new RegExp(`(?:^| )(?:${WISHES}|open|pending|your|pick|choose|choice|decide|decision|answer|chọn|quyết)(?= |$)`, 'u')
 /** What stands right behind the name of who wants it. In "Garden asked Bakery for the size" that is not Bakery. */
 const ITS_WISH = new RegExp(`^(?:(?:is|s|has|a|one|still|also|now|just|really|vẫn|còn|đang|cũng|có|một) )*(?:${WISHES})(?= |$)`, 'u'), OF_YOU = /(?:^| )(?:you|your|anh|chị|bạn)(?= |$)/u
+/** What it would take of a question that it has just said: "Bakery asks: a fish or a crab? I'd say the fish." */
+export const ADVISES = /^(?:so |and |but )?(?:i d|i would|i ll|i)(?: (?:just|rather|still))? (?:say|go|take|pick|choose|lean)(?: |$)|^my (?:pick|choice|vote)(?: |$)|(?:^| )(?:is|be) my (?:pick|choice|vote)$|^(?:theo (?:tôi|mình|em) )?(?:thì )?(?:tôi|mình|em)(?: (?:sẽ|thì|xin))? (?:chọn|lấy|nghiêng|nói là)(?: |$)/u
 /** It is of what was said right before it. */
 const GOES_ON = /^(?:(?:and|but|so|và|nhưng) )?(?:it|its|that|this|they|nó|họ|cái (?:đó|này))(?= |$)/u
 /** Asked before a matter of its own, and never of what they had asked about. */
@@ -601,7 +603,7 @@ export function openSays(talk: Talking): Says {
     const kept = all.flatMap((one, i) => {
       if (isOffer && one.endsWith('?')) return [one]
       // What stands right behind that is of it as well: "Bakery has a question. Want to hear it?"
-      const isIts = isOf(one) || (isOff && !namedIn(agents, one).length && !offersToAsk(one) && (one.endsWith('?') || GOES_ON.test(plain(one)))), [head] = one.split(JOINED)
+      const isIts = isOf(one) || (isOff && !namedIn(agents, one).length && !offersToAsk(one) && (one.endsWith('?') || GOES_ON.test(plain(one)) || (ADVISES.test(plain(one)) && !shares(words, one)))), [head] = one.split(JOINED)
       isOff = isIts && (i > 0 || begun !== '' || isAll === true)
       // "The fourth comes at noon, and Bakery needs your pick."
       if (isIts && head !== one && isOf(one) && !isOf(head!)) return [`${head}.`]
@@ -680,10 +682,14 @@ export function openSays(talk: Talking): Says {
     const kept: Awaited<ReturnType<Talking['offerOf']>> = isOwn ? await talk.offerOf(turn, said_, mark, mayAsk) : { text: said_ }
     if (turn.signal.aborted) return
     // What went ahead while the rest was written counts too: "Docs hasn't said which day." was all they heard, and Docs was asked nothing (2026-12-31).
-    const ahead = turn.words.replace(/\[\w+\]\s*/gu, ''), knowsIt = isOwn && mayAsk && !kept.quote && !stands.crowd && mark === undefined ? whoKnows(turn, `${withoutQuestions(ahead)} ${said_}`.trim()) : undefined
-    if (knowsIt && (kept.offer?.agent ?? knowsIt.id) === knowsIt.id) {
+    const ahead = turn.words.replace(/\[\w+\]\s*/gu, ''), isByCode = isModels && !isOwn && !stands.quote && stands.second === undefined && turn.asked !== undefined && stands.offer?.agent === turn.asked.agent && stands.offer.decision === undefined && within(stands.offer.words, turn.heard)
+    // Of what code offers only that nobody has said it counts: its "Should I ask Falcon?" may be for one word that Falcon wrote, and what they asked of another matter waits for their yes.
+    const knowsIt = (isOwn || isByCode) && mayAsk && !kept.quote && !stands.crowd && mark === undefined ? whoKnows(turn, `${withoutQuestions(ahead)} ${isByCode ? sentences(said_).filter((one) => !one.endsWith('?')).join(' ') : said_}`.trim()) : undefined
+    if (knowsIt && (kept.offer?.agent ?? (isByCode ? turn.asked!.agent : knowsIt.id)) === knowsIt.id) {
       turn.code.push('nobody has said what they ask, and it offers nobody: code knows whose matter that is')
       const asks = askSaid(talk.nameOf(knowsIt.id), talk.tongue)
+      // "Hỏi Falcon nhé?", which code put behind "Chưa ai nói.": of the question before them its own agent is asked at once.
+      if (isByCode) { const { offer: _, ...rest } = stands; stands = rest }
       Object.assign(kept, { text: [...sentences(kept.text).filter((one) => !one.endsWith('?')), asks].join(' '), asks, offer: { agent: knowsIt.id, words: `${(questionsIn(turn.heard) || turn.heard).replace(/[\s.!?…]+$/u, '')}?` } })
     }
     said_ = kept.text
