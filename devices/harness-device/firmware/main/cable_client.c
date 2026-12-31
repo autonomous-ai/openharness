@@ -1,5 +1,6 @@
 #include "cable_client.h"
 #include "cable_scroll.h"
+#include "chief_face.h"
 
 #include <stdlib.h>
 #include <stdatomic.h>
@@ -70,6 +71,7 @@ static cable_machines_t  s_machines;
 static char              s_machine_id[MACHINE_ID_MAX];
 
 static atomic_bool       s_session;
+static bool              s_chief;     // his face is on: whose each frame is, frame_for says. The reader's alone
 static atomic_uint       s_features;
 static bool              s_started; // boot owner; successful start is idempotent
 // Only the USB reader accesses this after start. A volatile 64-bit value is
@@ -282,6 +284,12 @@ static void send_hello(void)
     msg_string(&root, "wake", "v1");
     msg_string(&root, "glass", "v1");
     msg_string(&root, "needsRows", "v1");   // holds HT_NEEDS_MAX rows, a list in several frames (#5826)
+    // It can show Chief, and records and plays voice notes on his LIVE. A computer that has him names `chief` in its welcome, and from
+    // then on speaks to this dial as to a Pro (devices/harness-pro/docs/chief.md). Not where there was no memory for his face.
+    if (ui_chief_may_name(atomic_load(&s_session))) {
+        msg_string(&root, "chief", "v5");
+        msg_string(&root, "lines", "v4");
+    }
     // Which of the two dials this is (board.h) — informational, so a log or a bug report can say. A
     // daemon that predates the field ignores it.
     msg_string(&root, "hw", board()->name);
@@ -966,6 +974,7 @@ static void session_up(const cJSON *p)
     const bool moved = s_shown && mid && strcmp(mid, s_machine_id) != 0;
     if (!had_chief && cable_client_supports(CABLE_FEATURE_CHIEF)) pet_refuse_transfer();   // his face takes the memory
     const bool anew = ui_chief_welcome(cable_client_supports(CABLE_FEATURE_CHIEF), !s_session, moved);
+    s_chief = ui_chief_here();
     if (anew) lists_forget();   // they were sent to a dial with Chief
     const char *name = str_of(machine, "name");
     snprintf(s_machine_name, sizeof(s_machine_name), "%s", name ? name : "Machine");
@@ -999,8 +1008,10 @@ static void session_up(const cJSON *p)
         // ASK FOR BOTH, EXPLICITLY. A rebooted dial greets with the same mac and the same firmware, so
         // the daemon's re-attach test reads that greeting as a keepalive and pushes nothing at all — the
         // dial would sit on an empty carousel opposite a daemon convinced it had already spoken.
-        send_json(msg("machines.list"));
-        send_json(msg("agents.list"));
+        if (!s_chief) {   // his cable asks for its own
+            send_json(msg("machines.list"));
+            send_json(msg("agents.list"));
+        }
         // Now that someone is listening: why this boot happened, and what was said before it if the
         // answer is a crash. Framed like every other line, so it lands in the same file.
         last_words_report();
@@ -1433,6 +1444,7 @@ static void handle_message(const cJSON *root)
 
     if (strcmp(t, "welcome") == 0) { session_up(p); return; }
     if (strcmp(t, "ping") == 0) { send_json(msg("pong")); return; }
+    if (s_chief && strcmp(t, "hello") == 0) { send_hello(); return; }   // a computer that started again asks who is there
     if (strcmp(t, "clock") == 0) { handle_clock(p); return; }
     if (strcmp(t, "wake") == 0) { ui_glass_wake(); return; }
     if (strcmp(t, "sleep") == 0) { ui_glass_sleep(); return; }
@@ -1603,6 +1615,7 @@ static void handle_message(const cJSON *root)
     if (strcmp(t, "visit.state") == 0) { ui_visit_state(p); return; }
     if (strcmp(t, "toast") == 0) { ui_cable_toast(str_of(p, "text")); return; }
     if (strcmp(t, "fw.offer") == 0) {
+        if (s_chief && chief_face_busy()) return;   // declined as below: a talk is not cut for it
         const cJSON *size = cJSON_GetObjectItemCaseSensitive(p, "size");
         // Declining is silence: fw_update_offer() answers with `fw.accept` only when it is willing, and
         // the daemon offers again on the next hello.
@@ -1628,10 +1641,21 @@ static void handle_message(const cJSON *root)
     ESP_LOGD(TAG, "unhandled message '%s'", t);
 }
 
+// Whose a frame is while Chief's face is on. The link, the image, the settings, the glass and the pets are the dial's; all that is shown is his.
+enum { FOR_DIAL = 1, FOR_CHIEF = 2 };
+static unsigned frame_for(const char *t)
+{
+    static const char *const BOTH[] = {"welcome", "wake", "sleep"}, *const DIAL[] = {"hello", "ping", "settings.set", "fw.offer"};
+    if (!t) return FOR_CHIEF;
+    for (unsigned i = 0; i < sizeof BOTH / sizeof BOTH[0]; i++)
+        if (!strcmp(t, BOTH[i])) return FOR_DIAL | FOR_CHIEF;
+    for (unsigned i = 0; i < sizeof DIAL / sizeof DIAL[0]; i++)
+        if (!strcmp(t, DIAL[i])) return FOR_DIAL;
+    return strncmp(t, "pet.", 4) ? FOR_CHIEF : FOR_DIAL;
+}
+
 static void on_frame(uint8_t version, uint8_t type, const uint8_t *payload, size_t payload_len, void *ctx)
 {
-    (void)version;
-    (void)ctx;
     if (type == CABLE_TYPE_FW) {
         s_last_rx_us = esp_timer_get_time();
         // Straight to flash, on this task. That is deliberate and it is what the credit window is sized
@@ -1643,6 +1667,11 @@ static void on_frame(uint8_t version, uint8_t type, const uint8_t *payload, size
     if (type == CABLE_TYPE_PET) {
         s_last_rx_us = esp_timer_get_time();
         handle_pet_slice(payload, payload_len);
+        return;
+    }
+    if (type == CABLE_TYPE_PCM && s_chief) {   // what he says
+        s_last_rx_us = esp_timer_get_time();
+        pro_cable_on_frame(version, type, payload, payload_len, ctx);
         return;
     }
     if (type != CABLE_TYPE_JSON) {
@@ -1663,8 +1692,12 @@ static void on_frame(uint8_t version, uint8_t type, const uint8_t *payload, size
     }
     if (!root) { s_bad++; return; }
     s_last_rx_us = esp_timer_get_time();
-    handle_message(root);
+    // The dial first: a welcome brings him, or ends him.
+    const unsigned whose = frame_for(str_of(root, "t"));
+    if (!s_chief || (whose & FOR_DIAL)) handle_message(root);
+    if (s_chief && !(whose & FOR_CHIEF)) pro_cable_passes(root);
     cJSON_Delete(root);
+    if (s_chief && (whose & FOR_CHIEF)) pro_cable_on_frame(version, type, payload, payload_len, ctx);
 }
 
 // ── session task ────────────────────────────────────────────────────────────────────────────────────
@@ -1698,6 +1731,7 @@ static void session_tick(void *ctx)
         s_link_hint = hint;
         ui_set_link_hint(hint);
     }
+    if (s_chief) pro_cable_tick(ctx);
 }
 
 static void session_task(void *arg)

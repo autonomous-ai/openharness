@@ -174,6 +174,8 @@ export interface ChiefDeskDeps {
   face: ChiefFace
   /** A Pro with Chief said hello. */
   connected(): void
+  /** A round dial that can show him did, whether it does yet or not: his process runs for it. */
+  asked(): void
   /** The last one here is gone. */
   left(): void
   /** Whether Chief is to be quiet, the same at every computer of the person's (chief/shared/share.ts): "be quiet" writes it. A computer that started or woke begins nothing either until it has heard the others
@@ -233,7 +235,10 @@ export class ChiefDesk {
 
   /** A round dial that can show him says hello: whether it does. He comes up only with his process, which begins for it where somebody is signed in. */
   roundAsks(): boolean {
-    if (this.deps.face.isSignedIn()) this.run()
+    if (this.deps.face.isSignedIn()) {
+      this.run()
+      this.deps.asked()
+    }
     return this.deps.face.isShown()
   }
 

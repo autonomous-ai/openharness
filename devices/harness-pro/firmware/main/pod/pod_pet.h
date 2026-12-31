@@ -55,6 +55,8 @@ void pod_pet_draw_on(ht_scene_t *s, int x, int y, int side, const char *engine, 
 // for this side and zoom8; 0 for an engine with no pet. The block's bottom (the pet's feet) is then at the square's centre + this / 2.
 // How many times a scene's extent has been measured (a test hook): each (scene, level) the player asks for is measured once.
 unsigned pod_pet_extent_scans(void);
+// Where a scan draws, in a build whose tables are given to it (pro_app_room.h); any other has its own.
+void pod_pet_scan_into(ht_scene_t *scratch);
 int pod_pet_ink_h(const char *engine, pod_scene_t scene, int side, unsigned zoom8);
 // 1000 / 30: the frame rate of anything drawn in code from the clock. The Pro's listening waves and bars redraw on it (#5086): on
 // the Pro their frames cost ~3 ms at most, well inside 33. The Max, whose frames cost up to ~50 ms, keeps its listening on the
