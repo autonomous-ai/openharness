@@ -35,7 +35,7 @@ import { isBareYes, isUnsure, type Again, type Turn } from './deliver.js'
 import { openFeelings } from './feeling.js'
 import { handsTo } from './hands.js'
 import { afterYes, clauses, isShaky, sendsOff, thinksAloud, asksAgain, asksAPerson, asksBackground, asksDecided, asksIfSo, asksPicture, asksStatus, asksView, asksWhatFor, asksWhy, beginsNo, breaksOff, content, doubts, hadEnough, isAnswer, isBegun, isForChief, isHum, isNo, isNoRetry, isNoise, isNote, isOrder, isQuestion, isRetry, isYes, isYesOrNo, letsItBe, namesThing, onlyAnswers, ordersIt, plain, readsAsAnswer, saysBye, shares, shortOf, type Tongue, tongueOf, wantsMore, wantsQuiet, namesAThing, asksForIt, stopsShort, saysStop, leavesAsIs } from './heard.js'
-import { bareWords, callsChief, callsEm } from './lead.js'
+import { asSaid, bareWords, callsChief, callsEm, withJoin } from './lead.js'
 import { agrees_, letsGo } from './letgo.js'
 import { EXACT, handles, mentioned, NAMED, named, namedIn, yourComputer } from './names.js'
 import { matterOf } from './matter.js'
@@ -864,7 +864,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     isTouched = false
     const release = spoke()
     if (release) turn.release.push(release)
-    turn.step = heardStep({ title: `They said: ${turn.heard}`, in: turn.heard, ...(from && { from: [from] }), ...(turn.asked && { decision: turn.asked.id }), ...(code && { code }) }, ms)
+    // All of it, and how much was put aside for the rules: with less written down, what only a rule had left out looked lost (2026-12-31).
+    const said = turn.whole ?? turn.heard, around = asSaid(turn).length - turn.heard.length, why = [...code ?? [], ...(around > 0 ? [`${around} letters around it only lead up to it, or end it: the rules read it without them, and the model all of it`] : [])]
+    turn.step = heardStep({ title: `They said: ${said}`, in: said, ...(from && { from: [from] }), ...(turn.asked && { decision: turn.asked.id }), ...(why.length && { code: why }) }, ms)
     newest = { turn, before, table }
   }
   /** Whom a yes to what is before them would go to. */
@@ -892,7 +894,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const since = talk.since(turn, q).flatMap(({ heard, said }) => [...(heard ? [{ who: 'They' as const, words: heard }] : []), ...(said ? [{ who: 'Chief' as const, words: bare(said) }] : [])])
     // What Chief said last may not be written yet, as they spoke right into it.
     if (turn.before && !turn.before.includes(q.spoken) && since.at(-1)?.words !== bare(turn.before)) since.push({ who: 'Chief', words: bare(turn.before) })
-    const read = async (): Promise<Reading | undefined> => await talk.reads!({ d: q, since, heard: turn.heard, ...(advice && { advice }) }, turn.signal).catch(() => undefined)
+    const read = async (): Promise<Reading | undefined> => await talk.reads!({ d: q, since, heard: withJoin(turn), ...(advice && { advice }) }, turn.signal).catch(() => undefined)
     // No answer in time is asked for once more by itself.
     const reading = read().then((one) => one ?? (turn.signal.aborted ? undefined : read()))
       // A question puts nothing off: "How long do I have to decide?" was read as a wish to wait, and moved it by an hour (2026-12-31).
