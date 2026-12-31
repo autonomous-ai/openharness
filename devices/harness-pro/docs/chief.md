@@ -262,6 +262,8 @@ said; one more puts it to rest.
   recordings as that takes, and a turn of theirs or Chief's begins them anew. 20 s without a word of theirs end the talk,
   whatever the room does, and so does a goodbye. A hum, music and the words of people farther off hold nothing (from firmware 0.1.6443): only a voice as near as theirs, one at least
   half as loud as they are, that began before the 20 s were over is heard out. Their pause begins as that near voice stops.
+- Speaking over Chief does not stop him yet: a touch does. Tried with made-up voices only, it heard most whole sentences and hardly a lone "Stop."; it is tried again with real
+  voices, and in his pause between two sentences, where a word is heard best.
 - Who opens the light and taps again within a second wanted nothing: nothing is said and nothing is sent, whatever was made out of it. Where Chief had
   opened it, a short answer still counts, and only what cannot be made out is let be.
 - What they sent with a tap and gets no answer (nothing was made out, a noise, words for somebody else in the room) ends the talk at that tap, as
