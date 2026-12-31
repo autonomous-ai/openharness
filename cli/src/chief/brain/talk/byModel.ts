@@ -129,7 +129,7 @@ export function openByModel(talk: Talking): ByModel {
         if (isQuestion(other) || isForChief(other)) turn.left = other
         else turn.left ??= asksWith()
         // "Yes, and tell Shelf to wait": what became of all of it is said as the last of it is done.
-        if (turn.calls && turn.calls.begun < turn.calls.all.length) return
+        if ((turn.calls && turn.calls.begun < turn.calls.all.length) || turn.judged?.size) return
         code.push('what became of it is said at once')
         // What the model would add is only that it was sent.
         if (!turn.left && !ordersIt(other, mentioned(talk.reader.agents(), other).map((one) => one.heard))) return void talk.finish(turn, '', { heardBySession: true })

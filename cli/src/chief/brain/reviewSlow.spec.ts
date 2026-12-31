@@ -94,7 +94,7 @@ afterEach(async () => {
 })
 
 
-const FAST: Limits = { word: 40, known: 100, looks: 120, answer: 250, quick: 25 }
+const FAST: Limits = { word: 40, known: 100, looks: 120, answer: 250, judged: 10_000, quick: 25 }
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms))
 beforeEach(() => { limits = FAST; talk = start() })
 afterEach(() => { limits = LIMITS })
@@ -119,11 +119,109 @@ it('T3 a yes said to a question while Chief says one moment is to that question'
   expect(decisions.get(d.id)!.how).toBe('said')
 })
 it('T4 an order the model carries out late is sent and told, once', async () => {
+  // Late is after code would have spoken, and not after the answer is over: a busy computer was at that by itself (2026-12-31).
+  limits = { ...FAST, answer: 10_000 }; talk = start()
   mind = async (text) => { if (!text.includes('They said')) return '-'; await wait(150); await delivery.tell(talk.turn(), { agents: ['Docs'], message: 'Use the pictures.', words: 'tell Docs to use the pictures' }); return 'Sent.' }
   hear('tell Docs to use the pictures')
   await answered(); await settle()
   expect(devices.sends).toHaveLength(1)
   expect(devices.clips.map((one) => one.text).join(' ')).toMatch(/Docs/)
+})
+// The judge of an order had a moment left as the time was up: they heard "I didn't send it, could you say it again?", it went all the same, and once more as they said it again (2026-12-31).
+it('T4b what is still being judged as the answer is over does not go, as they heard that it did not', async () => {
+  let judged = 0, all = (): void => {}, told: unknown
+  const over = new Promise<void>((done) => { all = done })
+  delivery = openDelivery({ reader, decisions, devices, trace, fits: async () => { if (!judged++) await over; return 'so' } })
+  limits = { ...FAST, answer: 60, judged: 20 }; talk = start()
+  mind = async (text) => { if (!text.includes('They said')) return '-'; told = await delivery.tell(talk.turn(), { agents: ['Docs'], message: 'Use the pictures.', words: 'tell Docs to use the pictures' }); return 'Sent.' }
+  hear('tell Docs to use the pictures')
+  await answered()
+  expect(devices.clips.map((one) => one.text).join(' ')).toMatch(/I didn't send "tell Docs to use the pictures"/)
+  all(); await settle()
+  expect([judged, devices.sends, told]).toEqual([1, [], { ok: false, why: expect.stringMatching(/Nothing was sent/) }])
+  limits = { ...FAST, answer: 10_000 }; talk = start()
+  hear('tell Docs to use the pictures')
+  await answered(); await settle()
+  expect(devices.sends).toHaveLength(1)
+})
+describe('T4c an order that is still being judged as the time is up', () => {
+  /** A gate for the judge of what has [word] in it, and the turn goes on until [ms] after its clock had ended. */
+  const judges = (word: string): (() => void) => {
+    let let_ = (): void => {}
+    const gate = new Promise<void>((done) => { let_ = done })
+    delivery = openDelivery({ reader, decisions, devices, trace, fits: async ({ message }) => { if (message.includes(word)) await gate; return 'so' } })
+    limits = { ...FAST, known: 20, answer: 60 }; talk = start()
+    return let_
+  }
+  const tells = (agent: string, message: string) => delivery.tell(talk.turn(), { agents: [agent], message, words: talk.turn()!.heard })
+  const clips = (): string => devices.clips.map((one) => one.text).join(' ')
+  it('goes once, and they hear that', async () => {
+    const goes = judges('pictures')
+    mind = async (text) => { if (!text.includes('They said')) return '-'; await tells('Docs', 'Use the pictures.'); return 'Sent.' }
+    hear('tell Docs to use the pictures')
+    await wait(150)
+    expect(devices.sends).toEqual([])
+    goes(); await answered(); await settle()
+    expect([devices.sends.length, clips()]).toEqual([1, expect.stringMatching(/Docs/)])
+    expect(clips()).not.toMatch(/didn't send/)
+  })
+  it('beside another one that went: both go, and they hear of both', async () => {
+    const goes = judges('lamps')
+    mind = async (text) => { if (!text.includes('They said')) return '-'; await Promise.all([tells('Docs', 'Use the pictures.'), tells('Site', 'Use the lamps.')]); return 'Sent.' }
+    hear('tell Docs to use the pictures and tell Site to use the lamps')
+    await wait(150); goes(); await answered(); await settle()
+    expect(devices.sends).toHaveLength(2)
+    expect(clips()).toMatch(/Docs/)
+    expect(clips()).toMatch(/Site/)
+  })
+  it('and what code knows of that agent is not said in its place', async () => {
+    reader.write(docs, 'person', 'Write the page'); reader.write(docs, 'agent', 'The page is half done.')
+    const goes = judges('pictures')
+    mind = async (text) => { if (!text.includes('They said')) return '-'; await tells('Docs', 'Use the pictures.'); return 'Sent.' }
+    hear('what about Docs using the pictures?')
+    await wait(150); goes(); await answered(); await settle()
+    expect([devices.sends.length, clips()]).toEqual([1, expect.not.stringMatching(/half done/)])
+  })
+  it('an answer that turns out to need a second yes is asked back, and never "on its way"', async () => {
+    const d = open(site, 'Open it tonight?')
+    await tap()
+    let let_ = (): void => {}
+    const gate = new Promise<void>((done) => { let_ = done })
+    delivery = openDelivery({ reader, decisions, devices, trace, lasts: async () => { await gate; return true } })
+    limits = { ...FAST, known: 20, answer: 60 }; talk = start()
+    await tap()
+    const from = devices.clips.length
+    hear('yes')
+    await wait(150); let_(); await answered(); await settle()
+    const said = devices.clips.slice(from).map((one) => one.text).join(' ')
+    expect([devices.sends, said]).toEqual([[], expect.stringMatching(/\?$/)])
+    expect(said).not.toMatch(/on its way/)
+    expect(decisions.get(d.id)!.how).toBeUndefined()
+  })
+  it('and one that is judged for longer than that does not go behind "I didn\'t send it", nor is it "on its way"', async () => {
+    const d = open(site, 'Open it tonight?')
+    let let_ = (): void => {}
+    const gate = new Promise<void>((done) => { let_ = done })
+    delivery = openDelivery({ reader, decisions, devices, trace, lasts: async () => { await gate; return false } })
+    limits = { ...FAST, known: 20, answer: 60, judged: 20 }; talk = start()
+    await tap()
+    const from = devices.clips.length
+    hear('yes')
+    await wait(200); let_(); await answered(); await settle()
+    expect([devices.sends, devices.clips.slice(from).map((one) => one.text).join(' ')]).toEqual([[], expect.not.stringMatching(/on its way|Sent/)])
+    expect(decisions.get(d.id)!.how).toBeUndefined()
+  })
+  it('and where the model fails meanwhile, it does not go behind "I didn\'t send it"', async () => {
+    const goes = judges('pictures')
+    limits = { ...FAST, answer: 10_000 }; talk = start()
+    let asked_ = 0
+    mind = async (text) => { if (!text.includes('They said')) return '-'; if (!asked_++) void tells('Docs', 'Use the pictures.'); throw new SessionFailed('model', true) }
+    hear('tell Docs to use the pictures')
+    await answered()
+    expect(clips()).toMatch(/didn't send/)
+    goes(); await settle()
+    expect(devices.sends).toEqual([])
+  })
 })
 it('T5 a question answered by code at the known limit, and the model sends nothing after it', async () => {
   reader.write(docs, 'person', 'Write the page'); reader.write(docs, 'agent', 'The page is half done.')
