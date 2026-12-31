@@ -7,11 +7,11 @@ It takes the place of the open line, on which they talked with an agent turn by 
 
 ## What it is like
 
-1. **Press a black key and talk.** The microphone is open for that agent, and its pane comes up on the computer. One note, as long as they like, with pauses of any length: nothing that is read
+1. **Press a key that is not green and talk.** The microphone is open for that agent, and its pane comes up on the computer. One note, as long as they like, with pauses of any length: nothing that is read
    of their words ends it.
 2. **Press it again, and it goes** to that agent, word for word, as if typed. The key is at rest then. No microphone opens, nothing thinks, and nothing says that it was sent.
 3. **What an agent has for them turns its key green**, without a sound. Nobody speaks here by itself.
-4. **Press a green key, and it says what is new**, in one to three short sentences, in its own voice. Then the key is black and at rest. The next press records.
+4. **Press a green key, and it says what is new**, in one to three short sentences, in its own voice. Then the key is at rest, without the green. The next press records.
 5. Every agent has a voice of its own, and keeps it.
 
 | What ends a note | What they said |
@@ -38,29 +38,30 @@ their computers. A note counts the moment it goes. Who only works, or only asks 
 
 ## How it looks
 
-A keypad: one dark plate, nine wells in it, and in each stands a key of black glass under one soft light from above and behind; more agents are a stroke further. Figure, name and ring lie
-under the glass. A key is a figure and a name, and nothing else (approved on 2026-12-30).
+A keypad: one dark plate, nine wells in it, and in each stands an ivory keycap under one soft light from above and behind; more agents are a stroke further. Figure, name and ring are on
+its face, and a figure throws a soft shadow there. A key is a figure and a name, and nothing else (approved on 2026-12-30, the ivory on 2026-12-31). The round dial's keys are discs of black
+glass, and green glass where these have green light; they come up again while a note or a clip is on, and all else here holds for them too.
 
-- **Black**: nothing for them. **Green**, the same key in green glass with a lamp under its foot: it has something for them. Green keys call twice every two seconds, all at once, and are
-  never quite dark. Nothing else on LIVE has a colour, nothing is amber, and no key throws its light on the next.
+- **Ivory alone**: nothing for them. **Green**, the same ivory key with a green lamp under its foot, whose light stands round it: it has something for them. Green keys call twice every two seconds, all at once, and are
+  never quite dark. Nothing else on LIVE has a colour but the blue light round a key whose pet listens, nothing is amber, and no key throws its light on the next.
 - **The figure** works or stands still, as its agent does, and for nothing else: not for words that are on their way. An engine without a figure has its mark, which nods as it works: all marks
   on one and the same dark rounded square, and none of them a bright one, which would call as a green key does (the lead, 2026-12-30).
-- **A press**: the key is all the way down in the same picture. A finger that goes on, to stroke or to swipe, lets it up and has pressed nothing.
+- **A press**: the key is all the way down in the same picture, and stays down while its note or its clip is on. A finger that goes on, to stroke or to swipe, lets it up and has pressed nothing.
 - **A stroke** moves the keys with the finger, and as it leaves they go on as fast as it was, slow down as by friction, and come to rest on a whole row: a stroke goes a row on, a quick flick up
   to six. A finger on them while they move holds them and presses none; 12 px before its place a key can be pressed. Past the first and the last row they give way by 14 px and come back.
   The line of apps does the same, and rests anywhere.
 - **The plate lies over the keys.** As they move they go in under its edges, above and below, which throw a soft shadow on them; at rest there is none. The light of a green key that is out of
   sight comes out under the edge on its side, in its column, and calls with the others.
-- **The key that records** is up and black, with no name and no figure. Its agent's own pet listens there (Claude, Codex, Muse and Fo have one), and where the engine has none there is the
+- **The key that records** is down, with no name and no figure. Its agent's own pet listens there (Claude, Codex, Muse and Fo have one), with blue light round the key's foot, and where the engine has none there is the
   ring, which moves with their voice. As the note goes with something said, by a press, another key, a swipe or its time, the pet sends their words: once, to its end (`ph_live_pet`). Then
   figure and name are back; nothing says "Sent". Of a note in which nothing was said, or that was thrown away, nothing is sent, and the key is as it was at once. Where its agent
   answers before the pet is through, the key is green, with its figure, right then.
-- **The key that plays** has the ring in its middle, with no name and no figure, and it moves with the agent's voice. Neither the pet nor the ring nor its glow reaches the key's edge.
+- **The key that plays** is down and has the ring in its middle, with no name and no figure, and it moves with the agent's voice. Neither the pet nor the ring nor its glow reaches the key's edge.
 - **A green key that they pressed** blinks no more and stays lit until its clip begins. Then its green goes, and only then its ring comes: never is there both. With no clip within 10 s
   it is at rest, and green where it still has something.
 - **Keys that take other places** glide there, each straight and all at once: those that come up over those that go down, in their own shape, and under the edges of the plate. A finger
   presses none meanwhile. Where more than twenty would be in sight at once they stand at their new places in one picture.
-- **Nothing on a key changes with the length of its name.** It has one row, or two, and ends without dots.
+- **A name** has one row, or two, and ends without dots. One stands in the middle of the place of two, and over two the figure stands 3 px higher.
 - An agent whose computer is away has no key. While the Pro itself has no computer all of them are dim and still, and the line above them is as dim.
 - **At the top** stand All and then a word for each app they have agents in: Tim, and behind him the others in the order in which they got their first agent. A tap there shows the
   keys of that app alone, at once, and does nothing on the computer. All has every agent of Tim, on each of their computers, and those of other apps on the computer the Pro hangs on:
@@ -69,22 +70,22 @@ under the glass. A key is a figure and a name, and nothing else (approved on 202
 | Places, in px of the glass | |
 |---|---|
 | A key's place, all of it the finger's | 232 x 210, the first with its corner at 12, 78. They meet with no gap |
-| The middle of a key's face | 116 from the left of its place, 95 from its top. What follows is from there |
-| The figure | its feet at +12, 64 to 84 high by engine, so that all are of one size to the eye |
-| The name | Inter semibold 24, white, its rows 176 wide at most, baselines at +43 and +69 |
-| The pet that listens or sends | its middle at -2, 132 x 132, Claude's 176 x 176: it is wide |
-| The ring | its middle at -2, .36 of the large one: 127 x 119 at its widest |
+| The middle of a key's face | 116 from the left of its place, 88 from its top. What follows is from there |
+| The figure | its feet at +12, at +9 over two rows, 64 to 84 high by engine, so that all are of one size to the eye |
+| The name | Inter semibold 24, #1D1B17, its rows 176 wide at most, the baseline of one at +49, of two at +33 and +59 |
+| The pet that listens or sends | its middle at -10, 124 x 124, Claude's 168 x 168: it is wide |
+| The ring | its middle at -10, .36 of the large one: 127 x 119 at its widest |
 | The apps | Inter semibold 25, from x 30, baseline 47, 38 apart. The chosen one white, the others 42 % of it |
 
 | Movement, in ms. "Eased" is x²(3 - 2x) | |
 |---|---|
-| A press | down at once by 11 px, for 190 at least; let go, 60 at half of that, then up. Figure and name go with the face |
+| A press | down at once by 15 px, for 190 at least; let go, 60 at 8 px, then up. Figure and name go with the face |
 | Green comes, goes | 120, 160, eased |
 | A stroke, once the finger has left | to the next row 200 to 350; farther with the finger's speed, 3,000 px a second at the most, slowed evenly by 5,000 in each: six rows in 860. From 250 px a second it goes on to the next row and never back |
 | The shadow of an edge | 14 px deep, two thirds of the light gone at the edge; whole once a key has gone 24 px under it |
 | The light under an edge | 16 px deep, as wide as a key; it goes as the first 60 px of the key itself come into sight |
 | To another place | 300, eased, whichever the way |
-| The call, every 2000 | two pulses 440 apart: up in 80, full until 200, down until 440; the lamp between .16 and 1 |
+| The call, every 2000 | two pulses 440 apart: up in 80, full until 200, down until 440; the lamp between .22 and 1 |
 | The ring comes, goes | 200, eased. Figure and name go in 140, and come back in the last 160 of it |
 | A figure that hardly moves at work | nods by -4 to +3 px, eight steps of 66 |
 
@@ -93,9 +94,9 @@ A name breaks after a space, a hyphen, a dot, a slash or an underscore, where th
 row breaks before a capital that follows a small letter, and else ends with its last whole letter.
 
 The keys and their plate are pictures (`firmware/assets/live`, path-traced, with the panel's own grain in them), and the figures are cut from the firmware's pets on a computer
-(`scripts/live_figures.c`), the marks from the logos in `.github/assets/engines`. `scripts/gen_live_art.py` packs all of it into 463 KB of the image. The Pro unpacks it into 4.5 MB of PSRAM while the light draws its first
-(`main/pod/pod_key.c`), so there is no key that is half made: until then, half a second, there is none. What lies in the glass is mixed with it as light is, not as numbers: a figure adds its
-light to the gloss, stands before the lamp of a green key, and the ring shines. At rest nothing is drawn, and a key that calls draws nothing of its neighbours: each key takes a fixed number of
+(`scripts/live_figures.c`), the marks from the logos in `.github/assets/engines`. `scripts/gen_live_art.py` packs all of it into 573 KB of the image. The Pro unpacks it into 5.4 MB of PSRAM while the light draws its first
+(`main/pod/pod_key.c`), so there is no key that is half made: until then, 0.7 s, there is none. What lies on a cap is mixed with it as light is, not as numbers: a figure covers
+it, its shadow takes a part of the light, and where the ring shines the cap goes. At rest nothing is drawn, and a key that calls draws nothing of its neighbours: each key takes a fixed number of
 runs, empty ones where it shows nothing.
 
 ## What goes to an agent
@@ -133,7 +134,7 @@ A note is no talk of Chief's protocol ([on the cable](chief.md#on-the-cable)), a
 | Frame | |
 |---|---|
 | hello of the Pro `lines:"v4"`, and `chief.ready {lines:true}` | Both know voice notes. To any other `lines` the computer says nothing of them, and a press there records a note as a round dial's does. |
-| `voice.begin {agentId:"@chief", to}` | A press on a black key. It alone: the pane comes up by it. |
+| `voice.begin {agentId:"@chief", to}` | A press on a key that is not green. It alone: the pane comes up by it. |
 | `chief.heard {}` | A word as near as theirs was made out: their 20 s begin anew. |
 | `voice.end {heard, by}` | The note is over, and nothing answers it. `by:"tap"`: they ended it. `by:"time"`: nobody did. A word that is made out late is in it. |
 | `voice.abort` | They threw it away. |

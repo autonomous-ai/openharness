@@ -209,7 +209,7 @@ async function sent(access: LookAccess, path: string, body: object, signal: Abor
   const ask = async (key: string) => fetch(`${access.baseUrl}${path}`, {
     method: 'POST', redirect: 'error', signal,
     headers: { 'content-type': 'application/json', 'anthropic-version': '2023-06-01', 'x-api-key': key, authorization: `Bearer ${key}` },
-    body: JSON.stringify({ model: access.model, ...(access.isTheirs ? masked(body) : body) }),
+    body: JSON.stringify({ model: access.model, ...masked(body) }),
   })
   // A key may have to be fetched first, which waits for ten seconds by itself.
   let key = await whileAsked(access.key(), signal)
@@ -232,7 +232,7 @@ async function sent(access: LookAccess, path: string, body: object, signal: Abor
   if (!access.isTheirs) for (const told of asked) told(true)
   return response
 }
-/** What goes to a model of theirs, with no key of an agent's in it: what it is told, and how it is told to answer. Ours is on our own servers. */
+/** What leaves this computer, with no key in it: what the model is told, and how it is told to answer. Whoever asks need not think of it. */
 function masked(body: object): object {
   const { system, messages } = body as { system?: unknown; messages?: Array<{ role: string; content: unknown }> }
   return {

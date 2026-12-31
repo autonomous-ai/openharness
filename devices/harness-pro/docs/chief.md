@@ -79,7 +79,9 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    guest invited with Can control typed into their agent while it held control is that agent's news, never the person's word:
    it answers no decision and nothing is learnt from it. So is what nobody can tell they typed themselves, and the decision stays
    open. A teammate's message (`harness send`) is an agent's word.
-5. Keys and tokens are taken out of every text before it is stored or sent to the model.
+5. Keys and tokens are taken out of every text before it is stored or sent to the model, and once more where a request leaves, whoever makes
+   it. A text is shortened after that, or loses the word it was cut in: half a key is no shape that a mask knows. `cli/src/chief/keysLeave.spec.ts`
+   sends every form of one down each way out, and is red for a way out that it does not name.
 6. Chief's pick is written down before the person answers, and told only when they ask for it.
 7. What an agent is sent makes sense to one who heard nothing of the talk: the choice in full, the question as the person
    heard it, then all they said. An assent ("okay, do that") is to the option Chief put forward last, its own view among
@@ -462,7 +464,7 @@ terminal to see.
   with no topic the sentence that says what it is about ("Harbor wants a smaller picture for the list. Try it?", `tappedSaid` in `brain/sound.ts`);
   the rest of it comes on "tell me more", and an idea is said whole. Decided: it turns green and goes. Put off: it
   goes until its time. Its title is always at the top. When nothing waits it says so: "Well done", "No outstanding decisions".
-- LIVE is the agents, and voice notes with them: a press on a black key records one, a press on a green one plays what its agent has for them
+- LIVE is the agents, and voice notes with them: a press on a key that is not green records one, a press on a green one plays what its agent has for them
   ([live-talk.md](live-talk.md)). It never talks with Chief, nor leaves LIVE. A press of any length is a press. The names over the tiles run on to the edge of
   the glass, and travel under a finger.
 - Nothing else changes the screen but a swipe, or the side button, to the light.

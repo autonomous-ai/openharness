@@ -20,6 +20,7 @@ import { spread, Turns, type Turn } from './dates.js'
 import { keptText, questionIn, saidIn, saidInTurn, SCHEDULED, type Asked, type Said, type Standing } from './history.js'
 import { isFileName, KEPT_DAYS, shared, type Kept, type KeptLine } from './kept.js'
 import { afterSigns, CONTEXT, holds, newAfter, signs, type Mark } from './position.js'
+import { redact } from './redact.js'
 import type { Slots } from './slots.js'
 
 export const DAY_MS = 86_400_000
@@ -478,7 +479,7 @@ export class Computer {
     if (isWhole) this.wholeAt = tick()
     const frames = (reply.agents as Frame[]).filter((frame) => isAgent(frame) && isFileName(frame.id))
     const unsure = await this.findGuests(line, frames), listed = new Set<string>()
-    for (const { id, name } of frames) if (name) this.names.set(id, name)
+    for (const { id, name } of frames) if (name) this.names.set(id, redact(name))
     // The newest first: so are they read.
     for (const frame of frames.sort((a, b) => string(b.updatedAt).localeCompare(string(a.updatedAt)))) {
       if (this.isAnothers(frame)) {
@@ -554,7 +555,7 @@ export class Computer {
     const { agent } = f, was = agent.state
     f.frame = frame
     f.missingSince = null
-    agent.name = frame.name || frame.id.slice(0, 8)
+    agent.name = redact(frame.name || frame.id.slice(0, 8))
     agent.engine = isCloudAgent(frame.engine) ? CLOUD_AGENTS[frame.engine].name : engineName(frame.engine ?? '')
     if (frame.engine) agent.engineId = frame.engine
     agent.folder = (frame.project?.worktree && frame.project.root ? frame.project.root : frame.project?.cwd) ?? ''

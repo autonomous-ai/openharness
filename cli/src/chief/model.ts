@@ -21,6 +21,7 @@ import { baseNode } from '../harnessd/baseNode.js'
 import { errorKind } from '../lib/log.js'
 import { readPrivateStateFile } from '../lib/secureState.js'
 import { chiefFolder } from './folder.js'
+import { redact } from './listen/redact.js'
 import { chosenOf, MINDS, readOwn, type Mind, type OwnModels } from './shared/ownModel.js'
 import type { DecideAccess, Log, ModelAccess, VoiceAccess } from './types.js'
 
@@ -131,13 +132,13 @@ export async function voiceAccess(log: Log, accessToken: AccessToken): Promise<V
     if (file) {
       return { speak: (text, signal, voice = VOICE.id) => spoken(signal, (over) => fetch(`${file.url}${VOICE.path}${voice}${VOICE.sound}${KEEPS_NOTHING}`, {
         method: 'POST', redirect: 'error', signal: over, headers: { 'content-type': 'application/json', 'xi-api-key': file.key },
-        body: JSON.stringify({ text, model_id: VOICE.model, voice_settings: VOICE.settings }),
+        body: JSON.stringify({ text: redact(text), model_id: VOICE.model, voice_settings: VOICE.settings }),
       })) }
     }
     // Asked for what it says, not for the token.
     if (!served) await chiefToken(accessToken)
     served = true
-    return { speak: (text, signal) => spoken(signal, (over) => signedIn(accessToken, '/api/chief/speech', { text }, over)) }
+    return { speak: (text, signal) => spoken(signal, (over) => signedIn(accessToken, '/api/chief/speech', { text: redact(text) }, over)) }
   })
 }
 

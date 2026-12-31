@@ -8,7 +8,7 @@ import { toolText } from '../../lib/sessionSearch/turns.js'
 import type { ChiefMessage } from '../types.js'
 import { authorOf } from './authors.js'
 import type { Turn } from './dates.js'
-import { redact } from './redact.js'
+import { redact, redactEnd, redactStart } from './redact.js'
 
 /** The most one message is: past it, its start and its end. */
 export const MESSAGE_MAX = 8_000
@@ -47,9 +47,9 @@ export interface Standing { id: string; call: string; asked?: Asked }
 /** [text] as it is kept: no key in it, and its start and its end when it is long. Null for nothing. */
 export function keptText(text: string): { text: string; cut?: true } | null {
   const long = text.length > SCANNED * 2
-  const clean = redact(long ? cutText(text, SCANNED) : text).trim()
+  const clean = (long ? redactStart(text, SCANNED) : redact(text)).trim()
   if (!long && clean.length <= MESSAGE_MAX) return clean ? { text: clean } : null
-  const end = long ? redact(text.slice(-SCANNED)).trim() : clean
+  const end = long ? redactEnd(text, SCANNED).trim() : clean
   return { text: `${cutText(clean, START)}${GAP}${end.slice(-END).replace(/^[\uDC00-\uDFFF]/, '')}`, cut: true }
 }
 
