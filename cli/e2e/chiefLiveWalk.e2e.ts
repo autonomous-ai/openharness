@@ -25,7 +25,7 @@ describe.skipIf(!REAL_CLAUDE)('LIVE on a walk', () => {
     const ids = new Map<string, string>(), nameOf = (id: string | null): string => [...ids].find(([, one]) => one === id)?.[0] ?? 'nobody'
     /** What each is to have, in this order; how much of it was there as they last heard it, stopped it or typed; who is at work until they are let go; and whom they last had to do with. */
     const due = new Map<string, string[]>(AGENTS.map((name) => [name, []])), known = new Map<string, number>(), atWork = new Map<string, (text: string) => Promise<void>>()
-    let n = 0, last: string | undefined
+    let n = 0, last: string | undefined, played = 0
     const note = (line: string) => { diary.push(`${((Date.now() - from) / 1_000).toFixed(1).padStart(6)} ${line}`) }
     const amiss = (what: string) => { note(`!! ${what}`); wrong.push(`${what}\n    ${diary.slice(-Number(process.env.CHIEF_DIARY ?? 12)).join('\n    ')}\n    why:\n    ${world.why(8).replace(/\n/g, '\n    ')}`) }
     const isAtRest = (): boolean => !pro.records && !pro.plays && !pro.waitsFor && !pro.isListening
@@ -34,6 +34,7 @@ describe.skipIf(!REAL_CLAUDE)('LIVE on a walk', () => {
     /** They press a green key, and hear it out, or stop it by its own key or by another one, which they go on with. */
     const plays = async (id: string, isWhole: boolean): Promise<void> => {
       const name = nameOf(id), since = pro.heard.length
+      played++
       note(`they press ${name}, which is green${isWhole ? '' : ', and do not hear it out'}`)
       pro.hold = !isWhole
       try {
@@ -94,8 +95,12 @@ describe.skipIf(!REAL_CLAUDE)('LIVE on a walk', () => {
         const id = ids.get(one(AGENTS))!
         await records(id)
         note('the cable is pulled in a note')
-        await says(sentence())
+        const words = sentence(), name = nameOf(id)
+        await says(words)
         await pro.lose()
+        // What was made out goes, with its end marked as missing.
+        due.get(name)!.push(words.replaceAll(' … ', ' ').replace(/\.$/, '…'))
+        last = name
         await world.plug()
         await until('Chief to be there', () => pro.hasLines || null, 60_000, 20)
       }],
@@ -131,9 +136,9 @@ describe.skipIf(!REAL_CLAUDE)('LIVE on a walk', () => {
       for (let step = 0; step < STEPS && wrong.length < 3; step++) {
         if (pro.screen !== 'live') pro.swipe('live')
         let at = roll() * all
-        const [, does] = steps.find(([weight]) => (at -= weight) < 0) ?? steps[0]!, since = pro.heard.length, isPlay = pro.news.length > 0
+        const [, does] = steps.find(([weight]) => (at -= weight) < 0) ?? steps[0]!, since = pro.heard.length, before = played
         await does()
-        if (!isPlay && !pro.news.length && pro.heard.length > since) amiss(`${pro.heard.length - since} spoke, and no green key was pressed`)
+        if (pro.heard.length - since > played - before) amiss(`${pro.heard.length - since} spoke, and ${played - before} green keys were pressed`)
         await holds()
       }
       // They leave it alone: all that was said gets there, and what came of it was heard or is green.
