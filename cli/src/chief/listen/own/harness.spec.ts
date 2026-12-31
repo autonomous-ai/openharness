@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { env } from '../../../config/env.js'
 import { hermesDbPath } from '../../../engines/hermes/contract.js'
-import { harnessAgents, talkKey } from './harness.js'
+import { harnessAgents } from './harness.js'
 
 let folder: string
 beforeEach(() => { folder = mkdtempSync(join(tmpdir(), 'listen-harness-')) })
@@ -27,10 +27,17 @@ it('has each agent with its conversation, and no guest\'s', async () => {
 
 it('says since when an agent has its conversation, and which ones are had here, a guest\'s and one with no file yet too', async () => {
   const source = harnessAgents(folder)
-  expect(source.held()).toEqual(new Set())
+  expect(source.held()).toEqual([])
   write([row('a', { boundAt: Date.parse('2026-12-30T09:00:00.000Z') }), row('b', { guest: 'someone@example.com' }), row('c', { transcriptPath: null, engine: 'codex' }), row('d', { sessionId: '' })])
-  expect(await source.list()).toEqual([{ agent: 'a', engine: 'claude', session: 'talk-a', path: '/w/a.jsonl', bound: '2026-12-30T09:00:00.000Z' }])
-  expect(source.held()).toEqual(new Set([talkKey('claude', 'talk-a'), talkKey('claude', 'talk-b'), talkKey('codex', 'talk-c')]))
+  expect(await source.list()).toEqual([{ agent: 'a', engine: 'claude', session: 'talk-a', path: '/w/a.jsonl' }])
+  expect(source.held()).toEqual([{ engine: 'claude', session: 'talk-a', bound: '2026-12-30T09:00:00.000Z' }, { engine: 'claude', session: 'talk-b' }, { engine: 'codex', session: 'talk-c' }])
+})
+
+it('a time that is none costs that agent its time alone', async () => {
+  const source = harnessAgents(folder)
+  write([row('a', { boundAt: 1e300 }), row('b', { boundAt: -9e15 }), row('c', { boundAt: 8e15 }), row('d', { boundAt: 'soon' }), row('e', { boundAt: 0 })])
+  expect(await source.list()).toHaveLength(5)
+  expect(source.held().map(({ bound }) => bound)).toEqual([undefined, undefined, undefined, undefined, '1970-01-01T00:00:00.000Z'])
 })
 
 it('has the store of an agent that keeps no file', async () => {
@@ -56,8 +63,12 @@ it('tells when an agent came, began another conversation or has its file, and of
       await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(times), { timeout: 15_000 })
       expect(await source.list()).toHaveLength(rows.length)
     }
+    // Since when it has it may be known only later.
+    write([row('a', { sessionId: 'talk-2', boundAt: 5 }), row('b')])
+    await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(times + 1), { timeout: 15_000 })
+    times++
     // A hook's write, then one that matters: only that is told.
-    write([row('a', { sessionId: 'talk-2', touchedAt: 5 }), row('b')])
+    write([row('a', { sessionId: 'talk-2', boundAt: 5, touchedAt: 5 }), row('b')])
     write([row('b')])
     await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(times + 1), { timeout: 15_000 })
   } finally { unfollow() }

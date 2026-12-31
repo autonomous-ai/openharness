@@ -72,7 +72,7 @@ class Computer {
   private openOutside(): Outside {
     return openOutside({
       folder: this.folder, log: (line) => { logged.push(line) },
-      harness: { list: async () => this.talks, held: () => new Set(), follow: (changed) => { this.changed = changed; return () => {} } },
+      harness: { list: async () => this.talks, held: () => [], follow: (changed) => { this.changed = changed; return () => {} } },
     })
   }
   private openStates(): States {

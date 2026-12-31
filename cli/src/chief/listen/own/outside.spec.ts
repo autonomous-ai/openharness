@@ -9,7 +9,6 @@ import type { AgentRow } from '../../shared/words.js'
 import { LEAVE } from '../computer.js'
 import { parseLine, type KeptLine } from '../kept.js'
 import { outsideId, outsideRow, putOutside } from '../testing/outsideRows.js'
-import { talkKey } from './harness.js'
 import { openOutside, type Outside } from './outside.js'
 import { openOwn, type Conversation, type Own, type OwnNews } from './own.js'
 import type { States, StatesNews } from './states.js'
@@ -22,17 +21,20 @@ const COMMAND = 'rm -rf ./made-up'
 const X = outsideId(1)
 let work: string, folder: string, now: number, forgotten: string | undefined, logged: string[], uuid: number
 /** Harness's own: who has which conversation, and how each stands. */
-let had: Conversation[], stand: AgentRow[], hadChanged: Set<() => void>, standChanged: Set<(news: StatesNews) => void>
+let had: Had[], stand: AgentRow[], hadChanged: Set<() => void>, standChanged: Set<(news: StatesNews) => void>
 /** What waits for its time: run by hand. */
 let waits: Array<{ ms: number; act: () => void; isOver: boolean }>
 let outside: Outside | undefined, own: Own, states: States, words: OwnNews[], news: StatesNews[]
 let followed: StoreConversation[], tellStore: (told: Omit<StoreNews, 'key'>) => void
 
+/** One of Harness's, and since when it has its conversation, where that is known. */
+type Had = Conversation & { bound?: string }
+
 const iso = (at: number): string => new Date(at).toISOString()
 function start(): void {
   outside = openOutside({
     folder, log: (line) => { logged.push(line) },
-    harness: { list: async () => had.filter((one) => one.path), held: () => new Set(had.map(({ engine, session }) => talkKey(engine, session))), follow: (changed) => { hadChanged.add(changed); return () => { hadChanged.delete(changed) } } },
+    harness: { list: async () => had.filter((one) => one.path), held: () => had, follow: (changed) => { hadChanged.add(changed); return () => { hadChanged.delete(changed) } } },
   })
   own = openOwn({
     folder, data: join(work, 'data'), machine: 'computer-1', source: outside.source, log: (line) => { logged.push(line) }, now: () => now, forgotten: () => forgotten,
@@ -84,9 +86,10 @@ const until = (check: () => void): Promise<void> => vi.waitFor(check, { timeout:
 const row = (id = X): AgentRow | undefined => states.rows().find((one) => one.id === id)
 const told = (id = X): string[] => news.flatMap((one) => ('row' in one && one.row.id === id ? [one.row.state] : []))
 /** Harness has these conversations now. */
-function inHarness(...all: Conversation[]): void { had = all; for (const changed of [...hadChanged]) changed() }
+function inHarness(...all: Had[]): void { had = all; for (const changed of [...hadChanged]) changed() }
 const HARNESS: Conversation = { agent: 'agent-h', engine: 'claude', session: 'talk-1', path: '' }
 const standing = (state: AgentRow['state']): AgentRow => ({ id: 'agent-h', name: 'shed', engine: 'Claude Code', folder: 'garden', state, at: iso(NOW), conversation: 'talk-1' })
+const hasIt = (since = NOW - MINUTE): Had => ({ ...HARNESS, path: path(), bound: iso(since) })
 function stands(...rows: AgentRow[]): void { stand = rows; for (const one of rows) for (const tell of [...standChanged]) tell({ row: one }) }
 
 describe('how one stands', () => {
@@ -129,6 +132,21 @@ describe('how one stands', () => {
     }
     expect(JSON.stringify([words, news, states.rows(), logged])).not.toContain(COMMAND)
     for (const name of readdirSync(folder, { recursive: true, withFileTypes: true }).filter((file) => file.isFile())) expect(readFileSync(join(name.parentPath, name.name), 'utf8')).not.toContain(COMMAND)
+  })
+
+  it('that stood asking as the devices\' process ended and still does, by another id, asks nothing new', async () => {
+    writeFileSync(path(), typed('Clear up', NOW - MINUTE))
+    const asking = (id: string, since = NOW): OutsideRow => inTerminal({ state: 'asking', since: iso(since), question: { id: id.repeat(16), kind: 'leave' } }), all = ['person: Clear up', `agent: ${LEAVE}`]
+    put(asking('cd'))
+    start()
+    await until(() => expect(said()).toEqual(all))
+    put(inTerminal({ state: 'stopped', since: iso(NOW) }))
+    await until(() => expect(row()?.state).toBe('stopped'))
+    put(asking('ef'))
+    await until(() => expect(row()?.question?.id).toBe('ef'.repeat(16)))
+    expect(said()).toEqual(all)
+    put(asking('ab', NOW + 1))
+    await until(() => expect(said()).toEqual([...all, all[1]]))
   })
 
   it('that asks leave has those words also where its conversation asks something', async () => {
@@ -252,6 +270,48 @@ describe('whose a prompt is', () => {
       expect(words.flatMap(({ tookBack }) => tookBack ?? [])).toEqual([])
     })
 
+    it('that they were away is told once they are back: what was told as theirs of meanwhile is taken back, and nothing older', async () => {
+      writeFileSync(path(), typed('mine', UNTIL) + typed('the script\'s', UNTIL + 1))
+      put(inTerminal())
+      start()
+      await states.met()
+      expect(said()).toEqual(['person: mine', 'person: the script\'s'])
+      await then(inTerminal({ from: iso(NOW - MINUTE), awaySince: iso(UNTIL) }))
+      await until(() => expect(said()).toEqual(['person: mine', 'program: the script\'s']))
+      write(typed('mine again', NOW))
+      await until(() => expect(said()).toEqual(['person: mine', 'program: the script\'s', 'person: mine again']))
+    })
+
+    it('so is what another process typed, as nobody is known to have that one', async () => {
+      writeFileSync(path(), typed('mine', UNTIL) + typed('the script\'s', UNTIL + 1))
+      put(inTerminal())
+      start()
+      await states.met()
+      await then(outsideRow(1, { from: iso(NOW), awaySince: iso(UNTIL) }))
+      await until(() => expect(said()).toEqual(['person: mine', 'program: the script\'s']))
+    })
+
+    it('what was typed since they left is taken back past a line that is out of its order', async () => {
+      writeFileSync(path(), typed('the script\'s', UNTIL + 1) + says('One wall.', FROM - 1))
+      put(inTerminal())
+      start()
+      await states.met()
+      await then(inTerminal({ until: iso(UNTIL) }))
+      await until(() => expect(said()).toEqual(['program: the script\'s', 'agent: One wall.']))
+    })
+
+    it.each<[string, Partial<OutsideRow>]>([['they had left', { until: iso(UNTIL) }], ['they were away', { from: iso(UNTIL + MINUTE), awaySince: iso(UNTIL) }]])('that %s is told as Harness has it by then: what was typed there is taken back, and nothing of Harness\'s', async (_, more) => {
+      writeFileSync(path(), typed('mine', UNTIL) + typed('the script\'s', UNTIL + 1))
+      put(inTerminal())
+      start()
+      await states.met()
+      const change = (): void => { inHarness(hasIt()); put(inTerminal(more)) }
+      if (isAgain) await restart(change); else change()
+      await until(() => expect(said()).toEqual(['person: mine', 'program: the script\'s']))
+      write(typed('mine again', NOW))
+      await until(() => expect(said('agent-h')).toEqual(['person: mine again']))
+    })
+
     it('its words may not be read for a while: none is told twice, and none is the person\'s that a script typed meanwhile', async () => {
       writeFileSync(path(), typed('mine', FROM + 1) + says('One wall.', FROM + 2))
       put(inTerminal())
@@ -319,15 +379,159 @@ describe('whose a prompt is', () => {
       expect(said()).toEqual(['person: mine', 'agent: One wall.', 'program: whose', 'agent: Two walls.'])
     })
 
-    it('is told by the next one that has it: nothing is lost with this one', async () => {
-      inHarness({ ...HARNESS, path: path() })
-      await until(() => expect(said('agent-h')).toEqual(['person: whose', 'agent: Two walls.']))
+    it('is no person\'s for the next one that has it either, and nothing is lost', async () => {
+      inHarness(hasIt())
+      await until(() => expect(said('agent-h')).toEqual(['program: whose', 'agent: Two walls.']))
       expect(said()).toHaveLength(2)
     })
   })
 })
 
+describe('a prompt that is no person\'s by its time alone, and the same words of the person\'s after it', () => {
+  const LONG = 'Please look through the whole shed and tell me what is left to paint'
+  const next = async (): Promise<void> => {
+    write(typed(LONG, NOW))
+    await until(() => expect(said()).toEqual([`program: ${LONG}`, `person: ${LONG}`]))
+  }
+  it('typed before they came, also after a restart', async () => {
+    writeFileSync(path(), typed(LONG, FROM - 1))
+    put(inTerminal())
+    start()
+    await until(() => expect(said()).toHaveLength(1))
+    await restart()
+    await next()
+  })
+
+  it('where nobody knew whether it ran on', async () => {
+    writeFileSync(path(), typed(LONG, UNTIL + 1))
+    put(inTerminal({ state: 'stopped', since: iso(UNTIL) }))
+    start()
+    await until(() => expect(waits.some(({ ms, isOver }) => ms === 30_000 && !isOver)).toBe(true))
+    come(30_000)
+    await until(() => expect(said()).toHaveLength(1))
+    put(inTerminal())
+    await until(() => expect(row()?.state).toBe('working'))
+    await next()
+  })
+
+  it('taken back', async () => {
+    writeFileSync(path(), typed(LONG, UNTIL + 1))
+    put(inTerminal())
+    start()
+    await until(() => expect(said()).toHaveLength(1))
+    put(inTerminal({ from: iso(NOW - MINUTE), awaySince: iso(UNTIL) }))
+    await until(() => expect(said()).toEqual([`program: ${LONG}`]))
+    await next()
+  })
+
+  it('but not after one that is a program\'s by its mark', async () => {
+    writeFileSync(path(), `${JSON.stringify({ type: 'user', uuid: 'm1', timestamp: iso(FROM + 1), promptSource: 'system', message: { role: 'user', content: LONG } })}\n` + typed(LONG, NOW))
+    put(inTerminal())
+    start()
+    await until(() => expect(said()).toEqual([`program: ${LONG}`, `program: ${LONG}`]))
+  })
+})
+
+describe('what was typed outside is no person\'s for Harness having it by now', () => {
+  const theirs = ['program: the script\'s', 'agent: Two walls.']
+  const write2 = (): void => write(typed('the script\'s', UNTIL + 1), says('Two walls.', UNTIL + 2))
+  describe.each([['while it is heard', false], ['after a restart', true]])('%s', (_, isAgain) => {
+    const taken = async (meanwhile = (): void => {}): Promise<void> => {
+      const change = (): void => { meanwhile(); put(); inHarness(hasIt()) }
+      if (isAgain) await restart(change); else change()
+      await until(() => expect(said('agent-h')).toEqual(theirs))
+      write(typed('mine again', NOW))
+      await until(() => expect(said('agent-h')).toEqual([...theirs, 'person: mine again']))
+    }
+
+    it('its words could not be read as it was typed', async () => {
+      writeFileSync(path(), typed('mine', FROM + 1))
+      put(inTerminal())
+      start()
+      await until(() => expect(said()).toHaveLength(1))
+      put(outsideRow(1, { from: iso(UNTIL), state: 'idle' }))
+      await until(() => expect(row()?.state).toBe('idle'))
+      await own.settled()
+      write2()
+      await taken()
+      expect(said()).toEqual(['person: mine'])
+    })
+
+    it('its words could never be read', async () => {
+      writeFileSync(path(), '')
+      write2()
+      put(outsideRow(1, { from: iso(UNTIL) }))
+      start()
+      await states.met()
+      await own.settled()
+      await taken()
+    })
+  })
+
+  const left = async (): Promise<void> => {
+    writeFileSync(path(), typed('mine', FROM + 1))
+    put(inTerminal({ until: iso(UNTIL) }))
+    start()
+    await until(() => expect(said()).toEqual(['person: mine']))
+  }
+
+  it('since when Harness has it isn\'t known yet: nothing is the person\'s until it is', async () => {
+    await left()
+    await restart(() => { write2(); put(); inHarness({ ...HARNESS, path: path() }) })
+    await until(() => expect(said('agent-h')).toEqual(theirs))
+    inHarness(hasIt())
+    write(typed('mine again', NOW))
+    await until(() => expect(said('agent-h')).toEqual([...theirs, 'person: mine again']))
+  })
+
+  it('Harness has no file of it for a moment', async () => {
+    await left()
+    await restart(() => { write2(); put(); inHarness(HARNESS) })
+    await own.settled()
+    inHarness(hasIt())
+    await until(() => expect(said('agent-h')).toEqual(theirs))
+  })
+
+  it('a second restart while that prompt waits', async () => {
+    const messages = join(work, 'data', 'agent-messages')
+    await left()
+    await restart(() => {
+      write(says('One wall.', UNTIL))
+      write2()
+      put()
+      inHarness(hasIt())
+      mkdirSync(messages)
+      writeFileSync(join(messages, 'state.json'), '"replied" half')
+    })
+    await until(() => expect(said('agent-h')).toEqual(['agent: One wall.']))
+    await restart(() => writeFileSync(join(messages, 'state.json'), '{"history":[]}'))
+    await until(() => expect(said('agent-h')).toEqual(['agent: One wall.', ...theirs]))
+  })
+
+  it('and what they typed there themselves is theirs', async () => {
+    writeFileSync(path(), typed('mine', FROM + 1))
+    put(inTerminal())
+    start()
+    await until(() => expect(said()).toHaveLength(1))
+    await restart(() => { write(typed('mine too', NOW - 2 * MINUTE), typed('mine again', NOW)); put(); inHarness(hasIt()) })
+    await until(() => expect(said('agent-h')).toEqual(['person: mine too', 'person: mine again']))
+  })
+})
+
 describe('one conversation, outside and in Harness', () => {
+  it.each([['', false], [', with Listen off meanwhile', true]])('Harness gives it back: what was typed before the person was at that terminal is not theirs%s', async (_, isAgain) => {
+    writeFileSync(path(), typed('mine', FROM + 1))
+    inHarness(hasIt(FROM))
+    start()
+    await until(() => expect(said('agent-h')).toEqual(['person: mine']))
+    await own.settled()
+    const change = (): void => { write(typed('the script\'s', NOW - 1_000)); put(inTerminal({ from: iso(NOW) })); inHarness() }
+    if (isAgain) await restart(change); else change()
+    await until(() => expect([...said(), ...said('agent-h')].sort()).toEqual(['person: mine', 'program: the script\'s']))
+    write(typed('mine again', NOW))
+    await until(() => expect(said().at(-1)).toBe('person: mine again'))
+  })
+
   it.each([['', false], [', with a restart at each change', true]])('is one agent: outside, then Harness\'s, then outside again, and no word is told twice or lost%s', async (_, isAgain) => {
     const then = async (change: () => void): Promise<void> => { if (isAgain) await restart(change); else change() }
     writeFileSync(path(), typed('Paint the shed', FROM + 1))
@@ -340,7 +544,7 @@ describe('one conversation, outside and in Harness', () => {
     })
     await until(() => expect(said()).toHaveLength(2))
     // The devices' list still has it.
-    await then(() => { inHarness({ ...HARNESS, path: path() }); stands(standing('working')) })
+    await then(() => { inHarness(hasIt(FROM + MINUTE)); stands(standing('working')) })
     await until(() => expect(states.rows().map(({ id }) => id)).toEqual(['agent-h']))
     await own.settled()
     write(typed('And the door', NOW - 5 * MINUTE), says('Two walls.', NOW - 4 * MINUTE))
@@ -373,7 +577,7 @@ describe('one conversation, outside and in Harness', () => {
     await restart(() => {
       write(typed('the script\'s', UNTIL + 1), typed('mine', NOW))
       put()
-      inHarness({ ...HARNESS, path: path(), bound: iso(UNTIL + MINUTE) })
+      inHarness(hasIt(UNTIL + MINUTE))
     })
     await until(() => expect(said('agent-h')).toEqual(['program: the script\'s', 'person: mine']))
   })
@@ -387,7 +591,7 @@ describe('one conversation, outside and in Harness', () => {
     mkdirSync(join(work, 'data', 'agent-messages'))
     writeFileSync(join(work, 'data', 'agent-messages', 'state.json'), JSON.stringify({ history: [{ message: { id: 'm1', tabId: 'replied', text: 'Go on', at: NOW, to: [{ agentId: 'agent-h' }] } }] }))
     write(typed('Go on', NOW))
-    inHarness({ ...HARNESS, path: path() })
+    inHarness(hasIt(NOW))
     await until(() => expect([...said(), ...said('agent-h')]).toHaveLength(2))
     expect([...said(), ...said('agent-h')]).toEqual(['person: Paint the shed', 'program: Go on'])
   })
@@ -456,4 +660,26 @@ it('with no file of them Harness\'s own are as they are alone', async () => {
   expect([states.rows(), news]).toEqual([[standing('working')], [{ row: standing('working') }]])
   for (const tell of [...standChanged]) tell({ purged: 'agent-h' })
   expect(news.at(-1)).toEqual({ purged: 'agent-h' })
+})
+
+it('with no file of them an agent that its states let go of quietly is told of no more, as before', async () => {
+  stand = [{ ...standing('stopped'), id: 'agent-old', conversation: 'talk-9' }, standing('idle')]
+  start()
+  await states.met()
+  stands(standing('working'))
+  expect(news).toEqual([{ row: standing('working') }])
+})
+
+it('with no file of them the last words of one that is left are judged as before: by who had it until then', async () => {
+  writeFileSync(join(work, 'data', 'program-harnesses.json'), JSON.stringify({ v: 1, harnesses: { 'agent-b': {} } }))
+  writeFileSync(path(), typed('one', NOW - MINUTE))
+  had = [{ ...HARNESS, path: path() }]
+  start()
+  await until(() => expect(said('agent-h')).toEqual(['person: one']))
+  await own.stands('agent-h', 'work')
+  write(typed('two', NOW))
+  inHarness({ ...HARNESS, agent: 'agent-b', path: path() })
+  await own.settled()
+  await until(() => expect(said('agent-h')).toEqual(['person: one', 'person: two']))
+  expect(said('agent-b')).toEqual([])
 })
