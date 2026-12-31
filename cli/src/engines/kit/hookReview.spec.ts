@@ -7,6 +7,7 @@ import { installHookSettings } from './hookSettings.js'
 import { accountHome } from '../../lib/accountHome.js'
 import { fileTag } from '../../lib/log.js'
 import { env } from '../../config/env.js'
+import { managedNodePath } from '../../lib/nodeRuntime.js'
 import { messagesCommand, writeMessagesHook } from './messagesHook.js'
 import { recordReviewed, reviewHash, reviewRecords, withoutReviewRecords, withReviewRecords } from './hookReview.js'
 
@@ -294,6 +295,36 @@ describe('Harness’s own Codex hooks, recorded as reviewed', () => {
     expect(now.PostToolUse.at(-1).hooks[0].command).toBe(messagesCommand(env.HARNESS_AGENT_MESSAGES_DIR))
     expect(config).toContain(`${file}:post_tool_use:${now.PostToolUse.length - 1}:0`)
   })
+
+  it.each([['a plain home', false, false], ['a linked home', true, false], ['a plain home, updated', false, true], ['a linked home, updated', true, true]])(
+    'keeps all 8 of its hooks recorded, and the person\'s own records: %s', async (_where, linked, updated) => {
+      const root = home(), person = join(root, 'person'), spelled = join(person, '.codex'), real = linked ? join(root, 'moved') : spelled
+      for (const folder of [person, real]) mkdirSync(folder)
+      if (linked) symlinkSync(real, spelled)
+      vi.mocked(accountHome).mockReturnValue(person)
+      vi.spyOn(console, 'log').mockImplementation(() => {})
+      const file = join(real, 'hooks.json'), configFile = join(real, 'config.toml')
+      const theirs = { hooks: [{ type: 'command', command: 'echo theirs' }] }
+      const theirRecord = `[hooks.state.${JSON.stringify(`${file}:stop:0:0`)}]\ntrusted_hash = "sha256:theirs"\n`
+      writeFileSync(file, JSON.stringify({ hooks: { Stop: [theirs] } }))
+      writeFileSync(configFile, theirRecord)
+      if (updated) {
+        // As the release before left it: every line with the Node of then, recorded under the real path alone.
+        await installHookSettings('codex', hooks.settings, 19473, spelled)
+        const then = JSON.parse(readFileSync(file, 'utf8').replaceAll(managedNodePath(), '/opt/before/node'))
+        expect(JSON.stringify(then)).toContain('/opt/before/node')
+        writeFileSync(file, JSON.stringify(then))
+        writeFileSync(configFile, withReviewRecords(theirRecord, record, reviewRecords(record, file, then)) as string)
+      }
+      expect(await installHookSettings('codex', hooks.settings, 19473, spelled)).toBe(true)
+      const now = JSON.parse(readFileSync(file, 'utf8')), config = readFileSync(configFile, 'utf8')
+      const own = reviewRecords(record, linked ? [file, join(spelled, 'hooks.json')] : file, now)
+      expect(JSON.stringify(now)).not.toContain('/opt/before/node')
+      expect(now.hooks.Stop[0]).toEqual(theirs)
+      expect(own.size).toBe(linked ? 16 : 8)
+      const held = [...config.matchAll(/^\[hooks\.state\."(.*)"\]\ntrusted_hash = "(.*)"$/gm)].map((m): [string, string] => [m[1], m[2]])
+      expect(new Map(held)).toEqual(new Map([[`${file}:stop:0:0`, 'sha256:theirs'], ...own]))
+    })
 
   it('records nothing for hooks that never reached the file', async () => {
     const codexHome = home()
