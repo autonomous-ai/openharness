@@ -13,7 +13,7 @@ began it: [the model of a person's own decisions](#the-decision-model-is-not-you
 1. You need a Harness Pro on your Mac's cable, Claude Code, npm, Apple's command line tools, a firmware image (`harness_pro.bin`, or
    [build it](../README.md#build)) and **a relay key** in `~/.config/harness/pro-relay.key`: `{"key":"…","url":"https://…"}`, then `chmod 600`.
    Whoever brought you in gives it to you, and several of you may have the same. Never commit it: this repository is public. The model of your own
-   decisions has a key of its own, which your Chief makes by itself.
+   decisions needs none, it goes by your Harness sign-in.
 2. `git clone https://github.com/autonomous-ai/openharness && cd openharness && git checkout dee/harness-pro-chief`
 3. `devices/harness-pro/scripts/chief-try.sh --firmware harness_pro.bin`. It says in a line what is missing before it changes anything. Your
    agents keep running. `devices/harness-pro/scripts/chief-leave.sh` puts the released versions back.
@@ -65,8 +65,8 @@ and keys of anybody never go into the repository.
 ## The decision model is not yours
 
 Chief's own pick is made with what a person chose before: by their past calls beside the question, and by a model of their own that is trained on
-them. All of it is in two folders, `cli/src/chief/decide/` and `devices/harness-pro/training/`, with a page of its own, [decision-model.md](decision-model.md): the
-model and its server, how it builds itself from old sessions, and the three modes at the top of DECISIONS (Advice, Auto, Ask). They stay with those who
+them. It is in `cli/src/chief/decide/`, `devices/harness-pro/training/` and `backend/src/routes/chiefDecide.ts`, with a page of its own,
+[decision-model.md](decision-model.md): the model and the GPU servers, how it builds itself from old sessions, and the three modes at the top of DECISIONS (Advice, Auto, Ask). They stay with those who
 began it. The border is small. Please tell them before you change one of these:
 
 - `decide/own.ts` asks it as a decision opens, and `brain/better.ts` takes its pick. Nobody waits for it: with no answer within five seconds

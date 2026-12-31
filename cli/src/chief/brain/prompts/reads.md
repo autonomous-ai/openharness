@@ -48,4 +48,9 @@ Chief: "I couldn't make that out. Once more?" "okay" else
 Chief: "Shall I tell Paul to wait?" "no, he can go on" else
 Chief: "Order them?", though they had said yes: "I said so already" 1
 
+With "The round table, or the long one?" and the ways 1: The round one, 2: The long one:
+"okay, do it" else
+"yes, the round one" 1
+Chief: "I'd take the long one." "okay, do it" 2
+
 A word that a way has too is no choice of it. Write one word, or one number.

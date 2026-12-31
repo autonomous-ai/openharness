@@ -54,6 +54,13 @@ class Wants(unittest.TestCase):
         self.assertGreater(said, 80)
         self.assertAlmostEqual(right / said, 0.7, delta=0.1)
 
+    def test_what_they_did_in_a_way_of_their_own_took_nothing_to_ask_for_more_with(self):
+        older, newest = person()
+        own = [replace(one, call=len(one.asked["options"]), words="canary") for one in older[:20]]
+        reader = Reader()
+        self.assertEqual(wants.learn(reader, [*own, *older], [*own, *newest]), wants.learn(Reader(), older, newest))
+        self.assertNotIn("canary", str(reader.asked))
+
     def test_what_is_usual_does_not_hang_on_what_they_then_said(self):
         older, newest = person()
         first, second = Reader(), Reader()
