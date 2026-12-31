@@ -303,6 +303,11 @@ describe('how the model is asked', () => {
     })
     expect(await lasts).toBe(is)
   })
+  it.each([['Đưa bảng giá cho Cau dùng', 'Cau is another agent of theirs', 'no agent of theirs'], ['Mở bảng giá cho Khoa xem', 'Khoa is no agent of theirs', 'another agent of theirs'], ['Ring the shop', '', 'agent of theirs'], ['Tell Cau to throw out the old maps', '', 'agent of theirs'], ["Don't let Khoa see the maps", '', 'agent of theirs']])('the model is told who is an agent of theirs and who is not: "%s"', async (chosen, told, never_) => {
+    const lasts = lastsBy(access(), () => ['Cau', 'Shop'])({ chosen }, never)
+    await askedFor(2); says('undo', 'plain'); expect(await lasts).toBe(false)
+    expect([bodies.join().includes(told), bodies.join().includes(never_)]).toEqual([true, false])
+  })
   it('a guard that nobody could ask is a question to them', async () => {
     const lasts = lastsBy(access())({ chosen: 'Sort the guests by table' }, never)
     await askedFor(2); bodies.forEach((body, i) => { if (body.includes('loosens')) open[i]!.writeHead(500).end(); else answers(open[i]!, 'undo') })

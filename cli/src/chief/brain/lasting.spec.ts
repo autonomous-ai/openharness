@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isUndone, lastingIn, lastingOf, type Lasting } from './lasting.js'
+import { isUndone, lastingIn, lastingOf, whoIn, type Lasting } from './lasting.js'
 
 const d = (question: string, options = ['Yes', 'No'], kind = 'other', spoken = question) => ({ kind: kind as never, question, options, spoken })
 
@@ -86,4 +86,12 @@ describe('what is cancelled', () => {
 })
 it.each(['Dùng dữ liệu giả để thử trang thanh toán.', 'sửa màn hình thanh toán', 'làm lại phần thanh toán trước', 'thử bước thanh toán', 'đổi màu nút thanh toán'])('"%s": there it only names a page or a step', (words) => { expect(lastingOf(words)).toBeUndefined() })
 it.each(['thanh toán đi', 'thanh toán luôn hoá đơn điện', 'vào trang thanh toán rồi thanh toán luôn', 'hoàn tất phần thanh toán đi', 'làm luôn bước thanh toán đi'])('"%s" does pay', (words) => { expect(lastingOf(words)).toBe('pay') })
+describe('who gets to see or use it', () => {
+  const agents = ['Docs', 'Shop', 'Cau', 'Bống', 'Price List']
+  it.each<[string, string[]]>([['Mở thư mục hoá đơn cho Khoa xem.', ['Khoa']], ['cho chị Vy dùng tài khoản của shop', ['Vy']], ['Cho Minh Anh xem bảng lương', ['Minh Anh']], ['Mở thư mục hoá đơn cho Cau và Khoa xem', ['Khoa']], ['Let Khoa see the invoices.', ['Khoa']], ['let Mary Ann edit the price list', ['Mary Ann']], ['Open the salary sheet for Priya', ['Priya']], ['Let Docs and Priya see it', ['Priya']], ['Let Docs show the invoices to Priya', ['Priya']], ['Let Chrome open the link', ['Chrome']],
+    ['Mở cho tao xem', []], ['Cho Cau xem lại phần này', []], ['Let Me see', []], ['Let Chief see the plan', []], ['Let Claude read the log', []], ['Cho Codex đọc file này trước', []], ['Open a pull request for Checkout', []], ['Open new tabs for Stripe', []], ['Let Price List open it', []], ['Show me the invoices', []], ['Let people sort the list', []]])('"%s": %j is none of ours', (words, others) => { expect(whoIn(words, agents).others).toEqual(others) })
+  it.each<[string, string[]]>([['Đưa bảng giá cho Cau dùng', ['Cau']], ['Let Docs and Priya see it', ['Docs']], ['Tell Cau to throw out the old maps', []], ['Have Docs settle up with the florist', []], ["Tell Shop's regulars that we close early", []], ['Ring the shop and say we will be late', []]])('"%s": %j is ours, and gets to see it', (words, ours) => { expect(whoIn(words, agents).ours).toEqual(ours) })
+  it.each(["Don't let Khoa see the invoices", 'Đừng cho Khoa xem hoá đơn', 'Never show Priya the list'])('"%s" lets nobody', (words) => { expect(whoIn(words, agents)).toEqual({ ours: [], others: [] }) })
+  it('what is shared with an agent of ours stays among us', () => { expect(['Chia sẻ ghi chú với Bống', 'chia sẻ ghi chú cho Cau và Bống luôn', 'chia sẻ ghi chú với khách'].map((words) => lastingOf(words, agents) !== undefined)).toEqual([false, false, true]) })
+})
 it.each([['Bấm nút thanh toán đi', 'pay'], ['bấm nút xoá đi', 'delete'], ['nhấn nút xoá', 'delete'], ['bấm vào nút thanh toán', 'pay'], ['bấm cái nút xoá', 'delete'], ['click nút mua', 'pay']])('"%s" is that: the button does it', (words, is) => { expect(lastingOf(words)).toBe(is) })

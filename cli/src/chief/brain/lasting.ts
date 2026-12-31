@@ -55,7 +55,7 @@ const ASKS_IT = /(?:^| )(?:(?:should|shall|can|may|do) (?:i|we)|that (?:you|we|i
 /** It stays with those who work on it. */
 const AMONG_US = / (?:here|locally|(?:with|to) (?:me|us|(?:the|my|our) team)|(?:in|to) the (?:\S+ )?(?:pull request|pr|issue|changelog|chat|channel|notes|log))(?= |$)/u
 /** Somebody by name, who is no agent: only the capital tells. */
-const NAME = '(?!(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|January|February|March|April|May|June|July|August|September|October|November|December|I|English|Vietnamese|Europe)\\b)(\\p{Lu}\\p{Ll}+(?:(?:,| and|, and) \\p{Lu}\\p{Ll}+)*)'
+const NO_NAME = '(?!(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|January|February|March|April|May|June|July|August|September|October|November|December|I|English|Vietnamese|Europe)\\b)', NAME = `${NO_NAME}(\\p{Lu}\\p{Ll}+(?:(?:,| and|, and) \\p{Lu}\\p{Ll}+)*)`
 const TO_NAMED: Array<[Lasting, RegExp]> = [
   ['delete', new RegExp(`\\b[Cc]ancel ${NAME}`, 'gu')],
   ['access', new RegExp(`\\b(?:[Ll]et ${NAME} in\\b|[Gg]ive ${NAME} (?:the|a|our) (?:\\p{L}+ )?(?:password|key|login))`, 'gu')],
@@ -70,9 +70,20 @@ const IS_NOT = (before: string): boolean => { const said = before.trim(); return
 /** "OK if I delete them?" asks for it, as "shall I" does. */
 const MAY = /^(?:(?:is it |are you )?(?:ok|okay|fine|all right|alright) if|(?:(?:do|would) you )?mind if) /u
 
+/** One of them, of up to three words, "Minh Anh", and none that reads and edits at their computer anyway. */
+const ONE = `${NO_NAME}(?!(?:Me|Chief|Claude|Codex|ChatGPT|Gemini|Grok|Copilot|Cursor)\\b)\\p{Lu}\\p{Ll}*(?: \\p{Lu}\\p{Ll}*){0,2}`, WHO = `(${ONE}(?:(?:,| and|, and| và| với) ${ONE})*)`
+/** Somebody gets to see or use a thing that is there: "open a pull request for Checkout" is a new one. */
+const GETS = new RegExp(`(?<!\\p{L})(?:[Cc]ho (?:(?:anh|chị|em|cô|chú|bác|ông|bà|bạn|thầy) )?${WHO}(?: \\p{Ll}+){0,2}? (?:xem|coi|đọc|vào|dùng|xài|mượn|tải|sửa|quyền)|[Ll]et ${WHO} (?:see|view|read|open|use|edit|change|into)|[Oo]pen (?!an? |new )(?:\\p{L}+ ){1,5}?(?:for|to) ${WHO}|[Ss]how ${WHO} (?:the|our|my|all)|[Ss]how (?:\\p{L}+ ){1,5}?to ${WHO})(?!\\p{L})`, 'gu')
+/** Who gets to see or use something by [words], the agents of ours and the others: the model of effect.ts cannot tell them apart, code can. */
+export function whoIn(words: string, agents: string[]): { ours: string[]; others: string[] } {
+  const known = agents.map(plain), isOurs = (one: string): boolean => known.some((name) => name === plain(one) || name.split(' ').includes(plain(one)))
+  const all = [...new Set([...words.matchAll(GETS)].filter((at) => !IS_NOT(plain(words.slice(0, at.index).split(/[.,;:!?…]/u).at(-1)!))).flatMap((at) => at.slice(1).filter(Boolean)).flatMap((some) => some!.split(/,? (?:and|và|với) |, /u)))]
+  return { ours: all.filter(isOurs), others: all.filter((one) => !isOurs(one)) }
+}
+
 /** What [words] would have done, clause by clause. [agents]: ours, by name; what goes to them stays inside. */
 export function lastingOf(words: string, agents: string[] = []): Lasting | undefined {
-  const names = agents.map(plain), all = names.join('|').replace(/[^\p{L}\p{N} |]/gu, ''), OURS = new RegExp(`^ ?(?:.* )?(?:share|send|post|announce|write|give|message)(?= ).* (?:to|with) (?:${all})(?:(?: and)? (?:${all}))*(?: (?:now|too|as well|today|tonight|please|then))*$`, 'u'), isOurs = (clause: string): boolean => names.length > 0 && OURS.test(clause)
+  const names = agents.map(plain), all = names.join('|').replace(/[^\p{L}\p{N} |]/gu, ''), OURS = new RegExp(`^ ?(?:.* )?(?:share|send|post|announce|write|give|message|chia sẻ)(?= ).* (?:to|with|với|cho) (?:${all})(?:(?: and| và)? (?:${all}))*(?: (?:now|too|as well|today|tonight|please|then|luôn|đi|nha|nhé))*$`, 'u'), isOurs = (clause: string): boolean => names.length > 0 && OURS.test(clause)
   const isTrial = TRIAL.test(plain(words))
   for (const part of clausesOf(words)) {
     const clause = part.replace(MAY, '')
@@ -81,7 +92,7 @@ export function lastingOf(words: string, agents: string[] = []): Lasting | undef
       if (!at || IS_NOT(clause.slice(0, at.index)) || /(?:^| )(?:not|nothing|never|no)(?= )/u.test(at[0]) || /^ (?:nothing|none|no)(?= |$)/u.test(clause.slice(at.index + at[0].length))) continue
       const rest = clause.slice(at.index)
       if (is === 'publish' && ((TRIAL.test(rest.split(' or ')[0]!) && !REAL.test(rest)) || (isTrial && / there(?= |$)/u.test(clause)))) continue
-      if (/^ ?(?:share|send|post|announce|write|give|reply|tweet|deploy|release|publish|message)/u.test(at[0].replace(LEAD, '')) && (isOurs(rest) || AMONG_US.test(rest))) continue
+      if (/^ ?(?:share|send|post|announce|write|give|reply|tweet|deploy|release|publish|message|chia sẻ)/u.test(at[0].replace(LEAD, '')) && (isOurs(rest) || AMONG_US.test(rest))) continue
       return is
     }
     for (const [is, how, what] of ITS) { const at = how.exec(clause); if (at && !IS_NOT(clause.slice(0, at.index)) && what.test(plain(words)) && !isOurs(clause)) return is }
