@@ -1120,7 +1120,6 @@ function grokOutputText(stdout: string): string {
  * session; isolating GROK_HOME and deleting it afterwards is the no-pollution equivalent. */
 export async function runGrokOneShot(opts: OneShotOptions): Promise<OneShotResult> {
   await shellPathSoon()
-  if (opts.signal?.aborted) throw Object.assign(new Error('grok one-shot aborted'), { name: 'AbortError' })
   mkdirSync(opts.cwd, { recursive: true })
   const scratchHome = await mkdtemp(join(opts.cwd, '.grok-recap-'))
   try {
@@ -1133,6 +1132,8 @@ export async function runGrokOneShot(opts: OneShotOptions): Promise<OneShotResul
       await copyFile(source, target)
       await chmod(target, 0o600)
     }
+    // Right before its start: a cancel from before then is heard by nothing below.
+    if (opts.signal?.aborted) throw Object.assign(new Error('grok one-shot aborted'), { name: 'AbortError' })
     const { args, env: processEnv } = grokOneShotSpawn(opts, scratchHome)
     const timeoutMs = opts.timeoutMs ?? 60_000
     return await new Promise<OneShotResult>((resolve, reject) => {
