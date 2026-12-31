@@ -1,4 +1,5 @@
 // Which face the dial has, for each sequence of welcomes, and whose a touch is.
+#include "../main/hello_pace.h"
 #include "../main/ui/habitat/faces.h"
 #include <assert.h>
 #include <stdio.h>
@@ -60,6 +61,48 @@ static void no_room(void)
     assert(ht_faces_welcome(&f, false, true, take) == HT_FACES_STAY);
     end(&f);
 }
+// The order on the wire where there is no memory for him: a second greeting, which does not name him, and the welcome that answers it begins the
+// session anew. No third one, whatever still comes, until the cable goes; then he is tried again.
+static unsigned greetings(hello_pace_t *p, const ht_faces_t *f, int64_t *ms, int64_t for_ms, bool session, bool *named)
+{
+    unsigned n = 0;
+    for (const int64_t end = *ms + for_ms; *ms < end; *ms += 250) {
+        const bool names = ht_faces_may_name(f, session);
+        if (hello_pace_due(p, *ms * 1000, true, session, names)) { n++; *named = names; }
+    }
+    return n;
+}
+static void no_room_greets_again(void)
+{
+    ht_faces_t f = {0};
+    hello_pace_t p = {0};
+    int64_t ms = 0;
+    bool named = false;
+    full = true;
+    for (int cable = 0; cable < 2; cable++) {
+        assert(greetings(&p, &f, &ms, 500, false, &named) == 2 && named);   // two of them, as it comes: both are answered
+        assert(ht_faces_welcome(&f, true, true, take) == HT_FACES_NO_ROOM && taken == (unsigned)cable + 1);
+        assert(greetings(&p, &f, &ms, 250, true, &named) == 1 && !named);
+        assert(ht_faces_welcome(&f, true, false, take) == HT_FACES_STAY);    // the answer to the second of the two
+        assert(ht_faces_welcome(&f, false, false, take) == HT_FACES_ANEW);
+        full = false;
+        assert(greetings(&p, &f, &ms, 14500, true, &named) == 0);
+        for (int i = 0; i < 8; i++) {   // the greetings that keep the session
+            assert(greetings(&p, &f, &ms, 15000, true, &named) == 1 && !named);
+            assert(ht_faces_welcome(&f, false, false, take) == HT_FACES_STAY);
+        }
+        assert(ht_faces_welcome(&f, true, false, take) == HT_FACES_STAY && ht_faces_welcome(&f, false, false, take) == HT_FACES_STAY);
+        assert(taken == (unsigned)cable + 1 && !f.room);
+        full = true;
+        (void)hello_pace_due(&p, ms * 1000, false, false, ht_faces_may_name(&f, false));   // the cable is out, and comes back
+        ms += 60000;
+    }
+    full = false;
+    assert(greetings(&p, &f, &ms, 250, false, &named) == 1 && named);
+    assert(ht_faces_welcome(&f, true, true, take) == HT_FACES_TO_CHIEF);
+    assert(ht_faces_may_name(&f, true) && greetings(&p, &f, &ms, 14000, true, &named) == 0);
+    end(&f);
+}
 static void touches(void)
 {
     ht_faces_t f = {0};
@@ -108,6 +151,7 @@ int main(void)
     no_chief();
     chief_comes_and_goes();
     no_room();
+    no_room_greets_again();
     touches();
     presses();
     puts("faces: every order of welcomes, no memory, an update over it and whose a touch or a press is PASS");

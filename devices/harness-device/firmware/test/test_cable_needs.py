@@ -81,8 +81,8 @@ static unsigned disconnects, machines_asked, agents_asked;
 static void ui_set_connected(bool on) { disconnects += !on; }
 static void ui_glass_session(void) {}
 static unsigned chief_welcomes, chief_fresh, chief_unlinks;
-static bool chief_named;
-static void ui_chief_welcome(bool chief, bool fresh) { chief_welcomes++; chief_fresh += fresh; chief_named = chief; }
+static bool chief_named, chief_anew;
+static bool ui_chief_welcome(bool chief, bool fresh) { chief_welcomes++; chief_fresh += fresh; chief_named = chief; return chief_anew; }
 static void ui_chief_unlinked(void) { chief_unlinks++; }
 static void ui_set_selected_machine(const char *id) { (void)id; }
 static void last_words_report(void) {}
@@ -124,7 +124,7 @@ static void ui_needs_text(const char *id, const char *text) {
 }
 '''
 for name in ['cable_client_supports', 'str_of', 'bool_of', 'count_of', 'need_text', 'handle_needs', 'handle_needs_text',
-             'handle_clarify_result', 'session_up', 'link_down', 'session_down']:
+             'handle_clarify_result', 'lists_forget', 'session_up', 'link_down', 'session_down']:
     code += function(name)
 code += dispatch + function('on_frame')
 code += r'''
@@ -464,6 +464,15 @@ static void chief(void) {
     link_down("unplug"); assert(!chief_unlinks);
     say(WELCOME_CHIEF); assert(chief_welcomes == 3 && chief_fresh == 2 && !chief_unlinks);
     session_down("test"); assert(chief_unlinks == 1);
+    // There was no memory for his face, and this welcome answers the greeting that no longer names him: today's lists begin from nothing, as after a
+    // new connection. The link has not gone, nor has what crosses it.
+    say(WELCOME_CHIEF);
+    s_agents_lock = 1; s_agent_count = 3; unsigned asked = agents_asked, machines = machines_asked, cleared = forgets, offs = disconnects;
+    chief_anew = true; say(WELCOME_OLD); chief_anew = false;
+    assert(!s_agent_count && agents_asked == asked + 1 && machines_asked == machines + 1 && forgets == cleared + 1);
+    assert(s_session && s_shown && disconnects == offs && chief_unlinks == 1);
+    say(WELCOME_OLD); assert(agents_asked == asked + 1 && forgets == cleared + 1);
+    session_down("test");
 }
 int main(void) {
     cJSON_Hooks hooks = {.malloc_fn = allocate, .free_fn = deallocate}; cJSON_InitHooks(&hooks);

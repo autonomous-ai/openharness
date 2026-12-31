@@ -66,7 +66,7 @@ const char *model_asked(void *room);
 bool model_linked(const void *room), model_talks(const void *room), model_down(const void *room);
 '''
 for name in ['glass_busy', 'chief_room', 'habitat_chief_shown', 'habitat_chief_let_go', 'habitat_face_touch_cancel', 'habitat_face_touch',
-             'ui_chief_welcome', 'ui_chief_unlinked', 'ui_button_quick', 'ui_button_pressed', 'ui_button_released', 'ui_button_held']:
+             'ui_chief_welcome', 'ui_chief_unlinked', 'ui_chief_may_name', 'ui_button_quick', 'ui_button_pressed', 'ui_button_released', 'ui_button_held']:
     code += function(name)
 code += r'''
 enum { SIDE = 466 };
@@ -125,6 +125,8 @@ int main(void)
     // No memory: today's face, said once.
     full = true; ui_chief_welcome(true, true); ui_chief_welcome(true, false);
     assert(!habitat_chief_shown() && said_no == 1 && !news);
+    // The greeting that does not name him any more is answered: as a new session, once.
+    assert(!ui_chief_may_name(true) && ui_chief_welcome(false, false) && !ui_chief_welcome(false, false) && ui_chief_may_name(false));
     ui_chief_unlinked(); full = false; assert(!chief_face_test_later);
 
     // No memory for the task that works out his light: his face, dark, and it is tried again as he comes the next time.
