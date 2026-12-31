@@ -28,10 +28,11 @@ uint32_t audio_capture_overruns(void);
 void audio_beep_init(void);
 
 #ifdef AUDIO_LENT
-// On the round dial instead of both inits. The codecs are its own driver's, lent while Chief is there (chief_codecs.h): taken by the speaker's task,
-// which the first call makes, once a recording of today's is over, and both opened then. Until they are here there is no microphone, and
+// On the round dial instead of both inits. The codecs are its own driver's, lent while Chief is there (chief_codecs.h). audio_prepare makes the speaker's
+// task, which takes them after audio_take, once a recording of today's is over, and opens both then. Until they are here there is no microphone, and
 // audio_speech_ready() is false. False: no memory for the task. They are let go only while nobody records and no clip is held; from any task.
-bool audio_take(void);
+bool audio_prepare(void);
+void audio_take(void);
 void audio_let_go(void);
 #endif
 
