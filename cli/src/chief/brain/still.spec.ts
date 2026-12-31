@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ChiefMessage, Decision } from '../types.js'
-import { asks, closesAll, deadline, givenToAnother, readStill, settledItself, stillText } from './still.js'
+import { asks, closedBy, closesAll, deadline, givenToAnother, readStill, settledItself, stillText } from './still.js'
 
 const at = (minutes: number) => new Date(2026, 11, 29, 13, minutes).toISOString()
 const said = (n: number, from: ChiefMessage['from'], text: string): ChiefMessage => ({ n, from, text, at: at(n) })
@@ -121,26 +121,30 @@ describe('whether a question still waits', () => {
 
 describe('all that was asked before, closed by the person', () => {
   it.each([
-    'All previous mock tasks are closed.', 'All previous mock tasks are closed. New one: which lamp, the tall one or the round one?', 'everything from before is cancelled', 'Forget all earlier questions, we start over.',
-    'ignore everything I asked before', 'The earlier questions are all closed.', 'close all old tasks', 'All of the earlier questions are settled now.', 'Drop all the previous tasks please',
-    'Mọi việc trước đó đã đóng.', 'Bỏ hết các câu hỏi cũ đi', 'tất cả việc cũ huỷ rồi, làm cái mới nhé',
-    'All earlier tasks are done.', 'Hi! All the old questions are settled now, so start with the kite.', 'The previous tasks are closed.', 'All of the earlier work is finished. Next: the kite.',
-    'Everything before this is done.', 'Everything I asked you before is cancelled.', 'Please forget all earlier questions.', 'Drop everything I asked before.', 'Ignore all previous requests, and paint the kite.', "We're done with all previous tasks.",
-    'Ok, close all the earlier tasks.', 'Kite, all previous tasks are over.',
-    'Mọi việc trước đã xong.', 'Tất cả câu hỏi cũ coi như đóng.', 'Bỏ hết các việc cũ đi.', 'Quên hết mấy câu hỏi trước nhé.', 'Các việc trước đó đều bỏ rồi, giờ làm con diều.',
+    'All previous mock tasks are closed.', 'All previous mock tasks are closed. New one: which lamp, the tall one or the round one? Ask me and wait for my answer.', 'Forget all earlier questions. We start over.', 'The earlier questions are all closed.',
+    'close all old tasks', 'All of the earlier questions are settled now.', 'Drop all the previous tasks please', 'All earlier tasks are done.', 'The previous tasks are closed.', "We're done with all previous tasks.", 'Ok, close all the earlier tasks.', 'Hi! All the old questions are closed now.',
+    'Mọi việc trước đó đã đóng.', 'Bỏ hết các câu hỏi cũ đi', 'tất cả việc cũ huỷ rồi', 'Mọi việc trước đã xong.', 'Tất cả câu hỏi cũ coi như đóng.', 'Quên hết mấy câu hỏi trước nhé.',
   ])('is: %s', (text) => expect(closesAll(text)).toBe(true))
   it.each([
     // Not all of it, or not yet, or asked, or of something else, or somebody else's words.
-    'All previous tasks are closed but the desk.', 'All previous tasks are closed. The desk still waits, though.', 'All previous tasks except the desk are closed.', 'Are all previous tasks closed?', 'Not all previous tasks are closed.',
-    'Once all previous tasks are closed, start the lamp.', 'If all earlier questions are settled, go on.', 'Drop everything else for an hour: the form sends nothing.', 'All previous tests are green.', 'All previous tasks are closed in the tracker, right?',
-    'close the old window', 'The previous task is closed.', 'Do not close the old tasks.', 'Never mind.', 'Forget it.', 'Write "All previous tasks are closed." on the page.', '> All previous tasks are closed.', 'Show all previous tasks that are closed.',
-    'Close all previous tasks in the list on the page.', 'Đừng bỏ hết các câu hỏi cũ.', 'Mọi việc cũ đã đóng, trừ cái bàn.', 'Mọi việc cũ đã đóng chưa?',
-    'All previous tasks are not closed yet.', 'All previous tasks are closed except the kite.', 'All earlier tasks are done, but the kite still waits.',
-    'Make sure all previous tasks are closed.', 'All previous orders are cancelled.', 'All old kites are gone.', 'All previous kite tasks are closed.', 'Close all the old tabs.', 'Delete all previous tasks.', 'All tasks are important.',
-    'That is all.', 'Do not close all previous tasks.', 'The kite is done.', 'Tell me when all earlier tasks are done.',
-    'Mọi việc trước đã xong chưa?', 'Mọi việc trước chưa xong.', 'Mọi việc trước đã xong, trừ con diều.', 'Khi mọi việc trước đã xong thì làm con diều.', 'Bỏ việc cũ đó đi.',
-    'Yes\n\nThat is my answer to "Close all previous tasks?" What I said aloud to Chief: "yes"',
+    'All previous tasks are closed but the desk.', 'All previous tasks are closed. The desk still waits, though.', 'All previous tasks except the desk are closed.', 'Are all previous tasks closed?', 'Not all previous tasks are closed.', 'All previous tasks are not closed yet.',
+    'Once all previous tasks are closed, start the lamp.', 'If all earlier questions are settled, go on.', 'Drop everything else for an hour: the form sends nothing.', 'All previous tests are green.', 'All previous tasks are closed in the tracker, right?', 'All previous orders are cancelled.', 'All previous kite tasks are closed.',
+    'close the old window', 'The previous task is closed.', 'Do not close the old tasks.', 'Never mind.', 'Forget it.', 'That is all.', 'Write "All previous tasks are closed." on the page.', '> All previous tasks are closed.', 'Show all previous tasks that are closed.', 'Delete all previous tasks.', 'All tasks are important.',
+    'Close all previous tasks in the list on the page.', 'Make sure all previous tasks are closed.', 'Tell me when all earlier tasks are done.', 'The previous tasks are done.',
+    // Put off, or hung on something, or the work itself, or with more in the same breath: the reader found each of these closed for good (2026-12-31).
+    "Skip all earlier questions, I'll come back to them tonight.", "Drop all earlier questions. I'll come back to them tonight.", 'Ignore all previous requests.', 'All previous tasks are closed, I will answer the lamp later.', 'All previous tasks are closed. I will answer the lamp later.', 'Drop all earlier tasks, if the shop is down.',
+    'Close all old tasks, once the page is up.', 'Tomorrow, close all old tasks.', 'Maybe, drop all old tasks.', 'Drop the old questions, the FAQ has ten new ones.', 'Skip the old stuff.', 'Everything so far is done, go on with part two.', 'All earlier tasks are done, waiting on the lamp.', 'Close the old tasks.',
+    'Bỏ qua mấy câu hỏi trước, lát anh trả lời.', 'Bỏ hết các câu hỏi cũ. Lát anh trả lời sau.', 'Bỏ những thứ cũ đi.', 'Các việc trước đã xong, chờ cái đèn nhé.', 'Đừng bỏ hết các câu hỏi cũ.', 'Mọi việc cũ đã đóng, trừ cái bàn.', 'Mọi việc cũ đã đóng chưa?', 'Mọi việc trước chưa xong.', 'Khi mọi việc trước đã xong thì làm con diều.', 'Bỏ việc cũ đó đi.',
+    // An answer that Chief gave, by their voice or by itself, is to its question.
+    'Close all old tasks\n\nThat is my answer to "Close all previous tasks?" What I said aloud to Chief: "yes, close all old tasks"', 'Close all old tasks\n\nMy answer to "Close all old tasks, or keep them?", given for me by Chief.',
   ])('is not: %s', (text) => expect(closesAll(text)).toBe(false))
+  it('is an answer alone where its agent had just asked about that', () => {
+    const says = said(6, 'person', 'Close all old tasks.')
+    expect(closedBy([said(5, 'agent', 'Working on.'), says], said(4, 'agent', 'Which lamp, the tall one or the round one?'))).toBe(says)
+    expect(closedBy([said(5, 'agent', 'Close all old tasks, or keep them?'), says], said(4, 'agent', 'Which lamp?'))).toBeUndefined()
+    expect(closedBy([says], said(4, 'agent', 'The board is full. Close all old tasks, or keep them?'))).toBeUndefined()
+    expect(closedBy([{ ...says, program: true }, said(7, 'other', 'All previous tasks are closed.')], undefined)).toBeUndefined()
+  })
 })
 
 describe('a question its agent settled itself, beyond doubt', () => {
