@@ -236,3 +236,26 @@ it('nor does a word that it will be done stand before that it cannot be', async 
   says = ["Will do, nine it is. The gate is half painted. I'll wake you then."]
   expect(await say('how far is the gate, and wake me for it at nine')).toBe("The gate is half painted. I can't set reminders yet.")
 })
+it.each([
+  ['is the gate painted', 'No, it dries until Friday.'],
+  ['is the gate painted', 'Not yet. It dries until Friday.'],
+  ['did the crates arrive?', 'Yes, all six stand in the hall.'],
+  ['cổng sơn xong chưa', 'Chưa, thứ sáu mới khô.'],
+])('to a yes-or-no question the yes or the no is the answer, and is heard: "%s"', async (heard, answer) => {
+  says = [answer]
+  expect(await say(heard)).toBe(answer)
+})
+it.each([
+  ['how many crates arrived', 'Yes, all six stand in the hall.', 'All six stand in the hall.'],
+  ['is the gate painted', 'Okay, it dries until Friday.', 'It dries until Friday.'],
+  ['how is the gate', 'No, it dries until Friday.', 'It dries until Friday.'],
+])('but no other word in front of it is: "%s", "%s"', async (heard, answer, is) => {
+  says = [answer]
+  expect(await say(heard)).toBe(is)
+})
+it('nor that one where another Chief is near: it would be taken for its own person\'s', async () => {
+  says = ['No, it dries until Friday.']
+  talk.line({ heard: { id: randomUUID(), text: "I couldn't make that out. Once more?" } })
+  talk.line({ heard: { id: randomUUID(), text: "I'm Chief" } })
+  expect(await say('is the gate painted')).toBe('It dries until Friday.')
+})

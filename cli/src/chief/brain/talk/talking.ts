@@ -20,6 +20,7 @@ import type { Reports } from '../report.js'
 import type { Reason } from '../reason.js'
 import type { Begins, Run, Session } from '../session.js'
 import { strays, type Behind } from '../speech.js'
+import type { Fronted } from '../speech.js'
 import type { Clip, Voice } from '../voice.js'
 import type { StandsOn } from './stands.js'
 import type { Silent } from '../silence.js'
@@ -130,6 +131,8 @@ export interface Answering extends Turn {
   clip?: Clip
   taken?: Promise<boolean>
   words: string
+  /** The yes or no that the model answered with, where it is heard. */
+  front?: Fronted
   /** How many of [sent] they were told of. */
   told: number
   /** What code did, for whoever watches, and what the model made of it each time it was asked. */

@@ -1275,7 +1275,8 @@ Chief to devices:
   this room is no home, where whatever may be for Chief is (`brain/room.ts` `withoutChiefs`, `toWhom.ts`). Some of it a person says too
   ("I couldn't make that out. Once more?"): that is another Chief's only where one was heard before, or next to a second such sentence. A word
   or two of it ("Noted.") may always be anybody's, and does no harm where it is heard. What stands beside theirs in one recording is taken off,
-  and the rest is asked back before it sends anything. What a Chief says in words of its own has no answer in front (`withoutAnswer`), and is
+  and the rest is asked back before it sends anything. What a Chief says in words of its own has no answer in front (`withoutAnswer`), but for
+  the yes or no to who asked whether something is so, where nobody else was heard near (`withYes`), and is
   told by the model like any voice of the room (`brain/testing/whomScore.ts` measures that). From much farther away than theirs nothing is sure by code
   alone any more: not what only reads as an answer, and not the first words after a tap, as who tapped stands at the Pro. Those take
   nothing from a tap: what waits is brought as after a silence, or their first words are still to come. A voice as near and as loud as

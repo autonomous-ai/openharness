@@ -140,6 +140,11 @@ describe('an order that nothing was sent of', () => {
     expect(await say('tell Docs to make the title green')).toBe('The title is red so far.')
     expect(devices.sends).toEqual([])
   })
+  it('nor with a yes in front of it, which comes back only before the sentence it stood at', async () => {
+    says = ['Yes, blue went out. The title is red so far.']
+    expect(await say('is the title done')).toBe('The title is red so far.')
+    expect(judged.flatMap(({ sentences }) => sentences)).toContain('Blue went out.')
+  })
   // Two readings of three took it for a word that something went, and "I have no answer to that." was all they heard (2026-12-31).
   it('and that an agent has not told what they ask is no such word, whatever is made of it: that agent is asked', async () => {
     says = ["Docs hasn't said how many pages it has."]
