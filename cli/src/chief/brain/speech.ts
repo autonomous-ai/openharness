@@ -356,6 +356,11 @@ export function anotherSaid(spoken: string, tongue: Tongue): string | undefined 
 export const decidedSaid = (topic: string, words: string, tongue: Tongue): string => { const said = few(words, { sentences: 1, letters: 80 }).replace(/[.!?…]+$/, ''); return tongue === 'vi' ? `[calm] Về ${topic}: đã trả lời "${said}".` : `[calm] On ${topic}, you said "${said}".` }
 /** An option without the yes or no it begins with, as it is said back. */
 export const bareOption = (option: string): string => option.replace(/^(?:yes|no|có|không|ừ|vâng|dạ|thôi)\s*[,:–-]\s*(?=\S)/iu, '').replace(/[.!?…]+$/, '').replace(/^\p{Ll}/u, (first) => first.toUpperCase())
+/** They chose it by its place, before they had heard it: what that is, and whether it goes. */
+export function chosenSaid(option: string, at: number, who: string, tongue: Tongue): string {
+  const its = bareOption(option).replace(INSIDE, (first) => first.toLowerCase())
+  return tongue === 'vi' ? `Cái thứ ${['nhất', 'hai', 'ba'][at]} là ${its}. Báo ${who} vậy nhé?` : `The ${['first', 'second', 'third'][at]} one is ${its}. Shall I tell ${who}?`
+}
 /** One option said back, as a question that a yes answers. */
 export function backSaid(option: string, tongue: Tongue): string {
   const said = bareOption(option), vi = tongue === 'vi'

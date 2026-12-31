@@ -25,7 +25,8 @@ import { hasAll } from '../second.js'
 import type { Marked } from '../offerMark.js'
 import { bareWords } from '../lead.js'
 import { LIKELY } from '../toWhom.js'
-import { isBareNoted, waitsSaid, asksThemAgain, behindSaid, askedSaid, askingSaid, bothSaid, few, hardToSay, isUntold, MOST_LETTERS, nothingSaid, notSentSaid, offersLater, once, optionsSaid, othersWaitSaid, outcomeSaid, questionsIn, SAID, sayable, sentences } from '../speech.js'
+import { placeChosen } from '../readOut.js'
+import { chosenSaid, isBareNoted, waitsSaid, asksThemAgain, behindSaid, askedSaid, askingSaid, bothSaid, few, hardToSay, isUntold, MOST_LETTERS, nothingSaid, notSentSaid, offersLater, once, optionsSaid, othersWaitSaid, outcomeSaid, questionsIn, SAID, sayable, sentences } from '../speech.js'
 import { GOT, MOMENTS } from '../../standby.js'
 import type { Clip } from '../voice.js'
 import { type Answering, type Before, standsOf, STILL_MS, type Talking, type Words } from './talking.js'
@@ -653,13 +654,15 @@ export function openSays(talk: Talking): Says {
     // "That was all.": they went on from what was before them, and a yes is not to that any more.
     const left = d ? undefined : wasAt()
     if (left) talk.table = undefined
-    const advice = own === undefined ? undefined : adviceTo(d, text), full = [text, advice?.said].filter(Boolean).join(' ')
+    // They chose by place before they had heard it: they hear what that is, and never what Chief would do in its place. Their yes is to that.
+    const at = own !== undefined && !isIdea(d!) && !isUntold(d!) && d!.options.length <= 3 ? placeChosen(heard, d!.options.length) : undefined
+    const advice = own === undefined ? undefined : at === undefined ? adviceTo(d, text) : { option: at, said: chosenSaid(d!.options[at]!, at, talk.nameOf(d!.agent), talk.tongue) }, full = [text, advice?.said].filter(Boolean).join(' ')
     const its: Stands = standsOf(heardOf({ ...(began && { tells: true as const }), asks: d?.id, advice, ...(took && { took: took.ids, ...(!d && { tells: true as const }) }), ...(left && { left }), ...(talk.queue.length && { queue: talk.queue }) }))
     const one: Exchange = { t: talk.iso(talk.now()), heard, said: full, ...(d && !isUntold(d) && { table: d.id }), ...(began && { began }), ...((told?.length || took) && { told: [...told ?? [], ...took?.told ?? []] }), stands: its }
     const was = d && talk.begun.raised.get(d.id)
     talk.keep(one, false)
     const opened = d && talk.about(d.id)
-    await speak({ text: full, answers, ...its, from: opened ? [from, opened] : [from], decision: d?.id, code: d ? ['its own words, written when it was opened', ...(advice ? [`what Chief would do: "${d.options[advice.option]}"`] : [])] : [] }, undefined, laid, { one, was })
+    await speak({ text: full, answers, ...its, from: opened ? [from, opened] : [from], decision: d?.id, code: d ? ['its own words, written when it was opened', ...(advice ? [`${at === undefined ? 'what Chief would do' : 'what they chose by its place'}: "${d.options[advice.option]}"`] : [])] : [] }, undefined, laid, { one, was })
   }
   /** What waits after the one before them: first what they picked. */
   const next = async (turn: Answering): Promise<void> => {

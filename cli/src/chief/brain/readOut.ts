@@ -26,7 +26,7 @@ const IT = new RegExp(`${HEAD}(?:${[
 /** They ask about whoever Chief has just offered to tell of, or what it was to be about, [#]: "What's going on with Shop?", "Tell me about the bread bags." Or they choose, and have not heard between what: "Go with the second one." */
 const OFFERED = new RegExp(`${HEAD}(?:${[
   'what(?: (?:is|was|s|does|did))? (?:going on|up|happening|new|the matter|wrong|the news|it|that)(?: (?:with|at|from|about|for))? (?:@|#)', 'what (?:about|of) (?:@|#|it|that)', '(?:tell me|let s hear|let me hear|hear|talk)(?: (?:more|all))? (?:about|of|from) (?:@|#|it|that)', '(?:what|which)(?: (?:is|are|were|s))? (?:the |my )?(?:options|choices|two)', '#', 'what does (?:@|it) (?:need|want)(?: .*)?',
-  '(?:@ )?(?:i ll |let s |we ll )?(?:go with|take|pick|choose|do) (?:the )?(?:first|second|third|last|other)(?: (?:one|option|choice))?', '(?:@ )?(?:the )?(?:first|second|third|last)(?: (?:one|option|choice))',
+  '(?:@ )?(?:i ll |i will |let s |we ll )?(?:go with|take|pick|choose|do) (?:the )?(?:first|second|third|last|other)(?: (?:one|option|choice))?', '(?:@ )?(?:the )?(?:first|second|third|last)(?: (?:one|option|choice))',
   '@ (?:đang )?(?:có )?(?:chuyện|việc|vụ)(?: (?:gì|sao))?', '(?:có )?(?:chuyện|việc) (?:gì|sao) (?:với|bên) @', '(?:nói|kể|nghe)(?: (?:cho|anh|chị|em|mình|nghe|xem))* (?:về|chuyện|vụ) (?:@|#)', '(?:@ )?(?:chọn|lấy) (?:cái|câu|phương án) (?:đầu|đầu tiên|thứ (?:nhất|hai|ba)|cuối|kia)',
 ].join('|')})${TAIL}`, 'u')
 /** What [heard] is to the offer to hear of [of], about [topic]. "Shah, go with the second one." calls that one, by its sound. */
@@ -38,6 +38,13 @@ export function wantsOffered(heard: string, agents: ChiefAgent[], { of, topic = 
   return OFFERED.test((about ? said.replace(` ${about} `, ' # ').replace(' the # ', ' # ') : said).trim())
 }
 const CALLED = 0.66
+/** They choose among the options of what they have not heard, by place alone: which of [count] that is. "Shop. Go with the second option." */
+export function placeChosen(heard: string, count: number): number | undefined {
+  const [, first, last] = CHOOSES.exec(plain(heard)) ?? [], at = last ? count - 1 : first ? PLACES.findIndex((one) => one.split(' ').includes(first.split(' ').at(-1)!)) : -1
+  return at >= 0 && at < count ? at : undefined
+}
+const PLACES = ['first đầu nhất', 'second hai', 'third ba']
+const CHOOSES = /^(?:\S+ ){0,3}?(?:(?:go|going) with|take|pick|choose|chọn|lấy) (?:the |cái |phương án )?(?:(first|second|third|đầu|thứ (?:nhất|hai|ba))|(last|cuối))(?: tiên)?(?: (?:one|option|choice))?(?: (?:please|then|for me|đi|nha|nhé))*$/u
 /** To read is of the very words of it. */
 export const READS = /(?:^|\s)(?:read|đọc)(?!\p{L})/iu
 

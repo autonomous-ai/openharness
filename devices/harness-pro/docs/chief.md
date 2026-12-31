@@ -1119,7 +1119,8 @@ Chief to devices:
   it asks back about, in one short question. Only words for somebody else in the room get none.
 - **A remark is no answer** (`saidOfIt` in `brain/heard.ts`): "Shop is the one with the signs." tells of it, and nothing goes. Behind "Got a minute?" the question is read
   out then. Before they have heard it only what says outright what they want of what it named is an answer: “The sign one, use nine.” Who chooses by place
-  among options that they have not heard, "Shop. Go with the second one.", hears "Want to hear the two options first?", and nothing goes.
+  among options that they have not heard, "Shop. Go with the second one." (`placeChosen` in `brain/readOut.ts`), hears the question and then what they chose, "The
+  second one is cloth bags. Shall I tell Shop?", never what Chief would do in its place. Nothing goes before their yes, and that is to what they chose.
 - **A room of many** (`openRoom` in `brain/toWhom.ts`): where others were heard twice within eight hours, in the last seven days, whoever stands beside the person is as
   loud as they are, and no loudness tells the two apart, nor what the person says to a colleague: the model tells, and hears what others said in the last minute, four sentences at most,
   as "Why is that?" goes on with one of two talks. What the person says again is not shown to it as somebody else's. Where it is not sure of an answer, Chief does what that answer says or
