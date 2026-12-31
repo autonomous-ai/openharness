@@ -12,6 +12,8 @@ import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 const SOON = "I'm still getting ready. Give me a few minutes.", ASKS = 'Why did the demo take so long?'
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, docs: ChiefAgent
+/** So many agents are still being read. */
+let unread: number
 /** The model's day is used up. */
 let out: boolean
 let state: EngineStatus, asked: string[], voices: number, ready: () => void, absent: () => void
@@ -30,6 +32,7 @@ beforeEach(async () => {
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   delivery = openDelivery({ reader, decisions, devices })
   state = 'preparing'
+  unread = 0
   asked = []
   out = false
   voices = 0
@@ -45,7 +48,7 @@ beforeEach(async () => {
       return { text: out, tokens: 1, run: { out, ms: 1 } }
     },
   }
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, isOut: () => out, checkOut: async () => out, log: () => {} })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, behind: () => ({ agents: unread, starting: false }), isOut: () => out, checkOut: async () => out, log: () => {} })
   talk.line({ pro: true, quiet: false })
   talk.line({ locked: false })
 })
@@ -96,6 +99,24 @@ it('says nothing of a start that finds the program there', async () => {
   ready()
   await pass(10 * 60_000)
   expect(said()).toEqual([])
+})
+
+// "I'm still reading.", in place of what needs them, to who had the program there all the time (2026-12-31).
+it.each([
+  ['checking', "Hi, I'm Chief. I read your conversations with agents in Harness. Two things need you."],
+  ['preparing', SOON],
+] as const)('somebody new, with agents still being read: while it is "%s" they hear "%s"', async (at, first) => {
+  state = at
+  unread = 2
+  talk.meets()
+  await pass(3_000)
+  expect(said()).toEqual(at === 'checking' ? [] : [first])
+  ready()
+  unread = 0
+  for (const question of ['Take the blue paper?', 'Print the map?']) decisions.add({ kind: 'design', agent: docs.id, message: reader.write(docs, 'agent', question).n, question, options: ['Yes', 'No'], facts: [], spoken: question, pick: 0, why: 'x', yes: 0 })
+  talk.changed()
+  await pass(3_000)
+  expect(said()[0]).toBe(first)
 })
 
 it('says it as soon as the program is found to be missing', async () => {
