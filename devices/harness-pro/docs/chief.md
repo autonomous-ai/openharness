@@ -926,7 +926,8 @@ Chief to devices:
 - **What goes is what the question said**, to a crowd too, and not what they had said around it. Whom an order is for is said once, though
   their words say it as well (`partOf` in `brain/speech.ts`). "Đừng kèm" is in "mà không kèm": what they held back is asked for once.
 - **What wants nothing sent is no order that did not go** (`leavesAsIs`). "Nothing. Let's leave it there.", "No thanks. I'll read the draft
-  before I decide." get "Noted.", and a question of an agent waits on. "Cancel it" in an offer of Chief's own goes at their yes only to the agent
+  before I decide." get "Noted.", and a question of an agent waits on. So does "No." to Chief's own "Which one did you mean?": code ends it there,
+  no model reads it, and nobody is asked to say their "No." again. "Cancel it" in an offer of Chief's own goes at their yes only to the agent
   that knows what "it" is: the one that waits for an answer, or that has just got something of theirs. "Yes, ask Numbers." is a yes to
   "Shall I ask Numbers?".
 - **"I settled that already"** (`brain/letgo.ts`) closes a question at once, and its agent is told that it is settled, where "we do not
