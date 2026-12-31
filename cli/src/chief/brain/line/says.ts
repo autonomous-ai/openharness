@@ -1,5 +1,5 @@
 /**
- * What an agent says on its line of LIVE (devices/harness-pro/docs/live-talk.md): a message of its in one to three short sentences for the ear. A short and plain
+ * What an agent says as they press its green key on LIVE (devices/harness-pro/docs/live-talk.md): a message of its in one to three short sentences for the ear. A short and plain
  * one is said as it stands. Of any other the talk's model writes a version, as the message comes, so that a press is answered at once.
  */
 import type { ChiefAgent, Over } from '../../types.js'
@@ -59,26 +59,28 @@ export async function saysOf({ text, asked, failure, tongue, isSoon }: { text: s
 }
 
 /** What it says of itself, by code. */
-export const OWN: Record<'working' | 'waits' | 'offline' | 'resting' | 'outside' | 'permission' | 'keyboard' | 'screen' | 'failed' | 'prompt' | 'full' | 'unknown' | 'nothing' | Over, Record<Tongue, string>> = {
-  working: { en: "I'm still at it.", vi: 'Vẫn đang làm.' },
+export const OWN: Record<'waits' | 'off' | 'resting' | 'offline' | 'unheard' | 'lost' | 'permission' | 'keyboard' | 'screen' | 'failed' | 'prompt' | 'full' | 'unknown' | Over, Record<Tongue, string>> = {
   waits: { en: 'That waits until my prompt is free.', vi: 'Lời đó chờ ô nhập trống rồi mới vào.' },
-  offline: { en: "That did not reach me. I'm offline.", vi: 'Lời đó chưa tới. Đang tắt rồi.' },
-  resting: { en: "I'm offline right now.", vi: 'Đang tắt rồi.' },
-  outside: { en: "I'm in another app, and I answer there.", vi: 'Đang ở app khác, trả lời ở bên đó nhé.' },
+  off: { en: 'My computer is off.', vi: 'Máy đang tắt.' },
+  resting: { en: "I'm not running any more.", vi: 'Không còn chạy nữa.' },
+  offline: { en: "That did not reach me. My computer can't be reached right now.", vi: 'Lời đó chưa tới. Giờ không liên lạc được với máy.' },
+  unheard: { en: "I didn't get that. Say it once more?", vi: 'Chưa nghe ra. Nói lại giúp nhé?' },
   permission: { en: 'I need your permission first. That waits at the computer.', vi: 'Cần cho phép trước đã, ngay trên máy.' },
   keyboard: { en: 'What I ask on my screen is answered at the computer.', vi: 'Câu hỏi trên màn hình thì trả lời ngay trên máy nhé.' },
   failed: { en: 'I stopped on a failure.', vi: 'Bị lỗi nên dừng lại rồi.' },
   screen: { en: 'That did not reach me. Something is open on my screen.', vi: 'Lời đó chưa tới. Trên màn hình đang mở gì đó.' },
   prompt: { en: 'That did not reach me. Words already wait in my prompt.', vi: 'Lời đó chưa tới. Ô nhập đang có chữ sẵn.' },
   full: { en: 'That did not reach me. Say it once more?', vi: 'Lời đó chưa tới. Nói lại giúp nhé?' },
+  /** Before what its app says of it. */
+  lost: { en: 'That did not reach me.', vi: 'Lời đó chưa tới.' },
   unknown: { en: 'I cannot tell whether that reached me. Ask me in a moment.', vi: 'Không rõ lời đó tới chưa. Lát nữa hỏi lại giúp nhé.' },
-  nothing: { en: "I'm here. Nothing new.", vi: 'Vẫn ở đây. Chưa có gì mới.' },
   changed: { en: 'That did not reach me. I ask something else now.', vi: 'Lời đó chưa tới. Đang hỏi chuyện khác rồi.' },
   closed: { en: 'That did not reach me. I wait for that answer no more.', vi: 'Lời đó chưa tới. Câu đó không còn chờ trả lời nữa.' },
   answered: { en: 'I have an answer to that already.', vi: 'Câu đó có trả lời rồi.' },
 }
-/** Why its words did not arrive (cable/chiefSend.ts `REASONS`), as it says it itself. */
-export function whyNot({ reason = '', unknown, over }: { reason?: string; unknown?: true; over?: Over }, tongue: Tongue): string {
+/** Why its words did not arrive (cable/chiefSend.ts `REASONS`), as it says it itself. That they say it again is asked only where that can help. [isApart]: it runs in another
+ *  app, which has a sentence of its own for what they can do. */
+export function whyNot({ reason = '', unknown, over }: { reason?: string; unknown?: true; over?: Over }, tongue: Tongue, isApart = false): string {
   if (over) return OWN[over][tongue]
   if (unknown || /may have arrived/i.test(reason)) return OWN.unknown[tongue]
   if (/permission/i.test(reason)) return OWN.permission[tongue]
@@ -89,7 +91,11 @@ export function whyNot({ reason = '', unknown, over }: { reason?: string; unknow
   if (/at the keyboard/i.test(reason)) return OWN.keyboard[tongue]
   if (/on its screen/i.test(reason)) return OWN.screen[tongue]
   if (/in its prompt/i.test(reason)) return OWN.prompt[tongue]
-  return (/not (?:there|running)|offline|reach/i.test(reason) ? OWN.offline : OWN.full)[tongue]
+  if (/\bis off\.$/i.test(reason)) return OWN.off[tongue]
+  if (/not (?:there|running)|\b(?:stopped|closed) before\b/i.test(reason)) return OWN.resting[tongue]
+  if (/offline|reach|not linked/i.test(reason)) return OWN.offline[tongue]
+  if (isApart && reason.length <= 160 && !/did not take/i.test(reason) && /[.!?]$/.test(reason) && unsayable(reason) === undefined) return `${OWN.lost[tongue]} ${reason}`
+  return OWN.full[tongue]
 }
 /** It wants leave to do something, and is given it at the computer alone. Harness says so of its question; of a computer from before that, what an engine asks then. */
 const LEAVE = /^(?:allow|approve [^:?]{1,40}: |do you want to (?:proceed|allow|make|create|run|use)|claude (?:wants|needs)|.{0,80}permission)/iu, LEAVES = /^(?:(?:yes, (?:and |allow|don['’]t)|allow|deny|approve|reject|no, and tell)(?=\W|$)|.*don['’]t ask again)/iu

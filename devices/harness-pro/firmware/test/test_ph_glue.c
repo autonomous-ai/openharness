@@ -814,6 +814,60 @@ static void full_roster_names_only_the_list_in_progress(void) {
     CHECK(n == POD_AGENTS_MAX && U.model.agent_count == POD_AGENTS_MAX);
 }
 
+// ---- the keys change places (docs/live-talk.md) -----------------------------------------------------------------------
+
+static const char *at_place(int k) { static const pod_agent_t *all[POD_AGENTS_MAX]; return k < pod_members(&U.nav, &U.model, all) ? all[k]->id : ""; }
+static void ranked(const char *id)   // whom they had to do with last
+{
+    snprintf(U.model.familiar[0], sizeof U.model.familiar[0], "%s", id);
+    pod_ui_unsettle(&U);
+}
+// They glide there in 300 ms, each on its way at once, and no finger presses one meanwhile. Nothing holds a place but what is on the glass right now.
+static void keys_glide_to_their_places(void)
+{
+    enum { FREE, FINGER, NOTE, STROKE, WAYS };
+    for (int way = 0; way < WAYS; way++) {
+        live(20, 1);
+        C->ready = C->lines = true;
+        render();
+        const pod_hit_t *h = hit(POD_A_FOLLOW, "a04");
+        const int x = h->x + 100, y = h->y + 100;
+        if (way == FINGER) (void)touch(true, x, y);
+        if (way == NOTE) { (void)tap(x, y); CHECK(C->recording); }
+        if (way == STROKE) { (void)touch(true, 360, 500); (void)touch(true, 360, 440); }
+        ranked("a07");
+        now += 20;
+        const bool moved = pod_ui_clock_tick(&U, now);
+        render();
+        CHECK(!strcmp(at_place(0), way ? "a00" : "a07") && (way || moved));
+        if (way == FINGER) (void)touch(false, x + 60, y + 60);   // it was no press
+        if (way == NOTE) { now += 1000; (void)tap(x, y); }
+        if (way == STROKE) (void)touch(false, 360, 440);
+        for (int t = 0; way && t < 2000 && strcmp(at_place(0), "a07"); t += 20) { now += 20; (void)pod_ui_clock_tick(&U, now); render(); }
+        CHECK(!strcmp(at_place(0), "a07") && U.nav.slides_at && U.frame.moves && S.count <= HT_RUNS);
+        CHECK(pod_ui_wake_ms(&U, now) <= 33);
+        const int offset = U.nav.live_y;
+        (void)tap(130, 180);
+        CHECK(!C->recording && !C->talk);                        // on its way
+        now += POD_SLIDE_MS;
+        render();
+        CHECK(!U.nav.slides_at && !U.frame.moves && U.nav.live_y == offset);
+        if (way == STROKE) continue;                             // another key stands there
+        (void)tap(130, 180);
+        CHECK(C->recording && !strcmp(C->line, "a07"));
+    }
+    // However many there are, and wherever they go: never more than fit.
+    live(POD_AGENTS_MAX, 1);
+    C->ready = C->lines = true;
+    for (int round = 0; round < 60; round++) {
+        for (int k = 0; k < POD_FAMILIAR_MAX; k++) snprintf(U.model.familiar[k], sizeof U.model.familiar[k], "%s", U.model.agents[rand() % U.model.agent_count].id);
+        U.nav.live_y = rand() % 40 * POD_LIVE_STEP;
+        pod_ui_unsettle(&U);
+        now += 1000;
+        for (int t = 0; t < 400; t += 33) { now += 33; (void)pod_ui_clock_tick(&U, now); render(); CHECK(S.count <= HT_RUNS && U.frame.hit_count <= 32); }
+    }
+}
+
 // ---- whose pet sends (docs/live-talk.md) ------------------------------------------------------------------------------
 
 static ph_pet_t pet_of(const char *id) { return ph_live_pet(&U.model, pod_model_find(&U.model, id), now); }
@@ -849,6 +903,25 @@ static void a_pet_sends_as_they_hang_up(void)
         now += 61000;
         render();
         CHECK(!C->sends[0]);   // nor weeks later, as the clock begins anew
+    }
+}
+
+// Its agent answers before its pet has sent them: the key is green, with its figure, and nothing of that is played later.
+static void an_answer_ends_what_its_pet_sends(void)
+{
+    with_pets();
+    begins_to("a01", true);
+    (void)tap_on(POD_A_FOLLOW, "a01");
+    CHECK(pet_of("a01") == PH_PET_SENDS);
+    now += 700;
+    render();
+    pod_model_news(&U.model, (const char *const[]){"a01"}, 1);
+    for (int t = 0; t < 6000; t += 33) {
+        now += 33;
+        render();
+        const pod_hit_t *h = hit(POD_A_FOLLOW, "a01");
+        const pod_key_t k = pod_key_read(&S, h->x, h->y);
+        CHECK(pet_of("a01") == PH_PET_NONE && (t < 400 || (k.much == 255 && k.green == 255)));
     }
 }
 
@@ -899,7 +972,9 @@ int main(void)
     a_waiting_tile();
     a_tap_is_for_the_tile_they_saw();
     a_note_stays_in_sight();
+    keys_glide_to_their_places();
     a_pet_sends_as_they_hang_up();
+    an_answer_ends_what_its_pet_sends();
     the_next_key_sends_the_first();
     a_note_has_its_pet();
     a_contact_is_its_pages();
