@@ -9,7 +9,10 @@
 #include "pod/pod_draw.h"
 #include "pro_canvas.h"
 
-enum { MIDDLE = POD_W / 2, WIDE = 140, HIGH = 128, ICON = 82, ROUND = 150 };   // an app's place, all of it the finger's; and how far the others are from the middle
+enum { MIDDLE = POD_W / 2, ROUND = 150 };         // how far the others are from the middle
+enum { WIDE = 140, HIGH = 128, ICON = 82 };       // an app's place, all of it the finger's
+enum { NAME = 136, BETWEEN_KEYS = 116 };          // the most a name takes
+enum { PLATE = 0x2B2D33 };                        // the keys' plate, as it is at the rows of the dot
 
 static bool news(const pod_model_t *m, const char *app)
 {
@@ -20,18 +23,18 @@ static bool news(const pod_model_t *m, const char *app)
     return false;
 }
 
-// Its icon and its name, around (x, y). Near the edge the name has what the round leaves it.
-static void place(ht_scene_t *s, const pod_app_t *a, int x, int y, unsigned ink, bool dot)
+// Its icon and its name, around (x, y). Near the edge the name has what the round leaves it. rim: what its dot is cut out of the icon with, as is behind it.
+static void place(ht_scene_t *s, const pod_app_t *a, int x, int y, int wide, unsigned ink, bool dot, uint16_t rim)
 {
     enum { WITHIN = 227, DOT = 20, RIM = 4 };
     const int cy = y + 40, low = cy + 12 - MIDDLE, off = x < MIDDLE ? MIDDLE - x : x - MIDDLE;
-    const int edge = low < WITHIN && low > -WITHIN ? (int)ht_pro_isqrt((unsigned)(WITHIN * WITHIN - low * low)) - off : 0, half = edge < WIDE / 2 - 2 ? edge : WIDE / 2 - 2;
+    const int edge = low < WITHIN && low > -WITHIN ? (int)ht_pro_isqrt((unsigned)(WITHIN * WITHIN - low * low)) - off : 0, half = edge < wide / 2 ? edge : wide / 2;
     pod_cell(s, x - ICON / 2, y - HIGH / 2 + 4, chief_app_icon(a->id), 8);
     char name[sizeof a->name];
     (void)ph_fit_words(name, strcmp(a->id, POD_APP_HARNESS) ? a->name : pod_host_name(a->id), &ph_sb_24, 2 * half);
     chief_middle(s, x, cy, &ph_sb_24, ink, name);
     if (!dot) return;
-    ht_pro_rect_aa(s, x + 26 - RIM, y - 62 - RIM, DOT + 2 * RIM, DOT + 2 * RIM, DOT / 2 + RIM, s->background);
+    ht_pro_rect_aa(s, x + 26 - RIM, y - 62 - RIM, DOT + 2 * RIM, DOT + 2 * RIM, DOT / 2 + RIM, rim);
     ht_pro_rect_aa(s, x + 26, y - 62, DOT, DOT, DOT / 2, ht_rgb(PH_NEWS));
 }
 
@@ -55,9 +58,9 @@ void chief_live(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m)
     if (!nav->picking) {
         bool elsewhere = false;
         for (int i = 0; i < count; i++) elsewhere |= news(m, others[i]->id);
-        place(f->scene, here, MIDDLE, MIDDLE, PH_ROOM_INK, elsewhere);
-        enum { AMONG = 116 };   // its icon and its name, and nothing of the keys round it
-        if (count) pod_hit_add(f, MIDDLE - AMONG / 2, MIDDLE - AMONG / 2, AMONG, AMONG, POD_A_APPS, 0);
+        // The keys were drawn before it, on their plate, and leave it this room. Without them it stands on the night, as all of the apps to pick from do.
+        place(f->scene, here, MIDDLE, MIDDLE, BETWEEN_KEYS, PH_ROOM_INK, elsewhere, f->scene->count ? ht_rgb(PLATE) : f->scene->background);
+        if (count) pod_hit_add(f, MIDDLE - BETWEEN_KEYS / 2, MIDDLE - BETWEEN_KEYS / 2, BETWEEN_KEYS, BETWEEN_KEYS, POD_A_APPS, 0);   // and nothing of the keys round it
         return;
     }
     const int scroll = nav->pick_y + nav->away, pages = pod_live_max(count) / POD_LIVE_STEP + 1;
@@ -66,12 +69,12 @@ void chief_live(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m)
     for (int page = 0; page < pages; page++) {
         const int top = page * POD_LIVE_STEP - scroll, first = page * POD_LIVE_COLS, on = count - first < POD_LIVE_COLS ? count - first : POD_LIVE_COLS;
         if (top <= -POD_W || top >= POD_W) continue;
-        place(f->scene, here, MIDDLE, top + MIDDLE, PH_LIGHT_INK, news(m, here->id));
+        place(f->scene, here, MIDDLE, top + MIDDLE, NAME, PH_LIGHT_INK, news(m, here->id), f->scene->background);
         for (int i = 0; i < on; i++) {
             const float turn = 6.2831853f * i / on;   // from the top, as a clock goes
             const int x = MIDDLE + (int)lroundf(ROUND * sinf(turn)), y = top + MIDDLE - (int)lroundf(ROUND * cosf(turn));
             const pod_app_t *a = others[first + i];
-            place(f->scene, a, x, y, PH_ROOM_INK, news(m, a->id));
+            place(f->scene, a, x, y, NAME, PH_ROOM_INK, news(m, a->id), f->scene->background);
             if (there && !(top + nav->away)) hit(f, x, y + nav->away, POD_A_PICK_APP, a->id);
         }
     }

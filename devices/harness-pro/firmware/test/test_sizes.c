@@ -144,7 +144,15 @@ static void places(void)
 static void small_arena(void)   // more pets than it holds: it starts over, and never runs past its end
 {
     static uint16_t px[SIDE * SIDE];
-    pod_cell_bake_reset();
+    static uint16_t arena[BAKE_ARENA_PX];   // a build that sets its size gives it too. Until then nothing is baked
+    static uint16_t plain[SIDE * SIDE];
+    ht_scene_clear(&S, ht_rgb(0x03060B));
+    CHECK(pod_cell_flat(&S, 10, 10, &ht_pets[0].cells[0], 5, S.background));
+    ht_raster(&S, (ht_rect_t){0, 0, SIDE, SIDE}, plain);
+    CHECK(pod_cell_bakes() == 0);
+    pod_cell_bake_into(arena);
+    ht_raster(&S, (ht_rect_t){0, 0, SIDE, SIDE}, px);
+    CHECK(pod_cell_bakes() == 1 && !memcmp(px, plain, sizeof px));
     for (unsigned i = 0; i < ht_pet_count; i++) {
         for (unsigned zoom = 5; zoom < 8; zoom++) {
             ht_scene_clear(&S, ht_rgb(0x03060B));
