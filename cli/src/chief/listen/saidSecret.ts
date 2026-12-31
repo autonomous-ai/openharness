@@ -46,7 +46,7 @@ const PLAIN = new Set([...STATES, ...words(`a an the this that these those it it
   working failing broken coming going getting expiring stopping blocking causing
   up out off down back away still now just use uses using try retry check look see ask enter type choose pick continue proceed login log sign get go wait run
   open test work works finish start match matches matters differ differs least longer shorter larger better best worse worst ok okay yes please thanks well maybe perhaps
-  numeric alphanumeric value word words phrase string text name number code variable placeholder character characters letters letter digits digit symbols sign minimum maximum mandatory
+  numeric alphanumeric boolean value word words phrase string text name number code variable placeholder character characters letters letter digits digit symbols sign minimum maximum mandatory
   me you us them him i we they he she someone somebody anyone everybody nobody people user users admin's
   gì một bắt cần của để do đúng sai đủ quá rất không chưa đã đang sẽ được bị như cái chuỗi mật bí riêng tạm mặc cũ mới xong cùng thứ tự duy ai sao thế nào vậy đây đó này
   có ít nhiều điều phần chỗ nơi bản số chữ trống yếu mạnh ngắn dài an khác giống dùng lấy và hoặc hay nhưng thì mà nên vì với từ ở trong ngoài trên dưới rồi nhé nha nhe ạ ơi
@@ -69,7 +69,7 @@ const VI_PLACES = String.raw`nhân viên|cổng|báo động|cửa|khoá|khóa|k
 /** [list] without its marks too, as many type it. */
 const bare = (list: string): string => list.normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/g, 'd').replace(/Đ/g, 'D')
 const VI = `${VI_PLACES}|${bare(VI_PLACES)}`
-const CODES = new RegExp(String.raw`(?<![\p{L}\d_./-])(?:((?:${PLACES})\s(?:code|key|combination)|(?:mã|ma)\s(?:${VI}))|((?:${ACCESS})\scode)|((?:backup|recovery|seed|secret|security|safe|magic|access|unlock|emergency|mnemonic)\s(?:phrase|words?)|security\sanswer|answer\sto\s(?:the|your|my|a)\ssecurity\squestion|(?:cụm từ|cum tu|từ|tu|câu|cau|chuỗi|chuoi)\s(?:khôi phục|khoi phuc|dự phòng|du phong|bí mật|bi mat))|(code|combination|combo|secret|token|wi-?fi|hotspot|mã)|(key|khoá|khóa))(?![\p{L}\d_]|[-./(=]\S)`, 'giu')
+const CODES = new RegExp(String.raw`(?<![\p{L}\d_./-])(?:((?:${PLACES})\s(?:code|key|combination)|(?:mã|ma)\s(?:${VI}))|((?:${ACCESS})\scode)|((?:backup|recovery|seed|secret|security|safe|magic|access|unlock|emergency|mnemonic)\s(?:phrase|words?)|security\sanswer|answer\sto\s(?:the|your|my|a)\ssecurity\squestion|(?:cụm từ|cum tu|từ|tu|câu|cau|chuỗi|chuoi)\s(?:khôi phục|khoi phuc|dự phòng|du phong|bí mật|bi mat))|(code|combination|combo|secret|token|wi-?fi|hotspot|mã)|(key|khoá|khóa)|(pass|pwd?|mk))(?![\p{L}\d_]|[-./(=]\S)`, 'giu')
 /** Codes and keys of which none opens anything: by the word before, and in Vietnamese by the one behind. */
 const HARMLESS = words(`color colour dress status error exit return response http country area zip postal post language locale source region currency bar qr product item sample example morse machine byte
   native legacy generated vs visual claude codex open test client server exception reason hex ascii unicode char character airport ticker sku style layout license-plate tax hs
@@ -183,7 +183,9 @@ function near(text: string, at: number, name: string, kind: 'any' | 'code' | 'sh
     if (its) { found.push(its); upTo = its[1] }
   }
   // "Here is the password: sunflower on staging."; what code writes so is a name, and the other patterns know the rest.
-  const isListing = /^(?:\s(?:mới|cũ|moi|cu))?\s?:\s/i.test(text.slice(end, end + 7)), listed = /^\s?:/.test(text.slice(end, end + 2)) ? 0 : 1
+  // "Mật khẩu wifi khách: …": of what, before its colon.
+  const ofWhat = /^((?:\s[\p{L}-]{1,12}){0,3})\s?:\s/u.exec(text.slice(end, end + 45))?.[1]?.trim().split(/\s+/).filter(Boolean)
+  const listed = ofWhat?.length ?? 0, isListing = ofWhat !== undefined && (!listed || /^m[ậa]t/i.test(name) && ofWhat.every((one) => /^(?:mới|cũ|moi|cu|của|cua)$/i.test(one) || !PLAIN.has(one.toLowerCase())))
   if (kind === 'any' && first && !found.length && isListing && /^m[ậa]t/i.test(name)) {
     const its = valueAt(after, listed, kind)
     if (its) found.push(its)
@@ -197,9 +199,14 @@ function near(text: string, at: number, name: string, kind: 'any' | 'code' | 'sh
   if (first && isNext && (kind !== 'short' || /^(?=.*\d)(?=.*[a-z])[a-z\d!@#$%^&*-]{6,}$/i.test(first.core)) && !/^["”*_]{0,3}\s?[:=<>|&?]/.test(text.slice(end, end + 5))) {
     const isAsked = /(?:^|\s)(?:is|was|are)\s(?:\S+\s){0,3}$/i.test(before) && !/\p{L}+\s(?:is|was|are)\s(?:\S+\s){0,3}$/iu.test(before)
     const isBare = !/^[(#[{]/.test(text.slice(first.start, first.end))
-    const isListed = USERS.test(before) && /(?:[,;/]|\s(?:with|and|và|với))\s*$/i.test(before)
+    const isListed = USERS.test(before) && /(?:[,;/]|\s(?:with|and|và|với)(?:\s(?:the|a|my))?)\s*$/i.test(before)
     const its = valueAt(after, 0, kind, false, true)
     if (its && (kind === 'code' && isBare && (isAsked || !/^pin$/.test(name)) || kind !== 'code' && isAsked || (isMadeUp(first.core) ? first.core.length >= 4 && isBare && !/^[\p{L}/]+$|-to-/u.test(first.core) : isListed && after[valueEnd(after, 0)]!.to <= its[1] && (after.length <= VALUE_WORDS && its[1] === after.at(-1)!.to || after.find(({ to }) => to === its[1])!.ends)))) found.push(its)
+  }
+  // "password sunflower", and nothing more on its line.
+  if (kind === 'any' && first && !found.length && /^(?:\s(?:mới|cũ|moi|cu))?\s$/i.test(text.slice(end, after.at(-1)!.from)) && !/\n/.test(text.slice(end, after.at(-1)!.from)) && /^\s*(?:(?:the|my|your|our|new|old|admin|wi-?fi|and|và|user|guest)\s+)*$/i.test(before)) {
+    const its = after.at(-1)!
+    if (!isPlain(its) && !THINGS.has(its.low) && !HOW.test(its.core) && !/\p{L}s$/u.test(its.core) && /^[.!"'”’\s]*$/.test(text.slice(its.to).split('\n', 1)[0]!)) found.push([its.from, its.to])
   }
   // "Sunflower is the new password.", "Use sunflower as the password."
   if (kind !== 'short' && !THINGS.has(isNext ? first?.low ?? '' : '')) {
@@ -221,15 +228,18 @@ function near(text: string, at: number, name: string, kind: 'any' | 'code' | 'sh
 /** "Log in with guest and …": the second of two that are said beside each other, where neither is a way to sign in. */
 function signedIn(text: string, at: number, name: string): [number, number] | null {
   const all = tokensIn(sentenceFrom(text, at), at).filter(({ core }) => core)
-  const isGiven = /^cred/i.test(name), by = isGiven && /^\s?:/.test(text.slice(at, at + 2)) ? -1 : all.findIndex(({ low }) => /^(?:with|using|as|is|are|bằng|với|là)$/.test(low)), who = all[by + 1], and = all[by + 2], what = all[by + 3]
+  const isLogin = /^(?:log-?in|đăng nhập)$/i.test(name) && /^\s?:/.test(text.slice(at, at + 2)), isGiven = /^cred/i.test(name) || isLogin, by = isGiven && /^\s?:/.test(text.slice(at, at + 2)) ? -1 : all.findIndex(({ low }) => /^(?:with|using|as|is|are|bằng|với|là)$/.test(low)), who = all[by + 1], and = all[by + 2], what = all[by + 3]
   if (by < 0 && !(isGiven && all.length) || by > 6 || !who || !and || !what || !/^(?:and|with|và|với|\/)$/.test(and.low)) return null
   if ([who, what].some((one) => isPlain(one) || PROVIDERS.has(one.low))) return null
+  if (isLogin && !isMadeUp(what.core)) return null
   if (!isGiven && /^(?:is|are|là)$/.test(all[by]!.low) && !isMadeUp(what.core)) return null
   const to = valueEnd(all, by + 3)
   return isMadeUp(what.core) || all[to]!.ends || to === all.length - 1 ? [what.from, all[to]!.to] : null
 }
 
-type Opens = 'place' | 'access' | 'phrase' | 'code' | 'key'
+type Opens = 'place' | 'access' | 'phrase' | 'code' | 'key' | 'short'
+/** Tests pass too. */
+const PASSES = /(?:^|[\s(])(?:tests?|ca|suite|build|ci|cases?|all|both|will|to|must|should|can|not|đều|đã|chưa|lần|check)\s$/iu
 
 /** One that is no word, no version, no file and nothing said of a program: pieces joined, or letters with digits. */
 function isKeyLike({ core }: Token, kind: Opens): boolean {
@@ -252,34 +262,39 @@ function codeAt(all: Token[], i: number, kind: Opens): [number, number] | null {
   // Words that end on a number, as no sentence about a program does.
   const last = valueEnd(all, i), isCounted = last - i >= 2 && NUMBERS.has(all[last]!.low) && !isPlain(one) && !HOW.test(one.core)
   if (kind === 'code') return isCounted ? [one.from, all[last]!.to] : null
-  if (kind === 'access' && !one.quote && !isCounted && HOW.test(one.core)) return null
+  if ((kind === 'access' || kind === 'short') && !one.quote && !isCounted && HOW.test(one.core)) return null
   const its = valueAt(all, i, 'any')
   return its && kind === 'phrase' ? [its[0], all[clause()]!.to] : its
 }
 
 /** "The staff code is …", "The key for the map service is …", "Mã cổng: …", "Use … as the gate code". */
 function opens(text: string, at: number, name: string, kind: Opens): Array<[number, number]> {
-  const end = at + name.length, before = sentenceTo(text, at), loose = kind === 'code' || kind === 'key'
+  const end = at + name.length, before = sentenceTo(text, at), loose = kind === 'code' || kind === 'key', isShort = kind === 'short'
+  if (isShort && PASSES.test(before)) return []
   if (loose && HARMLESS.has(/([\p{L}\d-]+)\s$/u.exec(before)?.[1]?.toLowerCase() ?? '')) return []
   // "The staff code? It's …" goes on behind its mark.
   const isSaid = /^(?:['’]s\s|[*_"”’)]{0,3}[,.;:!?]?(?:\s|$))/.test(text.slice(end, end + 8)), start = loose ? end : end + (/^\?\s+/.exec(text.slice(end, end + 4))?.[0].length ?? 0)
   const after = isSaid ? tokensIn(sentenceFrom(text, start), start).filter(({ core }) => core) : [], first = after[0]
   const isNext = start > end || !/^["'”’*_]*\s*[.,;!?)]/.test(text.slice(end, end + 8)), isListing = /^["'”’*_]*\s?:\s/.test(text.slice(end, end + 6))
-  const isVi = /^(?:m[ãa]|kho[áa]|khóa)(?:\s|$)/i.test(name) || after.slice(1, 5).some(({ low }) => low === 'là')
+  const isVi = /^(?:m[ãa]|kho[áa]|khóa|mk)(?:\s|$)/i.test(name) || after.slice(1, 5).some(({ low }) => low === 'là' || isShort && low === 'la')
   if (first && isNext && !isListing && THINGS.has(first.low)) return []
   // In code it is a field.
+  if (isListing && isShort && /[{}()=;<>"'`[\]]/.test(before + text.slice(end, end + 60).split('\n', 1)[0]!)) return []
+  // "All gates pass: 42 of them": of "pass:" only one word alone on its line.
+  if (isListing && /^pass$/i.test(name) && (!/(?:^|wi-?fi\s)$/i.test(before) || after.length !== 1 || /^\d{1,3}$/.test(first!.core))) return []
   if (isListing && loose && (/[{}()=;<>"'`[\]]/.test(before) || !/^\p{Lu}/u.test(name) && !/\p{L}\s$/u.test(before))) return []
   if (isListing) { const its = first && (kind === 'place' || !HOW.test(first.core)) && codeAt(after, 0, kind === 'access' ? 'code' : kind); return its ? [its] : [] }
   const found: Array<[number, number]> = []
   // Its "is" follows at once, or behind what it is of.
   if (first && isNext && !(isVi && loose && VI_HARMLESS.has(first.low))) for (let i = 0; i < Math.min(after.length - 1, 9); i++) {
-    const { low, ends } = after[i]!, isListed = isVi && ends && text.slice(after[i]!.to, after[i]!.end) === ':'
+    const { low, ends } = after[i]!, isListed = ends && (isVi || i > 0) && text.slice(after[i]!.to, after[i]!.end) === ':'
     const isSet = /^(?:to|from|sang|từ|thành|thanh)$/.test(low) && SETTING.test(`${before} ${text.slice(end, after[i]!.start)}`)
     if (IS.has(low) || isSet || isListed) {
       let value = i + 1
       while (value < after.length - 1 && FILLERS.has(after[value]!.low) && !after[value]!.ends) value++
       if (after[value]!.low === 'to' && value < after.length - 1) value++
-      const its = codeAt(after, value, kind)
+      // "The pass is green" is said of tests.
+      const its = codeAt(after, value, isShort && /^pass$/i.test(name) && !/^l[àa]$/.test(low) && !/wi-?fi\s$/i.test(before) ? 'key' : kind)
       if (its) found.push(its)
       if (/^(?:from|từ)$/.test(low)) continue
       break
@@ -287,20 +302,21 @@ function opens(text: string, at: number, name: string, kind: Opens): Array<[numb
     if (ends || i === 0 && !OF.has(low) && !isVi || isVi && i > 4) break
   }
   if (first && isVi && kind === 'code' && isNext && /^\d{4,8}$/.test(first.core) && !UNITS.has(after[1]?.low ?? '')) found.push([first.from, first.to])
+  if (first && kind === 'code' && isNext && /^\s\d{3}[\s-]?\d{3}(?!\d|\s\p{L})/u.test(text.slice(end, end + 10))) found.push([first.from, end + /^\s\d{3}[\s-]?\d{3}/.exec(text.slice(end, end + 10))![0].length])
   // "The staff code has changed: …", "I gave them the staff code, …": what no word looks like, but for where something is.
-  if (!loose && !found.length) {
+  if (!loose && !isShort && !found.length) {
     const i = after.findIndex((one) => isKeyLike(one, kind)), ahead = after[i - 1]
     if (i >= 0 && (!ahead || ahead.ends || IS.has(ahead.low) || kind === 'place' && !/^(?:in|on|at|by|with|of|via|from|and|or|branch|commit|file|see|ở|trong|trên)$/.test(ahead.low))) found.push([after[i]!.from, after[i]!.to])
   }
   // "Use … as the staff code.", "… is the staff code."
-  if (!isNext || !first || isPlain(first)) {
+  if (!isNext || !first || isPlain(first) || /^m[ãa]\s/i.test(name)) {
     const said = tokensIn(before, at - before.length).filter(({ core }) => core)
     let verb = said.length - 1
     while (verb >= Math.max(0, said.length - 4) && !/^(?:is|was|as|là|làm|la|lam)$/.test(said[verb]!.low) && !said[verb]!.ends) verb--
     const what = said[verb - 1]
     if (what && verb >= said.length - 4 && /^(?:is|was|as|là|làm|la|lam)$/.test(said[verb]!.low) && !what.ends) {
       const isUsed = /^(?:as|làm|lam)$/.test(said[verb]!.low) && !loose && !isPlain(what) && !ARTICLES.has(said[verb - 2]?.low ?? '') && /^(?:use|using|used|take|set|dùng|lấy|đặt|dung|lay|dat)$/.test(said[verb - 2]?.low ?? '')
-      if (isKeyLike(what, kind) || isUsed) found.push([what.from, what.to])
+      if (isKeyLike(what, kind) || isUsed || !loose && /^\d{3,12}$/.test(what.core)) found.push([what.from, what.to])
     }
   }
   return found
@@ -310,7 +326,7 @@ function opens(text: string, at: number, name: string, kind: Opens): Array<[numb
 export function maskSaid(text: string, mask: string): string {
   const found: Array<[number, number]> = []
   for (const { 0: name, 1: any, 2: code, index } of text.matchAll(NAMES)) found.push(...near(text, index, name, any ? 'any' : code ? 'code' : 'short'))
-  for (const { 0: name, 1: place, 2: access, 3: phrase, 4: code, index } of text.matchAll(CODES)) found.push(...opens(text, index, name, place ? 'place' : access ? 'access' : phrase ? 'phrase' : code ? 'code' : 'key'))
+  for (const { 0: name, 1: place, 2: access, 3: phrase, 4: code, 5: key, index } of text.matchAll(CODES)) found.push(...opens(text, index, name, place ? 'place' : access ? 'access' : phrase ? 'phrase' : code ? 'code' : key ? 'key' : 'short'))
   for (const { 0: said, index } of text.matchAll(LOGIN)) { const its = signedIn(text, index + said.length, said); if (its) found.push(its) }
   if (!found.length) return text
   let out = '', at = 0
