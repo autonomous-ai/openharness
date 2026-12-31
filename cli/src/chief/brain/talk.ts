@@ -11,7 +11,7 @@
  *
  * Each step is written down for whoever watches (steps.ts), and nothing waits for that.
  */
-import { isOther, meantBy, nearIn, withName } from './nearName.js'
+import { actOf, isOther, meantBy, nearIn, withName } from './nearName.js'
 import { openTopics } from './topics.js'
 import { asksMode } from '../decide/mode.js'
 import { errorKind } from '../../lib/log.js'
@@ -45,7 +45,7 @@ import { holdLooks } from './reason.js'
 import { openReports, reportSaid, type Report } from './report.js'
 import { callsSomebody, forWhom, isCall, isChiefs, orderBeside, withoutChiefs, withoutMachines } from './room.js'
 import { SessionFailed } from './session.js'
-import { takesIt } from './second.js'
+import { keyOf, takesIt } from './second.js'
 import { aloud, asksHalf, asksWhole, countSaid, leaveSaid, MOST_LETTERS, questionsIn, restSaid, SAID } from './speech.js'
 import { untraced } from './steps.js'
 import { openVoice } from './voice.js'
@@ -771,9 +771,16 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const { talking } = talk, word = plain(near.word)
     if (!talking || talking.maybeNames?.includes(word)) return false
     // "Đọc xong chưa?" is no question about Docs. Where nobody could say in time, nobody is asked for.
-    const is = near.isTold ?? await talk.isMisheard?.({ ...near, names: near.agents.map(talk.nameOf) }, turn.signal)
+    const act = near.agents.length === 1 ? actOf(near) : undefined
+    const [is, isWeighty] = await Promise.all([near.isTold ?? talk.isMisheard?.({ ...near, names: near.agents.map(talk.nameOf) }, turn.signal), act !== undefined && talk.delivery.lasts?.({ chosen: act }, turn.signal).catch(() => undefined)])
     if (!is || turn.signal.aborted) return false
     talking.maybeNames = [...talking.maybeNames ?? [], word].slice(-MOST_MAYBE)
+    // What cannot be taken back is read back anyway: with the name in it that is one question, and a yes is to both.
+    if (act !== undefined && isWeighty === true) {
+      turn.code.push('a name that nobody has sounds like one of theirs, and what it is to do cannot be taken back: both are asked in one')
+      await talk.askSecond(turn, { key: keyOf(near.agents, act), agents: near.agents, words: act })
+      return true
+    }
     const was = talk.before
     turn.code.push('a name that nobody has sounds like one of theirs: that one is asked for, and what they said is kept')
     await talk.finish(turn, `[curious] ${near.agents.map(talk.nameOf).join(talk.tongue === 'vi' ? ' hay ' : ' or ')}?`, { near })
