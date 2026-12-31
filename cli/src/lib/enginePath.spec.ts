@@ -1,11 +1,12 @@
 // An engine that only the person's shell finds (#6495): each way it is installed, by a real shell that reads a made-up home.
 // Nothing here can reach an engine of this computer: the shell's startup file sets the whole PATH.
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { writeExecutable } from '../testing/executableFixture.js'
+import { CLAUDE_ENV } from './engineAccount.js'
 
 vi.hoisted(() => { process.env.HARNESS_ENV_FILE = process.env.DOTENV_CONFIG_PATH = '' })
 
@@ -158,7 +159,7 @@ describe.skipIf(process.platform === 'win32')("an engine on the PATH of the pers
     expect([isShellUnread(), asked()]).toEqual([true, 1])
     time += 60_000
     await shellPathSoon()
-    expect(asked()).toBe(2)
+    await vi.waitFor(() => expect(asked()).toBe(2), { timeout: 10_000 })
     // A person who tries again waits for it.
     shellPath([])
     vi.stubEnv('SHELL', '/bin/bash')
@@ -187,6 +188,36 @@ describe.skipIf(process.platform === 'win32')('what is started with it', () => {
     expect(await ask(signIn, engine, { cancel: true })).toMatchObject({ state: 'cancelled' })
   })
 
+  it.each(['claude', 'codex'])("%s signs in with the shell's PATH, and with no key of anybody's", async (engine) => {
+    const { path } = WAYS.nvm(engine), ran = join(root, 'ran')
+    put(join(path[0]!, engine), `#!/bin/sh\n/usr/bin/env > "${ran}.tmp"\nmv "${ran}.tmp" "${ran}"\nexec sleep 20\n`)
+    shellPath(path, 'export MADE_UP_KEY=shell ANTHROPIC_AUTH_TOKEN=shell OPENAI_API_KEY=shell HTTPS_PROXY=http://127.0.0.1:9')
+    for (const name of [...CLAUDE_ENV, 'DISPLAY', 'WAYLAND_DISPLAY']) vi.stubEnv(name, 'daemon')
+    const signIn = await service()
+    expect(await ask(signIn, engine)).toEqual({ ok: true, state: 'starting' })
+    await vi.waitFor(() => expect(existsSync(ran)).toBe(true), { timeout: 10_000 })
+    const has = Object.fromEntries(readFileSync(ran, 'utf8').split('\n').map((line) => [line.split('=', 1)[0]!, line.slice(line.indexOf('=') + 1)]))
+    await ask(signIn, engine, { cancel: true })
+    expect(has.PATH).toBe([...path, SYSTEM].join(':'))
+    for (const name of [...CLAUDE_ENV, 'DISPLAY', 'WAYLAND_DISPLAY', 'MADE_UP_KEY', 'OPENAI_API_KEY', 'HTTPS_PROXY']) expect(has).not.toHaveProperty(name)
+  })
+
+  it('the background job that holds a conversation is stopped before it is resumed', async () => {
+    const { path } = WAYS.npm('claude'), held = put(join(root, 'held'), '')
+    const real = realpathSync(join(path[0]!, 'claude'))
+    rmSync(real)
+    put(real, `#!/usr/bin/env node
+const { existsSync, rmSync } = require('node:fs'), held = ${JSON.stringify(held)}
+if (process.argv[2] === 'stop') rmSync(held)
+else console.log(JSON.stringify(existsSync(held) ? [{ id: 'j1', sessionId: 's1', kind: 'background' }] : []))
+`)
+    // This one says nothing of its own beside the answer.
+    put(join(path[1]!, 'node'), `#!/bin/sh\nexec "${process.execPath}" "$@"\n`)
+    shellPath(path)
+    const { stopConflictingBackgroundJob } = await import('../engines/claude/backgroundJob.js')
+    expect(await stopConflictingBackgroundJob({ bin: 'claude', sessionId: 's1', env: { PATH: SYSTEM, HOME: home } })).toEqual({ job: 'j1', stopped: true })
+  })
+
   it.each([['claude', 'Claude Code'], ['codex', 'Codex']])("%s nowhere: isn't installed, once the shell was read", async (engine, name) => {
     shellPath([])
     expect(await ask(await service(), engine)).toEqual({ error: 'ENGINE_UNAVAILABLE', detail: `${name} isn't installed on this computer.` })
@@ -199,8 +230,9 @@ describe.skipIf(process.platform === 'win32')('what is started with it', () => {
     expect(await ask(signIn, engine)).toEqual(NOT_READ)
     shellPath(WAYS.nvm(engine).path)
     vi.stubEnv('SHELL', '/bin/bash')
-    expect(await ask(signIn, engine, { operationId: 'op2' })).toEqual({ ok: true, state: 'starting' })
-    await ask(signIn, engine, { operationId: 'op2', cancel: true })
+    // By the same id, as a person who tries again.
+    expect(await ask(signIn, engine)).toEqual({ ok: true, state: 'starting' })
+    await ask(signIn, engine, { cancel: true })
   })
 
   it('a cancel that comes as the shell is still read leaves no sign-in behind', async () => {
