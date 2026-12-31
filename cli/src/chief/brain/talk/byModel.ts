@@ -12,6 +12,7 @@ import { mentioned, NAMED } from '../names.js'
 import { asksPast, dated, followsPast, missingTime, namesPast } from '../back.js'
 import { beside } from '../beside.js'
 import { asksForHands, byVoice } from '../byVoice.js'
+import { saysPair, withoutPair } from '../pronouns.js'
 import { nearTo } from '../near.js'
 import { isTold } from '../toldChief.js'
 import { isSame, mostly } from '../reads.js'
@@ -305,8 +306,10 @@ export function openByModel(talk: Talking): ByModel {
       const sources = [...talk.brief.sources(asked).filter(line => line !== page), ...written, ...turn.found ?? []]
       return dated(one, { found, sources, page, now: talk.now(), tongue: talk.tongue, said: turn.words, followUp: !turn.past })
     }
+    /** "Em" and "anh": Chief has no such words of its own (pronouns.ts). */
+    const hasPair = (one: string): boolean => talk.tongue === 'vi' && saysPair(one)
     /** [one] may be said before the rest is there: it passes all that the whole would have to. A question is said last. */
-    const mayBegin = (one: string): boolean => !isEcho(one) && !isIts(one) && !one.endsWith('?') && !saysUnseen(one) && one.length <= MOST_LETTERS && (talk.tongue === 'en' ? !wrongTongue(one, 'en') : tongueOf(one) === 'vi') && !(isOwners && notPlain(one, heard)) && (!turn.past || ofThen(one) === one)
+    const mayBegin = (one: string): boolean => !isEcho(one) && !isIts(one) && !one.endsWith('?') && !saysUnseen(one) && one.length <= MOST_LETTERS && !hasPair(one) && (talk.tongue === 'en' ? !wrongTongue(one, 'en') : tongueOf(one) === 'vi') && !(isOwners && notPlain(one, heard)) && (!turn.past || ofThen(one) === one)
       && !(background && [asked!.spoken, turn.before].some((said) => said !== '' && saysAgain(one, said, alike, SAME_AGAIN)))
     /** Whether each sentence that it writes is so, as far as it is known: none may have them think that something went which did not (claims.ts). */
     const reads = new Map<string, Read>()
@@ -639,6 +642,16 @@ export function openByModel(talk: Talking): ByModel {
       code.push(`it answered in the other language, and is asked for it in ${talk.tongue === 'vi' ? 'Vietnamese' : 'English'}`)
       reply = await askMore(talk.tongue === 'vi' ? 'Nói lại đúng câu đó bằng tiếng Việt: <say>…</say>' : 'Say exactly that again, in English: <say>…</say>')
     }
+    if (reply.text && !turn.spoken && !turn.words && hasPair(reply.text)) {
+      code.push('it had a word for "I" or "you" in it, and is asked for the same without')
+      // They wait, and have an answer: where nothing better comes in time, code leaves those words out.
+      const without = await askMore('Nói lại đúng câu đó, bỏ hết em, anh, chị, bạn, mình, tôi; cần gọi thì gọi là Chief. Không dùng công cụ nào: <say>…</say>', AGAIN_MS).catch((error) => {
+        if (!(error instanceof SessionFailed) || error.kind !== 'timeout' || signal.aborted || turn.over.signal.aborted) throw error
+        return undefined
+      })
+      if (without?.text && !without.claimed) reply = without
+    }
+    if (hasPair(reply.text)) reply.text = withoutPair(reply.text)
     if (isOwners && notPlain(reply.text, heard)) {
       code.push('some of it is in the words of those who build it: that is left out')
       reply.text = plainest(reply.text, heard, turn.words)
