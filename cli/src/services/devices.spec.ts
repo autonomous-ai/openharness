@@ -1421,7 +1421,7 @@ describe('the devices, as the core starts them', () => {
 describe('Chief at the devices', () => {
   type Told = (event: TurnDelivery) => void
   /** The devices with one agent in a pane, a Pro on Chief's desk, and Chief's process and its lines stood in for. */
-  const begin = (over: { line?: NonNullable<DevicesDeps['chief']>['line']; voice?: NonNullable<DevicesDeps['chief']>['voice']; standby?: string[]; lang?: string; faults?: string[] } = {}) => {
+  const begin = (over: { line?: NonNullable<DevicesDeps['chief']>['line']; voice?: NonNullable<DevicesDeps['chief']>['voice']; standby?: string[]; lang?: string; faults?: string[]; herdr?: HerdrClient } = {}) => {
     const listener = fakeListener(), stopped = vi.fn(), began = vi.fn(() => ({ stop: stopped })), heard = new Set<Told>()
     const agent = { agentId: 'a1', registeredAt: 1, engine: 'claude', sessionId: 's1', active: true, runtimes: [{}] }
     const core = fakeCore({
@@ -1431,7 +1431,7 @@ describe('Chief at the devices', () => {
         activity: processCoreApi(dataDir, 'devices').agents.activity },
       turns: { onDelivery: vi.fn((hear: Told) => { heard.add(hear); return () => { heard.delete(hear) } }) },
     })
-    const { port, requests } = start({ core, listen: listener.listen, faults: over.faults, peers: { get: (machineId) => ({ machineId, pub: 'pub', label: machineId, linkedAt: 1 }) }, ...(!over.faults && { chief: { start: began, voice: over.voice ?? (async () => null), standby: 'standby' in over ? over.standby : [], ...(over.line && { line: over.line }) } }) })
+    const { port, requests } = start({ core, listen: listener.listen, faults: over.faults, herdr: over.herdr, peers: { get: (machineId) => ({ machineId, pub: 'pub', label: machineId, linkedAt: 1 }) }, ...(!over.faults && { chief: { start: began, voice: over.voice ?? (async () => null), standby: 'standby' in over ? over.standby : [], ...(over.line && { line: over.line }) } }) })
     const [{ handlers }] = listener.given
     const desk = seen.host.chief!, frames: Array<Record<string, unknown>> = [], lines: unknown[] = []
     const pro = desk.connect({ mac: 'pro-1', focus: () => {}, send: async (frame) => { frames.push(frame); return true }, sound: async () => {}, talking: () => undefined, words: () => undefined, speaks: () => false, isNear: () => true, loud: () => undefined, asleep: false, listens: () => {}, over: () => {}, lang: () => over.lang ?? 'en', log: () => {} })
@@ -1653,6 +1653,30 @@ describe('Chief at the devices', () => {
     expect(await ends('It is painted.')).toEqual([{ outside: { agent: ID, name: expect.any(String), at: expect.stringMatching(/Z$/), text: 'It is painted.' } }])
     // They went on with it there, and see what it answers.
     expect(await ends('It is dry.', true)).toHaveLength(1)
+  })
+
+  // Chief knows an agent of another app by its conversation, and herdr lists it by an id of its own.
+  it('words for an agent that its app lists by another id reach that one, and what it asks there is known of it', async () => {
+    const subs: HerdrSubscriber[] = []
+    const pane = (id: string, agent_status: string) => ({ pane_id: id, agent: 'claude', agent_status, cwd: '/work/api', agent_session: { kind: 'id', agent: 'claude', value: `sess-${id}` } })
+    const { open, port, tell } = begin({ herdr: { ...herdr, socketStamp: () => '1:1', subscribe: (_entries, to) => { subs.push(to); return { close: () => {} } },
+      request: async (method) => method === 'pane.process_info' ? { ok: false, fault: 'rejected', code: 'pane_not_found' } : { ok: true, result: { type: 'agent_list', agents: [pane('w1:p1', 'idle'), pane('w1:p2', 'blocked')] } } } })
+    open()
+    const host = seen.dial as unknown as DaemonCableHost, [rests, asks] = ['sess-w1:p1', 'sess-w1:p2'].map((session) => observedAgentId('claude', session))
+    const sendTurn = vi.spyOn(host, 'sendTurn').mockResolvedValue({ ok: true })
+    seen.host.watching!(true)
+    port.swarms(null)
+    await eventually(() => expect(subs).toHaveLength(1))
+    subs[0]!.started()
+    // The list that it reads as it starts.
+    await new Promise((done) => setImmediate(done))
+    expect(host.runsOutside(rests!)).toBe(false)
+    expect(await tell('chiefSend', { agentId: rests, text: 'Paint it.' })).toEqual({ ok: true, held: false })
+    expect(sendTurn).toHaveBeenCalledOnce()
+    const [id, text] = sendTurn.mock.calls[0]!
+    expect([host.runsOutside(id), text]).toEqual([true, 'Paint it.'])
+    expect(await tell('chiefSend', { agentId: asks, text: 'Yes.' })).toMatchObject({ ok: false, reason: 'api in herdr needs you. Open it to answer.' })
+    expect(sendTurn).toHaveBeenCalledOnce()
   })
 
   const TEA = { key: 'Tea?', q: 'Tea?', options: ['Yes', 'No'], multi: false, canText: true }
