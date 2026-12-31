@@ -53,6 +53,8 @@ static void heap_caps_free(void *p) { free(p); }
 static char line[160];
 #define ESP_LOGW(tag, ...) (said_no++, snprintf(line, sizeof line, __VA_ARGS__), assert(strstr(line, "no PSRAM for Chief's")))
 void model_chief(void *room, bool there);
+extern void (*chief_face_test_later)(void *);   // the task that chief_face.c has begun
+extern bool chief_face_test_no_task;
 bool model_linked(const void *room), model_talks(const void *room), model_down(const void *room);
 '''
 for name in ['chief_room', 'habitat_chief_shown', 'habitat_chief_let_go', 'habitat_face_touch_cancel', 'habitat_face_touch',
@@ -106,17 +108,31 @@ int main(void)
     ui_chief_welcome(false, true); ui_chief_welcome(false, false);
     assert(!room && !habitat_chief_shown() && !news && !notifies);
     tap(233, 233); habitat_face_touch_cancel(); ui_chief_unlinked(); habitat_chief_let_go();
-    assert(touches == 2 && cancels == 1 && !glass.chief);
+    assert(touches == 2 && cancels == 1 && !glass.chief && !chief_face_test_later);
 
     // No memory: today's face, said once.
     full = true; ui_chief_welcome(true, true); ui_chief_welcome(true, false);
     assert(!habitat_chief_shown() && said_no == 1 && !news);
-    ui_chief_unlinked(); full = false;
+    ui_chief_unlinked(); full = false; assert(!chief_face_test_later);
+
+    // No memory for the task that works out his light: his face, dark, and it is tried again as he comes the next time.
+    chief_face_test_no_task = true; ui_chief_welcome(true, true); assert(habitat_chief_shown() && !chief_face_test_later);
+    (void)draw(true); chief_face_test_no_task = false;
+    ui_chief_welcome(false, true); habitat_chief_let_go(); assert(!habitat_chief_shown() && !faces.room);
+    aborts = news = 0;
 
     // He is there. A microphone that today's face opened is shut: nothing on his would show it.
     s.voice_open = true; ui_chief_welcome(true, true);
     assert(habitat_chief_shown() && aborts == 1 && news == 1 && glass.chief && notifies && model_linked(room));
-    const unsigned long none = draw(true);          // the wire has not said that he is there: the light is off
+    // His light is worked out in a task of its own. A second welcome begins no second one, and he may go and come back before it is through.
+    const unsigned long dark = draw(true);
+    void (*begun)(void *) = chief_face_test_later; assert(begun);
+    chief_face_test_later = NULL; ui_chief_welcome(true, false); ui_chief_welcome(true, true); assert(!chief_face_test_later);
+    ui_chief_welcome(false, true); habitat_chief_let_go(); assert(!faces.room);
+    ui_chief_welcome(true, true); assert(habitat_chief_shown() && !chief_face_test_later && draw(true) == dark && after(300) == dark);
+    begun(NULL); aborts = 1; news = 1;
+    const unsigned long none = after(200);          // drawn anew by itself. The wire has not said that he is there: the light is off
+    assert(none > dark);
     model_chief(room, true);
     const unsigned long rests = after(1000);
     assert(rests > none + none / 4);
@@ -148,6 +164,8 @@ int main(void)
     assert(!habitat_chief_shown() && !glass.chief && changes == 1 && news == 2 && faces.room);
     habitat_chief_let_go(); assert(!faces.room);
     tap(233, 233); assert(touches == 2 && !locks);
+    // And he once more: all that is his is there already.
+    ui_chief_welcome(true, true); assert(!chief_face_test_later && draw(true) > dark);
     puts("chief switch: no Chief, no memory, he comes, an update, he goes, the cable goes, today's face again PASS");
 }
 '''
