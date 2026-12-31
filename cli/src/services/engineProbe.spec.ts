@@ -15,7 +15,7 @@ import { supportsFirstPrompt } from '../lib/engineLaunch.js'
 import { readShellForSignIn } from '../lib/enginePath.js'
 import type { EngineAvailability, probeEngines } from '../lib/engineProbe.js'
 import { whetherAnothers } from '../lib/addingAccount.js'
-import { EngineSignIns, SIGN_IN_PINS, type EngineLogin } from '../lib/engineSignIn.js'
+import { EngineSignIns, SHELL_NOT_READ, SIGN_IN_PINS, type EngineLogin } from '../lib/engineSignIn.js'
 import { PRODUCT_USAGE_ACCOUNT_CHANGE_METRICS, PRODUCT_USAGE_ACCOUNT_STATUS_METRICS } from '../lib/productUsageContract.js'
 import { fakeCore } from '../testing/fakeCore.js'
 import { startEngineProbe, type EngineProbeDeps } from './engineProbe.js'
@@ -279,6 +279,20 @@ describe('an added account signed in, named by its id', () => {
     await signIn!({ engine: 'claude', firstRun: true }, OWNER)
     await signIn!({ operationId: 'op3', engine: 'claude', cancel: true }, OWNER)
     expect(readShellForSignIn).toHaveBeenCalledTimes(2)
+  })
+
+  it('reads the shell again for one it was not read for, tried again by the same id, and keeps the newest ids alone', async () => {
+    const { engine_sign_in: signIn } = requestsWith(() => ({ read })), begin = (n: number) => signIn!({ operationId: `op${n}`, engine: 'claude' }, OWNER)
+    read.mockResolvedValueOnce(SHELL_NOT_READ)
+    expect(await begin(0)).toEqual(SHELL_NOT_READ)
+    await begin(0)
+    expect(readShellForSignIn).toHaveBeenCalledTimes(2)
+    for (let n = 1; n <= 128; n++) await begin(n)
+    vi.mocked(readShellForSignIn).mockClear()
+    await begin(1)
+    expect(readShellForSignIn).not.toHaveBeenCalled()
+    await begin(0)
+    expect(readShellForSignIn).toHaveBeenCalledOnce()
   })
 
   it("asks for no account's folder for the phone", async () => {

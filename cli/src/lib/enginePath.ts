@@ -5,8 +5,9 @@
  * voice or summary ran on it (#6495).
  *
  * The shell is asked as a launch asks it (kit/launchExecutable.ts `launchEnvironment`: 5 s at most, and a failure is told
- * apart), and only its PATH is taken; for a sign-in, how it reaches the network too ([withShellNetwork]). Folders by their full path alone: an empty or relative entry is the folder a program
- * runs in, which may be a project's. Windows has no such shell: there everything is as it was given.
+ * apart), and only its PATH is taken; for a sign-in, how it reaches the network too ([withShellNetwork]). Folders by their
+ * full path alone: an empty or relative entry is the folder a program runs in, which may be a project's. Windows has no such
+ * shell: there everything is as it was given.
  */
 import { statSync } from 'node:fs'
 import { delimiter, isAbsolute, join } from 'node:path'

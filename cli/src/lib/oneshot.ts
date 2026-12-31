@@ -1119,8 +1119,8 @@ function grokOutputText(stdout: string): string {
 /** Grok takes its print prompt on argv, so it cannot be pre-warmed. Its real CLI always persists a
  * session; isolating GROK_HOME and deleting it afterwards is the no-pollution equivalent. */
 export async function runGrokOneShot(opts: OneShotOptions): Promise<OneShotResult> {
-  if (opts.signal?.aborted) throw Object.assign(new Error('grok one-shot aborted'), { name: 'AbortError' })
   await shellPathSoon()
+  if (opts.signal?.aborted) throw Object.assign(new Error('grok one-shot aborted'), { name: 'AbortError' })
   mkdirSync(opts.cwd, { recursive: true })
   const scratchHome = await mkdtemp(join(opts.cwd, '.grok-recap-'))
   try {

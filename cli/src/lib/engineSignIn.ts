@@ -251,8 +251,8 @@ export function loopbackRedirectOf(page: string): URL | null {
  *  path is looked for as a launch looks for it (kit/launchExecutable.ts): its `.exe`, or npm's `.cmd` shim, never the sh
  *  script npm writes beside the shim, which nothing on Windows runs; and past a Store app's alias, which is no engine
  *  (lib/windows/storeAppAlias.ts). There an engine found nowhere is not installed: never its bare name, which `spawn`
- *  looks for in the working folder before the PATH (docs/windows-rules.md; #5390). Elsewhere
- *  the same, but that a shell which said nothing is told as that: the engine may be on its PATH. */
+ *  looks for in the working folder before the PATH (docs/windows-rules.md; #5390). Elsewhere the same, but that a shell
+ *  which said nothing is told as that: the engine may be on its PATH. */
 export function engineExecutable(engine: SignInEngine, exists: (path: string) => boolean = executable): string {
   if (process.platform !== 'win32') {
     const program = engineProgram(engine)
@@ -809,7 +809,8 @@ export function startEngineLogin(engine: SignInEngine, platform: NodeJS.Platform
   const program = engineExecutable(engine)
   const [file, ...args] = windowsEngineArgv(engine, [program, ...login])
   // Without what would take the sign-in's place: a key or another address the daemon was started with.
-  const own = Object.fromEntries(Object.entries(env).filter(([name]) => !CLAUDE_ENV.includes(name)))
+  // Windows takes a name in any letter case.
+  const own = Object.fromEntries(Object.entries(env).filter(([name]) => !CLAUDE_ENV.includes(name.toUpperCase())))
   const environment = engineEnvironment(program, withShellNetwork(engine, own))
   // Hidden, as a launch starts its engine (lib/engineProcess.ts): the daemon has no console, so on Windows the login
   // would get one of its own, flashing up as the phone starts a sign-in (docs/windows-rules.md, rule 1). Node reads

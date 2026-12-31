@@ -15,7 +15,7 @@ import type { CoreApi, ServiceRequests } from '../core/api.js'
 import { readCodexRateLimits, type CodexRateLimits, type CodexWindow } from '../lib/codexRateLimits.js'
 import { readClaudeUsage, type ClaudeUsageOptions, type ClaudeUsageRead } from '../lib/claudeUsage.js'
 import { isNoAnswer } from '../accounts/answered.js'
-import { isAccount, readAccountFolder, readAccountKeys } from '../accounts/store.js'
+import { isAccount, launchEnv, readAccountFolder, readAccountKeys } from '../accounts/store.js'
 import type { UsageWindow } from '../accounts/types.js'
 import { accountKey, readClaudeReport, type ClaudeReport, type UsageProviderId } from '../lib/quotaReports.js'
 import { profileId } from '../lib/claudeHomes.js'
@@ -61,8 +61,8 @@ export interface UsageDeps {
 // here and not taken from that cache: this service may run in harnessd's edge process, where nothing else warms it.
 const DEPS: UsageDeps = {
   codex: readCodexRateLimits, claude: readClaudeUsage, now: Date.now, env: async () => {
-    const [shell] = await Promise.all([warmLoginShellEnvironment(), shellPathSoon()])
-    return { ...process.env, ...shell }
+    await Promise.all([warmLoginShellEnvironment(), shellPathSoon()])
+    return launchEnv()
   }, profiles: {},
 }
 /** How long one Codex read stands for its home. Desktop reads a machine after a turn ends there, when it connects or a

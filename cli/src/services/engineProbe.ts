@@ -51,8 +51,9 @@ export function startEngineProbe(core: CoreApi, deps: EngineProbeDeps = {}): Ser
   /** The last look for an account's folder, or for the engine of a sign-in to System default. One at a time, so that a
    *  cancel never passes its start, which would then start a login that nobody is at. */
   let looked: Promise<unknown> = Promise.resolve()
-  /** The last sign-in to System default asked for: the first request of its id begins it. */
-  let begun: unknown
+  /** The sign-ins to System default the shell was read for, the newest alone: the first request of an id begins it, and two
+   *  phones' requests may come in turns. */
+  const begun = new Set<string>()
   /** The folder each account was last found in, so that how its sign-in ended is read after the folder was taken away, as
    *  one signed in as an account already added is (#5899). Its newest ones alone. */
   const foundIn = new Map<string, { engine: SignInEngine; home: string }>()
@@ -98,13 +99,15 @@ export function startEngineProbe(core: CoreApi, deps: EngineProbeDeps = {}): Ser
       const { account: id } = payload
       if (id === undefined) {
         await (looked = looked.then(async () => {
-          if (payload.cancel === true || payload.operationId === begun) return
-          begun = payload.operationId
+          const { operationId: asked } = payload
+          if (payload.cancel === true || typeof asked !== 'string' || begun.has(asked)) return
+          begun.add(asked)
+          if (begun.size > FOUND_MAX) begun.delete(begun.keys().next().value!)
           await readShellForSignIn()
         }))
         const answer = await signIns.read(payload)
         // Tried again, by the same id too, the shell is asked again.
-        if (answer === SHELL_NOT_READ) begun = undefined
+        if (answer === SHELL_NOT_READ) begun.delete(payload.operationId as string)
         return answer
       }
       // The accounts are the person's own: not for who this computer is shared with, its `owner` too (core/api.ts `Asker`).
@@ -115,8 +118,9 @@ export function startEngineProbe(core: CoreApi, deps: EngineProbeDeps = {}): Ser
         // A linked folder may be System default's own, by what the shell alone sets: a login there takes the place of the
         // person's. One Harness made never is.
         if (payload.start === true && isLinkedAccount(core.dataDir, id) && !await loginShellAnswers()) return SHELL_NOT_READ
-        const [account] = await Promise.all([readAccountFolder(core.dataDir, id), payload.start === true ? readShellForSignIn() : null])
-        return account
+        // Before the folder, which may be removed in the 5 s the shell can take.
+        if (payload.start === true) await readShellForSignIn()
+        return readAccountFolder(core.dataDir, id)
       }).catch((error) => { if (isNoAnswer(error)) return NOT_ANSWERING; throw error })
       looked = look.catch(() => {})
       const account = await look
