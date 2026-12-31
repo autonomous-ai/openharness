@@ -1606,7 +1606,7 @@ export function openByCode(talk: Talking): ByCode {
     }
     if (!isPlainly && (turn.second || isLimited)) {
       const { offer, crowd } = turn.stands, its = turn.put?.option ?? (yesIs === 'advice' ? asked!.advice!.option : undefined)
-      const was = (crowd?.message ?? offer?.words)?.replace(/[.!…]+$/u, '') ?? (its !== undefined && !asked?.order && !isYesOrNo(bareOption(asked?.options[its] ?? 'yes')) ? asked!.options[its]! : talk.tongue === 'vi' ? 'Có' : 'Yes')
+      const was = (crowd?.message ?? offer?.words)?.replace(/[.!…]+$/u, '') ?? (its !== undefined && !asked?.order && !isYesOrNo(bareOption(asked?.options[its] ?? 'yes')) ? asked!.options[its]!.replace(/[.!…]+$/u, '') : talk.tongue === 'vi' ? 'Có' : 'Yes')
       // "No, June.", to "but only the ones from May?": June takes the place of May, and it is read back so.
       const now = turn.second && offer && asked && !isIdea(asked) && offer.decision === asked.id ? limitNow(offer.words, heard, `${asked.question} ${asked.spoken} ${asked.options.join(' ')}`, true) : undefined
       if (now !== undefined && /, /u.test(offer!.words)) return did('another limit than the one that was read back: it takes the place of that one, and is read back', () => talk.asLimited(turn, asked!, now))

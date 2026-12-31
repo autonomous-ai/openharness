@@ -736,6 +736,13 @@ describe('a yes or a no alone behind something small they had asked is never met
       await say('What time is it?')
       expect([await then('Yes.'), wentNow().length]).toEqual([stands, went])
     })
+    it('a limit behind the whole stands in one sentence with it', async () => {
+      await asked(DRAFTS)
+      await then('Yes.')
+      await then('Only the ones from May.')
+      await then('Yes.')
+      expect(wentNow()).toEqual(['Delete the 40 old drafts, only the ones from May'])
+    })
     it('and so behind a no to what was read back', async () => {
       await asked(DRAFTS)
       await then('Yes, but only the ones from May.')
