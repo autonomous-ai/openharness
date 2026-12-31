@@ -87,6 +87,8 @@ export interface Turn {
   offeredAt?: string
   /** The model thought of that, and not they: what cannot be taken back is read back once more after their yes. */
   isChiefs?: true
+  /** A yes to an offer of Chief's own is said from where they talk, was heard well, and nobody else has spoken since Chief asked. */
+  isOwnVoice?: boolean
   /** A yes to a fact is only for the agent and plan that were just read back. Recheck after the judge. */
   currentFact?: () => boolean
   /** They were asked about these very words, and said them again. */
@@ -459,6 +461,12 @@ export const changesIt = (words: string, question = ''): boolean => {
 }
 /** Whether [words] are a yes that nobody can doubt, to what was read back to them in [question] and cannot be taken back: nothing else sends that. [chance]: how sure the reader is that they are one. */
 export const isSureYes = (words: string, question = '', chance = 0): boolean => !isUnsure(words) && !changesIt(words, question) && (isBareYes(words) || chance >= (isYes(words.split(/[\s,.!]/u)[0]!) || lastingOf(words) !== undefined ? SURE_SAID : SURE))
+const POINTS = /(?:^| )(?:it|its|that|this|them|those|these|they|everything|all|both|rest|nó|chúng|đó|đấy|này|kia|hết|tất cả|cả|mọi)(?= |$)/u, ACTS = new Set(content('pay delete remove erase publish post send release launch share give open turn cancel buy order now please today dollar dollars euro euros pound pounds cent cents đô đồng nghìn triệu thanh toán trả xoá xóa đăng gửi mở tắt huỷ hủy mua đi luôn nhé'))
+/** An order that nobody takes back says the very thing it is about, by its name and not as "it", and a payment its sum: whoever hears it read once knows all that would go. */
+export function saysAllOfIt(words: string, agents: string[] = []): boolean {
+  const kind = lastingOf(words, agents)
+  return kind !== undefined && !POINTS.test(plain(words)) && content(words).some((word) => !ACTS.has(word) && !/\d/.test(word)) && (kind !== 'pay' || /\d/.test(words))
+}
 /** They were asked that a moment ago, and said neither yes nor no. */
 const AGAIN = 'they were asked just that, and this is what they said to it. Ask them in other words what is to go to which agent, or do what they said before that.'
 
@@ -574,7 +582,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
   /** What the model offers was read whole as it was made: that is enough for a mere question to an agent, that has nothing done. */
   const onlyAsks = (words: string): boolean => /^[^?]*\?$/u.test(words.trim()) && sentences(words).length === 1 && !HAS_DONE.test(` ${plain(words)} `) && lastingOf(words, ours()) === undefined
   /** "Bakery could call Mia." "Shall I tell Bakery: call Mia?" "Yes.": that is the whole of it already, in their own words, and a fresh yes. */
-  const isReadBack = (turn: Turn, it: Second): boolean => !turn.currentFact && (!turn.isChiefs || onlyAsks(it.words)) && turn.isOffered === true && turn.earlier !== undefined && isSecondYes(turn) && hasAll(turn.earlier, it.words) && hasAll(turn.before ?? '', it.words)
+  const isReadBack = (turn: Turn, it: Second): boolean => !turn.currentFact && (!turn.isChiefs || onlyAsks(it.words) || (turn.isOwnVoice === true && plain(turn.earlier ?? '') === plain(it.words) && saysAllOfIt(it.words, ours()))) && turn.isOffered === true && turn.earlier !== undefined && isSecondYes(turn) && hasAll(turn.earlier, it.words) && hasAll(turn.before ?? '', it.words)
     && it.agents.every((agent) => hasAll(turn.before ?? '', reader.agent(agent)?.name ?? agent))
   const askLimit = (turn: Turn, d: Decision): Delivered => {
     turn.onAsked?.({ agents: [d.agent], words: turn.heard, decision: d.id }, d)

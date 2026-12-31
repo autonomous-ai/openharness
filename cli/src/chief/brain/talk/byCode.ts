@@ -1860,7 +1860,7 @@ export function openByCode(talk: Talking): ByCode {
       turn.earlier = offer.words
       turn.isOffered = true
       turn.offeredAt = offer.advice
-      if (offer.isChiefs) turn.isChiefs = true
+      if (offer.isChiefs) Object.assign(turn, { isChiefs: true, isOwnVoice: talk.isOwnVoice(turn) })
       const given = offer.decision ? await talk.delivery.decide(turn, { decision: offer.decision, words: offer.words }) : await talk.delivery.tell(turn, { agents: [offer.agent], isById: true, message: offer.words, words: heard, warning: offer.warning })
       if (given.ok && offer.warning) talk.decisions.close(offer.warning, 'typed', { words: offer.words })
       if (given.ok && asked && offer.goesOn) {

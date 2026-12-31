@@ -965,7 +965,9 @@ Chief to devices:
   Marks in what an agent, a page or a file has are taken out before the model reads it, and what it writes of one is never said or shown, cut off or in pieces.
 - **Code asks it**, always with the name and with all that goes: "Should I tell Shop to delete the old branch?", "Should I ask Docs, ‘when is it ready’?", "Bảo Shop xoá
   nhánh cũ nhé?". What was asked is kept as it is asked, the agent by its id, one at a time. A yes or a "do that" sends just that; with nothing kept a yes sends
-  nothing. What cannot be taken back is read back and asked once more, whoever thought of it. It is over once something else is asked, or the talk is; where that
+  nothing. What cannot be taken back is read back, and one plain yes to that is enough, whoever thought of it: where the question was the
+  last thing that Chief said, named the agent, the act and the very thing (`saysAllOfIt`), a payment with its sum, where just that goes, word for word, and where the yes is in their own voice
+  (`isOwnVoice`: not from far, not in doubt, nobody else spoke in between). Without any one of these it is asked once more. It is over once something else is asked, or the talk is; where that
   agent has got other words since, it is asked anew. An agent that is gone gets nothing, and neither does another of its name.
 - **A mark that is not whole**, comes twice, or names no agent or two is no offer: "Who should I tell, and what should I say?" What the model asks in words alone
   ("Shall I tell Shop to ...?") is not said, and nothing is kept of it: "What should I tell Shop?" Only "Shall I pass that on to Docs?" (`passesOn` in

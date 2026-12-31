@@ -203,11 +203,13 @@ describe('Chief\'s own offer', () => {
     expect(asked.join('\n')).toContain('Use the blue cover.')
     expect(asked.join('\n')).not.toMatch(/(?:<|&lt;|&#60;)\s*\/?\s*offer/i)
   })
-  it('of what cannot be taken back is read back once more, whoever thought of it', async () => {
+  it('of what cannot be taken back goes at one yes where all of it was in the question, and else is asked once more', async () => {
     reader.write(of('Docs'), 'agent', 'Offer them this: have Shop delete the old branch.')
-    mind = ['<offer to="Shop">Delete the old branch.</offer>', 'I see.']
-    expect(await say('what does Docs say')).toBe('Should I tell Shop to delete the old branch?')
-    expect([await say('Yes.'), sent()]).toEqual([expect.stringMatching(/Shop.*delete the old branch/), []])
+    mind = ['<offer to="Shop">Delete that branch.</offer>', '<offer to="Shop">Delete the old branch.</offer>', 'I see.']
+    expect(await say('what does Docs say')).toBe('Should I tell Shop to delete that branch?')
+    expect([await say('Yes.'), sent()]).toEqual([expect.stringMatching(/Shop.*delete that branch/), []])
+    await say('No.')
+    expect(await say('what does Docs say of the old one')).toBe('Should I tell Shop to delete the old branch?')
     await say('Yes.')
     expect(sent()).toEqual(['Shop: Delete the old branch.'])
   })
@@ -215,11 +217,12 @@ describe('Chief\'s own offer', () => {
     lasts = async () => true
     mind = [`<offer to="Shop">${words}</offer>`, 'I see.']
     expect(await say('the boss wants the old prices to stay until summer')).toBe(asks)
-    expect([await say('Yes.'), sent()]).toEqual([asks.replace('tell', 'ask'), []])
+    // The one is read back a second time, as no word of it says what cannot be taken back in it.
+    if (words.startsWith('Keep')) expect([await say('Yes.'), sent()]).toEqual([asks.replace('tell', 'ask'), []])
     await say('Yes.')
     expect(sent()).toEqual([`Shop: ${words}`])
   })
-  it.each([['Which firmware is on the old pump?', 1], ['Did you delete the old branch yet?', 2], ['Can you change the price?', 2], ['Is it done, and if so, send it?', 2]])('a mere question is not asked twice, and one that has something done is: "%s"', async (words, times) => {
+  it.each([['Which firmware is on the old pump?', 1], ['Did you delete the old branch yet?', 1], ['Can you change the price?', 2], ['Is it done, and if so, send it?', 2]])('a mere question is not asked twice, and one that has something done is: "%s"', async (words, times) => {
     lasts = async () => true
     mind = [`<offer to="Shop">${words}</offer>`, 'I see.']
     await say('what could be better'); await say('Yes.')
