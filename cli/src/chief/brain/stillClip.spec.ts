@@ -34,18 +34,20 @@ class PlayingPro extends FakeDevices {
 }
 
 const SITE = 'Tell Site to draft a lunch invitation for noon.', GARDEN = 'Tell Garden to water the roses.', BOTH = `${SITE} ${GARDEN}`, HANG = 'Tell Garden to hang it up.'
-const ORDERS = [{ agents: ['Site'], message: 'Draft a lunch invitation for noon.', words: SITE }, { agents: ['Garden'], message: 'Water the roses.', words: GARDEN }, { agents: ['Garden'], message: 'Hang the invitation up.', words: HANG }] as const
-let devices: PlayingPro, decisions: Decisions, talk: Talk, its: FakeReader, dir: string, steps: number, judgeMs: number, sendMs: Record<string, number>, fails: Set<string>, answers: string, isInTurn: boolean, tellAt: number, fit: 'so' | undefined, quotes: string | undefined, siteMs: number, isStubborn: boolean, isRooms: string | undefined
+const ASK = 'Tell Site to ask Garden for the numbers.', FISH = 'Tell Garden to feed the fish.', TULIPS = 'tell them to plant tulips instead'
+const ORDERS = [{ agents: ['Site'], message: 'Draft a lunch invitation for noon.', words: SITE }, { agents: ['Garden'], message: 'Water the roses.', words: GARDEN }, { agents: ['Garden'], message: 'Hang the invitation up.', words: HANG },
+  { agents: ['Site'], message: 'Ask Garden for the numbers.', words: ASK }, { agents: ['Garden'], message: 'Feed the fish.', words: FISH }, { agents: ['Garden'], message: 'Plant tulips.', words: TULIPS }] as const
+let devices: PlayingPro, decisions: Decisions, talk: Talk, its: FakeReader, dir: string, steps: number, judgeMs: number, sendMs: Record<string, number>, fails: Set<string>, answers: string, isInTurn: boolean, tellAt: number, fit: 'so' | undefined, quotes: string | undefined, siteMs: number, fishMs: number, isStubborn: boolean, isRooms: string | undefined
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 const wait = (ms: number) => new Promise<void>((done) => { setTimeout(done, ms) })
 beforeEach(async () => {
   vi.useFakeTimers({ now: new Date(2026, 11, 29, 12, 0) })
-  devices = new PlayingPro(); its = new FakeReader(); dir = folder(); steps = judgeMs = 0; sendMs = {}; fails = new Set(); answers = ''; isInTurn = false; tellAt = 0; fit = 'so'; quotes = undefined; siteMs = 0; isStubborn = false; isRooms = undefined
+  devices = new PlayingPro(); its = new FakeReader(); dir = folder(); steps = judgeMs = 0; sendMs = {}; fails = new Set(); answers = ''; isInTurn = false; tellAt = 0; fit = 'so'; quotes = undefined; siteMs = fishMs = 0; isStubborn = false; isRooms = undefined
   const agents = new Map(['Site', 'Garden'].map((name) => [its.add(name).id, name]))
   devices.taking = async ({ agentId }) => { const name = agents.get(agentId)!; await wait(sendMs[name] ?? 0); return fails.has(name) ? { ok: false, reason: 'It has stopped.' } : { ok: true } }
   const book = new Book(dir), notes = await openNotes({ book, log: () => {} })
   decisions = await openDecisions({ book, reader: its, model: 'm', log: () => {} })
-  const delivery = openDelivery({ reader: its, decisions, devices, fits: async ({ to }) => { await wait(to === 'Garden' ? judgeMs : siteMs); return fit } })
+  const delivery = openDelivery({ reader: its, decisions, devices, fits: async ({ to, message }) => { await wait(message.includes('fish') ? fishMs : to === 'Garden' ? judgeMs : siteMs); return fit } })
   talk = openTalk({
     book, reader: its, decisions, notes, delivery, devices, log: () => {},
     session: { ask: async (_, { onCalls, signal } = {}) => {
@@ -339,6 +341,58 @@ describe('they call off an order that has not gone', () => {
     new Book(dir).news('talk', (line) => { kept.push((line as unknown as { heard: string }).heard) })
     expect(kept.join(' ')).toContain('water the roses')
   })
+  it('the other one is on its way still: a model that sends it again gives it to nobody twice', async () => {
+    sendMs = { Site: 25_000 }; judgeMs = 40_000
+    hear(BOTH); await pass(12_000)
+    isStubborn = true
+    hear('Cancel the Garden one. How is Site doing?'); await pass(90_000)
+    expect(went()).toEqual([ORDERS[0].message])
+  })
+  it('what they want in its place goes to that agent', async () => {
+    judgeMs = 14_000
+    hear(GARDEN); await pass(10_000)
+    judgeMs = 0
+    hear(`Cancel the Garden one, ${TULIPS}.`); await pass(60_000)
+    expect(went()).toEqual(['Plant tulips.'])
+  })
+  it('what stood behind the order they called off goes to nobody else', async () => {
+    judgeMs = siteMs = 14_000
+    hear(`${BOTH} Use the blue can.`); await pass(11_000)
+    hear('Cancel the Garden one.'); await pass(60_000)
+    expect(went()).toEqual([ORDERS[0].message])
+    expect(devices.sends[0]!.text).not.toMatch(/blue can/)
+  })
+  it('an order that only speaks of Garden is one order, and Site\'s', async () => {
+    siteMs = 20_000
+    hear(ASK); await pass(12_000)
+    hear('Forget it.'); await pass(60_000)
+    expect(went()).toEqual([])
+    expect(said().at(-1)).toMatch(/Not sent to Site\.$/)
+  })
+  it('a word of the other order was doubted: it is asked about still', async () => {
+    judgeMs = siteMs = 14_000
+    talk.line({ heard: { id: randomUUID(), text: BOTH, ms: 2_000, unsure: ['lunch'] } }); await pass(11_000)
+    hear('Cancel the Garden one.'); await pass(60_000)
+    expect(went()).toEqual([])
+    expect(said().at(-1)).toMatch(/Site: draft a lunch invitation for noon\?$/)
+  })
+  it.each([['Yes.', /Which one should still go\?$/, []], ['The second one.', /Garden/, [1]], ['None of them.', /Nothing sent\.$/, []], ['Cancel both.', /Nothing sent\.$/, []]] as const)('asked which one should still go: "%s"', async (words, hears, goes) => {
+    judgeMs = siteMs = 14_000
+    hear(BOTH); await pass(11_000)
+    hear('Forget it.'); await pass(20_000)
+    judgeMs = siteMs = 0
+    hear(words); await pass(60_000)
+    expect(went()).toEqual(goes.map((i) => ORDERS[i]!.message))
+    expect(said().at(-1)).toMatch(hears)
+  })
+  it('they tapped, and said nothing: an hour later "Forget it." is of something else', async () => {
+    judgeMs = 20_000
+    hear(GARDEN); await pass(12_000)
+    devices.stops(); talk.line({ touch: 'talk' }); await pass(2_000)
+    talk.line({ over: 'silence' }); await pass(60 * 60_000)
+    hear('Forget it.'); await pass(30_000)
+    expect(said().join(' ')).not.toMatch(/Not sent to/)
+  })
   it('it is of what went already: what waits goes on', async () => {
     judgeMs = 14_000
     hear(BOTH); await pass(12_000)
@@ -360,6 +414,58 @@ describe('the talk is taken from them before an order went', () => {
     judgeMs = 0
     hear(words); await pass(60_000)
     expect(went()).toEqual([ORDERS[0].message, ...(times ? [ORDERS[1].message] : [])])
+  })
+  const lost = async (): Promise<void> => { devices.stops(); talk.line({ over: 'lost' }); await pass(5 * 60_000); judgeMs = siteMs = fishMs = 0; sendMs = {} }
+  it('Site has the order that speaks of Garden, or gets it now: nobody is asked about Garden, and it goes once', async () => {
+    sendMs = { Site: 20_000 }
+    hear(ASK); await pass(12_000); await lost()
+    expect(said().join(' ')).not.toMatch(/not got it yet/)
+    expect(went()).toEqual(['Ask Garden for the numbers.'])
+  })
+  it('the second order for one agent is asked about too', async () => {
+    fishMs = 20_000
+    hear(`${GARDEN} ${FISH}`); await pass(12_000)
+    expect(went()).toEqual([ORDERS[1].message])
+    await lost()
+    expect(said().at(-1)).toMatch(ASKS)
+    hear('Yes.'); await pass(60_000)
+    expect(went()).toEqual([ORDERS[1].message, 'Feed the fish.'])
+  })
+  it('a word of it was doubted: a yes to "send it" does not make that word theirs', async () => {
+    judgeMs = 20_000
+    talk.line({ heard: { id: randomUUID(), text: GARDEN, ms: 2_000, unsure: ['roses'] } }); await pass(12_000); await lost()
+    hear('Yes.'); await pass(60_000)
+    expect(went()).toEqual([])
+    expect(said().at(-1)).toMatch(/Garden: water the roses\?$/)
+  })
+  it('a doubted word beside the yes changes nothing', async () => {
+    judgeMs = 20_000
+    hear(GARDEN); await pass(12_000); await lost()
+    talk.line({ heard: { id: randomUUID(), text: 'Yes, thanks.', ms: 2_000, unsure: ['thanks'] } }); await pass(60_000)
+    expect(went()).toEqual([ORDERS[1].message])
+  })
+  it('what else they order behind their yes goes too', async () => {
+    judgeMs = 20_000
+    hear(GARDEN); await pass(12_000); await lost()
+    hear(`Yes, and ${SITE[0]!.toLowerCase()}${SITE.slice(1)}`); quotes = undefined; await pass(60_000)
+    expect(went()).toContain(ORDERS[1].message)
+  })
+  it('that agent has another order since: they hear which one never went', async () => {
+    judgeMs = 20_000
+    hear(GARDEN); await pass(12_000)
+    devices.stops(); talk.line({ over: 'lost' }); await pass(100); judgeMs = 0
+    talk.line({ touch: 'talk' }); hear(HANG); await pass(60_000)
+    talk.line({ over: 'silence' }); await pass(10 * 60_000)
+    expect(said().at(-1)).toMatch(/'Water the roses' never reached Garden\. Still send it\?$/)
+  })
+  it('the record has each order once', async () => {
+    judgeMs = 20_000
+    hear(BOTH); await pass(12_000); await lost()
+    hear('Yes.'); await pass(60_000)
+    const kept: string[] = []
+    new Book(dir).news('talk', (line) => { kept.push((line as unknown as { heard: string }).heard) })
+    expect(kept.join(' ').split('water the roses')).toHaveLength(2)
+    expect(kept).toContain('Yes.')
   })
   it('its agent was named with a limit behind both: that goes with it', async () => {
     judgeMs = 20_000
