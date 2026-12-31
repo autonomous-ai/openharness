@@ -161,7 +161,13 @@ export const neverMinds = (heard: string): boolean => NEVER.test(plain(heard))
 const STOP = /^(?:(?:no|nope|nah|oh|wait|hey|sorry|actually|please|ok|okay|chief|không|khoan|đã|nhầm|thôi|ơ|à|ê|hold on|hang on) )*(?:(?:stop|halt)(?: (?:it|that|this|there))?|(?:dừng|ngừng|ngưng)(?: (?:lại|nó|việc đó|cái đó))?)(?: (?:stop|please|now|right there|dừng|ngay|đi|em|nhé|nha|lại|đã|liền))*$/u
 /** So long after their own order a bare "Stop." is to that. */
 export const STOP_MS = 10_000
-export const stopsThat = (heard: string): boolean => !/\?\s*$/.test(heard) && STOP.test(plain(heard))
+export const stopsThat = (heard: string): boolean => {
+  if (/\?\s*$/.test(heard)) return false
+  if (STOP.test(plain(heard))) return true
+  // "Stop, don't do that.": what comes behind the stop is that stop once more. "Don't. Stop at the shop." does not begin with one.
+  const parts = heard.split(/[,.!;…]+/u).filter((one) => plain(one)), end = parts.findIndex((_, at) => STOP.test(plain(parts.slice(0, at + 1).join(' '))))
+  return end >= 0 && !wantsBack(heard) && parts.slice(end + 1).every((one) => saysWait(one) || (NONE.test(plain(one)) && !UNDOES_NOT.test(one.normalize('NFC'))))
+}
 const ENOUGH = /^(?:(?:no|oh|please|ok|okay|just|không|thôi|ơ|à) )*(?:leave (?:it|that)(?: (?:there|alone|be))?|(?:(?:that|it) (?:s|is) )?enough|để (?:đó|đấy|yên)|đủ|không cần)(?: (?:please|now|already|rồi|đi|em|nhé|nha|nữa|đã))*$/u
 /** So does "Dừng lại đi, đủ rồi." or "Leave it.": a stop in any words, with nothing to do instead. Only enough to ask by. */
 export const maybeStops = (heard: string): boolean => {

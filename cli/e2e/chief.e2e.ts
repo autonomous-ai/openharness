@@ -292,7 +292,8 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     // The next one, without an answer to this.
     since = world.pro.heard.length
     world.tell('Next.')
-    expect((await world.pro.says(since)).text).toBe('The guide is written. Publish it now, or wait?')
+    // Another's matter comes with its name.
+    expect((await world.pro.says(since)).text).toBe('docs asks: The guide is written. Publish it now, or wait?')
     // That cannot be taken back: it goes at their yes to the whole of it.
     since = world.pro.heard.length
     world.tell('Publish it')

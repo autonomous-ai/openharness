@@ -212,17 +212,33 @@ export function othersWaitSaid(to: string[], others: string[], tongue: Tongue): 
   if (isVi) return `Mới xác nhận cho ${who} thôi. ${n === 1 ? others[0]! : `${count[0]!.toUpperCase()}${count.slice(1)} agent còn lại`} vẫn chờ.`
   return `Only ${who} ${to.length === 1 ? 'has' : 'have'} your go-ahead. ${n === 1 ? `${others[0]!} is` : `The other ${count} are`} still waiting.`
 }
-/** They ask what an agent was told: the words that [went], and what became of them. */
-export function toldSaid(state: Sending, who: string, went: string, tongue: Tongue): string {
-  const all = sayable(went, 1_000).replace(/["“”]+/gu, '').replace(/[.!…]+$/u, '').trim().split(' '), isVi = tongue === 'vi'
-  const words = `"${all.slice(0, 12).join(' ')}${all.length > 12 ? '…' : ''}".`
-  switch (state) {
-    case 'gone': case 'busy': return `${isVi ? `Đã nhắn ${who},` : `I told ${who},`} ${words}`
-    case 'going': case 'waits': return `${isVi ? `Lời nhắn này đang được chuyển cho ${who}.` : `This is on its way to ${who}.`} ${words}`
-    case 'unknown': return `${isVi ? `Không rõ ${who} đã nhận được lời nhắn này chưa.` : `I can't tell whether ${who} got this.`} ${words}`
-    case 'failed': case 'not gone': case 'taken back': return `${isVi ? `Lời nhắn này không đến được ${who}.` : `This didn't reach ${who}.`} ${words}`
-  }
+/** One of those that were told, or several that got the same words. */
+export interface Went { state: Sending; who: string[]; went: string }
+/** So many of their words are said again at most. */
+const TOLD_WORDS = 25
+/** They ask what an agent was told: the words that went, and what became of them. [isAsk]: they call it asking. */
+export function toldSaid(all: Went[], tongue: Tongue, isAsk = false): string {
+  const isVi = tongue === 'vi', and = isVi ? 'và' : 'and', verb = isAsk ? 'asked' : 'told'
+  const told = all.map(({ state, who, went }) => {
+    const words = sayable(went, 1_000).replace(/["“”]+/gu, '').replace(/[.!…]+$/u, '').trim(), some = words.split(' ')
+    return { state, who: list(who, and), words: `${some.slice(0, TOLD_WORDS).join(' ')}${some.length > TOLD_WORDS ? '…' : ''}`, isAct: !isVi && startsDoing(words, 'en') && !/[.!?…] /u.test(words), isThere: state === 'gone' || state === 'busy' }
+  })
+  // "I told Docs to print the map, and Site to write the intro."
+  if (told.every(({ isAct, isThere }) => isAct && isThere)) return `I ${verb} ${list(told.map(({ who, words }) => `${who} to ${words.replace(INSIDE, (first) => first.toLowerCase())}`), and).replace(/ and (?=[^,]*$)/u, told.length === 2 ? ', and ' : ' and ')}.`.replace(/…\.$/u, '…')
+  return told.map(({ state, who, words }) => {
+    const quote = `"${words}".`
+    switch (state) {
+      case 'gone': case 'busy': return `${isVi ? `Đã nhắn ${who},` : `I ${verb} ${who},`} ${quote}`
+      case 'going': case 'waits': return `${isVi ? `Lời nhắn này đang được chuyển cho ${who}.` : `This is on its way to ${who}.`} ${quote}`
+      case 'unknown': return `${isVi ? `Không rõ ${who} đã nhận được lời nhắn này chưa.` : `I can't tell whether ${who} got this.`} ${quote}`
+      default: return `${isVi ? `Lời nhắn này không đến được ${who}.` : `This didn't reach ${who}.`} ${quote}`
+    }
+  }).join(' ')
 }
+/** They ask what was told, and the last that they wanted sent never went. */
+export const neverWentSaid = (who: string | undefined, tongue: Tongue): string => tongue === 'vi' ? `Lời đó chưa gửi được${who ? ` cho ${who}` : ''}. Nói lại là gửi ngay.` : `That did not go${who ? ` to ${who}` : ''}. Say it again, and I will send it.`
+/** Whether [said] told them that what they wanted sent did not go. */
+export const saysUnsent = (said: string): boolean => /(?:I didn't send|Chưa gửi lời nhắn) "/u.test(said) || Object.values(SAID.unsent).some((one) => said.includes(sentences(one)[0]!.replace(/^\[\w+\] /u, '')))
 /** An order waits until what these agents ask on their screens is over. [isBrought]: that question comes right after this. [before]: what is said
  *  ahead of it in the same breath, which tells already that there is a message. */
 export function waitsSaid(who: string[], tongue: Tongue, isBrought = false, before = ''): string {

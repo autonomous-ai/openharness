@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it, onTestFailed, onTestFinished
 import { StoryMind } from './harness/chiefMind.js'
 import type { Mode } from './harness/chiefPro.js'
 import { ChiefTrainer } from './harness/chiefTrainer.js'
-import { ChiefWorld, REAL_CLAUDE, type Desk } from './harness/chiefWorld.js'
+import { ChiefWorld, REAL_CLAUDE, type Desk, READ_BACK } from './harness/chiefWorld.js'
 import { until } from './harness/daemon.js'
 import type { DecisionKind } from '../src/chief/types.js'
 
@@ -68,7 +68,7 @@ class AutoWorld {
     const since = pro.heard.length
     this.world.tell(words)
     // What cannot be taken back is read back whole first, and goes at their yes to that.
-    await until('something to come of it', () => this.given(agent).length > had || (pro.heard.slice(since).some(({ text }) => /\bshould I (?:ask|tell)\b[^?]*\?$/i.test(text)) && pro.isListening) || null, 20_000, 20)
+    await until('something to come of it', () => this.given(agent).length > had || (pro.heard.slice(since).some(({ text }) => READ_BACK.test(text)) && pro.isListening) || null, 20_000, 20)
     if (this.given(agent).length === had) this.world.tell('Yes.')
     await until('their answer to be there', () => this.given(agent).length > had || null, 20_000, 20)
     await until('that to be on record', () => this.its(thing)?.how === 'said' || null, 15_000, 20)
