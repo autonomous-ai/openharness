@@ -80,6 +80,9 @@ export async function launchEnvironment(shell?: string): Promise<NodeJS.ProcessE
   return capture.then(environment => environment && { ...environment })
 }
 
+/** An answer is no larger, by either way: a larger one is refused as one cut short is. */
+const MOST_BYTES = 64 * 1024
+
 /** What the shell's script ends with when it could not write its answer (sysexits' EX_CANTCREAT). */
 const NOT_WRITTEN = 73
 
@@ -104,7 +107,7 @@ async function captureEnvironment(argvTo: (write: string) => string[]): Promise<
     if (existsSync(directory)) {
       const { error } = await runShell(['/bin/sh', '-c', 'exec "$@" >/dev/null 2>&1', 'harness-launch-environment',
         ...argvTo(`try{require('fs').writeFileSync(${JSON.stringify(file)},answer,{mode:0o600})}catch{process.exitCode=${NOT_WRITTEN}}`)])
-      if (error?.code !== NOT_WRITTEN) return error ? null : environmentIn(readFileSync(file, 'utf8'))
+      if (error?.code !== NOT_WRITTEN) return error || statSync(file).size > MOST_BYTES ? null : environmentIn(readFileSync(file, 'utf8'))
     }
     console.warn("[launch] the shell's answer could not be written to Harness's data folder, so it is read from the shell's output:", why)
     const { error, stdout } = await runShell(argvTo('process.stdout.write(answer)'))
@@ -118,7 +121,7 @@ async function captureEnvironment(argvTo: (write: string) => string[]): Promise<
 
 function runShell([program, ...args]: string[]): Promise<{ error: ExecFileException | null; stdout: string }> {
   return new Promise(done => {
-    const child = probeExecFile(execFile)(program!, args, { timeout: 5_000, killSignal: 'SIGKILL', maxBuffer: 64 * 1024 },
+    const child = probeExecFile(execFile)(program!, args, { timeout: 5_000, killSignal: 'SIGKILL', maxBuffer: MOST_BYTES },
       (error, stdout) => done({ error, stdout }))
     child?.stdin?.end()
   })
