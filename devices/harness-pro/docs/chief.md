@@ -753,6 +753,10 @@ Chief to devices:
   those first, then the newest. Of one agent one is read at a time, what it
   asked first before what came later, and the next reads what it wrote meanwhile. A question does not wait for a report: it is read beside it. Only its last words and three more of it wait, those that ask before those that only end a turn; a step says which was
   left out. A computer whose clock is ahead brings old words that do not look old, and this bounds them.
+- **The looks decide, and one call finds the words.** A look says whether a message needs the person, what for, and which ways it leaves open (`prompts/think-look.md`). As soon as the first would bring it,
+  one call finds what is said and offered (`prompts/think-words.md`), without thinking first: for each need once, for all looks of that need. It is told the language the person writes to that agent in (the message's own
+  where they never wrote to it) and every way found, and is asked once more where one is left out. Where it fails twice the question opens with what the looks found. Each look drafted and wrote the words by itself before:
+  on ten made-up scenes the middle went from 15.2 to 6.0 seconds (2026-12-31).
 - **One question is looked at once.** A look goes on, whatever is said to its agent meanwhile, and that is held against it as it opens (`tookBack`); it is taken anew only where nobody could tell
   what it was, or where it was said in the very moment of opening, three times at most (`lookAnew`). What an agent asks again in the very same words, with no step of its and no other word of theirs between, is not looked at while the first is or stands open (`askedBefore`), and of two
   messages of one moment that ask the same the last is. Written twice within seconds both are looked at, so the messages are compared once more as the second opens (`asksOnceMore` in
@@ -1730,7 +1734,7 @@ message it was asked in, masked; `orders` the names of the agents and what was j
 that they said in that breath. What is not for the agent, by that one word, is left out of the quote beneath the order; in doubt, or with no word in time, all of it stays.
 
 **Who reads their words** (`brain/helpers.ts`, held to every prompt and session by `brain/helpers.spec.ts`). On Harness's own model:
-`think` (what the person and every agent wrote, masked, to keep the page and open what needs the person), `think-look`, `think-check`,
+`think` (what the person and every agent wrote, masked, to keep the page and open what needs the person), `think-look`, `think-words`, `think-check`,
 `think-still`, `think-say`, `think-about`, `think-comes`, `topic`, `in-theirs`, `in-theirs-same`, `think-unlike`, `think-passing`, `think-borne` (one word each), `think-nears`,
 `think-ends`, `think-pick`, `think-why`, `think-proposes`, `ideas-check`, `report`, `asked-for`, `past-ask`, `past-which`; for the model of their
 own calls `past-who`, `past-settles`, `past-so` and `think-undo` (one word each, [decision-model.md](decision-model.md)) and `past-own`. On a model of others

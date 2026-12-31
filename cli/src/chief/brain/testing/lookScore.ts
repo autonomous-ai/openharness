@@ -17,7 +17,7 @@ import { readFileSync } from 'node:fs'
 import { parseArgs } from 'node:util'
 import { CASE_NOW, CASES, caseId, scene, type Case } from './cases.js'
 import { EDGES } from './casesEdges.js'
-import { asking, lookOnce, type Answer, type Asking } from '../look.js'
+import { asking, lookAt, type Answer, type Asking } from '../look.js'
 import { handles } from '../names.js'
 import type { ChiefMessage } from '../../types.js'
 import type { LookAccess } from '../reason.js'
@@ -133,7 +133,7 @@ async function main() {
   const access: LookAccess = model
   const print = (line: string) => console.log(line)
   if (values.still) return print(await stillScore(async (text) => (await asking(access).still(text, new AbortController().signal)).text, { runs: Number(values.runs), atOnce, print }))
-  if (!values.all) return print(await twelve(async (text) => (await lookOnce(text, access, { system, thinking })).answer, { runs: Number(values.runs), atOnce, print }))
+  if (!values.all) return print(await twelve(async (text) => (await lookAt(text, access, { only: [1], system, thinking })).answers[0], { runs: Number(values.runs), atOnce, print }))
   const base = asking(access)
   const ask = limited({ ...base, look: (text, options) => base.look(text, { ...options, system, thinking }) }, atOnce)
   const run = (c: Case): Promise<Rehearsal> => rehearse({ kept: scene(c), start: startOf(c), times: timesOf(c), rules: c.rules, model, log: () => {}, session: silent, ask })

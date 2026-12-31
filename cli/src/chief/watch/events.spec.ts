@@ -51,6 +51,13 @@ describe('an agent stopped', () => {
     const [quiet] = joined([message('m', 'a1', 'All is pushed.'), look('l', 'a1', 'm', run(false, 'It asks nothing.'), run(true, 'It may.'), run(false, 'Done.'))])
     expect(quiet!.thoughts[0]).toEqual({ step: 'l', text: 'It asks nothing.', ms: 900, bring: [1, 3] })
   })
+  it('has no vote of the call that found the words for a look', () => {
+    const words = { out: '{"question": "Open it tonight?"}', ms: 1500, isWords: true as const }
+    const [event] = joined([message('m', 'a1', 'Should I open it tonight?'), { ...look('l', 'a1', 'm', run(true, 'It stopped.')), runs: [run(true, 'It stopped.'), run(true, 'Yours.'), words] }, { id: 'd', kind: 'decision' as const, title: 'Opened d1-k3f for site: Open the beta tonight?', agent: 'a1', decision: 'd1-k3f', from: ['l'] }])
+    expect(event!.thoughts[0]).toMatchObject({ bring: [2, 2], votes: [{ yes: true }, { yes: true }] })
+    expect(event!.thoughts[0]!.votes).toHaveLength(2)
+    expect(gistOf({ kind: 'look', runs: [run(true, 'It stopped.'), words] })).toBe('It stopped.')
+  })
   it('has all the votes of a look that was asked in two rounds, and says which thought brought it', () => {
     const opened = (from: string) => ({ id: 'd', kind: 'decision' as const, title: 'Opened d1-k3f for site: Open the beta tonight?', agent: 'a1', decision: 'd1-k3f', from: [from] })
     const again = (from: string, ...runs: Array<ReturnType<typeof run>>): Step => ({ ...look('l2', 'a1', 'm', ...runs), from: ['m', from], ms: 400 })
