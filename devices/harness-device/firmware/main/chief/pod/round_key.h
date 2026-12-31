@@ -109,6 +109,17 @@ int pod_key(ht_scene_t *s, int x, int y, pod_key_depth_t depth, unsigned green, 
     return DOWN[depth];
 }
 
+// ---- a figure -----------------------------------------------------------------------------------------------
+
+// A picture begins with a word for each of its rows: from where to where there is something in it, and where that lies (round_keys.py).
+static const uint32_t *figure_row(const ht_run_t *r, int y, int *from, int *to)
+{
+    const uint32_t *picture = (const uint32_t *)(const void *)r->bitmap.pixels, row = picture[y];
+    *from = (int)(row & 255);
+    *to = (int)(row >> 8 & 255);
+    return picture + (row >> 16) - *from;
+}
+
 // ---- the ring -----------------------------------------------------------------------------------------------
 
 // The two rows of its picture that row y of the run shows. They are worked out here: there is no picture (round_light.c).
