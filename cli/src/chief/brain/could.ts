@@ -36,7 +36,8 @@ export function wantsOf(heard: string, agents: ChiefAgent[]): { agent: string; w
   // Whom they mean stands first in it: "Can you and Garden ...", "I'd rather have the fence that Garden painted" are something else.
   const whom = new RegExp(`^(?:the\\s+)?${one.heard.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&').replace(/\s+/gu, '\\s+')}(?:\\s+(?:one|agent))?\\s+`, 'iu').exec(behind)?.[0]
   const does = whom && behind.slice(whom.length).replace(KINDLY, '')
-  if (!does || does.split(/\s+/u).length < 2 || IS_NO_DOING.test(does) || /^(?:than|and|or|to be)(?= )/iu.test(does)) return undefined
+  // Something stands behind it: that may be for Chief, "but let me hear it first", and only the model can tell.
+  if (!does || /[,;]|\s(?:and|but)\s/iu.test(does) || does.split(/\s+/u).length < 2 || IS_NO_DOING.test(does) || /^(?:than|and|or|to be)(?= )/iu.test(does)) return undefined
   return { agent: one.agent.id, words: isAsked ? `${does[0]!.toUpperCase()}${does.slice(1)}.` : `${lead}you ${does}.` }
 }
 

@@ -1322,6 +1322,18 @@ describe('Chief begins', () => {
     await say('yes')
     expect(devices.sends).toEqual([])
   })
+  // Told by itself it stood as news, and a yes to news is silence (2026-12-31).
+  it.each([['Yes.', 'iTerm', 'It is in iTerm.'], ['Okay.', 'iTerm', 'It is in iTerm.'], ['Yes, please.', undefined, 'Noted.'], ['Thanks.', 'iTerm', 'My pleasure.']])('one that waits at its own screen, told by itself: "%s" gets where it is, and it is told no second time', async (yes, app, says) => {
+    const [, docs] = agents, { n } = reader.write(docs!, 'agent', 'Which one?', { state: 'asking', machineName: 'MacBook.desk', question: { id: 'p1', text: 'Paint it red?', options: [], isLeave: true as const }, ...(app && { app }) })
+    decisions.add({ kind: 'access', agent: docs!.id, message: n, question: 'Paint it red?', options: [], facts: [], spoken: 'Review it.', pick: -1, why: '', isAtKeyboard: true })
+    await pass(121_000)
+    expect(last()).toContain('Docs')
+    expect((await say(yes)).replace(/\[\w+\] ?/g, '')).toBe(says)
+    talk.line({ over: 'silence' })
+    const { length } = devices.clips
+    await pass(5 * 60 * 60_000)
+    expect([devices.clips.length, devices.sends, decisions.open().length, asked]).toEqual([length, [], 1, []])
+  })
 
   it('as decisions open: once for all within twenty seconds, and a yes brings them one after the other', async () => {
     const phone = waits('Phone prices')
