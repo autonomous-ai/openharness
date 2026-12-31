@@ -17,6 +17,7 @@ import { bareWords } from '../lead.js'
 import { tongueOf, understood, type Tongue } from '../heard.js'
 import { handles } from '../names.js'
 import { whenTaken } from '../microphone.js'
+import { asHeard } from '../pronouns.js'
 import type { LookAccess } from '../reason.js'
 import { openNews, type Heard, type New } from './news.js'
 import { OWN, saysNothingYet, saysOf, screenSaid, wantsLeave, whyNot } from './says.js'
@@ -181,7 +182,7 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
     const id = number = (number % 2_147_483_647) + 1, voice = isNote ? undefined : voices.of(to, reader.agents().filter((agent) => agent.state !== 'gone').map((agent) => agent.id))
     clips.set(id, { to, said: text, ...(item && { item }), told: item && item.of !== 'own' ? decisions.all().filter((d) => isOpen(d) && d.agent === to && d.message > 0 && d.message <= (reader.agent(to)?.last ?? 0)).map((d) => d.id) : [] })
     // Of a Pro that knows no lines Chief's own voice says whose words these are.
-    const said = isNote ? `${nameOf(to)}: ${text}` : text
+    const its = asHeard(text), said = isNote ? `${nameOf(to)}: ${its}` : its
     const step = trace({ kind: 'said', title: `${nameOf(to)}: ${text}`, in: text, agent: to, from: [] })
     if (!await devices.say({ id, text: said, ...(!isNote && { to, ends: true as const }), ...(voice && { voice }) })) {
       clips.delete(id)

@@ -305,12 +305,13 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
     return { ...its, agents: [...new Set([...its.agents, ...ordersOf(turn).flatMap(({ message, agents }) => (plain(message) === plain(its.message) ? agents : []))])] }
   }
   const asksAhead = (turn: Turn | undefined): void => { for (const its of ordersOf(turn)) talk?.delivery.ahead(turn, inOne(turn, { ...its })) }
-  const delivered = async (doing: ReturnType<Delivery['decide']> | undefined): Promise<string> => {
+  const delivered = async (doing: ReturnType<Delivery['decide']> | undefined, isTold = (_name: string): boolean => false): Promise<string> => {
     const answer = await (doing ?? Promise.resolve({ ok: false as const, why: 'Nobody is talking to you now, so nothing was sent.' }))
     if (!answer.ok) throw new Refused(answer.why)
     // Whom they named too, and who got nothing: only the model can tell whether they want something of it.
-    const { left = [] } = 'left' in answer ? answer : {}, isOne = left.length === 1
-    const also = left.length ? ` ${left.join(' and ')} ${isOne ? 'was' : 'were'} named too, and got nothing: only if they want something of ${isOne ? 'it' : 'them'} as well, call tell for that now.` : ''
+    const left = ('left' in answer ? answer.left ?? [] : []).filter((name) => !isTold(name)), isOne = left.length === 1
+    const who = 'leftAs' in answer && answer.leftAs ? `By "${answer.leftAs}" they mean ${left[0]}, which got nothing: do not ask who that is.` : `${left.join(' and ')} ${isOne ? 'was' : 'were'} named too, and got nothing.`
+    const also = left.length ? ` ${who} Only if they want something of ${isOne ? 'it' : 'them'} as well, be it no more than to go on, call tell for that now.` : ''
     return `Done. They hear what became of it without you: say nothing about sending.${also} Answer what else they asked, or write <say></say>.`
   }
   const talking: Tool[] = [
@@ -340,7 +341,8 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
       required: ['agents', 'message', 'words'],
       run(input) {
         const turn = talk?.turn()
-        return delivered(talk?.delivery.tell(turn, inOne(turn, input)))
+        // One that another call of the same message is for is not left out.
+        return delivered(talk?.delivery.tell(turn, inOne(turn, input)), (name) => ordersOf(turn).some(({ agents }) => agents.some((one) => plain(one) === plain(name))))
       },
     },
     {

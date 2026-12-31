@@ -176,7 +176,8 @@ that is whole: until then the door gives on none of it, and tells the talk only 
      before Monday? To confirm, say “yes, Shop.”`, and that goes.
    - A yes that names fewer than were asked about is for those alone (`fewerOf` in `brain/byName.ts`): "Yes, only for Shop.", "Yes, give it to Shop.", "Yes, all but
      Docs.", "Ừ, chỉ Shop thôi.", "Ừ, trừ Docs.", to an order for several and to a question that several ask. The others get nothing, and their question waits on. What
-     cannot be taken back is read back once more, with just these names, and goes with their next yes. Where others are about, "Yes, Shop." with nothing else in it tells only whose yes it is.
+     cannot be taken back is read back once more, with just these names, and goes with their next yes. Where others are about, "Yes, Shop." with nothing else in it tells only whose yes it is. To what
+     was read back it goes to Shop alone, at once: "Shop does it. The other three wait." It stands before them for those three, and their yes to that sends it.
    - A private one is read to whoever asks to hear it by the name: "Let's hear Shop.", "What does Shop say?", "Shop nói gì đấy?".
    - What names its agent goes at once ("Tell Shop to print it"), and so does an answer in words of its own that only fits that
      question ("Yes, print it", "the short one").
@@ -998,19 +999,23 @@ Chief to devices:
   order that Chief had in mind stays in the record, and is not sent.
 - **Whom an order is for is the model's alone to tell** (`brain/saidWhom.ts`), as they call an agent whatever they like. Code holds the border. "It" is one agent, however many the model
   calls. "Them" and "both" are those just spoken of: the two that they named last, else those that Chief told of, and of one that has written nothing Chief has no news, so that counts for
-  nobody. Another gets nothing, and the model hears whom they mean. With nobody just spoken of, "both" lacks which two, and "them" is asked once: "All eight?", or, of one that the model picked, "Which one should I tell?". Words that say all of them
+  nobody. "The first two", "the last one", "the other one", "hai đứa đầu" are those who stand there in what was said last of several, and "the other one" is whom they did not speak of last.
+  A yes to a question with names in it is for these, whatever they had called them before. Another gets nothing, and the model hears whom they mean. With nobody just spoken of, "both" lacks which two, and "them" is asked once: "All eight?", or, of one that the model picked, "Which one should I tell?". Words that say all of them
   ("everyone", "all of you", "cả nhóm", "đứa nào cũng") go to all at once, without those they leave out ("all but Lamp"). Else they are asked which one. A name that stands there as any other
-  word may, in small letters or at the head of a sentence, is told to the model with what they said. Where they named another too and it got nothing, the model hears that once the order
-  went, and calls `tell` for that one only if they want something of it.
+  word may, in small letters or at the head of a sentence, is told to the model with what they said. Where they spoke of another too and it got nothing,
+  by its name or as "the other one" of two just spoken of, the model hears that once the order went, and has the time to call `tell` for that one. Where it does not, another reader is asked
+  whether an order for that one is in their words (`brain/orders.ts`), and if so Chief asks: "What should I tell Shop?" Orders for two in one breath are never told of as if all went.
 - **An order that names nobody goes to nobody** (`brain/which.ts`). "Tell them to stop.", with no agent spoken of before, went to one at random. "Them" code tells by itself, as above. Of any other words, in the moment in which the message is read it is
   asked, by itself, whether they left open which one they mean: with the agent that was picked, what was said last by and to it, and the names of others. Then they hear "Which one should I
   tell?", once, and the order goes to the one they name. It is not asked where they mean all of them, stand on that agent's question, or answer "Which one?".
+- **An offer for one agent, and they say more of them** ("tell both", "kêu tụi nó …"): that is no yes to it but an order of its own (`isForMore` in `brain/saidWhom.ts`), and the offer is off.
 - **Every message for an agent is read before it goes** (`brain/fits.ts`): whether it is what they want that agent to get now. The model that holds the talk is asked for one word, with the last
   eight lines of the talk and what went to whom then: it is so, says more than they did, is against it, is an order from before, or says nothing to do. It goes where that is likely enough (`LEAST`).
-  Else, or with no word in 2.5 s, nothing goes, and the model hears why. Of a word that only code can count, a number that nobody said, no model is asked: it does not go. What they
+  What stands word for word in the order that they give now is none from before, whatever the word. Else, or with no word in 2.5 s, nothing goes, and the model hears why. Of a word that only code can count, a number that nobody said, no model is asked: it does not go. What they
   said stands beneath the message, and before it the line in which they gave the order, where what they say now has none of its words.
 - **In Vietnamese Chief has no word for "I" and none for "you"** (`brain/pronouns.ts`): "Chief chỉ nói được với các agent thôi.", also to who calls themselves anh, chị, em, tao or mình. A reply with one is
-  asked for once more without, and where it still has one, code leaves it out. What an agent wrote is said as it wrote it, and people who are spoken of keep theirs ("chị Loan", "anh ấy").
+  asked for once more without, and where it still has one, code leaves it out. So it does with all else that is said aloud, whichever model wrote it: what an agent asks, what is told by itself, what is read back, an agent on LIVE (`asHeard`, at the voice).
+  What stands in quotes of an agent is said as it wrote it, and people who are spoken of keep theirs ("chị Loan", "anh ấy").
 - **An order that the model did nothing with is found** (`brain/orders.ts`). "Every agent writes its tests first." shows none by its words, and "Got it, tests first." would be
   heard of an order that nobody got. So a one-word question is asked while the model answers: whether an order for an agent is in it. Only a sentence that states something waits for
   that, 0.3 s at most, and only where no tool was called; what an agent "can" do is an order by the same word, and what it "could" do is asked about; a question, a yes or a no and words for Chief itself ask nobody.
@@ -1019,6 +1024,8 @@ Chief to devices:
   Nor does an offer to ask an agent the question take the order's place, nor an answer of code's own to it ("Kêu Otter dùng hình nhỏ, còn ai đang chờ không?").
   Where the model answers the question alone, twice, they hear that the order did not go. Where there is one, the model is asked once more, with its
   tools, and of what it says then only what does not sound as if it went is heard (`claims.ts`). Where nobody could say, an agent's name in their words is taken for an order.
+  What they want to have from an agent is an order to it as well: "I want a summary from Harbor." goes as "Send a summary.", also as a question ("Can I have a summary from Harbor?") and from all of them, and
+  how Harbor stands is no answer to it. "I want to know how Harbor is doing" and what is new from one stay questions for Chief.
   What they only tell of an agent ("Lamp says the total is wrong") is met with nothing that sounds as if that one was at it now.
   What the model does send is not this reader's to judge: `fits` alone tells whether they want it, and "Mực says the total is wrong" tells of Mực.
 - **Who calls somebody in the room by name hears nothing of Chief** (`isForPerson` in `brain/toWhom.ts`). "Felix, could you stop the music, please?" had been told whom Chief reaches, or asked who that is: with nobody else
@@ -1585,7 +1592,7 @@ one line no fence or indent is left to find it by, and a cut inside a long block
 Twelve more run on Talk's model. `line-says` gets the one message of an agent that is said on LIVE, its first 1,500 letters and its last 2,500, masked
 and with no code, and what the person had said to it; `line-whom` a note for an agent that nobody ended, or a softer word in their pause on the light, what they had said before and what was said to them last; `through` what
 they have said since they began, and what Chief said last; `lasting` the order or answer about to go, with the question it answers; `guard` the same, with the end of the
-message it was asked in, masked, and `draft` too, where a word names what cannot be taken back; `orders` the names of the agents and what was just heard; `picks` an order, which agent Chief asked it was for and what they said to that; `claims` what they said, and one sentence that Chief wants to say to it; `aloud` what an agent wrote, its last 12,000 letters at most, and how Chief would tell it or ask it; `quiet-over`, while Chief is quiet, how they asked for that and what they say now, 400 letters of each; `done` what they had asked an agent for, its first 1,200 letters, and the last 3,000 that it wrote last; `fits` the last eight lines of the talk with what went to whom, what they said, and the message about to go to an agent; `which` the same lines, what they said, the agent that was picked with what was said last by and to it, and the names of others; `needed` an order about to go, with all
+message it was asked in, masked, and `draft` too, where a word names what cannot be taken back; `orders` the names of the agents and what was just heard; `order-for` the name of one of them and what was just heard; `picks` an order, which agent Chief asked it was for and what they said to that; `claims` what they said, and one sentence that Chief wants to say to it; `aloud` what an agent wrote, its last 12,000 letters at most, and how Chief would tell it or ask it; `quiet-over`, while Chief is quiet, how they asked for that and what they say now, 400 letters of each; `done` what they had asked an agent for, its first 1,200 letters, and the last 3,000 that it wrote last; `fits` the last eight lines of the talk with what went to whom, what they said, and the message about to go to an agent; `which` the same lines, what they said, the agent that was picked with what was said last by and to it, and the names of others; `needed` an order about to go, with all
 that they said in that breath. What is not for the agent, by that one word, is left out of the quote beneath the order; in doubt, or with no word in time, all of it stays.
 
 **Who reads their words** (`brain/helpers.ts`, held to every prompt and session by `brain/helpers.spec.ts`). On Harness's own model:
@@ -1593,7 +1600,7 @@ that they said in that breath. What is not for the agent, by that one word, is l
 `think-still`, `think-say`, `think-about`, `think-comes`, `think-unlike`, `think-passing`, `think-borne` (one word each), `think-nears`,
 `think-ends`, `think-pick`, `think-why`, `think-proposes`, `ideas-check`, `report`, `asked-for`, `past-ask`, `past-which`; for the model of their
 own calls `past-who`, `past-settles`, `past-so` and `think-undo` (one word each, [decision-model.md](decision-model.md)) and `past-own`. On a model of others
-where Harness chose it: `talk` and `ideas`, as above, `whom`, `done`, `through`, `lasting`, `guard`, `draft`, `orders`, `picks`, `claims`, `fits`, `aloud`, `needed` and `quiet-over` (one word each), `reads`, `line-whom` (one word: whose a note of [LIVE](live-talk.md) was that nobody ended, or a softer word on the light) and `line-says`, which says an agent's message there. `own`: the model of their own calls, on our GPU servers. `hearing` and `speaking`: the
+where Harness chose it: `talk` and `ideas`, as above, `whom`, `done`, `through`, `lasting`, `guard`, `draft`, `orders`, `order-for`, `picks`, `claims`, `fits`, `aloud`, `needed` and `quiet-over` (one word each), `reads`, `line-whom` (one word: whose a note of [LIVE](live-talk.md) was that nobody ended, or a softer word on the light) and `line-says`, which says an agent's message there. `own`: the model of their own calls, on our GPU servers. `hearing` and `speaking`: the
 transcriber and the voice, through the Harness server.
 
 **What leaves the computer, where it goes, how long it is kept**
@@ -1675,7 +1682,7 @@ format, the model's name there, and its key (`shared/ownModel.ts`).
   So are the talk's own: whether an order can be taken back (`lasting`), whether they are through with what they say (`through`: that,
   and Chief's last sentence), whose a note on LIVE was that nobody ended (`line-whom`), whether
   they would think that something went by what Chief says, where nothing did (`claims`), whether a message is what they want that agent to get now
-  (`fits`: the last eight lines of the talk and what went then, as well), whether others may hear what an agent tells or asks (`aloud`), whether the quiet they asked for is over with what they say (`quiet-over`), whether an order for an agent is in what they just said (`orders`), whether they call somebody in the room by name (`called`), whether they state that what they were asked is done or not needed, or take their answer back (`gone`), whether they pick the agent they name to "Which one?" (`picks`), and whether an agent has to know what they said beside its order (`needed`). What nobody can read there is read back, or not said, or not sent.
+  (`fits`: the last eight lines of the talk and what went then, as well), whether others may hear what an agent tells or asks (`aloud`), whether the quiet they asked for is over with what they say (`quiet-over`), whether an order for an agent is in what they just said (`orders`), or one for that agent beside the one that got its own (`order-for`), whether they call somebody in the room by name (`called`), whether they state that what they were asked is done or not needed, or take their answer back (`gone`), whether they pick the agent they name to "Which one?" (`picks`), and whether an agent has to know what they said beside its order (`needed`). What nobody can read there is read back, or not said, or not sent.
 - **What needs the model's odds, and theirs gives none:** whether words were for Chief (`whom`). With a model of theirs for the talk nobody is asked, and code's own rules tell. What
   their words are to a question (`reads`) it is asked too: the one word it writes counts.
 - **What stays on ours whatever is chosen:** whether what Auto would answer is a small thing (`think-undo`: the question and the message that asks it, whole).

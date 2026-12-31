@@ -4,7 +4,7 @@
  * an order, with a yes, with other words; it was for somebody else in the room; the cable is pulled; and the model does what it was not asked. A pause is as
  * long as a real one here. The world of chief.e2e.ts.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFailed } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFailed, onTestFinished } from 'vitest'
 import { SAYS_SENT, StoryMind } from './harness/chiefMind.js'
 import type { Answer } from './harness/chiefRelay.js'
 import { ChiefWorld, REAL_CLAUDE } from './harness/chiefWorld.js'
@@ -82,6 +82,9 @@ describe.skipIf(!REAL_CLAUDE)('What the model is asked at their pause', () => {
 
   it.each([['How many orders came in', 'from Vietnam?'], ['Is docs done?', 'With the menu, I mean.'], ['What is the weather like?', 'In Hue, not here.']])('“%s” … “%s”: only the whole of it is answered', async (first, then) => {
     failure()
+    // Who reads whether an order is in it says that none is: with nobody to say so, a question that names an agent may be one.
+    world.relay.says = (system) => (system.includes('Tell whether an order for an agent is in it') ? 'no' : undefined)
+    onTestFinished(() => { world.relay.says = undefined })
     const { pro } = world
     pro.touch()
     await until('it to listen', () => pro.isListening || null, 10_000, 20)

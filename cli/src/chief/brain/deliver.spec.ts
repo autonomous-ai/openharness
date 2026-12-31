@@ -800,6 +800,12 @@ describe('every message is read before it goes', () => {
     expect(await tell(heard, message)).toMatchObject({ ok: false, why: expect.stringMatching(why) })
     expect(went()).toEqual([])
   })
+  // An order that they gave a moment ago was taken for one from before, and lost, 5 times in 26 (2026-12-31).
+  it.each([['Tell Docs to use both drawings.', 'Use both drawings.', true], ['Bảo Docs dùng cả hai bản vẽ đi.', 'Dùng cả hai bản vẽ đi.', true], ['I told Docs to use both drawings.', 'Use both drawings.', false], ['Tell Docs not to use both drawings.', 'Use both drawings.', false], ['Tell Docs thanks.', 'Use both drawings.', false], ['Hôm qua tôi bảo Docs dùng cả hai bản vẽ rồi.', 'Dùng cả hai bản vẽ.', false]])('"before" does not count of what stands word for word in the order that they give now: "%s" and "%s": %s', async (heard, message, goes) => {
+    how = async () => 'before'
+    expect((await tell(heard, message)).ok).toBe(goes)
+    expect(went().length).toBe(goes ? 1 : 0)
+  })
   it('what they only tell of an agent does not go back to it, and what they tell the agent does', async () => {
     reader.add('Planner')
     how = async () => (/says/.test(read.at(-1)!.said) ? 'against' : 'so')

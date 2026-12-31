@@ -5,10 +5,12 @@ import { Book } from '../shared/book.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
+import { openFeelings } from './feeling.js'
 import { saysPair, withoutPair } from './pronouns.js'
 import { SAID } from './speech.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { openVoice } from './voice.js'
 
 describe('a word for "I" or "you"', () => {
   it.each([
@@ -28,15 +30,39 @@ describe('a word for "I" or "you"', () => {
   })
   it.each([
     'Chief chỉ nói được với các agent thôi.', 'Chị Loan gửi bản vẽ rồi.', 'Harbor đợi anh Tuấn trả lời.', 'Cô ấy đã ký.', 'Anh ấy chưa trả lời.', 'Còn sáu em chưa có giấy.', 'Các bạn trong lớp đã có danh sách.',
-    'Trang tiếng Anh xong rồi.', 'Giá ở Anh lên rồi.', 'Pixel tự mình sửa xong.', 'Magnet làm một mình.', 'Con số đó đúng rồi.', 'Bạn bè của Loan đều nhận được thư.', 'Hai anh em nhà đó đặt bàn rồi.',
-    'Harbor hỏi: Tôi xóa các bản cũ nhé? Xóa rồi là không lấy lại được, anh chọn sao?', 'Harbor viết "em chờ anh duyệt".', 'Nó nói “chờ chị xem”.', 'Còn bốn cái chưa xong.',
+    'Trang tiếng Anh xong rồi.', 'Giá ở Anh lên rồi.', 'Pixel tự mình sửa xong.', 'Magnet làm một mình.', 'Cả sáu agent vẫn đang làm phần của mình.', 'Magnet xong việc của mình rồi.', 'Con số đó đúng rồi.', 'Bạn bè của Loan đều nhận được thư.', 'Hai anh em nhà đó đặt bàn rồi.',
+    'Harbor hỏi: Tôi xóa các bản cũ nhé? Xóa rồi là không lấy lại được, anh chọn sao?', 'Harbor viết "em chờ anh duyệt".', 'Nó nói “chờ chị xem”.', 'Harbor hỏi, ‘em bảo Magnet xóa nhé?’', 'Còn bốn cái chưa xong.',
   ])('is none where it is of somebody else, of a thing, or in what an agent wrote: "%s"', (said) => {
     expect([saysPair(said), withoutPair(said)]).toEqual([false, said])
   })
+  // "Cấp quyền cho chị kế toán" was read back as "Cấp quyền kế toán".
+  it.each([
+    ['Bảo Harbor cấp quyền cho chị kế toán, đúng không?', 'Bảo Harbor cấp quyền cho kế toán, đúng không?'], ['Bảo Harbor xóa tài khoản của bạn giao hàng, đúng không?', 'Bảo Harbor xóa tài khoản của giao hàng, đúng không?'],
+    ['Harbor gửi bản vẽ cho anh xem rồi.', 'Harbor gửi bản vẽ cho xem rồi.'], ['Bảo Harbor chỉ soạn thư cho mình xem, đúng không?', 'Bảo Harbor chỉ soạn thư cho xem, đúng không?'], ['Harbor làm giúp anh rồi nhé.', 'Harbor làm rồi nhé.'],
+  ])('and whom it is for stays, where that is somebody else: "%s"', (said, left) => { expect(withoutPair(said)).toBe(left) })
   it('stands in no sentence of code\'s own', () => {
     const all = Object.values(SAID).map((one) => (one as { vi?: unknown }).vi).filter((one): one is string => typeof one === 'string')
     expect(all.length).toBeGreaterThan(40)
     expect(all.filter(saysPair)).toEqual([])
+  })
+})
+
+// Whichever model wrote it: what an agent asks, what is told by itself, what is read back.
+describe('all that is said aloud', () => {
+  const said = async (text: string): Promise<[string | undefined, string, string | undefined]> => {
+    const devices = new FakeDevices(), voice = openVoice({ devices, trace: () => 's1', feelings: openFeelings() })
+    voice.make(text)
+    const { clip, taken } = voice.say({ text, from: [] })
+    await taken
+    return [devices.clips[0]?.text, clip.text, devices.made[0]]
+  }
+  it.each([
+    ['Trang giá xong rồi. Tôi đăng lên cho mọi người đọc nhé?', 'Trang giá xong rồi. Đăng lên cho mọi người đọc nhé?'],
+    ['Harbor xong trang giá cho anh rồi.', 'Harbor xong trang giá rồi.'],
+    ['Bảo Harbor chờ anh duyệt rồi gửi, đúng không?', 'Bảo Harbor chờ duyệt rồi gửi, đúng không?'],
+  ])('has none, and what is kept of it is as it was written: "%s"', async (text, heard) => { expect(await said(text)).toEqual([heard, text, heard]) })
+  it.each(['Harbor hỏi: Tôi xóa các bản cũ nhé?', 'Với câu "Tôi chọn có nhé?", nói Harbor: chọn có, đúng không?', 'Tell Mực that the em dash stays.'])('and keeps what an agent wrote, and English: "%s"', async (text) => {
+    expect(await said(text)).toEqual([text, text, text])
   })
 })
 

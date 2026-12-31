@@ -6,6 +6,7 @@
 import { randomInt } from 'node:crypto'
 import type { ChiefLine, Devices, Trace } from '../types.js'
 import type { Feeling, Feelings } from './feeling.js'
+import { asHeard } from './pronouns.js'
 import { withoutAnswer } from './speech.js'
 
 export interface Clip {
@@ -61,7 +62,7 @@ export function openVoice({ devices, trace, feelings }: { devices: Devices; trac
   let ahead: { text?: string; isAsked: Promise<void> } | undefined
   const asSpoken = (text: string, on?: Clip): { words: string; felt: ReturnType<Feelings['aloud']> } => {
     const words = feelings.words(withoutAnswer(text))
-    return { words, felt: feelings.aloud(words, on && going.get(on.id)?.feeling) }
+    return { words, felt: feelings.aloud(asHeard(words), on && going.get(on.id)?.feeling) }
   }
 
   return {

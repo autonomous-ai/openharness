@@ -47,7 +47,8 @@ describe.skipIf(!REAL_CLAUDE)('A tap on the light', () => {
     const since = pro.heard.length
     world.backend.speech = words
     pro.press(true)
-    await sleep(500)
+    // Who opens it and shuts it within a second wanted nothing.
+    await sleep(1_200)
     pro.touch()
     expect(pro.isListening, 'open behind the tap').toBe(false)
     return (await pro.says(since, 20_000)).text
@@ -78,6 +79,7 @@ describe.skipIf(!REAL_CLAUDE)('A tap on the light', () => {
     failure()
     await wakes()
     const since = pro.heard.length
+    await sleep(1_000)
     world.relay.pace = { ...world.relay.pace, firstMs: 900 }
     onTestFinished(() => { world.relay.pace = { ...world.relay.pace, firstMs: 0 } })
     world.tell('How many orders came in?')
