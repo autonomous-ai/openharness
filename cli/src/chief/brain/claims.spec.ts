@@ -80,10 +80,16 @@ describe('an order that nothing was sent of', () => {
   })
   it('and nothing that sounds as if it went', async () => {
     says = ['Blue it is.']
-    expect(await say('tell Docs to make the title blue')).toBe('I didn\'t send "tell Docs to make the title blue". Could you say the whole message again?')
+    expect(await say('tell Docs to make the title blue')).toBe('Nothing went to Docs yet. Should I tell Docs to make the title blue?')
     says = ['Blue it is. The title is red so far.']
-    expect(await say('tell Docs to make the title blue')).toBe('The title is red so far.')
+    expect(await say('tell Docs to make the title green')).toBe('The title is red so far.')
     expect(devices.sends).toEqual([])
+  })
+  it('and who is asked for the order and says it once more has it sent', async () => {
+    says = ['Blue it is.']
+    await say('tell Docs to make the title blue')
+    expect(await say('tell Docs to make the title blue')).toBe('Sent to Docs!')
+    expect(devices.sends).toHaveLength(1)
   })
 })
 
