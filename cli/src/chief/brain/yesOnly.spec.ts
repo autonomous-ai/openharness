@@ -1,4 +1,5 @@
 /** A yes that names fewer than were asked about is for those alone (byName.ts). Made-up words only. */
+import { leavesAsIs } from './heard.js'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision } from '../types.js'
@@ -108,14 +109,53 @@ describe.each([['at home', false], ['where people are about', true]])('%s', (_, 
   })
   it.each(['No, not Garden.', 'No, only for Garden.', 'Không, chỉ Garden thôi.', 'No.', 'Không.'])('"%s" sends nothing', async (words) => { for (const kind of ['many', 'gone', 'asked'] as const) { await opened(4, kind); await say(words); if (kind !== 'asked') expect(got(), kind).toEqual([]); else expect(devices.sends.every(({ text }) => !text.startsWith('Yes'))).toBe(true) } })
 })
-it.each([false, true])('"Yes, Garden." is for Garden alone, and what cannot be taken back is read back for it first (people about: %s)', async (isAmong) => {
-  await again(4); if (isAmong) await people(); await KINDS.gone()
-  for (const words of ['Yes, Garden.', 'Yes.']) {
-    expect(got()).toEqual([])
-    const back = await say(words)
-    if (words === 'Yes, Garden.') expect([back.includes('Garden'), back.includes('Kitchen')], back).toEqual([true, false])
-  }
+it.each([2, 4])('where people are about "Yes, Garden.", to an order for %i of them, is for Garden alone', async (n) => {
+  await again(n); await people(); await KINDS.many(); await say('Yes, Garden.')
   expect(got()).toEqual(['Garden'])
+})
+const DELETE = ['The old drafts are in the way. Delete them?', ['Yes, delete them', 'No, keep them']] as const
+describe('where people are about, and it cannot be taken back, "Yes, Garden." goes to Garden alone, at once, and the others wait', () => {
+  const SAYS: Array<[string, number, string[], string]> = [
+    ['Yes, Garden.', 2, ['Garden'], 'Only Garden has your go-ahead. Kitchen is still waiting.'], ['Yes, Garden.', 3, ['Garden'], 'Only Garden has your go-ahead. The other two are still waiting.'], ['Yes, Garden.', 4, ['Garden'], 'Only Garden has your go-ahead. The other three are still waiting.'], ['Yes, Garden.', 6, ['Garden'], 'Only Garden has your go-ahead. The other five are still waiting.'],
+    ['Yes, Garden and Shop.', 4, ['Garden', 'Shop'], 'Only Garden and Shop have your go-ahead. The other two are still waiting.'],
+    ['Ừ, Garden.', 2, ['Garden'], 'Mới xác nhận cho Garden thôi. Kitchen vẫn chờ.'], ['Ừ, Garden.', 4, ['Garden'], 'Mới xác nhận cho Garden thôi. Ba agent còn lại vẫn chờ.'],
+  ]
+  it.each(SAYS)('an order: "%s", for %i of them, goes to %j: "%s"', async (words, n, whom, says) => {
+    await again(n); await people(); await KINDS.gone()
+    expect([await say(words), got()]).toEqual([says, whom])
+  })
+  it.each(SAYS)('a question of theirs: "%s", for %i of them, goes to %j: "%s"', async (words, n, whom, says) => {
+    await again(n); await people(); await KINDS.asked(DELETE[0], [...DELETE[1]]); lasts = true; await say(n > 2 ? 'Yes, all of them.' : 'Yes, Garden and Kitchen.')
+    expect(got()).toEqual([])
+    expect([await say(words), got()]).toEqual([says, whom])
+    expect(decisions.open().flatMap((d) => [d.agent, ...d.also?.map(({ agent }) => agent) ?? []]).length).toBe(n - whom.length)
+  })
+  it('an order waits for the others: the next names one of them, or all that are left, and none gets it twice', async () => {
+    await again(4); await people(); await KINDS.gone(); await say('Yes, Garden.')
+    expect([await say('Yes, Shop.'), got()]).toEqual(['Only Shop has your go-ahead. The other two are still waiting.', ['Garden', 'Shop']])
+    await say('Yes, Kitchen and Attic.')
+    expect(devices.sends.map(({ agentId }) => reader.agent(agentId)!.name).sort()).toEqual(['Attic', 'Garden', 'Kitchen', 'Shop'])
+  })
+  it('a bare yes, or a no, sends the others nothing', async () => {
+    for (const words of ['Yes.', 'No.', 'No, all of them.']) { await again(4); await people(); await KINDS.gone(); await say('Yes, Garden.'); await say(words); expect(got(), words).toEqual(['Garden']) }
+  })
+  it('a bare yes to who still waits is read back for these, and goes with the next', async () => {
+    await again(4); await people(); await KINDS.gone(); await say('Yes, Garden.')
+    const back = await say('Yes.')
+    expect([got(), back.endsWith('?'), back.includes('Garden'), back.includes('Shop')], back).toEqual([['Garden'], true, false, true])
+    await say('Yes.')
+    expect(devices.sends.map(({ agentId }) => reader.agent(agentId)!.name).sort()).toEqual(['Attic', 'Garden', 'Kitchen', 'Shop'])
+  })
+  it('one that did not get it is not said to do it', async () => {
+    await again(4); await people(); await KINDS.gone(); devices.taking = async () => ({ ok: false }) as never
+    expect(await say('Yes, Garden.')).not.toContain('does it')
+  })
+  it.each(['Yes, Garden.', 'Ừ, Garden.'])('at home "%s" is read back for that one first', async (words) => {
+    await again(4); await KINDS.gone()
+    const back = await say(words)
+    expect([got(), back.includes('Garden'), back.includes('Kitchen')], back).toEqual([[], true, false])
+    await say('Yes.'); expect(got()).toEqual(['Garden'])
+  })
 })
 it('with people about a bare yes is for all of them', async () => { await again(4); await people(); await KINDS.many(); await say('Yes.'); expect(got()).toEqual(but(4)) })
 it('one that nobody asked about is not told', async () => { await again(4); await KINDS.gone(); await say('Yes, only for Tower.'); expect(got()).toEqual([]) })
@@ -169,4 +209,41 @@ it('the first two of those just told of get it at once', async () => {
   wrote = '<say>By noon, they think.</say>'; await say('Good to know.')
   wrote = '<say></say>'; picks = ['Kitchen', 'Garden']; order = 'Keep your notes short.'; await say('Tell the first two to keep their notes short.')
   expect(got()).toEqual(['Kitchen', 'Garden'])
+})
+
+describe('Chief asks only whom they mean, and they say yes', () => {
+  const FIRST = 'Tell the first two to keep their notes short.', KEEP = 'Keep your notes short.', DAU = 'Bảo hai đứa đầu ghi chú ngắn thôi.', NGAN = 'Ghi chú ngắn thôi.'
+  const asks = async (heard: string, question: string, message: string, yes: string, whom = ['Garden', 'Kitchen']): Promise<string> => {
+    await again(4); wrote = `<say>${question}</say>`; picks = whom; order = message; await say(heard)
+    expect(got()).toEqual([])
+    order = message
+    return await say(yes)
+  }
+  it.each([
+    [FIRST, 'Did you mean Garden and Kitchen?', KEEP, 'Yes.'], [FIRST, 'Garden and Kitchen, or just one of them?', KEEP, 'Yes.'], [FIRST, 'Garden and Kitchen, both of them, keep their notes short?', KEEP, 'Yes.'], [FIRST, 'Is that for Garden and Kitchen?', KEEP, 'Yes.'],
+    [DAU, 'Ý là Garden với Kitchen hả?', NGAN, 'Ừ.'], [DAU, 'Hai đứa đầu là Garden và Kitchen, hay chỉ một trong hai?', NGAN, 'Ừ.'], ['Kêu tụi nó ghi chú ngắn thôi.', '"Tụi nó" là Garden và Kitchen, hay chỉ một trong hai?', NGAN, 'Ừ.'],
+  ])('"%s", "%s": it goes at the first yes', async (heard, question, message, yes) => {
+    await asks(heard, question, message, yes)
+    expect(got()).toEqual(['Garden', 'Kitchen'])
+  })
+  it.each([
+    ['one more is named', FIRST, 'Did you mean Garden, Kitchen or Shop?', KEEP], ['one of those it would go to is not', FIRST, 'Did you mean Garden?', KEEP], ['it asks for something else', FIRST, 'Should Garden and Kitchen delete their notes?', KEEP],
+    ['the message is another one', FIRST, 'Did you mean Garden and Kitchen?', 'Delete your notes.'], ['the message leaves out their limit', 'Tell the first two to print the notes, but not before Monday.', 'Did you mean Garden and Kitchen?', 'Print the notes.'],
+  ])('and nothing goes where %s', async (_, heard, question, message) => {
+    await asks(heard, question, message, 'Yes.')
+    expect(got()).toEqual([])
+  })
+})
+
+describe('what they want to talk about is not left as it is', () => {
+  it.each([
+    ['I want to talk about Kitchen, Garden and Shop.', 'What about Kitchen, Garden and Shop?', 'Tell the first two to keep their notes short.', 'Keep your notes short.'], ['Let me talk about Kitchen, Garden and Shop.', 'What about them?', 'Tell the first two to keep their notes short.', 'Keep your notes short.'],
+    ['I want to go over Kitchen, Garden and Shop.', 'Which one first?', 'Tell the first two to keep their notes short.', 'Keep your notes short.'], ['Để tôi nói về Kitchen, Garden với Shop.', 'Ba agent đó sao?', 'Bảo hai đứa đầu ghi chú ngắn thôi.', 'Ghi chú ngắn thôi.'],
+  ])('"%s": Chief answers it, and "the first two" are known', async (about, answer, heard, message) => {
+    await again(4); wrote = `<say>${answer}</say>`
+    expect(await say(about)).toBe(answer)
+    wrote = '<say></say>'; picks = ['Kitchen', 'Garden']; order = message; await say(heard)
+    expect(got()).toEqual(['Kitchen', 'Garden'])
+  })
+  it.each(['I want to talk to Ben first.', "I'll talk about it with Ben.", 'I want to read it first.', 'Để tôi nói chuyện với Ben đã.'])('"%s" leaves it', (words) => { expect(leavesAsIs(words, true)).toBe(true) })
 })

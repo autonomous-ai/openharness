@@ -74,7 +74,7 @@ const GOES_ON = /^(?:needs?|should|must|cần|rồi|nhưng|but|và|first|trướ
 /** "Yes, only for Garden.", "Ừ, trừ Bếp.", "Yes, give it to Garden.": a yes that names fewer than would get it is for those alone. [rest]: what else they say, without whom it is for.
  *  'thing': the name is a word of what is to be done, "just the garden drafts", and that limit is not lost. Undefined: it is for all of [whom], or they do not say. Where others are about "Yes, Garden." tells only whose yes it is, and
  *  to what cannot be taken back it is for Garden alone ([isBare]): that goes at once. */
-function fewerOf(heard: string, { whom, text, does, about = '' }: Asked, agents: ChiefAgent[]): { only: string[]; rest: string } | 'thing' | undefined {
+function fewerOf(heard: string, { whom, text, does, about = '', isBack }: Asked, agents: ChiefAgent[]): { only: string[]; rest: string; isBare?: true } | 'thing' | undefined {
   if (heard.includes('?') || isQuestion(heard) || beginsNo(heard) || SAYS_NO.test(plain(heard))) return undefined
   const names = handles(agents), raw = heard.trim().split(/\s+/u), words = raw.flatMap((one, at) => plain(one).split(' ').filter(Boolean).map((word) => ({ word, at })))
   // Each name stands as one word, with whose it is. The yes before it is none of it, though it was heard with it: "Ừ, Garden".
@@ -107,7 +107,7 @@ function fewerOf(heard: string, { whom, text, does, about = '' }: Asked, agents:
   }
   if (all.some(isThing)) return undefined
   const own = whom.map((id) => plain(names.get(id) ?? '')), said = all.map(({ word }) => word).join(' ').replace(/@(?: (?:(?:and|with|và|với) )?@)+/gu, AT)
-  return named.length < whom.length && isWayOfYes(said, { asked: nameless(plain(text), own), ...(does && { does: nameless(plain(does), own) }) }) ? { only: whom.filter((id) => named.includes(id)), rest: '' } : undefined
+  return named.length < whom.length && isWayOfYes(said, { asked: nameless(plain(text), own), ...(does && { does: nameless(plain(does), own) }) }) ? { only: whom.filter((id) => named.includes(id)), rest: '', ...(isBack && !HANDS.test(all.map(({ word }) => word).join(' ')) && { isBare: true as const }) } : undefined
 }
 
 /** They want to hear something: "read me the one about …", "…, đọc đi em". "He asked what it was" tells of it. */
@@ -124,6 +124,8 @@ export interface Asked {
   whom: string[]
   /** All that a yes would be to. */
   text: string
+  /** It was read back to them, as it cannot be taken back, and others are about. */
+  isBack?: boolean
   /** What the order or the question itself is about, without whom it is for. */
   about?: string
   /** What a yes does, in its own words: who repeats them says yes. */
@@ -131,8 +133,9 @@ export interface Asked {
   /** It is a private one, and a yes reads it aloud. */
   isToRead?: boolean
 }
-/** A yes or a no that has its agent's name in it, or whom it is for: [heard] is that yes or no. [only]: it is for these alone. */
-export interface Taken { heard: string; only?: string[] }
+/** A yes or a no that has its agent's name in it, or whom it is for: [heard] is that yes or no. [only]: it is for these alone. [isBare]: with others about they gave the bare names of these to what was
+ *  read back for more, and it goes to them at once. */
+export interface Taken { heard: string; only?: string[]; isBare?: true }
 export function takeByName(heard: string, asked: Asked | undefined, agents: ChiefAgent[]): Taken | undefined {
   if (!asked) return undefined
   const fewer = asked.isToRead ? undefined : fewerOf(heard, asked, agents)
@@ -140,5 +143,5 @@ export function takeByName(heard: string, asked: Asked | undefined, agents: Chie
   const named = fewer ? 'yes' : answerByName(heard, asked.whom, agents, asked.isToRead) ?? (yesAround(heard, asked, agents) ? 'yes' : undefined)
   // "No, Docs." is of another one.
   if (named === undefined || isNo(named)) return undefined
-  return { heard: `${tongueOf(heard) === 'vi' ? 'Ừ' : 'Yes'}${fewer?.rest ? `, ${fewer.rest}` : '.'}`, ...(fewer && { only: fewer.only }) }
+  return { heard: `${tongueOf(heard) === 'vi' ? 'Ừ' : 'Yes'}${fewer?.rest ? `, ${fewer.rest}` : '.'}`, ...(fewer && { only: fewer.only, ...(fewer.isBare && { isBare: true as const }) }) }
 }

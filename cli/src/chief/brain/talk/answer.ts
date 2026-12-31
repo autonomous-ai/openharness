@@ -5,6 +5,7 @@
 import type { Exchange } from '../brief.js'
 import { isOpen } from '../check.js'
 import { asksMore, breaksOff, isQuestion, plain, takenBack } from '../heard.js'
+import { yesToDrop } from '../gone.js'
 import { isUntold, questionsIn, sentences } from '../speech.js'
 import { mentioned, NAMED } from '../names.js'
 import { theirPart, whomTold } from '../other.js'
@@ -64,7 +65,7 @@ export function openAnswers(talk: Talking): Answers {
   const isToRead: Answers['isToRead'] = (turn, { q, own }) => {
     const { heard } = turn, asker = own?.agents[0] ?? turn.asked!.agent
     // They broke off, or took it back in the same breath: there is no answer to read. With an order for another agent in the same sentence the model has both.
-    if (breaksOff(heard, [...q.options]) !== undefined || takenBack(heard, turn.asked, turn.before) || theirPart(heard, talk.reader.agents(), asker) !== heard) return false
+    if (breaksOff(heard, [...q.options]) !== undefined || (takenBack(heard, turn.asked, turn.before) && yesToDrop(heard, q.question) !== 'yes') || theirPart(heard, talk.reader.agents(), asker) !== heard) return false
     return true
   }
   const said: Answers['said'] = async (turn, it) => {

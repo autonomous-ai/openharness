@@ -56,7 +56,7 @@ const untagged = (text: string): string => text.replace(/\[\w+\] /g, '')
 const HAS = { en: 'Docs has it.', vi: 'Docs nhận được rồi.' }
 const HAD = { en: 'It had reached Docs already. I told Docs to stop.', vi: 'Lời đã tới Docs rồi, nên đã nhắn Docs dừng lại.' }
 /** In so many words they want back what went: that is an order. */
-const BACKS = { en: ['Never mind.', "Don't send it.", 'Cancel that.', 'Take that back.', 'I changed my mind.', "No, don't send it."], vi: ['Đừng gửi.', 'Thôi đừng gửi nữa.', 'Huỷ cái đó.', 'Đổi ý rồi.', 'Khoan, đừng gửi.'] }
+const BACKS = { en: ['Never mind.', "Don't send it.", 'Cancel that.', 'Take that back.', 'I changed my mind.', "No, don't send it.", 'Stop.', 'No, stop.', 'Stop that.'], vi: ['Đừng gửi.', 'Thôi đừng gửi nữa.', 'Huỷ cái đó.', 'Đổi ý rồi.', 'Khoan, đừng gửi.', 'Dừng lại.', 'Thôi, dừng lại.'] }
 /** A no is none, whatever it is to. */
 const NOS = { en: ["Don't.", 'Later.', 'No.', 'Not yet.', "Don't do that."], vi: ['Đừng.', 'Thôi.', 'Để sau.', 'Không.'] }
 /** Said to Chief: it holds its tongue. */
@@ -267,8 +267,22 @@ describe('what never arrived', () => {
   })
   it('nobody can tell: that is said, and nothing goes without a yes', async () => {
     await held()
-    expect(await ends({ unknown: true })).toBe("I can't tell whether Docs got your message. Send it again?")
+    expect(await ends({ unknown: true })).toBe("I can't tell whether Docs got your message.")
     expect(await say('did Docs get it?')).toBe("I can't tell whether Docs got it.")
+    expect(went()).toEqual([LOGO])
+  })
+  it.each(['Yes.', 'Yes, please.', 'Send it again.', 'Try again.', 'Gửi lại đi.'])('nobody can tell, and nothing is asked of it: "%s" sends it once more, once', async (words) => {
+    await held(); await ends({ unknown: true }); devices.taking = async () => ({ ok: true })
+    await say(words); expect(went()).toEqual([LOGO, LOGO])
+    await say('Yes.'); expect(went()).toEqual([LOGO, LOGO])
+  })
+  it.each(['Okay.', 'Mhm.', 'Ừ.', 'Yes?', 'No.', 'Never mind.', "Don't send it again."])('and "%s" sends nothing', async (words) => {
+    await held(); await ends({ unknown: true }); devices.taking = async () => ({ ok: true })
+    await say(words); expect(went()).toEqual([LOGO])
+  })
+  it('nor does a yes that may have been heard wrong', async () => {
+    await held(); await ends({ unknown: true }); devices.taking = async () => ({ ok: true })
+    talk.line({ heard: { id: 'u1', text: 'Yes.', unsure: ['Yes'] } }); await pass(500)
     expect(went()).toEqual([LOGO])
   })
   it('lost once: it goes again in silence, and what comes of that is what they are told of it', async () => {
@@ -331,7 +345,7 @@ describe('what never arrived', () => {
     expect([await ends({ again: true }, 'h2'), await ends({ again: true })]).toEqual(['', "'Fix the login page' never reached Docs. Still send it?"])
     expect(went()).toEqual([LOGIN, LOGO, stop('Docs')])
   })
-  it.each([[{ again: true }, '', [LOGO]], [{ unknown: true }, "I can't tell whether Docs got your message. Send it again?", []]] as const)('"Never mind." to another agent\'s order leaves this one as it is (%o)', async (end, said, more) => {
+  it.each([[{ again: true }, '', [LOGO]], [{ unknown: true }, "I can't tell whether Docs got your message.", []]] as const)('"Never mind." to another agent\'s order leaves this one as it is (%o)', async (end, said, more) => {
     await held(); devices.taking = async () => ({ ok: true })
     await say('tell Site to fix the login page'); expect(await say('Never mind.')).toMatch(/I told Site to stop\./)
     expect([await ends(end), went()]).toEqual([said, [LOGO, 'Site: Fix the login page.', stop('Site'), ...more]])
@@ -363,10 +377,10 @@ describe('what never arrived', () => {
     expect([await ends({ again: true }), went()]).toEqual(['', [LOGO, LOGO]])
     expect([await ends({ again: true }, 'h2'), went()]).toEqual(['', [LOGO, LOGO, LOGO]])
   })
-  it('sent again, and nobody knows whether that arrived: they are asked, once', async () => {
+  it('sent again, and nobody knows whether that arrived: they are told, once', async () => {
     await held(); devices.taking = async () => ({ ok: false, unknown: true, id: 'h2' }); await ends({ again: true })
     talk.line({ over: 'end' }); await pass(5 * 60_000)
-    expect([devices.clips.filter(({ text }) => text.endsWith('?')).map(({ text }) => text), went()]).toEqual([["I can't tell whether Docs got your message. Send it again?"], [LOGO, LOGO]])
+    expect([devices.clips.filter(({ text }) => /can't tell|\?$/.test(text)).map(({ text }) => text), went()]).toEqual([["I can't tell whether Docs got your message."], [LOGO, LOGO]])
   })
   it('sending it again fails: they are asked', async () => {
     await held(); vi.spyOn(delivery, 'again').mockRejectedValueOnce(new Error('x'))

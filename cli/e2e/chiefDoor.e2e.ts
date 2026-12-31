@@ -100,6 +100,16 @@ describe.skipIf(!REAL_CLAUDE)('The model of the talk is not ours', () => {
     expect(heard).toBe('Theirs counted them.')
   }, 60_000)
 
+  it('it breaks off each time, before they were told anything: they hear that Chief cannot think, and never that nothing was seen', async () => {
+    failure()
+    // Of a day that was, the whole answer is read before any of it is said, so what had come of it goes with the line.
+    world.relay.elsewhere = { says: '<say>Theirs counted them. The number of', then: 'breaks' }
+    const { heard, ms } = await ask()
+    console.log(`DOOR gone each time: “${heard}” after ${(ms / 1_000).toFixed(1)} s`)
+    expect(heard).toContain("I can't think right now.")
+    expect(heard).not.toMatch(/not seen/i)
+  }, 60_000)
+
   it('they stop it while it is waited for: nothing is said to that, and the other is not taken for gone', async () => {
     failure()
     const { pro } = world

@@ -117,6 +117,18 @@ async function plugged(over: Partial<CableHost> = {}, chief: ReturnType<typeof d
 /** Every promise that waits on nothing has run, and the writes with them. */
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve)) }
 
+describe('what a Pro says of its port', () => {
+  it('0 is no voice, and anything over it is one; the log knows the message', async () => {
+    const { port, greet, states, logged } = await plugged()
+    await greet()
+    port.say({ t: 'supply', mv: 4_600, volume: 0 }); await settle()
+    expect(states.at(-1)).toEqual({ pro: false, quiet: false, isMute: true })
+    port.say({ t: 'supply', mv: 4_700, volume: 30 }); await settle()
+    expect(states.at(-1)).toEqual(awake)
+    expect(logged.filter((line) => /unhandled/.test(line))).toEqual([])
+  })
+})
+
 describe('which boards are told of Chief', () => {
   it('a Pro that says v4 is, right after its welcome, and Chief\'s process starts', async () => {
     const { port, greet, start, states, logged, volumes } = await plugged()

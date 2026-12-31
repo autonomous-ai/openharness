@@ -1319,8 +1319,8 @@ const OF_US = [
   /^(?:no thanks|no thank you|nothing(?: (?:thanks|for now|else|more))*|that s (?:all|it)|(?:không|chưa) (?:cần|có gì)(?: (?:gì|đâu|nữa|hết))*|thôi(?: (?:khỏi|được rồi|nhé|nha))*)$/u,
   /^(?:let s|let us) (?:(?:leave|keep) (?:it|that|this|them|those|things|everything)(?: \S+){1,3}|(?:wait|hold off)(?: \S+)*)$/u,
   /^(?:thôi )?cứ để (?:vậy|thế|đó|yên|nguyên)(?: (?:vậy|thế|đi|đã|nha|nhé|nữa))*$/u,
-  /^(?:i ll|i will|i m going to|i want to|we ll|let me) (?!(?:have|get|need|like|want|tell|ask|hear|know)(?= ))\S+(?: \S+)*$/u,
-  /^để (?:anh|em|chị|tôi|mình|tui) (?!bảo |nhờ |nhắn |nghe )\S+(?: \S+)*$/u,
+  /^(?:i ll|i will|i m going to|i want to|we ll|let me) (?!(?:(?:talk|speak|chat) about|discuss|go over|go through) (?!.*(?:^| )(?:with|to)(?= )))(?!(?:have|get|need|like|want|tell|ask|hear|know)(?= ))\S+(?: \S+)*$/u,
+  /^để (?:anh|em|chị|tôi|mình|tui) (?!bảo |nhờ |nhắn |nghe |(?:nói|bàn|kể)(?: chuyện)? về (?!.* với \S+ (?:đã|trước)$))\S+(?: \S+)*$/u,
   /^(?:chờ|đợi) .+ (?:rồi|mới) (?:hẵng |mới )?(?:quyết|tính|hay)(?: \S+)?$/u,
 ]
 /** And these an agent may be told as well: "leave it off for now", "wait for the number". */

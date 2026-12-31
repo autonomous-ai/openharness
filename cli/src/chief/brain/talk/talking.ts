@@ -81,6 +81,10 @@ export const TABLE_MS = 10 * 60_000
 export interface Ahead { id: string; heard: string; whole?: string; unsure?: string[]; loud?: number; from: number; isWhose?: true; isByName?: true; isFresh?: boolean; isAfterTouch?: boolean; verdict?: boolean }
 /** A turn of theirs, as it is answered. */
 export interface Answering extends Turn {
+  /** The voice went under the first words to it: what it comes to is kept (self.ts `owes`). */
+  isUnheard?: true
+  /** It is said that their words are on their way, and what came of them is to follow. */
+  outlasts?: true
   id: string
   /** They said something of their own beside their answer: the next of what they picked comes after that. */
   goesOn?: true
@@ -132,8 +136,12 @@ export interface Answering extends Turn {
   isNamed?: boolean
   /** Others are about, and this may be to them. Before it asks back or says that nothing went, Chief asks the judge: it has to be sure (much), or not against it (little). */
   vague?: 'little' | 'much'
+  /** With others about, a stop in any words right behind an order: they are asked, whoever said it. */
+  isStop?: true
   /** They said it with the name. */
   isByName?: true
+  /** It was read back for [all] of these, and their yes named some of them: [ids], the others, wait. */
+  others?: { ids: string[]; all: string[] }
   /** It tells how loud they are: nobody else can have said it, or it came from as near as they mostly are. */
   isMeasure?: boolean
   /** Others are about, and that was more likely one of them, or nobody can be sure that it was not: counted where Chief speaks to it (talk.ts `counts`). */
@@ -227,7 +235,7 @@ export interface Words extends Stands { text: string; answers?: string; from: st
 /** It put something of its own to them: a yes is to that, and not to the question before it. */
 export const putsOwn = ({ offer, crowd, things, again, leaves }: Stands = {}): boolean => [offer, crowd, things, again, leaves].some((one) => one !== undefined)
 /** What of a line stands for their next words. */
-export const standsOf = ({ went, put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, did, cameFor, picks, rest, queue, reads, replyTo }: Stands): Stands => Object.fromEntries(Object.entries({ went, put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, did, cameFor, picks, rest, queue, reads, replyTo }).filter(([, one]) => one !== undefined))
+export const standsOf = ({ went, put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, did, cameFor, picks, rest, queue, reads, replyTo, near }: Stands): Stands => Object.fromEntries(Object.entries({ went, put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, did, cameFor, picks, rest, queue, reads, replyTo, near }).filter(([, one]) => one !== undefined))
 
 /** What a talk is opened with. */
 export interface TalkOptions {
@@ -359,6 +367,8 @@ export interface State {
   current?: Answering
   /** The last one that was cut off while something of it was on its way. */
   stillSending?: Answering
+  /** The end of the words by which something went last, and when they were heard: what they say behind those is behind the order, however soon it comes. */
+  lastOrder?: { t: string; from: number }
   /** The step of the question whose answer that turn was giving, or had given, as it was cut off: Chief had said nothing since, and it stood on.
    *  It has its answer: one "Yes.", made out a second time, gave an order twice (2026-12-31). */
   given?: string
@@ -370,7 +380,7 @@ export interface State {
   way: number
   /** The step of what they are saying now, there from the moment the microphone opened. */
   listening?: { step: string; at: number }
-  pro?: { pro: boolean; quiet: boolean }
+  pro?: { pro: boolean; quiet: boolean; isMute?: true }
   /** They wanted quiet until then. It holds from their word on: the devices are set so only once that was said to them (`isTold`: it went out). `isOver`: so with
    *  its end, which holds against the devices' last word on it until they say it too. */
   hushed?: { until: number; isTold?: true; isOver?: true }

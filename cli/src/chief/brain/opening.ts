@@ -424,8 +424,10 @@ const STILL: Ways = {
   en: [(topic, n) => n === '1' ? `Back to ${topic}. Got a minute now?` : `Still ${n} things waiting, ${topic} first. Got a minute?`, (topic, n) => n === '1' ? `About ${topic} again. Good time?` : `${upper(n)} things still wait for you, ${topic} first. Good time?`],
   vi: [(topic, n) => n === '1' ? `Vẫn còn ${stillAbout(topic)}. Rảnh chưa?` : `Vẫn còn ${n} việc, ${topic} trước. Rảnh chưa?`, (topic, n) => n === '1' ? `Lại ${stillAbout(topic)} đây. Nghe chút nhé?` : `${upper(n)} việc vẫn đang chờ, ${topic} trước. Nghe chút nhé?`],
 }
+/** An agent's question comes back. [isHeard]: they have heard the question itself, and not only that there is one. */
+const stillAsks = (who: string, isHeard: boolean, tongue: Tongue): string => tongue === 'vi' ? `${who} vẫn đang chờ trả lời. Nghe ${isHeard ? 'lại ' : ''}câu hỏi nhé?` : `${who}${/s$/iu.test(who) ? ' is' : "'s"} still waiting for an answer. Want to hear the question${isHeard ? ' again' : ''}?`
 /** The words it begins with. [times]: how often it has begun before, so that it is never the same twice in a row. */
-export function openingSaid(all: Waits[], { done, stopped, broken = [], isBack, isAgain, times, tongue, by, now = Date.now() }: Meanwhile & { isBack?: boolean; isAgain?: boolean; times: number; tongue: Tongue; by?: number; now?: number }): string {
+export function openingSaid(all: Waits[], { done, stopped, broken = [], isBack, isAgain, isHeard = false, times, tongue, by, now = Date.now() }: Meanwhile & { isBack?: boolean; isAgain?: boolean; isHeard?: boolean; times: number; tongue: Tongue; by?: number; now?: number }): string {
   const news = meanwhileSaid({ done, stopped, broken }, tongue), greeting = isBack ? BACK[tongue][times % BACK[tongue].length] : ''
   if (news && by !== undefined && all.length) return [greeting, news, openingSaid(all, { times, tongue, by, now })].filter(Boolean).join(' ')
   if (by !== undefined && all.length) {
@@ -436,6 +438,7 @@ export function openingSaid(all: Waits[], { done, stopped, broken = [], isBack, 
   }
   const n = all.length
   if (!n || isBack || news) return [greeting, news, n ? asksOf(all, broken, tongue) : ''].filter(Boolean).join(' ')
+  if (isAgain && n === 1 && !all[0].isTold) return stillAsks(all[0].agent, isHeard, tongue)
   const ways = isAgain ? STILL : n === 1 ? ONE : MANY
   return ways[tongue][times % ways[tongue].length](inWords(all[0].topic, tongue), n === 1 ? '1' : count(n, tongue))
 }

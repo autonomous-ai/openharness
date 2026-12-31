@@ -26,6 +26,8 @@ const PART_BYTES = 4_096
  *  time in a row it waits twice as long, so that a Pro that hangs is not flooded. */
 const ACK_MS = 120
 const ACK_MOST_MS = 1_000
+/** The Pro tells what its port gives every ten seconds at most: a clip that broke off for so long before may have broken by that. */
+const BROKE_MS = 12_000
 /** How long a clip may wait for its first frame to be taken: one lost and sent again, or a clip before it still leaving the
  *  speaker. One the Pro has begun goes on for as long as the Pro waits for more (NEXT_MS): given up sooner, it sits there with
  *  half a clip, says nothing else and hears nobody. */
@@ -142,6 +144,8 @@ export interface ChiefPort {
   focus(agentId: string): void
   /** This computer is locked, so the glass is dark. */
   asleep: boolean
+  /** What its port gives is too little for a voice, as the Pro says itself. */
+  isMute?: boolean
   /** It has just greeted, and whether an image is to go over to it is not known yet. */
   updates?: boolean
   /** Its microphone opens in a few seconds, after what it says now. */
@@ -155,7 +159,7 @@ export interface ChiefPort {
 
 export interface ChiefDeskDeps {
   /** The line to Chief's process (services/devicesListener.ts `chiefStream`): open for as long as it is there. */
-  lines: { isOpen(): boolean; pro(state: { pro: boolean; quiet: boolean }): void; tell(line: ChiefLine): boolean }
+  lines: { isOpen(): boolean; pro(state: { pro: boolean; quiet: boolean; isMute?: true }): void; tell(line: ChiefLine): boolean }
   /** How loud Chief speaks on each Pro, by a digest of its mac (chiefVolume.ts). */
   volumes: { of(pro: string): number; set(pro: string, level: number): void }
   /** Chief's voice, null when this computer has none: it has said why. */
@@ -463,7 +467,8 @@ export class ChiefDesk {
     const awake = this.outSince === undefined ? [...this.pros].filter((pro) => pro.isAwake) : []
     // The record's, never a Pro's. It is the person's, so Chief
     // hears it with no Pro awake here too: asked or ended at another computer meanwhile, it holds here, and its end lifts it here.
-    this.deps.lines.pro({ pro: awake.length > 0, quiet: this.deps.quiet.isQuiet() })
+    const isMute = !awake.length && this.outSince === undefined && [...this.pros].some((pro) => pro.isOnlyMute)
+    this.deps.lines.pro({ pro: awake.length > 0, quiet: this.deps.quiet.isQuiet(), ...(isMute && { isMute }) })
   }
 
   /** Whether Chief is to be quiet changed, here or at another computer. Quiet cuts what any Pro here says, in the middle of a word, and
@@ -610,14 +615,19 @@ export class ChiefPro {
   /** Until when an open microphone may be one that has heard nothing yet. */
   private listens = 0
   private readonly touches: number[] = []
+  private isMute: boolean
+  /** The clip that ended before its end, where they touched nothing since. */
+  private broke: { id: number; at: number } | undefined
 
   constructor(private readonly desk: ChiefDesk, private readonly port: ChiefPort) {
     this.asleep = port.asleep
     this.isUpdating = port.updates === true
+    this.isMute = port.isMute === true
   }
 
   /** Chief may begin at it. */
-  get isAwake(): boolean { return !this.asleep && !this.isUpdating }
+  get isAwake(): boolean { return !this.asleep && !this.isUpdating && !this.isMute }
+  get isOnlyMute(): boolean { return this.isMute && !this.asleep && !this.isUpdating }
   get thinks(): boolean { return this.thinking !== undefined }
   /** A talk is on at it. */
   get talks(): boolean { return this.talk !== undefined }
@@ -804,6 +814,23 @@ export class ChiefPro {
   }
 
   // ── what the person does ──────────────────────────────────────────────────────────────────────────────────────
+
+  /** What its port gives is enough for a voice, or is not: said into that, his words had counted as heard, and the microphone opened behind each. */
+  mute(is: boolean): void {
+    if (this.isMute === is) return
+    this.isMute = is
+    this.port.log(is ? 'chief: the port gives too little for a voice, and nothing is said until it does' : 'chief: the port gives enough for a voice again')
+    if (is) this.fails()
+    this.desk.changed()
+  }
+  /** The last clip did not end by a hand of theirs: he is told, so that he says what they did not hear once there is a voice. */
+  private fails(isSilent?: true): boolean {
+    const { broke } = this
+    this.broke = undefined
+    if (!broke || performance.now() - broke.at > BROKE_MS) return false
+    this.desk.tell({ failed: { id: broke.id, ...(isSilent && { isSilent }) } })
+    return true
+  }
 
   /** This computer was locked, or unlocked. Locked, the Pro forgets what it thought about and said. */
   sleep(asleep: boolean): void {
@@ -1260,6 +1287,7 @@ export class ChiefPro {
   private touched({ op, decision, mode, by, to, screen }: Frame): void {
     if (op === 'talk' || op === 'next' || op === 'stop' || op === 'seen') {
       this.here()
+      this.broke = undefined
       if (this.desk.outSince !== undefined) {
         if (op === 'stop') this.cut()
         void this.desk.looks().then((isOut) => { if (isOut && performance.now() - this.outSaidAt >= OUT_AGAIN_MS) this.saysOut() })
@@ -1315,6 +1343,9 @@ export class ChiefPro {
       case 'over':
         // That of the clip before it, which the Pro may tell a moment after the touch: once a word on that was heard, it is no clip any more.
         if (by === 'end' && this.clip?.own?.isAside) return
+        // The Pro ends a talk so behind a clip of which it played nothing, too: that was no goodbye.
+        if (by === 'tap') this.broke = undefined
+        if (by === 'end' && this.fails(true)) return this.over('lost')
         this.over(by === 'tap' || by === 'end' ? by : 'silence')
         return
       case 'seen':
@@ -1385,6 +1416,8 @@ export class ChiefPro {
    *  a word that was made out late is answered with nothing while the light thinks about what they said after it. */
   end(renews = false, answers?: string): void {
     if (!this.thinking || (answers !== undefined && answers !== this.thinking.note)) return
+    // They would be listened to anew, and hear nothing to it.
+    if (this.isMute) return this.leaves('lost')
     this.settle()
     this.listens = performance.now() + LISTEN_MS
     if (renews && this.talk) {
@@ -1420,6 +1453,7 @@ export class ChiefPro {
         if (!this.hasCable) this.port.over()
       } }
     this.clip = mine
+    this.broke = undefined
     this.add(clip)
     // Left unhandled, a throw here would end the whole devices process.
     mine.over = this.speak(mine, clip.about, pieces).then((ok) => mine.told(ok)).catch((error: unknown) => this.port.log(`chief: clip · ${errorKind(error)}`)).finally(() => {
@@ -1442,7 +1476,7 @@ export class ChiefPro {
   }
 
   private takes({ answers, to }: ChiefClip, own: Clip['own']): boolean {
-    if (this.asleep || this.clip || (this.isUpdating && !this.talk)) return false
+    if (this.asleep || this.isMute || this.clip || (this.isUpdating && !this.talk)) return false
     // An agent never speaks by itself: they pressed its green key, and wait for it.
     if (to !== undefined) return this.wants?.to === to
     if (answers !== undefined) return answers === this.thinking?.note || (answers === this.late && this.talks && !this.madeOut)
@@ -1584,6 +1618,7 @@ export class ChiefPro {
       if (this.talk) this.talk.freshAt = performance.now()
       if (ok) this.listens = clip.ends ? 0 : performance.now() + LISTEN_MS
       // What an agent has for them they have heard as far as they wanted, where they stopped it.
+      if (!ok && !clip.own && !clip.ends && clip.to === undefined) this.broke = { id, at: performance.now() }
       clip.told(clip.to !== undefined && !ok ? true : ok && speech.isWhole)
       if (clip.to !== undefined) this.desk.talked(clip.to)
     }

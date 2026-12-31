@@ -3,6 +3,7 @@
  * came of it, who is stuck, a line for each agent. Only what is new since it last heard, and never more than it can read in a
  * second: each 1,000 tokens are a tenth of a second the person waits.
  */
+import type { Near } from './nearName.js'
 import type { Quote } from './ownOffer.js'
 import type { TwoThings } from './otherThing.js'
 import type { ReadBack } from './second.js'
@@ -112,6 +113,8 @@ export interface Exchange {
 }
 /** What their next words are to, after something Chief said. */
 export interface Stands {
+  /** Chief asked for whom a name stands that nobody has (nearName.ts), and this is what they had said with it. */
+  near?: Near
   /** The option of the decision on the table that Chief put forward. */
   put?: Put
   /** The decision its question is about. */
