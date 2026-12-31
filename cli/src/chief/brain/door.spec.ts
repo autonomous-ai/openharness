@@ -221,7 +221,7 @@ describe('between Talk and the model', () => {
         expect(await ask()).toBe('ours')
         expect([asks.length, got.length]).toEqual([1, 1])
         await expect.poll(() => stops).toBe(1)
-        expect(logged).toEqual([expect.stringContaining('no word in 100 ms')])
+        expect(logged).toEqual([expect.stringContaining('was slow to its first word')])
         // It was slow and not away: the next turn is its own again.
         answers = (_, response) => { response.writeHead(200, STREAM).end(whole('The lamp is on.')) }
         expect(await ask()).toBe(whole('The lamp is on.'))

@@ -165,7 +165,7 @@ export async function openDoor({ baseUrl, instead, isPlain, writes, heard, log, 
           silent = hasWords ? 0 : silent + 1
           const isAway = silent >= SILENT
           if (isAway) { silent = 0; downAt = now() }
-          log(`door: the model of the talk gave no word in ${besideMs} ms: ours was sooner${isAway ? ', and answers for a minute' : ''}`)
+          log(`door: the model of the talk was slow to its first word: ours was sooner${isAway ? ', and answers for a minute' : ''}`)
         }
       }
       return answer
