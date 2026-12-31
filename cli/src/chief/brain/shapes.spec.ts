@@ -11,7 +11,7 @@ import { FakeReader, folder } from './testing/fakes.js'
 
 const talk = prompt('talk'), examples = talk.slice(talk.indexOf('# Examples'))
 /** What is said to a joke, a sigh or a rule of theirs, and what only asks or says that nobody knows: none of it tells how the work stands. */
-const NO_NEWS = /^$|\?$|^(?:La, la, la\.|You're sweet\.|A long one\.|Two bytes meet\.|Got it, |It hasn't said why\.|Nobody has said\.)/
+const NO_NEWS = /^$|\?$|^(?:La, la, la\.|You're sweet\.|A long one\.|Two bytes meet\.|Got it[,.] |It hasn't said why\.|Nobody has said\.)/
 
 it('no example tells how something stands but as a place to fill', () => {
   const said = [...examples.matchAll(/<say>(?:\[\w+\] )?(.*?)<\/say>/g)].map(([, words]) => words)
