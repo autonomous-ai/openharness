@@ -848,10 +848,12 @@ export function openByModel(talk: Talking): ByModel {
       if (signal.aborted) return
       const how = isTold ? 'told' : isToldAlready ? 'stands' : 'asks'
       code.push(`it told them that ${undone.who} did not do what they had ordered: that is no news of an agent's${{ told: ', so it was told again', asks: ', and it does not go again by itself: they are asked', stands: ', and it was told again already' }[how]}`)
-      const rest = few(sentences(reply.text).filter((one) => !one.endsWith('?') && !undoneIn(one, talk.ordered())).join(' '), { sentences: 1, letters: 90 }, turn.words)
+      // Only that sentence gives way. Its own question stays last, but where they are asked about the order: a yes is to one thing.
+      const others = sentences(reply.text).filter((one) => !undoneIn(one, talk.ordered()) && !sentences(turn.words).includes(one)).join(' '), own = how === 'asks' ? '' : questionsIn(others)
+      const all = behind(sentences(others).filter((one) => !one.endsWith('?')).join(' '), [undoneSaid(undone, how, talk.tongue), own].filter(Boolean).join(' '))
       // That tells what became of it, and nothing is said of a sending beside it.
       turn.told = turn.sent.length
-      return await talk.finish(turn, [rest, undoneSaid(undone, how, talk.tongue)].filter(Boolean).join(' '), { heardBySession: true, ...(how === 'asks' ? { offer: { agent: undone.agent, words: undone.words } } : { tells: true }) })
+      return await talk.finish(turn, all, { heardBySession: true, ...(how === 'asks' ? { offer: { agent: undone.agent, words: undone.words } } : own ? { isModels: true } : { tells: true }) })
     }
     // It speaks as if that were done, or only puts the question again, and nothing went: what the second reader takes for their answer is said back.
     if (asked && turn.points === undefined && !turn.spoken && !did() && (reply.text || acting) && !told.view && !isAsking(heard) && !doubts(heard) && talk.isAt(turn, asked) !== undefined && !turn.stands.offer && !turn.stands.crowd) {
