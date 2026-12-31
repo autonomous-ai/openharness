@@ -858,7 +858,8 @@ export function openByModel(talk: Talking): ByModel {
     const { opens } = turn.stands
     if (!asked && !did() && !background && !turn.spoken && reply.text && !reply.mark && !saysNot(heard) && !isOrder(heard) && !offersToAsk(questionsIn(reply.text))) {
       const open = opens ? talk.openOf(opens) : talk.decisions.open(), asks = questionsIn(reply.text), [d] = asks && nearTo(open, asks, 2).length ? nearTo(open, asks, 2) : opens ? [] : nearTo(open, `${turn.words} ${reply.text}`, 3)
-      const isTheirs = d !== undefined && !isChat && (opens !== undefined || !(isQuestion(heard) || isForChief(heard)) || asksToHear(heard) || shares(heard, `${d.topic ?? ''} ${d.question} ${talk.nameOf(d.agent)}`))
+      // "What is it about?" behind "Got a minute?" is of that. "How is Garden doing?" is not.
+      const isTheirs = d !== undefined && !isChat && ((opens !== undefined && !content(heard).length) || !(isQuestion(heard) || isForChief(heard)) || asksToHear(heard) || shares(heard, `${d.topic ?? ''} ${d.question} ${talk.nameOf(d.agent)}`))
       const without = (of: Decision): string => sentences(reply.text).filter((one) => !one.endsWith('?') && !nearTo([of], one, 2).length).join(' ')
       if (d && isTheirs && await talk.still(d.id, STILL_MS)) {
         code.push(`its answer came near "${d.topic ?? d.question}", which nobody had put to them: that is put in its own words, by code`)

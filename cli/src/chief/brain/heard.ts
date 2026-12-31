@@ -1083,6 +1083,9 @@ const VIEW = [
 ]
 /** "What would you look after first?", "where should I start?": what waits for them is an answer to that. */
 export const asksWhatFirst = (text: string): boolean => /^(?:(?:so|and|ok|okay|chief|well|then|now) )*(?:(?:what|which|who)(?: \p{L}+)? (?:would|should|do|comes?|goes|is|s|needs?)(?= ).* (?:first|most urgent|most important)|what s (?:first|most urgent|most important|urgent)|what comes first|where (?:would|should|do) (?:you|i|we) (?:start|begin)|(?:nên |phải )?(?:làm|lo|xem|bắt đầu).* (?:trước|từ đâu)|(?:cái|việc|chuyện) (?:gì|nào) (?:gấp|trước|quan trọng) ?(?:nhất|tiên)?)(?= |$)/u.test(plain(text))
+const OF_ALL = /(?:^| )(?:who else|what else|anything else|anyone|anybody|everyone|everybody|everything|all of (?:them|you|it)|(?:still )?(?:open|waiting|pending|left|due|outstanding|on my plate|on my list)|did i miss|have i missed|needs? me|need from me|urgent|còn (?:gì|ai|việc|cái)|ai nữa|gì nữa|mọi (?:người|thứ|việc)|tất cả|đang chờ|chờ (?:anh|chị|em|tôi|mình)|cần (?:anh|chị|tôi|mình)|gấp)(?= |$)/u
+/** They ask of more than one thing, or of whatever there is: what any agent waits for may be the answer. */
+export const asksOfAll = (text: string): boolean => OF_ALL.test(plain(text))
 /** They ask what Chief would do: only then is it told its own pick. */
 export const asksView = (text: string): boolean => { const said = text.normalize('NFC'); return VIEW.some((one) => one.test(said)) }
 const LEFT = whole([

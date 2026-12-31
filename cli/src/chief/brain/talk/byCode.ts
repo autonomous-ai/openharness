@@ -1768,7 +1768,7 @@ export function openByCode(talk: Talking): ByCode {
     const ofItself = ofItselfIn(turn, heard, asked)
     if (ofItself === 'hearsMe' && (asked || turn.stands.opens || !talk.intro())) return did('they ask whether it hears them: it says so, and what was asked before is asked again', () => hearsThem(turn))
     const isTest = ofItself === 'hearsMe' || ofItself === 'there' || ofItself === 'test'
-    if (saysOfItself(ofItself, turn, asked)) return did('they ask of Chief itself: what it is, how to use it, when it listens, how fast it is, or what is new', () => { const { opens } = turn.stands; return talk.finish(turn, [itselfSaid(ofItself), opens && questionsIn(turn.before)].filter(Boolean).join(' '), { asks: asked?.id, ...(opens && { opens }) }) })
+    if (saysOfItself(ofItself, turn, asked)) return did('they ask of Chief itself: what it is, how to use it, when it listens, how fast it is, or what is new', () => talk.finish(turn, itselfSaid(ofItself), { asks: asked?.id }))
     const intro = (isGreeting(heard) || (isTest && !asked)) && !turn.stands.opens ? talk.intro() : undefined
     if (intro) return did('they greet, and have never spoken with Chief: it says who it is and how many things wait', () => talk.finish(turn, intro, { tells: true, told: talk.toldFirst('who') }))
     if (isGreeting(heard) && !(asked && isYesOrNo(heard)) && !turn.stands.opens && (turn.isFresh || talk.owesRest() || /(?:^| )chief(?= |$)/u.test(plain(heard)))) {
@@ -1881,6 +1881,8 @@ export function openByCode(talk: Talking): ByCode {
       // An order of theirs is let go of; to "Shall I ask Docs?" they only turn down what Chief offers.
       // Nor is "nothing sent" so of what they had asked whether to stop.
       const said = isQuestion(offer.words) || isChange(offer.words) ? SAID.okay[talk.tongue] : sendingSaid('not gone', talk.nameOf(offer.agent), talk.tongue)
+      // What they were asked comes again where they answered it with that order. Not where they had gone on to something else since.
+      if (asked && sinceAsked(turn).length > 1) return did('they do not want it asked, or told', () => aside(said))
       return did('they do not want it asked, or told', () => talk.finish(turn, asked ? `${said} ${questionsIn(asked.spoken) || asked.spoken}` : said, asked ? { asks: asked.id } : { goesOn: true }))
     }
     // "No, remove the old photos": the no is to what was said back, and what comes after it is their answer.

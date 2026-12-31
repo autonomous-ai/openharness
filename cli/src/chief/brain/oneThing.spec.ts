@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent } from '../types.js'
+import type { AskOptions } from './session.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
@@ -10,7 +11,7 @@ import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 const QUESTION = 'The market sign is ready: should it show a fish or a crab?'
-let devices: FakeDevices, decisions: Decisions, talk: Talk, gives: string, tells: string | undefined, tellsNext: string | undefined, bakery: ChiefAgent, isUrgent: boolean, hears: number, dir: string, its: FakeReader, thinksMs: number
+let devices: FakeDevices, decisions: Decisions, talk: Talk, gives: string, tells: string | undefined, tellsNext: string | undefined, bakery: ChiefAgent, isUrgent: boolean, isWritten: boolean, offers: string | undefined, hears: number, dir: string, its: FakeReader, thinksMs: number
 /** Chief as it starts, also once more on what it had written down. */
 const start = async (): Promise<void> => {
   const book = new Book(dir), notes = await openNotes({ book, log: () => {} })
@@ -18,11 +19,13 @@ const start = async (): Promise<void> => {
   const delivery = openDelivery({ reader: its, decisions, devices })
   talk = openTalk({
     book, reader: its, decisions, notes, delivery, devices, log: () => {},
-    session: { ask: async () => {
+    session: { ask: async (text: string, { onText }: Partial<AskOptions> = {}) => {
       if (tells) { const message = tells; tells = undefined; await delivery.tell(talk.turn()!, { agents: ['Site'], message, words: talk.turn()!.heard }) }
       if (tellsNext) { const message = tellsNext; tellsNext = undefined; await delivery.tell(talk.turn()!, { agents: ['Garden'], message, words: talk.turn()!.heard }) }
       if (thinksMs) await new Promise((done) => { setTimeout(done, thinksMs) })
-      return { text: gives, tokens: 1 }
+      // As it writes: they hear its first sentence before the rest is there.
+      if (isWritten) for (const part of [gives.replace(/(?<=[.?!] )[^]*$/, ''), gives.replace('</say>', ' ')]) { onText?.(part, false); await new Promise((done) => { setTimeout(done, 1_500) }) }
+      return { text: offers ? `${gives}<offer code="${/code="(\w+)"/.exec(text)?.[1]}" to="Site">${offers}</offer>` : gives, tokens: 1 }
     }, close: async () => {} },
     whom: async () => 4, isUrgent: () => isUrgent, trace: (step) => step.id ?? `t${++hears}`,
   })
@@ -38,7 +41,7 @@ const comes = async (due?: Date): Promise<void> => {
 }
 beforeEach(async () => {
   vi.useFakeTimers({ now: new Date(2026, 11, 29, 12, 0) })
-  devices = new FakeDevices(); gives = '<say></say>'; tells = tellsNext = undefined; isUrgent = false; hears = thinksMs = 0
+  devices = new FakeDevices(); gives = '<say></say>'; tells = tellsNext = undefined; isUrgent = isWritten = false; offers = undefined; hears = thinksMs = 0
   dir = folder(); its = new FakeReader()
   bakery = ['Site', 'Garden', 'Bakery'].map((name) => its.add(name))[2]!
   await start()
@@ -187,5 +190,75 @@ describe('what Chief came for is not lost behind an order of theirs', () => {
     expect(await say('Okay.')).toMatch(ASKS)
     talk.line({ over: 'silence' })
     expect(await within(45 * 60_000)).not.toMatch(/market sign/)
+  })
+})
+
+describe('nothing of another agent stands behind an answer, whoever would put it there', () => {
+  const NONE = /fish|crab|Bakery|market sign|minute\?/i
+  it.each([false, true])('the answer is said as it is written: with its end nothing is done yet (urgent: %s)', async (urgent) => {
+    await comes(); isWritten = true; isUrgent = urgent
+    for (const [words, answer] of TURNS) {
+      const heard = await say(words, answer)
+      expect(heard).toContain(answer.replace('[calm] ', ''))
+      expect(heard).not.toMatch(NONE)
+    }
+    expect(await say('Okay, thanks.')).toContain('a fish or a crab?')
+  })
+  it('two sentences, as they are written', async () => {
+    await comes(); isWritten = true
+    const heard = await say('How is Garden doing?', '[calm] The map has three rivers by now. The fourth comes at noon.')
+    expect(heard).toContain('The fourth comes at noon.')
+    expect(heard).not.toMatch(NONE)
+  })
+  it.each(['How fast do you usually answer?', 'What voice do you use?'])('to "Got a minute?" they ask of Chief itself: that is answered, and it is not asked again ("%s")', async (words) => {
+    await comes()
+    const heard = await say(words)
+    expect(heard).toMatch(/seconds|voice/)
+    expect(heard).not.toMatch(NONE)
+    expect(await say('Okay, thanks.')).toContain('a fish or a crab?')
+  })
+  it('they want what Chief offered to pass on called off: what they had been asked long before that is not asked again', async () => {
+    await comes()
+    expect(await say('Yes.')).toContain('a fish or a crab?')
+    await say(...TURNS[0]); offers = 'Put the new prices on the home page.'
+    expect(await say('The home page has the old prices.', 'Should I tell Site to put the new prices on the home page?')).toContain('home page?')
+    offers = undefined
+    const heard = await say('No.')
+    expect(devices.sends).toHaveLength(0)
+    expect(heard).toMatch(/Nothing sent|Okay/)
+    expect(heard).not.toMatch(NONE)
+    expect(decisions.open()).toHaveLength(1)
+  })
+  const OF_OTHERS = ['Bakery still needs your pick for the market sign.', 'Bakery asks: a fish or a crab?', 'And the market sign is waiting: a fish or a crab?']
+  it.each(OF_OTHERS.flatMap((more) => [[more, false], [more, true]] as const))('nor what the model adds of it: "%s" (as it is written: %s)', async (more, written) => {
+    await comes(); isWritten = written
+    const heard = await say('How is Garden doing?', `[calm] The map has three rivers by now. ${more}`)
+    expect(heard).toContain('three rivers by now.')
+    expect(heard).not.toMatch(NONE)
+    expect(await say('Okay, thanks.')).toContain('a fish or a crab?')
+  })
+  it('nor where nothing had been begun of it: it stands in the list alone', async () => {
+    decisions.add({ kind: 'design', agent: bakery.id, message: its.write(bakery, 'agent', QUESTION).n, question: QUESTION, options: ['A fish', 'A crab'], facts: [], spoken: QUESTION, pick: 0, why: 'x', yes: 0, topic: 'market sign' })
+    talk.line({ touch: 'talk' }); await pass(50)
+    expect(await say('How is Garden doing?', `[calm] The map has three rivers by now. ${OF_OTHERS[0]}`)).not.toMatch(NONE)
+  })
+  it.each([
+    ['What does Bakery need from me?', '[calm] Its stall opens at noon. Bakery needs your pick for the market sign.'],
+    ['How are Garden and Bakery doing?', '[calm] The map has three rivers by now. Bakery needs your pick for the market sign.'],
+    ['Is anything on the market sign still open?', '[calm] The paint is dry. Bakery needs your pick for the market sign.'],
+    ['How is everybody doing?', '[calm] Garden drew three rivers. Bakery needs your pick for the market sign.'],
+    ['What is still open for me today?', '[calm] Garden is done. Bakery needs your pick for the market sign.'],
+    ['Who else needs me?', '[calm] Garden is done. Bakery needs your pick for the market sign.'],
+  ])('what they asked for they hear: "%s"', async (words, answer) => {
+    await comes()
+    expect(await say(words, answer)).toMatch(/market sign|a fish or a crab/)
+  })
+  it.each([false, true])('nor is what belongs to the answer left out for the name in it (as it is written: %s)', async (written) => {
+    await comes(); isWritten = written
+    expect(await say('Where is the map now?', '[calm] The map is done. Garden sent it to Bakery an hour ago.')).toContain('Garden sent it to Bakery an hour ago.')
+  })
+  it('and what else it needs is not said either', async () => {
+    await comes()
+    expect(await say('Where is the map now?', '[calm] The map is done. Bakery is still waiting for you, by noon.')).not.toMatch(NONE)
   })
 })
