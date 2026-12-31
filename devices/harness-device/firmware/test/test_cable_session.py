@@ -85,7 +85,7 @@ static unsigned hint_calls, disconnects, aborts, framing_offs, pet_forgets;
 static bool usb_serial_jtag_is_connected(void) { return usb_host; }
 static void ui_set_link_hint(ui_link_hint_t hint) { hint_calls++; hint_shown = hint; }
 static bool s_chief;
-static void pro_cable_tick(void *ctx) { (void)ctx; }
+static void chief_face_tick(void *ctx) { (void)ctx; }
 static void ui_chief_unlinked(void) {}
 static bool no_chief;   // there is no memory for his face
 static bool ui_chief_may_name(bool session) { return !(session && no_chief); }

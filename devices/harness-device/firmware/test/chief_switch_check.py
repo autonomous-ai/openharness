@@ -316,7 +316,7 @@ int main(int argc, char **argv)
     ui_chief_welcome(false, true, false); habitat_chief_let_go(); assert(faces.room);
     chief_host_speaks = false; habitat_chief_let_go(); assert(!faces.room);
     // And so it is with the recorder, which writes for the computer that is gone: the next one hears nothing of it.
-    ui_chief_welcome(true, true, false); model_chief(true); after(1000); (void)model_sent(); tap(233, 233); assert(!strcmp(model_sent(), "o"));
+    ui_chief_welcome(true, true, false); model_chief(true); model_mic(); after(1000); (void)model_sent(); tap(233, 233); assert(!strcmp(model_sent(), "o"));
     ui_chief_welcome(false, true, true); habitat_chief_let_go(); assert(faces.room);
     assert(!*model_sent()); habitat_chief_let_go(); assert(!faces.room);
     ui_chief_welcome(true, true, false); was = room; news = 1;

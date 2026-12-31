@@ -30,7 +30,8 @@ bool model_there(void) { return pro_app_test_pod()->model.chief.ready; }
 // No microphone opens here, so the talk that a tap begins is over with it. That there was one is known by its end.
 bool model_tapped(void) { return pro_app_test_pod()->model.chief.ended_at == pro_app_test_pod()->model.clock_ms && pro_app_test_pod()->model.clock_ms; }
 void model_talk(bool on) { pro_app_test_pod()->model.chief.talk = on; }   // so it is told of one
-void model_mic(void) { chief_host_mic = true; (void)pro_voice_init(); }
+extern bool chief_host_lent;
+void model_mic(void) { chief_host_mic = chief_host_lent = true; (void)pro_voice_init(); }
 // Two apps on the computer with an agent each, a01 and b01, and which is in front.
 void model_front(const char *app)
 {

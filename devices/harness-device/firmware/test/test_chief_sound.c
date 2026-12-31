@@ -210,6 +210,13 @@ int main(void)
     chime(CHIME);
     today_records();
 
+    // His task is there first, and touches nothing until he is to have them.
+    clear();
+    CHECK(audio_prepare() && s_tasks == 2);
+    turn(CHIEF, 20);
+    CHECK(!s_log[0] && !s_locked && !audio_speech_ready() && !chief_audio_capture_start());
+    chime(CHIME);
+
     // A recording of today's is open as he comes: he waits for it, and has nothing until it is over.
     CHECK(audio_capture_start());
     clear();
@@ -225,6 +232,17 @@ int main(void)
     chime("");   // not beside him
     says(60, "vol45 sound", true);
     says(33, "vol24 sound", true);
+    // A chime is one that was asked for. As he comes back before the codecs were given back they are his still, and nothing sounds.
+    s_us += 2000000;
+    clear();
+    audio_take();
+    audio_let_go();
+    audio_take();
+    turn(CHIEF, 1);
+    CHECK(!s_log[0]);
+    audio_beep();
+    turn(CHIEF, 1);
+    CHECK(strstr(s_log, "sound") && !s_amp);
     // He records, and no codec is opened or closed for it; what overran before is not this recording's.
     uint8_t pcm[320];
     clear();
@@ -246,21 +264,25 @@ int main(void)
     comes();
     says(60, "vol45 sound", true);
     goes();
+    s_us += 2000000;
+    audio_beep();   // asked for while he has no speaker: it is not made up for as he comes
+    turn(CHIEF, 1);
+    comes();
+    goes();
     audio_take();   // and there again before the task looked
     audio_let_go();
     audio_take();
     turn(CHIEF, 1);
     CHECK(s_locked);
 
-    // The power went as he spoke: what the flash holds then. The next start is quieter, and it never comes to silence for good.
-    for (unsigned tries = 45, then = 30, i = 0; i < 3; i++, tries = 30) {
-        speech_power_t p;
+    // The power went as he spoke: what the flash holds then. The next start is quieter, and none of them is silent.
+    for (unsigned tries = 45, i = 0; i < 3; i++, tries = 30) {
         chief_sound_flash = (chief_sound_flash & ~0xFFULL) | tries | (uint64_t)SUPPLY_GOOD_MV << 24;
-        CHECK(speech_power_starts(&p, config_load_speech(), true));
-        CHECK(speech_power_volume(&p, SPEECH_MOST, SUPPLY_GOOD_MV) == (i ? 0 : then));
-        config_save_speech(speech_power_kept(&p));
-        speech_power_starts(&p, config_load_speech(), false);
-        CHECK(speech_power_volume(&p, SPEECH_MOST, SUPPLY_GOOD_MV) == then);
+        for (int start = 0; start < 2; start++) {   // the one after it, and the next, which nothing took
+            s_reset = start ? ESP_RST_SW : ESP_RST_POWERON;
+            supply_starts();
+            CHECK(speech_power_volume(&s_power, SPEECH_MOST, SUPPLY_GOOD_MV) == SPEECH_LEAST);
+        }
     }
     puts("chief sound: PASS (both drivers on one set of codecs: lent, given back, today's chime and recording as before)");
     return 0;

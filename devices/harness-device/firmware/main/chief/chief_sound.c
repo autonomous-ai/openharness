@@ -40,12 +40,7 @@ bool power_supply(unsigned *vbus_mv, unsigned *vsys_mv, bool *limited)
 static uint64_t s_kept;   // the speaker's task alone
 uint64_t config_load_speech(void)
 {
-    s_kept = kept();
-    const unsigned most = (uint8_t)(s_kept >> 8);
-    // The Pro is silent on a port that did not bear the least volume, until one gives more. Here none ever seems to, and a cable pulled as he speaks looks
-    // the same: so each start may try the least again.
-    if (s_kept >> 40 && most < SPEECH_LEAST) return (s_kept & ~0xFF00ULL) | (uint64_t)SPEECH_LEAST << 8;
-    return s_kept;
+    return s_kept = kept();
 }
 void config_save_speech(uint64_t v)
 {
