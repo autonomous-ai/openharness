@@ -224,8 +224,11 @@ export const meantSaid = (words: string, tongue: Tongue): string => `${tongue ==
 /** What tells an agent to stop what was just sent, and how they are asked. */
 export const stopping = (who: string, tongue: Tongue): { words: string; said: string } => ({ words: tongue === 'vi' ? 'Dừng việc vừa rồi nhé, đổi ý rồi.' : 'Please stop that: I changed my mind.', said: tongue === 'vi' ? `[curious] Dừng ${who} nhé?` : `[curious] Stop ${who}?` })
 
+/** The same, to one who got what was meant for another of its name. */
+export const notForIt = (tongue: Tongue): string => (tongue === 'vi' ? 'Dừng việc vừa rồi nhé, gửi nhầm rồi.' : 'Please stop that: it was not meant for you.')
+
 /** The words of a change are Chief's own, and what it asks about it says as much in fewer. */
-export const isChange = (words: string): boolean => /(?:, instead of my last answer\.|, thay cho câu trả lời vừa rồi\.|^Please (?:wait with|stop) that: I changed my mind\.|^(?:Khoan làm|Dừng) việc vừa rồi nhé, đổi ý rồi\.)$/u.test(words)
+export const isChange = (words: string): boolean => /(?:, instead of my last answer\.|, thay cho câu trả lời vừa rồi\.|^Please (?:wait with|stop) that: (?:I changed my mind|it was not meant for you)\.|^(?:Khoan làm|Dừng) việc vừa rồi nhé, (?:đổi ý|gửi nhầm) rồi\.)$/u.test(words)
 
 const asks = (d: Decision): string => `${d.question} ${d.spoken} ${d.options.join(' ')} ${d.topic ?? ''}`
 /** What of [heard] changes what was just sent ([last]). [asked]: what is before them since. [isFirst]: that was put in the same

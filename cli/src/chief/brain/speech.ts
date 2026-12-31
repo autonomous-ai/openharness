@@ -281,10 +281,11 @@ export function sendingSaid(state: Sending, to: string | string[], tongue: Tongu
     case 'not gone': return SAID.unsaid[tongue]
   }
 }
-/** They took back what these had already, and each was told to stop: what became of that ([told]). */
-export function stoppedSaid(told: Told[], tongue: Tongue): string {
+/** They took back what these had already, and each was told to stop: what became of that ([told]). [isBeside]: who gets it instead is said behind it. */
+export function stoppedSaid(told: Told[], tongue: Tongue, isBeside = false): string {
   const isVi = tongue === 'vi', all = [...new Set(told.map((one) => one.who))], who = some(all, isVi ? 'và' : 'and', (n) => `${n} ${isVi ? 'agent khác' : 'others'}`)
   const hadIt = isVi ? `[calm] Lời đã tới ${who} rồi` : `[calm] It had reached ${who} already`
+  if (isBeside && told.every((one) => one.ok && !one.held)) return isVi ? `[calm] Đã nhắn ${who} dừng lại.` : `[calm] I told ${who} to stop.`
   if (told.every((one) => one.ok && !one.held)) return isVi ? `${hadIt}, nên đã nhắn ${who} dừng lại.` : `${hadIt}. I told ${who} to stop.`
   if (told.every((one) => one.ok && !one.asks)) return `${isVi ? `[calm] Đã nhắn ${who} dừng lại.` : `[calm] I told ${who} to stop.`} ${sendingSaid('busy', all, tongue, { isAsked: true })}`
   // Whether the first ones are there is not known by this. One that asks something gets this once that is over.

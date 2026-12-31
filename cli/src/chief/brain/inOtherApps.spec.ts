@@ -15,12 +15,14 @@ let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, 
 let order: { to: ChiefAgent; message: string } | undefined
 /** The question that the model gives their words to, once. */
 let decides: Decision | undefined
+/** How sure the judge is that it is said to Chief: undefined, it says nothing. */
+let odds: number | undefined
 /** What the model was last told. */
 let told = ''
 beforeEach(async () => {
   vi.useFakeTimers({ now: new Date(2026, 11, 31, 14, 0) })
   const book = new Book(folder())
-  reader = new FakeReader(); devices = new FakeDevices(); says = ''; took = []; order = decides = undefined
+  reader = new FakeReader(); devices = new FakeDevices(); says = ''; took = []; order = decides = odds = undefined
   docs = reader.add('Docs'); shop = reader.add('Shop')
   reader.write(docs, 'agent', 'I am working on the guide and the letters.', { state: 'idle', app: 'iTerm' })
   reader.write(shop, 'agent', 'The prices are in.', { state: 'idle' })
@@ -34,7 +36,7 @@ beforeEach(async () => {
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   delivery = openDelivery({ reader, decisions, devices })
   talk = openTalk({
-    book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, log: () => {},
+    whom: async () => odds, book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, log: () => {},
     session: {
       ask: async (text) => {
         told = text
@@ -318,5 +320,48 @@ describe('an answer that they give Chief for one that waits in its app', () => {
     const d = decides
     expect(await say(words)).toBe(`Nothing sent. ${THERE}`)
     expect([took, decisions.get(d.id)?.how]).toEqual([[], undefined])
+  })
+})
+
+// "Told Docs in Cursor: write the date at the top." "No, the other one." "Nothing needs you right now." (2027-01-01).
+describe('an order went to one of two of a name, and they meant the other', () => {
+  let other: ChiefAgent
+  const got = (): string[] => devices.sends.map(({ agentId, text }) => `${agentId === other.id ? 'Cursor' : agentId === docs.id ? 'iTerm' : agentId}: ${text.split('\n')[0]}`)
+  beforeEach(async () => {
+    other = reader.add('Docs', { id: 'docs-2-0000-4000' })
+    reader.write(other, 'agent', 'The price table is done.', { state: 'idle', app: 'Cursor' })
+    order = { to: docs, message: 'Write the date at the top.' }
+    await say('Tell Docs to write the date at the top.')
+    expect(got()).toEqual(['iTerm: Write the date at the top.'])
+    says = 'Nothing needs you right now.'
+    odds = 7
+  })
+  it.each(['No, the other one.', 'The other one.', 'No, the other Docs.', 'Not that one, the other one.', 'I meant the other one.', 'Wrong one.', "No, that's the wrong one.", 'No, the one in Cursor.', 'I meant Docs in Cursor.', 'Sorry, the other one please.'])('"%s": that one gets it, and the first is told', async (words) => {
+    const said = await say(words)
+    expect(got().slice(1).toSorted()).toEqual(['Cursor: Write the date at the top.', 'iTerm: Please stop that: it was not meant for you.'])
+    expect(said).toBe('I told Docs in iTerm to stop. Told Docs in Cursor: write the date at the top.')
+  })
+  it.each(['No, the one in iTerm.', 'The other one has the photo.', 'What about the other one?', 'No.', 'Okay.'])('but "%s" sends nothing anew to the other', async (words) => {
+    await say(words)
+    expect(got().filter((one) => one.startsWith('Cursor'))).toEqual([])
+  })
+  it('where nobody can say that it is said to Chief, they are asked, and a yes sends it', async () => {
+    odds = undefined
+    expect(await say('No, the other one.')).toBe('Shall I tell Docs in Cursor: write the date at the top?')
+    expect(got()).toHaveLength(1)
+    await say('Yes.')
+    expect(got().slice(1)).toEqual([expect.stringMatching(/^Cursor: write the date at the top/i)])
+  })
+  it('and said once more it goes back to the first', async () => {
+    await say('No, the other one.')
+    await say('No, the other one.')
+    expect(got().slice(3).toSorted()).toEqual(['Cursor: Please stop that: it was not meant for you.', 'iTerm: Write the date at the top.'])
+  })
+  it('nor does it hold where a question of Chief stands before them', async () => {
+    says = 'Should the date be in red or in black?'
+    await say('How does it look?')
+    says = 'Noted.'
+    await say('The other one.')
+    expect(got()).toHaveLength(1)
   })
 })

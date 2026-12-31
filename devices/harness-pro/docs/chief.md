@@ -1417,7 +1417,8 @@ Chief to devices:
 - **Names** (`brain/names.ts`). Each agent has one name to say, made in code: its title with no path, host, date or id, four
   words at most, and two of one name told apart by their computer, app or project
   ("Docs in iTerm"; where any agent is in another app, the model is told of each in which it is). An order to a name that two have, said once,
-  goes to one, the report says which, and nothing is asked for the other. What the person said is matched to it by
+  goes to one, the report says which, and nothing is asked for the other. "No, the other one.", "Wrong one." or "No, the one in Cursor."
+  right behind it is the way back: the other gets those very words, and the first is told "Please stop that: it was not meant for you." What the person said is matched to it by
   letters and by sound, as a transcriber knows no names. That tells whom they ask about, and what is before them; whom an order is for the model
   reads by itself.
   By its sound alone a word is a name only where somebody is told or asked something ("tell goat to wait", of one called Kite), or does what
