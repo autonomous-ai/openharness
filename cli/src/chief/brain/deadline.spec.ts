@@ -105,8 +105,12 @@ describe('how long they have, and until when, code says from the agent\'s own ti
 describe('when Chief asks again is no time of the agent\'s', () => {
   it('is never past the agent\'s own, and that is said', async () => {
     const id = await put(asks(at(14, 30)))
-    expect(await say('Ask me again later.')).toBe("It has to be settled in 24 minutes, so I'll ask you before that.")
+    expect(await say('Ask me again later.')).toBe("Florist needs your answer in 24 minutes, so I'll ask you before that.")
     expect(until(id)).toBe('14:22')
+  })
+  // "At 09:00" was said of the next morning, with no day (2026-12-31).
+  it.each([[false, 'Ask me again tomorrow at nine.', 'When will you ask me again?', /^I.ll ask about .+ at 9 am tomorrow\.$/u], [true, 'Mai 9 giờ hỏi lại.', 'Khi nào nhắc lại?', /^Sẽ nhắc về .+ lúc 9 giờ sáng mai\.$/u]])('and when that is, they hear with its day', async (vi, later, when, says) => {
+    await put(asks(undefined, vi)); await say(later); expect(await say(when)).toMatch(says)
   })
   it.each<[string, boolean, string]>([['Remind me at 4.', false, "4 pm would be too late. Florist needs your answer by 2:30 pm. I'll remind you at 2:22 pm."], ['Nhắc lại lúc 4 giờ chiều.', true, '4 giờ chiều thì muộn quá. Hạn trả lời Florist là 2 giờ 30 chiều. Chief sẽ nhắc lúc 2 giờ 22 chiều.']])('"%s", past it, is told so', async (heard, vi, says) => {
     await put(asks(at(14, 30), vi)); expect(await say(heard)).toBe(says)

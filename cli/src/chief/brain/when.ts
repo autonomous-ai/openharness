@@ -198,9 +198,6 @@ export function beforeDeadline(text: string, due: string | undefined, now: numbe
   return span > 0 && when > now ? when : undefined
 }
 
-/** The clock time, even when it is only a few minutes from now. */
-export const reminderClock = (time: number): string => new Date(time).toTimeString().slice(0, 5)
-
 /** They ask for it again some time, or say later. */
 export const asksLater = (text: string): boolean => ASKED_LATER.test(plain(text)) || (THEN_AGAIN.test(plain(text)) && timeIn(text, 0) !== undefined)
 /** They want it brought to them again, at a time of theirs or in a while; undefined: they do not. [isOffered]: Chief had just
@@ -236,7 +233,8 @@ export function whenSaid(time: number, now: number, tongue: Tongue): string {
   const then = new Date(time), minutes = Math.round((time - now) / MINUTE), seconds = Math.round((time - now) / 1_000)
   if (seconds < 55) return tongue === 'vi' ? `${seconds} giây nữa` : `in ${seconds} seconds`
   if (minutes === 1 && tongue === 'en') return 'in a minute'
-  if (minutes < 90) return tongue === 'vi' ? (minutes >= 45 ? 'một tiếng nữa' : `${Math.max(1, minutes)} phút nữa`) : minutes >= 45 ? 'in an hour' : `in ${minutes} minutes`
+  // Of 47 minutes "in an hour" was said, and what had to be settled by then was not (2026-12-31).
+  if (minutes <= 65) return tongue === 'vi' ? (minutes >= 55 ? 'một tiếng nữa' : `${Math.max(1, minutes)} phút nữa`) : minutes >= 55 ? 'in an hour' : `in ${minutes} minutes`
   return dateSaid(time, now, tongue)
 }
 /** The same by the clock alone, however near it is: "today at 4:14". */
@@ -247,12 +245,22 @@ export function dateSaid(time: number, now: number, tongue: Tongue): string {
     const of = hour < 11 ? 'sáng' : hour < 14 ? 'trưa' : hour < 18 ? 'chiều' : 'tối', clock = `${hour > 12 ? hour - 12 : hour} giờ${minute ? ` ${minute}` : ''}`
     return days === 0 ? `${clock} ${of} nay` : days === 1 ? `${clock} ${of} mai` : days < 7 ? `${clock} ${of} ${DAYS_VI[then.getDay()]}` : `ngày ${then.getDate()} tháng ${then.getMonth() + 1}${days > 180 ? ` năm ${then.getFullYear()}` : ''}`
   }
-  const clock = `${hour % 12 || 12}${minute ? `:${String(minute).padStart(2, '0')}` : ''}`
+  // "Tomorrow at 5" is said of the afternoon.
+  const clock = `${hour % 12 || 12}${minute ? `:${String(minute).padStart(2, '0')}` : ''}${hour < 7 ? ' am' : ''}`
   if (days === 0) return hour >= 18 ? `tonight at ${clock}` : `today at ${clock}`
   if (days === 1) return hour >= 18 ? `tomorrow night at ${clock}` : `tomorrow at ${clock}`
   const day = DAYS[then.getDay()]
   return days < 7 ? `on ${day[0].toUpperCase()}${day.slice(1)} at ${clock}` : `on ${then.toLocaleDateString('en-US', { month: 'long', day: 'numeric', ...(days > 180 && { year: 'numeric' }) })}`
 }
+
+/** "4:14 pm", "9 am tomorrow", "Friday at 9 am": with its half of the day, as one says a time that counts. No dots: a sentence would end there. */
+export const clockSaid = (time: number, now: number, tongue: Tongue): string => {
+  const said = dateSaid(time, now, tongue), half = new Date(time).getHours() < 12 ? 'am' : 'pm'
+  if (tongue === 'vi') return said.replace(/ nay$/u, '')
+  return said.replace(/(?<=at )(\d{1,2}(?::\d{2})?)$/u, `$1 ${half}`).replace(/^(?:today|tonight) at |^on /u, '').replace(/^(tomorrow)(?: night)? at (.+)$/u, '$2 $1')
+}
+/** "At 4:14 pm", "on Friday at 9 am". */
+export const atSaid = (clock: string, tongue: Tongue): string => (tongue === 'vi' ? `${/^\d/u.test(clock) ? 'lúc ' : ''}${clock}` : `${/^\d/u.test(clock) ? 'at' : 'on'} ${clock}`)
 
 /** What may stand around a wish to be reminded: a time, and small words. */
 const AROUND = '(?:after (?:breakfast|lunch|dinner|work)|sau (?:khi ăn|bữa|giờ)(?: (?:sáng|trưa|tối|làm))?|please|chief|ok|okay|hey|and|also|just|can|could|will|would|you|i|need|want|to|at|in|on|by|for|around|about|half|past|quarter|an?|the|this|next|later|minutes?|hours?|days?|weeks?|morning|afternoon|evening|noon|midnight|night|today|tonight|tomorrow|am|pm|o|clock|(?:sun|mon|tues|wednes|thurs|fri|satur)days?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|\\d+'

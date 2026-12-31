@@ -60,7 +60,7 @@ export function warningSaid(d: Decision, name: string, tongue: Tongue, ask = fal
   let words = checked(name, warning, when, tongue)
   if (!words) {
     const source = did ?? plan ?? d.topic ?? d.question
-    const time = !did && when && !source.includes(when) ? (vi ? ` lúc ${when}` : ` at ${when}`) : ''
+    const time = !did && when && !source.includes(when) ? (vi ? ` lúc ${when}.` : ` at ${when}.`) : ''
     words = vi ? `${name} báo: “${source}”${time} Trước đó đã dặn: “${against}”` : `${name} says, “${source}”${time} You said, “${against}”`
   }
   if (vi) words = words.replace(/\b(\d{1,2}):(\d{2})\b/g, '$1 giờ $2')
