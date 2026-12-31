@@ -274,6 +274,12 @@ export const saysDo = (words: string): boolean => forms(words).some((form) => DO
 
 /** They tell how it is, or what others do or want: "it's closed" and "they want it open" went as their own answer (2026-12-29). */
 export const tellsOf = (words: string): boolean => TELLS_OF.test(plain(words))
+const SPEAKS = '(?:(?:just|has|also|vừa|mới|đã|cũng) )*(?:says?|said|reports?|reported|told (?:me|us)|writes|wrote|thinks?|complained|mentioned|nói|bảo|báo|kêu|nhắn|viết)(?: (?:that|là|rằng))?'
+/** They pass on what one of theirs said: "Docs says the total is wrong.", "Docs nói tổng bị sai." "Docs nói nhỏ thôi nhé" and "Docs báo lại đi" are orders to it. [name]: as it was heard. */
+export const tellsWhatSaid = (words: string, name: string): boolean => { const said = plain(words), its = `${plain(name)} `
+  return said.startsWith(its) && new RegExp(`^${SPEAKS} (?!(?:lại|nhỏ|to|cho|với) )\\S`, 'u').test(said.slice(its.length)) && !/(?: (?:đi|nhé|nha|giùm|giúp|please|em|anh))$/u.test(said) }
+/** The word that is an agent's name is a thing's here: "a clover green sofa", "màu mực". */
+export const namesAThing = (words: string, name: string): boolean => { const its = plain(name).replace(/^(?:a|an|some|màu|quả|trái|cây) |[^\p{L}\p{N} ]/gu, ''); return new RegExp(`(?:^| )(?:(?:a|an|some) ${its} \\S|(?:màu|quả|trái|cây) ${its}(?= |$))`, 'u').test(plain(words)) }
 /** All of it does, and none of it is a wish or an assent of theirs: "they want it, so open it" is one, "hold it until the euros are
  *  tested", and "that's fine with me". Of two things ([isWhether] false) "dark green is nicer" is their choice, and what others want is none. */
 export const tellsOfOthers = (words: string, isWhether: boolean): boolean => words.split(/(?<=[.;!?…])\s+|\s*[,–—]\s+|\s+(?:so|but|and|nên|nhưng|và)\s+/iu).filter((one) => plain(one) !== '').every((one) => (isWhether ? tellsOf(one) : OTHERS.test(plain(one))) && !isYesOrNo(one) && !ASSENTS.test(plain(one)) && readsAsAnswer(one, '') !== 'plain')
@@ -536,8 +542,12 @@ const STOPS_SELF = 'no|nope|nah|wait|hang on|hold on|hold it|on second thoughts?
 const HALT = new RegExp(`^(?:${STOPS_SELF})(?= |$)`, 'u'), LEAD = new RegExp(`^(?:${STOPS_SELF}|${OPENS})(?: |$)`, 'u')
 const THAT = '(?:it|that|this|them|those|these|one|ones|any|all|of|everything|anything|nó|cái đó|cái này|gì|hết|nữa|đi|nha|nhé|đã|vậy)'
 const LEAVES_IT = new RegExp(`^(?:(?:leave|keep|let) ${THAT}(?: (?:alone|be|there|for now|private|secret|hidden|as (?:it|they) (?:is|are)|how (?:it|they) (?:is|are)|(?:until|till) .+))*|(?:cứ )?(?:để (?:đó|yên|im|nguyên)|giữ (?:lại|nguyên|kín))(?: ${THAT})*)$`, 'u')
-const FORGETS = new RegExp(`^(?:forget|ignore|disregard|scratch|scrap|skip) (?:${THAT}|what i said|(?:that )?i (?:just )?said(?: (?:that|it|so|anything|yes))?)$`, 'u')
+const FORGETS = new RegExp(`^(?:forget|ignore|disregard|scratch|scrap|skip) (?:${THAT}|what i said|(?:that )?i (?:just )?said(?: (?:that|it|so|anything|yes))?)$|^(?:bỏ|quên) (?:đi|nó|cái đó)$`, 'u')
 const DO_NOT = /^(?:don t|do not|let s not|never|đừng|khỏi|không|chớ)(?: (.+))?$/u
+/** "Hold on, don't pass that on yet": nothing of it is to go, whatever word was used for it before. */
+const PASSES_ON = new RegExp(`^(?:pass|send|tell|say|gửi|nói|chuyển)(?: (?:${THAT}|on|yet|now|vội|ngay))*$`, 'u')
+/** Why they take it back: "I said it too fast". */
+const TOO_SOON = /^(?:i|we|tôi|em|anh|chị|mình) (?:just )?(?:said|spoke|answered|nói|trả lời|lỡ)(?= |$)/u
 /** What comes behind a yes or an order turns it round, and puts nothing else in its place: "Wait, no, don't pay that." "Keep the ones from May" is less of
  *  it, and "open the other one" something else. [question]: what it is said to, with the act in it that a bare "yes" does not name. */
 function turnsRound(parts: string[], question: string): boolean {
@@ -556,9 +566,9 @@ function turnsRound(parts: string[], question: string): boolean {
     }
     // "Tháng hai, không phải tháng một" says which one, and calls nothing off.
     const not = !isStopped && /^không phải \S/u.test(its) ? null : DO_NOT.exec(its), isLeft = LEAVES_IT.test(its), isSaidBefore = not?.[1] === undefined || content(not[1]).every((word) => before.has(word)), isAsked = !isSaidBefore && content(not![1]!).every((word) => before.has(word) || asks.has(word))
-    const turns = (isAsked && (isStopped || isOpened)) || (isLeft && isOpened && isAct(its)) || (not && isSaidBefore && (isStopped || isOpened || (not[1] !== undefined && content(not[1]).length > 0))) || (FORGETS.test(its) && (isStopped || isOpened)) || (isLeft && (isStopped || (isOpened && parts.slice(first, at).some((one) => !isYes(one) && !LEAD.test(one)))))
+    const turns = (isStopped && not?.[1] !== undefined && PASSES_ON.test(not[1])) || (isAsked && (isStopped || isOpened)) || (isLeft && isOpened && isAct(its)) || (not && isSaidBefore && (isStopped || isOpened || (not[1] !== undefined && content(not[1]).length > 0))) || (FORGETS.test(its) && (isStopped || isOpened)) || (isLeft && (isStopped || (isOpened && parts.slice(first, at).some((one) => !isYes(one) && !LEAD.test(one)))))
     // Why, may stand behind it: "don't, it is not ready". What is an order of its own is the last word then.
-    if (turns) return parts.slice(at + 1).every((one) => !isYes(one) && (STATES.test(one) || LEAD.test(one) || LEAVES_IT.test(one) || DO_NOT.test(one)))
+    if (turns) return parts.slice(at + 1).every((one) => !isYes(one) && (STATES.test(one) || TOO_SOON.test(one) || LEAD.test(one) || LEAVES_IT.test(one) || DO_NOT.test(one)))
     for (const word of content(its)) before.add(word)
   }
   return false

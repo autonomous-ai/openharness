@@ -5,7 +5,7 @@ import type { Decision } from '../types.js'
 import { afterYes, content, isNo, isQuestion, isYes, isYesOrNo, plain, saysNot, saysWhen, stopsShort, type Tongue } from './heard.js'
 import { lastingOf } from './lasting.js'
 import { otherThing } from './otherThing.js'
-import { bareOption, INSIDE, MOST_LETTERS, ORDERS, sentences, SAID, sendingSaid, partOf } from './speech.js'
+import { bareOption, INSIDE, MOST_LETTERS, ORDERS, sentences, SAID, sendingSaid, startsDoing, partOf } from './speech.js'
 
 /** What waits for that yes. [key]: just this, to just these. */
 export interface Second { key: string; agents: string[]; /** In their words, or Chief's own order. */ words: string; decision?: string; option?: number; /** Whom they gave an idea to. */ to?: string; /** Those of [agents] that say themselves that they cannot see what the yes is to. [isAll]: nothing else has to be said of it. */ blind?: { who: string[]; isAll: boolean }; }
@@ -13,7 +13,7 @@ export interface Second { key: string; agents: string[]; /** In their words, or 
 export interface ReadBack { key: string; agents: string[]; at?: number; /** What comes of it, said behind the question (comes.ts): what they answer is the question. */ comes?: string }
 export interface Whole { d?: Pick<Decision, 'question' | 'spoken' | 'options' | 'yes'>; option?: number; heard: string }
 
-const LEADS = /^(?:(?:so|and|then|now|please|vậy|thế),? )*(?:(?:shall|should|may|can|do|must) (?:i|we)|(?:do you )?want me to|(?:do|would) you (?:want|like) (?:me |us )?to|is it (?:ok|okay|all right|alright|fine) (?:if (?:i|we)|to)|(?:em|mình) (?:có )?(?:nên )?)(?= )\s*/iu
+const LEADS = /^(?:(?:so|and|then|now|please|vậy|thế),? )*(?:(?:shall|should|may|can|do|must) (?:i|we)|(?:do you )?want me to|(?:do|would) you (?:want|like) (?:me |us )?to|is it (?:ok|okay|all right|alright|fine) (?:if (?:i|we)|to)|(?:em|mình|tôi)(?: (?:có|nên|sẽ|muốn))*)(?= )\s*/iu
 const TURNED = /^(?:should|shall|does|will|can|may) (.+?) (?:be |get )(\p{L}+(?:ed|en|id|t|wn))(?= |$)(.*)$/iu, LETS = /^(?:should|shall|does|will|can|may) (.+?) (go (?:live|public|online).*)$/iu
 const ENDS_VI = /(?:,? (?:luôn|được))?(?: (?:không|nhé|nha|chứ|đúng không|chưa|hả))+$/iu
 const inside = (text: string): string => text.trim().replace(/[.!?…]+$/, '').replace(INSIDE, (first) => first.toLowerCase())
@@ -25,7 +25,8 @@ function actOf(d: Pick<Decision, 'question' | 'spoken'>): string | undefined {
   const short = sentences(d.question), heard = sentences(d.spoken), asked = heard.filter((one) => one.trim().endsWith('?'))
   const kinds = (some: string[]) => some.flatMap((one) => one.split(/ (?:and|và) /u)).map((one) => lastingOf(one)).filter(Boolean), its = kinds(short), [theirs] = kinds(asked)
   // The short question may be of another thing than the one they heard: theirs is what their yes goes with.
-  const all = its.length && theirs && !its.includes(theirs) ? [...asked, ...short] : [...short, ...heard], byWords = all.filter((one) => lastingOf(one))
+  const isOrder = (one: string): boolean => /\?\s*$/u.test(one) || startsDoing(one.trim(), 'en') || (startsDoing(one.trim(), 'vi') && !/ là /iu.test(one))
+  const all = its.length && theirs && !its.includes(theirs) ? [...asked, ...short] : [...short, ...heard], byWords = all.filter((one) => lastingOf(one) && isOrder(one))
   // Where no word tells it (effect.ts), the question itself: "Shall I let them go?", "Clear the attic list?"
   for (const one of byWords.length ? byWords : all.filter((each) => each.trim().endsWith('?') && (LEADS.test(each.trim()) || ORDERS.test(each.trim()))).slice(-1)) {
     const asks = one.trim().replace(/[.!?…]+$/, '').replace(/, (?:or|hay|hoặc) .*$| (?:or|hay|hoặc) (?:not|wait|leave|keep|hold|skip|later|no|không|thôi|để|chờ|đợi)(?: .*)?$/iu, ''), turned = TURNED.exec(asks), lets = LETS.exec(asks)
@@ -126,6 +127,18 @@ function beside(heard: string, known: string): string {
   const all = heard.trim().replace(/[.!?…]+$/, ''), rest = isYesOrNo(all) ? '' : inside(afterYes(all).replace(/^[\s,.;–-]+/u, ''))
   return rest && !hasAll(known, rest) ? rest : ''
 }
+/** [more] without what says again what is read back anyway, "run it again" and "mua đi", or says nothing: "by it". Word for word: "from May" and "now" are
+ *  words that carry no meaning elsewhere (heard.ts), and limit it here. */
+function unsaidIn(more: string, known: string[]): string {
+  const has = new Set(known.flatMap((one) => plain(one).split(' '))), isAgain = (one: string): boolean => {
+    const said = plain(one).replace(/^(?:(?:just|please|ừ|yeah) )+|(?: (?:one|please|yeah|then|đi|em|anh|nhé|nha|ạ|luôn))+$/gu, '')
+    return isYes(one) || CHATTER.test(plain(one)) || /^(?:by|at|for|to) (?:it|that|this|them)$/u.test(said) || known.some((all) => hasAll(all, said)) || (IT.test(said) && said.split(' ').every((word) => IT.test(word) || has.has(word)))
+  }
+  const parts = more.split(/,\s+/u), left = parts.filter((one) => !isAgain(one))
+  return left.length === parts.length ? more : left.join(', ')
+}
+/** All of what was asked, and why: "xóa hết cho gọn". It names nothing by itself. */
+const OF_ALL = /^\S+ (?:(?:it|them|this|that)(?: all)?|all of (?:it|them)|hết|sạch) \S/iu
 const JOINS = /^(?:and|but|then|so|và|nhưng|rồi) /iu
 const IT = /(?<=^| )(?:it|them|they|these|that|this|nó|cái đó|cái này)(?=[ ,]|$)/iu
 export const namesSaid = (names: string[], tongue: Tongue): string => (names.length > 1 ? `${names.slice(0, -1).join(', ')} ${tongue === 'vi' ? 'và' : 'and'} ${names.at(-1)}` : names[0]!)
@@ -187,7 +200,12 @@ export function wholeSaid(who: string, { d, option, heard: all }: Whole, tongue:
   if (d && option === undefined && /^(?:no|nope|nah|không|thôi)(?!\p{L})/iu.test(heard.trim())) return answers(inside(heard))
   // An option of its own words is what is done; one that says no more than the question is that.
   const isIt = act !== undefined && (hasAll(act, said) || (/^\S+ (?:it|them|this|that|these|nó)$/iu.test(said) && plain(said).split(' ')[0] === plain(act).split(' ')[0]))
-  const own = lastingOf(said) && !isIt ? said : undefined, more = d ? beside(heard, `${act ?? ''} ${said}`) : '', isMoreIt = more !== '' && lastingOf(more) !== undefined && !JOINS.test(more) && !isBareAct(more)
+  // It says all of the question and more: "go on with step three, which wipes the old list" is read back alone, never behind "go on with step three".
+  const inSaid = new Set(content(said)), asked = content(act ?? d?.question.split(/(?<=[.!?])\s+/u).at(-1) ?? ''), isWhole = asked.length > 0 && !isIt && !isYesOrNo(said) && inSaid.size > 1 && asked.every((word) => inSaid.has(word))
+  const own = (lastingOf(said) || isWhole) && !isIt ? said : undefined, more = d ? unsaidIn(beside(heard, `${act ?? ''} ${said}`), [act ?? '', said]) : '', isMoreIt = more !== '' && lastingOf(more) !== undefined && !JOINS.test(more) && !isBareAct(more) && !OF_ALL.test(more)
+  // Only what the agent tells before it says what a "Go on?" does: its own sentence then, behind its name.
+  const tells = d && !own && !more && !(act && lastingOf(act)) && (isIt || isYes(said) || said === '') ? sentences(d.spoken).filter((one) => !/\?\s*$/u.test(one) && lastingOf(one)).at(-1) : undefined, asks = tells && sentences(d!.spoken).filter((one) => /\?\s*$/u.test(one)).at(-1)
+  if (tells && asks) return `${who}: ${inside(tells)}. ${asks.trim()}`
   if (d && !act && !own && !isMoreIt) return answers(option === undefined || (more && isYesOrNo(said)) ? inside(heard) : [said, more].filter(Boolean).join(', '))
   // The other way of two: "on Monday", of "publish it tonight, or on Monday?", and "the long title" to "Use the short title?".
   if (d && act && said && !own && !isYesOrNo(said) && !hasAll(act, said) && (hasAll(d.question, said) || (d.yes !== undefined && option !== d.yes))) return answers([said, more].filter(Boolean).join(', '))
@@ -195,13 +213,16 @@ export function wholeSaid(who: string, { d, option, heard: all }: Whole, tongue:
   if (d && act && !own && isNo(said) && isYesOrNo(said)) return answers([said, more].filter(Boolean).join(', '))
   const base = own ?? (isMoreIt ? more : act ?? (said || inside(heard)))
   const extra = [own || !said || !act || isIt || isYesOrNo(said) || /^(?:do it|go ahead|làm đi)$/iu.test(said) ? '' : said, more && more !== base ? more : ''].filter(Boolean)
-  const what = [d ? base : inside(heard), ...extra].reduce((before, one) => (/^(?:and|then|và|rồi) /iu.test(one) ? `${before} ${one}` : `${before}, ${one}`))
-  const asked = tongue === 'vi' ? `Bảo ${who} ${what}, đúng không?` : `Should I ask ${who} to ${what}?`
-  if (!d || !(IT.test(base) || (own && act && (IT.test(act) || !act.includes(' '))))) return asked
+  const say = tongue === 'vi' ? 'và nhắn' : 'and say'
+  const what = [d ? base : inside(heard), ...extra].reduce((before, one) => (/^(?:and|then|và|rồi) /iu.test(one) ? `${before} ${one}` : d && one === more && !saysWhen(one) && (isSo(one, who) || OF_ALL.test(one) || startsDoing(one, tongue) || / đi$/iu.test(one)) ? `${before}, ${say}: ${one}` : `${before}, ${one}`))
+  const whole = tongue === 'vi' ? `Bảo ${who} ${what}, đúng không?` : `Should I ask ${who} to ${what}?`
+  // "It" is what the option has just named: "merge the two drafts into one and publish it". "Publish and drop the old tables" does not say what it publishes.
+  if (isWhole && base === own && !/^\S+ (?:and|or|then|và|hay|rồi)(?= )/iu.test(base) && content(base.slice(0, IT.exec(base)?.index)).length > 1) return whole
+  if (!d || !(IT.test(base) || (option === undefined && base === act && isBareAct(base)) || (own && act && (IT.test(act) || !act.includes(' '))))) return whole
   // "It" is what stands before the question.
   const before = sentences(d.spoken).filter((one) => !one.trim().endsWith('?')).join(' ').trim(), about = /^(?:what|how) about (.+?)\?*$/iu.exec(d.question.trim())?.[1]
-  const first = asked.replace(/^\p{Lu}/u, (one) => one.toLowerCase())
-  return before ? `${before} ${asked}` : own && act && !IT.test(act) ? `${act.replace(/^\p{Ll}/u, (one) => one.toUpperCase())}: ${first}` : about ? `About ${about}: ${first}` : asked
+  const first = whole.replace(/^\p{Lu}/u, (one) => one.toLowerCase())
+  return before ? `${before} ${whole}` : own && act && !IT.test(act) ? `${act.replace(/^\p{Ll}/u, (one) => one.toUpperCase())}: ${first}` : about ? `About ${about}: ${first}` : whole
 }
 /** [blind] cannot see what they ask, and say so: what a yes would do nobody knows, and they are told just that. [goes]: what goes to [who]; without it [back], all of it as ever, and that alone where both are
  *  too long. */

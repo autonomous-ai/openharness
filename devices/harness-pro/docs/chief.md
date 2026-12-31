@@ -65,7 +65,8 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    to one they name with words about that very question; a sentence that merely names an agent is none ("no, Docs is fine"). An
    order goes to whom they mean ("tell Docs to wait", "shorter, please", "ask the PM"), and never to one it is only about. They hear at once who
    got it, and are asked only where nothing speaks for one agent more than for another. What they take
-   back in the same breath, and what they said into a pause and went on from, goes nowhere. In doubt Chief asks: one question
+   back in the same breath ("Sure. Hmm, scrap that, I said it too fast."), and what they said into a pause and went on from, goes nowhere, and is not offered either.
+   Nor is what an agent said ("Docs says the total is wrong"), and a word that only sounds like a name ("a clover green sofa") is none. In doubt Chief asks: one question
    too many is better than one message nobody meant.
 3. A decision is opened only on a message that is there, from an agent that has had no answer since. It is closed when the
    person answers the agent themselves or the agent moves on.
@@ -140,7 +141,9 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    the other question (`brain/effect.ts`, `prompts/guard.md`), and where it is not sure, is late or says nothing it is read back too. Where a word names such a thing ("delete", "đăng") the model is
    asked whether it stays in a draft of the agent's own (`prompts/draft.md`): only where it is sure of that does it go at once. An agent that writes that it cannot see
    what it asks is told of as that: "Docs can't see what it is saying yes to. Say yes anyway?" Chief reads the whole of it back, with whom it goes to,
-   "Should I ask Docs to publish the guide, but without the video?", and just that goes at a plain yes (`brain/second.ts`). Behind the question
+   "Should I ask Docs to publish the guide, but without the video?", and just that goes at a plain yes (`brain/second.ts`). It is one sentence that can be followed by ear: an option that says all of it is said alone, what
+   they only said again is left out, and what they told beside their yes comes as theirs ("…, and say: they only take up space?"). Where a "Go on?"
+   does not say what it does, the agent's own sentence stands before it, behind the name: "Docs: step three wipes the old list. Go on?" Behind the question
    it says what comes of it, where that agent told it: "Should I ask Docs to publish the guide? Anyone can read it then." That is written down as the
    question opens, and code holds it to the agent's message: a whole clause of its own words, or, where they speak another language than it wrote, a
    sentence that a second look bears out. A guess, or what comes of a no, is none, and with a limit of theirs it is left out (`brain/comes.ts`). A limit of

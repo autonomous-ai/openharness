@@ -6,7 +6,7 @@ import { asksIn, OTHERS_LETTERS, outward } from '../outward.js'
 import type { Decision } from '../../types.js'
 import { EVERYDAY, EXCHANGES, LATELY_MS, oneLine, took, type Since, type Stands, type Talked } from '../brief.js'
 import { alike, isBreach, isIdea } from '../check.js'
-import { answersIt, asksForIt, asksBackground, asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, asksWhatFor, asksWhy, content, doubts, echoes, hasMoreParts, isAnswer, isForChief, isNote, isOrder, isQuestion, isYesOrNo, leavesIt, ordersIt, passesOn, plain, type Put, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, turnsAway, viewOf, wantsAnswer, wantsMore, wishesForWork, within, wrongTongue, afterYes, isYes, optionOf } from '../heard.js'
+import { answersIt, asksForIt, asksBackground, asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, asksWhatFor, asksWhy, content, doubts, echoes, hasMoreParts, isAnswer, isForChief, isNote, isOrder, isQuestion, isYesOrNo, leavesIt, ordersIt, passesOn, plain, type Put, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, turnsAway, viewOf, wantsAnswer, wantsMore, wishesForWork, within, wrongTongue, afterYes, isYes, optionOf, namesAThing } from '../heard.js'
 import { callsChief, asSaid } from '../lead.js'
 import { mentioned, NAMED } from '../names.js'
 import { asksPast, dated, followsPast, missingTime, namesPast } from '../back.js'
@@ -227,6 +227,9 @@ export function openByModel(talk: Talking): ByModel {
     const did = (): boolean => turn.sent.length > 0 || turn.did === true
     /** They told something of an agent, and ordered nothing. */
     const isToldOf = (): boolean => isRead && verdict === false && isNamed && isStated
+    /** "We bought a clover green sofa": the only name in it is a word for a thing, and they wanted nothing. */
+    const isOfAThing = (): boolean => { const names = mentioned(talk.reader.agents(), heard); return names.length > 0 && isStated && !isOrder(heard) && names.every((one) => namesAThing(heard, one.heard)) }
+    const passesOver = (): Promise<void> => { code.push('the name in it is a word for a thing, and nothing was wanted: nothing is said'); turn.spoken = true; return talk.listenOn() }
     /** [text] without what sounds as if something went to an agent, or was begun by one: another reader tells (claims.ts). */
     const withoutSent = async (text: string): Promise<{ text: string; isOut: boolean }> => {
       const all = sentences(text), states = all.filter((one) => !one.endsWith('?')), open = states.length ? await talk.claims({ ordered: heard, sentences: states }, signal) : [], isOut = states.length > open.length
@@ -540,6 +543,7 @@ export function openByModel(talk: Talking): ByModel {
           }
           // Of an order they would never hear that it did not go, behind the answer to their question.
           if (verdict && hasBoth && !reply.text.trimEnd().endsWith('?')) reply.text = ''
+          if (!reply.text && !verdict && !asked && isOfAThing()) return await passesOver()
           if (!reply.text) code.push('still nothing was done, so they are told that')
           // What is neither an order nor an answer, and names no agent, is something that Chief cannot do. Where the model said that it had passed something on, they are
           // asked who is to hear what.
@@ -553,7 +557,11 @@ export function openByModel(talk: Talking): ByModel {
       reply.text = its.text
       if (its.isOut) {
         reply = await askMore('Nothing was sent to anybody, and that sounds as if it was. They told you how something is, and gave no order. Answer that in one short sentence, or ask whether an agent should do something about it.')
-        if (!did() && !turn.spoken) reply.text = (await withoutSent(reply.text)).text || talk.notSent(turn)
+        if (!did() && !turn.spoken) reply.text = (await withoutSent(reply.text)).text
+        if (!did() && !turn.spoken && !reply.text) {
+          if (isOfAThing()) return await passesOver()
+          reply.text = talk.notSent(turn)
+        }
       }
     }
     // "Sent to Pumps! Pumps has it and will wait until tomorrow." After the first of that they know.
