@@ -335,7 +335,7 @@ function fitting(options: string[], clause: string, but?: number): number | unde
 }
 
 /** An option that lets the thing rest. */
-const RESTS = /^(?:hold|leave|skip|wait|keep|postpone|delay|pause|stop|don t|do not|not|giữ|để|khoan|chờ|đợi|hoãn|đừng|chưa|thôi|bỏ qua)(?= |$)/u
+export const RESTS = /^(?:hold|leave|skip|wait|keep|postpone|delay|pause|stop|don t|do not|not|giữ|để|khoan|chờ|đợi|hoãn|đừng|chưa|thôi|bỏ qua)(?= |$)/u
 /** Of two, the one that does, where the other does something. */
 export const restsIn = (options: string[]): number | undefined => (options.length === 2 ? only(options, (option) => RESTS.test(option.replace(/^(?:yes|no|có|không) /u, ''))) : undefined)
 /** What a no most likely means, of "this, or that?": the second. */

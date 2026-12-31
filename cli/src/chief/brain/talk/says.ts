@@ -21,7 +21,7 @@ import { whomTold } from '../other.js'
 import { asksChief, hushSaid, unsentSaid } from '../quiet.js'
 import { leftSaid, thoseSaid } from '../picking.js'
 import { handles, mentioned, namedIn } from '../names.js'
-import { asksToLeave, tappedSaid } from '../sound.js'
+import { asksToLeave, tappedSaid, unheard } from '../sound.js'
 import { hasAll } from '../second.js'
 import type { Marked } from '../offerMark.js'
 import { bareWords } from '../lead.js'
@@ -264,7 +264,7 @@ export function openSays(talk: Talking): Says {
   const adviceTo = (of: Decision | undefined, text: string, letters = text.length): Advice | undefined => {
     const d = of && heedful(of), question = d && (questionsIn(d.spoken) || d.spoken)
     if (!d || isUntold(d) || !question?.endsWith('?') || !['', ` ${SAID.worksOn[tongueOf(d.spoken)]}`].some((end) => text.endsWith(question + end))) return undefined
-    const option = pickOf(d, talk.modes.get(), talk.now()), said = option === undefined ? undefined : adviceSaid(d, option)
+    const option = pickOf(d, talk.modes.get(), talk.now()), said = option === undefined ? undefined : adviceSaid(unheard(d), option)
     return said !== undefined && letters + 1 + said.length <= MOST_LETTERS && !unsayable(said) ? { option: option!, said } : undefined
   }
   /** What they were not told of yet. */
