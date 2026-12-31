@@ -16,6 +16,7 @@ import { isSame, type Way } from '../reads.js'
 import { isAsking } from './standing.js'
 import type { Marked } from '../offerMark.js'
 import { askWhatSaid } from '../speech.js'
+import { passesOn as isPassedOn } from '../heard.js'
 import { narrows, wantsAll } from '../narrows.js'
 import { askedIn, asksNow, asTold, isRemark, yesSaid, yesTo, yesWords } from '../ownOffer.js'
 import { lastingOf } from '../lasting.js'
@@ -333,14 +334,26 @@ export function openAsksBack(talk: Talking): AsksBack {
   const matterOf_ = (d: Decision): string => `${d.question} ${d.spoken} ${d.options.join(' ')}`
   /** To [d]'s own agent. What was read back for another, and went there, had come again at the next yes, and gone twice (2027-01-01). */
   const isToIts = (stands: NonNullable<Exchange['stands']>, d: Decision): boolean => { const to = stands.second?.agents ?? (stands.offer ? [stands.offer.agent] : stands.crowd?.agents); return to === undefined || to.includes(d.agent) || d.also?.some(({ agent }) => to.includes(agent)) === true }
-  const isReadBack = ({ stands }: Exchange, d: Decision): boolean => stands !== undefined && isToIts(stands, d) && (stands !== undefined && (stands.asks === d.id || stands.put?.of === d.id || stands.offer?.decision === d.id) && (stands.second ?? stands.offer ?? stands.crowd) !== undefined || (stands?.put?.of === d.id && stands.put.how !== 'view'))
+  const isReadBack = ({ stands }: Exchange, d: Decision): boolean => stands !== undefined && isToIts(stands, d) && ((stands.asks === d.id || stands.put?.of === d.id || stands.offer?.decision === d.id) && (stands.second ?? stands.offer ?? stands.crowd) !== undefined || (stands.put?.of === d.id && stands.put.how !== 'view'))
+  /** Where [d] was first put to them: what they said before that is none of it, and neither is what it was put behind. An order for another agent, minutes before, had counted as a limit (2027-01-01). */
+  const askedAt = (d: Decision): number => {
+    const at = talk.past.findIndex(({ stands, table }) => table === d.id || stands?.asks === d.id || stands?.put?.of === d.id || stands?.offer?.decision === d.id)
+    return at >= 0 ? at : talk.past.findLastIndex((one) => one.t < d.t)
+  }
   /** What they said of [d] since it was asked, the newest first, until Chief asked them for the whole of it: what they say to that is all of it. */
   const saidOf = (d: Decision): Exchange[] => {
-    const past = [...talk.past].reverse().filter((one) => talk.now() - Date.parse(one.t) <= TABLE_MS), whole = plain(askWhatSaid(talk.nameOf(d.agent), talk.tongue).replace(/\[\w+\] ?/gu, '')), at = past.findIndex((one) => plain(one.said.replace(/\[\w+\] ?/gu, '')) === whole)
+    const at_ = askedAt(d), past = talk.past.slice(at_ >= 0 && isReadBack(talk.past[at_]!, d) ? at_ : at_ + 1).reverse().filter((one) => talk.now() - Date.parse(one.t) <= TABLE_MS), whole = plain(askWhatSaid(talk.nameOf(d.agent), talk.tongue).replace(/\[\w+\] ?/gu, '')), at = past.findIndex((one) => plain(one.said.replace(/\[\w+\] ?/gu, '')) === whole)
     return at < 0 ? past : past.slice(0, at)
   }
+  /** "Tell the one with the food to use the short title.": for whomever that is, it is not for the one that asks. "Tell them to keep Dana's" is. */
+  const isToAnother = (heard: string, d: Decision): boolean => {
+    const own = plain(heard).replace(/^(?:(?:please|and|but|then|ok|okay|yes|no|so|rồi|và) )+/u, ''), named = mentioned(talk.reader.agents(), heard).filter(({ score }) => score >= NAMED)
+    // "Only the ones Lamp wrote." names one, and tells it nothing. "Lamp, use only the first two." is said to it.
+    const isTold = isPassedOn(own) || named.some((one) => own.startsWith(`${plain(one.heard)} `) && !own.startsWith(`${plain(one.heard)} s `))
+    return isTold && (named.length ? !named.some(({ agent }) => agent.id === d.agent) : !/^(?:tell|ask|have|let|bảo|nói|nhắn|kêu) (?:it|them|him|her|that one|nó|tụi nó|họ)(?= |$)/u.test(own))
+  }
   /** Whether [one] changes how [d] is to be. An order that went to another is none of it. */
-  const changes = (one: Exchange, d: Decision, before: Exchange | undefined): boolean => one.heard !== '' && !one.sent?.some(({ ok }) => ok) && narrows(one.heard, matterOf_(d), before !== undefined && isReadBack(before, d))
+  const changes = (one: Exchange, d: Decision, before: Exchange | undefined): boolean => one.heard !== '' && !one.sent?.some(({ ok }) => ok) && !isToAnother(one.heard, d) && narrows(one.heard, matterOf_(d), before !== undefined && isReadBack(before, d))
   const heldOf: AsksBack['heldOf'] = (d) => {
     const all = saidOf(d)
     for (const [at, one] of all.entries()) {
