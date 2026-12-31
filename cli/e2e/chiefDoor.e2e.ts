@@ -80,8 +80,8 @@ describe.skipIf(!REAL_CLAUDE)('The model of the talk is not ours', () => {
 
   it('it is slow, and is writing by the fourth second: they hear its answer, and nothing before it', async () => {
     failure()
-    // Its first words are there at once then, and the sentence is whole a second later.
-    world.relay.pace = { firstMs: 3_300, lettersMs: 1_200 }
+    // Its first words are there at once then, and the sentence is whole, and read, within the second and a half that it is waited for.
+    world.relay.pace = { firstMs: 3_300, lettersMs: 600 }
     try {
       const { heard, ms, n } = await ask()
       console.log(`DOOR slow: “${heard}” after ${(ms / 1_000).toFixed(1)} s`)
@@ -91,10 +91,10 @@ describe.skipIf(!REAL_CLAUDE)('The model of the talk is not ours', () => {
 
   it('it breaks off behind a whole sentence: they hear that one, and nothing of it twice', async () => {
     failure()
-    world.relay.elsewhere = { says: '<say>Theirs has it. The number of', then: 'breaks' }
+    world.relay.elsewhere = { says: '<say>Theirs counted them. The number of', then: 'breaks' }
     const { heard } = await ask()
     console.log(`DOOR behind a sentence: “${heard}”`)
-    expect(heard).toBe('Theirs has it.')
+    expect(heard).toBe('Theirs counted them.')
   }, 60_000)
 
   it('they stop it while it is waited for: nothing is said to that, and the other is not taken for gone', async () => {
