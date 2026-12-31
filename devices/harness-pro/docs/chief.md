@@ -53,7 +53,7 @@ a model that is paid for by the word are given what Think has made of it. The sm
 words were for Chief, whether they are through, and how a second reader takes an answer. Qwen4 checks beside Ideas whether one is so. Where the key file's relay is not used, all
 three run on Qwen4. And where DeepSeek has no first word for Talk within 5 s, refuses, or breaks off or falls silent for 5 s in its first
 sentence, Qwen4 answers that very request and the next ones for a minute (`brain/door.ts`): the person hears nothing of it. Where no word is
-there after 1 s Qwen4 is asked beside it, for that request alone: what has its first sentence first is given on, and the other is stopped. Without a word by then twice in a row, it is away for that minute too. The small
+there after 1.3 s Qwen4 counts beside it, for that request alone: what has its first sentence first is given on. Qwen4 is given each request of Talk as it is made, and is stopped behind its own first sentence: asked only then it had the whole talk to read, up to 34,000 tokens, and was there after 2 to 3.8 s more (8 of 60 answers, 2026-12-31). DeepSeek that is only slower is let on to its first word; without one in its 5 s twice in a row, it is away for that minute too. The small
 questions have the same second one by the same rule (`brain/away.ts`). It judges a little worse: where something goes to an agent by its word, it counts only where it is sure, and else they
 are asked. And where neither can say in time that an order is what they want, the order is not lost: the whole of it is read back at once ("Should I ask Docs to draft a sign?"), and their yes sends it; two orders in one
 breath, or one too long to be heard whole, they are asked to say again. That is only
@@ -187,7 +187,7 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    (`brain/deliver.ts`). And a yes, of whatever it is, sends only what the question itself said: what would go
    stands in it word for word but for its frame, else it is asked with that in it. Where what they had said before that yes held something back which
    the question lacks ("All except the Saturday people"), nothing goes, and they are asked for the whole. Where the words say nothing of it ("Let them go?" "Yes.") the model of the talk is asked for one word, only of what would
-   be sent now (`brain/effect.ts`): it can stop it and send nothing, and with no answer within 2 s it is read back. One slower than 0.7 s is asked for once more, as are the other checks of an order and that of an answer (`claims.ts`), and an
+   be sent now (`brain/effect.ts`): it can stop it and send nothing, and with no answer within 2 s it is read back. One slower than 0.7 s is asked for once more, as are the other checks of an order and that of an answer (`claims.ts`, which has 1.5 s more where nobody had said it within 2.5), and an
    order whose every word shows that it can be undone ("skip them", "use the short title") waits for none (`isUndone`). Where the model
    calls an order while it is not known yet that they were through, both questions, what the agent needs of the rest (`brain/needed.ts`), whether the message is what they want now
    (`brain/fits.ts`), whether they want it sent now (`brain/settled.ts`) and whether it is open whom they mean (`brain/which.ts`) are asked at once, for four orders at
@@ -1037,7 +1037,7 @@ Chief to devices:
   rare one for more than a common one; a new one before an old one; words that stand near to one another; an answer before what was told
   in passing, however much of that has come since. Before all of them, of "my printer", come three where an agent writes "your printer".
   Of a long one stand its beginning, which says what it came to, and the place where their words are. None to small talk, and to how a project stands that the page has. Where they only ask on
-  ("Why?", "And how?", "is it done yet?") it is of what Chief has just said: the words of its last sentence are looked for.
+  ("Why?", "And how?", "is it done yet?") it is of what Chief has just said: the words of its last sentence are looked for. Asked why, what was written for it or against it is the answer, also where nobody called it the reason.
   Where the model says that none of it tells what they ask, code looks once more while they hear that it takes a moment: at any day, and in the twelve newest messages of the
   agents that they or Chief just spoke of, two at most. The model answers from what is new in that, 4,000 letters of it at most, and may look itself with other words. Not where they only asked on in
   English, as the words are known there: with nothing new its first answer is said at once. A look of its own is a call to it more, and all of it took 1.6 to 5.4 s in four of four, of which the

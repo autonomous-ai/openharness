@@ -192,6 +192,14 @@ describe('in a talk', () => {
     expect(given.lastIndexOf('They said: "how did my export go?"')).toBeGreaterThan(given.lastIndexOf('940 of the 975'))
   })
 
+  // "Mail only gave the price; it hasn't said why.", of a plan that Mail had called more than they need (2026-12-31).
+  it.each([['Why not the bigger plan for the letters?', true], ['How come the bigger plan is not taken?', true], ['Sao không lấy the bigger plan?', true], ['Take the bigger plan, có sao không?', false], ['What does the bigger plan cost?', false]])('what speaks for it is the reason, also where nobody calls it one: "%s"', async (heard, is) => {
+    ago(1, site, 'agent', 'The bigger plan for the letters is $49 a month; the free one is enough for now.')
+    const given = await says(heard)
+    expect(given).toContain(FOUND)
+    expect(given.includes('nobody calls it the reason')).toBe(is)
+  })
+
   it('also where they ask Chief whether it did it', async () => {
     ago(1, site, 'agent', 'The page is updated, with the three pictures.')
     expect(await says('did you update the page with the pictures?')).toContain('with the three pictures')
