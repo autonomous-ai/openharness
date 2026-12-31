@@ -17,7 +17,7 @@ const SHOWN = 10
 const EVERYWHERE = 0.2
 
 export interface Said { agent: string; message: ChiefMessage }
-interface Kept extends Said { at: number; words: Set<string> }
+interface Kept extends Said { at: number; words: Set<string>; /** It was heard as the so-manieth. */ nth: number }
 
 const COMMON = new Set(('about after again agent already also another because been before being both could does done each else ever every first from have here into just like made make many more most much need '
   + 'next none only other over please ready same should some still such take than that them then there these they thing this those through today want well were what when where which while will with would your').split(' '))
@@ -30,23 +30,27 @@ function words(text: string): Set<string> {
 export interface Memory {
   hear(agent: string, messages: ChiefMessage[]): void
   forget(agent: string): void
-  /** Those that could settle [answers], the likeliest first, without the ones of [agent] that a look was [shown]. */
-  about(answers: Answer[], agent: string, shown: Set<number>, now: number): Said[]
+  /** How many were heard by now. */
+  heard(): number
+  /** Those that could settle [answers], the likeliest first, without the ones of [agent] that a look was [shown], and with what the person said to an agent right
+   *  behind such words of its: "yes, go ahead" shares none with what it is of. [after]: only where one of the two was heard past that many. */
+  about(answers: Array<Pick<Answer, 'bring' | 'asks' | 'question' | 'options'>>, agent: string, shown: Set<number>, now: number, after?: number): Said[]
 }
 
 export function openMemory(): Memory {
-  let kept: Kept[] = []
+  let kept: Kept[] = [], nth = 0
   return {
     hear(agent, messages) {
       for (const message of messages) {
         // What an agent did step by step answers nothing; what was said to it by a program does not either.
         if (message.from !== 'person' && message.from !== 'agent') continue
-        kept.push({ agent, message, at: Date.parse(message.at), words: words(message.text) })
+        kept.push({ agent, message, at: Date.parse(message.at), words: words(message.text), nth: ++nth })
       }
       if (kept.length > MOST * 1.2) kept = kept.sort((a, b) => a.at - b.at).slice(-MOST)
     },
     forget(agent) { kept = kept.filter((k) => k.agent !== agent) },
-    about(answers, agent, shown, now) {
+    heard: () => nth,
+    about(answers, agent, shown, now, after = 0) {
       const wanted = words(answers.filter((a) => a.bring).map((a) => `${a.asks} ${a.question} ${a.options.join(' ')}`).join(' '))
       const recent = kept.filter((k) => now - k.at < DAY_MS)
       const often = new Map([...wanted].map((w) => [w, recent.reduce((n, k) => n + Number(k.words.has(w)), 0)]))
@@ -62,13 +66,17 @@ export function openMemory(): Memory {
         // The rarer a word, the more it says; the person's own say more than an agent's.
         const score = shared.reduce((sum, w) => sum + Math.log(1 + recent.length / often.get(w)!), 0) * (k.message.from === 'person' ? 1.5 : 1)
         return { k, score, shared: shared.length }
-      }).filter((one) => one.shared >= 2).sort((a, b) => b.score - a.score).slice(0, SHOWN).map(({ k }) => ({ agent: k.agent, message: k.message }))
+      }).filter((one) => one.shared >= 2).map((one) => {
+        const next = one.k.message.from === 'agent' ? recent.reduce<Kept | undefined>((first, k) => (k.agent === one.k.agent && k.message.n > one.k.message.n && k.message.n < (first?.message.n ?? Infinity) ? k : first), undefined) : undefined
+        return { ...one, all: [one.k, ...(next?.message.from === 'person' ? [next] : [])] }
+      }).filter(({ all }) => all.some((k) => k.nth > after)).sort((a, b) => b.score - a.score).slice(0, SHOWN)
+        .flatMap(({ all }) => all).filter((k, i, all) => all.findIndex((one) => one.agent === k.agent && one.message.n === k.message.n) === i).map((k) => ({ agent: k.agent, message: k.message }))
     },
   }
 }
 
 /** The question, with all there is to answer it from; undefined with nothing that could cover the choice. */
-export function checkText({ name, choice, open, answered = [], said, names }: { name: string; choice: Answer; open: Decision[]; /** What they answered a moment ago. */ answered?: Decision[]; said: Said[]; names: Map<string, string> }): string | undefined {
+export function checkText({ name, choice, open, answered = [], said, names }: { name: string; choice: Pick<Answer, 'question' | 'options' | 'spoken'>; open: Decision[]; /** What they answered a moment ago. */ answered?: Decision[]; said: Said[]; names: Map<string, string> }): string | undefined {
   if (!open.length && !answered.length && !said.length) return undefined
   const called = (id: string) => names.get(id) ?? 'an agent that is gone'
   return [
