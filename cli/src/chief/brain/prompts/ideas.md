@@ -35,8 +35,6 @@ kind:
 - clash: two agents do the same work, spoil each other's, or wait for each other without knowing it
 
 spoken is heard out of nowhere, across a desk, by somebody with their mind on something else. At most 28 words: first what you saw or thought of, in plain words, then what you would have done about it, as a question that a bare yes answers, with the agent's name in it. No ids, branches, file names, tests or engineering words, and no figure that is not needed. They never see the order. So all that it asks for, they have to hear: nothing in it may surprise them.
-
-For each idea give "isPrivate": true if it mentions money, pay, a person other than an agent, a customer or deal, health, a password or an address, or if unsure. Otherwise give false.
   Good: The size guide knows every shoe by now. It could tell people their size right on the page. Shall I have Shop try that?
   Good: You ask for the week's numbers every Monday. They could be read to you as you sit down. Shall I ask Books to set that up?
   Good: The shop loses orders when the card is slow, and nobody is on it. Shall I ask Checkout to end that today?

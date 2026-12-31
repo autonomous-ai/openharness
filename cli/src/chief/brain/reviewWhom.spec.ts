@@ -45,7 +45,7 @@ describe('a judge that is wrong as it can be', () => {
   /** A moment after Chief's last word is out. */
   const named = async (text: string, loud?: number): Promise<string> => { talk.line({ said: { id: devices.clips.at(-1)!.id, ok: true } }); ahead += 1_000; return say(text, loud) }
   const puts = async (): Promise<void> => {
-    beta = decisions.add({ isPrivate: false,
+    beta = decisions.add({
       kind: 'other', agent: site.id, message: reader.write(site, 'agent', 'The beta is ready. Should I open it?').n, question: 'Open the beta to the testers?', options: ['Yes, open it', 'No, wait'],
       facts: [], spoken: 'The beta is ready. Open it to the testers tonight?', pick: 0, why: 'It is green.', topic: 'Open the beta', yes: 0, no: 1,
     })

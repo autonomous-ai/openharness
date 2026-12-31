@@ -20,7 +20,7 @@ const pageOf = (lines: Record<string, Array<[string, number]>>): string => Objec
 const left = (project: string, text: string, minutes: number): Left => ({ at: ago(minutes), project, text })
 const waits = (agent: string, topic: string | undefined, minutes: number, more: Partial<Decision> = {}): Decision => ({ id: `d-${agent}`, agent, t: ago(minutes), question: 'Which one?', options: ['Yes', 'No'], ...(topic && { topic }), ...more } as Decision)
 const asked = (more: Partial<StretchAsked> = {}): StretchAsked => ({
-  stretch: stretchIn('Anything in the last hour?', NOW)!, page: '', left: [], open: [], nameOf: (id) => id, isCovered: () => false, topicOf: ({ topic }) => topic, before: [], behind: { agents: 0, starting: false }, now: NOW, ...more,
+  stretch: stretchIn('Anything in the last hour?', NOW)!, page: '', left: [], open: [], nameOf: (id) => id, topicOf: ({ topic }) => topic, before: [], behind: { agents: 0, starting: false }, now: NOW, ...more,
 })
 const say = (more: Partial<StretchAsked> = {}): string | undefined => stretchSaid(asked(more))?.text
 
@@ -213,10 +213,8 @@ describe('what is told of it', () => {
     expect(say({ page: pageOf({ Docs: [['The guide is finished', 5]] }), before: [{ t: ago(2), heard: 'How is Docs going?', said: 'The guide is all finished now.' }] })).toBe('Nothing new in the last hour.')
   })
 
-  it('says whose it is and not what, where somebody else may hear it or it has no name', () => {
-    expect(say({ open: [waits('Shop', 'Phone prices', 40)], isCovered: () => true })).toBe('Shop waits for you.')
+  it('says whose it is where it has no name', () => {
     expect(say({ open: [waits('Shop', undefined, 40)] })).toBe('Shop waits for you.')
-    expect(stretchLines(asked({ open: [waits('Shop', 'Phone prices', 40)], isCovered: () => true })).join()).not.toMatch(/price|which one/i)
   })
 
   it('is left to the model, with the same lines, where one of the first has no words for the ear', () => {

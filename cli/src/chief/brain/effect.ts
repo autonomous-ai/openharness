@@ -8,7 +8,7 @@
 import type { Decision } from '../types.js'
 import { isUndone, whoIn } from './lasting.js'
 import { has, plain } from './heard.js'
-import { hasMoney } from './private.js'
+import { asDigits } from './sound.js'
 import { prompt } from './prompts.js'
 import { redact } from '../listen/redact.js'
 import { chancesOf, type LookAccess, oddsOf, twice } from './reason.js'
@@ -61,6 +61,20 @@ const isDraft = async (going: Going, access: LookAccess, signal: AbortSignal): P
 const SURE = 0.85
 /** How much of an agent's message is read: its question stands at the end of it. */
 const WROTE = 1_500
+/** A sum of money. A count or a time is none. */
+const MONEY = /[\p{Sc}₫]\s*\d|\d[\d.,]*\s*(?:[\p{Sc}₫]|(?:usd|vnd|eur|gbp|đồng|dong|đ|dollars?|euros?|pounds?|cents?|triệu|tỷ|nghìn|ngàn|k)\b)|\b(?:usd|vnd|eur|gbp)\s*\d/iu
+// Only the last number before the unit matters: "twenty-five pounds", "bốn trăm nghìn", "ba chục đô".
+const SPOKEN_SUM = /(?:^| )(\p{L}+)(?: (?:hundred|trăm|chục))? (?:thousand|million|billion|trillion|usd|vnd|eur|gbp|dollars?|euros?|pounds?|cents?|đồng|đô|triệu|nghìn|ngàn|tỷ|tỉ)(?= |$)/gu
+const NUMBER_WORD = /^(?:a|an|zero|hundred|thousand|million|billion|không|một|mốt|hai|ba|bốn|tư|năm|lăm|sáu|bảy|tám|chín|mười|mươi|trăm|chục|nghìn|ngàn|triệu|tỷ|tỉ)$/u
+/** [isCount]: no word beside it is of spending, so a bare "thousand" may be a count. An explicit currency still wins. */
+function hasMoney(words: string, isCount: boolean): boolean {
+  if (MONEY.test(words)) return true
+  for (const [sum, word] of plain(words).matchAll(SPOKEN_SUM)) {
+    if (isCount && / (?:thousand|million|billion|trillion|triệu|nghìn|ngàn|tỷ|tỉ)$/u.test(sum)) continue
+    if (NUMBER_WORD.test(word) || asDigits(word) !== word) return true
+  }
+  return false
+}
 // Raising a spending cap weakens a protection even if no money changes hands yet.
 const RAISES_LIMIT = has('(?:raise|increase|lift) (?:the |our |my |your )?(?:\\S+ ){0,3}limit|(?:nâng|tăng) (?:hạn mức|giới hạn|trần)')
 const SPENDING = has('spending|credit|payment|budget|chi tiêu|thanh toán|tín dụng')

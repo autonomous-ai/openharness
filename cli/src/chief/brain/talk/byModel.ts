@@ -366,8 +366,8 @@ export function openByModel(talk: Talking): ByModel {
     const begins = (written: Written): void => {
       const { soFar, besideTool } = written
       // Beside a tool, or with a decision before them, also one they have not heard yet, it may say what its tool then refuses: those are heard whole first.
-      // While it is quiet it is read to its end first: a part of it may not be for aloud.
-      if (turn.hush !== undefined || talk.isQuiet() || (!turn.isPlain && !isQuestion(heard) && mayNotBeAlone(heard)) || pastQuestion || namesPast(heard) || talk.brief.journal().length || turn.spoken || turn.words || besideTool || (((asked && !turn.isPlain) || turn.stands.reads?.length || acting || maybe || turn.isRefused) && !did()) || (turn.sent.length > 0 && !turn.left)) return
+      // While it is quiet it is read to its end first: what it offers behind it is left out.
+      if (turn.hush !== undefined || talk.isQuiet() || (!turn.isPlain && !isQuestion(heard) && mayNotBeAlone(heard)) || pastQuestion || namesPast(heard) || talk.brief.journal().length || turn.spoken || turn.words || besideTool || (((asked && !turn.isPlain) || acting || maybe || turn.isRefused) && !did()) || (turn.sent.length > 0 && !turn.left)) return
       const first = wholeSoFar(soFar).map((one) => withoutAnswer(talk.feelings.words(one))).find((one) => /\p{L}/u.test(one) && !isAnswerAlone(one) && !asksForHands(one) && !isBareNoted(one) && !promisesReminder(one, ofReminding) && readOf(one).isSo !== false)
       if (!first || !mayBegin(first)) return
       const its = readOf(first)
@@ -750,11 +750,6 @@ export function openByModel(talk: Talking): ByModel {
     if (put) {
       reply.text = reply.text.replace(questionsIn(reply.text), '').trim() || reply.text
       code.push(put.option === undefined ? 'its view is none of the options that code can tell: what a "do that" is to, only the model can say' : `its view is "${asked!.options[put.option]}": a "do that" now means this`)
-    }
-    // Only readPrivate can read a covered offer. A refusal or an order can skip the near check below.
-    if (turn.stands.reads && !turn.spoken && reply.text && talk.openOf(turn.stands.reads).some(d =>
-      talk.covered(d) && shares(reply.text, `${d.topic ?? ''} ${d.question} ${d.spoken}`))) {
-      return await talk.leave(turn, { as: 'nothing', why: 'the answer repeats a private question that was only offered: it stays covered' })
     }
     // The model never puts a decision in its own words: one that its answer comes near is put whole, by code, and is before them
     // from then on. "Can you add it tonight?" had told them nothing of what for. A question of theirs is answered, and never met

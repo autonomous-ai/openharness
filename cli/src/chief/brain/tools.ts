@@ -231,7 +231,6 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
         options: { type: 'array', items: { type: 'string' }, description: '2 to 4 answers, each a few words the agent can act on.' },
         facts: { type: 'array', items: { type: 'string' }, description: 'Up to 5 facts from the messages that bear on the choice.' },
         spoken: { type: 'string', description: 'What the person hears: which work, the choice, the one fact that decides it. Under 180 letters, a question, never your own view.' },
-        isPrivate: { type: 'boolean', description: 'True for money, pay, names of people, customers or deals, health, passwords, addresses, or when unsure.' },
         pick: { type: 'integer', description: 'The option you would choose: 0 for the first.' },
         why: { type: 'string', description: 'Why, in one sentence. Kept from the person unless they ask.' },
         also: { type: 'array', items: { type: 'object', properties: { agent: { type: 'string' }, message: { type: 'integer' } }, required: ['agent', 'message'] }, description: 'The other agent it lies between, or that the same answer settles it for, with its own message about this choice.' },

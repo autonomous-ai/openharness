@@ -55,7 +55,7 @@ describe('what they hear', () => {
   })
   afterEach(async () => { await talk.close(); decisions.stop(); vi.useRealTimers() })
   const opens = async (): Promise<string | undefined> => { await vi.advanceTimersByTimeAsync(25_000); return devices.clips.at(-1)?.text }
-  const waits = (): void => { decisions.add({ kind: 'design', agent: shop.id, message: 1, question: VI.question, options: ['Đổi', 'Giữ'], facts: [], spoken: VI.question, pick: 0, why: 'x', yes: 0, topic: VI.topic, isPrivate: false }) }
+  const waits = (): void => { decisions.add({ kind: 'design', agent: shop.id, message: 1, question: VI.question, options: ['Đổi', 'Giữ'], facts: [], spoken: VI.question, pick: 0, why: 'x', yes: 0, topic: VI.topic }) }
   it('is whose question it is as long as nobody has said it in theirs, and nobody waits for that', async () => {
     waits()
     expect(await opens()).toMatch(/Shop has a question for you\. Want to hear it\?$/)

@@ -43,7 +43,6 @@ import { openTalk, TALK_HOLDS, type Talk } from './talk.js'
 import { readsAs } from './reads.js'
 import { bears } from './borne.js'
 import { unclaimed } from './claims.js'
-import { mayBeAloud } from './aloud.js'
 import { isDone } from './done.js'
 import { endsOf } from './gone.js'
 import { isQuietOver } from './quietOver.js'
@@ -107,7 +106,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   /** What the talk asks for one word: whom words were for, whether they are through, what they answer, whether what Chief says is so, whether a message is what they want an agent to get, what cannot be taken back. On a model of theirs it is that one. */
   const word = model.minds?.word ? { ...model, ...model.minds.word, instead: { baseUrl: model.baseUrl, model: model.model, away: openAway({ gone: () => log('reason: the model of the small questions does not answer: ours does for a minute') }) } } : accessFor('talk')
   const lasts = lastsBy(word, () => reader.agents().map(({ name }) => name))
-  const theirs = openInTheirs(decisions, { ask: (of, tongue, signal) => writeTheirs(of, tongue, accessFor('think'), signal), tongue: () => talk?.tongue() ?? 'en', isCovered: (d) => !talk || talk.covered(d) })
+  const theirs = openInTheirs(decisions, { ask: (of, tongue, signal) => writeTheirs(of, tongue, accessFor('think'), signal), tongue: () => talk?.tongue() })
   const delivery = openDelivery({ reader, decisions: theirs.decisions, asWritten: theirs.asWritten, devices, trace: inTalk, lasts, fits: (written, signal) => fitOf(written, word, signal), isOpen: (picked, signal) => isOpenWhich(picked, word, signal), needs: needsBy(word, log), picks: picksBy(word) })
   let think: { think: Think; session: Session; past: Past; trainer?: Trainer; ideas: IdeaMind } | undefined
   /** When they last asked for an idea and there was none, on whichever computer: for the Chief that thinks after this one, too. */
@@ -126,7 +125,6 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     talk.isNew(version, () => { try { atomicWriteFile(saidIn, version, 'cache') } catch (error) { log(`the version was not kept (${errorKind(error)})`) } })
   }
   const untold = whenAsked(took)
-  const isWork = (words: string[], signal: AbortSignal): Promise<boolean> => mayBeAloud(words, word, signal)
   const tools = await openTools({ reader, decisions, notes, talk: { delivery, turn: () => talk?.turn() }, log, trace: inTalk })
   const door = await openTalkDoor(model, { isPlain: () => talk?.turn()?.isPlain === true, writes: () => { const turn = talk?.turn(); if (turn) turn.isWriting = true }, heard: heardOf('talk'), log })
   const ideasDoor = await openMindDoor(model, 'ideas', log, heardOf('ideas')), thinkDoor = await openMindDoor(model, 'think', log, heardOf('think'))
@@ -157,7 +155,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
       think = {
         session: own,
         think: openThink({
-          folder, reader, decisions, notes, session: own, ask: asking(accessFor('think')), isWork, log, trace, from,
+          folder, reader, decisions, notes, session: own, ask: asking(accessFor('think')), log, trace, from,
           recall: (d, all, signal) => pickBeside(d, [...decisions.past(), ...all], accessFor('think'), { signal }),
           own: model.decide && openOwn(model.decide),
           proposes: (asked, signal) => proposes(asked, model, signal),
@@ -199,7 +197,6 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     isTheirs: model.minds?.talk?.isTheirs === true,
     isUrgent: (d) => isUrgent(d, (id) => reader.agent(id), Date.now()),
     behind: () => think?.think.behind() ?? { agents: 0, starting: isMine !== false },
-    ordinary: asking(accessFor('think')).ordinary,
     report: (asked) => reason({ ...asked, ...REPORT_TOKENS, access: accessFor('talk'), timeoutMs: SENTENCE_MS, first: true }),
     standing: (asked) => reason({ ...asked, ...ASKED_TOKENS, access: accessFor('talk'), timeoutMs: READS_MS, first: true }),
     isOut: reach.isOut,
@@ -210,7 +207,6 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     aside: (asked, signal) => whose(asked, word, signal),
     reads: (asked, signal) => readsAs(asked, word, signal),
     bears: (asked, signal) => bears(asked, accessFor('talk'), signal),
-    isWork,
     isDone: (asked, signal) => isDone(asked, word, signal),
     ends: (asked, signal) => endsOf(asked, word, signal),
     isQuietOver: (said, signal) => isQuietOver(said, word, signal),
@@ -238,7 +234,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   let shown: string | undefined, picking: NodeJS.Timeout | undefined
   /** Sent again when a row came, went or moved, or Chief's choice for one or the mode is another; and with why each stands there, for whoever watches. */
   show = () => {
-    const mode = modes.get(), open = decisions.open(), all = rowsOf(decisions.rows(), reader, Date.now(), mode, talk.mayBeHeard(), talk.covered), rows = all.map(({ why: _, ...row }) => ({ ...row, options: decisions.get(row.id)?.options.map(bareOption) })), now = `${mode} ${JSON.stringify(rows)}`
+    const mode = modes.get(), open = decisions.open(), all = rowsOf(decisions.rows(), reader, Date.now(), mode), rows = all.map(({ why: _, ...row }) => ({ ...row, options: decisions.get(row.id)?.options.map(bareOption) })), now = `${mode} ${JSON.stringify(rows)}`
     // The look's pick is Chief's after a while, with nobody writing anything.
     const soon = Math.min(...open.map((d) => pickedIn(d, Date.now())).filter((ms) => ms > 0))
     clearTimeout(picking)

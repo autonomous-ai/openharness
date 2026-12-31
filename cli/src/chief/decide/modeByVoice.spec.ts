@@ -42,7 +42,7 @@ const people = async (): Promise<void> => {
 }
 const touches = (): void => { talk.line({ over: 'silence' }); clock += 10 * 60_000; judged = []; talk.line({ touch: 'talk' }) }
 const asks = async (): Promise<void> => {
-  const d = decisions.add({ kind: 'other', agent: site.id, message: reader.write(site, 'agent', 'Open it tonight?').n, question: 'Open it tonight?', options: ['Yes, open it', 'No, keep it closed'], facts: [], spoken: 'Open it tonight?', pick: 0, why: '', isPrivate: false, yes: 0, no: 1 })
+  const d = decisions.add({ kind: 'other', agent: site.id, message: reader.write(site, 'agent', 'Open it tonight?').n, question: 'Open it tonight?', options: ['Yes, open it', 'No, keep it closed'], facts: [], spoken: 'Open it tonight?', pick: 0, why: '', yes: 0, no: 1 })
   const from = devices.clips.length
   talk.line({ touch: 'next', decision: d.id })
   await devices.until(() => devices.clips.length > from)

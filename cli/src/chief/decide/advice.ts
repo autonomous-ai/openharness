@@ -11,7 +11,7 @@ import type { Decision, Mode } from '../types.js'
 
 /** With nothing from their own model or from recalling by then, the look's pick is Chief's. */
 const PICKED_MS = 20_000
-const ROW_LETTERS = 40
+const ROW_LETTERS = 56
 /** So much is heard behind a question, and so much of a reason: a longer one is for when they ask. */
 export const MOST_WORDS = 8
 const  REASON = { words: 6, letters: 45 }

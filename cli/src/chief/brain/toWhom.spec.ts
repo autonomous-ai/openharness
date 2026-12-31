@@ -222,7 +222,7 @@ describe('in a talk', () => {
   /** What is theirs, and the judge knows it. */
   const theirs = async (text: string, loud?: number): Promise<string> => { const was = odds; odds = 5; const said = await say(text, loud); odds = was; return said }
   const puts = async (): Promise<void> => {
-    beta = decisions.add({ isPrivate: false,
+    beta = decisions.add({
       kind: 'other', agent: site.id, message: reader.write(site, 'agent', 'The beta is ready. Should I open it?').n, question: 'Open the beta to the testers?', options: ['Yes, open it', 'No, wait'],
       facts: [], spoken: 'The beta is ready. Open it to the testers tonight?', pick: 0, why: 'It is green.', topic: 'Open the beta', yes: 0, no: 1,
     })

@@ -42,7 +42,7 @@ beforeEach(async () => {
     close: async () => {},
   }
   talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, whom: async () => odds })
-  note = decisions.add({ isPrivate: false,
+  note = decisions.add({
     kind: 'other', agent: van.id, message: reader.write(van, 'agent', 'The gate is stuck, and the painters come at nine. I can paste them a note. Should I?').n, question: 'Paste the painters a note about the gate?', options: ["I'll paste it to the painters", 'No, leave it'],
     facts: ['They come at nine'], spoken: 'The gate is stuck, and the painters come at nine. Paste them a note about it?', pick: 0, why: 'They would stand outside.', topic: 'Gate note', yes: 0, no: 1,
   })

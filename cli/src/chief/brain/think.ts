@@ -19,7 +19,7 @@ import { bring, join, openFor, settles, type Seen } from './bring.js'
 import { openBetter, type OwnAsk, type Proposes, type Recall } from './better.js'
 import { alike, isBreach, isIdea, isOpen } from './check.js'
 import type { Decisions, NewDecision } from './decisions.js'
-import { describe, flat, LEFT_OUT, shown, today, tokens, withoutOrders } from './describe.js'
+import { describe, flat, LEFT_OUT, shown, today, tokens } from './describe.js'
 import { openHolds, type Holds, type Over } from './holds.js'
 import { CHECK_PROMPT, LOOK_PROMPT, LOOKS, NUMBERS, STILL_PROMPT, UNLIKE_PROMPT, type Answer, type Asking, type Run } from './look.js'
 import { openLookBook, type KeptLook } from './lookBook.js'
@@ -132,7 +132,6 @@ export interface ThinkOptions {
   session: Session
   /** What it asks the model itself. */
   ask: Asking
-  isWork?: (words: string[], signal: AbortSignal) => Promise<boolean>
   log: Log
   /** Chief's pick for a decision that is open, with the person's own past calls beside it (recall.ts), and that of the model of their own (own.ts).
    *  Without them the look's pick stands. */
@@ -289,7 +288,7 @@ const rank = (a: ChiefAgent) => (a.state === 'asking' ? 0 : a.state === 'failed'
 /** At a start: those that ask, then those the person wrote to last, then what is newest. */
 const firstAtStart = (a: ChiefAgent, b: ChiefAgent) => Number(b.state === 'asking') - Number(a.state === 'asking') || (Date.parse(b.personAt) || 0) - (Date.parse(a.personAt) || 0) || Date.parse(b.at) - Date.parse(a.at)
 
-export function openThink({ folder, reader, decisions, notes, session, ask, isWork, recall, own, proposes, picked, log, trace = () => '', now = Date.now, tongues, timed = true, checkWaitMs = CHECK_WAIT_MS, from: since, reached, toldChief }: ThinkOptions): Think {
+export function openThink({ folder, reader, decisions, notes, session, ask, recall, own, proposes, picked, log, trace = () => '', now = Date.now, tongues, timed = true, checkWaitMs = CHECK_WAIT_MS, from: since, reached, toldChief }: ThinkOptions): Think {
   const file = path(folder, READ_FILE)
   const news = new Map<string, News>()
   const looks = new Map<string, Looked>()
@@ -331,11 +330,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, isWo
       return decisions.add({ ...d, ...(warning && { warning }), ...(at !== undefined && at > now() && { due: new Date(at).toISOString() }) })
     },
   }
-  const desk = {
-    reader, now, decisions: opening,
-    ordinary: ask.ordinary && ((question: string) => ask.ordinary!(question, stop.signal)),
-    isWork: isWork && ((words: string[]) => isWork(words, stop.signal)),
-  }
+  const desk = { reader, now, decisions: opening }
   /** What is said of each project aloud. The replay has no use for it. */
   const passing = timed ? openPassing({ notes, ask, tongues, trace, log, signal: stop.signal, now }) : undefined
   /** For `turn`: the looks taken since it was last called. */
@@ -881,7 +876,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, isWo
     clearTimeout(late)
     if (l.over || signal.aborted) return
     l.over = true
-    const it: Seen = { agent, name: nameOf(agent), message: l.message, source: l.about && withoutOrders(l.about.text).slice(-12_000), answers: [...l.answers], numbers: [...l.numbers], again: l.why === 'again', circles: l.why === 'circle', brought: l.why === 'again' || l.why === 'circle' ? l.why : ask.by, upTo: l.upTo, known: l.known, theirs: l.theirs, tongue: l.tongue }
+    const it: Seen = { agent, name: nameOf(agent), message: l.message, answers: [...l.answers], numbers: [...l.numbers], again: l.why === 'again', circles: l.why === 'circle', brought: l.why === 'again' || l.why === 'circle' ? l.why : ask.by, upTo: l.upTo, known: l.known, theirs: l.theirs, tongue: l.tongue }
     const done = would(l).filter((a) => a.need === 'forbidden' && a.did)
     if (done.length >= AGREE) {
       const a = done[0]!
@@ -891,7 +886,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, isWo
       // A report of something already done cannot be approved. Keep it with the other outcomes.
       const d = decisions.add({
         agent: agent.id, message: l.message, kind: a.kind, question: a.did!, options: [], pick: 0, why: a.why, facts: [],
-        topic: a.topic, spoken: a.did!, warning, brought: ask.by, isPrivate: a.isPrivate !== false,
+        topic: a.topic, spoken: a.did!, warning, brought: ask.by,
         ...(l.about && { saw: sawOf(l.about, agent.conversation) }),
       })
       trace({ kind: 'decision', title: `${it.name} did what they asked it not to do`, agent: agent.id, decision: d.id, ...from(l.step) })

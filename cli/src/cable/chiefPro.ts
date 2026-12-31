@@ -726,24 +726,13 @@ export class ChiefPro {
     return this.port.send({ t: 'chief.control', op: 'volume', volume: percentOf(this.volume) })
   }
 
-  /** Only this Pro shows the topic, until the talk ends or a minute has passed. */
-  private reveal?: { id: string; timer: NodeJS.Timeout }
-  /** Others may see it, and it was not tapped: neither the topic of it is shown nor what Chief would take, which says as much. */
-  private hides(id: string, cover: string | undefined): boolean { return cover !== undefined && id !== this.reveal?.id }
-  private cover(): void {
-    if (!this.reveal) return
-    clearTimeout(this.reveal.timer)
-    this.reveal = undefined
-    void this.list()
-  }
-
   async list(): Promise<void> {
     const { rows, mode } = this.desk
     for (let at = 0; at === 0 || at < rows.length; at += ROWS_A_FRAME) {
       // Newer rows are on their way: half of these would be drawn for nothing.
       if (this.desk.rows !== rows) return
       // What it shows of each, and no more: the options are for hearing alone.
-      const items = rows.slice(at, at + ROWS_A_FRAME).map(({ id, topic, agent, icon, engine, since, urgent, pick, cover }) => ({ id, topic: this.hides(id, cover) ? cover! : topic, ...(icon && { icon }), ...(engine && { engine }), ...(since && { since }), ...(pick && !this.hides(id, cover) && { pick }), ...(urgent ? { agent: `${urgent} · ${cutToRow(agent, ROW_BYTES - Buffer.byteLength(`${urgent} · `))}`, urgent: true } : { agent }) }))
+      const items = rows.slice(at, at + ROWS_A_FRAME).map(({ id, topic, agent, icon, engine, since, urgent, pick }) => ({ id, topic, ...(icon && { icon }), ...(engine && { engine }), ...(since && { since }), ...(pick && { pick }), ...(urgent ? { agent: `${urgent} · ${cutToRow(agent, ROW_BYTES - Buffer.byteLength(`${urgent} · `))}`, urgent: true } : { agent }) }))
       await this.port.send({ t: 'chief.list', total: rows.length, at, items, ...(mode && { mode }) })
     }
   }
@@ -809,7 +798,6 @@ export class ChiefPro {
     const { talk } = this
     if (!talk) return
     this.talk = undefined
-    this.cover()
     clearTimeout(talk.still)
     this.port.log(`chief: talk over · ${talk.began} began · ${talk.turns} turns · ${by} · ${Math.round((performance.now() - talk.at) / 1_000)}s`)
     this.desk.tell({ over: by })
@@ -1330,11 +1318,6 @@ export class ChiefPro {
         }
         if (!isDecision(decision)) return
         this.goes('they').about = decision
-        this.cover()
-        if (this.desk.rows.some(row => row.id === decision && row.cover)) {
-          this.reveal = { id: decision, timer: setTimeout(() => this.cover(), 60_000) }
-          void this.list()
-        }
         this.desk.deps.soon()
         this.cut()
         this.think()

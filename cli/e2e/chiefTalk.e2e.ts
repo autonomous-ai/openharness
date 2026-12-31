@@ -126,22 +126,22 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     expect(await goesOn(it, 'Who are you?')).toMatch(/^I'm Chief\. I read along with your agents/)
   }, { isNew: true })
 
-  story('where others were heard this week: of what is private it says only whose it is, and the rest once they ask for it by its name', async (it, mind) => {
+  // Its row was one word, "Private", and they heard only whose question it was (2026-12-31).
+  story('where others were heard this week a question about somebody is on the list as itself, with what Chief would do, and is read out', async (it, mind) => {
     const pay = matter('Pay for Mina', 'Raise it this month?')
-    mind.brings.push({ when: pay.words, open: { ...pay.open, isPrivate: true } })
+    mind.brings.push({ when: pay.words, open: pay.open })
     // With nobody to tell whose words they are there is silence where others are about.
     it.relay.whom = () => 0.97
     const shop = await it.agent('shop')
     await it.plug()
     await it.says(shop, pay.words)
-    await it.pro.light(1)
+    const row = await until('what Chief would do', () => it.pro.rows.find(({ pick }) => pick) ?? null, 60_000, 50)
+    expect(row).toMatchObject({ topic: 'Pay for Mina', pick: 'Yes' })
     it.pro.touch()
-    const whose = await goesOn(it, 'What is waiting?')
-    expect(whose).toMatch(/^shop has a question for you\b/i)
-    expect(whose, 'what is private, where others may hear').not.toMatch(/Mina|pay|raise|month/i)
-    expect(await goesOn(it, 'What about Pay for Mina?')).toContain('Raise it this month?')
+    expect(await goesOn(it, 'What is waiting?')).toContain('Raise it this month?')
+    expect(it.pro.rows[0]).toMatchObject({ topic: 'Pay for Mina', pick: 'Yes' })
     expect(it.allGiven(shop)).toEqual([])
-  }, { isOfMany: true })
+  }, { isOfMany: true, mode: 'advice' })
 
   story('a goodbye ends it, in either language: Chief says one back, and the microphone stays shut', async (it, mind) => {
     await it.agent('site')

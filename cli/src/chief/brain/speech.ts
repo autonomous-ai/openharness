@@ -449,11 +449,11 @@ export function lostSaid(who: string[], isAnswer: boolean, tongue: Tongue, /** N
   return tongue === 'vi' ? `[sorry] ${isAnswer ? 'Câu trả lời' : 'Lời nhắn'} cho ${names} chưa tới nơi. Gửi lại nhé?` : `[sorry] Your ${isAnswer ? 'answer' : 'word'} to ${names} did not arrive. Send it again?`
 }
 /** Its agent took something else of theirs since: they may have said it another way, so it is not taken for granted that it is still wanted. [words]:
- *  what never got there; without them where others may hear. */
-export function stillSaid(who: string, words: string | undefined, tongue: Tongue): string {
-  const what = words === undefined ? undefined : goesOut(words, tongue).replace(/^\p{L}/u, (first) => first.toUpperCase())
-  if (tongue === 'vi') return `[sorry] ${what === undefined ? 'Lời nhắn trước' : `Lời '${what}'`} chưa tới ${who}. Vẫn gửi chứ?`
-  return `[sorry] ${what === undefined ? `Your earlier word to ${who} never arrived.` : `'${what}' never reached ${who}.`} Still send it?`
+ *  what never got there. */
+export function stillSaid(who: string, words: string, tongue: Tongue): string {
+  const what = goesOut(words, tongue).replace(/^\p{L}/u, (first) => first.toUpperCase())
+  if (tongue === 'vi') return `[sorry] Lời '${what}' chưa tới ${who}. Vẫn gửi chứ?`
+  return `[sorry] '${what}' never reached ${who}. Still send it?`
 }
 /** Leave to run a command, which nothing said can give: who asks for it and on which computer (as said after "On your", names.ts `yourComputer`; none for
  *  one it no longer knows), one after the other, and nothing asked, nor the command (part 8). */
@@ -502,8 +502,6 @@ export const asksSaid = (who: string, question: string, tongue: Tongue): string 
 /** The model would tell [who] something, and handed over nothing that a yes could be to. */
 /** They want to hear a question of [who], and none is on the list. */
 export const noQuestionSaid = (who: string | undefined, tongue: Tongue): string => tongue === 'vi' ? `[calm] Chưa có câu hỏi nào${who ? ` của ${who}` : ''} đang chờ.` : `[calm] I have no open question${who ? ` from ${who}` : ''}.`
-/** They chose before they had heard between what. */
-export const optionsFirst = (n: number, tongue: Tongue): string => (tongue === 'vi' ? `[curious] Nghe ${n === 2 ? 'hai' : 'các'} lựa chọn trước nhé?` : `[curious] Want to hear the ${n === 2 ? 'two ' : ''}options first?`)
 export const whatSaid = (who: string, tongue: Tongue): string => tongue === 'vi' ? `[curious] Nhắn gì cho ${who}?` : `[curious] What should I tell ${who}?`
 export const ORDERS = /^(?:add|allow|ask|begin|book|bring|build|buy|cancel|change|check|clean|clear|close|continue|copy|cut|delay|delete|deploy|do|double|drop|empty|finish|fix|get|give|go|hold|keep|leave|let|look|make|merge|move|open|order|pause|pay|pick|play|post|publish|pull|push|put|raise|release|remove|rename|replace|restart|run|save|send|set|share|ship|show|sign|skip|start|stay|stop|swap|switch|take|tell|test|throw|try|turn|use|wipe|wait|write)(?= |$)/i
 /** It says what is done, and not which one: "keep it closed", and not "Monday". */

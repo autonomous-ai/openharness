@@ -48,7 +48,7 @@ const KINDS = {
   gone: async () => { lasts = true; order = 'Delete the old drafts.'; return await say('Tell them to delete the old drafts.') },
   asked: async (question = 'The page is there. Print it?', options = ['Yes, print it', 'No, wait with it']) => {
     const [first, ...others] = all
-    const d = decisions.add({ kind: 'ship', agent: first!.id, message: reader.write(first!, 'agent', question).n, question, options, facts: [], spoken: question, pick: 0, yes: 0, no: 1, why: 'x', topic: 'Page', isPrivate: false, also: others.map((one) => ({ agent: one.id, message: reader.write(one, 'agent', question).n })) } as Parameters<Decisions['add']>[0]) as Decision
+    const d = decisions.add({ kind: 'ship', agent: first!.id, message: reader.write(first!, 'agent', question).n, question, options, facts: [], spoken: question, pick: 0, yes: 0, no: 1, why: 'x', topic: 'Page', also: others.map((one) => ({ agent: one.id, message: reader.write(one, 'agent', question).n })) } as Parameters<Decisions['add']>[0]) as Decision
     const from = devices.clips.length; talk.line({ touch: 'next', decision: d.id }); await devices.until(() => devices.clips.length > from)
     return devices.clips.at(-1)!.text
   },

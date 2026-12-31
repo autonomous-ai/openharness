@@ -6,7 +6,6 @@ import { openDecisions, type Decisions, type NewDecision } from './decisions.js'
 import { FakeReader, folder } from './testing/fakes.js'
 import { Book } from '../shared/book.js'
 import { clock, type Kept } from './testing/kept.js'
-import { privateRow } from './private.js'
 import type { Answer } from './look.js'
 
 const NOW = new Date(2026, 11, 29, 14, 0).getTime()
@@ -32,155 +31,6 @@ function desk(said: Record<string, string>): Desk & { made: Decision[] } {
   return { reader: clock(kept, NOW).reader, decisions, now: () => NOW, made }
 }
 const seen = (at: Desk, name: string, looks: Answer[]): Seen => ({ agent: at.reader.agent(name)!, name, message: 1, answers: looks })
-
-describe('a name in a choice the looks marked public', () => {
-  const open = async (text: string, answer: string | string[], isPrivate = false, other = isPrivate) => {
-    const at = desk({ shop: text })
-    const calls: string[] = []
-    const one = { ...yes, question: text, spoken: text, options: ['Yes', 'No'], yes: 0, no: 1, facts: [], isPrivate }
-    const result = await bring(seen(at, 'shop', [one, { ...one, isPrivate: other }]), { ...at, ordinary: async (question: string) => {
-      calls.push(question)
-      const reply = typeof answer === 'string' ? answer : answer[calls.length - 1]!
-      if (reply === 'failed') throw new Error('failed')
-      return reply
-    } })
-    const d = result.decision!
-    return { calls, d, agents: at.reader.agents() }
-  }
-  it.each(['yes', 'unsure', 'failed', '', 'no idea'])('keeps the name private on "%s"', async answer => {
-    const { d, calls, agents } = await open('Use the name Leona?', answer)
-    expect(calls).toHaveLength(answer === 'failed' || answer === '' ? 2 : 1)
-    expect(privateRow(d, agents)).toBe(true)
-  })
-  it('asks once for both labels and keeps the answer with those words alone', async () => {
-    const { d, calls, agents } = await open('Use Safari or Firefox?', 'no')
-    expect(calls).toHaveLength(1)
-    expect(calls[0]).toMatch(/Safari.*Firefox/)
-    expect(privateRow(d, agents)).toBe(false)
-    expect(privateRow({ ...d, spoken: 'Send Safari to a customer?' }, agents)).toBe(true)
-    expect(privateRow({ ...d, spoken: 'Send Safari to Rami?' }, agents)).toBe(true)
-  })
-  it.each([
-    'The shelf price: Raise it by five?',
-    'The layout: Keep the two columns?',
-    'The guide is ready. Publish it now?',
-    'Bản nháp: Giữ đoạn cuối?',
-    'Đã thử xong? Bật chế độ tối?',
-  ])('does not ask about an action at the start of a clause: %s', async text => {
-    const { d, calls, agents } = await open(text, 'unsure')
-    expect(calls).toEqual([])
-    expect(privateRow(d, agents)).toBe(false)
-  })
-  it.each([
-    'It is slow. Shall I have Shop mend it?',
-    'The report is ready. Tomorrow or tonight?',
-    'A new layout? Only the first page?',
-    'The print run: Both copies?',
-    'The draft: Approve it today?',
-    'The queue is full. Book another slot?',
-    'The guide is done. Which version?',
-    'Trang xong rồi. Có nên đăng không?',
-    'Hình đã sửa. Hôm nay gửi nhé?',
-    'Bản nháp: Nhắn Shop kiểm tra nhé?',
-    'Đã in xong? Gọi Shop lấy bản in?',
-    'Tờ bìa: Đặt ở đầu hay cuối?',
-    'Bản mới. Xem lại trước khi đăng?',
-    'Đã thử xong. Sau giờ nghỉ thì đăng nhé?',
-  ])('ordinary openings need no extra question: %s', async text => {
-    const { d, calls, agents } = await open(text, 'unsure')
-    expect(calls).toEqual([])
-    expect(privateRow(d, agents)).toBe(false)
-    expect(privateRow({ ...d, isPrivate: undefined }, agents)).toBe(false)
-  })
-  it.each([
-    ['The invite: Omar gets one?', 'Omar'],
-    ['Bản nháp: Hạ duyệt chưa?', 'Hạ'],
-    ['The draft is ready. Anna gets a copy?', 'Anna'],
-    ['Bản nháp xong chưa? Lan duyệt nhé?', 'Lan'],
-    ['The draft is ready. Shall I send it to Omar?', 'Omar'],
-    ['Trang xong rồi. Nhắn Hạ xem nhé?', 'Hạ'],
-  ])('still checks a name at the start of a clause: %s', async (text, name) => {
-    const { d, calls, agents } = await open(text, 'unsure')
-    expect(calls).toHaveLength(1)
-    expect(calls[0]).toContain(`Is "${name}" a person`)
-    expect(privateRow(d, agents)).toBe(true)
-  })
-  it('tries a silent name check once more, but does not retry an unsure answer', async () => {
-    for (const reply of ['failed', '']) {
-      const { d, calls, agents } = await open('Use the name Leona?', [reply, 'no'])
-      expect(calls).toHaveLength(2)
-      expect(privateRow(d, agents)).toBe(false)
-    }
-    expect((await open('Use the name Leona?', ['unsure', 'no'])).calls).toHaveLength(1)
-  })
-  it('keeps a public answer for these words when the explanation changes', async () => {
-    const { d, agents } = await open('Save the new drawing as PNG or SVG?', 'no')
-    expect(privateRow({ ...d, facts: ['The drawing is ready.'] }, agents)).toBe(false)
-    expect(privateRow({ ...d, message: 0 }, agents)).toBe(false)
-    expect(privateRow({ ...d, facts: ['It includes a password.'] }, agents)).toBe(true)
-    expect(privateRow({ ...d, question: 'Send the drawing to Mira?' }, agents)).toBe(true)
-  })
-  it.each(['Ship it to customers tomorrow?', 'Update the client guide?', 'Gửi bản mới cho khách hàng?', 'Kiểm tra hợp đồng?'])('asks if the work concerns one party: %s', async text => {
-    for (const answer of ['no', 'yes', 'unsure']) {
-      const { d, calls, agents } = await open(text, answer)
-      expect(calls).toHaveLength(1)
-      expect(calls[0]).toContain('one particular customer')
-      expect(privateRow(d, agents)).toBe(answer !== 'no')
-    }
-  })
-  it.each(['Use Notes.md?', 'Print 48 copies?', 'In 24 tờ?', 'Đổi tệp Guide.md?'])('asks once when the looks disagree on %s', async text => {
-    for (const answer of ['no', 'yes', 'unsure']) {
-      const { d, calls, agents } = await open(text, answer, false, true)
-      expect(calls).toHaveLength(1)
-      expect(privateRow(d, agents)).toBe(answer !== 'no')
-    }
-  })
-  it.each(['Pay Rami $85?', 'Reset Rami’s password?', 'Send Rami the lab results?', 'Duyệt lương của Hạ?', 'Use the home address?'])('does not ask for a private subject: %s', async text => {
-    const { d, calls, agents } = await open(text, 'no')
-    expect(calls).toEqual([])
-    expect(privateRow(d, agents)).toBe(true)
-  })
-  it.each([
-    ['Should the password field use a lock icon?', 'no', false],
-    ['Mật khẩu hiển thị bằng dấu chấm hay dấu sao?', 'no', false],
-    ['Copy the password into the note?', 'yes', true],
-    ['Keep the password in the shared file?', 'unsure', true],
-    ['Show the password in the log?', 'failed', true],
-  ] as const)('checks what the words disclose when the look marked "%s" private', async (text, answer, hidden) => {
-    const { d, calls, agents } = await open(text, answer, true)
-    expect(calls[0]).toContain(text)
-    expect(privateRow(d, agents)).toBe(hidden)
-    if (!hidden) expect(privateRow({ ...d, facts: ['The value is included.'] }, agents)).toBe(true)
-  })
-  it.each(['Her draft arrived.', 'The tenant sent a sketch.', 'Cô ấy gửi mẫu rồi.'])('judges the original words separately from the choice: %s', async context => {
-    const spoken = 'Use a circle or a square?'
-    const source = `${context} ${spoken}`
-    const at = desk({ shop: source })
-    const one = { ...yes, isPrivate: false, question: spoken, spoken, options: ['Circle', 'Square'], facts: [] }
-    const isWork = async (words: string[]) => !words[0]!.includes(context)
-    const result = await bring({ ...seen(at, 'shop', [one, one]), source }, { ...at, isWork })
-    expect(result.decision).toMatchObject({ spoken, options: one.options, isPrivate: true })
-  })
-  it.each(['clear', 'failed', 'late', 'missing'])('lets an opening through only on the timely verdict: %s', async verdict => {
-    const spoken = 'Use a circle or a square?'
-    const source = 'The new icon is ready. ' + spoken
-    const at = desk({ shop: source })
-    const one = { ...yes, isPrivate: false, question: spoken, spoken, options: ['Circle', 'Square'], facts: [] }
-    const isWork = verdict === 'missing' ? undefined : async (words: string[]) => {
-      expect(words).toEqual([source, spoken])
-      if (verdict === 'failed') throw new Error('no verdict')
-      return verdict === 'clear'
-    }
-    const result = await bring({ ...seen(at, 'shop', [one, one]), source }, { ...at, isWork })
-    expect(result.decision).toMatchObject({ spoken, options: one.options, isPrivate: verdict !== 'clear' })
-  })
-  it('does not ask a name question for a private look or a known agent', async () => {
-    expect((await open('Print this for Mira?', 'no', true)).calls).toEqual([])
-    expect((await open('Let Shop choose?', 'no')).calls).toEqual([])
-    expect((await open('Use the blue page?', 'no', false, true)).calls).toEqual([])
-    expect((await open('Pay $50?', 'no', false, true)).calls).toEqual([])
-  })
-})
 
 describe('the words for a decision', () => {
   it('are those of the look that can be said aloud and that the others are most like', () => {
@@ -453,7 +303,7 @@ describe('a question that comes again', () => {
 })
 
 describe('a choice between two things that is put as one of them', () => {
-  const asks = (spoken: string, question: string, options: string[], more: Partial<Answer> = {}): Answer => ({ asks: question, if_silent: '', need: 'choice', forbidden_by: '', bring: true, why: '', question, options, pick: 0, pick_why: '', kind: 'other', spoken, facts: [], topic: '', tone: 'curious', due: '', isPrivate: false, ...more } as Answer)
+  const asks = (spoken: string, question: string, options: string[], more: Partial<Answer> = {}): Answer => ({ asks: question, if_silent: '', need: 'choice', forbidden_by: '', bring: true, why: '', question, options, pick: 0, pick_why: '', kind: 'other', spoken, facts: [], topic: '', tone: 'curious', due: '', ...more } as Answer)
   const put = (a: Answer, screen?: string[]) => wordings({ name: 'Page', answers: [a], screen })[0]!
   it.each([
     ['Ô mật khẩu bo góc nhé?', 'Ô mật khẩu nên bo góc hay để vuông?', ['Bo góc', 'Vuông'], 'Ô mật khẩu nên bo góc hay để vuông?'],

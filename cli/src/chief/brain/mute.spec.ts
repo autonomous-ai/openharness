@@ -169,6 +169,18 @@ it('nor is a goodbye kept, that nobody heard', async () => {
   expect(words()).toEqual([])
 })
 
+// One that they had tapped was not said later, in case somebody else was there by then.
+it('a question that they tapped while there was no voice is read out once there is one, and their yes is to that', async () => {
+  voice(false)
+  const d = asks('Pay the 480 dollars?')
+  talk.line({ touch: 'next', decision: d.id }); await pass(100)
+  expect(words()).toEqual([])
+  talk.line({ over: 'lost' }); voice(true); await pass(5 * MINUTE)
+  expect(words()).toEqual([expect.stringContaining('Pay the 480 dollars?')])
+  heardAll(); await hears('Yes.')
+  expect([words().length, devices.sends.length]).toEqual([2, 1])
+})
+
 it('one that was answered elsewhere meanwhile is not', async () => {
   const d = asks()
   talk.line({ touch: 'next', decision: d.id }); await pass(100)

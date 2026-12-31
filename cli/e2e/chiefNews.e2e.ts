@@ -62,8 +62,7 @@ describe.skipIf(!REAL_CLAUDE)('What came of an order', () => {
     expect(byItself(it), 'told again').toHaveLength(1)
   })
 
-  story('among others is told where it is only of work, and of a human being only offered until they want to hear it', async (it, mind) => {
-    // The model that writes the sentence marks both as ordinary: that one is about somebody the word asked of the other model tells (brain/aloud.ts).
+  story('among others is told as with nobody else about, of somebody too', async (it, mind) => {
     mind.comes.push({ when: 'sort the letters', done: 'yes', said: 'her letters are sorted' })
     for (const name of ['shop', 'docs']) await it.agent(name)
     await it.plug()
@@ -73,11 +72,7 @@ describe.skipIf(!REAL_CLAUDE)('What came of an order', () => {
     await orders(it, it, 'Shop')
     const told = await until('the news', () => byItself(it)[0], TOLD_MS, 100)
     expect(told).toContain(PHOTO.said)
-    expect(told).toMatch(/docs finished\. Want the details\?$/i)
-    expect(told, 'what is about somebody, where others may hear').not.toMatch(/letters/)
-    const asked = it.pro.heard.length
-    it.tell('Read it to me, Docs.')
-    expect((await it.pro.says(asked)).text).toContain('her letters are sorted')
+    expect(told).toContain('her letters are sorted')
   }, { isOfMany: true })
 
   story('is not told of what they typed themselves', async (it) => {

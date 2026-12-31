@@ -30,8 +30,6 @@ const ORDERS_VI = [
 
 /** [sentence] sends the person to a tap, a button, a key or a screen. */
 export function asksForHands(sentence: string): boolean {
-  // A row on the Pro says two things in one: "Private · Tap to see".
-  if (sentence.includes(' · ')) return sentence.split(' · ').some(asksForHands)
   const said = sentence.replace(/\[\w+\] ?/g, '').replace(/["“”]/g, '').replace(/[.!?…]+$/u, '').trim()
   if (/\?\s*$/u.test(sentence)) return ASKS.test(said) || ORDERS_VI.some((one) => one.test(said) && /(?:^| )(?:chạm|vuốt|đèn|màn hình)(?= |$)/iu.test(said) && !/^(?:nhắn|bảo|nói|hỏi) /iu.test(said))
   return [...ORDERS, ...ORDERS_VI].some((one) => one.test(said))

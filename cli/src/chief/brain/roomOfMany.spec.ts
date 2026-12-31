@@ -54,7 +54,7 @@ describe('people beside the Pro', () => {
   const later = (ms: number): void => { talk.line({ over: 'silence' }); clock += ms }
   const puts = async (thing: string): Promise<Decision> => {
     const spoken = `The ${thing} is ready. Print it?`
-    const row = decisions.add({ kind: 'ship', agent: site.id, message: reader.write(site, 'agent', spoken).n, question: spoken, options: ['Print it now', 'Wait with it'], facts: [], spoken, pick: 0, why: 'It is ready.', isPrivate: false, topic: thing, yes: 0, no: 1 })
+    const row = decisions.add({ kind: 'ship', agent: site.id, message: reader.write(site, 'agent', spoken).n, question: spoken, options: ['Print it now', 'Wait with it'], facts: [], spoken, pick: 0, why: 'It is ready.', topic: thing, yes: 0, no: 1 })
     const from = devices.clips.length
     talk.line({ touch: 'next', decision: row.id })
     await devices.until(() => devices.clips.slice(from).some((clip) => clip.text.includes('Print it?')))
@@ -267,14 +267,21 @@ describe('people beside the Pro', () => {
     expect(readFileSync(join(at, 'talk.jsonl'), 'utf8')).not.toMatch(/desk|Thursday/)
   })
   // A long weekend away: four days were too few, and the first colleague's "Yes." of the fifth sent (2026-12-31).
+  /** "Stop." right behind their own order is done at once where nobody else was heard lately, and asked about where somebody was. */
+  const stops = async (): Promise<boolean> => {
+    acts = async () => await delivery.tell(talk.turn(), { agents: ['Site'], message: 'Use the blue font.', words: 'Tell Site to use the blue font.' }); await say('Tell Site to use the blue font.'); acts = undefined
+    expect(devices.sends).toHaveLength(1)
+    await say('Stop.')
+    return devices.sends.length > 1
+  }
   it('on the fifth day it still is one', async () => {
     await others(...CHAT); later(1_000); await again(5 * DAY)
-    expect(talk.mayBeHeard()).toBe(true)
+    expect(await stops()).toBe(false)
   })
   it.each([['after eight days', 8, true], ['where nobody else was heard', 3, false]])('but it is none %s', async (_when, days, were) => {
     if (were) await others(...CHAT)
     later(1_000); await again(days * DAY)
-    expect(talk.mayBeHeard()).toBe(false)
+    expect(await stops()).toBe(true)
   })
   it.each(["Yeah, I printed it, Mum, the photo's fine.", 'Yes, each one, Daniel, one of each.', "Print it yourself, Martin, I'm not your secretary.", 'Print it now, darling, your boarding pass.', 'Ừ in đi Minh ơi, người ta đợi kìa.'])('“%s”, the first heard after Chief\'s question, calls somebody else: it is no answer, and in no question of Chief\'s', async (words) => {
     await puts('poster'); odds = -5
