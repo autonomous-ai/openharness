@@ -227,7 +227,7 @@ and what an agent did itself, asks or waits for stays. That one stops or does ot
 - **Said while the sending is still going on**, a no and "Did you send it?" wait for its end, ten seconds at most, and then they hear that
   it is on its way. What is cut off there is remembered whole, once that end is known.
 - **"Did you send it?"** and **"What did you tell Shop?"** are answered from the same state, the second with the words that went (`went`
-  on that line of `talk.jsonl`, 200 letters at most). Where somebody else may hear it, only that it is there.
+  on that line of `talk.jsonl`, 200 letters at most). So it is with others about too: they said it aloud there themselves. Where the last that they wanted sent did not go, that is said, and nothing older.
 - **What did not go is named by its own words**: `I didn't send "tell Shop to wait". Could you say the whole message
   again?` "That" was heard of the order that had just gone, and who says it again sends it twice. Right after a sending, a remark that
   orders nothing is only noted.
