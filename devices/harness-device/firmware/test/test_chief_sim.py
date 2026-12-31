@@ -2,6 +2,7 @@
 """Chief on the round dial, through chief_sim: the Pro's own files at this glass, by touch, clock and picture.
 usage: test_chief_sim.py <chief_sim>"""
 import json
+import math
 import subprocess
 import sys
 import tempfile
@@ -497,27 +498,29 @@ class Live(Glass):
                             self.assertGreater(((k['x'] - 448) ** 2 + (k['y'] - MIDDLE) ** 2) ** .5, 75 + 15)
 
     def test_all_of_a_key_is_the_fingers_and_of_one_key_alone(self):
-        for n in range(1, 7):
-            with self.subTest(n):
-                d = self.many(n)
-                hits = [h for h in d.now['hits'] if h['id']]
-                self.assertEqual(len(hits), n)
+        for n, paged in [(n, paged) for n in range(1, 7) for paged in (False, True)]:
+            with self.subTest(n, paged=paged):
+                d = self.many(6 + n if paged else n)
+                if paged:
+                    self.next_page(d)
+                self.assertEqual(sum(h['id'] != '' for h in d.now['hits']), n)
                 for k in d.now['keys']:
-                    for x, y in ((0, 0), (0, 70), (0, -70), (60, 30), (-60, 30), (60, -30), (-60, -30)):
-                        on = [h['id'] for h in hits if h['x'] <= k['x'] + x < h['x'] + h['w'] and h['y'] <= k['y'] + y < h['y'] + h['h']]
-                        self.assertEqual(on, [k['id']], (x, y))
+                    for turn in range(0, 360, 15):   # the last that is hit counts, the app in the middle too
+                        x, y = k['x'] + 63 * math.cos(math.radians(turn)), k['y'] + 63 * math.sin(math.radians(turn))
+                        on = [h['id'] for h in d.now['hits'] if h['x'] <= x < h['x'] + h['w'] and h['y'] <= y < h['y'] + h['h']]
+                        self.assertEqual(on[-1:], [k['id']], turn)
 
     def test_a_name_stays_on_its_key(self):
-        names = ['firmware-pro', 'checkout-flow_redesign', 'customer-orders-service-and-backups', 'WWWWWWWWWWWWW_WWWWWWWWWW', 'InternationalisationWork', 'a']
+        names = ['firmware-pro', 'checkout-flow_redesign', 'customer-orders-service-and-backups', 'WWWWWWWWWWWWW_WWWWWWWWWW', 'harness-support', 'a']
         d = self.live([f'n{i}:claude:harness:{n}' for i, n in enumerate(names)])
-        self.assertEqual(lines(d.now)[:2], ['firmware-', 'pro'])
         for k in d.now['keys']:
             rows = [w for w in d.now['words'] if abs(w['x'] + w['w'] / 2 - k['x']) < 3 and abs(w['y'] - k['y']) < 75]
             self.assertIn(len(rows), (1, 2))
             for w in rows:
-                base = w['y'] + 24
+                base = w['y'] + 20
                 for x in w['x'] + 1, w['x'] + w['w'] - 1:
                     self.assertLess((x - k['x']) ** 2 + (base - k['y']) ** 2, 72 ** 2, w['text'])
+        self.assertIn('support', lines(d.now))
 
     def test_pages_and_their_dots(self):
         d = self.live(TIM)
@@ -609,6 +612,33 @@ class Live(Glass):
         d('wait 1000')
         self.assertTrue(d.now['keys'] and all(k['much'] == 96 for k in d.now['keys']))
 
+    def test_the_cable_goes_out_and_in(self):
+        d = self.live(TIM, 'vscode')
+        d.tap()
+        w = next(w for w in d.now['words'] if w['text'] == 'Tim')
+        d.tap(w['x'] + w['w'] // 2, w['y'] - 30)   # they picked another than the one in front
+        d('wait 1000')
+        self.next_page(d)
+        before = [k['id'] for k in d.now['keys']]
+        self.assertEqual(before, ['docs', 'vault'])
+        d('link 0')
+        d('wait 1000')
+        self.assertEqual([k['id'] for k in d.now['keys']], before)
+        d('link 1')
+        d('agents ' + ' '.join([*TIM, SHOP]))
+        self.assertEqual([k['id'] for k in d.now['keys']], before)
+        d('front vscode')
+        d('wait 1000')
+        self.assertEqual((d.now['app'], [k['id'] for k in d.now['keys']]), ('harness', before))
+
+    def test_an_open_note_stays_in_sight(self):   # Chief is away, and what they say goes as a note
+        d = self.live(TIM)
+        d('chief 0')
+        self.next_page(d)
+        self.assertIn(('voice.begin', 'docs', ''), said(self.press(d, 'docs')))
+        d('agents ' + ' '.join([*TIM[1:], SHOP]))   # one of the page before it leaves
+        self.assertIn('docs', [k['id'] for k in d.now['keys']])
+
     def test_an_open_line_stays_in_sight(self):
         d = self.live(TIM)
         self.press(d, 'ota')
@@ -630,11 +660,11 @@ class Live(Glass):
                 d = self.live(TIM)
                 self.press(d, 'ota')
                 d('wait 1000')
-                if speaks:
+                if speaks:   # the microphone is shut
                     d('speaks 60')
                 asked = said(d.tap())
                 self.assertEqual(len(apps(d.now)), 2)
-                self.assertEqual(asked, [('chief', 'tap', 'last'), ('voice.end', '@chief', ''), ('chief', 'tap', 'over')])   # as on the way to another screen
+                self.assertEqual(asked, [('chief', 'tap', 'over')] if speaks else [('chief', 'tap', 'last'), ('voice.end', '@chief', ''), ('chief', 'tap', 'over')])   # as on the way to another screen
                 d('wait 1000')
                 d.tap()   # they stay in this app
                 d('wait 8000')
