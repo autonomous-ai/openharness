@@ -6,7 +6,6 @@ import { errorKind } from '../../lib/log.js'
 import { alike, isIdea, isOpen } from '../brain/check.js'
 import type { Decisions } from '../brain/decisions.js'
 import { cannotBeUndone } from './final.js'
-import { lastingIn } from '../brain/lasting.js'
 import { handles } from '../brain/names.js'
 import { isUntold, questionsIn } from '../brain/speech.js'
 import { aboutOf } from '../shared/saw.js'
@@ -37,8 +36,6 @@ export function never(d: Decision): string | undefined {
   // As it was asked, and as they would be asked it.
   if (d.final) return 'by what its agent wrote it cannot simply be taken back'
   if (cannotBeUndone(d) || cannotBeUndone({ ...d, question: questionsIn(d.spoken) || d.spoken })) return 'it cannot be taken back'
-  // What goes from the person only at a second yes, read back whole (brain/second.ts), never goes with none.
-  if (lastingIn(d)) return 'it needs two yeses of theirs'
   return undefined
 }
 /** Their own model would take it, as surely as those that it had nine in ten right of, and it is what the agent proposes. */

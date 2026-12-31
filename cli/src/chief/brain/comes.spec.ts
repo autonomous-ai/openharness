@@ -49,12 +49,8 @@ describe('what comes of it', () => {
   it('nor what nobody can read', () => {
     for (const text of ['hm', '{}', '{"from": 3, "comes": 4}']) expect(readComes(text, { wrote: GUIDE, question: 'Publish the guide?', tongue: 'en', now: NOW })).toHaveProperty('bad')
   })
-  it('is asked of the one option that cannot be taken back, and of none where two are', () => {
-    const d = (question: string, options: string[], yes?: number) => ({ kind: 'ship' as const, question, spoken: question, options, ...(yes !== undefined && { yes }) })
-    expect(lastingOption(d('Publish the guide?', ['Yes, publish it', 'No, hold it'], 0), [])).toBe(0)
-    expect(lastingOption(d('Keep the old photos, or delete them?', ['Keep them', 'Delete them']), [])).toBe(1)
-    expect(lastingOption(d('Publish it tonight, or on Monday?', ['Publish it tonight', 'Publish it on Monday']), [])).toBeUndefined()
-    expect(lastingOption(d('Use blue?', ['Yes, blue', 'No, green'], 0), [])).toBeUndefined()
+  it('is asked of the yes to what deletes, costs, goes out or lets in, and of nothing else', () => {
+    expect([lastingOption({ kind: 'ship', yes: 0 }), lastingOption({ kind: 'delete', yes: 1 }), lastingOption({ kind: 'ship' }), lastingOption({ kind: 'design', yes: 0 })]).toEqual([0, 1, undefined, undefined])
   })
   it('the call is told what its agent wrote, the question, the option and the tongue', () => {
     expect(comesText({ wrote: GUIDE, question: 'Publish the guide?', option: 'Yes, publish it', tongue: 'vi' })).toMatch(/What the agent wrote:\n[^]*anyone can read it[^]*The question: Publish the guide\?\nThey choose: Yes, publish it\n\nWrite "comes" in Vietnamese\.$/)

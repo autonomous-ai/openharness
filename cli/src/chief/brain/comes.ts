@@ -8,8 +8,7 @@ import type { Decision } from '../types.js'
 import { invented, OWN_VIEW } from './check.js'
 import { namesIn } from './could.js'
 import { quoted } from './describe.js'
-import { content, plain, saysNot, tongueOf, wrongTongue, type Tongue } from './heard.js'
-import { lastingIn } from './lasting.js'
+import { FINAL_KINDS, content, plain, saysNot, tongueOf, wrongTongue, type Tongue } from './heard.js'
 import { asOf } from './passing.js'
 import { jsonIn } from './reason.js'
 import { asSaid, COMPUTERS, IN } from './sound.js'
@@ -21,11 +20,8 @@ const WROTE_CHARS = 3_000
 const MOST = 80
 const DAY_MS = 24 * 60 * 60_000
 
-/** The one option of [d] that cannot be taken back: the yes, or the only one that is so. Undefined where none is, or nobody could tell which. */
-export function lastingOption(d: Pick<Decision, 'kind' | 'question' | 'spoken' | 'options' | 'yes'>, agents: string[]): number | undefined {
-  const all = d.options.map((_, at) => at).filter((at) => lastingIn(d, at, agents) !== undefined)
-  return all.length === 1 ? all[0] : undefined
-}
+/** The option of [d] that cannot be taken back: the yes to what deletes, costs, goes out or lets in. Undefined where it is none of these, or has no yes. */
+export const lastingOption = (d: Pick<Decision, 'kind' | 'yes'>): number | undefined => (FINAL_KINDS.includes(d.kind) ? d.yes : undefined)
 
 export interface Told { wrote: string; question: string; tongue: Tongue }
 /** What the call is told. */

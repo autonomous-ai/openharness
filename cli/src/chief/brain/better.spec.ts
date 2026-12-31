@@ -102,10 +102,10 @@ it('it is there before recalling is, for who answers at once, and nothing change
 
 // What comes of it (comes.ts) is written behind the question, so that the read-back waits for nothing.
 const GUIDE = 'The guide is finished. Once it is published, anyone can read it. Shall I publish it?'
-const comes = async (out: string, { question = 'Publish the guide?', borne = 5, wrote = GUIDE, tongue }: { question?: string; borne?: number; wrote?: string; tongue?: 'vi' } = {}): Promise<{ d: Decision; asked: string[]; looks: string[]; step?: Step }> => {
+const comes = async (out: string, { question = 'Publish the guide?', kind = 'ship', borne = 5, wrote = GUIDE, tongue }: { question?: string; kind?: Decision['kind']; borne?: number; wrote?: string; tongue?: 'vi' } = {}): Promise<{ d: Decision; asked: string[]; looks: string[]; step?: Step }> => {
   steps.clear()
   const docs = reader.add('Docs'), asked: string[] = [], looks: string[] = []
-  const d = decisions.add({ kind: 'ship', agent: docs.id, message: reader.write(docs, 'agent', wrote).n, question, options: ['Yes', 'No'], facts: [], spoken: question, pick: 0, why: '', yes: 0, no: 1 })
+  const d = decisions.add({ kind, agent: docs.id, message: reader.write(docs, 'agent', wrote).n, question, options: ['Yes', 'No'], facts: [], spoken: question, pick: 0, why: '', yes: 0, no: 1 })
   const ask = { ...never, comes: async (text: string) => { asked.push(text); return { text: out, ms: 1 } }, borne: async (text: string) => { looks.push(text); return borne } } as unknown as Asking
   const better = openBetter({ reader, decisions, ask, trace, log: () => {}, signal: stop.signal })
   better.begin(d, undefined, tongue && { tongue }); await better.done()
@@ -120,7 +120,7 @@ it('and nothing where the agent did not tell it, or the question can be taken ba
   const none = await comes('{"from": "", "comes": ""}')
   expect([none.d.comes, none.asked.length, none.step?.title]).toEqual([undefined, 1, `Its agent does not say what comes of ${none.d.id}`])
   expect((await comes('{"from": "everybody gets a mail", "comes": "Everybody gets a mail."}')).d).not.toHaveProperty('comes')
-  const blue = await comes('{"from": "anyone can read it", "comes": "Anyone can read it."}', { question: 'Use blue for the button?' })
+  const blue = await comes('{"from": "anyone can read it", "comes": "Anyone can read it."}', { question: 'Use blue for the button?', kind: 'design' })
   expect([blue.d.comes, blue.asked]).toEqual([undefined, []])
 })
 it('in another tongue than its agent wrote a look has to bear it out as well', async () => {

@@ -115,7 +115,7 @@ export function openBetter({ reader, decisions, ask, recall, own, proposes, trac
 
   /** What comes of it once they choose what cannot be taken back, for the question before their second yes. With none told that is asked without it. */
   const tellComes = async (d: Decision, cause: string | undefined, { tongue = tongueOf(d.spoken) }: AsHeard): Promise<void> => {
-    const option = isIdea(d) ? undefined : lastingOption(d, reader.agents().map(({ name }) => name))
+    const option = isIdea(d) ? undefined : lastingOption(d)
     const at = option === undefined ? undefined : (await reader.read(d.agent, { before: d.message + 1, limit: 1 })).at(-1)
     if (option === undefined || at?.n !== d.message || at.from !== 'agent') return
     const told = { wrote: at.text, question: d.question, tongue }, text = comesText({ ...told, option: d.options[option]! }), began = Date.now()
