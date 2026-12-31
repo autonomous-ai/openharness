@@ -204,6 +204,8 @@ export interface Answering extends Turn {
   left?: string
   /** Another reader found an order in these words, which alone do not show it (orders.ts). */
   isFound?: true
+  /** What that reader makes of these words: it is asked once. */
+  orderIn?: { of: string; says: Promise<boolean | undefined> }
   /** [maybe] is only what that reader made of them, or could not say: what the model was asked by is the same. */
   isMaybeRead?: true
   /** They answered what they were asked, or gave an order; or it looks as if they gave one. */

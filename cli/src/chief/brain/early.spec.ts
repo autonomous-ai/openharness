@@ -18,6 +18,8 @@ let write: (words: string) => void, begin: (words: string) => void, calls: () =>
 let whose: ((odds: number) => void) | undefined, judged: string[], isJudged: boolean
 /** Whether an order is in what they said, by the judge of that. */
 let isOrder: boolean
+/** What that judge was asked, and its answer, which is there at once or when it is let to. */
+let ordersAsked: string[], answers: (() => void)[] | undefined
 const trace: Trace = (step) => { const id = step.id ?? `s${steps.size + 1}`; steps.set(id, { ...steps.get(id), ...step, id } as Step); return id }
 const settle = async (): Promise<void> => { for (let i = 0; i < 20; i++) await new Promise((done) => setImmediate(done)) }
 /** What the file of the talk holds: another Chief reads it. */
@@ -36,6 +38,8 @@ beforeEach(async () => {
   judged = []
   isJudged = false
   isOrder = false
+  ordersAsked = []
+  answers = undefined
   whose = undefined
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   delivery = openDelivery({ reader, decisions, devices, trace })
@@ -50,13 +54,40 @@ beforeEach(async () => {
     close: async () => {},
   }
   const whom = ({ heard }: { heard: string }): Promise<number | undefined> => { judged.push(heard); return isJudged ? new Promise((tell) => { whose = tell }) : Promise.resolve(undefined) }
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, trace, whom, orders: async () => isOrder })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, trace, whom, orders: ({ heard }) => { ordersAsked.push(heard); return new Promise((done) => { if (answers) answers.push(() => { done(isOrder) }); else done(isOrder) }) } })
 })
 afterEach(async () => { await talk.close(); decisions.stop() })
 const beta = (): Decision => decisions.add({
   kind: 'design', agent: site.id, message: reader.write(site, 'agent', 'Open the beta tonight?').n, question: 'Open the beta tonight?', options: ['Yes, open it', 'Keep it closed'], facts: ['All 31 checks pass.'], spoken: 'The beta is ready. Open it tonight?', pick: 1, why: 'x', yes: 0, no: 1,
 })
 const tap = async (d: Decision): Promise<void> => { talk.line({ touch: 'next', decision: d.id }); await devices.says() }
+
+// Asked only once the microphone was shut, that judge had 0.3 s for what takes it 0.35 in the middle: 9 of 16 came too late (2026-12-31).
+it.each([['Site can update the packages.', 'Shall I tell Site'], ['Nobody renames files this week.', 'rule']])('whether "%s" is an order is asked at their pause, once, and its answer counts when they are through', async (words, _) => {
+  isOrder = true
+  answers = []
+  talk.line({ speaking: true })
+  talk.line({ perhaps: { id: 'v1', text: words } })
+  await settle()
+  expect(ordersAsked).toEqual([words])
+  for (const answer of answers) answer()
+  answers = undefined
+  talk.line({ heard: { id: 'v1', text: words, ms: 300 } })
+  await settle()
+  expect(ordersAsked).toEqual([words])
+  // It is one: the model has it to send, and code neither asks back nor keeps it as a rule of its own.
+  expect(asked).toHaveLength(1)
+  expect(devices.clips).toEqual([])
+})
+it('and where they went on, what they say then is asked anew', async () => {
+  talk.line({ speaking: true })
+  talk.line({ perhaps: { id: 'v1', text: 'Site can update the packages.' } })
+  await settle()
+  talk.line({ speaking: true })
+  talk.line({ heard: { id: 'v1', text: 'Site can update the packages if Docs is done.', ms: 300 } })
+  await settle()
+  expect(ordersAsked.at(-1)).toBe('Site can update the packages if Docs is done.')
+})
 
 // Marked as an order meanwhile it was no longer what had been asked: the model was stopped in the middle of its tell, asked anew, and told to do nothing more for it (2026-12-31).
 it.each(['Emojis are out for Site.', 'Site keeps the round corners, and how is Docs?'])('that the judge finds an order in it changes nothing of what is asked: "%s"', async (words) => {

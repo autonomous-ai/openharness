@@ -49,10 +49,10 @@ describe('in the talk', () => {
     const delivery = openDelivery({ reader, decisions, devices })
     ;[judged, verdict, tells, asks] = [[], async () => true, undefined, 0]
     const session = {
-      ask: async (_: string, { onText }: { onText?: (soFar: string, besideTool: boolean) => void } = {}) => {
+      ask: async (words: string, { onText }: { onText?: (soFar: string, besideTool: boolean) => void } = {}) => {
         // Asked again it calls its tool, where it has one to call.
         if (++asks > 1 && tells) { await delivery.tell(talk.turn(), { words: talk.turn()!.heard, ...tells }); return { text: '<say></say>', tokens: 1 } }
-        const text = `<say>${says.length > 1 ? says.shift()! : says[0]!}</say>`
+        const text = `<say>${says.length > 1 ? says.shift()! : says[0]!}</say>`.replace('CODE', /([0-9a-f]{8})(?=[^0-9a-f]*$)/.exec(words)?.[1] ?? '')
         onText?.(`${text.slice(0, -6)} `, false)
         return { text, tokens: 1 }
       }, close: async () => {},
@@ -149,6 +149,34 @@ describe('in the talk', () => {
     says = ['Should I ask Ribbon what it is up to?']; tells = { agents: ['Otter'], message: 'Keep the round corners.', words: 'Otter keeps the round corners' }
     await say('Otter keeps the round corners. What is Ribbon up to?')
     expect(devices.sends.map((one) => one.text.split('\n')[0])).toEqual(['Keep the round corners.'])
+  })
+  // "Cho Bống dùng lại phông cũ. Phông đó tên gì nhỉ?": what it offered to ask was asked, and of the order they heard nothing (2026-12-31).
+  it.each([
+    ['Cho Otter dùng lại phông cũ. Phông đó tên gì nhỉ?', 'Dùng lại phông cũ.', 'Phông đó tên gì?'],
+    ['Otter keeps the round corners. What is Ribbon up to?', 'Keep the round corners.', 'What are you up to?'],
+  ])('nor where it offers to ask an agent the question: "%s"', async (heard, message, question) => {
+    says = [`</say><offer code="CODE" to="Otter">${question}</offer><say>`]; tells = { agents: ['Otter'], message }
+    await say(heard)
+    expect(devices.sends.map((one) => one.text.split('\n')[0])).toEqual([message])
+  })
+  // Code had its own answer to the question, and none of them heard that the order was lost: "Chưa nhắn gì cho Otter và Ribbon." (2026-12-31).
+  it.each([
+    ...[', còn Ribbon có gì mới không?', '. Còn Ribbon xong chưa?', '. Có gì mới không?', '. Ribbon nhận chưa?', ', được không?', ' được không?', ', còn ai đang chờ không?'].flatMap((asks) => ['Kêu', 'Bảo'].map((tell) => [`${tell} Otter dùng hình nhỏ${asks}`, 'Dùng hình nhỏ.'])),
+    ['Otter giữ cái nền xanh nha, còn ai đang chờ không?', 'Giữ cái nền xanh.'], ['Tell Otter to use the small photos, and does anybody wait for me?', 'Use the small photos.'], ['Otter, use the small photos. Is anybody waiting for me?', 'Use the small photos.'],
+  ])('nor where code knows the answer to the question: "%s"', async (heard, message) => {
+    says = ['Nothing yet.']; tells = { agents: ['Otter'], message, words: heard.split(/[,.] | được/)[heard.startsWith('Otter,') ? 1 : 0] }
+    await say(heard)
+    expect(devices.sends.map((one) => one.text.split('\n')[0])).toEqual([message])
+  })
+  it.each([['Bảo Otter dùng hình nhỏ chưa?', /^Chưa nhắn gì cho Otter/], ['Chief ơi, đã kêu Otter dừng chưa?', /^Chưa nhắn gì cho Otter/], ['Còn ai đang chờ không?', /^Không ai/], ['Chief, is anybody waiting for me?', /^Nobody/]])('and what only asks has code\'s answer still: "%s"', async (heard, answer) => {
+    says = ['Nothing yet.']
+    expect(await say(heard)).toMatch(answer)
+    expect([devices.sends, asks]).toEqual([[], 0])
+  })
+  it('and a question alone still has its offer', async () => {
+    verdict = async () => false; says = ['</say><offer code="CODE" to="Otter">What is the old font called?</offer><say>']
+    expect(await say('The old font, Otter has it. What was it called?')).toMatch(/Otter.*What is the old font called/i)
+    expect([devices.sends, asks]).toEqual([[], 1])
   })
   it('and where it does nothing with it twice, they hear that', async () => {
     says = ['Nothing new from Ribbon.']
