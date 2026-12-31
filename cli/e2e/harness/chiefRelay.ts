@@ -274,7 +274,8 @@ export class ChiefRelay {
     if (/^small: /mu.test(messages[0]!.content)) return this.word(['small', 'grave'], 0.01, res)
     // Whether something protects less after it, the question beside that one: of nothing in these stories.
     if (/^loosens: /mu.test(messages[0]!.content)) return this.words({ plain: 0.98, loosens: 0.01, blind: 0.01 }, res)
-    this.word(['never', 'undo'], is ? 0.98 : 0.02, res)
+    // Ordinary words lie at the very bottom of the odds, and whatever is above that is read back.
+    this.word(['never', 'undo'], is ? 0.98 : 0.001, res)
   }
   /** The letter that its option has in this order. */
   private recall(body: string, res: ServerResponse): void {
