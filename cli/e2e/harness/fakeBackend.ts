@@ -295,7 +295,7 @@ export class FakeBackend {
           backend.spokenBytes.push(bytes)
           const whole = Buffer.concat(all)
           if (backend.numbered.length > 1) transcript = backend.numbersIn(whole)
-          else transcript = (backend.textIn(whole.subarray(whole.subarray(0, 4).toString('latin1') === 'RIFF' ? 44 : 0)) ?? transcript).replaceAll(' … ', ' ')
+          else transcript = (backend.textsIn(whole.subarray(whole.subarray(0, 4).toString('latin1') === 'RIFF' ? 44 : 0)) ?? transcript).replaceAll(' … ', ' ')
           const lang = new URL(req.url!, backend.httpUrl).searchParams.get('lang')
           setTimeout(() => res.end(json({ success: true, data: { transcript, lang } })), backend.speechMs)
         })
@@ -821,6 +821,24 @@ export class FakeBackend {
       for (let i = 0; i < 16; i++) number |= (pcm.readInt16LE(at + i * 2) & 1) << i
       if (number >= TEXT && this.texts[number - TEXT] !== undefined) return this.texts[number - TEXT]
     }
+    return undefined
+  }
+  /** All that was said in a whole recording, one text after the other, wherever its blocks begin: where several spoke into it, each has its own. */
+  private textsIn(pcm: Buffer): string | undefined {
+    const from = (begin: number): string[] => {
+      const all: string[] = []
+      let was = 0
+      for (let at = begin; at + 320 <= pcm.length; at += 320) {
+        let number = 0
+        for (let i = 0; i < 16; i++) number |= (pcm.readInt16LE(at + i * 2) & 1) << i
+        // Twice in a row: the noise of a room has any number once.
+        const text = number === was && number >= TEXT ? this.texts[number - TEXT] : undefined
+        if (text !== undefined && all.at(-1) !== text) all.push(text)
+        was = number
+      }
+      return all
+    }
+    for (let begin = 0; begin < 320; begin += 2) { const all = from(begin); if (all.length) return all.join(' ') }
     return undefined
   }
   private numbersIn(body: Buffer): string {
