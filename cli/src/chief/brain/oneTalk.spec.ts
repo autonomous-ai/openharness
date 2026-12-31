@@ -2314,12 +2314,12 @@ describe('Chief begins', () => {
       expect(last()).toBe('Welcome back. Docs is done. Docs says: The poster is ready.')
       expect(await say('oh nice')).toBe('')
     })
-    it.each([[5_800, 'Welcome back. Docs is done. Docs says: The poster is ready.'], [6_200, 'Welcome back. Docs has stopped. Docs says: The poster is ready.']])('is not held up by who tells whether it is done: after %s ms "%s"', async (ms, words) => {
+    it.each([[2_900, 'Welcome back. Docs is done. Docs says: The poster is ready.'], [3_100, 'Welcome back. Docs has stopped. Docs says: The poster is ready.']])('is not held up by who tells whether it is done: after %s ms "%s"', async (ms, words) => {
       const wentAt = gone()
       judgesMs = ms
       finished(agents[1]!)
       await back(wentAt)
-      await pass(4_900)
+      await pass(1_900)
       expect(devices.clips).toEqual([])
       await pass(1_200)
       expect(last()).toBe(words)

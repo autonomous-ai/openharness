@@ -58,6 +58,8 @@ beforeEach(() => {
   micHeld = async () => false
   looks = 0
   moment = openMoment()
+  // The keyboard is known, and at rest.
+  moment.hands({ touched: Date.now() - MINUTE, worked: Date.now() - MINUTE, keys: 0, mouse: 0 })
   start()
 })
 afterEach(() => { opening.close(); vi.useRealTimers() })
@@ -491,6 +493,7 @@ describe('Chief begins a talk', () => {
     it('as a prompt of theirs went, five seconds later', async () => {
       opens('a')
       await types(MINUTE)
+      moment.hands({ touched: Date.now(), worked: Date.now(), keys: 1, mouse: 0 })
       does()
       moment.sent(Date.now())
       opening.poke()

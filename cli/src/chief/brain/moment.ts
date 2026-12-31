@@ -17,7 +17,7 @@ export const SIGNS = [
   'keys',
   /** The same of clicks, scrolls and drags. */
   'mouse',
-  /** How long the last thing they did is ago: 1 from half a minute on. */
+  /** How long the last thing they did is ago: 1 from half a minute on. Where the keyboard is not known it stays low, as they may well be typing. */
   'pause',
   /** People talk near the Pro, or did a moment ago: less so where that goes on while they work, as in an office that is never silent. */
   'voices',
@@ -41,8 +41,10 @@ const BUSY_HALF_MS = 2 * MINUTE, PAUSE_MS = 30_000, VOICES_HALF_MS = 20_000, USU
 const SENT_LATE_MS = 3_000
 /** The chance that something new needs, and after how long it needs none any more: twice as long for each time that it was brought and not taken up, so that nobody is asked of one thing all day. */
 const NEEDS = 0.65, MOST_MS = 120 * MINUTE
-/** Not within this of the last thing they did, however long it has waited. */
-const STILL_MS = 5_000
+/** Not within this of the last key, click, scroll or drag, however long it has waited, nor within this of a prompt or a touch of a Pro. */
+const STILL_MS = 5_000, DID_MS = 2_000
+/** Where nobody can tell the keyboard and the mouse, as on Windows and Linux, a pause is no more than this. Something new waits two minutes for a sign of them then, and goes without one. */
+const NOT_KNOWN = 0.31
 /** So far ahead a moment is looked for, if they do nothing more: then it is looked at anew. */
 const AHEAD_MS = MINUTE
 /** So many of the last times it learns from, how firmly FIRST holds against them, and so many steps that takes. */
@@ -104,11 +106,13 @@ export function openMoment(now: () => number = Date.now): Moment {
   /** In how much of their work people talked near it, the latest twenty minutes of it counting the most: those are none that they talk with. */
   let usual = 0
   let times: Time[] = [], refusals: Array<{ at: number; share: number }> = [], open: { at: number; signs?: Signs } | undefined, learnt: Weights | undefined
+  /** The last thing at the keyboard or the mouse. The clock may have been set back since. */
+  const lastWork = (): number => (worked <= now() ? worked : 0)
   const signsAt = (at: number, didAt: number): Signs => {
     const fades = half(at - busy.at, BUSY_HALF_MS)
     return {
       keys: busy.keys * fades, mouse: busy.mouse * fades,
-      pause: Math.min(1, Math.max(0, at - Math.max(worked, didAt)) / PAUSE_MS),
+      pause: Math.min(touched ? 1 : NOT_KNOWN, Math.max(0, at - Math.max(lastWork(), didAt)) / PAUSE_MS),
       voices: (isVoices ? 1 : voicesTo ? half(at - voicesTo, VOICES_HALF_MS) : 0) * (1 - usual),
       sent: Number(at - sentAt < JUST_MS && worked <= sentAt + SENT_LATE_MS),
       back: Number(at - backAt < JUST_MS),
@@ -120,8 +124,8 @@ export function openMoment(now: () => number = Date.now): Moment {
     hands(one) {
       const at = now(), fades = half(at - busy.at, BUSY_HALF_MS), second = 1 - half(1_000, BUSY_HALF_MS)
       if (touched && one.touched - touched >= AWAY_MS) backAt = one.touched
-      touched = Math.max(touched, one.touched)
-      worked = Math.max(worked, one.worked)
+      touched = one.touched
+      worked = one.worked
       usual += (Number(isVoices) - usual) * (1 - half((one.keys + one.mouse) * 1_000, USUAL_HALF_MS))
       busy = { at, keys: Math.min(1, busy.keys * fades + one.keys * second), mouse: Math.min(1, busy.mouse * fades + one.mouse * second) }
     },
@@ -146,8 +150,8 @@ export function openMoment(now: () => number = Date.now): Moment {
     },
     numbers: (didAt) => { const its = signsAt(now(), didAt); return SIGNS.map((sign) => Math.round(its[sign] * 100) / 100) },
     next(things, didAt) {
-      const from = now(), last = Math.max(worked, didAt), its = weights()
-      const isOne = (at: number): boolean => at - last >= STILL_MS && chance(signsAt(at, didAt), its) >= needs(things, at)
+      const from = now(), its = weights(), last = lastWork()
+      const isOne = (at: number): boolean => at - last >= STILL_MS && at - didAt >= DID_MS && chance(signsAt(at, didAt), its) >= needs(things, at)
       let at = from
       while (at < from + AHEAD_MS && !isOne(at)) at += 1_000
       const signs = signsAt(from, didAt), worst = (Object.keys(WHY) as Sign[]).reduce((a, b) => (its[b] * signs[b] < its[a] * signs[a] ? b : a))

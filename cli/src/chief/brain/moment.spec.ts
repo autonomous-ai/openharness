@@ -4,9 +4,12 @@ import { chance, FIRST, fitted, needs, openMoment, SIGNS, type Moment, type Sign
 const START = Date.parse('2026-12-31T09:00:00.000Z'), SECOND = 1_000, MINUTE = 60 * SECOND
 const NONE = Object.fromEntries(SIGNS.map((sign) => [sign, 0])) as Signs
 
+/** A desk whose keyboard is known, still for a minute. */
+const known = (now: () => number): Moment => { const moment = openMoment(now), at = now() - MINUTE; moment.hands({ touched: at, worked: at, keys: 0, mouse: 0 }); return moment }
+
 describe('whether now is a moment for a word of Chief', () => {
   let at: number, moment: Moment
-  beforeEach(() => { at = START; moment = openMoment(() => at) })
+  beforeEach(() => { at = START; moment = known(() => at) })
   const later = (ms: number): void => { at += ms }
   /** A line of the desk every five seconds, as while they go on. */
   const works = (ms: number, { keys = 0, mouse = 0 }: { keys?: number; mouse?: number }, each: () => void = () => {}): void => {
@@ -68,6 +71,28 @@ describe('whether now is a moment for a word of Chief', () => {
     expect(isOne()).toBe(true)
   })
 
+  it('is one without a sign of them after two minutes where the keyboard is not known, and at once with one', () => {
+    const from = at, first = (didAt = 0): number => { at = from; while (!isOne(from, didAt)) later(SECOND); return (at - from) / SECOND }
+    moment = openMoment(() => at)
+    expect(first()).toBeGreaterThan(100)
+    expect(first()).toBeLessThan(140)
+    // A prompt, and their coming back by a touch of a Pro.
+    moment.sent(from)
+    expect(first(from)).toBe(2)
+    moment = openMoment(() => at)
+    at = from
+    moment.back()
+    expect(first(from)).toBe(2)
+    // Nobody answered: not again after ten minutes, but as they send a prompt.
+    moment.spoke(from)
+    moment.ended('silence')
+    at = from + 10 * MINUTE
+    expect(moment.next([{ since: from, tries: 1 }], 0).at).toBeGreaterThan(at)
+    moment.sent(at)
+    later(2 * SECOND)
+    expect(moment.next([{ since: from, tries: 1 }], at - 2 * SECOND).at).toBe(at)
+  })
+
   it('is one at any pause where it is never silent, once they have worked there for a while, and not for a talk of their own', () => {
     const still = (): boolean => { later(30 * SECOND); return isOne() }
     moment.voices(true)
@@ -97,6 +122,15 @@ describe('whether now is a moment for a word of Chief', () => {
     expect(pause()).toBe(true)
   })
 
+  it('is one though the clock was set back since they typed', () => {
+    moment.hands({ touched: at, worked: at, keys: 5, mouse: 0 })
+    later(-60 * MINUTE)
+    expect(isOne()).toBe(true)
+    moment.hands({ touched: at, worked: at, keys: 1, mouse: 0 })
+    later(4 * SECOND)
+    expect(isOne()).toBe(false)
+  })
+
   it('is any five seconds without a key once it waited for two hours, and never less', () => {
     works(10 * MINUTE, { keys: 5 })
     const since = at - 2 * 60 * MINUTE
@@ -105,8 +139,8 @@ describe('whether now is a moment for a word of Chief', () => {
     expect(isOne(since)).toBe(false)
     later(SECOND)
     expect(isOne(since)).toBe(true)
-    // What Chief saw them do counts as a key does.
-    expect(isOne(since, at - 2 * SECOND)).toBe(false)
+    // Nor within two of a prompt, or a touch of a Pro.
+    expect([isOne(since, at - SECOND), isOne(since, at - 2 * SECOND)]).toEqual([false, true])
   })
 
   it('counts a time that ended with neither as nothing, one that was never ended as a silence, and a silence as half a no', () => {
@@ -158,7 +192,7 @@ describe('what is learnt from the times that Chief spoke up', () => {
     ['one silence', ['silence'], 0, 0], ['two silences', ['silence', 'silence'], 13, 16], ['one no', ['no'], 16, 23], ['two', ['no', 'no'], 38, 51], ['five yeses, then a no', ['took', 'took', 'took', 'took', 'took', 'no'], 10, 14],
   ] as const)('after %s the same is said again after %3$d minutes, and a new one after %4$d', (_, hows, again, anew) => {
     let at = START
-    const moment = openMoment(() => at)
+    const moment = known(() => at)
     let tries = 0
     for (const [i, how] of hows.entries()) { if (i) at += 15 * MINUTE; moment.spoke(at, moment.numbers(at - MINUTE)); moment.ended(how); tries = how === 'took' ? 0 : tries + 1 }
     const from = at, first = (things: () => Array<{ since: number; tries: number }>): number => { for (let n = 0; n < 120; n++) { at = from + n * MINUTE; if (moment.next(things(), at - MINUTE).at <= at) return n } return NaN }
