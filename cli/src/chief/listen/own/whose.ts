@@ -46,6 +46,9 @@ const OFF_MS = 2_000
 /** How soon a file that couldn't be read is tried again: within the time that a message waits for it. */
 const AGAIN_MS = 500
 
+/** What is kept where a call was stopped or refused with no word (history.ts `doneTo`). */
+const STOPPED = /^\[(?:stopped it|refused this)\]$/
+
 const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim()
 const digest = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 16)
 const record = (value: unknown): Record<string, unknown> => (typeof value === 'object' && value !== null ? value as Record<string, unknown> : {})
@@ -90,6 +93,12 @@ function givenIn(text: string): Given[] {
   })
 }
 
+/** The agents whose turn an account's switch, which goes on, stopped by Esc or was about to (accounts/store.ts). */
+function switchedIn(text: string): string[] {
+  const { switches } = record(JSON.parse(text))
+  return (Array.isArray(switches) ? switches : []).map(record).flatMap(({ agentId, interrupted }) => (interrupted === true ? [String(agentId)] : []))
+}
+
 interface Span { at: number; until: number }
 
 /** What the daemon has of the agents that had a conversation: null for what can't be told, as its file can't be read. */
@@ -99,6 +108,8 @@ export interface About {
   given: Given[] | null
   /** When guests had control. */
   spans: Span[] | null
+  /** The turn of one was stopped by the switch of its account. */
+  isSwitched: boolean
   /** Which of the files can't be read, as a line of the log names them. */
   unread: string[]
 }
@@ -143,12 +154,12 @@ export class Whose {
     const isTheirs = ({ line }: Waiting): boolean => line.from === 'person', notTheirs = ({ line }: Waiting): void => { line.from = 'other'; line.program = true }
     // It is told now and for good: by the files as they are, not by a failure of just before.
     if (theirs.length) for (const [file, { value }] of this.read) if (value === null) this.read.delete(file)
-    const { isProgram, given, spans, unread } = theirs.length ? this.about(agents) : { isProgram: false, given: [], spans: [], unread: [] }
+    const { isProgram, given, spans, isSwitched, unread } = theirs.length ? this.about(agents) : { isProgram: false, given: [], spans: [], isSwitched: false, unread: [] }
     for (const what of unread) if (!this.told.has(what)) {
       this.told.add(what)
       this.log(`[chief] listen: ${what} can't be read · prompts are not taken for the person's`)
     }
-    for (const one of theirs) if (one.isMarked || isProgram !== false || (given ? isReply(one, given) : one.prompt !== undefined)) notTheirs(one)
+    for (const one of theirs) if (one.isMarked || isProgram !== false || (given ? isReply(one, given) : one.prompt !== undefined) || (isSwitched && one.asked !== undefined && STOPPED.test(one.line.text))) notTheirs(one)
     if (theirs.some(isTheirs)) this.settleAgain(agent, agents, all.filter(({ prompt }) => prompt !== undefined), isTheirs, notTheirs, others)
     for (const one of theirs) if (isTheirs(one) && isGuests(one, spans)) notTheirs(one)
     const lines = all.map(({ line, asked }): Line => {
@@ -170,6 +181,8 @@ export class Whose {
       isProgram: programs === null ? null : [...agents].some((agent) => programs?.[agent] !== undefined),
       given: given.includes(null) ? null : given.flatMap((its) => its ?? []).filter(({ to }) => to.some((agent) => agents.has(agent))),
       spans: this.guestSpans(agents, unread),
+      // Where it can't be read nothing waits for it: a switch seldom stops a turn.
+      isSwitched: this.in(join(this.data, 'accounts-state.json'), 'the switches of accounts', [], switchedIn)?.some((agent) => agents.has(agent)) ?? false,
     }
   }
 
