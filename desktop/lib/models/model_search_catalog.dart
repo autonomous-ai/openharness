@@ -185,6 +185,10 @@ class ModelSearchCatalog extends ChangeNotifier {
     return _entries;
   }
 
+  /// The entry of a row, by its [SwarmDestination.modelId]. A row that is no model has none, and asking builds nothing.
+  ModelSearchEntry? entry(String? modelId) =>
+      modelId == null ? null : entries[modelId];
+
   List<SwarmDestination> get rows {
     if (_stale) _build();
     return _rows;

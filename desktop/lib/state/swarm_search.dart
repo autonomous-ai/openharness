@@ -172,13 +172,13 @@ class SwarmSearchController extends ChangeNotifier {
 
   /// [row] is a saved API's own row (not one of its models).
   bool isApiRow(SwarmDestination? row) {
-    final entry = models?.entries[row?.modelId];
+    final entry = models?.entry(row?.modelId);
     return entry?.api != null && entry?.apiModel == null;
   }
 
   /// [row] is one of a saved API's models, listed under the API's row.
   bool isApiModelRow(SwarmDestination? row) =>
-      models?.entries[row?.modelId]?.apiModel != null;
+      models?.entry(row?.modelId)?.apiModel != null;
 
   /// Whether [row]'s API has its models shown under it, and the words at the end of its row: how
   /// many models it lists, or that it is for tools. Null for any other row.
@@ -221,7 +221,7 @@ class SwarmSearchController extends ChangeNotifier {
     SwarmDestination? row,
   ) {
     if (!isModelMode || modelSelectionEngine == null) return null;
-    final entry = models?.entries[row?.modelId];
+    final entry = models?.entry(row?.modelId);
     final api = entry?.api, model = entry?.apiModel;
     if (api == null || model == null || !api.servesModels) return null;
     if (_modelChoices?.canRunLocally(modelSelectionEngine) == false) {
@@ -260,7 +260,7 @@ class SwarmSearchController extends ChangeNotifier {
       ? ModelSearchSection.local
       : isModelDownloadsRow(row)
       ? ModelSearchSection.catalog
-      : models?.entries[row.modelId]?.section ?? ModelSearchSection.local;
+      : models?.entry(row.modelId)?.section ?? ModelSearchSection.local;
 
   /// Whether a search should still show the Set up row: always with nothing typed, and for words that
   /// ask for what it unlocks.
@@ -299,7 +299,7 @@ class SwarmSearchController extends ChangeNotifier {
   }
 
   bool isAccountRow(SwarmDestination? row) =>
-      models?.entries[row?.modelId]?.account != null;
+      models?.entry(row?.modelId)?.account != null;
 
   bool get _listsAccounts => rows.any(isAccountRow);
 
@@ -386,12 +386,12 @@ class SwarmSearchController extends ChangeNotifier {
 
   /// Whether [row] is left out: the way back to the pane's own account, which is that account's row where it can be told.
   bool _isNoWayBack(SwarmDestination row) =>
-      models?.entries[row.modelId]?.isPanesOwn == true &&
+      models?.entry(row.modelId)?.isPanesOwn == true &&
       (accountPick(row) == null || _ownAccount != null);
 
   /// Whether [row] is an account of the other engine than [modelsPane]'s agent, which is of no use to it.
   bool _isOtherEngines(SwarmDestination row) {
-    final account = models?.entries[row.modelId]?.account;
+    final account = models?.entry(row.modelId)?.account;
     final engine = AccountEngine.values.asNameMap()[_paneAgent?.engine];
     return account != null && engine != null && account.engine != engine;
   }
@@ -417,7 +417,7 @@ class SwarmSearchController extends ChangeNotifier {
 
   /// What a pick of [row]'s account does, as its button says it. Null: nothing, and it has no button.
   String? accountPick(SwarmDestination? row) {
-    final account = models?.entries[row?.modelId]?.account;
+    final account = models?.entry(row?.modelId)?.account;
     if (account == null || !isModelMode || modelRowInUse(row!)) return null;
     if (modelsPane == null) return account.canUse ? kUse : null;
     final agent = _paneAgent;
@@ -535,7 +535,7 @@ class SwarmSearchController extends ChangeNotifier {
   }
 
   String? modelRowAction(SwarmDestination row) {
-    final entry = models?.entries[row.modelId];
+    final entry = models?.entry(row.modelId);
     if (entry == null) return null;
     if (entry.account != null) return accountPick(row);
     return canSelectModel(row)
@@ -559,7 +559,7 @@ class SwarmSearchController extends ChangeNotifier {
           : null;
     }
     final catalog = models;
-    final entry = catalog?.entries[row.modelId];
+    final entry = catalog?.entry(row.modelId);
     if (entry == null || catalog == null) return null;
     // What is used of it, also of the one in use, which its mark says.
     if (entry.account != null) {
@@ -612,7 +612,7 @@ class SwarmSearchController extends ChangeNotifier {
   /// model with the machine serving it, which is drawn on a second line under the name. Null for a
   /// row that names no machine.
   int? modelRowNameEnd(SwarmDestination row) {
-    final entry = models?.entries[row.modelId];
+    final entry = models?.entry(row.modelId);
     final machine = entry?.sharedBy;
     if (entry == null || machine == null || machine.isEmpty) return null;
     return row.title == '${entry.name}$modelMachineSeparator$machine'
@@ -624,7 +624,7 @@ class SwarmSearchController extends ChangeNotifier {
   /// daemon read off its process, or a saved API's model at that API's address. Of an account, whether [modelsPane]'s agent
   /// runs on it, or with none whether new agents start on it.
   bool modelRowInUse(SwarmDestination row) {
-    final entry = models?.entries[row.modelId];
+    final entry = models?.entry(row.modelId);
     if (entry?.account case final account?) {
       return modelsPane == null
           ? account.inUse
@@ -649,7 +649,7 @@ class SwarmSearchController extends ChangeNotifier {
       return manager.settingUpGrid || manager.setUpWaitsForSignIn;
     }
     final catalog = models;
-    final entry = catalog?.entries[row.modelId];
+    final entry = catalog?.entry(row.modelId);
     if (entry == null || catalog == null || entry.account != null) {
       return false;
     }
@@ -665,7 +665,7 @@ class SwarmSearchController extends ChangeNotifier {
   /// A model of yours that could not be started or downloaded: its row's word is a warning.
   bool modelRowFailed(SwarmDestination row) {
     final catalog = models;
-    final local = catalog?.entries[row.modelId]?.local;
+    final local = catalog?.entry(row.modelId)?.local;
     if (catalog == null || local == null) return false;
     final owner = catalog.entries[row.modelId]!.controller ?? catalog.manager;
     return owner.operationFor(local)?.failed == true;
@@ -676,7 +676,7 @@ class SwarmSearchController extends ChangeNotifier {
   /// machine (`~`), else the app it came from (`Ollama`). Null for any other row. Widths are fixed
   /// so every row's columns line up.
   String? modelRowFacts(SwarmDestination row) {
-    final local = models?.entries[row.modelId]?.local;
+    final local = models?.entry(row.modelId)?.local;
     if (local == null) return null;
     final size = local.sizeBytes == null
         ? ''
@@ -692,11 +692,11 @@ class SwarmSearchController extends ChangeNotifier {
 
   /// A download, folded under "More models" past the first few.
   bool _foldedDownload(SwarmDestination row) =>
-      models?.entries[row.modelId]?.needsDownload == true;
+      models?.entry(row.modelId)?.needsDownload == true;
 
   bool canGetModel(SwarmDestination? row) {
     if (!isModelMode) return false;
-    final entry = models?.entries[row?.modelId];
+    final entry = models?.entry(row?.modelId);
     final owner = entry?.controller;
     return entry?.needsDownload == true &&
         entry?.local?.canStart == true &&
@@ -720,7 +720,7 @@ class SwarmSearchController extends ChangeNotifier {
   }
 
   String? modelUseReason(SwarmDestination? row) {
-    final entry = models?.entries[row?.modelId];
+    final entry = models?.entry(row?.modelId);
     if (entry == null || canSelectModel(row)) return null;
     if (entry.account case final account?) {
       if (modelRowInUse(row!)) return null;
@@ -856,7 +856,7 @@ class SwarmSearchController extends ChangeNotifier {
         _modelChoices?.canRunLocally(modelSelectionEngine) != true) {
       return null;
     }
-    final entry = models?.entries[row?.modelId];
+    final entry = models?.entry(row?.modelId);
     if (entry?.local case final local?) {
       if (!local.running ||
           entry!.controller?.operationFor(local)?.active == true) {
@@ -888,7 +888,7 @@ class SwarmSearchController extends ChangeNotifier {
   /// its computer hasn't said yet: nothing is offered for it until then. From a pane, an account its agent can't switch to
   /// before its own is known, or known to be none that it can leave.
   bool awaitsAccounts(SwarmDestination? row) {
-    final entry = models?.entries[row?.modelId];
+    final entry = models?.entry(row?.modelId);
     if (modelsPane == null) {
       return entry?.subscription != null && !models!.hasNoAccounts;
     }
@@ -905,7 +905,7 @@ class SwarmSearchController extends ChangeNotifier {
     if (!isModelMode || modelSelectionEngine == null || row?.isModel != true) {
       return false;
     }
-    if (models?.entries[row?.modelId]?.subscription != null) {
+    if (models?.entry(row?.modelId)?.subscription != null) {
       return !awaitsAccounts(row) && isFocusedLogin(row!);
     }
     return selectableGridModel(row) != null ||
@@ -916,7 +916,7 @@ class SwarmSearchController extends ChangeNotifier {
   /// Whether [row] is the login of the harness this picker chooses a model for, or among accounts for new agents the one
   /// its engine starts on.
   bool isFocusedLogin(SwarmDestination row) {
-    final entry = models?.entries[row.modelId];
+    final entry = models?.entry(row.modelId);
     if (entry?.account case final account?) {
       return account.engine.name == modelSelectionEngine &&
           (modelsPane == null ? account.inUse : _isPaneOwn(account));
@@ -945,7 +945,7 @@ class SwarmSearchController extends ChangeNotifier {
         _modelChoices?.canRunLocally(modelSelectionEngine) != true) {
       return false;
     }
-    final entry = models?.entries[row?.modelId];
+    final entry = models?.entry(row?.modelId);
     final owner = entry?.controller;
     final model = entry?.local;
     return model != null &&
@@ -990,7 +990,7 @@ class SwarmSearchController extends ChangeNotifier {
 
   /// Another model of yours running on [row]'s machine — the one to stop before [row]'s can run.
   LocalModel? otherRunningModel(SwarmDestination? row) {
-    final entry = models?.entries[row?.modelId];
+    final entry = models?.entry(row?.modelId);
     final local = entry?.local, owner = entry?.controller;
     if (local == null || owner == null) return null;
     return owner.localModels
@@ -1020,7 +1020,7 @@ class SwarmSearchController extends ChangeNotifier {
 
   /// What the picker is doing for Use or Get, for its hint: `Downloading 42%…`, `Starting…`.
   String? get usingLabel {
-    final entry = models?.entries[usingModelId];
+    final entry = models?.entry(usingModelId);
     final local = entry?.local;
     if (usingModelId == null) return null;
     if (stoppingOther case final other?) return 'Stopping $other…';
@@ -2349,7 +2349,7 @@ class SwarmSearchController extends ChangeNotifier {
     }
     if (isModelMode && matchQuery.trim().isEmpty) {
       candidates = candidates.where((row) {
-        final entry = models?.entries[row.modelId];
+        final entry = models?.entry(row.modelId);
         return entry?.apiModel == null || expandedApis.contains(entry!.api!.id);
       }).toList();
     }
@@ -2575,7 +2575,7 @@ class SwarmSearchController extends ChangeNotifier {
       // its API still shows the API above it, and the models of two APIs never interleave.
       final shown = {for (final row in rows) row.modelId};
       for (final row in [...rows]) {
-        final entry = models?.entries[row.modelId];
+        final entry = models?.entry(row.modelId);
         final heading = entry?.apiModel == null
             ? null
             : models!.entries['model:api:${entry!.api!.id}']?.destination;
@@ -2586,7 +2586,7 @@ class SwarmSearchController extends ChangeNotifier {
           if (isApiRow(row)) models!.entries[row.modelId]!.api!.id: index,
       };
       int apiGroup(SwarmDestination row) =>
-          apiOrder[models?.entries[row.modelId]?.api?.id] ?? 0;
+          apiOrder[models?.entry(row.modelId)?.api?.id] ?? 0;
       final order = {for (final (index, row) in rows.indexed) row.id: index};
       rows.sort((a, b) {
         final section = modelSection(a).index.compareTo(modelSection(b).index);
@@ -2607,8 +2607,9 @@ class SwarmSearchController extends ChangeNotifier {
         }
         // The downloads toggle sorts AFTER the catalog rows (rank 2), so the
         // always-visible top catalog models sit above the "[ Get models ]" row.
-        final installed = (models?.entries[a.modelId]?.localRank ?? 3)
-            .compareTo(models?.entries[b.modelId]?.localRank ?? 3);
+        final installed = (models?.entry(a.modelId)?.localRank ?? 3).compareTo(
+          models?.entry(b.modelId)?.localRank ?? 3,
+        );
         return installed != 0
             ? installed
             : order[a.id]!.compareTo(order[b.id]!);
