@@ -786,3 +786,15 @@ int audio_capture_read(uint8_t *buf, int len)
 }
 
 void audio_capture_stop(void) { s_open = false; }
+
+bool audio_capture_room(int16_t *pcm, size_t samples)
+{
+#ifdef AUDIO_LENT
+    (void)pcm; (void)samples;   // the microphone is the dial's own while nobody talks with Chief
+    return false;
+#else
+    size_t bytes;
+    return s_mic_on && !s_open && !audio_speaking() && !audio_beep_active() &&
+           i2s_channel_read(s_rx, pcm, samples * sizeof pcm[0], &bytes, 0) == ESP_OK && bytes == samples * sizeof pcm[0];
+#endif
+}

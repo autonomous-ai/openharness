@@ -167,6 +167,7 @@ bool audio_capture_start(void) { return chief_host_mic && chief_host_lent; }
 bool audio_capture_init(void) { return chief_host_mic && chief_host_lent; }
 int audio_capture_read(uint8_t *buf, int len) { memset(buf, 0, (size_t)len); pass(NULL); return len; }
 void audio_capture_stop(void) {}
+bool audio_capture_room(int16_t *pcm, size_t samples) { (void)pcm; (void)samples; return false; }   // never on this dial (audio_capture.c)
 uint32_t audio_capture_overruns(void) { return 0; }
 
 // The speaker.

@@ -406,6 +406,9 @@ static void clip_forget(void)
     atomic_store(&s_clip_at, CLIP_NONE);
 }
 
+// Whether people talk near the Pro (pro_rec_room), as the computer knows it, and that a Chief who came since is to be told it.
+static bool s_voices, s_voices_anew;
+
 static uint32_t s_news_by;   // the green tiles of before are told again until then, or none is green any more; 0 they are as told
 
 void pro_app_chief_ready(bool lines, bool overs)
@@ -419,6 +422,7 @@ void pro_app_chief_ready(bool lines, bool overs)
     }
     c->lines = c->ready && lines;
     c->overs = overs;
+    s_voices_anew = true;
     s_news_by = ms() + LINE_TOLD_MS;
     if (!s_news_by) s_news_by = 1;
     pod_ui_tell_screen(&s_pod);
@@ -806,6 +810,7 @@ void pro_app_link(bool up, const char *machine)
         clip_forget();
         s_pod.model.chief = (struct pod_chief){.theirs = s_pod.model.chief.theirs, .louds = s_pod.model.chief.louds};
         s_over = NULL;
+        s_voices = false;
         decisions_none();
         news_none();
         memset(s_pod.model.familiar, 0, sizeof s_pod.model.familiar);
@@ -1866,7 +1871,15 @@ void pro_app_tick(void)
             queue_library(0, now);
         }
     }
+    const bool voices = pro_rec_room(), tells = chief->ready && (voices != s_voices || (voices && s_voices_anew));
+    if (tells) s_voices = voices;
+    if (chief->ready) s_voices_anew = false;
     leave();
+    // No touch, and nothing on the glass: who talks near it does not wake it. One that the link did not take goes with the next tick.
+    if (tells && !pro_cable_chief("voices", voices ? "on" : "off") && enter()) {
+        s_voices = !voices;
+        pro_app_unlock();
+    }
     if (orphan) voice_abort();
     if (early) ESP_LOGI(TAG, "chief: a tap was %lu ms before him", (unsigned long)early);
     if (tell) chief_control(tell, "", false);
@@ -2292,6 +2305,7 @@ void pro_app_test_reset(void)
     s_over = s_untold.over = NULL;
     s_result_arriving = s_lock_waits = s_button_woke = s_voice_note = false;
     s_touch_us = 0;
+    s_voices = s_voices_anew = false;
     s_news_by = 0;
     s_list_held = s_list_whole = 0;
     clip_forget();

@@ -159,12 +159,15 @@ bool pro_rec_recording(void) { return pro_voice_open() && !pro_voice_waiting(); 
 static bool REC_SENDS;   // the recorder has not let go yet
 bool pro_rec_active(void) { return REC_SENDS; }
 static char TOLD[128];   // what Chief was told, in order
+static bool CHIEF_REFUSED;   // the link does not take it
+static const char *VOICES_BY = "";
 bool pro_cable_chief(const char *op, const char *what) {
     CHECK(LOCK_DEPTH == 0);
     (void)what;
     const size_t n = strlen(TOLD);
     snprintf(TOLD + n, sizeof TOLD - n, "%s ", op);
-    return true;
+    if (!strcmp(op, "voices")) VOICES_BY = what;
+    return !CHIEF_REFUSED;
 }
 static char LINE_OP[16], LINE_TO[ID_MAX];   // the last thing said of a line of Live, and whose it is
 bool pro_cable_line(const char *op, const char *to) {
@@ -269,6 +272,8 @@ void pro_rec_person(unsigned level) { PERSON = level; }
 unsigned pro_rec_near(void) { return LOUDEST && LOUDEST * 2 >= PERSON && LOUDEST * 2 >= BEHIND * 3 ? 0 : 500; }
 unsigned pro_rec_since(void) { return 500; }
 unsigned pro_rec_loudness(void) { return 0; }
+static bool ROOM_TALKS;
+bool pro_rec_room(void) { return ROOM_TALKS; }
 
 static pro_touch_t TCH;
 // What the app sent, as the effect it performed.
@@ -2770,6 +2775,23 @@ static void a_slow_voice_on_a_still_live(void) {
 }
 
 // A clip that is there in the first seconds after a start waits until the supply stands still, and is not lost by it.
+// Whether people talk near it is told once as it changes, and at each tick until the link takes it.
+static void people_near_it_are_told(void) {
+    setup();
+    pro_app_chief_ready(true, false);
+    pro_app_tick();
+    TOLD[0] = 0;
+    ROOM_TALKS = CHIEF_REFUSED = true;
+    for (int i = 0; i < 3; i++) pro_app_tick();
+    CHECK(!strcmp(TOLD, "voices voices voices ") && !strcmp(VOICES_BY, "on"));
+    CHIEF_REFUSED = false;
+    for (int i = 0; i < 3; i++) pro_app_tick();
+    CHECK(!strcmp(TOLD, "voices voices voices voices "));
+    TOLD[0] = 0;
+    ROOM_TALKS = false;
+    for (int i = 0; i < 3; i++) pro_app_tick();
+    CHECK(!strcmp(TOLD, "voices ") && !strcmp(VOICES_BY, "off"));
+}
 static void a_voice_waits_for_the_start(void) {
     setup();
     pro_app_chief_ready(true, false);
@@ -2946,6 +2968,7 @@ int main(int argc, char **argv) {
         {"half_a_list_stays_with_its_session", half_a_list_stays_with_its_session},
 #endif
         {"a_slow_voice_on_a_still_live", a_slow_voice_on_a_still_live},
+        {"people_near_it_are_told", people_near_it_are_told},
         {"a_voice_waits_for_the_start", a_voice_waits_for_the_start},
         {"an_unheard_clip_asks_nothing", an_unheard_clip_asks_nothing},
         {"live_wants_a_real_swipe", live_wants_a_real_swipe},
