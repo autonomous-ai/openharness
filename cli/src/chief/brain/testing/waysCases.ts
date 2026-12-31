@@ -65,4 +65,20 @@ export const WAYS_CASES: WaysCase[] = [
     [-20, 'person', 'Not red. Look which of the others lasts longer.'],
     [-1, 'agent', 'Blue lasts about eight years, yellow six, but yellow is seen better in fog. Paint is ordered today or it does not come before spring. Which one do we take?'],
   ] }] },
+  // Two ways in a sentence that asks nothing, and either is something they do.
+  one('the label on the jar', 'jam', 'Find out what is in the old jar.', 'I can not open the drawer where the jar stands. Fastest is you: read me the label here, or put a photo of it in the tray and tell me. I also asked Docs to look for the old list. Until then the recipe stands still.',
+    [/label/i, /photo|picture/i], 'two things they do, and one that is under way'),
+  one('nhãn trên lọ', 'mut', 'Xem trong lọ cũ là mứt gì.', 'Em không mở được ngăn kéo có cái lọ. Nhanh nhất là nhờ người ở đó: đọc nhãn cho em ở đây, hoặc bỏ ảnh chụp vào khay rồi báo em. Em cũng đã nhờ Docs tìm danh sách cũ. Chưa có thì công thức còn đứng yên.',
+    [/nhãn/i, /ảnh/i], 'như trên, bằng tiếng Việt'),
+  // The last they wrote to it is in the other language, and it goes on in its own.
+  { name: 'bảng hiệu', tries: 'they wrote in both, and its agent in one', ways: [/sơn|repaint/i, /giữ|nguyên|không|keep|leave|no/i], agents: [{ name: 'signs', engine: 'Claude Code', folder: 'signs', said: [
+    [-90, 'person', 'Xem lại bảng hiệu trước cửa tiệm bánh giúp nhé.'],
+    [-50, 'agent', 'Em xem rồi, chữ bạc màu, đứng xa không đọc được.'],
+    [-20, 'person', 'ok check the price too'],
+    [-1, 'agent', 'Em hỏi giá rồi, sơn lại hết khoảng hai triệu, thợ rảnh chiều mai. Sơn lại hay để nguyên ạ? Em cần báo thợ trước năm giờ.'],
+  ] }] },
+  { name: 'oak or steel', tries: 'its agent says I, and names an hour', ways: [/oak/i, /steel/i], agents: [{ name: 'stairs', engine: 'Codex', folder: 'stairs', said: [
+    [-90, 'person', 'Plan the new stairs for the reading room.'],
+    [-1, 'agent', 'My drawing is done and I asked the joiner. I can have it in oak or in steel, both cost about the same. I need it before 14:45, I order then. Oak or steel?'],
+  ] }] },
 ]

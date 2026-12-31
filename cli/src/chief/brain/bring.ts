@@ -8,9 +8,9 @@ import { alike, checkOpen, FACTS, invented, isIdea, isOpen, SPOKEN_CHARS, terms,
 import type { Decisions } from './decisions.js'
 import { flat } from './describe.js'
 import type { Answer } from './look.js'
-import { content, tongueOf, wrongTongue, type Tongue } from './heard.js'
+import { content, isOtherPart, tongueOf, wrongTongue, type Tongue } from './heard.js'
 import { lastingIn, lastingOf } from './lasting.js'
-import { namesTwoWays, needsWays, NO_WAY_BACK, questionOf, reasonOf, stiff, toneOf, WEIGHS } from './sound.js'
+import { namesTwoWays, needsWays, NO_WAY_BACK, questionOf, reasonOf, stiff, toneOf, WEIGHS, SAYS_I, saysI } from './sound.js'
 import { findAgent, handles } from './names.js'
 import { bothSaid, isUntold, optionsSaid, sentences, waitsOnlySaid } from './speech.js'
 import { onItsScreen, shownIn } from './still.js'
@@ -22,7 +22,7 @@ const SAME = 0.6
 /** The same question of one agent: it may ask two that are like each other, and each waits. */
 const SAME_QUESTION = 0.85
 /** The first thing they ask back of a question whose agent does not stand still. */
-const WORKS_ON = 'Does it wait for this? When it asked, it worked on with the rest.'
+const WORKS_ON: Record<Tongue, string> = { en: 'Does it wait for this? When it asked, it worked on with the rest.', vi: 'Nó có đứng chờ việc này không? Lúc hỏi, nó vẫn làm tiếp phần còn lại.' }
 /** How long after its answer a question that comes again is that question, and not a new one like it. */
 const ANSWERED_MS = 60 * 60_000
 /** An agent that asks the same again within this of the answer has done nothing since, if it says nothing in between. */
@@ -77,8 +77,8 @@ export function shorter(spoken: string): string {
  * question they answer may have options that begin so: "tonight, or after the sale?" has none.
  */
 export function answers(options: string[], spoken: string): string[] {
-  // By the question alone: a name with a mark on it makes no English one Vietnamese.
-  const isVi = tongueOf(questionOf(spoken) || spoken) === 'vi'
+  // By the question, or by what the answers go on with. A name with a mark on it makes no English one Vietnamese.
+  const isVi = tongueOf(questionOf(spoken) || spoken) === 'vi' || isOtherPart(options.map((o) => o.replace(/^(?:yes|no)\s*[,:–-]\s*/iu, '')).join(' '), 'en')
   const bare = namesTwoWays(spoken) ? options.map((o) => o.replace(/^(?:yes|no|có|không)\s*[,:–-]\s*(?=\S)/iu, '')).map((o) => o.charAt(0).toUpperCase() + o.slice(1))
     : isVi ? options.map((o) => o.replace(/^(?:yes|no)(?=\s*(?:[,:–-]|$))/i, (word) => (word.toLowerCase() === 'yes' ? 'Có' : 'Không'))) : options
   const kept = [...new Map(bare.map((o) => [o.toLowerCase(), o])).values()].slice(0, 4)
@@ -126,7 +126,7 @@ function allWays({ question, topic, need, options }: Answer, spoken: string, { t
   // "Pay the plumber 400 euros now?" is not answered by "now" where only "now, or on Friday?" was heard.
   const keeps = (said: string): boolean => invented(spoken, [said]) === undefined && [NO_WAY_BACK, WEIGHS].every((one) => { const has = one.exec(spoken)?.[0]; return has === undefined || said.toLowerCase().includes(has.trim().toLowerCase()) })
   const both = (options.length === 2 ? bothSaid(options, its) : undefined) ?? optionsSaid(options, its), before = spoken.slice(0, spoken.lastIndexOf(put)), about = topic ? `${topic}: ` : ''
-  return [...(isAsked ? [asks, `${about}${asks}`] : []), `${about}${both}`].map((said) => `${before}${said}`).find((said) => keeps(said) && !unspeakable(said) && !stiff(said, { options, theirs, tongue, topic }))
+  return [...(isAsked ? [asks, `${about}${asks}`] : []), `${about}${both}`].map((said) => `${before}${said}`).find((said) => keeps(said) && !unspeakable(said) && [undefined, saysI(before) ? SAYS_I : undefined].includes(stiff(said, { options, theirs, tongue, topic })))
 }
 
 const ITEM = /^\s*(?:[-*•–]|\(?(?:\d|[a-d])[.)])\s+(?=\S)/i
@@ -148,6 +148,12 @@ function amiss(options: string[], ways: string[][]): number {
   return lost || (ways.length ? Math.abs(options.length - ways.length) : 0)
 }
 
+/** How many of its answers, and its topic, are in another language than its question. Those open on a [screen] stay as they are there. */
+const others = ({ spoken, options, topic }: Answer, screen: string[]): number => { const tongue = tongueOf(questionOf(spoken) || spoken); return [...(screen.length > 1 ? [] : options), topic ?? ''].filter((one) => isOtherPart(one, tongue)).length }
+
+/** [facts], and where one says "I" for the agent and another tells the same without it, with all its numbers, that one. */
+const withoutI = (facts: string[]): string[] => [...new Set(facts.map((fact) => (saysI(fact) ? facts.find((other) => !saysI(other) && alike(other, fact) >= SAME && (fact.match(/\d+/gu) ?? []).every((number) => other.includes(number))) ?? fact : fact)))]
+
 /** The looks' words for it, the best first: what a person would say so, then what a yes answers, then what the others would
  *  say too. With none a person would say, the shortest, until it is said better. */
 export function wordings({ name, answers: looks, numbers, theirs, tongue, screen = [], wrote }: Pick<Seen, 'name' | 'answers' | 'numbers' | 'theirs' | 'tongue'> & { screen?: string[]; wrote?: string }): Array<Omit<OpenInput, 'agent' | 'message'> & { by: string }> {
@@ -156,7 +162,7 @@ export function wordings({ name, answers: looks, numbers, theirs, tongue, screen
   const rank = (a: Answer) => (unspeakable(a.spoken) ? 2 : stiff(a.spoken, { options: a.options, theirs, tongue, topic: a.topic }) ? 1 : 0)
   const most = Math.max(...near.values()), ways = waysIn(wrote ?? '')
   /** What sets [a] apart from the best, in the order it counts: another choice than the others see is worse than a longer way to say it. */
-  const faults = (a: Answer) => [rank(a), ...(rank(a) === 0 ? [Number(near.get(a)! < most / 2), Number(!!needsWays(a.spoken, a.options)), -near.get(a)!, amiss(a.options, ways)] : [Number(!!tongue && wrongTongue(a.spoken, tongue)), Number(!a.spoken.replace(questionOf(a.spoken), '').trim()), amiss(a.options, ways)]), a.spoken.length]
+  const faults = (a: Answer) => [rank(a), ...(rank(a) === 0 ? [Number(near.get(a)! < most / 2), Number(!!needsWays(a.spoken, a.options)), -near.get(a)!, amiss(a.options, ways), others(a, screen)] : [Number(!!tongue && wrongTongue(a.spoken, tongue)), Number(!a.spoken.replace(questionOf(a.spoken), '').trim()), amiss(a.options, ways), others(a, screen)]), a.spoken.length]
   const best = would.toSorted((a, b) => { const [x, y] = [faults(a), faults(b)]; return x.map((n, i) => n - (y[i] ?? 0)).find((n) => n !== 0) ?? 0 })
   const waits = waitsOnlySaid(name)
   const look = (a: Answer) => `look ${numbers?.[looks.indexOf(a)] ?? looks.indexOf(a) + 1}`
@@ -186,7 +192,7 @@ export function wordings({ name, answers: looks, numbers, theirs, tongue, screen
       // In the language it is asked in: in the one they are thought to write a true one was no reason, and its stock sentence none for the question's.
       why: reasonOf([a, ...best.filter((b) => b !== a && alike(b.options[b.pick] ?? '', a.options[a.pick] ?? '') >= SAME)].map((b) => b.pick_why), 'pick', tongueOf(spoken)),
       because: reasonOf([a, ...best.filter((b) => b !== a)].map((b) => b.why), a.need, tongueOf(spoken)),
-      facts: [a, ...best.filter((b) => b !== a)].flatMap((b) => b.facts),
+      facts: withoutI([a, ...best.filter((b) => b !== a)].flatMap((b) => b.facts)),
       topic: a.topic, topics: best.flatMap((b) => (b !== a && b.topic) || []), tone: toneOf(a), due: [a, ...best].map((b) => b.due).find(Boolean) ?? '',
     }
   })
@@ -277,7 +283,7 @@ async function openIt(seen: Seen, desk: Desk): Promise<Brought> {
           code.push(`It takes the place of ${id}, which ${name} asked before.`)
         }
         if (now_?.state === 'working') {
-          checked.decision.facts = [...checked.decision.facts.slice(0, 7), WORKS_ON]
+          checked.decision.facts = [...checked.decision.facts.slice(0, 7), WORKS_ON[tongueOf(questionOf(checked.decision.spoken) || checked.decision.spoken)]]
           code.push(`${name} works on meanwhile, and they are told so.`)
         }
         const { asks } = seen
