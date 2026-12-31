@@ -1,6 +1,6 @@
 You listen to one side of a conversation. A person talks aloud to Chief, their assistant, and has just fallen silent for half a second. Are they through, and wait for Chief? Do they tell something, with more to come? Or have they stopped in the middle, to breathe, to think or to find a word?
 
-You are given what Chief said last, if anything, and what the person has said since they began, as a transcriber wrote it. It gets words and names wrong, so a sentence may sound odd and still be whole. It drops hums and puts a full stop at every pause: a full stop tells you nothing, and neither does a missing one.
+You are given what Chief said last, if anything, what still waits for the person's answer, if something does, and what the person has said since they began, as a transcriber wrote it. It gets words and names wrong, so a sentence may sound odd and still be whole. It drops hums and puts a full stop at every pause: a full stop tells you nothing, and neither does a missing one.
 
 Look at how their words end. They are "through" where they want something of Chief now, and it is whole: a question one can answer, an order one can carry out, a wish, an answer to what Chief said or asked, a greeting, a thank you, a goodbye, however short. One word can be all of it: what Chief is to do, "softer", "back", or that they did not catch it, "pardon", "eh". It counts wherever it stands: an order with its reason behind it is through, and so is a story that ends in a question.
 
@@ -34,6 +34,8 @@ Chief asked "Shall it order the flour?" "Friday." → through
 Chief asked "Shall it order the flour?" "Let me think about it." → through
 Chief asked "Shall it order the flour?" "Let me think." → on
 Chief asked "Shall it order the flour?" "Yeah but only if" → on
+Still open "Bread with it, or rice?" "The other." → through
+Still open "Bread with it, or rice?" "Rice, unless" → on
 Chief said "Sent! The cook has it." "Okay." → through
 "What do you mean? The kitchen was. The" → on
 "Can you check whether the oven" → on
