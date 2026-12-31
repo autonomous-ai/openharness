@@ -837,6 +837,26 @@ describe('every message is read before it goes', () => {
     expect(await tell('Tell Site to wait for Shop and Docs to finish.', 'Wait for Shop and Docs to finish.', {}, ['Site'])).not.toHaveProperty('left')
     expect(went()).toEqual(['Site: Wash the cups.', 'Site: Wait for Shop and Docs to finish.'])
   })
+  describe('one that has just this order got it', () => {
+    const idOf = (called: string): string => reader.agents().find(({ name }) => name === called)!.id
+    const had = (went: string, ok = true): Partial<Turn> => ({ corrects: { first: turn('Tell Docs to sweep the porch.', { sent: [{ agent: idOf('Docs'), ok, text: `${went}\n\nWhat I said aloud to Chief: "Tell Docs to sweep the porch."` }] }) } })
+    const before = (went: string, ok = true, ago = 20_000): Partial<Turn> => ({ talk: [{ t: new Date(Date.now() - ago).toISOString(), heard: 'Tell Docs to sweep the porch.', said: 'Sent to Docs.', sent: [{ agent: idOf('Docs'), ok, went }] }] })
+    it.each([['of the same recording', had], ['a turn ago', before]] as const)('%s: nobody is asked what it is to be told', async (_, its) => {
+      reader.add('Site')
+      expect(await tell('Tell Docs and Site to sweep the porch.', 'Sweep the porch.', its('Sweep the porch.'), ['Site'])).not.toHaveProperty('left')
+      expect(went()).toEqual(['Site: Sweep the porch.'])
+    })
+    it.each([['of the same recording', had], ['a turn ago', before]] as const)('%s, but another order, or one that never arrived: it is asked for', async (_, its) => {
+      reader.add('Site')
+      expect(await tell('Tell Docs and Site to sweep the porch.', 'Sweep the porch.', its('Water the ferns.'), ['Site'])).toMatchObject({ left: ['Docs'] })
+      expect(await tell('Tell Docs and Site to sweep the porch.', 'Sweep the porch.', its('Sweep the porch.', false), ['Site'])).toMatchObject({ left: ['Docs'] })
+      expect(await tell('Tell Docs and Site to sweep the porch before noon.', 'Sweep the porch before noon.', its('Sweep the porch.'), ['Site'])).toMatchObject({ left: ['Docs'] })
+    })
+    it('an hour ago: it may be to do it once more, and it is asked for', async () => {
+      reader.add('Site')
+      expect(await tell('Tell Docs and Site to sweep the porch.', 'Sweep the porch.', before('Sweep the porch.', true, 3_600_000), ['Site'])).toMatchObject({ left: ['Docs'] })
+    })
+  })
   it('for everyone it goes only where they said so', async () => {
     reader.add('Site')
     expect(await tell('Stop the tests.', 'Stop the tests.', {}, ['everyone'])).toMatchObject({ ok: false, why: expect.stringContaining('does not say that all of them') })
