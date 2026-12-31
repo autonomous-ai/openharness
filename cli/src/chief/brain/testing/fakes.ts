@@ -112,7 +112,8 @@ export class FakeReader implements Reader {
   /** Something at the desk is touched, after so long without. */
   touches(): void { this.is = { ...this.is, deskAt: new Date(this.now()).toISOString() }; for (const touched of this.atDesk) touched() }
   private readonly withHands = new Set<(one: Hands) => void>()
-  followHands(did: (one: Hands) => void): () => void { this.withHands.add(did); return () => { this.withHands.delete(did) } }
+  /** The first line of the desk comes at once: they were there a minute ago. */
+  followHands(did: (one: Hands) => void): () => void { const at = this.now() - 60_000; did({ touched: at, worked: at, keys: 0, mouse: 0 }); this.withHands.add(did); return () => { this.withHands.delete(did) } }
   /** They type, or are at the mouse, in so many of the last seconds. */
   works(keys: number, mouse = 0): void { for (const did of [...this.withHands]) did({ touched: this.now(), worked: this.now(), keys, mouse }) }
   line(): void {}

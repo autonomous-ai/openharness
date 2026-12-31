@@ -316,12 +316,12 @@ agent to agent to see what waits, is what it is there for (owner, 2026-12-29). `
 - At a moment at which they would take it (`brain/moment.ts`). While they type, click or talk with somebody it lets them be, and it speaks as they pause, have sent a prompt off or come back.
   A small model for each person, on their own computers, makes a chance of seven numbers: how much they typed and were at the mouse in the last minutes, how long the last thing they did is
   ago, voices near the Pro, a prompt sent or their coming back within a minute, and how often they wanted none lately. The chance that is needed falls while something waits, to nothing after two
-  hours, but never within five seconds of a key, a click or a scroll. Voices near the Pro hold it back for more than an hour, and where they go on while somebody types and clicks, as in an office that is
+  hours, but never within five seconds of a key, a click or a scroll, nor within two of a prompt or a touch of a Pro. Voices near the Pro hold it back for more than an hour, and where they go on while somebody types and clicks, as in an office that is
   never silent, they count for less and less: half as much after twenty minutes of keys and clicks among them. A yes, a no and silence each move the model, silence half as much as a no, as nobody
   knows whether they heard it. What only tells them something and asks nothing is no refusal. For each time that one thing was brought for nothing its bar falls twice as slowly, so nobody is asked
   of it all day. After a minute of typing without a break it speaks 20 s after the last key, after ten minutes about 90 s after it. On made-up days of 60 hours it began within three seconds of a key or
   a click 16 % of the times for somebody who runs agents (93 % by the rule before), 10 % for one who writes a text (89 %), 9 % for one who reads (52 %), and while people were talking 2 % (60 %).
-  Half of what waited was told within 81 to 463 s, nine in ten within 20 minutes. On Windows and Linux, where the keyboard is not known, the same model runs on what Chief sees: a prompt, a touch of a Pro.
+  Half of what waited was told within 81 to 463 s, nine in ten within 20 minutes. On Windows and Linux, where the keyboard is not known, the same model runs on what Chief sees, a prompt or a touch of a Pro: something new waits two minutes for one, and goes without it then.
   What is urgent, near its deadline, or at a time they said goes at once, as the very first words do, and takes the rest with it. What is urgent goes at once the first time only: unanswered, it
   waits for a moment from then on. A break that is waited for holds back no time they said of another question. What came up
   meanwhile is in the same opening. Of several questions, a near deadline comes first. Otherwise Chief starts with
