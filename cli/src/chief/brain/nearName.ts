@@ -120,11 +120,17 @@ function toldBySound(agents: ChiefAgent[], heard: string): Near | undefined {
 }
 /** A word written as a name whose last part alone sounds like it: "Mishap" for "me Shop". */
 const AS_A_NAME = /(?<![\p{L}\p{M}\p{N}])\p{Lu}\p{Ll}{4,}(?=[\s,.?!'’]|$)/gu, TAIL = 0.85
-/** In a talk about [spoken] a question with a name that sounds like one of them is about that one: nobody is asked "Shop?" for "What did you just tell Shaw?", as nothing goes to anybody by it. Not where [said], the talk, has that word itself. */
-export function ofTalk(agents: ChiefAgent[], heard: string, { spoken, said }: { spoken: readonly string[]; said: string }): Near | undefined {
+/** In a talk about [spoken] a question with a name that sounds like one of them is about that one: nobody is asked "Shop?" for "What did you just tell Shaw?", as nothing goes to anybody by it. */
+export function ofTalk(agents: ChiefAgent[], heard: string, spoken: readonly string[]): Near | undefined {
   if (!spoken.length || isOrder(heard) || !(isQuestion(heard) || asksToHear(heard))) return undefined
   const its = nearIn(agents, heard), near = its ?? (mentioned(agents, heard, () => true).some(({ score }) => score >= SURE) ? undefined : byTail(agents.filter(({ id }) => spoken.includes(id)), heard))
-  return near?.agents.length === 1 && spoken.includes(near.agents[0]!) && actOf(near) === undefined && !` ${plain(said)} `.includes(` ${plain(near.word)} `) ? near : undefined
+  return near?.agents.length === 1 && spoken.includes(near.agents[0]!) && (asksToHear(heard) || isAskedOf(near)) ? near : undefined
+}
+/** Whether [word] is a name or a word of the talk's own: it stood elsewhere than where an agent is told or asked something ("George called about the cake"), here or earlier, or Chief said it before they did. It is no agent's then, however near it sounds. */
+export function isOwnWord(agents: ChiefAgent[], { heard, word }: Pick<Near, 'heard' | 'word'>, past: ReadonlyArray<{ heard: string; said: string }>): boolean {
+  const its = plain(word), times = (words: string): number => ` ${plain(words).replaceAll(' ', '  ')} `.split(` ${its.replaceAll(' ', '  ')} `).length - 1
+  const theirs = past.filter((one) => times(one.heard) > 0)
+  return times(heard) > 1 || (theirs.length ? theirs.some((one) => times(one.heard) > 1 || plain(nearIn(agents, one.heard)?.word ?? '') !== its) : past.some(({ said }) => times(said) > 0))
 }
 function byTail(agents: ChiefAgent[], heard: string): Near | undefined {
   const names = namesOf(agents)

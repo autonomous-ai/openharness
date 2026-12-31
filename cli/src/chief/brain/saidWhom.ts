@@ -114,7 +114,7 @@ export interface Picked {
 const JUST = 3
 /** Those just spoken of, back to where they are [n]. Of so many that they named themselves in one breath, what Chief told of others beside it makes no more; and one that has
  *  written nothing has no news, so what Chief told of it counts for nobody, but where Chief only asked them which. */
-export function spokenOf(agents: ChiefAgent[], { earlier, before = '', talk = [] }: Picked, n: number): string[] {
+function spokenOf(agents: ChiefAgent[], { earlier, before = '', talk = [] }: Picked, n: number): string[] {
   const named = (words: string): string[] => [...new Set(mentioned(agents, words, () => true).filter(({ score }) => score >= NAMED).map(({ agent }) => agent.id))], all = new Set<string>(), asked = earlier !== undefined && before.trimEnd().endsWith('?') ? before : undefined, has = new Set(agents.filter(({ last }) => last > 0).map(({ id }) => id))
   for (const { heard, said, sent = [] } of [...talk.slice(-JUST), ...(before !== '' && talk.at(-1)?.said !== before ? [{ heard: '', said: before, sent: [] }] : [])].reverse()) {
     const own = named(heard)

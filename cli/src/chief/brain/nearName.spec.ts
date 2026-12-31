@@ -133,7 +133,13 @@ describe('an order for a name that is none here, and sounds like one', () => {
       await about(); expect(await say(heard)).not.toBe('Shop?')
       expect(judged).toEqual([]); if (seen.length) expect(seen.at(-1)).toContain(is_)
     })
-    it.each(['Tell Shaw to hang the sign.', 'Ask Shah to hang the sign.', 'Can you ask Shaw to hang the sign?'])('an order is still asked for: "%s"', async (heard) => { await about(); expect(await say(heard)).toBe('Shop?'); expect(got()).toEqual([]) })
+    it.each(['Tell Shaw to hang the sign.', 'Ask Shah to hang the sign.', 'Can you ask Shaw to hang the sign?'])('an order goes there at once: "%s"', async (heard) => {
+      await about(); wrote = '<say></say>'; picks = ['Shop']; order = 'Hang the sign.'
+      const said = await say(heard)
+      expect(said).toMatch(/Shop/u); expect(said).not.toContain('?')
+      expect(devices.sends.map(({ agentId, text }) => [reader.agent(agentId)!.name, text])).toEqual([['Shop', expect.stringMatching(/^hang the sign/i)]])
+      expect(devices.sends[0]!.text).not.toMatch(/sha/iu)
+    })
     it('one that the talk itself brought up is that one', async () => {
       await again(4); wrote = '<say>Shop waits for a word from Shaw.</say>'; await say('How is Shop doing?'); is = false; seen = []
       await say('What did Shaw say?')
@@ -158,9 +164,10 @@ describe('an order for a name that is none here, and sounds like one', () => {
   })
 })
 describe('a question about a name that is none here, and sounds like one', () => {
-  it.each([['Rốp nhận được tin chưa?', 'Docs'], ['What did Jorge say?', 'Docs'], ['Xót đang làm gì vậy?', 'Shop'], ['Ga đơn cần thêm gì?', 'Garden'], ['Bay Keri vừa nói gì?', 'Bakery'], ['Is shock done?', 'Shop']])('"%s" is answered of %s, and nothing is asked back', async (heard, name) => {
-    await four(); seen = []; wrote = '<say>It has it since nine.</say>'
-    const said = await say(heard)
+  it.each([['Rốp nhận được tin chưa?', 'Docs'], ['What did Jorge say?', 'Docs'], ['Xót đang làm gì vậy?', 'Shop'], ['Ga đơn cần thêm gì?', 'Garden'], ['Bay Keri vừa nói gì?', 'Bakery'], ['Is shock done?', 'Shop']])('"%s" with nobody spoken of is asked for as %s, and answered after a yes', async (heard, name) => {
+    await four(); expect(await say(heard)).toBe(`${name}?`)
+    seen = []; wrote = '<say>It has it since nine.</say>'
+    const said = await say(/[ăâđêôơưàảãáạ]/iu.test(heard) ? 'Ừ.' : 'Yes.')
     expect(said).not.toMatch(/\?|no agent/u); expect(said).toMatch(/\S/u); expect(got()).toEqual([])
     if (said === 'It has it since nine.') expect(seen.some((one) => one.includes(heard.replace(/Rốp|Jorge|Xót|Ga đơn|Bay Keri|shock/u, name)))).toBe(true)
   })
@@ -305,7 +312,12 @@ describe('a name that is not the one Chief asks for', () => {
   it('in the next talk it may be that name again', async () => {
     await four(); await say('Tell Jorge to write the thank-you note.'); await say('No.')
     talk.line({ over: 'silence' }); clock += 60_000; talk.line({ touch: 'talk' })
-    expect(await say('Tell Jorge to write the thank-you note.')).toBe('Docs?')
+    picks = ['Docs']; order = 'Write the thank-you note.'
+    expect(await say('Tell Jorge to write the thank-you note.')).toBe('Docs?'); expect(got()).toEqual([])
+  })
+  it('nor is a question about that name one about the agent after a no', async () => {
+    await four(); await say('Tell Jorge to write the thank-you note.'); await say('No.'); seen = []
+    await say('What did Jorge say?'); expect(seen.join(' ')).not.toContain('What did Docs say')
   })
 })
 // "Harper" was Harbor for code, and "Gordon" Garden: the order went there, and nobody had asked (2026-12-31).
@@ -402,6 +414,15 @@ describe('a name that sounds like one of theirs costs one question at most', () 
     await four(); await say('Tell Gordon to move the pots to the shed.'); wrote = '<say>Who should have it?</say>'; await say('No.')
     wrote = '<say>Garden waters the pots.</say>'; await say('What is Garden doing?'); wrote = '<say></say>'; ordered('Garden', 'Water the roses.')
     await say('Tell Gordon to water the roses.'); expect(got()).toEqual([])
+  })
+  // Somebody they know, whose name sounds like Garden.
+  it.each([['earlier in the talk', 'Gordon called about the roof.'], ['as somebody of theirs', 'My brother Gordon likes the new sign.'], ['with a question about him', 'Garden waters the pots. Did Gordon call you?']])('a name that they spoke of %s goes to no agent, though they speak of Garden', async (_, earlier) => {
+    await spokenOf(); wrote = '<say>I see.</say>'; await say(earlier); wrote = '<say></say>'; ordered('Garden', 'Move the pots to the shed.')
+    await say('Tell Gordon to move the pots to the shed.'); expect(got()).toEqual([])
+  })
+  it('nor one that they speak of as somebody in that very sentence, or that Chief brought up', async () => {
+    await spokenOf(); ordered('Garden', 'Move the pots to the shed.'); await say('Gordon is here. Tell Gordon to move the pots to the shed.'); expect(got()).toEqual([])
+    await spokenOf('What is Garden doing?', 'Garden waits for a word from Gordon.'); ordered('Garden', 'Move the pots to the shed.'); await say('Tell Gordon to move the pots to the shed.'); expect(got()).toEqual([])
   })
   it('a name in a talk about another is asked for all the same', async () => { await spokenOf('What is Shop doing?', 'Shop paints a sign.'); expect(await say('Tell Gordon to move the pots to the shed.')).toBe('Garden?'); expect(got()).toEqual([]) })
   it('"What did you just tell Gordon?" is answered with what went to Garden', async () => {

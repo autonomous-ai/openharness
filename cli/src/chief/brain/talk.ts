@@ -11,8 +11,8 @@
  *
  * Each step is written down for whoever watches (steps.ts), and nothing waits for that.
  */
-import { byItsName, inOrderOf, spokenOf as justSpokenOf } from './saidWhom.js'
-import { actOf, besideName, isAskedOf, isOther, meantBy, nearIn, ofTalk, toStranger, withName } from './nearName.js'
+import { byItsName, inOrderOf } from './saidWhom.js'
+import { actOf, besideName, isAskedOf, isOther, isOwnWord, meantBy, nearIn, ofTalk, toStranger, withName } from './nearName.js'
 import { openTopics } from './topics.js'
 import { asksMode } from '../decide/mode.js'
 import { errorKind } from '../../lib/log.js'
@@ -854,6 +854,11 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     await talk.finish(turn, SAID[saysStop(actOf(near)!) ? 'whichStops' : 'whichOne'][talk.tongue], { near })
     return true
   }
+  /** Of whom the talk was, but for what was said to [word]: Chief's own "Docs?" to it, and their no, make it none about Docs. */
+  const spokenBeside = (word: string, lines: ReadonlyArray<{ heard: string; said: string }>, before: string): string[] => {
+    const all = lines.filter(({ heard }) => !` ${plain(heard)} `.includes(` ${word} `))
+    return inOrderOf(talk.reader.agents(), { talk: all, before: all.at(-1) === lines.at(-1) ? before : '' })
+  }
   /** What they said is [heard]: what was begun with it as it stood is dropped. */
   const hears = (turn: Answering, heard: string): void => {
     turn.early?.drop()
@@ -869,9 +874,10 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     // Once in a talk for each word: said again it is what they said.
     const { talking } = talk, word = plain(near.word)
     if (!talking || talking.maybeNames?.includes(word)) return false
-    // Of the talk it is that one. A question sends nothing: it is answered for the nearest, and nothing is asked back.
-    const isAsk = isAskedOf(near), inTalk = [...justSpokenOf(talk.reader.agents(), { heard: turn.heard, before: turn.before, talk: turn.talk, to: [], isAll: false }, Infinity), ...(turn.asked ? [turn.asked.agent] : [])]
-    const here = near.agents.filter((id) => inTalk.includes(id)), meant = here.length === 1 ? here[0] : isAsk ? near.agents[0] : undefined
+    // Somebody of whom they spoke is that one, and no agent that sounds like it.
+    if (isOwnWord(talk.reader.agents(), near, [...talk.past, ...(turn.before ? [{ heard: '', said: turn.before }] : [])])) return await asksWhom(turn)
+    // Of the talk it is that one, and an order to it goes at once.
+    const inTalk = [...spokenBeside(word, turn.talk ?? [], turn.before), ...(turn.asked ? [turn.asked.agent] : [])], here = near.agents.filter((id) => inTalk.includes(id)), meant = here.length === 1 ? here[0] : undefined
     // "Đọc xong chưa?" is no question about Docs. Where nobody could say in time, nobody is asked for.
     const act = near.agents.length === 1 ? actOf(near) : undefined, all = act ?? (near.agents.length === 1 ? actOf(near, true) : undefined), { asked } = turn, { lasts } = talk.delivery
     // "Two is fine. Let me ask Khoi first, don't send it.", to a question of an agent's: that is no word for one who sounds like it.
@@ -880,7 +886,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     if (turn.signal.aborted) return false
     if (!is) return await asksWhom(turn)
     if (meant !== undefined) {
-      turn.code.push('a name that nobody has sounds like one of theirs, of whom they speak, or whom they only ask about: that one is meant')
+      turn.code.push('a name that nobody has sounds like one of theirs, of whom they speak: that one is meant')
       hears(turn, withName(near, talk.nameOf(meant)))
       return false
     }
@@ -923,7 +929,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         whole = unsure = last = undefined
       }
     }
-    const its = meant === undefined && !last?.near ? ofTalk(talk.reader.agents(), whole ?? heard, { spoken: inOrderOf(talk.reader.agents(), { before: last?.text ?? '', talk: saidHere() }), said: [...saidHere().flatMap((one) => [one.heard, one.said]), last?.text ?? ''].join(' ') }) : undefined
+    const inTalk = meant === undefined && !last?.near ? ofTalk(talk.reader.agents(), whole ?? heard, inOrderOf(talk.reader.agents(), { before: last?.text ?? '', talk: saidHere() })) : undefined
+    const its = inTalk && !talk.talking?.maybeNames?.includes(plain(inTalk.word)) && spokenBeside(plain(inTalk.word), saidHere(), last?.text ?? '').includes(inTalk.agents[0]!) && !isOwnWord(talk.reader.agents(), inTalk, [...saidHere(), { heard: '', said: last?.text ?? '' }]) ? inTalk : undefined
     if (its) {
       heard = withName(its, talk.nameOf(its.agents[0]!))
       unsure = unsure?.filter((one) => plain(one) !== plain(its.word)); whole = undefined
