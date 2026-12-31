@@ -24,7 +24,12 @@ it.each([
   'Nah, just the board.', 'No, give Dana access.', 'No, from the savings account.',
   'No, two bags.', 'No, only two bags.', 'Không, mười ký.', 'Không, hai bao.', 'No, just the work account.', 'No, to my wife.', 'No, to the work folder.', "No, last year's.",
   'No, minus the shipping.', 'No, once the parcel is back.', 'No, turn it off tomorrow.', 'No, until Friday.', 'No a hundred.', 'No the empty ones.', 'No to the board.',
-  'No I said 100.', 'Không 500 thôi.'
+  'No I said 100.', 'Không 500 thôi.',
+  'No, store credit.', 'No, through PayPal.', 'No, via the bank.', 'No, exchange it.', 'No, send her a new one.', 'No, split it in two.', 'No, a third of it.', 'No, a voucher.',
+  'No, rye flour.', 'No, bank transfer.', 'No, monthly payments.', 'No, donate them.', 'No, move them to the archive.', 'No, drop the bad takes.', 'No, the copies on the server.',
+  'No, anything under a minute.', 'No, under the old headline.', 'No, as a letter.', 'No, refund her the tax.', 'No, leave the weddings.', 'No, a smaller one.', 'No, two payments.',
+  'No, PayPal.', 'No, Marco.', 'No, double it.', 'No store credit.', 'No, my other card.', 'No, zip them.', 'No, read only.', 'No, oldest ones.',
+  'No, whatever we paid last year.'
 ])('"%s" says what they want instead', (words) => expect(ASKED.some(([asked, yes]) => saysInstead(words, asked, yes))).toBe(true))
 it.each([
   'No, too early.', 'No, too expensive.', 'No, absolutely not.', 'No, already paid.', 'No, Dana did it.', 'No, Dana paid that.', 'No, Garden does that.', 'No, not now.', 'No, never.',
@@ -45,5 +50,15 @@ it.each([
   'No, well, not yet.', 'Không, đợi anh chút.', 'Không, kiểm tra trước đã.', 'Không, mấy cái đó còn cần.', "No, that's too much.", 'No, I need them.',
   'No, wait for the invoice.', 'No, wait for Dana.', 'No, 40 is too much.', 'No, 40 euros is crazy.', 'No, it was 30 last time.', 'No, she got 75 already.', 'No, he said 100.',
   'No, we agreed on 100.', 'Không, 400 nghìn mắc quá.', "No, it isn't ready.", 'No the kids love them.', 'No way.', 'No need.', 'No problem.', 'No wait.', 'Không cần.',
-  'Không gửi cho khách.', 'Không trả 500.', 'Không xóa mấy cái mờ.', 'No, two reasons.', 'No, two of us said no.'
+  'Không gửi cho khách.', 'Không trả 500.', 'Không xóa mấy cái mờ.', 'No, two reasons.', 'No, two of us said no.',
+  'No, bad idea.', 'No, a bad idea.', 'No, a waste of money.', 'No, my mistake.', 'No, completely wrong.', 'No, totally unnecessary.', 'No, terrible timing.', 'No, that would be spam.',
+  'No, too many people.', 'No, good heavens.', 'No, thank you Chief.', 'No, never mind that.', 'No, forget the whole thing.', 'No, let Dana read it.', 'No, let me think.',
+  'No, look at the bill again.', 'No, back to the menu.', 'No, Marco pays him.', 'No, Dana disagrees.', 'No, 120 is a joke.', 'No, it reads like an advert.', 'No, same as before.',
+  'No, whatever you say.', 'No, just checking.', 'No, only joking.', 'No, over my dead body.', 'No, because of the rain.', 'No, if you ask me.', 'No, stop it.', 'No, hold it for now.',
+  'No, are you crazy?', 'No, someone paid it.', 'No, there is a typo.', 'No, everything is fine.', 'No, nothing like that.', 'No, under no circumstances.', 'No, as I said.',
+  'No, honestly no.', 'No, no rush.', 'No, enough of this.', 'No, my lunch is ready.', 'No, on hold.', 'No, not like that.',
+  'No worries.', 'No, hang on.', 'No, one moment.', 'No, cheers.', 'No, mate.', 'No, boss.', 'No, hmm.', 'No, damn.', 'No deal.', 'No clue.', 'No, period.', 'No, full stop.',
+  'No, end of story.', 'No, my cousin starts Monday.', 'No, sounds desperate.', "No, the boss hasn't signed off.", 'No, give them another week.', "No, it's cheaper than concerts.",
+  'No, Sven set that up.', 'No, disks fail all the time.', 'No, the list stinks.'
 ])('"%s" is a no', (words) => expect(ASKED.filter(([asked, yes]) => saysInstead(words, asked, yes))).toEqual([]))
+it('"No, leave the photos." to a question about them spares them all', () => expect(saysInstead('No, leave the photos.', ...ASKED[1]!)).toBe(false))
