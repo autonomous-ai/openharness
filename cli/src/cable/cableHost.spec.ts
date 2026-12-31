@@ -4805,8 +4805,12 @@ describe('the dial reaches the fleet through the core\'s port', () => {
       scratch.state = 'needs-you'
       try {
         expect(host.asksOutside('o1')).toBe('scratch in Orca needs you. Open it to answer.')
+        Object.assign(scratch, { host: 'tmux', app: 'ghostty' })
+        expect(host.asksOutside('o1')).toBe('scratch in Ghostty needs you. Open it to answer.')
+        scratch.app = 'terminal'
+        expect(host.asksOutside('o1')).toBe('scratch needs you. Open it to answer.')
       } finally {
-        scratch.state = 'idle'
+        Object.assign(scratch, { host: 'orca', app: 'orca', state: 'idle' })
       }
     })
 

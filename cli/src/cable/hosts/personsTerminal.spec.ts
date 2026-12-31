@@ -60,6 +60,8 @@ describe('who made it', () => {
     ['/Users/made/Downloads/iTerm.app/Contents/MacOS/iTerm2', 'darwin'],
     ['python3', 'linux'],
     ['node', 'linux'],
+    // Claude Code from npm: not the Claude app, whose program has that name on Windows.
+    ['claude.exe', 'linux'],
     ['harness-pty', 'linux'],
     ['/Users/made/sshd: x/tidy', 'darwin'],
   ])('a script\'s, or one that isn\'t known: %s on %s', async (program, platform) => {

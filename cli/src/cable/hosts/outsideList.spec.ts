@@ -1383,6 +1383,14 @@ describe('who is on it', () => {
     expect(rows().map(({ id, state, app }) => [id, state, app])).toEqual([[idOf(1), 'working', 'Terminal'], [idOf(2), 'working', 'iTerm2'], [idOf(3), 'idle', 'herdr']])
   })
 
+  it('one in tmux or Zellij is in the app they are in, and in none that has a name while nobody knows it', async () => {
+    await begun()
+    listed = [agent(1, { host: 'tmux', app: 'ghostty', nest: 'tmux' }), agent(2, { host: 'tmux', app: 'terminal', nest: 'tmux' }), agent(3, { host: 'tmux', app: 'tmux' }), agent(4, { host: 'zellij', app: 'zellij' })]
+    hook('turn-start')
+    await soon()
+    expect(rows().map(({ app }) => app)).toEqual(['Ghostty', '', '', ''])
+  })
+
   it('none of Harness\'s own, whoever lists it, and not one it takes over', async () => {
     harness = [agent(1, { id: 'h1' }), agent(4, { id: 'h4' })]
     own = [{ engine: 'claude', sessionId: 'talk-2' }, { engine: 'claude' }]

@@ -312,6 +312,11 @@ describe('scannedApps elsewhere', () => {
     expect(d.bundleId).not.toHaveBeenCalled()
   })
 
+  it('on Linux npm\'s Claude Code, whose program is claude.exe there too, is not in the Claude app', async () => {
+    const d = deps([[10, 9, 'claude.exe'], [9, 8, 'bash'], [8, 1, 'xterm'], [20, 19, 'claude.exe'], [19, 18, 'bash'], [18, 1, 'code']], {}, 'linux')
+    expect(await scannedApps([10, 20], d)).toEqual(new Map([[20, 'vscode']]))
+  })
+
   it('on Linux a session under a process named harness is in Harness', async () => {
     const d = deps([[10, 9, 'claude'], [9, 8, 'bash'], [8, 1, 'harness']], {}, 'linux')
     expect(await scannedApps([10], d)).toEqual(new Map([[10, 'harness']]))
