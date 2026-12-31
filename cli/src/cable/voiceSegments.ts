@@ -73,6 +73,10 @@ export interface VoiceRecording {
   speaks?(wordMs: number): boolean
   /** Somebody as near as they are was heard from [fromMs] to [toMs], or to its end. */
   isNear?(fromMs: number, toMs?: number): boolean
+  /** And began then: the end of the word before is none of it. */
+  isNearAnew?(fromMs: number): boolean
+  /** What was made out from [fromMs] to [toMs] follows their near voice in one breath, though it is softer. */
+  isOneBreath?(fromMs: number, toMs: number): boolean
 }
 
 /** The rate a recording is read at: the backend's WAV range, which also bounds the segment count whatever rate the dial

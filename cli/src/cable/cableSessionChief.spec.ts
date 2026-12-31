@@ -1160,6 +1160,29 @@ describe('a note to Chief that the Pro ended while they still spoke', () => {
       expect(all.logged.find((line) => line.startsWith('cable: voice turn'))).toMatch(unsure ? / ended=over cut=1 / : / ended=over cut=0 /)
     })
 
+  // "Yes, Shop." was "Yes." to Chief, 8 times in a day (2026-12-31).
+  it.each<[string, number, string[] | undefined]>([['as loud', 2_400, undefined], ['more softly', 700, ['Yes.', 'Shop.']]])('all of it reaches Chief where the next word is told only long after it was said, %s', async (_name, rms, unsure) => {
+    // Behind the key that opens each clip.
+    const all = await streamed(), first = Buffer.concat([yes, quiet(150)]), rest = Buffer.concat([quiet(100), spoken('one syllable', { rms, room: 270 }).subarray(300 * 32), quiet(900)]), whole = first.length + rest.length
+    await all.sound(first)
+    all.say({ type: 'partial', text: 'Yes.', final: true, start: 0, end: first.length / 32_000 })
+    all.port.pcm(rest)
+    await settle()
+    all.say({ type: 'partial', text: '', final: true, start: first.length / 32_000, end: (whole - 8_000) / 32_000 })
+    all.port.say({ t: 'chief.control', op: 'pause' })
+    const { id } = await vi.waitFor(() => all.lines.flatMap((line) => 'perhaps' in line ? [line.perhaps] : []).at(-1) ?? Promise.reject(new Error('nothing told')))
+    all.desk.through(id, { chance: 1, ready: true })
+    all.say({ type: 'partial', text: 'Shop.', final: true, start: (whole - 8_000) / 32_000, end: whole / 32_000 })
+    // Told to Chief as theirs, or asked about.
+    await vi.waitFor(() => expect(JSON.stringify(all.lines)).toContain('Shop.'))
+    all.over()
+    all.say({ type: 'done', text: 'Yes. Shop.' })
+    await vi.waitFor(() => expect(noted(all.lines)).toHaveLength(1))
+    expect(noted(all.lines)[0]).toMatchObject({ text: 'Yes. Shop.' })
+    expect(noted(all.lines)[0]!.unsure).toEqual(unsure)
+    expect(all.logged.join('\n')).not.toMatch(/Shop/)
+  })
+
   // The Pro takes the first word it is told of for half a second old, and tells of a pause at once: the word may still sound.
   it.each<[string, boolean]>([['ends there', false], ['goes on behind it', true]])('is told by what is behind the word, where the pause was told in the middle of it: it %s', async (_name, isMore) => {
     const all = await streamed(), word = spoken('one syllable', { rms: 2_400, room: 270 }), half = 9_600
