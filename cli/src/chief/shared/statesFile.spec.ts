@@ -100,23 +100,43 @@ it('is none a minute after the file is broken or gone, and those there are once 
   await until(() => expect(file.rows()).toEqual([row('agent-a', 'idle')]))
 }, 30_000)
 
-it('is that none stands once Listen ended, and where the file is of before this computer started', async () => {
+it('stands for a minute after Listen ended or the computer started, and then none does', async () => {
   const first = listen()
   met()
   stand(row('agent-a'))
   await until(() => expect(saved().rows).toHaveLength(1))
   tell({ purged: 'agent-b' })
-  const file = devices()
-  expect(file.rows()).toHaveLength(1)
-  utimesSync(path(), 1, 1)
-  const later = devices()
-  expect(later.rows()).toEqual([])
-  // Who was deleted is so all the same.
-  expect(purged).toEqual(['agent-b', 'agent-b'])
+  const file = devices(400)
+  // Begun again within it: nobody was told that an agent is gone.
   first.close()
-  expect(saved()).toEqual({ rows: [], purged: ['agent-b'], accounts: [] })
-  await until(() => expect(file.rows()).toEqual([]))
-})
+  expect(saved()).toEqual({ rows: [row('agent-a')], purged: ['agent-b'], accounts: [], isOver: true })
+  await pass(200)
+  const second = listen()
+  met()
+  await until(() => expect(saved()).not.toHaveProperty('isOver'))
+  await pass(500)
+  expect([file.rows(), changes]).toEqual([[row('agent-a')], 1])
+  // The devices' half that starts meanwhile has them too, and for as long.
+  second.close()
+  const later = devices(400)
+  expect(later.rows()).toEqual([row('agent-a')])
+  await until(() => expect([file.rows(), later.rows()]).toEqual([[], []]))
+  // One that ends before it has looked at them says so too.
+  listen().close()
+  expect(saved()).toMatchObject({ rows: [row('agent-a')], isOver: true })
+  await pass(200)
+  expect([file.rows(), later.rows()]).toEqual([[], []])
+  listen()
+  met()
+  await until(() => expect([file.rows(), later.rows()]).toEqual([rows, rows]))
+  // Of before this computer started.
+  utimesSync(path(), 1, 1)
+  const last = devices(400)
+  expect(last.rows()).toEqual(rows)
+  await until(() => expect(last.rows()).toEqual([]))
+  // Who was deleted is so all the same.
+  expect(purged).toEqual(['agent-b', 'agent-b', 'agent-b'])
+}, 30_000)
 
 it('is heard as soon as there is one, and nothing runs until then', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
