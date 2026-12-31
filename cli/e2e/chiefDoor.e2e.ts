@@ -72,6 +72,8 @@ describe.skipIf(!REAL_CLAUDE)('The model of the talk is not ours', () => {
     expect(next.ms, 'until the next').toBeLessThan(ELSE_MS)
     // One that gave no word at all is asked once more beside ours, and rests only when it is silent twice in a row.
     expect(world.relay.elsewhereAsked, 'asked again within the minute').toBe(tried + (how === 'hangs' || how === 'is silent' ? 1 : 0))
+    // The second silence is known only as its time is up, and the minute goes from there.
+    if (how === 'hangs' || how === 'is silent') await sleep(LATE_MS)
     world.relay.elsewhere = undefined
     world.pro.hangUp()
     await aMinute()
@@ -79,14 +81,15 @@ describe.skipIf(!REAL_CLAUDE)('The model of the talk is not ours', () => {
     expect(later.heard).toBe(`Theirs says ${later.n}.`)
   }, 180_000)
 
-  it('it is slow, and is writing by the fourth second: they hear its answer, and nothing before it', async () => {
+  // Ours has heard the turn beside it since its beginning, and is as slow here: whichever is first.
+  it('both are slow, and are writing by the fourth second: they hear one answer, once, and nothing before it', async () => {
     failure()
     // Its first words are there at once then, and the sentence is whole, and read, within the second and a half that it is waited for.
     world.relay.pace = { firstMs: 3_300, lettersMs: 600 }
     try {
       const { heard, ms, n } = await ask()
       console.log(`DOOR slow: “${heard}” after ${(ms / 1_000).toFixed(1)} s`)
-      expect(heard).toBe(`Theirs says ${n}.`)
+      expect(heard).toMatch(new RegExp(`^(?:Theirs|Ours) says ${n}\\.$`))
     } finally { world.relay.pace = { firstMs: 0, lettersMs: 0 } }
   }, 60_000)
 
