@@ -8,7 +8,7 @@ import { openDelivery, type Delivery } from './deliver.js'
 import { thinksAloud } from './heard.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
-import { withWhatOf } from './thatOne.js'
+import { withoutWhatBefore, withWhatBefore, withWhatOf } from './thatOne.js'
 import { FakeDevices, FakeReader, folder, written } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, falcon: ChiefAgent, says: string, asked: number, delivery: Delivery, order: string | undefined
@@ -412,3 +412,41 @@ describe('a half question goes with what it hangs on', () => {
   })
 })
 
+// "Tell Docs to add that.", behind "Thursday has the most, with 41 orders.": Docs got "Add that." and no word of what, 3 of 3 (2027-01-01).
+describe('an order that only points goes with what Chief had just told them', () => {
+  it.each([
+    ['Tell Falcon to add that.', 'Add that.', 'Thursday has the most, with 41 orders.', 'About "Thursday has the most, with 41 orders.": add that.', 'Told Falcon: add that.'],
+    ['Tell Falcon to put it on the page.', 'Put it on the page.', '[calm] Thursday has the most, with 41 orders. Want to hear the rest?', 'About "Thursday has the most, with 41 orders.": put it on the page.', 'Told Falcon: put it on the page.'],
+    ['Bảo Falcon thêm cái đó vào.', 'Thêm cái đó vào.', 'Thứ năm nhiều nhất, 41 đơn.', 'Về "Thứ năm nhiều nhất, 41 đơn.": thêm cái đó vào.', undefined],
+  ])('"%s"', async (words, message, told, goes, hears) => {
+    says = told; await say(/[ạ-ỹ]/u.test(words) ? 'Ngày nào nhiều đơn nhất?' : 'Which day has the most orders?')
+    says = 'Okay.'; order = message
+    const heard = await say(words)
+    expect(sent()).toEqual([`Falcon: ${goes}`]); if (hears) expect(heard).toBe(hears); else expect(heard).not.toContain('Về "')
+  })
+  it.each([
+    ['Add that.', 'Which one do you mean?', 'a question tells nothing'], ['Add that.', 'Okay.', 'nor does a nod'], ['Add that.', '', 'nor nothing'],
+    ['Say that we open at six.', 'Thursday has the most orders.', 'it has its own what'], ['Make it shorter.', 'Thursday has the most orders.', 'and this is of what it works on'], ['Add the total.', 'Thursday has the most orders.', 'and this points at nothing'],
+    ['Is that done?', 'Thursday has the most orders.', 'and a question is no order'],
+  ])('"%s" behind "%s" goes as it is: %s', (words, before) => { expect(withWhatBefore(words, before)).toBe(words) })
+  it('behind an order that went nothing is quoted: that was no telling', async () => {
+    order = 'Use the old font again.'; await say('Tell Falcon to use the old font again.')
+    order = 'Do that today.'; await say('Tell Falcon to do that today.')
+    expect(sent()).toEqual(['Falcon: Use the old font again.', 'Falcon: Do that today.'])
+  })
+  it('nor is what Chief had only asked them, of another agent above all', async () => {
+    says = 'Should I ask Harbor to delete the old drafts?'; await say('There are many old drafts.')
+    says = 'Okay.'; order = 'Add that.'; await say('Tell Falcon to add that.')
+    expect(sent()).toEqual(['Falcon: Add that.'])
+  })
+  it('and what is read back to them for a yes is what then goes, word for word', async () => {
+    says = 'Thursday has the most, with 41 orders.'; await say('Which day has the most orders?')
+    says = 'Okay.'; order = 'Delete that.'
+    expect(await say('Tell Falcon to delete that.')).toBe('Should I ask Falcon to delete that?'); expect(sent()).toEqual([])
+    await say('Yes.'); expect(sent()).toEqual(['Falcon: Delete that.'])
+  })
+  it('and they hear it back without that', () => {
+    const goes = withWhatBefore('Send it to print.', 'The "old" flyer is ready.')
+    expect(goes).toBe("About \"The 'old' flyer is ready.\": send it to print."); expect(withoutWhatBefore(goes, 'The "old" flyer is ready.')).toBe('Send it to print.'); expect(withoutWhatBefore('Stop.', 'The flyer is ready.')).toBe('Stop.')
+  })
+})

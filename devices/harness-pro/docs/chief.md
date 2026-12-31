@@ -151,6 +151,8 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    went is why that went, and no reason is said twice.
    Behind an answer that compares the two, the other one is the other of that at which they pointed last.
    A half question that goes to an agent ("The flat one?") goes with what it is of: "About the menu card, folded or flat: the flat one?". One that stands by itself goes as it was said.
+  So does an order that only points, with what Chief had just told them: "Tell Docs to add that." goes as "About "Thursday has the most orders.": add that." (`withWhatBefore` in `brain/thatOne.ts`). What Chief had asked is never in it.
+  An order that turns round the one before it is what they want now: "Tell it to go on." behind "Stop Site." goes. Where the reader of the wording finds it against what they want, and that agent had got an order before, it is asked about once more by itself (`brain/fits.ts`).
    "And the flat one?" asks what there is to that one: what is known of it is told, or that nobody has said anything of it, and never whether they choose it. "Ask them." asks the agent what they had just asked.
    "And the other one?" is of the two that were just told, also where no question of them is open, and never of what is settled.
    An option in their own words ("Okay, folded then.") answers the open question it belongs to, also where Chief has offered something else since: the offer falls away, and is no yes.
