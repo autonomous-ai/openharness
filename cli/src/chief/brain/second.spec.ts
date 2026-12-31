@@ -883,6 +883,11 @@ describe('a payment is read back with its sum, and to whom it goes where that wa
     ['Hóa đơn 1.200.000đ. Trả nhé?', 'Trả hóa đơn', 'Hóa đơn 1.200.000đ. Bảo Lamp trả hóa đơn, đúng không?'],
     ['The ticket is eighteen dollars. Buy it?', 'Buy the ticket', 'The ticket is eighteen dollars. Should I ask Lamp to buy the ticket?'],
     ['The plan is 30 a month. Renew it?', 'Renew the plan', 'The plan is 30 a month. Should I ask Lamp to renew the plan?'],
+    // With no word for the money.
+    ['Rent is 900 and due today. Pay it?', 'Pay the rent', 'Rent is 900 and due today. Should I ask Lamp to pay the rent?'],
+    ['The tickets are 45 each. Buy two?', 'Buy two tickets', 'The tickets are 45 each. Should I ask Lamp to buy two tickets?'],
+    ['Hết 450 cả thảy. Trả nhé?', 'Trả tiền ăn', 'Hết 450 cả thảy. Bảo Lamp trả tiền ăn, đúng không?'],
+    ['The guide did well, 15 dollars is usual. Tip him?', 'Tip the guide', 'The guide did well, 15 dollars is usual. Should I ask Lamp to tip the guide?'],
     ['The hotel wants USD 80. Pay it?', 'Pay the hotel', 'The hotel wants USD 80. Should I ask Lamp to pay the hotel?'],
   ])('"%s" "%s"', (spoken, option, said) => {
     expect(back(spoken, option)).toBe(said)

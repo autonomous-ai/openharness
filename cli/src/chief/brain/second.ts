@@ -203,7 +203,7 @@ function endOf(asked: string, words: string, who: string, tongue: Tongue): strin
 }
 /** That a sum of money is in it. None is ever picked out of it: "2,400 dollars left on the card" was read back as the price of the rent (2027-01-01). */
 const HAS_SUM = new RegExp(`[$€£₫] ?\\d|\\d ?(?:[$€£₫]|[đk](?!\\p{L}))|(?<!\\p{L})(?:usd|eur|vnd|gbp) ?\\d|\\d (?:a|per|mỗi|một) (?:day|week|month|year|ngày|tuần|tháng|năm)(?!\\p{L})|(?<!\\p{L})(?:\\d[\\d.,]*|\\p{L}+(?:teen|ty)|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|hundred|thousand|million|half|một|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười|mươi|mốt|tư|lăm|trăm|nghìn|ngàn|triệu|rưỡi)[ -]?(?:dollars?|euros?|pounds?|francs?|bucks|quid|usd|eur|vnd|dong|cents|đồng|đô|nghìn|ngàn|triệu|tỷ|tỉ)(?!\\p{L})`, 'iu')
-const PAYS = /^(?:pay|settle|buy|book|order|purchase|renew|transfer|đóng|trả(?! lời)|thanh toán|mua|đặt|cọc|chuyển|nạp|ứng|gia hạn)(?= |$)/u
+const PAYS = /^(?:pay|tip|settle|buy|book|order|purchase|renew|transfer|đóng|trả(?! lời)|thanh toán|mua|đặt|cọc|chuyển|nạp|ứng|gia hạn)(?= |$)/u
 /** All of it, as they are asked once more. A payment has its sum in that: "Bảo Mực đóng cọc, đúng không?" said nothing of the 200 euro (2027-01-01). */
 export function wholeSaid(who: string, whole: Whole, tongue: Tongue): string {
   const back = allSaid(who, whole, tongue), { d, option } = whole
@@ -217,7 +217,8 @@ export function wholeSaid(who: string, whole: Whole, tongue: Tongue): string {
     return isVi ? `Bảo ${who} ${all}, đúng không?` : `Should I ask ${who} to ${all}?`
   }
   // What the agent told of the money stands before it, whole: it says to whom as well. Where that is too long, what is of the same thing.
-  const told = sentences(d.spoken).filter((one) => !/\?\s*$/u.test(one) && HAS_SUM.test(one)).map((one) => one.trim()), its = content(said)
+  // With no word for the money a number is it: "Rent is 900 and due today."
+  const tells = sentences(d.spoken).filter((one) => !/\?\s*$/u.test(one)).map((one) => one.trim()), sums = tells.filter((one) => HAS_SUM.test(one)), told = sums.length ? sums : tells.filter((one) => /\d{2}/u.test(one)), its = content(said)
   return [told, told.filter((one) => content(one).some((word) => its.includes(word)))].filter((some) => some.length).map((some) => `${some.join(' ')} ${back}`).find(isHeardWhole) ?? back
 }
 /** All that would be done, and by whom, as one question. Where that names nothing grave, only what the agent told before it says what their answer does, and that stands before it:
