@@ -46,7 +46,11 @@ describe('they call somebody in the room by name', () => {
     expect([await say(heard), devices.sends]).toEqual(['', []])
     expect(asked).toEqual([heard])
   })
-  it.each([['was for Chief', 1], ['came to nothing', undefined]])('not where the word for whom it was %s: both have to say so', async (_, is) => {
+  it('nor where the word for whom it was leans a little to Chief: a name that is called weighs more', async () => {
+    odds = 0.9
+    expect([await say('Khôi tắt nhạc giùm anh với.'), devices.sends]).toEqual(['', []])
+  })
+  it.each([['was clearly for Chief', 2.1], ['came to nothing', undefined]])('not where the word for whom it was %s: both have to say so', async (_, is) => {
     odds = is; reply = 'Lovely.'
     expect(await say('Felix, the river is high again.')).toBe('Lovely.')
   })
