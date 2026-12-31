@@ -29,7 +29,7 @@ export function readKept(folder: string): Kept {
   for (const machine of readdirSync(events).filter((f) => statSync(join(events, f)).isDirectory())) {
     for (const file of readdirSync(join(events, machine)).filter((f) => f.endsWith('.jsonl'))) {
       const id = file.slice(0, -'.jsonl'.length)
-      const said = readFileSync(join(events, machine, file), 'utf8').split('\n').flatMap((line): ChiefMessage[] => messageOf(line) ?? [])
+      const said = readFileSync(join(events, machine, file), 'utf8').split('\n').flatMap((line) => messageOf(line) ?? [])
       if (!said.length) continue
       messages.set(id, said)
       agents.push(known.agents?.find((a) => a.id === id) ?? {
