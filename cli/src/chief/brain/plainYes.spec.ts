@@ -115,3 +115,13 @@ describe('the first words after a touch', () => {
     expect(overheard[0]!.isTouched).toBeUndefined()
   })
 })
+
+// Whoever touched it stands beside it: another Chief a few metres away had an answer (chiefBeside.e2e.ts, 2026-12-31).
+it.each([[NEAR, /\S/], [-30, /^$/]])('the first words after a touch are not theirs from far away: at %d dB', async (loud, answer) => {
+  talk.line({ over: 'silence' }); clock += 60_000; talk.line({ touch: 'talk' })
+  expect(await say('It is all as it was.', -0.7, loud)).toMatch(answer)
+  // And their own word after it still goes where it is to go.
+  await ask()
+  await say('Not yet.', 5)
+  expect(sent()).toEqual(['Wait with it'])
+})
