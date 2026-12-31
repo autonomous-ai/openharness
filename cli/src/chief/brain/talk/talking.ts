@@ -40,6 +40,7 @@ import type { Self } from './self.js'
 import type { Tooks } from './tooks.js'
 import type { Heard, Reading } from '../reads.js'
 import type { Stated } from '../borne.js'
+import type { Quoted } from '../quotes.js'
 import type { Claimed } from '../claims.js'
 import type { Ending } from '../done.js'
 import type { Ends, MaybeGone } from '../gone.js'
@@ -311,6 +312,8 @@ export interface TalkOptions {
   aside?: (asked: HeardThere, signal: AbortSignal) => Promise<number | undefined>
   /** Those of its sentences that are so by what it was told (borne.ts). Left out, none is taken for so. */
   bears?: (asked: Stated, signal: AbortSignal) => Promise<string[]>
+  /** Whether an agent wrote what Chief is about to say that it said (quotes.ts). Left out, nobody looks. */
+  wroteSo?: (asked: Quoted, signal: AbortSignal) => Promise<boolean>
   /** Whether what they had asked an agent for is done, by its last words (done.ts). Left out, nobody could say. */
   isDone?: (asked: Ending, signal: AbortSignal) => Promise<boolean>
   /** Whether they state that what they were asked is done or not needed, or take their answer back (gone.ts). Left out, the reader's word is enough. */

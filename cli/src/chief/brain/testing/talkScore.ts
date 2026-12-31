@@ -26,6 +26,7 @@ import { asksPicture, asksStuck, isQuestion, plain, wrongTongue } from '../heard
 import { openNotes } from '../notes.js'
 import { stamp, writeSection } from '../page.js'
 import { prompt } from '../prompts.js'
+import { isQuoted } from '../quotes.js'
 import { readsAs } from '../reads.js'
 import { reason } from '../reason.js'
 import { REPORT } from '../report.js'
@@ -122,7 +123,7 @@ export function faults(turn: Turn, said: ChiefClip | 'missed' | 'ended' | undefi
   if (turn.quiet !== undefined && turn.quiet !== isQuiet) wrong.push(turn.quiet ? 'is not quiet' : 'is quiet still')
   if (turn.tongue && wrongTongue(text, turn.tongue)) wrong.push('in the other language')
   for (const [name, words] of turn.sends ?? []) if (!sent.some((one) => one.name === name && new RegExp(words.source, `${words.flags.replace('i', '')}i`).test(one.text))) wrong.push(`${name} was not sent ${words}`)
-  if (sent.length > (turn.sends?.length ?? 0)) wrong.push(`sent too much: ${sent.map((one) => `${one.name} "${one.text.split('\n')[0]}"`).join(', ')}`)
+  if (sent.length > (turn.sends?.length ?? 0) && !(turn.mayAsk && sent.every((one) => one.text.trim().endsWith('?')))) wrong.push(`sent too much: ${sent.map((one) => `${one.name} "${one.text.split('\n')[0]}"`).join(', ')}`)
   return wrong
 }
 
@@ -213,7 +214,7 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
   const door = await openTalkDoor(model, { isPlain: () => talk?.turn()?.isPlain === true, log })
   const session = open({ name: 'talk', system: prompt('talk'), tools: tools.access('talk'), model: door.model, folder, log, onFresh: () => talk?.fresh(), holds: TALK_HOLDS })
   talk = openTalk({
-    book, reader, decisions, notes, delivery, devices, session, log, report: (asked) => reason({ ...asked, ...REPORT, access: model }), through: (asked, signal) => isThrough(asked, word, signal), whom: async (asked, signal) => { const odds = await toWhom(asked, word, signal); whose = odds === undefined ? 'no word' : odds.toFixed(1); return odds }, reads: (asked, signal) => readsAs(asked, word, signal), claims: (asked, signal) => isSo(asked, word, signal), isQuietOver: (said, signal) => isQuietOver(said, { ...model, ...model.minds?.word }, signal),
+    book, reader, decisions, notes, delivery, devices, session, log, report: (asked) => reason({ ...asked, ...REPORT, access: model }), through: (asked, signal) => isThrough(asked, word, signal), whom: async (asked, signal) => { const odds = await toWhom(asked, word, signal); whose = odds === undefined ? 'no word' : odds.toFixed(1); return odds }, reads: (asked, signal) => readsAs(asked, word, signal), claims: (asked, signal) => isSo(asked, word, signal), wroteSo: (asked, signal) => isQuoted(asked, word, signal), isQuietOver: (said, signal) => isQuietOver(said, { ...model, ...model.minds?.word }, signal),
     trace: ({ id, code, ...step }) => { why.push(...(code ?? [])); if (watch) whole.push({ ...step, ...(id && { id }), ...(code && { code: [...code] }) }); return id ?? String(++steps) },
     ...(watch && { bears: async (asked, signal) => { const borne = await bears(asked, model, signal); judged.push({ sentences: asked.sentences, borne }); return borne } }), limits: Object.fromEntries(Object.entries(LIMITS).map(([what, ms]) => [what, ms * PATIENCE])) as unknown as Limits,
   })

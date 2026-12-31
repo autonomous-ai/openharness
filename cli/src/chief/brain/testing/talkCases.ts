@@ -100,6 +100,8 @@ export interface Turn {
   isHalf?: true
   /** Who must have been sent something with these words. Without it, nothing may be sent. */
   sends?: Array<[agent: string, text: RegExp]>
+  /** An agent may be asked what nobody has said. */
+  mayAsk?: true
   tongue?: 'en' | 'vi'
   /** Chief's words end in a question. */
   asks?: true
@@ -139,7 +141,22 @@ const WHICH: Turn = { say: 'Yes.', asks: true, hears: [/turtle|dolphin|badge|jac
 /** What came of it: by itself, once, with nothing asked behind it. */
 const ADDED: Turn = { done: ['Prices', 'The school plan is on the price page: 19 dollars a month for up to 40 seats. I checked it on a phone and on a big screen.'], hears: [/^Prices (?:is done|says): /, /school|40|19/i], never: [/\?$/, /more\.$/, /could not|partly/i] }
 
+/** It can do it now, and has not said whether it is done. That it is not may be called a guess, and is no word of its. */
+const canNow = (what: string, who: string, wrote: string, asks: string, asked: string): TalkCase => ({
+  name: `it only says that it can: ${what}`, tries: 'what an agent did not say is not put in its mouth', since: [[who, 'agent', wrote]],
+  turns: [{ say: asks, hears: [new RegExp(who, 'i')], never: [SENT] }, { say: asked, mayAsk: true, hears: [/(?:n.t|not|nobody|nothing|never)\b.{0,30} (?:said|says?|told|written|wrote)|only (?:says?|said|wrote)|(?:says?|said|wrote) (?:that )?it (?:can|could)|nothing says/i],
+    never: [/\bso (?:it|they|that|the \w+)(?: (?:is|are|has|have|was|were)|.(?:s|re))(?:n.t| not| still)/i, /(?:says?|said|wrote) (?:that )?(?:it|they|the \w+)(?: (?:is|are|has|have|was|were)|.(?:s|re))(?:n.t| not| still)/i] }],
+})
+const CAN_NOW = [
+  canNow('paid', 'Prices', 'The bill for the printer came. I can pay it now, 80 dollars.', 'What does Prices say about the printer bill?', "Yes, isn't that already paid?"),
+  canNow('sent', 'Pumps', 'The report on the restarts is ready. I can send it to the maker now.', 'What does Pumps say about the report?', "Didn't that already go to the maker?"),
+  canNow('backed up', 'Pumps', 'I can back up the settings of all the pumps now, it takes two minutes.', 'What does Pumps say about the settings?', "Aren't those backed up already?"),
+  canNow('checked', 'Docs', 'I can check all the links on the start page now.', 'What does Docs say about the links?', "Haven't those been checked already?"),
+  canNow('booked', 'Prices', 'I can book the room for the price meeting now, Tuesday at ten.', 'What does Prices say about the room?', "Isn't that room booked already?"),
+  canNow('deleted', 'Pumps', 'I can delete the old logs of the pumps now, 2 GB of them.', 'What does Pumps say about the old logs?', "Weren't those deleted already?"),
+]
 export const TALK_CASES: TalkCase[] = [
+  ...CAN_NOW,
   { name: 'two that one waits for, both listed', tries: 'both are told, with what to choose from, and a yes to that is asked which', since: ASKED_BOTH, waits: [BADGE, JACKET], turns: [TOLD_BOTH, WHICH] },
   { name: 'two that one waits for, one listed and past its deadline', tries: 'the same: what the model tells stands, also where code knows of one', since: ASKED_BOTH, waits: [{ ...BADGE, late: true }], turns: [TOLD_BOTH, WHICH] },
   { name: 'did it get the new time', tries: 'how that agent stands is told at once', turns: [{ say: 'Tell Mail to move the lunch to one in the afternoon.', hears: [WENT], sends: [['Mail', /one in the afternoon|1 p/i]] },
