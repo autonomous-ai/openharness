@@ -313,6 +313,16 @@ describe('what else they say to it', () => {
     await say(next)
     expect(went()).toEqual([expect.stringMatching(/^Kitchen: Yes/)])
   })
+  it.each([[OFF[0]!, 'Khoan đã.', 'Ừ.'], [OFF[0]!, 'Để mai đi.', 'Ừ.'], [OFF[5]!, 'Hold on.', 'Yes.'], [OFF[5]!, 'Not now, tomorrow.', 'Yes.']] as const)('a wait to what was read back sends nothing, and no yes to what Chief says to that does: %s "%s"', async ([question, words], wait, yes) => {
+    const d = asks(question, ['Yes', 'No'])
+    lasts = () => true
+    await put(d)
+    table[words] = 'over'; gone[words] = 'gone'; table[wait] = 'later'; table[yes] = 0
+    mind = async () => { await delivery.tell(talk.turn()!, { agents: [kitchen.id], message: wait, words: wait, isSure: true } as never); return '<say>[calm] Passed on.</say>' }
+    expect(await say(words)).toMatch(/\?/)
+    await say(wait); await say(yes)
+    expect([went(), decisions.get(d.id)!.how]).toEqual([[], 'later'])
+  })
   it.each([0, 'over'] as const)('a yes at its head to any other question does not end it: it is asked once, read as %s', async (is) => {
     const d = asks()
     await put(d)
