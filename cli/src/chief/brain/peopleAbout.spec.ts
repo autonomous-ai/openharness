@@ -131,13 +131,13 @@ describe('an offer of Chief\'s with people about', () => {
     await named(yes)
     expect(sent()).toHaveLength(1)
   })
-  it.each([['Delete the old releases.', 1], ['Delete them all.', 2]])('what cannot be taken back goes at a yes of theirs where all of it was read, and else at the second: "%s"', async (words, times) => {
+  it.each([['Delete the old releases.', 1], ['Delete them all.', 0]])('what cannot be taken back goes at a yes of theirs where all of it was read, and where the thing has no name they are asked what it is: "%s"', async (words, goes) => {
     reply = `<offer to="Docs">${words}</offer>`
     await say('nobody needs the old releases')
     reply = 'I see.'
-    if (times === 2) { expect(await named('Yes.')).toMatch(/\?$/); expect(sent()).toEqual([]) }
+    if (!goes) expect(await named('Yes.')).toContain('Delete what?')
     await named('Yes.')
-    expect(sent()).toHaveLength(1)
+    expect(sent()).toHaveLength(goes)
   })
   it('a loose "Shall I pass that on to Docs?" has their own words asked, and the yes sends those', async () => {
     reply = 'Shall I pass that on to Docs?'
