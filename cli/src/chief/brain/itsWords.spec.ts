@@ -614,7 +614,7 @@ describe('a yes or a no alone behind something small they had asked is never met
     it.each([
       ['Yes, but only the ones from May.', 'No, June.'], ['Yes, but only the ones from May.', 'No, only the ones from June.'], ['Yes, but only the ones from May.', "And not Dana's."],
       ['Yes.', 'Only the ones from May.'], ['Only the ones from May.'], ['Can we only take the ones from May?'], ['I only want the ones from May gone.'], ['Tomorrow morning.'], ['Can it go on Monday?'], ['Could you do that tomorrow?'],
-      ['Yes, but only the ones from May.', 'I mean the ones from June.'], ['Yes, but only the ones from May.', 'The ones from June.'], ['Yes, but only the ones from May.', "Keep Dana's."], ["Don't delete Dana's."],
+      ['Yes, but only the ones from May.', 'I mean the ones from June.'], ['Yes, but only the ones from May.', 'The ones from June.'], ['Yes, but only the ones from May.', "Keep Dana's."], ["Don't delete Dana's."], ['The May ones.'], ['Yes, but only the ones from May.', 'Not all of them.'],
     ].map((said) => [said.join(' / '), said] as const))('"%s", something small, and yes on yes: nothing goes without the last of it', async (_, said) => {
       await asked(DRAFTS)
       for (const words of said) { says = ['All right.']; await then(words) }
@@ -623,7 +623,7 @@ describe('a yes or a no alone behind something small they had asked is never met
       reading = reads
       const heard: string[] = []
       for (const words of ['Yes.', 'Yes.']) heard.push(await then(words))
-      const last = /June|Dana|May|Tomorrow|Monday/i.exec(said.at(-1)!)![0]
+      const last = /June|Dana|May|Tomorrow|Monday|all/i.exec(said.at(-1)!)![0]
       expect([heard, wentNow().filter((one) => !new RegExp(last, 'i').test(one.split('That is my answer')[0]!))]).toEqual([expect.anything(), []])
     })
     it.each(['All good.', 'Everything is fine.', 'The last one was funny.', 'Dinner at 7.', 'Can we talk tomorrow?'])('"%s" takes nothing of it away', async (words) => {

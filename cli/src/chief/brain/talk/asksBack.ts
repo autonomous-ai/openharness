@@ -360,7 +360,11 @@ export function openAsksBack(talk: Talking): AsksBack {
     const all = saidOf(d)
     for (const [at, one] of all.entries()) {
       if (wantsAll(one.heard)) return false
-      if (changes(one, d, all[at + 1])) return !addsNothing(one.heard, d, { said: held?.said ?? words })
+      if (changes(one, d, all[at + 1])) {
+        // "The May ones.": may is no word of content to code.
+        const its = ` ${plain(held?.said ?? words)} `
+        return !addsNothing(one.heard, d, { said: held?.said ?? words }) || (!content(one.heard).length && !plain(one.heard).split(' ').every((word) => /^(?:yes|no|but|only|just|the|and|i|we|it|of|please|not)$/u.test(word) || its.includes(` ${word} `)))
+      }
     }
     return false
   }
