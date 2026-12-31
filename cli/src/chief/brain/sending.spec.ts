@@ -56,7 +56,7 @@ const untagged = (text: string): string => text.replace(/\[\w+\] /g, '')
 const HAS = { en: 'Docs has it.', vi: 'Docs nhận được rồi.' }
 const HAD = { en: 'It had reached Docs already. I told Docs to stop.', vi: 'Lời đã tới Docs rồi, nên đã nhắn Docs dừng lại.' }
 /** In so many words they want back what went: that is an order. */
-const BACKS = { en: ['Never mind.', "Don't send it.", 'Cancel that.', 'Take that back.', 'I changed my mind.', "No, don't send it."], vi: ['Đừng gửi.', 'Thôi đừng gửi nữa.', 'Huỷ cái đó.', 'Đổi ý rồi.', 'Khoan, đừng gửi.'] }
+const BACKS = { en: ['Never mind.', "Don't send it.", 'Cancel that.', 'Take that back.', 'I changed my mind.', "No, don't send it.", 'Stop.', 'No, stop.', 'Stop that.'], vi: ['Đừng gửi.', 'Thôi đừng gửi nữa.', 'Huỷ cái đó.', 'Đổi ý rồi.', 'Khoan, đừng gửi.', 'Dừng lại.', 'Thôi, dừng lại.'] }
 /** A no is none, whatever it is to. */
 const NOS = { en: ["Don't.", 'Later.', 'No.', 'Not yet.', "Don't do that."], vi: ['Đừng.', 'Thôi.', 'Để sau.', 'Không.'] }
 /** Said to Chief: it holds its tongue. */

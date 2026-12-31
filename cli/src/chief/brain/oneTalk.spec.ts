@@ -5791,6 +5791,44 @@ describe('a recording that was answered is not answered again', () => {
     expect(devices.sends).toHaveLength(1)
     expect(devices.clips.slice(from).map(({ text }) => text).join(' ')).not.toContain('?')
   })
+  /** [first] is an order, and [then] a recording of its own whose words end [after] ms behind those of the order. Both are made out in 700 ms, and an agent takes one in [takes] ms. */
+  const apart = async (first: string, then: string, after = 300, takes = 700): Promise<string> => {
+    if (!devices.clips.length) { talk.line({ touch: 'talk' }); await pass(50) }
+    devices.taking = async () => { await new Promise((done) => setTimeout(done, takes)); return { ok: true } }
+    const from = devices.clips.length
+    talk.line({ heard: { id: 'r1', text: first, ms: 700 } }); await pass(after)
+    talk.line({ heard: { id: 'r2', text: then, ms: 700 } }); await pass(9_000)
+    return devices.clips.slice(from).map(({ text }) => text).join(' ')
+  }
+  const sure = async (odds: number | undefined): Promise<void> => { await talk.close(); whom = odds === undefined ? undefined : async () => odds; await start() }
+  it.each([
+    ...['No, stop.', 'Stop.', 'Stop that.', 'Wait, stop!', 'Please stop it now.'].map((then) => ['Tell Site to run the tests.', then, 'Please stop that: I changed my mind.', /I told Site to stop\.$/] as const),
+    ...['Dừng lại.', 'Thôi, dừng lại đi.', 'Không, dừng.', 'Ngừng lại nhé.'].map((then) => ['Bảo Site chạy test.', then, 'Dừng việc vừa rồi nhé, đổi ý rồi.', /đã nhắn Site dừng lại\.$/] as const),
+  ].flatMap(([first, then, stop, says]) => [[300, 0], [300, 700], [300, 3_000], [2_500, 700]].map(([after, takes]) => [first, then, after!, takes!, stop, says] as const)))('a stop in a recording of its own is told to who has the order, and they hear who: "%s" "%s", %i ms behind it, taken in %i ms', async (first, then, after, takes, stop, says) => {
+    await sure(6)
+    expect(await apart(first, then, after, takes)).toMatch(says)
+    expect(went().slice(1)).toEqual([['Site', stop]])
+  })
+  it('where nobody can say that it is to Chief they are asked, by name, and somebody else\'s stops nothing', async () => {
+    await sure(undefined)
+    expect(await apart('Tell Site to run the tests.', 'No, stop.', 15_000)).toMatch(/Stop Site\?$/)
+    expect(went()).toHaveLength(1)
+  })
+  it.each([-3.7, undefined])('alone, right behind their order, it needs no judge, who takes a bare stop for the room\'s: %s', async (odds) => {
+    await sure(odds)
+    expect(await apart('Tell Site to run the tests.', 'No, stop.')).toMatch(/I told Site to stop\.$/)
+  })
+  it.each(['Stop.', 'No, stop.'])('further from an order, "%s" is to what Chief said last, and no agent hears it', async (then) => {
+    await sure(6)
+    await apart('Tell Site to run the tests.', 'How is Mail?'); await pass(3_000)
+    talk.line({ heard: { id: 'r3', text: then, ms: 300 } }); await pass(3_000)
+    expect(went()).toHaveLength(1)
+  })
+  it.each(['Tell Mail to stop.', 'When does it stop?', 'Stop by the shop later.', 'Dừng lại ở đâu vậy?', 'It should stop at six.'])('and "%s" takes nothing back', async (then) => {
+    await sure(6)
+    await apart('Tell Site to run the tests.', then)
+    expect(went().filter(([who, text]) => who === 'Site' && /stop that/i.test(text))).toEqual([])
+  })
   it('the same words in a recording of their own are said anew', async () => {
     await twice('Tell Site to run the tests.', 'Tell Site to run the tests.', 300, 0)
     await pass(60_000)

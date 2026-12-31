@@ -256,10 +256,13 @@ export function openSays(talk: Talking): Says {
   }
   /** One of their words may be another. Where the doubt is whose they are, that is asked by itself (talk.ts). */
   const isDoubted = ({ heard, unsure, isWhose }: Answering): boolean => !isWhose && (isShaky(heard, unsure) || isAllDoubted(heard, unsure))
-  const exchange = (turn: Answering, said: string): Exchange => ({
-    t: talk.iso(turn.since), heard: turn.whole ?? turn.heard, said, ...(turn.isMeasure && turn.loud !== undefined && { loud: turn.loud }), ...(turn.asked && { table: turn.asked.id }), ...(turn.wished && { wished: true }), ...(isDoubted(turn) && { isDoubted: true }), ...(turn.isFound && { isOrder: true }),
-    ...(turn.sent.length && { sent: sentOf(turn.sent, turn.currentFact !== undefined) }),
-  })
+  const exchange = (turn: Answering, said: string): Exchange => {
+    if (turn.sent.length) talk.lastOrder = { t: talk.iso(turn.since), from: turn.from }
+    return {
+      t: talk.iso(turn.since), heard: turn.whole ?? turn.heard, said, ...(turn.isMeasure && turn.loud !== undefined && { loud: turn.loud }), ...(turn.asked && { table: turn.asked.id }), ...(turn.wished && { wished: true }), ...(isDoubted(turn) && { isDoubted: true }), ...(turn.isFound && { isOrder: true }),
+      ...(turn.sent.length && { sent: sentOf(turn.sent, turn.currentFact !== undefined) }),
+    }
+  }
 
   /** The decision that still waits for what [one] did not take: with others that did, it is one of its own now. */
   const waitingOf = (one: Sent): string => talk.decisions.open().find((d) => d.id !== one.decision && d.agent === one.agent && d.sent?.some((sent) => sent.agent === one.agent && !sent.ok))?.id ?? one.decision!

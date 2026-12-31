@@ -10,7 +10,7 @@ import { asksMode, MODE_SAID } from '../../decide/mode.js'
 import { callsChief } from '../lead.js'
 import { SURELY } from '../toWhom.js'
 import { type Exchange, LATELY_MS, type Stands, took } from '../brief.js'
-import { asksApproval, asksChanged, callsSaid, changeOf, meantSaid, isChange, isDismay, isForNext, isNoAfterAll, lastOf, neverMinds, onlyNo, saysWait, startles, stopping, wantsNone } from '../change.js'
+import { asksApproval, asksChanged, callsSaid, changeOf, meantSaid, isChange, isDismay, isForNext, isNoAfterAll, lastOf, neverMinds, onlyNo, saysWait, startles, STOP_MS, stopping, stopsThat, wantsNone } from '../change.js'
 import { asBehind, behindOf, forOther, turnsRound } from '../behindIt.js'
 import { isBreach, isIdea, isOpen } from '../check.js'
 import { choiceOf, goesAhead } from '../choice.js'
@@ -481,13 +481,20 @@ export function openByCode(talk: Talking): ByCode {
     if (lost.length) talk.unwant(lost.map(({ id }) => id))
     return all
   }
+  /** The end of the words by which something went last. Of a talk from before a restart: when they were heard. */
+  const orderedAt = (): number => { const t = talk.past.findLast((one) => one.sent?.length)?.t; return t !== undefined && talk.lastOrder?.t === t ? talk.lastOrder.from : Date.parse(t ?? '') }
   /** Others are about, it came from across the room, a word of it may have been heard wrong, or it was made out late and said before that went: nothing goes by that alone. */
-  const mayBeOthers = (turn: Answering): boolean => turn.needsName === true || turn.isAmong === true || turn.isAcross === true || turn.from < Date.parse(talk.past.findLast((one) => one.sent?.length)?.t ?? '') || isShaky(turn.heard, turn.unsure) || isAllDoubted(turn.heard, turn.unsure)
+  const mayBeOthers = (turn: Answering): boolean => turn.needsName === true || turn.isAmong === true || turn.isAcross === true || turn.from < orderedAt() || isShaky(turn.heard, turn.unsure) || isAllDoubted(turn.heard, turn.unsure)
   /** Whether what they take back is stopped at once: the last that Chief said is of that sending and of nothing else, and the judge is sure that it is said
    *  to Chief. Else they are asked, or it is for somebody in the room. */
   const howToStop = async (turn: Answering): Promise<'goes' | 'asks' | 'others'> => {
-    const isCalled = turn.isNamed === true || callsChief(turn.heard, turn.whole), isOfIt = turn.isToSending === true || talk.before?.went === true, odds = isCalled ? SURELY : await talk.oddsOf(turn)
-    if (odds !== undefined && odds < 0 && talk.weighs(turn, odds) < 0) return 'others'
+    const isCalled = turn.isNamed === true || callsChief(turn.heard, turn.whole), isOfIt = turn.isToSending === true || talk.before?.went === true
+    // "Stop." by itself the judge takes for the room's, wherever it is said. With nobody else heard, right behind their own order, it is to that.
+    const isBehind = isOfIt && stopsThat(turn.whole ?? turn.heard) && turn.from - orderedAt() < STOP_MS
+    if (isBehind && !talk.isAmong() && !talk.isCrowded() && !mayBeOthers(turn)) return 'goes'
+    const odds = isCalled ? SURELY : await talk.oddsOf(turn)
+    // With others about they are asked: in silence that agent had worked on, and they thought that it had stopped.
+    if (odds !== undefined && odds < 0 && talk.weighs(turn, odds) < 0) return isBehind && !turn.isAcross ? 'asks' : 'others'
     return isOfIt && odds !== undefined && odds >= SURELY && !mayBeOthers(turn) ? 'goes' : 'asks'
   }
   /** Words to somebody in the room, right after something went. */
@@ -575,7 +582,7 @@ export function openByCode(talk: Talking): ByCode {
   const lastBut = (): Exchange | undefined => byTime().findLast((one) => !(one.heard && !one.sent?.length && !one.said.includes('?') && onlyNo(one.heard)))
   /** The sending that [words] take back, though something was said since: "cancel that" is of one, and "never mind" only behind a thanks. */
   const sentBefore = (turn: Answering, words: string): Exchange | undefined => {
-    if (questionsIn(turn.before) || !takesBack(words)) return undefined
+    if (questionsIn(turn.before) || !takesBack(words) || stopsThat(words)) return undefined
     const one = byTime().findLast(({ heard, sent }) => (neverMinds(words) ? !(saysThanks(heard) || agrees_(heard) || isHum(heard) || onlyNo(heard)) || sent?.length : heard && sent?.length))
     return one?.sent?.length ? one : undefined
   }
