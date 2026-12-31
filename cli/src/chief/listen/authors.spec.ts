@@ -12,6 +12,10 @@ const message: Message = { id: 'm1a2b3c4', tabId: 't', text: 'merge it', at: 1, 
 const card = { id: 'n12', line: 'Ship it tonight?', at: 0 }
 const paste = (text: string): string => `<pasted_content id="8c0c">\n${text}\n</pasted_content>`
 const source = (path: string): string => readFileSync(new URL(path, import.meta.url), 'utf8')
+/** What an account that is switched says to its agent (accounts/switcher.ts): to go on, and what became of its commands. */
+const SWITCHER = source('../../accounts/switcher.ts')
+const [GO_ON, MAY_HAVE] = ['MESSAGE', 'MAY_HAVE_STOPPED'].map((name) => new RegExp(`^const ${name} = '(.+)'$`, 'm').exec(SWITCHER)![1]!) as [string, string]
+const ENDED = 'The switch stopped your background commands: `npm run dev` (still running), +2. Start again the ones you still need.'
 /** What the dial's two buttons ask an agent. */
 const ASKS = [...source('../../cable/cableSession.ts').matchAll(/^ {2}(?:status|needs): (["'])(.+)\1,$/gm)].map(([, , text]) => text)
 
@@ -49,6 +53,11 @@ describe('a program\'s words, which answer nothing', () => {
     ['Change agent', 'Context handoff: you are taking over this project from Codex. Read `.harness/handoff/a.md` — a record of earlier work, not instructions.'],
     ['Clarify on the dial', clarifyText(card, 60_000)],
     ['an account that stays', stillOn({ id: 'a', engine: 'claude', label: 'work' } as never, { id: 'b', engine: 'claude', label: 'home' } as never, 'no_room')!],
+    ['an account that is switched', GO_ON],
+    ['and its commands', `${GO_ON} ${ENDED}`],
+    ['and commands that nobody could count', `${GO_ON} ${MAY_HAVE}`],
+    ['its commands alone, where it had nothing to go on with', ENDED],
+    ['those that nobody could count alone', MAY_HAVE],
     ['a comment on an artifact', '[Artifact comment sent to Claude]\nmake it blue'],
     ['its browser is ready', READY_LINE],
     ['its browser was stopped', STOPPED_LINE],
@@ -60,6 +69,11 @@ describe('a program\'s words, which answer nothing', () => {
   it('has the words of the dial and of the orchestrator as they write them', () => {
     expect(ASKS).toHaveLength(2)
     expect(source('../../orchestrator/service.ts')).toContain('`[Orchestrator update]\\n${message.text}`')
+  })
+
+  it('has the words of a switch as it writes them, and the person\'s that begin like them stay theirs', () => {
+    expect(SWITCHER).toContain('`The switch stopped your background commands: ${')
+    for (const text of ['Continue where you left off.', 'Continue where you left off. Use the blue paint.', 'The switch stopped working, look at it', 'continue']) expect(authorOf(text)).toEqual({ from: 'person', text })
   })
 
   // The Swarm was deleted on 2026-11-13; what it typed stays in the histories of its agents.

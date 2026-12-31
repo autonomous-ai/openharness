@@ -78,7 +78,10 @@ that is whole: until then the door gives on none of it, and tells the talk only 
 4. Chief reads the person's own agents only: never another account's in a shared tab, and never its own three minds. What a
    guest invited with Can control typed into their agent while it held control is that agent's news, never the person's word:
    it answers no decision and nothing is learnt from it. So is what nobody can tell they typed themselves, and the decision stays
-   open. A teammate's message (`harness send`) is an agent's word.
+   open. A teammate's message (`harness send`) is an agent's word. What Harness types itself, as to go on after an account is switched, is a
+   program's, and so is the Esc of that switch.
+   An agent that was at work as Harness starts again is at work until an event ends its turn, or for 30 s: a daemon that has only started lists
+   each as at rest until it has read its conversation, and Chief told the person of work that went on as finished.
 5. Keys and tokens are taken out of every text before it is stored or sent to the model, and once more where a request leaves, whoever makes
    it. A text is shortened after that, or loses the word it was cut in: half a key is no shape that a mask knows. `cli/src/chief/keysLeave.spec.ts`
    sends every form of one down each way out, and is red for a way out that it does not name.
