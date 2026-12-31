@@ -713,6 +713,8 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     return { ok: true, sent: [sent] }
   }
   const saysNoTo = (d: Decision, turn: Turn, words: string): boolean => isNoToIt(words, `${d.question} ${d.spoken} ${turn.before ?? ''}`, d.options[leaving(d) ?? -1])
+  /** Code reads it as that no by itself: a no at its head, an answer in one's own words, or the words of that option. */
+  const readsNo = (turn: Turn, d: Decision, picked: number): boolean => { const { heard } = turn, is = understood(d, heard, turn.put, turn.before, turn.isBack); return beginsNo(heard) || saysNoTo(d, turn, heard) || readsAsAnswer(heard, '') === 'plain' || (typeof is === 'object' && is.option === picked) }
   const isNoLasting = (d: Decision): boolean => d.no !== undefined && lastingIn(d, d.no, ours()) !== undefined
   /** What they heard of an idea: what it asks, and what Chief said of it since. */
   const heardOf = (turn: Turn, d: Decision): string => [questionsIn(d.spoken) || d.question, ...(turn.sinceAsked?.(d) ?? []).map(({ said }) => said)].filter(Boolean).join(' ')
@@ -822,7 +824,9 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       return no(`Read once more, "${heard}" says something else to ${d.id}: ${readingSaid(read, d.options)}. Nothing was sent: they are asked.`)
     }
     // "Circles, but don't tell Shop yet." chooses, and is not to be sent; "I'm leaning towards circles." chooses nothing yet. Neither goes, whoever read it as what.
-    if (!same && !isIdeasNo && !isAlone(turn, d.options) && (!(isOver || isLeft) || isOfTelling(turn, d))) {
+    // Nor does a no that code sees nothing of, and the reader alone does: "That was my phone, sorry." had gone as "No, wait with it" (2026-12-31).
+    const isReadersNo = isLeft && picked !== null && isRead(turn) && !isPlain(turn, d, picked) && !readsNo(turn, d, picked)
+    if (!same && !isIdeasNo && !isAlone(turn, d.options) && (!(isOver || isLeft) || isReadersNo || isOfTelling(turn, d))) {
       const how = (turn.isOffered || turn.table === d.id ? turn.toldNow : undefined) ?? await settledIn(turn, [to ?? d.agent], asksOf(d))
       if (turn.signal.aborted) return no('They went on speaking, so nothing was sent.')
       if (how !== 'send') {
