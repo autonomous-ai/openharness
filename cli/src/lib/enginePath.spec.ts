@@ -164,6 +164,8 @@ describe.skipIf(process.platform === 'win32')("an engine on the PATH of the pers
     time += 60_000
     await shellPathSoon()
     await vi.waitFor(() => expect(asked()).toBe(2), { timeout: 10_000 })
+    // That one's end first, which a read asked for before it is over shares.
+    await readShellPath()
     // A person who tries again waits for it.
     shellPath([])
     vi.stubEnv('SHELL', '/bin/bash')
