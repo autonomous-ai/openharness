@@ -11,7 +11,7 @@ import { giveSaid, ideaBack } from '../initiative.js'
 import { agrees_, leaving } from '../letgo.js'
 import { mentioned, NAMED, namedIn } from '../names.js'
 import { bareWords } from '../lead.js'
-import { CHANGE_MS, othersNamed, yesOrNoIn } from '../other.js'
+import { CHANGE_MS, onlyNames, othersNamed, yesOrNoIn } from '../other.js'
 import { isSame, type Way } from '../reads.js'
 import { isAsking } from './standing.js'
 import type { Marked } from '../offerMark.js'
@@ -183,6 +183,7 @@ export function openAsksBack(talk: Talking): AsksBack {
       const { agent, asks: asked_ } = waits[0]!, words = yesTo(question, asked_, talk.tongue), asks = asksSaid(talk.nameOf(agent.id), tongueOf(asked_) === talk.tongue || question.includes(asked_) ? asked_ : question, talk.tongue)
       if (words !== undefined) return { text: asks, asks, quote: { agent: agent.id, words } }
     }
+    if (!left && asked && !isIdea(asked) && onlyNames(turn.heard, agents)) return { text: asked.spoken, asks: asked.spoken }
     return { text: left || (to ? whatSaid(talk.nameOf(to.id), talk.tongue) : SAID.whom[talk.tongue]) }
   }
   /** That nobody has said it, and an offer to ask the agent that may know, when there is one. */

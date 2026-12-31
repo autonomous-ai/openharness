@@ -404,7 +404,8 @@ describe('a yes to what is before them no more', () => {
     await say('Yes.')
     expect(went()).toEqual([])
   })
-  it.each(['Okay.', 'Ừ.', 'Yeah.', 'Sure.', 'Alright.', 'Được rồi.'])('"%s" behind an answer only takes note of it', async (words) => {
+  // "Ừ." and "Yeah." are how a yes is mostly said: they are asked anew (ownQuestion.spec.ts).
+  it.each(['Okay.', 'Sure.', 'Alright.', 'Được rồi.'])('"%s" behind an answer only takes note of it', async (words) => {
     for (const gap of [async () => {}, silence]) {
       await orders(); await gap(); reply = 'Garden is on the summer hours.'
       await say('How is Garden doing?')

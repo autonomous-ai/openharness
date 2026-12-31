@@ -40,7 +40,7 @@ import { afterPutOff, asksWhatSaid, asksOfItself, asksWhatsNew, BUSY_MS, busyUnt
 import { couldDo, wantsOf } from '../could.js'
 import { inTime } from '../orders.js'
 import { answersThem, justOf, isForMore, saidYesToWhom, saysAllDo } from '../saidWhom.js'
-import { CHANGE_MS, namesOther, othersNamed, yesOrNoIn, whomTold, yesForOther, answeredLately } from '../other.js'
+import { givenTo, CHANGE_MS, namesOther, othersNamed, yesOrNoIn, whomTold, yesForOther, answeredLately } from '../other.js'
 import { asksWhatWaits, inWords, leftSaid, moreWaits, offSaid, stillOpenSaid, stuckSaid, topicIn, wantsTopic } from '../picking.js'
 import { asksOfWork, asksWhether, openAskedFor, standsSaid } from '../askedFor.js'
 import { asksOwn, asksReady, sinceSaid, whetherDone } from '../plain.js'
@@ -1154,6 +1154,13 @@ export function openByCode(talk: Talking): ByCode {
       if (placed) return true
       const pointed = turn.forRoom || turn.isWhose || pointsOf(turn) === undefined ? undefined : await pointsBack(turn, did)
       if (pointed !== undefined) return pointed
+      // "Pay them?" of Walnut's, "Yes, ask Harbor.": that went round in circles (2027-01-01). Harbor is to do it, and they hear just that. Where the question speaks of Harbor itself it is the answer.
+      const other = asked && !isIdea(asked) && !turn.second && !turn.put && !putsOwn(turn.stands) && !turn.forRoom && !turn.isWhose && !isShaky(heard, turn.unsure) && asked.yes !== undefined ? givenTo(turn.whole ?? heard, talk.reader.agents()) : undefined
+      const theirs = other !== undefined && other !== asked!.agent && !namedIn(talk.reader.agents(), `${asked!.spoken} ${asked!.question} ${asked!.options.join(' ')}`).some(({ id }) => id === other) ? bareOption(asked!.options[asked!.yes!]!) : ''
+      if (content(theirs).length > 1) {
+        const words = `${theirs}.`
+        return did('they want it done by another one than the one that asks: that is read back for the one they named', () => talk.askSecond(turn, { key: keyOf([other!], words), agents: [other!], words }))
+      }
       // "Yes, ask them.", and Chief had offered it in words of its own, or not at all: "ask them" went to Docs as the answer (2026-12-31).
       if (asked && !isIdea(asked) && !turn.second && !turn.put && !putsOwn(turn.stands) && !turn.forRoom && !turn.isWhose && !isShaky(heard, turn.unsure) && asksThem(turn.whole ?? heard)) {
         const { agent } = asked, words = justAsked(), name = talk.nameOf(agent)

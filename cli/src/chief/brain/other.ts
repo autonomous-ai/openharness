@@ -12,6 +12,20 @@ export function whomTold(words: string, agents: ChiefAgent[]): string[] {
   const said = plain(words), named = mentioned(agents, words).filter(({ score }) => score >= NAMED)
   return (passesOn(said.replace(/^(?:(?:and|then|also|but|và|rồi|còn) )+/u, '')) ? named : named.filter(({ heard }) => new RegExp(`(?:^| )have (?:the )?${heard} `, 'u').test(said))).map(({ agent }) => agent.id)
 }
+/** Words that give what is asked to somebody, and say nothing more of it. */
+const GIVES = /(?:^| )(?:please|just|ask|tell|have|let|get|give|to|do|it|that|this|about|for|instead|then|bảo|nhắn|nhờ|hỏi|kêu|để|giao|cho|làm|đi|nhé|nha|luôn|giúp|việc|đó|này|nó)(?= |$)/gu, GIVEN = /^(?:please |just )?(?:ask|tell|have|let|get|give|bảo|nhắn|nhờ|hỏi|kêu|để|giao) /u
+const BESIDES = /(?:^| )(?:and|also|as well|too|both|cả|cũng|nữa|và)(?= |$)/u
+const withoutNames = (words: string, agents: ChiefAgent[]): string => mentioned(agents, words).filter(({ score }) => score >= NAMED).reduce((left, { heard }) => left.replace(` ${plain(heard)} `, ' '), ` ${plain(words)} `).trim()
+/** Behind a yes they name somebody, and nothing that is to be done: "Yes, ask Harbor as well." */
+export const onlyNames = (words: string, agents: ChiefAgent[]): boolean => {
+  const rest = afterYes(words)
+  return rest !== words && !isNo(yesOrNoIn(words) ?? '') && withoutNames(rest, agents) !== plain(rest) && withoutNames(rest, agents).replace(BESIDES, '').replace(GIVES, '').trim() === ''
+}
+/** To "Pay them?" of another agent: "Yes, ask Harbor." has that done by Harbor. Undefined: it says more, or names nobody or several. */
+export function givenTo(words: string, agents: ChiefAgent[]): string | undefined {
+  const rest = plain(afterYes(words)), named = [...new Set(mentioned(agents, words).filter(({ score }) => score >= NAMED).map(({ agent }) => agent.id))]
+  return named.length === 1 && GIVEN.test(rest) && onlyNames(words, agents) && !BESIDES.test(rest) ? named[0] : undefined
+}
 /** Of those, whom it is told to: "tell Site to ask Garden for the list" is Site's alone. */
 export function toldTo(words: string, agents: ChiefAgent[]): string[] {
   const to = whomTold(words, agents)

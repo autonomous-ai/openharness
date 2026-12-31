@@ -27,7 +27,7 @@ import { isAsking } from './standing.js'
 import { isGreeting } from '../opening.js'
 import { remindsOf } from '../when.js'
 import { asksFirst, stuckSaid, topicsSaid, wantsTopic } from '../picking.js'
-import { othersNamed, whomTold } from '../other.js'
+import { onlyNames, othersNamed, whomTold } from '../other.js'
 import { SessionFailed, type Run } from '../session.js'
 import { limitsIt } from '../second.js'
 import { namesTwoWays, questionOf } from '../sound.js'
@@ -875,6 +875,11 @@ export function openByModel(talk: Talking): ByModel {
           }
           if (!reply.text && !verdict && !asked && (isOnlyTold || isOfAThing())) return await passesOver(reply.mark)
           if (!reply.text && await asksOrder(answer)) return
+          // "Could you say the whole message again?" "Yes." "A yes won't do here.": theirs had said nothing that is lost, and a question waits.
+          if (!reply.text && !answer && asked && !isIdea(asked) && onlyNames(heard, talk.reader.agents())) {
+            code.push('nothing is left of what it said, and they had only named somebody: the question that waits is put again')
+            return await talk.askWhether(turn, asked, true)
+          }
           if (!reply.text) code.push('still nothing was done, so they are told that')
           if (answer && !reply.text) return await talk.finish(turn, behind(answer, notSentSaid(ordered(), talk.tongue)), { heardBySession: true })
           // Who wanted nothing sent hears what was so of its first answer. What is neither an order nor an answer, and names no agent, is something that Chief cannot do;

@@ -10,11 +10,11 @@ const OF_DOING = /(?: |^)(?:i|we|you|me|us|my|your|let|should|shall|not|t|never|
 /** They ask how something stands, and nothing beside it: that leaves what waits for their yes. */
 export const leavesIt = (words: string): boolean => sentences(words).every((one) => { const its = plain(one); return isQuestion(one) && (ASKS.test(its) || ASKS_VI.test(its)) && !OF_DOING.test(its) })
 
-const NOTES = /^(?:ok|okay|yeah|sure|right|al ?right|ừ+m*|ừa|vâng|dạ|được rồi)$/u
-/** "Okay." behind an answer: they have heard it. That is no yes, and ends nothing. */
+const NOTES = /^(?:ok|okay|sure|right|al ?right|ừ+m+|được rồi)$/u
+/** "Okay." behind an answer: they have heard it. That is no yes, and ends nothing. "Ừ." and "Yeah." may be one: they are asked anew, and nothing goes by it. */
 export const onlyNotes = (words: string): boolean => NOTES.test(plain(words))
 
-const SAYS_YES = /^(?:yes|yep|yup|yeah|okay|ok|sure|có|ừ)(?= )/u, CLEAR = /^(?:yes|yep|yup|có)(?: yes)*(?: please)?$/u
+const SAYS_YES = /^(?:yes|yep|yup|yeah|okay|ok|sure|có|ừ)(?= )/u, CLEAR = /^(?:yes|yeah|yep|yup|có|ừ+|ừa|vâng|dạ)(?: (?:yes|vâng|ừ))*(?: please)?$/u
 const POINTS = new Set(['it', 'them', 'that', 'those', 'please', 'go', 'ahead', 'and', 'do', 'now', 'the', 'đi', 'nhé', 'luôn', 'nó', 'chúng'])
 /** "I would go with blue.", behind what they asked: a yes is to that. */
 const SUGGESTS = /(?: |^)(?:i d|i would|could|should|maybe|better|suggest|recommend|let s|let me know|if you|wants to know|asks|nên|có thể|muốn biết)(?= |$)/u

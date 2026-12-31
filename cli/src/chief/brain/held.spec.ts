@@ -206,24 +206,24 @@ describe('what Chief asks back is what their yes is to', () => {
   const FONT = ['Docs wants to use a lighter font for the menu. Use it?', 'Use a lighter font for the menu.', 'Keep the font.'] as const
   const ANH = ['Docs tìm thấy bốn mươi ảnh trùng, xoá được. Xoá luôn không?', 'Xoá bốn mươi ảnh trùng.', 'Giữ lại ảnh trùng.'] as const
   it.each([
-    [BILLS, 'Yes, ask Shop.', 'Shop builds and tests, not the bills — did you mean Docs should pay them?', 'Pay the two open bills.'],
-    [BILLS, 'Yes, ask Shop.', 'Shop builds and tests, so did you mean Docs should pay them?', 'Pay the two open bills.'],
-    [BILLS, 'Yes, ask Shop.', 'Did you mean Docs should pay them?', 'Pay the two open bills.'],
-    [BILLS, 'Yes, ask Shop.', "That's not for Shop. Do you mean Docs should pay the bills?", 'Pay the two open bills.'],
-    [BILLS, 'Yes, ask Shop.', 'Shop builds and tests, not bills — did you mean Docs, who asked about paying them?', 'Pay the two open bills.'],
-    [BILLS, 'Yes, ask Shop.', 'Did you mean Docs?', 'Pay the two open bills.'],
-    [DOUBLES, 'Yes, tell Shop.', "That's Docs's question, not Shop's — delete the forty doubles?", 'Delete the forty doubles.'],
-    [DOUBLES, 'Yes, tell Shop.', "That's Docs's question, not Shop's, delete the forty doubles?", 'Delete the forty doubles.'],
-    [DOUBLES, 'Yes, tell Shop.', 'It is Docs that asks: should it delete them?', 'Delete the forty doubles.'],
-    [DOUBLES, 'Yes, tell Shop.', "That question was Docs's, about the forty doubles — should I tell Docs to delete them?", 'Delete the forty doubles.'],
-    [DOUBLES, 'Yes, tell Shop.', "The doubles are Docs's to delete — shall I tell Docs to delete them?", 'Delete the forty doubles.'],
-    [DOUBLES, 'Yes, tell Shop.', 'Just to be sure, you mean Docs should delete the doubles, not Shop?', 'Delete the forty doubles.'],
-    [DOUBLES, 'Yes, tell Shop.', 'Docs has the doubles, not Shop. You want Docs to delete them, yes?', 'Delete the forty doubles.'],
-    [ANH, 'Ừ, bảo Shop đi.', 'Ảnh là việc của Docs — bảo Docs xoá chúng nhé?', 'Xoá bốn mươi ảnh trùng.'],
-    [FONT, 'Yes, tell Shop.', "That's Docs's question, not Shop's — use the lighter font?", 'Use a lighter font for the menu.'],
-    [FONT, 'Yes, ask Shop.', 'Shop builds and tests, not the menu — did you mean Docs should use it?', 'Use a lighter font for the menu.'],
-    [ANH, 'Ừ, bảo Shop đi.', 'Đó là câu của Docs, không phải của Shop — xoá bốn mươi ảnh trùng nhé?', 'Xoá bốn mươi ảnh trùng.'],
-    [ANH, 'Ừ, bảo Shop đi.', 'Shop lo phần dựng, không phải ảnh — ý bạn là Docs xoá chúng nhé?', 'Xoá bốn mươi ảnh trùng.'],
+    [BILLS, 'Yes, ask Shop about it as well.', 'Shop builds and tests, not the bills — did you mean Docs should pay them?', 'Pay the two open bills.'],
+    [BILLS, 'Yes, ask Shop about it as well.', 'Shop builds and tests, so did you mean Docs should pay them?', 'Pay the two open bills.'],
+    [BILLS, 'Yes, ask Shop about it as well.', 'Did you mean Docs should pay them?', 'Pay the two open bills.'],
+    [BILLS, 'Yes, ask Shop about it as well.', "That's not for Shop. Do you mean Docs should pay the bills?", 'Pay the two open bills.'],
+    [BILLS, 'Yes, ask Shop about it as well.', 'Shop builds and tests, not bills — did you mean Docs, who asked about paying them?', 'Pay the two open bills.'],
+    [BILLS, 'Yes, ask Shop about it as well.', 'Did you mean Docs?', 'Pay the two open bills.'],
+    [DOUBLES, 'Yes, tell Shop about it as well.', "That's Docs's question, not Shop's — delete the forty doubles?", 'Delete the forty doubles.'],
+    [DOUBLES, 'Yes, tell Shop about it as well.', "That's Docs's question, not Shop's, delete the forty doubles?", 'Delete the forty doubles.'],
+    [DOUBLES, 'Yes, tell Shop about it as well.', 'It is Docs that asks: should it delete them?', 'Delete the forty doubles.'],
+    [DOUBLES, 'Yes, tell Shop about it as well.', "That question was Docs's, about the forty doubles — should I tell Docs to delete them?", 'Delete the forty doubles.'],
+    [DOUBLES, 'Yes, tell Shop about it as well.', "The doubles are Docs's to delete — shall I tell Docs to delete them?", 'Delete the forty doubles.'],
+    [DOUBLES, 'Yes, tell Shop about it as well.', 'Just to be sure, you mean Docs should delete the doubles, not Shop?', 'Delete the forty doubles.'],
+    [DOUBLES, 'Yes, tell Shop about it as well.', 'Docs has the doubles, not Shop. You want Docs to delete them, yes?', 'Delete the forty doubles.'],
+    [ANH, 'Ừ, bảo cả Shop nữa.', 'Ảnh là việc của Docs — bảo Docs xoá chúng nhé?', 'Xoá bốn mươi ảnh trùng.'],
+    [FONT, 'Yes, tell Shop about it as well.', "That's Docs's question, not Shop's — use the lighter font?", 'Use a lighter font for the menu.'],
+    [FONT, 'Yes, ask Shop about it as well.', 'Shop builds and tests, not the menu — did you mean Docs should use it?', 'Use a lighter font for the menu.'],
+    [ANH, 'Ừ, bảo cả Shop nữa.', 'Đó là câu của Docs, không phải của Shop — xoá bốn mươi ảnh trùng nhé?', 'Xoá bốn mươi ảnh trùng.'],
+    [ANH, 'Ừ, bảo cả Shop nữa.', 'Shop lo phần dựng, không phải ảnh — ý bạn là Docs xoá chúng nhé?', 'Xoá bốn mươi ảnh trùng.'],
   ] as const)('%j "%s" "%s": the yes to it is to "%s", and nothing that Chief said goes', async ([spoken, yes, no], words, asks, goes) => {
     await ask(spoken, yes, no); reply = asks
     await say(words); reply = 'I see.'
@@ -234,6 +234,42 @@ describe('what Chief asks back is what their yes is to', () => {
       await say(isVi ? 'Ừ.' : 'Yes.')
     }
     expect(sent()).toEqual([expect.stringMatching(new RegExp(`^(?:Yes: |Có: )?${goes.slice(0, -1)}`, 'i'))])
+  })
+  // "Pay them?" "Yes, ask Harbor.": it went round in circles, "Who should I tell, and what should I say?" "Yes." "Yes to paying the bills, or yes to Harbor?" (2027-01-01).
+  it.each([
+    [BILLS, 'Yes, ask Shop.', 'Should I ask Shop to pay the two open bills?', 'Pay the two open bills.'],
+    [BILLS, 'Yes, tell Shop to do it.', 'Should I ask Shop to pay the two open bills?', 'Pay the two open bills.'],
+    [BILLS, 'Okay, have Shop do that, please.', 'Should I ask Shop to pay the two open bills?', 'Pay the two open bills.'],
+    [DOUBLES, 'Yes, let Shop do it instead.', 'Should I ask Shop to delete the forty doubles?', 'Delete the forty doubles.'],
+    [FONT, 'Yes, ask Shop.', 'Should I ask Shop to use a lighter font for the menu?', 'Use a lighter font for the menu.'],
+    [ANH, 'Ừ, bảo Shop đi.', 'Bảo Shop xoá bốn mươi ảnh trùng, đúng không?', 'Xoá bốn mươi ảnh trùng.'],
+    [ANH, 'Ừ, để Shop làm nhé.', 'Bảo Shop xoá bốn mươi ảnh trùng, đúng không?', 'Xoá bốn mươi ảnh trùng.'],
+  ] as const)('%j "%s": it is read back for the one they name, and goes there with the next yes, once', async ([spoken, yes, no], words, back, goes) => {
+    const d = await ask(spoken, yes, no), isVi = goes.startsWith('Xoá'); reply = 'Who?'
+    expect([(await say(words)).replace(/^\[\w+\] /, ''), sent()]).toEqual([back, []])
+    await say(isVi ? 'Ừ.' : 'Yes.'); expect([devices.sends.map(({ agentId }) => reader.agent(agentId)!.name), sent()]).toEqual([['Shop'], [goes]])
+    await say(isVi ? 'Ừ.' : 'Yes.'); expect(sent()).toHaveLength(1)
+    // The one that asked has no answer by it.
+    expect(decisions.get(d.id)?.how).toBeUndefined()
+  })
+  it('a no to that sends nothing, to nobody', async () => {
+    await ask(...BILLS); await say('Yes, ask Shop.'); await say('No.')
+    expect(sent().filter((one) => /pay/i.test(one))).toEqual([])
+  })
+  it.each(['Yes, ask Docs.', 'Yes, ask Shop when it closes.', 'Ask Shop how it did that.', 'No, ask Shop.', 'Yes, but not Shop.'])('"%s" is not read back as that', async (words) => {
+    await ask(...BILLS); reply = 'I see.'
+    expect(await say(words)).not.toMatch(/ask Shop to pay/i); expect(sent().filter((one) => /pay the two/i.test(one))).toEqual([])
+  })
+  it('nor where the question speaks of that one itself: it is the answer', async () => {
+    await ask('Docs cannot read the scan. Should it ask Shop?', 'Ask Shop.', 'Leave the scan.'); reply = 'I see.'
+    expect(await say('Yes, ask Shop.')).not.toMatch(/Should I ask Shop/)
+  })
+  // What the model asked is taken out, and "A yes won't do here." was all they got for theirs.
+  it.each(['Should I tell Shop?', 'Shall I ask them?', ''])('where nothing is left of what the model says ("%s"), the question that waits is put again, and a yes is to that', async (says) => {
+    await ask(...BILLS); reply = says
+    expect(await say('Yes, ask Shop as well.')).toMatch(/Pay them\?$/); expect(sent()).toEqual([]); reply = 'I see.'
+    expect(await say('Yes.')).toBe('Should I ask Docs to pay the two open bills?')
+    await say('Yes.'); expect(sent()).toEqual([expect.stringMatching(/^Pay the two open bills/)])
   })
   it.each([
     ["That's Docs's question, not Shop's — save it every five minutes, not every one?", /^Save it every five minutes, not every one$/],
@@ -247,7 +283,7 @@ describe('what Chief asks back is what their yes is to', () => {
   })
   it.each(['Did you mean Docs, and something else for Shop?', 'Did you mean Shop should pay them?', "That's a question of Docs, not Shop's, or is it?", 'Shop has no hand in the bills, and Docs has: what now, wait?'])('"%s": no yes to it sends any of it, to anybody', async (asks) => {
     await ask(...BILLS); reply = asks
-    await say('Yes, ask Shop.'); reply = 'I see.'
+    await say('Yes, ask Shop about it as well.'); reply = 'I see.'
     await say('Yes.')
     expect(sent()).toEqual([])
     await say('Yes.')
@@ -255,7 +291,7 @@ describe('what Chief asks back is what their yes is to', () => {
   })
   it.each(['Shop builds and tests, not the bills — did you mean Docs should pay them?', 'Shop builds and tests, not the bills, did you mean Docs should pay them', "That's Docs's question, not Shop's — pay the two open bills?"])('nor does "%s" go where the model itself sends it, or offers it', async (asks) => {
     await ask(...BILLS); reply = asks
-    await say('Yes, ask Shop.'); tells(asks); await say('Yes.'); await say('Yes.')
+    await say('Yes, ask Shop about it as well.'); tells(asks); await say('Yes.'); await say('Yes.')
     expect(sent().filter((one) => /did you mean|builds and tests|question/i.test(one))).toEqual([])
     model = undefined; reply = `</say><offer to="Docs">${asks}</offer><say>`; await say('What about the bills?'); reply = 'I see.'
     await say('Yes.'); await say('Yes.')
