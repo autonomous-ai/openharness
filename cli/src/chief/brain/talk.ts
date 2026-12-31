@@ -512,7 +512,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   const isWoken = (turn: Answering): boolean => turn.isAfterTouch === true && !turn.isAfterStop
   talk.whomOf = (turn) => {
     const others = room.said().filter((one) => !isSame(turn.heard, one) && !isWordForWord(turn.heard, one))
-    return turn.whom ??= talk.whom({ heard: turn.whole ?? turn.heard, ...saidBefore(), ...(others.length && { room: others }), agents: calledOf(talk.reader.agents()), ...(isWoken(turn) && { isTouched: true as const }) }, turn.signal)
+    return turn.whom ??= talk.whom({ heard: turn.whole ?? turn.heard, ...saidBefore(), ...(others.length && { room: others }), agents: calledOf(talk.reader.agents()), ...(isWoken(turn) && { isTouched: true as const }), ...(room.isOfMany() && { isMany: true as const }) }, turn.signal)
   }
   talk.oddsOf = (turn) => turn.odds ??= talk.whomOf(turn)
   const pause = openPause(talk.through, talk.devices, talk.aside)

@@ -29,6 +29,8 @@ export interface Overheard {
   agents?: readonly string[]
   /** They touched the device to talk, and nothing was said since. Only code knows of it. */
   isTouched?: true
+  /** Others are about: where no word comes in time there is silence, so it has longer ([WHOM_MANY_MS]). The model is not told. */
+  isMany?: true
 }
 
 const CALLED = 40
@@ -36,8 +38,10 @@ const CALLED = 40
 export const calledOf = (agents: ReadonlyArray<Pick<ChiefAgent, 'name' | 'personAt' | 'state'>>): string[] =>
   [...new Set(agents.filter(({ state }) => state !== 'gone').sort((a, b) => b.personAt.localeCompare(a.personAt)).map(({ name }) => name))].slice(0, CALLED)
 
-/** Nobody waits longer for a word: they get an answer then, or none, as code thinks. */
+/** At home nobody waits longer for a word: they get an answer then, as code thinks. */
 const WHOM_MS = 2_500
+/** With others about no word is silence, and on a computer under load 39 of 1,507 had none by then (2026-12-31). */
+const WHOM_MANY_MS = 5_000
 const PAST = 2
 
 /** Only beside what others said: told always, it made the judge a worse one where nobody else speaks (whomScore.ts, 2026-12-30). */
@@ -55,7 +59,7 @@ export async function toWhom(asked: Overheard, access: LookAccess, signal: Abort
   const others = asked.room?.length ? `\nOther people in the room said in the last minute:\n${asked.room.map((one) => `Somebody: ${one}`).join('\n')}\n${TWO_TALKS}` : ''
   const called = asked.agents?.length ? `Their agents: ${asked.agents.join(', ')}.\n` : ''
   const text = [called, lines.length ? `Before:\n${lines.join('\n')}` : '', last, asked.isTouched ? TOUCHED : '', others, `\nHeard now: "${heard}"`].filter(Boolean).join('\n')
-  const odds = await twice((timeoutMs, until) => oddsOf({ system: prompt('whom'), text: redact(text), access, of: 'chief', against: 'room', timeoutMs, signal: until }), access, signal, WHOM_MS)
+  const odds = await twice((timeoutMs, until) => oddsOf({ system: prompt('whom'), text: redact(text), access, of: 'chief', against: 'room', timeoutMs, signal: until }), access, signal, asked.isMany ? WHOM_MANY_MS : WHOM_MS)
   return odds === undefined ? undefined : odds - EVEN
 }
 
