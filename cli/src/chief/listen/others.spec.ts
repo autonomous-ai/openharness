@@ -29,7 +29,7 @@ it('opens committed rows with the source numbers, without announcing the past ag
   save([peer])
   const others = open(), seen = vi.fn()
   others.follow(seen)
-  expect(others.machines()).toEqual([{ id: peer.id, name: peer.name, reachable: true, isOld: false }])
+  expect(others.machines()).toEqual([{ id: peer.id, name: peer.name, reachable: true }])
   expect(others.accounts()).toEqual([{ machine: peer.name, accounts: peer.accounts }])
   expect(others.agents()).toEqual([{ ...peer.rows[0], machine: peer.id, machineName: peer.name, last: 11, answered: 8, person: 8, personAt: at }])
   others.line({ words: peer.id })

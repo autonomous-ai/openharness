@@ -2060,6 +2060,13 @@ describe('it begins to speak with its first sentence', () => {
       mind = () => 'All done.'
       expect((await say('What is happening on Mac 1?')).text).toBe("I can't reach Mac 1 now.")
     })
+    it('names a computer whose Harness is too old to tell it anything', async () => {
+      reader.old.push('Laptop')
+      mind = () => 'All done.'
+      expect((await say('What is happening on Laptop?')).text).toBe("I can't hear Laptop until its Harness is updated.")
+      reader.away.push('Mac 1')
+      expect((await say('What is happening on Mac 1 and Laptop?')).text).toBe("I can't reach Mac 1 now. I can't hear Laptop until its Harness is updated.")
+    })
     it('does not report an empty week as finished work', async () => {
       mind = () => 'All done.'
       expect((await say('What happened last week?')).text).toBe("I have no record of last week.")
@@ -2222,6 +2229,9 @@ describe('it begins to speak with its first sentence', () => {
     reader.away = ['Mac 1']
     expect((await say('is anything broken?')).text).toBe(`${here} I can't reach Mac 1 now.`)
     reader.away = []
+    reader.old = ['Laptop']
+    expect((await say('is anything broken?')).text).toBe(`${here} I can't hear Laptop until its Harness is updated.`)
+    reader.old = []
     // What came after the page is for the model, with those messages beside the page: their own words to an agent too.
     reader.write(site, 'person', 'Hold the export until Monday.')
     mind = () => '<say>[calm] The model said it.</say>'

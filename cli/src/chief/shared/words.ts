@@ -70,6 +70,8 @@ const OTHERS_BYTES = KEPT_BYTES / 2
 export const ROWS_MOST = 1_000
 /** What stands for leave to run a command, which is answered on its computer: the command goes no further. */
 export const LEAVE = 'It waits for leave to run a command.'
+/** What stands for a question whose words nobody can read. */
+export const WAITS = 'It waits on you.'
 /** The agents whose words are kept of one other computer: past it those silent longest go, as they do by their age. */
 export const FILES_MOST = 2_000
 /** The agents deleted last. */
@@ -150,7 +152,7 @@ export function rowIn(value: unknown, now: number): AgentRow | null {
     folder: text(typeof folder === 'string' ? folder.split(/[\\/]/).filter(Boolean).at(-1) : ''),
     state: state as ChiefState, at: time,
     ...(typeof asked.id === 'string' && typeof asked.text === 'string' && { question: asked.isLeave === true
-      ? { id: questionId(asked.id), text: LEAVE, options: [], isLeave: true as const }
+      ? { id: questionId(asked.id), text: asked.text === WAITS ? WAITS : LEAVE, options: [], isLeave: true as const }
       : { id: questionId(asked.id), text: text(asked.text, MESSAGE_MAX), options: list(asked.options).slice(0, OPTIONS_MOST).map((one) => text(one, OPTION_MOST)) } }),
     ...(typeof startedBy === 'string' && { startedBy: text(startedBy) }),
     ...(isCount(count) && count > 0 && { background: { count, ...(waits === true && { waits }) } }),

@@ -2,7 +2,7 @@
  *  The stream says which files to look at. A duplicate line or a restart repeats no words. */
 import { errorKind } from '../../lib/log.js'
 import { openOthersFile, type OtherComputer } from '../shared/othersFile.js'
-import type { ChiefAgent, ChiefChange, ChiefLine, Log } from '../types.js'
+import type { ChiefAgent, ChiefChange, ChiefLine, Log, Reader } from '../types.js'
 import type { AccountThere } from './accounts.js'
 import { Agents } from './agents.js'
 import { Kept } from './kept.js'
@@ -11,7 +11,7 @@ type News = Extract<ChiefLine, { words: string }>
 export interface Others {
   name(): string | undefined
   agents(): ChiefAgent[]
-  machines(): Array<{ id: string; name: string; reachable: boolean; isOld: boolean }>
+  machines(): ReturnType<Reader['machines']>
   accounts(): Array<{ machine: string; accounts: AccountThere[] }>
   runs(id: string): number | null
   follow(changed: (change: ChiefChange) => void): () => void
@@ -64,7 +64,7 @@ export function openOthers({ folder, log, tookBack, moved }: {
   return {
     name: () => name,
     agents: () => [...byMachine.values()].flatMap((agents) => agents.list()),
-    machines: () => peers.map((peer) => ({ id: peer.id, name: peer.name, reachable: reachable(peer), isOld: peer.isOld })),
+    machines: () => peers.map((peer) => ({ id: peer.id, name: peer.name, reachable: reachable(peer), ...(peer.isOld && { isOld: true as const }) })),
     accounts: () => peers.filter(({ isOld }) => !isOld).map(({ name, accounts }) => ({ machine: name, accounts: accounts ?? [] })),
     runs(id) {
       const peer = peers.find((one) => byMachine.get(one.id)?.get(id))

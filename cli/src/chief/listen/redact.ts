@@ -31,8 +31,8 @@ const SHAPES = new RegExp([
   /(?<![A-Za-z0-9])[A-Za-z][A-Za-z0-9]{1,15}_(?=[a-f]*\d)(?=\d*[a-f])[0-9a-f]{32,128}(?![A-Za-z0-9])/,
 ].map((shape) => shape.source).join('|'), 'g')
 
-/** An AWS secret key in brackets or a list, which the CLI's mask takes only between spaces and quotes. */
-const AWS_SECRET = /(?<=[([<,;|])[A-Za-z\d+][A-Za-z\d/+]{39}(?=[)\]>,;|])/g
+/** An AWS secret key in brackets, a list, or at the end of a sentence, which the CLI's mask takes only between spaces and quotes. */
+const AWS_SECRET = /(?<=^|[\s"'`([<,;|])[A-Za-z\d+][A-Za-z\d/+]{39}(?=[)\]>,;|]|[.?!:…]{1,3}(?:[\s"'`)\]]|$))/gm
 const SLACK_HOOK = /(hooks\.slack\.com\/(?:services|workflows|triggers)\/)[\w/-]{20,}/g
 
 /** A signed token whose three parts were wrapped onto lines of their own. */

@@ -300,9 +300,12 @@ it('has no key of any form in a file, in what it tells or in what it gives, wher
   pond.row.name = `Use ${first}`
   pond.row.project = { cwd: join(work, `pond-${first}`) }
   await open()
+  let asked: string | undefined
   for (const [i, key] of all.entries()) {
     here.questions.set(shed.id, { requestId: `q${i}`, questions: [{ key: 'go', q: `Is ${key} the one?`, options: [`Take ${key}`, 'No'] }] })
     here.push(shed, 'commander_question', { requestId: `q${i}` })
+    await until(() => expect(reader!.agent(shed.id)!.question?.id).not.toBe(asked))
+    asked = reader!.agent(shed.id)!.question!.id
     here.prompt(shed, `And ${key}?`)
     here.call(shed, 'Bash', { command: `curl -H 'X: ${key}' https://shed.example` })
     here.say(shed, `"${key}" was refused.`)
@@ -313,11 +316,32 @@ it('has no key of any form in a file, in what it tells or in what it gives, wher
   await until(async () => expect((await kept(shed.id)).at(-1)).toBe('agent: That was the last one.'))
   await until(() => expect(reader!.agent(pond.id)).toBeDefined())
   const given = [reader!.agents(), await reader!.read(shed.id, { limit: 1_000 }), await reader!.search('the one'), changes]
-  expect(changes.length).toBeGreaterThan(all.length)
+  expect(changes.filter(({ agent: { question } }) => question).length).toBeGreaterThanOrEqual(all.length)
   await reader!.close()
   const files = (readdirSync(folder, { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile()).map((entry) => readFileSync(join(entry.parentPath, entry.name), 'utf8'))
   expect(files.length).toBeGreaterThan(3)
   const out = [JSON.stringify(given), ...files, ...logs].join('\n')
   expect(out).toContain('[secret]')
-  expect(KEYS.filter(([, key]) => out.includes(key.slice(-12))).map(([name]) => name)).toEqual([])
+  // What stands before the second dot of SendGrid's is its name.
+  const left = out.replaceAll(/SG\.[\w-]{22}\.\[secret\]/g, '')
+  expect(KEYS.filter(([, key]) => left.includes(key.slice(-12))).map(([name]) => name)).toEqual([])
+})
+
+it('tells another agent\'s message as its sender and how it begins, a schedule\'s prompt as one line, and neither as the person\'s', async () => {
+  const shed = agent('shed', ['Paint the shed.', 'It is blue now.']), long = 'The door is done, and the handle too. '.repeat(40), hourly = `Look at the shed.\n\n${'Say what is new there. '.repeat(20)}`
+  await open()
+  const { person, personAt } = reader!.agent(shed.id)!
+  here.call(shed, 'CronCreate', { cron: '0 * * * *', prompt: hourly })
+  here.prompt(shed, `[m0000abc from Door · claude on Desk]\n${long}`)
+  here.prompt(shed, hourly)
+  save(shed)
+  await until(async () => expect(await kept(shed.id)).toHaveLength(4))
+  const [message, schedule] = (await reader!.read(shed.id)).slice(-2)
+  expect(message).toMatchObject({ from: 'other', cut: true })
+  expect(message!.text).toMatch(/^\[m0000abc from Door · claude on Desk\]\s+The door is done/)
+  expect(message!.text.length).toBeLessThan(600)
+  expect(schedule).toMatchObject({ from: 'other', program: true, cut: true })
+  expect(schedule!.text).toMatch(/^Look at the shed\. Say what is new there\./)
+  expect(schedule!.text.length).toBeLessThan(210)
+  expect(reader!.agent(shed.id)).toMatchObject({ person, personAt })
 })

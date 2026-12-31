@@ -12,7 +12,7 @@ import { quotaStop } from '../../../cable/quotaStop.js'
 import { CLOUD_AGENTS, isCloudAgent } from '../../../lib/cloudAgents.js'
 import { errorKind } from '../../../lib/log.js'
 import { engineName, header, type DeliveryStatus, type Message } from '../../../messages/model.js'
-import { rowIn, type AgentRow } from '../../shared/words.js'
+import { LEAVE, rowIn, WAITS, type AgentRow } from '../../shared/words.js'
 import type { ChiefState, Log } from '../../types.js'
 import { accountsIn, type AccountThere } from '../accounts.js'
 import { keptText, questionIn } from '../history.js'
@@ -41,8 +41,6 @@ const WAITING_MOST = 50
 const AWAY_MOST = 3
 /** A record that left the daemon's folder is seen to be gone so much later at most. */
 const GONE_MS = 10_000
-/** What stands for a question whose words could not be had. */
-const WAITS = 'It waits on you.'
 /** A guest's own folder on a computer shared with other accounts (lib/guestAccounts.ts `guestHomeRoot`, `guestUserFor`). */
 const GUEST_FOLDER = /[\\/](?:HarnessGuests|harness-guests)[\\/]|[\\/]hg_[0-9a-f]{12}(?:[\\/]|$)/
 

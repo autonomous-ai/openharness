@@ -20,7 +20,7 @@ export interface Fresh {
   /** With something new beyond those. */
   unread: ChiefAgent[]
   /** The computers it does not hear from now. */
-  away: string[]
+  away: ReturnType<Reader['machines']>
   /** Whether it is known which agents it is about: a project the page has no agents of is about all of them. */
   known: boolean
   /** They told Chief something, or decided, that the page has not taken in. */
@@ -37,7 +37,7 @@ export function freshFor({ agents, machines, marks, project, past = [], me = '' 
     .filter((one) => one.state !== 'gone' && (!ids || ids.includes(one.id)) && one.last > (read[one.id] ?? -1))
     .sort((a, b) => (FIRST[a.state] ?? 2) - (FIRST[b.state] ?? 2))
   const said = past.some((one) => isTold(one) && one.t > (marks.told?.[one.on ?? me] ?? ''))
-  return { news: news.slice(0, NEWS_AGENTS), unread: news.slice(NEWS_AGENTS), away: machines.filter((one) => !one.reachable).map((one) => one.name), known, ...(said && { said: true as const }) }
+  return { news: news.slice(0, NEWS_AGENTS), unread: news.slice(NEWS_AGENTS), away: machines.filter((one) => !one.reachable), known, ...(said && { said: true as const }) }
 }
 
 /** Agents that stand now otherwise than the page tells: one that failed, where the lines of its project tell no failure; one that

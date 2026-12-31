@@ -422,7 +422,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       text += told.part('stuck', stuck, 'No agent is stuck.')
       text += told.part('agents', [
         ...everyAgent(names, isBare), ...stopped(names),
-        ...reader.machines().filter((machine) => !machine.reachable).map(({ name }): [string, string] => [name, `${name} cannot be reached now: its agents are as they last were.`]),
+        ...reader.machines().filter((machine) => !machine.reachable).map(({ name, isOld }): [string, string] => [name, isOld ? `${name} cannot be heard until its Harness is updated: nothing is known of its agents.` : `${name} cannot be reached now: its agents are as they last were.`]),
       ], 'No agent is running.')
       // Begun anew it has only the last exchanges: what they told it before those is handed over once, in their words.
       const handed = isNew ? today.filter((one) => !unheard.slice(-EXCHANGES).some((before) => before.t === one.t)) : []

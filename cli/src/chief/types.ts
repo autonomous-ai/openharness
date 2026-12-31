@@ -154,7 +154,8 @@ export interface Reader {
   runs(id: string): Promise<number | null>
   /** Told of a change once what it holds is on disk. */
   follow(changed: (change: ChiefChange) => void): () => void
-  machines(): Array<{ id: string; name: string; reachable: boolean }>
+  /** `isOld`: its Harness is from before computers told each other what their agents say, so nothing is known of those there. */
+  machines(): Array<{ id: string; name: string; reachable: boolean; isOld?: true }>
   /** The person's accounts, as last read: at the start, every five minutes, and once an agent stops at a limit. None before
    *  the first computer has answered. */
   accounts(): ChiefAccount[]

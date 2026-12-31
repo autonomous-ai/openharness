@@ -5636,6 +5636,9 @@ describe('where they were', () => {
     reader.away = ['Mac 1']
     expect(await say('where was I?')).toBe(`I haven't interrupted you here in the last eight hours. I can't reach Mac 1 right now. Your last message was to Shop at noon. "${REFUNDS}"`)
     expect(await say('mình đang làm gì vậy')).toBe(`Tám tiếng qua Chief chưa ngắt lời lần nào trên máy này. Hiện chưa kết nối được với Mac 1. Tin nhắn gần nhất gửi cho Shop lúc 12 giờ trưa là "${REFUNDS}"`)
+    reader.away = []
+    reader.old = ['Laptop']
+    expect(await say('mình đang làm gì vậy')).toBe(`Tám tiếng qua Chief chưa ngắt lời lần nào trên máy này. Laptop cần cập nhật Harness. Tin nhắn gần nhất gửi cho Shop lúc 12 giờ trưa là "${REFUNDS}"`)
   })
 
   it('says their words as all it says: no key, no code', async () => {

@@ -2,7 +2,7 @@
  * What Chief may say aloud, and in which language. Whether an agent took the person's words is said here, from what the
  * delivery answered; a sentence of the model's that has them think so is taken out (claims.ts).
  */
-import type { ChiefState, Decision, Over } from '../types.js'
+import type { ChiefState, Decision, Over, Reader } from '../types.js'
 import { FEELINGS } from './feeling.js'
 import { blockedSaid } from '../blocked.js'
 import { AWAY, SHORT } from '../standby.js'
@@ -321,10 +321,19 @@ export const isBehind = (b: Behind): boolean => b.agents > 0 || b.starting || b.
 const clock = (at: string): string => { const time = new Date(at); return `${time.getHours()}:${String(time.getMinutes()).padStart(2, '0')}` }
 
 /** The computers it does not hear from now, named: what is there is as it last was. */
-export function awaySaid(names: readonly string[], tongue: Tongue): string {
-  const all = names.length === 1 ? names[0]! : `${names.slice(0, -1).join(', ')} ${tongue === 'vi' ? 'và' : 'and'} ${names.at(-1)}`
-  return tongue === 'vi' ? `Hiện chưa liên lạc được với ${all}.` : `I can't reach ${all} now.`
+export function awaySaid(machines: ReturnType<Reader['machines']>, tongue: Tongue): string {
+  const off = machines.filter(({ isOld }) => !isOld).map(({ name }) => name), all = namesSaid(off, tongue)
+  return [off.length && (tongue === 'vi' ? `Hiện chưa liên lạc được với ${all}.` : `I can't reach ${all} now.`), oldSaid(machines, tongue)].filter(Boolean).join(' ')
 }
+
+/** Those among [machines] whose Harness is too old to tell what its agents say, as a sentence of its own; nothing for none. */
+export function oldSaid(machines: ReturnType<Reader['machines']>, tongue: Tongue): string {
+  const old = machines.filter(({ isOld }) => isOld).map(({ name }) => name), all = namesSaid(old, tongue)
+  if (!old.length) return ''
+  return tongue === 'vi' ? `${all} cần cập nhật Harness.` : `I can't hear ${all} until ${old.length > 1 ? 'their' : 'its'} Harness is updated.`
+}
+
+export const namesSaid = (names: readonly string[], tongue: Tongue): string => names.length < 2 ? names[0] ?? '' : `${names.slice(0, -1).join(', ')} ${tongue === 'vi' ? 'và' : 'and'} ${names.at(-1)}`
 
 /** That there is more to look at, as a sentence of its own; nothing when there is not. */
 export function behindSaid(b: Behind, tongue: Tongue): string {

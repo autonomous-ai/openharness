@@ -385,7 +385,7 @@ export function openByCode(talk: Talking): ByCode {
     const isPicture = asksPicture(heard)
     if (said && (isPicture || asksTrouble(own)) && unknownStates({ agents: talk.reader.agents(), page: around.page, marks: talk.notes.marks(), open: around.open, now: around.now, asking: isPicture }).length) return undefined
     // A computer it does not hear from: what is there is as it last was.
-    return said && fresh?.away.length ? { ...said, text: `${said.text} ${awaySaid(fresh.away, talk.tongue)}`, code: [...said.code, `Not heard from: ${fresh.away.join(', ')}.`] } : said
+    return said && fresh?.away.length ? { ...said, text: `${said.text} ${awaySaid(fresh.away, talk.tongue)}`, code: [...said.code, `Not heard from: ${fresh.away.map(({ name }) => name).join(', ')}.`] } : said
   }
   const whatDecided = (heard: string): { is: string; text: string } | undefined => {
     const all = talk.decisions.all(), text = callsSaid(heard, [...all, ...talk.decisions.past().filter(({ call }) => call !== null)], talk.tongue, talk.past, talk.now())
@@ -1884,7 +1884,7 @@ export function openByCode(talk: Talking): ByCode {
     if (decided) return did(decided.is, () => talk.finish(turn, decided.text, { asks: asked?.id }))
     if (isQuestion(heard) && !turn.acting && !turn.maybe) {
       const said = ` ${plain(heard)} `
-      const away = talk.reader.machines().filter(({ name, reachable }) => !reachable && name && said.includes(` ${plain(name)} `)).map(({ name }) => name)
+      const away = talk.reader.machines().filter(({ name, reachable }) => !reachable && name && said.includes(` ${plain(name)} `))
       if (away.length) return did('they ask about a computer Listen cannot reach', () => talk.finish(turn, awaySaid(away, talk.tongue), { asks: asked?.id }))
     }
     const stuck = whoWaits(heard)
