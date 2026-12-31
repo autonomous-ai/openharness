@@ -22,7 +22,7 @@ It takes the place of the open line, on which they talked with an agent turn by 
 | ten minutes; another app that takes the microphone, as a call does; the cable pulled; Harness that ends | the same, and it ends in "…", so that the agent sees that the end is missing |
 
 - What is not the person's own doing never costs them a word. Chief's process away, or its model: the note records on, and the devices keep it until he is back.
-- **Near** is a word in which somebody spoke at least half as loud as they did in the last note that they ended themselves; before there was one, every voice counts.
+- **Near** is a word in which somebody spoke at least half as loud as they mostly did in their last four notes that they ended themselves (one soft one, or one shout, changes nothing); before there was one, every voice counts.
 - **Whose it was** is asked of the model only for a note that nobody ended, once (`brain/line/whose.ts`): a song, or a colleague, may be all that is in it. Under one half nothing goes, and
   nothing is said of it. With no answer in 2.5 s it goes. Of any other note no model is asked anything.
 - Somebody spoke near for a second and a half, and no word was made out: the key turns green and says "I didn't get that. Say it once more?". A press by mistake is nothing.
