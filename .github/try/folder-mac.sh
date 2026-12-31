@@ -6,6 +6,7 @@ address="${1:?}"; version="${2:?}"; out="${3:?}"; mkdir -p "$out"; bad=0; n=0; w
 say() { if [ "$1" = 0 ]; then echo "ok    $2"; else echo "BAD   $2"; bad=1; fi; }
 swiftc -O -o "$work/look" .github/try/look.swift || exit 1
 L="$work/look"
+[ "${GITHUB_ACTIONS:-}" = true ] && { "$L" mode 1024 768; sleep 3; }
 see() { n=$((n+1)); shot="$out/$(printf %02d $n)-$1.png"; screencapture -x "$shot"; "$L" words "$shot" 2>/dev/null >"$work/words"; echo "--- $(basename "$shot")"; cut -d' ' -f3- "$work/words" | tr '\n' '|' | cut -c1-1200; echo; }
 has() { grep -qi -- "$1" "$work/words"; }
 want() { has "$1"; say $? "$2"; }
