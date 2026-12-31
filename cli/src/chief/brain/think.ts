@@ -312,10 +312,15 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
   })
   const seen: Read = kept.state === 'ok' ? kept.value : { read: {}, gaps: {}, lying: {}, told: {}, of: {} }
   const stop = new AbortController()
+  /** The row of [agent]'s that is open and answered where that is. */
+  const atKeyboard = (agent: string): Decision | undefined => decisions.all().find((d) => isOpen(d) && d.isAtKeyboard && d.agent === agent)
   // Keep the agent's exact time even when the looks give it in words, or leave it out.
   const opening = {
     ...decisions,
     add(d: NewDecision) {
+      const { app } = reader.agent(d.agent) ?? {}
+      // Whatever one in another app leaves to them is answered there: one row says so, however much it asks.
+      if (app !== undefined) return atKeyboard(d.agent) ?? decisions.add({ ...d, options: [], pick: -1, isAtKeyboard: true, spoken: leaveSaid([{ who: [nameOf(reader.agent(d.agent)!)], app }], tongueOf(d.spoken)) })
       const look = looks.get(keyOf(d.agent, d.message))
       const message = look?.about
       const hold = look && would(look).find((a) => a.need === 'forbidden')
@@ -430,13 +435,15 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
 
   /** The screens whose leave to run a command has its row: one each, however often Listen tells it. */
   const leaves = new Set<string>()
-  /** Opens the row of leave to run a command that [agent]'s screen [screen] asks: said by who needs it and where, with nothing to choose. */
-  const openLeave = (agent: ChiefAgent, screen: string, messages: ChiefMessage[]) => {
+  /** Opens the row of what is answered on [agent]'s own [screen] alone, leave to run a command or whatever one in another app asks: said by who
+   *  needs it and where, with nothing to choose. */
+  const openLeave = (agent: ChiefAgent, { id: screen, text }: NonNullable<ChiefAgent['question']>, messages: ChiefMessage[]) => {
     const key = `${agent.id} ${screen}`
-    if (leaves.has(key) || decisions.all().some((d) => d.isAtKeyboard && d.agent === agent.id && d.screen === screen)) return
+    if (leaves.has(key) || (agent.app !== undefined && atKeyboard(agent.id)) || decisions.all().some((d) => d.isAtKeyboard && d.agent === agent.id && d.screen === screen)) return
     leaves.add(key)
     const tongue = theirTongue(messages.filter((m) => m.from === 'person').map((m) => m.text))
-    decisions.add({ kind: 'access', agent: agent.id, message: agent.last, question: LEAVE, options: [], facts: [], spoken: leaveSaid([{ who: [nameOf(agent)], machine: yourComputer(agent, reader.agents()) }], tongue ?? 'en'),
+    decisions.add({ kind: 'access', agent: agent.id, message: agent.last, question: agent.app === undefined ? LEAVE : text, options: [], facts: [],
+      spoken: leaveSaid([{ who: [nameOf(agent)], ...(agent.app === undefined ? { machine: yourComputer(agent, reader.agents()) } : { app: agent.app }) }], tongue ?? 'en'),
       pick: -1, why: '', isAtKeyboard: true, brought: 'think' })
   }
 
@@ -481,7 +488,8 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       if (isLooked && !agent.question?.isLeave && !isKnownAsk && !looks.has(keyOf(id, words))) startLook(agent, 'stopped', words, step)
       marks.set(id, mark(agent))
     }
-    if (agent.state === 'stopped') return
+    // What one in another app asks on its screen has its row already, and is answered there.
+    if (agent.state === 'stopped' || (agent.app !== undefined && agent.state === 'asking' && agent.question?.isLeave)) return
     for (const m of messages.filter((one) => one.from === 'agent' && (asks(one.text) || plan(one.text))).slice(-ASKED_MOST)) if (!isAskedBehind(id, m, had.messages) && askedBefore(agent, m) === undefined) askedIn(agent, m)
   }
 
@@ -513,7 +521,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     had.messages = [...had.messages, ...messages].slice(-KEEP)
     // Leave to run a command is answered on its computer: its row is code's, and no look reads its screen for it.
     const leave = agent.state === 'asking' && agent.question?.isLeave ? agent.question : undefined
-    if (leave) openLeave(agent, leave.id, had.messages)
+    if (leave) openLeave(agent, leave, had.messages)
     const isOver = ended || agent.state !== 'working'
     const isTold = messages.some((m) => m.from === 'person' || m.from === 'other')
     // A look goes on, whatever is said to its agent meanwhile: that is held against it as it opens (`tookBack`).

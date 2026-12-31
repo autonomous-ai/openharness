@@ -40,6 +40,8 @@ export interface KeptLine extends ChiefMessage {
   /** Of an answer of just now that is the person's as far as is known: when its question was asked, in ms. It is looked at once
    *  more, also where this ended before (own/own.ts). */
   q?: number
+  /** By when it was typed alone it is not the person's: of one that begins alike it tells nothing (own/whose.ts `settleAgain`). */
+  d?: true
   /** The numbers of lines before it that were kept as the person's and are not (theirs.ts `takenBack`), `BACK_MOST` at most. */
   b?: number[]
 }

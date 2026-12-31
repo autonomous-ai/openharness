@@ -65,6 +65,9 @@ export class FakeReader implements Reader {
   readonly list = new Map<string, ChiefAgent>()
   readonly said = new Map<string, ChiefMessage[]>()
   readsOutside = false
+  /** They were told that it reads other apps: it may. */
+  isReadingOutside = false
+  readOutside(): void { this.isReadingOutside = true }
   away: string[] = []
   /** Those of a Harness from before computers told each other what their agents say. */
   old: string[] = []

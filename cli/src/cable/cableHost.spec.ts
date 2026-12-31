@@ -4810,6 +4810,43 @@ describe('the dial reaches the fleet through the core\'s port', () => {
       }
     })
 
+    describe('sendChiefs', () => {
+      const UNREACHED = { ok: false, reason: "I can't reach scratch in Orca, so tell it there.", message: "I can't reach scratch in Orca, so tell it there." }
+      it('goes as any words where nothing speaks against it', async () => {
+        for (const source of [{}, { way: async () => undefined }]) {
+          const { host, observed } = setup(source)
+          expect(await host.sendChiefs('o1', 'ship it')).toEqual({ ok: true })
+          expect(observed.send).toHaveBeenCalledOnce()
+        }
+      })
+      it('says at once that nothing gets there, and holds nothing, where no way leads there or nobody tells that it rests', async () => {
+        for (const way of ['none', 'unsure'] as const) {
+          const { host, observed } = setup({ way: async () => way })
+          expect(await host.sendChiefs('o1', 'ship it')).toMatchObject(UNREACHED)
+          expect(observed.send).not.toHaveBeenCalled()
+        }
+      })
+      it('goes by another list of the same agent, whose way sees that it rests', async () => {
+        const { host, observed } = setup()
+        const first: HostSource = { id: 'observed', list: () => [scratch], way: async () => 'unsure',
+          capabilities: () => ({ status: true, voice: true, focus: true, answer: true }), ...observed }
+        const copy = { ...scratch, id: 'p1' }, send = vi.fn(async (): Promise<SendResult> => ({ ok: true }))
+        const pane: HostSource = { id: 'herdr', tellsRest: true, list: () => [copy], capabilities: () => ({ status: true, voice: true, focus: false, answer: false }), send }
+        host.setRegistry(new HostRegistry([host.harness, first, pane]))
+        expect(await host.sendChiefs('o1', 'ship it')).toEqual({ ok: true })
+        expect(send).toHaveBeenCalledWith(copy, 'ship it')
+        expect(observed.send).not.toHaveBeenCalled()
+        // At work there, it gets them when it is done, and none after them goes ahead.
+        send.mockResolvedValueOnce({ ok: false, reason: 'scratch is busy.', busy: true })
+        for (const text of ['test it', 'push it']) expect(await host.sendChiefs('o1', text)).toEqual({ ok: true, queued: true })
+        expect(send).toHaveBeenCalledTimes(2)
+        // One that does not see it either is no way.
+        Object.assign(pane, { way: async () => 'unsure' })
+        expect(await host.sendChiefs('o1', 'ship it')).toMatchObject(UNREACHED)
+        expect(send).toHaveBeenCalledTimes(2)
+      })
+    })
+
     // A card's Voice: whether its words would reach the agent it names, whatever the dial holds.
     describe('takesVoice', () => {
       /** The merged list, as the rows read it once for all of them, with that source's agents beside Harness's. */

@@ -43,6 +43,7 @@ export interface ChiefClient extends Devices {
   past: NonNullable<Reader['past']>
   /** Words of this computer's agents were written, for the person's other computers: told once for a burst. */
   wroteWords(): void
+  readsApps(): void
 }
 
 const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -194,6 +195,7 @@ export function createChiefClient(dataDir: string, deps: {
     news: (ids) => newsShown.say(ids.slice(0, KEYS_MAX)),
     wrote: (to) => { void wroteShown.say(to) },
     wroteWords() { words ??= setTimeout(() => { words = undefined; void tell(dataDir, { type: 'chiefWords' }) }, WORDS_MS) },
+    readsApps() { void tell(dataDir, { type: 'chiefReadsApps' }) },
     model: (out, until) => { void modelShown.say({ out, until }) },
     async take(id, forThem) {
       const answer = await ask(dataDir, { type: 'chiefTake', id, ...(forThem && { forThem }) }, { timeoutMs: TAKE_WAIT_MS }), ok = object(answer) ? answer.ok : undefined

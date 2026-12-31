@@ -190,9 +190,12 @@ describe.runIf(process.platform === 'darwin')('run by an app itself', () => {
     ['its app', true, '/Applications/Claude.app/Contents/MacOS/Claude'],
     ['an editor whose name is written small', true, '/Applications/Zed.app/Contents/MacOS/zed'],
     ['an editor\'s helper', true, '/Applications/Made Editor.app/Contents/Frameworks/Code Helper (Plugin).app/Contents/MacOS/Code Helper (Plugin)', '/Applications/Made Editor.app/Contents/MacOS/Electron'],
+    ['an app\'s server, by an app within its own framework', true, '/Applications/ChatGPT.app/Contents/Frameworks/Codex Framework.framework/Versions/1/Helpers/Codex (Aperitif).app/Contents/MacOS/Codex (Aperitif)', '/Applications/ChatGPT.app/Contents/MacOS/ChatGPT'],
     ['a shell in an app', false, SHELL, APP],
     ['a script in it', false, PYTHON, SHELL, APP],
     ['a script that nothing is above', false, PYTHON],
+    ['a script of a Python that is told by its version', false, PYTHON.replace('Python.framework', 'Python3.framework')],
+    ['a script of a Python without its lock', false, PYTHON.replace('Python.framework', 'PythonT.framework')],
     ['nothing', false],
   ])('%s: %s', (_, is, ...above) => {
     expect(isUnderApp(100, tableOf(['claude', ...above]))).toBe(is)

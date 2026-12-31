@@ -249,6 +249,12 @@ describe('what Chief sends', () => {
     ])
   })
 
+  it('tells the devices immediately that the person has heard about agents in other apps', () => {
+    const { client, told } = byHand()
+    client.readsApps()
+    expect(told).toEqual([{ type: 'chiefReadsApps' }])
+  })
+
   it('says that words were written once for all of a burst, and again for the next', async () => {
     vi.useFakeTimers()
     const { client, told } = byHand()

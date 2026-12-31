@@ -69,7 +69,7 @@ it('is told as it changes, and nothing is written of what is as it was', async (
   keeper.tell([row(1), row(2)])
   await until(() => expect(file.rows()).toEqual([row(1), row(2)]))
   expect(changes).toBe(1)
-  const asks = row(2, { state: 'asking', question: { id: ASK, kind: 'leave' }, clarifiedAt: '2026-12-30T09:01:00.000Z', from: '2026-12-30T08:00:00.000Z', until: '2026-12-30T08:30:00.000Z', process: 'ab'.repeat(16) })
+  const asks = row(2, { state: 'asking', question: { id: ASK, kind: 'leave' }, clarifiedAt: '2026-12-30T09:01:00.000Z', from: '2026-12-30T08:00:00.000Z', until: '2026-12-30T08:30:00.000Z', awaySince: '2026-12-30T07:00:00.000Z', process: 'ab'.repeat(16) })
   keeper.tell([row(1), asks])
   await until(() => expect(file.rows()).toEqual([row(1), asks]))
   const { ino, mtimeNs } = statSync(path(), { bigint: true })
@@ -209,7 +209,7 @@ it.each<[string, Record<string, unknown>]>([
   ['no engine of ours', { engine: 'made-up' }], ['a plain terminal', { engine: 'terminal' }], ['no conversation', { conversation: undefined }], ['a conversation in words', { conversation: 'two words' }],
   ['a path from nowhere', { path: 'talk.jsonl' }], ['a path without an end', { path: join(tmpdir(), 'p'.repeat(5_000)) }], ['a path with a line in it', { path: join(tmpdir(), 'a\nb') }], ['a path and a store', { store: join(tmpdir(), 'made-up.db') }],
   ['no name', { name: 7 }], ['no folder', { folder: null }], ['no app', { app: undefined }], ['a state there is none of', { state: 'gone' }], ['no time', { since: 'soon' }],
-  ['a question of no kind', { question: { id: ASK, kind: 'other' } }], ['a question without an id', { question: { kind: 'leave' } }], ['no word of a terminal', { hasTerminal: 1 }], ['a Clarify at no time', { clarifiedAt: 7 }], ['words from no time on', { from: 'then' }], ['words until no time', { until: 7 }], ['a process by no digest', { process: '412 made' }],
+  ['a question of no kind', { question: { id: ASK, kind: 'other' } }], ['a question without an id', { question: { kind: 'leave' } }], ['no word of a terminal', { hasTerminal: 1 }], ['a Clarify at no time', { clarifiedAt: 7 }], ['words from no time on', { from: 'then' }], ['words until no time', { until: 7 }], ['away since no time', { awaySince: 'then' }], ['a process by no digest', { process: '412 made' }],
 ])('passes over a row with %s, and the others stay', async (_, wrong) => {
   putRows(null, 7, [], { ...row(1), ...wrong }, row(2))
   expect(listen().rows()).toEqual([row(2)])

@@ -155,6 +155,11 @@ export interface HostSource {
    *  none. [what] they are, plain when not said: the observed source keeps it (ObservedSource.wordsOut). [message] is the
    *  device's own id of them (DeviceTell). */
   send?(agent: HostAgent, text: string, what?: SendKind, message?: string): Promise<SendResult>
+  /** Its send reads for itself, right before the words, that the agent is at its prompt. */
+  readonly tellsRest?: true
+  /** Before words of Chief's, who says of each what became of it: `none` where no route takes that agent's, and `unsure` where nobody
+   *  tells that it is at its prompt, or will be: held as for a busy one, they would never go. None said: as `send` does. */
+  way?(agent: HostAgent): Promise<'none' | 'unsure' | undefined>
   /** Whether a route takes a card's words for that agent: asked each second for each card that stands, so no file is read
    *  and no sentence chosen. A source without it takes none. */
   takesCard?(agent: HostAgent): boolean
