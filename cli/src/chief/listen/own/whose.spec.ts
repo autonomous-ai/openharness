@@ -83,6 +83,8 @@ const results = (content: string, at = NOW - HOUR, id = 'c1'): string => line('u
 const asks = (at: number, id = 'q1'): string => calls('AskUserQuestion', { questions: [{ question: 'Which colour?', options: [{ label: 'Red' }, { label: 'Blue' }] }] }, at, id)
 const answers = (at: number, answer = 'Red', id = 'q1'): string => results(`User has answered your questions: "Which colour?"="${answer}". Go on.`, at, id)
 const queued = (kind: string, at = NOW - HOUR): string => line('attachment', null, at, { attachment: { type: 'queued_command', commandMode: 'prompt', prompt: 'Paint the door too', origin: { kind } } })
+/** What Harness's plugin puts in for the person. */
+const OURS = { kind: 'plugin', name: 'harness-device', asUser: true }
 const file = (name: string, ...lines: string[]): string => { const path = join(work, `${name}.jsonl`); writeFileSync(path, lines.join('')); return path }
 const talk = (path: string, agent = 'agent-a', session = 'talk-1'): Conversation => ({ agent, engine: 'claude', session, path })
 /** What the daemon has in a file of its own. */
@@ -98,6 +100,8 @@ describe('1. what the engine marks itself', () => {
   it.each<[string, Record<string, unknown>]>([
     ['one it gives itself, as a loop does', { isMeta: true, promptSource: 'system' }],
     ['one of another origin', { promptSource: 'typed', origin: { kind: 'task-notification' } }],
+    ['one of another plugin', { promptSource: 'system', origin: { ...OURS, name: 'other' } }],
+    ['one of our plugin that is not theirs', { promptSource: 'system', origin: { ...OURS, asUser: false } }],
     ...['sdk-cli', 'sdk-ts', 'sdk-py', 'mcp'].map((entrypoint): [string, Record<string, unknown>] => [`a script's, by ${entrypoint}`, { promptSource: 'sdk', entrypoint }]),
   ])('is a program\'s: %s', async (_, marks) => {
     const { own } = start(agents([talk(file('shed', typed('Paint the shed', undefined, marks)))]))
@@ -111,6 +115,7 @@ describe('1. what the engine marks itself', () => {
     ['one with no mark', typed('Paint the shed')],
     ['one that says a mark in its words', typed('Why is "promptSource":"system" there, and {"origin":{"kind":"task-notification"}}?', undefined, { promptSource: 'typed' })],
     ['one that waited in the box', queued('human')],
+    ['one that they gave through Harness', typed('Paint the shed', undefined, { promptSource: 'system', origin: OURS })],
   ])('is the person\'s: %s', async (_, one) => {
     const { own } = start(agents([talk(file('shed', one))]))
     await own.settled()

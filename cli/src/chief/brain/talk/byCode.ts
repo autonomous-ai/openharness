@@ -1017,7 +1017,7 @@ export function openByCode(talk: Talking): ByCode {
       // "Docs in iTerm needs you. Open it to answer.": a yes to that is to the opening, and there is nothing of it to choose or to send from here.
       if (asked?.isAtKeyboard && !isIdea(asked) && asked.options.length < 2 && !turn.second && !turn.put && !putsOwn(turn.stands) && isYesOrNo(heard) && isYes(yesOrNoIn(heard) ?? heard)) {
         const { app } = talk.reader.agent(asked.agent) ?? {}
-        return did('a yes to what is answered at the computer: nothing is sent', () => talk.finish(turn, app ? isThereSaid(app, talk.tongue) : SAID.okay[talk.tongue]))
+        return did('a yes to what is answered in its app: nothing is sent', () => talk.finish(turn, app ? isThereSaid(app, talk.tongue) : SAID.okay[talk.tongue]))
       }
       // "Read it as written.": to who hears it in their own language, that is its agent's (inTheirs.ts). No reader is asked: one took it for a wish of theirs beside a yes.
       const { asked: put } = turn

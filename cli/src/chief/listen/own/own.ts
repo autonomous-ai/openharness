@@ -18,7 +18,7 @@ import { BACK_MAX, Files, type FileNews, type FilePlace, type FilesDeps } from '
 import { agentWords, BACK_MOST, messageIn, PRESSED, programWords, PROGRAMS } from '../theirs.js'
 import { historyOf, Lines, timeOf } from './lines.js'
 import type { OpenStores, Place, StoreNews } from './types.js'
-import { isMarked, isPressed, isUnsure, PRESSED_MS, promptDigest, stretchesOf, Whose, type About, type Decided, type Doubt, type HeldBy, type Line, type OutsideTimes, type Stretch, type Waiting } from './whose.js'
+import { isMarked, isOurs, isPressed, isUnsure, PRESSED_MS, promptDigest, stretchesOf, Whose, type About, type Decided, type Doubt, type HeldBy, type Line, type OutsideTimes, type Stretch, type Waiting } from './whose.js'
 
 /** An agent's conversation: in a file of its own, or in a store with others; with neither, its words may not be read now. */
 export interface Conversation { agent: string; engine: string; session: string; path?: string; store?: string }
@@ -331,13 +331,13 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
     }, '', Infinity, since)
   }
 
-  /** [marked]: whether its engine marks a prompt as no person's. */
-  const wait = (one: Reading, { from, text, cut, program, update, prompt, answers }: Word, at: string, p: Reached, hasTime: boolean, marked: () => boolean): void => {
+  /** [marked]: whether its engine marks a prompt as no person's. [ours]: whether Harness put it in for them. */
+  const wait = (one: Reading, { from, text, cut, program, update, prompt, answers }: Word, at: string, p: Reached, hasTime: boolean, marked: () => boolean, ours: () => boolean = () => false): void => {
     one.waiting.push({
       // In this order: a search takes a line's time and author from its start, and `update` from its end (search.ts).
       line: { at, from, text, ...(cut ? { cut } : {}), ...(program ? { program } : {}), p, ...(update ? { update } : {}) }, hasTime,
       // Now: only a schedule that was set before it can have asked it.
-      ...(prompt === undefined ? {} : { prompt, isMarked: marked() || [...agentsOf(one)].some((agent) => saved.asks?.[agent]?.includes(promptDigest(text))) }),
+      ...(prompt === undefined ? {} : { prompt, isMarked: marked() || [...agentsOf(one)].some((agent) => saved.asks?.[agent]?.includes(promptDigest(text))), ...(ours() ? { isOurs: true } : {}) }),
       ...(answers ? { asked: one.asked ?? (Date.parse(one.waiting.at(-1)?.line.at ?? kept.find(machine, one.agent, ({ aside }) => !aside)?.at ?? '') || 0) } : {}),
     })
   }
@@ -595,7 +595,7 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
       // All before the last of its words that were written is of before, and with none of them all before the last prompt.
       if (one.isUncut && (isThere || (word.from === 'person' && !one.isMet))) { one.waiting = []; one.isMet ||= isThere }
       if (isPast || isThere || (place.at === goesOnAt && i < resume!.i)) return
-      wait(one, word, at, { s: one.talk, w: place, i: i + 1, ...k }, time !== null, () => isAnothers || isMarked(one.engine, line))
+      wait(one, word, at, { s: one.talk, w: place, i: i + 1, ...k }, time !== null, () => isAnothers || isMarked(one.engine, line), () => isOurs(one.engine, line))
     })
     keepQuestion(one, words, at, lines.standing)
     if (place.at >= goesOnAt && !isOld) one.resume = undefined

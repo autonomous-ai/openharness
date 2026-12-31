@@ -39,6 +39,8 @@ export interface Waiting {
   asked?: number
   /** Its engine marks it as no person's, or a schedule's call had these words. */
   isMarked?: boolean
+  /** Harness put it in for the person: theirs, wherever they were. */
+  isOurs?: true
   /** Its line tells when it was written. */
   hasTime: boolean
   /** It was waited for once: an answer for its keys, or anything for a file that couldn't be read. */
@@ -74,10 +76,18 @@ function rowsOf(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>
 }
 
+/** Whether Harness's own plugin put it in, for the person: what they say to an agent outside Harness, to Chief or at a dial, goes there that way
+ *  (plugins/harness-device/hooks/device.js). Taken for a program's, what came of an order was never told (2026-12-31). */
+export function isOurs(engine: string, line: string): boolean {
+  if (engine !== 'claude' || !line.includes('"harness-device"')) return false
+  const { kind, name, asUser } = record(record(JSON.parse(line)).origin)
+  return kind === 'plugin' && name === 'harness-device' && asUser === true
+}
+
 /** Whether Claude Code's own [line] marks its prompt as no person's: one it gives itself, a notification's, a script's. By the
  *  line's own fields: its words may say the same. Of the prompts that waited in its box its reader gives the person's alone. */
 export function isMarked(engine: string, line: string): boolean {
-  if (engine !== 'claude') return false
+  if (engine !== 'claude' || isOurs(engine, line)) return false
   const { promptSource, origin, entrypoint } = record(JSON.parse(line)), { kind } = record(origin)
   // Another entrypoint is an app the person types in.
   return promptSource === 'system' || (kind !== undefined && kind !== 'human') || (promptSource === 'sdk' && /^(?:sdk-(?:cli|ts|py)|mcp)$/.test(String(entrypoint)))
@@ -181,7 +191,7 @@ export function stretchesOf(had: readonly Stretch[], row: OutsideTimes | undefin
   return all.slice(-STRETCHES_MOST)
 }
 
-export const isUnsure = ({ line }: Waiting, doubt: Doubt | undefined): boolean => doubt !== undefined && line.at >= doubt.from && line.at > doubt.after
+export const isUnsure = ({ line, isOurs }: Waiting, doubt: Doubt | undefined): boolean => doubt !== undefined && !isOurs && line.at >= doubt.from && line.at > doubt.after
 
 /** Whether it was typed in one of [stretches]. One whose line tells no time may have been typed at any. */
 const isIn = ({ line, hasTime }: Waiting, stretches: readonly Stretch[]): boolean =>
@@ -211,7 +221,7 @@ export class Whose {
     for (const one of theirs) if (one.isMarked || isProgram !== false || (given ? isReply(one, given) : one.prompt !== undefined) || (isSwitched && one.asked !== undefined && STOPPED.test(one.line.text))) notTheirs(one)
     if (theirs.some(isTheirs)) this.settleAgain(agent, agents, all.filter(({ prompt }) => prompt !== undefined), isTheirs, notTheirs, others)
     for (const one of theirs) if (isTheirs(one) && isGuests(one, spans)) notTheirs(one)
-    for (const one of theirs) if (stretches && isTheirs(one) && !isIn(one, stretches)) { notTheirs(one); one.line.d = true }
+    for (const one of theirs) if (stretches && !one.isOurs && isTheirs(one) && !isIn(one, stretches)) { notTheirs(one); one.line.d = true }
     const lines = all.map(({ line, asked }): Line => {
       if (line.from !== 'person' || asked === undefined) return line.from === 'other' ? shortened(line) : line
       const answered = Date.parse(line.at)
