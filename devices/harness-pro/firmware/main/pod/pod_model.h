@@ -143,9 +143,9 @@ typedef struct {
         bool ready;                      // Chief is there: the light is lit, else grey and still (Live needs none of it)
         bool talk;                       // a talk is on, from its first tap or clip until it is over
         bool overs;                      // the computer says of each recording to Chief when it is over
-        bool lines;                      // the computer knows lines (docs/live-talk.md): a tile of Live is pressed to talk with its agent, else for a note
-        char line[ID_MAX];               // whom the talk is with, an agent on Live or "" for Chief; once it is over, whom the last one was with
-        char sends[ID_MAX];              // Live: the agent whose pet sends their last words: they hung up on it with something said
+        bool lines;                      // the computer knows voice notes (docs/live-talk.md): a key of Live records one or plays one. Else a note goes the old way
+        char line[ID_MAX];               // the agent whose key of Live does something, or "" for a talk with Chief; once that is over, whose key it was last
+        char sends[ID_MAX];              // Live: the agent whose pet sends their last words: they ended a note to it with something said
         uint32_t sends_at;               // since when: that is played once
         bool thinking;                   // the light waits for Chief's words
         bool speaking;                   // Chief's clip is playing
@@ -168,15 +168,9 @@ typedef struct {
         const char *shut_by;             // the microphone is shut for good, by a tap or the silence: without an answer the talk is over by that
         bool led;                        // they began the talk and nothing is heard yet
         bool pressed;                    // this recording began at a touch of theirs: whoever speaks in it is surely them
-        bool fresh;                      // they pressed a green tile: it says what is new
-        uint32_t turn_at;                // when the last turn was: the 20 s run from here, over all recordings
-        // On a line of Live a turn begins them anew from its last word on, if it was theirs, which the computer tells later. Those that it has not told of: when their last word was,
-        // and whether that voice was as near as theirs, which holds the line until it is told. sure_at: the last thing that counts for sure.
-        uint32_t turns[4], sure_at;
-        bool nears[4];
-        unsigned levels[4], theirs;      // and how loud each was. theirs: how loud they are, by words that were surely theirs, 0 not known
-        uint8_t turned;
-        bool room;                       // a voice went on there and no word came of it: it was the room's
+        bool fresh;                      // they pressed a green key: it waits for its clip
+        uint32_t turn_at;                // when the last turn was: the 20 s run from here, over all recordings of a talk; of a note, their last word
+        unsigned theirs;                 // how loud they are, by words that were surely theirs, 0 not known
         uint32_t listen_at;              // when the microphone opens for Chief, 0 never
         uint32_t over_at;                // when a talk ended at the open microphone: the light fades from here
         uint32_t sent_until;             // Live: a note has gone, and its tile stays where it is until then
@@ -378,7 +372,7 @@ const ht_need_t *pod_home_request(const pod_model_t *, const pod_agent_t *);
 bool pod_home_key(const pod_model_t *, const pod_agent_t *);
 int pod_home_keys(const pod_model_t *);
 void pod_live_arrange(pod_model_t *m);
-// Whether the talk is on that agent's line; and whether it has something new for them.
+// Whether that agent's key does something: it records, waits for its clip or plays it.
 bool pod_on_line(const pod_model_t *m, const char *id);
 // It has a tile on Live, in some filter: a plain terminal has none.
 bool pod_has_tile(const pod_model_t *m, const char *id);
@@ -387,7 +381,7 @@ bool pod_has_news(const pod_model_t *m, const char *id);
 bool pod_is_green(const pod_model_t *m, const pod_agent_t *);
 // The agents with news, whole each time.
 void pod_model_news(pod_model_t *m, const char *const ids[], int n);
-// Somebody talks there: they, on its line or in a note to it, or that agent on its line.
+// Somebody talks there: they, in a note to it, or that agent in its clip.
 bool pod_talks_on(const pod_model_t *m, const char *id);
 // They pressed its green key, and it has not begun to speak yet.
 bool pod_is_awaited(const pod_model_t *m, const char *id);
