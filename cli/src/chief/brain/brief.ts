@@ -77,6 +77,8 @@ export interface Exchange {
   loud?: number
   /** The computer it was said at, of what was read from the file. */
   on?: string
+  /** The Pro it was said to, by the same digest as its volume. */
+  device?: string
   view?: true
   /** What their next words are to, on whichever computer they say them. */
   stands?: Stands

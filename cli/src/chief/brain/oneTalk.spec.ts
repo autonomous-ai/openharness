@@ -160,6 +160,53 @@ it.each([['Are you coming for lunch?', 'Yes, I am coming.'], ['Đi ăn trưa kh�
   expect([await say(theirs), await say(words)]).toEqual(['', ''])
 })
 
+describe('the language of the next invitation', () => {
+  const here = '0000000000000001', other = '0000000000000002'
+  it.each([
+    [here, /^Site has a question for you\. Want to hear it\?$/],
+    [other, /^Rảnh một phút không\?/],
+    ['0000000000000003', /^Rảnh một phút không\?/],
+  ] as const)('uses the latest talk on %s or the latest anywhere, even for a Vietnamese question', async (device, expected) => {
+    await talk.close()
+    const book = new Book(dir)
+    for (const [i, heard] of ['How are we doing?', 'How is Hạ doing?', 'Còn gì đang chờ?'].entries()) {
+      book.write('talk', { t: new Date(Date.now() - (3 - i) * 3_600_000).toISOString(), device: i < 2 ? here : other, heard, said: 'All right.' } as never)
+    }
+    await start()
+    talk.line({ pro: true, quiet: false, device })
+    waits('Bản nháp', { question: 'Hạ duyệt chưa?', spoken: 'Bản nháp đã xong. Hạ duyệt chưa?' })
+    talk.changed()
+    await pass(25_000)
+    expect(last()).toMatch(expected)
+  })
+
+  it('keeps the last language here even after 52 turns on another Pro', async () => {
+    await talk.close()
+    const book = new Book(dir)
+    for (let i = 0; i <= 52; i++) {
+      book.write('talk', { t: new Date(Date.now() - (53 - i) * 60_000).toISOString(), device: i ? other : here, heard: i ? 'Còn gì đang chờ?' : 'How is Site doing?', said: 'All right.' } as never)
+    }
+    await start()
+    talk.line({ pro: true, quiet: false, device: here })
+    expect(talk.tongue()).toBe('en')
+  })
+
+  it('keeps the device of the person’s words through a restart and a later talk on another Pro', async () => {
+    talk.line({ pro: true, quiet: false, device: here })
+    await say('What is happening with the shop?')
+    talk.line({ over: 'silence' })
+    talk.line({ pro: true, quiet: false, device: other })
+    await say('Mọi thứ sao rồi?')
+    talk.line({ over: 'silence' })
+    await talk.close()
+    await start()
+    talk.line({ pro: true, quiet: false, device: here })
+    expect(talk.tongue()).toBe('en')
+    talk.line({ pro: true, quiet: false, device: other })
+    expect(talk.tongue()).toBe('vi')
+  })
+})
+
 // "Hey, got a minute? It's about Poster 10." ends in no question, and a yes to it met silence (chiefRoom.e2e.ts, 2026-12-31).
 describe('others were heard here, and Chief begins: what they say to its own question is an answer, also where it went on after it', () => {
   const TO = { en: ['Yes.', 'Sure.', 'What is it?', 'Later.', 'No.', 'Not now.'], vi: ['Ừ.', 'Được.', 'Chuyện gì vậy?', 'Để sau.', 'Không.'] }

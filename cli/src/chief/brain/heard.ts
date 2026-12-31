@@ -38,12 +38,36 @@ export function tongueOf(text: string, before: Tongue = 'en'): Tongue {
   if (VIETNAMESE.test(text.normalize('NFC')) || isUnmarked(text)) return 'vi'
   return plain(text).split(' ').every((word) => !word || EITHER.test(word)) ? before : 'en'
 }
-/** The language that most of what they said to Chief was in, and the newest where it was as much in both. What it gave no answer to, the room
- *  may have said: somebody who speaks English with it was greeted in Vietnamese, for a call beside the Pro (2026-12-29). */
-export function usualTongue(past: ReadonlyArray<{ heard: string; said: string }>, otherwise: Tongue): Tongue {
-  const clear = past.filter(({ heard, said }) => heard && said).map(({ heard }) => [tongueOf(heard, 'en'), tongueOf(heard, 'vi')]).filter(([a, b]) => a === b).map(([tongue]) => tongue)
-  const more = 2 * clear.filter((tongue) => tongue === 'vi').length - clear.length
-  return more > 0 ? 'vi' : more < 0 ? 'en' : clear.at(-1) ?? otherwise
+/** A name inside an English sentence does not change its language. */
+export function languageOf(text: string): Tongue | undefined {
+  const words = wordsOf(text)
+  // A name addressed at the start of a sentence can be followed by a comma.
+  if (words.length > 1 && /^\p{Lu}.*,$/u.test(words[0]!)) words.shift()
+  if (words.some(saysVietnamese)) return 'vi'
+  return plain(words.join(' ')).split(' ').every((word) => !word || EITHER.test(word)) ? undefined : 'en'
+}
+
+/** The last answered words on each Pro outlive the short window of exchanges. Keep only a time and a language, even across a long talk elsewhere. */
+export function lastTongues() {
+  type Last = { t: string; tongue: Tongue }
+  const byPro = new Map<string, Last>()
+  let anywhere: Last | undefined
+  return {
+    remember({ t, device, heard, said }: { t: string; device?: string; heard: string; said: string }) {
+      if (!heard || !said) return
+      const tongue = languageOf(heard)
+      if (!tongue) return
+      const last = { t, tongue }
+      if (!anywhere || t >= anywhere.t) anywhere = last
+      if (!device || (byPro.get(device)?.t ?? '') > t) return
+      byPro.delete(device)
+      byPro.set(device, last)
+      if (byPro.size > 50) byPro.delete(byPro.keys().next().value!)
+    },
+    of(device: string | undefined, otherwise: Tongue): Tongue {
+      return (device ? byPro.get(device) : undefined)?.tongue ?? anywhere?.tongue ?? otherwise
+    },
+  }
 }
 /** Whether an answer is in the other language than [tongue]. A name or a title in it does not make it so. */
 export function wrongTongue(answer: string, tongue: Tongue): boolean {

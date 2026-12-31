@@ -4,7 +4,7 @@ import type { OtherTopic, Topics } from '../topics.js'
 import type { Book } from '../../shared/book.js'
 import type { Advised } from '../../decide/advice.js'
 import type { Modes } from '../../decide/mode.js'
-import type { ChiefMessage, Decision, Devices, Log, NewSince, Reader, Trace } from '../../types.js'
+import type { ChiefMessage, Decision, Devices, Log, NewSince, ProState, Reader, Trace } from '../../types.js'
 import type { Brief, Exchange, Stands } from '../brief.js'
 import type { Theirs } from '../toldChief.js'
 import type { Second } from '../second.js'
@@ -402,7 +402,7 @@ export interface State {
   way: number
   /** The step of what they are saying now, there from the moment the microphone opened. */
   listening?: { step: string; at: number }
-  pro?: { pro: boolean; quiet: boolean; isMute?: true }
+  pro?: ProState
   /** They wanted quiet until then. It holds from their word on: the devices are set so only once that was said to them (`isTold`: it went out). `isOver`: so with
    *  its end, which holds against the devices' last word on it until they say it too. */
   hushed?: { until: number; isTold?: true; isOver?: true }

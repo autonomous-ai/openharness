@@ -9,7 +9,7 @@
 import { randomInt, randomUUID } from 'node:crypto'
 import { isSame, moreIn } from '../chief/shared/toldAgain.js'
 import { OUT } from '../chief/standby.js'
-import { MODES, type ChiefClip, type ChiefLine, type ChiefRead, type ChiefRow, type Mode, type VoiceAccess } from '../chief/types.js'
+import { MODES, type ChiefClip, type ChiefLine, type ChiefRead, type ChiefRow, type Mode, type ProState, type VoiceAccess } from '../chief/types.js'
 import { errorKind } from '../lib/log.js'
 import { Ahead } from './chiefAhead.js'
 import type { ChiefFace } from './chiefFace.js'
@@ -163,7 +163,7 @@ export interface ChiefPort {
 
 export interface ChiefDeskDeps {
   /** The line to Chief's process (services/devicesListener.ts `chiefStream`): open for as long as it is there. */
-  lines: { isOpen(): boolean; pro(state: { pro: boolean; quiet: boolean; isMute?: true }): void; tell(line: ChiefLine): boolean }
+  lines: { isOpen(): boolean; pro(state: ProState): void; tell(line: ChiefLine): boolean }
   /** How loud Chief speaks on each Pro, by a digest of its mac (chiefVolume.ts). */
   volumes: { of(pro: string): number; set(pro: string, level: number): void }
   /** Chief's voice, null when this computer has none: it has said why. */
@@ -460,7 +460,10 @@ export class ChiefDesk {
 
   /** They did something at that Pro. */
   here(pro: ChiefPro): void {
-    if (this.pros.delete(pro)) this.pros.add(pro)
+    if (this.pros.size > 1 && this.pros.delete(pro)) {
+      this.pros.add(pro)
+      this.changed()
+    }
     this.deps.here()
   }
 
@@ -476,7 +479,8 @@ export class ChiefDesk {
     // The record's, never a Pro's. It is the person's, so Chief
     // hears it with no Pro awake here too: asked or ended at another computer meanwhile, it holds here, and its end lifts it here.
     const isMute = !awake.length && this.outSince === undefined && [...this.pros].some((pro) => pro.isOnlyMute)
-    this.deps.lines.pro({ pro: awake.length > 0, quiet: this.deps.quiet.isQuiet(), ...(isMute && { isMute }) })
+    const device = awake.at(-1)?.its
+    this.deps.lines.pro({ pro: awake.length > 0, quiet: this.deps.quiet.isQuiet(), ...(isMute && { isMute }), ...(device && { device }) })
   }
 
   /** Whether Chief is to be quiet changed, here or at another computer. Quiet cuts what any Pro here says, in the middle of a word, and

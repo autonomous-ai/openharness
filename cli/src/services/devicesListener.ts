@@ -68,7 +68,7 @@ import { NOTICE_TAKE_MS } from '../cable/noticePosts.js'
 import { isAbout } from '../cable/chiefSend.js'
 import { isLevel } from '../cable/chiefVolume.js'
 import type { PastPage } from '../chief/decide/collect.js'
-import { type ChiefRead, MODES, type About, type ChiefClip, type ChiefLine, type ChiefRow, type Mode, ROW_ICONS, type RowIcon } from '../chief/types.js'
+import { type ChiefRead, MODES, type About, type ChiefClip, type ChiefLine, type ChiefRow, type Mode, type ProState, ROW_ICONS, type RowIcon } from '../chief/types.js'
 import { addressOf, isKey, isModel, MINDS, type Chosen, type Mind } from '../chief/shared/ownModel.js'
 
 /** Connections at once for messages, beside every stream the handlers may hold open (`streamsAtMost`). Each type's rate
@@ -1103,7 +1103,7 @@ export interface ChiefStream {
   handler: ListenerStreamHandler
   isOpen(): boolean
   /** Whether a Pro with Chief is there and awake, and set quiet: said as a stream opens and on each change. */
-  pro(state: { pro: boolean; quiet: boolean; isMute?: true }): void
+  pro(state: ProState): void
   /** Whether this computer's screen is locked, said so too once that is known. */
   locked(is: boolean): void
   /** False, with nothing kept, when nobody hears it: no stream is open, or it reads nothing. */
@@ -1123,7 +1123,7 @@ export function chiefStream({ log, opened, ended }: {
   /** Run once the open stream ends, for any reason: what waits for Chief's answer gets none. */
   ended(): void
 }): ChiefStream {
-  let state: { pro: boolean; quiet: boolean; isMute?: true } = { pro: false, quiet: false }
+  let state: ProState = { pro: false, quiet: false }
   let locked: boolean | undefined
   let open: { put(line: ChiefLine): boolean } | undefined
 
@@ -1167,8 +1167,8 @@ export function chiefStream({ log, opened, ended }: {
     },
     isOpen: () => open !== undefined,
     pro: (now) => {
-      if (now.pro === state.pro && now.quiet === state.quiet && now.isMute === state.isMute) return
-      state = { pro: now.pro, quiet: now.quiet, ...(now.isMute && { isMute: true }) }
+      if (now.pro === state.pro && now.quiet === state.quiet && now.isMute === state.isMute && now.device === state.device) return
+      state = { pro: now.pro, quiet: now.quiet, ...(now.isMute && { isMute: true }), ...(now.device && { device: now.device }) }
       open?.put(state)
     },
     locked: (is) => {

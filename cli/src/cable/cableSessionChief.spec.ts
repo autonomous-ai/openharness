@@ -59,7 +59,7 @@ const PRO = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.40', proto:
 /** What a round dial says today (devices/harness-device, cable_client.c send_hello), and what one that shows Chief adds. */
 const DIAL = { t: 'hello', product: 'harness', mac: 'cc:dd', fw: '0.1.64', proto: 3, hw: 'cst9217+axp2101', appFilter: 'v1', questionTier: 'v1', needs: 'v1', clock: 'v1', wake: 'v1', glass: 'v1', needsRows: 'v1' }
 const ROUND = { ...DIAL, chief: 'v5', lines: 'v3' }
-const awake = { pro: true, quiet: false }
+const awake = { pro: true, quiet: false, device: digestOf(PRO.mac) }
 const without = ({ chief: _chief, ...hello }: typeof PRO) => hello
 const says = (transcript: string, fallback = false): Transcription => ({ transcript, fallback })
 const WORDS = 'open it to everyone but not europe yet'
@@ -182,7 +182,7 @@ describe('which boards are told of Chief', () => {
       const kinds = port.sent.map(({ t }) => t)
       expect(kinds.indexOf('chief.ready')).toBeGreaterThan(kinds.indexOf('welcome'))
       expect(start).toHaveBeenCalledOnce()
-      expect(states.at(-1)).toEqual(awake)
+      expect(states.at(-1)).toEqual({ ...awake, device: digestOf(ROUND.mac) })
     })
 
     it('gets the frames a Pro gets: every app, its library, the tabs with their agents, each with its number', async () => {
