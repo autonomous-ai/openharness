@@ -540,6 +540,14 @@ describe('forget', () => {
     expect(said(again)).toEqual(['after it'])
   })
 
+  it('leaves Chief\'s own program: none of it is theirs, and Chief would hear nothing until it is fetched again', () => {
+    const a = book()
+    a.write('talk', talk('SECRET'))
+    put(a.folder, 'engine/2.1.358/claude')
+    expect(a.forget()).toBe(true)
+    expect(existsSync(join(a.folder, 'engine/2.1.358/claude'))).toBe(true)
+  })
+
   it('counts what was there, so a computer whose clock is an hour ahead does not bring it back', () => {
     const [a, ahead] = [book(), new Book(folder(), () => clock + 3_600_000)]
     ahead.write('talk', talk('SECRET'))

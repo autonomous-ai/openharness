@@ -79,7 +79,8 @@ export function briefOf(step: Partial<Step> & { id: string }): Partial<Brief> & 
   if (title?.startsWith('Answered: ') && runs?.length) brief.title = `Answered: ${untoned(aloud(runs.at(-1)!.out ?? '').said ?? title.slice('Answered: '.length)) || 'nothing'}`
   else if (title && /^(?:Said|Not said): /.test(title)) brief.title = title.replace(/: .*/su, (said) => `: ${untoned(said.slice(2))}`)
   if (runs) {
-    brief.runs = runs.map((run) => {
+    // The call for a look's words is no look, so it has no vote.
+    brief.runs = runs.filter((run) => !run.isWords).map((run) => {
       const answer = run.failed === undefined ? readAnswer(run.out ?? '') : undefined
       const tools = run.tools?.reduce((all, one) => all + one.ms, 0)
       return { ms: run.ms, waited: run.waited, first: run.first, tools: tools || undefined, failed: run.failed, bring: answer?.bring, why: answer?.why.slice(0, WHY_CHARS) || undefined }

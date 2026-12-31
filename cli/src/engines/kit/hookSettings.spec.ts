@@ -67,6 +67,17 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true })
 })
 
+it('keeps one line of its own in Claude Code\'s block: another beside it goes', async () => {
+  const home = join(root, 'claude'), file = join(home, claude.settings.fileName); mkdirSync(home)
+  vi.spyOn(console, 'log').mockImplementation(() => {})
+  await installHookSettings('claude', claude.settings, 19473, home)
+  const before = readFileSync(file, 'utf8'), installed = JSON.parse(before), [ours] = installed.hooks.Stop[0].hooks
+  installed.hooks.Stop[0].hooks.push({ ...ours, command: ours.command.replace(/^'[^']*'/, "'/opt/other/node'") })
+  writeFileSync(file, JSON.stringify(installed))
+  expect(await installHookSettings('claude', claude.settings, 19473, home)).toBe(true)
+  expect(readFileSync(file, 'utf8')).toBe(before)
+})
+
 it('finds an engine\'s home in the person\'s home or in a daemon setting', () => {
   expect(defaultHookHome(claude.settings)).toBe(join(homedir(), '.claude'))
   expect(defaultHookHome(codex.settings)).toBe(env.CODEX_HOME)

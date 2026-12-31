@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent, ChiefMessage } from '../types.js'
-import { beside } from './beside.js'
+import { beside, further } from './beside.js'
 import { around } from './outward.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
@@ -16,7 +16,7 @@ let reader: FakeReader, site: ChiefAgent, docs: ChiefAgent
 let at: number
 /** So many hours before now. */
 const ago = (hours: number, agent: ChiefAgent, from: ChiefMessage['from'], text: string): void => { at = Date.now() - hours * HOUR; reader.write(agent, from, text) }
-const lines = async (heard: string): Promise<string[]> => (await beside(reader, heard, { nameOf: ({ name }) => name, now: Date.now() })).map((line) => line.replace(/^.*? · /, ''))
+const lines = async (heard: string, before = ''): Promise<string[]> => (await beside(reader, heard, { before, nameOf: ({ name }) => name, now: Date.now() })).map((line) => line.replace(/^.*? · /, ''))
 
 beforeEach(() => {
   at = Date.now()
@@ -105,6 +105,52 @@ describe('beside a question', () => {
     ago(1, site, 'agent', 'It is done, and everybody is ready: no problem left, and nothing to restart. That is important, so it took long.')
     for (const heard of ['is it done yet?', 'what is new today?', 'how is the team?', 'any problems?', 'how long will it take?', 'is that important?', 'did it restart?', 'xong chưa?', 'có vấn đề gì không?']) expect(await lines(heard), heard).toEqual([])
     expect(await lines('was there something to restart?')).toHaveLength(1)
+  })
+
+  // "Why?" had nothing beside it, and the model looked it up: 3.9 to 4.4 s of silence in the middle of the answer (2026-12-31).
+  it('is of what was just said to them, where they only ask on', async () => {
+    ago(3, site, 'agent', 'The opening moved to nine, as the harbor office is shut until then.')
+    ago(1, docs, 'agent', 'The guide is half written.')
+    const before = 'The opening moved to nine.'
+    for (const heard of ['Why?', 'And how?', 'And why was that?', 'Vì sao?', 'Tại sao vậy?']) expect(await lines(heard, before)).toEqual(['Site wrote to them: "The opening moved to nine, as the harbor office is shut until then."'])
+    expect(await lines('Is the guide done?', before)).toEqual(['they wrote to Docs: "Write the guide."', 'Docs wrote to them: "The guide is half written."'])
+    expect(await lines('Why?', 'Anything else?')).toEqual([])
+    // Of two sentences they ask on from the last.
+    const long = 'The guide has eleven pages on boats, ropes, sails, anchors, lamps, knots and maps. The opening moved to nine.'
+    expect((await lines('Why?', long)).join()).toContain('the harbor office is shut')
+    // And these are of something else.
+    for (const heard of ['What do you think?', 'What time is it?', 'Is everything okay?']) expect(await lines(heard, before)).toEqual([])
+  })
+
+  describe('looked up further, where none of that tells it', () => {
+    const more = async (heard: string, before = '', given: string[] = []) => (await further(reader, heard, { before, given, nameOf: ({ name }) => name, now: Date.now() })).lines.map((line) => line.replace(/^.*? \u00b7 /, ''))
+    it('is what was written of it at any time, and the newest of the agent it is about', async () => {
+      ago(9 * 24, docs, 'agent', 'The label is blue: the printer has no other ink.')
+      ago(2, site, 'agent', 'It waits for the ink.')
+      expect(await more('Why is the label blue?')).toEqual(['Docs wrote to them: "The label is blue: the printer has no other ink."'])
+      expect(await more('Why is Site so slow?')).toEqual(['they wrote to Site: "Get the export ready, please."', 'Site wrote to them: "It waits for the ink."'])
+      expect(await more('Why?', 'Site has not begun yet.')).toContain('Site wrote to them: "It waits for the ink."')
+    })
+    it('is nothing that stood beside it already, and nothing of an agent for another', async () => {
+      ago(2, site, 'other', 'The export waits.')
+      const given = await beside(reader, 'Is the export ready?', { nameOf: ({ name }) => name, now: Date.now() })
+      expect(given).toHaveLength(1)
+      expect(await more('Is the export ready?', '', given)).toEqual([])
+    })
+    it('says where there is no more to be found by other words: they named nothing, and the words of what they had just heard were looked for', async () => {
+      const isAll = async (heard: string, before: string) => (await further(reader, heard, { before, given: [], nameOf: ({ name }) => name, now: Date.now() })).isAll
+      expect([await isAll('Why?', 'The opening moved to nine.'), await isAll('Why?', 'Good question.'), await isAll('Why is the label blue?', 'The opening moved to nine.'), await isAll('Did Ben like it?', 'The opening moved to nine.')]).toEqual([true, false, false, false])
+    })
+    it('is no more than a model reads in a moment, the newest of it', async () => {
+      for (let i = 0; i < 12; i++) ago(5 - i / 10, site, 'agent', `Round ${i}: ${'the boats are in the harbor and the ropes are dry. '.repeat(12)}`)
+      const found = await more('Why is Site so slow?')
+      expect(found.join('').length).toBeLessThan(4_000)
+      expect(found.at(-1)).toContain('Round 11')
+      expect(found.length).toBeGreaterThan(3)
+      // However old it is, what has their words stays.
+      ago(9 * 24, docs, 'agent', 'Site is slow: its disk is full.')
+      expect((await more('Why is Site so slow?')).join()).toContain('its disk is full')
+    })
   })
 
   it('shows of a long report how it begins and where the words stand, not where one of them first comes up', () => {

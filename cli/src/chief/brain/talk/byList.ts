@@ -70,14 +70,16 @@ export function openByList(talk: Talking): ByList {
       turn.spoken = true
       // "Shop, take the first one." is the first of what Shop asks, and not of the list.
       const [first] = talk.openOf(ids), isOfTheirs = first !== undefined && placeChosen(heard, first.options.length) !== undefined && mentioned(talk.reader.agents(), heard).some(({ agent }) => agent.id === first.agent)
-      await talk.bring(talk.openOf(ids), SAID.settled[talk.tongue], { answers: turn.id, from: turn.step, ...((opens || isRead || isOfTheirs) && { heard }) })
+      await talk.bring(talk.openOf(ids), SAID.settled[talk.tongue], { answers: turn.id, from: turn.step, ...((opens || isRead || isOfTheirs) && { heard }), ...(isRead && { isRead }) })
     })
     // "Yes, read me Shop's question.": code has the words of it, and no model is asked. After "Got a minute?" the others come after that one.
     // Of one they have heard "Tell me about it." asks for more than its words.
     const isUp = opens !== undefined || (asked !== undefined && !turn.second && !turn.put && !turn.stands.offer && !asksAgain(heard) && READS.test(heard)), read = wantsRead(heard, talk.reader.agents(), isUp)
     if (read) {
       const open = talk.decisions.open().filter((d) => !isIdea(d)), isOf = (d: Decision): boolean => read.of === undefined || d.agent === read.of || d.also?.some(({ agent }) => agent === read.of) === true
-      const came = opens ? talk.openOf(opens) : [], one = [...(asked ? open.filter(({ id }) => id === asked.id) : []), ...came, ...talk.openOf(all.map(({ id }) => id)), ...open].find((d) => !isIdea(d) && isOf(d))
+      // Of an agent that they name, what it asks now: an older one of its may be open still, and past its time.
+      const rest = read.of === undefined ? [...talk.openOf(all.map(({ id }) => id)), ...open] : open.toSorted((a, b) => Date.parse(b.t) - Date.parse(a.t))
+      const came = opens ? talk.openOf(opens) : [], one = [...(asked ? open.filter(({ id }) => id === asked.id) : []), ...came, ...rest].find((d) => !isIdea(d) && isOf(d))
       if (one) return go([one.id, ...came.map(({ id }) => id).filter((id) => id !== one.id)], 'they want to hear the question: it is read out', true)
     }
     // They ask for just what Chief has offered: the model had offered it once more.

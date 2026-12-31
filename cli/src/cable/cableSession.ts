@@ -535,8 +535,8 @@ export type OpenReason = 'question'
 export type FollowCause = 'prompt' | 'tab' | 'attach' | 'focus' | 'thread' | 'vscode' | 'pane'
 /** What a send answers. `message` is a sentence for the dial, shown in place of the generic one. `queued`: held for its
  *  agent, which the dial takes as sent: by the core for a Harness pane (paneDelivery.ts, #5173), or for a busy agent's
- *  turn to end outside one (outsideHolds.ts, #5177). */
-export type SendOutcome = { ok: true; queued?: true } | { ok: false; machine?: string; reason?: string; message?: string }
+ *  turn to end outside one (outsideHolds.ts, #5177). `late`: as its source says (hosts/types.ts SendResult). */
+export type SendOutcome = { ok: true; queued?: true; late?: true } | { ok: false; machine?: string; reason?: string; message?: string }
 /** What a Clarify answers: the agent it reached, whose app then comes forward. */
 export type ClarifyOutcome = SendOutcome & { agentId?: string }
 
@@ -1055,6 +1055,9 @@ const otherVoice = (turn: VoiceTurn) => !!(turn.draft || turn.question || turn.f
 /** What a sent voice's counts keep of its recording, 16-bit mono: how long it was, and the language its dial named. */
 const heardOf = (turn: VoiceTurn): { seconds: number; lang?: string } =>
   ({ seconds: turn.bytes / (turn.rate * 2), ...(turn.langSaid && { lang: turn.lang }) })
+
+/** What a send's answer says of how long its words' turn may take to start. */
+const lateOf = (sent: void | SendOutcome): { late?: true } => sent?.ok && sent.late ? { late: true } : {}
 
 /** Numbers each session, for a key of its own that its port and greeting cannot change. */
 let sessions = 0
@@ -4292,7 +4295,7 @@ export class CableSession {
           const result = await (turn.reply ? this.host.sendReply!(turn.reply.pin, text, tell)
             : this.host.sendTurn(recipient, text, undefined, tell))
           if (result && !result.ok) return { ok: false, error: result.message ?? 'Could not reach that harness. Check its connection.' }
-          this.voiceEnded({ outcome: 'draft_sent', agentId: recipient, since, ...(turn.reply && { card: true }) })
+          this.voiceEnded({ outcome: 'draft_sent', agentId: recipient, since, ...(turn.reply && { card: true }), ...lateOf(result) })
           if (!turn.reply) this.spoke(recipient)
           if (carried) this.passageCarry.clear(carried.id)
           if (turn.reply) await this.rowsFirst()
@@ -4312,8 +4315,9 @@ export class CableSession {
     const refusedIn = this.outsideHarness(agentId) ? `(refused in ${this.hostName(agentId)})` : turn.reply && '(refused)'
     // Taken before: a send can return after its words started the turn (`codex queue` exits after an idle Codex began it).
     const since = Date.now()
+    let submitted: void | SendOutcome
     try {
-      const submitted = await (turn.reply ? this.host.sendReply!(turn.reply.pin, text, tell)
+      submitted = await (turn.reply ? this.host.sendReply!(turn.reply.pin, text, tell)
         : this.host.sendTurn(agentId, text, undefined, tell))
       if (submitted && !submitted.ok) {
         decide({ outcome: 'failed', code: 'refused', agentId })
@@ -4327,7 +4331,7 @@ export class CableSession {
       await reply({ t: 'voice.error', message: 'Could not send. Check the terminal before trying again.' })
       return
     }
-    decide({ outcome: 'sent', agentId, since, spoken, ...(turn.reply && { card: true }), ...heardOf(turn) })
+    decide({ outcome: 'sent', agentId, since, spoken, ...(turn.reply && { card: true }), ...lateOf(submitted), ...heardOf(turn) })
     if (!turn.reply) this.spoke(agentId)
     if (turn.agentId && !turn.reply && !turn.cmd && !carried && !selection) this.chief?.noted(agentId, transcript)
     if (carried) {

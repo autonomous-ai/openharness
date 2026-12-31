@@ -547,7 +547,7 @@ describe('what two of three looks would bring', () => {
         if (isAnswered) it.answer(5, 'nine', 0)
         it.busy.delete('d1')
         await vi.advanceTimersByTimeAsync(2_000)
-        expect([it.made.length, it.made[1]?.spoken, it.made[0]!.also?.length ?? 0]).toEqual(isAnswered ? [2, 'pay asks the same: nine dollars a month too?', 0] : [2, theirs.spoken, 0])
+        expect([it.made.length, it.made[1]?.spoken, it.made[0]!.also?.length ?? 0]).toEqual(isAnswered ? [2, 'pay asks the same: nine dollars a month too?', 0] : [2, 'The plan says nine dollars a month. The old site says twelve. Is the monthly price nine or twelve dollars?', 0])
         await think!.close()
         vi.useRealTimers()
       }
@@ -905,8 +905,8 @@ describe('looks at many agents at once', () => {
     const it_ = open(kept({ wall: [[-9, 'person', 'Go'], ...stops] }), { looks: () => new Promise<Answer[]>((done) => { land.push(() => done(three(0))) }) })
     for (const [minute] of stops) { it_.go(minute); await settle() }
     for (let i = 0; i < 8; i++) { for (const go of land.splice(0)) go(); await settle() }
-    // The oldest first, as it waited longest.
-    expect(judged(it_.looked)).toEqual([2, 6, 12, 14, 16])
+    // The question at once, beside the first report; then the oldest first, as it waited longest.
+    expect(judged(it_.looked)).toEqual([2, 6, 10, 12, 14, 16])
   })
   it('leave out no end of a turn that is theirs without a question in it', async () => {
     const land: Array<() => void> = []
@@ -925,6 +925,38 @@ describe('looks at many agents at once', () => {
     land[0]!(); await settle()
     // The two differ, and the third is asked before the next question.
     expect(judged(it_.looked)).toEqual([2, 2])
+  })
+  it.each([
+    ['at once beside a report', 'The wall is dry.', 'Paint the door blue?', [2, 4]],
+    ['behind another question', 'Paint the wall blue?', 'Paint the door blue?', [2]],
+    ['in turn where it asks nothing either', 'The wall is dry.', 'The door is dry.', [2]],
+  ])('read what comes next of an agent %s', async (_, first, next, both) => {
+    const it_ = open(kept({ wall: [[-9, 'person', 'Go'], [0, 'agent', first], [0.1, 'other', 'Do the door.'], [0.2, 'agent', next]] }), { looks: () => new Promise<Answer[]>(() => {}) })
+    for (const minute of [0, 0.1, 0.2]) { it_.go(minute); await settle() }
+    expect(judged(it_.looked)).toEqual(both)
+  })
+  it('know a question for one, however much was written after it', async () => {
+    const more = Array.from({ length: 90 }, (_, i): Said => [1 + i / 60, 'other', `Step ${i}.`])
+    const it_ = open(kept({ wall: [[-9, 'person', 'Go'], [0, 'agent', 'Paint the wall blue?'], ...more, [30, 'agent', 'Sell the van?']] }), { looks: () => new Promise<Answer[]>(() => {}) })
+    it_.go(0); await settle()
+    for (const [minute] of more) { it_.go(minute); await settle() }
+    it_.go(30); await settle()
+    expect(judged(it_.looked)).toEqual([2])
+  })
+  it('know what stands on its screen for a question, also without a mark', async () => {
+    const it_ = open(kept({ wall: [[-9, 'person', 'Go'], [0, 'agent', 'The wall is dry.'], [0.1, 'other', 'Do the door.'], [0.2, 'agent', 'Choose the colour of the door\n- Red\n- Blue']] }, { wall: { state: 'asking', question: { id: 'q', text: 'Choose the colour of the door', options: ['Red', 'Blue'] } } }), { looks: () => new Promise<Answer[]>(() => {}) })
+    for (const minute of [0, 0.1, 0.2]) { it_.go(minute); await settle() }
+    expect(judged(it_.looked)).toEqual([2, 4])
+  })
+  it.each([
+    ['the person\'s', [[-9, 'person', 'Sơn cái tường giúp tao'], [0, 'agent', 'Paint it blue?']], 'vi'],
+    ['the message\'s, where the person never wrote to that agent', [[-9, 'other', 'Do the wall.'], [0, 'agent', 'Only the owner can say yes to losing the photos. May they go?']], 'en'],
+    ['the message\'s in Vietnamese', [[-9, 'other', 'Do the wall.'], [0, 'agent', 'Ảnh cũ chỉ còn ở đây. Xoá được không?']], 'vi'],
+  ] as Array<[string, Said[], string]>)('are told a language for the words: %s', async (_, said, tongue) => {
+    const told: unknown[] = []
+    const it_ = open(kept({ wall: said }), { looks: (_text, _agent, _n, options) => { told.push(options!.tongue); return three(0) } })
+    await it_.turn(0)
+    expect(new Set(told)).toEqual(new Set([tongue]))
   })
   it('are not held up by a second look at the same agent', async () => {
     const it_ = open(kept({ wall: [[-9, 'person', 'Go'], [0, 'agent', 'The wall is dry.'], [32, 'agent', 'Put it live tonight?']] }), { looks: (text) => (text.includes('looked at when it stopped') ? new Promise<Answer[]>(() => {}) : three(0)) })
@@ -1113,6 +1145,72 @@ describe('one question is looked at once', () => {
     const it_ = open(kept({ wall: [[-9, 'person', 'Do the hall'], [-0.1, 'agent', 'The wall in the hall is dry. Paint the wall blue?'], [0, 'agent', 'All else is done. Paint the wall blue?']] }), { looks: () => [blue, blue, blue] })
     await it_.turn(0)
     expect([judged(it_.looked), it_.made.length]).toEqual([[3], 1])
+  })
+
+  // The same sentence stood there twice within three seconds, and each of the two had a row (2026-12-31).
+  describe('written twice in a moment', () => {
+    const other: Answer = { ...blue, question: 'Which colour does the wall get?', options: ['Blue', 'White as it is'], spoken: 'Shall the wall be blue, or stay white?' }
+    /** What waits after [said], where the looks at the first of its messages land before those at the last, or after them. Each look has words of its own, as in life. */
+    const rows = async (said: Said[], isFirstSlow: boolean) => {
+      const isFirst = (text: string) => /to judge is #2\b/.test(text)
+      const it_ = open(kept({ wall: [[-9, 'person', 'Do the hall'], ...said] }), {
+        async looks(text) {
+          if (isFirst(text) === isFirstSlow) await vi.waitFor(() => { if (!it_.made.length) throw new Error('the other has not opened') }, { interval: 1 })
+          const its = isFirst(text) ? blue : other
+          return [its, its, its]
+        },
+      })
+      for (const [minute] of said) it_.go(minute)
+      await it_.turn(said.at(-1)![0])
+      return { waits: it_.made.filter((d) => d.how === undefined).length, code: it_.steps.flatMap((one) => one.code ?? []).join('\n') }
+    }
+    const EITHER = [['the last lands first', true], ['the first lands first', false]] as const
+    describe.each(EITHER)('%s', (_, isFirstSlow) => {
+      it.each<[string, Said[]]>([
+        ['the very same', [[0, 'agent', ask], [0.05, 'agent', ask]]],
+        ['the same in bold', [[0, 'agent', ask], [0.05, 'agent', 'The wall is dry. **Paint it blue?**']]],
+      ])('has one row: %s', async (_, said) => {
+        const { waits, code } = await rows(said, isFirstSlow)
+        expect(waits).toBe(1)
+        expect(code).toMatch(/Not opened: .* the same as #\d+, which waits as d1/)
+      })
+      it.each<[string, Said[]]>([
+        ['another thing in the same words', [[0, 'agent', ask], [0.05, 'agent', 'The door is dry. Paint it blue?']]],
+        ['the very same, a while later', [[0, 'agent', ask], [2, 'agent', ask]]],
+        ['its question alone', [[0, 'agent', ask], [0.05, 'agent', 'Paint it blue?']]],
+        ['a question less', [[0, 'agent', 'The wall is dry. Paint it blue? And seal it with wax?'], [0.05, 'agent', 'And seal it with wax?']]],
+        ['a plan less', [[0, 'agent', 'I will empty the shed in ten minutes unless you say no. Shall I buy two tins of paint?'], [0.05, 'agent', 'Shall I buy two tins of paint?']]],
+        ['a plan more', [[0, 'agent', 'Shall I buy two tins of paint?'], [0.05, 'agent', 'I will empty the shed in ten minutes unless you say no. Shall I buy two tins of paint?']]],
+        ['the question of one put to the other', [[0, 'agent', 'The wall is dry. Paint it blue? The door is dry. Sand it.'], [0.05, 'agent', 'The door is dry. Paint it blue?']]],
+        ['the same words after it told of something else', [[0, 'agent', ask], [0.02, 'agent', 'Now the door is dry too.'], [0.05, 'agent', 'Paint it blue?']]],
+        ['other ways', [[0, 'agent', 'Which colour does the wall get?\n- Blue\n- Green'], [0.05, 'agent', 'Which colour does the wall get?\n- Red\n- White']]],
+      ])('has two rows: %s', async (_, said) => {
+        expect((await rows(said, isFirstSlow)).waits).toBe(2)
+      })
+    })
+    // What the older asked beside it has no question mark, and its row is about that.
+    it.each(['The key of the server is missing. Paint the wall blue?', 'Choose the tiles for the roof. Paint the wall blue?'])('has two rows where the first holds something else that is theirs: %s', async (both) => {
+      const tiles: Answer = { ...blue, question: 'Who gets the key, or which tiles for the roof?', options: ['Make a new key', 'Take the red tiles'], spoken: 'Something is missing. Make a new key?' }
+      for (const isFirstSlow of [true, false]) {
+        const it_ = open(kept({ wall: [[-9, 'person', 'Do the hall'], [0, 'agent', both], [0.05, 'agent', 'Paint the wall blue?']] }), {
+          async looks(text) {
+            const isFirst = /to judge is #2\b/.test(text)
+            if (isFirst === isFirstSlow) await vi.waitFor(() => { if (!it_.made.length) throw new Error('the other has not opened') }, { interval: 1 })
+            return isFirst ? [tiles, tiles, tiles] : [blue, blue, blue]
+          },
+        })
+        it_.go(0); it_.go(0.05); await it_.turn(0.05)
+        expect(it_.made.filter((d) => d.how === undefined).map((d) => d.message).sort()).toEqual([2, 3])
+        await think!.close()
+      }
+    })
+    it('has two rows for signs that differ', async () => {
+      expect((await rows([[0, 'agent', 'Which sign does the door get?\n✅\n❌'], [0.05, 'agent', 'Which sign does the door get?\n👍\n👎']], true)).waits).toBe(2)
+    })
+    it('has a row of its own after a word of theirs', async () => {
+      const { code } = await rows([[0, 'agent', ask], [0.03, 'person', 'Now the hall.'], [0.05, 'agent', ask]], true)
+      expect(code).not.toMatch(/the same as #\d+, which waits/)
+    })
   })
 
   // The lead asked its helper to put it to them, and the helper did: they had it twice.

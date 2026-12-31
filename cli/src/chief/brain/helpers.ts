@@ -18,6 +18,7 @@ export interface Helper { name: string; given: string; where: keyof typeof PLACE
 export const HELPERS: readonly Helper[] = [
   { name: 'think', given: 'what the person and every agent wrote, masked, to keep the page and open what needs the person', where: 'ours' },
   { name: 'think-look', given: 'an agent\'s newest messages, whether they need the person', where: 'ours' },
+  { name: 'think-words', given: 'the same messages and what they need the person for, to put it to them', where: 'ours' },
   { name: 'think-check', given: 'a decision about to open, and the messages it comes from', where: 'ours' },
   { name: 'think-still', given: 'what was said since a decision opened, whether it still waits', where: 'ours' },
   { name: 'think-say', given: 'a decision, to say it aloud', where: 'ours' },

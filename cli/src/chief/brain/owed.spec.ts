@@ -1,0 +1,139 @@
+/** What Chief asked an agent for them is owed to them: the answer is said by itself as soon as it is there, whatever went to that agent since. */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Book } from '../shared/book.js'
+import type { ChiefAgent } from '../types.js'
+import { openDecisions, type Decisions } from './decisions.js'
+import { openDelivery } from './deliver.js'
+import { openNotes } from './notes.js'
+import { openTalk, type Talk } from './talk.js'
+import { FakeDevices, FakeReader, folder, written } from './testing/fakes.js'
+
+let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, falcon: ChiefAgent, harbor: ChiefAgent, says: string, does: (() => Promise<unknown>) | undefined, wrote: string | undefined, delivery: ReturnType<typeof openDelivery>
+beforeEach(async () => {
+  vi.useFakeTimers({ now: new Date(2026, 11, 31, 14, 0) })
+  const book = new Book(folder())
+  reader = new FakeReader(); devices = new FakeDevices(); says = ''; does = undefined; wrote = undefined
+  falcon = reader.add('Falcon'); harbor = reader.add('Harbor')
+  decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
+  delivery = openDelivery({ reader, decisions, devices })
+  talk = openTalk({
+    book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, log: () => {},
+    session: { ask: async (text) => { const doing = does; does = undefined; await doing?.(); return { text: written(says, text), tokens: 1 } }, close: async () => {} },
+    report: async () => ({ text: wrote ?? '{"done":"no","said":""}', ms: 1 }),
+  })
+  talk.line({ pro: true, quiet: false }); talk.line({ locked: false })
+})
+afterEach(async () => { await talk.close(); decisions.stop(); vi.useRealTimers() })
+let voices = 0
+const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+const clips = (from: number): string => devices.clips.slice(from).map((one) => one.text.replace(/\[\w+\] ?/g, '')).join(' | ')
+/** Each clip came to its end. */
+const heardAll = async (): Promise<void> => { const { id } = devices.clips.at(-1)!; talk.line({ speaks: { id, voice: 1, began: 1 } }); talk.line({ said: { id, ok: true } }); await pass(50) }
+const say = async (text: string): Promise<string> => { const from = devices.clips.length; talk.line({ heard: { id: `o${++voices}`, text } }); await pass(1_000); return clips(from) }
+/** They ask what only Falcon knows, and it is asked. */
+const asks = async (question: string, first: string): Promise<void> => {
+  says = `${first}<offer to="Falcon">${question}</offer>`
+  await say(question)
+  expect(devices.sends.at(-1)?.text.split('\n')[0]).toBe(question)
+  reader.write(falcon, 'person', devices.sends.at(-1)!.text, { state: 'working' })
+}
+const answers = (text: string): void => { reader.write(falcon, 'agent', text, { state: 'idle' }) }
+const over = async (by: 'silence' | 'tap' = 'silence'): Promise<void> => { talk.line({ over: by } as Parameters<Talk['line']>[0]); await pass(10) }
+
+const ROWS = [
+  { question: 'How many pages does Falcon have?', first: "Falcon hasn't said how many.", answer: 'It has 40 pages.', said: 'Falcon says: It has 40 pages.', what: 'What did Falcon say?', order: 'Tell Falcon to print it in blue.', message: 'Print it in blue.' },
+  { question: 'Falcon có bao nhiêu trang?', first: 'Falcon chưa nói có bao nhiêu.', answer: 'Có 40 trang tất cả.', said: 'Falcon báo: Có 40 trang tất cả.', what: 'Falcon nói gì?', order: 'Bảo Falcon in màu xanh.', message: 'In màu xanh.' },
+]
+describe('the answer to what Chief asked for them', () => {
+  it.each(ROWS)('is said in the same talk, once Chief is through and nobody speaks: "$question"', async ({ question, first, answer, said }) => {
+    await asks(question, first)
+    const from = devices.clips.length
+    answers(answer); await pass(2_000)
+    // Chief still says that it asks.
+    expect(clips(from)).toBe('')
+    await heardAll(); await pass(2_000)
+    expect(clips(from)).toBe(said)
+    await heardAll(); await pass(5 * 60_000)
+    expect(clips(from)).toBe(said)
+  })
+  it.each(ROWS)('not into their words: "$question"', async ({ question, first, answer, said }) => {
+    await asks(question, first); await heardAll()
+    const from = devices.clips.length
+    talk.line({ speaking: true } as Parameters<Talk['line']>[0]); answers(answer); await pass(3_000)
+    expect(clips(from)).toBe('')
+    says = question.startsWith('How') ? 'All right.' : 'Ừ, đẹp thật.'
+    await say(question.startsWith('How') ? 'The roses are nice this year.' : 'Hoa hồng năm nay đẹp quá.'); await heardAll(); await pass(2_000)
+    expect(clips(from)).toContain(said)
+  })
+  it.each(ROWS)('an order that went to the same agent since does not take its place: "$question"', async ({ question, first, answer, said, order, message }) => {
+    await asks(question, first); await heardAll()
+    answers(answer)
+    says = ''; does = async () => { await delivery.tell(talk.turn()!, { agents: ['Falcon'], message, words: order }) }
+    const from = devices.clips.length
+    await say(order)
+    expect(devices.sends).toHaveLength(2)
+    reader.write(falcon, 'person', devices.sends.at(-1)!.text, { state: 'working' })
+    await heardAll(); await pass(2_000)
+    expect(clips(from)).toContain(said)
+  })
+  it.each(ROWS)('comes at once where the microphone has closed, before any other news: "$question"', async ({ question, first, answer, said }) => {
+    await asks(question, first); await heardAll(); await over()
+    const from = devices.clips.length
+    await pass(3_000); answers(answer); await pass(3_000)
+    expect(clips(from)).toBe(said)
+    // Nor once more as that clip has come to its end.
+    await heardAll(); await pass(3_000)
+    expect(clips(from)).toBe(said)
+  })
+  it.each(ROWS)('is what they hear as they ask for it, and then not once more: "$what"', async ({ question, first, answer, said, what, order, message }) => {
+    await asks(question, first)
+    answers(answer)
+    reader.write(falcon, 'person', message, { state: 'working' }); answers('Blue ink is in.')
+    await pass(900)
+    says = 'Blue ink is in.'
+    const from = devices.clips.length
+    expect(await say(what)).toBe(said)
+    await heardAll(); await pass(2_000)
+    expect(clips(from)).toBe(said)
+    void order
+  })
+  it('a question of Chief\'s that stands is not talked over', async () => {
+    await asks(ROWS[0].question, ROWS[0].first); await heardAll()
+    says = 'Should the roses be red or white?'
+    await say('Which roses?')
+    const from = devices.clips.length
+    await heardAll(); answers(ROWS[0].answer); await pass(3_000)
+    expect(clips(from)).toBe('')
+    says = 'White it is.'
+    await say('White.'); await heardAll(); await pass(2_000)
+    expect(clips(from)).toContain(ROWS[0].said)
+  })
+  it('a long one is told in one sentence by the model, as what it says and not as work that is done', async () => {
+    wrote = '{"done":"yes","said":"it has 40 pages, ten of them pictures"}'
+    await asks(ROWS[0].question, ROWS[0].first); await heardAll()
+    const from = devices.clips.length
+    answers(`It has 40 pages. ${'The first part tells of the garden and of all that grows there. '.repeat(6)}Ten of them are pictures.`); await pass(3_000)
+    expect(clips(from)).toBe('Falcon says: it has 40 pages, ten of them pictures.')
+  })
+  it('that it will look is no answer yet', async () => {
+    await asks(ROWS[0].question, ROWS[0].first); await heardAll()
+    const from = devices.clips.length
+    answers("I'm waiting for the count, I'll report back."); await pass(3_000)
+    expect(clips(from)).toBe('')
+    answers(ROWS[0].answer); await pass(3_000)
+    expect(clips(from)).toBe(ROWS[0].said)
+  })
+  it('what they typed to it themselves is theirs to read', async () => {
+    reader.write(harbor, 'person', 'How deep is it?', { state: 'working' })
+    const from = devices.clips.length
+    reader.write(harbor, 'agent', 'Nine metres.', { state: 'idle' }); await pass(10_000)
+    expect(clips(from)).toBe('')
+  })
+  it('while it is quiet it waits, as all does', async () => {
+    await asks(ROWS[0].question, ROWS[0].first); await heardAll(); await over()
+    talk.line({ pro: true, quiet: true })
+    const from = devices.clips.length
+    answers(ROWS[0].answer); await pass(60_000)
+    expect(clips(from)).toBe('')
+  })
+})

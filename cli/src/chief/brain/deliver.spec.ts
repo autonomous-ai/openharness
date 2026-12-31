@@ -435,16 +435,28 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
 
   // "Ask Docs how much space it needs. Don't delete anything." went to Docs as it was, and Docs wrote that it had sent a message to Docs (2026-12-30).
   it.each([
-    "Ask Docs how much space it needs. Don't delete anything.", 'ask Docs why the build is slow', 'Ask Docs what the server costs.', 'Ask Docs when it is done.', 'Can you ask Docs whether the page is ready?',
-    'ask Docs not to use the blue picture', 'Docs, tell the sellers to wait', 'tell Docs we are going to close the shop', 'tell Docs I want to stop', 'Let Docs know that the demo moved to Friday.',
-    'Hỏi Docs xem cần bao nhiêu chỗ. Đừng xoá gì cả.', 'Hỏi Docs sao trang chạy chậm.', 'Hỏi Docs máy chủ tốn gì.', 'Hỏi Docs khi nào xong.', 'Hỏi Docs xem trang xong chưa.', 'Nói với Docs là mình sắp đóng cửa hàng.',
+    'ask Docs not to use the blue picture', 'Docs, tell the sellers to wait', 'tell Docs we are going to close the shop', 'tell Docs I want to stop', 'Let Docs know that the demo moved to Friday.', 'Nói với Docs là mình sắp đóng cửa hàng.',
   ])('gets their words as they were said, and that it is the one they are for, where its own name is in them: "%s"', async (heard) => {
     expect(await delivery.tell(turn(heard), { agents: ['Docs'], message: heard, words: heard })).toMatchObject({ ok: true })
     expect(devices.sends).toEqual([{ agentId: docs.id, text: `${heard}\n\nThis is for you, Docs. I said it aloud to Chief.` }])
   })
+  // What it is asked for it reads as that, and not that it is to go and ask (2026-12-31).
+  it.each([
+    ["Ask Docs how much space it needs. Don't delete anything.", "Tell me how much space it needs. Don't delete anything."], ['ask Docs why the build is slow', 'Tell me why the build is slow.'], ['Ask Docs what the server costs.', 'Tell me what the server costs.'],
+    ['Ask Docs when it is done.', 'Tell me when it is done.'], ['Can you ask Docs whether the page is ready?', 'Tell me whether the page is ready.'], ['And then ask Docs for the bill.', 'Give me the bill.'],
+    ['Hỏi Docs xem cần bao nhiêu chỗ. Đừng xoá gì cả.', 'Cho biết cần bao nhiêu chỗ. Đừng xoá gì cả.'], ['Hỏi Docs sao trang chạy chậm.', 'Cho biết sao trang chạy chậm.'], ['Hỏi Docs máy chủ tốn gì.', 'Cho biết máy chủ tốn gì.'], ['Hỏi Docs khi nào xong.', 'Cho biết khi nào xong.'], ['Hỏi Docs xem trang xong chưa.', 'Cho biết trang xong chưa.'], ['Nhớ hỏi Docs xin hoá đơn.', 'Cho tôi hoá đơn.'],
+  ])('is asked for what they want of it, with their own words beside that: "%s"', async (heard, goes) => {
+    expect(await delivery.tell(turn(heard), { agents: ['Docs'], message: heard, words: heard })).toMatchObject({ ok: true })
+    expect(devices.sends).toEqual([{ agentId: docs.id, text: `${goes}\n\nWhat I said aloud to Chief: "${heard}"` }])
+  })
 
-  it('and of two that get one order each finds its own name', async () => {
+  it('and of two that get one question each is asked', async () => {
     const heard = 'Ask Docs and Site how much space they need.'
+    expect(await delivery.tell(turn(heard), { agents: ['Docs', 'Site'], message: heard, words: heard })).toMatchObject({ ok: true })
+    expect(devices.sends).toEqual([docs, site].map(({ id }) => ({ agentId: id, text: `Tell me how much space they need.\n\nWhat I said aloud to Chief: "${heard}"` })))
+  })
+  it('and of two that get one order each finds its own name', async () => {
+    const heard = 'Tell Docs and Site we are going to close the shop.'
     expect(await delivery.tell(turn(heard), { agents: ['Docs', 'Site'], message: heard, words: heard })).toMatchObject({ ok: true })
     expect(devices.sends).toEqual([[docs, 'Docs'], [site, 'Site']].map(([agent, name]) => ({ agentId: (agent as typeof docs).id, text: `${heard}\n\nThis is for you, ${name as string}. I said it aloud to Chief.` })))
   })

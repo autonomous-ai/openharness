@@ -35,11 +35,12 @@ const WORDS = {
 }
 
 describe.each(['en', 'vi'] as const)('in the talk (%s)', (tongue) => {
-  let devices: FakeDevices, decisions: Decisions, talk: Talk, dir: string, asked: string[], gives: string, odds: number | undefined, isOrder: boolean | undefined, shop: ChiefAgent
+  let devices: FakeDevices, decisions: Decisions, talk: Talk, dir: string, asked: string[], gives: string, odds: number | undefined, isOrder: boolean | undefined, shop: ChiefAgent, its: FakeReader
   beforeEach(async () => {
     vi.useFakeTimers({ now: new Date(2026, 11, 29, 12, 0) })
     dir = folder(); devices = new FakeDevices(); asked = []; gives = `<say>[calm] ${TELLS[tongue]}</say>`; odds = 4; isOrder = false
-    const book = new Book(dir), its = new FakeReader(), notes = await openNotes({ book, log: () => {} })
+    its = new FakeReader()
+    const book = new Book(dir), notes = await openNotes({ book, log: () => {} })
     shop = ['Site', 'Docs', 'Shop'].map((name) => its.add(name))[2]!
     decisions = await openDecisions({ book, reader: its, model: 'm', log: () => {} })
     talk = openTalk({
@@ -124,6 +125,32 @@ describe.each(['en', 'vi'] as const)('in the talk (%s)', (tongue) => {
     expect(devices.sends).toEqual([])
     isOrder = true
     expect(await say(tongue === 'vi' ? 'Bảo Shop dừng việc cái biển lại.' : 'Tell Shop to stop with the sign.')).not.toBe(ASKS[tongue])
+  })
+  // "Read me bakery's question." got "The deadline was Thursday. I don't know if bakery has decided.", of an older one than bakery was asking (2026-12-31).
+  describe('past a deadline', () => {
+    const OLD = tongue === 'vi' ? { question: 'Bánh cho giỏ quà: yến mạch hay cam?', options: ['Yến mạch', 'Cam'], spoken: 'Bánh cho giỏ quà: yến mạch hay cam? Không nói gì thì mười phút nữa em lấy yến mạch.', topic: 'bánh cho giỏ quà' }
+      : { question: 'Hamper cookies: oat or orange?', options: ['Oat', 'Orange'], spoken: 'Hamper cookies: oat or orange? If you say nothing, oat goes in ten minutes.', topic: 'hamper cookies' }
+    const NEW = tongue === 'vi' ? { question: 'Khay ở quầy: mười hai hay mười tám cái?', options: ['Mười hai', 'Mười tám'], spoken: 'Khay ở quầy: mười hai hay mười tám cái?', topic: 'khay ở quầy' }
+      : { question: 'Kiosk tray: twelve pastries or eighteen?', options: ['Twelve', 'Eighteen'], spoken: 'Kiosk tray: twelve pastries or eighteen?', topic: 'kiosk tray' }
+    const add = (one: typeof OLD, message: number, due?: number): Decision => decisions.add({ kind: 'design', agent: shop.id, message, facts: [], pick: 0, why: 'x', ...one, ...(due !== undefined && { due: new Date(Date.now() + due).toISOString() }) })
+    const asks = `${tongue === 'vi' ? 'Shop hỏi:' : 'Shop asks:'} ${OLD.question}`
+    const reads = tongue === 'vi' ? ['Đọc câu hỏi của Shop đi.', 'Đọc lại câu hỏi của Shop.', 'Câu hỏi của Shop là gì?', 'Câu hỏi của Shop lần nữa đi.', 'Shop hỏi gì?']
+      : ["Read me Shop's question.", 'Read me shops question.', "What is Shop's question?", "Shop's question again.", "Shop's question, once more please."]
+    const past = async (): Promise<void> => { add(OLD, 1, 60_000); await pass(3 * 60_000); talk.line({ over: 'silence' }) }
+    it.each(reads)('"%s" is the question with its choices, and no word of the deadline', async (words) => {
+      await past()
+      expect(await say(words)).toBe(asks)
+      expect([asked, devices.sends]).toEqual([[], []])
+      await say(tongue === 'vi' ? 'Cam.' : 'Orange.')
+      expect(devices.sends).toHaveLength(1)
+    })
+    it.each(reads)('"%s" is of what it asks now, and not of an older one', async (words) => {
+      await past()
+      its.write(shop, 'agent', NEW.question)
+      add(NEW, 2, 30 * 60_000)
+      expect(await say(words)).toBe(NEW.spoken)
+      expect([asked, devices.sends]).toEqual([[], []])
+    })
   })
   it('with none open they hear a short true word', async () => {
     talk.line({ touch: 'talk' }); await pass(50)

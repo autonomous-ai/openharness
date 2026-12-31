@@ -393,17 +393,15 @@ describe('an order for another is no part of an answer', () => {
   // "Shall I tell Van: tell Shelf to bring two, no three?": a "Yes." to that would have sent it to the wrong one.
   describe('an order for another is not offered to the one that asked, whatever the model makes of it', () => {
     beforeEach(async () => { await asks(); isClumsy = true; fits = async () => 'against' })
-    it.each(["don't tell Van, tell Shelf to bring the lamp", 'tell Shelf to bring two lamps, no three', 'Tell the one with the lamps to stop it.', 'đừng nhắn Van nhắn Shelf lau bàn', 'không phải Van mà Shelf mới là người lau bàn'])('"%s"', async (words) => {
+    it.each(["don't tell Van, tell Shelf to bring the lamp", 'tell Shelf to bring two lamps, no three', 'Tell the one with the lamps to stop it.', 'đừng nhắn Van nhắn Shelf lau bàn', 'không phải Van mà Shelf mới là người lau bàn'].flatMap((one) => [[one, 'nothing'], [one, 'refused']] as const))('"%s", and the model does %s', async (words, does) => {
       const tried: string[] = []
-      for (const does of ['nothing', 'refused'] as const) {
-        // One that is refused: what it would send turns round what they said.
-        mind = async () => { tried.push(does); if (does === 'refused') await delivery.tell(talk.turn()!, { agents: ['Shelf'], message: 'Lau bàn.', words: talk.turn()!.heard }); return '<say></say>' }
-        await say(words)
-        // Their own words, as what did not go, are no offer.
-        expect(last().replace(`"${words}"`, ''), does).not.toMatch(/Van/)
-        expect(devices.sends).toEqual([])
-      }
-      expect(new Set(tried).size, 'the model was asked').toBe(2)
+      // One that is refused: what it would send turns round what they said.
+      mind = async () => { tried.push(does); if (does === 'refused') await delivery.tell(talk.turn()!, { agents: ['Shelf'], message: 'Lau bàn.', words: talk.turn()!.heard }); return '<say></say>' }
+      await say(words)
+      // Their own words, as what did not go, are no offer.
+      expect(last().replace(`"${words}"`, ''), does).not.toMatch(/Van/)
+      expect(devices.sends).toEqual([])
+      expect(new Set(tried).size, 'the model was asked').toBe(1)
     })
   })
   // The one word of the model's own question stood in the agent's, and so it was taken for that one: "Price page." opened it (2026-12-30).

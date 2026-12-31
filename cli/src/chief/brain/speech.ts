@@ -259,6 +259,11 @@ export function toldSaid(all: Went[], tongue: Tongue, isAsk = false): string {
     }
   }).join(' ')
 }
+/** [told] went a while ago: it is said with when that was. [none]: they ask what was just told, and in this talk nothing was, to [who]. */
+export function toldThen(told: string, when: string, none: { who?: string } | undefined, tongue: Tongue): string {
+  if (tongue === 'vi') return none ? `Trong cuộc này chưa nhắn gì${none.who ? ` cho ${none.who}` : ''}. Lần trước là ${when}: ${told}` : `Lần đó là ${when}: ${told}`
+  return none ? `Nothing${none.who ? ` to ${none.who}` : ''} in this talk. The last was ${when}: ${told}` : `That was ${when}: ${told}`
+}
 /** They ask what was told, and the last that they wanted sent never went. */
 export const neverWentSaid = (who: string | undefined, tongue: Tongue): string => tongue === 'vi' ? `Lời đó chưa gửi được${who ? ` cho ${who}` : ''}. Nói lại là gửi ngay.` : `That did not go${who ? ` to ${who}` : ''}. Say it again, and I will send it.`
 /** Whether [said] told them that what they wanted sent did not go. */
@@ -447,17 +452,19 @@ export function whichSaid(names: string[], tongue: Tongue, n = 1): string {
 }
 /** An order for many, said back once with how many get it. */
 export function crowdSaid(n: number, order: string, tongue: Tongue): string {
-  const what = goesOut(order, tongue), count = COUNTS[tongue][n] ?? String(n)
+  const what = goesOut(askedOf(order, order, [], true) ?? order, tongue), count = COUNTS[tongue][n] ?? String(n)
   return tongue === 'vi' ? `Cả ${count}, ${what} nhé?` : `${n === 2 ? 'Both' : `All ${count}`}, ${what}?`
+}
+/** An answer that comes long after the question: [said], with what they had asked (about [who]) before it. */
+export function lateSaid({ heard, said, who }: { heard: string; said: string; who?: string }, tongue: Tongue): string {
+  const asked = heard.trim().replace(/[.!?…]+$/, '').replace(INSIDE, (letter) => letter.toLowerCase()), isShort = asked.length <= 60
+  return `${tongue === 'vi' ? (who ? `Lúc nãy hỏi về ${who}: ` : isShort ? `Lúc nãy hỏi: ${asked}? ` : '') : who ? `You asked about ${who}: ` : isShort ? `You asked: ${asked}? ` : ''}${said}`
 }
 /** Chief is back: with the answer to what they had asked meanwhile ([late], about [who]), else with what waits, in half a sentence. */
 export function backSaid_(late: { heard: string; said: string; who?: string } | undefined, topics: string[], tongue: Tongue): string {
   const isVi = tongue === 'vi', [first] = topics, n = topics.length, count = COUNTS[tongue][n] ?? String(n)
   const begun = isVi ? '[cheerful] Có lại rồi.' : "[cheerful] I'm back."
-  if (late) {
-    const asked = late.heard.trim().replace(/[.!?…]+$/, '').replace(INSIDE, (letter) => letter.toLowerCase()), isShort = asked.length <= 60
-    return `${begun} ${isVi ? (late.who ? `Lúc nãy hỏi về ${late.who}: ` : isShort ? `Lúc nãy hỏi: ${asked}? ` : '') : late.who ? `You asked about ${late.who}: ` : isShort ? `You asked: ${asked}? ` : ''}${late.said}`
-  }
+  if (late) return `${begun} ${lateSaid(late, tongue)}`
   if (!first) return begun
   if (isVi) return `${begun} ${n === 1 ? `Còn ${first} đang chờ.` : `Có ${count} việc đang chờ, ${first} trước.`}`
   return `${begun} ${n === 1 ? `${first.replace(/^\p{Ll}/u, (letter) => letter.toUpperCase())} waits for you.` : `${count.replace(/^\p{Ll}/u, (letter) => letter.toUpperCase())} things wait, ${first} first.`}`
@@ -469,10 +476,11 @@ export function once(text: string, said = ''): string {
 }
 /** The agent that may know, offered: a yes to this asks it. */
 export const askSaid = (who: string, tongue: Tongue): string => tongue === 'vi' ? `Hỏi ${who} nhé?` : `Shall I ask ${who}?`
-/** That their question goes to who may know, or went and has no answer yet: said in place of that offer. [isNamed]: they have just heard who. */
-export const askingSaid = (who: string[], isNamed: boolean, tongue: Tongue): string => (tongue === 'vi' ? `Để hỏi ${who.length > 1 && isNamed ? 'họ' : list(who, 'và')}.` : `I'm asking ${isNamed ? who.length > 1 ? 'them' : 'it' : list(who, 'and')}.`)
-export const askedSaid = (who: string[], isNamed: boolean, tongue: Tongue): string => (tongue === 'vi' ? `Đã hỏi ${who.length > 1 && isNamed ? 'họ' : list(who, 'và')}, đang chờ trả lời.`
-  : `I've asked ${isNamed ? who.length > 1 ? 'them' : 'it' : list(who, 'and')}, and ${who.length > 1 ? 'they have' : 'it has'} not answered yet.`)
+/** That their question goes to who may know, or went and has no answer yet: said in place of that offer, always with who that is: "I'm asking it."
+ *  had left open whether an agent was asked at all, and which (2026-12-31). */
+export const askingSaid = (who: string[], tongue: Tongue): string => (tongue === 'vi' ? `Để hỏi ${list(who, 'và')}.` : `I'm asking ${list(who, 'and')}.`)
+export const askedSaid = (who: string[], tongue: Tongue): string => (tongue === 'vi' ? `Đã hỏi ${list(who, 'và')}, đang chờ trả lời.`
+  : `I've asked ${list(who, 'and')}, and ${who.length > 1 ? 'they have' : 'it has'} not answered yet.`)
 /** Words of theirs that were held for a busy agent and never got there. [isAnswer]: to a question of its. */
 export function lostSaid(who: string[], isAnswer: boolean, tongue: Tongue, /** Nobody knows whether they got there. */ isUnknown = false): string {
   const to = [...new Set(who)], names = list(to, tongue === 'vi' ? 'và' : 'and')
@@ -506,8 +514,36 @@ export function leaveSaid(asks: ReadonlyArray<{ who: string[]; machine?: string 
 export const onlyThisSaid = (question: string, tongue: Tongue): string => tongue === 'vi' ? `[cheerful] Hết rồi, chỉ còn việc này: ${question.replace(INSIDE, (first) => first.toLowerCase())}` : `[cheerful] Nothing else. Only this one: ${question.replace(INSIDE, (first) => first.toLowerCase())}`
 /** What would go out, as a question says it: all of it, or how it begins and that there is more. "Shall I tell Site?" told them nothing of
  *  what they were to say yes to (2026-12-29). */
+const THEY = '(?:all|both|each|every one|everyone|everybody|them|these|those|it|him|her)(?: (?:of them|of these|of those|three|four|two|five))?|(?:cả |tất cả |mấy |hai |ba )*(?:tụi nó|bọn nó|đứa nó|đứa|tất cả|cả hai|cả ba|nó|họ)'
+const ALL_OF = '(?:all|both|each)(?: of (?:them|these|those))?|every one|everyone|everybody|tất cả|cả hai|cả ba'
+const ASKS_AT = '(?:^|[.!?,;:] *|(?:^|[\\s,])(?:please|and|then|also|now|just|okay|ok|so|but|chief|i|you|(?:remember|forget|want you|like you|need you) to|rồi|và|nhớ|quên|hãy|giúp|em|với|lại|cũng) )'
+const A_FACT = '(?:whether|if|what|when|who|whose|which|how|why|where|about)', TELLS_ANOTHER = /(?:^|[^\p{L}])(?:tell|ask \S+ to|have|let|bảo|nói|nhắn|nhờ|kêu)(?![\p{L}])[^.!?;]*$/iu
+/** "Ask Kite for the bill": what Kite reads, "Give me the bill.", for "Ask for the bill." has it go and ask (2026-12-31). [said]: all that they said, which tells whether [names] are
+ *  asked, or are told to ask somebody. [isAlone]: only the message is known, and "ask her about it" may be of anybody. Undefined: it is another order. */
+export function askedOf(message: string, said: string, names: readonly string[], isAlone = false): string | undefined {
+  const all = said.trim(), one = message.trim().replace(/^(?:(?:and|then|also|now|just|okay|ok|so|please|(?:can|could|will|would) you|remember to|don't forget to|rồi|và|nhớ|đừng quên|giúp|em)(?: |, ))+/iu, ''), named = names.map((name) => name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')).join('|')
+  const many = (who: string): string => `(?:(?:the|my|our|con|bạn|đứa) )?(?:${who})(?:(?:,| and|, and| or| với| và) (?:${who}))*(?: (?:each|both|all|mỗi đứa|mỗi người))?`
+  const at = (who: string): RegExpExecArray | null => new RegExp(`${ASKS_AT}(?:ask|hỏi|xin) ${who}(?![\\p{L}\\p{N}])(?! to )`, 'iu').exec(all)
+  // Behind "tell Kite to" it is Kite that asks: "them" are others then. By its name it is Kite that is asked.
+  const isNamed = named !== '' && at(many(named)) !== null, them = at(many(isAlone ? ALL_OF : THEY)), isThem = them !== null && !TELLS_ANOTHER.test(all.slice(0, them.index))
+  // "Ask the painter for it": whom they ask is no name, and the message leaves it out.
+  const loose = new RegExp(`${ASKS_AT}ask (?!for |${A_FACT} |to )(?:(?!to |for )\\S+ ){1,6}(?:for|${A_FACT}) `, 'iu').exec(all)
+  const isLeftOut = new RegExp(`^(?:please )?ask (?:for|${A_FACT}) `, 'iu').test(one) && loose !== null && !TELLS_ANOTHER.test(all.slice(0, loose.index))
+  if (!isNamed && !isThem && !isLeftOut) return undefined
+  const whom = many(named ? `${named}|${THEY}` : THEY), take = (way: string): string | undefined => new RegExp(way, 'isu').exec(one)?.[1]
+  const whole = (lead: string, rest: string): string => `${lead} ${rest}`.replace(/[.?!…]*$/u, '.')
+  const thing = take(`^(?:please )?ask (?:${whom} )?(?:me )?for (\\S.*)$`)
+  if (thing !== undefined) return whole('Give me', thing.replace(/^(?:its|their|his|her) /iu, 'your '))
+  const fact = take(`^(?:please )?ask (?:${whom} )?(${A_FACT} \\S.*)$`)
+  if (fact !== undefined) return whole('Tell me', fact)
+  const wanted = take(`^(?:hỏi (?:${whom} )?xin|xin) (?:${whom} )?(\\S.*)$`)
+  if (wanted !== undefined) return whole('Cho tôi', wanted)
+  const known = take(`^hỏi (?:${whom} )?(?:(?:xem|coi|thử|là) )*(\\S.*)$`)
+  return known === undefined ? undefined : whole('Cho biết', known)
+}
 /** What [who] is to do, of all they said: "Shall I tell Kite: tell Kite to print it., Go ahead?" said whom it is for twice (2026-12-30). */
-export function partOf(words: string, who: string): string {
+export function partOf(whole: string, who: string): string {
+  const words = askedOf(whole, whole, [who], true) ?? whole
   const name = who.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), own = words.trim().replace(new RegExp(`^(?:please )?(?:(?:tell|ask|have|get) ${name}(?: to |: ?)|(?:nhờ |bảo |nhắn |nói (?:với )?)${name}(?:: ?| ))(?=\\S)`, 'iu'), '')
   return own.replace(/[.!…]+,\s+(\p{L})/gu, (_, first: string) => `, ${first.toLowerCase()}`)
 }
@@ -534,6 +570,12 @@ function goesOut(words: string, tongue: Tongue, isWhole = false): string {
 /** Whether they want that told to [who], in their own words. [isWhole]: the words are not theirs, and all of them are said: "the rest as you said it" is
  *  so of nothing that they never said. */
 export const tellSaid = (who: string, words: string, tongue: Tongue, isWhole = false): string => { const what = goesOut(partOf(words, who), tongue, isWhole); return tongue === 'vi' ? `[curious] Nói ${who}: ${what} nhé?` : `[curious] Shall I tell ${who}: ${what}?` }
+/** So does "Falcon only said that it is at it, but it hasn't said how many." */
+export const endsUntold = (text: string, names: string[]): boolean => text.split(/[,;]\s+/u).some((part) => saysUntold(part, names))
+/** That an agent has not told it: behind this it is asked (`whoKnows`). */
+export const untoldSaid = (who: string, tongue: Tongue): string => tongue === 'vi' ? `${who} chưa nói.` : `${who} hasn't said.`
+/** Nothing carried an order of theirs: said before they are asked for it. */
+export const nothingWentSaid = (who: string, tongue: Tongue): string => tongue === 'vi' ? `[calm] Chưa gửi gì cho ${who}.` : `[calm] Nothing went to ${who} yet.`
 /** They do not want it told now. */
 export const notToldSaid = (who: string[], tongue: Tongue): string => { const [last, ...more] = [...who].reverse(), all = [more.reverse().join(', '), last].filter(Boolean); return tongue === 'vi' ? `Chưa nói gì với ${all.join(' và ')}.` : `I won't tell ${all.join(' or ')} yet.` }
 /** They want it told another time, which Chief cannot promise. */
@@ -744,7 +786,10 @@ export const SAID = {
   whichStops: { en: '[curious] Who should I tell to stop?', vi: '[curious] Nhắn ai dừng lại đây?' },
   whom: { en: '[curious] Who should I tell, and what should I say?', vi: '[curious] Nhắn cho ai, và nhắn gì?' },
   closed: { en: '[concerned] That agent is closed now. Nothing was sent.', vi: '[concerned] Agent đó đã đóng rồi. Chưa gửi gì cả.' },
-  missing: { en: '[concerned] I need Claude Code on this computer to answer.', vi: '[concerned] Máy này cần có Claude Code thì mới trả lời được.' },
+  preparing: { en: "[concerned] I'm still getting ready. Give me a few minutes.", vi: '[concerned] Chief đang chuẩn bị, chờ vài phút nhé.' },
+  setupNetwork: { en: "[concerned] I can't get online to finish setting up. I'll keep trying.", vi: '[concerned] Chưa vào được mạng để chuẩn bị xong. Chief sẽ thử tiếp.' },
+  setupRests: { en: "[concerned] I can't finish setting up today. I'll try again tomorrow.", vi: '[concerned] Hôm nay chưa chuẩn bị xong được. Mai Chief sẽ thử tiếp.' },
+  setupDisk: { en: "[concerned] This computer is out of space, so I can't finish setting up.", vi: '[concerned] Máy này hết chỗ trống nên Chief chưa chuẩn bị xong được.' },
 } as const satisfies Record<string, Record<Tongue, string>>
 /** Whether it is still needed: "that" where they have just heard of it, else by its name. "Forget it." came six sentences after the question, and
  *  "So you don't need that one any more?" told them nothing of what they let go of (the walk, 2026-12-29). */

@@ -63,6 +63,7 @@ function lineOf(text: string): ChiefLine | null {
     const { device } = value
     return { pro, quiet, ...(pro && typeof device === 'string' && /^[0-9a-f]{16}$/.test(device) && { device }) }
   }
+  if (value.localPro === true) return { localPro: true }
   if (typeof speaking === 'boolean') return { speaking }
   if (object(perhaps) && typeof perhaps.id === 'string' && typeof perhaps.text === 'string') return { perhaps: { id: perhaps.id, text: perhaps.text, ...(typeof perhaps.silentMs === 'number' && { silentMs: perhaps.silentMs }), ...(perhaps.late === true && { late: true }), ...doubted(perhaps), ...loudness(perhaps) } }
   if (object(aside) && typeof aside.id === 'string' && typeof aside.n === 'number' && typeof aside.text === 'string') return { aside: { id: aside.id, n: aside.n, text: aside.text, ...(aside.isBefore === true && { isBefore: true }) } }

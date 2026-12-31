@@ -7,7 +7,8 @@ import { createHash } from 'node:crypto'
 import { DECISION_KINDS, type DecisionKind, type Step } from '../types.js'
 import { prompt } from './prompts.js'
 import { jsonIn, type LookAccess, LookFailed, oddsOf, reason, type Reasoning, untilFree } from './reason.js'
-import { plain } from './heard.js'
+import { flat } from './describe.js'
+import { content, plain, tongueOf, type Tongue } from './heard.js'
 import { asSaid } from './sound.js'
 
 export { AT_ONCE, LookFailed, type LookAccess } from './reason.js'
@@ -20,6 +21,8 @@ export interface Answer {
   /** What the agent's last message leaves for the person to settle; empty for nothing. */
   asks: string
   if_silent: string
+  /** Each way the message leaves open, as its agent names it. */
+  ways?: string[]
   /** What it needs the person for. */
   need: Need
   /** The person's words that still forbid the act. */
@@ -58,6 +61,8 @@ export type Run = NonNullable<Step['runs']>[number]
 export const LOOKS = 3
 /** Its standing prompt, `prompts/think-look.md`. */
 export const LOOK_PROMPT = 'think-look'
+/** The words for what the looks would bring, `prompts/think-words.md`. */
+export const WORDS_PROMPT = 'think-words'
 /** What a look may take once its turn has come. The model's server has been as slow as 25 tokens a second, where all that a look
  *  may think takes 100 s: of three that had 60 s two gave no answer (2026-12-29). Each time it is asked again it has half as long
  *  again. */
@@ -67,6 +72,11 @@ export const lookTime = (tries: number): number => Math.min(LOOK_MS * 1.5 ** tri
 const THINKING = 2_500
 const MAX_TOKENS = 3_500
 const FACTS = 8
+/** For the words alone, once it is decided. They are written without thinking: with 1,000 tokens for it the model thought far past them, 7 to 45 s, and twice nothing was left for
+ *  the words; without, they took 1 to 5 s (2026-12-31). */
+const WORDS_TOKENS = 1_000
+const WORDS_MS = 30_000
+const MOST_WAYS = 4
 
 const words = (value: unknown): string => (typeof value === 'string' ? value.trim() : '')
 const list = (value: unknown): string[] => (Array.isArray(value) ? value.map(words).filter(Boolean) : [])
@@ -89,7 +99,7 @@ export function readAnswer(text: string): Answer | undefined {
   return {
     ...(need === 'forbidden' && words(said.did) && { did: words(said.did) }),
     ...(need === 'forbidden' && words(said.action) && words(said.instruction) && { action: words(said.action), instruction: words(said.instruction) }),
-    asks: words(said.asks), if_silent: words(said.if_silent), need, forbidden_by: words(said.forbidden_by), ...(words(said.fails) && { fails: words(said.fails) }), bring: said.bring && need !== 'none' && !isAnswered, why: words(said.why), question: words(said.question),
+    asks: words(said.asks), if_silent: words(said.if_silent), ...(list(said.ways).length && { ways: list(said.ways) }), need, forbidden_by: words(said.forbidden_by), ...(words(said.fails) && { fails: words(said.fails) }), bring: said.bring && need !== 'none' && !isAnswered, why: words(said.why), question: words(said.question),
     options: list(said.options), pick: Number.isInteger(said.pick) ? said.pick as number : 0, pick_why: words(said.pick_why),
     ...(Number.isInteger(said.yes) && { yes: said.yes as number }), ...(Number.isInteger(said.no) && { no: said.no as number }),
     kind: DECISION_KINDS.find((k) => k === said.kind) ?? 'other', spoken: asSaid(words(said.spoken).replace(/^\[\w+\]\s*/, '')), facts: list(said.facts).slice(0, FACTS),
@@ -121,6 +131,8 @@ export interface LookOptions {
   signal?: AbortSignal
   /** Which of the three are asked, from 1: those that gave no answer before. All of them when left out. */
   only?: number[]
+  /** The language the person writes to this agent in, for the words. */
+  tongue?: Tongue
   /** How often they were asked before: each time they have longer. */
   tries?: number
   /** Another standing prompt than its own, or fewer tokens to think in, for a score. */
@@ -135,14 +147,76 @@ export interface LookOptions {
 /** The three, by the number each is known by. */
 export const NUMBERS: readonly number[] = Array.from({ length: LOOKS }, (_, i) => i + 1)
 
-/** Three looks at one agent, [text] being all they are told. */
+/** Whether one of [ways] is missing in [options]: fewer stand there, or none has a word that is this way's and no other's. Words of two languages tell nothing. */
+function isShort(all: string[], options: string[]): boolean {
+  const ways = all.slice(0, MOST_WAYS)
+  if (options.length < ways.length) return true
+  if (tongueOf(ways.join(' ')) !== tongueOf(options.join(' '))) return false
+  return ways.some((way) => {
+    const others = new Set(ways.filter((one) => one !== way).flatMap(content)), own = content(way).filter((word) => !others.has(word))
+    return own.length > 0 && !options.some((option) => { const its = new Set(content(option)); return own.some((word) => its.has(word)) })
+  })
+}
+type Words = (Partial<Answer> & { isBare?: true }) | LookFailed['kind']
+const TONGUES: Record<Tongue, string> = { en: 'English', vi: 'Vietnamese' }
+
+/** What an agent said, quoted: one line, so that nothing in it stands beside our own. */
+const quoted = (text: string): string => `\n| ${flat(text, 300)}`
+
+/** The words for what [of] would bring, asked for once more where none can be read. What stops every look too, as a day that is used up, is no answer; else [of] is brought with what it
+ *  found itself, as a question is never lost for want of words. */
+async function wordsFor(text: string, of: Answer, access: LookAccess, { first, last, signal, tongue, tries = 0 }: LookOptions, runs: Run[], ways = of.ways ?? []): Promise<Words> {
+  const told = [
+    `${text}\n\nIt needs them for: ${of.need}. What the looks made of it:${quoted(of.asks || of.if_silent)}`,
+    of.did && `It says that it did it:${quoted(of.did)}`, of.fails && `It says that it failed again:${quoted(of.fails)}`, of.forbidden_by && `They had said:${quoted(of.forbidden_by)}`,
+    ways.length && `The ways it leaves open, each of which stands in options, in a few words:${ways.slice(0, MOST_WAYS).map(quoted).join('')}`,
+    tongue && `The person writes ${TONGUES[tongue]}: every word of yours is ${TONGUES[tongue]}.`,
+  ].filter(Boolean).join('\n')
+  for (let i = 0; i < 2; i++) {
+    const from = Date.now()
+    try {
+      const { text: out, ...run } = await reason({ system: prompt(WORDS_PROMPT), text: told, access, thinking: 0, maxTokens: WORDS_TOKENS, timeoutMs: WORDS_MS * 1.5 ** Math.min(tries, 4), signal, first, last })
+      const said = jsonIn(out), found = said && readAnswer(JSON.stringify({ ...said, need: of.need, bring: true, asks: of.asks }))
+      runs.push({ ...run, out, isWords: true, ...(!found?.spoken && { failed: 'unreadable' }) })
+      if (found?.spoken) {
+        const { question, options, pick, pick_why, kind, spoken, facts, topic, tone, due, yes, no, action, instruction } = found
+        return { question, options, pick, pick_why, kind, spoken, facts, ...(topic && { topic }), ...(tone && { tone }), ...(due && { due }), ...(yes !== undefined && { yes }), ...(no !== undefined && { no }), ...(action && { action }), ...(instruction && { instruction }) }
+      }
+    } catch (error) {
+      const failed = error instanceof LookFailed ? error.kind : 'model'
+      runs.push({ out: '', ms: Date.now() - from, isWords: true, failed })
+      if (failed !== 'timeout' && failed !== 'model' && failed !== 'unreadable') return failed
+    }
+  }
+  return { question: of.asks, options: ways.slice(0, MOST_WAYS), isBare: true }
+}
+
+/** Three looks at one agent, [text] being all they are told. They decide alone; the words are asked for as soon as one would bring it, and are the same for all that would for the same need. */
 export async function lookAt(text: string, access: LookAccess, { only = [...NUMBERS], onAnswer, words: told, ...options }: LookOptions = {}): Promise<Looks> {
+  const said: Run[] = [], known: string[] = []
+  // For each need by itself: one look may take for a ban what is a choice.
+  const finding = new Map<Need, { words: Promise<Words>; isAnew?: true }>()
   const looks = await Promise.all(only.map(async (number, i) => {
-    const look = await lookOnce(text, access, { ...options, onWords: told?.(i) })
+    const look = await lookOnce(text, access, { ...options, onWords: told?.(i) }), its = look.answer
+    if (its?.bring) {
+      for (const way of its.ways ?? []) if (!known.includes(way)) known.push(way)
+      const mine = finding.get(its.need) ?? { words: wordsFor(text, its, access, options, said) }
+      finding.set(its.need, mine)
+      const had = await mine.words
+      // A way that a look found is never lost: where the words leave it out they are asked for once more, with all that were found. Without better ones the first stay.
+      if (typeof had !== 'string' && !had.isBare && !mine.isAnew && its.ways && isShort(its.ways, had.options ?? [])) {
+        mine.isAnew = true
+        mine.words = wordsFor(text, its, access, options, said, [...new Set([...its.ways, ...known])]).then((more) => (typeof more === 'string' || more.isBare ? had : more))
+      }
+      const words = await mine.words
+      if (typeof words === 'string') return { run: { ...look.run, failed: words }, failed: words }
+      const { isBare: _, ...found } = words
+      Object.assign(its, found)
+    }
     if (look.answer) onAnswer?.(look.answer, number)
     return look
   }))
-  return { answers: looks.flatMap((l) => l.answer ?? []), failed: looks.flatMap((l) => l.failed ?? []), runs: looks.map((l) => l.run) }
+  return { answers: looks.flatMap((l) => l.answer ?? []), failed: looks.flatMap((l) => l.failed ?? []), runs: [...looks.map((l) => l.run), ...said] }
 }
 
 const CHECK_THINKING = 1_000
@@ -208,7 +282,7 @@ export interface Asking {
 }
 
 export const asking = (access: LookAccess): Asking => ({
-  by: createHash('sha256').update(`${access.model}\n${prompt(LOOK_PROMPT)}`).digest('hex').slice(0, 12),
+  by: createHash('sha256').update(`${access.model}\n${prompt(LOOK_PROMPT)}\n${prompt(WORDS_PROMPT)}`).digest('hex').slice(0, 12),
   look: (text, options) => lookAt(text, access, options),
   check: (text, signal, onWords) => reason({ system: prompt(CHECK_PROMPT), text, access, thinking: CHECK_THINKING, maxTokens: CHECK_THINKING + 500, timeoutMs: LOOK_MS, signal, first: true, onWords }),
   // Nothing waits for it but the light, which stays on until it says otherwise: it may take a look's time.

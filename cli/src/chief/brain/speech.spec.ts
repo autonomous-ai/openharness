@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { BLOCKED } from '../blocked.js'
-import { answerSaid, aloud, type Behind, behindSaid, canceledSaid, countSaid, isAnswerAlone, leaveSaid, MOST_LETTERS, nothingSaid, outcomeSaid, questionsIn, sayable, takesYes, viewSaid, whySaid, withoutAnswer, saysWaits, waitsSaid, waitsYet, passesOn } from './speech.js'
+import { answerSaid, askedOf, crowdSaid, tellSaid, aloud, type Behind, behindSaid, canceledSaid, countSaid, isAnswerAlone, leaveSaid, MOST_LETTERS, nothingSaid, outcomeSaid, questionsIn, sayable, takesYes, viewSaid, whySaid, withoutAnswer, saysWaits, waitsSaid, waitsYet, passesOn } from './speech.js'
 
 it('a yes answers a question that asks one thing, and none that asks what, which or how', () => {
   for (const question of ['For the US only?', 'Drop the label?', 'Shall I ask Site?', 'Hardware team adds it, yes?', 'Do you know what it costs?', 'Hỏi Docs nhé?', 'Bỏ nhãn đúng không?', 'Cần gì nữa không?', 'Mở cho mọi người, trừ châu Âu, chứ?']) expect(takesYes(question), question).toBe(true)
@@ -54,6 +54,25 @@ describe('what an agent took is said by code alone', () => {
     expect(outcomeSaid([{ who: 'Site', ok: true }], 'en')).toBe('Sent to Site!')
     expect(outcomeSaid(['A', 'B', 'C', 'D', 'E'].map((who) => ({ who, ok: true })), 'en')).toBe('Sent to A, B and 3 others!')
   })
+})
+
+describe('what an agent reads of "ask it for …"', () => {
+  it.each([
+    ['Ask for the invoice.', 'Ask the painter for the invoice.', 'Give me the invoice.'], ['Ask for a title.', 'Could you ask those two for a title?', 'Give me a title.'], ['Ask all of them for their notes.', 'Ask all of them for their notes.', 'Give me your notes.'],
+    ['Ask about the new sign.', 'Ask Otter about the new sign.', 'Tell me about the new sign.'], ['Ask Otter for the bill.', 'Yes. Should I ask Otter for the bill?', 'Give me the bill.'], ['Ask how far it is.', 'Tell Lamp to use blue and ask Otter how far it is.', 'Tell me how far it is.'],
+    ['Hỏi Otter về tấm biển mới.', 'Hỏi Otter về tấm biển mới đi.', 'Cho biết về tấm biển mới.'], ['Hỏi con Otter xem xong chưa.', 'Hỏi con Otter xem xong chưa.', 'Cho biết xong chưa.'],
+  ])('"%s" of "%s"', (message, said, goes) => expect(askedOf(message, said, ['Otter'])).toBe(goes))
+  it.each([
+    ['Ask for the invoice.', 'Ask Otter to ask for the invoice.'], ['Ask them for the price.', 'Ask Otter to ask them for the price.'], ['Ask them for the price.', 'Tell Otter to paint it and ask them for the price.'], ['Ask for the invoice.', 'Tell Otter to be quick and ask for the invoice.'],
+    ['Ask Mia for the price.', 'Ask Mia for the price.'], ['Run the tests.', 'Ask Otter to run the tests.'], ['Give a short summary.', 'Ask Otter for a short summary.'], ['Hỏi nó giá mới.', 'Bảo Otter nhớ hỏi nó giá mới.'], ['Hỏi khách giá mới.', 'Bảo Otter hỏi khách giá mới.'], ['Is the door dry?', 'Ask Otter whether the door is dry.'],
+  ])('and "%s" of "%s" stays', (message, said) => expect(askedOf(message, said, ['Otter'])).toBeUndefined())
+})
+it('what an agent is asked for is read back as that, and not that it is to ask', () => {
+  expect(tellSaid('Otter', 'Ask Otter for a one word title.', 'en')).toBe('[curious] Shall I tell Otter: give me a one word title?')
+  expect(tellSaid('Otter', 'Hỏi Otter xin bản nháp.', 'vi')).toBe('[curious] Nói Otter: cho tôi bản nháp nhé?')
+  expect(crowdSaid(3, 'Ask all of them for a short summary.', 'en')).toBe('All three, give me a short summary?')
+  expect(tellSaid('Otter', 'Ask her for the price.', 'en')).toBe('[curious] Shall I tell Otter: ask her for the price?')
+  expect(tellSaid('Otter', 'Tell Otter to ask Mia for the price.', 'en')).toBe('[curious] Shall I tell Otter: ask Mia for the price?')
 })
 
 describe('an answer that went is said whole, or not at all', () => {

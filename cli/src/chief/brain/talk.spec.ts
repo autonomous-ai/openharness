@@ -1417,10 +1417,45 @@ describe('what the person says', () => {
     expect(devices.sends).toHaveLength(1)
   })
 
-  it('is told when Claude Code is not there, with what code knows', async () => {
+  it.each([
+    ['preparing', "I'm still getting ready. Give me a few minutes.", 'Chief đang chuẩn bị, chờ vài phút nhé.'],
+    ['network', "I can't get online to finish setting up. I'll keep trying.", 'Chưa vào được mạng để chuẩn bị xong. Chief sẽ thử tiếp.'],
+    ['disk', "This computer is out of space, so I can't finish setting up.", 'Máy này hết chỗ trống nên Chief chưa chuẩn bị xong được.'],
+  ] as const)('tells the person about %s while setting up, with what code knows', async (setup, en, vi) => {
+    mind = () => { throw new SessionFailed('missing', false, undefined, setup) }
+    expect(await say('how is it going')).toMatchObject({ text: `Nothing needs you. ${en}` })
+    await talk.close()
+    start()
+    expect(await say('mọi thứ sao rồi')).toMatchObject({ text: `Không có gì cần quyết. ${vi}` })
+    expect(devices.sends).toEqual([])
+  })
+
+  it('does not speak about setup on a quiet Pro or announce that it is ready', async () => {
+    await talk.close()
+    let ready!: () => void, waiting = true
+    start({ ...session, ready: new Promise<void>((done) => { ready = done }), setup: () => waiting ? 'preparing' : undefined })
+    talk.line({ pro: true, quiet: true })
+    await settle()
+    expect(devices.clips).toEqual([])
+    talk.line({ pro: true, quiet: false })
+    await vi.waitFor(() => expect(devices.clips).toHaveLength(1), { timeout: 3_000 })
+    waiting = false
+    ready()
+    await settle()
+    expect(devices.clips).toHaveLength(1)
+    expect(asked).toEqual([])
+  })
+
+  it('can still tell what it knows while preparing, and never loses an unsent order in silence', async () => {
     mind = () => { throw new SessionFailed('missing') }
-    expect(await say('what is Site doing')).toMatchObject({ text: 'I need Claude Code on this computer to answer.' })
-    expect(await say('how is it going')).toMatchObject({ text: 'Nothing needs you. I need Claude Code on this computer to answer.' })
+    reader.write(site, 'agent', 'The new header is ready.')
+    expect((await say('what is Site doing')).text).toContain('header')
+    const reply = await say('Tell the one working on the shop to change the title')
+    expect(reply.text).toContain('Nothing was sent.')
+    expect(devices.sends).toEqual([])
+    mind = () => 'The shop is open.'
+    expect((await say('How is the shop?')).text).toContain('The shop is open.')
+    expect(devices.sends).toEqual([])
   })
 
   it('is for somebody else when the model means nothing to be heard', async () => {
@@ -1437,7 +1472,7 @@ describe('what the person says', () => {
     await tap()
     expect(await say('Có')).toMatchObject({ text: expect.stringMatching(WENT_VI) })
     mind = () => { throw new SessionFailed('missing') }
-    expect(await say('mọi thứ sao rồi')).toMatchObject({ text: 'Không có gì cần quyết. Máy này cần có Claude Code thì mới trả lời được.' })
+    expect(await say('mọi thứ sao rồi')).toMatchObject({ text: 'Không có gì cần quyết. Chief đang chuẩn bị, chờ vài phút nhé.' })
   })
 
   it('needs no answer when it was nothing, or only a sound', async () => {
@@ -1845,7 +1880,7 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
     expect(talk.turn()!.isLate).toBe(true)
   })
 
-  it('says that their word is on its way when an agent is slow to take it, and what came of it (it was sent twice)', async () => {
+  it('says once that their word goes when an agent is slow to take it, and what came of it (it was sent twice)', async () => {
     let landed = (_: { ok: boolean; reason?: string }): void => {}
     devices.taking = () => new Promise((done) => { landed = done })
     const beta = open(site, 'Open the beta to the testers tonight?', { options: ['Yes', 'Keep it closed'] })
@@ -1853,7 +1888,7 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
     await pass(10)
     hear('yes')
     await pass(4_100)
-    expect(devices.pieces.at(-1)).toMatchObject({ text: 'Your message is on its way.', more: true })
+    expect(devices.pieces.at(-1)).toMatchObject({ text: expect.stringMatching(/^(?:I'm passing that on|They'll have it in a second|I'll get that to them)\.$/), more: true })
     // Said again meanwhile: once is enough.
     hear('yes')
     await pass(100)
@@ -1871,7 +1906,7 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
     await pass(9_000)
     landed({ ok: false, reason: 'It has stopped.' })
     await pass(10)
-    expect(last()).toMatchObject({ text: expect.stringMatching(/^(?:I'm passing that on|They'll have it in a second|I'll get that to them)\. Your message is on its way\. That did not reach Docs\. It has stopped\. Send it again\?$/), answers: expect.any(String) })
+    expect(last()).toMatchObject({ text: expect.stringMatching(/^(?:I'm passing that on|They'll have it in a second|I'll get that to them)\. That did not reach Docs\. It has stopped\. Send it again\?$/), answers: expect.any(String) })
     // The very same words go again with their yes, and never by themselves.
     devices.taking = async () => ({ ok: true })
     hear('yes')
@@ -1890,7 +1925,7 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
     await pass(10)
     hear('yes')
     await pass(25_100)
-    expect(last()).toMatchObject({ text: expect.stringMatching(/^(?:I'm passing that on|They'll have it in a second|I'll get that to them)\. Your message is on its way\.$/) })
+    expect(last()).toMatchObject({ text: expect.stringMatching(/^(?:I'm passing that on|They'll have it in a second|I'll get that to them)\.$/) })
     await pass(15_000)
     landed({ ok: true })
     await pass(10)
@@ -2064,6 +2099,48 @@ describe('it begins to speak with its first sentence', () => {
     goOn()
     expect((await devices.says()).text).toBe(`${devices.pieces[0].text} The label is blue since Monday.`)
     expect(plain).toEqual([true, false])
+  })
+
+  // The model looked it up itself: a call to it for the words to look for, and another behind them, 3.9 and 4.4 s of silence in the middle of its answer (2026-12-31).
+  it.each([['at once, where that is of these days', 1, 0], ['once more with no tool, where it is older', 9, 1]])('a bare "Why?" is answered from what was written of what they had just heard, %s', async (_when, days, looks) => {
+    const { now } = reader as unknown as { now: () => number }
+    Object.assign(reader, { now: () => now() - days * 24 * 3_600_000 })
+    reader.write(docs, 'person', 'Make the label.')
+    reader.write(docs, 'agent', 'I took blue, as the printer has no other ink.')
+    Object.assign(reader, { now })
+    const texts: string[] = [], plain: unknown[] = []
+    mind = (text) => { texts.push(text); plain.push(talk.turn()?.isPlain); if (texts.length === 3) expect([talk.turn()?.hasFound, talk.turn()?.found?.join()]).toEqual([true, expect.stringContaining('no other ink')]); return texts.length === 1 ? 'Docs painted the harbor label blue.' : text.includes('no other ink') ? 'The printer has no other ink.' : 'Nobody has said yet.' }
+    hear('What is new on the label?')
+    await devices.says()
+    hear('Why?')
+    const said = await devices.says()
+    expect(looks ? LOOKS.map((look) => `${look} The printer has no other ink.`) : ['The printer has no other ink.']).toContain(said.text)
+    expect(plain).toEqual(Array(2 + looks).fill(true))
+  })
+
+  it.each([['they speak another language than the agents write', 'vi', 'Giờ mở cửa dời sang chín giờ.', 'Vì sao?'], ['they name something, and what was found of it need not be it', 'en', 'The opening moved to nine.', 'Why did the invoice fail?']])('the model may look itself where %s', async (_what, lang, first, heard) => {
+    const { now } = reader as unknown as { now: () => number }
+    Object.assign(reader, { now: () => now() - 9 * 24 * 3_600_000 })
+    reader.write(docs, 'person', 'Make the page.')
+    reader.write(docs, 'agent', 'The invoice page has a new header.')
+    Object.assign(reader, { now })
+    const plain: unknown[] = []
+    mind = () => { plain.push(talk.turn()?.isPlain); return [first, lang === 'vi' ? 'Chưa ai nói.' : 'Nobody has said yet.', lang === 'vi' ? 'Văn phòng cảng còn đóng cửa.' : 'The card was refused.'][plain.length - 1]! }
+    hear(lang === 'vi' ? 'Mấy giờ mở cửa?' : 'When is the opening?')
+    await devices.says()
+    hear(heard)
+    await devices.says()
+    expect(plain).toEqual([true, true, false])
+  })
+
+  it('says that nobody has said it with no look behind that, where they only asked on and nothing else was written of it', async () => {
+    let asks = 0
+    mind = () => { asks++; return asks === 1 ? 'The opening moved to nine.' : '[sorry] Nobody has said why.' }
+    hear('When is the opening?')
+    await devices.says()
+    hear('Why?')
+    const said = await devices.says()
+    expect([asks, said.text]).toEqual([2, expect.stringMatching(/^Nobody has said/)])
   })
 
   describe('what Chief did not hear', () => {
@@ -3111,7 +3188,7 @@ describe('for whoever watches', () => {
     talk.line({ touch: 'stop' })
     talk.line({ pro: true, quiet: true })
     const titles = story().join('\n')
-    expect(titles).toMatch(/fault from s\d+: Claude Code is not on this computer/)
+    expect(titles).toMatch(/fault from s\d+: Chief is still getting ready/)
     expect(titles).toMatch(/heard.*They said: uh\n.*touch.*Touched to stop\n.*touch: A Pro is there/)
     expect([...steps.values()].find((one) => one.title.endsWith('] It waits for a key.'))!.code).toEqual(['it did not come to its end: they cut it off, or the voice failed'])
   })

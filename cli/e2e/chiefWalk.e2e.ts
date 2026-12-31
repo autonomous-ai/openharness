@@ -233,6 +233,8 @@ describe.skipIf(!REAL_CLAUDE)('Chief on a walk', () => {
       if (seed % 2 === 0) {
         const isRight = () => modelRoll() < 0.9, ROOMS = /match|eat tonight|mum|salt|rains|great job/i
         world.relay.whom = (words) => (ROOMS.test(words) === isRight() ? 0.05 : 0.95)
+        // The one that is asked beside that reader is not wrong in the same words: an answer needs both (brain/deliver.ts).
+        world.relay.settles = (said) => (kindOf(said) === 'nothing' && WORDS.nothing.includes(said) ? 'open' : 'send')
         world.relay.reads = (words) => ({ yes: '1', no: '2', both: '1', order: 'chief', own: 'own', nothing: /later|wait/i.test(words) ? 'later' : 'else' })[isRight() ? kindOf(words) : one(['yes', 'no', 'nothing'] as const, modelRoll)]
       }
       await world.plug()

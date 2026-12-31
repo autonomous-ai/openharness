@@ -322,12 +322,12 @@ export function ownWords(told: string): string | undefined {
 }
 
 /** What a step says in one sentence: of a message what the agent came to say, of the model's work what it came to. */
-export function gistOf({ kind, in: told, runs }: { kind?: string; in?: string; runs?: Array<{ thought?: string; out?: string }> }): string | undefined {
+export function gistOf({ kind, in: told, runs }: { kind?: string; in?: string; runs?: Array<{ thought?: string; out?: string; isWords?: true }> }): string | undefined {
   if (kind === 'message' && told) {
     const own = ownWords(told)
     return own === undefined ? /^#\d+ tool: /m.test(told) ? 'It used tools and wrote nothing.' : 'It wrote nothing.' : pointOf(own)
   }
-  const run = runs?.at(-1)
+  const run = runs?.filter((one) => !one.isWords).at(-1)
   if (!run) return undefined
   const from = (run.out ?? '').indexOf('{')
   if (from >= 0) try { const { why, is } = JSON.parse(run.out!.slice(from, run.out!.lastIndexOf('}') + 1)) as { why?: unknown; is?: unknown }, said = why ?? is; if (typeof said === 'string') return short(said) } catch { /* no JSON: its thought says it */ }

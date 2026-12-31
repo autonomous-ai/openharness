@@ -191,6 +191,8 @@ export interface ProState { pro: boolean; quiet: boolean; isMute?: true; device?
 export type ChiefLine =
   /** [isMute]: one is there, and its port gives too little for a voice. Nothing is begun, and what they were to hear is kept until it has one again. */
   | ProState
+  /** A Pro is plugged into this computer but cannot speak yet. */
+  | { localPro: true }
   /** The voice went under clip [failed], after its `said` with `ok` false: no hand of theirs cut it off. What they did not hear of it is said again. [isSilent]: not a sound of it
    *  left the speaker. */
   | { failed: { id: number; isSilent?: true } }
@@ -573,7 +575,7 @@ export interface Step {
   prompt?: string
   /** What the model made of it, whole, each time it was asked: three for a look. [waited]: before the model was given it,
    *  apart from [ms]; [first]: from then to its first word. */
-  runs?: Array<{ thought?: string; tools?: Array<{ name: string; in: string; out: string; ms: number }>; out: string; ms: number; waited?: number; first?: number; tokens?: number; usage?: { hit?: number; missed?: number; written?: number }; failed?: string; strayed?: boolean }>
+  runs?: Array<{ thought?: string; tools?: Array<{ name: string; in: string; out: string; ms: number }>; out: string; ms: number; waited?: number; first?: number; tokens?: number; usage?: { hit?: number; missed?: number; written?: number }; failed?: string; strayed?: boolean; /** It found the words for a look's yes, and is no look itself. */ isWords?: true }>
   /** What code did with that, a line each: the rule that held, what it changed, held back or refused. */
   code?: string[]
 }

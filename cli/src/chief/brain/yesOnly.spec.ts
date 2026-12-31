@@ -11,23 +11,23 @@ import { openTalk, type Talk } from './talk.js'
 import { coded, FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 const NAMES = ['Garden', 'Kitchen', 'Shop', 'Attic', 'Porch', 'Cellar']
-let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, all: ChiefAgent[], clock: number, voices: number, odds: number, lasts: boolean, order: string, wrote: string, picks: string[] | undefined, read: Heard[]
+let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, all: ChiefAgent[], clock: number, voices: number, odds: number, lasts: boolean, isDown: boolean, order: string, wrote: string, picks: string[] | undefined, read: Heard[]
 /** The reader takes what begins with a yes, or only names somebody, for a yes. */
 const reading = (one: Heard): Reading => {
   const is = /^(?:no|không)\b/iu.test(one.heard) ? 1 : 0
   return { options: one.d.options.map((_, i) => (i === is ? 0.97 : 0.005)), ways: { own: 0.005, later: 0.005, over: 0.005, else: 0.005 } }
 }
 const begin = async (n: number): Promise<void> => {
-  clock = Date.now(); voices = 0; odds = 4; lasts = false; order = ''; wrote = '<say></say>'; picks = undefined; read = []
+  clock = Date.now(); voices = 0; odds = 4; lasts = false; isDown = false; order = ''; wrote = '<say></say>'; picks = undefined; read = []
   const now = (): number => clock, book = new Book(folder(), now)
   reader = new FakeReader(now); devices = new FakeDevices()
   all = NAMES.slice(0, n).map((name) => reader.add(name))
   // One more that nobody asked about: where only two run "them" are these.
   reader.add('Tower')
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {}, now })
-  delivery = openDelivery({ reader, decisions, devices, lasts: async ({ chosen }) => lasts && /delete|xoá/iu.test(chosen) })
+  delivery = openDelivery({ reader, decisions, devices, lasts: async ({ chosen }) => lasts && /delete|xoá/iu.test(chosen), settles: async () => (isDown ? 'unsure' : 'send'), fits: async () => (isDown ? undefined : 'so') })
   const ask = async (asked: string): Promise<{ text: string; tokens: number }> => { const turn = talk.turn(); if (order && turn) { const message = order; order = ''; await delivery.tell(turn, { agents: picks ?? all.map(({ name }) => name), message, words: turn.heard }) } return { text: coded(wrote, asked), tokens: 1 } }
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask, close: async () => {} }, log: () => {}, now, whom: async () => odds, claims: async ({ sentences }) => [...sentences], reads: async (one) => { read.push(one); return reading(one) }, ends: async () => ({ gone: 0, back: 0 }), trace: (step) => step.id ?? 's' })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask, close: async () => {} }, log: () => {}, now, whom: async () => (isDown ? undefined : odds), claims: async ({ sentences }) => { if (isDown) throw new Error('away'); return [...sentences] }, reads: async (one) => { if (isDown) throw new Error('away'); read.push(one); return reading(one) }, ends: async () => ({ gone: 0, back: 0 }), trace: (step) => step.id ?? 's' })
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false }); talk.line({ touch: 'talk' })
 }
 beforeEach(async () => { await begin(2) })
@@ -227,6 +227,34 @@ describe('Chief asks only whom they mean, and they say yes', () => {
     expect(got()).toEqual(['Garden', 'Kitchen'])
   })
   it.each([
+    ['Bảo Garden nghỉ chút, còn đứa kia làm tiếp đi.', 'Đứa kia là Kitchen đúng không?', 'Làm tiếp đi.', 'Ừ.'], ['Bảo đứa kia làm tiếp đi.', 'Là Kitchen phải không?', 'Làm tiếp đi.', 'Đúng rồi.'], ['Tell the other one to go on.', 'The other one is Kitchen, right?', 'Go on.', 'Yes.'], ['Tell the other one to go on.', "That's Kitchen, isn't it?", 'Go on.', 'Yes.'], ['Tell the other one to wait.', 'Is that Kitchen?', 'Wait.', 'Yes.'], ['Bảo đứa kia chờ đi.', 'Là Kitchen phải không?', 'Chờ.', 'Ừ.'],
+  ])('and so for one: "%s", "%s"', async (heard, question, message, yes) => {
+    await again(4); wrote = `<say>${question}</say>`; await say(heard)
+    expect(got()).toEqual([])
+    picks = ['Kitchen']; order = message; await say(yes)
+    expect(got()).toEqual(['Kitchen'])
+  })
+  it.each([
+    ['Bảo Garden nghỉ chút, còn đứa kia làm tiếp đi.', 'Nghỉ chút.', 'Đứa kia là Kitchen đúng không?', 'Làm tiếp.', 'Ừ.'], ['Tell Garden to rest and the other one to go on.', 'Rest.', 'The other one is Kitchen, right?', 'Go on.', 'Yes.'],
+    ['Tell Garden to rest and the other one to wait.', 'Rest.', 'The other one is Kitchen, right?', 'Wait.', 'Yes.'], ['Tell Garden to rest and the other one to wait.', 'Rest.', 'Is that Kitchen?', 'Wait.', 'Yes.'], ['Bảo Garden nghỉ chút, còn đứa kia chờ đi.', 'Nghỉ chút.', 'Đứa kia là Kitchen đúng không?', 'Chờ.', 'Ừ.'],
+    ['Tell Garden to rest and the other one to go on.', 'Rest.', 'Which of them is the other one?', 'Go on.', 'Kitchen.'], ['Bảo Garden nghỉ chút, còn đứa kia làm tiếp đi.', 'Nghỉ chút.', 'Đứa nào vậy?', 'Làm tiếp.', 'Kitchen.'],
+  ])('"%s", with the first part gone: a yes to whom the other is sends what waited for it', async (heard, first, question, message, yes) => {
+    await again(4); wrote = `<say>${question}</say>`; picks = ['Garden']; order = first; await say(heard)
+    expect(got()).toEqual(['Garden'])
+    picks = ['Kitchen']; order = message; await say(yes)
+    expect(got()).toEqual(['Garden', 'Kitchen'])
+  })
+  it('a limit that stood beside whom it is for is still not lost by that yes', async () => {
+    await again(4); wrote = '<say>Is that Kitchen?</say>'; await say('Tell the other one to wait until noon.')
+    picks = ['Kitchen']; order = 'Wait.'; await say('Yes.')
+    expect(devices.sends.map(({ agentId, text }) => [reader.agent(agentId)!.name, text.split('\n')[0]])).toEqual([['Kitchen', 'Wait until noon.']])
+  })
+  it('what waits of an order is not kept with a question about something else', async () => {
+    await again(4); wrote = '<say>Kitchen asks: should it keep the old map?</say>'; picks = ['Garden']; order = 'Rest.'; await say('Tell Garden to rest, Kitchen is still busy.')
+    picks = ['Kitchen']; order = 'Kitchen is still busy.'; await say('Yes.')
+    expect(got()).toEqual(['Garden'])
+  })
+  it.each([
     ['one more is named', FIRST, 'Did you mean Garden, Kitchen or Shop?', KEEP], ['one of those it would go to is not', FIRST, 'Did you mean Garden?', KEEP], ['it asks for something else', FIRST, 'Should Garden and Kitchen delete their notes?', KEEP],
     ['the message is another one', FIRST, 'Did you mean Garden and Kitchen?', 'Delete your notes.'], ['the message leaves out their limit', 'Tell the first two to print the notes, but not before Monday.', 'Did you mean Garden and Kitchen?', 'Print the notes.'],
   ])('and nothing goes where %s', async (_, heard, question, message) => {
@@ -246,4 +274,44 @@ describe('what they want to talk about is not left as it is', () => {
     expect(got()).toEqual(['Kitchen', 'Garden'])
   })
   it.each(['I want to talk to Ben first.', "I'll talk about it with Ben.", 'I want to read it first.', 'Để tôi nói chuyện với Ben đã.'])('"%s" leaves it', (words) => { expect(leavesAsIs(words, true)).toBe(true) })
+})
+
+// "Đứa kia là Cau đúng không?" "Ừ.": no small model answered, the model only took note, and nobody was told (2026-12-31).
+describe('Chief asked only whom, and their yes sends the order with no model at all', () => {
+  const NOTED = { en: 'Noted.', vi: 'Ghi nhận rồi.' }
+  const went = (): string[] => devices.sends.map(({ agentId, text }) => `${reader.agent(agentId)!.name}: ${text.split('\n')[0]!}`)
+  const asks = async (heard: string, question: string, yes: string, first?: { to: string; message: string }): Promise<string> => {
+    await again(4); wrote = `<say>${question}</say>`
+    if (first) { picks = [first.to]; order = first.message }
+    await say(heard)
+    expect(went()).toEqual(first ? [`${first.to}: ${first.message}`] : [])
+    isDown = true; order = ''; picks = undefined; wrote = `<say>${/^(?:yes|yeah|no|right)/iu.test(yes) ? NOTED.en : NOTED.vi}</say>`
+    return await say(yes)
+  }
+  it.each([
+    ['Bảo Garden nghỉ chút, còn đứa kia làm tiếp đi.', { to: 'Garden', message: 'Nghỉ chút.' }, 'Đứa kia là Kitchen đúng không?', 'Ừ.', ['Garden: Nghỉ chút.', 'Kitchen: Làm tiếp đi.']],
+    ['Tell Garden to rest and the other one to go on.', { to: 'Garden', message: 'Rest.' }, 'The other one is Kitchen, right?', 'Yes.', ['Garden: Rest.', 'Kitchen: Go on.']],
+    ['Tell the other one to use the new colour.', undefined, 'The other one is Kitchen, right?', 'Yes.', ['Kitchen: Use the new colour.']],
+    ['kêu tụi nó dùng màu mới đi', undefined, 'Gửi cho cả Garden lẫn Kitchen, hay chỉ một trong hai?', 'Ừ.', ['Garden: Dùng màu mới đi.', 'Kitchen: Dùng màu mới đi.']],
+    ['Ask both of them to use the new colour.', undefined, 'Send that to both Garden and Kitchen, or only one of them?', 'Yes.', ['Garden: Use the new colour.', 'Kitchen: Use the new colour.']],
+    ['Nhờ hai đứa nó làm y vậy cho trang sau.', undefined, 'Garden và Kitchen, cả hai đứa đều làm trang sau à?', 'Ừ.', ['Garden: Làm y vậy cho trang sau.', 'Kitchen: Làm y vậy cho trang sau.']],
+  ])('"%s", %o, "%s" "%s"', async (heard, first, question, yes, all) => {
+    const said = await asks(heard, question, yes, first)
+    expect(went().sort(), said).toEqual(all)
+    expect(said).not.toMatch(/noted|ghi nhận/iu)
+  })
+  it.each([
+    ['a no', 'Tell the other one to use the new colour.', 'The other one is Kitchen, right?', 'No.'], ['it asks which', 'Tell the other one to use the new colour.', 'Is that Garden or Kitchen?', 'Yes.'], ['a no, in Vietnamese', 'kêu đứa kia dùng màu mới đi', 'Đứa kia là Kitchen đúng không?', 'Không.'],
+    ['it asks of something else', 'Tell the other one to use the new colour.', 'Should Kitchen delete the old colour?', 'Yes.'], ['they had ordered nothing', 'The other one looks nice.', 'The other one is Kitchen, right?', 'Yes.'], ['they had said not to', "Don't tell the other one yet.", 'The other one is Kitchen, right?', 'Yes.'],
+  ])('and nothing goes where %s', async (_, heard, question, yes) => {
+    await asks(heard, question, yes)
+    expect(went()).toEqual([])
+  })
+  it('and what cannot be taken back is read back whole first', async () => {
+    lasts = true
+    await again(4); lasts = true; wrote = '<say>The other one is Kitchen, right?</say>'; await say('Tell the other one to delete the old drafts.')
+    order = ''; wrote = '<say>Noted.</say>'
+    expect(await say('Yes.')).toMatch(/Kitchen.*delete the old drafts/iu)
+    expect(went()).toEqual([])
+  })
 })

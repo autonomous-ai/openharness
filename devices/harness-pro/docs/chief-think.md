@@ -9,7 +9,7 @@ For whoever takes over Listen (`cli/src/chief/listen/`), Think and Ideas (`cli/s
 |---|---|
 | What did an agent write, and whose words is a prompt? | `listen/reader.ts`, `history.ts` (what it tells between two calls), `authors.ts`, `again.ts` |
 | Are they at their desk? | `listen/presence.ts`, with `desk.ts` for the keyboard and the mouse |
-| Does this need the person? | `brain/look.ts` with `prompts/think-look.md`, `lookBook.ts` (looks outlive a restart), `check.ts`, `unseen.ts` |
+| Does this need the person? | `brain/look.ts` with `prompts/think-look.md`, which decides, and `prompts/think-words.md`, which finds the words once, `lookBook.ts` (looks outlive a restart), `check.ts`, `unseen.ts` |
 | Which look's words are taken, with all the ways the agent names? | `brain/bring.ts` |
 | How does it sound, and where does it stand in the list? | `brain/sound.ts`, `about.ts`, `list.ts` |
 | Does it still wait? | `brain/waits.ts`, `still.ts`, `letgo.ts` |
@@ -34,6 +34,7 @@ The specs hold the code. A prompt or a model is judged on the real one, in `cli`
 | Think with its session and tools | `score.ts`, `score.ts --edges`, `score.ts --work` | 30 cases; 16 in pairs, one on each side of a rule; 6 in the middle of work |
 | Whether they can choose from all that the agent names, and nothing else, in one language and without the agent's "I" | `waysScore.ts` | 26 made-up questions |
 | How a project is told aloud | `passingScore.ts` | made-up projects |
+| What a round writes on the page, line by line | `pageScore.ts`; `--judge` for how far its reader can be trusted; `--cases <file>` for ones kept apart | 46 made-up cases, fourteen of them of some rounds each, a number for each kind of fault |
 | A day of your own, at speed | `replay.ts ~/.harness/cli/data/chief/<you>/ --since 6h` | it takes long, and prints your agents' words: keep it to yourself |
 
 - The server that runs Qwen4 is shared. At more than eight short calls at once everybody waits, the Chief on your desk first (`CHIEF_SCORE_CALLS`).

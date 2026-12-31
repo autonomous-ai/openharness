@@ -15,19 +15,20 @@ import { onItsScreen } from '../still.js'
 import { isIdea, isOpen, unsayable, unspeakable } from '../check.js'
 import { dropsForNow, IDEA_SAID, ideaBack, ideaLead } from '../initiative.js'
 import type { Again, Sent } from '../deliver.js'
-import { asksStatus, asksTaste, asksHowMuch, asksPicture, asksToHear, clauses, content, isAllDoubted, isOrder, isQuestion, isShaky, plain, saysNot, shares, tongueOf, type Advice, saysThanks } from '../heard.js'
+import { asksFact, asksStatus, asksTaste, asksHowMuch, asksPicture, asksToHear, clauses, content, isAllDoubted, isOrder, isQuestion, isShaky, plain, saysNot, shares, tongueOf, type Advice, saysThanks } from '../heard.js'
 import { enoughUntil, putOffBefore } from '../opening.js'
 import { whomTold } from '../other.js'
 import { asksChief, hushSaid, unsentSaid } from '../quiet.js'
 import { leftSaid, thoseSaid } from '../picking.js'
 import { handles, mentioned, namedIn } from '../names.js'
-import { asksToLeave, tappedSaid } from '../sound.js'
+import { asksToLeave, tappedSaid, unheard } from '../sound.js'
 import { hasAll } from '../second.js'
 import type { Marked } from '../offerMark.js'
 import { bareWords } from '../lead.js'
 import { LIKELY } from '../toWhom.js'
 import { placeChosen } from '../readOut.js'
-import { askSaid, hasThemDo, offersToAsk, passesOn, saysUntold, answerSaid, chosenSaid, isBareNoted, waitsSaid, asksThemAgain, behindSaid, askedSaid, askingSaid, bothSaid, few, hardToSay, isUntold, MOST_LETTERS, nothingSaid, notSentSaid, offersLater, once, optionsSaid, othersWaitSaid, outcomeSaid, questionsIn, SAID, sayable, sentences } from '../speech.js'
+import { restOf } from '../saidWhom.js'
+import { askSaid, hasThemDo, offersToAsk, passesOn, saysUntold, endsUntold, answerSaid, chosenSaid, isBareNoted, waitsSaid, asksThemAgain, behindSaid, askedSaid, askingSaid, bothSaid, few, hardToSay, isUntold, MOST_LETTERS, nothingSaid, notSentSaid, offersLater, once, optionsSaid, othersWaitSaid, outcomeSaid, questionsIn, SAID, sayable, sentences, takesYes } from '../speech.js'
 import { OF_THAT } from './asksBack.js'
 import { GOT, MOMENTS } from '../../standby.js'
 import type { Clip } from '../voice.js'
@@ -59,10 +60,10 @@ export interface Says {
   /** Gives a turn its answer, once: what became of what was sent, then [said]. [goesOn]: with the next of what they picked after it. */
   finish(turn: Answering, said_: string, more?: { knows?: true; heardBySession?: boolean; /** The model wrote it, and may hand over an offer with it (offerMark.ts). Code says itself what it offers. */ isModels?: boolean; mark?: Marked; view?: boolean; goesOn?: true; /** They are not told these by themselves any more. */ told?: string[]; /** How what comes next stands was told already: only what is asked is said. */ isTold?: boolean; ends?: true; /** They want no talk of Chief's own before this. */ busy?: number; /** They want none now, and named no time: it waits for their next break. */ notNow?: true; /** They told it to be quiet until then, at every computer of theirs. */ quiet?: number } & Stands): Promise<void>
   /** [d] as it is put to who says [heard]: in its own words, with whose it is where they cannot know. */
-  asPut(d: Decision, heard: string): string
+  asPut(d: Decision, heard: string, isRead?: boolean): string
   /** Puts the first of [all] to them that still waits, in its own words; [none] when none does. */
   /** [first]: said before it. [heard]: their words that it answers, where nothing else writes them down. [began]: what of its own Chief says with it. */
-  bring(all: Decision[], none: string, more: { answers?: string; from: string; first?: string; heard?: string; began?: string[]; told?: string[]; isAsked?: true; isTapped?: true }): Promise<void>
+  bring(all: Decision[], none: string, more: { answers?: string; from: string; first?: string; heard?: string; began?: string[]; told?: string[]; isAsked?: true; isTapped?: true; isRead?: true }): Promise<void>
   /** What waits after the one before them: first what they picked. */
   next(turn: Answering): Promise<void>
   /** What they were not told of yet. */
@@ -246,8 +247,9 @@ export function openSays(talk: Talking): Says {
     turn.taken ??= taken
     // The Pro did not take the first of it: nothing of it was said.
     void taken.then((ok) => { if (!ok && talk.before?.step === clip.step) talk.before = was })
-    const stood = asks(saidIn(turn)) ? undefined : turn.asked?.advice
-    talk.before = { text: saidIn(turn), at: talk.now(), step: turn.clip.step, asks: turn.asked?.id, ...(stood && { advice: stood }), ...stands, was }
+    // They may speak into it, and the rest of it is never said: what Chief came for waits all the same.
+    const stood = asks(saidIn(turn)) ? undefined : turn.asked?.advice, came = turn.stands.opens ?? turn.stands.cameFor
+    talk.before = { text: saidIn(turn), at: talk.now(), step: turn.clip.step, asks: turn.asked?.id, ...(stood && { advice: stood }), ...(came && { cameFor: came }), ...stands, was }
   }
   /** What of its answer is in the clip. */
   const saidIn = (turn: Answering): string => (turn.clip?.text ?? '').slice(turn.held?.length ?? 0).trim()
@@ -263,7 +265,7 @@ export function openSays(talk: Talking): Says {
   const adviceTo = (of: Decision | undefined, text: string, letters = text.length): Advice | undefined => {
     const d = of && heedful(of), question = d && (questionsIn(d.spoken) || d.spoken)
     if (!d || isUntold(d) || !question?.endsWith('?') || !['', ` ${SAID.worksOn[tongueOf(d.spoken)]}`].some((end) => text.endsWith(question + end))) return undefined
-    const option = pickOf(d, talk.modes.get(), talk.now()), said = option === undefined ? undefined : adviceSaid(d, option)
+    const option = pickOf(d, talk.modes.get(), talk.now()), said = option === undefined ? undefined : adviceSaid(unheard(d), option)
     return said !== undefined && letters + 1 + said.length <= MOST_LETTERS && !unsayable(said) ? { option: option!, said } : undefined
   }
   /** What they were not told of yet. */
@@ -276,7 +278,7 @@ export function openSays(talk: Talking): Says {
     const its = told[0]?.decision === undefined ? undefined : talk.decisions.get(told[0].decision), went = told[0]?.text?.split('\n')[0] ?? ''
     const isOneAnswer = its !== undefined && !isIdea(its) && told.every((one) => one.ok && !one.held && !one.asks && one.decision === its.id && one.text?.split('\n')[0] === went)
     const answer = isOneAnswer && !took ? answerSaid(went, told.map((one) => names.get(one.agent) ?? 'it'), talk.tongue) : undefined, isForAloud = answer !== undefined && !unsayable(answer)
-    const became = isTheirQuestion ? askingSaid(told.map((one) => names.get(one.agent) ?? 'it'), false, talk.tongue)
+    const became = isTheirQuestion ? askingSaid(told.map((one) => names.get(one.agent) ?? 'it'), talk.tongue)
       : took && told.every((one) => !one.held) ? took
       : turn.others && told.length && told.every((one) => one.ok && !one.held) ? othersWaitSaid(told.map((one) => names.get(one.agent) ?? 'it'), turn.others.ids.map(talk.nameOf), talk.tongue)
       : isForAloud ? answer
@@ -297,9 +299,10 @@ export function openSays(talk: Talking): Says {
   /** One of their words may be another. Where the doubt is whose they are, that is asked by itself (talk.ts). */
   const isDoubted = ({ heard, unsure, isWhose }: Answering): boolean => !isWhose && (isShaky(heard, unsure) || isAllDoubted(heard, unsure))
   const exchange = (turn: Answering, said: string): Exchange => {
+    const rest = turn.missed?.length && turn.sent.length ? restOf(talk.reader.agents(), turn.whole ?? turn.heard, turn.missed, new Set(turn.sent.map(({ agent }) => agent)), questionsIn(said)) : undefined
     if (turn.sent.length) talk.lastOrder = { t: talk.iso(turn.since), from: turn.from }
     return {
-      t: talk.iso(turn.since), heard: turn.whole ?? turn.heard, said, ...(turn.isMeasure && turn.loud !== undefined && { loud: turn.loud }), ...(turn.asked && { table: turn.asked.id }), ...(turn.wished && { wished: true }), ...(isDoubted(turn) && { isDoubted: true }), ...(turn.isFound && { isOrder: true }),
+      t: talk.iso(turn.since), heard: turn.whole ?? turn.heard, said, ...(turn.isMeasure && turn.loud !== undefined && { loud: turn.loud }), ...(turn.asked && { table: turn.asked.id }), ...(turn.wished && { wished: true }), ...(isDoubted(turn) && { isDoubted: true }), ...(turn.isFound && { isOrder: true }), ...(rest !== undefined && { rest }),
       ...(turn.sent.length && { sent: sentOf(turn.sent, turn.currentFact !== undefined) }),
     }
   }
@@ -312,15 +315,19 @@ export function openSays(talk: Talking): Says {
     const [, feeling = '', its = text] = /^(\[\w+\] )?([^]*)$/u.exec(text) ?? [], who = talk.nameOf(d.agent)
     return `${feeling}${tongueOf(d.spoken) === 'vi' ? `${who} hỏi:` : `${who} asks:`} ${its}`
   }
+  /** What [d] asks, with all that they can choose from. */
+  const withChoices = ({ question, options, spoken }: Decision): string =>
+    options.length < 2 || takesYes(question) || options.every((option) => hasAll(question, option)) ? question : `${question} ${optionsSaid(options, tongueOf(spoken))}`
   /** [text] of [d], with whose it is first where they speak of another agent, or of none: a yes was to a question whose agent they had not heard. */
   const ofAgent = (d: Decision, text: string, before: string | undefined, heard: string): string => {
     const who = talk.nameOf(d.agent)
     return isIdea(d) || d.also?.length || before === d.agent || hasAll(text, who) || hasAll(heard, who) ? text : withName(d, text)
   }
   /** A decision in its own words, for the voice with its feeling, and that its agent does not stand still where it does not. */
-  const words = (d: Decision, isTapped = false): string => {
+  const words = (d: Decision, isTapped = false, isRead = false): string => {
     const late = talk.late.say(d)
-    if (late) return late
+    // Whoever asks to hear the question gets it, past its deadline too: as it was asked, for Chief's own words of it may promise what has passed.
+    if (late) return isRead && !isIdea(d) && !isUntold(d) ? withName(d, withChoices(d)) : late
     // A yes to one that two ask goes to both, so both are named, whatever they tapped.
     if (isTapped && !d.also?.length) { const asks = tappedSaid(d.spoken, d.topic, d.options[d.yes ?? 0]); return d.tone ? `[${d.tone}] ${asks}` : asks }
     const all = sentences(d.spoken), works = !isIdea(d) && talk.reader.agent(d.agent)?.state === 'working' ? SAID.worksOn[tongueOf(d.spoken)] : ''
@@ -359,28 +366,29 @@ export function openSays(talk: Talking): Says {
     const { heard } = turn, d = turn.asked && !isIdea(turn.asked) && !turn.asked.also?.length ? turn.asked : undefined
     if (turn.sent.length || !ordersNothing(turn) || !(isQuestion(heard) || asksHowMuch(heard)) || asksTaste(heard) || asksStatus(heard)) return undefined
     const agents = talk.reader.agents().filter(({ state }) => state !== 'gone' && state !== 'stopped'), all = sentences(said)
-    const unsaid = all.find((one) => !one.endsWith('?') && saysUntold(one, agents.map(({ id }) => talk.nameOf(id)))), offers = all.find((one) => one.endsWith('?') && !hasThemDo(one) && (offersToAsk(one) || agents.some(({ id }) => passesOn(one, talk.nameOf(id)))))
+    const unsaid = all.find((one) => !one.endsWith('?') && (asksFact(heard) ? endsUntold : saysUntold)(one, agents.map(({ id }) => talk.nameOf(id)))), offers = all.find((one) => one.endsWith('?') && !hasThemDo(one) && (offersToAsk(one) || agents.some(({ id }) => passesOn(one, talk.nameOf(id)))))
     const one = unsaid ?? offers
     if (one === undefined) return undefined
     const named = namedIn(agents, one)
     if (named.length) return named.length === 1 ? named[0] : undefined
     return d && (offers !== undefined || OF_THAT.test(plain(heard)) || shares(heard, `${d.question} ${d.spoken} ${d.options.join(' ')} ${d.topic ?? ''}`)) ? agents.find(({ id }) => id === d.agent) : undefined
   }
-  /** Whether [said] names each of them already. */
-  const isNamedIn = (said: string, ids: string[]): boolean => { const names = new Set(namedIn(talk.reader.agents(), said).map(({ id }) => id)); return ids.every((id) => names.has(id)) }
   /** What Chief would offer to ask is what they have just asked themselves: it goes at once, to three at most, and they hear so. Undefined: it stays an offer. */
   /** [offers]: the sentence of the model's that offers it. Else code took one for who may know: "Where do swallows go in winter?" is none for the winter catalogue. */
   const asksIt = async (turn: Answering, said: string, { offer, crowd }: Stands, { offers, knows }: { offers?: string; knows?: true }): Promise<string | undefined> => {
     // Of a question that waits only its own agent knows more, and that knows what "it" is: their own words go, whatever the model makes of them.
     const isIts = offers !== undefined && offer !== undefined && turn.asked !== undefined && !isIdea(turn.asked) && [turn.asked, ...turn.asked.also ?? []].some(({ agent }) => agent === offer.agent) && isQuestion(offer.words) && !/[,;:–—]\s/u.test(questionsIn(turn.heard).replace(/^(?:so|and|but|okay|ok|hmm?|well|oh|right|chief)[,\s]+/iu, '')) && !sentences(turn.heard).some((one) => !one.endsWith('?') && sentences(turn.heard).length > 1 && content(one).length > 0)
       && (isQuestion(turn.heard.replace(/[?\s]+$/u, '')) || asksHowMuch(turn.heard.replace(/[?\s]+$/u, '')))
-    const words = isIts ? questionsIn(turn.heard) || turn.heard : offer?.words ?? crowd?.words, agents = offer ? [offer.agent] : crowd?.agents ?? [], known = new Set(content(turn.heard)), sentence = offers ?? sentences(said).at(-1) ?? ''
+    // Nor are they asked for a yes because the model put their question in other words.
+    const isOwn = !isIts && offers !== undefined && offer !== undefined && offer.decision === undefined && asksFact(turn.heard) && isQuestion(offer.words) && shares(offer.words, turn.heard) && sentences(turn.heard).length === 1 && namedIn(talk.reader.agents(), turn.heard).every(({ id }) => id === offer.agent)
+    const known = new Set(content(turn.heard)), isSame = (offer?.words ?? crowd?.words) !== undefined && content(offer?.words ?? crowd!.words).every((word) => known.has(word))
+    const words = isIts || (isOwn && !isSame) ? questionsIn(turn.heard) || turn.heard : offer?.words ?? crowd?.words, agents = offer ? [offer.agent] : crowd?.agents ?? [], sentence = offers ?? sentences(said).at(-1) ?? ''
     if (words === undefined || !agents.length || agents.length > MOST_ASKED || (offer?.decision !== undefined && !isIts) || !ordersNothing(turn) || !(turn.heard.trimEnd().endsWith('?') || (isIts && (isQuestion(turn.heard) || asksHowMuch(turn.heard))))
       || !(knows || offers !== undefined || mentioned(talk.reader.agents(), turn.heard).some(({ agent }) => agents.includes(agent.id)) || agents.includes(talk.brief.near(turn.heard, 2)?.id ?? '')) || !content(words).every((word) => known.has(word)) || !sentence.endsWith('?') || !said.endsWith(sentence)
       || turn.sent.length || turn.isWhose || turn.vague || isOfLast(turn.heard) || isShaky(turn.heard, turn.unsure)) return undefined
     const question = `${words[0]!.toUpperCase()}${words.slice(1).replace(/[\s.!?…]+$/u, '')}?`, had = hadQuestion(agents, question), next = agents.filter((id) => !had.includes(id)), before = said.slice(0, -sentence.length).trim(), rest = isIts ? sentences(before).filter((one) => !one.endsWith('?')).join(' ') : before
     if (!next.length && isHeldBack(agents)) return [rest, waitsSaid(agents.map(talk.nameOf), talk.tongue)].filter(Boolean).join(' ')
-    if (!next.length) return [rest, askedSaid(agents.map(talk.nameOf), isNamedIn(rest, agents), talk.tongue)].filter(Boolean).join(' ')
+    if (!next.length) return [rest, askedSaid(agents.map(talk.nameOf), talk.tongue)].filter(Boolean).join(' ')
     // Where the judge leans to the room it stays an offer: no agent gets what may have been to somebody beside them.
     if ((await talk.oddsOf(turn) ?? 0) < 0 || turn.signal.aborted) return undefined
     if (!(await talk.delivery.ask(turn, { agents: next, words: question })).ok) return undefined
@@ -388,7 +396,7 @@ export function openSays(talk: Talking): Says {
     // Where one did not take it they hear that, as of any other.
     if (turn.sent.some((one) => !one.ok || one.asks)) return rest
     turn.told = turn.sent.length
-    return [rest, askingSaid(next.map(talk.nameOf), isNamedIn(rest, next), talk.tongue)].filter(Boolean).join(' ')
+    return [rest, askingSaid(next.map(talk.nameOf), talk.tongue)].filter(Boolean).join(' ')
   }
   /** Quiet was asked for in it: what became of their word, for how long, and nothing else. What it was asked waits. */
   const hushes = async (turn: Answering, wouldAsk: boolean): Promise<void> => {
@@ -496,8 +504,9 @@ export function openSays(talk: Talking): Says {
     if (isOff) { busy = isOff.until; if (busy === undefined) notNow = true }
     const came = for_ && !stands.opens && !ends && !busy && !notNow ? talk.openOf(for_) : [], cameFor = came.map((d) => d.id)
     // Not while Chief asks something else first. Nor is what they asked for cut for its sake: it comes after their next word.
-    // Nor on the end of an answer: they are at something, and may go on with it. It comes once an order of theirs went, or they take note of what they heard, or thank for it; what is urgent at once.
-    const isDone = said_ === '' || isBareNoted(talk.feelings.words(said_)) || saysThanks(turn.whole ?? turn.heard) || turn.sent.some((one) => one.ok) || (came[0] !== undefined && (came[0].warning !== undefined || talk.isUrgent(came[0])))
+    // Nor on the end of an answer, or of an order: they are at something, and may go on with it, however urgent this is. It comes once they decided what they were asked, take note of what
+    // they heard, or thank for it. An order that did not go is asked about first. Only that an agent goes against their own word cannot wait for that.
+    const isDone = isDecided || came[0]?.warning !== undefined || (!turn.sent.length && (said_ === '' || isBareNoted(talk.feelings.words(said_)) || saysThanks(turn.whole ?? turn.heard)))
     const isTurn = came.length > 0 && isDone && !said_.includes('?') && [saidIn(turn), became, said_, came[0]!.spoken].join(' ').length <= MOST_LETTERS
     if (isTurn) talk.queue = [...talk.queue, ...cameFor.filter((id) => !talk.queue.includes(id))]
     else if (came.length) stands.cameFor = cameFor
@@ -563,6 +572,8 @@ export function openSays(talk: Talking): Says {
     // They asked about an agent, and hear of it: what came of their order to it is no news any more, though its sentence is not there yet.
     const told = text.includes('?') ? gone : [...gone, ...took?.told ?? [], ...namedIn(talk.reader.agents(), text).flatMap((agent) => talk.reports.ended(agent.id) ?? []).filter(talk.isNews)]
     if (!text.includes('?')) told.push(...forget(turn, text))
+    // What an agent answered is told where it is said, and not where its name is.
+    told.push(...talk.owedNow().filter(({ agent, news }) => { const own = content(news.what), said = new Set(content(text)); return namedIn(talk.reader.agents(), text).some(({ id }) => id === agent) && own.length > 0 && own.filter((word) => said.has(word)).length * 2 > own.length }).map(({ id }) => id))
     told.push(...talk.reports.rows().filter(({ id }) => told.includes(id)).map(({ agent, since }) => finishOf(agent, since)))
     talk.keep({ ...exchange(turn, behind(text)), ms: talk.now() - turn.since, ...(view && { view: true }), ...(busy ? { busy: talk.iso(busy) } : notNow && { notNow }), ...(after !== undefined && { hush: true }), ...(told.length && { told }), stands: its }, heardBySession)
     // It was for Chief, and there is nothing to say to it: they are listened to anew.
@@ -587,21 +598,24 @@ export function openSays(talk: Talking): Says {
   /** An agent takes three seconds to take their word (the middle of 2026-12-29, 1.1 to 6.8): they hear at once that Chief has it. */
   const got = (turn: Answering): void => {
     if (turn.spoken || turn.clip || turn.signal.aborted || !turn.underway) return
-    turn.isGot = true
     early(turn, GOT[talk.tongue][talk.moments++ % GOT[talk.tongue].length]!, 'their word goes to the agent: they hear at once that Chief has it')
   }
-  /** Nothing was said yet, or no more than "I'm passing that on.": a few words by code. */
+  /** Nothing was said yet: a few words by code. One line is enough while their word goes: they had heard of one order three times (2026-12-31). */
   const hold = (turn: Answering, isLast = false): void => {
     // What may be for somebody else in the room gets no word before the model has said that it is for Chief.
     if (turn.spoken || turn.signal.aborted || (!turn.isOurs && !turn.isMine && !turn.underway)) return
-    if (turn.clip && !(turn.isGot && turn.underway && turn.clip.text === turn.held)) return
+    if (turn.clip) return
     if (turn.isWriting && !turn.underway && !isLast) return void turn.release.push(clearing(setTimeout(() => hold(turn, true), WRITING_MS)))
-    turn.isGot = undefined
     if (turn.underway && !turn.judged?.size) return early(turn, SAID.underway[talk.tongue], 'it is on its way to the agent: they are told that')
     const ways = MOMENTS[talk.tongue][turn.acting || turn.maybe ? 'told' : 'asked']
     early(turn, ways[talk.moments++ % ways.length]!, 'nothing to say yet: they hear that it takes a moment, and the answer comes in the same clip')
   }
   const clearing = (timer: NodeJS.Timeout) => (): void => clearTimeout(timer)
+  /** What Chief came for, and they have not heard since [turn] began. */
+  const stillFor = ({ stands, since }: Answering): string[] | undefined => {
+    const all = talk.openOf(stands.opens ?? stands.cameFor ?? []).map(({ id }) => id).filter((id) => (talk.begun.raised.get(id)?.at ?? 0) < since)
+    return all.length ? all : undefined
+  }
   /**
    * An agent can take forty seconds to take their word. They hear that it goes, and what came of it once that is known: they
    * were asked to say it again, it landed a moment later, and the agent had it twice (chiefFailures.e2e.ts).
@@ -613,8 +627,8 @@ export function openSays(talk: Talking): Says {
     else if (!isShutSince(turn)) await speak({ text: turn.clip ? '' : SAID.underway[talk.tongue], answers: turn.id, keeps: talk.before, from: [turn.step] }, turn.clip)
     await Promise.allSettled(turn.done.values())
     turn.over.abort()
-    const isShut = isShutSince(turn), again = missed(turn), became = [outcome(turn), again.length ? SAID.again[talk.tongue] : ''].filter(Boolean).join(' '), its = standsOf({ again: again.length && !isShut ? again : undefined })
-    talk.keep({ ...exchange(turn, talk.feelings.words([SAID.underway[talk.tongue], became].filter(Boolean).join(' '))), stands: its }, !turn.signal.aborted)
+    const isShut = isShutSince(turn), again = missed(turn), became = [outcome(turn), again.length ? SAID.again[talk.tongue] : ''].filter(Boolean).join(' '), its = standsOf({ again: again.length && !isShut ? again : undefined, cameFor: stillFor(turn) })
+    talk.keep({ ...exchange(turn, talk.feelings.words([turn.clip?.text ?? SAID.underway[talk.tongue], became].filter(Boolean).join(' '))), stands: its }, !turn.signal.aborted)
     // It is quiet by now: that it got there is seen on the screen, and what did not is asked once Chief may speak.
     if (isShut) keepsMissed(turn)
     else if (became && !turn.signal.aborted && !talk.closed) await speak({ text: became, ...its, from: [turn.step] })
@@ -662,19 +676,20 @@ export function openSays(talk: Talking): Says {
 
   /** What is before them, or what they went on from just now. */
   const wasAt = (): string | undefined => talk.onTable()?.id ?? talk.recent()?.left
-  const asPut: Says['asPut'] = (d, heard) => {
+  const asPut: Says['asPut'] = (d, heard, isRead) => {
     const before = talk.decisions.get(wasAt() ?? '')?.agent
-    return before === undefined ? words(d) : ofAgent(d, words(d), before, heard)
+    const text = words(d, false, isRead)
+    return before === undefined ? text : ofAgent(d, text, before, heard)
   }
   /** Puts the first of [all] to them that still waits, in its own words; [none] when none does. */
-  const bring: Says['bring'] = async (all, none, { answers, from, first, heard = '', began, told, isAsked, isTapped }) => {
+  const bring: Says['bring'] = async (all, none, { answers, from, first, heard = '', began, told, isAsked, isTapped, isRead }) => {
     let d: Decision | undefined
     for (const one of all) if (!d && await talk.still(one.id, STILL_MS)) d = one
     // They want to hear it.
     const untold = d && isUntold(d) && talk.recent()?.opens?.includes(d.id) ? d : undefined
     if (untold) d = await inItsWords(untold)
     // "Nothing needs you right now. And I had an idea.": both are so.
-    const isAlone = isAsked && d !== undefined && isIdea(d) && !first, own = d && (isIdea(d) ? asIdea(d, isAlone || undefined) : isTapped ? words(d, true) : asPut(d, heard))
+    const isAlone = isAsked && d !== undefined && isIdea(d) && !first, own = d && (isIdea(d) ? asIdea(d, isAlone || undefined) : isTapped ? words(d, true) : asPut(d, heard, isRead))
     if (d) talk.lay(d)
     const laid = d && talk.table
     const last = own ?? (untold ? hardToSay(talk.nameOf(untold.agent), talk.tongue) : none), took = talk.tookFirst([first ?? (isAlone ? none : ''), last].filter(Boolean).join(' ').length)

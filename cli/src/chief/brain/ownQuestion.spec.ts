@@ -40,7 +40,7 @@ const TEST = 'Falcon wants to run the long test overnight. Start it tonight?', G
 
 describe('what they ask of a question that waits', () => {
   it.each([
-    [TEST, 'How long does it take?', "Falcon hasn't said how long it takes.", 'How long does the long test take?', "I'm asking it."],
+    [TEST, 'How long does it take?', "Falcon hasn't said how long it takes.", 'How long does the long test take?', "I'm asking Falcon."],
     [TEST, 'How long does it take?', "It hasn't said how long it takes. Start it tonight?", 'How long does the long test take?', "I'm asking Falcon."],
     [GRAMS, 'what does it right them in now', "It hasn't said what it uses now.", 'What do you write the units in now?', "I'm asking Falcon."],
     [TEST, 'What happens if it fails?', "Nobody has said. Start it tonight?", 'What happens if the long test fails?', "I'm asking Falcon."],
@@ -52,7 +52,7 @@ describe('what they ask of a question that waits', () => {
     const said = await say(heard)
     expect(said).not.toMatch(/Should I ask|Hỏi Falcon ‘/)
     expect(said.endsWith(last)).toBe(true)
-    // Behind a question of its own, "I'm asking it." is of nothing they can tell.
+    // Behind a question of its own, "I'm asking Falcon." is of nothing they can tell.
     expect(said).not.toContain('?')
     expect(sent()).toEqual([`Falcon: ${heard[0]!.toUpperCase()}${heard.slice(1).replace(/\?$/, '')}?`])
     // It is no answer: the question is as open as it was.
@@ -60,13 +60,13 @@ describe('what they ask of a question that waits', () => {
   })
   // The model says that nobody has said it, and offers nothing, or asks in words alone. Code knows whose question it is.
   it.each([
-    [TEST, 'How long does it take?', "Falcon hasn't said how long it takes.", "I'm asking it."],
-    [TEST, 'How long does it take?', "Falcon has not said how long that takes. Start it tonight?", "I'm asking it."],
-    [TEST, 'How long does it take?', "Falcon hasn't said. Should I ask Falcon?", "I'm asking it."],
+    [TEST, 'How long does it take?', "Falcon hasn't said how long it takes.", "I'm asking Falcon."],
+    [TEST, 'How long does it take?', "Falcon has not said how long that takes. Start it tonight?", "I'm asking Falcon."],
+    [TEST, 'How long does it take?', "Falcon hasn't said. Should I ask Falcon?", "I'm asking Falcon."],
     [TEST, 'How long does it take?', "It hasn't said how long it takes.", "I'm asking Falcon."],
     [TEST, 'What happens if it fails?', 'Nobody has said yet. Start it tonight?', "I'm asking Falcon."],
     [TEST, 'Why at night?', 'Should I ask it why?', "I'm asking Falcon."],
-    [GRAMS, 'what does it right them in now', "Falcon hasn't said what it uses now.", "I'm asking it."],
+    [GRAMS, 'what does it right them in now', "Falcon hasn't said what it uses now.", "I'm asking Falcon."],
     [FILES, 'Viết lại thì mất bao lâu?', 'Falcon chưa nói mất bao lâu.', 'Để hỏi Falcon.'],
     [FILES, 'Viết lại thì mất bao lâu?', 'Falcon chưa nói mất bao lâu. Viết lại phần đọc tệp nhé?', 'Để hỏi Falcon.'],
     [FILES, 'Sao phải viết lại?', 'Falcon chưa nói vì sao.', 'Để hỏi Falcon.'],
@@ -92,7 +92,7 @@ describe('what they ask of a question that waits', () => {
     expect(sent()).toEqual([])
   })
   // With nothing open: whom the talk is about is asked too.
-  it.each([['How long does Falcon need for that?', "Falcon hasn't said how long it needs.", "I'm asking it."], ['Falcon cần bao lâu cho việc đó?', 'Falcon chưa nói cần bao lâu.', 'Để hỏi Falcon.']])('with no question open: "%s" "%s"', async (heard, only, last) => {
+  it.each([['How long does Falcon need for that?', "Falcon hasn't said how long it needs.", "I'm asking Falcon."], ['Falcon cần bao lâu cho việc đó?', 'Falcon chưa nói cần bao lâu.', 'Để hỏi Falcon.']])('with no question open: "%s" "%s"', async (heard, only, last) => {
     says = only
     const said = await say(heard)
     expect([sent(), said.endsWith(last)]).toEqual([[`Falcon: ${heard}`], true])
@@ -194,6 +194,38 @@ describe('who thinks aloud', () => {
     await put(TEST, ['Yes', 'No'])
     says = '<offer to="Falcon">Which night was quicker?</offer>'
     expect(await say('One of those nights was a lot quicker.')).not.toMatch(/Should I ask/)
+    expect(sent()).toEqual([])
+  })
+})
+
+describe('a fact of an agent\'s matter that nobody has told', () => {
+  // The model offered to ask, in other words than theirs, and they were asked for a yes (2026-12-31).
+  it.each([
+    ['How many pages does Falcon have in the guide now?', "Falcon hasn't told a number. ", 'How many pages are in the current guide?', "I'm asking Falcon."],
+    ['Sách của Falcon bây giờ có bao nhiêu trang?', 'Falcon chưa nói số trang. ', 'Sách hiện có bao nhiêu trang tất cả?', 'Để hỏi Falcon.'],
+  ])('goes in their own words where the offer has others: "%s"', async (heard, first, offer, last) => {
+    says = `${first}<offer to="Falcon">${offer}</offer>`
+    const said = await say(heard)
+    expect([sent(), said.endsWith(last), said.includes('?')]).toEqual([[`Falcon: ${heard}`], true, false])
+  })
+  // "Shop finished at 9:00. It last said: …" was the answer to when it had changed the prices (2026-12-31).
+  it.each([['When did Falcon last change the price list?', "I'm asking Falcon."], ['How many letters did Falcon write?', "I'm asking Falcon."], ['Bảng giá của Falcon đổi lần cuối hôm nào?', 'Để hỏi Falcon.']])('goes to it where the model has nothing to say: "%s"', async (heard, last) => {
+    reader.write(falcon, 'agent', 'I am working on the price list.')
+    says = ''
+    const said = await say(heard)
+    expect([sent(), said.endsWith(last)]).toEqual([[`Falcon: ${heard}`], true])
+  })
+  it.each([
+    ['How many pages does Falcon have in the guide now?', 'Falcon has only said it is working on the guide, but it hasn\'t said how many pages.', "I'm asking Falcon."],
+    ['Sách của Falcon bây giờ có bao nhiêu trang?', 'Falcon mới chỉ nói là đang làm sách và thư, chưa nói bao nhiêu trang.', 'Để hỏi Falcon.'],
+  ])('goes to it where that stands behind what it did say: "%s"', async (heard, says_, last) => {
+    says = says_
+    expect([(await say(heard)).endsWith(last), sent()]).toEqual([true, [`Falcon: ${heard}`]])
+  })
+  it.each(['How is Falcon doing?', 'What is Falcon doing?', 'Falcon sao rồi?'])('and how it stands is told as before: "%s"', async (heard) => {
+    reader.write(falcon, 'agent', 'I am working on the price list.')
+    says = ''
+    await say(heard)
     expect(sent()).toEqual([])
   })
 })

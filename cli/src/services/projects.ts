@@ -11,6 +11,7 @@ import { listDir, listDrives } from '../lib/fsBrowse.js'
 import { readGitProject } from '../lib/gitProject.js'
 import { MediaPreviewError, readMediaPreviewChunk } from '../lib/mediaPreview.js'
 import { projectPreview } from '../lib/projectPreview.js'
+import { foldersSharedForEdit } from '../lib/sharedFolders.js'
 import { readSessionGitPullRequest, type ExpectedGitContext } from '../lib/sessionGitPullRequest.js'
 import { detectScmProject } from '../scm/scmProjects.js'
 import { internalOnThrow } from './requestErrors.js'
@@ -26,6 +27,7 @@ export function startProjects(core: CoreApi): ServiceRequests {
   /** The browsable home, widened by the folders agents are running in: a repository outside both is not
    *  somewhere this daemon runs git. */
   const knownRoots = (): string[] => core.agents.live().flatMap((agent) => agent.cwd ? [agent.cwd] : [])
+  const sharedForEdit = (): string[] => foldersSharedForEdit(core.dataDir)
   const readPullRequests = createPullRequestsStatusReader()
   return {
     git_pull_requests_status: internalOnThrow('git_pull_requests_status', (payload, asker) => {
@@ -52,7 +54,7 @@ export function startProjects(core: CoreApi): ServiceRequests {
 
     git_project_info: internalOnThrow('git_project_info', (payload, asker) => {
       const path = typeof payload.path === 'string' ? payload.path : ''
-      return readGitProject(path, { refresh: payload.refresh === true, knownRoots: knownRoots(), anywhere: accountOwnerOnly(asker) })
+      return readGitProject(path, { refresh: payload.refresh === true, knownRoots: knownRoots(), anywhere: accountOwnerOnly(asker), sharedForEdit })
         .then((result) => result, () => ({ error: 'UNAVAILABLE' }))
     }),
 
@@ -61,7 +63,7 @@ export function startProjects(core: CoreApi): ServiceRequests {
     // fence and refresh as above.
     scm_project_info: internalOnThrow('scm_project_info', (payload, asker) => {
       const path = typeof payload.path === 'string' ? payload.path : ''
-      return detectScmProject(path, { refresh: payload.refresh === true, knownRoots: knownRoots(), anywhere: accountOwnerOnly(asker) })
+      return detectScmProject(path, { refresh: payload.refresh === true, knownRoots: knownRoots(), anywhere: accountOwnerOnly(asker), sharedForEdit })
         .then((result) => result, () => ({ kind: 'none', error: 'UNAVAILABLE' }))
     }),
 

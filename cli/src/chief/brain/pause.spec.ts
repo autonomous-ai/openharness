@@ -247,6 +247,31 @@ describe('what is over in the middle of a sentence', () => {
       await vi.waitFor(() => { expect(devices.clips.length).toBeGreaterThan(clips) })
       expect(devices.sends).toEqual([])
     })
+    // "And how?", to "21 GB of old build files so far.", met silence (2026-12-31).
+    it.each(['And how?', 'How is the oven?', 'Rồi sao nữa?'])('nor is a whole question: "%s"', async (words) => {
+      isOrder = false
+      await says(words, 0.1)
+      await vi.waitFor(() => { expect(devices.clips.length).toBeGreaterThan(0) })
+    })
+    it.each([['Keep it closed, right?', 'else'], ['How many tests are there?', 'else'], ['Let me look at them first.', 'later']] as const)('and what they say behind it is of its own: "%s"', async (words, way) => {
+      talk.line({ touch: 'next', decision: beta().id })
+      await devices.says()
+      isOrder = false
+      takes = way
+      const clips = devices.clips.length
+      await says(words, 0.1)
+      await vi.waitFor(() => { expect(devices.clips.length).toBeGreaterThan(clips) })
+      isOrder = undefined
+      takes = 0
+      await says('Yes, open it.', 0.97)
+      await vi.waitFor(() => { expect(devices.sends).toMatchObject([{ agentId: 'site', text: expect.stringMatching(/^Yes, open it/) }]) })
+    })
+    it.each([['Hang on, what was it?', 'later'], ['What about the?', 'else']] as const)('but a wait, or a half with that mark, is left to them: "%s"', async (words, way) => {
+      isOrder = false
+      takes = way
+      await says(words, 0.03)
+      expect([devices.clips, devices.ends]).toEqual([[], 1])
+    })
     it.each(['So the thing with the kitchen is that', 'Let me think.', 'Để coi, cái gì ta'])('with none: "%s"', async (words) => {
       isOrder = false
       await says(words, 0.03)

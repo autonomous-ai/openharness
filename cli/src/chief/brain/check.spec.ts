@@ -117,6 +117,27 @@ describe('opening a decision', () => {
       ['Oak or pine for the shelf? The order closes at 11:48 p.m. today.', 'Deadline: 11:48 p.m. today', 23, 48],
       ['Gỗ sồi hay gỗ thông cho cái kệ? Cần trước 23:15 hôm nay.', 'Khi nào cần? 23:15 hôm nay', 23, 15],
     ])('"%s"', async (text, fact, hour, minute) => { expect(await of(text, [fact])).toBe(at(hour, minute)) })
+    // It said what it does by itself, and then only what its default is: the second message alone was looked at, and nobody knew of a deadline (2026-12-31).
+    const later = async (first: string, second: string, facts: string[]): Promise<string | undefined> => {
+      const done = await checkOpen(input({ facts, spoken: 'Oak or pine?', due: '' }), world([agent('shop', [['person', 'Build it'], ['agent', first], ['agent', second]])]))
+      if (!done.ok) throw new Error(done.why)
+      expect(done.decision.facts).toEqual(facts)
+      return done.decision.due
+    }
+    it.each([
+      ["Pine costs less. I'll take oak at 11:48 pm unless you say otherwise.", 'Oak or pine for the shelf? Oak is the default at 11:48 pm.', 'Oak is the default at 11:48 pm', 23, 48],
+      ['I will take oak at 11:48 pm if I hear nothing.', 'Oak or pine for the shelf? At 11:48 pm it is oak.', 'At 11:48 pm it is oak', 23, 48],
+      ['Em sẽ lấy gỗ sồi lúc 11 giờ 30 tối trừ khi anh nói khác.', 'Gỗ sồi hay gỗ thông cho cái kệ? 11 giờ 30 tối là gỗ sồi.', '11 giờ 30 tối là gỗ sồi', 23, 30],
+    ])('what it does by itself at a time, said in the message before: "%s"', async (first, second, fact, hour, minute) => { expect(await later(first, second, [fact])).toBe(at(hour, minute)) })
+    it.each([
+      ["I'll take oak at 11:48 pm unless you say otherwise.", 'Bell or horn for the clock? The shop has both.', 'The shop has both'],
+      ["I'll take oak at 11:48 pm unless you say otherwise.", 'Bell or horn for the clock? The fair opens at 11:10 pm.', 'The fair opens at 11:10 pm'],
+      ['I will paint the shelf at 11:48 pm.', 'Oak or pine for the shelf? The shop shuts at 11:48 pm.', 'The shop shuts at 11:48 pm'],
+    ])('and none where this one names another time or none, or it waits for no word: "%s" "%s"', async (first, second, fact) => { expect(await later(first, second, [fact])).toBeUndefined() })
+    it('and none of what they have answered since', async () => {
+      const done = await checkOpen(input({ facts: ['The shop shuts at 11:48 pm'], spoken: 'Oak or pine?', due: '', message: 4 }), world([agent('shop', [['person', 'Build it'], ['agent', "I'll paint the door red at 11:48 pm unless you say otherwise."], ['person', 'Paint it blue.'], ['agent', 'Oak or pine for the shelf? The shop shuts at 11:48 pm.']])]))
+      expect(done.ok && [done.decision.facts.length, done.decision.due]).toEqual([1, undefined])
+    })
     it('a time with no half of the day is the next one there is, and one that was over as it was written is none', async () => {
       const wrote = new Date(ago(1)), next = new Date(wrote.getTime() + 20 * 60_000), over = new Date(wrote.getTime() - 60 * 60_000)
       const clock = (day: Date): string => `${day.getHours() % 12 || 12}:${String(day.getMinutes()).padStart(2, '0')}`

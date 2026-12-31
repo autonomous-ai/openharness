@@ -10,10 +10,10 @@ import { flat } from './describe.js'
 import type { Answer } from './look.js'
 import { content, isOtherPart, tongueOf, wrongTongue, type Tongue } from './heard.js'
 import { lastingIn, lastingOf, lastingOfAct } from './lasting.js'
-import { namesTwoWays, needsWays, NO_WAY_BACK, questionOf, reasonOf, stiff, toneOf, WEIGHS, SAYS_I, saysI } from './sound.js'
+import { namesOneOfTwo, namesTwoWays, needsWays, NO_WAY_BACK, questionOf, reasonOf, stiff, toneOf, twoOfAKind, WEIGHS, SAYS_I, saysI } from './sound.js'
 import { findAgent, handles } from './names.js'
-import { bothSaid, isUntold, optionsSaid, sentences, waitsOnlySaid } from './speech.js'
-import { onItsScreen, shownIn } from './still.js'
+import { bareOption, bothSaid, inSentence, isUntold, optionsSaid, sentences, startsDoing, waitsOnlySaid } from './speech.js'
+import { asksOnceMore, onItsScreen, shownIn } from './still.js'
 import { askedOfAll, isOne } from './too.js'
 import { areIts, topicAgain, type Words } from './unlike.js'
 
@@ -106,15 +106,23 @@ export function onScreen(screen: string[], looked: string[]): { options: string[
 }
 
 const YES_OR_NO = /^(?:yes|no|có|không)(?=[\s,.:;–-]|$)/iu
+/** "The tall drawing of one red tulip" is known by its thing. */
+const ofWhat = (option: string): string => startsDoing(bareOption(option), tongueOf(option)) ? option : option.replace(/(?<=\S \S+) (?:of|for|with|from|in|on|at|của|cho|với|ở|trên|trong) .*$/iu, '')
+const TAKES = words('use take pick choose make put set try bake paint print dùng thử chọn lấy')
+/** Whether the [options] have all that its question [put] says, so that they can stand for it: "to every customer" is not lost. Of a way that is not in what the agent [wrote] nobody would know whose it is. */
+function isWhole(spoken: string, before: string, put: string, options: string[], topic = '', wrote?: string): boolean {
+  const known = new Set(content([before, topic, ...options].join(' '))), of = wrote === undefined ? undefined : new Set(content(wrote))
+  return !/\b(?:all|every|everyone|everybody|both)\b|tất cả|mọi|hết/iu.test(put) && content(put).every((word) => known.has(word) || TAKES.has(word)) && (!of || tongueOf(wrote!) !== tongueOf(spoken) || twoOfAKind(options)!.every((own) => own.some((word) => of.has(word))))
+}
 /**
  * [spoken] with all the ways in it, where it names one of those its look says the agent asks about: "Should it be round, or square?" had come as
  * "Make it round?" beside "Round" and "Square". Its yes answered what nobody had asked, and a no said nothing. Undefined where it stays: beside
  * options that begin with yes and no, or where the "or" in the question is not between the options. [wrote]: the agent's message, for where the look
- * lost the other way in its own question as well.
+ * lost the other way in its own question as well. Of two of a kind both are said, whoever asked how.
  */
 function allWays({ question, topic, need, options }: Answer, spoken: string, { theirs, tongue, wrote }: Pick<Seen, 'theirs' | 'tongue'> & { wrote?: string }): string | undefined {
-  const put = questionOf(spoken), asks = questionOf(question), its = tongueOf(spoken)
-  if (need === 'forbidden' || !put || namesTwoWays(spoken) || options.length < 2 || options.some((option) => YES_OR_NO.test(option))) return undefined
+  const put = questionOf(spoken), asks = questionOf(question), its = tongueOf(spoken), before = spoken.slice(0, spoken.lastIndexOf(put)), isOne = (!!topic || !!before.trim()) && namesOneOfTwo(spoken, options) && isWhole(spoken, before, put, options, topic, wrote)
+  if (need === 'forbidden' || !put || namesTwoWays(spoken) || options.length < 2 || (!isOne && options.some((option) => YES_OR_NO.test(option)))) return undefined
   // What sets each apart from the others is what the question must have, and what [spoken] has of one alone.
   const each = options.map(content), own = each.map((all, n) => all.filter((word) => !each.some((other, at) => at !== n && other.includes(word)))), names = (text: string): number => { const known = new Set(content(text)); return own.filter((all) => all.some((word) => known.has(word))).length }
   // "Archive the old or broken orders, and keep the rest?" has its "or" elsewhere: right behind it one of them has to begin.
@@ -122,11 +130,13 @@ function allWays({ question, topic, need, options }: Answer, spoken: string, { t
   // Of what the agent wrote only its last question is the one it asks now. Its words are not said for it, as its "I" is not Chief's, so what must be heard whole stays as it is.
   const last = (wrote ?? '').split('\n').flatMap(sentences).findLast((one) => one.endsWith('?'))
   const isAsked = isIt(asks), isWritten = !isAsked && !!topic && last !== undefined && isIt(last) && lastingOfAct(spoken) === undefined
-  if (names(spoken) !== 1 || !(isAsked || isWritten)) return undefined
+  if (!isOne && (names(spoken) !== 1 || !(isAsked || isWritten))) return undefined
   // "Pay the plumber 400 euros now?" is not answered by "now" where only "now, or on Friday?" was heard.
   const keeps = (said: string): boolean => invented(spoken, [said]) === undefined && [NO_WAY_BACK, WEIGHS].every((one) => { const has = one.exec(spoken)?.[0]; return has === undefined || said.toLowerCase().includes(has.trim().toLowerCase()) })
-  const both = (options.length === 2 ? bothSaid(options, its) : undefined) ?? optionsSaid(options, its), before = spoken.slice(0, spoken.lastIndexOf(put)), about = topic ? `${topic}: ` : ''
-  return [...(isAsked ? [asks, `${about}${asks}`] : []), `${about}${both}`].map((said) => `${before}${said}`).find((said) => keeps(said) && !unspeakable(said) && [undefined, saysI(before) ? SAYS_I : undefined].includes(stiff(said, { options, theirs, tongue, topic })))
+  // A name keeps its capital: "Redis, or Postgres?"
+  const isName = (word: string): boolean => new RegExp(`[\\p{L}\\p{N},] ${word}(?!\\p{L})`, 'u').test(`${question}\n${wrote ?? ''}`)
+  const both = ((options.length === 2 ? bothSaid(options, its) ?? (isOne ? bothSaid(options.map(ofWhat), its) : undefined) : undefined) ?? optionsSaid(options, its)).replace(/(?<=, (?:or|hay) )(\p{L})(\p{L}*)/u, (word, first: string, rest: string) => { const name = first.toUpperCase() + rest; return isName(name) ? name : isOne ? inSentence(word) : word }), about = topic ? `${topic}: ` : ''
+  return [...(isAsked ? [asks, `${about}${asks}`] : []), ...(isOne && before.trim() ? [both] : []), `${about}${both}`].map((said) => `${before}${said}`).find((said) => keeps(said) && !unspeakable(said) && [undefined, saysI(before) ? SAYS_I : undefined].includes(stiff(said, { options, theirs, tongue, topic })))
 }
 
 const ITEM = /^\s*(?:[-*•–]|\(?(?:\d|[a-d])[.)])\s+(?=\S)/i
@@ -235,6 +245,16 @@ async function answeredBefore({ agent, message }: Seen, { reader, decisions, now
   return asked && asks && !hasWorked && repeats(asked.text, asks.text) ? last : undefined
 }
 
+/** The one that waits already where [message] asks that very thing once more. The looks at the two run side by side, each with words of its own for it, so
+ *  the messages are compared: written twice within three seconds it had two rows (2026-12-31). */
+async function twin({ agent, message }: Seen, { reader, decisions }: Desk): Promise<{ d: Decision; n: number } | undefined> {
+  for (const d of decisions.all()) {
+    const n = d.agent === agent.id ? d.message : d.also?.find((side) => side.agent === agent.id)?.message
+    if (n !== undefined && n !== message && isOpen(d) && !isIdea(d) && !d.isAtKeyboard && await asksOnceMore(reader, agent.id, n, message)) return { d, n }
+  }
+  return undefined
+}
+
 const lines = new WeakMap<Decisions, Promise<unknown>>()
 /** One opens at a time: between the look at what is open and the opening there is time for another, and one question stood
  *  there twice (2026-12-29). */
@@ -256,9 +276,12 @@ async function openIt(seen: Seen, desk: Desk): Promise<Brought> {
   if (before) {
     return { code: [`Not opened: the person answered this in ${before.id}, "${flat(before.words || before.options[before.call ?? -1] || 'at the keyboard', 200)}", and ${name} asks the same again without having done anything since. If it still stands so in half an hour, it is looked at again.`] }
   }
+  const shown = await shownIn(reader, agent, message), screen = shown?.options
+  // What stands on its screen takes an answer of its own.
+  const same = shown ? undefined : await twin(seen, desk)
+  if (same) return { code: [`Not opened: ${name} asks in #${message} the same as #${same.n}, which waits as ${same.d.id}.`] }
   const despite = new Set<string>(), beside = new Set<string>()
   const read = seen.upTo?.n ?? message
-  const shown = await shownIn(reader, agent, message), screen = shown?.options
   // Its message is read once more only where a look has two ways and no "or" between them, or one has more of them than another.
   const hasWays = (a: Answer): boolean => a.bring && a.options.length > 1 && !a.options.some((option) => YES_OR_NO.test(option))
   const namesOne = (a: Answer): boolean => hasWays(a) && !namesTwoWays(a.spoken) && !namesTwoWays(a.question), isUneven = new Set(seen.answers.filter(hasWays).map((a) => a.options.length)).size > 1

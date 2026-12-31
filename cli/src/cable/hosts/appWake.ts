@@ -188,7 +188,7 @@ export class AppWake {
         cancel()
         deps.queue.send(target.threadId, text, true, deps.codexHome).then((result) => {
           switch (result.outcome) {
-            case 'queued': return end('sent', { ok: true }, `sent · ${Math.round(deps.monotonic() - opened)} ms`)
+            case 'queued': return end('sent', { ok: true, late: true }, `sent · ${Math.round(deps.monotonic() - opened)} ms`)
             case 'busy': return fail('pending', `${target.name} has not taken your last words yet.`)
             // It may be queued: never retried.
             case 'timeout': return lose('queue timeout', `${target.name} did not answer.`)

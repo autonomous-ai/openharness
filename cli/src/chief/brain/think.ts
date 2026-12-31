@@ -30,7 +30,7 @@ import { openPassing } from './passing.js'
 import { failureOf, untilFree, whenHeld } from './reason.js'
 import { SessionFailed, type Session } from './session.js'
 import { checkText, hadToCheck, openMemory, readCover, type Cover } from './unseen.js'
-import { plain, tongueOf, type Tongue } from './heard.js'
+import { languageOf, plain, tongueOf, type Tongue } from './heard.js'
 import { theirTongue } from './sound.js'
 import { asks, asksNoMore, deadline, namedTime, PART, plan, readStill, settledItself, stillText, writtenSince } from './still.js'
 import { leaveSaid } from './speech.js'
@@ -211,6 +211,8 @@ interface Looked {
   stop: AbortController
   /** Gives its place among those that are read back. */
   free?: () => void
+  /** Whether code finds a question in its message, once that is read. */
+  isAsk?: boolean
   /** The looks, and what came of them. */
   done: Promise<void>
   /** How often it was taken anew. */
@@ -611,11 +613,13 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
   const isAhead = (l: Looked): boolean => l.why !== 'again' && isFirst(l.agent)
   /** Who is next: an agent the person waits for, then whose looks began already, then the newest, and of one agent what it asked first; a second look after all others. */
   const placeOf = ({ l }: { l: Looked }): number[] => [Number(l.why === 'again'), -Number(isAhead(l)), -Math.min(1, l.answers.length), -Date.parse((reader.agent(l.agent.id) ?? l.agent).at), l.message]
+  const textOf = (l: Looked): string => news.get(l.agent.id)?.messages.find((m) => m.n === l.message)?.text ?? ''
+  const isAsk = (l: Looked): boolean => l.why === 'asks' || l.agent.state === 'asking' || (l.isAsk ?? (textOf(l) !== '' && (l.isAsk = asks(textOf(l)))))
   const nextInLine = (): void => {
     for (;;) {
       // The last place is kept for an agent the person waits for: four others may take minutes.
-      // And of one agent one at a time: what it writes meanwhile is read with the next.
-      const able = [...line].filter(({ l }) => reading.size < READ_AT_ONCE - Number(!isAhead(l)) && ![...reading].some((one) => one.agent.id === l.agent.id && one.why !== 'again'))
+      // And of one agent one at a time: what it writes meanwhile is read with the next. A question does not wait for a report.
+      const able = [...line].filter(({ l }) => reading.size < READ_AT_ONCE - Number(!isAhead(l)) && ![...reading].some((one) => one.agent.id === l.agent.id && one.why !== 'again' && (isAsk(one) || !isAsk(l))))
       if (!able.length) return
       const next = able.reduce((a, b) => { const [x, y] = [placeOf(a), placeOf(b)]; return (x.map((n, i) => n - y[i]!).find((n) => n) ?? 0) <= 0 ? a : b })
       line.delete(next)
@@ -629,11 +633,12 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     const mine = { l, go: done }
     signal.addEventListener('abort', () => { line.delete(mine); done() }, { once: true })
     line.add(mine)
+    // Known now, while its text is at hand: that goes as more is written.
+    isAsk(l)
     // Of one agent only its newest words and three others wait to be read at all, however fast it writes: those that ask something, then the newest.
     const its = [...line].map((one) => one.l).filter((one) => one.agent.id === l.agent.id && one.why !== 'again' && !one.open && !one.step && !one.anew).sort((a, b) => b.message - a.message)
-    const last = its.find((one) => one.why === 'stopped'), textOf = (one: Looked) => news.get(l.agent.id)?.messages.find((m) => m.n === one.message)?.text ?? ''
-    const isAsk = (one: Looked) => Number(one.why === 'asks' || asks(textOf(one)))
-    for (const old of its.filter((one) => one !== last).sort((a, b) => isAsk(b) - isAsk(a)).slice(ASKED_MOST)) {
+    const last = its.find((one) => one.why === 'stopped')
+    for (const old of its.filter((one) => one !== last).sort((a, b) => Number(isAsk(b)) - Number(isAsk(a))).slice(ASKED_MOST)) {
       trace({ kind: 'look', title: `${nameOf(l.agent)} asks more than Chief reads: ${gist(textOf(old)) || `#${old.message}`}`, agent: l.agent.id, ...from(old.cause), code: [`${ASKED_MOST} newer ones of it wait to be looked at, so this one is not.`] })
       drop(old)
     }
@@ -758,6 +763,8 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       // two that land first tell; for any other a third only where two differ, which is a fifth of the load.
       const most = !isStart || l.open ? LOOKS : why === 'again' ? 1 : isWaitedFor ? LOOKS : AGREE
       const { failed, runs } = await ask.look(text, {
+        // One that works for another agent may never have had a word of the person's: then the message's own.
+        tongue: l.tongue ?? languageOf(l.about?.text ?? ''),
         first: isWaitedFor && why !== 'again', last: why === 'again', only: NUMBERS.filter((n) => !l.numbers.includes(n)).slice(0, most), tries, signal: AbortSignal.any([signal, enough.signal]), words: (run) => trace.words?.(l.step!, run),
         onAnswer(answer, number) {
           if (isSettled(l)) return
