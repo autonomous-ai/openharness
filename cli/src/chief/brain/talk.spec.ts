@@ -33,8 +33,8 @@ const RAW = 'just as it is: '
 /** That it looks something up, as they hear it. */
 const LOOKS = MOMENTS.en.asked.map((one) => one.replace(/^\[\w+\] /, ''))
 /** That an agent took it, in one of the ways there are to say so. */
-const WENT = /^(?:Sent to [^!]+!|Done, it is with [^.]+\.|It is with [^.]+ now\.)$/, WENT_VI = /^(?:Gửi cho [^!]+ rồi nhé!|[^.!?]+ nhận được rồi\.|[^.!?]+ có rồi nhé\.)$/
-const wentTo = (who: string): RegExp => new RegExp(`^(?:Sent to ${who}!|Done, it is with ${who}\\.|It is with ${who} now\\.|Gửi cho ${who} rồi nhé!|${who} nhận được rồi\\.|${who} có rồi nhé\\.)$`)
+const WENT = /^(?:Sent to [^!]+!|Done, it is with [^.]+\.|It is with [^.]+ now\.|[^.?!]+, sent to [^.]+\.)$/, WENT_VI = /^(?:Gửi cho [^!]+ rồi nhé!|[^.!?]+ nhận được rồi\.|[^.!?]+ có rồi nhé\.|[^.!?]+, gửi cho [^.]+ rồi\.)$/
+const wentTo = (who: string): RegExp => new RegExp(`^(?:Sent to ${who}!|Done, it is with ${who}\\.|It is with ${who} now\\.|[^.?!]+, sent to ${who}\\.|Gửi cho ${who} rồi nhé!|${who} nhận được rồi\\.|${who} có rồi nhé\\.)$`)
 const session: Session = {
   between: () => { betweens++ },
   ask: async (...given) => await obeys(() => talk, delivery, () => reader.agents(), async (text, options = {}) => {

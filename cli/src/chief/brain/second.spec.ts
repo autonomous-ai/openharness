@@ -213,7 +213,7 @@ describe('an answer', () => {
     const whole = await say(words)
     expect(whole).toMatch(/should I ask Docs to .+\?$/i)
     expect(sent()).toEqual([])
-    expect(await say('Yes.')).toMatch(/Sent|on its way/)
+    expect(await say('Yes.')).toMatch(/[Ss]ent|on its way/)
     expect(sent().map((one) => one.split('\n')[0])).toEqual([goes])
     expect(decisions.get(d.id)!.how).toBe('said')
   })

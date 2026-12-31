@@ -6,7 +6,7 @@ import type { ChiefState, Decision, Over, Reader } from '../types.js'
 import { FEELINGS } from './feeling.js'
 import { blockedSaid } from '../blocked.js'
 import { AWAY, SHORT } from '../standby.js'
-import { buildersWords, content, plain, tongueOf, wrongTongue, type Tongue } from './heard.js'
+import { afterYes, buildersWords, content, isYesOrNo, plain, tongueOf, WITH_LIMIT, wrongTongue, type Tongue } from './heard.js'
 import { MASK, redact } from '../listen/redact.js'
 import { DOES_VI } from './words.js'
 import { withoutOffers } from './offerMark.js'
@@ -176,6 +176,19 @@ const some = (names: string[], and: string, others: (n: number) => string): stri
 const WENT_TO: Record<Tongue, Array<(who: string) => string>> = {
   en: [(who) => `Sent to ${who}!`, (who) => `Done, it is with ${who}.`, (who) => `It is with ${who} now.`],
   vi: [(who) => `Gửi cho ${who} rồi nhé!`, (who) => `${who} nhận được rồi.`, (who) => `${who} có rồi nhé.`],
+}
+/** What of an answer is said is no more than so many words: the rest of a long one is on the screen. */
+const ANSWER_WORDS = 6
+/** Of whoever says it, or of what only they see: out of Chief's mouth it is another thing. */
+const OF_THEIRS = /(?:^| )(?:i|we|(?<!the )us|me|my|mine|our|ours|let s|tôi|mình|tụi mình|anh|chị|em|con)(?= |$)|^(?:here|there|wait|hold on|this|that|these|those|send|sent|but|not (?:now|yet|today|tonight)|đây|đó|khoan|chờ|đợi|gửi|nhưng)(?= |$)/u
+/** The answer that went, with what and to whom: "Navy, sent to Shop." Undefined where its words say nothing by themselves, as a bare yes, or another thing once they are cut:
+ *  "Publish all of it" is none of "Publish all of it but the prices". */
+export function answerSaid(went: string, to: string[], tongue: Tongue): string | undefined {
+  const isVi = tongue === 'vi', who = some([...new Set(to)], isVi ? 'và' : 'and', (n) => `${n} ${isVi ? 'agent khác' : 'others'}`)
+  const all = bareOption(sayable(went, 1_000)), first = all.split(/[,;:.!?…] | [–—-] | \(| (?:and|then|và|rồi) /u)[0]!.split(' ')
+  const said = all.split(' ').length <= ANSWER_WORDS ? all : first.slice(0, ANSWER_WORDS).join(' ').replace(first.length > ANSWER_WORDS ? /(?<= .*) (?:of|on|in|at|to|for|with|by|from|của|cho|với|ở|vào)(?: (?!(?:of|on|in|at|to|for|with|by|from|của|cho|với|ở|vào)(?: |$))\S+)*$/u : /$/u, ''), rest = all.slice(said.length)
+  if (!said || /[?"“”‘]/u.test(went) || isYesOrNo(said) || afterYes(said) !== said || OF_THEIRS.test(plain(said)) || tongueOf(said, tongue) !== tongue || WITH_LIMIT.test(plain(rest)) || redact(went) !== went) return undefined
+  return isVi ? `${said}, gửi cho ${who} rồi.` : `${said}, sent to ${who}.`
 }
 /** What was asked for in [words] did not go, and nobody knows what else to do with it. It says whose words it means: "That is not sent yet", behind an order
  *  that had just gone, was heard of that one, and who says it again sends it twice. */

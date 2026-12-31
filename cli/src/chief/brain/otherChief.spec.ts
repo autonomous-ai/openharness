@@ -108,7 +108,7 @@ describe('what another Chief says beside this one', () => {
     const from = devices.sends.length
     for (const words of ["Sorry. I couldn't answer that. Could you ask me again?", "Sorry, I'm going to be slower just now."]) expect(await heard(words)).toBe('')
     expect([asks, devices.sends.length - from, decisions.get(beta.id)?.call]).toEqual([0, 0, undefined])
-    expect(await heard('Yes, open it.')).toContain('Sent')
+    expect(await heard('Yes, open it.')).toContain('Open it, sent to Site.')
   })
   it('and what it goes on to say in words of its own is for the model to tell', async () => {
     await puts()
