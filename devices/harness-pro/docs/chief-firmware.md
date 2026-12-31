@@ -15,7 +15,8 @@ on any other.
 - `app/pro_app.c`: the app under one recursive lock. `settle()` queues what is to be done, `leave()` does it after the lock. Chief's clips
   (`pro_app_chief_say`, `_audio`, `_played`), the microphone, the tick, the times at the top (`CHIEF_PAUSE_MS` 1050, `CHIEF_ASKED_MS` 10000 ...).
 - `audio/pro_recorder.c`: the capture task, and the microphone's one reader. While nobody records it listens to the room ten times a second (`room_hears`), for one
-  thing: whether people talk near the Pro (`voice_room_t` in `voice_buffer.c`: on after 1.5 s of voice, off after ten seconds without). A yes or no goes out
+  thing: whether people talk near the Pro (`voice_room_t` in `voice_buffer.c`: on after about a second of a voice whose pitch moves, off after ten
+  seconds without; a machine's stands, and one that starts was taken for people until 0.1.6494. A hum that was nobody is a line `room:` of numbers in the Pro's log). A yes or no goes out
   (`chief.control voices`, from the tick), nothing else, and no sound is kept. A recording wakes the task at once. Nothing is heard during a clip or a chime.
 - `pod/pod_model.h`, `struct pod_chief`: all that a talk knows, each field with why. `pod/decisions.c`: the rows. `pod/home/ph_light.c`: the light.
 - LIVE: `pod/home/ph_overview.c` says what a key shows and how it changes, `pod/pod_key.c` lays it into the picture. The keys are pictures

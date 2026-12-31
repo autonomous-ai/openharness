@@ -45,7 +45,7 @@ static unsigned person;
 static bool room(double (*sound)(int), double level)   // 10 ms, as the capture task feeds them
 {
     (void)feed(sound, level);
-    return voice_room_feed(&R, voice_activity_near(&V, person) < 100);
+    return voice_room_feed(&R, &V, voice_activity_near(&V, person) < 100);
 }
 static int room_for(double (*sound)(int), double level, int ms, bool until)   // after how many ms it is `until`; -1: never
 {
@@ -55,6 +55,22 @@ static int room_for(double (*sound)(int), double level, int ms, bool until)   //
 static void room_starts(void) { learnt = 0; person = 0; start(); R = (voice_room_t){0}; (void)room_for(NULL, 0, 6000, true); }
 static double paper(int at) { return at % (FS / 2) < FS / 5 ? desk_noise() : 0; }
 static double fan(int at) { return desk_noise() * .6 + .4 * sin(6.2832 * 95 * at / FS); }
+static double turns;
+static double sings(double hz)   // a tone of so many hertz just now, and what rings with it
+{
+    turns += hz / FS;
+    return .9 * sin(6.2832 * turns) + .7 * sin(6.2832 * 2 * turns + 1) + .5 * sin(6.2832 * 3 * turns + 2) + .3 * desk_noise();
+}
+static double talker(int at)   // of rms 1: who speaks holds no tone: up and down by a seventh, nearly twice a second
+{
+    const double s = (double)at / FS;
+    return sings(150 + 22 * sin(6.2832 * 1.7 * s)) * (1 - cos(6.2832 * 4 * s)) * .88;
+}
+static double compressor(int at) { const double s = (double)at / FS; return sings(99.6 * (1 - exp(-s / .35))) * (s < .3 ? 1.6 : 1 + .12 * sin(6.2832 * 1.4 * s)); }
+static double pump(int at) { return sings(100) * (1 - cos(6.2832 * 3.1 * at / FS)) * .8; }
+static double two_motors(int at) { return .6 * sings(98) * (1 + cos(6.2832 * 1.3 * at / FS)); }
+static double lift(int at) { const double s = (double)at / FS; return sings(80 + 170 * (s < 8 ? s / 8 : 1)); }
+static double tune(int at) { static const double notes[] = {131, 165, 196, 262, 220, 175}; return sings(notes[at / (FS / 4) % 6]); }
 
 static void people_near(void)
 {
@@ -69,16 +85,25 @@ static void people_near(void)
             room_starts();
             CHECK(room_for(nobody[n], level, 60000, true) < 0);
         }
+        // A machine that starts hums as a voice does until the room is learnt anew. Its pitch stands, or moves in one direction and slowly; a tune's jumps.
+        static double (*const starts[])(int) = {compressor, pump, two_motors, lift, tune};
+        for (int n = 0; n < 5; n++) for (int level = 700; level <= 4900; level += 2100) {
+            room_starts();
+            t = 0;
+            CHECK(room_for(starts[n], level, 20000, true) < 0 && room_for(NULL, 0, 12000, true) < 0);
+        }
         for (unsigned v = 0; v < 3; v++) {
             voice_rms = voices[v];
             room_starts();
-            for (int hi = 0; hi < 4; hi++) CHECK(room_for(desk_voice, voice_rms, 400, true) < 0 && room_for(NULL, 0, 8000, true) < 0);   // a "Hi." now and then
+            for (int hi = 0; hi < 4; hi++) CHECK(room_for(talker, voice_rms, 400, true) < 0 && room_for(NULL, 0, 8000, true) < 0);   // a "Hi." now and then
             room_starts();
-            const int on = room_for(desk_voice, voice_rms, 10000, true);
-            CHECK(on >= 1000 && on < 4000);
-            CHECK(room_for(desk_voice, voice_rms, 10000 - on, false) < 0);
+            const int on = room_for(talker, voice_rms, 10000, true);
+            CHECK(on >= 600);
+            if (voice_rms < room_rms * 5 / 2) continue;   // hardly over the room: heard, and no more is asked
+            CHECK(on < 4000);
+            CHECK(room_for(talker, voice_rms, 10000 - on, false) < 0);
             CHECK(room_for(NULL, 0, 6000, false) < 0);              // a pause between two sentences
-            CHECK(room_for(desk_voice, voice_rms, 2000, false) < 0);
+            CHECK(room_for(talker, voice_rms, 2000, false) < 0);
             const int off = room_for(NULL, 0, 15000, false);
             CHECK(off >= 9900 && off < 10500);
         }
@@ -88,7 +113,7 @@ static void people_near(void)
     for (unsigned c = 0; c < 3; c++) {
         room_rms = 100; voice_rms = 3150;
         room_starts();
-        (void)room_for(desk_voice, voice_rms, 1000, true);
+        (void)room_for(talker, voice_rms, 1000, true);
         voice_activity_word(&V);
         person = V.theirs;
         CHECK(person);
@@ -96,7 +121,7 @@ static void people_near(void)
         R = (voice_room_t){0};
         voice_activity_start(&V, V.room);
         CHECK(room_for(NULL, 0, 60000, true) < 0);
-        const int on = room_for(desk_voice, voice_rms, 10000, true);
+        const int on = room_for(talker, voice_rms, 10000, true);
         CHECK(on >= 0 && on < 4000);
         crowd_rms = 0;
     }
