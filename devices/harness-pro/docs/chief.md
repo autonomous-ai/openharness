@@ -859,6 +859,8 @@ Chief to devices:
   code does after the first, among other projects too. What a sentence hangs on ("if the test passes") is never cut off. One that names a
   day or a time that has passed is over, and lines that are written again on another day are asked for anew. And with more said than the
   page has room for, the projects that moved longest ago lose it first, so that Think can always write.
+  In two languages a sentence is one: each is held to the other by the same one word, and where one of them falls, or only one
+  language has it, both do. Where nothing came of both twice, the language they speak is said alone.
 - **What the person tells Chief** (`brain/toldChief.ts`). Once a talk is over (its end, two minutes with nothing new, or found as
   Chief begins), Think reads what they said in it, from this computer's own lines of `talk.jsonl` by a mark: a restart loses nothing
   and tells nothing twice, and two computers never tell one line. Only what Chief took as theirs: what was the room's, and words it
