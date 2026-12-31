@@ -184,9 +184,9 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    be sent now (`brain/effect.ts`): it can stop it and send nothing, and with no answer within 2 s it is read back. One slower than 0.7 s is asked for once more, and an
    order whose every word shows that it can be undone ("skip them", "use the short title") waits for none (`isUndone`). Where the model
    calls an order while it is not known yet that they were through, both questions, what the agent needs of the rest (`brain/needed.ts`), whether the message is what they want now
-   (`brain/fits.ts`) and whether it is open whom they mean (`brain/which.ts`) are asked at once, for four orders at
+   (`brain/fits.ts`), whether they want it sent now (`brain/settled.ts`) and whether it is open whom they mean (`brain/which.ts`) are asked at once, for four orders at
    most, while the microphone is still open: the first word came 0.6 s later while they stood in a row behind it (2026-12-31). Nothing goes by that answer before they were through. It
-   counts once, for the same agents, message and words, and one that failed or was late is asked again (`Delivery.ahead`). What is too long to follow by ear does not go: they are asked to say it shorter.
+   counts once, for the same agents, message and words, and one of the first two that failed or was late is asked again (`Delivery.ahead`). What is too long to follow by ear does not go: they are asked to say it shorter.
    Access is asked for since it makes something public, and less protection since it loses what was protected. No other kind is asked twice: everything else just goes.
 20. **A plain yes counts wherever they are**, whoever else is about. It needs no agent's name: a rule that asked for it left 45 of 319 sentences of theirs in silence in
    six made-up office days, and sent 3 of their answers (2026-12-31). Whose words they are the judge tells ("For whom the words are" below). Its price is known: a colleague's
@@ -287,7 +287,7 @@ said; one more puts it to rest.
   where it is the first behind a tap and answers no question of his (`toldAt`, `brain/talk/early.ts`): both came only behind the five seconds, 1 to 2 s more. What is whole and wants something is over 1.95 s after their last sound, and later the more they have said: 35 ms for each word beyond the
   sixth, so 2.44 s behind 20 words and 3.4 s behind 48 and more. A plain yes, no or option to Chief's question is over after 1.05 s, and a tap ends it at once. Of 420 places in long
   dictations where somebody went on behind a whole sentence this lets go at 38 % within 1.5 s, where it was 74 % before (2026-12-31).
-- And the microphone stays open until Chief has what comes next, for 3 s at most, or for that longer breath: his first sentence, a tool he calls, or code that has the answer (`ready`). He thinks from the
+- And the microphone stays open until Chief has what comes next, for 3 s at most, or for that longer breath: his first sentence, a tool he calls, or code that has the answer (`ready`). What code will say itself, as how long they have, who moved a deadline, what an agent was told, or that the one that asks is not told yet, is known at the pause (`likely`, `brain/talk/byCode.ts`): no model is waited for, and its voice is made then. He thinks from the
   pause on, about orders too; nothing is sent or done before it is known that this was all, and a word more drops it: all of it is one turn. What else the answer needs is asked
   there as well: whether a question answers what stands before them, and the model wherever code finds that it has no answer of its own ("What did I decide about the sign?"
   with nothing decided on it, "How far is Shop?", an order for another agent with a decision before them). Asked only behind the microphone, that was up to 2.2 s of silence after it, 0.5 in the
