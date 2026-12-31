@@ -71,6 +71,8 @@ const BEGUN_MS = 300
 const FARTHER_DB = 6
 /** Of a note in which somebody spoke for so long and no word was made out they hear so. */
 const SPOKE_MS = 1_500
+/** So many notes wait for Chief's process, where it starts again: a person records none that fast. */
+const NOTES_MOST = 20
 /** So often a Pro that hears nobody is told to go on listening: it shuts its microphone about half a second after the last time. One that hears somebody does so after
  *  four seconds. */
 const HOLD_MS = 250
@@ -342,8 +344,18 @@ export class ChiefDesk {
     for (const pro of this.pros) pro.leaves()
   }
 
+  /** The notes that were over while Chief's process was not there: they wait for it, each with when it ended. */
+  private readonly notes: Array<{ note: { id: string; text: string; to: string; loud?: number }; endedAt: number }> = []
+  /** What they said to an agent. */
+  noted(note: ChiefDesk['notes'][number]['note'], endedAt: number): void {
+    if (this.tell({ heard: { ...note, ms: Math.round(performance.now() - endedAt) } })) return
+    this.notes.push({ note, endedAt })
+    if (this.notes.length > NOTES_MOST) this.notes.shift()
+  }
+
   /** Chief's process is there, for the first time or again: the light may be touched. */
   came(): void {
+    for (const { note, endedAt } of this.notes.splice(0)) this.noted(note, endedAt)
     if (this.outSince !== undefined) this.tell({ out: this.outSince })
     else for (const pro of this.pros) { pro.awaits(); void pro.ready() }
   }
@@ -1159,7 +1171,7 @@ export class ChiefPro {
     if (text ? isByTime && !isTheirs && isFar : isFar || !isHeard || spokenMs < SPOKE_MS) return
     if (!isByTime && text) this.loud = loud ?? this.loud
     this.desk.talked(to)
-    this.desk.tell({ heard: { id: randomUUID(), text, ms: Math.round(ms), to, ...loudness(loud) } })
+    this.desk.noted({ id: randomUUID(), text, to, ...loudness(loud) }, performance.now() - ms)
   }
 
   private unwants(): void {

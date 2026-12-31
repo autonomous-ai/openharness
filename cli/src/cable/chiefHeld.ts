@@ -116,10 +116,13 @@ const digested = (words: string): Pick<Held, 'words' | 'size'> => { const text =
 
 /** Whether [ask], a prompt as the search index keeps it, holds those words from the start of a line on: words sent one after
  *  the other, or left in its box and typed on, are one prompt there. */
-function holds({ words, size }: Held, ask: string): boolean {
+function holds({ words, size }: Pick<Held, 'words' | 'size'>, ask: string): boolean {
   const lines = ask.split('\n')
   return lines.slice(0, LINES).some((_line, i) => digestOf(flatWords(lines.slice(i).join('\n')).slice(0, size)) === words)
 }
+
+/** Whether [ask], as `Seen` has it, holds [words]. */
+export const isAsked = (words: string, ask: string): boolean => holds(digested(words), ask)
 
 const isHeld = (one: unknown): one is Held => {
   const { id, agentId, machine, words, size, at, said } = (one ?? {}) as Record<string, unknown>
