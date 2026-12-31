@@ -49,6 +49,8 @@
 #define CABLE_HELLO_OTA 1
 #endif
 
+#include "pro_cable_room.h"   // its big tables
+
 static const char *TAG = "pro_cable";
 
 // ── session timing ──────────────────────────────────────────────────────────────────────────────────
@@ -538,12 +540,6 @@ static void track_seq(const cJSON *root, bool welcome)
 // It arrives streamed (begin, one `agent` per agent, end) because a frame is capped and a list is not. The Pro
 // holds it in static scratch and hands pro_app the whole roster once, at `agents.end`, unless the list is torn.
 
-typedef struct {
-    char id[ID_MAX], name[CABLE_NAME_MAX], engine[12], machine_id[ID_MAX], machine[CABLE_NAME_MAX], host[16];
-    uint8_t caps_off;
-} agent_store_t;
-static EXT_RAM_BSS_ATTR agent_store_t s_agent_store[POD_AGENTS_MAX];
-static EXT_RAM_BSS_ATTR pro_agent_row_t s_agent_rows[POD_AGENTS_MAX];
 static int  s_agent_count;
 
 // As the round dial's caps_of: no `caps` grants all four; a string grants exactly its letters (s v f a, others nothing).
@@ -600,11 +596,6 @@ static void handle_agents_end(const cJSON *p)
 }
 
 // ── tabs ────────────────────────────────────────────────────────────────────────────────────────────
-
-// 24 x 24 x 48 B = 27 KB: PSRAM, not internal RAM.
-static EXT_RAM_BSS_ATTR cable_swarm_members_t s_swarm_members;
-static cable_swarm_t s_swarm_rows[SWARMS_MAX];
-static cable_tile_t  s_tiles[SWARM_TILES_MAX];
 
 static void read_members(const cJSON *it, int n)
 {
@@ -705,8 +696,6 @@ static void handle_swarms(const cJSON *p)
 
 // ── apps ────────────────────────────────────────────────────────────────────────────────────────────
 
-static cable_app_t s_apps[CABLE_APPS_MAX];
-
 // As the round dial's count_of: a whole number 0..255; absent, negative, NaN or not a number is 0.
 static uint8_t count_of(const cJSON *row, const char *key)
 {
@@ -775,7 +764,6 @@ static void handle_machine_updated(const cJSON *p)
 // ── turns, recaps, questions ────────────────────────────────────────────────────────────────────────
 
 static char s_verb[PRO_VERB_BYTES], s_action[PRO_ACTION_BYTES], s_step[PRO_STEP_BYTES];
-static EXT_RAM_BSS_ATTR char s_text[PRO_RECAP_BYTES], s_recap[PRO_RECAP_BYTES], s_full[PRO_RECAP_BYTES];
 
 // elapsedSeconds is an integer 0..2592000; anything else (absent, fractional, negative, NaN) is -1: keep the model's.
 static int elapsed_of(const cJSON *p)
@@ -951,7 +939,7 @@ static void handle_needs(const cJSON *p)
 {
     const cJSON *items = cJSON_GetObjectItemCaseSensitive(p, "items"), *it = NULL;
     if (!supports(CABLE_FEATURE_NEEDS) || !cJSON_IsArray(items)) return;
-    static EXT_RAM_BSS_ATTR ht_need_t rows[HT_NEEDS_MAX];   // 10.6 KB: too much for a stack, or for internal RAM
+    ht_need_t *const rows = s_room->need_rows;   // 10.6 KB: too much for a stack, or for internal RAM
     // A list of more rows than a frame holds comes in several (#5826): each names its list and its first row's place, and
     // all but the last say `more`. The rows shown stay until the last lands. One of another list, or after a lost one, is
     // left out, and so is all that follows it.
@@ -1046,11 +1034,6 @@ static void tell_supply(int64_t now)
 #endif
 
 // ── the player library ──────────────────────────────────────────────────────────────────────────────
-
-#define LIB_ROWS 12   // the most that a page holds
-typedef struct { char id[ID_MAX], machine_id[ID_MAX], name[96], engine[16], status[16], app[CABLE_APP_ID_MAX]; int32_t age; uint8_t caps_off; } lib_store_t;
-static lib_store_t s_lib_store[LIB_ROWS];
-static pro_library_row_t s_lib_rows[LIB_ROWS];
 
 static bool whole_number(const cJSON *p, const char *key, double min, double max, double *value)
 {
@@ -1280,8 +1263,8 @@ static void handle_chief_ids(const cJSON *p, void (*take)(const char *const ids[
 // One page of DECISIONS. A row without an id or a topic spoils its page, and with it the list: the glass keeps the one it has.
 static void handle_chief_list(const cJSON *p)
 {
-    enum { PAGE = 12 };
-    static EXT_RAM_BSS_ATTR decision_t rows[PAGE];   // the reader's alone
+    enum { PAGE = sizeof s_room->page / sizeof s_room->page[0] };
+    decision_t *const rows = s_room->page;   // the reader's alone
     double total, at;
     if (!whole_number(p, "total", 0, DEC_MAX, &total) || !whole_number(p, "at", 0, DEC_MAX, &at)) { s_bad++; return; }
     const cJSON *items = cJSON_GetObjectItemCaseSensitive(p, "items"), *row;
@@ -1648,5 +1631,18 @@ void pro_cable_start(void)
     xTaskNotifyGive(hello);
     ESP_LOGI(TAG, "cable client started (fw %s, proto %d)", pro_cable_fw_version(), CABLE_PROTO_VERSION);
 }
+
+#ifdef PRO_CABLE_ROOM
+// The round dial's start (pro_cable.h): its own cable session greets, reads the port and hands the frames on.
+size_t pro_cable_room_size(void) { return sizeof *s_both; }
+bool pro_cable_begin(void *room)
+{
+    if (!s_upload_lock) s_upload_lock = xSemaphoreCreateMutex();
+    session_down("a new start");   // nothing of the one before
+    s_both = room;
+    s_last_rx_us = esp_timer_get_time();
+    return s_upload_lock != NULL;
+}
+#endif
 
 bool pro_settings_muted(void) { return config_load_muted(); }
