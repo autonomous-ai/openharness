@@ -342,6 +342,7 @@ export interface WordsDeps {
   changed(machine: string, tookBack?: number[]): void
   /** A Pro is at one of the computers within 7 days, or no longer is: Chief listens here, or ends. */
   turned(isOn: boolean, alone: boolean): void
+  saved?(last: number): void
   /** Reachability can change without any new messages. */
   reach?(machine: string): void
   log(line: string): void
@@ -375,6 +376,7 @@ export class Words {
     this.now = deps.now ?? Date.now
     this.pro = new ProTime({
       folder: deps.folder, self: deps.self, log: deps.log, now: this.now,
+      saved: deps.saved,
       changed: (isOn, here) => {
         if (!isOn) this.rest()
         deps.turned(isOn, isOn && !here)

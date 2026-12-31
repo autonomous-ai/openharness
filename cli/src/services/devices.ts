@@ -174,8 +174,6 @@ import { WindowVisit } from '../cable/windowVisit.js'
 import { MachineListCache } from '../device/machineList.js'
 import { SYSTEM_BOOT_SOURCES } from '../lib/bootId.js'
 import { accountDialHosts, linkedIn, linkedMachines, type AccountMachine } from '../lib/accountDial.js'
-import { writtenLately } from '../lib/writtenLately.js'
-import { ChiefWeek } from './chiefWeek.js'
 import { MachinePeerStore } from '../lib/e2ee/machinePeers.js'
 import { readLinkedPaths } from '../lib/claudeHomes.js'
 import { readLinkedCodexHomes } from '../lib/codexHomes.js'
@@ -2010,18 +2008,16 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       }
     },
     connected: () => part.call('chief', () => {
-      chiefWeek.came()
       chiefSharing.proCame()
       void voiceWatch.look()
       keptVoice.greeted()
       void keptVoice.prepare()
     }),
-    asked: () => chiefWeek.asked(),
+    asked: () => { chiefSharing.proCame(); if (!chief.hasPro) chiefSharing.proWent() },
     left: () => part.call('chief', () => {
       chiefSharing.proWent()
       // Its week counts from now: a Pro plugged in for days was here all that time.
       keptVoice.greeted()
-      chiefWeek.left()
     }),
     here: () => part.call('chief', () => chiefSharing.acted()),
     talking: (is) => part.call('chief', () => chiefSharing.talks(is)),
@@ -2035,6 +2031,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // What Chief remembers, on every computer of the person's.
   const chiefSharing = createChiefSharing({
     dataDir: core.dataDir, self: () => core.machine.id(), machines, linked, log,
+    listen: (isOn, alone) => part.call('chief', () => {
+      if (isOn) chief.run(alone)
+      else chief.rest()
+      holdLane()
+    }),
     ask: (machineId, payload, timeoutMs) => laneAsks(fleet)(machineId, 'notice_post', payload, timeoutMs),
     tell: (line) => chiefLines.tell(line),
     without: (body) => chief.without(body),
@@ -2080,18 +2081,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const chiefHeld = new ChiefHeld({
     file: join(core.dataDir, CHIEF_HELD_FILE), here: () => core.machine.id(),
     look: chiefSeen, tell: (line) => chiefLines.tell(line), log,
-    send: (words, id) => { chiefSending++; return chiefSend(words, id).finally(() => { chiefSending-- }) },
-  })
-  /** Chief rests after seven days with no Pro here, once no sending of its is under way (chiefWeek.ts). */
-  let chiefSending = 0
-  const chiefWeek = new ChiefWeek({
-    lastPro: () => statSync(join(core.dataDir, CHIEF_VOICE_FOLDER), { throwIfNoEntry: false })?.mtimeMs ?? 0,
-    hasPro: () => chief.hasPro,
-    isBusy: () => chiefSending > 0,
-    rest: () => part.call('chief', () => {
-      log('[chief] rests: no Pro here for seven days')
-      chief.rest()
-    }),
+    send: (words, id) => chiefSend(words, id),
   })
   // Words for an agent of this computer, from Chief here or on another of the person's: its code is read at the first of them.
   let answering: Promise<ChiefAnswers> | undefined
@@ -3497,8 +3487,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     needsChanged()
     part.call('chief', () => {
       chiefSharing.resume()
-      // Harness started again with the Pro unplugged: what the agents ask in the night is known in the morning.
-      if (writtenLately(join(core.dataDir, CHIEF_VOICE_FOLDER))) { chief.run(); chiefWeek.started() }
     })
   })
   /** This computer's machine id, which another computer checks against its sealed session's. */
@@ -5847,7 +5835,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         part.call('chief', () => { now = chief.volume(level) })
         return now
       },
-      send: (words) => { chiefSending++; return chiefSend(words).finally(() => { chiefSending-- }) },
+      send: (words) => chiefSend(words),
       wrote: (to) => chiefSharing.wrote(to),
       wordsWritten: () => chiefSharing.wordsWritten(),
       model: (out) => chief.isOut('model', out),
@@ -6645,7 +6633,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       // Its process ends with the devices, which it cannot do anything without.
       part.call('chief', () => {
         chiefSharing.stop()
-        chiefWeek.close()
         chief.stop()
         chiefHeld.stop()
         chiefWaits.stop()

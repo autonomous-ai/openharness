@@ -1,12 +1,15 @@
 /** The devices side of Listen. A local change wakes the existing Words exchange, and each
  *  peer's file is published only once its messages are on disk. */
+import { utimesSync } from 'node:fs'
+import { join } from 'node:path'
+import { atomicWriteFile } from '../lib/secureState.js'
 import { keepOthers } from '../chief/shared/othersFile.js'
 import { openStatesFile, type StatesFile } from '../chief/shared/statesFile.js'
 import { Words, type WordsDeps } from '../chief/shared/words.js'
 import { errorKind } from '../lib/log.js'
 import type { ChiefSharingDeps } from './devicesChief.js'
 
-type Deps = Omit<WordsDeps, 'states' | 'accounts' | 'changed'> & Pick<ChiefSharingDeps, 'machines' | 'tell'>
+type Deps = Omit<WordsDeps, 'states' | 'accounts' | 'changed'> & Pick<ChiefSharingDeps, 'machines' | 'tell' | 'dataDir'>
 
 export function openChiefListen(deps: Deps) {
   let states: StatesFile | undefined
@@ -36,6 +39,13 @@ export function openChiefListen(deps: Deps) {
   }
   const words = new Words({
     ...deps,
+    // The master needs only a wake-up time, never an account, a conversation or a Pro's identity.
+    saved: (last) => {
+      if (!Number.isFinite(last)) return
+      const file = join(deps.dataDir, 'chief-listen'), time = new Date(last)
+      atomicWriteFile(file, '', 'cache')
+      utimesSync(file, time, time)
+    },
     states: () => states?.rows() ?? [],
     accounts: () => states?.accounts() ?? [],
     changed: publish, reach: publish,

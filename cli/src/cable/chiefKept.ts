@@ -11,8 +11,7 @@ import { errorKind } from '../lib/log.js'
 import { atomicWriteFile } from '../lib/secureState.js'
 import { CLIP_MAX_BYTES } from './chiefSpeech.js'
 
-/** Its own time is when a Pro with Chief greeted here last: where that is lately, Chief starts by itself (services/devices.ts, and
- *  harnessd/services.ts `goesOn`). */
+/** The time of the last local greeting, used once on upgrade to the account clock (services/devicesChief.ts). */
 export const CHIEF_VOICE_FOLDER = 'chief-voice'
 /** Behind the sign-in the server chooses the voice, and may choose another before this Harness knows of it. */
 const FRESH_MS = 7 * 86_400_000

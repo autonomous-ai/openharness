@@ -1478,6 +1478,17 @@ describe('Chief at the devices', () => {
     expect(stopped).toHaveBeenCalledOnce()
   })
 
+  it('starts Listen alone from the account clock with no Pro on this computer', async () => {
+    const began = vi.fn(() => ({ stop: vi.fn() }))
+    let first = (): void => {}
+    start({ listen: fakeListener().listen, onFirstView: (run) => { first = run }, chief: { start: began, voice: async () => null, line: daemon(), standby: [] } })
+    const folder = chiefFolder('machine-1', dataDir)!
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(join(folder, 'pro.json'), JSON.stringify({ laptop: new Date().toISOString() }))
+    first()
+    await eventually(() => expect(began).toHaveBeenCalledWith(expect.any(Function), true))
+  })
+
   // Harness started again in the evening with the Pro unplugged: nobody read the agents in the night.
   it.each([['within seven days', 6, 1], ['longer ago', 8, 0], ['never', undefined, 0]] as const)('its process runs with no Pro there where one greeted %s', async (_when, days, starts) => {
     const kept = join(dataDir, 'chief-voice'), began = vi.fn(() => ({ stop: vi.fn() }))
@@ -1490,6 +1501,7 @@ describe('Chief at the devices', () => {
     start({ listen: fakeListener().listen, onFirstView: (run) => { first = run }, chief: { start: began, voice: async () => null, line: daemon(), standby: [] } })
     expect(began).not.toHaveBeenCalled()
     first()
+    if (starts) await eventually(() => expect(began).toHaveBeenCalledOnce())
     expect(began).toHaveBeenCalledTimes(starts)
     // A Pro starts no second one, and says that it is here.
     seen.host.chief!.connect({ mac: 'pro-1', focus: () => {}, send: async () => true, sound: async () => {}, talking: () => undefined, words: () => undefined, speaks: () => false, isNear: () => true, loud: () => undefined, asleep: false, listens: () => {}, over: () => {}, lang: () => 'en', log: () => {} })
@@ -1782,10 +1794,10 @@ describe('Chief at the devices', () => {
 
   it('is started from its own files, and asks this computer the way every tool of it does', async () => {
     const stop = vi.fn()
-    vi.mocked(startChiefProcess).mockResolvedValue({ stop } as never)
+    vi.mocked(startChiefProcess).mockReturnValue({ stop, mode: vi.fn() })
     vi.mocked(openDaemon).mockRejectedValue(new Error('no way there'))
     const { port, tell } = begin({ faults: [] })
-    await eventually(() => expect(startChiefProcess).toHaveBeenCalledWith({ log: expect.any(Function) }))
+    await eventually(() => expect(startChiefProcess).toHaveBeenCalledWith({ log: expect.any(Function), alone: false }))
     expect(await tell('chiefSend', { agentId: 'a9', text: 'Hello?' })).toMatchObject({ ok: false })
     expect(openDaemon).toHaveBeenCalledWith(expect.objectContaining({ dataDir }), 'machine-1', undefined, undefined)
     await port.stop()

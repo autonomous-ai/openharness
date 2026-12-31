@@ -268,7 +268,7 @@ export class ChiefDesk {
     }
   }
 
-  /** No Pro here for seven days (services/chiefWeek.ts): Chief's process stops, and the next Pro starts it. */
+  /** No Pro on any of the person's computers for seven days (chief/shared/proTime.ts). */
   rest(): void {
     if (this.pros.size) return
     this.process?.stop()

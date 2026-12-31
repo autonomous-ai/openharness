@@ -506,10 +506,15 @@ describe('ServiceSupervisor', () => {
     const waits = (is: boolean) => specs(is).filter((spec) => spec.onDemand).map((spec) => spec.name)
     expect(waits(false)).toContain('devices')
     expect(waits(true)).toEqual(waits(false).filter((name) => name !== 'devices'))
-    expect(new Set(asked)).toEqual(new Set(['chief-voice']))
+    expect(new Set(asked)).toEqual(new Set(['chief-voice', 'chief-listen']))
     // It is the same process, whoever starts it.
     const [now] = specs(true).filter((spec) => spec.name === 'devices'), [later] = specs(false).filter((spec) => spec.name === 'devices')
     expect({ ...now, onDemand: true }).toEqual(later)
+  })
+
+  it('wakes the devices for a recent Pro elsewhere without a local voice cache', () => {
+    const [devices] = serviceSpecs({}, SERVICE_HOSTS, (file) => file === 'chief-listen').filter((spec) => spec.name === 'devices')
+    expect(devices.onDemand).toBeUndefined()
   })
 
   it('runs models only once grid is in use or asked for, by a core of protocol 4, and from the start when named', () => {

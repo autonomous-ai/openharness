@@ -32,6 +32,7 @@ export interface ProTimeDeps {
   self(): string
   /** A Pro is there within 7 days somewhere, or no longer is. */
   changed(isOn: boolean, here: boolean): void
+  saved?(last: number): void
   log(line: string): void
   now(): number
 }
@@ -140,6 +141,7 @@ export class ProTime {
     if (!this.folder) return
     try {
       atomicWriteFile(join(this.folder, 'pro.json'), JSON.stringify(Object.fromEntries([...this.times].map(([machine, time]) => [machine, new Date(time).toISOString()]))), 'cache')
+      this.deps.saved?.(Math.max(...this.times.values()))
       this.saved = new Map(this.times)
       this.hasFailed = false
     } catch (error) {

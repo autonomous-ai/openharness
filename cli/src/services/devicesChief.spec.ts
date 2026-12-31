@@ -1,6 +1,6 @@
 // The devices process's part in one Chief on every computer: what it hands the engine and when (the engine's own work is
 // chief/shared/share.spec.ts).
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gunzipSync, gzipSync } from 'node:zlib'
@@ -84,6 +84,14 @@ describe('what they answered in old sessions', () => {
 describe('Listen on the devices side', () => {
   const at = (): string => new Date().toISOString()
   const news = () => ({ v: 1, t: at(), told: 0, pro: { b: at() }, have: { n: 0 } })
+  it('keeps the age of a remote Pro for startup without giving it another week', async () => {
+    const { sharing } = setup({ listen: vi.fn() })
+    const remote = new Date(Date.now() - 5 * 86_400_000)
+    try {
+      await sharing.heard('b', { words: { ...news(), pro: { b: remote.toISOString() } } })
+      expect(Math.abs(statSync(join(dataDir, 'chief-listen')).mtimeMs - remote.getTime())).toBeLessThan(1_000)
+    } finally { sharing.stop() }
+  })
   it('updates the roster even with no words and stops accepting a computer that is no longer linked', async () => {
     const rows = [row('here', { local: true }), row('b'), row('c')]
     const folder = copy(), { sharing, told } = setup({ listen: vi.fn() }, rows)

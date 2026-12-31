@@ -3,7 +3,7 @@
  * read at the first Pro with Chief, at the first word of another computer's Chief, and at the start of a computer that has
  * a copy of what Chief remembers. What comes before the code is there waits for it, in its order.
  */
-import { existsSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Collect, PastPage } from '../chief/decide/collect.js'
 import type { Pages } from '../chief/decide/pages.js'
@@ -15,6 +15,9 @@ import type { WatchDesk } from '../chief/watch/remote.js'
 import type { MachineListCache } from '../device/machineList.js'
 import { linkedMachines } from '../lib/accountDial.js'
 import { errorKind } from '../lib/log.js'
+import { atomicWriteJson, secureStateDirectory } from '../lib/secureState.js'
+import { CHIEF_VOICE_FOLDER } from '../cable/chiefKept.js'
+import { PRO_MS } from '../chief/shared/proTime.js'
 
 /** How long a person who says forget waits for the list of their computers. The one known from before does past that. */
 const LIST_MS = 3_000
@@ -99,6 +102,14 @@ export function createChiefSharing(deps: ChiefSharingDeps): ChiefSharing {
   return {
     resume() {
       const at = folder()
+      // Before the account clock the last local greeting was the voice folder's time. Carry it over once, at its original age.
+      if (at && deps.listen && !existsSync(join(at, 'pro.json'))) {
+        const last = statSync(join(deps.dataDir, CHIEF_VOICE_FOLDER), { throwIfNoEntry: false })?.mtimeMs
+        if (last !== undefined && Date.now() - last < PRO_MS) {
+          secureStateDirectory(at)
+          atomicWriteJson(join(at, 'pro.json'), { [deps.self()]: new Date(last).toISOString() }, 'cache')
+        }
+      }
       if (at && (existsSync(join(at, 'book.json')) || deps.listen && existsSync(join(at, 'pro.json')))) run((share) => {
         share.resume()
         words?.listed()
