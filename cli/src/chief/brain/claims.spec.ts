@@ -101,7 +101,7 @@ describe('what it says went, and did not', () => {
     devices = new FakeDevices()
     for (const name of ['Kho hàng', 'Kite', 'Site']) reader.add(name)
     decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
-    delivery = openDelivery({ reader, decisions, devices, adds: async () => false })
+    delivery = openDelivery({ reader, decisions, devices })
     asked = []
     const goes = readsSent((one) => one.startsWith("I've asked"))
     reads = async (one) => (await goes({ said: '', sentences: [one] })).length > 0

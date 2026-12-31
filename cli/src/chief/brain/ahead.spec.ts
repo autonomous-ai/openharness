@@ -95,7 +95,7 @@ it('counts for no other agent, message or words, and once', async () => {
     delivery.ahead(turn, its)
     await until(() => asked.length === 1)
     lasts = async () => true
-    expect([(await delivery.tell(turn, { ...its, beside: ['Site', 'Docs'], ...other })).ok, went(), asked.length]).toEqual([false, [], 2])
+    expect([(await delivery.tell(turn, { ...its, ...other })).ok, went(), asked.length]).toEqual([false, [], 2])
   }
   const heard = 'Tell Site to use euros', its = order('Site', 'Use euros.', heard)
   asked = []; lasts = async () => undefined

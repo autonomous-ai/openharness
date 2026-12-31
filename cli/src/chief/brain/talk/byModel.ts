@@ -166,10 +166,10 @@ export function openByModel(talk: Talking): ByModel {
         code.push('that ends a whole project, and nobody had put it to them: it is said back first, and nothing is sent')
         void talk.askEnding(turn, order, true)
       }
-      turn.onShaky = ({ agents, message, words, isOfWhom, isNoOrder }) => {
+      turn.onShaky = ({ agents, message, words }) => {
         if (turn.spoken) return
         if (agents.length === 1 && talk.isTwice(turn, agents[0], message)) return false
-        code.push(isOfWhom ? 'they name an agent, and the order was for another: it is read back with the one they named, and nothing is sent' : isNoOrder ? 'nothing shows that it is an order: they are asked first, and nothing is sent' : 'one of these words may have been heard wrong: they are asked first, and nothing is sent')
+        code.push('one of these words may have been heard wrong: they are asked first, and nothing is sent')
         const besides = message.trimEnd().endsWith('?') ? undefined : asksWith()
         void talk.finish(turn, agents.length === 1 ? tellSaid(talk.nameOf(agents[0]), message, talk.tongue) : crowdSaid(agents.length, message, talk.tongue), { ...(agents.length === 1 ? { offer: { agent: agents[0], words: message, ...(besides && { besides }) } } : { crowd: { agents, message, words } }), heardBySession: true })
       }
@@ -196,7 +196,7 @@ export function openByModel(talk: Talking): ByModel {
     let isOwnWish = acting || maybe || isOrder(heard) || wishesForWork(heard) || passesOn(heard)
     const isNamed = mentioned(talk.reader.agents(), heard).some(({ score }) => score >= NAMED)
     // None of their words shows an order, and there may be one all the same: "Otter, no more emojis." Another reader (orders.ts) is asked while the model answers, and waited for
-    // where that called no tool and is about to state something, and where its tool would send: "Got it, no more emojis." was heard of an order that nobody got.
+    // where that called no tool and is about to state something: "Got it, no more emojis." was heard of an order that nobody got.
     let isRead = !talk.orders || acting || maybe || turn.mayBeCall === true || isYesOrNo(heard) || (isQuestion(heard) && !(isNamed && !heard.trimEnd().endsWith('?'))) || isForChief(heard) || !(isStated || isNamed), verdict: boolean | undefined
     const takeFor = (is: boolean | undefined): void => {
       if (isRead) return
@@ -214,7 +214,6 @@ export function openByModel(talk: Talking): ByModel {
       const timer = setTimeout(() => { takeFor(undefined); done() }, ORDER_WAIT_MS)
       void reading!.then(() => { clearTimeout(timer); done() })
     })
-    turn.isOrdered = isRead ? undefined : async () => { await read(); return verdict }
     /** What they told Chief goes to an agent only where they were asked at once: a question about that, to an agent, is none that Chief asks later. */
     const offersAgain = (said: string): boolean => {
       // "Shall I ask Site how the demo pages are?" passes nothing on, and "Does Site know that?" is of theirs.

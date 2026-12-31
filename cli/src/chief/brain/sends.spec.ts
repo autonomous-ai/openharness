@@ -36,7 +36,8 @@ beforeEach(async () => {
   ;[site, docs] = NAMES.map((name) => reader.add(name))
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   notes = await openNotes({ book, log: () => {} })
-  delivery = openDelivery({ reader, decisions, devices })
+  // The reader of what goes takes an order for one, and a name alone for none (fits.ts).
+  delivery = openDelivery({ reader, decisions, devices, fits: async ({ said }) => (/^(?:yes|no|okay|ừ|do that|(?:tell |ask |bảo |con |the )?(?:docs|site|pumps|first)(?: one| agent)?)$/i.test(said) ? 'empty' : 'so') })
   tries = async () => {}
   asked = 0
   claims = 'Tell me more.'
@@ -338,7 +339,7 @@ describe('an order for many', () => {
     tries = async (options) => {
       const calls: Calls = { all: ['Site', 'Docs'].map(() => ({ name: 'tell', input: {} })), whole: Promise.resolve(), begun: 0 }
       options!.onCalls!(calls)
-      for (const name of ['Site', 'Docs']) { calls.begun++; await delivery.tell(talk.turn(), { agents: [name], message: 'Stop until tomorrow.', words, beside: ['Site', 'Docs'] }) }
+      for (const name of ['Site', 'Docs']) { calls.begun++; await delivery.tell(talk.turn(), { agents: [name], message: 'Stop until tomorrow.', words }) }
     }
     expect(await say(words)).toMatch(/Site and Docs/)
   })

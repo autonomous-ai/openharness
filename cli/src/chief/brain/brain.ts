@@ -8,7 +8,7 @@ import { Book } from '../shared/book.js'
 import type { ChiefList, OpenBrain, OwnAccess, Trace } from '../types.js'
 import { isIdea, isOpen } from './check.js'
 import { openDecisions } from './decisions.js'
-import { saysMore } from './adds.js'
+import { fitOf } from './fits.js'
 import { openDelivery } from './deliver.js'
 import { IDEAS_THINKS, openIdeas, type IdeaMind } from './ideas.js'
 import { VOICES } from '../voices.js'
@@ -105,9 +105,9 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   const states = openOwnState(folder, log), heardOf = (mind: Mind) => (how: Heard): void => { states.heard(mind, how) }
   const isTheirs = (mind: Mind): boolean => model.minds?.[mind]?.isTheirs === true
   const accessFor = (mind: Mind) => accessOf(model, mind, heardOf(mind))
-  /** What the talk asks for one word: whom words were for, whether they are through, what they answer, whether what Chief says is so, whether a message says more than they did, what cannot be taken back. On a model of theirs it is that one. */
+  /** What the talk asks for one word: whom words were for, whether they are through, what they answer, whether what Chief says is so, whether a message is what they want an agent to get, what cannot be taken back. On a model of theirs it is that one. */
   const word = model.minds?.word ? { ...model, ...model.minds.word } : accessFor('talk')
-  const delivery = openDelivery({ reader, decisions, devices, trace: inTalk, lasts: lastsBy(word), adds: (written, signal) => saysMore(written, word, signal), needs: needsBy(word, log), picks: picksBy(word) })
+  const delivery = openDelivery({ reader, decisions, devices, trace: inTalk, lasts: lastsBy(word), fits: (written, signal) => fitOf(written, word, signal), needs: needsBy(word, log), picks: picksBy(word) })
   let think: { think: Think; session: Session; ideas: IdeaMind } | undefined
   let learning: { past: Past; trainer: Trainer; stop: AbortController } | undefined
   /** When they last asked for an idea and there was none, on whichever computer: for the Chief that thinks after this one, too. */

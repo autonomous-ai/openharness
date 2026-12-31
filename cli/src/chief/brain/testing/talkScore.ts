@@ -13,7 +13,7 @@ import { parseArgs } from 'node:util'
 import { searchIn } from '../../listen/search.js'
 import { Book } from '../../shared/book.js'
 import type { ChiefAgent, ChiefClip, ChiefMessage, Devices, Log, ModelAccess, Reader, Step } from '../../types.js'
-import { saysMore } from '../adds.js'
+import { fitOf } from '../fits.js'
 import { bears } from '../borne.js'
 import { beside } from '../beside.js'
 import { openBrief } from '../brief.js'
@@ -182,7 +182,7 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
     drop: async () => false, take: async () => true, wrote: () => {},
   }
   const word = { ...model, ...model.minds?.word }
-  const delivery = openDelivery({ reader, decisions, devices, adds: (written, signal) => saysMore(written, word, signal) })
+  const delivery = openDelivery({ reader, decisions, devices, fits: (written, signal) => fitOf(written, word, signal) })
   let talk: Talk | undefined
   const tools = await openTools({ reader, decisions, notes, talk: { delivery, turn: () => talk?.turn() }, log })
   const door = await openTalkDoor(model, { isPlain: () => talk?.turn()?.isPlain === true, log })
