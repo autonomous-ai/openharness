@@ -14,16 +14,19 @@ import { FakeDevices, FakeReader, folder, written } from './testing/fakes.js'
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, falcon: ChiefAgent, says: string, asked: number, delivery: Delivery, order: string | undefined
 /** The model writes its words as they come, and the first sentence is said while the rest is written. */
 let isStreamed: boolean
+/** Nobody can tell whether an order is to go: they are asked. */
+let isHeld: boolean
 beforeEach(async () => {
   vi.useFakeTimers({ now: new Date(2026, 11, 31, 14, 0) })
   const book = new Book(folder())
   reader = new FakeReader(); devices = new FakeDevices(); asked = 0; says = ''; isStreamed = false; order = undefined
   falcon = reader.add('Falcon'); reader.add('Harbor')
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
-  delivery = openDelivery({ reader, decisions, devices })
+  isHeld = false
+  delivery = openDelivery({ reader, decisions, devices, settles: async () => (isHeld ? 'unsure' : 'send') })
   talk = openTalk({
     book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, log: () => {},
-    session: { ask: async (text, options) => { asked++; if (isStreamed) { options?.onText?.(`<say>${says}</say>`, false); await new Promise((done) => setTimeout(done, 400)) } if (order) { const message = order; order = undefined; await delivery.tell(talk.turn(), { agents: [falcon.id], isById: true, message, words: message }) } return { text: written(says, text), tokens: 1 } }, close: async () => {} },
+    session: { ask: async (text, options) => { asked++; if (isStreamed) { options?.onText?.(`<say>${says}</say>`, false); await new Promise((done) => setTimeout(done, 400)) } if (order) { const message = order; order = undefined; await delivery.tell(talk.turn(), { agents: [falcon.id], isById: true, message, words: isHeld ? talk.turn()!.heard : message }) } return { text: written(says, text), tokens: 1 } }, close: async () => {} },
   })
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false })
 })
@@ -376,6 +379,16 @@ describe('a half question goes with what it hangs on', () => {
     // What they hear of it is no longer than it was.
     expect(await say(words)).toMatch(/Asked Falcon: what about a gold edge\.$/)
     expect(sent()).toEqual(['Falcon: About the menu card, folded or flat: what about a gold edge?'])
+  })
+  // "Should I tell Docs to add a gold edge?" "Yes, ask them.": Docs was told to add one, and they had only asked (2027-01-01).
+  it.each(['Ask them.', 'Yes, ask them.'])('and to an offer to tell it to do what they only asked about, it is asked: "%s"', async (words) => {
+    await menu(); says = 'Nobody has said.'; order = 'Add a gold edge to the menu card.'; isHeld = true; expect(await say('And a gold edge too?')).toMatch(/(?:Should|Shall) I tell Falcon.*add a gold edge/i); isHeld = false; expect(sent()).toEqual([])
+    expect(await say(words)).toBe("I'm asking Falcon."); expect(sent()).toEqual(['Falcon: About the menu card, folded or flat: a gold edge too?'])
+    await say('Yes.'); expect(sent()).toHaveLength(1)
+  })
+  it('and a plain yes to that offer is still the yes to it', async () => {
+    await menu(); says = 'Nobody has said.'; order = 'Add a gold edge to the menu card.'; isHeld = true; expect(await say('And a gold edge too?')).toMatch(/(?:Should|Shall) I tell Falcon.*add a gold edge/i); isHeld = false
+    await say('Yes.'); expect(sent()).toEqual(['Falcon: Add a gold edge to the menu card.'])
   })
   it('and where they had asked nothing it is no yes to anything', async () => {
     await menu(); says = 'Which one would you like?'

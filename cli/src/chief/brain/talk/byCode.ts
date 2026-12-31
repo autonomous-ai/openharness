@@ -996,6 +996,9 @@ export function openByCode(talk: Talking): ByCode {
     if (turn.stands.again && !questionsIn(turn.before) && !isYesToUnknown && !isRetry(turn.heard) && !isNoRetry(turn.heard)) turn.stands = { ...turn.stands, again: undefined }
     if (turn.second) turn.heard = yesWithMore(turn.heard, turn.before) ?? turn.heard
     if (turn.second && sendsIt(turn.heard) && !isShaky(turn.heard, turn.unsure)) Object.assign(turn, { whole: undefined, heard: talk.tongue === 'vi' ? 'Ừ.' : 'Yes.' })
+    const justAsked = (): string => { const last = talk.past.findLast((line) => line.heard !== ''); return last && Date.parse(last.t) >= (talk.talking?.at ?? 0) ? questionsIn(bareWords(last.heard)) : '' }
+    // To "Should I tell Docs to add a gold edge?", where they had only asked about one, that is no order to add it: it is asked (2027-01-01).
+    if (turn.stands.offer && turn.stands.offer.agent === turn.asked?.agent && !turn.stands.offer.words.trimEnd().endsWith('?') && asksThem(turn.whole ?? turn.heard) && justAsked()) turn.stands = { ...turn.stands, offer: undefined }
     // "Ask them.", to "Shall I ask Docs?": with two spoken of it was taken for an order to both, and "ask them" went to Docs.
     if (turn.stands.offer && !turn.second && asksThem(turn.heard) && !isShaky(turn.heard, turn.unsure)) Object.assign(turn, { whole: undefined, heard: talk.tongue === 'vi' ? 'Ừ.' : 'Yes.' })
     const itsWords = goesOf(turn)
@@ -1072,7 +1075,7 @@ export function openByCode(talk: Talking): ByCode {
       if (pointed !== undefined) return pointed
       // "Yes, ask them.", and Chief had offered it in words of its own, or not at all: "ask them" went to Docs as the answer (2026-12-31).
       if (asked && !isIdea(asked) && !turn.second && !turn.put && !putsOwn(turn.stands) && !turn.forRoom && !turn.isWhose && !isShaky(heard, turn.unsure) && asksThem(turn.whole ?? heard)) {
-        const { agent } = asked, last = talk.past.findLast((line) => line.heard !== ''), words = last && Date.parse(last.t) >= (talk.talking?.at ?? 0) ? questionsIn(bareWords(last.heard)) : '', name = talk.nameOf(agent)
+        const { agent } = asked, words = justAsked(), name = talk.nameOf(agent)
         if (words && talk.hadQuestion([agent], words).length) return did('they want that asked, and it was already', () => talk.finish(turn, askedSaid([name], talk.tongue), { asks: asked.id }))
         if (words && (await talk.delivery.ask(turn, { agents: [agent], words, isWanted: true })).ok) return did('they want asked what they had just asked: it goes in their own words', () => { turn.told = turn.sent.length; return talk.finish(turn, askingSaid([name], talk.tongue), { asks: asked.id }) })
         if (turn.signal.aborted) return true
