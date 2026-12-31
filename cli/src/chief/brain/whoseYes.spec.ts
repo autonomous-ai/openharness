@@ -187,11 +187,15 @@ describe('a yes is to what Chief said last', () => {
     await offers(); silent = true; await say(heard); silent = false; await say('Yes.')
     expect(went()).toEqual([expect.stringMatching(/^Oven: Bake two trays of rolls/)])
   })
-  it.each(['Tell Mill to cut the paper.', 'Yes, but tell Mill.', 'Yes, and tell Mill to cut the paper.', 'Ừ, nhờ Mill làm.', 'Mill, cut the paper.'])('"%s", and the tool of the model names Oven: nothing goes to it', async (heard) => {
+  it.each(['Tell Mill to cut the paper.', 'Yes, but tell Mill.', 'Ừ, nhờ Mill làm.', 'Mill, cut the paper.'])('"%s", and the tool of the model names Oven: nothing goes to it', async (heard) => {
     model = () => delivery.tell(talk.turn(), { agents: [oven.id], message: 'Cut the paper.', words: talk.turn()!.heard }); await say(heard)
     expect(went().filter((one) => one.startsWith('Oven'))).toEqual([])
     await offers(); model = () => delivery.tell(talk.turn(), { agents: [oven.id], message: 'Bake two trays of rolls.', words: talk.turn()!.heard }); await say(heard)
     expect(went().filter((one) => one.startsWith('Oven'))).toEqual([])
+  })
+  it('"Yes, and tell Mill to cut the paper." is a yes, and an order of its own: Oven gets what was offered, and never what is for Mill', async () => {
+    await offers(); model = () => delivery.tell(talk.turn(), { agents: [oven.id], message: 'Cut the paper.', words: talk.turn()!.heard }); await say('Yes, and tell Mill to cut the paper.')
+    expect(went().filter((one) => one.startsWith('Oven'))).toEqual([expect.stringMatching(/^Oven: Bake two trays of rolls/)])
   })
   it('nor as the answer to what Oven asks', async () => {
     const d = add(CAKE, oven); await read(d); model = () => delivery.decide(talk.turn(), { decision: d.id, option: 'Ginger', words: 'Tell Mill to cut the paper.' }); await say('Tell Mill to cut the paper.')

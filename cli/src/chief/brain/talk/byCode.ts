@@ -103,6 +103,10 @@ const OWN_SENTENCE = /^(?:coming|next|right now|right away|now|at once|for sure|
 const ONLY_WHEN = /^(?!(?:please )?(?:tell|ask|have|send|remind|message|order|let|bảo|nhắn|nhắc|nhờ|gửi|báo) )(?:\S+ ?){1,6}$/u
 /** What comes right behind an answer, and holds it back. */
 const HOLDS_IT = /^(?:(?:oh|and|so|well|um|uh|ờ|à) )*(?:but|though|although|only|except|unless|if|when|once|after|before|wait|hold|hang on|stop|no|not|actually|hm+|sorry|just|first|nhưng|mà|khoan|đợi|chờ|nếu|khi|trước|dừng|đừng|khỏi|thôi)(?= |$)/u
+/** Whether it is right to do it: a yes with that is none yet. */
+const OF_THAT = /^(?:(?:is|are|was|will|would|does|do|can|could|should|did) (?:it|that|this|they|those|these|we|i)|really|right|sure|what if|why)(?= |$)/u
+/** What joins a sentence to the yes before it, and says nothing. */
+const NEXT_TO_YES = /^[\s,;–-]*(?:(?:and|then|also|well|oh|thanks|thank you|và|rồi|xong|với lại|cảm ơn|cám ơn)[\s,]+)*/iu
 /** A yes, and no word that only takes note: "okay, how is Docs?" */
 const PLAIN_YES = /^(?:(?:oh|ah|well|ok|okay) )*(?:yes|yeah|yep|yup|có|ừ|vâng|đồng ý|do it|go ahead|please do)(?: (?:please|do it|go ahead|chief|đi|nhé))*$/u
 /** Whom, or what, instead of what was said back. A reason is none: "no, it is fine as it is". */
@@ -320,10 +324,28 @@ export function openByCode(talk: Talking): ByCode {
     || (asked !== undefined && (wantsTime(then, asked) || letsGo(then, asked) !== undefined)) || (readsAsWish(then) && !isYes(then))
   /** A yes and nothing else, or one of the options in its own words. */
   const isPlainly = (d: Decision, heard: string): boolean => PLAIN_YES.test(plain(heard)) || (optionOf(d.options, heard) ?? optionOf(d.options.map(bareOption), heard)) !== undefined
+  const isSure = (d: Decision, heard: string): boolean => { const choice = understood(d, heard.replace(/(?: (?:đi|nhé|nha|luôn|please|then))+$/iu, '')); return typeof choice === 'object' && choice.sure }
+  /** "Yes move it up": with what they were asked behind it, it is the yes that a bare one is. "Okay" may only take note. */
+  const isSettled = (d: Decision, heard: string): boolean => isPlainly(d, heard) || (PLAIN_YES.test(plain(heard).split(' ')[0]!) && isSure(d, heard))
+  /** Something for another than those of [to] to do, said by itself. */
+  const isToAnother = (then: string, to: readonly string[]): boolean => {
+    const told = whomTold(then, talk.reader.agents()), could = told.length ? undefined : couldDo(then, talk.reader.agents())?.agent
+    // "Yes, tell Docs." gives nothing to do: whose yes that is, is asked.
+    const says = content(then).some((word) => !told.some((id) => content(`tell ask have ${talk.nameOf(id)}`).includes(word)))
+    return (told.length > 0 && says && !told.some((id) => to.includes(id))) || (could !== undefined && !to.includes(could))
+  }
+  /** Where a sentence of its own may begin behind a yes. The recognizer puts a full stop there, a comma or nothing: "Yes thanks how is Garden doing?" had its question answered, and its yes went nowhere (2027-01-01). */
+  const yesAnd = (heard: string): Array<{ first: string; then: string }> => {
+    const behind = afterYes(heard), at = behind === heard ? [] : [heard.length - behind.length], bare = (then: string): string => then.replace(NEXT_TO_YES, '')
+    if (at.length) for (const one of heard.matchAll(/[\s,;–-]+(?:and|then|và|rồi|xong)(?= )/giu)) if (one.index > at[0]!) at.push(one.index)
+    return at.map((from) => ({ first: heard.slice(0, from).replace(/[\s,;–-]+$/u, ''), then: bare(heard.slice(from)) })).filter(({ first, then }) => first && content(then).length > 0 && !agrees_(then.replace(/[?\s]+$/u, '')) && !HOLDS_IT.test(plain(then)) && !/(?:^| )(?:first|trước)$/u.test(plain(then)))
+  }
   // A no may be to what Chief has misheard: "No, what waits?"
   const thenElse = (heard: string, d: Decision): { first: string; then: string } | undefined => {
-    for (const parts of [/^\s*([^.;!?…]+)[.;!…]+\s+(\S[^]*)$/u, /^\s*([^.,;!?…]+),\s+(\S[^]*)$/u]) {
-      const [, first = '', then = ''] = parts.exec(heard) ?? []
+    for (const { first, then } of [...[/^\s*([^.;!?…]+)[.;!…]+\s+(\S[^]*)$/u, /^\s*([^.,;!?…]+),\s+(\S[^]*)$/u].map((parts) => parts.exec(heard) ?? []).map(([, first = '', then = '']) => ({ first, then })), ...yesAnd(heard)]) {
+      // Where the yes is read back first, the model has both: what is for the other goes, and the question comes behind it.
+      const isElses = !isIdea(d) && lastingIn(d, d.yes ?? 0, talk.namesIn(heard)) === undefined && !HOLDS_IT.test(plain(then)) && !/(?:^| )(?:first|trước)$/u.test(plain(then)) && isToAnother(then, [d.agent, ...d.also?.map(({ agent }) => agent) ?? []])
+      if (isElses && !isNo(then) && !stopsShort(then) && isSettled(d, first)) return { first, then }
       if (!first || !then || !isQuestion(then) || turnsYes(heard, then, d) || saysWhen(then) || laterAt(then, talk.now(), LATER_MS) !== undefined || stopsShort(then)) continue
       if (isBusyNow(first) || shortOf(first) === 'later' || laterAt(first, talk.now(), LATER_MS) !== undefined) return { first, then }
       // It is sent with no more ado only where what comes after it is surely for Chief, and of something else. "Yes. What do you need?" is said to
@@ -332,7 +354,7 @@ export function openByCode(talk: Talking): ByCode {
       if (its || !(looks.isNamed || (asksWhatWaits(then) && !/(?:^| )you(?= |$)/u.test(plain(then))) || asksElse(then)) || looks.forRoom || HOLDS_IT.test(plain(then)) || maybeOfIt(then, d) || proposes(plain(then)) || asksView(then) || endingIn(then, talk.namesIn(then))) continue
       // Chief's own idea can wait for what they ask first, whomever that names.
       if (isIdea(d) && isQuestion(then) && !asksElse(then) && !isNo(first)) continue
-      if (isPlainly(d, first)) return { first, then }
+      if (isSettled(d, first)) return { first, then }
     }
     return undefined
   }
@@ -1359,6 +1381,21 @@ export function openByCode(talk: Talking): ByCode {
       if (words === undefined || stands.offer?.decision !== undefined) return did('a yes, and the name of another behind it: nothing is sent, and they are asked the same once more', () => talk.finish(turn, questionsIn(turn.before) || turn.before, { ...stands, ...(turn.put && { put: turn.put }), ...(turn.second && { second: turn.second }), ...(asked && { asks: asked.id }) }))
       return did('their yes is for another than it was asked for: it is read back for that one, and nothing is sent', () => turn.second ? talk.askSecond(turn, { key: keyOf(instead, words), agents: instead, words })
         : instead.length > 1 ? talk.finish(turn, crowdSaid(instead.length, words, talk.tongue), { crowd: { agents: instead, message: words, words: heard } }) : talk.finish(turn, tellSaid(talk.nameOf(instead[0]!), words, talk.tongue), { offer: { agent: instead[0]!, words } }))
+    }
+    // What they had said beside a yes that was read back first comes now.
+    const { rest } = turn.second ?? {}
+    if (rest && turn.rest === undefined && isYesOrNo(heard) && !isShaky(heard, turn.unsure)) {
+      Object.assign(turn, { whole: turn.whole ?? heard, heard: `${heard.replace(/[\s,.!]+$/u, '')}. ${rest.replace(/^\p{Ll}/u, (first) => first.toUpperCase())}`, second: { ...turn.second, rest: undefined } })
+      return await byCode(turn)
+    }
+    // "Yes and how is Garden doing?", to what is before them: the yes is to that, and the rest is a sentence of its own. "Okay, tell Garden to stop." may be that order alone.
+    const isOffered_ = stands.offer !== undefined || stands.crowd !== undefined || turn.put?.how === 'back'
+    const more = isOffered_ && isFor_ && turn.rest === undefined && !turn.isWhose && !isShaky(heard, turn.unsure) ? yesAnd(heard).find(({ first, then }) => agrees_(first) && !isNo(then) && !stopsShort(then) && !BEGINS_ANEW.test(plain(then)) && ((PLAIN_YES.test(plain(first).split(' ')[0]!) && isToAnother(then, isFor_)) || (isQuestion(then) && !whomTold(then, talk.reader.agents()).length && !OF_THAT.test(plain(then)) && !turnsYes(heard, then, asked, turn.before)))) : undefined
+    if (more) {
+      turn.whole ??= heard
+      turn.code.push('a yes to what was said back, and more after it')
+      Object.assign(turn, { heard: more.first, rest: more.then })
+      return await byCode(turn)
     }
     // "Yes, but ask Site to check first" puts a different job before the one read back.
     // The next yes can authorize only that first job.
