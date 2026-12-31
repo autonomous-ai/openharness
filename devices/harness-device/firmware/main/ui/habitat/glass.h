@@ -19,6 +19,7 @@ typedef struct {
     bool locked;     // the last of them was `sleep`
     bool off;        // the person turned the glass off with the button
     bool rest;       // the clock is up, or the card in its place: the panel is dim
+    bool chief;      // Chief's face is up: no clock takes its place, and nothing dims it
     uint32_t news;   // the last something new
     uint32_t lit;    // the last alert, or the moment the link went or came back: counts as a touch
     uint32_t gone;   // when the computer went

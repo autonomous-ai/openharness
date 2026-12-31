@@ -3,4 +3,7 @@
 #include <stdint.h>
 
 enum { POD_LOGO_NSIZES = 3, POD_LOGO_COVER = 72 };   // COVER: every pet-less cover
+#ifndef POD_LOGO_MAX   // a dial that draws no larger ones is built without them
+#define POD_LOGO_MAX 72
+#endif
 extern const uint16_t pod_logo_sizes[POD_LOGO_NSIZES];   // ascending; every engine has one logo per size

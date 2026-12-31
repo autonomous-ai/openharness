@@ -80,6 +80,11 @@ static void cable_link_set_log_framing(bool on) { (void)on; }
 static unsigned disconnects, machines_asked, agents_asked;
 static void ui_set_connected(bool on) { disconnects += !on; }
 static void ui_glass_session(void) {}
+static unsigned chief_welcomes, chief_fresh, chief_unlinks;
+static bool chief_named;
+static unsigned chief_moves;
+static void ui_chief_welcome(bool chief, bool fresh, bool moved) { chief_welcomes++; chief_fresh += fresh; chief_moves += moved; chief_named = chief; }
+static void ui_chief_unlinked(void) { chief_unlinks++; }
 static void ui_set_selected_machine(const char *id) { (void)id; }
 static void last_words_report(void) {}
 static void xSemaphoreTake(int lock, int wait) { (void)lock; (void)wait; }
@@ -132,6 +137,7 @@ static void deliver(void) {
 static void say(const char *json) { assert(strlen(json) < sizeof wire); strcpy(wire, json); deliver(); }
 #define WELCOME_NEEDS "{\"t\":\"welcome\",\"features\":[\"form\",\"needs\"]}"
 #define WELCOME_OLD   "{\"t\":\"welcome\",\"features\":[\"form\"]}"
+#define WELCOME_CHIEF "{\"t\":\"welcome\",\"features\":[\"form\",\"chief\"]}"
 #define WELCOME_TEXT  "{\"t\":\"welcome\",\"features\":[\"form\",\"needs\",\"needsText\"]}"
 
 enum { FIELDS = 13 };
@@ -451,9 +457,25 @@ static void timed(void) {
     say(WELCOME_NEEDS);
     assert(timed_count == n + 2 && !strcmp(timed_last, "session up 75 ms after host") && s_host_at_us == -1);
 }
+// Each welcome says whether there is Chief, and whether a session begins with it; the end of the screen's hold, that nobody is there.
+static void chief(void) {
+    session_down("test"); chief_welcomes = chief_fresh = chief_unlinks = 0;
+    say(WELCOME_OLD); assert(chief_welcomes == 1 && chief_fresh == 1 && !chief_named);
+    say(WELCOME_CHIEF); assert(chief_welcomes == 2 && chief_fresh == 1 && chief_named);
+    link_down("unplug"); assert(!chief_unlinks);
+    say(WELCOME_CHIEF); assert(chief_welcomes == 3 && chief_fresh == 2 && !chief_unlinks);
+    // Another computer before the silence of the last one is over, with an unplug between or none; after that silence it is the first one.
+    assert(!chief_moves);
+    say("{\"t\":\"welcome\",\"machine\":{\"id\":\"another\"},\"features\":[\"chief\"]}"); assert(chief_moves == 1);
+    say("{\"t\":\"welcome\",\"machine\":{\"id\":\"another\"},\"features\":[\"chief\"]}"); assert(chief_moves == 1);
+    link_down("unplug"); say("{\"t\":\"welcome\",\"machine\":{\"id\":\"a third\"},\"features\":[\"chief\"]}"); assert(chief_moves == 2);
+    session_down("test"); assert(chief_unlinks == 1);
+    say(WELCOME_CHIEF); assert(chief_moves == 2);
+    session_down("test");
+}
 int main(void) {
     cJSON_Hooks hooks = {.malloc_fn = allocate, .free_fn = deallocate}; cJSON_InitHooks(&hooks);
-    capability(); text_fields(); other_fields(); lists(); parts(); clarify(); whole_texts(); hold(); timed();
+    capability(); text_fields(); other_fields(); lists(); parts(); clarify(); whole_texts(); hold(); timed(); chief();
     assert(!s_unknown);
     printf("Needs off the wire: each field at and over its limit, one row too many, lists that are none, a list in several frames, every allocation failure, "
            "the capability and the session's end, whole texts, the hold through an unplug, the timed welcome; %u lists and %u results, the fullest %zu B PASS\n", replaces,

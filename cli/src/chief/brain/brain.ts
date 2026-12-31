@@ -29,7 +29,7 @@ import { prompt } from './prompts.js'
 import { pickBeside } from '../decide/recall.js'
 import { openOwn } from '../decide/own.js'
 import { proposes } from '../decide/proposes.js'
-import { holdLooks, isCutOff, LookFailed, reason, untilFree, whenAsked } from './reason.js'
+import { holdLooks, isCutOff, LookFailed, reason, takesKey, untilFree, whenAsked } from './reason.js'
 import { REPORT_TOKENS, SENTENCE_MS } from './report.js'
 import { ASKED_TOKENS, READS_MS } from './askedFor.js'
 import { bareOption } from './speech.js'
@@ -62,7 +62,6 @@ const WROTE_MS = 100
 /** What makes one more pressing than another is time and what its agent does: the list is looked at again after this. */
 const LIST_MS = 30_000
 /** One word is there by then, or this try gave nothing. */
-const PROBE_MS = 10_000
 /** The devices say within ten seconds whether this Chief is the one that thinks. With no word from them it is. */
 const ALONE_MS = 30_000
 
@@ -110,8 +109,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   let wished: number | undefined
   const reach = openReach({
     log, trace, changed: (isOut) => talk?.model(isOut),
-    probe: () => reason({ system: 'Answer in one word.', text: 'Are you there?', access: model, thinking: 0, maxTokens: 8, timeoutMs: PROBE_MS, theirs: true })
-      .then(() => 'took' as const, (error: unknown) => error instanceof LookFailed && error.kind === 'refused' ? 'refused' as const : 'none' as const),
+    probe: () => takesKey(model),
   })
   // A test build says by itself that it runs, once: as soon as it can think. The owner had no other way to know (2026-12-29).
   const saidIn = join(folder, 'version')

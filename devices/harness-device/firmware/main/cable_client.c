@@ -931,11 +931,13 @@ static void session_up(const cJSON *p)
     if (had_needs && !cable_client_supports(CABLE_FEATURE_NEEDS)) ui_needs_forget();
     const char *app = str_of(p, "app");
     const cJSON *machine = p ? cJSON_GetObjectItemCaseSensitive(p, "machine") : NULL;
+    const char *mid = str_of(machine, "id");
+    // Against what the screen shows, before it is overwritten: another computer may greet before the silence of the last one is over.
+    ui_chief_welcome(cable_client_supports(CABLE_FEATURE_CHIEF), !s_session, s_shown && mid && strcmp(mid, s_machine_id) != 0);
     const char *name = str_of(machine, "name");
     snprintf(s_machine_name, sizeof(s_machine_name), "%s", name ? name : "Machine");
     // The CABLED computer's identity, and what `local` is judged against. Proto 1 put the dial's own MAC
     // here, which named nothing anyone could select.
-    const char *mid = str_of(machine, "id");
     if (mid) snprintf(s_machine_id, sizeof(s_machine_id), "%s", mid);
     // Stated in `welcome` so the ✓ is right from the first frame — before any list arrives, which matters
     // after a dial reboot that lands mid-session on a machine that is not this one.
@@ -1023,6 +1025,7 @@ static void session_down(const char *why)
     ui_needs_forget();
     s_machine_name[0] = '\0';
     s_machine_id[0] = '\0';
+    ui_chief_unlinked();
     ui_set_connected(false);
 }
 

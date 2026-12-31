@@ -12,6 +12,7 @@
 #include "needs.h"
 #include "needs_glow.h"
 #include "glass.h"
+#include "faces.h"
 #include "character.h"
 #include "focus.h"
 #include "command_face.h"
@@ -28,10 +29,12 @@
 #include "../../elapsed.h"
 #include "../../dial_clock.h"
 #include "../../fw_update.h"
+#include "chief_face.h"
 #include "esp_attr.h"
 #include "esp_timer.h"
 #include "esp_log.h"
 #include "esp_app_desc.h"
+#include "esp_heap_caps.h"
 #include "esp_random.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -4203,6 +4206,74 @@ void ui_set_connected(bool value)
         view(HOME);
     }
     change();
+    display_unlock();
+}
+static ht_faces_t faces;   // today's face or Chief's (faces.h), under the display lock
+// PSRAM, and only once a computer has Chief: a dial without him has all of it free. Zero, as chief_face_begin wants it.
+static void *chief_room(void) { return heap_caps_calloc(1, chief_face_size(), MALLOC_CAP_SPIRAM); }
+bool habitat_chief_shown(void) { return ht_faces_shown(&faces, s.view == OTA) == HT_FACE_CHIEF; }
+void habitat_chief_let_go(void) { if (!faces.chief && faces.room && chief_face_ended()) heap_caps_free(ht_faces_let_go(&faces)); }
+void habitat_face_touch_cancel(void)
+{
+    ht_faces_touch_cancel(&faces);
+    habitat_touch_cancel();
+    if (faces.chief) chief_face_touch_cancel();
+}
+void habitat_face_touch(bool down, int x, int y, uint32_t now)
+{
+    switch (ht_faces_touch(&faces, s.view == OTA, down)) {
+    case HT_FACE_TODAY:
+        habitat_touch(down, x, y, now);
+        break;
+    case HT_FACE_CHIEF:
+        if (chief_face_touch(down, x, y, now)) habitat_render_notify();
+        break;
+    case HT_FACE_NOBODY:   // the face under this finger went: neither has it, and its lift is no tap
+        habitat_touch_cancel();
+        if (faces.chief) chief_face_touch_cancel();
+        break;
+    }
+}
+void ui_chief_welcome(bool chief, bool fresh, bool moved)
+{
+    display_lock();
+    switch (ht_faces_welcome(&faces, chief, fresh, chief_room)) {
+    case HT_FACES_TO_CHIEF:
+        // Nothing on his face shows a microphone that today's opened.
+        if (s.voice_open || audio_client_active()) dispatch((action_t){.kind = A_VOICE_ABORT});
+        glass_news();
+        glass.chief = true;
+        chief_face_begin(faces.room);
+        chief_face_link(true);
+        habitat_render_notify();
+        ESP_LOGI("habitat", "face: Chief");
+        break;
+    case HT_FACES_TO_TODAY:
+        chief_face_end();
+        glass.chief = false;
+        glass_news();
+        change();
+        ESP_LOGI("habitat", "face: today's");
+        break;
+    case HT_FACES_NO_ROOM:
+        ESP_LOGW("habitat", "face: no PSRAM for Chief's (%u wanted, largest block %u), today's stays",
+                 (unsigned)chief_face_size(), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
+        break;
+    case HT_FACES_STAY:
+        if (!faces.chief) break;
+        if (moved) chief_face_link(false);   // another computer, with no silence between: nothing the last one told is its
+        chief_face_link(true);               // the cable is back
+        break;
+    }
+    display_unlock();
+}
+void ui_chief_unlinked(void)
+{
+    display_lock();
+    if (faces.chief) {
+        chief_face_link(false);
+        habitat_render_notify();
+    }
     display_unlock();
 }
 void ui_glass_session(void)

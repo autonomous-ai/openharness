@@ -17,7 +17,7 @@ static void centered(ht_scene_t *s, int x, int cy, const ht_pro_font_t *font, un
 void ph_chief_sleep(ht_scene_t *s)
 {
     s->background = ht_rgb(NIGHT);
-    centered(s,POD_W/2,POD_W/2-4,&ph_sb_26,STEEL,"Waiting for Mac");
+    centered(s,POD_W/2,POD_W/2-4,&POD_WAITING_FONT,STEEL,"Waiting for Mac");
 }
 
 // What Chief does, as the light shows it. While the microphone is open it listens, in a pause as well: they must see that they may go on.

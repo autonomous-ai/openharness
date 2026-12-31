@@ -7,6 +7,8 @@ static void *key_take(size_t bytes) { return heap_caps_malloc(bytes, MALLOC_CAP_
 static void *key_take(size_t bytes) { return malloc(bytes); }
 #endif
 
+#include "pod/round_light.h"
+
 typedef struct { int x0, x1, y0, y1; } part_t;   // of a run, what lies in the strip
 static part_t part_of(const ht_run_t *r, ht_rect_t clip)
 {
@@ -106,4 +108,25 @@ int pod_key(ht_scene_t *s, int x, int y, pod_key_depth_t depth, unsigned green, 
     lay(s, x, y, depth == POD_KEY_DOWN ? s_art.down : depth == POD_KEY_HALF ? s_art.half : s_art.up, 255);
     lay(s, x, y, depth == POD_KEY_DOWN ? s_art.lit_down : depth == POD_KEY_HALF ? s_art.lit_half : lamp < DIMMED ? s_lamp + lamp * TILE : s_art.lit, green);
     return DOWN[depth];
+}
+
+// ---- a figure -----------------------------------------------------------------------------------------------
+
+// A picture begins with a word for each of its rows: from where to where there is something in it, and where that lies (round_keys.py).
+static const uint32_t *figure_row(const ht_run_t *r, int y, int *from, int *to)
+{
+    const uint32_t *picture = (const uint32_t *)(const void *)r->bitmap.pixels, row = picture[y];
+    *from = (int)(row & 255);
+    *to = (int)(row >> 8 & 255);
+    return picture + (row >> 16) - *from;
+}
+
+// ---- the ring -----------------------------------------------------------------------------------------------
+
+// The two rows of its picture that row y of the run shows. They are worked out here: there is no picture (round_light.c).
+static const uint16_t *light_rows(const ht_run_t *r, int y, int from, int to)
+{
+    static uint16_t rows[2 * 256];   // the render task's alone
+    for (int i = 0; i < 2; i++) round_light_key_row(rows + i * r->bitmap.width, 2 * y + i, 2 * from, 2 * to);
+    return rows;
 }
