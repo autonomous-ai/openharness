@@ -97,6 +97,28 @@ describe('an order for a name that is none here, and sounds like one', () => {
     const some = [...all, reader.add('Dock'), reader.add('Rack')]
     expect(nearIn(some, 'Tell Jorge to wait.')?.agents.map((id) => reader.agent(id)!.name)).toEqual(['Docs', 'Dock'])
   })
+  // "Nói Sóng viết câu ngắn thôi." asked "Nhãn?", and a yes sent it there: "nói Sóng" sounds like it (2026-12-31).
+  describe('a name of theirs that stands there right is read as no other', () => {
+    const team = async (...names: string[]): Promise<ChiefAgent[]> => { await again(4); return names.map((name) => reader.add(name)) }
+    const VERBS = ['viết câu ngắn thôi.', 'làm cho xong đi.', 'xong chưa?', 'nói gì?', 'cần gì?', 'trả lời chưa?']
+    it.each(['Sóng', 'Bống', 'Thông', 'Mai', 'sóng'].flatMap((name) => VERBS.map((verb) => `Nói ${name} ${verb}`)).concat('Nhắn bạn Sóng là xong rồi.', 'Nhắn bạn Bống là xong rồi.', 'Nhắn bé Sóng là xong rồi.', 'Hỏi thằng Thông xem sao.', 'Nhắn cái Bảng là xong rồi.', 'Nói Bảng giá viết ngắn thôi.', 'Nói bảng viết ngắn thôi.'))('"%s"', async (heard) => {
+      expect(nearIn(await team('Sóng', 'Bống', 'Thông', 'Mai', 'Bảng giá', 'Nhãn', 'Mận', 'Cam'), heard)).toBeUndefined()
+    })
+    it.each(['Get Pine going to write it.', 'Get Tower going to write it.', 'Get Wave done for today.', 'Have old Pine to write it.'])('"%s"', async (heard) => {
+      expect(nearIn(await team('Wave', 'Pine', 'Tower', 'Nine', 'Flower', 'Paint'), heard)).toBeUndefined()
+    })
+    it('however its letters are written', async () => { expect(nearIn(await team('Sóng'.normalize('NFD'), 'Nhãn'), 'Nói Sóng viết câu ngắn thôi.')).toBeUndefined() })
+    it('and one that is misheard beside a word of another name is asked for all the same', async () => {
+      const some = await team('Test plan', 'Garden')
+      expect(nearIn(some, 'Bảo ga đờm test lại đi.')).toMatchObject({ word: 'ga đờm', agents: [some[1]!.id] })
+    })
+    it('what they said goes to that one, and nobody is asked about', async () => {
+      await team('Sóng', 'Nhãn'); wrote = '<say></say>'; picks = ['Sóng']; order = 'Viết câu ngắn thôi.'
+      expect(await say('Nói Sóng viết câu ngắn thôi.')).not.toMatch(/Nhãn/u)
+      if (!got().length) { order = 'Viết câu ngắn thôi.'; await say('Ừ.') }
+      expect(got()).toEqual(['Sóng']); expect(judged).toEqual([])
+    })
+  })
   it('one that has stopped is no other one that sounds like it', async () => {
     await again(4); const some = [...all, { ...reader.add('Dock'), state: 'stopped' as const }]
     expect(nearIn(some, 'Tell Dock to wait.')).toBeUndefined(); expect(nearIn(some, 'Dock đang làm gì?')).toBeUndefined()
