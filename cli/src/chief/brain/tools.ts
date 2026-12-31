@@ -449,7 +449,11 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
   /** What the round of ideas has left. */
   let looks = 0, isFree = true
   const call = async (session: Mind, params: Input): Promise<unknown> => {
-    const tool = sets[session].find((one) => one.name === params.name), calls = session === 'talk' ? talk?.turn()?.calls : undefined
+    const calls = session === 'talk' ? talk?.turn()?.calls : undefined
+    try { return await answerTo(session, params, calls) } finally { if (calls) { calls.over = (calls.over ?? 0) + 1; calls.onOver?.() } }
+  }
+  const answerTo = async (session: Mind, params: Input, calls: Turn['calls']): Promise<unknown> => {
+    const tool = sets[session].find((one) => one.name === params.name)
     const since = Date.now()
     if (calls) calls.begun++
     const say = (words: string, isError = false) => {
