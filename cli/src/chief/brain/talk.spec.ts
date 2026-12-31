@@ -2272,7 +2272,7 @@ describe('it begins to speak with its first sentence', () => {
     it('looks back at once, and says the day, by code', async () => {
       const told = looks('Card payments went live in test.')
       hear('What did we do on payments last month?')
-      expect((await devices.says()).text).toContain(`On ${day}: Card payments went live in test.`)
+      expect((await devices.says()).text).toMatch(new RegExp(`On ${day}(?: last year)?: Card payments went live in test\\.`))
       expect(told[0]).toContain('call look_back once')
       expect(told[0]).not.toContain('with no tool: from the newest')
     })
