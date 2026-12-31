@@ -71,6 +71,41 @@ describe('an answer that its agent is not to hear yet', () => {
     expect([sent(), isOpen(d)]).toEqual([[], true])
   })
 })
+describe('what only one reader takes for a no', () => {
+  const no: Reading = { options: [0, 1], ways }
+  const print = async (): Promise<Decision> => {
+    const spoken = 'The new menu is done. Print it tomorrow?', d = decisions.add({ kind: 'other', agent: attic.id, message: reader.write(attic, 'agent', spoken).n, question: 'Print the new menu tomorrow?', options: ['Yes, print it', 'No, wait with it'], facts: [], spoken, pick: 0, why: '', yes: 0, no: 1 } as Parameters<Decisions['add']>[0]), from = devices.clips.length
+    talk.line({ touch: 'next', decision: d.id }); await devices.until(() => devices.clips.length > from)
+    return d
+  }
+  // Read wrong, and surely, it had gone as "No, wait with it" (2026-12-31).
+  it.each(['That was my phone, sorry.', 'The neighbours are loud again.'])('goes nowhere where it speaks of something else: "%s"', async (words) => {
+    const d = await print()
+    reading = no; settles = () => 'open'
+    expect(await say(words)).not.toMatch(/sent|menu/i)
+    expect([sent(), isOpen(d)]).toEqual([[], true])
+  })
+  it('is asked back once, short, where nobody can tell', async () => {
+    const d = await print()
+    reading = no; settles = () => 'unsure'
+    expect(await say('Mum would be cross with me.')).toMatch(/wait with it.*\?$/i)
+    expect([sent(), isOpen(d)]).toEqual([[], true])
+    await say('Yes.')
+    expect([sent(), isOpen(d)]).toEqual([['No, wait with it'], false])
+  })
+  it.each(['No.', 'No, leave it.', 'Not yet, please.', "Don't print it.", 'Wait with it.', 'Hold it back.'])('and a no that code reads too goes at once, whatever that judge says: "%s"', async (words) => {
+    await print()
+    reading = no; settles = () => 'open'
+    await say(words)
+    expect(sent()).toEqual(['No, wait with it'])
+  })
+  it('one that both judges read so goes as well', async () => {
+    await print()
+    reading = no
+    await say('The cook is still ill.')
+    expect(sent()).toEqual(['No, wait with it'])
+  })
+})
 describe('an answer that is not settled', () => {
   it('is talked on about, and nothing goes', async () => {
     const d = await ask()

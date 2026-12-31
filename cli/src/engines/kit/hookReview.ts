@@ -4,7 +4,7 @@
  * pane, and a person who picks "Continue without trusting" switches Harness's hooks off without knowing it.
  *
  * The record is the engine's own, written as the engine writes it on "Trust all": a table per hook in its
- * config file, keyed by the settings file in the real path of the engine's home, the event, the block and
+ * config file, keyed by the settings file in the engine's home (`reviewedAs`), the event, the block and
  * the hook, holding the hash the engine computes of the hook. The hash is the engine's: the hook normalized
  * (its matcher only where the engine honours one, a timeout always, clamped as the engine clamps it, `async`),
  * every object's keys sorted, compact JSON, sha256. It is matched against `codex app-server` `hooks/list` of codex-cli 0.169.0
@@ -16,11 +16,14 @@
  */
 import { parse as parseToml } from 'smol-toml'
 import { createHash } from 'node:crypto'
+import { realpathSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import type { HookReviewRecord } from '../facets/hooks.js'
+import { accountHome } from '../../lib/accountHome.js'
 import { errorKind, outsideHome } from '../../lib/log.js'
 import { HookPreparationHeld, inspectHookFile, runHookPreparation, type HookPreparationAttempt } from './nativeHookFiles.js'
-import { isMessagesBlock, messagesHookWritten, messagesRoot } from './messagesHook.js'
+import { env } from '../../config/env.js'
+import { isMessagesBlock, messagesCommand, messagesHookWritten } from './messagesHook.js'
 import { isOurs, type HookBlock, type Settings } from './notifyHooks.js'
 
 /** Harness's own: notify.mjs's blocks, as [platform] reads a hook (a PowerShell line is ours on Windows only), and
@@ -56,15 +59,16 @@ export function reviewHash(record: HookReviewRecord, event: string, matcher: str
   })
 }
 
-/** Whether a hook of Harness's may be recorded as reviewed, as the engine then runs it without asking: Agent Messages'
- *  only while the script it runs is written (kit/messagesHook.ts), notify.mjs's always. */
-const trustable = (command: string): boolean => {
-  const root = messagesRoot(command)
-  return root === null || messagesHookWritten(root)
-}
+/** Whether a hook may be recorded as reviewed, as the engine then runs it without asking: only the exact line this
+ *  install writes, notify.mjs's [line] or Agent Messages', and that one only while the script it runs is written
+ *  (kit/messagesHook.ts). A line that only has the shape of Harness's is found, replaced and taken out as its own, but
+ *  never recorded. */
+const trustable = (line: string) => (command: string): boolean => command === line
+  || (command === messagesCommand(env.HARNESS_AGENT_MESSAGES_DIR) && messagesHookWritten(env.HARNESS_AGENT_MESSAGES_DIR))
 
-/** The records Harness's own blocks in `settings` need: key → hash; only the hooks [trusted] keeps. */
-export function reviewRecords(record: HookReviewRecord, settingsFile: string, settings: Settings,
+/** The records Harness's own blocks in `settings` need: key → hash, under each of [settingsFiles]; only the hooks
+ *  [trusted] keeps. */
+export function reviewRecords(record: HookReviewRecord, settingsFiles: string | readonly string[], settings: Settings,
   platform: NodeJS.Platform = process.platform, trusted: (command: string) => boolean = () => true): Map<string, string> {
   const records = new Map<string, string>()
   for (const [event, label] of Object.entries(record.events)) {
@@ -79,11 +83,29 @@ export function reviewRecords(record: HookReviewRecord, settingsFile: string, se
         // A hook edited into a shape Harness does not write is one the engine reads its own way: it asks.
         if ((hook.timeout !== undefined && typeof hook.timeout !== 'number') || (block.matcher !== undefined && typeof block.matcher !== 'string')) continue
         if (!trusted(hook.command)) continue
-        records.set(`${settingsFile}:${label}:${blockIndex}:${hookIndex}`, reviewHash(record, event, block.matcher, hook))
+        const hash = reviewHash(record, event, block.matcher, hook)
+        for (const file of [settingsFiles].flat()) records.set(`${file}:${label}:${blockIndex}:${hookIndex}`, hash)
       }
     }
   }
   return records
+}
+
+/**
+ * The settings file of [home], as the engine may key it: by the home's real folder, and, for the engine's default home where
+ * a link leads to it, by that home as spelled too. Which one a run of the engine uses hangs on its own environment, so both
+ * are kept. The default home is told by its path. Installed by its real one, it is looked up, and only where the config
+ * already holds records under its spelling: another home may share or copy that config, and then they are not its own.
+ * Never on Windows, where the installer refuses a link on the way.
+ */
+export function reviewedAs(record: HookReviewRecord, home: string, config: { directory: string; content: string | null },
+  settingsFile: string, platform: NodeJS.Platform): string[] {
+  const name = basename(settingsFile), real = join(config.directory, name)
+  const own = join(accountHome(), record.defaultHome), spelled = join(own, name)
+  if (platform === 'win32' || spelled === real) return [real]
+  if (join(home, name) === spelled) return [real, spelled]
+  if (!config.content?.includes(`${JSON.stringify(spelled).slice(0, -1)}:`)) return [real]
+  try { return realpathSync(own) === config.directory ? [real, spelled] : [real] } catch { return [real] }
 }
 
 const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -224,17 +246,18 @@ export function withoutReviewRecords(text: string, record: HookReviewRecord, own
 }
 
 /** Inspect approvals before publishing hooks. An unreadable or conflicting
- * config cannot authorize even the first write of the installation. [pruned]: the settings as they were before
+ * config cannot authorize even the first write of the installation. [line]: the notify.mjs line this install writes.
+ * [pruned]: the settings as they were before
  * Harness's blocks were taken out of them, whose records of those blocks go in the same write. Agent Messages' block is
  * recorded only while its script is written, whichever stage writes first; until then the record an earlier install
  * wrote goes in this write too, though the block itself may not be taken out, and the engine asks before running it. */
-export function prepareReviewed(record: HookReviewRecord, home: string, settingsFile: string, settings: Settings,
+export function prepareReviewed(record: HookReviewRecord, home: string, settingsFile: string, settings: Settings, line: string,
   platform: NodeJS.Platform = process.platform, pruned?: Settings) {
   const config = join(home, record.fileName), observed = inspectHookFile(config, 0o600)
-  // Codex uses the real home plus the literal hooks filename, even when that
-  // leaf is an alias. The config's own leaf alias does not change that home.
-  const keyed = join(observed.directory, basename(settingsFile))
-  const records = reviewRecords(record, keyed, settings, platform, trustable)
+  // Codex uses the home plus the literal hooks filename, even when that leaf is
+  // an alias. The config's own leaf alias does not change that home.
+  const keyed = reviewedAs(record, home, observed, settingsFile, platform)
+  const records = reviewRecords(record, keyed, settings, platform, trustable(line))
   if (records.size === 0) throw new HookPreparationHeld('the hooks have no verifiable approval records')
   const text = observed.content ?? ''
   try { parseToml(text, { integersAsBigInt: true, maxDepth: 64 }) }
@@ -262,13 +285,13 @@ export function prepareReviewed(record: HookReviewRecord, home: string, settings
 
 /** Record the exact settings already on disk. Failure is explicit so launch
  * remains held until both the hook and its approval are confirmed durable. */
-export async function recordReviewed(record: HookReviewRecord, home: string, settingsFile: string): Promise<boolean> {
+export async function recordReviewed(record: HookReviewRecord, home: string, settingsFile: string, line: string): Promise<boolean> {
   const config = join(home, record.fileName)
   try { return await runHookPreparation([settingsFile, config], async attempt => {
     const source = inspectHookFile(settingsFile)
     const settings = JSON.parse(source.content ?? 'null') as Settings
     if (!settings || typeof settings !== 'object' || Array.isArray(settings) || !settings.hooks || typeof settings.hooks !== 'object') return false
-    const prepared = prepareReviewed(record, home, settingsFile, settings)
+    const prepared = prepareReviewed(record, home, settingsFile, settings, line)
     source.verify(); const published = await prepared.commit(attempt)
     source.verify(); published.verify()
     return true

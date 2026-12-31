@@ -7,10 +7,10 @@
  * step (the engine is on the guest's PATH in its host's pane), so nothing in this path installs it from the owner's.
  */
 import { readdirSync } from 'node:fs'
-import { type GuestAccount, type SharedFolder } from '../guestAccounts.js'
+import { GuestHelperError, type GuestAccount, type SharedFolder } from '../guestAccounts.js'
 import { isGuestUser } from '../guestUser.js'
 import { WINDOWS_GUEST_HOSTS } from './guestTree.js'
-import { createGuestSetupClient, type GuestSetupClient } from './guestSetupClient.js'
+import { GuestSetupError, createGuestSetupClient, type GuestSetupClient } from './guestSetupClient.js'
 
 export interface WindowsGuestAccountsDeps {
   /** The owner's profile; the setup client uses it to refuse paths inside other profiles. */
@@ -35,7 +35,10 @@ export function createWindowsGuestAccounts(deps: WindowsGuestAccountsDeps): Wind
   })
   return {
     // The setup task derives the same `hg_<12 hex>` the macOS helper does, and answers with the exact profile.
-    ensureGuest: (email) => client.ensureGuest(email),
+    // One that failed is told in the setup's own words, as the macOS helper's are.
+    ensureGuest: (email) => client.ensureGuest(email).catch((error: unknown) => {
+      throw error instanceof GuestSetupError ? new GuestHelperError('GUEST_HELPER_FAILED', error.message) : error
+    }),
     // The setup task takes the owner's whole set: it changes only the difference from its own record.
     shareFolders: (user, folders) => client.setFolders(user, folders.map((folder) => ({ path: folder.path, write: folder.write }))),
     // Every guest with a host home has an account the owner may share with; one mid-remove may still be listed and

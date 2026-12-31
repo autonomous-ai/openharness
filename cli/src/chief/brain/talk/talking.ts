@@ -32,6 +32,7 @@ import type { Standing } from './standing.js'
 import type { Stretches } from './stretches.js'
 import type { AskedEarly, Early } from './early.js'
 import type { Lost } from './lost.js'
+import type { OwedAnswers } from './owed.js'
 import type { Self } from './self.js'
 import type { Tooks } from './tooks.js'
 import type { Heard, Reading } from '../reads.js'
@@ -508,4 +509,4 @@ export interface Turns {
 }
 
 /** One talk: what its parts share, and how each reaches the others. */
-export interface Talking extends Given, State, Turns, StandsOn, Answers, Says, AsksBack, ByList, ByCode, Standing, ByModel, Early, Lost, Self, Tooks, Stretches {}
+export interface Talking extends Given, State, Turns, StandsOn, Answers, Says, AsksBack, ByList, ByCode, Standing, ByModel, Early, Lost, OwedAnswers, Self, Tooks, Stretches {}

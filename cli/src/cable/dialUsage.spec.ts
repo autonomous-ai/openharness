@@ -524,6 +524,40 @@ describe('createDialUsage', () => {
     expect(count('dial_voice_queued')).toBe(1)
   })
 
+  // Codex looks at its queue every 10 s (codex-rs ext/queue service.rs), and tells its turn's start by hooks of up to 5 s each.
+  it('words Codex\'s queue took have 20 s for their turn; no other words have more than 10 s', () => {
+    const { usage, count } = rig()
+    usage.attached(true)
+    const sent = (late?: true) => usage.voiceEnded({ outcome: 'sent', agentId: 'a', since: Date.now(), spoken: Date.now(), late })
+    sent(true)
+    vi.advanceTimersByTime(19_999)
+    expect(count('dial_voice_failed_no_turn')).toBe(0)
+    usage.turnStarted('a')
+    expect(count('dial_voice_delivered')).toBe(1)
+
+    vi.advanceTimersByTime(1)
+    sent(true)
+    vi.advanceTimersByTime(20_000)
+    expect(count('dial_voice_failed_no_turn')).toBe(1)
+
+    sent()
+    vi.advanceTimersByTime(10_000)
+    expect(count('dial_voice_failed_no_turn')).toBe(2)
+    expect(count('dial_voice_delivered')).toBe(1)
+  })
+
+  it.each([[true, 1], [undefined, 0]] as const)('a draft\'s words answer a ring at their turn 15 s later only by Codex\'s queue (late: %s)', (late, dial) => {
+    const { usage, added } = rig()
+    usage.attached(true)
+    usage.waitOpened('k', 'a')
+    usage.voiceEnded({ outcome: 'draft_sent', agentId: 'a', since: Date.now(), late })
+    vi.advanceTimersByTime(15_000)
+    usage.turnStarted('a')
+    usage.waitEnded('k', 'answered')
+    vi.advanceTimersByTime(10_000)
+    expect(added.filter(m => m.startsWith('dial_wait_dial_'))).toHaveLength(dial)
+  })
+
   // `codex queue` exits only after an idle Codex started the queued turn: its start comes before the sent end is told.
   it('a turn that starts while the words are on their way is delivered; one that started before them is not', () => {
     const { usage, count, working } = rig()
@@ -1452,6 +1486,30 @@ describe('a wait answered by the dial\'s words', () => {
     vi.advanceTimersByTime(5_000)
     usage.waitEnded('k', 'answered')
     vi.advanceTimersByTime(5_000)
+    expect(waits()).toEqual(DIAL)
+  })
+
+  it('only a wait of an agent whose words went by Codex\'s queue is held for them, 20 s; another\'s is counted after 10 s', () => {
+    const { usage, waits } = waiting()
+    usage.waitOpened('k2', 'b')
+    usage.voiceEnded({ ...sent(Date.now(), 'b'), late: true })
+    vi.advanceTimersByTime(1)
+    usage.waitEnded('k', 'answered')
+    vi.advanceTimersByTime(10_000)
+    expect(waits()).toEqual(ELSEWHERE)
+    usage.waitEnded('k2', 'answered')
+    vi.advanceTimersByTime(9_998)
+    expect(waits()).toEqual(ELSEWHERE)
+  })
+
+  // Words Codex's queue took reach a working agent's notice only as their 20 s end (LATE_MS).
+  it.each([['sent', sent], ['draft_sent', draft]] as const)('%s by Codex\'s queue: a notice closed while its words still wait is dial', (_, words) => {
+    const { usage, waits, working } = waiting(true)
+    working.add('a')
+    usage.voiceEnded({ ...words(), late: true })
+    vi.advanceTimersByTime(5_000)
+    usage.waitEnded('k', 'answered')
+    vi.advanceTimersByTime(15_000)
     expect(waits()).toEqual(DIAL)
   })
 

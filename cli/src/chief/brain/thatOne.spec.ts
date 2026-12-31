@@ -70,6 +70,19 @@ describe('what they point at is what Chief said last, beside an old choice and o
     expect(asks.at(-1)).toMatch(/With this they mean "White orchid close-up", of d3-/)
     expect(asks.at(-1)).not.toMatch(/They were just asked d2-|tea stand draft is ready\. Mint tea or lemon tea\?"\nThey/)
   })
+  // More waited behind that question, and the list of it all was read out (2026-12-31).
+  it.each(['And the other one?', 'the other one?', 'other one?', 'What of the other one?', 'What about the other?'])('while others are still to come: "%s"', async (words) => {
+    await scene()
+    asked(garden, 'Use the close-up lily for the night poster?', ['The close-up of one scarlet lily', 'The wide view of six flower beds'], 'Night garden poster: use the close-up lily?', 'night garden poster')
+    asked(garden, 'A map or a list for the seaside guide?', ['A trail map', 'A packing list'], 'Seaside guide: a map shows the route, a list is cheaper. Which?', 'seaside guide')
+    talk.changed()
+    await say('What is waiting for me?')
+    expect(await say('The night garden poster and the seaside guide.')).toContain('use the close-up lily?')
+    await say('Why that one?', '[calm] Garden says the close-up is easier to see from across the street.')
+    expect(await say(words, '[calm] It shows six different flower beds.')).toBe('It shows six different flower beds.')
+    expect(asks.at(-1)).toMatch(/With this they mean "The wide view of six flower beds"/)
+    expect(devices.sends).toEqual([])
+  })
   it('asked which, they only point again: they hear of each, and not that question once more', async () => {
     await scene()
     await say('What does garden need from me?', CARD); await say('Why that one?')
@@ -119,5 +132,52 @@ describe('"Why?" behind an order that went', () => {
     talk.line({ touch: 'next', decision: coats.id }); await pass(3_000); heardAll(); await pass(500)
     const first = await say('Why?', '[calm] That is all I know.'), then = await say('Why?', '[calm] That is all I know.')
     expect(first).not.toBe(''); expect(then).not.toBe(first)
+  })
+})
+
+describe('the reason of an order of theirs', () => {
+  const ORDER = 'Tell shop to move the lunch to one.', NONE = 'You asked for it yourself, and you did not say why.'
+  it.each(['What was the reason for that change?', "What's the reason for that?", 'Why that change?', 'What was that change for?', 'Why did I want that?', 'What did I want with that?', 'Why did I move the lunch?', 'What was my reason for that?'])('"%s" goes to no agent', async (words) => {
+    await scene(); await say(ORDER)
+    expect(await say(words, "[calm] Shop hasn't said why.")).toBe(NONE)
+    expect(devices.sends).toHaveLength(1)
+  })
+  it('also where they asked of that very order in between', async () => {
+    await scene(); await say(ORDER); await say('What did you just tell shop?')
+    expect(await say('What was the reason for that change?')).toBe(NONE)
+    expect(devices.sends).toHaveLength(1)
+  })
+  it.each([
+    ['Tell shop to move the lunch to one, because the hall is booked at noon.', 'You said why: "because the hall is booked at noon".'],
+    ['Tell shop to move the lunch to one. The hall is booked at noon.', 'All you said was: "Tell shop to move the lunch to one. The hall is booked at noon".'],
+  ])('is what they said it was: "%s"', async (order, is) => {
+    await scene(); await say(order)
+    expect(await say('What was the reason for that change?')).toBe(is)
+    expect(devices.sends).toHaveLength(1)
+  })
+  it.each(['Why was the lunch moved to one?', 'Why is the lunch at one?', 'How come the lunch was moved?'])('in words of that order: "%s"', async (words) => {
+    await scene(); await say(ORDER); await say('What is garden doing?', '[calm] Garden waters the roses.')
+    expect(await say(words, "[calm] Shop hasn't said why.")).toBe(NONE)
+    expect(devices.sends).toHaveLength(1)
+  })
+  it.each(['Why is the total wrong?', 'Why is the lunch so late?', "Why hasn't shop moved the lunch?"])('while anything else goes on to the agent: "%s"', async (words) => {
+    await scene(); await say(ORDER)
+    expect(await say(words, "[calm] Shop hasn't said why.")).toMatch(/I'm asking shop\.$/)
+    expect(devices.sends).toHaveLength(2)
+  })
+  it('of two orders it is the last one', async () => {
+    await scene(); await say(ORDER); await say('Tell shop to paint the fence green, so that the guests find it.')
+    expect(await say('What was the reason for that change?')).toBe('You said why: "so that the guests find it".')
+  })
+  it('but of a change that an agent made it is still that agent\'s to say', async () => {
+    await scene(); await say(ORDER)
+    await say('What is garden doing?', '[calm] Garden changed the roses to tulips this morning.')
+    expect(await say('What was the reason for that change?', "[calm] Garden hasn't said why.")).toMatch(/I'm asking garden\.$/)
+    expect(devices.sends.at(-1)).toMatchObject({ agentId: garden.id })
+  })
+  it.each(['Sao lại đổi vậy?', 'Lý do của thay đổi đó là gì?', 'Sao mình lại muốn vậy?'])('in Vietnamese too: "%s"', async (words) => {
+    await scene('vi'); await say('Bảo shop dời bữa trưa sang một giờ.')
+    expect(await say(words)).toBe('Việc đó là được nhờ làm, và chưa nghe nói lý do.')
+    expect(devices.sends).toHaveLength(1)
   })
 })

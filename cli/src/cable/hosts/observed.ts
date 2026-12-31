@@ -1112,7 +1112,7 @@ export class ObservedSource implements HostSource {
       if (queued.outcome === 'queued') {
         if (clarify) clarify.at = this.deps.now()
         actions.count('codex')
-        return { ok: true }
+        return { ok: true, late: true }
       }
       this.forgetDialPrompt(e, record)
       // The last words are still being queued: typed into Orca now, these would land before them.

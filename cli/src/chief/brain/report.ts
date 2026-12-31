@@ -37,6 +37,10 @@ export const REPORT_TOKENS = { thinking: 1_024, maxTokens: 1_500 }
 /** Words that quote nothing of theirs ("yes", an option on its screen) are found by when they came. The clocks of two
  *  computers may differ by a little, and an agent can take a minute to take them. */
 const NEAR_MS = { before: 30_000, after: 3 * 60_000 }
+/** What was asked for them is owed for so long: an answer after that is news like any. */
+const OWED_MS = 60 * 60_000
+/** The last of what an agent writes in one turn is its answer. */
+const ANSWER_MS = 500
 const SAID_LETTERS = 110
 /** A sentence of the agent's own may be a little longer: it is said as it stands. */
 const OWN_LETTERS = 130
@@ -67,6 +71,8 @@ export interface Report {
   step?: string
   /** When it was done, ISO. */
   since: string
+  /** It answers what Chief asked that agent for them: it is said as soon as it is there, whatever that agent was told since. */
+  isOwed?: true
 }
 
 export interface Reports {
@@ -137,6 +143,13 @@ export function ownReport({ order, words, tongue }: { order: string; words: stri
   return first === undefined ? undefined : { how: 'says', what: first.replace(/[.!\s]+$/, '') }
 }
 
+/** An answer that is short enough is said as it stands, whole: "It has 40 pages." */
+export function ownAnswer({ order, words, tongue }: { order: string; words: string; tongue: Tongue }): News | undefined {
+  const all = words.trim()
+  if (HEARD.test(all) || /[\n`|*#]/.test(all) || all.includes('?') || all.length > OWN_LETTERS || sentences(all).length > 2 || withoutHoles(all) !== all || sayable(all, OWN_LETTERS) !== all || wrongTongue(all, tongue) || unsaid(all, order)) return undefined
+  return { how: 'says', what: all.replace(/[.!\s]+$/, '') }
+}
+
 /** Without the questions in what it was given, where it says them once more: "Shall I have Timer end that?" was Chief's, and they have said yes to it. */
 const unquoted = (text: string, given: string): string => (given.match(/[^.!?\n"]+\?/g) ?? []).map((one) => one.trim()).filter((one) => one.includes(' ')).reduce((left, one) => left.split(one).join(''), text)
 
@@ -184,7 +197,9 @@ export function reportSaid(rows: ReadonlyArray<Pick<Report, 'agent' | 'news'>>, 
 }
 
 /** Words of theirs that went to an agent. */
-interface Order { id: string; t: number; heard: string; text?: string; held?: string; tongue: Tongue; /** The other agents that the same words went to. */ others: string[] }
+interface Order { id: string; t: number; heard: string; text?: string; held?: string; tongue: Tongue; /** The other agents that the same words went to. */ others: string[]; /** The question in it, where it is one. */ asks?: string }
+/** A question of theirs that an agent was asked, until its answer is there. */
+interface Owed { order: Order; agent: string; stop: AbortController; timer?: NodeJS.Timeout; row?: Report; tries: number; /** The last message of the agent that was looked at. */ n: number }
 
 export function openReports({ reader, waits, reason, log, now = Date.now, trace, changed }: {
   reader: Reader
@@ -205,6 +220,10 @@ export function openReports({ reader, waits, reason, log, now = Date.now, trace,
    *  nothing. [isWaiting]: something of it still runs, and it is looked at again. */
   interface Known { stop: AbortController; timer?: NodeJS.Timeout; row?: Report; n: number; isOver?: true; isWaiting?: boolean; tries: number }
   const known = new Map<string, Known>()
+
+  /** By the id of the question. */
+  const owed = new Map<string, Owed>()
+  const forget = (id: string): void => { const was = owed.get(id); owed.delete(id); was?.stop.abort(); clearTimeout(was?.timer) }
 
   const drop = (id: string): void => {
     const was = known.get(id)
@@ -233,13 +252,46 @@ export function openReports({ reader, waits, reason, log, now = Date.now, trace,
   /** An agent that it started is still at it. */
   const helps = ({ name, machine }: ChiefAgent): boolean => reader.agents().some((one) => one.startedBy === name && one.machine === machine && one.state === 'working')
 
+  /** The answer to a question is what its agent wrote behind it and before the next of theirs: a newer order takes nothing from it. */
+  const lookFor = async (mine: Owed): Promise<void> => {
+    const { order, agent, stop: { signal } } = mine
+    const all = await reader.read(agent, { limit: MESSAGES * 8 }), at = all.findLastIndex((m) => m.from === 'person' && Date.parse(m.at) >= order.t - NEAR_MS.before && plain(m.text.split('\n')[0]!) === plain(order.asks!))
+    if (signal.aborted || at < 0) return
+    const behind = all.slice(at + 1), next = behind.findIndex(({ from }) => from === 'person'), since = (next < 0 ? behind : behind.slice(0, next)).filter(({ from }) => from === 'agent').slice(-MESSAGES), last = since.at(-1)
+    if (!last || last.n === mine.n || (next < 0 && !over(agent))) return
+    mine.n = last.n
+    const words = unquoted(withoutOrders(last.text), all[at]!.text)
+    // Its own question is a decision's. That it will look is no answer yet.
+    if (asks(words.replace(COURTESY, ' ')) || (next < 0 && WAITS.test(words))) return
+    const own = ownAnswer({ order: order.asks!, words, tongue: order.tongue })
+    const { news, step, isLater } = own ? { news: own, step: undefined, isLater: false } : await writeReport({ who: handles(reader.agents()).get(agent) ?? 'It', heard: order.heard, given: all[at]!.text, since: since.map(({ text }) => withoutOrders(text)), tongue: order.tongue }, { reason, signal, log, agent, trace })
+    if (signal.aborted) return
+    if (!news) {
+      if (isLater && ++mine.tries < TRIES) { mine.n = 0; mine.timer = setTimeout(() => { answered(mine) }, LOOK_MS) }
+      return
+    }
+    // It was asked something, and says it: nothing was to be done.
+    mine.row = { id: order.id, agent, order: order.heard, news: { how: 'says', what: news.what }, since: last.at, isOwed: true, ...(step && { step }) }
+    changed()
+  }
+  const answered = (mine: Owed): void => { void lookFor(mine).catch((error) => log(`report: an answer could not be looked at: ${errorKind(error)}`)) }
+  /** [agent] wrote something: it may be what is owed. */
+  const watchOwed = (agent: string): void => {
+    for (const [id, mine] of [...owed]) {
+      if (mine.agent !== agent || mine.row) continue
+      if (now() - mine.order.t > OWED_MS) { forget(id); continue }
+      clearTimeout(mine.timer)
+      mine.timer = setTimeout(() => { answered(mine) }, ANSWER_MS)
+    }
+  }
+
   const look = async (id: string, mine: Known): Promise<void> => {
     const { signal } = mine.stop, again = (ms: number): void => { mine.isWaiting = !signal.aborted; if (mine.isWaiting) mine.timer = setTimeout(() => { mine.isWaiting = false; void run(id, mine) }, ms) }
     const agent = over(id)
     if (!agent) return
     const earlier = await reader.read(id, { before: agent.person + 1, limit: MESSAGES * 4 }), asked = earlier.pop()
     const order = asked && orderIn(id, asked, earlier)
-    if (!order || HALTS.test(plain(asked.text.split('\n')[0]))) return
+    if (!order || owed.has(order.id) || HALTS.test(plain(asked.text.split('\n')[0]))) return
     const since = (await reader.read(id, { before: agent.last + 1, limit: 4 * MESSAGES })).filter(({ n, from }) => n > agent.person && from === 'agent').slice(-MESSAGES), last = since.at(-1)
     if (signal.aborted || !last || now() - Date.parse(last.at) > LATELY_MS) return
     const words = unquoted(withoutOrders(last.text), asked.text)
@@ -276,6 +328,7 @@ export function openReports({ reader, waits, reason, log, now = Date.now, trace,
 
   const unfollow = reader.follow(({ agent }) => {
     if (orders.has(agent.id)) watch(agent.id)
+    if (owed.size) watchOwed(agent.id)
     // One that another had started is over: that one may be done with it.
     if (agent.startedBy) for (const [id, mine] of [...known]) { const starter = reader.agent(id); if (starter && mine.isWaiting && starter.name === agent.startedBy) { drop(id); watch(id) } }
   })
@@ -285,22 +338,35 @@ export function openReports({ reader, waits, reason, log, now = Date.now, trace,
       const at = Date.parse(t)
       if (heard) tongue = tongueOf(heard, tongue)
       if (now() - at > LATELY_MS) return
-      if (landed && !landed.ok) for (const [id, all] of orders) orders.set(id, all.filter(({ held }) => held !== landed.id))
+      if (landed && !landed.ok) for (const [id, all] of orders) {
+        for (const one of all) if (one.held === landed.id) forget(one.id)
+        orders.set(id, all.filter(({ held }) => held !== landed.id))
+      }
       const went = [...new Set((sent ?? []).flatMap(({ agent, ok }) => (ok ? [agent] : [])))]
-      for (const { agent, ok, id: held, text } of sent ?? []) {
+      for (const { agent, ok, id: held, text, went: first, decision } of sent ?? []) {
         if (!ok) continue
-        orders.set(agent, [...(orders.get(agent) ?? []).filter((one) => now() - one.t <= LATELY_MS), { id: `${t} ${agent}`, t: at, heard, tongue, others: went.filter((one) => one !== agent), ...(text !== undefined && { text }), ...(held && { held }) }])
+        const isAsk = first?.trimEnd().endsWith('?') === true && decision === undefined
+        orders.set(agent, [...(orders.get(agent) ?? []).filter((one) => now() - one.t <= LATELY_MS), { id: `${t} ${agent}`, t: at, heard, tongue, others: went.filter((one) => one !== agent), ...(text !== undefined && { text }), ...(held && { held }), ...(isAsk && { asks: first }) }])
+        if (isAsk && now() - at <= OWED_MS) {
+          const order = orders.get(agent)!.at(-1)!
+          forget(order.id)
+          owed.set(order.id, { order, agent, stop: new AbortController(), tries: 0, n: 0 })
+          watchOwed(agent)
+        }
         watch(agent)
       }
     },
-    rows: () => [...known.entries()].flatMap(([id, { row, n }]) => (row && over(id)?.last === n ? [row] : [])).sort((a, b) => a.since.localeCompare(b.since)),
+    rows: () => [...[...owed.values()].flatMap(({ row }) => (row && now() - Date.parse(row.since) <= OWED_MS ? [row] : [])), ...[...known.entries()].flatMap(([id, { row, n }]) => (row && over(id)?.last === n ? [row] : []))].sort((a, b) => a.since.localeCompare(b.since)),
     ended(id) {
       const agent = over(id)
-      return agent && orders.get(id)?.findLast(({ t }) => t - NEAR_MS.before <= Date.parse(agent.personAt))?.id
+      const order = agent && orders.get(id)?.findLast(({ t }) => t - NEAR_MS.before <= Date.parse(agent.personAt))
+      // That Chief spoke of its agent is no answer to what they had asked it.
+      return order && !owed.has(order.id) ? order.id : undefined
     },
     close() {
       unfollow()
       for (const id of [...known.keys()]) drop(id)
+      for (const id of [...owed.keys()]) forget(id)
     },
   }
 }

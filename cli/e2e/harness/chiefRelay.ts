@@ -87,6 +87,8 @@ export class ChiefRelay {
   /** What the second reader takes words for that answer a question (brain/reads.ts): an option by its number from 1, or one of its words. Left
    *  out, or undefined: it says nothing, and what goes is what one reader says. */
   reads?: (heard: string) => string | undefined
+  /** Whether they want an agent to be told now (brain/settled.ts), or decide nothing by it. */
+  settles: (said: string) => 'send' | 'open' = () => 'send'
   /** Whom words are for, where Chief asks the model for that one word first (brain/toWhom.ts): how likely it is not the room, 0 to 1. Without it
    *  the server has no such question, as before. */
   whom?: (heard: string) => number | { status: number } | { hang: true }
@@ -184,7 +186,7 @@ export class ChiefRelay {
     if (path.endsWith('/chat/completions') && body.includes('Tell whether they pick that one to do it')) return this.word(['yes', 'no'], /They said: [^\n]*(?:busy|\bnot\b|bận)/i.test(body) ? 0.02 : 0.98, res)
     if (path.endsWith('/chat/completions') && body.includes('Write one word: open or shown.')) return this.word(['shown', 'open'], 0.98, res)
     // An agent is to hear at once of what they say (brain/settled.ts). With no word of that each order is asked about first.
-    if (path.endsWith('/chat/completions') && body.includes('Write one word: send, hold, later or open.')) return this.word(['send', 'hold'], 0.97, res)
+    if (path.endsWith('/chat/completions') && body.includes('Write one word: send, hold, later or open.')) return this.settle(body, res)
     // What they said beside an order goes along with it (brain/needed.ts).
     if (path.endsWith('/chat/completions') && body.includes('Write one word: needed or beside.')) return this.word(['needed', 'beside'], 0.97, res)
     // A word that sounds like an agent's name is a word of their own (brain/nearName.ts).
@@ -244,6 +246,10 @@ export class ChiefRelay {
     const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }, heard = /They: "([^\n]*)"\n\nThe question: /.exec(messages.at(-1)!.content)?.[1] ?? '', token = this.reads!(heard)
     if (token === undefined) { res.writeHead(404).end('{}'); return }
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: token }, logprobs: { content: [{ token, logprob: -0.02, top_logprobs: [{ token, logprob: -0.02 }] }] } }] }))
+  }
+  private settle(body: string, res: ServerResponse): void {
+    const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }, said = /They say now: "([^\n]*)"\n/.exec(messages.at(-1)!.content)?.[1] ?? ''
+    this.word(this.settles(said) === 'send' ? ['send', 'hold'] : ['open', 'send'], 0.97, res)
   }
   private judge(body: string, res: ServerResponse): void {
     const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }, heard = /Heard now: "([^]*)"\s*$/.exec(messages.at(-1)!.content)?.[1] ?? ''

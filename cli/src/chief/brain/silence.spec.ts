@@ -283,8 +283,8 @@ describe('an order behind a word to somebody else', () => {
   it.each(['Greta, one second. Tell Garden to water the roses.', 'Hang on, Greta. Tell Garden to water the roses.', 'Greta, chờ chút. Bảo Garden tưới hoa hồng đi.', "Sorry Greta, just a moment. Ask Garden to water the roses."])('is for Chief, without that word: "%s"', async (words) => {
     talk.line({ touch: 'talk' }); await pass(100); odds = 4; isOrder = true; gives = '<say></say>'
     const said = await say(words)
-    // The stand-in calls no tool: they hear what did not go.
-    expect(said).toMatch(/Garden to water the roses"|Bảo Garden tưới hoa hồng đi"/)
+    // The stand-in calls no tool: they hear that it did not go, and are asked for it.
+    expect(said).toMatch(/Garden to water the roses\?|Bảo Garden tưới hoa hồng đi nhé\?/)
     expect(said).not.toMatch(/Greta|second|moment|chờ/)
   })
   it.each(['Greta, one second. Tell Garden it is raining, will you, when you go out.', 'Greta, one second. The roses need water.', 'Greta, tell Peter to water the roses.'])('and what is all for them is let be: "%s"', async (words) => {

@@ -476,10 +476,11 @@ export function once(text: string, said = ''): string {
 }
 /** The agent that may know, offered: a yes to this asks it. */
 export const askSaid = (who: string, tongue: Tongue): string => tongue === 'vi' ? `Hỏi ${who} nhé?` : `Shall I ask ${who}?`
-/** That their question goes to who may know, or went and has no answer yet: said in place of that offer. [isNamed]: they have just heard who. */
-export const askingSaid = (who: string[], isNamed: boolean, tongue: Tongue): string => (tongue === 'vi' ? `Để hỏi ${who.length > 1 && isNamed ? 'họ' : list(who, 'và')}.` : `I'm asking ${isNamed ? who.length > 1 ? 'them' : 'it' : list(who, 'and')}.`)
-export const askedSaid = (who: string[], isNamed: boolean, tongue: Tongue): string => (tongue === 'vi' ? `Đã hỏi ${who.length > 1 && isNamed ? 'họ' : list(who, 'và')}, đang chờ trả lời.`
-  : `I've asked ${isNamed ? who.length > 1 ? 'them' : 'it' : list(who, 'and')}, and ${who.length > 1 ? 'they have' : 'it has'} not answered yet.`)
+/** That their question goes to who may know, or went and has no answer yet: said in place of that offer, always with who that is: "I'm asking it."
+ *  had left open whether an agent was asked at all, and which (2026-12-31). */
+export const askingSaid = (who: string[], tongue: Tongue): string => (tongue === 'vi' ? `Để hỏi ${list(who, 'và')}.` : `I'm asking ${list(who, 'and')}.`)
+export const askedSaid = (who: string[], tongue: Tongue): string => (tongue === 'vi' ? `Đã hỏi ${list(who, 'và')}, đang chờ trả lời.`
+  : `I've asked ${list(who, 'and')}, and ${who.length > 1 ? 'they have' : 'it has'} not answered yet.`)
 /** Words of theirs that were held for a busy agent and never got there. [isAnswer]: to a question of its. */
 export function lostSaid(who: string[], isAnswer: boolean, tongue: Tongue, /** Nobody knows whether they got there. */ isUnknown = false): string {
   const to = [...new Set(who)], names = list(to, tongue === 'vi' ? 'và' : 'and')
@@ -541,6 +542,8 @@ function goesOut(words: string, tongue: Tongue, isWhole = false): string {
 /** Whether they want that told to [who], in their own words. [isWhole]: the words are not theirs, and all of them are said: "the rest as you said it" is
  *  so of nothing that they never said. */
 export const tellSaid = (who: string, words: string, tongue: Tongue, isWhole = false): string => { const what = goesOut(partOf(words, who), tongue, isWhole); return tongue === 'vi' ? `[curious] Nói ${who}: ${what} nhé?` : `[curious] Shall I tell ${who}: ${what}?` }
+/** Nothing carried an order of theirs: said before they are asked for it. */
+export const nothingWentSaid = (who: string, tongue: Tongue): string => tongue === 'vi' ? `[calm] Chưa gửi gì cho ${who}.` : `[calm] Nothing went to ${who} yet.`
 /** They do not want it told now. */
 export const notToldSaid = (who: string[], tongue: Tongue): string => { const [last, ...more] = [...who].reverse(), all = [more.reverse().join(', '), last].filter(Boolean); return tongue === 'vi' ? `Chưa nói gì với ${all.join(' và ')}.` : `I won't tell ${all.join(' or ')} yet.` }
 /** They want it told another time, which Chief cannot promise. */

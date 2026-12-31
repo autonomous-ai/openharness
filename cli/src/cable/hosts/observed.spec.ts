@@ -5180,7 +5180,7 @@ describe('ObservedSource and codex queue', () => {
       for (const state of ['idle', 'working', 'needs-you'] as const) {
         const { src, actions } = given(session, state)
         expect(src.list()[0].state).toBe(state)
-        expect(await src.send(src.list()[0], 'next')).toEqual({ ok: true })
+        expect(await src.send(src.list()[0], 'next')).toEqual({ ok: true, late: true })
         expect(actions.codexQueue.send.mock.calls).toEqual([[THREAD, 'next', false, '/home/u/.codex']])
         expect(actions.orcaSend).not.toHaveBeenCalled()
         expect(actions.toMod).not.toHaveBeenCalled()
@@ -5279,7 +5279,7 @@ describe('ObservedSource and codex queue', () => {
     expect(run).toHaveBeenCalledTimes(1)
     end()
     await ended
-    expect(await say()).toEqual({ ok: true })
+    expect(await say()).toEqual({ ok: true, late: true })
     expect(run).toHaveBeenCalledTimes(2)
     expect(actions.orcaSend).not.toHaveBeenCalled()
     expect(actions.count.mock.calls).toEqual([['codex-timeout'], ['pending'], ['codex']])
@@ -5310,7 +5310,7 @@ describe('ObservedSource and codex queue', () => {
     expect(actions.codexQueue.send).toHaveBeenCalledTimes(1)
     src.ingest(ev('session-end', cx))
     end({ outcome: 'queued' })
-    expect(await sent).toEqual({ ok: true })
+    expect(await sent).toEqual({ ok: true, late: true })
     expect(actions.count.mock.calls).toEqual([['codex']])
   })
 
@@ -5322,7 +5322,7 @@ describe('ObservedSource and codex queue', () => {
     expect(actions.codexQueue.send).toHaveBeenCalledTimes(1)
     expect(src.ingest(ev('turn-start', cx))).toBe('dial')
     end({ outcome: 'queued' })
-    expect(await sent).toEqual({ ok: true })
+    expect(await sent).toEqual({ ok: true, late: true })
     expect(src.ingest(ev('turn-start', cx))).toBe('person')
   })
 
@@ -5418,7 +5418,7 @@ describe('ObservedSource and codex queue', () => {
     it('reach their own thread in every state, by its queue', async () => {
       for (const state of ['idle', 'working', 'needs-you'] as const) {
         const { src, actions } = given(inOrca, state)
-        expect(await src.send(src.list()[0], 'next', 'card')).toEqual({ ok: true })
+        expect(await src.send(src.list()[0], 'next', 'card')).toEqual({ ok: true, late: true })
         expect(actions.codexQueue.send.mock.calls).toEqual([[THREAD, 'next', false, '/home/u/.codex']])
         expect(actions.orcaSend).not.toHaveBeenCalled()
       }
@@ -5446,7 +5446,7 @@ describe('ObservedSource and codex queue', () => {
     externals.set(THREAD, { cwd: '/work/proj', transcriptPath: cx.transcriptPath })
     await src.scanOpen()
     expect(src.capabilities(src.list()[0])).toMatchObject({ voice: true })
-    expect(await src.send(src.list()[0], 'next')).toEqual({ ok: true })
+    expect(await src.send(src.list()[0], 'next')).toEqual({ ok: true, late: true })
     expect(actions.codexQueue.send.mock.calls).toEqual([[THREAD, 'next', false, '/home/u/.codex']])
   })
 
@@ -5462,7 +5462,7 @@ describe('ObservedSource and codex queue', () => {
     await src.scanOpen()
     expect(src.capabilities(src.list()[0])).toMatchObject({ voice: false })
     src.ingest(ev('session-start', { ...cx, transcriptPath: rollout, codexHome: '/h/added' }))
-    expect(await src.send(src.list()[0], 'next')).toEqual({ ok: true })
+    expect(await src.send(src.list()[0], 'next')).toEqual({ ok: true, late: true })
     expect(actions.codexQueue.send.mock.calls).toEqual([[THREAD, 'next', false, '/h/added']])
   })
 
@@ -5483,7 +5483,7 @@ describe('ObservedSource and codex queue', () => {
     it.each(['/h/own', '/h/adopted', '/h/linked', '/real/linked'])('a rollout under %s/sessions queues under that home', async (home) => {
       const { src, actions } = under(HOMES, rolloutIn(home))
       expect(src.capabilities(src.list()[0]).voice).toBe(true)
-      expect(await src.send(src.list()[0], 'next')).toEqual({ ok: true })
+      expect(await src.send(src.list()[0], 'next')).toEqual({ ok: true, late: true })
       expect(actions.codexQueue.send.mock.calls).toEqual([[THREAD, 'next', false, home]])
     })
 
@@ -5508,7 +5508,7 @@ describe('ObservedSource and codex queue', () => {
     it('of two trusted homes holding the rollout, the first listed is the one it runs under', async () => {
       for (const homes of [['/h/a', '/h/a/sessions/b'], ['/h/a/sessions/b', '/h/a']]) {
         const { src, actions } = under(homes, rolloutIn('/h/a/sessions/b'))
-        expect(await src.send(src.list()[0], 'next')).toEqual({ ok: true })
+        expect(await src.send(src.list()[0], 'next')).toEqual({ ok: true, late: true })
         expect(actions.codexQueue.send.mock.calls).toEqual([[THREAD, 'next', false, homes[0]]])
       }
     })
@@ -5526,7 +5526,7 @@ describe('ObservedSource and codex queue', () => {
       it.each<[string, string | null, string]>([['the home its hook names', '/h/added', '/h/added'], ['its rollout\'s home for a hook that names its default', null, '/h/own']])(
         'queues under %s', async (_, codexHome, home) => {
           const { src, actions } = hooked(codexHome)
-          expect(await src.send(src.list()[0], 'next')).toEqual({ ok: true })
+          expect(await src.send(src.list()[0], 'next')).toEqual({ ok: true, late: true })
           expect(actions.codexQueue.send.mock.calls).toEqual([[THREAD, 'next', false, home]])
         })
 
@@ -5587,14 +5587,14 @@ describe('ObservedSource and codex queue', () => {
       const { src, actions } = under(atOrcaHome(inChat))
       expect(src.capabilities(src.list()[0]).voice).toBe(true)
       expect(src.takesCard(src.list()[0])).toBe(true)
-      expect(await src.send(src.list()[0], 'next', what)).toEqual({ ok: true })
+      expect(await src.send(src.list()[0], 'next', what)).toEqual({ ok: true, late: true })
       expect(actions.codexQueue.send.mock.calls).toEqual([[THREAD, 'next', false, ORCA_HOME]])
       expect(actions.orcaSend).not.toHaveBeenCalled()
     })
 
     it.each(['plain', 'card'] as const)('a home not Orca\'s is queued under first in an Orca terminal, as before (%s)', async (what) => {
       const { src, actions } = under(inOrca)
-      expect(await src.send(src.list()[0], 'next', what)).toEqual({ ok: true })
+      expect(await src.send(src.list()[0], 'next', what)).toEqual({ ok: true, late: true })
       expect(actions.codexQueue.send.mock.calls).toEqual([[THREAD, 'next', false, '/home/u/.codex']])
       expect(actions.orcaSend).not.toHaveBeenCalled()
     })
@@ -5623,7 +5623,7 @@ describe('ObservedSource and codex queue', () => {
       expect(orca.actions.orcaSend.mock.calls).toEqual([[HANDLE, text]])
 
       const { src, actions } = given(cx)
-      expect(await src.send(src.list()[0], text)).toEqual({ ok: true })
+      expect(await src.send(src.list()[0], text)).toEqual({ ok: true, late: true })
       expect(actions.codexQueue.send.mock.calls).toEqual([[THREAD, text, false, '/home/u/.codex']])
     }
   })
@@ -5691,7 +5691,7 @@ describe('ObservedSource and the Codex app', () => {
     for (const { src, actions, ran } of [hooked({ ...inApp, transcriptPath: rollout }), await scanned()]) {
       const agent = src.list()[0]
       expect(src.capabilities(agent)).toMatchObject({ voice: true })
-      expect(await src.send(agent, 'next')).toEqual({ ok: true })
+      expect(await src.send(agent, 'next')).toEqual({ ok: true, late: true })
       expect(actions.codexQueue.send.mock.calls).toEqual([[THREAD, 'next', true, '/home/u/.codex']])
       expect(counted(actions.count).at(-1)).toBe('codex')
       expect(ran).not.toHaveBeenCalled()
@@ -5705,7 +5705,7 @@ describe('ObservedSource and the Codex app', () => {
       const { src, actions } = hooked(session)
       const agent = src.list()[0]
       src.capabilities(agent)
-      expect(await src.send(agent, 'next')).toEqual({ ok: true })
+      expect(await src.send(agent, 'next')).toEqual({ ok: true, late: true })
       expect(actions.codexQueue.can.mock.calls.length).toBeGreaterThan(0)
       expect(new Set(actions.codexQueue.can.mock.calls.map(([asked]) => asked))).toEqual(new Set([isApp]))
       expect(actions.codexQueue.send.mock.calls).toEqual([[THREAD, 'next', isApp, '/home/u/.codex']])
@@ -5726,7 +5726,7 @@ describe('ObservedSource and the Codex app', () => {
     const { src, actions } = await scanned(new Map())
     const agent = src.list()[0]
     expect(src.capabilities(agent)).toMatchObject({ voice: true })
-    expect(await src.send(agent, 'next')).toEqual({ ok: true })
+    expect(await src.send(agent, 'next')).toEqual({ ok: true, late: true })
     expect(actions.codexQueue.can.mock.calls.length).toBeGreaterThan(0)
     expect(new Set(actions.codexQueue.can.mock.calls.map(([asked]) => asked))).toEqual(new Set([false]))
     expect(actions.codexQueue.send.mock.calls).toEqual([[THREAD, 'next', false, '/home/u/.codex']])
@@ -9948,7 +9948,7 @@ describe('ObservedSource and a Codex session its own server runs', () => {
     await t.asks[0].answer([{ client: CLIENT }])
     expect(t.src.paneOf(t.agent().id, 'term')).toBe(CLIENT.tty)
     expect(t.src.takesCard(t.agent())).toBe(true)
-    for (const what of ['plain', 'card'] as const) expect(await t.src.send(t.agent(), 'next', what), what).toEqual({ ok: true })
+    for (const what of ['plain', 'card'] as const) expect(await t.src.send(t.agent(), 'next', what), what).toEqual({ ok: true, late: true })
     expect(actions.codexQueue.send.mock.calls).toEqual([[THREAD, 'next', false, '/home/u/.codex'], [THREAD, 'next', false, '/home/u/.codex']])
     expect(typed).toEqual([])
   })
@@ -10004,7 +10004,7 @@ describe('ObservedSource and a Codex session its own server runs', () => {
     expect(t.actions.open.mock.calls[0][1]).toEqual({ bundle: 'com.apple.Terminal' })
     expect(t.src.paneOf(id, 'tabs')).toBeUndefined()
     // Its words go by Codex's queue, never into a tab.
-    expect(await t.src.send(t.agent(), 'next')).toEqual({ ok: true })
+    expect(await t.src.send(t.agent(), 'next')).toEqual({ ok: true, late: true })
     expect(t.actions.codexQueue.send).toHaveBeenCalledTimes(1)
     expect(t.actions.tabSelect).not.toHaveBeenCalled()
     t.src.ingest(t.codex('turn-start'))
@@ -10907,7 +10907,7 @@ describe('ObservedSource and words on their way to a session', () => {
     expect(out()).toBe(false)
     const sent = src.send(agent, 'next', 'card')
     expect(out()).toBe(true)
-    expect(await sent).toEqual({ ok: true })
+    expect(await sent).toMatchObject({ ok: true })
     expect(out()).toBe(true)
   })
 
@@ -10950,7 +10950,7 @@ describe('ObservedSource and words on their way to a session', () => {
     ['Codex\'s queue', cx, {}],
   ])('the turn Clarify\'s words start by %s is clarify, and the next the person\'s', async (_route, session, over) => {
     const { src, agent, hook } = given(session, over)
-    expect(await src.send(agent, 'next', 'clarify')).toEqual({ ok: true })
+    expect(await src.send(agent, 'next', 'clarify')).toMatchObject({ ok: true })
     expect([hook('turn-start'), hook('turn-stop'), hook('turn-start')]).toEqual(['clarify', undefined, 'person'])
   })
 
@@ -11216,7 +11216,7 @@ describe('ObservedSource and words on their way to a session', () => {
     clock.t += 300_000
     expect(out()).toBe(true)
     queued({ outcome: 'queued' })
-    expect(await sent).toEqual({ ok: true })
+    expect(await sent).toEqual({ ok: true, late: true })
     clock.t += 4_999
     expect(out()).toBe(true)
     clock.t += 1
@@ -11972,7 +11972,7 @@ describe('ObservedSource and Clarify\'s turn', () => {
     }
     return {
       ...s, actions, ready, id, agent, hook, advance, send, record, stopped,
-      sent: async (what?: SendKind) => { expect(await send(what)).toEqual(SENT) },
+      sent: async (what?: SendKind) => { expect(await send(what)).toMatchObject(SENT) },
       turn: async () => {
         hook('turn-start')
         await stopped()
@@ -12234,7 +12234,7 @@ describe('ObservedSource and Clarify\'s turn', () => {
         const r = await codexAtRest(codexQueued(() => new Promise((resolve) => { setTimeout(() => resolve({ outcome: 'queued' }), 5_000) })))
         const sent = r.send()
         await r.advance(5_000)
-        expect(await sent).toEqual(SENT)
+        expect(await sent).toMatchObject(SENT)
         await r.advance(15_000)
         return r
       }],
@@ -13387,7 +13387,7 @@ describe('ObservedSource and Clarify\'s turn', () => {
       r.hook('session-start')
       r.hook('turn-start')
       r.record('busy')
-      expect(await r.send()).toEqual(SENT)
+      expect(await r.send()).toMatchObject(SENT)
       expect(r.actions.codexQueue.send).toHaveBeenCalledTimes(1)
     })
 
