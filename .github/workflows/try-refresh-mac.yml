@@ -1,0 +1,38 @@
+name: An update and the branch list, from the built app
+# A try of one branch; it never goes to main.
+on:
+  push:
+    branches: ['try/refresh-mac']
+permissions:
+  contents: read
+jobs:
+  refresh:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      ADDRESS: https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/desktop-candidates/52967769300-1-eb2664c53ec4ec8162e80fe82e4335bb
+      VERSION: 1.5.9
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.22.3
+          cache: npm
+          cache-dependency-path: cli/package-lock.json
+      - run: |
+          curl -fsS --retry 2 -o "$RUNNER_TEMP/tmux.json" https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/runtime/tmux/metadata.json
+          python3 -I .github/try/tmux.py "$RUNNER_TEMP"
+      - run: cd cli && npm ci --no-audit --no-fund
+      - run: bash .github/try/folder-mac.sh "$ADDRESS" "$VERSION" 1.5.8 "$RUNNER_TEMP/try/pictures"
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pictures-${{ matrix.os }}
+          path: ${{ runner.temp }}/try/pictures/
+          retention-days: 7
