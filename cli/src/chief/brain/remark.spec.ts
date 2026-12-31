@@ -87,3 +87,13 @@ it('whom they named has got it: what the model would tell another beside it is n
   expect(await say('Actually, Docs it is.')).toBe('Told Docs: write the welcome page.')
   expect(devices.sends.map((one) => one.agentId)).toEqual([mill.id, docs.id])
 })
+const ORDERS = ['Use the blue one.', 'Looks good, go on.', 'By the way, leave the lake pictures alone.', 'Keep the pictures from the lake.', "Don't remove the pictures from the lake.", "Don't paint the fence.", 'Dùng màu xanh đi.', 'Được rồi, làm tiếp đi.', 'Nhân tiện, để yên mấy tấm hình ở hồ nhé.', 'Đừng xoá mấy tấm hình ở hồ.']
+it.each(ORDERS.flatMap((words) => [false, undefined].map((is) => [words, is] as const)))('an order that names nobody stays one, whatever its reader says: "%s", %s', async (words, is) => {
+  holds = is; tells('Cleaner', words, words); await say(words)
+  expect(devices.sends.map((one) => one.agentId)).toEqual([mill.id])
+})
+it.each(['Everybody, save your work.', 'Everyone stops at noon.', 'Mọi người lưu lại nhé.'].flatMap((words) => [false, undefined].map((is) => [words, is] as const)))('and one to all of them reaches all: "%s", %s', async (words, is) => {
+  holds = is; model = () => delivery.tell(talk.turn(), { agents: ['Cleaner', 'Docs'], message: words, words })
+  await say(words)
+  expect(devices.sends.map((one) => one.agentId).sort()).toEqual([mill.id, docs.id].sort())
+})

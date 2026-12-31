@@ -39,7 +39,7 @@ import { placeFor } from './readOut.js'
 import { drops } from './words.js'
 import { isFor } from './spokenTo.js'
 import { answeredBy, hasNameOf, isAnothers, isAskedIn, isBareTo, saidTo, turnsDown } from './whichOpen.js'
-import { askedOf, partOf, bareOption, isUntold, offersToAsk, questionsIn, saidIt, sentences, takesYes } from './speech.js'
+import { askedOf, partOf, bareOption, isUntold, offersToAsk, questionsIn, saidIt, sentences, takesYes, startsDoing } from './speech.js'
 import type { Calls } from './session.js'
 import { type Needs, shownOf } from './needed.js'
 import type { Picks } from './picks.js'
@@ -1426,6 +1426,8 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
         const isRemark = settled === 'send' && !input.isById && !earlier && !isAlone(said.turn) && !before.trimEnd().endsWith('?') && !isOrder(heard) && !(asked && ids.includes(asked.agent))
           // "It is needed by Friday.", right behind an order to that agent, belongs to it.
           && !lines.at(-1)?.sent?.some(({ agent, ok }) => ok && ids.includes(agent))
+          // "Everybody, save your work.", "Looks good, go on.": what is plainly to be done is an order, though its reader finds none, or is late.
+          && !isAll && !saysAllDo(reader.agents(), heard) && !sentences(heard).flatMap(clauses).map((one) => one.replace(/^(?:don['’]?t|do not|never|đừng)\s+/iu, '')).some((one) => startsDoing(one, tongueOf(one)))
           && !mentioned(reader.agents(), heard).some(({ score }) => score >= NAMED) && await said.turn.holdsOrder?.() === false
         if (said.turn.signal.aborted) return no('They went on speaking, so nothing was sent.')
         if (isRemark) {
