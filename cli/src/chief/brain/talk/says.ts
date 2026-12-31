@@ -555,6 +555,14 @@ export function openSays(talk: Talking): Says {
       stands = {}
       talk.queue = []
     }
+    if (turn.also) {
+      // That is the one question then: nothing else is asked, offered or brought.
+      const { text, again } = turn.also, answer = few(sentences(said_).filter((one) => !one.endsWith('?')).join(' '), { sentences: 3, letters: Math.max(40, MOST_LETTERS - text.length - saidIn(turn).length) })
+      said_ = [answer, text].filter(Boolean).join(' ')
+      stands = { again }
+      turn.also = mark = goesOn = undefined
+      heardBySession = isModels = false
+    }
     const bare = stands.second === undefined ? ideaOf(turn, stands.offer) : undefined, back = bare && ideaBack(bare, turn.whole ?? turn.heard, talk.tongue, turn.put)
     if (bare && back?.limit !== undefined) return talk.askOptions(turn, bare)
     turn.spoken = true

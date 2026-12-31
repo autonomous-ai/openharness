@@ -5943,9 +5943,25 @@ describe('a recording that was answered is not answered again', () => {
     expect(said()).not.toMatch(/\?|it is with/i)
     expect(putTo).toEqual([])
   })
-  it.each(TAKEN.filter(([, then]) => !/^Actually(?: no|, don't)\./.test(then)))('and in a recording of its own: "%s" "%s"', async (first, then, stop) => {
+  it.each(TAKEN.filter(([, then]) => !/^Actually(?: no|, don't)\.|leave it/.test(then)))('and in a recording of its own: "%s" "%s"', async (first, then, stop) => {
     await sure(6)
     expect([await apart(first, then), went().slice(1)]).toEqual([expect.stringMatching(/told Site to stop\.$|nhắn Site dừng lại\.$/), [['Site', stop]]])
+  })
+  it.each([[2_500, 700], [2_500, 0], [8_000, 0]])('and later than that: %i ms behind the order, taken in %i ms', async (after, takes) => {
+    await sure(6)
+    await apart('Tell Site to run the tests.', 'Actually, no need.', after, takes)
+    expect(went().slice(1)).toEqual([['Site', 'Please stop that: I changed my mind.']])
+  })
+  it.each([['Tell Site to run the tests.', 'No, leave it.', /Stop Site\?$/], ['Bảo Site chạy test.', 'Thôi, để đó đi.', /Dừng Site nhé\?$/]])('they may mean the thing itself, so they are asked: "%s" "%s"', async (first, then, asks) => {
+    await sure(6)
+    expect([await apart(first, then), went().slice(1)]).toEqual([expect.stringMatching(asks), []])
+  })
+  it('to a question before them "No need." is none of that', async () => {
+    const [d] = await there('Phone prices')
+    talk.line({ touch: 'next', decision: d!.id }); await pass(50)
+    talk.line({ said: { id: devices.clips.at(-1)!.id, ok: true } })
+    await say('No need.')
+    expect(went().filter(([, text]) => /stop that/i.test(text))).toEqual([])
   })
   it.each([['Tell Site to run the tests.', 'No, by name.'], ['Tell Site to run the tests.', "On second thoughts, I'd sooner not."], ['Tell Site to run the tests.', 'It is not that important.'], ['Bảo Site chạy test.', 'à không, theo tên.']])('where the reader gives no answer in time nothing is added to it, and they are asked: "%s" "%s"', async (first, then) => {
     await finds(undefined)

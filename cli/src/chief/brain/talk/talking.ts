@@ -103,6 +103,8 @@ export interface Answering extends Turn {
   saidAs?: string
   /** Code has all of the answer to it. */
   codes?: { text: string; stands?: Stands }
+  /** Asked right behind the answer, of orders that did not go: until it is said, nobody was asked. */
+  also?: { text: string; again: Again[] }
   id: string
   /** They said something of their own beside their answer: the next of what they picked comes after that. */
   goesOn?: true

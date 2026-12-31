@@ -327,6 +327,28 @@ describe('they call off an order that has not gone', () => {
     expect(went()).toEqual([ORDERS[0].message])
     expect(said().at(-1)).toMatch(/Not sent to Garden\. .*nearly there/)
   })
+  it.each([['Forget it. How is Site doing?', '[calm] It is nearly there.'], ['Never mind. What time is it in Oslo?', '[calm] Ten past four.'], ['Thôi, bỏ đi. Site sao rồi?', '[calm] Site gần xong rồi.']])('with two that wait, what they ask beside it is answered, and they are asked which: "%s"', async (words, answer) => {
+    judgeMs = siteMs = 14_000; answers = answer
+    hear(BOTH); await pass(11_000)
+    hear(words); await pass(60_000)
+    expect(went()).toEqual([])
+    const all = said().slice(1).join(' ')
+    expect(all).toContain(answer.replace('[calm] ', ''))
+    expect(all).toMatch(/(?:Which one should still go|Vẫn gửi cho bên nào)\?$/)
+    expect(all.match(/Which one|bên nào/g)).toHaveLength(1)
+    judgeMs = siteMs = 0
+    hear('Site.'); await pass(60_000)
+    expect(went()).toEqual([ORDERS[0].message])
+  })
+  it('they go on before they were asked which: they are asked all the same', async () => {
+    judgeMs = siteMs = 14_000; answers = '[calm] It is nearly there.'
+    hear(BOTH); await pass(11_000)
+    hear('Forget it. How is Site doing?'); await pass(1)
+    hear('What time is it in Oslo?'); await pass(120_000)
+    expect(went()).toEqual([])
+    expect(said().join(' ')).toMatch(/Site/)
+    expect(said().join(' ')).toMatch(/not got it yet|never reached|Still send it/)
+  })
   it.each(['Cancel the Garden one.', 'Forget it.'])('somebody else says it to the room: the order goes on ("%s")', async (words) => {
     judgeMs = 14_000; isRooms = words
     hear(BOTH); await pass(12_000)
