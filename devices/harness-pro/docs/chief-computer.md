@@ -51,7 +51,7 @@ Red, and why:
 
 ## Measured and dropped
 - Loudness as the 90th percentile of all the microphone heard: after 3 s of thinking a "Yes." was -40 dB instead of -22. Now it is the 10th loudest 20 ms of the loudest second. A voice and the same 12 dB lower are told apart wrongly in under 1 of 100 instead of 17 (49 sentences, 7 synthetic voices, 0.5 to 10 s of silence).
-- Lines about another Chief in the judge's prompt (`prompts/whom.md`): what kept more of the other Chief out lost more of the person's own words. `testing/whomScore.ts` measures it on the real model.
+- The judge's prompt as it was written for Qwen4, on DeepSeek: 34 of 81 of the person's own sentences lost. `prompts/whom.md` is DeepSeek's now, with a line about another Chief, which had cost Qwen4 more of theirs. `testing/whomScore.ts` measures it.
 - Trusting loudness after 3 known sentences instead of 5: 192 against 190 wrong sends in 300 simulated days.
 - Silence for all that comes from far: loses 8 of 100 of one's own sentences.
 - A mark in his sound, 14 tones 16 dB under it, not built: 29 of 30 sentences found at 20 dB over the room's noise, 14 of 30 at 12 dB. Nobody has judged yet whether one hears it.

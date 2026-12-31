@@ -1,7 +1,7 @@
 /**
  * What they ordered and an agent has not done is Chief's own open work, and nobody's failure. They heard it as an
- * agent's grave fault, that it had not written to whom they had named (2026-12-29). It stands on no page, and in an answer they are asked once whether that
- * agent is told again.
+ * agent's grave fault, that it had not written to whom they had named (2026-12-29). It stands on no page, and that agent is told again, once, by itself: they
+ * hear that it was. Only what cannot be taken back is asked about.
  */
 import { content, plain, saysNot, type Tongue } from './heard.js'
 
@@ -28,9 +28,10 @@ export function undoneIn(sentence: string, orders: Order[]): Order | undefined {
   const shared = ({ words, who }: Order): number => { const name = new Set(content(who)); return new Set(content(words).filter((word) => said.has(word) && !name.has(word))).size }
   return its.toReversed().find((one) => shared(one) > 0)
 }
-/** Said instead, once: as a question that their yes answers. After that only how it stands. */
-export function undoneSaid({ who, words }: Order, isAskedAlready: boolean, tongue: Tongue): string {
+/** Said instead, once: that it was told again, or as a question that their yes answers. After that only how it stands. */
+export function undoneSaid({ who, words }: Order, how: 'told' | 'asks' | 'stands', tongue: Tongue): string {
+  if (how === 'told') return tongue === 'vi' ? `${who} chưa làm việc này. Đã nhắc lại rồi.` : `${who} has not done this yet. I've told it again.`
   const what = words.replace(/[.!?…]+\s*$/, '').replace(/^\p{Lu}(?=\p{Ll}|\s)/u, (first) => first.toLowerCase()), short = what.length <= 80 ? what : `${what.slice(0, 60).replace(/[\s,;:–-]+\S*$/u, '')}…`
-  if (tongue === 'vi') return `${who} chưa làm việc này: ${short}.${isAskedAlready ? '' : ' Nhắc lại nhé?'}`
-  return `${who} has not done this yet: ${short}.${isAskedAlready ? '' : ' Shall I tell it again?'}`
+  if (tongue === 'vi') return `${who} chưa làm việc này: ${short}.${how === 'stands' ? '' : ' Nhắc lại nhé?'}`
+  return `${who} has not done this yet: ${short}.${how === 'stands' ? '' : ' Shall I tell it again?'}`
 }

@@ -11,7 +11,7 @@ import { isTold } from './heard.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
 import { fake, MIXED } from '../listen/testing/keys.js'
-import { FakeDevices, FakeReader, folder, obeys, ordinaryDesk } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, obeys, ordinaryDesk, readsSent } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, docs: ChiefAgent
 /** What the model was asked, and what it says: undefined is no answer in time. */
@@ -22,7 +22,7 @@ beforeEach(async () => {
   ;[docs] = ['Docs', 'Shop'].map((name) => reader.add(name)) as [ChiefAgent]
   decisions = await ordinaryDesk({ book, reader, model: 'm', log: () => {} })
   const delivery = openDelivery({ reader, decisions, devices, lasts: (going) => { asked.push(going); return lasts(going) } })
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: obeys(() => talk, delivery, () => reader.agents(), async () => ({ text: '<say>Tell me more.</say>', tokens: 1 })), close: async () => {} }, log: () => {} })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: obeys(() => talk, delivery, () => reader.agents(), async () => ({ text: '<say>Tell me more.</say>', tokens: 1 })), close: async () => {} }, log: () => {}, claims: readsSent((one) => one === 'Tell me more.') })
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false })
 })
 afterEach(async () => { await talk.close(); decisions.stop() })
@@ -308,4 +308,15 @@ describe('how the model is asked', () => {
     await askedFor(2); says('undo', 'plain')
     expect(await lasts).toBe(false)
   })
+})
+
+// A word that is neither had counted as "undo", and the order went.
+it.each([['undo', false], ['never', true], ['I would say it depends', true]])('of a model of theirs "%s" is read back: %s', async (word, isReadBack) => {
+  const server = createServer((request, answer) => {
+    let body = ''
+    request.on('data', (part: Buffer) => { body += part.toString() }).on('end', () => { answer.setHeader('content-type', 'application/json'); answer.end(JSON.stringify({ content: [{ type: 'text', text: body.includes('loosens') ? 'plain' : word }] })) })
+  })
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+  const access = { baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, model: 'm', key: async () => 'k', isTheirs: true as const }
+  try { expect(await lastsBy(access)({ d: { question: 'Let the old names go?', spoken: 'Let the old names go?', options: ['Yes', 'No'] }, chosen: 'Yes' }, new AbortController().signal)).toBe(isReadBack) } finally { server.close(); server.closeAllConnections() }
 })

@@ -33,6 +33,7 @@ import type { Heard, Reading } from '../reads.js'
 import type { Stated } from '../borne.js'
 import type { Claimed } from '../claims.js'
 import type { Ending } from '../done.js'
+import type { OnQuiet } from '../quietOver.js'
 import type { MaybeOrder } from '../orders.js'
 import type { Ideas } from '../initiative.js'
 import type { HeardThere } from '../line/whose.js'
@@ -247,7 +248,9 @@ export interface TalkOptions {
   bears?: (asked: Stated, signal: AbortSignal) => Promise<string[]>
   /** Whether what they had asked an agent for is done, by its last words (done.ts). Left out, nobody could say. */
   isDone?: (asked: Ending, signal: AbortSignal) => Promise<boolean>
-  /** Those of its sentences to an order that nothing was sent of which do not sound as if it went (claims.ts). Left out, each may. */
+  /** Whether the quiet they asked for is over with what they say (quietOver.ts). Left out, nobody could say. */
+  isQuietOver?: (said: OnQuiet, signal: AbortSignal) => Promise<boolean>
+  /** Those of its sentences that have nobody think that something went, where nothing did (claims.ts). Left out, all are. */
   claims?: (asked: Claimed, signal: AbortSignal) => Promise<string[]>
   /** Whether an order for an agent is in what they said, where nothing in the words shows it (orders.ts). Left out, nobody could say. */
   orders?: (asked: MaybeOrder, signal: AbortSignal) => Promise<boolean | undefined>
@@ -345,8 +348,9 @@ export interface State {
   /** The step of what they are saying now, there from the moment the microphone opened. */
   listening?: { step: string; at: number }
   pro?: { pro: boolean; quiet: boolean }
-  /** They wanted quiet until then. It holds from their word on: the devices are set so only once that was said to them (`isTold`: it went out). */
-  hushed?: { until: number; isTold?: true }
+  /** They wanted quiet until then. It holds from their word on: the devices are set so only once that was said to them (`isTold`: it went out). `isOver`: so with
+   *  its end, which holds against the devices' last word on it until they say it too. */
+  hushed?: { until: number; isTold?: true; isOver?: true }
   isQuiet(): boolean
   isLocked: boolean
   /** What an agent had written was refused by the model server: until then none of it is quoted to Talk. */
@@ -362,7 +366,7 @@ export interface State {
   /** What they had begun to say when a pause cut it. */
   short?: { text: string; said: string; at: number; /** The talk, and Chief's last line in it: behind another question, in another talk or once Chief has answered it, it is over. */ to: string; unsure?: string[]; loud?: number }
   /** What was finished while they were away, until they were told. */
-  finished: Array<NewSince['finished'][number] & { isDone?: boolean }>
+  finished: Array<NewSince['finished'][number] & { isDone?: boolean; /** They heard what its agent said of it. */ isTold?: true }>
   /** And what stopped on an error meanwhile. */
   broken: NewSince['broken']
   /** What they told Chief today, for a conversation begun anew (toldChief.ts): of the talk held here at once, of the whole day once read. */

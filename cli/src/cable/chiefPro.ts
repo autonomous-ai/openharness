@@ -10,6 +10,7 @@ import { randomInt, randomUUID } from 'node:crypto'
 import { OUT } from '../chief/standby.js'
 import { MODES, type ChiefClip, type ChiefLine, type ChiefRead, type ChiefRow, type Mode, type VoiceAccess } from '../chief/types.js'
 import { errorKind } from '../lib/log.js'
+import { Ahead } from './chiefAhead.js'
 import { Speech } from './chiefSpeech.js'
 import { digestOf, percentOf } from './chiefVolume.js'
 
@@ -195,7 +196,15 @@ export class ChiefDesk {
   /** The Pro whose cable went in the middle of a talk last, and when. */
   cutOff: { mac: string; at: number } | undefined
 
-  constructor(readonly deps: ChiefDeskDeps) {}
+  private readonly ahead: Ahead
+
+  constructor(readonly deps: ChiefDeskDeps) { this.ahead = new Ahead(() => deps.voice()) }
+
+  /** Chief's voice, null when this computer has none. */
+  async voice(): Promise<VoiceAccess | null> {
+    const voice = await this.deps.voice()
+    return voice && this.ahead.over(voice)
+  }
 
   /** A Pro said hello. */
   connect(port: ChiefPort): ChiefPro {
@@ -322,6 +331,11 @@ export class ChiefDesk {
     return to[0] && (level ?? to[0].volume)
   }
 
+  /** Chief may say [text] in a moment. None: what was made of the last is not said. */
+  makes(text?: string): void {
+    this.ahead.makes(this.outSince === undefined ? text : undefined)
+  }
+
   /** What Chief knows of what `perhaps` [id] told. */
   through(id: string, read: ChiefRead): void {
     for (const pro of this.pros) pro.through(id, read)
@@ -401,7 +415,8 @@ export class ChiefDesk {
 
   /** A talk began at that Pro: one that is on at another goes on here. Or it is over. */
   talking(pro: ChiefPro, is: boolean): void {
-    if (is) for (const other of this.pros) if (other !== pro) other.leaves()
+    if (!is) this.ahead.makes()
+    else for (const other of this.pros) if (other !== pro) other.leaves()
     this.deps.talking(is)
   }
 
@@ -1406,7 +1421,7 @@ export class ChiefPro {
     const asked = performance.now()
     const since = (at: number): number => Math.round(at - asked)
     try {
-      const voice = await this.desk.deps.voice()
+      const voice = await this.desk.voice()
       if (!voice || signal.aborted) return false
       let grew = (): void => {}
       const hushed = new AbortController(), speech = new Speech(voice, AbortSignal.any([signal, hushed.signal]), () => grew(), clip.voice)

@@ -23,7 +23,8 @@ export const NEEDED = -3
 
 export const needsBy = (access: LookAccess, log: (line: string) => void): Needs => async ({ heard, left, message, to }, signal) => {
   try {
-    return await oddsOf({ system: prompt('needed'), text: redact(`All that the person said: "${heard}"\nChief passes on to ${to}: "${message}"\nLeft over: "${left}"`), access, of: 'needed', against: 'beside', timeoutMs: NEEDS_MS, signal })
+    // Asked for the other word, as what cannot be read counts against that (reason.ts): then it stays.
+    return -await oddsOf({ system: prompt('needed'), text: redact(`All that the person said: "${heard}"\nChief passes on to ${to}: "${message}"\nLeft over: "${left}"`), access, of: 'beside', against: 'needed', timeoutMs: NEEDS_MS, signal })
   } catch (error) {
     if (!signal.aborted) log(`needed: nobody could tell, so all of it stays (${error instanceof LookFailed ? error.kind : 'error'})`)
     throw error

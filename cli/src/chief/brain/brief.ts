@@ -97,6 +97,8 @@ export interface Exchange {
   over?: true
   /** Others spoke in this talk, beside this computer's Pro: that they did, and no word of theirs. */
   many?: true
+  /** Words of theirs that had not arrived went once more, by themselves: beside what they had said then, and no exchange of its own. */
+  again?: true
   /** The line to them broke here: what stood before them is put once more before a bare yes is to it. */
   lost?: true
   /** And they had tapped it shut. */
@@ -197,6 +199,8 @@ export interface Talked {
   written?: string[]
   /** What their agents wrote that the page has not taken in, of what they ask how it stands (fresh.ts). */
   since?: Since
+  /** It is quiet, until then: 0 where that is not known here yet, as they asked for it at another computer. */
+  quietUntil?: number
 }
 
 /** Of each agent with news, its newest messages; and those with news that were not looked at. */
@@ -355,7 +359,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       return best && best.shared >= least ? best.agent : undefined
     },
     cannot,
-    compose(turn, { asked, past, unheard, theirs: today = [], unsaid = [], tongue, behind, background, isWhy, isBare, written, since: after }) {
+    compose(turn, { asked, past, unheard, theirs: today = [], unsaid = [], tongue, behind, background, isWhy, isBare, written, since: after, quietUntil }) {
       const at = now(), isNew = told.isEmpty
       const all = reader.agents()
       const names = namesOf(all)
@@ -425,6 +429,8 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       if (isBehind(behind)) {
         text += `You have not looked at ${behind.agents ? `${behind.agents} of their agents` : 'all of their agents'} yet${behind.since ? `, since ${stamp(behind.since)}` : ''}. More may wait for them: never say that nothing does, or that all is well.\n`
       }
+      if (quietUntil !== undefined) text += `You are quiet${quietUntil ? ` until ${stamp(quietUntil)}` : ''}, as they asked.\n`
+      else if (turn.speaksUp) text += 'You were quiet, as they asked, and with this that is over.\n'
       // What this turn needs stands right before what they said, where a small model heeds it.
       if (asked) text += `They were just asked ${asked.id}: "${asked.spoken}"\n${asked.advice ? `Behind it you said what you would do: "${asked.advice.said}" A bare yes is to that, and takes "${asked.options[asked.advice.option]}".\n` : ''}${isIdea(asked) ? 'That is your own idea: nobody asked for it, and nobody waits for it.\n' : ''}${asked.about ? `What it is: ${asked.about}\n` : ''}${asked.facts.length ? `What is known about it: ${asked.facts.join('; ')}.\n` : ''}`
       // "That one." is to this, and it was taken for the answer to a question of the talk before (2026-12-30).

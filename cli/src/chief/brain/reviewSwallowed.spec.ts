@@ -116,7 +116,7 @@ it('S3 what never arrived is told later when the Pro does not take it now', asyn
   devices.taking = async () => ({ ok: true, held: true, id: 'h1' }) as never
   hear('tell Docs to stop until tomorrow'); await answered(); await settle()
   expect(devices.sends).toHaveLength(1)
-  devices.takes = () => false
+  devices.takes = () => false; devices.taking = async () => ({ ok: false, reason: 'closed' }) as never
   talk.line({ sent: { id: 'h1', agentId: docs.id, ok: false } } as never); await settle()
   devices.takes = () => true
   const from = devices.clips.length

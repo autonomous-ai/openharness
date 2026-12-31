@@ -12,13 +12,15 @@ import { openNotes } from './notes.js'
 import type { Heard, Reading, Way } from './reads.js'
 import { leavesOut, wholeSaid } from './second.js'
 import { openTalk, type Talk } from './talk.js'
-import { coded, FakeDevices, FakeReader, folder, obeys } from './testing/fakes.js'
+import { coded, FakeDevices, FakeReader, folder, obeys, readsSent } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, voices: number, asked: string[], read: Heard[]
 /** What the one-word reader makes of these words, by the way it takes: an option by its place, or one of the others. */
 let takes: Record<string, number | Way>
 /** What Talk's model does with what is left to it. */
 let mind: () => Promise<string> | string
+/** What sounds as if something went, beside what always does. */
+let sounds: (one: string) => boolean
 const reading = (is: number | Way, n: number): Reading => {
   const ways = { own: 0, later: 0, over: 0, else: 0 }
   if (typeof is !== 'number') ways[is] = 0.9
@@ -28,12 +30,14 @@ beforeEach(async () => {
   const book = new Book(folder())
   ;[reader, devices, voices, asked, read, takes] = [new FakeReader(), new FakeDevices(), 0, [], [], {}]
   mind = () => '<say>[calm] I see.</say>'
+  sounds = () => false
   for (const name of ['Docs', 'Shop', 'Mail', 'Timer', 'Numbers', 'App']) reader.add(name)
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   delivery = openDelivery({ reader, decisions, devices })
   talk = openTalk({
     book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: obeys(() => talk, delivery, () => reader.agents(), async (text) => { asked.push(text); return { text: coded(await mind(), text), tokens: 1 } }), close: async () => {} }, log: () => {},
     reads: async (one) => { read.push(one); const is = takes[one.heard]; return is === undefined ? undefined : reading(is, one.d.options.length) },
+    claims: readsSent((one) => sounds(one)),
   })
   talk.line({ touch: 'talk' })
 })
@@ -423,13 +427,15 @@ describe('what somebody who is new to it says', () => {
   })
   it.each([["Nothing. Let's leave it there.", ''], ["No thanks. I'll read the draft before I decide.", ''], ["Let's wait for that number before deciding.", ''],
     ['Thôi, cứ để vậy đi.', ''], ['Không cần đâu. Để anh đọc bản nháp rồi quyết.', ''], ['Chờ có số đó rồi hẵng quyết.', '']])('"%s" wants nothing sent: it is no order that did not go', async (words) => {
+    const asks = /[ứđốểồ]/u.test(words) ? 'Có cần làm gì với mấy thẻ quà đó không?' : 'Do I need to do anything with those gift cards?'
     for (const before of ['Nobody has said. Shall I ask Mail?', 'Just have a look at them on the test shop.']) {
       says(before)
-      await say('do I need to do anything with those gift cards?')
+      await say(asks)
       sendsWrongly()
       expect(await say(words)).toMatch(/^(?:Okay|Noted|Ghi nhận)[^?]*$/)
     }
-    expect(sent()).toEqual([])
+    // What they asked themselves went to who may know it, once.
+    expect(sent()).toEqual(asks.startsWith('Do') ? [`Mail: ${asks}`] : [])
   })
   it.each(["Let's wait for that number before deciding.", 'Chờ có số đó rồi hẵng quyết.'])('"%s", to a question of an agent: it waits on, and is not put again at once', async (words) => {
     const d = await put({ question: 'Switch to the bigger box?', options: ['Yes, switch', 'No, keep the small one'] })
@@ -459,13 +465,13 @@ describe('"Shall I pass that on to Shop?" does not say what', () => {
     await say(yes)
     expect(sent()).toEqual([`Shop: ${went.replace(/[.]$/, '')}`])
   })
-  it.each([['When is the soup page ready?', 'Should I ask Shop, ‘when is the soup page ready’?'], ['Bao giờ trang món canh xong?', 'Hỏi Shop ‘bao giờ trang món canh xong’ nhé?']])('a question of theirs is asked: "%s"', async (words, back) => {
-    const isVi = back.startsWith('Hỏi')
+  it.each([['When is the soup page ready?', "I'm asking Shop."], ['Bao giờ trang món canh xong?', 'Để hỏi Shop.']])('a question of theirs is asked, at once: "%s"', async (words, back) => {
+    const isVi = back.startsWith('Để')
     mind = () => `<say>[calm] ${isVi ? 'Chưa ai nói gì về chuyện đó. Em chuyển câu đó cho Shop nhé?' : 'Nobody has said. Shall I pass that on to Shop?'}</say>`
-    expect([(await say(words)).endsWith(back), sent()]).toEqual([true, []])
+    expect([(await say(words)).endsWith(back), sent()]).toEqual([true, [`Shop: ${words}`]])
     mind = () => '<say>[calm] I see.</say>'
     await say(isVi ? 'Ừ.' : 'Yes.')
-    expect(sent()).toEqual([`Shop: ${words}`])
+    expect(sent()).toHaveLength(1)
   })
   it("what they said is not to go is not offered again", async () => {
     mind = () => '<say>[curious] Shall I pass that on to Shop?</say>'
@@ -740,6 +746,7 @@ describe('a yes that changes a part of what was read back: the order says which 
     ['tell Docs to delete the photos from before June', 'Yes, delete the videos.'], ['tell Docs to delete the photos from before June', 'Yes, from before May.'], ['tell Docs to delete the photos from before June', 'Yes, delete the ones from May.'],
     ['bảo Docs xoá mấy bản nháp cũ', 'Ừ, để Shop làm thay nhé.'],
   ])('where that is not clear from their words the whole is asked for: %s, "%s"', async (order, words) => {
+    sounds = (one) => one === 'I see.'
     await say(order)
     expect([await say(words), sent()]).toEqual([expect.stringMatching(/say the whole message again|Say it once more|Nói lại cả câu/), []])
     await say(/^Ừ/u.test(words) ? 'Ừ.' : 'Yes.')

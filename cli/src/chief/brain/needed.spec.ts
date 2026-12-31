@@ -118,6 +118,10 @@ describe('the judge', () => {
     expect(await ask()).toBeGreaterThan(0)
     expect(logs).toEqual([])
   })
+  it('of theirs, whose word nobody can read, all of it stays', async () => {
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ content: [{ type: 'text', text: 'It depends on her.' }] })))
+    expect(await needsBy({ ...model, isTheirs: true }, () => {})(one, new AbortController().signal)).toBeGreaterThan(NEEDED)
+  })
   it('that says neither word tells nothing, and the log has why, without a word of theirs', async () => {
     answers({ well: 0.99 })
     await expect(ask()).rejects.toThrow()

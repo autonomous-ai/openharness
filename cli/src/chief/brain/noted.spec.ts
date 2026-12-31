@@ -7,9 +7,11 @@ import { remindsOf } from './when.js'
 import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, readsSent } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, dir: string
+/** What sounds as if something went: a yes before it is taken off first. */
+let claimed: string | undefined
 let voices: number, mind: () => string | Promise<string>, odds: number | undefined
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 const say = async (text: string): Promise<string> => {
@@ -20,14 +22,14 @@ const say = async (text: string): Promise<string> => {
 }
 beforeEach(async () => {
   vi.useFakeTimers({ now: new Date(2026, 11, 30, 12, 0) })
-  dir = folder(); reader = new FakeReader(); devices = new FakeDevices(); voices = 0; odds = undefined
+  dir = folder(); reader = new FakeReader(); devices = new FakeDevices(); voices = 0; odds = undefined; claimed = undefined
   reader.add('Docs'); reader.add('Site')
   mind = () => '<say></say>'
   const book = new Book(dir), notes = await openNotes({ book, log: () => {} })
   decisions = await openDecisions({ book: new Book(dir), reader, model: 'm', log: () => {} })
   talk = openTalk({
     book, reader, decisions, notes, devices, log: () => {}, whom: async () => odds, delivery: openDelivery({ reader, decisions, devices }),
-    session: { ask: async () => { const text = await mind(); return { text, tokens: 1, run: { out: text, ms: 1 } } }, close: async () => {} },
+    session: { ask: async () => { const text = await mind(); return { text, tokens: 1, run: { out: text, ms: 1 } } }, close: async () => {} }, claims: readsSent((one) => claimed?.toLowerCase().endsWith(one.toLowerCase()) === true),
   })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false })
@@ -90,7 +92,7 @@ describe.each([
   ['vi', 'Ừ, làm vậy đi.', 'Nhắn cho ai, và nhắn gì?', ['Xong, em đã báo bên đó.', 'Rồi, em chuyển lời rồi.', 'Chuyển lời rồi nhé.', 'Vậy để tôi nhắn cho họ làm.', 'Đã nhận, để tôi chuyển lời cho agent đó.', 'Dạ, bên đó biết rồi.', 'Kế hoạch hay đó, và em đã nhắn Docs.']],
 ] as const)('a yes to nothing, and a model that says it passed something on (%s)', (_, yes, asks, claims) => {
   it.each(claims)('"%s"', async (claim) => {
-    mind = () => `<say>${claim}</say>`
+    mind = () => `<say>${claim}</say>`; claimed = claim
     expect(await say(yes)).toBe(asks)
     await say(yes)
     expect(devices.sends).toEqual([])

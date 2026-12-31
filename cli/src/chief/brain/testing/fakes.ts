@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { searchIn, type Found, type SearchOptions } from '../../listen/search.js'
 import type { PageMarks } from '../../shared/book.js'
 import type { About, ChiefAccount, ChiefAgent, ChiefChange, ChiefClip, ChiefMessage, ChiefRow, Devices, Mode, Reader } from '../../types.js'
+import type { Claimed } from '../claims.js'
 import { openDecisions, type Decisions } from '../decisions.js'
 import type { Delivery } from '../deliver.js'
 import { plain } from '../heard.js'
@@ -61,6 +62,10 @@ export const obeys = (talk: () => Pick<Talk, 'turn'>, delivery: Pick<Delivery, '
   if (its && sent && !sent.ok && sent.why.includes('call this one again as it was')) sent = await delivery.tell(turn, its)
   return sent?.ok && !turn.left ? { text: '<say></say>', tokens: 1, run: { out: '<say></say>', ms: 1 } } : await ask(text, options)
 }
+
+/** Talk's model, asked which sentences would have them think that something went (claims.ts): those that begin so, and those that a spec tells of. */
+const SENT = /^(?:sent|done|i told|i['’]ve told|i['’]ll tell|on it|đã (?:gửi|nhắn|hỏi))(?!\p{L})/iu
+export const readsSent = (also: (sentence: string, said: string) => boolean = () => false) => async ({ said, sentences }: Claimed): Promise<string[]> => sentences.filter((one) => !SENT.test(one) && !also(one, said))
 
 /** Talk's model, asked at a pause whether they are through (through.ts): [halves] are half sentences, and all else is whole. */
 export const readsHalf = (halves: ReadonlySet<string>) => async ({ said }: { said: string }): Promise<Chances> => ({ through: halves.has(said) ? 0.04 : 0.96, telling: 0 })
@@ -186,6 +191,9 @@ export class FakeDevices implements Devices {
     this.wake()
     return true
   }
+  /** What the voice was made of before it was said, '' where that was thrown away. */
+  readonly made: string[] = []
+  async makes(text = ''): Promise<void> { this.made.push(text.replace(/\[[^\]]*\]\s*/g, '')); this.wake() }
   /** How likely it was that they were through, by the pause it was read of. */
   readonly read: Array<[id: string, chance: number]> = []
   async through(id: string, chance: number): Promise<void> { this.read.push([id, chance]); this.wake() }
