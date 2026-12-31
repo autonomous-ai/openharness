@@ -45,7 +45,7 @@ import { otherThing, thingChosen, twoSaid } from '../otherThing.js'
 import { withChange } from '../withChange.js'
 import { yesWords } from '../ownOffer.js'
 import { hasAll, insteadSaid, isHalfLimit, isWrongOne, isOnlyNo, NO_LIMIT, keyOf, limitOf, limitsIt, limitToIdea, namesSaid, repeatsLimit, saysWhole, withLimit, otherAct, yesFirst } from '../second.js'
-import { asksDeadline, asksWho, deadlineSaid, tooLateSaid } from '../deadline.js'
+import { asksDeadline, asksOnly, asksWho, deadlineSaid, tooLateSaid } from '../deadline.js'
 import { againAt, dueSaid, offersToKeep, wantsTime } from '../time.js'
 import { questionOf } from '../sound.js'
 import { asksChief, quietWish, takesBack } from '../quiet.js'
@@ -366,7 +366,7 @@ export function openByCode(talk: Talking): ByCode {
   }
 
   /** Busy now, or in so many minutes. A no is one, and a time alone ("tomorrow") may be the answer. */
-  const isBusyNow = (heard: string): boolean => hasNoTime(heard) && !beginsNo(heard) && lastOf(heard) === undefined && !letsItBe(heard) && !asksLater(heard) && !saysWhen(heard) && !yesAndWhen(heard)
+  const isBusyNow = (heard: string): boolean => hasNoTime(heard) && !asksOnly(heard) && !beginsNo(heard) && lastOf(heard) === undefined && !letsItBe(heard) && !asksLater(heard) && !saysWhen(heard) && !yesAndWhen(heard)
   const holdOff = async (turn: Answering, d: Decision, line: string, did: (line: string, doing: () => Promise<unknown>) => Promise<true>): Promise<boolean> => {
     const now = talk.now(), isMoment = isWait(turn.heard), isAlone = !turn.rest
     const said = askThen(turn, d, busyUntil(turn.heard, now), 'they are busy, or want a moment', (until) => (whenIn(turn.heard, now) === undefined ? SAID.later[talk.tongue] : thenSaid(until, now, talk.tongue)))
@@ -652,7 +652,7 @@ export function openByCode(talk: Talking): ByCode {
   /** What they said to [agents] by name, without the name. */
   const unnamed = (words: string, agents: readonly string[]): string => { const names = new Set(agents.flatMap((id) => plain(talk.nameOf(id)).split(' '))); return words.split(/\s+/u).filter((word) => !names.has(plain(word))).join(' ') }
   /** "Khoan, Thông, để mai.", to what was read back to them. No yes, and nothing for its agent. */
-  const waitsWithIt = (words: string, before: string): boolean => !isYes(yesOrNoIn(words) ?? '') && !isNo(words) && (isWait(words) || hasNoTime(words) || wantsTime(words, { options: [], spoken: before }))
+  const waitsWithIt = (words: string, before: string): boolean => !isYes(yesOrNoIn(words) ?? '') && !isNo(words) && !asksOnly(words) && (isWait(words) || hasNoTime(words) || wantsTime(words, { options: [], spoken: before }))
   /** Nothing goes. Their question waits, and an order stays before them: the yes to either reads it back anew. */
   const heldBack = (turn: Answering, did: (line: string, doing: () => Promise<unknown>) => Promise<true>): Promise<boolean> => {
     const { asked: d, heard } = turn, { offer, crowd } = turn.stands

@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision } from '../types.js'
+import { asksOnly } from './deadline.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
@@ -46,7 +47,33 @@ describe('a question about the time, or why now, puts nothing off', () => {
     await say(heard)
     expect([decisions.get(id)!.how, devices.sends]).toEqual([undefined, []])
   })
-  it.each(['Ask me again later.', 'Remind me at 2:20.', 'Not now, later.', 'Can you ask me again later?', 'Later, okay?', 'What about later?', 'Is tomorrow okay?', 'Do you mind if we do it later?', 'Let me think about it.', 'How long have I got? Ask me again later.', 'Để lát nữa đi.', 'Lát hỏi lại được không?', 'Để tối nay được không?'])('and "%s" does', async (heard) => {
+  it.each(['This evening?', 'Tomorrow morning?', 'At nine?', 'This afternoon?', 'In an hour?', 'I wonder if the flowers can wait.', "I'm wondering whether this could wait until Friday.", 'Could it wait until Friday?', 'Can the hall wait a day?', 'Will this keep until Friday?', 'Do you think it can wait?', "I'm not sure whether that can wait.",
+    'Tối nay hả?', 'Sáng mai?', 'Cái này đợi tới thứ sáu được không?', 'Không biết chuyện này có chờ được không.'])('nor does one that asks whether it may wait, or only names a time: "%s"', async (heard) => {
+    for (const is of ['later', 'else'] as const) {
+      way = is
+      const id = await put(asks(at(20), /[ăâđêôơưàảãáạ]/iu.test(heard))); await say(heard)
+      expect([is, decisions.get(id)!.how, devices.sends]).toEqual([is, undefined, []]); decisions.close(id, 'moved_on')
+    }
+  })
+  it.each(['This evening?', 'Can they wait until Friday?', 'I wonder if all of that can wait.', 'Tối nay hả?'])('nor all that waits, right after they asked for it: "%s"', async (heard) => {
+    way = 'else'
+    const all = [asks(at(20)), asks(), asks()].map(({ id }) => id)
+    await say('What is waiting for me?'); await say(heard)
+    expect(all.map((id) => decisions.get(id)!.how)).toEqual([undefined, undefined, undefined])
+  })
+  it('nor does it wait with an order that was read back, or go: "This evening?"', async () => {
+    way = 'else'
+    const id = await put(asks(at(20))); await say('Tulips?'); way = 'later'; await say('This evening?')
+    expect([decisions.get(id)!.how, devices.sends]).toEqual([undefined, []])
+  })
+  it('who does not know yet asks nothing', () => { for (const words of ["I don't know which one yet.", "I'm not sure what I want.", 'Not sure when I get to it.']) expect(asksOnly(words), words).toBe(false) })
+  it('a time that Chief had asked for is the answer, however it is said', async () => {
+    way = 'else'
+    const id = await put(asks(at(20))); await say('Remind me before the deadline.'); way = 'later'
+    expect(decisions.get(id)!.how).toBeUndefined(); await say('At five?')
+    expect(until(id)).toBe('17:00')
+  })
+  it.each(['Ask me again later.', 'Remind me at 2:20.', 'Not now, later.', 'Can you ask me again later?', 'Later, okay?', 'What about later?', 'Is tomorrow okay?', 'Do you mind if we do it later?', 'Let me think about it.', 'How long have I got? Ask me again later.', 'Để lát nữa đi.', 'Lát hỏi lại được không?', 'Để tối nay được không?', 'This evening.', 'Can we wait with it until this evening?', 'Could you bring it back this evening?', 'I wonder if we could do it later.'])('and "%s" does', async (heard) => {
     const id = await put(asks(at(20), /[ăâđêôơưàảãáạ]/iu.test(heard)))
     await say(heard)
     expect(decisions.get(id)!.how).toBe('later')

@@ -6,6 +6,7 @@
  * left has to name something that waits; so "the button is broken" and "tell the button to stop" are none. And nothing is a pick
  * that may answer the question they were just asked: "the first one", with two options open, is the option.
  */
+import { asksOnly } from './deadline.js'
 import { LATER_MS } from './decisions.js'
 import { isIdea } from './check.js'
 import { askedBehindYes, asksBackground, asksDecided, asksElse, asksOptions, asksPicture, asksStatus, content, doubts, isNo, isPlainYes, misheard, plain, shortOf, understood, tongueOf, type Tongue, isOtherTopic } from './heard.js'
@@ -371,6 +372,8 @@ export function pick(said: string, rows: readonly Waits[], before: Before, now: 
     if (take) { const later = unasked.filter((id) => !take.ids.includes(id)); return { take: take.ids, ...(later.length && { later, until: timed.until, rest: true as const }) } }
   }
   const when = untilIn(text, now)
+  // "Tonight?", right after what waits was told, put all of it off.
+  if (when && asksOnly(said)) return null
   if (when) {
     const what = peel(when.left, PUT_OFF, OFF)
     // By itself "later" is of the talk, and not of the list.
