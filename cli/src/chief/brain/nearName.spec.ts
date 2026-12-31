@@ -330,3 +330,18 @@ describe('a name that is not theirs letter for letter is asked for once, and nev
     it('and one that takes nothing away as well', async () => { expect(await asks('Tell Gordon to water the pots.')).toBe('Garden?') })
   })
 })
+
+// "I didn't send "No". Could you say the whole message again?" came to that, and once the same question again (2026-12-31).
+describe('a no to a question of Chief\'s own that no yes answers', () => {
+  it.each([['Tell somebody to print the list.', 'Which one did you mean?'], ['Have it sorted by size.', 'Docs or Shop?'], ['Nhờ ai đó in danh sách.', 'Ý là đứa nào?']])('"%s", "%s": "No." is the end of it, and nothing goes', async (heard, asks) => {
+    await four(); is = false; wrote = `<say>${asks}</say>`; expect(await say(heard)).toBe(asks)
+    const no = asks.startsWith('Ý') ? 'Không.' : 'No.', n = seen.length
+    wrote = '<say></say>'; picks = ['Docs']; order = 'Print the list.'
+    expect([await say(no), got(), seen.length]).toEqual([no === 'No.' ? 'Noted.' : 'Ghi nhận rồi.', [], n])
+  })
+  it('and where the model has no word for it, they are not asked to say their "No." again', async () => {
+    await four(); is = false; wrote = '<say>Is it the long one?</say>'; await say('Tell somebody to print the list.')
+    wrote = '<say></say>'; order = ''
+    expect([await say('No.'), got()]).toEqual(['Noted.', []])
+  })
+})
