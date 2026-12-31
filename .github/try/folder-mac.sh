@@ -29,7 +29,7 @@ E=/Users/Shared/elsewhere; mkdir -p "$E/work/src" "$E/locked"; echo '# Work' >"$
 git -C "$E/work" init -q -b trunk; git -C "$E/work" add .; git -C "$E/work" -c user.name=A -c user.email=a@example.invalid commit -q -m first; chmod 000 "$E/locked"
 schema="$(sed -nE 's/.*schemaVersion = ([0-9]+).*/\1/p' desktop/lib/core/harness_file_store_native.dart | head -1)"
 (cd cli && exec node --import tsx scripts/try-two-macs.mts "$(cd "$work" && pwd)" "$schema") >"$work/stack.log" 2>&1 &
-for _ in $(seq 90); do grep -q '^ready' "$work/stack.log" && break; sleep 1; done
+stack=$!; for _ in $(seq 90); do grep -q '^ready' "$work/stack.log" && break; kill -0 $stack 2>/dev/null || break; sleep 1; done
 grep -q '^ready' "$work/stack.log"; say $? "both computers run" || true
 [ "$bad" = 0 ] || { tail -30 "$work/stack.log"; exit 1; }
 curl -s 127.0.0.1:19564/up; echo
