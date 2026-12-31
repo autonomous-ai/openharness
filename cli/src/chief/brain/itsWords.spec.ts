@@ -569,6 +569,12 @@ describe('a yes or a no alone behind something small they had asked is never met
     await say(words)
     expect([await then('No.'), wentNow()]).toEqual([expect.stringMatching(/round\?$/), []])
   })
+  it.each(['No.', 'Nope.', 'Yes.'])('"%s" behind a choice of two takes neither of them: it is put again, and nothing goes', async (word) => {
+    await asked({ question: 'A clay jug or a toy boat?', spoken: 'For the window shelf: a clay jug or a toy boat?', options: ['A clay jug', 'A toy boat'], topic: 'Window shelf', yes: 0, no: 1 })
+    says = ['Lamp painted the fence blue.']
+    await say('What is Lamp doing?')
+    expect([await then(word), wentNow()]).toEqual([expect.stringMatching(/jug or a toy boat\?$/), []])
+  })
   it('what cannot be undone is put again as well, and nothing goes by the first yes', async () => {
     await asked({ question: 'Delete the 40 old drafts?', spoken: 'There are 40 old drafts, and no copy of them. Delete them?', options: ['Delete the 40 old drafts.', 'Keep them.'], topic: 'Old drafts' })
     says = ['Lamp is working on the guide.']

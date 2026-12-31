@@ -1139,13 +1139,15 @@ export function openByCode(talk: Talking): ByCode {
         return did('they want its agent asked, and have not said what', () => talk.finish(turn, askWhatSaid(name, talk.tongue), { asks: asked.id }))
       }
       // Nor is it all of their answer where that can be taken back: its agent had got "Yes, are they on?".
-      const small = asked && behindSmall(turn, asked), odds = small && await talk.oddsOf(turn), noIs = small === 'no' && !/^(?:no|not|nope|nothing|không|chưa)(?= |$)/u.test(plain(turn.before)) && sinceAsked(turn).every((one) => asksElsewhere(one.heard, asked!)) ? asked!.no ?? optionOf(asked!.options, 'no') : undefined
+      const small = asked && behindSmall(turn, asked), odds = small && await talk.oddsOf(turn)
+      // A choice of two has neither a yes nor a no: whatever its options are kept as, a bare word takes none of them.
+      const means = small ? understood({ ...asked!, advice: undefined }, heard) : undefined, takes = typeof means === 'object' && means.sure ? means.option : undefined
+      const noIs = small === 'no' && !/^(?:no|not|nope|nothing|không|chưa)(?= |$)/u.test(plain(turn.before)) && sinceAsked(turn).every((one) => asksElsewhere(one.heard, asked!)) ? takes : undefined
       if (small && !(odds !== undefined && odds < 0 && talk.weighs(turn, odds) < 0)) {
         // It sends nothing by itself: they may have meant what they just heard.
         if (small === 'yes') {
           // What cannot be taken back is read back as their yes to it: the next one sends it, and no third is needed.
-          const is = understood({ ...asked!, advice: undefined }, heard), option = typeof is === 'object' && is.sure ? is.option : asked!.yes
-          if (lasts(option)) return did('a yes behind something small they had asked, and that cannot be taken back: it is read back', () => talk.askSecond(turn, { key: keyOf([asked!.agent], asked!.options[option]!, asked!.id), agents: [asked!.agent], words: asked!.options[option]!, decision: asked!.id, option }))
+          if (lasts(takes)) return did('a yes behind something small they had asked, and that cannot be taken back: it is read back', () => talk.askSecond(turn, { key: keyOf([asked!.agent], asked!.options[takes]!, asked!.id), agents: [asked!.agent], words: asked!.options[takes]!, decision: asked!.id, option: takes }))
           return did('a yes behind something small they had asked: the question before them is put again', () => talk.askWhether(turn, asked!, true))
         }
         if (noIs !== undefined) {
