@@ -454,6 +454,7 @@ export const heardSaid = (option: string, tongue: Tongue): string => (isAnswerAl
 const BOTH_WORDS = 10
 /** Two options asked back in at most ten words, or nothing when they are longer than that. */
 export function bothSaid(options: string[], tongue: Tongue): string | undefined {
+  if (options.filter((one) => bareOption(one).trim()).length < 2) return undefined
   const inside = (option: string): string => option.replace(INSIDE, (first) => first.toLowerCase())
   const each = options.map(bareOption)
   const short = each.map((option) => option.split(/\s*[:;,(–—]\s*| (?:and|but|with|then|và|rồi|nhưng) /)[0])
@@ -470,9 +471,12 @@ export function takesYes(question: string): boolean {
   const clause = plain(question.split(/[,;:–—]\s+/).at(-1) ?? ''), all = plain(question)
   return !asksEither(question) && !OPEN.test(clause) && !OPEN.test(all) && (YES_NO_VI.test(all) || !OPEN_VI.test(all))
 }
-/** All of them, for when they ask what they can choose from. */
+/** Where what they said yes to is answered. */
+export const isThereSaid = (app: string, tongue: Tongue): string => (tongue === 'vi' ? `Đang ở ${app}.` : `It is in ${app}.`)
+/** All of them, for when they ask what they can choose from. Nothing where there are not two: that is no choice. */
 export const optionsSaid = (options: string[], tongue: Tongue): string => {
-  const each = options.map(bareOption)
+  const each = options.map(bareOption).filter((one) => one.trim())
+  if (each.length < 2) return ''
   return sayable(`${each.slice(0, -1).join(', ')}, ${tongue === 'vi' ? 'hay' : 'or'} ${each.at(-1)}?`)
 }
 /** Whether their last word arrived, from what the delivery answered and what is in the agent's conversation since. */

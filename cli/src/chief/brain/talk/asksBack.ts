@@ -342,6 +342,8 @@ export function openAsksBack(talk: Talking): AsksBack {
   const askOptions = async (turn: Answering, d: Decision, isAll?: true): Promise<void> => {
     if (isIdea(d)) return askIdea(turn, d)
     if (talk.lean.has(d.id)) return askNeeded(turn, d)
+    // Fewer than two are no choice: it is asked as it stands. ", or undefined?" was heard (2026-12-31).
+    if (d.options.length < 2) return await talk.finish(turn, questionsIn(d.spoken) || d.spoken, { asks: d.id, isBack: true })
     if (turn.meant !== undefined && !isAll) return sayBack(turn, d, { option: turn.meant, sure: false })
     // They said not to something, and the thing itself is not offered again: what they said is.
     if (saysNot(turn.heard) && !isYesOrNo(turn.heard) && !isAll) return await askWhether(turn, d)

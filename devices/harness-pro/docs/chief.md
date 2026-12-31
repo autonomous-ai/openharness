@@ -217,6 +217,8 @@ that is whole: until then the door gives on none of it, and tells the talk only 
      goes to Shop alone, at once: "Only Shop has your go-ahead. The other three are still waiting." It stands before them for those three: with a name it goes, and a bare yes, which may be
      to that sentence, has it read back for them first.
    - What cannot be taken back (19) is read back whole, once, and goes with their yes to that.
+   - So is an order that they want to be asked about first ("Ask me to confirm before telling Bakery to use lemon.", `brain/confirmFirst.ts`): at once, and it
+     is no "not yet". "Tell Bakery to print it and ask me first." is Bakery's to ask. "Yes, send it." and "Send it.", to what was read back, are a yes.
    - A wait to what was read back ("Khoan, Thông, để mai.", "Not now, tomorrow.") sends nothing: a question of an agent's waits until then, an order stays before them, and a
      yes after that hears it read back anew.
    - Who answers one before it was read out ("Buy more storage.") and is read back the whole of it has heard it: their yes to that sends it.
@@ -1641,7 +1643,7 @@ An answer goes to the question it was given to, or nowhere. It never goes into a
   nothing, and it is asked again; the yes to that goes only where the message that asked, or that very question, still stands. What was read
   back ("Shall I delete the old photos?") is held to the question as they first heard it.
 - **In another app** (iTerm): an agent that waits for the person there takes nothing from Chief, no answer and no order, as its
-  question cannot be read or answered from here: *"Docs in iTerm needs you. Open it to answer."* An order for it: *"Nothing sent."* before
+  question cannot be read or answered from here: *"Docs in iTerm needs you. Open it to answer."* A yes to that sends nothing: *"It is in iTerm."* An order for it: *"Nothing sent."* before
   that, and nobody asks whether to send it again. One that is at rest or at work there gets what they say like any other.
   Where no way leads there (its app takes no typed words), or nobody tells that it is at rest, Chief says so at once and asks nothing:
   *"Nothing sent. I can't reach Docs in iTerm, so tell it there."* Words are never typed on a guess: a dialog open there would take them
