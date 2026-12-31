@@ -83,13 +83,16 @@ export class VoiceWatch {
   }
 
   private isUsedUp(error: unknown, text: string): boolean {
-    const until = (error instanceof VoiceFailed && error.until) || 0, isNews = this.outAt !== undefined && until !== this.until
+    const until = (error instanceof VoiceFailed && error.until) || 0
+    // A try that did not reach it says nothing of the day.
+    if (!until && Date.now() < this.until) return true
+    const isNews = this.outAt !== undefined && until !== this.until
     this.until = until
     this.trial = until ? text : PLAIN
     // Out for another reason than before: that is told, and tried as that asks for.
     if (isNews) {
       this.deps.changed(true, until || undefined)
-      this.wait()
+      if (!this.looking) this.wait()
     }
     return until > 0
   }

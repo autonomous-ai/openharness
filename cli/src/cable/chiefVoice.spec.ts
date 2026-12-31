@@ -107,12 +107,25 @@ describe('whether Chief has a voice', () => {
     // And why is told, for whoever touches it.
     expect([changes, untils]).toEqual([[true, true], [undefined, until]])
   })
+  it('a touch that does not reach it says nothing of the day: it is used up still, and tried by the same words', async () => {
+    const one = watch(), until = Date.now() + 5 * 3_600_000, used = new VoiceFailed('the server answered HTTP_429', 'HTTP_429', until)
+    does = [used, away, used]
+    await say(one).catch(() => {})
+    await one.look()
+    await vi.advanceTimersByTimeAsync(3_600_000)
+    await one.look()
+    expect([asked, changes, untils]).toEqual([[SHOP, SHOP, SHOP], [true], [until]])
+  })
   it('away at the hour it was to be new, that hour is not told any more', async () => {
     const one = watch(), until = Date.now() + 3_600_000
     does = [new VoiceFailed('the server answered HTTP_429', 'HTTP_429', until), away]
     await say(one).catch(() => {})
-    await vi.advanceTimersByTimeAsync(3_600_000 + 60_000)
+    await vi.advanceTimersByTimeAsync(3_600_000)
     expect([changes, untils]).toEqual([[true, true], [until, undefined]])
+    // And it is tried as often as any that is away.
+    expect(asked).toHaveLength(2)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(asked).toHaveLength(3)
   })
   it('found used up by a sentence while it is away, it waits for that hour, and is tried then', async () => {
     const one = watch(), until = Date.now() + 3_600_000
