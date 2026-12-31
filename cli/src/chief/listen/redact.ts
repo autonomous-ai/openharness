@@ -10,6 +10,7 @@
  */
 import { cutText } from '../../lib/cleanText.js'
 import { maskSecrets } from '../../lib/secretMask.js'
+import { maskSaid } from './saidSecret.js'
 
 export const MASK = '[secret]'
 
@@ -35,10 +36,12 @@ const SHAPES = new RegExp([
 
 /** An AWS secret key in brackets or a list, which the CLI's mask takes only between spaces and quotes. */
 const AWS_SECRET = /(?<=[([<,;|])[A-Za-z\d+][A-Za-z\d/+]{39}(?=[)\]>,;|])/g
+/** One joined to the word before it by a `-`; hex there is a commit's or an image's. */
+const AWS_JOINED = /(?<=[A-Za-z\d]-)(?![\da-f]{40})[A-Za-z\d+][A-Za-z\d/+]{39}(?![\w/+-])/g
 const SLACK_HOOK = /(hooks\.slack\.com\/(?:services|workflows|triggers)\/)[\w/-]{20,}/g
 
 /** A signed token whose three parts were wrapped onto lines of their own. */
-const JWT_APART = /(?<![\w-])eyJ[\w-]{8,2000}\s{0,3}\.\s{0,3}eyJ[\w-]{6,4000}(?:\s{0,3}\.\s{0,3}[\w-]{10,1000})?/g
+const JWT_APART = /(?<![A-Za-z\d])eyJ[\w-]{8,2000}\s{0,3}\.\s{0,3}eyJ[\w-]{6,4000}(?:\s{0,3}\.\s{0,3}[\w-]{10,1000})?/g
 /** In an address: a token in the place of its user, and a password with a `/` or a `#` in it. A port is none. */
 const URL_USER = /(\b[a-z][\w+.-]{1,20}:\/\/)([\w.~-]{20,400})(?=(?::[^\s/@"'<>]{0,100})?@[\w[])/gi
 const URL_PASSWORD = /(\b[a-z][\w+.-]{1,20}:\/\/[^\s/:@"'<>]{0,100}:)(?!\d{1,5}(?:[/?#]|$)|\[secret\])([^\s"'<>`]{3,200})(?=@[\w[][\w.:[\]-]*(?:[/?#\s"'<>`),]|$))/gi
@@ -61,9 +64,8 @@ const CELL = new RegExp(String.raw`(\|[^\S\n]{0,40}[*${'`'}]{0,2}((?:${PASSWORD}
 const NETRC = /(\bmachine\s{1,3}\S{1,200}\s{1,3}login\s{1,3}\S{1,200}\s{1,3}password\s{1,3})(\S{3,200})/gi
 /** `--password <value>`, `-token=<value>`. */
 const FLAG = new RegExp(String.raw`((?<![\w-])--?[\w-]{0,30}(?:${PASSWORD}|token|secret|api-?key|access-?key)(?:\s{1,3}|=))(?!-)(${QUOTED}|[^\s"'|;&]{3,400})`, 'gi')
-/** `IDENTIFIED BY '…'`, `PASSWORD '…'`; and what a person says: `the password is hunter2`, `mật khẩu là …`. */
+/** `IDENTIFIED BY '…'`, `PASSWORD '…'`. */
 const SQL = /(\b(?:identified\s{1,3}by|password)\s{1,3})('[^'\n]{3,200}'|"[^"\n]{3,200}")/gi
-const SPOKEN = /((?:(?:\b(?:password|passcode|passphrase)|mật khẩu)\s{1,3}(?:is|was|là)(?:\s{0,3}:)?|mật khẩu\s{0,3}:)\s{1,3})(["'`]?[^\s"'`]*\d[^\s"'`]*)/gi
 /** And how it is said in Vietnamese: `pass là …`, `mk: …`, `mật khẩu wifi là …`. */
 const SPOKEN_SHORT = /((?<![\p{L}\d_])(?:pass|pw|mk|mật khẩu(?:\s[\p{L}\d-]{1,20}){1,3})(?:\s{1,3}là(?:\s{0,3}:)?|\s{0,3}[:=])\s{0,3}["'`]?)([^\s"'`]{4,200})/giu
 /** `here is the new key …`, `the token is …`, as a person says it before they paste one. */
@@ -145,7 +147,7 @@ export function redactEnd(text: string, most: number): string {
 
 /** [text] with each key, token and password in it replaced by `[secret]`. */
 export function redact(text: string): string {
-  return maskSecrets(text.normalize('NFC').replace(JWT_APART, MASK).replace(URL_PASSWORD, `$1${MASK}`)).text
+  const clean = maskSecrets(text.normalize('NFC').replace(JWT_APART, MASK).replace(URL_PASSWORD, `$1${MASK}`)).text
     .replace(SHAPES, MASK)
     .replace(URL_USER, (all, head: string, user: string) => (isMade(user, 0.1) ? head + MASK : all))
     .replace(BASIC, (all, head: string, value: string) => (isPair(value) ? head + MASK : all))
@@ -159,11 +161,11 @@ export function redact(text: string): string {
       return isFree && (kind === 'KEY' ? value.length >= 16 && isMade(value, 0.1) : !/^\d{1,4}$/.test(value)) ? head + masked(given) : all
     })
     .replace(AWS_SECRET, (key) => (isMade(key, 0.2) ? MASK : key))
+    .replace(AWS_JOINED, (key) => (isMade(key, 0.2) ? MASK : key))
     .replace(SLACK_HOOK, `$1${MASK}`)
     .replace(COOKIE, (_all, head: string, cookies: string) => head + cookies.replace(/=([^;\s=]{8,})/g, (whole, value: string) => value.length >= 20 || isMade(value, 0.1) ? `=${MASK}` : whole))
     .replace(COMMANDS, (_all, head: string, value: string) => `${head}${quote(value)}${MASK}${quote(value)}`)
     .replace(SQL, (_all, head: string, value: string) => `${head}${quote(value)}${MASK}${quote(value)}`)
-    .replace(SPOKEN, `$1${MASK}`)
     .replace(SPOKEN_SHORT, (all, head: string, value: string) => (/\d/.test(value) && (/\p{L}/u.test(value) || /^\d{4,}\D?$/.test(value)) ? head + MASK : all))
     .replace(PASTED, (all, head: string, value: string) => (!REFERENCE.test(value) && isMade(value, 0.2) ? head + MASK : all))
     .replace(FLAG, (all, head: string, value: string) => {
@@ -180,4 +182,5 @@ export function redact(text: string): string {
         ? `${name}${sign}${quote(value)}${MASK}${quote(value)}${rest}` : all
     })
     .replace(SHORT_BEARER, (all, head: string, value: string) => /\d/.test(value) && /[A-Za-z]/.test(value) ? head + MASK : all)
+  return maskSaid(clean, MASK)
 }
