@@ -462,7 +462,8 @@ terminal to see.
   the agent's own, which are decisions, nor where it says that more is to come, nor of "stop" and "wait". What they typed
   themselves they are looking at: that stays for "Welcome back". A newer order to the same agent takes its place.
 - **What came of something they asked for is owed to them** (`brain/talk/owed.ts`), an order as well as a question that Chief asked an agent for them, and is no cutting in: it is said by
-  itself, "Falcon says: It has 40 pages.", at the next pause of a talk, and else in one of its own as soon as their hands rest. Neither the minute after a talk nor the ten minutes after
+  itself, "Falcon says: It has 40 pages.", at the next pause of a talk, and else in one of its own as soon as their hands rest. An open microphone that nobody has spoken into for 2 s is such a pause; where they begin just then the Pro
+  drops the clip, no sound of it was made, and it is owed still. Neither the minute after a talk nor the ten minutes after
   one that Chief began, a no or a talk they tapped shut hold it back, nor does it wait for a better moment. A question of Chief's that stands is answered first; quiet, a "not now" and an
   empty desk hold it back as they do anything, and people who talk near the Pro for a minute at most. Of an agent that is closed by now it is told once. After it comes what needs them, then other news, and last of all, once, "I read your agents in other
   apps now, too." An order that went to that agent since takes nothing from an answer, for an

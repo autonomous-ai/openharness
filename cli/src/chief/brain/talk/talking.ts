@@ -463,8 +463,8 @@ export interface State {
   /** How often in a row every word of theirs was doubted, and the turn that was counted last. */
   garbled: { in: string; times: number }
   closed: boolean
-  /** From their first word on, looks give way. */
-  speaking?: { release: () => void; late: NodeJS.Timeout }
+  /** The microphone is open for them, and looks give way. [isStill]: nobody has spoken into it for STILL_MS, as far as is known here: that is a pause. */
+  speaking?: { release: () => void; late: NodeJS.Timeout; still: NodeJS.Timeout; isStill?: true }
   /** Told as they are through, or had said nothing: what came of an order waits for that (says.ts). */
   isThrough?: (() => void) | undefined
   /** They paused in what they say, and it was no lamp, no other Chief and nobody far off. */
