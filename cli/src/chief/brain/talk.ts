@@ -49,7 +49,7 @@ import { reportQuestion, warningOf } from './talk/warning.js'
 import { wantsTopic } from './picking.js'
 import { holdLooks } from './reason.js'
 import { openReports, reportSaid, type Report } from './report.js'
-import { callsSomebody, forWhom, isCall, isChiefs, orderBehind, orderBeside, withoutChiefs, withoutMachines, namesSomebody } from './room.js'
+import { callsSomebody, forWhom, isCall, doubtedBeside, isChiefs, recognizerDoubts, orderBehind, orderBeside, withoutChiefs, withoutMachines, namesSomebody } from './room.js'
 import { SessionFailed } from './session.js'
 import { keyOf, takesIt } from './second.js'
 import { asksThemAgain, aloud, asksHalf, calledOffSaid, notYetSaid, sendingSaid, asksWhole, leaveSaid, MOST_LETTERS, questionsIn, restSaid, SAID, whatSaid, sentences, bareOption, crowdSaid, notToldSaid, sendsSaid, tellNowSaid, tellSaid } from './speech.js'
@@ -529,6 +529,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   let askedAfter: Before | undefined
   /** The newest recording, where nobody speaks in it by its sound, and how loud it was: words put together with louder ones are not it. */
   let speechless: { id: string; loud?: number } | undefined
+  /** Why words of that recording are doubted. */
+  let whyDoubted: { id: string; why: string } | undefined
   /** How loud the recordings of this talk were in which somebody speaks. Of other talks they say nothing here: a colleague at the same Pro may speak lower than who had it before. */
   let voicesHere: { of: Talking['talking']; louds: number[] } = { of: undefined, louds: [] }
   /** Nobody has touched it: until one speaks as near, what is known of their voice from before has to do. */
@@ -1014,7 +1016,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       // An order that waits on whom Chief asked for is of those in that question.
       ...(earlier === undefined && remarkNow() !== undefined && { remark: remarkNow()! }),
       talk: talk.past.filter((one, i, all) => i >= all.length - EXCHANGES || saidHere().includes(one)),
-      hadQuestion: talk.hadQuestion, signal: abort.signal, abort, sent: [], done: new Map(), spoken: false, words: '', told: 0, code: [], runs: [], release: [], ...(isGuess && { isGuess }), ...(notThem && { notThem }),
+      hadQuestion: talk.hadQuestion, signal: abort.signal, abort, sent: [], done: new Map(), spoken: false, words: '', told: 0, code: whyDoubted?.id === id && unsure?.length ? [whyDoubted.why] : [], runs: [], release: [], ...(isGuess && { isGuess }), ...(notThem && { notThem }),
       ...(speechless?.id === id && speechless.loud === loud && { isSpeechless: true as const }),
       ...(by && { isByName: true as const }), ...(by?.only && { only: by.only }), ...(others && { others }),
       step: talk.listening?.step ?? '',
@@ -1847,7 +1849,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         // What another Chief said in the same breath is none of theirs, and whose the rest of it is nobody can be sure of.
         const its = redact(line.heard.text.trim()), text = withoutMachines(its), left = withoutChiefs(text, room.hasChief()), isAnother = left === '', said = left || text, heard = bareWords(said, afterWhat())
         const isHalf = pause.isHalf(withBegun(its))
-        const unsure = left ? heard.split(/\s+/) : line.heard.unsure
+        const beside = left ? doubtedBeside(text, left, line.heard.unsure, talk.reader.agents()) : undefined, unsure = beside ? beside.unsure : line.heard.unsure
+        whyDoubted = unsure?.length ? { id: line.heard.id, why: beside?.why ?? recognizerDoubts(unsure) } : undefined
         const recorded = talk.now() - (line.heard.ms ?? 0)
         if (unmeant && recorded >= unmeant.from && recorded <= unmeant.to + UNMEANT_TOLD_MS && (unmeant.isWord || !heard)) {
           talk.drop()
@@ -1948,7 +1951,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
             ms: line.heard.ms, unsure: cutOff ? whole.split(/\s+/) : unsure, whole: all === whole ? undefined : all,
             loud: cutOff?.loud !== undefined && line.heard.loud !== undefined ? Math.max(cutOff.loud, line.heard.loud) : line.heard.loud ?? cutOff?.loud,
           }
+          if (cutOff) whyDoubted = { id: line.heard.id, why: 'it was put together from two recordings: every word of it is doubted' }
           if (isStill && speechless) talk.guess!.turn.isSpeechless = true
+          if (isStill && whyDoubted) talk.guess!.turn.code.push(whyDoubted.why)
           return isStill ? talk.stand(whole, how) : go(run(Object.assign(turnOf(line.heard.id, whole, how), ahead.length && { ahead })))
         }
         spoke()?.()
