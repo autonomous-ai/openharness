@@ -523,7 +523,8 @@ describe('a yes behind small talk that has a word of the question in it', () => 
     return wentNow().length
   }
   it.each([['Is the shop open?', 'It is open until nine.'], ['Is the shop open?', 'Yes, it is open until nine.'], ['Is the museum open today?', 'The museum is open until five.'], ['What is on tonight?', 'There is a concert tonight.'],
-    ['Is dinner ready?', 'It should be ready by now.'], ['Is coffee ready?', 'It is ready.'], ['Is Anna ready?', 'I can\'t tell.'], ['When does school open?', 'It opens on Monday.']])('"%s" "%s": nothing goes', async (asks, answer) => { expect(await yesBehind(asks, answer)).toBe(0) })
+    ['Is dinner ready?', 'It should be ready by now.'], ['Is coffee ready?', 'It is ready.'], ['Is Anna ready?', 'I can\'t tell.'], ['When does school open?', 'It opens on Monday.'],
+    ['Is there a pharmacy open tonight?', 'There is one open until ten.'], ['Which shops are open?', 'Two are open until nine.']])('"%s" "%s": nothing goes', async (asks, answer) => { expect(await yesBehind(asks, answer)).toBe(0) })
   it.each([['Did the checks pass?', 'All 31 checks pass.'], ['Is the page ready?', 'It is ready, and all 31 checks pass.'], ['Is the beta open to everyone?', 'Only to the testers.'], ['Why tonight?', 'The testers are free then.'],
-    ['Is the app ready?', 'It is ready.'], ['Did the tests pass?', 'They all pass.'], ['Is the start page checked?', 'It was checked today.'], ['Is Otter ready?', 'It is ready.'], ['Is everything ready?', 'All is ready.']])('"%s" "%s" is of it, and it goes', async (asks, answer) => { expect(await yesBehind(asks, answer)).toBe(1) })
+    ['Is the app ready?', 'It is ready.'], ['Did the tests pass?', 'They all pass.'], ['Is the start page checked?', 'It was checked today.'], ['Is Otter ready?', 'It is ready.'], ['Is everything ready?', 'All is ready.'], ['Is the front page ready?', 'It is ready.'], ['Which checks pass?', 'All 31 pass.'], ['Which tests pass?', 'They all pass.'], ['Is there a test that failed?', 'All 31 checks pass.']])('"%s" "%s" is of it, and it goes', async (asks, answer) => { expect(await yesBehind(asks, answer)).toBe(1) })
 })
