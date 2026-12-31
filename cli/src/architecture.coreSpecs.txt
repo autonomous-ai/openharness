@@ -64,6 +64,7 @@ cable/hosts/cmuxCli.spec.ts
 cable/hosts/codexAppThreads.spec.ts
 cable/hosts/codexQueue.spec.ts
 cable/hosts/codexServed.spec.ts
+cable/hosts/conversation.spec.ts
 cable/hosts/dialogLook.spec.ts
 cable/hosts/enginePlace.spec.ts
 cable/hosts/folderWatch.spec.ts
@@ -72,6 +73,9 @@ cable/hosts/lastAnswer.spec.ts
 cable/hosts/museObserved.spec.ts
 cable/hosts/observed.spec.ts
 cable/hosts/orca.spec.ts
+cable/hosts/personsRun.spec.ts
+cable/hosts/personsTerminal.spec.ts
+cable/hosts/recent.spec.ts
 cable/hosts/rex.spec.ts
 cable/hosts/scannedApp.spec.ts
 cable/hosts/vscodeTerminals.spec.ts
@@ -81,6 +85,7 @@ chief/listen/own/files.spec.ts
 chief/listen/own/harness.spec.ts
 chief/listen/own/own.spec.ts
 chief/listen/own/ownStores.spec.ts
+chief/listen/own/states.spec.ts
 chief/listen/own/stores.spec.ts
 chief/listen/own/whose.spec.ts
 chief/listen/roster.spec.ts

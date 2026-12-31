@@ -261,9 +261,9 @@ describe('what is new since they went', () => {
 
   it('is what finished that they had asked for themselves, with their words and its last', async () => {
     const news = await newSince(reader([
-      [agent('early', { at: at(-15) }), said([1, -20, 'person', 'fix the login'], [2, -16, 'tool', 'Bash'], [3, -15, 'agent', 'Fixed.'])],
-      [agent('api', {}), said([1, -20, 'person', 'fix the login'], [2, -9, 'tool', 'Bash'], [3, -8, 'agent', 'Fixed, and tested.'])],
-      [agent('web', { state: 'stopped' }), said([1, -20, 'person', 'new button'], [2, -6, 'tool', 'Bash'], [3, -5, 'agent', 'It is there.'])],
+      [agent('early', { at: at(-15) }), said([1, -20, 'person', 'fix the login'], [3, -15, 'agent', 'Fixed.'])],
+      [agent('api', {}), said([1, -20, 'person', 'fix the login'], [3, -8, 'agent', 'Fixed, and tested.'])],
+      [agent('web', { state: 'stopped' }), said([1, -20, 'person', 'new button'], [3, -5, 'agent', 'It is there.'])],
       [agent('busy', { state: 'working' }), said([1, -20, 'person', 'x'], [3, -5, 'agent', 'I go on.'])],
       [agent('asks', { state: 'asking' }), said([1, -20, 'person', 'x'], [3, -5, 'agent', 'Which one?'])],
       [agent('broken', { state: 'failed' }), said([1, -20, 'person', 'x'], [3, -5, 'harness', 'A limit.'])],

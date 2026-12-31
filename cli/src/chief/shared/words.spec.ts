@@ -51,6 +51,7 @@ class Computer {
   readonly tookBack: number[][] = []
   readonly turns: boolean[] = []
   rows: AgentRow[] = []
+  accounts: import('../listen/accounts.js').AccountThere[] = []
   words: Words
   /** When the person last had everything forgotten, as Chief's notes know it. */
   forgotten: string | undefined
@@ -74,6 +75,7 @@ class Computer {
       computers: () => net.filter((other) => other !== this).map(({ id, isOn }) => ({ id, isOn })),
       ask: (to, payload) => ask(this, net.find(({ id }) => id === to)!, payload),
       forgotten: () => this.forgotten,
+      accounts: () => this.accounts,
       states: () => this.rows, changed: (machine, tookBack) => { this.changes.push(machine); if (tookBack) this.tookBack.push(tookBack) }, turned: (isOn) => { this.turns.push(isOn) },
       log: (line) => { this.lines.push(line) }, now: this.now,
     })
@@ -670,6 +672,39 @@ describe('what another computer gives', () => {
     expect(desk.has('laptop')).toEqual({ 'agent-a': [message(6), message(8)] })
   })
 
+  it('leaves old command lines out of a replay and never takes one from a peer', async () => {
+    const [desk, laptop] = await pair()
+    laptop.write('docs', ['command details'], { from: 'tool' as 'agent' })
+    laptop.say('docs', 'all done')
+    await pass(GATHER_MS)
+    expect(desk.texts('laptop')).toEqual(['all done'])
+    expect(JSON.stringify(sent.flatMap((one) => [body(one.said), body(one.answer)]))).not.toContain('command details')
+    await heard(desk, 'outside', { words: { run: 'run-1', from: 0, to: 2, newest: 2 }, pack: packed({ words: { docs: [message(1, { from: 'tool' }), message(2)] } }) })
+    expect(desk.texts('outside')).toEqual(['text 2'])
+  })
+
+  it('keeps a permission question but never sends the command or the options of an old screen', async () => {
+    const [desk, laptop] = await pair()
+    const question = { id: 'p1', text: 'old command details', options: ['old command option'], isLeave: true as const }
+    laptop.stand(row('docs', { state: 'asking', question }))
+    await quiet()
+    expect(desk.words.states('laptop')[0]?.question).toEqual({ id: 'p1', text: 'It waits for leave to run a command.', options: [], isLeave: true })
+    expect(JSON.stringify(sent.flatMap((one) => [body(one.said), body(one.answer)]))).not.toContain('old command')
+  })
+
+  it('sends account changes alone, and clears them, only to a computer with a Pro', async () => {
+    const [desk, laptop] = await pair()
+    laptop.accounts = [{ name: 'Work', engine: 'Codex', limits: [{ window: 'week', used: 40, at: new Date(NOW).toISOString() }] }]
+    laptop.words.wrote('states')
+    await quiet()
+    expect(desk.words.accounts('laptop')).toEqual(laptop.accounts)
+    expect(laptop.words.accounts('desk')).toEqual([])
+    laptop.accounts = []
+    laptop.words.wrote('states')
+    await quiet()
+    expect(desk.words.accounts('laptop')).toEqual([])
+  })
+
   it('is masked again: the other may run an older mask', async () => {
     const [desk] = await pair(), key = `ghp_${'a1B2c3D4e5F6'.repeat(3)}`
     await heard(desk, 'laptop', {
@@ -778,6 +813,13 @@ describe('how the agents stand', () => {
     expect(desk.words.states('laptop')).toEqual([row('agent-b', { state: 'working' })])
   })
 
+  it('says that leave is asked for, and which conversation the agent is in, where that is an id', async () => {
+    const [desk, laptop] = await pair(), question = { id: 'p1', text: 'It waits for leave to run a command.', options: [], isLeave: true as const }
+    laptop.stand(row('agent-a', { state: 'asking', question, conversation: '0f3c-11' }), row('agent-b', { conversation: '/SECRET/talk' }), row('agent-c', { question: { ...question, isLeave: 'yes' } } as object))
+    await quiet()
+    expect(desk.words.states('laptop')).toEqual([row('agent-a', { state: 'asking', question, conversation: '0f3c-11' }), row('agent-b'), row('agent-c', { question: { id: 'p1', text: question.text, options: [] } })])
+  })
+
   it('leaves its computer with no path, and with nothing the others do not know', async () => {
     const [desk, laptop] = await pair()
     laptop.stand(row('agent-a', { folder: '/Users/SECRET/garden', path: '/SECRET' } as object), row('agent-w', { folder: 'C:\\SECRET\\garden\\' }))
@@ -857,12 +899,29 @@ describe('a break', () => {
     expect(sent.filter(({ from }) => from === 'laptop')).toEqual([])
   })
 
-  it('is none for one with an old Harness: it is asked again when it is next back, and named as old', async () => {
+  // Both were installed in one minute: neither heard the other again, and nothing said so (2026-12-31).
+  it('is there with one that could not answer yet as it began, without its coming back', async () => {
+    const [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
+    laptop.write('agent-a', ['one'])
+    laptop.isOld = true
+    await desk.plug()
+    expect(desk.words.machines()).toEqual([{ id: 'laptop', isOn: true, isHeard: false, isOld: true }])
+    laptop.isOld = false
+    await pass(MINUTE, 1_000)
+    expect(desk.words.machines()).toEqual([{ id: 'laptop', isOn: true, isHeard: true, isOld: false }])
+    expect(desk.texts('laptop')).toEqual(['one'])
+    expect(laptop.turns).toEqual([true])
+  })
+
+  it('is asked less and less often of one with an old Harness, at once when it is next back, and that one is named as old', async () => {
     const [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
     laptop.isOld = true
     await desk.plug()
-    await pass(3 * 60 * MINUTE)
-    expect(sent).toHaveLength(1)
+    await pass(3 * 60 * MINUTE, MINUTE)
+    const before = sent.length
+    expect(before).toBeLessThan(20)
+    await pass(24 * 60 * MINUTE, 10 * MINUTE)
+    expect(sent.length - before).toBeLessThanOrEqual(25)
     expect(desk.words.machines()).toEqual([{ id: 'laptop', isOn: true, isHeard: false, isOld: true }])
     expect(desk.lines).toEqual(['[chief] words: a computer has a Harness too old for them'])
     laptop.isOld = false
@@ -916,6 +975,12 @@ describe('what is forgotten', () => {
     expect(desk.texts('laptop')).toEqual(['a2'])
   })
 
+  it('of an agent deleted before it is known which computer this is, is not taken yet', async () => {
+    const words = new Words({ folder: () => join(root, 'nobody'), self: () => '', computers: () => [], ask: async () => ({}), states: () => [], forgotten: () => undefined, changed: () => {}, turned: () => {}, log: () => {} })
+    await expect(words.forgot('laptop', 'agent-a')).rejects.toThrow()
+    words.stop()
+  })
+
   it('of an agent deleted at its computer goes at the others too, also at one that was off, once, and nothing more is given under its id', async () => {
     const [desk, laptop] = await pair()
     laptop.say('agent-a', 'a1'); laptop.say('agent-b', 'b1')
@@ -924,6 +989,11 @@ describe('what is forgotten', () => {
     laptop.say('agent-a', 'never told')
     await laptop.words.forgot('laptop', 'agent-a')
     laptop.restart()
+    // Listen's file has it still, and tells of it at each start.
+    const known = readFileSync(join(laptop.folder, 'words.json'), 'utf8')
+    await pass(1_000)
+    await laptop.words.forgot('laptop', 'agent-a')
+    expect(readFileSync(join(laptop.folder, 'words.json'), 'utf8')).toBe(known)
     // Its file is still there: Listen has not come to it.
     laptop.say('agent-b', 'b2')
     await pass(DAY)

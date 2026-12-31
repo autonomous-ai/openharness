@@ -9,7 +9,7 @@ import { quoted, shown } from './describe.js'
 import { content, plain } from './heard.js'
 import { stamp } from './page.js'
 import { jsonIn } from './reason.js'
-import { asDigits, dueToday } from './sound.js'
+import { asDigits, dueToday, withoutDots } from './sound.js'
 
 const THEIRS_CHARS = 2_000
 const ITS_CHARS = 700
@@ -44,7 +44,7 @@ export async function shownIn(reader: Pick<Reader, 'read'>, agent: ChiefAgent | 
   const [asked, ...since] = await from(reader, agent.id, message)
   if (asked?.n !== message || !isAskedIn(question, asked)) return undefined
   const at = since.findIndex((one) => isAskedIn(question, one)), isLast = !since.slice(at + 1).some((one) => isAskedIn(question, one))
-  return at < 0 || (isLast && asked.onScreen && !since[at]!.onScreen && since.slice(0, at).every((one) => one.from === 'agent' || one.from === 'tool')) ? question : undefined
+  return at < 0 || (isLast && asked.onScreen && !since[at]!.onScreen && since.slice(0, at).every((one) => one.from === 'agent')) ? question : undefined
 }
 const isAskedIn = (question: Question, one: ChiefMessage): boolean => one.from === 'agent' && isWritten(question, one.text)
 /** "Should I open it?" in its text is "Open it?" on its screen. */
@@ -65,7 +65,7 @@ export async function onItsScreen(reader: Pick<Reader, 'read'>, agent: ChiefAgen
   // Whatever was said between the two, by its agent or to it, may have made another matter of the same words.
   const [asked, ...since] = message ? await from(reader, agent.id, message) : []
   if (asked?.n !== message || isAskedIn(question, asked)) return undefined
-  const at = since.findIndex((one) => isAskedIn(question, one)), isNext = since.slice(0, at < 0 ? undefined : at).every((one) => one.from === 'tool')
+  const at = since.findIndex((one) => isAskedIn(question, one)), isNext = at === 0 || !since.length
   return isNext && (at < 0 || await shownIn(reader, agent, since[at]!.n)) ? question : undefined
 }
 
@@ -117,7 +117,7 @@ const VI_CHOICE = /tôi (?:sẽ )?(?:chọn|lấy|dùng|gộp|làm) .+ nếu (?:
 const STOP = /^you have (.+?) to stop me\b/i
 
 function* sentences(text: string): Generator<string> {
-  for (const line of text.normalize('NFC').split('\n')) {
+  for (const line of withoutDots(text.normalize('NFC')).split('\n')) {
     if (/^\s*>/.test(line)) continue
     const clean = line.replace(/"[^"]*"|“[^”]*”/g, ' ').replace(/[*_]/g, '').replace(/^\s*[-•]\s+/, '')
     for (const sentence of clean.split(/(?<=[.!?;])\s+/)) yield sentence.trim()
@@ -188,6 +188,15 @@ export function asks(text: string): boolean {
 export function asksSame(question: string, text: string): boolean {
   const all = (text.match(/[^.!?\n]+\?/g) ?? []).map((one) => one.trim())
   return all.length > 0 && all.every((one) => isSame(question, one))
+}
+
+/** What points at something named elsewhere. */
+const POINTS = /(?:^| )(?:it|that|this|them|those|these|one|there|nó|này|đó|kia|vậy|thế)(?= |$)/u
+/** Whether [later] asks nothing that [before] did not ask, to the word. [isThread]: it answers what they asked back about that, so its "it" is of the same;
+ *  else its questions have to say what they are of. */
+export function asksNoMore(before: string, later: string, isThread = false): boolean {
+  const [had, has] = [before, later].map((text) => (text.match(/[^.!?\n]+\?/g) ?? []).map((one) => one.trim()))
+  return has!.length > 0 && has!.every((one) => had!.some((its) => isSame(its, one)) && new Set(content(asWords(one))).size >= 2 && (isThread || !POINTS.test(plain(one))))
 }
 
 const NEEDS_NOT = /\b(?:no longer (?:need|needs|needed|matters?|relevant|open)|never ?mind|(?:my|the|that|this) question (?:is|was|has been) (?:settled|answered|closed|moot|gone)|(?:ignore|forget|skip) (?:my|the|that) (?:last |earlier )?question|(?:do not|don['’]t) need (?:your|an) (?:answer|word|decision|yes) any ?more)\b/i

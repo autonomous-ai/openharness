@@ -33,7 +33,7 @@ export interface ServiceSpec {
   onDemand?: boolean
   /** A process on demand is started with the others where this, in the data folder, was written within the last seven days: what it
    *  did goes on after a restart, when nobody is there to ask for it. Its services write it. */
-  goesOn?: string
+  goesOn?: string | readonly string[]
   /** The core protocol (./protocol.ts) from which a core asks for this process on demand; 3, the experiments',
    *  when unset. A core that speaks an older one never asks for it, and it is started as that core binds. */
   askedSince?: number
@@ -145,7 +145,7 @@ export const SERVICE_HOSTS: Readonly<Record<string, ServiceHostSpec>> = {
   // on a link of its own: its receipts, its streams and its Store preparations. Started only once there is
   // a device, or a request for one (core/devicesWake.ts), or where one was here lately that thinks on while it is
   // unplugged (cable/chiefKept.ts): about 72 MiB at idle, which a computer with none never pays.
-  devices: { services: ['devices', 'wifi', 'machineAddons'], heapLimitMiB: 256, rssLimitMiB: 512, onDemand: true, goesOn: 'chief-voice', askedSince: 4 },
+  devices: { services: ['devices', 'wifi', 'machineAddons'], heapLimitMiB: 256, rssLimitMiB: 512, onDemand: true, goesOn: ['chief-voice', 'chief-listen'], askedSince: 4 },
   // The agent browser (services/agentBrowserProcess.ts): its Podman calls, one `podman events` stream, an image build that
   // prints for minutes and a setup that waits on a password dialog. Chrome itself runs in Podman's containers, outside
   // this budget. Started only once a browser is wanted here (core/agentBrowserLink.ts): a computer that never ticked
@@ -270,7 +270,8 @@ export function serviceSpecs(env: NodeJS.ProcessEnv, hosts: Readonly<Record<stri
     const services = host.services.filter((service) => !named || named.has(service) || named.has(name))
     // A process on demand named outright runs from the start, as every service named does (a test, support).
     const { onDemand: _given, goesOn, ...rest } = host
-    const onDemand = host.onDemand && !named && !(goesOn && lately(goesOn)) ? { onDemand: true } : {}
+    const recent = typeof goesOn === 'string' ? lately(goesOn) : goesOn?.some(lately)
+    const onDemand = host.onDemand && !named && !recent ? { onDemand: true } : {}
     return services.length ? [{ name, ...rest, services, ...onDemand, ...(Number.isInteger(heap) && heap > 0 ? { heapLimitMiB: heap } : {}) }] : []
   })
 }

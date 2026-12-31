@@ -86,6 +86,19 @@ describe.each(APPS)('%s', (_name, make) => {
     expect(logs).toEqual([])
   })
 
+  it('is read at once for whoever asks, with no watch to tell of it', { timeout: WAITS }, async () => {
+    const app = made(make), [one] = app.sessions
+    app.person(one, 'Paint the shed')
+    const stores = start(true)
+    stores.follow(talk(app))
+    await stores.caughtUp('one')
+    expect(told()).toEqual(['person: Paint the shed'])
+    app.says(one, 'The shed is painted.')
+    await stores.caughtUp('one')
+    expect(told()).toEqual(['person: Paint the shed', 'agent: The shed is painted.'])
+    await stores.caughtUp('nobody')
+  })
+
   it('tells a question as it opens, and its answer once', { timeout: WAITS }, async () => {
     const app = made(make), [one] = app.sessions, QUESTION = 'Which colour?\n- Red\n- Blue'
     app.person(one, 'Paint the shed')
@@ -175,6 +188,18 @@ describe.each(APPS)('%s', (_name, make) => {
     app.open()
     app.says(one, 'The shed is painted.')
     await until(() => expect(told()).toEqual(['person: Paint the shed', 'agent: The shed is painted.']))
+  })
+
+  it.skipIf(!process.getuid)('asks nothing of a store of another user, and says so once', { timeout: WAITS }, async () => {
+    const app = made(make), [one] = app.sessions
+    app.person(one, 'Paint the shed')
+    vi.spyOn(process, 'getuid').mockReturnValue(process.getuid!() + 1)
+    const stores = start(), before = queries()
+    stores.follow(talk(app))
+    await stores.caughtUp('one')
+    app.says(one, 'The shed is painted.')
+    await stores.caughtUp('one')
+    expect([news, queries(), logs]).toEqual([[], before, [`${app.engine} store is another user's · it is not read`]])
   })
 
   it('asks a locked store again after 1 s, then 2, then 4, and says so once', { timeout: WAITS }, async () => {

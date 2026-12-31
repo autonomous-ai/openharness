@@ -6,7 +6,7 @@ import { sawOf } from '../shared/saw.js'
 import type { ChiefAgent, Decision } from '../types.js'
 import { LATER_MS, openDecisions, outweighs, type Decisions } from './decisions.js'
 import { FakeReader, folder } from './testing/fakes.js'
-import { LEAVE } from '../listen/computer.js'
+import { LEAVE } from '../shared/words.js'
 
 let reader: FakeReader, decisions: Decisions, dir: string, site: ChiefAgent, docs: ChiefAgent
 let lights: number[]
@@ -197,7 +197,7 @@ describe('what no longer waits, with no model', () => {
     reader.write(docs, 'agent', 'It is 60. Shall I raise it?')
     // A yes to the last thing it asked is none to what it asked before.
     reader.write(docs, 'person', 'Yes')
-    for (let i = 0; i < 40; i++) reader.write(docs, 'tool', `Bash: step ${i}`)
+    for (let i = 0; i < 40; i++) reader.write(docs, 'agent', `Step ${i} is done.`)
     await settled()
     expect(decisions.open().map((d) => d.id)).toEqual([beta.id, rule.id])
     expect(lights).toEqual([1, 2])
@@ -256,7 +256,7 @@ describe('what no longer waits, with no model', () => {
 
   it('is closed by a plain answer that comes after hundreds of steps', async () => {
     const beta = ask(site, 'Open the beta?')
-    for (let i = 0; i < 250; i++) reader.write(site, 'tool', `Bash: step ${i}`)
+    for (let i = 0; i < 250; i++) reader.write(site, 'agent', `Step ${i} is done.`)
     reader.write(site, 'person', 'yes')
     await settled()
     expect(decisions.get(beta.id)).toMatchObject({ how: 'typed', words: 'yes', call: 0 })
@@ -317,7 +317,7 @@ describe('what no longer waits, with no model', () => {
     // It keeps that through a restart, and through the agent's next line.
     decisions.stop()
     decisions = await reopen()
-    reader.write(site, 'tool', 'Bash: ls')
+    reader.write(site, 'agent', 'I look at the pages meanwhile.')
     expect(decisions.open().map((one) => one.id)).toEqual([d.id])
     reader.write(site, 'agent', 'Which cup?\n- Big\n- Small', { question: { id: 'q_2', text: 'Which cup?', options: ['Big', 'Small'] } })
     expect(decisions.open()).toEqual([])
@@ -337,7 +337,7 @@ describe('what no longer waits, with no model', () => {
 
   it('is of the question on the screen where that is known, though its agent wrote on, and goes with it', async () => {
     const { n } = reader.write(site, 'agent', 'Which colour?\n- Blue\n- White', { state: 'asking', question: { id: 'q1', text: 'Which colour?', options: ['Blue', 'White'] } })
-    reader.write(site, 'tool', 'Bash: ls')
+    reader.write(site, 'agent', 'I look at the pages meanwhile.')
     const d = decisions.add({ kind: 'design', agent: site.id, message: n, isShown: true, question: 'Which colour?', options: ['Blue', 'White'], facts: [], spoken: 'Blue or white?', pick: 0, why: 'x' })
     expect(d).toMatchObject({ screen: 'q1' })
     expect(d).not.toHaveProperty('isShown')
@@ -364,7 +364,7 @@ describe('what no longer waits, with no model', () => {
   it('stays when its agent wrote on and its question is read under another id', async () => {
     const question = { text: 'Which colour?', options: ['Blue', 'White'] }
     const { n } = reader.write(site, 'agent', 'Which colour?\n- Blue\n- White', { state: 'asking', question: { id: 'toolu_1', ...question } })
-    reader.write(site, 'tool', 'Bash: ls')
+    reader.write(site, 'agent', 'I look at the pages meanwhile.')
     const d = decisions.add({ kind: 'design', agent: site.id, message: n, isShown: true, question: 'Which colour?', options: ['Blue', 'White'], facts: [], spoken: 'Blue or white?', pick: 0, why: 'x' })
     reader.change(site, { question: { id: 'q_1', ...question } })
     await vi.advanceTimersByTimeAsync(5_000)
@@ -716,7 +716,7 @@ describe('one Chief on two computers', () => {
     await share()
     expect([a.decisions.open(), b.decisions.open()]).toMatchObject([[{ screen: 'q1' }], [{ screen: 'screen:1' }]])
     // Read once more under another id, with more written: still that one.
-    b.reader.write(b.site, 'tool', 'Bash: ls')
+    b.reader.write(b.site, 'agent', 'I look at the pages meanwhile.')
     b.reader.change(b.site, { question: { id: 'screen:2', text: 'It waits on you.', options: [] } })
     await settled()
     expect(b.decisions.open()).toMatchObject([{ screen: 'screen:2' }])

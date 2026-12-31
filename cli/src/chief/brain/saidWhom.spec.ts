@@ -4,7 +4,7 @@ import type { ChiefAgent } from '../types.js'
 import { openDecisions } from './decisions.js'
 import { openDelivery, type Delivery, type Turn } from './deliver.js'
 import type { MaybePick } from './picks.js'
-import { mayName, saysWhom } from './saidWhom.js'
+import { missedIn, mayName, saysWhom } from './saidWhom.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 let picks: (asked: MaybePick) => Promise<boolean | undefined>, judged: MaybePick[]
@@ -150,8 +150,47 @@ describe('"it" is one, and "them" are those just spoken of', () => {
     expect(await tell(heard, whom, 'Wait.', { turn: more })).toMatchObject({ ok: true })
     expect(went()).toEqual(whom)
   })
+  // Three were spoken of in one breath: it had gone to the one that the model picked.
+  const three: Array<[string, string]> = [['What are Lamp, Ribbon and Otter doing?', 'Lamp is at the gate, Ribbon cuts the cloth, and Otter counts.']]
+  it.each([['Tell the other one to wait.', ['Ribbon']], ['Tell the other one to wait.', ['Otter']], ['Bảo đứa kia chờ chút.', ['Ribbon']], ['Bảo đứa còn lại chờ đi.', ['Lamp']], ['Tell the two of them to wait.', ['Lamp', 'Ribbon']], ['Tell both to wait.', ['Ribbon', 'Otter']], ['Tell both to wait.', ['Ribbon']], ['Bảo hai đứa nó chờ.', ['Lamp', 'Ribbon']], ['Cả hai chờ nha.', ['Lamp', 'Otter']],
+  ] as Array<[string, string[]]>)('"%s", after three, fits more than that: to %j it goes to nobody, and they are asked with the names', async (heard, to) => {
+    wrote('Lamp', 'Ribbon', 'Otter')
+    const asked: string[][] = []
+    expect(await tell(heard, to, 'Wait.', { turn: { ...spoke(...three), onWhich: (_, some) => { asked.push(some?.agents.map((id) => reader.agent(id)!.name) ?? []) } } })).toMatchObject({ ok: false, why: expect.stringMatching(/Lamp.*Ribbon.*Otter/u) })
+    expect([went(), crowds, asked]).toEqual([[], [], [['Lamp', 'Ribbon', 'Otter']]])
+  })
+  it.each([['Tell Lamp to rest and the other one to wait.'], ['Bảo Lamp nghỉ chút, còn đứa kia chờ đi.']])('"%s", after three, tells Lamp, and of the other two nobody is guessed', async (heard) => {
+    const its = turn(heard, spoke(...three))
+    expect(await delivery.tell(its, { agents: ['Ribbon'], message: 'Wait.', words: heard })).toMatchObject({ ok: false, why: expect.stringMatching(/Ribbon.*Otter/u) })
+    expect(went()).toEqual([])
+    expect(await delivery.tell(its, { agents: ['Lamp'], message: 'Rest.', words: heard })).toMatchObject({ ok: true })
+  })
+  it.each(['Use the other one, it is wider.', 'Lấy cái kia đi, nó rộng hơn.', 'Both look good, publish the page.'])('"%s", after three, is of things: it goes to the one the model picked', async (heard) => {
+    expect(await tell(heard, ['Ribbon'], 'Use the wider one.', { turn: spoke(...three) })).toMatchObject({ ok: true })
+  })
+  it('nor is one that they have asked about alone since "the other one"', async () => {
+    const some: string[][] = []
+    await tell('Tell the other one to wait.', ['Ribbon'], 'Wait.', { turn: { ...spoke(...three, ['Is Lamp done?', 'Not yet.']), onWhich: (_, its) => { some.push(its?.agents.map((id) => reader.agent(id)!.name) ?? []) } } })
+    expect([went(), some]).toEqual([[], [['Ribbon', 'Otter']]])
+  })
+  it('of two spoken of in one breath "the other one" may be either', async () => {
+    expect(await tell('Tell the other one to wait.', ['Ribbon'], 'Wait.', { turn: spoke(two) })).toMatchObject({ ok: false, why: expect.stringMatching(/Lamp.*Ribbon/u) })
+    expect(await tell('Tell Lamp to rest and the other one to wait.', ['Ribbon'], 'Wait.', { turn: spoke(two) })).toMatchObject({ ok: true })
+  })
   it.each([['Tell Lamp to use the first two pictures.', 'Lamp'], ['Tell Lamp to use both pictures.', 'Lamp'], ['Bảo Lamp dùng hai hình đầu đi.', 'Lamp'], ['Tell it to keep the last two.', 'Otter']])('"%s" speaks of things: it goes to %s', async (heard, whom) => {
     expect(await tell(heard, [whom], 'Use them.', { turn: spoke(...listed, ['Is Otter done?', 'Not yet.']) })).toMatchObject({ ok: true })
+  })
+  // Each was spoken of in a turn of its own, and never the two in one sentence.
+  const apart: Array<[string, string]> = [['How is Lamp doing?', 'The gate is up.'], ['And why is it slow?', 'Nobody has said.'], ['What did it say?', 'Only that.'], ['And Ribbon?', 'Ribbon is cutting the cloth.'], ['How long will it take?', 'An hour.'], ['Good.', 'Yes.']]
+  it.each([['Ask the first one to wait.', 'Lamp', 'Ribbon'], ['Tell the second one to wait.', 'Ribbon', 'Lamp'], ['Tell the last one to wait.', 'Ribbon', 'Lamp'], ['Nhắn đứa đầu tiên chờ nha.', 'Lamp', 'Ribbon']])('"%s", of two that came up one after the other, is %s, however long ago', async (heard, whom, not) => {
+    const more = spoke(...apart)
+    expect(await tell(heard, [not], 'Wait.', { turn: more })).toMatchObject({ ok: false, why: expect.stringContaining(whom) })
+    expect(went()).toEqual([])
+    expect(await tell(heard, [whom], 'Wait.', { turn: more })).toMatchObject({ ok: true })
+  })
+  it('"the first one", where nobody can tell which, goes to nobody', async () => {
+    for (const lines of [[['How is Lamp doing?', 'The gate is up.']], [...apart, ['And Otter?', 'Otter rests.']], [['Hello.', 'Hi.']]] as Array<Array<[string, string]>>) expect(await tell('Ask the first one to wait.', ['Lamp'], 'Wait.', { turn: spoke(...lines) })).toMatchObject({ ok: false, why: expect.stringMatching(/which one/u) })
+    expect(went()).toEqual([])
   })
   it('with nobody listed before, the first two are not known: nothing goes', async () => {
     expect(await tell('Tell the first two to wait.', ['Lamp', 'Ribbon'], 'Wait.', { turn: spoke(['Hello.', 'Hi.']) })).toMatchObject({ ok: false, why: expect.stringMatching(/which one/u) })
@@ -355,4 +394,13 @@ describe('an agent that they name to "Which one?"', () => {
     expect(await to("Ribbon can't, so Otter.", 'Otter', three)).toMatchObject({ ok: true })
     expect(went()).toEqual(['Otter'])
   })
+})
+
+// Behind "Sent to Docs!" they were asked "What should I tell Shop?", as Shop had been spoken of a while before (2026-12-31).
+describe('"them" is the one just spoken of, though another one was spoken of before', () => {
+  const both = ['Shop', 'Docs'].map((name) => ({ id: name, name, state: 'idle', engine: 'claude', machine: 'Mac 1', last: 3 })) as unknown as ChiefAgent[]
+  const talk = [{ heard: 'How is Shop doing?', said: 'Shop has twelve prices ready.' }, { heard: 'And Docs?', said: 'Docs has three pages written.' }, { heard: 'How long are those?', said: "Nobody has said. Should I ask Docs, ‘how long are the pages’?" }]
+  const missed = (heard: string, got: string): string[] => missedIn(both, { heard, before: talk.at(-1)!.said, talk }, 'x', new Set([got])).map(({ name }) => name)
+  it('and nobody else is missed', () => { expect(missed('Ask them if the last page is done.', 'Docs')).toEqual([]) })
+  it.each(['Ask both of them if they are done.', 'Tell both to wait.'])('"%s" is still for the two', (heard) => { expect(missed(heard, 'Docs')).toEqual(['Shop']) })
 })

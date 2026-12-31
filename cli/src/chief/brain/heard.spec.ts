@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Decision } from '../types.js'
 import { choiceOf } from './choice.js'
 import { bareWords } from './lead.js'
-import { against, agrees, answersIt, askedBehindYes, asksAFact, asksWhyNot, asksAgain, asksAPerson, asksBackground, asksByNo, asksDecided, asksMore, asksOfIt, asksOptions, asksPicture, asksSent, asksStatus, asksStuck, asksTold, asksView, asksWhatFor, beforeDoubt, buildersWords, chooses, chosenOf, doubts, echoes, forbidden, isAbout, isAnswer, isHum, isNoise, isOrder, isOwnAnswer, isQuestion, isTold, isYesOrNo, leavesIt, letsItBe, misheard, onlyAnswers, optionOf, ordersIt, passesOn, readsAsAnswer, saysBye, saysWhat, shortOf, stopsShort, takenBack, theirWords, tongueOf, type Put, understood, usualTongue, viewOf, wantsAnswer, wantsForMe, within, wrongTongue, asksOpenly, isLimitAlone } from './heard.js'
+import { against, isOtherPart, agrees, answersIt, askedBehindYes, asksAFact, asksWhyNot, asksAgain, asksAPerson, asksBackground, asksByNo, asksDecided, asksMore, asksOfIt, asksOptions, asksPicture, asksSent, asksStatus, asksStuck, asksTold, asksView, asksWhatFor, beforeDoubt, buildersWords, chooses, chosenOf, doubts, echoes, forbidden, isAbout, isAnswer, isHum, isNoise, isOrder, isOwnAnswer, isQuestion, isTold, isYesOrNo, leavesIt, letsItBe, misheard, onlyAnswers, optionOf, ordersIt, passesOn, readsAsAnswer, saysBye, saysWhat, shortOf, stopsShort, takenBack, theirWords, tongueOf, type Put, understood, lastTongues, type Tongue, viewOf, wantsAnswer, wantsForMe, within, wrongTongue, asksOpenly, isLimitAlone } from './heard.js'
 
 const beta = { options: ['Yes', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?' }
 /** The option code is sure of, or undefined. */
@@ -12,9 +12,57 @@ const all = (test: (text: string) => boolean, yes: string[], no: string[]): void
   for (const text of no) expect(test(text), text).toBe(false)
 }
 
+it('tells the language of an answer of a few words, and a name in it says nothing', () => {
+  for (const one of ['Yes, send it', 'Keep it', 'No, wait until Monday', 'Leave them all']) expect([isOtherPart(one, 'vi'), isOtherPart(one, 'en')], one).toEqual([true, false])
+  for (const one of ['Có, sơn lại', 'Giữ nguyên', 'Không, đợi đến thứ Hai']) expect([isOtherPart(one, 'vi'), isOtherPart(one, 'en')], one).toEqual([false, true])
+  for (const one of ['Night Owl', 'Blue']) expect([isOtherPart(one, 'vi'), isOtherPart(one, 'en')], one).toEqual([false, false])
+  expect(isOtherPart('Keep Hương', 'en')).toBe(false)
+})
+describe('of two, in the fewest words', () => {
+  it.each([['Keep them after all.', 0], ['Give them away instead.', 1], ['Give them away after all.', 1], ['Keep them instead, please.', 0], ['Tell them to keep them after all.', 0], ['Actually, give the old ones away after all.', 1], ['Actually, give them away.', 1]] as const)('"%s" is that option', (words, option) => {
+    expect(understood({ options: ['Keep them', 'Give them away'], spoken: 'Should the old books be kept or given away?' }, words)).toEqual({ option, sure: true })
+  })
+  it.each(['Tell them to keep the red ones after all.', 'Actually, give the old ones away tomorrow.', 'Tell them not to keep them after all.', 'Do not give the old ones away after all.'])('"%s" is not that option, for sure', (words) => {
+    const its = understood({ options: ['Keep them', 'Give them away'], spoken: 'Should the old books be kept or given away?' }, words)
+    expect(typeof its === 'object' && its.sure).toBe(false)
+  })
+  const beds = { options: ['In the shady bed', 'Sunny at the gate'], spoken: 'Should the ferns go in the shady bed or in the sunny one at the gate?' }
+  const views = { advice: { ...beds, advice: { option: 0, said: "I'd go with shady." } }, view: beds }, put = { view: { option: 0, how: 'view' as const }, advice: undefined }
+  describe.each(['advice', 'view'] as const)('Chief had named the first (%s)', (as) => {
+    it.each(['The other one.', 'Not that, the other.', 'Not that one, the other one.', 'I meant the other one.', "Let's go with the other one.", 'I like the other one better.', 'Actually, the other one.', 'Not that one.', 'Cái kia đi.', 'Không phải cái đó, cái kia.', 'Cái còn lại nha.'])('"%s" is the second', (words) => {
+      expect(understood(views[as], words, put[as])).toMatchObject({ option: 1, how: 'other' })
+    })
+    it.each(['That one.', 'Yes, that one.', 'Cái đó đi.', 'The first one.'])('"%s" is the first', (words) => { expect(understood(views[as], words, put[as])).toMatchObject({ option: 0, sure: true }) })
+  })
+  it.each([['The first.', 0], ['Go with the first one.', 0], ['The former.', 0], ['The second one, please.', 1], ["I'd take the second one.", 1], ['The last one.', 1], ['The latter.', 1], ['Cái đầu tiên.', 0], ['Cái thứ hai nha.', 1], ['Cái sau.', 1]] as const)('"%s" goes by the order they were said in', (words, option) => {
+    expect(understood(beds, words)).toEqual({ option, sure: true })
+    expect(understood({ ...beds, options: [...beds.options].reverse() }, words)).toEqual({ option: 1 - option, sure: true })
+  })
+  it('names none where Chief had named none, or where one was not said', () => {
+    for (const words of ['The other one.', 'That one.', 'Not that one.']) expect(understood(beds, words), words).toBeUndefined()
+    expect(understood({ ...beds, spoken: 'Where should the ferns go?' }, 'The second one.')).toBeUndefined()
+  })
+  it('and asks nothing of them where they ask', () => { for (const words of ['What about the other one?', 'Why not the other one?', 'And the second one?']) expect(understood(beds, words, put.view), words).toBeUndefined() })
+})
+
 describe('the language', () => {
   it('is that of what was just said, and goes on when the words are of both', () => {
     expect([tongueOf('mở bản beta đi'), tongueOf("who's stuck?", 'vi'), tongueOf('OK', 'vi'), tongueOf('ok'), tongueOf('uh', 'vi'), tongueOf('yes', 'vi')]).toEqual(['vi', 'en', 'vi', 'en', 'vi', 'en'])
+  })
+  it.each([
+    'lam tiep phan bang gia di', 'cai nay sua lai cho minh nha', 'Trang gia xong chua?', 'khong can dau, de mai lam', 'Ban kiem tra lai file nay giup minh voi', 'nen de mau xanh hay mau vang?',
+    'gui cho khach truoc 5 gio duoc khong', 'Site bi loi roi, sua gap di', 'ok lam di', 'Khong.', 'tao thu muc moi ten la photos roi copy het vao', 'thoi bo cai do di',
+  ])('Vietnamese written without its marks is Vietnamese: %s', (words) => {
+    expect([tongueOf(words), tongueOf(words, 'vi'), wrongTongue(words, 'en') || words.split(' ').length < 2]).toEqual(['vi', 'vi', true])
+  })
+  it.each([
+    'yeah, in ten minutes', 'ten to nine', 'in ten', 'mind the gap', 'Can you ban him from the site?', 'The ban on the van is a no.', 'Go to the bay and hang the sign.', 'Do you want it to go in the den?', 'Hang on, can the man do it?', 'Our ROI is up, so go on.', 'Minh and Lan are in Da Nang.',
+    'Tell Minh the page is done.', 'Tell Khong to go on.', 'Nha Trang, then Hoi An.', 'La la la.', 'Hai, how are you?', 'So the cho file is in lib/di.ts', 'Long tong and thin pan, or a hot bun?', 'Go on.', 'Yes.', 'Chua is a place in the list.',
+  ])('English is not taken for it: %s', (words) => {
+    expect([tongueOf(words), tongueOf(words, 'vi'), wrongTongue(words, 'en')]).toEqual(['en', 'en', false])
+  })
+  it('what is to be said in Vietnamese has its marks', () => {
+    expect(wrongTongue('Trang gia da xong roi nha.', 'vi')).toBe(true)
   })
   it('of an answer is told from its words, not from a name in it', () => {
     expect(wrongTongue('Đã dừng việc dọn dẹp đến mai.', 'en')).toBe(true)
@@ -28,18 +76,27 @@ describe('the language', () => {
   })
 })
 
-it('a sound is no turn', () => all(isNoise, ['uh', 'Um...', 'hmm', 'Ờ', 'uh, um', 'Uh, uh.', 'Mm.'], ['uh huh', 'mm-hmm', 'yes', 'ừ', 'uh yes', 'no', 'uh-uh']))
-it('a hum says yes or no with no word', () => all(isHum, ['Mhmm.', 'mhm', 'Mm-hmm', 'mm hm', 'M-hm', 'Uh-huh.', 'uh huh', 'Um-hmm', 'ừ', 'Ừm', 'ừa', 'Dạ', 'Uh-uh', 'Nuh-uh.'], ['hmm', 'mm', 'uh', 'yes', 'ừ làm đi', 'hum', 'ah', 'human']))
+it('a sound is no turn', () => all(isNoise, ['uh', 'Um...', 'hmm', 'Ờm', 'à', 'uh, um', 'Uh, uh.', 'Mm.'], ['uh huh', 'mm-hmm', 'yes', 'ừ', 'uh yes', 'no', 'uh-uh']))
+it('a hum says yes or no with no word', () => all(isHum, ['Mhmm.', 'mhm', 'Mm-hmm', 'mm hm', 'M-hm', 'Uh-huh.', 'uh huh', 'Um-hmm', 'ừ', 'Ừm', 'ừa', 'Dạ', 'Ờ.', 'ờ', 'Uh-uh', 'Nuh-uh.'], ['hmm', 'mm', 'uh', 'yes', 'ừ làm đi', 'hum', 'ah', 'human']))
 
 it('an echo is what was heard and nothing more, whoever it was about', () => {
   for (const [said, heard] of [['A ladder. No.', 'And a ladder. No.'], ['Your name is Peter.', 'My name is Peter.'], ['Someone tried to jump.', 'Someone tried to jumps.'], ['The blue teapot. Cut the lid, new lid.', 'the blue teapot. Cut the lid, new lid, the blue teapot.'], ['Cái thang. Không.', 'Cái thang, không']]) expect(echoes(said, heard), said).toBe(true)
   for (const [said, heard] of [['A ladder costs forty.', 'And a ladder. No.'], ['Okay.', 'okay, the ladder'], ['Got it.', 'the ladder'], ['Your name is Peter. Mine is Chief.', 'My name is Peter.'], ['The ladder at nine.', 'the ladder']]) expect(echoes(said, heard), said).toBe(false)
 })
 
-it('the language they talk to Chief in is that of most of their words, and not of the last ones the room said', () => {
+it('the latest answered words on this Pro come first, then the latest anywhere', () => {
   const said = (...all: string[]) => all.map((heard) => ({ heard, said: 'Sure.' }))
-  expect(usualTongue(said('how is Site', 'and Docs', 'open it', 'ừ cái đó để mai nhé'), 'vi')).toBe('en')
-  expect(usualTongue(said('mọi thứ sao rồi', 'mở đi', 'okay', 'thanks'), 'en')).toBe('vi')
+  const usualTongue = (lines: Array<{ heard: string; said: string; device?: string }>, otherwise: Tongue, device?: string) => {
+    const last = lastTongues()
+    lines.forEach((one, i) => last.remember({ ...one, t: String(i) }))
+    return last.of(device, otherwise)
+  }
+  expect(usualTongue(said('how is Site', 'and Docs', 'open it', 'ừ cái đó để mai nhé'), 'en')).toBe('vi')
+  expect(usualTongue(said('mọi thứ sao rồi', 'mở đi', 'okay', 'thanks'), 'vi')).toBe('en')
+  const past = [{ ...said('How is Hạ doing?')[0]!, device: 'desk' }, { ...said('Mở đi')[0]!, device: 'other' }]
+  expect(usualTongue(past, 'vi', 'desk')).toBe('en')
+  expect(usualTongue(past, 'en', 'new')).toBe('vi')
+  expect(usualTongue(said('Mở đi', 'What about Hương?'), 'vi')).toBe('en')
   // What Chief gave no answer to was not said to it; and words of both languages tell nothing.
   expect(usualTongue([...said('how is Site'), { heard: 'ừ', said: '' }, { heard: 'đúng rồi', said: '' }], 'vi')).toBe('en')
   expect([usualTongue(said('okay', 'Chief'), 'vi'), usualTongue([], 'vi'), usualTongue(said('how is Site', 'mở đi'), 'vi')]).toEqual(['vi', 'vi', 'vi'])
@@ -82,9 +139,9 @@ describe('a choice', () => {
     for (const words of ['yes but not Europe', 'is it ready', 'yes?', 'no idea', 'okay so what is it', 'maybe']) expect(understood(open, words), words).toBeUndefined()
     expect(sure({ options: ['Blue', 'White'], spoken: 'Blue or white?' }, 'yes')).toBeUndefined()
   })
-  it('is "the second one" only where they heard the options in that order', () => {
+  it('is "the second one" by the order they heard the options in', () => {
     expect(sure({ options: ['Blue', 'White'], spoken: 'Shall the logo be blue or white?' }, 'the second one')).toBe(1)
-    expect(sure({ options: ['Blue', 'White'], spoken: 'Shall the logo be white or blue?' }, 'the second one')).toBeUndefined()
+    expect(sure({ options: ['Blue', 'White'], spoken: 'Shall the logo be white or blue?' }, 'the second one')).toBe(0)
     expect(sure({ options: ['Bản xanh', 'Bản trắng'], spoken: 'Dùng bản xanh hay bản trắng?' }, 'cái đầu tiên')).toBe(0)
     expect(sure(beta, 'the second one')).toBeUndefined()
   })
@@ -445,8 +502,8 @@ describe('"have", of an order and of a question', () => {
 
 // "I'm good, thanks. Bye." got "I have not seen anything about that.": only a few words were allowed to stand beside a goodbye (2026-12-30).
 describe('a goodbye, with what people say around it', () => {
-  it.each(["I'm good, thanks. Bye.", 'Thanks, talk to you later.', "Okay, that's all, thank you.", 'Cool, see you.', 'Got it, bye.', 'Nice. Bye bye.', 'Okay Chief, good night.', "That's it for now, thanks.", 'Bye for now.', "We're good, thanks. Bye.", 'Nothing else, thanks. Bye.', 'All right then, bye.', "That's all I need, thanks.", "That's everything, thank you.", 'Okay, bye for today.', 'Thanks for your help, bye.', 'Thank you very much, goodbye.', 'See you at lunch.', 'See you on Monday.', 'Have a nice evening.', 'Cảm ơn, chào nhé.', 'Ok em, thế thôi nhé.', 'Anh đi đây, chào.', 'Thôi nhé, chào Chief.'])('"%s" is one', (words) => { expect(saysBye(words)).toBe(true) })
-  it.each(['Tell them bye from me', 'say goodbye to the old page', 'The goodbye letter is ready', "I'm good with that", 'that is all wrong', 'see you later is the title', 'nothing else works', 'Nothing else.', "I'm done with the page", "I'm good, thanks.", 'Thanks for the help.', 'Okay, good.', 'chào em', 'All of it, thanks.'])('"%s" is none', (words) => { expect(saysBye(words)).toBe(false) })
+  it.each(["I'm good, thanks. Bye.", "Thanks, I'll be back later.", "Thanks, Chief. I'll check back later.", "Okay, I'll be back in a bit.", 'Cảm ơn, lát quay lại nhé.', 'Thanks, talk to you later.', "Okay, that's all, thank you.", 'Cool, see you.', 'Got it, bye.', 'Nice. Bye bye.', 'Okay Chief, good night.', "That's it for now, thanks.", 'Bye for now.', "We're good, thanks. Bye.", 'Nothing else, thanks. Bye.', 'All right then, bye.', "That's all I need, thanks.", "That's everything, thank you.", 'Okay, bye for today.', 'Thanks for your help, bye.', 'Thank you very much, goodbye.', 'See you at lunch.', 'See you on Monday.', 'Have a nice evening.', 'Cảm ơn, chào nhé.', 'Ok em, thế thôi nhé.', 'Anh đi đây, chào.', 'Thôi nhé, chào Chief.'])('"%s" is one', (words) => { expect(saysBye(words)).toBe(true) })
+  it.each(['Tell them bye from me', 'Will it be back later?', 'It will be back tomorrow.', 'Tell Shop to check back later.', 'say goodbye to the old page', 'The goodbye letter is ready', "I'm good with that", 'that is all wrong', 'see you later is the title', 'nothing else works', 'Nothing else.', "I'm done with the page", "I'm good, thanks.", 'Thanks for the help.', 'Okay, good.', 'chào em', 'All of it, thanks.'])('"%s" is none', (words) => { expect(saysBye(words)).toBe(false) })
 })
 
 // "Say it." after "Shall I tell Van …?" had the offer again: it was read as "say it again" (2026-12-30).

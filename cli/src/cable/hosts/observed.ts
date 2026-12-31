@@ -85,6 +85,8 @@ const CODEX_ASKS_KEPT = 64
 /** The tool Codex queues a question with and works on past (deviceClaude/codexAsked.ts, #5621): its rollout grows while
  *  the question waits, so only its turn's own end closes the wait. */
 const QUEUED_ASK = 'request_user_input_async'
+/** The tools that ask the person a question; any other's prompt asks for leave to run it. */
+const QUESTION_TOOLS: ReadonlySet<string> = new Set(['AskUserQuestion', 'request_user_input', QUEUED_ASK])
 /** The outside agents kept unlisted for their stop mid-turn, so a tap on its row reaches their place: past it, the oldest
  *  goes, as Needs you keeps at most as many stopped rows (FAILED_KEPT, #5545). */
 export const STOPS_KEPT = 64
@@ -487,6 +489,8 @@ interface Entry {
   /** The line of the first question Codex queued in this wait's turn (#5621): an ask over it takes the row, and once the
    *  3 s check ends that ask, this is the row again, as Codex holds the question until its turn ends. */
   queued?: string
+  /** Which of its prompts that question was. */
+  queuedNth?: number
   /** How the 3 s check ended its last wait, until the devices take it to count (takeCleared): never set by a hook's end. */
   cleared?: DialWaitCleared
   /** Each permission ask Codex hooked in this session, by its tool and line, oldest first (CODEX_ASKS_KEPT). */
@@ -2106,6 +2110,23 @@ export class ObservedSource implements HostSource {
     return this.entries.get(agentId)?.prompts ?? 0
   }
 
+  /** What the prompt the agent waits on is for, and which of its prompts it is, the same for as long as it waits: none of its
+   *  words. Undefined while it waits on none, and where no hook named the tool. */
+  waitsFor(agentId: string): { kind: 'leave' | 'question'; nth: number } | undefined {
+    const e = this.entries.get(agentId)
+    if (e?.askedTool === undefined) return undefined
+    return { kind: QUESTION_TOOLS.has(e.askedTool) ? 'question' : 'leave', nth: e.askedTool === QUEUED_ASK ? e.queuedNth! : e.prompts }
+  }
+
+  /** The TUIs of which one shows a Codex conversation that the TUIs' daemon runs, none while that isn't known (codexServed.ts).
+   *  Undefined: no daemon runs it, and its process is its own. */
+  servedIn(agentId: string): readonly ServedClient[] | undefined {
+    const e = this.entries.get(agentId)
+    if (!e || !this.servedBy(e)) return undefined
+    if (e.servedClients?.length) return e.servedClients
+    return e.outer?.pid === undefined ? [] : [{ pid: e.outer.pid }]
+  }
+
   /** The transcript path the agent's latest hook or the scan gave, as given; none when neither gave one. Its user
    *  settings' home for the page guard (claudeRenderer.ts judges the path). */
   transcriptOf(agentId: string): string | undefined {
@@ -2325,6 +2346,7 @@ export class ObservedSource implements HostSource {
     // hookCallerPid); moved there, a live session would go at the next tick. That tick notes the new generation.
     if (e.callerPid !== entry.pid && (e.event === 'session-start' || !this.deps.alive(entry.pid))) {
       entry.pid = e.callerPid
+      a.callerPid = e.callerPid
       entry.generation = undefined
       // The place the old one ran in is not this one's: read again with its generation.
       entry.place = undefined
@@ -2653,7 +2675,10 @@ export class ObservedSource implements HostSource {
     entry.askedOverOpen = (entry.asked !== undefined && entry.askedTool !== QUEUED_ASK) || undefined
     entry.asked = e.summary || e.tool || ''
     entry.askedTool = e.tool
-    if (e.tool === QUEUED_ASK) entry.queued = entry.asked
+    if (e.tool === QUEUED_ASK) {
+      entry.queued = entry.asked
+      entry.queuedNth = entry.prompts
+    }
     // A new wait: how an earlier one ended is not this one's.
     entry.cleared = undefined
     // Counts only: never the prompt, the tool or the session.

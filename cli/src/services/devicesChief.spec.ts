@@ -1,6 +1,6 @@
 // The devices process's part in one Chief on every computer: what it hands the engine and when (the engine's own work is
 // chief/shared/share.spec.ts).
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gunzipSync, gzipSync } from 'node:zlib'
@@ -8,6 +8,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { chiefFolder } from '../chief/folder.js'
 import { Book, none } from '../chief/shared/book.js'
 import { Share } from '../chief/shared/share.js'
+import { Kept } from '../chief/listen/kept.js'
+import { openOthers } from '../chief/listen/others.js'
+import { openOthersFile } from '../chief/shared/othersFile.js'
+import { Words } from '../chief/shared/words.js'
 import { createWatchDesk } from '../chief/watch/remote.js'
 import type { ListedMachine } from '../device/machineList.js'
 import { createChiefSharing, type ChiefSharingDeps } from './devicesChief.js'
@@ -75,6 +79,160 @@ describe('what they answered in old sessions', () => {
     expect(await sharing.past('here', { limit: 5 })).toBeNull()
     expect(logged).toEqual(['[chief] past: not read · EIO'])
     sharing.stop()
+  })
+})
+
+describe('Listen on the devices side', () => {
+  const at = (): string => new Date().toISOString()
+  const news = () => ({ v: 1, t: at(), told: 0, pro: { b: at() }, have: { n: 0 } })
+  const roster = () => ({
+    ...news(), words: { run: 'r1', from: 0, to: 1, newest: 1 }, states: { on: '0123456789abcdef', rev: 1 },
+    pack: gzipSync(JSON.stringify({
+      states: [{ id: 'docs', name: 'Docs', engine: 'Codex', folder: 'shelf', state: 'idle', at: at() }],
+      accounts: [{ name: 'Work', engine: 'Codex', limits: [] }],
+      words: { docs: [{ n: 1, at: at(), from: 'agent', text: 'Ready?' }] },
+    })).toString('base64'),
+  })
+  it('keeps the last roster, accounts and words when this computer restarts with the other offline', async () => {
+    const folder = copy(), rows = [row('here', { local: true }), row('b')]
+    const first = setup({ listen: vi.fn() }, rows)
+    try {
+      first.sharing.proCame()
+      await first.sharing.heard('b', { words: roster() })
+      expect(new Kept(folder).read('b', 'docs')).toMatchObject([{ text: 'Ready?' }])
+    } finally { first.sharing.stop() }
+    rows[1] = row('b', { state: 'offline' })
+    const listen = vi.fn(), { sharing, asked } = setup({ listen }, rows)
+    try {
+      sharing.resume()
+      await vi.waitFor(() => expect(listen).toHaveBeenCalledWith(true, false))
+      const others = openOthers({ folder, log: vi.fn(), tookBack: vi.fn(), moved: vi.fn() })
+      expect(others.machines()).toEqual([{ id: 'b', name: 'Mac b', reachable: false }])
+      expect(others.agents()).toMatchObject([{ id: 'docs', last: 1 }])
+      expect(others.accounts()).toMatchObject([{ accounts: [{ name: 'Work' }] }])
+      expect(asked).toEqual([])
+      // An authoritative empty list replaces the saved one, even with no new words.
+      rows[1] = row('b')
+      await sharing.heard('b', { words: { ...news(), states: { on: '0123456789abcdef', rev: 2 } } })
+      others.line({ words: 'b', agents: [] })
+      expect(others.agents()).toEqual([])
+      expect(others.accounts()).toMatchObject([{ accounts: [] }])
+      others.close()
+    } finally { sharing.stop() }
+  })
+
+  it('restores the live roster after forget without waiting for a different row or restoring forgotten words', async () => {
+    const folder = copy(), { sharing } = setup({ listen: vi.fn() })
+    try {
+      sharing.proCame()
+      await sharing.heard('b', { words: roster() })
+      const file = openOthersFile({ folder, log: vi.fn() })
+      expect(file.computers()[0]?.rows).toMatchObject([{ id: 'docs' }])
+      expect(await sharing.forget()).toMatchObject({ ok: true })
+      expect(file.computers()[0]).toMatchObject({ rows: [{ id: 'docs' }], accounts: [{ name: 'Work' }] })
+      expect(new Kept(folder).read('b', 'docs')).toEqual([])
+    } finally { sharing.stop() }
+  })
+
+  it('tells the new stream to look again if a peer answered before the stream opened', async () => {
+    const { sharing, told } = setup({ listen: vi.fn() }, [row('here', { local: true }), row('b')])
+    try {
+      await sharing.heard('b', { words: news() })
+      told.length = 0
+      sharing.chiefCame()
+      await vi.waitFor(() => expect(told).toContainEqual({ words: 'b' }))
+    } finally { sharing.stop() }
+  })
+
+  it('keeps the age of a remote Pro for startup without giving it another week', async () => {
+    const { sharing } = setup({ listen: vi.fn() })
+    const remote = new Date(Date.now() - 5 * 86_400_000)
+    try {
+      await sharing.heard('b', { words: { ...news(), pro: { b: remote.toISOString() } } })
+      expect(Math.abs(statSync(join(dataDir, 'chief-listen')).mtimeMs - remote.getTime())).toBeLessThan(1_000)
+    } finally { sharing.stop() }
+  })
+  it('updates the roster even with no words and stops accepting a computer that is no longer linked', async () => {
+    const rows = [row('here', { local: true }), row('b'), row('c')]
+    const folder = copy(), { sharing, told } = setup({ listen: vi.fn() }, rows)
+    try {
+      await sharing.heard('b', { words: news() })
+      const file = openOthersFile({ folder, log: vi.fn() })
+      expect(file.computers()[0]).toMatchObject({ id: 'b', isHeard: true })
+      rows[1] = row('b', { state: 'offline' })
+      rows.pop()
+      sharing.listed()
+      await vi.waitFor(() => expect(file.computers()).toMatchObject([{ id: 'b', isOn: false }]))
+      expect(told).toContainEqual({ words: 'c' })
+      expect(await sharing.heard('c', { words: news() })).toEqual({ error: 'BAD_REQUEST' })
+    } finally { sharing.stop() }
+  })
+
+  it('resumes alone after a restart without a local Pro and stops once the account has seen none for seven days', async () => {
+    const listen = vi.fn(), folder = copy()
+    const { sharing } = setup({ listen })
+    try {
+      vi.useFakeTimers({ now: new Date('2026-12-31T09:00:00.000Z') })
+      writeFileSync(join(folder, 'pro.json'), JSON.stringify({ b: at() }))
+      sharing.resume()
+      await sharing.heard('b', { words: news() })
+      expect(listen).toHaveBeenLastCalledWith(true, true)
+      await vi.advanceTimersByTimeAsync(7 * 86_400_000 + 60_000)
+      expect(listen).toHaveBeenLastCalledWith(false, false)
+      expect(sharing.isWaiting()).toBe(false)
+    } finally { sharing.stop(); vi.useRealTimers() }
+  })
+  it('says that it is not ready, and not that it knows no words, while its list of the account is not read', async () => {
+    const { sharing } = setup({ listen: vi.fn() }, [row('here', { local: true })], 'local')
+    try { expect(await sharing.heard('b', { words: news() })).toEqual({ error: 'NOT_READY' }) } finally { sharing.stop() }
+  })
+  it('starts alone when a peer has a Pro, then starts with the brain when one comes here', async () => {
+    const listen = vi.fn()
+    const { sharing, asked } = setup({ listen })
+    try {
+      sharing.resume()
+      expect(listen).not.toHaveBeenCalled()
+      expect(await sharing.heard('theirs', { words: news() })).toEqual({ error: 'BAD_REQUEST' })
+      expect(await sharing.heard('b', { words: news() })).toMatchObject({ chief: { words: { v: 1 } } })
+      expect(listen).toHaveBeenLastCalledWith(true, true)
+      expect(sharing.isWaiting()).toBe(true)
+      sharing.proCame()
+      await vi.waitFor(() => expect(listen).toHaveBeenLastCalledWith(true, false))
+      expect(asked.every(([id]) => id === 'b')).toBe(true)
+    } finally { sharing.stop() }
+  })
+
+  it('shows only linked computers, publishes a row after its words, and notifies the stream once', async () => {
+    const folder = copy(), tell = vi.fn<ChiefSharingDeps['tell']>(() => true), { sharing } = setup({ listen: vi.fn(), tell })
+    try {
+      sharing.proCame()
+      await vi.waitFor(() => expect(sharing.isWaiting()).toBe(true))
+      const row = { id: 'docs', engine: 'Codex', name: 'Docs', folder: '/home/example/shelf', state: 'asking', at: at() }
+      const words = { ...news(), words: { run: 'r1', from: 0, to: 1, newest: 1 }, states: { on: '0123456789abcdef', rev: 1 },
+        pack: gzipSync(JSON.stringify({ states: [row], words: { docs: [{ n: 1, at: at(), from: 'agent', text: 'Ready?' }] } })).toString('base64') }
+      tell.mockClear()
+      expect(await sharing.heard('b', { words })).toMatchObject({ chief: { words: { have: { n: 1 } } } })
+      expect(new Kept(folder).read('b', 'docs')).toMatchObject([{ text: 'Ready?' }])
+      const file = openOthersFile({ folder, log: vi.fn() })
+      expect(file.name()).toBe('Mac here')
+      expect(file.computers().map(({ id }) => id)).toEqual(['b', 'c'])
+      expect(file.computers()[0]?.rows).toMatchObject([{ id: 'docs', folder: 'shelf', state: 'asking' }])
+      await sharing.heard('b', { words })
+      expect(tell.mock.calls.filter(([line]) => 'words' in line)).toEqual([[{ words: 'b', agents: ['docs'] }]])
+    } finally { sharing.stop() }
+  })
+
+  it('passes only a local wake-up to Words, and forwards local state and deletion from the file', async () => {
+    const wrote = vi.spyOn(Words.prototype, 'wrote'), forgot = vi.spyOn(Words.prototype, 'forgot')
+    const folder = copy(), { sharing } = setup({ listen: vi.fn() })
+    try {
+      await sharing.heard('b', { words: news() })
+      sharing.wordsWritten()
+      await vi.waitFor(() => expect(wrote).toHaveBeenCalledWith('words'))
+      writeFileSync(join(folder, 'states.json'), JSON.stringify({ rows: [{ id: 'docs', name: 'Docs', state: 'idle', at: at() }], purged: ['old'] }))
+      await vi.waitFor(() => expect(wrote).toHaveBeenCalledWith('states'), { timeout: 2_500 })
+      await vi.waitFor(() => expect(forgot).toHaveBeenCalledWith('here', 'old'))
+    } finally { sharing.stop() }
   })
 })
 

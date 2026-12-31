@@ -202,6 +202,13 @@ describe('what a line says besides', () => {
     expect(reader.standing).toBeUndefined()
   })
 
+  it('is no question any more once its agent went on after the next prompt, as one shut at it and started again does', () => {
+    const lines = rows([agent(use('q', 'AskUserQuestion', asks)), typed('Leave that. Sweep the floor.'), says('I sweep.'), agent(use('b')), back('b'), says('Swept.')])
+    const reader = new Lines('claude', () => NOW, 's'), ids = lines.map((line, i) => { reader.read(line, i); return (reader.standing as { id: string } | undefined)?.id })
+    expect(ids).toEqual(['q', 'q', undefined, 'b', undefined, undefined])
+    expect(lines.map((_, i) => (whole('claude', lines.slice(0, i + 1)).standing as { id: string } | undefined)?.id)).toEqual(ids)
+    expect(reader.since).toBeUndefined()
+  })
   it('is where the oldest line that is still needed starts', () => {
     const reader = new Lines('claude', () => NOW, 's'), since: Array<number | undefined> = []
     rows([says('One.'), agent(use('a')), agent(use('b')), says('Two.'), back('a'), back('b')]).forEach((line, i) => { reader.read(line, i * 100); since.push(reader.since) })
@@ -234,4 +241,12 @@ describe('the lines kept for the calls still open', () => {
     reader.read(open(9, OPEN_BYTES), 9)
     expect(reader.since).toBeUndefined()
   })
+})
+
+it('reads a cloud agent\'s words as its service writes them, with their time', () => {
+  const lines = new Lines('cloud', () => NOW, 'cloud_a'), line = (from: string, text: unknown): string => JSON.stringify({ id: 'm1', from, text, at: '2026-12-30T09:00:00.000Z' })
+  expect(lines.read(line('person', 'Paint the shed.'), 0)).toMatchObject([{ from: 'person', text: 'Paint the shed.' }])
+  expect(lines.read(line('agent', 'It is blue now.'), 90)).toMatchObject([{ from: 'agent', text: 'It is blue now.' }])
+  expect([lines.read(line('agent', 7), 180), lines.read('null', 270), lines.read('{"from":', 280)]).toEqual([[], [], []])
+  expect(timeOf('cloud', line('agent', 'It is blue now.'))).toBe(Date.parse('2026-12-30T09:00:00.000Z'))
 })

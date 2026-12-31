@@ -108,6 +108,20 @@ describe('behind an order that went', () => {
     await say('Yes.')
     expect(devices.sends.slice(1).map((one) => one.text).join(' ')).toContain(more.replace(/[?.]$/, ''))
   })
+  // The yes to "Shall I ask Wren?" sent the order for nobody with the question (2026-12-31).
+  it.each([
+    ['How many tests are red? Also make the header blue. And tell Wren to mend the sign-in first.', 'Mend the sign-in first.', 'tell Wren to mend the sign-in first.', 'Yes.', 'How many tests are red?'],
+    ['How many tests are red? Since when? Also make the header blue. And tell Wren to mend the sign-in first.', 'Mend the sign-in first.', 'tell Wren to mend the sign-in first.', 'Yes.', 'How many tests are red? Since when?'],
+    ['Có mấy kiểm thử bị đỏ? Với lại đổi đầu trang sang xanh. Rồi kêu Wren sửa cái đăng nhập trước.', 'Sửa cái đăng nhập trước.', 'kêu Wren sửa cái đăng nhập trước.', 'Ừ.', 'Có mấy kiểm thử bị đỏ?'],
+  ].flatMap((one) => [false, true].map((is) => [one[0]!, is, one.slice(1)] as const)))('an order for nobody beside the question never goes by a yes to that: "%s" (%s)', async (heard, is, [message, part, yes, question]) => {
+    streams = is
+    reader.write(wren, 'agent', 'I am on the tests and the sign-in. Kiểm thử và đăng nhập.')
+    tells = message; order = part; says = 'I have not seen anything about that.'
+    await say(heard)
+    says = 'Nobody has said anything about that.'
+    await say(yes!)
+    expect(devices.sends.slice(1).map((one) => one.text.split('\n')[0])).toEqual([question])
+  })
   it.each(['No.', 'Thôi.', 'Yes…', 'Mm.'])('"%s" to the offer sends nothing, where its reader finds no answer in it', async (words) => {
     reader.write(wren, 'agent', 'I am on the tests and the sign-in.')
     tells = 'Mend the sign-in first.'; says = 'I have not seen anything about that.'
@@ -115,6 +129,20 @@ describe('behind an order that went', () => {
     reading = { options: [0.1, 0], ways: { own: 0, later: 0, over: 0, else: 0.9 } }
     expect(await say(words)).not.toMatch(/Wren has it|Sent to Wren/)
     expect(devices.sends).toHaveLength(1)
+  })
+  // "Nhớ hỏi Wren số của tuần trước." was read back as "Bảo Wren nhớ hỏi Wren …": Wren would have been told to ask itself (2026-12-31).
+  it.each([
+    ['Nhớ hỏi Wren số của tuần trước.', 'Chuyển chuyện đó cho Wren nhé?', "Hỏi Wren ‘số của tuần trước’ nhé?", 'Ừ.', 'Số của tuần trước?'],
+    ['Đừng quên hỏi Wren số của tuần trước nha.', 'Chuyển chuyện đó cho Wren nhé?', "Hỏi Wren ‘số của tuần trước’ nhé?", 'Ừ.', 'Số của tuần trước?'],
+    ['Nhớ bảo Wren in lại tờ giá.', 'Chuyển chuyện đó cho Wren nhé?', 'Bảo Wren in lại tờ giá nhé?', 'Ừ.', 'In lại tờ giá.'],
+    ['Remember to ask Wren for the numbers of last week.', 'Shall I pass that on to Wren?', 'Should I ask Wren, ‘the numbers of last week’?', 'Yes.', 'The numbers of last week?'],
+    ["Don't forget to tell Wren to print the price list again.", 'Shall I pass that on to Wren?', 'Should I tell Wren, ‘print the price list again’?', 'Yes.', 'Print the price list again.'],
+  ])('"%s": what it asks back is what that agent is asked or told, and a yes sends just that', async (heard, reply, asks, yes, goes) => {
+    says = reply
+    expect(await say(heard)).toBe(asks)
+    says = 'I see.'
+    await say(yes)
+    expect(devices.sends.map((one) => one.text.split('\n')[0])).toEqual([goes])
   })
   // The reader took "Ừ." for no answer, and "Hỏi Wren nhé?" was all they heard to it, again (2026-12-31).
   it.each([['How many tests are red? And tell Wren to mend the sign-in first.', 'Mend the sign-in first.', 'I have not seen anything about that.', 'Yes.', 'How many tests are red?'],
@@ -125,5 +153,32 @@ describe('behind an order that went', () => {
     reading = { options: [0.1, 0], ways: { own: 0, later: 0, over: 0, else: 0.9 } }
     await say(yes)
     expect(devices.sends.map((one) => one.text.split('\n')[0]).slice(1)).toEqual([question])
+  })
+})
+
+// "Who changed that deadline?", right after what Bakery needs by five, was offered to an agent that has nothing to do with it (2026-12-31).
+describe('whom Chief would ask, of what was just spoken of', () => {
+  const about = async (): Promise<void> => {
+    reader.write(wren, 'agent', 'The banner has to be ready by five.')
+    says = 'Wren needs the banner by five.'
+    await say('What is Wren doing?')
+  }
+  it.each([['Who changed that deadline?', 'Harbor'], ['Who came up with that?', 'Harbor'], ['Ai đổi giờ đó vậy?', 'Harbor']])('is only who it is of: "%s" goes to nobody else, and nobody else is offered', async (heard, other) => {
+    await about()
+    says = `Nobody has said.<offer to="${other}">${heard}</offer>`
+    const said = await say(heard)
+    expect([said, devices.sends]).toEqual([expect.not.stringContaining(other), []])
+    expect(said).toMatch(/Nobody has said|no answer|chưa/iu)
+  })
+  it('nor by code, for one word that it wrote', async () => {
+    await about()
+    reader.write(reader.agents().find(({ name }) => name === 'Harbor')!, 'agent', 'I moved the deadline page.')
+    says = 'Nobody has said who. Shall I ask Harbor?'
+    expect([await say('Who changed that deadline?'), devices.sends]).toEqual([expect.not.stringContaining('Harbor'), []])
+  })
+  it.each([['Who changed that deadline?', 'Wren'], ['Does Harbor know about that?', 'Harbor'], ['How many tests are red?', 'Harbor']])('and else as before: "%s" to %s', async (heard, other) => {
+    await about()
+    says = `Nobody has said.<offer to="${other}">${heard}</offer>`
+    expect(await say(heard)).toContain(other)
   })
 })

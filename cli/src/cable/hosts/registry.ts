@@ -46,15 +46,20 @@ function liveKeys(lists: readonly Listed[]): Map<string, Set<HostSource>> {
 export class HostRegistry {
   private readonly ordered: HostSource[]
 
-  constructor(sources: HostSource[]) {
+  /** [isListed]: whether a source's agents are on this list now, asked at each use. */
+  constructor(sources: HostSource[], readonly isListed: (source: HostSource) => boolean = () => true) {
     // Stable sort: equal-strength sources keep the order they were given.
     this.ordered = [...sources].sort((a, b) => strength(a.id) - strength(b.id))
+  }
+
+  private listed(): HostSource[] {
+    return this.ordered.filter(this.isListed)
   }
 
   /** Every agent with its source, merged afresh from every source's whole list: a caller reads it once per use. */
   entries(): HostEntry[] {
     // Each list is read once: the dial reads this every second.
-    const lists: Listed[] = this.ordered.map((source) => ({ source, agents: source.list() }))
+    const lists: Listed[] = this.listed().map((source) => ({ source, agents: source.list() }))
     // Gathered only once an ended copy is met: with none, the merge is one pass.
     let live: Map<string, Set<HostSource>> | undefined
     const out: HostEntry[] = []
@@ -93,7 +98,7 @@ export class HostRegistry {
   /** The agent a source other than Harness holds by this id, listed or not: one a stronger source also holds by its
    *  session or pane is left out of the merged list, and the id is still that source's, never a Harness agent's. */
   outside(agentId: string): HostAgent | undefined {
-    for (const source of this.ordered) {
+    for (const source of this.listed()) {
       if (source.id === 'harness') continue
       const agent = source.list().find((a) => a.id === agentId)
       if (agent) return agent
@@ -103,7 +108,7 @@ export class HostRegistry {
 
   /** The agent a source other than Harness keeps unlisted by this id, with that source: the first that answers. */
   kept(agentId: string): HostEntry | undefined {
-    for (const source of this.ordered) {
+    for (const source of this.listed()) {
       if (source.id === 'harness') continue
       const agent = source.kept?.(agentId)
       if (agent) return { agent, source }

@@ -5,8 +5,9 @@
  *
  * The model writes it when the points change, in calls of its own beside Think's session. Three at once, and none of them thinks: with
  * room to think one in four counted its words and argued with itself until its time was up (2026-12-29). A sentence is kept where code
- * finds nothing wrong with it and the model, asked for one word, is sure that the points bear it out. Where there is none, code takes the
- * point that matters most.
+ * finds nothing wrong with it and the model, asked for one word, is sure that the points bear it out. In two languages it is one sentence:
+ * the second has to be borne out by the first, and where one of them falls both do, or they would hear another thing by the language they
+ * ask in. Where there is none, code takes the point that matters most.
  */
 import { errorKind } from '../../lib/log.js'
 import type { Log, Trace } from '../types.js'
@@ -215,7 +216,11 @@ export function openPassing({ notes, ask, tongues = () => [], trace, log, signal
   let last = onPage()
   const times = (s: Section, tongue: Tongue): number => tried.get(keyOf(s, tongue)) ?? 0
   let running: Promise<void> | undefined
-  const missing = (s: Section): Tongue[] => [...new Set<Tongue>(['en', ...tongues()])].filter((tongue) => !aloudOf(s, tongue, now()).length && times(s, tongue) < TRIES)
+  /** All of them where one is missing: the others would say what was written apart from it. */
+  const missing = (s: Section): Tongue[] => {
+    const all = [...new Set<Tongue>(['en', ...tongues()])], none = all.filter((tongue) => !aloudOf(s, tongue, now()).length)
+    return none.some((tongue) => times(s, tongue) < TRIES) ? all : []
+  }
 
   /** False when the model gave no answer: that is no fault of the words, and it is asked for again another time. */
   const write = async (section: Section, wants: Tongue[], cause: string | undefined): Promise<boolean> => {
@@ -229,27 +234,52 @@ export function openPassing({ notes, ask, tongues = () => [], trace, log, signal
       try { const { text: out, ...run } = await ask.passing([told, ...before, `In ${wants.map((tongue) => IN[tongue]).join(' and ')}.`].join('\n'), signal); return { ...run, out } } catch (error) { return { out: '', ms: Date.now() - began, failed: failureOf(error) } }
     }))
     let isMute = runs.every((run) => run.failed !== undefined)
-    const versions = runs.map(({ out }) => read(out)), sureOf = (some: string[]) => Promise.all(some.map((one) => ask.borne(`${told}\n\nThe sentence: "${one}"`, signal)))
+    /** The sentences of each version, each in every language that was asked for. One that another language has no words for is none. */
+    const wrote = runs.map(({ out }) => read(out)), versions = wrote.map((its) => {
+      const many = Math.min(...wants.map((tongue) => its[tongue]?.length ?? 0))
+      code.push(...wants.flatMap((tongue) => its[tongue]?.slice(many) ?? []).map((one) => `Not kept: "${one}": it came in one language alone.`))
+      return Array.from({ length: many }, (_, n) => wants.map((tongue) => its[tongue]![n]!))
+    })
+    const day = told.split('\n').slice(0, 2).join('\n')
+    const borne = (notes_: string, one: string): Promise<number> => ask.borne(`${notes_}\n\nThe sentence: "${one}"`, signal), by = (one: string): string => `${day}\nThe notes:\n- ${one}`
+    /** How sure it is that the notes bear out the first of [each], and that the others say that, no less and no more: as sure as of the least. */
+    const sureOf = async ([first, ...others]: string[]): Promise<number> => Math.min(...await Promise.all([borne(told, first!), ...others.flatMap((one) => [borne(by(first!), one), borne(by(one), first!)])]))
+    // That of one sentence there is no answer is no fault of the others.
+    const orNot = (error: unknown): number => { if (error instanceof LookFailed) return -Infinity; throw error }
+    const fits = (each: string[], sizes: typeof FIRST): boolean => {
+      const why = each.map((one, n) => faultsOf(one, { project, points: lines, tongue: wants[n]!, now: at }, sizes[wants[n]!]))
+      each.forEach((one, n) => { if (why[n]!.length) code.push(`Not kept: "${one}": ${why[n]!.join('; ')}.`) })
+      return why.every((all) => !all.length)
+    }
+    const NOT_BORNE = `the notes do not bear that out${wants.length > 1 ? ', or they do not say the same' : ''}`
+    const both = (each: string[]): string => each.map((one) => `"${one}"`).join(' and ')
     try {
-      if (!isMute) for (const tongue of wants) {
-        const fits = (one: string, size: [number, number]): boolean => { const why = faultsOf(one, { project, points: lines, tongue, now: at }, size); if (why.length) code.push(`Not kept: "${one}": ${why.join('; ')}.`); return !why.length }
-        const all = versions.map((version) => version[tongue] ?? []).filter(([first]) => first !== undefined && fits(first, FIRST[tongue]))
-        const sure = await sureOf(all.map(([first]) => first!)), best = sure.indexOf(Math.max(...sure))
-        tried.set(keyOf(section, tongue), times(section, tongue) + 1)
-        if (!(sure[best]! >= SURE)) { code.push(...all.map(([first], i) => `Not kept: "${first}": the notes do not bear that out (${sure[i]!.toFixed(1)}).`)); continue }
-        // One that leans on the sentence before it is judged with that, and goes with it: after another it would say something else.
-        const said = all[best]!, some = said.slice(1).map((one, i) => ({ one, leans: LEANS.test(one), whole: LEANS.test(one) ? `${said[i]} ${one}` : one, does: fits(one, MORE[tongue]) }))
-        const stands = await sureOf(some.filter(({ does }) => does).map(({ whole }) => whole)), its = [said[0]!]
-        let isThere = true
-        for (const { one, leans, does } of some) {
-          const sure = does ? stands.shift()! : 0, isAlone: boolean = leans && !isThere
-          if (does && sure < SURE) code.push(`Not kept: "${one}": the notes do not bear that out (${sure.toFixed(1)}).`)
-          else if (does && isAlone) code.push(`Not kept: "${one}": it leans on a sentence that is not said.`)
-          isThere = does && sure >= SURE && !isAlone && its.length < ALOUD && [...its, one].join(' ').length <= ALOUD_LETTERS
-          if (isThere) its.push(one)
+      if (!isMute) {
+        const all = versions.filter(([first]) => first && fits(first, FIRST)), sure = await Promise.all(all.map(([first]) => sureOf(first!))), best = sure.indexOf(Math.max(...sure))
+        for (const tongue of wants) tried.set(keyOf(section, tongue), times(section, tongue) + 1)
+        if (!(sure[best]! >= SURE)) {
+          code.push(...all.map(([first], i) => `Not kept: ${both(first!)}: ${NOT_BORNE} (${sure[i]!.toFixed(1)}).`))
+          // Nobody asks again before the points change: the one they speak is said alone then, and the other says nothing that is not so.
+          const theirs = tongues().at(-1) ?? 'en', alone = wants.length > 1 && !missing(section).length ? wrote.flatMap((its) => its[theirs]?.slice(0, 1) ?? []).filter((one) => !faultsOf(one, { project, points: lines, tongue: theirs, now: at }, FIRST[theirs]).length) : []
+          const odds = await Promise.all(alone.map((one) => borne(told, one))), most = Math.max(...odds)
+          if (most >= SURE) kept[theirs] = [{ text: alone[odds.indexOf(most)]!, at }]
+        } else {
+          // One that leans on the sentence before it is judged with that, and goes with it: after another it would say something else.
+          const said = all[best]!, some = said.slice(1).map((each, i) => { const leans = each.some((one) => LEANS.test(one)); return { each, leans, whole: leans ? each.map((one, n) => `${said[i]![n]!} ${one}`) : each, does: fits(each, MORE) } })
+          const stands = await Promise.all(some.filter(({ does }) => does).map(({ whole }) => sureOf(whole).catch(orNot))), its = [said[0]!]
+          let isThere = true
+          for (const { each, leans, does } of some) {
+            const sure = does ? stands.shift()! : 0, isAlone: boolean = leans && !isThere
+            if (does && sure < SURE) code.push(`Not kept: ${both(each)}: ${NOT_BORNE} (${sure.toFixed(1)}).`)
+            else if (does && isAlone) code.push(`Not kept: ${both(each)}: it leans on a sentence that is not said.`)
+            isThere = does && sure >= SURE && !isAlone && its.length < ALOUD && wants.every((_, n) => [...its, each].map((one) => one[n]!).join(' ').length <= ALOUD_LETTERS)
+            if (isThere) its.push(each)
+          }
+          wants.forEach((tongue, n) => {
+            const had = last.get(nameOf(section, tongue)) ?? []
+            kept[tongue] = its.map((each) => { const text = each[n]!, before = had.find((one) => one.text === text); return { text, at: before && daysBetween(before.at, at) === 0 ? before.at : at } })
+          })
         }
-        const had = last.get(nameOf(section, tongue)) ?? []
-        kept[tongue] = its.map((text) => { const before = had.find((one) => one.text === text); return { text, at: before && daysBetween(before.at, at) === 0 ? before.at : at } })
       }
     } catch (error) {
       if (!(error instanceof LookFailed)) throw error

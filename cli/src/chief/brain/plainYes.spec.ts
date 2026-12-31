@@ -121,6 +121,25 @@ describe('what cannot be taken back, in a room of many', () => {
   })
 })
 
+// "Sent to Shop!" said of a wrong one what of a right one: which went was for the screen (2026-12-31).
+describe('an answer that went is said, with what and to whom', () => {
+  it('what they picked', async () => {
+    await ask('Which colour for the poster, navy or grey?', { options: ['Navy', 'Grey'] })
+    expect([await say('Navy.', 7), sent().length]).toEqual(['Navy, sent to Attic.', 1])
+  })
+  it('a yes, by what it is a yes to', async () => {
+    await ask(); expect(await say('Yes.', 7)).toBe('Print it now, sent to Attic.')
+  })
+  it('to who alone, where it is a bare yes', async () => {
+    await ask('Print the poster?', { options: ['Yes', 'No'] })
+    expect(await say('Yes.', 7)).toMatch(TO_ATTIC)
+  })
+  it('an order is said as before', async () => {
+    expect(await say('tell Attic to print the poster', 7)).toMatch(TO_ATTIC)
+  })
+  const TO_ATTIC = /^(?:Sent to Attic!|Done, it is with Attic\.|It is with Attic now\.)$/
+})
+
 describe('the first words after a touch', () => {
   beforeEach(others)
   it('that woke it are answered where the judge leans a little to the room', async () => {

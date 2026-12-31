@@ -230,10 +230,10 @@ function backSaid(who: string, { d, option, heard: all }: Whole, tongue: Tongue)
   // "No, not today.", "No, wait with it.": what goes with a no never stands behind the order.
   if (d && option === undefined && /^(?:no|nope|nah|không|thôi)(?!\p{L})/iu.test(heard.trim())) return answers(inside(heard))
   // An option of its own words is what is done; one that says no more than the question is that.
-  const isIt = act !== undefined && (hasAll(act, said) || (/^\S+ (?:it|them|this|that|these|nó)$/iu.test(said) && plain(said).split(' ')[0] === plain(act).split(' ')[0]))
+  const isIt = act !== undefined && (hasAll(act, said) || (/^\S+ (?:it|them|this|that|these|nó)(?: (?:away|out|off|up|down|back|in|on|over))?$/iu.test(said) && plain(said).split(' ').every((word, at) => at === 1 || ` ${plain(act)} `.includes(` ${word} `)) && plain(said).split(' ')[0] === plain(act).split(' ')[0]))
   // It says all of the question and more: "go on with step three, which wipes the old list" is read back alone, never behind "go on with step three".
   const inSaid = new Set(content(said)), asked = content(act ?? d?.question.split(/(?<=[.!?])\s+/u).at(-1) ?? ''), isWhole = asked.length > 0 && !isIt && !isYesOrNo(said) && inSaid.size > 1 && asked.every((word) => inSaid.has(word))
-  const own = (lastingOf(said) || isWhole) && !isIt ? said : undefined, more = d ? unsaidIn(beside(heard, `${act ?? ''} ${said}`), [act ?? '', said]) : '', isMoreIt = more !== '' && lastingOf(more) !== undefined && !JOINS.test(more) && !isBareAct(more) && !OF_ALL.test(more)
+  const own = (lastingOf(said) || isWhole) && !isIt ? said : undefined, unsaid = d ? unsaidIn(beside(heard, `${act ?? ''} ${said}`), [act ?? '', said]) : '', more = said && onlyPoints(unsaid, said) ? '' : unsaid, isMoreIt = more !== '' && lastingOf(more) !== undefined && !JOINS.test(more) && !isBareAct(more) && !OF_ALL.test(more)
   if (d && !act && !own && !isMoreIt) return answers(option === undefined || (more && isYesOrNo(said)) ? inside(heard) : [said, more].filter(Boolean).join(', '))
   // The other way of two: "on Monday", of "publish it tonight, or on Monday?", and "the long title" to "Use the short title?".
   if (d && act && said && !own && !isYesOrNo(said) && !hasAll(act, said) && (hasAll(d.question, said) || (d.yes !== undefined && option !== d.yes))) return answers([said, more].filter(Boolean).join(', '))
@@ -255,6 +255,9 @@ function backSaid(who: string, { d, option, heard: all }: Whole, tongue: Tongue)
   if (isBare && before.length + whole.length >= ROOM) return whole
   return before ? `${before} ${whole}` : own && act && !IT.test(act) ? `${act.replace(/^\p{Ll}/u, (one) => one.toUpperCase())}: ${first}` : about ? `About ${about}: ${first}` : whole
 }
+/** "Give that one away.", for "Give them away", says nothing beside it: "should I tell Library: give them away, give that one away?" */
+const onlyPoints = (words: string, option: string): boolean => plain(words).replace(/ after all$/, '').split(' ').every((word) => POINTS.has(word) || plain(option).split(' ').includes(word))
+const POINTS = new Set('it them that this those these one ones then instead please đó này kia cái nó nhé nha đi'.split(' '))
 /** [blind] cannot see what they ask, and say so: what a yes would do nobody knows, and they are told just that. [goes]: what goes to [who]; without it [back], all of it as ever, and that alone where both are
  *  too long. */
 export const blindSaid = (blind: string, who: string, goes: string | undefined, back: string, tongue: Tongue): string => {
@@ -312,6 +315,18 @@ export function yesFirst(heard: string, was: string, tongue: Tongue): string | u
   const rest = heard.replace(AGREES, ''), words = `${tongue === 'vi' ? 'Ừ' : 'Yes'}, ${rest}`, said = plain(rest).replace(/^(?:(?:and|but|please|just|only|và|nhưng|chỉ) )+/u, ''), first = said.split(' ')[0]!
   const isOfIt = first === plain(was).split(' ')[0] || ORDERS.test(said) || ACTS_VI.test(said) || saysWhen(rest) || otherThing(was, rest, tongue) !== undefined || /^(?:\d+|to|for|at|on|by|in|before|after|until|except|without|not|cho|lúc|vào|trừ|đừng|để|đổi)(?= )/u.test(said)
   return rest === heard || isQuestion(heard) || !isOfIt || isNo(rest) || /^let s /u.test(said) || limitOf(words) === undefined ? undefined : words
+}
+const MORE_THAN_YES = /^(\s*(?:yes|yeah|yep|yup|sure|ok|okay)[\s,.!–—-]+)((?:please )?(?:send it|go ahead|do it|do that)[\s,.;!–—-]+)?((?:(?:and|then|also) )+((?:ask|tell) (?:it|them|him|her)|add|include) ([^,;]+?)[\s.!]*)$/iu
+/** Of "how long it takes" and "How long does it take?" the words that say what is asked. */
+const saying = (words: string): string[] => plain(words).split(' ').filter((word) => !/^(?:do|does|did|is|are|a|an|the|it|them|to|that|if|whether|too|also)$/u.test(word))
+/** "Yes, send it — and ask them how long it takes.", to what was read back: a plain yes where that is in there already, for it had been read back
+ *  for ever, with more in it each time. Where it is not, only the "send it" goes: it had stood in the order. Undefined: neither, and it is left as said. */
+export function yesWithMore(heard: string, was: string): string | undefined {
+  const [, yes, sends, more, , what] = MORE_THAN_YES.exec(heard) ?? []
+  if (!yes || !more || !what) return undefined
+  const has = plain(was).split(' '), all = saying(what)
+  if (all.length > 0 && all.every((word) => has.some((one) => one === word || `${one}s` === word || `${word}s` === one))) return 'Yes.'
+  return sends ? `${yes}${more}` : undefined
 }
 /** Another act in place of the one that was read back: "Yes, actually only archive them." to "delete the old drafts". The two together would be done one after
  *  the other, and which of them they want is theirs to say (2026-12-30). */

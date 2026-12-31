@@ -483,7 +483,7 @@ describe('words that went without the person (the review, 2026-12-29)', () => {
   it('an option word for word is the answer, also where it could be for Chief: "Not now"', async () => {
     decisions.add({ kind: 'design', agent: docs.id, message: reader.write(docs, 'agent', 'Record the video now?').n, question: 'Record the video now?', options: ['Record it', 'Not now', 'Skip it'], facts: [], spoken: 'Record the video now?', pick: 0, why: 'x' })
     await tap()
-    expect(await say('not now')).toMatch(/^(?:Sent to [^!]+!|Done, it is with [^.]+\.|It is with [^.]+ now\.)$/)
+    expect(await say('not now')).toMatch(/^(?:Sent to [^!]+!|Done, it is with [^.]+\.|It is with [^.]+ now\.|[^.?!]+, sent to [^.]+\.)$/)
     expect(firsts()).toEqual(['Docs: Not now'])
     expect(decisions.all()[0].how).toBe('said')
   })
@@ -501,7 +501,7 @@ describe('words that went without the person (the review, 2026-12-29)', () => {
     claims = 'Docs will add the one-screen overview before the first command.'
     expect(await say('Docs, use topics')).toBe('Shall I tell Docs: use topics?')
     expect(devices.sends).toHaveLength(1)
-    expect(await say('yes')).toMatch(/^(?:Sent|Done|It is with|They have)/)
+    expect(await say('yes')).toMatch(/^(?:Sent|Done|It is with|They have|[^.?!]+, sent to )/)
     expect(decisions.get(guide.id)!.how).toBe('said')
     // How something is, is no answer, though they say the one: nothing is stated, and their yes sends it.
     const next = decisions.add({ kind: 'design', agent: docs.id, message: reader.write(docs, 'agent', 'And the video?').n, question: 'Record the video?', options: ['Record it', 'Leave it out'], facts: [], spoken: 'Record the video?', pick: 0, why: 'x', topic: 'Guide video' })
@@ -585,13 +585,13 @@ describe('a word that the recognizer itself doubts', () => {
     await tap()
     expect(await doubt('yes', 'yes')).toBe('Open it, yes?')
     expect(devices.sends).toEqual([])
-    expect(await say('yes')).toMatch(/^(?:Sent|Done|They have)/)
+    expect(await say('yes')).toMatch(/^(?:Sent|Done|They have|[^.?!]+, sent to )/)
     expect(decisions.get(d.id)).toMatchObject({ how: 'said', call: 0 })
     // Their own words for it, an order, and one that a model would send.
     const e = beta()
     await tap()
     expect(await doubt('only for the US', 'US')).toBe('Shall I tell Site: only for the US?')
-    expect(await say('yes')).toMatch(/^(?:Sent|Done|They have)/)
+    expect(await say('yes')).toMatch(/^(?:Sent|Done|They have|[^.?!]+, sent to )/)
     expect(decisions.get(e.id)!.how).toBe('said')
     expect(devices.sends.at(-1)!.text).toMatch(/^only for the US\n/)
     expect(await doubt('tell Docs to wait until tomorrow', 'wait')).toBe('Shall I tell Docs: wait until tomorrow?')
@@ -658,7 +658,7 @@ describe('a word that the recognizer itself doubts', () => {
   it('and changes nothing where it carries nothing', async () => {
     const d = beta()
     await tap()
-    expect(await doubt('yes please', 'please')).toMatch(/^(?:Sent|Done|They have)/)
+    expect(await doubt('yes please', 'please')).toMatch(/^(?:Sent|Done|They have|[^.?!]+, sent to )/)
     expect(decisions.get(d.id)!.how).toBe('said')
     expect(await doubt('tell the Docs agent to wait', 'the')).not.toBe('')
   })

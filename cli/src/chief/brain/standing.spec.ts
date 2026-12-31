@@ -75,6 +75,41 @@ describe('a question of Chief\'s own, answered in words code does not know', () 
     await say('Yes.')
     expect(sent()).toEqual([])
   })
+  it.each(['Make it ten guests, not all.', 'No, make that ten guests, not all.', 'Actually, make that ten guests.', 'Ten guests, not all of them.', 'Change it to ten guests.'])('"%s" changes it: that is read back in its place, and their yes sends that', async (words) => {
+    await say('tell Docs to send the letter to all guests')
+    takes[words] = 'own'
+    mind = async () => { await delivery.tell(talk.turn(), { agents: ['Docs'], message: 'Send the letter to ten guests.', words: talk.turn()!.heard }); return '<say></say>' }
+    expect(await say(words)).toMatch(/^Should I ask Docs to send the letter to ten guests/)
+    expect(sent()).toEqual([])
+    await say('Yes.')
+    expect(sent()).toEqual([expect.stringMatching(/^Docs: Send the letter to ten guests/)])
+  })
+  it.each(['Delete that one.', 'Delete those.', 'Delete them, then.', 'Delete them instead.'])('"%s" is that option, with nothing of theirs beside it, and "No, keep them after all." is the other', async (words) => {
+    const d = await put({ question: 'Should the old photos be kept or deleted?', options: ['Keep them', 'Delete them'], spoken: 'Should the old photos be kept or deleted?' })
+    takes[words] = 1; takes['No, keep them after all.'] = 'own'
+    expect(await say(words)).toMatch(/^Should I ask Docs to delete them\?$/)
+    expect(sent()).toEqual([])
+    await say('No, keep them after all.')
+    expect(sent()).toEqual([expect.stringMatching(/^Docs: Keep them/)])
+    expect(d).toBeDefined()
+  })
+  it('"Yes, send it, and add a picture.", with the picture read back already, sends it', async () => {
+    await say('tell Docs to send the letter to all guests')
+    takes['Add a picture to that too.'] = 'own'; takes['Yes, send it, and add a picture.'] = 'own'
+    mind = async () => { await delivery.tell(talk.turn(), { agents: ['Docs'], message: 'Send the letter to all guests, and add a picture.', words: talk.turn()!.heard }); return '<say></say>' }
+    expect(await say('Add a picture to that too.')).toMatch(/add a picture/)
+    await say('Yes, send it, and add a picture.')
+    expect(sent()).toEqual([expect.stringMatching(/^Docs: Send the letter to all guests, and add a picture/)])
+  })
+  it.each(['Add a picture to that too.', 'And add a picture.', 'Also put a picture in it.', 'Include a picture as well.', 'And a picture too.', 'Oh, and with a picture.', 'All guests is right, and also tell them to add a picture.'])('"%s" adds to it: both are read back in one', async (words) => {
+    await say('tell Docs to send the letter to all guests')
+    takes[words] = 'own'
+    mind = async () => { await delivery.tell(talk.turn(), { agents: ['Docs'], message: 'Send the letter to all guests, with a picture.', words: talk.turn()!.heard }); return '<say></say>' }
+    expect(await say(words)).toMatch(/^Should I ask Docs to send the letter to all guests, (?:and )?with a picture/)
+    expect(sent()).toEqual([])
+    await say('Yes.')
+    expect(sent()).toEqual([expect.stringMatching(/^Docs: Send the letter to all guests, (?:and )?with a picture/)])
+  })
   it.each(['else', 'over', undefined] as const)('what the reader takes for none of these is the model\'s, as before: %s', async (is) => {
     await say('tell Docs to send the letter to all guests')
     asked = []

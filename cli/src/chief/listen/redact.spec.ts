@@ -5,7 +5,7 @@ import { fake, HEX, KEYS, MIXED } from './testing/keys.js'
 
 describe('a key by its own shape', () => {
   it.each(KEYS)('%s', (_name, key) => {
-    for (const text of [`it is ${key} now`, `KEY=${key}`, `"${key}"`, `(${key})`]) {
+    for (const text of [`it is ${key} now`, `KEY=${key}`, `"${key}"`, `(${key})`, `is it ${key}? It is.`, `I used ${key}.`, `it is "${key}", no: ${key}!`]) {
       const clean = redact(text)
       expect(clean).toContain('[secret]')
       expect(clean).not.toContain(key.slice(-12))

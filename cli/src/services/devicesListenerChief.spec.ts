@@ -56,6 +56,17 @@ describe('Chief\'s stream', () => {
     expect(Buffer.byteLength('{"type":"chief","standby":false}')).toBeLessThanOrEqual(CHIEF_MAX_BYTES)
   })
 
+  it('replays the active Pro’s digest and tells a switch between two awake Pros', () => {
+    const { chief } = chiefOf(), one = handMade()
+    const a = { ...AWAKE, device: '0000000000000001' }, b = { ...AWAKE, device: '0000000000000002' }
+    chief.pro(a)
+    chief.handler.open({ type: 'chief' }, one.stream)
+    chief.pro(b)
+    chief.pro(b)
+    one.drain(3)
+    expect(one.lines).toEqual([a, b])
+  })
+
   it('says how the Pro is as it opens, then each line in the order it came, one at a time', () => {
     const { chief } = chiefOf()
     chief.pro(AWAKE)
@@ -154,7 +165,7 @@ function acts() {
     list: vi.fn(), say: vi.fn(() => true), makes: vi.fn(), through: vi.fn(), end: vi.fn(), over: vi.fn(), keys: vi.fn(), news: vi.fn(),
     send: vi.fn<ChiefActs['send']>(async () => ({ ok: true, held: false })),
     volume: vi.fn<ChiefActs['volume']>((level) => level ?? 8),
-    wrote: vi.fn(), model: vi.fn(), take: vi.fn<ChiefActs['take']>(async (id) => id !== 'd2-bbb'), drop: vi.fn<ChiefActs['drop']>(async (id) => (id === 'w3' ? undefined : id === 'w1')),
+    wrote: vi.fn(), wordsWritten: vi.fn(), model: vi.fn(), take: vi.fn<ChiefActs['take']>(async (id) => id !== 'd2-bbb'), drop: vi.fn<ChiefActs['drop']>(async (id) => (id === 'w3' ? undefined : id === 'w1')),
     past: vi.fn<ChiefActs['past']>(async (machine) => (machine === 'm1' ? { answers: [], more: true } : null)),
     forget: vi.fn<ChiefActs['forget']>(async () => ({ ok: true, later: ['Laptop'] })),
     own: vi.fn<ChiefActs['own']>(async () => {}),
@@ -330,6 +341,13 @@ describe('Chief\'s messages', () => {
     }
   })
 
+  it('a local word notification carries no words or paths', () => {
+    const { did, handlers } = acts()
+    expect(handle(handlers.chiefWords, { type: 'chiefWords' })).toBeUndefined()
+    expect(handle(handlers.chiefWords, { type: 'chiefWords', text: 'a message' })).toBe(REFUSED)
+    expect(did.wordsWritten).toHaveBeenCalledOnce()
+  })
+
   it('what Chief wrote is told with how far it has thought, a time or nothing', () => {
     const { did, handlers } = acts()
     for (const message of [{}, { to: '2026-12-29T03:00:00.000Z' }]) expect(handle(handlers.chiefWrote, { type: 'chiefWrote', ...message })).toBeUndefined()
@@ -340,7 +358,10 @@ describe('Chief\'s messages', () => {
   it('that its model is out or answers again is told as a yes or a no', () => {
     const { did, handlers } = acts()
     for (const out of [true, false]) expect(handle(handlers.chiefModel, { type: 'chiefModel', out })).toBeUndefined()
-    expect(did.model.mock.calls).toEqual([[true], [false]])
+    handle(handlers.chiefModel, { type: 'chiefModel', out: true, until: 1_767_225_600_000 })
+    expect(did.model.mock.calls).toEqual([[true, undefined], [false, undefined], [true, 1_767_225_600_000]])
+    expect(JSON.stringify({ type: 'chiefModel', out: true, until: 1_767_225_600_000 }).length).toBeLessThan(handlers.chiefModel.maxBytes / 2)
+    for (const until of ['7', 1.5, null]) expect(handle(handlers.chiefModel, { type: 'chiefModel', out: true, until })).toBe(REFUSED)
     for (const out of [undefined, 1, 'yes']) expect(handle(handlers.chiefModel, { type: 'chiefModel', out })).toBe(REFUSED)
   })
 

@@ -68,7 +68,7 @@ import { NOTICE_TAKE_MS } from '../cable/noticePosts.js'
 import { isAbout } from '../cable/chiefSend.js'
 import { isLevel } from '../cable/chiefVolume.js'
 import type { PastPage } from '../chief/decide/collect.js'
-import { type ChiefRead, MODES, type About, type ChiefClip, type ChiefLine, type ChiefRow, type Mode, ROW_ICONS, type RowIcon } from '../chief/types.js'
+import { type ChiefRead, MODES, type About, type ChiefClip, type ChiefLine, type ChiefRow, type Mode, type ProState, ROW_ICONS, type RowIcon } from '../chief/types.js'
 import { addressOf, isKey, isModel, MINDS, type Chosen, type Mind } from '../chief/shared/ownModel.js'
 
 /** Connections at once for messages, beside every stream the handlers may hold open (`streamsAtMost`). Each type's rate
@@ -1103,7 +1103,7 @@ export interface ChiefStream {
   handler: ListenerStreamHandler
   isOpen(): boolean
   /** Whether a Pro with Chief is there and awake, and set quiet: said as a stream opens and on each change. */
-  pro(state: { pro: boolean; quiet: boolean; isMute?: true }): void
+  pro(state: ProState): void
   /** Whether this computer's screen is locked, said so too once that is known. */
   locked(is: boolean): void
   /** False, with nothing kept, when nobody hears it: no stream is open, or it reads nothing. */
@@ -1123,7 +1123,7 @@ export function chiefStream({ log, opened, ended }: {
   /** Run once the open stream ends, for any reason: what waits for Chief's answer gets none. */
   ended(): void
 }): ChiefStream {
-  let state: { pro: boolean; quiet: boolean; isMute?: true } = { pro: false, quiet: false }
+  let state: ProState = { pro: false, quiet: false }
   let locked: boolean | undefined
   let open: { put(line: ChiefLine): boolean } | undefined
 
@@ -1167,8 +1167,8 @@ export function chiefStream({ log, opened, ended }: {
     },
     isOpen: () => open !== undefined,
     pro: (now) => {
-      if (now.pro === state.pro && now.quiet === state.quiet && now.isMute === state.isMute) return
-      state = { pro: now.pro, quiet: now.quiet, ...(now.isMute && { isMute: true }) }
+      if (now.pro === state.pro && now.quiet === state.quiet && now.isMute === state.isMute && now.device === state.device) return
+      state = { pro: now.pro, quiet: now.quiet, ...(now.isMute && { isMute: true }), ...(now.device && { device: now.device }) }
       open?.put(state)
     },
     locked: (is) => {
@@ -1239,8 +1239,9 @@ export interface ChiefActs {
   send(words: { agentId: string; text: string; machine?: string; decision?: string; about?: About; rests?: true }): Promise<{ ok: true; held: boolean; asks?: true; id?: string } | { ok: false; reason: string; unknown?: true; id?: string }>
   /** Chief wrote in its files. [to]: it has thought about everything until then. */
   wrote(to?: string): void
+  wordsWritten(): void
   /** Its model is refused, or answers again. */
-  model(out: boolean): void
+  model(out: boolean, until?: number): void
   /** Whether the person's words for a decision may go from here, or they answered it at another computer. [forThem]: Chief's own, in Auto. */
   take(id: string, forThem?: true): Promise<boolean>
   /** What they answered in old sessions on that computer, before a time or up to now. Null: it does not answer now, or still reads. */
@@ -1274,7 +1275,7 @@ const isChiefText = (text: unknown): text is string => typeof text === 'string' 
 
 /** Chief's messages, each checked and handed on as its fields alone. They keep nothing and log nothing: a clip and what is
  *  sent are words between the person and their agents. */
-export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefNews' | 'chiefSay' | 'chiefMakes' | 'chiefThrough' | 'chiefEnd' | 'chiefKeys' | 'chiefVolume' | 'chiefSend' | 'chiefWrote' | 'chiefModel' | 'chiefTake' | 'chiefPast' | 'chiefDrop' | 'chiefForget' | 'chiefOwnModel', ListenerHandler> {
+export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefNews' | 'chiefSay' | 'chiefMakes' | 'chiefThrough' | 'chiefEnd' | 'chiefKeys' | 'chiefVolume' | 'chiefSend' | 'chiefWrote' | 'chiefWords' | 'chiefModel' | 'chiefTake' | 'chiefPast' | 'chiefDrop' | 'chiefForget' | 'chiefOwnModel', ListenerHandler> {
   const perSecond = CHIEF_MESSAGES_PER_SECOND
   const agents = (tell: (ids: string[]) => void): ListenerHandler => ({
     maxBytes: CHIEF_KEYS_MAX_BYTES,
@@ -1343,6 +1344,10 @@ export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefNews
         && (decision === undefined || isDecisionId(decision)) && (about === undefined || isAbout(about)) && (rests === undefined || rests === true)
         ? chief.send({ agentId, text, ...(machine !== undefined && { machine }), ...(decision !== undefined && { decision }), ...(about !== undefined && { about }), ...(rests && { rests }) }) : REFUSED,
     },
+    chiefWords: {
+      maxBytes: 64, perSecond,
+      handle: (message) => Object.keys(message).every((key) => key === 'type') ? chief.wordsWritten() : REFUSED,
+    },
     chiefWrote: {
       maxBytes: 128,
       perSecond,
@@ -1351,7 +1356,7 @@ export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefNews
         chief.wrote(to)
       },
     },
-    chiefModel: { maxBytes: 64, perSecond, handle: ({ out }) => typeof out === 'boolean' ? chief.model(out) : REFUSED },
+    chiefModel: { maxBytes: 128, perSecond, handle: ({ out, until }) => typeof out === 'boolean' && (until === undefined || Number.isSafeInteger(until)) ? chief.model(out, until as number | undefined) : REFUSED },
     chiefTake: { maxBytes: 128, perSecond, handle: ({ id, forThem }) => isDecisionId(id) && (forThem === undefined || forThem === true) ? chief.take(id, forThem).then((ok) => ({ ok })) : REFUSED },
     chiefPast: {
       maxBytes: 512,

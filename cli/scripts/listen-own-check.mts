@@ -6,7 +6,8 @@
  * nobody of a write to a file that is held open), and three conversations in the stores of OpenCode, Hermes and Devin. It
  * prints one line of JSON: times in ms from a write to its message, lost and twice, CPU in % of a core, memory, and for each
  * thing that can happen to a file whether all of it came, once. The ten are written to at two rates: without a pause, and as
- * ten agents at work do. No `sqlite3` program is needed.
+ * ten agents at work do. It is told how each agent stands, as the daemon's events tell it: words of one at work may come 2 s
+ * late, as they are gathered. No `sqlite3` program is needed.
  */
 import { fork, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
@@ -177,9 +178,12 @@ async function check(): Promise<void> {
     let t = performance.now()
     own = open()
     await own.settled()
-    const firstMs = Math.round(performance.now() - t)
+    const firstMs = Math.round(performance.now() - t), listen = own
+    const stand = (how: (i: number) => Parameters<Own['stands']>[1]): Promise<unknown> => Promise.all(all.map(({ agent }, i) => listen.stands(agent, how(i))))
+    await stand(() => 'rest')
     await sleep(2_000)
     const atRest = await cpuOver(sleep(REST_MS))
+    await stand((i) => (i < AT_WORK ? 'work' : 'rest'))
     let said = 0
     const atWork = await cpuOver(asked(writer, { files: all.slice(0, AT_WORK).map(({ path }) => path!) }).then((done) => { said = done.said ?? 0 }))
     const each = (): Array<ReturnType<typeof count>> => all.slice(0, AT_WORK).map(({ agent }) => count(heard.get(agent) ?? [], said))
@@ -190,6 +194,8 @@ async function check(): Promise<void> {
     const eachOnADay = (): Array<ReturnType<typeof count>> => all.slice(0, AT_WORK).map(({ agent }) => count(heard.get(agent) ?? [], saidOnADay, 'day'))
     await isSoon(() => eachOnADay().every(({ lost }) => lost === 0))
     const lateOnADay = eachOnADay().flatMap((one) => one.late), both = [...each(), ...eachOnADay()]
+    // What follows is written outside of any turn.
+    await stand(() => 'untold')
 
     /** What can happen to a file: whether [expected] and nothing else came, and how long it took. */
     const cases: Record<string, { ok: boolean; ms: number }> = {}

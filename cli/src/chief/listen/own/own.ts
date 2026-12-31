@@ -10,10 +10,10 @@ import type { AgentEngine } from '../../../engines/types.js'
 import { errorKind } from '../../../lib/log.js'
 import { atomicWriteJson, jsonObject, pauseSync, requireState } from '../../../lib/secureState.js'
 import type { ChiefMessage, Log } from '../../types.js'
-import type { Said, Standing } from '../history.js'
+import type { Standing, Word } from '../history.js'
 import { isFileName, Kept, KEPT_BYTES, shared, type KeptLine, type Reached } from '../kept.js'
 import { BACK_MAX, Files, type FileNews, type FilePlace, type FilesDeps } from './files.js'
-import { agentWords, BACK_MOST, PRESSED, programWords, PROGRAMS } from '../theirs.js'
+import { agentWords, BACK_MOST, messageIn, PRESSED, programWords, PROGRAMS } from '../theirs.js'
 import { historyOf, Lines, timeOf } from './lines.js'
 import type { OpenStores, Place, StoreNews } from './types.js'
 import { isMarked, isPressed, PRESSED_MS, promptDigest, Whose, type About, type Decided, type Line, type Waiting } from './whose.js'
@@ -28,15 +28,38 @@ export interface Source {
   follow(changed: () => void): () => void
 }
 
+/** What an agent's turn stands at. Never the call itself: a command it may still ask leave for is told to nobody. */
+export type OwnStanding = Omit<Standing, 'call'>
+/** How an agent stands, for how often its file is looked at: `untold` where nothing tells of a change. */
+export type Stands = 'work' | 'rest' | 'untold'
+
 /** News of an agent. `standing`: what it stands at now. `hasCalled`: a command of it ran. `tookBack`: the numbers of lines that
  *  were told as the person's and are not. */
-export interface OwnNews { agent: string; messages: ChiefMessage[]; standing?: Standing; hasCalled?: true; tookBack?: number[] }
+export interface OwnNews { agent: string; messages: ChiefMessage[]; standing?: OwnStanding; hasCalled?: true; tookBack?: number[] }
+
+/** Words that stand in no conversation of the agent's: what another told it at a call of its, or what is only on its screen. */
+export interface Added extends Omit<ChiefMessage, 'n' | 'update' | 'onScreen'> {
+  /** What it stands for, where that is no message: the question or the hold, and since when that is, where it is known. */
+  about?: string
+  since?: string
+}
 
 export interface Own {
   follow(told: (news: OwnNews) => void): () => void
-  standing(agent: string): Standing | undefined
+  standing(agent: string): OwnStanding | undefined
+  /** [agent] stands so now. Resolves once all that its conversation has by now is written and told, as far as it can be. */
+  stands(agent: string, how: Stands): Promise<void>
+  /** Has [lines] written and told as any other of its words, each once: another agent's message by its id, and what it asks where
+   *  that is not its newest line already. False: words before them can't be written yet, and news of it tells when they are. */
+  add(agent: string, lines: readonly Added[]): boolean
   /** Takes its words. What it said until now is not written once this returns, read already or not. */
   forget(agent: string): void
+  /** Every agent there are words of here, also one that is long gone. */
+  kept(): string[]
+  /** Those that had a conversation before [agent], which had it last. */
+  before(agent: string): string[]
+  /** Who had a conversation last, as far as Own has known. */
+  hadLast(one: Pick<Conversation, 'engine' | 'session'>): string | undefined
   /** Resolves once all that the source has is read to its end. */
   settled(): Promise<void>
   close(): Promise<void>
@@ -128,9 +151,11 @@ interface Reading extends Conversation {
   waiting: Waiting[]
   /** While something waits before it is told whose it is: ends that. */
   stopHolding?: () => void
+  /** Called once nothing waits so. */
+  released: Array<() => void>
   /** When the question that stands, or the first of several, was asked, in ms. */
   asked?: number
-  standing?: Standing
+  standing?: OwnStanding
   hasCalled: boolean
   isDue: boolean
 }
@@ -148,9 +173,9 @@ const afterMs = (ms: number, act: () => void): (() => void) => {
 /** What a message is known by. Another's words may have been taken for the person's: both have one author here. */
 const wordsKey = (from: string, text: string): string => createHash('sha256').update(`${from === 'other' ? 'person' : from}\n${text}`).digest('base64')
 /** The same of one as it is read, by each way it may be kept (theirs.ts). */
-const keysOf = ({ from, text }: Said): string[] => (from === 'person' || from === 'other' ? [...new Set([text, programWords(text), agentWords(text)])] : [text]).map((words) => wordsKey(from, words))
+const keysOf = ({ from, text }: Word): string[] => (from === 'person' || from === 'other' ? [...new Set([text, programWords(text), agentWords(text)])] : [text]).map((words) => wordsKey(from, words))
 /** Not the engine's name nor the conversation's id: a search goes through the whole line (kept.ts `Reached`). */
-const talkOf = ({ engine, session }: Conversation): string => createHash('sha256').update(`${engine}\n${session}`).digest('hex').slice(0, 16)
+const talkOf = ({ engine, session }: Pick<Conversation, 'engine' | 'session'>): string => createHash('sha256').update(`${engine}\n${session}`).digest('hex').slice(0, 16)
 /** Whether its lines tell no time, ever. Of another engine's, one that tells none is of the time of the one before it:
  *  Amp's plugin writes it where a turn starts and ends. */
 const isTimeless = ({ engine }: Conversation): boolean => engine === 'cursor'
@@ -182,8 +207,10 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
    *  agent had its own, so no decision points at another message. The highest there is counts too, for a clock set back. */
   let count = Math.max(kept.highest((error) => sayOnce(`[chief] listen: an agent's words could not be read · ${errorKind(error)}`)), saved.n, Math.floor(now() / 1000))
   const readings = new Map<string, Reading>(), byKey = new Map<string, Reading>(), followers = new Set<(news: OwnNews) => void>()
+  /** How each agent stands, by whoever is told: a file that is followed anew is not known to. */
+  const stood = new Map<string, Stands>()
   /** What its followers know each agent to stand at. */
-  const toldOf = new Map<string, Standing>()
+  const toldOf = new Map<string, OwnStanding>()
   /** One an agent at most: it is read on once these are written. */
   const debts = new Map<string, Debt>()
   /** Answers that are the person's as far as is known, by their numbers, and are looked at once more. */
@@ -211,7 +238,7 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
     save()
   }
   /** What it stands at is not known before all is read, nor told before what waits is: until then it is what it was. */
-  const standingOf = (one: Reading): Standing | undefined => (one.catchingUp || one.stopHolding ? toldOf.get(one.agent) : one.standing)
+  const standingOf = (one: Reading): OwnStanding | undefined => (one.catchingUp || one.stopHolding ? toldOf.get(one.agent) : one.standing)
   const tell = (agent: string, one: Reading | undefined, messages: KeptLine[], tookBack: number[] = []): void => {
     const standing = one && standingOf(one), hasCalled = one?.hasCalled
     if (!messages.length && !hasCalled && !tookBack.length && isSame(standing, toldOf.get(agent))) return
@@ -264,13 +291,13 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
   }
 
   /** [marked]: whether its engine marks a prompt as no person's. */
-  const wait = (one: Reading, { from, text, cut, program, update, prompt, answers }: Said, at: string, p: Reached, hasTime: boolean, marked: () => boolean): void => {
+  const wait = (one: Reading, { from, text, cut, program, update, prompt, answers }: Word, at: string, p: Reached, hasTime: boolean, marked: () => boolean): void => {
     one.waiting.push({
       // In this order: a search takes a line's time and author from its start, and `update` from its end (search.ts).
       line: { at, from, text, ...(cut ? { cut } : {}), ...(program ? { program } : {}), p, ...(update ? { update } : {}) }, hasTime,
       // Now: only a schedule that was set before it can have asked it.
       ...(prompt === undefined ? {} : { prompt, isMarked: marked() || [...agentsOf(one)].some((agent) => saved.asks?.[agent]?.includes(promptDigest(text))) }),
-      ...(answers ? { asked: one.asked ?? (Date.parse(one.waiting.at(-1)?.line.at ?? kept.find(machine, one.agent, () => true)?.at ?? '') || 0) } : {}),
+      ...(answers ? { asked: one.asked ?? (Date.parse(one.waiting.at(-1)?.line.at ?? kept.find(machine, one.agent, ({ aside }) => !aside)?.at ?? '') || 0) } : {}),
     })
   }
   /** Keeps what [one] had a schedule ask: on disk before the next word that is written. Before that it would be read again. */
@@ -284,13 +311,13 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
     saved.n = 0
   }
   /** Keeps since when a question stands in [one], as of what was said [at]: [said] may have answered it. */
-  const keepQuestion = (one: Reading, said: readonly Said[], at: string, standing: Standing | undefined): void => {
+  const keepQuestion = (one: Reading, said: readonly Word[], at: string, standing: Standing | undefined): void => {
     if (standing?.asked) one.asked ??= Date.parse(at)
     else if (said.some(({ answers, prompt }) => answers || prompt !== undefined)) one.asked = undefined
   }
   /** What one read of the disk gave is written at once: the lines of it all come before anything else runs. */
   const due = (one: Reading, standing: Standing | undefined): void => {
-    one.standing = standing
+    one.standing = standing && { id: standing.id, ...(standing.asked ? { asked: standing.asked } : {}) }
     if (one.isDue) return
     one.isDue = true
     queueMicrotask(() => { one.isDue = false; if (byKey.get(one.key) === one) flush(one) })
@@ -314,7 +341,43 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
     // All that waits by then was waited for: each for a time of its own would add up.
     one.stopHolding ??= after(KEYS_MS, () => { one.stopHolding = undefined; for (const waiting of one.waiting) waiting.isLooked = true; flush(one) })
   }
-  const release = (one: Reading): void => { one.stopHolding?.(); one.stopHolding = undefined }
+  const release = (one: Reading): void => {
+    one.stopHolding?.()
+    one.stopHolding = undefined
+    for (const done of one.released.splice(0)) done()
+  }
+  const readTo = (one: Reading): Promise<void> => (one.path === undefined ? stores.caughtUp(one.key) : files.readNow(one.key))
+  /** Reads what [agent]'s conversation has by now, and has its file followed as the agent stands. */
+  const readNow = async (agent: string, how: Stands): Promise<void> => {
+    stood.set(agent, how)
+    let one = readings.get(agent)
+    // Its conversation is only being begun, or is to be.
+    if (!one || one.catchingUp) { await settled(); one = readings.get(agent) }
+    if (!one) return
+    if (one.path !== undefined) files.standsAt(one.key, how)
+    await readTo(one)
+    // What the last read gave is written in the turn after.
+    await Promise.resolve()
+    if (one.stopHolding) await new Promise<void>((done) => { one.released.push(done) })
+  }
+  const add = (agent: string, lines: readonly Added[]): boolean => {
+    const reading = readings.get(agent)
+    // What was read before them comes before them.
+    if (reading) flush(reading)
+    const one = readings.get(agent)
+    if (isClosed || debts.has(agent) || one?.catchingUp || one?.stopHolding) return false
+    const idOf = ({ from, text }: Pick<KeptLine, 'from' | 'text'>): string | undefined => (from === 'other' ? messageIn(text) : undefined)
+    const there = new Set(lines.some(idOf) ? kept.findAll(machine, agent, (line) => idOf(line) !== undefined, ' from ', Infinity).map(idOf) : [])
+    const waiting = lines.flatMap(({ about, since, ...line }): Waiting[] => {
+      const id = idOf(line), of = about && promptDigest(about), o = of && (since ? `${of}@${since}` : of)
+      // One nobody knows the beginning of may be any of those there.
+      const isThere = o ? kept.find(machine, agent, (one) => one.o === o || (!since && one.o?.startsWith(`${o}@`) === true), of) !== null : there.has(id)
+      if (id !== undefined) there.add(id)
+      return isThere || line.at <= forgottenUntil(agent) ? [] : [{ line: { ...line, aside: true, ...(o ? { o } : {}) }, hasTime: true }]
+    })
+    if (waiting.length) put({ agent, one, waiting })
+    return true
+  }
   /** Puts [answer] right, which was written as the person's, where another agent pressed it. */
   const lookAt = (agent: string, answer: KeptLine): void => {
     // What could not be written yet is first; and while the keys can't be read, that is seen later still.
@@ -398,7 +461,7 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
   const stores = openStores({ log, now, told: (news) => { const one = byKey.get(news.key); if (one) safely(one, () => fromStore(one, news)) } })
 
   const fromFile = (one: Reading, { line, place, changedAt, isOld }: FileNews): void => {
-    const lines = one.lines!, { since } = lines, words = lines.read(line, place.at), time = timeOf(one.engine, line)
+    const lines = one.lines!, { since } = lines, words = lines.read(line, place.at), { isAnothers } = lines, time = timeOf(one.engine, line)
     // Where no line ever tells one, when its file was last written.
     const own = time !== null ? new Date(time).toISOString() : isTimeless(one) ? null : one.at || null, at = own ?? new Date(changedAt).toISOString()
     const { resume } = one, goesOnAt = resume && isAt(resume.w) ? resume.w.at : -1
@@ -418,7 +481,7 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
       // All before the last of its words that were written is of before, and with none of them all before the last prompt.
       if (one.isUncut && (isThere || (word.from === 'person' && !one.isMet))) { one.waiting = []; one.isMet ||= isThere }
       if (isPast || isThere || (place.at === goesOnAt && i < resume!.i)) return
-      wait(one, word, at, { s: one.talk, w: place, i: i + 1, ...k }, time !== null, () => isMarked(one.engine, line))
+      wait(one, word, at, { s: one.talk, w: place, i: i + 1, ...k }, time !== null, () => isAnothers || isMarked(one.engine, line))
     })
     keepQuestion(one, words, at, lines.standing)
     if (place.at >= goesOnAt && !isOld) one.resume = undefined
@@ -445,7 +508,7 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
       one.at = ''
       readWritten(one, agentsOf(one), ({ p }) => p?.s === one.talk, one.anew.at)
     }
-    void readUp(one, files.caughtUp(one.key)).catch((error: unknown) => unread(one, error))
+    void readUp(one, files.readNow(one.key)).catch((error: unknown) => unread(one, error))
   }
 
   const fromStore = (one: Reading, { rows, standing }: StoreNews): void => {
@@ -513,7 +576,7 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
       // Of a conversation that is new to it, some may be of one it had before, copied: with its times. And with no place kept
       // of any yet, some was written down before places were.
       const isFirst = !kept.find(machine, one.agent, ({ p }) => p !== undefined)
-      readWritten(one, [one.agent], ({ p }) => (p ? !isTimeless(one) : isFirst), timeBefore(DAY_MS + OFF_MS))
+      readWritten(one, [one.agent], ({ p, aside }) => (p ? !isTimeless(one) : isFirst && !aside), timeBefore(DAY_MS + OFF_MS))
     }
     if (one.path !== undefined) {
       one.lines = new Lines(one.engine, now, one.session)
@@ -527,6 +590,7 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
         one.isMet = isAfter && isNewSince(one, until)
       }
       const reading = files.follow({ key: one.key, engine: one.engine as AgentEngine, path: one.path, ...(w ? { place: { f: w.f, at: resume!.k ?? w.at } } : {}) })
+      files.standsAt(one.key, stood.get(one.agent) ?? 'untold')
       await (isAfter && !one.isMet ? passOver(one, reading) : readUp(one, reading))
       one.unplaced = undefined
       return
@@ -554,6 +618,15 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
     tell(one.agent, one, [])
   }
 
+  /** Its last words are often not read yet as it is left. Of one that was forgotten and has said nothing since none are. */
+  const readLast = async (one: Reading): Promise<void> => {
+    const until = forgottenUntil(one.agent)
+    if (until && one.at <= until) return
+    let end = (): void => {}
+    try {
+      await Promise.race([readTo(one), new Promise<void>((done) => { end = after(FIRST_MS, done) })])
+    } catch (error) { unread(one, error) } finally { end() }
+  }
   /** Whose conversations there are now: those that went are left, with their words, and new ones begun, one after another. */
   const look = async (): Promise<void> => {
     isAsked = false
@@ -573,12 +646,16 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
     if (isClosed) return
     for (const one of [...readings.values()]) {
       const to = wanted.get(one.agent)
-      if (to?.session !== one.session || to.engine !== one.engine || to.path !== one.path || to.store !== one.store) leave(one)
+      if (to?.session !== one.session || to.engine !== one.engine || to.path !== one.path || to.store !== one.store) {
+        await readLast(one)
+        if (isClosed) return
+        leave(one)
+      }
     }
     remember([...wanted.values()])
     for (const { agent, engine, session, path, store } of wanted.values()) {
       if (readings.has(agent) || debts.has(agent)) continue
-      const one: Reading = { agent, engine, session, ...(path ? { path } : { store }), key: `k${++keys}`, talk: talkOf({ agent, engine, session }), at: '', isUncut: false, isMet: false, catchingUp: 0, passingOver: 0, waiting: [], hasCalled: false, isDue: false }
+      const one: Reading = { agent, engine, session, ...(path ? { path } : { store }), key: `k${++keys}`, talk: talkOf({ engine, session }), at: '', isUncut: false, isMet: false, catchingUp: 0, passingOver: 0, waiting: [], released: [], hasCalled: false, isDue: false }
       readings.set(agent, one)
       byKey.set(one.key, one)
       let end = (): void => {}
@@ -612,6 +689,11 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
       if (!isClosed) again('', refresh)
     })
   }
+  const settled = async (): Promise<void> => {
+    for (let seen: Promise<void> | undefined; seen !== work;) { seen = work; await seen }
+    // What the last read gave is written in the turn after.
+    await Promise.resolve()
+  }
   const unfollow = source.follow(refresh)
   refresh()
   const prune = (): void => {
@@ -635,13 +717,14 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
       pass(agent, to, timeBefore(0))
       kept.forget(machine, agent)
       const read = readings.get(agent)
-      if (read && isTimeless(read)) void passOver(read, files.caughtUp(read.key)).catch((error: unknown) => unread(read, error))
+      if (read && isTimeless(read)) void passOver(read, files.readNow(read.key)).catch((error: unknown) => unread(read, error))
     },
-    async settled() {
-      for (let seen: Promise<void> | undefined; seen !== work;) { seen = work; await seen }
-      // What the last read gave is written in the turn after.
-      await Promise.resolve()
-    },
+    kept: () => kept.files().flatMap((file) => (file.machine === machine ? [file.agent] : [])),
+    before: (agent) => [...new Set(Object.values(saved.talks).flatMap((had) => (had?.at(-1) === agent ? had.slice(0, -1) : [])))],
+    hadLast: (one) => saved.talks[talkOf(one)]?.at(-1),
+    stands: readNow,
+    add,
+    settled,
     async close() {
       if (isClosed) return
       isClosed = true

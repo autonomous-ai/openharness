@@ -51,7 +51,7 @@ const PARENTS_MAX = 32
 /** Muses never prompted listed a look, as many as one folder read asks of the helper (support.ts processCwds). */
 const UNPROMPTED_MAX = 32
 /** A process row carries no file identity (externals/muse.ts). */
-const NO_FILE_OWNERS: AgentCommandOwnershipSnapshot = {
+export const NO_FILE_OWNERS: AgentCommandOwnershipSnapshot = {
   cursorFileKeys: new Set(), grokFileKeys: new Set(), conflictingFileKeys: new Set(),
   agentCandidates: [], cursorAgentCandidates: [], grokCandidates: [],
 }
@@ -72,7 +72,7 @@ export function unprompted(sessionId: string): { pid: number; started: number } 
 export const isMuse = (row: RunningProcess): boolean => engineProcessMatch(row, 'muse', NO_FILE_OWNERS).score > 0
 
 /** Whether [row] is a Muse at a screen: its command, past its options and their values, is not one of [without]. */
-function atScreen(row: RunningProcess & { nativeArgv?: readonly string[] }, without = NO_SCREEN): boolean {
+export function atScreen(row: Pick<RunningProcess, 'args'> & { nativeArgv?: readonly string[] }, without = NO_SCREEN): boolean {
   let value = false
   for (const word of (row.nativeArgv ?? row.args.trim().split(/\s+/)).slice(1)) {
     if (without.has(word)) return false

@@ -1,0 +1,123 @@
+/** "Why that one?" "And the other one?" "Why?": of what Chief has just said, and never of another question that waits, or of one long settled. Made-up words only. */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Book } from '../shared/book.js'
+import type { ChiefAgent, Decision } from '../types.js'
+import { openDecisions, type Decisions } from './decisions.js'
+import { openDelivery } from './deliver.js'
+import { openNotes } from './notes.js'
+import { openTalk, type Talk } from './talk.js'
+import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+
+let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, gives: string, asks: string[], voices = 0
+let garden: ChiefAgent, bakery: ChiefAgent, shop: ChiefAgent, delivery: ReturnType<typeof openDelivery>
+const ORDERS = /^(?:Tell|Bảo) shop (.+)$/u
+const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+beforeEach(async () => {
+  vi.useFakeTimers({ now: new Date(2026, 11, 31, 18, 0) })
+  const book = new Book(folder())
+  reader = new FakeReader(); devices = new FakeDevices(); gives = '<say></say>'; asks = []
+  ;[bakery, garden, shop] = ['bakery', 'garden', 'shop'].map((name) => reader.add(name)) as [ChiefAgent, ChiefAgent, ChiefAgent]
+  decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
+  talk = openTalk({
+    book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: delivery = openDelivery({ reader, decisions, devices }), devices, log: () => {}, reads: async ({ d, heard }) => { const at = d.options.findIndex((one) => heard.toLowerCase().includes(one.toLowerCase())); return { options: d.options.map((_, i) => (i === at ? 0.95 : 0.01)), ways: { own: 0.01, later: 0.01, over: 0.01, else: at < 0 ? 0.95 : 0.01 } } },
+    session: { ask: async (text) => { asks.push(text); const turn = talk.turn(), order = ORDERS.exec(turn?.heard ?? ''); if (order && !turn!.sent.length) await delivery.tell(turn!, { agents: ['shop'], message: order[1]!, words: turn!.heard }); return { text: gives, tokens: 1 } }, close: async () => {} },
+  })
+  talk.line({ pro: true, quiet: false }); talk.line({ locked: false })
+})
+afterEach(async () => { await talk.close(); decisions.stop(); vi.useRealTimers() })
+const heardAll = (): void => { const clip = devices.clips.at(-1); if (clip) { talk.line({ speaks: { id: clip.id, voice: 1, began: 1 } }); talk.line({ said: { id: clip.id, ok: true } }) } }
+const say = async (text: string, answer = ''): Promise<string> => {
+  gives = `<say>${answer}</say>`
+  const from = devices.clips.length; // An order is thought about once it is theirs alone.
+  if (!ORDERS.test(text)) { talk.line({ perhaps: { id: `o${voices + 1}`, text } }); await pass(700) }
+  talk.line({ heard: { id: `o${++voices}`, text } }); await pass(3_000)
+  const said = devices.clips.slice(from).map((one) => one.text).join(' '); heardAll(); await pass(500)
+  return said
+}
+const asked = (agent: ChiefAgent, question: string, options: string[], spoken: string, topic: string, more: Partial<Decision> = {}): Decision =>
+  decisions.add({ kind: 'design', agent: agent.id, message: reader.write(agent, 'agent', question).n, question, options, facts: [], spoken, topic, pick: 0, why: 'It is lighter.', yes: 0, ...more } as Parameters<Decisions['add']>[0])
+/** One long settled, and three that wait: the first is before them. */
+const scene = async (tongue: 'en' | 'vi' = 'en'): Promise<{ tea: Decision; card: Decision; coats: Decision }> => {
+  const is = <T,>(en: T, vi_: T): T => (tongue === 'en' ? en : vi_)
+  const old = asked(shop, is('Circles or squares for the museum pass?', 'Vé bảo tàng dùng hình tròn hay hình vuông?'), is(['Circles', 'Squares'], ['Hình tròn', 'Hình vuông']), is('Circles or squares for the museum pass?', 'Vé bảo tàng dùng hình tròn hay hình vuông?'), is('museum pass', 'vé bảo tàng'))
+  decisions.close(old.id, 'typed', { call: 1 })
+  const tea = asked(bakery, is('Mint tea or lemon tea for the stand?', 'Quầy trà dùng trà bạc hà hay trà chanh?'), is(['Mint tea', 'Lemon tea'], ['Trà bạc hà', 'Trà chanh']), is('The tea stand draft is ready. Mint tea or lemon tea?', 'Bản nháp quầy trà xong rồi. Trà bạc hà hay trà chanh?'), is('tea stand', 'quầy trà'))
+  const card = asked(garden, is('White orchid close-up or wide garden view for the botanical club postcard?', 'Bưu thiếp dùng ảnh cận hoa lan hay ảnh toàn khu vườn?'), is(['White orchid close-up', 'Wide garden view'], ['Ảnh cận hoa lan', 'Ảnh toàn khu vườn']), is('The botanical club postcard needs a picture: the white orchid close-up or the wide garden view?', 'Bưu thiếp cần một tấm hình: ảnh cận hoa lan hay ảnh toàn khu vườn?'), is('botanical club postcard', 'bưu thiếp'))
+  const coats = asked(shop, is('Circles or squares for the museum coat checks?', 'Thẻ gửi áo dùng hình tròn hay hình vuông?'), is(['Circles', 'Squares'], ['Hình tròn', 'Hình vuông']), is('Museum coat checks: circles look friendlier, squares fit more names. Which?', 'Thẻ gửi áo: hình tròn thân thiện hơn, hình vuông ghi được nhiều tên hơn. Chọn cái nào?'), is('coat checks', 'thẻ gửi áo'), { because: is('You already chose squares for the museum pass.', 'Anh đã chọn hình vuông cho vé bảo tàng rồi.'), why: is('More room for names.', 'Ghi được nhiều tên hơn.'), pick: 1 })
+  talk.changed()
+  talk.line({ touch: 'next', decision: tea.id }); await pass(3_000); heardAll(); await pass(500)
+  return { tea, card, coats }
+}
+const CARD = '[calm] Garden needs your pick for the botanical club postcard: the white orchid close-up or the wide garden view.'
+
+describe('what they point at is what Chief said last, beside an old choice and others that wait', () => {
+  it('"Why that one?" and "And the other one?" are of what it has just told, and it asks which where it may be either', async () => {
+    const { card } = await scene()
+    expect(await say('What does garden need from me?', CARD)).toContain('white orchid close-up')
+    expect(await say('Why that one?')).toBe('Do you mean the white orchid close-up, or the wide garden view?')
+    // What they name now is what they meant, and is chosen by nobody, whatever the model makes of it.
+    expect(await say('The wide garden view.', '[calm] It shows all four ponds.')).toBe('It shows all four ponds.')
+    expect(asks.at(-1)).toMatch(/With this they mean "Wide garden view", of d3-/)
+    expect(await say('And the other one?', '[calm] It is the calmer picture.')).toBe('It is the calmer picture.')
+    expect(asks.at(-1)).toMatch(/With this they mean "White orchid close-up", of d3-/)
+    expect([devices.sends, decisions.get(card.id)?.how]).toEqual([[], undefined])
+  })
+  it('of the one it has just spoken of the other is known, and nothing is asked', async () => {
+    await scene()
+    await say('What does garden need from me?', CARD)
+    await say("What's good about garden's wide view?", '[calm] The wide view shows all four ponds, which the close-up does not.')
+    expect(await say('And the other one?', '[calm] It is easy to see from far.')).toBe('It is easy to see from far.')
+    expect(asks.at(-1)).toMatch(/With this they mean "White orchid close-up", of d3-/)
+    expect(asks.at(-1)).not.toMatch(/They were just asked d2-|tea stand draft is ready\. Mint tea or lemon tea\?"\nThey/)
+  })
+  it('asked which, they only point again: they hear of each, and not that question once more', async () => {
+    await scene()
+    await say('What does garden need from me?', CARD); await say('Why that one?')
+    expect(await say('And the other one?', '[calm] One is calmer, the other shows more.')).toBe('One is calmer, the other shows more.')
+    expect(asks.at(-1)).toMatch(/They ask of each of these "White orchid close-up" and "Wide garden view"/)
+  })
+  it('and what they do choose behind that still goes', async () => {
+    await scene()
+    await say('What does garden need from me?', CARD); await say('Why that one?'); await say('The wide garden view.', '[calm] It shows all four ponds.')
+    // "Garden" is an agent's name as well: it is said back, and goes with their yes.
+    await say('Okay, take the wide garden view.'); await say('Yes.')
+    expect(devices.sends).toMatchObject([{ agentId: garden.id }])
+  })
+  it('nor is the tea chosen by a word that is of the picture', async () => {
+    const { tea } = await scene()
+    await say('What does garden need from me?', CARD); await say('Yes.', '')
+    expect([devices.sends, decisions.get(tea.id)?.how]).toEqual([[], undefined])
+  })
+  it('in Vietnamese too', async () => {
+    await scene('vi')
+    await say('Garden cần gì ở mình?', '[calm] Garden cần chọn hình cho bưu thiếp: ảnh cận hoa lan hay ảnh toàn khu vườn.')
+    expect(await say('Sao lại cái đó?')).toBe('Ý là ảnh cận hoa lan, hay ảnh toàn khu vườn?')
+    expect(await say('Còn cái kia thì sao?', '[calm] Một cái nhìn êm hơn, cái còn lại thấy được nhiều hơn.')).toBe('Một cái nhìn êm hơn, cái còn lại thấy được nhiều hơn.')
+    expect(devices.sends).toEqual([])
+  })
+})
+
+describe('"Why?" behind an order that went', () => {
+  const ORDER = 'Tell shop to draft a two-word sign for our Saturday market.'
+  it.each(['before them', 'not before them'])('is why that went, and never why an old question was theirs: the shop question is %s', async (how) => {
+    const { coats } = await scene()
+    if (how === 'before them') { talk.line({ touch: 'next', decision: coats.id }); await pass(3_000); heardAll(); await pass(500) }
+    await say(ORDER)
+    expect(devices.sends).toHaveLength(1)
+    const said = [await say('Why?', '[calm] That is all I know of it.'), await say('Why?', '[calm] That is all I know of it.')]
+    expect(said).toEqual(['Because you asked me to tell shop that.', 'That is all I know of it.'])
+    expect(asks.at(-1)).toMatch(/With this they point at what you said last, and at nothing else: "[^"]*Because you asked me to tell shop that\./)
+    expect(asks.at(-1)).not.toContain('They were just asked')
+  })
+  it('in Vietnamese too', async () => {
+    await scene('vi'); await say('Bảo shop vẽ thử bảng hiệu hai chữ cho phiên chợ thứ bảy.')
+    expect(devices.sends).toHaveLength(1)
+    expect(await say('Sao vậy?')).toBe('Vì vừa được nhờ nói với shop như vậy.')
+  })
+  it('of a question that is before them it is why that is theirs, and not in the same words again', async () => {
+    const { coats } = await scene()
+    talk.line({ touch: 'next', decision: coats.id }); await pass(3_000); heardAll(); await pass(500)
+    const first = await say('Why?', '[calm] That is all I know.'), then = await say('Why?', '[calm] That is all I know.')
+    expect(first).not.toBe(''); expect(then).not.toBe(first)
+  })
+})

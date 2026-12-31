@@ -20,7 +20,7 @@ describe('what was said elsewhere', () => {
   it('is found by the words it shares with the choice, the person\'s own first', () => {
     expect(about((memory) => {
       memory.hear('site', [said(1, 'agent', 'The monthly price on the page is 9 dollars, from the plan.'), said(2, 'person', 'The monthly price is 9 dollars, everywhere.'), said(3, 'agent', 'Fixed the footer.')])
-      memory.hear('docs', [said(1, 'person', 'Write the docs'), said(2, 'tool', 'Bash: grep price monthly dollars')])
+      memory.hear('docs', [said(1, 'person', 'Write the docs')])
     })).toEqual(['site #2', 'site #1'])
   })
 

@@ -26,7 +26,7 @@ ANSWERED = ("call", "words", "reason", "how", "until", "called", "sent", "outcom
 # beside the question (`seen`), for nightly.py to tell.
 LEFT_OUT = ("id", "on", "n", "w", "agent", "machine", "message", "saw", "also", "alone", "screen", "shows", "isAtKeyboard", "still", "yes", "no",
             "topic", "tone", "because", "about", "due", "isPlan", "isPrivate", "checkedNames", "warning", "pick", "why", "by", "brought", "beside", "recalled", "sure", "enough", "other", "final", "tried",
-            "imported", "read", "order", "afterView", "comes")
+            "imported", "read", "order", "afterView", "comes", "isSet")
 
 SYSTEM = (
     "You know one person well: how they decide, and what they always or never do. An agent that works for them needs a "

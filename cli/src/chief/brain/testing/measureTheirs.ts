@@ -85,7 +85,7 @@ function talkNotes(now: number, asked?: (typeof DECISIONS)[number]): string[] {
     if (!done.ok) throw new Error(done.why)
     page = done.page
   }
-  const written = AGENTS.flatMap(({ name, said }) => said.filter(([, from]) => from !== 'tool').map(([ago, from, text]) => `${stamp(now - ago * MINUTE)} · ${from === 'agent' ? `${name} wrote to them` : `they wrote to ${name}`}: "${text}"`))
+  const written = AGENTS.flatMap(({ name, said }) => said.map(([ago, from, text]) => `${stamp(now - ago * MINUTE)} · ${from === 'agent' ? `${name} wrote to them` : `they wrote to ${name}`}: "${text}"`))
   return [page, written.join('\n'), ...(asked ? [[asked.spoken, asked.about, asked.facts.join('; ')].filter(Boolean).join('\n')] : [])]
 }
 

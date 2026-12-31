@@ -7,7 +7,7 @@ import type { ChiefAgent, ChiefMessage, Decision, Reader } from '../types.js'
 import type { Exchange } from './brief.js'
 import { plain, type Tongue } from './heard.js'
 import { MASK } from '../listen/redact.js'
-import { MOST_LETTERS } from './speech.js'
+import { MOST_LETTERS, namesSaid, oldSaid } from './speech.js'
 import { CODE_LEFT_OUT, CUT_END, CUT_MIDDLE, CUT_START, outward } from './outward.js'
 import { led } from './words.js'
 
@@ -77,9 +77,9 @@ function clock(at: number, tongue: Tongue): string {
 }
 
 /** The computers it cannot reach now, as the last sentence of an answer. */
-function unreachable(names: readonly string[], tongue: Tongue): string {
-  const all = names.length === 1 ? names[0]! : `${names.slice(0, -1).join(', ')} ${tongue === 'vi' ? 'và' : 'and'} ${names.at(-1)}`
-  return tongue === 'vi' ? `Hiện chưa kết nối được với ${all}.` : `I can't reach ${all} right now.`
+function unreachable(machines: ReturnType<Reader['machines']>, tongue: Tongue): string {
+  const off = machines.filter(({ isOld }) => !isOld).map(({ name }) => name), all = namesSaid(off, tongue)
+  return [off.length && (tongue === 'vi' ? `Hiện chưa kết nối được với ${all}.` : `I can't reach ${all} right now.`), oldSaid(machines, tongue)].filter(Boolean).join(' ')
 }
 
 /** Their words as anything spoken is: masked, no code, a few sentences; and what stands in for what was left out said in words, as the
@@ -119,10 +119,10 @@ export interface WhereWasAround {
 /** The answer, in one breath: where they were, what of it is still open, and what Chief broke in with if that still waits. Where nothing is
  *  known it says so, and never guesses from what the agents did. */
 export async function whereWasSaid({ reader, past, open, now, tongue, nameOf }: WhereWasAround): Promise<string> {
-  const vi = tongue === 'vi', away = reader.machines().filter((one) => !one.reachable).map((one) => one.name)
+  const vi = tongue === 'vi', away = reader.machines().filter((one) => !one.reachable)
   const line = past.findLast((one) => one.was !== undefined && Date.parse(one.t) > now - BACK_MS)
-  const isAway = (agent: ChiefAgent | undefined): boolean => agent !== undefined && away.includes(agent.machineName)
-  const tail = (agents: Array<ChiefAgent | undefined>): string => { const names = [...new Set(agents.filter(isAway).map((one) => one!.machineName))]; return names.length ? ` ${unreachable(names, tongue)}` : '' }
+  const awayOf = (agent: ChiefAgent | undefined): (typeof away)[number] | undefined => away.find(({ name }) => name === agent?.machineName)
+  const tail = (agents: Array<ChiefAgent | undefined>): string => { const its = [...new Set(agents.flatMap((one) => awayOf(one) ?? []))]; return its.length ? ` ${unreachable(its, tongue)}` : '' }
   if (!line?.was) {
     const [last] = await written(reader, past, now)
     const none = away.length

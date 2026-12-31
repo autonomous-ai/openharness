@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ChiefClip, ChiefLine, ChiefRow, VoiceAccess } from '../chief/types.js'
+import { OUT } from '../chief/standby.js'
+import { usedUpSaid } from '../chief/usedUp.js'
 import { ChiefDesk, type ChiefDeskDeps, type ChiefPort } from './chiefPro.js'
 import { loud } from './chiefLoud.js'
 
@@ -160,7 +162,7 @@ function deskOf(over: Partial<Pick<ChiefDeskDeps, 'voice'>> = {}) {
   const deps = {
     lines: { isOpen: () => heard.open, pro: (state: { pro: boolean; quiet: boolean }) => { states.push(state) }, tell: (line: ChiefLine) => { if (heard.open) lines.push(line); return heard.open } },
     voice: vi.fn(async (): Promise<VoiceAccess | null> => voiceOf()),
-    start: vi.fn(() => ({ stop: stopped })),
+    start: vi.fn<ChiefDeskDeps['start']>(() => ({ stop: stopped })),
     connected: vi.fn(),
     asked: vi.fn(),
     left: vi.fn(),
@@ -207,7 +209,7 @@ describe('a Pro whose port gives too little for a voice', () => {
     pro.note('open it')
     expect(desk.say(clip({ id: 8, answers: noted() }))).toBe(false)
     pro.pro.mute(false)
-    expect([states.at(-1), pro.logged.filter((line) => /voice/.test(line)).length]).toEqual([{ pro: true, quiet: false }, 2])
+    expect([states.at(-1), pro.logged.filter((line) => /voice/.test(line)).length]).toEqual([{ pro: true, quiet: false, device: pro.pro.its }, 2])
     expect(desk.say(clip({ id: 9, answers: noted() }))).toBe(true)
   })
   it('and where nothing can be said to what they said, the talk is over: no microphone opens', async () => {
@@ -353,6 +355,19 @@ describe('a Pro that says hello', () => {
     expect(deps.connected).toHaveBeenCalledTimes(2)
   })
 
+  it('starts Listen alone for a remote Pro and upgrades it when a local Pro arrives', () => {
+    const { desk, deps, plug, stopped } = deskOf()
+    const mode = vi.fn()
+    deps.start.mockReturnValue({ stop: stopped, mode })
+    desk.run(true)
+    expect(deps.start).toHaveBeenCalledWith(true)
+    plug()
+    expect(mode).toHaveBeenCalledWith(false)
+    expect(deps.start).toHaveBeenCalledOnce()
+    expect(stopped).not.toHaveBeenCalled()
+    desk.stop()
+  })
+
   it('rests after its week with no Pro: Chief\'s process stops, never while a Pro is here, and the next Pro starts it', () => {
     const { desk, deps, plug, stopped } = deskOf()
     const one = plug()
@@ -390,6 +405,16 @@ describe('a Pro that says hello', () => {
     expect(deps.start).toHaveBeenCalledTimes(3)
   })
 
+  it('tells Chief which Pro is next when a person touches another one', () => {
+    const { states, plug, desk } = deskOf()
+    const one = plug(), two = new FakePro()
+    two.port.mac = 'pro-2'
+    two.pro = desk.connect(two.port)
+    expect(states.at(-1)).toMatchObject({ device: two.pro.its })
+    one.control('talk')
+    expect(states.at(-1)).toMatchObject({ device: one.pro.its })
+  })
+
   it('Chief hears whether one is awake, and whether it is to be quiet', () => {
     const { states, plug, setQuiet } = deskOf()
     const one = plug()
@@ -400,9 +425,10 @@ describe('a Pro that says hello', () => {
     two.pro.sleep(false)
     setQuiet(false)
     two.pro.close()
+    const awake = (pro: FakePro, quiet: boolean) => ({ pro: true, quiet, device: pro.pro.its })
     expect(states).toEqual([
-      { pro: true, quiet: false }, { pro: true, quiet: false }, { pro: true, quiet: true }, { pro: true, quiet: true },
-      { pro: false, quiet: true }, { pro: true, quiet: true }, { pro: true, quiet: false }, { pro: false, quiet: false },
+      awake(one, false), awake(two, false), awake(two, true), awake(one, true),
+      { pro: false, quiet: true }, awake(two, true), awake(two, false), { pro: false, quiet: false },
     ])
   })
 
@@ -422,12 +448,12 @@ describe('a Pro that says hello', () => {
     await pro.pro.ready()
     pro.control('voice')
     await pass(10_000)
-    expect(states.at(-1)).toEqual({ pro: true, quiet: true })
+    expect(states.at(-1)).toEqual({ pro: true, quiet: true, device: pro.pro.its })
     setQuiet(false)
     await pro.pro.ready()
     pro.control('quiet')
     await pass(10_000)
-    expect(states.at(-1)).toEqual({ pro: true, quiet: false })
+    expect(states.at(-1)).toEqual({ pro: true, quiet: false, device: pro.pro.its })
   })
 })
 
@@ -1047,7 +1073,7 @@ describe('a talk that Chief ends for another app', () => {
     lines.length = 0
     desk.ends()
     await settled()
-    expect([pro.frames.at(-1), lines, states.at(-1)]).toEqual([{ t: 'chief.over' }, [{ over: 'lost' }], { pro: true, quiet: false }])
+    expect([pro.frames.at(-1), lines, states.at(-1)]).toEqual([{ t: 'chief.over' }, [{ over: 'lost' }], { pro: true, quiet: false, device: pro.pro.its }])
     const { length } = pro.frames
     desk.ends()
     await settled()
@@ -1839,14 +1865,33 @@ describe('a voice or a model that is out', () => {
     // Since the first of the two went.
     const { out } = lines[0] as { out: string }
     expect(lines.filter((line) => 'out' in line || 'back' in line)).toEqual([{ out }, { back: out }])
-    expect(states.at(-1)).toEqual({ pro: true, quiet: false })
+    expect(states.at(-1)).toEqual({ pro: true, quiet: false, device: late.pro.its })
     expect(desk.say(clip())).toBe(true)
   })
 
-  it('a touch meanwhile begins nothing: it is a wish to know, looked into and told at once', async () => {
+  it.each([['en', 'voice'], ['vi', 'voice'], ['en', 'model']] as const)('used up for the day it says so and from when it can answer, not that it is out of reach (%s, %s)', async (lang, what) => {
+    const until = Math.ceil(Date.now() / 86_400_000) * 86_400_000, said: string[] = []
+    const all = deskOf({ voice: async () => ({ speak: (text, signal) => { said.push(text); return voiceOf().speak(text, signal) } }) }), pro = all.plug()
+    pro.lang = lang
+    pro.control('talk')
+    all.desk.isOut(what, true, until)
+    await pass(1_000)
+    // Of the model Chief's process says it.
+    expect(said).toEqual(what === 'voice' ? [usedUpSaid(lang, { until })] : [])
+    await pass(60_000)
+    pro.control('talk')
+    await pass(3_000)
+    expect(said.at(-1)).toBe(usedUpSaid(lang, { until }))
+    // The later of the two, and not that it was used up once.
+    all.desk.isOut('voice', true, undefined); all.desk.isOut('model', false)
+    expect(all.desk.outSaid(lang)).toBe(OUT[lang])
+  })
+
+  it.each([['its voice', false], ['its model as well', true]])('a touch meanwhile begins nothing: it is a wish to know, looked into and told at once (%s)', async (_what, isModel) => {
     const { desk, deps, lines, plug } = deskOf()
     const pro = plug()
     desk.isOut('voice', true)
+    if (isModel) desk.isOut('model', true)
     await settled()
     lines.length = 0
     for (const op of ['talk', 'next', 'seen', 'stop']) pro.control(op)
@@ -2345,6 +2390,20 @@ describe('how long they are waited for as they stop', () => {
     desk.through(perhaps(lines)[0]!.id, { ready: true })
     await pass(7_000)
     expect(over(pro, at)).toEqual([ms])
+  })
+
+  it('the way to its voice is opened at each of their pauses, before there is anything to say', async () => {
+    const opens = vi.fn(async () => {}), all = deskOf({ voice: async () => ({ ...voiceOf(), opens }) }), { pro } = recording(all)
+    await pass(1_000)
+    expect(opens).not.toHaveBeenCalled()
+    await stops(pro, HALF)
+    await pass(1)
+    expect(opens).toHaveBeenCalledTimes(1)
+    pro.control('resume')
+    opens.mockRejectedValueOnce(new Error('away'))
+    await stops(pro, `${HALF} I can look at it?`)
+    await pass(1)
+    expect(opens).toHaveBeenCalledTimes(2)
   })
 
   // No clock cuts off whoever is in the middle of a sentence: it is read again as the silence grows, and that tells.

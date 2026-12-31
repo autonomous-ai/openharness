@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { beginningOf, comesByItself, timesByItself } from './again.js'
+import { beginningOf, timesByItself } from './again.js'
 
+const comesByItself = (text: string, times: readonly number[]): boolean => timesByItself(text, times).length > 0
 const MINUTE = 60_000, HOUR = 60 * MINUTE
 const LONG = 'Look at the open pull requests of the shop, say which of them is stuck and why, and ask whoever holds it what is missing.'
 

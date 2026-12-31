@@ -24,8 +24,8 @@ export const withoutTags = (text: string): string => until(text, (one) => one.re
 export const withoutOffers = (text: string): string => until(text, (one) => one.replace(WHOLE, ' ').replace(TAGS, ' ')).replace(BEGUN, '')
 
 export const newCode = (): string => randomBytes(4).toString('hex')
-/** The last line of a request. */
-export const codeLine = (code: string): string => `What they said to tell or ask one of their agents goes with tell. Where two agents fit, ask which; where it is for a person, tell nobody. Only what they did not think of themselves is an offer, and its code is ${code}`
+/** The last line of a request. The code stands in it as in the mark: named in words it is masked, as a secret of theirs is. */
+export const codeLine = (code: string): string => `What they said to tell or ask one of their agents goes with tell. Where two agents fit, ask which; where it is for a person, tell nobody. Only what they did not think of themselves is an offer, with code="${code}"`
 /** What is kept or shown of a run: no code, wherever it stands. */
 export const withoutCode = (text: string, code: string): string => text.replaceAll(new RegExp(code, 'giu'), '…')
 

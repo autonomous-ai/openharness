@@ -146,13 +146,10 @@ function movedFolder(value: string, home: string): string | null {
 }
 
 /** Where Pi keeps its sessions: the env's folder, else the settings file's, else its own per-folder tree. */
-async function piLayout(options: PiOptions, ctx: ScanContext): Promise<PiLayout | null> {
+export async function piLayout(options: PiOptions, readSettings: (path: string) => Promise<unknown> = readJson): Promise<PiLayout | null> {
   let moved = options.sessionDir ?? ''
   if (!moved) {
-    const path = join(options.agentDir, 'settings.json')
-    const stamp = await fileStamp(path)
-    const settings = stamp ? record(await ctx.memo(`pi:settings:${path}`, stamp.stamp, () => readJson(path))) : null
-    moved = text(settings?.sessionDir)
+    moved = text(record(await readSettings(join(options.agentDir, 'settings.json')))?.sessionDir)
   }
   if (!moved) return { dir: join(options.agentDir, 'sessions'), flat: false }
   const dir = movedFolder(moved, options.home ?? accountHome())
@@ -195,7 +192,10 @@ export function piProvider(options: PiOptions): ExternalProvider {
   return {
     engine: 'pi',
     async scan(ctx: ScanContext): Promise<ExternalSession[]> {
-      const layout = await piLayout(options, ctx)
+      const layout = await piLayout(options, async (path) => {
+        const stamp = await fileStamp(path)
+        return stamp ? ctx.memo(`pi:settings:${path}`, stamp.stamp, () => readJson(path)) : null
+      })
       const found: ExternalSession[] = []
       for (const { path, folder } of layout ? await piFiles(layout) : []) {
         const stamp = await fileStamp(path)

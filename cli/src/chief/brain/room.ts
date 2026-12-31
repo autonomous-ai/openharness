@@ -10,7 +10,7 @@ import type { ChiefAgent, Decision } from '../types.js'
 import { saysThere, afterYes, asksBackground, asksBeside, asksDecided, asksOptions, asksPicture, asksStatus, asksView, content, doubts, hadEnough, isBare, isOrder, isForChief, isGlad, isHum, isNoise, isQuestion, isYesOrNo, leavesIt, onlyAnswers, plain, readsAsAnswer, saysBye, saysThanks, shares, shortOf, understood, wantsMore } from './heard.js'
 import { EXACT, mentioned, NAMED, SURE } from './names.js'
 import { pick, type Waits } from './picking.js'
-import { OF_ITSELF_SAID } from './opening.js'
+import { isWait, OF_ITSELF_SAID } from './opening.js'
 import { whomTold } from './other.js'
 import { ORDERS, sentences } from './speech.js'
 
@@ -115,9 +115,20 @@ export function orderBeside(heard: string, agents: ChiefAgent[]): string | undef
   }
   return undefined
 }
+/** An order behind a word to somebody who wants them just now: "Greta, one second. Tell Pixel to make the button round." The order alone. All of it was dropped with that word (2026-12-31). */
+export function orderBehind(heard: string, agents: ChiefAgent[]): string | undefined {
+  const said = heard.normalize('NFC').trim()
+  for (const { index, 0: mark } of said.matchAll(/[,.!?;…]+\s+/gu)) {
+    const word = said.slice(0, index), rest = said.slice(index + mark.length), name = [...word.matchAll(/\p{Lu}\p{Ll}+/gu)].map(([one]) => one).find((one) => personNamed(one, agents) && isWait(word.replace(one, ' ').replace(/^[\s,]*(?:sorry|xin lỗi)(?= |,)/iu, ' ').replace(/[\s,]+/g, ' ').trim()))
+    if (name) return whomTold(rest, agents).length ? rest : undefined
+  }
+  return undefined
+}
 /** As people at home and at work call each other, between commas or at an end: "I deleted it, Mum, the photo's gone". */
 const CALLED = /(?:^|,\s*)(?:mum|mom|mummy|mommy|dad|daddy|grandad|grandpa|grandma|granny|darling|love|honey|sweetheart|dear|mate|guys)(?=[,.!?]|$)|(?:^|[\s,])(?:mẹ|má|ba|bố|con|cưng|anh|chị|em|cô|chú|bác) ơi(?=[\s,.!?]|$)/iu
-const NO_PERSON = new Set('personally both whatever ugh sorry actually hello today tomorrow wait listen look honestly basically later again next stop anyway because monday tuesday wednesday thursday friday saturday sunday khoan chờ đợi khỏi đừng'.split(' '))
+const NO_PERSON = new Set('personally both whatever ugh sorry actually hello today tomorrow wait listen look honestly basically later again next stop anyway because monday tuesday wednesday thursday friday saturday sunday khoan chờ đợi khỏi đừng'
+  // What only begins a sentence is nobody's name: "Tell Docs to wait. Well, tell Shop to wait too."
+  .concat(' well oh ah hey hi so and but then now next also plus besides meanwhile finally lastly first second third right alright okay ok yes yeah no good great fine perfect cool nice sure please thanks instead rather otherwise maybe perhaps à ờ ừ ơ dạ vâng rồi xong thôi còn với nữa mà được đúng tiện sẵn ngoài thêm').split(' '))
 
 /** Whom [heard] is for, and by what. */
 export function forWhom(heard: string, { agents, waits, asked, before = '', isNear = false }: Stood): Whom {
@@ -164,13 +175,13 @@ const CHIEFS = new Map([...[...STANDBY.en, ...STANDBY.vi].map((one) => one.repla
 const MOST_WORDS = Math.max(24, ...[...CHIEFS.keys()].map((one) => one.split(' ').length))
 /** What it says as their word goes, which nobody else says: what came of it follows in the same breath. */
 const GOES = new Set([...GOT.en, ...GOT.vi].map((one) => plain(one.replace(/\[\w+\] ?/g, ''))))
-/** What it says of whoever took their word, or would (speech.ts WENT_TO), to its full stop: with none to be heard, what follows may be theirs. */
-const TOOK = [/^(?:Sent to|Done, it is with) (.+)[.!]$/iu, /^Gửi cho (.+) rồi nhé[.!]$/iu, /^It is with (.+) now[.!]$/iu, /^(.+) (?:nhận được rồi|có rồi nhé)[.!]$/iu]
+/** What it says of whoever took their word, or would (speech.ts WENT_TO, answerSaid), to its full stop: with none to be heard, what follows may be theirs. */
+const TOOK = [/^(?:Sent to|Done, it is with) (.+)[.!]$/iu, /^Gửi cho (.+) rồi nhé[.!]$/iu, /^[^,]+(?:,[^,]+)*, sent to ([^,]+)\.$/iu, /^[^,]+(?:,[^,]+)*, gửi cho ([^,]+) rồi\.$/iu, /^It is with (.+) now[.!]$/iu, /^(.+) (?:nhận được rồi|có rồi nhé)[.!]$/iu]
 /** "Sent to me", "sent to the printer": with nothing of Chief's before it, that is a person's. */
 const NO_NAME = /^(?:the|a|an|my|your|our|his|their|me|you|us|him|her|them|it|this|that|these|those|everyone|cái|con|anh|em|chị|tôi|mình|nó|họ|mọi người)(?: |$)/iu
 /** [alone]: with nothing of Chief's before it a person may say most of them. */
 function saysTook(text: string, alone: boolean): boolean {
-  const names = (alone ? TOOK.slice(0, 2) : TOOK).map((form) => form.exec(text)?.[1]).find(Boolean)?.split(/, | and | và /iu)
+  const names = (alone ? TOOK.slice(0, 4) : TOOK).map((form) => form.exec(text)?.[1]).find(Boolean)?.split(/, | and | và /iu)
   return names?.every((name) => /^\S+(?: \S+){0,7}$/u.test(name) && !/[,!?]|\.\s/u.test(name) && !(alone && NO_NAME.test(name)) && !isYesOrNo(name) && afterYes(name) === name) === true
 }
 /** It says who it is. "I'm chief of staff here" and "Chief đây à?" are a person's. */

@@ -38,7 +38,7 @@ describe('the question to the model', () => {
 
 describe('in a talk', () => {
   let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, voices: number, picked: Picked[], isOpen: boolean
-  let mind: () => Promise<string>
+  let mind: (text: string) => Promise<string>
   beforeEach(async () => {
     const book = new Book(folder())
     ;[reader, devices, voices, picked, isOpen] = [new FakeReader(), new FakeDevices(), 0, [], true]
@@ -48,7 +48,7 @@ describe('in a talk', () => {
     reader.write(reader.agents()[0]!, 'agent', 'Half of them are sorted.')
     decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
     delivery = openDelivery({ reader, decisions, devices, isOpen: async (one) => { picked.push(one); return isOpen } })
-    talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: async () => ({ text: await mind(), tokens: 1 }), close: async () => {} }, log: () => {} })
+    talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: async (text) => ({ text: await mind(text), tokens: 1 }), close: async () => {} }, log: () => {} })
     talk.line({ touch: 'talk' })
   })
   afterEach(async () => { await talk.close(); decisions.stop() })
@@ -114,6 +114,82 @@ describe('in a talk', () => {
     await say('Tell them to take the new ones.')
     expect(told).toMatchObject({ ok: true, left: ['Shop'], leftAs: 'them' })
     expect(went()).toEqual(['Docs: Take the new ones.'])
+  })
+  it.each([['How is Shop?', 'Ask them how long it takes.'], ['How is Shop?', 'Tell it to go on.'], ['Shop sao rồi?', 'Hỏi nó bao lâu nữa xong.']])('after "%s", and nobody else in the last that was said, "%s" is for that one, whatever the model says', async (first, order) => {
+    mind = async () => '<say>Shop has the list.</say>'
+    await say(first)
+    mind = tells(['Shop'], 'How long does it take?'); picked = []
+    expect(await say(order)).not.toMatch(/Who should I tell|Nhắn cho ai/u)
+    expect([went(), picked]).toEqual([['Shop: How long does it take?'], []])
+  })
+  it.each(['Which of the two is further along?', 'Can the first one go on by itself?', 'Do either of them need anything?', 'Is the other one done?'])('"%s": the model hears whom the talk was about, in order', async (words) => {
+    let told = ''
+    mind = async () => '<say>Shop has the list.</say>'; await say('How is Shop?')
+    mind = async () => '<say>Docs has two pages.</say>'; await say('And Docs?')
+    mind = async (text) => { told ||= text; return '<say>Shop is.</say>' }
+    await say(words)
+    expect(told).toContain('in the order they came up: Shop, Docs.')
+  })
+  it.each(['What would you look after first?', 'Where should I start?', "What's most urgent?", 'What comes first, Chief?'])('"%s": what waits is an answer to that, and is not left out', async (words) => {
+    const d = reader.agents()[2]!
+    reader.write(d, 'agent', 'Should the bread come in paper bags or in cloth bags?')
+    decisions.add({ kind: 'ship', agent: d.id, message: reader.agent(d.id)!.last, question: 'Paper bags or cloth bags for the bread?', topic: 'Bread bags', spoken: 'Should the bread come in paper bags or in cloth bags?', options: ['Paper bags', 'Cloth bags'], facts: [], pick: 0, why: '', isPrivate: false } as Parameters<Decisions['add']>[0])
+    mind = async () => '<say>The bread bags, paper or cloth: Shop waits for that.</say>'
+    expect(await say(words)).toMatch(/bread bags/)
+  })
+  it.each([['Ask the first one whether it can go on by itself.', 'Ask Shop whether it can go on by itself.'], ['Tell the other one to stop.', 'Tell Shop to stop.'], ['And ask the second one if it needs anything.', 'And ask Docs if it needs anything.'], ['Ask that one if it can go on.', 'Ask Docs if it can go on.'], ['The first one — ask it whether it can go on by itself.', 'Ask Shop whether it can go on by itself.'], ['The second one, ask them if they need anything.', 'Ask Docs if they need anything.']])('"%s" is heard as "%s"', async (words, as) => {
+    let told = ''
+    mind = async () => '<say>Shop has the list.</say>'; await say('How is Shop?')
+    mind = async () => '<say>Docs has two pages.</say>'; await say('And Docs?')
+    mind = async (text) => { told ||= text; return '<say>Okay.</say>' }
+    await say(words)
+    expect(told).toContain(as)
+  })
+  it('and with nobody spoken of before it is heard as it was said', async () => {
+    let told = ''
+    mind = async (text) => { told ||= text; return '<say>Okay.</say>' }
+    await say('Ask the first one whether it can go on by itself.')
+    expect(told).toContain('Ask the first one whether')
+  })
+  it('"Tell them the second one." is for the one just spoken of: its question is put, and nothing goes to whoever asked before', async () => {
+    const asks = (n: number, question: string, options: string[]): void => { const d = reader.agents()[n]!; reader.write(d, 'agent', question); decisions.add({ kind: 'ship', agent: d.id, message: reader.agent(d.id)!.last, question, topic: question, spoken: question, options, facts: [], pick: 0, why: '', isPrivate: false } as Parameters<Decisions['add']>[0]) }
+    asks(1, 'Should the old books be kept or given away?', ['Keep them', 'Give them away']); asks(2, 'Should the van come on Friday or on Monday?', ['On Friday', 'On Monday'])
+    await say('What does Docs ask?')
+    mind = async () => '<say>Shop waits to hear whether the van comes on Friday or on Monday.</say>'; await say('And what is Shop waiting for?')
+    mind = async () => '<say></say>'
+    expect(await say('Tell them the second one.')).toContain('Should the van come on Friday or on Monday?')
+    expect(went()).toEqual([])
+  })
+  it('"Ask them how long it takes.": the model hears that this is the one just spoken of', async () => {
+    let told = ''
+    mind = async () => '<say>Shop has the list.</say>'; await say('How is Shop?')
+    mind = async (text) => { told ||= text; return '<say>Okay.</say>' }
+    await say('Ask them how long it takes.')
+    expect(told).toContain('"It" and "them" are Shop')
+  })
+  it('and for one that it was not, the model is still asked', async () => {
+    mind = async () => '<say>Shop has the list.</say>'
+    await say('How is Shop?')
+    mind = tells(['Docs'], 'Go on.')
+    expect(await say('Tell it to go on.')).toBe('Who should I tell?')
+    expect(went()).toEqual([])
+  })
+  it.each([['What are Cleaner, Docs and Shop doing?', 'Tell the other one to wait.', ['Docs'], 'Which one, Cleaner, Docs or Shop?'], ['Cleaner, Docs với Shop đang làm gì?', 'Bảo đứa kia chờ chút.', ['Docs'], 'Cleaner, Docs hay Shop?'], ['What are Cleaner, Docs and Shop doing?', 'Tell both to wait.', ['Docs', 'Shop'], 'Which two, Cleaner, Docs or Shop?'], ['Cleaner, Docs với Shop đang làm gì?', 'Bảo hai đứa nó chờ chút.', ['Docs', 'Shop'], 'Hai agent nào, Cleaner, Docs hay Shop?'],
+  ] as Array<[string, string, string[], string]>)('after "%s", "%s" is asked back with the names, and the name alone sends it', async (first, order, to, asks) => {
+    isOpen = false; mind = async () => '<say>Cleaner sorts, Docs writes, and Shop counts.</say>'; await say(first)
+    mind = tells(to, 'Wait.')
+    expect([await say(order), went()]).toEqual([asks, []])
+    mind = tells(['Cleaner'], 'Wait.')
+    await say('Cleaner.')
+    expect(went()).toEqual(['Cleaner: Wait.'])
+  })
+  it('of three the model is not told that "the other one" is clear, nor not to ask', async () => {
+    let told = ''
+    mind = async () => '<say>Cleaner sorts, Docs writes, and Shop counts.</say>'; await say('What are Cleaner, Docs and Shop doing?')
+    mind = async (text) => { told ||= text; return '<say>Which one?</say>' }
+    await say('Is the other one done?')
+    expect(told).toContain('in the order they came up: Cleaner, Docs, Shop.')
+    expect(told).not.toContain('"the other one" and "the two" are said of these')
   })
   it('"it", after two were named, is still open', async () => {
     await say('Docs and Shop still have the old colours.')

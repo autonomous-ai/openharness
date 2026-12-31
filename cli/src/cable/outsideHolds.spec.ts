@@ -73,7 +73,10 @@ function rig(sending?: OutsideHoldsDeps['sending']) {
   const clock = { now: NOW }
   const armed: Array<{ ms: number; run: () => void; cancelled: boolean }> = []
   const lines: string[] = []
+  /** The sources that are on the device's list no more. */
+  const unlisted = new Set<HostSource>()
   const holds = new OutsideHolds({
+    isListed: (source) => !unlisted.has(source),
     now: () => clock.now,
     after: (ms, run) => {
       // Fired, it is no longer armed.
@@ -88,7 +91,7 @@ function rig(sending?: OutsideHoldsDeps['sending']) {
   /** The device's toasts, by device. */
   const said = new Map<string, string[]>()
   const tell = (device: string): DeviceTell => ({ device, say: (line) => said.set(device, [...said.get(device) ?? [], toastText(line)]) })
-  return { holds, clock, armed, live, lines, said, tell }
+  return { holds, clock, armed, live, lines, unlisted, said, tell }
 }
 
 /** Lets the sends a change started answer. */
@@ -171,6 +174,40 @@ describe.each(FAMILIES)('%s: a busy agent\'s words', (family) => {
     s.gone()
     await settle()
     expect(s.send).not.toHaveBeenCalled()
+    expect(r.said.get('d1')?.at(-1)).toBe('Not sent: api is gone.')
+  })
+
+  it('a source that is on the list no more drops them, though its agent goes on', async () => {
+    const r = rig()
+    const s = fakeSource(family)
+    r.holds.hold({ agent: s.agent(), source: s.source }, 'run the tests', undefined, r.tell('d1'))
+    r.holds.listChanged()
+    expect(r.holds.has('a1')).toBe(true)
+    r.unlisted.add(s.source)
+    r.holds.listChanged()
+    expect(r.said.get('d1')?.at(-1)).toBe('Not sent: api is gone.')
+    expect(r.lines.at(-1)).toBe('cable: outside hold · dropped a1 · 13 chars · gone')
+    expect([r.holds.has('a1'), s.listeners.size, r.live()]).toEqual([false, 0, []])
+    s.set({ state: 'idle' })
+    await settle()
+    expect(s.send).not.toHaveBeenCalled()
+  })
+
+  it('a send under way as its source leaves the list is not tried again', async () => {
+    const r = rig()
+    const s = fakeSource(family)
+    r.holds.hold({ agent: s.agent(), source: s.source }, 'run the tests', undefined, r.tell('d1'))
+    const open = s.hold()
+    s.answers.push({ ok: false, reason: BUSY, busy: true })
+    s.set({ state: 'idle' })
+    r.unlisted.add(s.source)
+    r.holds.listChanged()
+    expect(r.holds.has('a1')).toBe(true)
+    open()
+    await settle()
+    s.emit()
+    await settle()
+    expect(s.send).toHaveBeenCalledTimes(1)
     expect(r.said.get('d1')?.at(-1)).toBe('Not sent: api is gone.')
   })
 

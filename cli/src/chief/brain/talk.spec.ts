@@ -8,6 +8,7 @@ import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes, type Notes } from './notes.js'
 import { codeLine } from './offerMark.js'
+import { redact } from '../listen/redact.js'
 import { sectionsOf, stamp, withPassing, writeSection } from './page.js'
 import { untilFree } from './reason.js'
 import { prompt } from './prompts.js'
@@ -33,8 +34,8 @@ const RAW = 'just as it is: '
 /** That it looks something up, as they hear it. */
 const LOOKS = MOMENTS.en.asked.map((one) => one.replace(/^\[\w+\] /, ''))
 /** That an agent took it, in one of the ways there are to say so. */
-const WENT = /^(?:Sent to [^!]+!|Done, it is with [^.]+\.|It is with [^.]+ now\.)$/, WENT_VI = /^(?:Gửi cho [^!]+ rồi nhé!|[^.!?]+ nhận được rồi\.|[^.!?]+ có rồi nhé\.)$/
-const wentTo = (who: string): RegExp => new RegExp(`^(?:Sent to ${who}!|Done, it is with ${who}\\.|It is with ${who} now\\.|Gửi cho ${who} rồi nhé!|${who} nhận được rồi\\.|${who} có rồi nhé\\.)$`)
+const WENT = /^(?:Sent to [^!]+!|Done, it is with [^.]+\.|It is with [^.]+ now\.|[^.?!]+, sent to [^.]+\.)$/, WENT_VI = /^(?:Gửi cho [^!]+ rồi nhé!|[^.!?]+ nhận được rồi\.|[^.!?]+ có rồi nhé\.|[^.!?]+, gửi cho [^.]+ rồi\.)$/
+const wentTo = (who: string): RegExp => new RegExp(`^(?:Sent to ${who}!|Done, it is with ${who}\\.|It is with ${who} now\\.|[^.?!]+, sent to ${who}\\.|Gửi cho ${who} rồi nhé!|${who} nhận được rồi\\.|${who} có rồi nhé\\.)$`)
 const session: Session = {
   between: () => { betweens++ },
   ask: async (...given) => await obeys(() => talk, delivery, () => reader.agents(), async (text, options = {}) => {
@@ -106,6 +107,8 @@ afterEach(async () => {
   vi.useRealTimers()
   await talk.close()
   decisions.stop()
+  // Whatever Chief writes into a request of its own, a code, a number, a name, the model reads as it stands: the door masks secrets in all of it.
+  expect(asked.filter((one) => redact(one) !== one)).toEqual([])
 })
 
 describe('a fact told to Chief alone', () => {
@@ -1041,6 +1044,16 @@ describe('a decision', () => {
     expect(asked[1]).toContain(`On ${beta.id} your own view is "Keep it closed": Euros are untested.`)
   })
 
+  it.each(['The other one.', 'Not that one, the other one.', 'Go with the other one.'])('after its own view of two, "%s" is the one it did not name', async (words) => {
+    const ferns = open(site, 'Should the ferns go in the shady bed or in the sunny one at the gate?', { options: ['In the shady bed', 'Sunny at the gate'], pick: 0, why: 'Ferns burn in the sun.' })
+    await tap()
+    expect((await say('what would you do')).text).toMatch(/shady/)
+    const back = (await say(words)).text
+    expect([back, asked]).toEqual(['Sunny at the gate, yes?', []])
+    await say('yes')
+    expect(decisions.get(ferns.id)).toMatchObject({ call: 1, how: 'said' })
+  })
+
   it('takes "okay do that" for what Chief put forward last, and gives the agent that in full', async () => {
     const merge = open(site, 'Hold the four, or merge all?', { options: ['Hold the four and merge the rest', 'Merge all of them'], spoken: 'Four of the changes clash. Hold them, or merge all?', pick: 0, why: 'They undo each other.' })
     await tap()
@@ -1134,7 +1147,6 @@ describe('a decision', () => {
 
   it('is explained when they do not know what it is about, and is not said again word for word', async () => {
     reader.write(site, 'person', 'Get the robot course ready for the summer school.')
-    reader.write(site, 'tool', 'Bash: open course.md')
     open(site, 'Primer first, or skip it?', { kind: 'design', spoken: 'ROS keeps theory at the back. Put a one-screen primer before the first command, or skip it?', options: ['Primer up front', 'Skip the primer'], facts: ['New students ask what a node is.'] })
     await tap()
     const said = ['ROS keeps the theory at the back. Put a one-screen primer before the first command, or skip it?', 'Site is writing the robot course for your summer school. New students get lost at the first command. Explain the basics on one screen first?']
@@ -2061,6 +2073,13 @@ describe('it begins to speak with its first sentence', () => {
       mind = () => 'All done.'
       expect((await say('What is happening on Mac 1?')).text).toBe("I can't reach Mac 1 now.")
     })
+    it('names a computer whose Harness is too old to tell it anything', async () => {
+      reader.old.push('Laptop')
+      mind = () => 'All done.'
+      expect((await say('What is happening on Laptop?')).text).toBe("I can't hear Laptop until its Harness is updated.")
+      reader.away.push('Mac 1')
+      expect((await say('What is happening on Mac 1 and Laptop?')).text).toBe("I can't reach Mac 1 now. I can't hear Laptop until its Harness is updated.")
+    })
     it('does not report an empty week as finished work', async () => {
       mind = () => 'All done.'
       expect((await say('What happened last week?')).text).toBe("I have no record of last week.")
@@ -2223,6 +2242,9 @@ describe('it begins to speak with its first sentence', () => {
     reader.away = ['Mac 1']
     expect((await say('is anything broken?')).text).toBe(`${here} I can't reach Mac 1 now.`)
     reader.away = []
+    reader.old = ['Laptop']
+    expect((await say('is anything broken?')).text).toBe(`${here} I can't hear Laptop until its Harness is updated.`)
+    reader.old = []
     // What came after the page is for the model, with those messages beside the page: their own words to an agent too.
     reader.write(site, 'person', 'Hold the export until Monday.')
     mind = () => '<say>[calm] The model said it.</say>'
@@ -2510,10 +2532,10 @@ describe('a yes that is hummed', () => {
   })
 
   // The lead, 2026-12-29: right after a question of Chief's it is a yes, the first time and the second. "Hmm" and "um" are none.
-  it.each([['Mhmm.', 1], ['Mm-hmm', 1], ['Uh-huh.', 1], ['Uh-uh.', 0]] as const)('"%s" is one too', async (words, option) => {
+  it.each([['Mhmm.', 1], ['Mm-hmm', 1], ['Uh-huh.', 1], ['Ờ.', 1], ['Ờ', 1], ['Uh-uh.', 0]] as const)('"%s" is one too', async (words, option) => {
     const d = open(site, 'Drop the label?', { ...label, yes: 1, no: 0 })
     await tap()
-    expect((await say(words)).text).toMatch(WENT)
+    expect((await say(words)).text).toMatch(/^Ờ/.test(words) ? WENT_VI : WENT)
     expect(decisions.get(d.id)).toMatchObject({ how: 'said', call: option })
   })
 
@@ -2589,19 +2611,19 @@ describe('a yes that is hummed', () => {
   it('takes a hum after no question for no more than that', async () => {
     mind = () => 'Site is live since ten.'
     await say('how is Site')
-    for (const words of ['Mhmm.', 'uh-huh', 'ừm']) {
+    for (const words of ['Mhmm.', 'uh-huh', 'ừm', 'Ờ.']) {
       const ends = devices.ends
       hear(words)
       await devices.until(() => devices.ends > ends)
     }
     // The first of them gives them the twenty seconds anew, and no other does: a full office hums for as long as one listens.
-    expect(devices.missed).toBe(2)
+    expect(devices.missed).toBe(3)
     expect(asked).toHaveLength(1)
     // And "hmm" is thinking, also after a question.
     open(site, 'Drop the label?', label)
     await tap()
     hear('Hmm.')
-    await devices.until(() => devices.missed === 3)
+    await devices.until(() => devices.missed === 4)
     expect(devices.sends).toEqual([])
   })
 })
@@ -3036,7 +3058,7 @@ describe('for whoever watches', () => {
     await settle()
     const step = [...steps.values()].find((one) => one.kind === 'talk')!
     expect(step).toMatchObject({ title: 'Answered: Which one, Site or Docs?', prompt: 'talk', in: asked[0]!.replace(endsWithCode(/(?:)/), ''), from: ['s2'] })
-    expect(JSON.stringify([...steps.values()])).not.toContain(/its code is (\w+)/.exec(asked[0]!)![1])
+    expect(JSON.stringify([...steps.values()])).not.toContain(/with code="(\w+)"/.exec(asked[0]!)![1])
     expect(step.runs!.map((run) => run.out)).toEqual(["<say>I've told Site to go on. </say>", '<say>Which one, Site or Docs?</say>'])
     expect(step.code).toEqual(['they gave an answer or an order: only a tool can carry it out', 'took out "I\'ve told Site to go on.": nothing was sent or done', 'it called no tool, so nothing was done, and it is asked once more'])
   })

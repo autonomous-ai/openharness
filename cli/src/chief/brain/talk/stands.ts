@@ -5,7 +5,7 @@ import { redact } from '../../listen/redact.js'
 import type { Decision } from '../../types.js'
 import type { Exchange } from '../brief.js'
 import { isIdea, isOpen } from '../check.js'
-import { isHum, usualTongue } from '../heard.js'
+import { isHum, lastTongues, type Tongue } from '../heard.js'
 import { BUSY_MS, type Raised } from '../opening.js'
 import type { Waits } from '../picking.js'
 import { isUntold } from '../speech.js'
@@ -16,6 +16,7 @@ const PAST = 50
 
 export interface StandsOn {
   readOn(): Exchange[]
+  lastTongue(device?: string): Tongue
   /** The decision they were just asked, while it still waits. */
   onTable(): Advised | undefined
   /** A talk that is over has no question before them. */
@@ -43,6 +44,8 @@ export interface StandsOn {
 }
 
 export function openStandsOn(talk: Talking): StandsOn {
+  const languages = lastTongues()
+  const lastTongue = (device?: string) => languages.of(device, talk.tongue)
   const readOn = (): Exchange[] => {
     const all: Array<Exchange & { w: string }> = []
     talk.book.news('talk', (line) => { all.push(line as unknown as Exchange & { w: string }) })
@@ -52,8 +55,9 @@ export function openStandsOn(talk: Talking): StandsOn {
     // Dropped at another computer, an order may wait at this one.
     for (const id of all.flatMap(({ unwanted }) => unwanted ?? [])) if (talk.underWay.has(id)) void talk.devices.drop(id).then((isOff) => { if (isOff) talk.forgo(id) }).catch(() => {})
     const lines = all.filter((one) => !one.landed && !one.to && !one.lost && !one.unwanted), news = lines.filter((one) => !one.over)
+    news.forEach(languages.remember)
     talk.past = [...talk.past, ...news].sort((a, b) => (a.t < b.t ? -1 : 1)).slice(-PAST)
-    if (!talk.talking) talk.tongue = usualTongue(talk.past, talk.tongue)
+    if (!talk.talking) talk.tongue = lastTongue(talk.pro?.device)
     const own = lines.filter((one) => !one.again), newest = own.length ? own.reduce((a, b) => (a.w > b.w ? a : b)) : undefined
     const lost = all.reduce((last, one) => (one.lost && one.w > last ? one.w : last), '')
     // It is one talk: what was asked at the other Pro is what their next words here are to.
@@ -155,6 +159,8 @@ export function openStandsOn(talk: Talking): StandsOn {
   const ideaRows = (): Waits[] => talk.decisions.open().filter(isIdea).map(row)
 
   const keep = (exchange: Exchange, heardBySession: boolean): void => {
+    if (exchange.heard && exchange.said && talk.pro?.device) exchange.device ??= talk.pro.device
+    languages.remember(exchange)
     // Of one that was cut off while something of it was on its way, it is there already, and whole by now.
     if (!talk.past.includes(exchange)) talk.past = [...talk.past, exchange].slice(-PAST)
     heed(exchange)
@@ -183,5 +189,5 @@ export function openStandsOn(talk: Talking): StandsOn {
   /** Those of these that still wait, in this order. */
   const openOf = (ids: string[]): Decision[] => { const open = talk.decisions.open(); return ids.flatMap((id) => open.filter((d) => d.id === id)) }
 
-  return { readOn, onTable, forget, breaks, openOf, nextUp, lay, keep, heed, row, waits, ideaRows, nextIdea, toldOf, recent }
+  return { readOn, lastTongue, onTable, forget, breaks, openOf, nextUp, lay, keep, heed, row, waits, ideaRows, nextIdea, toldOf, recent }
 }

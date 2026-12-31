@@ -3,10 +3,10 @@ import { oneLine } from '../brief.js'
 import { isIdea } from '../check.js'
 import { asksAgain, asksElse, asksMore, isNo, letsItBe, plain, shares } from '../heard.js'
 import { mentioned } from '../names.js'
-import { asksWhatSaid, asksWhichOnes, BUSY_MS, busyUntil, isBusy, isWait, opensIt, wantsIt, whenIn, whoseSaid } from '../opening.js'
+import { asksWhatSaid, asksWhichOnes, BUSY_MS, busyUntil, isBusy, isWait, opensIt, setsTime, wantsIt, whenIn, whoseSaid } from '../opening.js'
 import { laterSaid, moreWaits, offSaid, pick, restSaid, topicIn, whatWaits, whichTopicSaid } from '../picking.js'
 import { ownReport } from '../report.js'
-import { READS, wantsRead } from '../readOut.js'
+import { placeChosen, READS, wantsOffered, wantsRead } from '../readOut.js'
 import { answersSaid, nothingSaid, SAID } from '../speech.js'
 import { thenSaid } from '../when.js'
 import type { Decision } from '../../types.js'
@@ -68,7 +68,9 @@ export function openByList(talk: Talking): ByList {
       talk.queue = [...ids.slice(1), ...(picks ? [] : talk.queue.filter((id) => !ids.includes(id)))]
       talk.some = (opens || turn.stands.tells) && ids.length > 1 && ids.length < all.length ? ids.length : undefined
       turn.spoken = true
-      await talk.bring(talk.openOf(ids), SAID.settled[talk.tongue], { answers: turn.id, from: turn.step, ...((opens || isRead) && { heard }) })
+      // "Shop, take the first one." is the first of what Shop asks, and not of the list.
+      const [first] = talk.openOf(ids), isOfTheirs = first !== undefined && placeChosen(heard, first.options.length) !== undefined && mentioned(talk.reader.agents(), heard).some(({ agent }) => agent.id === first.agent)
+      await talk.bring(talk.openOf(ids), SAID.settled[talk.tongue], { answers: turn.id, from: turn.step, ...((opens || isRead || isOfTheirs) && { heard }) })
     })
     // "Yes, read me Shop's question.": code has the words of it, and no model is asked. After "Got a minute?" the others come after that one.
     // Of one they have heard "Tell me about it." asks for more than its words.
@@ -78,6 +80,9 @@ export function openByList(talk: Talking): ByList {
       const came = opens ? talk.openOf(opens) : [], one = [...(asked ? open.filter(({ id }) => id === asked.id) : []), ...came, ...talk.openOf(all.map(({ id }) => id)), ...open].find((d) => !isIdea(d) && isOf(d))
       if (one) return go([one.id, ...came.map(({ id }) => id).filter((id) => id !== one.id)], 'they want to hear the question: it is read out', true)
     }
+    // They ask for just what Chief has offered: the model had offered it once more.
+    const [offered] = opens ? talk.openOf(opens).filter((d) => !isIdea(d)) : []
+    if (offered && wantsOffered(heard, talk.reader.agents(), { of: offered.agent, topic: offered.topic })) return go(talk.openOf(opens!).map(({ id }) => id), 'they ask for just what Chief had offered to tell: it is read out', true)
     // "Not now, later" to the opening is about the talk: what waits stays. With a time of theirs it is about that.
     const hush = opens && (isBusy(heard) || letsItBe(heard)) && !turn.acting && !turn.maybe
     // "What else is waiting?" leaves out what they know of already, and is answered further down.
@@ -130,7 +135,7 @@ export function openByList(talk: Talking): ByList {
     // Said back already, or each of them named: it is done. More at once are said back with how many.
     const { later, until } = got
     if (!rest && !opens && (got.rest || later.length > 3)) return did('they put off many: said back with how many', () => talk.finish(turn, got.rest ? restSaid(later.length, until, talk.now(), talk.tongue) : laterSaid(later, until, all, talk.now(), talk.tongue), { rest: { ids: later, until }, asks: asked?.id }))
-    for (const id of later) talk.decisions.close(id, 'later', { until: talk.iso(until) }, 'they said when')
+    for (const id of later) talk.decisions.close(id, 'later', { until: talk.iso(until), ...(setsTime(heard, talk.now()) && { isSet: true as const }) }, 'they said when')
     talk.queue = talk.queue.filter((id) => !later.includes(id))
     const isOff = asked !== undefined && later.includes(asked.id), said = offSaid(rest || opens ? [] : later, until, all, talk.now(), talk.tongue)
     if (isOff) talk.table = undefined

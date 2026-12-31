@@ -7,11 +7,11 @@ import { redact } from '../listen/redact.js'
 import type { Decision } from '../types.js'
 import { isIdea, isOpen, unsayable } from './check.js'
 import type { Decisions } from './decisions.js'
-import { plain, wrongTongue, type Tongue } from './heard.js'
+import { isOtherPart, plain, wrongTongue, type Tongue } from './heard.js'
 import { prompt } from './prompts.js'
 import { chancesOf, reason, type LookAccess } from './reason.js'
 import { asSaid, IN } from './sound.js'
-import { bareOption } from './speech.js'
+import { bareOption, sentences } from './speech.js'
 
 /** What of a decision is said aloud, and is written anew. */
 export type Said = Pick<Decision, 'spoken' | 'options' | 'why'> & Partial<Pick<Decision, 'because'>>
@@ -71,7 +71,7 @@ export function openInTheirs(decisions: Decisions, { ask, tongue }: { ask: (of: 
   const of = (d: Decision): Decision => {
     if (heard.has(d.id) || isIdea(d) || d.warning || d.isAtKeyboard) return d
     const to = tongue()
-    if (!to || ![d.spoken, d.options.join(' ')].some((words) => wrongTongue(words, to))) return d
+    if (!to || (![d.spoken, d.options.join(' ')].some((words) => wrongTongue(words, to)) && ![...sentences(d.spoken), ...d.options].some((words) => isOtherPart(words, to)))) return d
     const key = [to, ...linesOf(d)].join('\n'), one = all.get(key) ?? { tries: 0, isAsked: false }
     if (one.said) return { ...d, question: one.said.spoken, ...one.said }
     if (isOpen(d) && !one.isAsked && one.tries < TRIES && !over.signal.aborted) {

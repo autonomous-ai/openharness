@@ -33,7 +33,7 @@ export async function aboutOf(reader: Pick<Reader, 'read'>, agent: ChiefAgent | 
   for (let page = 0, before = agent ? agent.last + 1 : 0; agent && !prompt && before > 1 && page < PAGES; page++) {
     const messages = await reader.read(agent.id, { before, limit: PAGE })
     if (!messages.length) break
-    said.unshift(...messages.filter(({ from, update, at }) => from !== 'tool' && from !== 'harness' && !update && !(Date.parse(at) > until)))
+    said.unshift(...messages.filter(({ from, update, at }) => from !== 'harness' && !update && !(Date.parse(at) > until)))
     prompt = said.findLast(({ from }) => from !== 'agent')
     before = messages[0]!.n
   }
@@ -59,7 +59,7 @@ export async function findSeen(reader: Pick<Reader, 'read'>, agent: ChiefAgent, 
       for (const [i, saw] of saws.entries()) {
         const closer = (had: ChiefMessage | undefined): boolean => !had || far(message.at, saw) <= far(had.at, saw)
         if ((words ??= digest(message.text)) === saw.text) { if (closer(same[i])) same[i] = message }
-        else if (saw.text && message.from !== 'tool' && far(message.at, saw) <= NEAR_MS && closer(near[i])) near[i] = message
+        else if (saw.text && far(message.at, saw) <= NEAR_MS && closer(near[i])) near[i] = message
       }
     }
     before = messages[0]!.n

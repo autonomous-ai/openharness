@@ -61,8 +61,8 @@ const headless = (permission: string) => `EXISTS (SELECT 1 FROM json_each(CASE W
   + " AND CASE WHEN r.type = 'object' THEN json_extract(r.value, '$.action') END = 'deny')"
 
 /** Subcommands that serve other clients (an editor, the desktop app, a browser): never stopped from here. */
-const SERVERS = new Set(['serve', 'web', 'acp', 'daemon'])
-const VALUE_FLAGS = new Set(['-s', '--session', '-m', '--model', '--agent', '--prompt', '--port', '--hostname', '--log-level'])
+export const SERVERS = new Set(['serve', 'web', 'acp', 'daemon'])
+export const VALUE_FLAGS = new Set(['-s', '--session', '-m', '--model', '--agent', '--prompt', '--port', '--hostname', '--log-level'])
 
 interface Listed { rows: SqliteRow[]; counts: Tally }
 

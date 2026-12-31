@@ -5,7 +5,8 @@
 import type { Decision } from '../types.js'
 import { plain, saysWhen, type Tongue } from './heard.js'
 import { wantsTime } from './time.js'
-import { asksLater, dateSaid } from './when.js'
+import { clocksIn, dueToday } from './sound.js'
+import { asksLater, dateSaid, timeIn } from './when.js'
 import { led } from './words.js'
 
 const LED = `^${led(['sounds', 'joins', 'calls', 'okays'])}`
@@ -62,14 +63,24 @@ const longSaid = (minutes: number, tongue: Tongue): string => {
   const halves = Math.round(minutes / 30), hours = Math.floor(halves / 2), isHalf = halves % 2 === 1
   return vi ? `${hours} tiếng${isHalf ? ' rưỡi' : ''}` : `${hours}${isHalf ? ' and a half' : ''} hours`
 }
+/** One of that day that was over as it was asked is no time to come: by its clock it would be tomorrow's. */
+const later = (said: string, from: number): number | undefined => { const today = dueToday(said, new Date(from).toISOString(), from), time = today === undefined ? timeIn(`at ${said}`, from) : Date.parse(today); return time !== undefined && time > from ? time : undefined }
 /** The answer to that. The agent's time is only ever the agent's, and Chief's own reminder is said as Chief's. */
-export function deadlineSaid(of: OfDeadline, d: Pick<Decision, 'due' | 'how' | 'until'>, name: string, now: number, tongue: Tongue): string {
+export function deadlineSaid(of: OfDeadline, d: Pick<Decision, 'due' | 'how' | 'until' | 'isSet' | 'facts' | 'saw' | 't'>, name: string, now: number, tongue: Tongue): string {
   const vi = tongue === 'vi', due = d.due === undefined ? undefined : Date.parse(d.due), its = `${name}${/s$/iu.test(name) ? "'" : "'s"}`
-  if (due === undefined) return vi ? `[calm] ${name} chưa cho biết hạn trả lời.` : `[calm] ${name} didn't give a deadline.`
+  if (due === undefined) {
+    // What Chief does not know it never says is not so: its agent had named one, and they heard twice that there was none (2026-12-31).
+    const from = Date.parse(d.saw?.at ?? d.t), times = new Set(d.facts.flatMap((fact) => { const all = clocksIn(fact); return all.length === 1 ? later(all[0]!, from) ?? [] : [] }))
+    if (times.size !== 1) return vi ? `[calm] Chưa thấy ${name} nói hạn trả lời.` : `[calm] I haven't seen a deadline from ${name}.`
+    const named = clockSaid([...times][0]!, now, tongue)
+    return vi ? `[calm] ${name} có nhắc ${named}. Chưa chắc đó là hạn trả lời.` : `[calm] ${name} mentioned ${named}. I'm not sure that's the deadline.`
+  }
   const time = clockSaid(due, now, tongue)
   if (due <= now) return vi ? `[calm] Đã quá hạn ${time} của ${name}.` : `[calm] ${its} ${time} deadline has passed.`
   if (of === 'who') {
     const again = d.how === 'later' && d.until !== undefined && Date.parse(d.until) > now ? clockSaid(Date.parse(d.until), now, tongue) : undefined
+    // The time was Chief's own choice: it says that it was Chief.
+    if (again && !d.isSet) return vi ? `[calm] Chief dời giờ nhắc sang ${again}. Hạn trả lời ${name} vẫn là ${time}.` : `[calm] I moved my reminder to ${again}. ${its} deadline is still ${time}.`
     if (again) return vi ? `[calm] Chỉ giờ nhắc thay đổi. Chief sẽ hỏi lại lúc ${again}. Hạn trả lời ${name} vẫn là ${time}.` : `[calm] Only the reminder changed. I'll ask again at ${again}. ${its} deadline is still ${time}.`
     return vi ? `[calm] Chưa thấy thay đổi gì. Hạn trả lời ${name} vẫn là ${time}.` : `[calm] I don't see a change. ${name} still needs your answer by ${time}.`
   }

@@ -1,4 +1,6 @@
 /** LIVE as voice notes (devices/harness-pro/docs/live-talk.md): what goes to whom, what is spoken when, and which tiles are green. Made-up work only. */
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BLOCKED } from '../../blocked.js'
 import { Book, type Line as Written, none } from '../../shared/book.js'
@@ -1050,6 +1052,15 @@ describe('an agent of another app, which nobody reads', () => {
     // Of the same moment, and another.
     await ended('It closes at six.')
     expect(green()).toEqual([ID])
+  })
+  it('is said and kept with what it lets slip masked, as one that is read is', async () => {
+    await take({ touch: 'talk', to: ID })
+    await take({ heard: { id: 'n1', text: 'Is the pier open?', to: ID } })
+    await ended('Your password is hunter2horse, noted.')
+    await take({ touch: 'next', to: ID })
+    await hears()
+    expect(devices.clips).toHaveLength(1)
+    expect(JSON.stringify([devices.clips, readFileSync(join(dir, 'talk.jsonl'), 'utf8')])).not.toContain('hunter2horse')
   })
   it('that did not get them says what its app says of it, and not to say it again', async () => {
     devices.taking = async () => ({ ok: false, reason: 'Type in Orca for chats.' })

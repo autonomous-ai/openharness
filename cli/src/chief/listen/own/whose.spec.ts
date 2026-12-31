@@ -123,6 +123,43 @@ describe('1. what the engine marks itself', () => {
     expect(whose()).toEqual(['agent'])
   })
 
+  describe('in Codex\'s file, at the start of a turn', () => {
+    const event = (payload: object, at = NOW - HOUR): string => `${JSON.stringify({ timestamp: iso(at), type: 'event_msg', payload })}\n`
+    /** A turn as Codex 0.180 writes it: `user` of one typed in its terminal, null of an editor's, `exec` of `codex exec`, a resumed one too. */
+    const begins = (turn_trigger?: string | null): string => event({ type: 'task_started', turn_id: 't', ...(turn_trigger !== undefined && { turn_attribution: { turn_id: 't', turn_trigger } }) })
+    const prompt = (text: string): string => event({ type: 'item_completed', turn_id: 't', item: { type: 'UserMessage', id: `u${++uuid}`, content: [{ type: 'text', text }] } })
+    const answer = (text: string): string => event({ type: 'item_completed', turn_id: 't', item: { type: 'AgentMessage', id: `m${++uuid}`, content: [{ type: 'Text', text }] } })
+    const ends = event({ type: 'task_complete', turn_id: 't' })
+    const inCodex = (path: string): Conversation => ({ ...talk(path), engine: 'codex' })
+
+    it('is a script\'s for its turn alone, though the person began the conversation', async () => {
+      const { own } = start(agents([inCodex(file('shed',
+        begins('user'), prompt('Paint the shed'), answer('It is red.'), ends,
+        begins('exec'), prompt('Paint the door'), answer('It is blue.'), ends,
+        begins(null), prompt('Paint the gate'), ends, begins('exec'), prompt('Paint the fence'),
+        // That one was stopped, and wrote no end.
+        begins('user'), prompt('Paint the wall'), ends, begins(), prompt('Paint the roof')))]))
+      await own.settled()
+      expect(whose()).toEqual(['person', 'agent', 'other, a program', 'agent', 'person', 'other, a program', 'person', 'person'])
+    })
+
+    it('is nobody\'s by a mark that is not known here', async () => {
+      const { own } = start(agents([inCodex(file('shed', begins('made-up'), prompt('Paint the shed')))]))
+      await own.settled()
+      expect(whose()).toEqual(['other, a program'])
+    })
+
+    it('is a script\'s too where it is read on from within its turn', async () => {
+      const path = file('shed', begins('exec'), answer('Looking.')), source = agents([inCodex(path)])
+      const { own } = start(source)
+      await own.settled()
+      await own.close()
+      appendFileSync(path, prompt('Paint the shed'))
+      await start(source).own.settled()
+      expect(whose()).toEqual(['agent', 'other, a program'])
+    })
+  })
+
   it('is a program\'s in OpenClaw\'s rows, whose person it names too', async () => {
     const app = new Openclaw(work), [session] = app.sessions
     now = APP_NOW
@@ -748,6 +785,20 @@ describe('7. an answer another agent pressed', () => {
     following.mockRestore()
   })
 
+  it('is waited for by whoever is told how its agent stands', async () => {
+    const { path, own } = await asked()
+    appendFileSync(path, answers(NOW - 500))
+    let isRead = false
+    const read = own.stands('agent-a', 'work').then(() => { isRead = true })
+    await until(() => expect(waitingFor(1_000)).toBe(1))
+    expect(isRead).toBe(false)
+    // Nor does what it asks on its screen by then come before the answer.
+    expect(own.add('agent-a', [{ at: new Date(NOW).toISOString(), from: 'agent', text: 'And which wall?' }])).toBe(false)
+    come(1_000)
+    await read
+    expect(whose()).toEqual(['agent', 'person'])
+  })
+
   it('is looked at once, whatever its agent does meanwhile, and told of by one line', async () => {
     const { path, source } = await asked(), next = file('next', says('one', NOW - 300))
     appendFileSync(path, answers(NOW - 500))
@@ -928,6 +979,46 @@ describe('7. an answer another agent pressed', () => {
 function step(text: string, role: 'user' | 'assistant' = 'assistant'): string {
   return `${JSON.stringify({ role, message: { content: [{ type: 'text', text: role === 'user' ? `<timestamp>now</timestamp>\n<user_query>\n${text}\n</user_query>` : text }] } })}\n`
 }
+
+describe('8. a call that was stopped', () => {
+  const STOPPED = 'The user doesn\'t want to take this action right now. STOP what you are doing and wait for the user to tell you how to proceed.'
+  const stopped = (at: number): string => line('user', { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'c1', content: STOPPED, is_error: true }] }, at)
+  const esc = (at: number, agentId = 'agent-a'): unknown => ({ message: { id: `m${++uuid}`, tabId: 'tab-1', text: '', keys: ['Esc'], at, to: [{ machineId: 'computer-1', agentId, name: 'Shed' }] }, statuses: [] })
+  /** As accounts/store.ts has a switch that goes on. */
+  const switching = (more: Record<string, unknown> = {}): void => has('accounts-state.json', { switches: [{ agentId: 'agent-a', engine: 'claude', stop: null, from: 'a1', to: 'a2', by: 'agent', named: true, self: false, mayEnd: 0, step: 'waiting', said: false, creationId: 'c', inputId: 'i', at: NOW - 60_000, now: true, interrupted: true, ...more }] })
+  /** One at work on a command for ten minutes, which is then stopped. */
+  const work = async (): Promise<void> => {
+    const path = file('shed', typed('Paint the shed', NOW - 11 * MINUTE), says('On it.', NOW - 10 * MINUTE), calls('Bash', { command: 'paint' }, NOW - 10 * MINUTE)), { own } = start(agents([talk(path)]))
+    await own.settled()
+    appendFileSync(path, stopped(NOW - 500))
+    await until(() => expect(kept().length + waitingFor(1_000)).toBeGreaterThan(2))
+    come(1_000)
+    come(10_000)
+  }
+
+  it('is another agent\'s doing where its Esc did it', async () => {
+    messages(esc(NOW - 1_000))
+    await work()
+    expect(whose()).toEqual(['person', 'agent', 'other'])
+  })
+  it('is a program\'s where the switch of its account did', async () => {
+    switching()
+    await work()
+    expect(whose()).toEqual(['person', 'agent', 'other, a program'])
+  })
+  it.each([
+    ['nothing else did', () => {}],
+    ['another agent stopped another', () => messages(esc(NOW - 1_000, 'agent-b'))],
+    ['its switch only waits', () => switching({ interrupted: undefined })],
+    ['another\'s was stopped for its switch', () => switching({ agentId: 'agent-b' })],
+    ['what the switches have can\'t be read', () => has('accounts-state.json', '{"swit')],
+  ])('is the person\'s where %s', async (_, set) => {
+    set()
+    await work()
+    expect(whose()).toEqual(['person', 'agent', 'person'])
+    expect(kept().at(-1)!.text).toBe('[stopped it]')
+  })
+})
 
 describe('how much is kept of what is not the person\'s', () => {
   const HEADER = '[m1234567 from Docs · Claude Code · Desk]', LETTER = `${LONG}\n`.repeat(40).trim(), NOTICE = `Context handoff: you are taking over this project from Docs.\n${LETTER}`

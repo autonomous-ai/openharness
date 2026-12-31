@@ -59,7 +59,7 @@ const PRO = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.40', proto:
 /** What a round dial says today (devices/harness-device, cable_client.c send_hello), and what one that shows Chief adds. */
 const DIAL = { t: 'hello', product: 'harness', mac: 'cc:dd', fw: '0.1.64', proto: 3, hw: 'cst9217+axp2101', appFilter: 'v1', questionTier: 'v1', needs: 'v1', clock: 'v1', wake: 'v1', glass: 'v1', needsRows: 'v1' }
 const ROUND = { ...DIAL, chief: 'v5', lines: 'v3' }
-const awake = { pro: true, quiet: false }
+const awake = { pro: true, quiet: false, device: digestOf(PRO.mac) }
 const without = ({ chief: _chief, ...hello }: typeof PRO) => hello
 const says = (transcript: string, fallback = false): Transcription => ({ transcript, fallback })
 const WORDS = 'open it to everyone but not europe yet'
@@ -182,7 +182,7 @@ describe('which boards are told of Chief', () => {
       const kinds = port.sent.map(({ t }) => t)
       expect(kinds.indexOf('chief.ready')).toBeGreaterThan(kinds.indexOf('welcome'))
       expect(start).toHaveBeenCalledOnce()
-      expect(states.at(-1)).toEqual(awake)
+      expect(states.at(-1)).toEqual({ ...awake, device: digestOf(ROUND.mac) })
     })
 
     it('gets the frames a Pro gets: every app, its library, the tabs with their agents, each with its number', async () => {
@@ -1254,6 +1254,17 @@ describe('a note to Chief that is only the room', () => {
     await vi.waitFor(() => expect(all.notes()).toEqual(['']))
     expect(all.logged.join('\n')).not.toContain('customers')
     expect(all.lines.find((line) => 'heard' in line)).toMatchObject({ heard: { text: '', tooMany: true } })
+  })
+
+  // Two seconds of an order came back as no word, twice, and they heard nothing (2026-12-31).
+  it.each([['a sentence with pauses', true], ['one syllable', undefined]] as const)('speech with no word made out of it, Chief asks for again, and one word is let be: %s', async (family, tooMany) => {
+    const all = await streamed({ transcribe: async () => says('') })
+    await all.sound(spoken(family, { rms: 2_400, room: 270 }))
+    all.port.say({ t: 'voice.end', uploadId: 'u1', heard: true })
+    all.say({ type: 'done', text: '' })
+    await vi.waitFor(() => expect(all.notes()).toEqual(['']))
+    const line = all.lines.find((one) => 'heard' in one) as { heard: { tooMany?: true } }
+    expect(line.heard.tooMany).toBe(tooMany)
   })
 
   it('is no letter, not in a pause either; one that somebody said is, and a hum, which Chief knows what to make of', async () => {

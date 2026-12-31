@@ -9,7 +9,8 @@
 import { randomInt, randomUUID } from 'node:crypto'
 import { isSame, moreIn } from '../chief/shared/toldAgain.js'
 import { OUT } from '../chief/standby.js'
-import { MODES, type ChiefClip, type ChiefLine, type ChiefRead, type ChiefRow, type Mode, type VoiceAccess } from '../chief/types.js'
+import { usedUpSaid } from '../chief/usedUp.js'
+import { MODES, type ChiefClip, type ChiefLine, type ChiefRead, type ChiefRow, type Mode, type ProState, type VoiceAccess } from '../chief/types.js'
 import { errorKind } from '../lib/log.js'
 import { Ahead } from './chiefAhead.js'
 import type { ChiefFace } from './chiefFace.js'
@@ -163,7 +164,7 @@ export interface ChiefPort {
 
 export interface ChiefDeskDeps {
   /** The line to Chief's process (services/devicesListener.ts `chiefStream`): open for as long as it is there. */
-  lines: { isOpen(): boolean; pro(state: { pro: boolean; quiet: boolean; isMute?: true }): void; tell(line: ChiefLine): boolean }
+  lines: { isOpen(): boolean; pro(state: ProState): void; tell(line: ChiefLine): boolean }
   /** How loud Chief speaks on each Pro, by a digest of its mac (chiefVolume.ts). */
   volumes: { of(pro: string): number; set(pro: string, level: number): void }
   /** Chief's voice, null when this computer has none: it has said why. */
@@ -177,7 +178,7 @@ export interface ChiefDeskDeps {
   /** Whether Chief may begin one here: they were last at this computer (chief/shared). */
   mayBegin(): boolean
   /** Starts Chief's process: once, with the first Pro, and again after `without`. */
-  start(): { stop(): void }
+  start(alone: boolean): { stop(): void; mode?(alone: boolean): void }
   /** Whether a round dial here shows him. */
   face: ChiefFace
   /** A Pro with Chief said hello. */
@@ -204,7 +205,8 @@ export interface Noted { note: { id: string; text: string; to: string; loud?: nu
 export class ChiefDesk {
   /** The one they touched last is the last, or the one that came last. */
   private readonly pros = new Set<ChiefPro>()
-  private process: { stop(): void } | undefined
+  private process: ReturnType<ChiefDeskDeps['start']> | undefined
+  private alone = false
   /** How many hold Chief's process down (`without`). */
   private down = 0
   private stopped = false
@@ -214,7 +216,7 @@ export class ChiefDesk {
   /** The agents with news for them, whose tiles are green. */
   green: readonly string[] = []
   /** What of Chief is out though its process is there, and since when. */
-  private readonly outs = new Set<'voice' | 'model'>()
+  private readonly outs = new Map<'voice' | 'model', number | undefined>()
   outSince: string | undefined
   /** The Pros in a room that is never quiet to their ears: the last sentence there ended by its words. */
   readonly loud = new Set<string>()
@@ -230,6 +232,9 @@ export class ChiefDesk {
     const voice = await this.deps.voice()
     return voice && this.ahead.over(voice)
   }
+
+  /** They paused: Chief may speak within seconds. */
+  nears(): void { void this.deps.voice().then((voice) => voice?.opens?.()).catch(() => { /* It is asked for as it speaks, and told of then. */ }) }
 
   /** A Pro said hello. */
   connect(port: ChiefPort): ChiefPro {
@@ -251,8 +256,11 @@ export class ChiefDesk {
   }
 
   /** Chief's process is there from now on: a Pro came, or one was here lately. */
-  run(): void {
-    if (!this.down && !this.stopped) this.process ??= this.deps.start()
+  run(alone = false): void {
+    this.alone = alone && !this.pros.size
+    if (this.down || this.stopped) return
+    if (this.process) this.process.mode?.(this.alone)
+    else this.process = this.deps.start(this.alone)
   }
 
   /** Runs [body] with Chief's process stopped, and starts it again where it ran, or a Pro came meanwhile: what it keeps is
@@ -264,11 +272,11 @@ export class ChiefDesk {
     this.down++
     try { return await body() } finally {
       this.down--
-      if (ran || this.pros.size) this.run()
+      if (ran || this.pros.size) this.run(this.alone)
     }
   }
 
-  /** No Pro here for seven days (services/chiefWeek.ts): Chief's process stops, and the next Pro starts it. */
+  /** No Pro on any of the person's computers for seven days (chief/shared/proTime.ts). */
   rest(): void {
     if (this.pros.size) return
     this.process?.stop()
@@ -409,10 +417,10 @@ export class ChiefDesk {
 
   /** Chief's voice or its model is refused, or answers again. Without either it cannot answer them, so it is not there on any
    *  Pro: on 2026-12-29 one looked alive for hours, listened, thought and said nothing. */
-  isOut(what: 'voice' | 'model', is: boolean): void {
+  isOut(what: 'voice' | 'model', is: boolean, until?: number): void {
     // Of the voice nobody can tell a refusal from a service that is away (chiefVoice.ts), and what refuses the sign-in there refuses the model too.
     if (what === 'model') is ? this.deps.face.refused() : this.deps.face.came()
-    if (is) this.outs.add(what)
+    if (is) this.outs.set(what, until)
     else this.outs.delete(what)
     const since = this.outSince
     if ((this.outs.size > 0) === (since !== undefined)) return
@@ -429,12 +437,19 @@ export class ChiefDesk {
     this.changed()
   }
 
+  /** Why it is not there: the day's allowance is used up, until the later of the two, or it is out of reach. */
+  outSaid(tongue: 'en' | 'vi'): string {
+    const untils = [...this.outs.values()].filter((until) => until !== undefined)
+    return untils.length > 0 ? usedUpSaid(tongue, { until: Math.max(...untils) }) : OUT[tongue]
+  }
+
   /** They touched a Pro meanwhile: they wish to know. Whether it is out still, as far as a second tells: Chief's process looks after
    *  its model itself. */
   async looks(): Promise<boolean> {
     this.tell({ seen: true })
     const second = new Promise<void>((done) => { setTimeout(done, LOOK_MS).unref() })
-    await (this.outs.has('model') ? second : Promise.race([this.deps.look(), second]))
+    const voice = this.deps.look()
+    await (this.outs.has('model') ? second : Promise.race([voice, second]))
     return this.outSince !== undefined
   }
 
@@ -456,7 +471,10 @@ export class ChiefDesk {
 
   /** They did something at that Pro. */
   here(pro: ChiefPro): void {
-    if (this.pros.delete(pro)) this.pros.add(pro)
+    if (this.pros.size > 1 && this.pros.delete(pro)) {
+      this.pros.add(pro)
+      this.changed()
+    }
     this.deps.here()
   }
 
@@ -472,7 +490,8 @@ export class ChiefDesk {
     // The record's, never a Pro's. It is the person's, so Chief
     // hears it with no Pro awake here too: asked or ended at another computer meanwhile, it holds here, and its end lifts it here.
     const isMute = !awake.length && this.outSince === undefined && [...this.pros].some((pro) => pro.isOnlyMute)
-    this.deps.lines.pro({ pro: awake.length > 0, quiet: this.deps.quiet.isQuiet(), ...(isMute && { isMute }) })
+    const device = awake.at(-1)?.its
+    this.deps.lines.pro({ pro: awake.length > 0, quiet: this.deps.quiet.isQuiet(), ...(isMute && { isMute }), ...(device && { device }) })
   }
 
   /** Whether Chief is to be quiet changed, here or at another computer. Quiet cuts what any Pro here says, in the middle of a word, and
@@ -709,7 +728,7 @@ export class ChiefPro {
   }
 
   private saysOut(): boolean {
-    const says = this.say({ id: ownId(), text: OUT[this.port.lang() === 'vi' ? 'vi' : 'en'], ends: true }, { isAside: true })
+    const says = this.say({ id: ownId(), text: this.desk.outSaid(this.port.lang() === 'vi' ? 'vi' : 'en'), ends: true }, { isAside: true })
     if (says) this.outSaidAt = performance.now()
     return says
   }
@@ -1215,7 +1234,7 @@ export class ChiefPro {
   /** What a note to Chief says, [ms] after its end, '' when nothing was made out of it. Whatever was being said is over: they
    *  talked. [known]: what `ended` said of it. [unsure]: the words of it that are doubted. [isLate]: it came after `listensOn`.
    *  [loud]: how loud the voice in it was, in dB of full scale. [of]: the talk it was recorded in.
-   *  [tooMany]: the recording was rejected by the speech rate check, so Chief may ask again without seeing the words. [hasSpeech]: as the port's, of all of it. */
+   *  [tooMany]: the recording was rejected by the speech rate check, or no word was made out of its speech, so Chief may ask again without seeing the words. [hasSpeech]: as the port's, of all of it. */
   heard(text: string, ms?: number, known?: string, unsure: string[] = [], isLate = false, loud?: number, of: object | null = this.current, tooMany = false, hasSpeech = true): void {
     // What was told as it ended is acted on by now, and said over again it is nothing new. Chief is told all of any other under the same id, and
     // knows by that what it did already (talk.ts).
@@ -1365,6 +1384,7 @@ export class ChiefPro {
         this.paused = performance.now()
         this.back = this.heldAt = undefined
         this.hasVoice = true
+        this.desk.nears()
         this.listened()
         return
       case 'resume': {

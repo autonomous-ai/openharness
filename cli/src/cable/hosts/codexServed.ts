@@ -29,6 +29,7 @@
  * Asked only for a Codex hook from a caller not yet told, a daemon's session's start, a turn's while it has no client or
  * no tab, and a Codex session the scan finds on no terminal (observed.ts).
  */
+import { resolve } from 'node:path'
 import type { AgentCommandOwnershipSnapshot } from '../../lib/engineBin.js'
 import { commandOf, engineProcessMatch } from '../../lib/processTable.js'
 import { codexServer } from '../../lib/sessionSearch/externals/codex.js'
@@ -43,6 +44,8 @@ import type { Nest } from './types.js'
 /** The Codex TUIs whose folders a lookup reads, at most: past this many, none is told apart, as a bound unread could
  *  hold a second one in the session's folder. */
 export const MAX_CLIENTS = 16
+/** How many folders a command line may name, and of how many words each. */
+const FOLDERS_TOLD_MOST = 4, FOLDER_WORDS_MOST = 8
 
 /** The TUIs' daemon by its own arguments (rust-v0.172.0): `--managed-daemon`, or an app server on a unix socket, which a
  *  TUI's `--remote` reaches as it reaches the daemon. Any other server (`codex mcp-server`, an editor's app server over
@@ -179,6 +182,14 @@ async function nestedPlaces(
   return placed
 }
 
+/** What a command line may name as its session's folder. `ps` quotes nothing: one with spaces ends at any of them. */
+function foldersTold(args: string): string[] {
+  return [...args.matchAll(/\s(?:-C|--cd)[\s=]+/g)].slice(0, FOLDERS_TOLD_MOST).flatMap((flag) => {
+    const words = args.slice(flag.index + flag[0].length).split(' ').slice(0, FOLDER_WORDS_MOST)
+    return words.map((_, n) => words.slice(0, n + 1).join(' '))
+  })
+}
+
 function daemonArgs(args: string): boolean {
   return MANAGED_DAEMON.test(args) || (APP_SERVER.test(args) && UNIX_LISTEN.test(args))
 }
@@ -202,6 +213,13 @@ async function clientsIn(
   // A TUI whose folder could not be read (another user's, an elevated one on Windows) may be a second one in any
   // session's folder: no ask is told then.
   if (candidates.some((pid) => !cwds.has(pid))) return untold()
+  // One that was told its session's folder doesn't go there itself, so it may be in that one as well as in its own: its
+  // prompt stands in the same line, and may say such a word of another program's.
+  const told = new Map<number, Set<string>>()
+  for (const { pid, args } of rows) {
+    const cwd = cwds.get(pid), paths = cwd === undefined ? [] : foldersTold(args)
+    if (paths.length) told.set(pid, new Set(await Promise.all(paths.map((path) => deps.folder(resolve(cwd!, path))))))
+  }
   // Each TUI's terminal once, whatever the asks in its folder: the scan asks for each of its sessions at once.
   const ttys = new Map<number, Promise<{ pid: number; tty: string | undefined | null }>>()
   const ttyOf = (pid: number) =>
@@ -212,7 +230,7 @@ async function clientsIn(
       continue
     }
     const folder = await deps.folder(ask.cwd)
-    const inFolder = candidates.filter((pid) => cwds.get(pid) === folder)
+    const inFolder = candidates.filter((pid) => cwds.get(pid) === folder || told.get(pid)?.has(folder))
     // Windows names no terminal, so nothing tells a TUI from a `codex exec` or Harness's `codex queue` there: every Codex
     // in the folder counts. The session's own TUI is among them, so all in one app is that TUI's app, and one in another
     // app, or whose parents name none, leaves the client unknown.

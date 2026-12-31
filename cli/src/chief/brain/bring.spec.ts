@@ -33,6 +33,30 @@ function desk(said: Record<string, string>): Desk & { made: Decision[] } {
 const seen = (at: Desk, name: string, looks: Answer[]): Seen => ({ agent: at.reader.agent(name)!, name, message: 1, answers: looks })
 
 describe('the words for a decision', () => {
+  it('has its yes and no in the language of what stands behind them, and of two that say the same the fact without the agent\'s "I"', () => {
+    expect(answers(['Yes, sơn lại', 'No, giữ nguyên'], 'The sign is hard to read. Repaint it?')).toEqual(['Có, sơn lại', 'Không, giữ nguyên'])
+    expect(answers(['Yes, call Hương', 'No, wait'], 'The lease is ready. Call now?')).toEqual(['Yes, call Hương', 'No, wait'])
+    const facts = (its: string[]) => wordings({ name: 'shop', answers: [{ ...yes, facts: its }] })[0]!.facts
+    expect(facts(['Who looks for the old list? I asked Docs already.', 'Is it tested? Yes.', 'Who looks for the old list? Docs is asked already.'])).toEqual(['Who looks for the old list? Docs is asked already.', 'Is it tested? Yes.'])
+    expect(facts(['When is it needed? I need it before three.', 'Is it tested? Yes.'])).toEqual(['When is it needed? I need it before three.', 'Is it tested? Yes.'])
+    const order = ['When does the joiner need it? I need it before 14:45, I order then.', 'When does the joiner need it? Before the order.']
+    expect(facts(order)).toEqual(order)
+    expect(answers(['Yes, keep bánh mì', 'No, use phở bò'], 'Change the lunch?')).toEqual(['Yes, keep bánh mì', 'No, use phở bò'])
+    expect(answers(['Yes, gửi', 'No, đợi'], 'Send it?')).toEqual(['Có, gửi', 'Không, đợi'])
+  })
+  it('one that stands on the screen is picked by its words there, whatever language it is asked in', () => {
+    const screen = ['Yes', 'Yes, and don\'t ask again for git push', 'No, and tell Claude what to do differently']
+    const look = { ...yes, topic: 'Đẩy bản mới', question: 'Đẩy bản mới lên nhé?', spoken: 'Bản mới xong rồi. Đẩy lên nhé?', options: screen, pick: 2, yes: 0, no: 2 }
+    expect(wordings({ name: 'shop', answers: [look, { ...look }, { ...look, options: ['Có', 'Có, đừng hỏi lại', 'Không, làm cách khác'] }], screen })[0]).toMatchObject({ options: screen, pick: 2, yes: 0, no: 2 })
+  })
+  it('an "I" in the sentence before does not keep a way from being said', () => {
+    const look = { ...yes, topic: 'The table', question: 'Should it be round, or square?', spoken: 'I have the wood. Make it round?', options: ['Round', 'Square'], yes: 0, no: 1 }
+    expect(wordings({ name: 'table', answers: [look] })[0]!.spoken).toBe('I have the wood. Should it be round, or square?')
+  })
+  it('of looks that are alike it is one in one language', () => {
+    const vi = { ...yes, topic: 'Bảng hiệu', question: 'Sơn lại bảng hiệu nhé?', spoken: 'Bảng hiệu bạc màu rồi. Sơn lại nhé?', options: ['Có, sơn lại', 'Không, giữ nguyên'] }
+    expect(wordings({ name: 'sign', answers: [{ ...vi, options: ['Yes, repaint it', 'No, keep it'] }, vi] })[0]!.options).toEqual(vi.options)
+  })
   it('are those of the look that can be said aloud and that the others are most like', () => {
     const other = { ...yes, question: 'Delete the old one?', options: ['Yes', 'No'], spoken: 'Delete the old checkout?' }
     const long = { ...yes, spoken: `${'The checkout is ready and it works well for everyone who tried it. '.repeat(3)}Live tonight, or after the sale?` }
@@ -40,6 +64,30 @@ describe('the words for a decision', () => {
     expect(first!.spoken).toBe(yes.spoken)
     expect(rest.map((w) => w.spoken)).toContain('Delete the old checkout?')
     for (const w of [first!, ...rest]) expect(unspeakable(w.spoken)).toBeUndefined()
+  })
+
+  // Of three ways that the agent named two were left, or a fourth came that it had not named (2026-12-31).
+  const tent = (options: string[]): Answer => ({ ...yes, question: 'Where does the tent go?', options, spoken: 'The field is planned but for the tent. Where should it go?' })
+  it.each([
+    ['in a list', 'The field is drawn.\n\n1. On the hill\n2. By the lake\n3. Next to the car park\n\nWhich one shall I draw in?'],
+    ['in its question', 'The field is drawn. Does the tent go on the hill, by the lake, or next to the car park?'],
+    ['in dashes, behind what is done', '- Read the map\n- Drew the paths\n\nThe tent has three places:\n- on the hill\n- by the lake\n- next to the car park\n\nWhich one?'],
+  ])('are those of the look that has all the ways the agent names %s, and no other', (_, wrote) => {
+    const three = tent(['On the hill', 'By the lake', 'Next to the car park'])
+    for (const less of [['On the hill', 'By the lake'], ['On the hill', 'By the lake', 'Next to the car park', 'In the barn']]) {
+      expect(wordings({ name: 'field', answers: [tent(less), tent(less), three], wrote })[0]!.options).toEqual(three.options)
+    }
+  })
+  it.each([
+    ['- Fixed the login page\n- Drew the paths\n- Counted the guests\n\nShall I put the tent on the hill, or by the lake?', ['On the hill', 'By the lake'], ['On the hill', 'By the lake', 'After the guests']],
+    ['The plan is drawn but for the tent, shall I put it on the hill or by the lake?', ['On the hill', 'By the lake'], ['On the hill', 'By the lake', 'Draw a new plan']],
+    ['The tent is in the way. I can:\n- archive it\n- delete it\n- delete it with its pictures\nWhich one?', ['Archive it', 'Delete it', 'Delete it with its pictures'], ['Archive it', 'Delete it with its pictures']],
+  ])('and what stands beside the ways is none of them: %s', (wrote, right, other) => {
+    expect(wordings({ name: 'field', answers: [tent(other), tent(right)], wrote })[0]!.options).toEqual(right)
+  })
+  it('are as they were where the agent\'s list is no list of ways', () => {
+    const looks = [['On the hill', 'By the lake'], ['On the hill', 'By the lake', 'In the barn']].map(tent), of = (wrote?: string) => wordings({ name: 'field', answers: looks, wrote })[0]!.options
+    expect(of('- Read the map\n- Drew the paths\n- Counted the guests\n\nThe tent has no place yet. Where should it go?')).toEqual(of())
   })
 
   it('are never missing: a choice nobody could put well is still brought', () => {
@@ -77,6 +125,11 @@ describe('the words for a decision', () => {
     expect(answers(['Yes, tonight', 'No - after the sale'], 'Yes or no matters. Tonight, or after the sale?')).toEqual(['Tonight', 'After the sale'])
     expect(answers(['Yes', 'No'], 'Keep it or not?')).toEqual(['Yes', 'No'])
     expect(answers(['Có, mở', 'Không'], 'Mở tối nay?')).toEqual(['Có, mở', 'Không'])
+    // "Yes," stood before Vietnamese (2026-12-31).
+    expect(answers(['Yes, mở tối nay', 'No, đợi đến thứ Hai'], 'Trang giá xong rồi. Mở tối nay nhé?')).toEqual(['Có, mở tối nay', 'Không, đợi đến thứ Hai'])
+    expect(answers(['Có, tối nay', 'Không, sau đợt giảm giá'], 'Mở tối nay hay đợi hết giảm giá?')).toEqual(['Tối nay', 'Sau đợt giảm giá'])
+    expect(answers(['Yes', 'Yes'], 'Mở tối nay nhé?')).toEqual(['Có', 'Không'])
+    expect(answers(['Yes, send it tonight', 'No, wait'], 'The invoice for Hương is ready. Send it tonight?')).toEqual(['Yes, send it tonight', 'No, wait'])
     expect(answers(['A', 'a', 'B', 'C', 'D', 'E'], 'A or B?')).toEqual(['A', 'B', 'C', 'D'])
   })
 })
@@ -217,7 +270,7 @@ describe('bringing it', () => {
   // "Would you like me to put the menu there?" is of the left here and of the right there. Found by the review.
   it('nor where what was said to one of them, or by it, before it asked is not the very same', async () => {
     const all = `The demo needs a currency. ${both}`
-    const said = (n: number, from: 'agent' | 'person' | 'tool', text: string) => ({ n, at: new Date(NOW + n).toISOString(), from, text })
+    const said = (n: number, from: 'agent' | 'person' | 'harness', text: string) => ({ n, at: new Date(NOW + n).toISOString(), from, text })
     const two = (one: ReturnType<typeof said>[], other: ReturnType<typeof said>[]) => {
       const agents = desk({ shop: all, site: all }), messages = new Map([['shop', one], ['site', other]])
       return { ...agents, reader: { ...agents.reader, read: async (id: string, { before = Infinity, after = 0, limit = 50 } = {}) => messages.get(id)!.filter((m) => m.n < before && m.n > after).slice(-limit) } }
@@ -226,12 +279,12 @@ describe('bringing it', () => {
       const n = 4, d = at.decisions.add({ ...money, agent: 'shop', message: n, why: 'x', facts: [] } as unknown as NewDecision)
       return (await join({ ...seen(at as never, 'site', [money]), message: n }, d, at as never)).decision !== undefined
     }
-    const told = [said(1, 'person', 'Get the demo ready'), said(2, 'tool', 'Bash: ls'), said(3, 'agent', 'It has two pages.'), said(4, 'agent', all)]
-    expect(await it_(two(told, told.map((m) => (m.from === 'tool' ? { ...m, text: 'Bash: pwd' } : m))))).toBe(true)
+    const told = [said(1, 'person', 'Get the demo ready'), said(2, 'harness', 'A limit was reached'), said(3, 'agent', 'It has two pages.'), said(4, 'agent', all)]
+    expect(await it_(two(told, told))).toBe(true)
     expect(await it_(two(told, told.map((m) => (m.n === 3 ? { ...m, text: 'It has one page.' } : m))))).toBe(false)
     expect(await it_(two(told, told.map((m) => (m.n === 1 ? { ...m, text: 'Get the shop ready' } : m))))).toBe(false)
     // Notes of its app are none of what was said.
-    expect(await it_(two(told, told.map((m) => (m.n === 2 ? { ...m, from: 'harness' as never, text: 'Resumed' } : m))))).toBe(true)
+    expect(await it_(two(told, told.map((m) => (m.n === 2 ? { ...m, text: 'Resumed' } : m))))).toBe(true)
     // Nor where what differs is not in the words that are kept: the middle of a long one, and what a picture shows.
     for (const n of [1, 3, 4]) expect([n, await it_(two(told, told.map((m) => (m.n === n ? { ...m, cut: true as const } : m))))]).toEqual([n, false])
     for (const what of ['[Image #1]', '[a picture]', '[Pasted text #2 +40 lines]']) {

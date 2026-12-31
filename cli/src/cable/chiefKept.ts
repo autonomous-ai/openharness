@@ -6,13 +6,13 @@
 import { createHash } from 'node:crypto'
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync } from 'node:fs'
 import { join } from 'node:path'
+import { inPlaceOf } from '../chief/standby.js'
 import type { VoiceAccess } from '../chief/types.js'
 import { errorKind } from '../lib/log.js'
 import { atomicWriteFile } from '../lib/secureState.js'
 import { CLIP_MAX_BYTES } from './chiefSpeech.js'
 
-/** Its own time is when a Pro with Chief greeted here last: where that is lately, Chief starts by itself (services/devices.ts, and
- *  harnessd/services.ts `goesOn`). */
+/** The time of the last local greeting, used once on upgrade to the account clock (services/devicesChief.ts). */
 export const CHIEF_VOICE_FOLDER = 'chief-voice'
 /** Behind the sign-in the server chooses the voice, and may choose another before this Harness knows of it. */
 const FRESH_MS = 7 * 86_400_000
@@ -21,6 +21,8 @@ export interface KeptVoiceDeps {
   folder: string
   /** The voice service, null when this computer has none: it has said why. */
   voice(): Promise<VoiceAccess | null>
+  /** The way to it is opened, for words that may follow within seconds. */
+  opens?(): Promise<void>
   /** Which voice that is, to its last setting: another has sounds of its own. */
   voiceId(): Promise<string>
   /** Those sentences, first in the language they have, each exactly as it is said. */
@@ -36,10 +38,11 @@ export class KeptVoice {
   constructor(private readonly deps: KeptVoiceDeps) {}
 
   /** The service is not even asked for a sentence that is kept. [its]: an agent's own voice, of which nothing is kept. */
-  readonly voice: VoiceAccess = { speak: (text, signal, its) => this.speak(text, signal, its) }
+  readonly voice: VoiceAccess = { opens: async () => this.deps.opens?.(), speak: (text, signal, its) => this.speak(text, signal, its) }
 
   private async *speak(text: string, signal: AbortSignal, its?: string): AsyncGenerator<Buffer> {
-    const kept = its === undefined ? soundOf(this.file(text, await this.deps.voiceId())) : undefined
+    const voiceId = await this.deps.voiceId(), other = inPlaceOf(text)
+    const kept = its === undefined ? soundOf(this.file(text, voiceId)) ?? (other && soundOf(this.file(other, voiceId))) : undefined
     if (kept) return yield kept
     const voice = await this.deps.voice()
     if (!voice) throw Object.assign(new Error('this computer has no voice for Chief'), { code: 'NO_VOICE' })

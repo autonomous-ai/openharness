@@ -137,7 +137,30 @@ it('and nothing where the agent did not tell it, or the question can be taken ba
 })
 it('in another tongue than its agent wrote a look has to bear it out as well', async () => {
   const out = '{"from": "anyone can read it", "comes": "Lúc đó ai cũng đọc được."}'
-  const sure = await comes(out, { tongue: 'vi' })
+  const sure = await comes(out, { question: 'Đăng bản hướng dẫn nhé?', tongue: 'vi' })
   expect([sure.d.comes?.said, sure.looks]).toEqual(['Lúc đó ai cũng đọc được.', [expect.stringMatching(/anyone can read it[^]*The sentence: "Lúc đó ai cũng đọc được\."$/)]])
-  expect((await comes(out, { tongue: 'vi', borne: 1 })).d).not.toHaveProperty('comes')
+  expect((await comes(out, { question: 'Đăng bản hướng dẫn nhé?', tongue: 'vi', borne: 1 })).d).not.toHaveProperty('comes')
+})
+
+it('says it anew in the language of what they can choose, whatever they wrote last', async () => {
+  const sign = reader.add('Sign'), asked: string[] = []
+  const d = decisions.add({ kind: 'design', agent: sign.id, message: reader.write(sign, 'agent', 'Bảng hiệu bạc màu rồi. Em sơn lại nhé?').n, question: 'Sơn lại bảng hiệu nhé?', options: ['Có, sơn lại', 'Không, giữ nguyên'], facts: [], spoken: 'Bảng hiệu bạc màu rồi. Em sơn lại nhé?', pick: 0, why: 'Bảng hiệu khó đọc.' })
+  const better = openBetter({ reader, decisions, trace, log: () => {}, signal: stop.signal, ask: { ...never, say: async (text: string) => { asked.push(text); return { text: '{"spoken": "Bảng hiệu bạc màu rồi. Sơn lại nhé?", "yes": 0, "no": 1}', ms: 1 } } } as unknown as Asking })
+  better.begin(d, undefined, { tongue: 'en' })
+  await better.done()
+  expect(asked[0]).toContain('Vietnamese')
+  expect(asked[0]).not.toContain('English')
+  expect(decisions.get(d.id)!.spoken).toBe('Bảng hiệu bạc màu rồi. Sơn lại nhé?')
+})
+it('and names in other words than theirs, or what a program has on its screen, change no language', async () => {
+  const asked: string[] = [], shop = reader.add('Shop')
+  const better = openBetter({ reader, decisions, trace, log: () => {}, signal: stop.signal, ask: { ...never, say: async (text: string) => { asked.push(text); return { text: '', ms: 1 } } } as unknown as Asking })
+  const has = { kind: 'design' as const, agent: shop.id, facts: [], pick: 0, why: '' }
+  better.begin(decisions.add({ ...has, message: reader.write(shop, 'agent', 'Which shop?').n, question: 'Which shop?', options: ['Trần Hưng Đạo', 'Lê Lợi'], spoken: 'The new shop needs a street. Which one?' }), undefined, { tongue: 'en' })
+  better.begin(decisions.add({ ...has, message: reader.write(shop, 'agent', 'Dùng gói lưu trữ nào?').n, question: 'Dùng gói lưu trữ nào?', options: ['Open Drive', 'Kho riêng'], spoken: 'Ảnh sắp đầy chỗ rồi. Dùng gói nào?' }), undefined, { tongue: 'en' })
+  better.begin(decisions.add({ ...has, message: reader.write(shop, 'agent', 'Which lunch?').n, question: 'Which lunch?', options: ['Phở bò', 'Bún chả'], spoken: 'The kitchen needs a lunch. Which one?' }), undefined, { tongue: 'en' })
+  const message = reader.write(shop, 'agent', 'Push?', { state: 'asking', question: { id: 'q1', text: 'Push the new page now?', options: ['Yes, push it', 'No, wait'] } }).n
+  better.begin(decisions.add({ ...has, message, question: 'Push the new page now?', options: ['Yes, push it', 'No, wait'], spoken: 'Trang mới xong rồi. Đưa lên nhé?', isShown: true }), undefined, { tongue: 'vi' })
+  await better.done()
+  expect(asked).toEqual([])
 })

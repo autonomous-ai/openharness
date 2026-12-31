@@ -6,18 +6,21 @@
  * the server's 502 behind the sign-in.
  */
 import type { VoiceAccess } from '../chief/types.js'
+import { VoiceFailed } from '../chief/voiceFailed.js'
 import { errorKind } from '../lib/log.js'
 
 const TRY_MS = [5_000, 10_000, 20_000, 30_000]
 const TRY_WAIT_MS = 10_000
+/** At a touch, where the day is used up. */
+const TOUCH_MS = 60_000
 /** A few letters of the day's speech. */
 const PLAIN = 'Okay.'
 
 export interface VoiceWatchDeps {
   /** The voice service, null when this computer has none: it has said why. */
   voice(): Promise<VoiceAccess | null>
-  /** It is out, or back. */
-  changed(isOut: boolean): void
+  /** It is out, or back. [until]: used up for the day, and new then. */
+  changed(isOut: boolean, until?: number): void
   /** A Pro is there to speak on. */
   wanted(): boolean
   log(line: string): void
@@ -25,6 +28,12 @@ export interface VoiceWatchDeps {
 
 export class VoiceWatch {
   private outAt: number | undefined
+  private last: VoiceAccess | null = null
+  /** The day's allowance is used up until then: nothing is asked for, but at a touch, as it may be raised meanwhile. */
+  private until = 0
+  private lookedAt = -Infinity
+  /** What it is tried by. A used-up day still has room for one word where a sentence is refused, so then it is what was refused. */
+  private trial = PLAIN
   private tries = 0
   private next: NodeJS.Timeout | undefined
   private looking: Promise<void> | undefined
@@ -36,10 +45,15 @@ export class VoiceWatch {
   async access(): Promise<VoiceAccess | null> {
     const voice = await this.deps.voice()
     if (!voice) this.goes('none on this computer')
+    this.last = voice
     return voice && { speak: (text, signal, its) => this.speak(voice, text, signal, its) }
   }
 
+  /** The way to it is opened as it was asked last, as something may be said within seconds. Whether there is a voice is not looked into: nobody waits for one yet, and a talk does not end for that. */
+  async opens(): Promise<void> { if (this.outAt === undefined) await this.last?.opens?.() }
+
   private async *speak(voice: VoiceAccess, text: string, signal: AbortSignal, its?: string): AsyncGenerator<Buffer> {
+    if (Date.now() < this.until) throw new VoiceFailed('used up for today', 'USED_UP', this.until)
     let hasBegun = false
     try {
       for await (const part of voice.speak(text, signal, its)) {
@@ -50,7 +64,7 @@ export class VoiceWatch {
     } catch (error) {
       // Cut off by them: that says nothing of the voice. One that stops in the middle is ended with an error of ours.
       if (signal.aborted && (signal.reason as Error | undefined)?.name === 'AbortError') throw error
-      const speaks = this.speaks().then((does) => {
+      const speaks = this.isUsedUp(error, text) ? Promise.resolve(this.goes(errorKind(error))) : this.speaks().then((does) => {
         if (!does) this.goes(errorKind(error))
         return does
       })
@@ -60,43 +74,64 @@ export class VoiceWatch {
     yield* voice.speak(text, signal, its)
   }
 
-  /** Whether one plain word is spoken now. */
+  /** Whether one plain word is spoken now, or what was refused as the day was used up. */
   private async speaks(): Promise<boolean> {
     try {
       const voice = await this.deps.voice()
       if (!voice) return false
-      for await (const _ of voice.speak(PLAIN, AbortSignal.timeout(TRY_WAIT_MS))) { /* It speaks. */ }
+      for await (const _ of voice.speak(this.trial, AbortSignal.timeout(TRY_WAIT_MS))) { /* It speaks. */ }
       return true
-    } catch {
+    } catch (error) {
+      this.isUsedUp(error, this.trial)
       return false
     }
   }
 
-  private goes(why: string): void {
-    if (this.outAt !== undefined || this.isStopped) return
+  private isUsedUp(error: unknown, text: string): boolean {
+    const until = (error instanceof VoiceFailed && error.until) || 0
+    // A try that did not reach it says nothing of the day.
+    if (!until && Date.now() < this.until) return true
+    const isNews = this.outAt !== undefined && until !== this.until
+    this.until = until
+    this.trial = until ? text : PLAIN
+    // Out for another reason than before: that is told, and tried as that asks for.
+    if (isNews) {
+      this.deps.changed(true, until || undefined)
+      if (!this.looking) this.wait()
+    }
+    return until > 0
+  }
+
+  private goes(why: string): false {
+    if (this.outAt !== undefined || this.isStopped) return false
     this.outAt = performance.now()
     this.tries = 0
     this.deps.log(`[chief] voice out · ${why}`)
-    this.deps.changed(true)
+    this.deps.changed(true, this.until || undefined)
     this.wait()
+    return false
   }
 
   private comes(): void {
     if (this.outAt === undefined) return
     this.deps.log(`[chief] voice back · out for ${Math.round((performance.now() - this.outAt) / 1_000)}s`)
     this.outAt = undefined
+    this.until = 0
+    this.trial = PLAIN
     clearTimeout(this.next)
     this.deps.changed(false)
   }
 
   private wait(): void {
     clearTimeout(this.next)
-    if (!this.isStopped) this.next = setTimeout(() => void this.look(), TRY_MS[Math.min(this.tries++, TRY_MS.length - 1)]).unref()
+    if (!this.isStopped) this.next = setTimeout(() => void this.look(), Math.max(this.until - Date.now(), TRY_MS[Math.min(this.tries++, TRY_MS.length - 1)]!)).unref()
   }
 
   /** Tries it now, where it is out: with no Pro there it waits for one. Resolves once that is known, never rejects. */
   async look(): Promise<void> {
-    if (this.outAt === undefined || !this.deps.wanted()) return
+    const now = Date.now()
+    if (this.outAt === undefined || (now < this.until && now - this.lookedAt < TOUCH_MS) || !this.deps.wanted()) return
+    this.lookedAt = now
     clearTimeout(this.next)
     await (this.looking ??= this.speaks().then((does) => does ? this.comes() : this.wait()).finally(() => { this.looking = undefined }))
   }

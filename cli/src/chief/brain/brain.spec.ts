@@ -516,7 +516,9 @@ describe('whether the model answers us', () => {
   })
 
   it('says it in the language they talk to Chief in, whatever the room said beside the Pro last, and feels it once', async () => {
-    for (const [n, heard] of ['how is Site', 'and Docs', 'okay, open it', 'ừ cái thang đó để mai lấy nhé'].entries()) new Book(at).write('talk', { t: new Date(START - (10 - n) * 60_000).toISOString(), heard, said: 'Sure.' })
+    for (const [n, heard] of ['how is Site', 'and Docs', 'okay, open it', 'ừ cái thang đó để mai lấy nhé'].entries()) {
+      new Book(at).write('talk', { t: new Date(START - (10 - n) * 60_000).toISOString(), heard, said: n === 3 ? '' : 'Sure.' })
+    }
     await again('0.1.6')
     await again('0.1.6-dev.ccc')
     expect(says()).toEqual(['The new version is on. Ready when you are.'])
