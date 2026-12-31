@@ -68,6 +68,7 @@ const SLACK_BYTES = 1024 * 1024
 const OTHERS_BYTES = KEPT_BYTES / 2
 /** More agents than run on one computer. */
 export const ROWS_MOST = 1_000
+/** What stands for leave to run a command, which is answered on its computer: the command goes no further. */
 export const LEAVE = 'It waits for leave to run a command.'
 /** The agents whose words are kept of one other computer: past it those silent longest go, as they do by their age. */
 export const FILES_MOST = 2_000

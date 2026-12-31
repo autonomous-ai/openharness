@@ -11,8 +11,6 @@ import { redact } from './redact.js'
 
 /** The most one message is: past it, its start and its end. */
 export const MESSAGE_MAX = 8_000
-/** What stands for leave to run a command, which is answered on its computer: the command goes no further. */
-export const LEAVE = 'It waits for leave to run a command.'
 const START = 5_000
 const END = MESSAGE_MAX - START
 const GAP = '\n…\n'

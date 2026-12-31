@@ -22,7 +22,7 @@ import { openTalk, type Talk } from './talk.js'
 import type { Overheard } from './toWhom.js'
 import type { Heard, Reading } from './reads.js'
 import { coded, FakeDevices, FakeReader, folder, obeys, readsHalf, readsSent, takenIn } from './testing/fakes.js'
-import { LEAVE } from '../listen/history.js'
+import { LEAVE } from '../shared/words.js'
 import { lostSaid, stillSaid, MOST_LETTERS } from './speech.js'
 import { warningOf, warningSaid } from './talk/warning.js'
 

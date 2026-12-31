@@ -15,7 +15,7 @@ import { engineName, header, type DeliveryStatus, type Message } from '../../../
 import { rowIn, type AgentRow } from '../../shared/words.js'
 import type { ChiefState, Log } from '../../types.js'
 import { accountsIn, type AccountThere } from '../accounts.js'
-import { keptText, LEAVE, questionIn } from '../history.js'
+import { keptText, questionIn } from '../history.js'
 import { isFileName } from '../kept.js'
 import type { Roster } from '../roster.js'
 import type { Added, Conversation, Own, Stands } from './own.js'

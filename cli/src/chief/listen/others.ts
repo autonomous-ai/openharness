@@ -67,8 +67,8 @@ export function openOthers({ folder, log, tookBack, moved }: {
     machines: () => peers.map((peer) => ({ id: peer.id, name: peer.name, reachable: reachable(peer), isOld: peer.isOld })),
     accounts: () => peers.filter(({ isOld }) => !isOld).map(({ name, accounts }) => ({ machine: name, accounts: accounts ?? [] })),
     runs(id) {
-      const peer = peers.find((one) => one.rows.some((row) => row.id === id))
-      return peer && reachable(peer) ? peer.rows.find((row) => row.id === id)?.background?.count ?? 0 : null
+      const peer = peers.find((one) => byMachine.get(one.id)?.get(id))
+      return peer && reachable(peer) ? byMachine.get(peer.id)!.runs(id) : null
     },
     line: refresh,
     follow(tell) { followers.add(tell); return () => { followers.delete(tell) } },
