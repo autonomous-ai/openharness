@@ -547,6 +547,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   const isFarOff = (turn: Answering): boolean => turn.isSpeechless === true && isFromRoom(turn.loud)
   /** They who talk with Chief are heard however softly: by its name or an agent's, by one word, or by what steers it. */
   const isMeant_ = (heard: string, whole?: string): boolean => callsChief(heard, whole) || steers(heard) || mentioned(talk.reader.agents(), heard).some(({ score }) => score >= NAMED)
+  /** It names an agent of theirs, and no thing that is called the same ("the kettle is still hot"), or steers Chief. */
+  const namesTheirs = ({ heard }: Answering): boolean => steers(heard) || mentioned(talk.reader.agents(), heard).some(({ score, heard: name }) => score >= NAMED && !namesAThing(heard, name) && (name.includes(' ') || !new RegExp(`(?:^| )(?:the|a|an|my|your|our) ${plain(name)}(?= |$)`, 'u').test(plain(heard))))
   /** So it is with a tap that sent it, after a touch, and as the answer to what Chief has asked. */
   const isTheirsAnyway = (turn: Answering): boolean => talk.talking?.isSent === true || turn.isNamed === true || turn.isAfterTouch === true || turn.isAfterStop === true || /^(?:\S+ )?chief$/.test(plain(turn.heard)) || isMeant_(turn.heard, turn.whole)
     || (hasAsked(turn.before, turn.stands) && (turn.acting === true || yesOrNoIn(turn.heard) !== undefined))
@@ -839,6 +841,14 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       turn.code.push('they call Chief by its name: it is for Chief, whatever the model says')
       turn.forRoom = turn.isDoubt = turn.isCall = turn.mayBeCall = undefined
       turn.isMine = true
+      doubtsWhose(true)
+      return true
+    }
+    // "Shall I ask bakery to draft a caption?" had silence for its words alone, in a talk with nobody else heard (2026-12-31).
+    if (sure < 0 && voice > FAR && !isMany && !room.hasOthers() && saidHere().length > 0 && !isToAnother && !isToThem && !callsSomebody(turn.heard, talk.reader.agents()) && namesTheirs(turn)) {
+      turn.code.push(`its words alone speak against it (${odds.toFixed(1)}), and in a talk with nobody else heard it names an agent of theirs or steers Chief: it is for Chief, and what it would send is asked first`)
+      turn.isToChief = true
+      turn.vague = turn.forRoom = turn.isDoubt = undefined
       doubtsWhose(true)
       return true
     }
@@ -1216,6 +1226,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       await failed(turn, error)
       await leavesNobody(turn, its)
     } finally {
+      await turn.saying
       turn.early?.drop()
       // Never asked, as they went on or nothing was answered: that is with what never got there. Of all of them at once, and not over what they were asked instead.
       if (turn.also) {
@@ -1819,6 +1830,11 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     line(line) {
       if (talk.closed) return
       if ('speaking' in line || 'heard' in line || 'over' in line) pause.over()
+      // What they said has ended the turn before it by then, or was nothing.
+      if ('heard' in line || 'over' in line || ('speaking' in line && !line.speaking)) {
+        talk.hasBegun = false
+        queueMicrotask(() => talk.isThrough?.())
+      }
       if ('heard' in line) {
         speechless = line.heard.speechless && line.heard
         if (voicesHere.of !== talk.talking) voicesHere = { of: talk.talking, louds: [] }
@@ -1909,6 +1925,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         // Most likely the room's: it holds no microphone open, and is thought about once it is over, if it is.
         const isTheirs = isTouched || talk.talking?.isStopped || talk.talking?.isSent || yesOrNoIn(heard) !== undefined || isMeant_(heard, whole) || (isSaidAgain(heard) && isWordForWord(heard, passed?.heard ?? ''))
         if (line.perhaps.speechless && isFromRoom(line.perhaps.loud) && !isTheirs) return void (line.perhaps.late && talk.devices.room(line.perhaps.id))
+        talk.hasBegun = true
         talk.guessAt(line.perhaps.id, whole, { ...(all !== whole && { whole: all }), ...(line.perhaps.loud !== undefined && { loud: line.perhaps.loud }), ...(line.perhaps.late && { isLate: true }) })
       } else if ('aside' in line) {
         if (!talk.isOut()) pause.aside(line.aside)

@@ -96,6 +96,10 @@ export interface Answering extends Turn {
   isUnheard?: true
   /** It is said that their words are on their way, and what came of them is to follow. */
   outlasts?: true
+  /** When the clip that ended before its orders were through was heard: the microphone is open since. */
+  opened?: Promise<number>
+  /** What came of its orders waits until they are through, and is said or kept then: the turn is not over before. */
+  saying?: Promise<void>
   /** They had heard that it goes, could speak, and went on to something else: where it does not get there they are told. */
   isLeftGoing?: true
   /** They call off what they had said in [was], before it went. [waiting]: whom that was for. */
@@ -456,6 +460,10 @@ export interface State {
   closed: boolean
   /** From their first word on, looks give way. */
   speaking?: { release: () => void; late: NodeJS.Timeout }
+  /** Told as they are through, or had said nothing: what came of an order waits for that (says.ts). */
+  isThrough?: (() => void) | undefined
+  /** They paused in what they say, and it was no lamp, no other Chief and nobody far off. */
+  hasBegun?: boolean
   moments: number
   greeted: number
   /** Words of theirs that were held, and never reached their agent: by the row they wait in now, or an id of their own. */

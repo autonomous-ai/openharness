@@ -171,7 +171,7 @@ describe('T4c an order that is still being judged as the time is up', () => {
     hear('tell Docs to use the pictures')
     await wait(150)
     expect(devices.sends).toEqual([])
-    goes(); await answered(); await settle()
+    goes(); await answered(); await devices.until(() => /Docs/.test(clips()))
     expect([devices.sends.length, clips()]).toEqual([1, expect.stringMatching(/Docs/)])
     expect(clips()).not.toMatch(/didn't send/)
   })
@@ -180,10 +180,8 @@ describe('T4c an order that is still being judged as the time is up', () => {
     const goes = judges('lamps')
     mind = async (text) => { if (!text.includes('They said')) return '-'; await Promise.all([tells('Docs', 'Use the pictures.'), tells('Site', 'Use the lamps.')]); return 'Sent.' }
     hear('tell Docs to use the pictures and tell Site to use the lamps')
-    await wait(150); goes(); await answered(); await settle()
+    await wait(150); goes(); await answered(); await devices.until(() => /Docs/.test(clips()) && /Site/.test(clips()))
     expect(devices.sends).toHaveLength(2)
-    expect(clips()).toMatch(/Docs/)
-    expect(clips()).toMatch(/Site/)
   })
   it('and what code knows of that agent is not said in its place', async () => {
     reader.write(docs, 'person', 'Write the page'); reader.write(docs, 'agent', 'The page is half done.')

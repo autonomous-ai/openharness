@@ -313,12 +313,13 @@ describe('in a talk', () => {
     odds = 3
     expect(await say('yes, Site')).toBe('Open it, sent to Site.')
   })
-  it('asks of what takes back what went whom it was for, and stops nobody for the room', async () => {
+  it('asks of what takes back what went whom it was for, and stops nobody unasked', async () => {
     odds = -6
     await theirs('how is Site')
     await puts()
     expect(await theirs('yes, open it')).toBe('Open it, sent to Site.')
-    expect(await say('cancel that')).toBe('')
+    // It steers Chief in a talk with nobody else heard: words alone make no silence of it.
+    expect(await say('cancel that')).toBe('Stop Site?')
     expect(overheard.at(-1)!.heard).toBe('cancel that')
     expect(devices.sends).toHaveLength(1)
   })
