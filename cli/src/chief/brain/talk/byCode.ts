@@ -2167,8 +2167,9 @@ export function openByCode(talk: Talking): ByCode {
     const { heard, asked, stands } = turn, [came] = talk.openOf(stands.opens ?? [])
     if (talk.isQuiet()) return undefined
     if (came) {
-      if (isUntold(came) || came.warning || !(isYes(heard) || wantsIt(heard) || wantsRead(heard, talk.reader.agents(), true))) return undefined
-      return { text: talk.asPut(came, heard) }
+      const isRead = wantsRead(heard, talk.reader.agents(), true) !== undefined
+      if (isUntold(came) || came.warning || !(isYes(heard) || wantsIt(heard) || isRead)) return undefined
+      return { text: talk.asPut(came, heard, isRead) }
     }
     const of = ofItselfIn(turn, heard, asked), text = toldIn(turn.whole ?? heard)?.says() ?? (saysOfItself(of, turn, asked) && !(of === 'hearsMe' && asked) ? itselfSaid(of) : undefined)
     return text === undefined ? undefined : { text }
