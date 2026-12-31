@@ -906,7 +906,7 @@ export function onlyAnswers(words: string, asks: string): boolean {
   return (BEGINS.has(first) || WANTS.test(`${rest} `) || /^(?:the|that|this|cái)$/u.test(first) || (content(first).length > 0 && of(first)) || AT_TIME.test(rest))
     && rest.replace(new RegExp(TIME, 'gu'), ' ').split(' ').every((word) => BEGINS.has(word) || /^\d+$/.test(word) || of(word))
 }
-const WITH_LIMIT = has('only|but|except|without|unless|until|first|instead|after|before|once|if|when|chỉ|trừ|nhưng|ngoại trừ|cho đến khi|đến khi|sau khi|trước khi|thay vì|nếu|khi')
+export const WITH_LIMIT = has('only|but|except|without|unless|until|first|instead|after|before|once|if|when|chỉ|trừ|nhưng|ngoại trừ|cho đến khi|đến khi|sau khi|trước khi|thay vì|nếu|khi')
 /** What is done with a thing. */
 const DOES_WITH = new Set([...BEGINS].filter((word) => !/^(?:but|if|when|once|until|unless|after|with|without|for|instead|rather|either|neither|both|all|none|half|except|yes|no|never|not|only|just|always|nhưng|nếu|khi|sau|trước|cho|cả|ừ|vâng|dạ|được|không|chỉ|đừng|cứ|thôi)$/u.test(word)))
 export function answersIt(words: string, d: Pick<Decision, 'question' | 'spoken' | 'options' | 'topic' | 'facts' | 'yes' | 'no'>): boolean | undefined {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { BLOCKED } from '../blocked.js'
-import { aloud, type Behind, behindSaid, canceledSaid, countSaid, isAnswerAlone, leaveSaid, MOST_LETTERS, nothingSaid, outcomeSaid, questionsIn, sayable, takesYes, viewSaid, whySaid, withoutAnswer, saysWaits, waitsSaid, waitsYet, passesOn } from './speech.js'
+import { answerSaid, aloud, type Behind, behindSaid, canceledSaid, countSaid, isAnswerAlone, leaveSaid, MOST_LETTERS, nothingSaid, outcomeSaid, questionsIn, sayable, takesYes, viewSaid, whySaid, withoutAnswer, saysWaits, waitsSaid, waitsYet, passesOn } from './speech.js'
 
 it('a yes answers a question that asks one thing, and none that asks what, which or how', () => {
   for (const question of ['For the US only?', 'Drop the label?', 'Shall I ask Site?', 'Hardware team adds it, yes?', 'Do you know what it costs?', 'Hỏi Docs nhé?', 'Bỏ nhãn đúng không?', 'Cần gì nữa không?', 'Mở cho mọi người, trừ châu Âu, chứ?']) expect(takesYes(question), question).toBe(true)
@@ -53,6 +53,24 @@ describe('what an agent took is said by code alone', () => {
   it('names who got an order, which may have gone to the wrong one', () => {
     expect(outcomeSaid([{ who: 'Site', ok: true }], 'en')).toBe('Sent to Site!')
     expect(outcomeSaid(['A', 'B', 'C', 'D', 'E'].map((who) => ({ who, ok: true })), 'en')).toBe('Sent to A, B and 3 others!')
+  })
+})
+
+describe('an answer that went is said by its first words', () => {
+  it.each([
+    ['Navy', 'Navy, sent to Site.'], ['navy.', 'Navy, sent to Site.'], ['Yes, delete the old photos', 'Delete the old photos, sent to Site.'], ['Not yet', undefined],
+    ['Navy – it matches the logo of the shop', 'Navy, sent to Site.'], ['Navy on the front and grey on the back of it', 'Navy on the front, sent to Site.'],
+    ['Print the poster on the big printer in the hall tomorrow', 'Print the poster, sent to Site.'],
+    ['Publish all of the pages tonight but not the prices', undefined], ['Publish it without the prices', 'Publish it without the prices, sent to Site.'],
+    ['Yes', undefined], ['No.', undefined], ['Which one is cheaper?', undefined], ['', undefined],
+    // Said by Chief these would be of itself, or point at nothing.
+    ["I'll add the key tonight", undefined], ['We take the blue one', undefined], ['My own draft', undefined], ["Let's use topics", undefined], ['Here it is', undefined], ['Wait', undefined], ['Hold on', undefined], ['That one', undefined], ['Dùng màu xanh', undefined],
+    ['Open it', 'Open it, sent to Site.'], ['Only for the US', 'Only for the US, sent to Site.'], ['Use my photo', undefined], ['Send it now', undefined], ['Not now', undefined], ['Not blue', 'Not blue, sent to Site.'], ['But not on a Friday', undefined], ['"For the US only?" yes', undefined],
+  ])('"%s": %s', (went, said) => { expect(answerSaid(went, ['Site'], 'en')).toBe(said) })
+  it('to each of them, in Vietnamese too', () => {
+    expect(answerSaid('Navy', ['Site', 'Docs', 'Site'], 'en')).toBe('Navy, sent to Site and Docs.')
+    expect(answerSaid('Màu xanh', ['Site'], 'vi')).toBe('Màu xanh, gửi cho Site rồi.')
+    for (const went of ['Để anh làm', 'Tôi tự viết', 'Approve as proposed']) expect(answerSaid(went, ['Site'], 'vi'), went).toBeUndefined()
   })
 })
 
