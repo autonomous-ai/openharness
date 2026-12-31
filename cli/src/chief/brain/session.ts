@@ -14,8 +14,10 @@ import { readdirSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import type { EngineStatus } from '../engine.js'
+import { accountHome } from '../../lib/accountHome.js'
 import { errorKind } from '../../lib/log.js'
 import { atomicWriteFile, secureStateDirectory } from '../../lib/secureState.js'
+import { shellSingleQuote } from '../../lib/shellQuote.js'
 import { spawnTied } from '../../lib/tied.js'
 import { windowsProgram, type Program } from '../../lib/windows/program.js'
 import { KEY_HELPER_TTL_MS } from '../model.js'
@@ -163,6 +165,8 @@ function environment({ model, tools, thinks = 0 }: SessionOptions, home: string)
     // Its tools are on this computer: never through the person's proxy.
     NO_PROXY: direct, no_proxy: direct,
     CLAUDE_CONFIG_DIR: home,
+    // It keeps logs of its tools where the computer keeps caches, by the home (macOS) or these: a line of a talk may stand in them.
+    ...(process.platform === 'win32' ? { LOCALAPPDATA: home } : { HOME: home, XDG_CACHE_HOME: join(home, '.cache') }),
     ANTHROPIC_BASE_URL: model.baseUrl,
     ...(model.pass && { ANTHROPIC_CUSTOM_HEADERS: `${PASS}: ${model.pass}` }),
     ANTHROPIC_MODEL: model.model,
@@ -197,13 +201,15 @@ function launch(options: SessionOptions, home: string): Program | null {
   const file = options.engine ? options.engine.file() : process.env.HARNESSD_TEST_CHIEF_CLAUDE
   if (!file) return null
   const env = environment(options, home)
+  // The key is found from the person's home, which Claude Code is not given. Windows' own account names it there.
+  const helper = process.platform === 'win32' ? options.model.keyHelper : `HOME=${shellSingleQuote(accountHome())} ${options.model.keyHelper}`
   const prompt = join(home, 'system.md')
   secureStateDirectory(home)
   atomicWriteFile(prompt, options.system, 'cache')
   const args = [
     // Nothing of a talk is kept on the disk by Claude Code: no session is ever taken up again.
     '--bare', '-p', '--no-session-persistence', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
-    '--setting-sources', '', '--settings', JSON.stringify({ apiKeyHelper: options.model.keyHelper }),
+    '--setting-sources', '', '--settings', JSON.stringify({ apiKeyHelper: helper }),
     '--tools', '', '--disable-slash-commands', '--no-chrome', '--permission-mode', 'dontAsk',
     '--strict-mcp-config', '--allowedTools', 'mcp__chief',
     // The token is named here and lives in the environment: any account of this computer can list a process's arguments.
@@ -213,9 +219,11 @@ function launch(options: SessionOptions, home: string): Program | null {
   return process.platform === 'win32' ? { env, ...windowsProgram(file, args, { environment: env }) } : { file, args, env }
 }
 
-/** Its past conversations, which Claude Code writes in its folder: a week of them. */
+/** Its past conversations and its tools' logs, which Claude Code writes in its folder: a week of them. */
 function forgetOld(home: string): void {
-  const root = join(home, 'projects')
+  for (const root of ['projects', join('Library', 'Caches'), '.cache', 'claude-cli-nodejs']) forgetIn(join(home, root))
+}
+function forgetIn(root: string): void {
   try {
     for (const entry of readdirSync(root, { recursive: true, withFileTypes: true })) {
       const file = join(entry.parentPath, entry.name)

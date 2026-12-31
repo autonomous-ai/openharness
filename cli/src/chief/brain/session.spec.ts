@@ -1,5 +1,6 @@
+import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type Calls, openSession, SessionFailed, type Session, type SessionOptions } from './session.js'
@@ -55,6 +56,27 @@ describe.skipIf(process.platform === 'win32')('a session', () => {
     expect((await session.ask('say mine')).text).toBe('mine')
     expect(readFileSync(theirs, 'utf8')).toBe('broken')
     expect(nearby).not.toHaveBeenCalled()
+  })
+
+  it('has a home of its own, so it leaves nothing in theirs, and only the key\'s helper is told of theirs', async () => {
+    const theirs = join(dir, "the person's home")
+    vi.stubEnv('HOME', theirs)
+    vi.stubEnv('XDG_CACHE_HOME', join(theirs, 'cache'))
+    open()
+    const own = join(dir, 'claude', 'talk')
+    expect((await session.ask('env HOME')).text).toBe(own)
+    expect((await session.ask('env XDG_CACHE_HOME')).text).toBe(join(own, '.cache'))
+    const args = JSON.parse((await session.ask('args')).text) as string[], { apiKeyHelper } = JSON.parse(args[args.indexOf('--settings') + 1]!) as { apiKeyHelper: string }
+    expect(apiKeyHelper).toMatch(/ print-key$/)
+    expect(execFileSync('/bin/sh', ['-c', apiKeyHelper.replace('print-key', 'env')], { encoding: 'utf8' })).toMatch(new RegExp(`^HOME=${theirs}$`, 'm'))
+  })
+
+  it('takes its program\'s old logs away after a week', async () => {
+    const own = join(dir, 'claude', 'talk'), old = join(own, 'Library', 'Caches', 'a', 'old.txt'), now = join(own, 'Library', 'Caches', 'now.txt')
+    for (const file of [old, now]) { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, 'a line') }
+    utimesSync(old, new Date(0), new Date(0))
+    open()
+    expect([existsSync(old), existsSync(now)]).toEqual([false, true])
   })
 
   it('keeps the old conversation through the talk and takes the new file between talks', async () => {
@@ -206,7 +228,7 @@ describe.skipIf(process.platform === 'win32')('a session', () => {
     expect(after('--setting-sources')).toBe('')
     expect(after('--tools')).toBe('')
     expect(after('--allowedTools')).toBe('mcp__chief')
-    expect(JSON.parse(after('--settings'))).toEqual({ apiKeyHelper: 'print-key' })
+    expect(JSON.parse(after('--settings'))).toEqual({ apiKeyHelper: expect.stringMatching(/^HOME='.+' print-key$/) })
     expect(after('--model')).toBe('qwen/qwen4')
     expect(readFileSync(after('--system-prompt-file'), 'utf8')).toBe('You are Chief.')
   })
