@@ -1716,10 +1716,10 @@ describe('Chief at the devices', () => {
     expect(await taken).toBe(NOT_NOW)
   })
 
-  it.each(['en', 'vi'] as const)('makes every sentence of Chief\'s own list, in the language of the Pro: %s', async (lang) => {
+  it.each(['en', 'vi'] as const)('makes every sentence of Chief\'s own list, those in the language of the Pro first, as they may speak the other: %s', async (lang) => {
     const asked: string[] = []
     begin({ lang, standby: undefined, voice: async () => ({ async *speak(text) { asked.push(text); yield Buffer.alloc(320) } }) })
-    const all = STANDBY[lang]
+    const all = [...STANDBY[lang], ...STANDBY[lang === 'vi' ? 'en' : 'vi']]
     await eventually(() => expect(logs).toContain(`[chief] kept sentences · ${all.length} of ${all.length}`))
     // The one for a voice that is away first.
     expect([asked, asked[0]]).toEqual([all, OUT[lang]])

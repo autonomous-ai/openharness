@@ -205,6 +205,101 @@ describe('between Talk and the model', () => {
       expect([asks, logged]).toEqual([[], []])
     })
 
+    describe('where that one is slow', () => {
+      const STREAM = { 'content-type': 'text/event-stream' }, whole = (text: string): string => BEGINS + TEXT + says(`<say>${text}</say>`) + ENDS
+      let soon: Door, stops: number, late: Array<(text: string) => void>
+      const ask = async (): Promise<string> => (await fetch(`${soon.url}/v1/messages`, { method: 'POST', headers: { [PASS]: soon.pass }, body: JSON.stringify(asked) })).text()
+      beforeEach(async () => {
+        stops = 0; late = []
+        const at = (server: Server): string => `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+        soon = await openDoor({ baseUrl: at(model), instead: { baseUrl: at(ours), model: 'our own' }, isPlain: () => false, log: (line) => logged.push(line), now: () => time, lateMs: 5_000, besideMs: 100 })
+        answers = (_, response) => { response.writeHead(200, STREAM); response.write(BEGINS); response.once('close', () => { stops++ }); late.push((text) => response.end(TEXT + says(`<say>${text}</say>`) + ENDS)) }
+      })
+      afterEach(() => soon.close())
+
+      it('ours is asked beside it, what comes first is given on whole, and the other is stopped', async () => {
+        expect(await ask()).toBe('ours')
+        expect([asks.length, got.length]).toEqual([1, 1])
+        await expect.poll(() => stops).toBe(1)
+        expect(logged).toEqual([expect.stringContaining('no word in 100 ms')])
+        // It was slow and not away: the next turn is its own again.
+        answers = (_, response) => { response.writeHead(200, STREAM).end(whole('The lamp is on.')) }
+        expect(await ask()).toBe(whole('The lamp is on.'))
+        expect(asks).toHaveLength(1)
+      })
+
+      it('that one is left alone for a minute once it had not a word twice in a row', async () => {
+        for (let n = 0; n < 2; n++) expect(await ask()).toBe('ours')
+        expect(await ask()).toBe('ours')
+        expect([asks.length, got.length]).toEqual([3, 2])
+        time += 60_000
+        answers = (_, response) => { response.writeHead(200, STREAM).end(whole('The lamp is on.')) }
+        expect(await ask()).toBe(whole('The lamp is on.'))
+      })
+
+      it('but not where it answered in between', async () => {
+        const slow = answers
+        for (let n = 0; n < 2; n++) {
+          answers = slow
+          expect(await ask()).toBe('ours')
+          answers = (_, response) => { response.writeHead(200, STREAM).end(whole('The lamp is on.')) }
+          expect(await ask()).toBe(whole('The lamp is on.'))
+        }
+      })
+
+      it('nor where it has begun to write when ours is sooner', async () => {
+        ours.removeAllListeners('request')
+        ours.on('request', (request, response) => { request.resume(); asks.push('asked'); void expect.poll(() => begun).toBe(asks.length).then(() => setTimeout(() => response.writeHead(200).end('ours'), 50)) })
+        let begun = 0
+        answers = (_, response) => { response.writeHead(200, STREAM); response.write(BEGINS); void expect.poll(() => asks.length).toBe(got.length).then(() => { response.write(TEXT + says('<say>The')); begun++ }) }
+        for (let n = 0; n < 3; n++) expect(await ask()).toBe('ours')
+        expect(got).toHaveLength(3)
+      })
+
+      it('that one still answers where it comes first', async () => {
+        const [handler] = ours.listeners('request') as Array<(...all: unknown[]) => void>
+        ours.removeAllListeners('request')
+        ours.on('request', (request, response) => { response.once('close', () => { stops++ }); request.resume(); asks.push('asked') })
+        const said = ask()
+        await expect.poll(() => asks.length).toBe(1)
+        late[0]!('The lamp is on.')
+        expect(await said).toBe(whole('The lamp is on.'))
+        await expect.poll(() => stops).toBe(2)
+        ours.removeAllListeners('request').on('request', handler!)
+        expect(logged).toEqual([])
+      })
+
+      it('nobody else is asked once its first word is there', async () => {
+        answers = (_, response) => { response.writeHead(200, STREAM); response.write(BEGINS + TEXT + says('<say>The lamp')); setTimeout(() => response.end(says(' is on.</say>') + ENDS), 250) }
+        expect(await ask()).toBe(BEGINS + TEXT + says('<say>The lamp') + says(' is on.</say>') + ENDS)
+        expect(asks).toEqual([])
+      })
+
+      it.each([['refuses', 503], ['breaks off', 0]])('and where ours %s, that one is still waited for', async (_, status) => {
+        ours.removeAllListeners('request')
+        ours.on('request', (request, response) => { request.resume(); asks.push('asked'); if (status) response.writeHead(status).end(); else response.destroy() })
+        const said = ask()
+        await expect.poll(() => asks.length).toBe(1)
+        await new Promise((done) => setTimeout(done, 50))
+        late[0]!('The lamp is on.')
+        expect(await said).toBe(whole('The lamp is on.'))
+      })
+
+      it('and where that one fails behind it, ours goes on, and is asked once', async () => {
+        const went: Array<() => void> = []
+        ours.removeAllListeners('request')
+        ours.on('request', (request, response) => { request.resume(); asks.push('asked'); went.push(() => response.writeHead(200).end('ours')) })
+        let breaks = (): void => {}
+        answers = (_, response) => { response.writeHead(200, STREAM); response.write(BEGINS); breaks = () => response.destroy() }
+        const said = ask()
+        await expect.poll(() => asks.length).toBe(1)
+        breaks()
+        await expect.poll(() => logged.length).toBe(1)
+        went[0]!()
+        expect([await said, asks.length]).toEqual(['ours', 1])
+      })
+    })
+
     it('tells at once that it writes, though the sentence is not whole yet', async () => {
       let ends = (): void => {}
       const all = BEGINS + TEXT + says('<say>The lamp') + says(' is on.</say>') + ENDS

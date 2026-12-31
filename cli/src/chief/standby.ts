@@ -1,6 +1,6 @@
 /**
  * What Chief says most, and what it must be able to say while the voice service or the model is away. The devices make each of these
- * once, while the voice works, for the voice and the language they have, and keep the sound on this computer. The one place for them:
+ * once, while the voice works, for the voice they have and in both languages, and keep the sound on this computer. The one place for them:
  * the brain says these very texts (speech.ts), and this file loads nothing.
  *
  * None of them is an answer to what Chief asks, nor settles anything: another Chief may stand in the same office, with its microphone open.

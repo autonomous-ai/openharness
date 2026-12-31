@@ -52,6 +52,17 @@ const put = async (d: Decision): Promise<void> => { const from = devices.clips.l
 /** It ends with no question of Chief's behind it. */
 const isDone = (said: string): boolean => !/\?/.test(said)
 
+it('whether a question answers what stands before them is read at their pause, once, before code does anything', async () => {
+  await put(asks())
+  const before = asked.length
+  talk.line({ perhaps: { id: 'v9', text: 'Do you hear me?' } })
+  await devices.until(() => asked.length > before)
+  talk.line({ heard: { id: 'v9', text: 'Do you hear me?', ms: 300 } })
+  const from = devices.clips.length
+  await devices.until(() => devices.clips.length > from)
+  expect(asked.slice(before).map(({ heard }) => heard)).toEqual(['Do you hear me?'])
+})
+
 describe('a yes goes once, at the first', () => {
   /** Between each of them, and before the first, a question of theirs or none. */
   const WAYS = Array.from({ length: 6 }, (_, n) => [n + 1, [0, 1, 2, 3].map((from) => YES.slice(0, n + 1).flatMap((yes, i) => ((i + from) % 2 ? [yes] : [ASKS[(i + from) % 3]!, yes])))] as const)

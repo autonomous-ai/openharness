@@ -75,6 +75,12 @@ const asksFor = (text: string, what: string): boolean => {
 export type How = News['how'] | 'waits' | 'not yet' | 'at it' | 'unclear' | 'unread' | 'silent' | 'nothing'
 export interface Part { agent: string; ask: string; at: number; how: How; what?: string }
 
+/** What they ask the state of, where it is no agent of theirs: whoever is called that is asked for by name (plain.ts). */
+export function asksOfWork(heard: string, agents: ChiefAgent[]): string | undefined {
+  const what = asksWhether(heard)
+  return what !== undefined && mentioned(agents, what).some((one) => one.score >= NAMED) ? undefined : what
+}
+
 export interface AskedFor { /** How it stands with [what], agent by agent. None: they asked nobody for it. */ parts(what: string, turn: { signal: AbortSignal; tongue: Tongue }): Promise<Part[]> }
 
 export function openAskedFor({ reader, waits, reason, log, trace, now }: { reader: Reader; waits: () => Decision[]; reason?: Reason; log: Log; trace?: Trace; now: () => number }): AskedFor {
@@ -121,8 +127,6 @@ export function openAskedFor({ reader, waits, reason, log, trace, now }: { reade
 
   return {
     async parts(what, turn) {
-      // Whoever is called that is asked for by name (plain.ts).
-      if (mentioned(reader.agents(), what).some((one) => one.score >= NAMED)) return []
       return await Promise.all((await asks(what)).map(async (one) => ({ agent: one.agent.id, ask: firstLine(one.message.text), at: Date.parse(one.message.at), ...await stands(one, what, turn) })))
     },
   }
