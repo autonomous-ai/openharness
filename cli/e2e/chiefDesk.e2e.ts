@@ -64,6 +64,8 @@ describe.skipIf(!REAL_CLAUDE)('Somebody at work', () => {
     const since = world.pro.heard.length
     await world.daemon.desk()
     await asks(site, 'The labels are printed. Should I stick them on tonight?', { ...BETA, question: 'Stick the labels on tonight?', spoken: 'The labels are printed. Stick them on tonight?', facts: ['The labels are printed'] })
+    // They had just answered that agent: what it asks waits until they are at something else.
+    await world.elsewhere()
     await works(0, holds('people talk near the Pro'), 120_000)
     expect(world.why()).toContain('people talk near the Pro: it waits until they are through')
     expect(world.pro.heard).toHaveLength(since)
