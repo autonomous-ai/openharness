@@ -567,6 +567,8 @@ export function openSays(talk: Talking): Says {
     // They asked about an agent, and hear of it: what came of their order to it is no news any more, though its sentence is not there yet.
     const told = text.includes('?') ? gone : [...gone, ...took?.told ?? [], ...namedIn(talk.reader.agents(), text).flatMap((agent) => talk.reports.ended(agent.id) ?? []).filter(talk.isNews)]
     if (!text.includes('?')) told.push(...forget(turn, text))
+    // What an agent answered is told where it is said, and not where its name is.
+    told.push(...talk.owedNow().filter(({ agent, news }) => { const own = content(news.what), said = new Set(content(text)); return namedIn(talk.reader.agents(), text).some(({ id }) => id === agent) && own.length > 0 && own.filter((word) => said.has(word)).length * 2 > own.length }).map(({ id }) => id))
     told.push(...talk.reports.rows().filter(({ id }) => told.includes(id)).map(({ agent, since }) => finishOf(agent, since)))
     talk.keep({ ...exchange(turn, behind(text)), ms: talk.now() - turn.since, ...(view && { view: true }), ...(busy && { busy: talk.iso(busy) }), ...(after !== undefined && { hush: true }), ...(told.length && { told }), stands: its }, heardBySession)
     // It was for Chief, and there is nothing to say to it: they are listened to anew.
