@@ -630,6 +630,10 @@ export function clauses(words: string): string[] {
 export const isLedByAnswer = (words: string): boolean => afterYes(words) !== words && !/^\s*(?:no|không) (?=\S)/iu.test(words)
 /** What comes after a yes or a no: "tell Porch to wait" of "yes, tell Porch to wait". */
 export const afterYes = (words: string): string => words.replace(/^\s*(?:(?:yes|yeah|yep|yup|sure|ok(?:ay)?|no|nope|nah|có|không|ừ|vâng|dạ|được|rồi)(?:\s*[,.!…–-]+\s*|\s+))+(?=\S)/iu, '')
+/** "Có bản sao không?" asks, and its "có" is no yes. "Có, sao không?" is one, and so may "có sao không" be, "có nhưng chưa" and "có em à". */
+const HAS_IT = /^\s*có\s+(?!(?:chứ|rồi|nhé|nha|sao|nhưng|mà|thì)(?!\p{L}))[^,.;:!?…–]*[^\s,.;:!?…–]\s+(?:(?:không|chưa)(?:\s+(?:ạ|vậy|thế|em|anh|chị)){0,2}\s*[.?]*|(?:à|hả)(?:\s+(?:em|anh|chị))?\s*\?+)\s*$/iu
+const BUT_NOT = /(?:^| )(?:nhưng|mà|thì|còn) (?:không|chưa)(?= |$)/u
+export const asksIfAny = (words: string): boolean => HAS_IT.test(words.normalize('NFC')) && !BUT_NOT.test(plain(words))
 /** Somebody is to be told something, and not the one that asks ("it", "them"): that is no answer to it. */
 const TELLS_ONE = /^(?:(?:can|could|would|will) you |go |let s |i want you to |i need you to |please |just )*(?:tell|ask|remind|message|notify|bảo|nhắn|nói với|nói cho|kêu|nhờ|nhắc|báo|yêu cầu|dặn) (?!(?:it|him|her|them|this|that|these|those|me|us|you|nó|họ|tụi nó|bọn nó|tôi|anh|em|chị|mình)(?= |$))(?<who>\S+(?: \S+)?)/u
 /** Behind a yes or a no comes something that is no answer to who asks: an order for another than [who], or that they do not know. "Yes, tell

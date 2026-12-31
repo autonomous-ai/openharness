@@ -2,12 +2,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Book } from '../shared/book.js'
 import { openDecisions, type Decisions } from './decisions.js'
-import { openDelivery } from './deliver.js'
+import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
-let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, dir: string
+let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, dir: string
 let voices: number, mind: () => string | Promise<string>, odds: number | undefined
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 const say = async (text: string): Promise<string> => {
@@ -24,7 +24,7 @@ beforeEach(async () => {
   const book = new Book(dir), notes = await openNotes({ book, log: () => {} })
   decisions = await openDecisions({ book: new Book(dir), reader, model: 'm', log: () => {} })
   talk = openTalk({
-    book, reader, decisions, notes, devices, log: () => {}, whom: async () => odds, delivery: openDelivery({ reader, decisions, devices }),
+    book, reader, decisions, notes, devices, log: () => {}, whom: async () => odds, delivery: delivery = openDelivery({ reader, decisions, devices }),
     session: { ask: async (asked: string) => { const text = (await mind()).replaceAll('<offer to=', `<offer code="${/\b[0-9a-f]{8}\b(?!.*\b[0-9a-f]{8}\b)/su.exec(asked)?.[0]}" to=`); return { text, tokens: 1, run: { out: text, ms: 1 } } }, close: async () => {} },
   })
   decisions.follow(() => talk.changed())
@@ -108,4 +108,25 @@ describe('in doubt they are asked, as before, and nothing goes', () => {
     expect(await say(words)).not.toMatch(/I'm asking|Đang hỏi/)
     expect(went().filter(([, text]) => text === words)).toEqual([])
   })
+})
+describe('"có … không?" is how Vietnamese asks, and its "có" is no yes', () => {
+  const ASKS = ['Có giấy dự phòng không?', 'Có cuộn nào rộng hơn không?', 'Có ai xem qua chưa?', 'Có loại nào dày hơn không vậy em?', 'Có bản sao của cuốn sổ chưa?', 'Có mùi sơn không ạ?', 'có vết nứt nào không', 'Có tốn thêm giấy à?', 'Có hai lớp hả?', 'có kịp trước thứ sáu không']
+  const YES = ['Có, không cần đổi.', 'Có, sao không?', 'Có chứ, sao lại không?', 'Có, dán đi.', 'Có. Mai dán chưa?', 'Có rồi.', 'Có nhé.', 'Có, còn lớp thứ hai thì chưa.', 'Có em à.', 'Có chứ sao không']
+  /** The model would send this, and what they said lets nobody go on. */
+  const sends = async (message: string): Promise<string> => {
+    odds = 2; await waits('Dán giấy mới nhé?'); let why = ''
+    mind = async () => { const given = await delivery.tell(talk.turn(), { agents: ['Docs'], isById: undefined, message, words: talk.turn()!.heard }); why = given.ok ? 'sent' : given.why; return '<say></say>' }
+    return (await say(`Docs ơi ${message.replace(/^có[\s,.]*/iu, '').replace(/[.?!]+$/u, '')} mấy giờ rồi?`), why)
+  }
+  it.each(ASKS)('"%s" is asked of the agent at once, and its question stays open', async (words) => {
+    odds = 2; const id = await waits('Dán giấy mới nhé?'); mind = () => `<say>Chưa ai nói chuyện đó.</say><offer to="Docs">${words.replace('?', '')}?</offer>`
+    expect(await say(words)).toMatch(/Đang hỏi Docs\.$/)
+    expect([went(), decisions.get(id)!.how]).toEqual([[[reader.agents()[0]!.id, words.replace(' em?', '?')]], undefined])
+  })
+  it.each(ASKS)('and no yes that they did not say: "%s"', async (words) => { expect(await sends(words)).not.toContain('says yes, and they did not') })
+  it.each(YES)('"%s" stays a yes: it is asked of nobody', async (words) => {
+    odds = 2; await waits('Dán giấy mới nhé?'); mind = () => `<say>Chưa ai nói chuyện đó.</say><offer to="Docs">${words}</offer>`
+    expect(await say(words)).not.toContain('Đang hỏi')
+  })
+  it.each(YES)('and one that they did not say goes to nobody: "%s"', async (words) => { expect(await sends(words)).toContain('says yes, and they did not'); expect(went()).toEqual([]) })
 })

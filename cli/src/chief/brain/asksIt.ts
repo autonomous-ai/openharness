@@ -4,7 +4,7 @@
  * theirs to say, and of what cannot be taken back nothing goes without their yes. In doubt they are asked, as ever.
  */
 import type { ChiefAgent } from '../types.js'
-import { asksView, beginsNo, content, isOrder, isQuestion, isShaky, isYesOrNo, ordersIt, plain, wishesForWork, type Tongue } from './heard.js'
+import { asksIfAny, asksView, beginsNo, content, isOrder, isQuestion, isShaky, isYesOrNo, ordersIt, plain, wishesForWork, type Tongue } from './heard.js'
 import { lastingOf } from './lasting.js'
 import { leadsWithYes } from './opening.js'
 import { mentioned, NAMED } from './names.js'
@@ -15,7 +15,7 @@ const PLAINLY = /^(?:(?:and|so|but|then|well|chief|hey) )*(?:what|which|when|whe
 const WISHES = new RegExp(`(?:^| )(?:${[
   'please', 'can', 'could', 'would', 'will', 'should', 'shall', 'may', 'might', 'must', 'wouldn t', 'couldn t', 'shouldn t', 'can t', 'won t', 'able to', 'going to', 'gonna', 'finally', 'better', 'rather', 'instead', 'let s', 'have to', 'need to',
   '(?:okay|ok|fine|alright|all right|allowed|safe|possible|time) (?:if|to|for|that)', 'why (?:not|don t|doesn t|isn t|aren t)', 'how about', 'what about', 'what if', '(?:do|does|did) (?:we|i) (?:want|need|have)',
-  'giúp', 'giùm', 'dùm', 'hộ', 'nhờ', 'làm ơn', 'nên', 'hay là', 'hay thôi', 'thử', 'luôn', 'đi', 'nhé', 'nha', 'được', 'chịu', 'sao (?:\\p{L}+ ){0,2}không', 'thì sao nếu', 'khỏi', 'thôi', 'đừng', 'khoan',
+  'giúp', 'giùm', 'dùm', 'hộ', 'nhờ', 'làm ơn', 'nên', 'hay là', 'hay thôi', 'thử', 'luôn', 'đi', 'nhé', 'nha', 'được', 'chịu', '(?<!bản )sao (?:\\p{L}+ ){0,2}không', 'thì sao nếu', 'khỏi', 'thôi', 'đừng', 'khoan',
 ].join('|')})(?= |$)`, 'u')
 /** Said of what "would be in the report", none of these wants it done. */
 const WOULD_BE = /^(?:what|which|how (?:long|much|many|often|big)|where|when|who) (?:\p{L}+ ){0,2}(?:would|will|can|could) (?:\p{L}+ ){0,2}(?:be|take|cost|look|happen|change|get|see|have|need)(?= |$)/u
@@ -38,7 +38,7 @@ export const ASKED_MS = 10 * 60_000
 export function asksOfWork(words: string, agents: string[], all: ChiefAgent[], { unsure, isOfIts, isModels = false }: { unsure?: string[]; isOfIts: boolean; isModels?: boolean }): boolean {
   const said = plain(words), named = mentioned(all, words).filter(({ score }) => score >= NAMED).map((one) => one.agent.id)
   // "How long does it take? Start it tonight.", "yes, but how long?": there is more in it than the question.
-  const isOne = !/[.?!;:…,–—][\s"”»]*\S/u.test(words.trim()) && !leadsWithYes(words) && !beginsNo(words) && !isYesOrNo(words.split(' ')[0]!)
+  const isOne = !/[.?!;:…,–—][\s"”»]*\S/u.test(words.trim()) && (asksIfAny(words) || (!leadsWithYes(words) && !beginsNo(words) && !isYesOrNo(words.split(' ')[0]!)))
   return isOne && (isQuestion(words) || (isModels && ASKS.test(said))) && words.length <= LONGEST && (PLAINLY.test(said) || (isModels && ASKS.test(said))) && (WOULD_BE.test(said) || !WISHES.test(said))
     && !OF_CHIEF.test(said) && !SECRET.test(said) && !asksView(words) && !isOrder(words) && (WHY.test(said) || !wishesForWork(words)) && !ordersIt(words, named.length ? mentioned(all, words).map(({ heard }) => heard) : [])
     && !isShaky(words, unsure) && lastingOf(words, all.map(({ name }) => name)) === undefined && named.every((id) => agents.includes(id)) && (isOfIts || (content(words).length > 0 && !POINTS.test(said)))

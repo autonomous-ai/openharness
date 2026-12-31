@@ -937,7 +937,8 @@ Chief to devices:
   they had asked it for that, or the model takes them so too
   and they say two words of its last message that no other agent's has. A wish ("can Docs paint the door red?"), what is theirs to
   decide ("should Docs drop the table?"), anything of what cannot be taken back, a word that may be heard wrong, and any question where others are about are
-  offered as before. One that did not arrive, or that waits for the end of a turn, is told as that.
+  offered as before. One that did not arrive, or that waits for the end of a turn, is told as that. The "có" of "Có bản sao không?" is no yes
+  (`asksIfAny`, `brain/heard.ts`); that of "Có, sao không" is one.
 - **"Is it ready?" with nobody named** (`brain/whose.ts`): whose work that is code decides, and no model picks one. It is of the agent that was just spoken
   of, else of the one they asked for something in the last hour, themselves or through Chief, else of the one Chief sent something to last. Where two or
   more fit they are asked, "Which one, Docs or Site?", and the name they say then is the answer to that alone: it sends nothing. With a question just
