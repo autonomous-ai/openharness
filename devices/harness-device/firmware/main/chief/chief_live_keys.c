@@ -9,7 +9,8 @@
 
 enum { MIDDLE = POD_W / 2, AROUND = 151, PAGE = POD_LIVE_COLS };   // AROUND: six keys of 150 touch neither each other nor the edge
 
-void chief_live_place(int n, bool paged, int i, int *x, int *y)
+// The middle of key `i` of the `n` on a page at rest. paged: the app has more pages than one, and their dots stand at the right.
+static void place(int n, bool paged, int i, int *x, int *y)
 {
     // From the top, clockwise. Four and five would have a key where the dots are: they are turned until the dots stand between two.
     const float turn = 6.2831853f, from = paged && n == 4 ? -turn / 8 : paged && n == 5 ? -turn * .3f : -turn / 4;
@@ -25,6 +26,35 @@ static void hit(pod_out_frame_t *f, const pod_model_t *m, const pod_agent_t *a, 
     pod_hit_add_id(f, left, y - HIGH / 2, right - left, HIGH, POD_A_FOLLOW, (int)(a - m->agents), a->id);
 }
 
+typedef struct { int offset, scroll; } rests_t;   // where the list rests, and where it is drawn: it may be past an end, by a little
+static rests_t rests(const pod_nav_t *nav, int n)
+{
+    const int limit = pod_live_max(n), offset = nav->app[0] ? nav->app_y : nav->live_y, at = offset > limit ? limit : offset;
+    return (rests_t){at, at + nav->away};
+}
+
+static void stands(int n, int i, int scroll, int *x, int *y)   // where key `i` of all `n` is, on whatever page
+{
+    const int page = i / PAGE, of = n - page * PAGE < PAGE ? n - page * PAGE : PAGE;
+    place(of, n > PAGE, i % PAGE, x, y);
+    *y += page * POD_LIVE_STEP - scroll;
+}
+
+int chief_live_seen(const pod_nav_t *nav, const pod_model_t *m, uint32_t now, chief_live_key_t out[CHIEF_LIVE_SEEN])
+{
+    (void)now;
+    const pod_agent_t *list[POD_AGENTS_MAX];
+    const int n = pod_members(nav, m, list), scroll = rests(nav, n).scroll;
+    int count = 0;
+    const int first = scroll < 0 ? 0 : scroll / POD_LIVE_STEP * PAGE, end = (scroll + 2 * POD_LIVE_STEP - 1) / POD_LIVE_STEP * PAGE;   // of the one page, or of the two that are seen under a stroke
+    for (int i = first; i < n && i < end; i++) {
+        chief_live_key_t *k = &out[count++];
+        *k = (chief_live_key_t){.a = list[i]};
+        stands(n, i, scroll, &k->x, &k->y);
+    }
+    return count;
+}
+
 void chief_live_keys(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m, uint32_t now)
 {
     if (!pod_key_ready()) {   // the first moment after Chief came
@@ -32,37 +62,41 @@ void chief_live_keys(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t
         return;
     }
     const pod_agent_t *list[POD_AGENTS_MAX];
-    const int n = pod_members(nav, m, list), pages = (n + PAGE - 1) / PAGE, limit = pod_live_max(n), offset = nav->app[0] ? nav->app_y : nav->live_y;
-    const int rests = offset > limit ? limit : offset, scroll = rests + nav->away;   // it may be past an end, by a little
-    const int first = scroll < 0 ? 0 : scroll / POD_LIVE_STEP, last = (scroll + POD_LIVE_STEP - 1) / POD_LIVE_STEP;
-    const int begin = first * PAGE, end = (last + 1) * PAGE < n ? (last + 1) * PAGE : n;
+    chief_live_key_t seen[CHIEF_LIVE_SEEN];
+    const int n = pod_members(nav, m, list), pages = (n + PAGE - 1) / PAGE, count = chief_live_seen(nav, m, now, seen);
+    const rests_t at = rests(nav, n);
     for (size_t k = 0; k < sizeof f->keys / sizeof f->keys[0]; k++) {
         bool there = false;
-        for (int i = begin; i < end; i++) there |= !strcmp(f->keys[k].id, list[i]->id);
+        for (int i = 0; i < count; i++) there |= !strcmp(f->keys[k].id, seen[i].a->id);
         if (!there) f->keys[k].id[0] = 0;
     }
-    pod_key_plate(f->scene, 0, POD_W, 0);
-    const bool still = rests % POD_LIVE_STEP == 0 && nav->away <= POD_NEARLY && nav->away >= -POD_NEARLY;
-    ph_pet_at_t pets[2] = {{0}};   // who listens, and who sends
-    for (int p = first; p <= last && p < pages; p++) {
-        const int of = n - p * PAGE < PAGE ? n - p * PAGE : PAGE, top = p * POD_LIVE_STEP - scroll;
-        int x[PAGE], y[PAGE], order[PAGE];
-        for (int i = 0; i < of; i++) {   // the upper ones first: a key's shadow falls on what was drawn before it
-            chief_live_place(of, pages > 1, i, &x[i], &y[i]);
-            int at = i;
-            for (; at && y[order[at - 1]] > y[i]; at--) order[at] = order[at - 1];
-            order[at] = i;
+    int order[CHIEF_LIVE_SEEN];   // who comes up lies over the others; and the upper ones first: a key's shadow falls on what was drawn before it
+    for (int i = 0; i < count; i++) {
+        int to = i;
+        for (; to; to--) {
+            const chief_live_key_t *before = &seen[order[to - 1]];
+            if (before->way < seen[i].way || (before->way == seen[i].way && before->y <= seen[i].y)) break;
+            order[to] = order[to - 1];
         }
-        for (int k = 0; k < of; k++) {
-            const int i = order[k];
-            const pod_agent_t *a = list[p * PAGE + i];
-            ph_live_key(f, m, a, x[i] - POD_KEY_W / 2, top + y[i] - POD_KEY_H / 2, false, now, pets);
-            if (still && p == rests / POD_LIVE_STEP) hit(f, m, a, x[i], y[i]);
+        order[to] = i;
+    }
+    pod_key_plate(f->scene, 0, POD_W, 0);
+    ph_pet_at_t pets[2] = {{0}};   // who listens, and who sends
+    for (int i = 0; i < count; i++) {
+        const chief_live_key_t *k = &seen[order[i]];
+        ph_live_key(f, m, k->a, k->x - POD_KEY_W / 2, k->y - POD_KEY_H / 2, k->way != 0, now, pets);
+    }
+    if (at.offset % POD_LIVE_STEP == 0 && nav->away <= POD_NEARLY && nav->away >= -POD_NEARLY) {
+        const int first = at.offset / POD_LIVE_STEP * PAGE;
+        for (int i = first; i < n && i < first + PAGE; i++) {
+            int x, y;
+            stands(n, i, at.offset, &x, &y);
+            hit(f, m, list[i], x, y);
         }
     }
     ph_live_pets(f->scene, m, pets, now);
     uint32_t news = 0;   // a bit for each page
     for (int i = 0; i < n; i++) if (pod_is_green(m, list[i])) news |= 1u << i / PAGE;
-    const int near = (scroll + POD_LIVE_STEP / 2) / POD_LIVE_STEP, at = near < pages ? near : pages - 1;
-    if (pages) chief_dots(f->scene, pages, at, m->linked, CHIEF_DOTS_LIVE, news & ~(1u << at));   // what is green on this one they see
+    const int near = (at.scroll + POD_LIVE_STEP / 2) / POD_LIVE_STEP, page = near < pages ? near : pages - 1;
+    if (pages) chief_dots(f->scene, pages, page, m->linked, CHIEF_DOTS_LIVE, news & ~(1u << page));   // what is green on this one they see
 }

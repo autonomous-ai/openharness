@@ -584,17 +584,16 @@ class Live(Glass):
     def test_news(self):
         d = self.live(TIM)
         d('news be vault')
-        d('wait 400')
-        self.assertEqual([k['id'] for k in d.now['keys'] if k['green'] == 255], ['be'])
-        self.assertEqual(self.dots(d), ['white', 'green'])
+        d('wait 1000')   # they come to the front
+        self.assertEqual([(k['id'], k['green']) for k in d.now['keys']][:3], [('be', 255), ('vault', 255), ('fw', 0)])
+        self.assertEqual(self.dots(d), ['white', 'grey'])
         lamps = {(d('wait 40'), self.key(d, 'be')['lamp'])[1] for _ in range(50)}
         self.assertEqual((min(lamps), max(lamps)), (0, 7))   # it calls
         self.next_page(d)
-        self.assertEqual([k['id'] for k in d.now['keys'] if k['green'] == 255], ['vault'])
-        self.assertEqual(self.dots(d), ['green', 'white'])
+        self.assertEqual(([k['green'] for k in d.now['keys']], self.dots(d)), ([0, 0], ['green', 'white']))
         d('news')
-        d('wait 400')
-        self.assertEqual((self.dots(d), self.key(d, 'vault')['green']), (['grey', 'white'], 0))
+        d('wait 1000')
+        self.assertEqual(self.dots(d), ['grey', 'white'])
 
     def test_what_is_new_stands_first_as_they_come(self):
         d = self.live(TIM)
@@ -608,11 +607,14 @@ class Live(Glass):
 
     def test_news_beyond_the_dots(self):
         d = self.many(96)
+        self.press(d, 'a00')   # as long as it records all stay where they are
         d('news a95')
         self.assertEqual(self.dots(d), ['white'] + 5 * ['grey'] + ['green'])
+        self.press(d, 'a00')
+        d('wait 5000')
+        self.assertEqual((d.now['keys'][0]['id'], self.dots(d)), ('a95', ['white'] + 6 * ['grey']))
         for _ in range(9):
             self.next_page(d)
-        d('news a01')
         self.assertEqual(self.dots(d), ['green', 'grey', 'grey', 'white', 'grey', 'grey', 'grey'])
 
     def test_a_figure_works_as_its_agent_does(self):
@@ -622,7 +624,7 @@ class Live(Glass):
         d('turn fw done')
         self.assertEqual([k['id'] for k in d.now['keys'] if k['works']], [])
 
-    def test_a_press_talks_and_a_press_hangs_up(self):
+    def test_a_press_records_and_a_press_sends(self):
         for of, ring in ('fw', 0), ('desk', 255):   # Claude has a pet that listens, Cursor has none
             with self.subTest(of):
                 d = self.live(TIM)
@@ -631,19 +633,90 @@ class Live(Glass):
                 d(f'down {k["x"]} {k["y"]}')
                 self.assertEqual(self.key(d, of)['depth'], 2)
                 d('wait 2000')   # a press is a press however long
-                asked = said(d(f'up {k["x"]} {k["y"]}'))
-                self.assertIn(('voice.begin', of, '@chief'), asked)
+                self.assertEqual(said(d(f'up {k["x"]} {k["y"]}')), [('voice.begin', of, '@chief')])
                 d('hears 80')
                 d('wait 600')
                 self.assertEqual((self.key(d, of)['much'], self.key(d, of)['light']), (0, ring))
                 self.assertGreater(sum(map(sum, (p for i, p in enumerate(d.picture()) if (i % SIDE - k['x']) ** 2 + (i // SIDE - k['y']) ** 2 < 40 ** 2))), 100000)
                 self.assertTrue(all(o['much'] == 255 for o in d.now['keys'] if o['id'] != of))
-                d('speaks 70')
-                d('wait 600')
-                self.assertEqual(self.key(d, of)['light'], 255)
-                self.press(d, of)
-                d('wait 8000')   # its pet sends their words, to its end
+                self.assertEqual(said(self.press(d, of)), [('voice.end', '@chief', 'tap')])
+                if not ring:
+                    d('wait 300')
+                    self.assertEqual(self.key(d, of)['much'], 0)   # its pet sends their words, to its end
+                d('wait 8000')
                 self.assertEqual((self.key(d, of)['much'], self.key(d, of)['light']), (255, 0))
+
+    def test_a_press_on_a_green_one_plays_what_is_new(self):
+        d = self.live(TIM)
+        d('news be')
+        d('wait 1000')
+        self.assertEqual(said(self.press(d, 'be')), [('line', 'be', 'next')])
+        d('wait 500')
+        self.assertEqual([(k['green'], k['lamp'], k['light']) for k in d.now['keys'] if k['id'] == 'be'], [(255, 7, 0)])   # lit until its clip begins
+        d('speaks 70')
+        d('wait 600')
+        self.assertEqual((self.key(d, 'be')['green'], self.key(d, 'be')['much'], self.key(d, 'be')['light']), (0, 0, 255))
+        d('news')
+        d('spoke')
+        d('wait 1000')
+        self.assertEqual((self.key(d, 'be')['green'], self.key(d, 'be')['much'], self.key(d, 'be')['light'], said(d.now)), (0, 255, 0, []))
+        self.assertEqual(said(self.press(d, 'be')), [('voice.begin', 'be', '@chief')])   # and the next one records
+
+    def test_a_stroke_up_throws_the_note_away_and_turns_no_page(self):
+        d = self.live(TIM)
+        for of in 'fw', 'cli':   # at the top, and at the bottom
+            with self.subTest(of):
+                self.press(d, of)
+                d('hears 80')
+                d('wait 600')
+                k = self.key(d, of)
+                d(f'down {k["x"]} {k["y"] + 40}')
+                for up in 0, 40, 90:
+                    d('wait 16')
+                    self.assertEqual(self.key(d, of)['y'], k['y'])
+                    d(f'move {k["x"]} {k["y"] - up}')
+                self.assertEqual(said(d(f'up {k["x"]} {k["y"] - 90}')), [('voice.abort', '@chief', '')])
+                d('wait 400')
+                self.assertEqual((d.now['page'], self.key(d, of)['much'], self.key(d, of)['light']), (0, 255, 0))   # as it was, at once
+
+    def test_keys_glide_to_their_new_places(self):
+        d = self.live(TIM)
+        at = {k['id']: (k['x'], k['y']) for k in d.now['keys']}
+        d('order cli docs')   # one of this page, and one of the next
+        d('wait 20')
+        way = []
+        while d.now['moving'] and len(way) < 40:
+            way.append({k['id']: (k['x'], k['y']) for k in d.now['keys']})
+            self.assertEqual(said(d.tap()), [])
+            self.assertEqual(len(apps(d.now)), 1)   # nor the app in the middle
+            d('wait 20')
+        self.assertTrue(10 <= len(way) <= 16, len(way))
+        now = {k['id']: (k['x'], k['y']) for k in d.now['keys']}
+        self.assertEqual([*now], ['cli', 'docs', 'fw', 'ota', 'be', 'web'])
+        self.assertEqual(now['cli'], at['fw'])
+        for of in 'cli', 'fw', 'docs', 'desk':   # each straight, on and on, and none jumps
+            steps = [w[of] for w in way if of in w]
+            self.assertGreater(len(steps), 4, of)
+            far = [((x - steps[0][0]) ** 2 + (y - steps[0][1]) ** 2) ** .5 for x, y in steps]
+            self.assertEqual(far, sorted(far))
+            self.assertLess(max(b - a for a, b in zip(far, far[1:])), 80, of)
+        mid = way[len(way) // 2]['cli']
+        self.assertTrue(abs(mid[0] - at['cli'][0]) < 3 and at['fw'][1] < mid[1] < at['cli'][1], mid)
+        self.assertEqual(said(self.press(d, 'cli')), [('voice.begin', 'cli', '@chief')])
+        d('order vault')
+        d('wait 1000')
+        self.assertEqual({k['id']: (k['x'], k['y']) for k in d.now['keys']}, now)   # not while one records
+
+    def test_however_many_change_places(self):
+        d = self.many(96)
+        for page, first in (0, range(95, 60, -1)), (4, range(0, 96, 7)), (15, range(50, 90)):
+            for _ in range(page - d.now['page']):
+                self.next_page(d)
+            d('order ' + ' '.join(f'a{i:02}' for i in first))
+            for _ in range(20):
+                d('wait 20')
+                self.assertTrue(6 <= len(d.now['keys']) <= 20, len(d.now['keys']))
+            self.assertEqual((d.now['page'], len(d.now['keys']), d.now['moving']), (page, 6, 0))
 
     def test_a_stroke_and_a_swipe_press_nothing(self):
         d = self.live(TIM)
@@ -691,7 +764,7 @@ class Live(Glass):
         d('agents ' + ' '.join([*TIM[1:], SHOP]))   # one of the page before it leaves
         self.assertIn('docs', [k['id'] for k in d.now['keys']])
 
-    def test_an_open_line_stays_in_sight(self):
+    def test_the_key_that_records_stays_in_sight(self):
         d = self.live(TIM)
         self.press(d, 'ota')
         d('wait 500')
@@ -706,21 +779,25 @@ class Live(Glass):
         d('front vscode')
         self.assertEqual((d.now['app'], d.now['page'], self.key(d, 'docs')['much']), ('harness', 1, 0))   # its page, too
 
-    def test_the_apps_to_pick_from_end_an_open_line(self):
-        for speaks in False, True:
-            with self.subTest(speaks=speaks):
+    def test_the_apps_to_pick_from_end_what_a_key_does(self):
+        for plays in False, True:
+            with self.subTest(plays=plays):
                 d = self.live(TIM)
+                d('news ota' if plays else 'news')
+                d('wait 1000')
                 self.press(d, 'ota')
                 d('wait 1000')
-                if speaks:   # the microphone is shut
+                if plays:
                     d('speaks 60')
+                    d('news')
                 asked = said(d.tap())
                 self.assertEqual(len(apps(d.now)), 2)
-                self.assertEqual(asked, [('chief', 'tap', 'over')] if speaks else [('chief', 'tap', 'last'), ('voice.end', '@chief', ''), ('chief', 'tap', 'over')])   # as on the way to another screen
+                self.assertEqual(asked, [] if plays else [('voice.end', '@chief', 'tap')])   # as on the way to another screen
                 d('wait 1000')
                 d.tap()   # they stay in this app
                 d('wait 8000')
                 self.assertTrue(all(k['much'] == 255 and not k['light'] for k in d.now['keys']))
+
 
 
 if __name__ == '__main__':
