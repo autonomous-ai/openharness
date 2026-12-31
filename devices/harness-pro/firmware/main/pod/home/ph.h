@@ -28,7 +28,7 @@ unsigned ph_mix(unsigned a, unsigned b, unsigned pct);
 void ph_decisions(pod_out_frame_t *, const pod_model_t *, uint32_t now_ms);
 // A decision's words, laid out (ph_decisions.c). The round dial has them on more lines.
 size_t ph_fit_words(char *out, const char *t, const ht_pro_font_t *, int w);
-void ph_two_lines(char up[DEC_TEXT_MAX], char low[DEC_TEXT_MAX], const char *t, const ht_pro_font_t *, int w);
+void ph_two_lines(char *up, char *low, const char *t, const ht_pro_font_t *, int w);
 void ph_plain(char *t);
 void ph_ago(char out[8], const pod_wall_t *, const decision_t *, uint32_t now);
 void ph_live(pod_out_frame_t *, const pod_nav_t *, const pod_model_t *, uint32_t now_ms);

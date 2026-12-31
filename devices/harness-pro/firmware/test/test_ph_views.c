@@ -240,7 +240,7 @@ static void a_card_says_whose_what_and_their_pick(void)
             render(NOW);
             char whose[24];
             snprintf(whose, sizeof whose, known == 2 ? "shop \xc2\xb7 %s" : "shop", ages[i].says);
-            const ht_run_t *who = said(whose), *what = said("Price in Europe"), *pick = said("As in the US");
+            const ht_run_t *who = said(whose), *what = said("Price in Europe"), *pick = said("Advice: As in the US");
             CHECK(who && what && !!pick == (k >= 12 && mode && strcmp(mode, "ask")));
             CHECK(texts() == 3 + !!pick + !!mode);
             CHECK(who->pro_font == &ph_rg_24 && who->fg == ht_rgb(GREY) && what->pro_font == &ph_sb_40 && who->x == WORDS && what->x == WORDS && who->y < what->y);
@@ -327,7 +327,7 @@ static void urgent_is_the_time_alone(void)
 // Whatever does not fit ends with its last whole word, without dots, and never the time: a long topic takes the smaller face first, then two lines.
 static void long_words_leave_the_time(void)
 {
-    static const char LONG[] = "The same price as in the US, with all the taxes on top of it for each";
+    static const char LONG[] = "The same price as in the US, with all the taxes on top of it for each", LINE[] = "Advice: The same price as in the US, with all the taxes on top of it for each";
     decision_t two[2] = {{.id = "d1", .topic = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW", .agent = "by 18:00 \xc2\xb7 WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW", .urgent = true},
         {.id = "d2", .topic = "Send the price list by Friday", .agent = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW", .engine = "codex", .since = 1798000000 - 172800}};
     strcpy(two[0].pick, LONG);
@@ -343,7 +343,7 @@ static void long_words_leave_the_time(void)
         CHECK(!strstr(r->text, "...") && !strstr(r->text, "\xe2\x80\xa6"));
         aged |= n > 6 && !strcmp(r->text + n - 5, "\xc2\xb7 2d");
         if (r->pro_font != &ph_rg_30) continue;
-        cut = n > 20 && n < strlen(LONG) && !strncmp(r->text, LONG, n) && strchr(" ,", LONG[n]);
+        cut = n > 28 && n < strlen(LINE) && !strncmp(r->text, LINE, n) && strchr(" ,", LINE[n]);
     }
     CHECK(aged && cut);
     CHECK(said("Send the price list by Friday")->pro_font == &ph_sb_34);
@@ -352,10 +352,10 @@ static void long_words_leave_the_time(void)
 // A topic that one line does not hold stands whole on two, between whose it is and what they would choose, and clear of both and of the card's edge.
 static void a_long_topic_has_two_lines(void)
 {
-    static const char *const LINES[] = {"9m", "Office printer contract", "for two more years", "Sign it"};
+    static const char *const LINES[] = {"9m", "Office printer contract", "for two more years", "Advice: Sign it"};
     for (int pick = 0; pick < 2; pick++) {
         decision_t one = {.id = "d1", .topic = "Office printer contract for two more years", .since = 1798000000 - 540};
-        if (pick) strcpy(one.pick, LINES[3]);
+        if (pick) strcpy(one.pick, "Sign it");
         lists(&one, 1, "advice");
         pod_model_wall(&M, 1798000000, NOW);
         render(NOW);
@@ -366,6 +366,38 @@ static void a_long_topic_has_two_lines(void)
             low = r->y + r->pro_font->height;
         }
         CHECK(low <= DEC_TOP + 180 && texts() == 5 + pick);
+    }
+}
+
+// Their pick says what it is by a word before it, and stands whole on two lines under a topic of one: clear of the topic and of the card's edge.
+static void a_long_advice_has_two_lines(void)
+{
+    static const struct { const char *pick, *lines[2]; } picks[] = {{"Delete builds older than three days", {"Advice: Delete builds", "older than three days"}},
+        {"Merge on Monday, and ship it to everybody in that week", {NULL, NULL}},
+        {"Gi\xe1\xbb\xaf nguy\xc3\xaan gi\xc3\xa1 nh\xc6\xb0 \xe1\xbb\x9f M\xe1\xbb\xb9, c\xe1\xbb\x99ng th\xc3\xaam thu\xe1\xba\xbf", {NULL, NULL}}};
+    for (size_t i = 0; i < sizeof picks / sizeof picks[0]; i++) {
+        decision_t one = {.id = "d1", .topic = "Old build cleanup", .agent = "site", .since = 1798000000 - 540};
+        strcpy(one.pick, picks[i].pick);
+        lists(&one, 1, "advice");
+        pod_model_wall(&M, 1798000000, NOW);
+        render(NOW);
+        const ht_run_t *const topic = said("Old build cleanup"), *lines[2] = {NULL, NULL};
+        int n = 0;
+        for (int k = 0; k < S.count; k++) if (S.runs[k].pro_kind == K_TEXT && S.runs[k].pro_font == &ph_rg_30 && n++ < 2) lines[n - 1] = &S.runs[k];
+        CHECK(topic && n == 2);
+        if (n != 2) continue;
+        if (lines[0]->y > lines[1]->y) { const ht_run_t *up = lines[1]; lines[1] = lines[0]; lines[0] = up; }
+        char all[2 * DEC_PICK_MAX], want[2 * DEC_PICK_MAX];
+        snprintf(all, sizeof all, "%s %s", lines[0]->text, lines[1]->text);
+        snprintf(want, sizeof want, "Advice: %s", picks[i].pick);
+        CHECK(!strcmp(all, want));
+        for (int k = 0; k < 2; k++) {
+            if (picks[i].lines[k]) CHECK(!strcmp(lines[k]->text, picks[i].lines[k]));
+            CHECK(lines[k]->x == WORDS && lines[k]->x + ht_pro_width(&ph_rg_30, lines[k]->text) <= POD_W - 54 && lines[k]->fg == ht_rgb(0x8FD9EE));
+        }
+        const ht_run_t *const who = said("site \xc2\xb7 9m");
+        CHECK(who && who->y >= DEC_TOP + 8 && who->y + who->pro_font->height <= topic->y + 10 && topic->y + topic->pro_font->height <= lines[0]->y + 10);
+        CHECK(lines[0]->y + lines[0]->pro_font->height <= lines[1]->y + 8 && lines[1]->y + lines[1]->pro_font->height <= DEC_TOP + 180 - 8);
     }
 }
 
@@ -1081,6 +1113,7 @@ int main(void)
     urgent_is_the_time_alone();
     long_words_leave_the_time();
     a_long_topic_has_two_lines();
+    a_long_advice_has_two_lines();
     live_keeps_to_its_keys();
     live_names_run_to_the_edge();
     its_edges_throw_a_shadow();
