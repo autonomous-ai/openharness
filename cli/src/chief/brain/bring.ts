@@ -25,6 +25,8 @@ const SAME_QUESTION = 0.85
 const WORKS_ON = 'Does it wait for this? When it asked, it worked on with the rest.'
 /** How long after its answer a question that comes again is that question, and not a new one like it. */
 const ANSWERED_MS = 60 * 60_000
+/** An agent that asks the same again within this of the answer has done nothing since, if it says nothing in between. */
+const AT_ONCE_MS = 60_000
 
 export interface Desk {
   reader: Reader
@@ -212,7 +214,8 @@ export function repeats(before: string, later: string): boolean {
 
 /**
  * The decision an agent asks for again although the person answered it: it did not read the answer, or was cut off. It did
- * nothing since, for one that worked on asks about something new, also in the same words: that it did tell its words in passing.
+ * nothing since, for one that worked on asks about something new, also in the same words: "The next batch is in. Should I go on?"
+ * That it did tell its words after the answer, and the time that went by: what it ran is not kept.
  */
 async function answeredBefore({ agent, message }: Seen, { reader, decisions, now }: Desk): Promise<Decision | undefined> {
   const at = (d: Decision) => (d.agent === agent.id ? d.message : d.also?.find((a) => a.agent === agent.id)?.message)
@@ -221,7 +224,9 @@ async function answeredBefore({ agent, message }: Seen, { reader, decisions, now
   if (!last || now() - Date.parse(last.called ?? last.t) > ANSWERED_MS) return undefined
   const since = await reader.read(agent.id, { after: at(last)! - 1, before: message + 1, limit: 100 })
   const [asked, asks] = [since.find((m) => m.n === at(last)), since.find((m) => m.n === message)]
-  return asked && asks && !since.some((m) => m.update && m.n < message) && repeats(asked.text, asks.text) ? last : undefined
+  const answeredAt = Date.parse(last.called ?? last.t)
+  const hasWorked = asks && (Date.parse(asks.at) - answeredAt > AT_ONCE_MS || since.some((m) => m.from === 'agent' && m.n < message && Date.parse(m.at) > answeredAt))
+  return asked && asks && !hasWorked && repeats(asked.text, asks.text) ? last : undefined
 }
 
 const lines = new WeakMap<Decisions, Promise<unknown>>()

@@ -777,11 +777,9 @@ describe('what two of three looks would bring', () => {
     await think!.close()
 
     // What it asks after it worked on is something new, in the same words too; and so are other words, and another hour.
-    for (const more of [[[3, 'agent', 'Getting it ready for the day after.'], [4, 'agent', text]], [[4, 'agent', 'And the prices: live tonight too, or later?']], [[70, 'agent', text]]] as Said[][]) {
-      const of = ask(more)
-      // Told in passing, so it worked on after that.
-      for (const one of of.messages.get('shop')!) if (one.text.startsWith('Getting')) one.update = true
-      const next = await answered(of)
+    // What it ran in between is not kept: its words tell of it, or the time alone.
+    for (const more of [[[2.5, 'agent', 'Getting it ready for the day after.'], [2.9, 'agent', text]], [[20, 'agent', text]], [[2.9, 'agent', 'And the prices: live tonight too, or later?']], [[70, 'agent', text]]] as Said[][]) {
+      const next = await answered(ask(more))
       await next.turn(more.at(-1)![0])
       expect(next.made).toHaveLength(2)
       await think!.close()
