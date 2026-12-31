@@ -132,6 +132,7 @@ void ram_telemetry_stacks(void)
         "ptt",
         "beep",
         "chief_make",
+        "chief_sound",
         "cable_link",
         "cable_session",
         "habitat_actions",
