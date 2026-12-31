@@ -536,7 +536,7 @@ interface Clip {
 interface Aside { n: number; from: number; to: number; at: number; listenedMs: number; askedAt?: number; timer?: NodeJS.Timeout; isTheirs?: boolean; /** It came before they had begun, and is theirs where nobody tells. */ isBefore?: true }
 
 /** A note for an agent, from their press on its key. [letters]: so many are made out of it, [lookedMs]: so far into it. */
-interface Note { to: string; at: number; letters: number; lookedMs: number; /** So many of its words reach to the last of theirs. */ theirs?: number; isByTime?: boolean; /** It broke off. */ isCut?: true; /** Its agent has it: whatever is made out of it later goes nowhere. */ isSaid?: true }
+interface Note { to: string; at: number; letters: number; lookedMs: number; /** Its words up to the last of theirs, as they were followed. */ theirs?: string; isByTime?: boolean; /** It broke off. */ isCut?: true; /** Its agent has it: whatever is made out of it later goes nowhere. */ isSaid?: true }
 interface Talk { /** Their twenty seconds run from here: the touch it began with, their last word that was for it, the end of the last clip. */ freshAt: number; began: 'they' | 'Chief'; at: number; turns: number;
   /** How loud they were in their last turn that was for it. */ loud?: number; still?: NodeJS.Timeout; about?: string; isLed?: true; /** Its microphone was open. */ hasRecorded?: true }
 
@@ -883,7 +883,7 @@ export class ChiefPro {
   private notes(note: Note, { text, listenedMs }: { text: string; listenedMs: number }): void {
     const letters = lettersOf(text)
     if (letters > note.letters && this.port.isNear(note.lookedMs - BEGUN_MS) && !this.isFar(this.port.loud())) {
-      note.theirs = wordsOf(text).length
+      note.theirs = text
       void this.port.send({ t: 'chief.heard' })
     }
     note.letters = Math.max(note.letters, letters)
@@ -1266,6 +1266,9 @@ export class ChiefPro {
     if ((!text && !tooMany) || !told || this.desk.outSince !== undefined) this.end()
   }
 
+  /** What of a note that nobody ended was theirs, as it was followed, where that is known: another transcriber's words stand elsewhere, and of those it says nothing. */
+  followed(note: object | null): string | undefined { const { isByTime, theirs } = note as Note; return isByTime ? theirs : undefined }
+
   /** What a note for an agent says, [ms] after its end, [note] as `current` was then: '' where nothing was made out of it. [spokenMs]: so long somebody spoke in it. One that nobody ended goes as
    *  far as a word of it was as near as theirs; one that they ended goes always, and whole. */
   noteSaid(note: object | null, text: string, { ms, loud, spokenMs, isHeard }: { ms: number; loud?: number; spokenMs: number; isHeard: boolean }): void {
@@ -1274,7 +1277,7 @@ export class ChiefPro {
     if (its.isSaid) return
     its.isSaid = true
     // What the room said since, while nobody ended it, is none of theirs.
-    if (isByTime && theirs !== undefined) text = wordsOf(text).slice(0, theirs).join(' ')
+    if (isByTime && theirs !== undefined) text = wordsOf(text).slice(0, wordsOf(theirs).length).join(' ')
     if (!isByTime && text && loud !== undefined) this.louds = [...this.louds, loud].slice(-LOUDS)
     this.desk.talked(to)
     // Its agent sees that the end is missing.
