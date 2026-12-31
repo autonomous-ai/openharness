@@ -470,12 +470,14 @@ computer with Chief names `chief` in the welcome's `features`, and from then on 
 agents, the library, the tabs with their agents, frames with a `seq` and `resync`. A computer without Chief tells it what it tells
 any round dial, to the byte, and the dial keeps its own screens. Its firmware is offered by its `hw`, as before.
 
-That dial has a face of its own, which it would lose to a dead light. So it counts as a computer with Chief (`cable/chiefFace.ts`) once
-somebody is signed in and his model has answered; the dial's hello starts his process, and its next one, 15 s later at the most, brings him.
-From then on he stays through a restart of Harness or of his process, a lost network, and a voice or a model that is slow or away: the light
-is off, the face is his. He goes as that account is signed out here, and at a start at which his model refuses him, until it answers again.
-A refusal later in a run waits for the next start. `chief-face.json` holds a hash for each account, and nothing else of it. A dial on which he
-came or went is told everything as at a first hello, also one that says hello without `chief` because it has no memory for his face.
+That dial has a face of its own, which it would lose to a dead light. So it counts as a computer with Chief (`cable/chiefFace.ts`)
+once somebody is signed in and his model has answered; the dial's hello starts his process, and its next one, 15 s later at the
+most, brings him. From then on he stays through a restart of Harness or of his process, a lost network, and a voice or a model that
+is slow or away: the light is off, the face is his. He goes as that account is signed out here, and at a start at which his model
+refuses him, until it answers again. A refusal later in a run waits for the next start. Only the model's refusal counts: the server
+answers 502 for a voice that is refused and for one that is away, so nobody can tell the two apart. `chief-face.json` holds a hash
+for each account, and nothing else of it. A dial on which he came or went is told everything as at a first hello, also one that says
+hello without `chief` because it has no memory for his face.
 
 Computer to Pro:
 

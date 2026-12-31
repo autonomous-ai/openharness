@@ -54,15 +54,18 @@ export async function runChief(parts: ChiefParts, signal: AbortSignal, log: Log)
   }, HOLD_MS)
 }
 
-const TRIES_MS = [5_000, 10_000, 20_000, 30_000]
+/** The last goes on. A model that is away may be back in a moment; one that refused is so until somebody does something, and a new sign-in starts Chief anew. */
+const TRIES_MS = [5_000, 10_000, 20_000, 30_000, 60_000, 120_000, 300_000, 600_000]
 /** Says once that the model answers, asked until it does: a round dial shows Chief from then on (cable/chiefFace.ts). A refusal is said too. */
 async function tellAnswers(parts: ChiefParts, model: ModelAccess, signal: AbortSignal): Promise<void> {
-  for (let tries = 0; !signal.aborted; tries++) {
+  for (let tries = 0; !signal.aborted;) {
     const said = await parts.takesKey(model)
     if (signal.aborted) return
     if (said !== 'none') parts.devices.model(said === 'refused')
     if (said === 'took') return
-    await pause(TRIES_MS[Math.min(tries, TRIES_MS.length - 1)]!, signal)
+    if (said === 'refused') tries = TRIES_MS.length - 1
+    await pause(TRIES_MS[tries]!, signal)
+    tries = Math.min(tries + 1, TRIES_MS.length - 1)
   }
 }
 
