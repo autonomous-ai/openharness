@@ -22,11 +22,11 @@ import { currentUserShell } from './userShell.js'
 /** Printed before the dump so anything a chatty rc file writes to stdout is skipped, not parsed. */
 const SENTINEL = '__HARNESS_ENV_BEGIN__'
 /**
- * A variable given to `env` itself, which prints it after all the others. No command follows `env`: its exit code is the
- * shell's, and zsh, which becomes the last program it is given, never comes to its own end, where a `.zlogout` may stop the
- * person's ssh-agent.
+ * A variable given to `env` itself, which prints it after all the others: one it already has would keep its old place, so
+ * that goes first (`-u`). No command follows `env`: its exit code is the shell's, and zsh, which becomes the last program it
+ * is given, never comes to its own end, where a `.zlogout` may stop the person's ssh-agent.
  */
-const END = '__HARNESS_ENV_END__='
+const END = '__HARNESS_ENV_END__'
 const CAPTURE_TIMEOUT_MS = 5_000
 const CAPTURE_MAX_BYTES = 1024 * 1024
 /** A shell that failed or was too slow once, at a busy start, may say it the next time. */
@@ -47,7 +47,7 @@ export function loginShellEnvironment(): NodeJS.ProcessEnv {
 }
 
 /** Where the environment that begins at [start] ends, or -1 for one cut short: no value holds the NUL before the mark. */
-const endOf = (stdout: string, start: number): number => start < 0 ? -1 : stdout.indexOf(`\0${END}\0`, start)
+const endOf = (stdout: string, start: number): number => start < 0 ? -1 : stdout.indexOf(`\0${END}=\0`, start)
 
 function parse(stdout: string): NodeJS.ProcessEnv {
   const start = stdout.indexOf(SENTINEL), end = endOf(stdout, start)
@@ -69,7 +69,7 @@ const FAILURES = {
 
 async function capture(shell: string): Promise<NodeJS.ProcessEnv> {
   // A shell that does not answer in time, or prints past the cap, is cut with all it started (lib/askShell.ts).
-  const answer = await askShell(shell, ['-lic', `printf %s ${SENTINEL}; env -0 ${END}`], {
+  const answer = await askShell(shell, ['-lic', `printf %s ${SENTINEL}; env -0 -u ${END} ${END}=`], {
     deadlineMs: CAPTURE_TIMEOUT_MS, maxBytes: CAPTURE_MAX_BYTES, whole: (stdout) => endOf(stdout, stdout.indexOf(SENTINEL)) >= 0,
   })
   const value = answer.ended === 'exited' && answer.code === 0 ? parse(answer.stdout) : {}

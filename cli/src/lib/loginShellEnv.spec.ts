@@ -129,7 +129,7 @@ describe('loginShellEnvironment', () => {
 
   it.skipIf(process.platform === 'win32')('refuses the environment of an env that failed, though what it printed ends well', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'failed-env-'))
-    writeExecutable(join(dir, 'env'), `#!/bin/sh\nprintf 'PATH=/partial\\000%s\\000' "$2"\nexit 1\n`)
+    writeExecutable(join(dir, 'env'), `#!/bin/sh\nprintf 'PATH=/partial\\000%s\\000' "$4"\nexit 1\n`)
     const shell = join(dir, 'zsh')
     writeExecutable(shell, `#!/bin/sh\nPATH='${dir}':$PATH\nexec /bin/sh -c "$2"\n`)
     vi.stubEnv('SHELL', shell)
