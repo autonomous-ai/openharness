@@ -169,7 +169,7 @@ const iso = (at: number): string => new Date(at).toISOString()
 /** For how long ago, on a clock that nobody sets. */
 const tick = (): number => performance.now()
 const isCloud = ({ location }: Frame): boolean => location === 'cloud'
-const waitFor = (ms: number): Wait => {
+export const waitFor = (ms: number): Wait => {
   let done = (): void => {}
   const until = new Promise<void>((over) => { const timer = setTimeout(over, ms); done = () => { clearTimeout(timer); over() } })
   return { until, done }

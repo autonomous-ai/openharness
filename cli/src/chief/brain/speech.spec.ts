@@ -155,6 +155,17 @@ it('says leave to run a command on a computer it no longer knows as on another o
   expect(leaveSaid([{ who: ['Shop', 'Docs'] }], 'en')).toBe("Shop and Docs each need permission to run a command. I can't approve those by voice.")
 })
 
+it('says of one in another app where to answer it, beside leave in Harness in one breath', () => {
+  const docs = { who: ['Docs'], app: 'iTerm' }, shop = { who: ['Shop'], machine: 'MacBook' }
+  expect(leaveSaid([docs], 'en')).toBe('Docs in iTerm needs you. Open it to answer.')
+  expect(leaveSaid([docs], 'vi')).toBe('Docs trong iTerm cần bạn. Mở nó lên để trả lời.')
+  expect(leaveSaid([{ who: ['Docs', 'Site'], app: 'iTerm' }], 'en')).toBe('Docs and Site in iTerm need you. Open them to answer.')
+  expect(leaveSaid([docs, { who: ['Site'], app: 'Cursor' }], 'en')).toBe('Docs in iTerm and Site in Cursor need you. Open them to answer.')
+  expect(leaveSaid([docs, { who: ['Site'], app: 'Cursor' }], 'vi')).toBe('Docs trong iTerm và Site trong Cursor cần bạn. Mở chúng lên để trả lời.')
+  expect(leaveSaid([docs, shop], 'en')).toBe("Shop needs permission to run a command on your MacBook. I can't approve it by voice. Docs in iTerm needs you. Open it to answer.")
+  expect(leaveSaid([docs, shop], 'vi')).toBe('Shop cần quyền chạy một lệnh trên MacBook. Không thể duyệt bằng giọng nói. Docs trong iTerm cần bạn. Mở nó lên để trả lời.')
+})
+
 it('says of those alone that they wait which do by now', () => {
   const said = `Hi. ${waitsSaid(['Docs', 'Site', 'Shop', 'Mail', 'Shelf'], 'en')} Fine.`
   expect(waitsYet(said, ['Docs', 'Site', 'Shop', 'Mail', 'Shelf'], 'en')).toBe(said)

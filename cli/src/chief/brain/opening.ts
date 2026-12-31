@@ -486,10 +486,15 @@ export function restOfFirst(n: number, isReading: boolean, tongue: Tongue): stri
   return `${n === 1 ? 'One thing needs' : `${upper(count(n, tongue))} things need`} you${isReading ? ' so far' : ''}.`
 }
 
-export function introSaid(n: number, { agents, isReading, tongue, readsOutside }: { agents: number; isReading: boolean; tongue: Tongue; readsOutside?: boolean }): string {
-  const hello = tongue === 'vi'
+const helloSaid = (tongue: Tongue, readsOutside?: boolean): string => tongue === 'vi'
     ? `Chào, Chief đây. Chief đọc các cuộc trò chuyện với agent trong Harness${readsOutside ? ' và trong các ứng dụng khác' : ''}.`
     : `Hi, I'm Chief. I read your conversations with agents in Harness${readsOutside ? ' and in other apps' : ''}.`
+/** What tells them that Chief reads the agents of other apps: that alone, or its first words. */
+const TELLS_APPS = (['en', 'vi'] as const).flatMap((tongue) => [helloSaid(tongue, true), SAID.readsApps[tongue].replace(/\[\w+\] /g, '')])
+export const tellsApps = (said: string): boolean => TELLS_APPS.some((one) => said.includes(one))
+
+export function introSaid(n: number, { agents, isReading, tongue, readsOutside }: { agents: number; isReading: boolean; tongue: Tongue; readsOutside?: boolean }): string {
+  const hello = helloSaid(tongue, readsOutside)
   if (!agents && !n) return `[happy] ${hello} ${tongue === 'vi' ? 'Chưa thấy agent nào.' : "I haven't seen any of your agents yet."}`
   if (isReading && !n) return `[happy] ${hello} ${tongue === 'vi' ? 'Vẫn đang đọc.' : "I'm still reading."}`
   return `[happy] ${hello} ${restOfFirst(n, isReading, tongue)}`

@@ -7,10 +7,15 @@ import { hermesDbPath } from '../../../engines/hermes/contract.js'
 import { STORE_ENGINES } from '../../../engines/otherEngines.js'
 import { watchReplaced } from '../../../lib/replacedFile.js'
 import { isFileName } from '../kept.js'
-import type { Conversation, Source } from './own.js'
+import type { Conversation, Held, Source } from './own.js'
 
 /** The registry is written at every hook of every agent: it is read again once so long at most (listen/roster.ts). */
 const AGAIN_MS = 1_000
+
+export interface HarnessAgents extends Source {
+  /** The conversations that Harness has now, a guest's too and one that has no file yet. */
+  held(): Held[]
+}
 
 type Row = Record<string, unknown>
 const string = (value: unknown): string => (typeof value === 'string' ? value : '')
@@ -34,8 +39,12 @@ async function conversationOf(row: Row): Promise<Conversation[]> {
   return store ? [{ agent, engine, session, store }] : []
 }
 
+/** Not one of a year that no order by letters holds for. */
+const heldIn = ({ agentId, engine, sessionId, boundAt }: Row): Held[] => (string(sessionId)
+  ? [{ agent: string(agentId), engine: string(engine), session: string(sessionId), ...(typeof boundAt === 'number' && boundAt >= 0 && boundAt < 253_402_300_800_000 && { bound: new Date(boundAt).toISOString() }) }] : [])
+
 /** [dataDir]: the daemon's. */
-export function harnessAgents(dataDir: string): Source {
+export function harnessAgents(dataDir: string): HarnessAgents {
   const path = join(dataDir, 'registry.json'), cloud = join(dataDir, 'cloud'), cloudPath = join(cloud, 'harnesses.json')
   let known: Row[] = [], knownClouds: Conversation[] = []
   /** The rows as they are; those of the last time while the file cannot be read, or every agent would be left. */
@@ -56,8 +65,9 @@ export function harnessAgents(dataDir: string): Source {
   }
   return {
     list: async () => [...(await Promise.all(rows().map(conversationOf))).flat(), ...clouds()],
+    held: () => rows().flatMap(heldIn),
     follow(changed) {
-      const now = (): string => JSON.stringify([clouds(), rows().map((row) => [row.agentId, row.engine, row.sessionId, row.transcriptPath, row.guest, row.hermesHome, row.openclawStateDir])])
+      const now = (): string => JSON.stringify([clouds(), rows().map((row) => [row.agentId, row.engine, row.sessionId, row.transcriptPath, row.guest, row.hermesHome, row.openclawStateDir, row.boundAt])])
       let seen = now()
       const look = (): void => { const is = now(); if (is !== seen) { seen = is; changed() } }
       const stops = [path, cloudPath].map((one) => watchReplaced(one, AGAIN_MS, look))

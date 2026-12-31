@@ -30,6 +30,8 @@ export interface ChiefParts {
   past: Reader['past']
   /** Words were written that the person's other computers lack. */
   wroteWords: () => void
+  /** The person was told that Chief reads the agents in other apps too: from now on it does. */
+  readsApps: () => void
   /** Only Listen runs: no Pro was at this computer for long, and one is at another of theirs. */
   isAlone?: true
   openChief: (line: (line: ChiefLine) => void) => { close(): void }
@@ -79,7 +81,7 @@ async function untilOver(folder: string, parts: ChiefParts, signal: AbortSignal)
 }
 
 async function runIn(book: Book, since: string, parts: ChiefParts, signal: AbortSignal, log: Log): Promise<void> {
-  const { folder } = book, reads = { folder, log, forgotten: () => book.forgot?.w, wrote: parts.wroteWords }
+  const { folder } = book, reads = { folder, log, forgotten: () => book.forgot?.w, wrote: parts.wroteWords, readsApps: parts.readsApps }
   if (parts.isAlone) {
     const reader = await parts.openReader({ ...reads, isAlone: true })
     log(`listens · ${reader.agents().length} agents here`)
@@ -135,7 +137,7 @@ export async function startChief(how = process.argv[3]): Promise<void> {
     import('./listen/reader.js'), import('./brain/brain.js'), import('./model.js'), import('../devices/chiefClient.js'), import('./brain/reason.js'),
   ])
   const devices = createChiefClient(env.ADAPTER_DATA_DIR)
-  await runChief({ folder: () => chiefFolder(), modelAccess, isRefused: isModelRefused, takesKey, openReader, openBrain, openChief: devices.openChief, past: devices.past, wroteWords: devices.wroteWords, ...(how === 'alone' && { isAlone: true as const }), devices }, over.signal, (line) => console.log(line.startsWith('[chief]') ? line : `[chief] ${line}`))
+  await runChief({ folder: () => chiefFolder(), modelAccess, isRefused: isModelRefused, takesKey, openReader, openBrain, openChief: devices.openChief, past: devices.past, wroteWords: devices.wroteWords, readsApps: devices.readsApps, ...(how === 'alone' && { isAlone: true as const }), devices }, over.signal, (line) => console.log(line.startsWith('[chief]') ? line : `[chief] ${line}`))
   // All is closed: the devices process's pipe is the last thing that holds this one open.
   process.stdin.destroy()
 }

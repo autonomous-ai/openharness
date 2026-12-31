@@ -449,10 +449,49 @@ describe('whether a person is at it, where only its process tells', () => {
       world.before.set(1, undefined)
       await scan(list)
       expect(of(1)!.until).toBe(until)
+      expect(of(1)!.awaySince).toBeUndefined()
       const again = Date.now()
       world.before.set(1, shows(again))
       await scan(list)
       expect(times()).toEqual({ path: WORDS.path, from: iso(again), until: undefined })
+      // Since when they were away stays there, after a start too.
+      expect(of(1)!.awaySince).toBe(until)
+      await list.close()
+      await begun()
+      expect(of(1)).toMatchObject({ from: iso(again), awaySince: until })
+    })
+
+    it('Harness takes it: until when they were last seen there is told once more, and then it is gone', async () => {
+      world.before.set(1, shows(STARTED))
+      const list = await begun(), seen = Date.now(), { from: began } = of(1)!
+      await soon(30_000)
+      own = [{ engine: 'pi', sessionId: 'talk-1' }]
+      list.changed()
+      await soon(1_000)
+      const [last] = rows()
+      expect(last).toMatchObject({ conversation: 'talk-1', state: 'stopped', hasTerminal: false, from: began })
+      expect(Date.parse(last.until!)).toBeLessThanOrEqual(seen)
+      // However often the list is told meanwhile.
+      list.changed()
+      await soon(1_000)
+      expect(rows()).toEqual([last])
+      await soon(5_000)
+      expect(rows()).toEqual([])
+    })
+
+    it('Harness takes it and lets go again at once: it is there once', async () => {
+      world.before.set(1, shows(STARTED))
+      const list = await begun()
+      own = [{ engine: 'pi', sessionId: 'talk-1' }]
+      list.changed()
+      await soon()
+      own = []
+      list.changed()
+      await soon()
+      expect(rows()).toHaveLength(1)
+      expect(of(1)!.state).toBe('idle')
+      await soon(6_000)
+      expect(of(1)!.state).toBe('idle')
     })
 
     it('after a start: words told of before stay theirs until they left, and what was typed since is not', async () => {
@@ -475,12 +514,14 @@ describe('whether a person is at it, where only its process tells', () => {
 
     it('they left and came back between two looks: a script may have typed meanwhile', async () => {
       world.before.set(1, shows(STARTED))
-      const list = await begun()
+      const list = await begun(), seen = Date.now()
       await soon(MINUTE)
       const back = Date.now() - 1_000
       world.before.set(1, shows(back))
       await scan(list)
       expect(times()).toEqual({ path: WORDS.path, from: iso(back), until: undefined })
+      expect(Date.parse(of(1)!.awaySince!)).toBeLessThanOrEqual(seen)
+      expect(Date.parse(of(1)!.awaySince!)).toBeGreaterThanOrEqual(seen - LATE)
     })
 
     it('another of their terminals shows it too: nobody left, and what they typed is theirs', async () => {
@@ -722,6 +763,27 @@ describe('whether a person is at it, where only its process tells', () => {
         world.before.set(1, null)
         await begun()
         expect(shown()).toMatchObject(ALONE)
+        expect(Date.parse(of(1)!.awaySince!)).toBeLessThan(Date.now() - MINUTE / 2)
+      })
+
+      it('since when they were away is not told while it isn\'t known whether it is that one', async () => {
+        world.before.set(1, shows(STARTED))
+        const first = await begun()
+        await soon(MINUTE)
+        world.before.set(1, shows(Date.now()))
+        await scan(first)
+        const { from: back, awaySince } = of(1)!
+        expect(awaySince).toBeDefined()
+        await first.close()
+        const all = processes
+        processes = null
+        world.isPsDown = true
+        const list = await begun()
+        expect(of(1)!.awaySince).toBeUndefined()
+        processes = all
+        world.isPsDown = false
+        await scan(list)
+        expect(of(1)).toMatchObject({ from: back, awaySince })
       })
     })
 
@@ -971,6 +1033,29 @@ describe('whether a person is at it, where only its process tells', () => {
     expect([1, 2, 6].map((n) => row(n)!.path)).toEqual([undefined, '/homes/talk.jsonl', undefined])
   })
 
+  it.runIf(process.platform === 'darwin')('begun in an app, and a script in no terminal goes on with it: what is typed counts from when the app has it again', async () => {
+    processes = [SHELL, APP, inApp(1), runs(5, 'claude', { tty: null }), inApp(6)]
+    world.ask = async (one) => { asked.push(one); return { told: { folder: 'garden', path: '/homes/talk.jsonl' }, isInApp: true } }
+    listed = [agent(1)]
+    const list = await begun()
+    expect(row(1)).toMatchObject({ path: '/homes/talk.jsonl' })
+    expect(row(1)!.from).toBeUndefined()
+    await soon(MINUTE)
+    listed = [agent(1, { callerPid: 5, lastActivityAt: Date.now() })]
+    list.scanned(); await soon()
+    await soon(MINUTE)
+    expect(row(1)!.path).toBeUndefined()
+    const typed = Date.now()
+    listed = [agent(1, { callerPid: 5, lastActivityAt: typed })]
+    list.scanned(); await soon()
+    await soon(MINUTE)
+    listed = [agent(1, { callerPid: 6, lastActivityAt: typed })]
+    list.scanned(); await soon()
+    await soon(MINUTE)
+    expect(row(1)).toMatchObject({ path: '/homes/talk.jsonl' })
+    expect(Date.parse(row(1)!.from!)).toBeGreaterThanOrEqual(typed)
+  })
+
   it('a terminal that nothing here knows is counted in the log, once, and named nowhere', async () => {
     world.unknown.push(77, 77, 78)
     const list = await begun()
@@ -1111,10 +1196,12 @@ describe('whether a person is at it, where only its process tells', () => {
       await soon()
       expect(shown()).toMatchObject(ALONE)
       expect(of(1)!.state).toBe('working')
+      expect(Date.parse(of(1)!.awaySince!)).toBeLessThanOrEqual(seen)
       release()
       await soon()
       expect(shown()).toEqual({ ...WORDS, from: expect.any(String) })
       expect(Date.parse(of(1)!.from!)).toBeGreaterThanOrEqual(seen - LATE)
+      expect(Date.parse(of(1)!.awaySince!)).toBeGreaterThanOrEqual(seen - LATE)
     })
 
     it('an answer that was asked for the one before is no answer for it', async () => {

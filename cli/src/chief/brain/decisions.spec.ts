@@ -294,6 +294,18 @@ describe('what no longer waits, with no model', () => {
     expect(decisions.get(first.id)!.how).toBe('moved_on')
   })
 
+  it('of one in another app, which stands on no screen, goes once they wrote to it there', async () => {
+    const { n } = reader.write(site, 'agent', 'Blue or white for the banner?', { state: 'idle', app: 'iTerm' })
+    const d = decisions.add({ kind: 'design', agent: site.id, message: n, question: 'Which colour?', options: [], facts: [], spoken: 'Site in iTerm needs you. Open it to answer.', pick: -1, why: '', isAtKeyboard: true })
+    await vi.advanceTimersByTimeAsync(10_000)
+    await settled()
+    expect(decisions.get(d.id)!.how).toBeUndefined()
+    reader.write(site, 'person', 'White', { state: 'working' })
+    await vi.advanceTimersByTimeAsync(10_000)
+    await settled()
+    expect(decisions.get(d.id)!.how).toBeDefined()
+  })
+
   it('of another kind, opened while leave to run a command stands on the screen, is not that one\'s and stays when it goes', async () => {
     const { n } = reader.write(site, 'agent', 'Blue or white for the banner?', { state: 'asking', question: { id: 'p1', text: LEAVE, options: [], isLeave: true } })
     const d = decisions.add({ kind: 'design', agent: site.id, message: n, question: 'Which colour?', options: ['Blue', 'White'], facts: [], spoken: 'Blue or white?', pick: 0, why: 'x' })

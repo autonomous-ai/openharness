@@ -15,6 +15,21 @@ import { BACK_MOST, programWords, shortened } from '../theirs.js'
 
 export type Line = Omit<KeptLine, 'n'>
 
+/** What is known of the times of an agent outside Harness (shared/outsideFile.ts): with no `from` it is in an app. [over]: since then it
+ *  isn't known to run. [runs]: a process outside has it. [isShut]: its words may not be read now, and whose they are nobody can tell. */
+export interface OutsideTimes { from?: string; until?: string; awaySince?: string; over?: string; runs?: true; isShut?: true }
+/** The agent of Harness that has a conversation. [bound]: since when, ISO, where that is known: not before its engine first tells of
+ *  itself, which may be with its first prompt or never. */
+export interface HeldBy { agent: string; bound?: string }
+/** A while in a conversation, from the first to the second, ISO: what is typed then is the person's, but for what is marked. Kept of
+ *  one that an agent outside Harness had, whoever has it since: what was typed between two of them may be a script's. [by]: the agent of
+ *  Harness that had it then, and the `bound` that this is of. */
+export interface Stretch { from: string; until?: string; by?: string; bound?: string }
+/** What was typed from the first on and after the second may be the person's still: nobody knows yet. */
+export interface Doubt { from: string; after: string }
+/** Of so many the times are kept of one conversation. */
+const STRETCHES_MOST = 20
+
 /** A message that waits to be written, with what only tells whose it is. */
 export interface Waiting {
   line: Line
@@ -138,6 +153,40 @@ function spansIn(text: string): Map<string, Span[]> {
   }))
 }
 
+/** [had], by what is known now: [row], of the agent outside, and [held], of the one of Harness that has it. [read]: until when it was
+ *  read, for one that is over and nobody saw when. [isFirst]: nobody looked until now, and what is not read yet was typed meanwhile. */
+export function stretchesOf(had: readonly Stretch[], row: OutsideTimes | undefined, held: HeldBy | undefined, { read, now, isFirst }: { read(): string; now: string; isFirst: boolean }): Stretch[] {
+  const all = had.map((one) => ({ ...one })), at = (from: string): Stretch | undefined => all.find((one) => one.from === from)
+  // Seen only later, and by whoever has it since. Of several times that nobody saw the row has the last alone: then none of them counts.
+  for (const time of [row?.awaySince, row?.until]) if (time !== undefined) for (const one of all) {
+    const until = isFirst && one.from !== row?.from && time > read() ? read() : time
+    if (one.from <= time && (one.until ?? '~') > until) one.until = until
+  }
+  const its: Stretch | undefined = row && !row.isShut ? { from: row.from ?? row.until ?? '', until: row.until ?? row.over } : undefined
+  let last = its && at(its.from)
+  if (held) {
+    const { agent, bound } = held
+    // Harness had it before this one was known here.
+    if (its && !last) all.push(its)
+    last = all.find((one) => one.by === agent && one.until === undefined)
+    // It may have let go of it and have it again.
+    if (isFirst && last && last.bound !== bound) { last.until = read(); last = undefined }
+    // In its pane the person types from the first. While a process outside has it too, only from when it is known to be Harness's.
+    if (!last && (bound !== undefined || !row?.runs)) { last = bound === undefined ? undefined : at(bound); if (!last) all.push(last = { from: bound ?? now }) }
+    if (last) Object.assign(last, { until: undefined, by: agent, bound })
+  } else if (last) last.until = its!.until
+  else if (its) all.push(last = its)
+  // In an app its marks alone tell, as they do in Harness: there nothing is to be told apart.
+  for (const one of all) if (one.until === undefined && one !== last && !(held && one.from === '')) one.until = held?.bound ?? read()
+  return all.slice(-STRETCHES_MOST)
+}
+
+export const isUnsure = ({ line }: Waiting, doubt: Doubt | undefined): boolean => doubt !== undefined && line.at >= doubt.from && line.at > doubt.after
+
+/** Whether it was typed in one of [stretches]. One whose line tells no time may have been typed at any. */
+const isIn = ({ line, hasTime }: Waiting, stretches: readonly Stretch[]): boolean =>
+  stretches.some(({ from, until }) => (hasTime ? line.at : '') >= from && (until === undefined || (hasTime && line.at <= until)))
+
 export class Whose {
   /** The daemon's files as they were last read; null for one that couldn't be, at that time. */
   private readonly read = new Map<string, { as: string; value: unknown; at: number }>()
@@ -147,9 +196,9 @@ export class Whose {
   /** [data]: the daemon's folder. */
   constructor(private readonly data: string, private readonly kept: Kept, private readonly machine: string, private readonly log: Log, private readonly now: () => number) {}
 
-  /** [waiting] of [agent] as it is to be written, in a conversation that [agents] had, it among them. Throws when what is kept
-   *  of one can't be read. */
-  decide(agent: string, agents: ReadonlySet<string>, waiting: readonly Waiting[]): Decided {
+  /** [waiting] of [agent] as it is to be written, in a conversation that [agents] had, it among them. [stretches]: of one
+   *  that was had outside Harness. Throws when what is kept of one can't be read. */
+  decide(agent: string, agents: ReadonlySet<string>, waiting: readonly Waiting[], stretches?: readonly Stretch[]): Decided {
     const all = waiting.map((one) => ({ ...one, line: { ...one.line } })), theirs = all.filter(({ line }) => line.from === 'person'), others = new Map<string, number[]>()
     const isTheirs = ({ line }: Waiting): boolean => line.from === 'person', notTheirs = ({ line }: Waiting): void => { line.from = 'other'; line.program = true }
     // It is told now and for good: by the files as they are, not by a failure of just before.
@@ -162,6 +211,7 @@ export class Whose {
     for (const one of theirs) if (one.isMarked || isProgram !== false || (given ? isReply(one, given) : one.prompt !== undefined) || (isSwitched && one.asked !== undefined && STOPPED.test(one.line.text))) notTheirs(one)
     if (theirs.some(isTheirs)) this.settleAgain(agent, agents, all.filter(({ prompt }) => prompt !== undefined), isTheirs, notTheirs, others)
     for (const one of theirs) if (isTheirs(one) && isGuests(one, spans)) notTheirs(one)
+    for (const one of theirs) if (stretches && isTheirs(one) && !isIn(one, stretches)) { notTheirs(one); one.line.d = true }
     const lines = all.map(({ line, asked }): Line => {
       if (line.from !== 'person' || asked === undefined) return line.from === 'other' ? shortened(line) : line
       const answered = Date.parse(line.at)
@@ -199,7 +249,7 @@ export class Whose {
       if (!its.some(isTheirs)) continue
       const before = [...agents].flatMap((of) => this.kept.findAll(this.machine, of, (line) => isPrompt(line) && known(line.text) === beginning, wordOf(beginning), BACK_MOST).map((line) => ({ of, line })))
       const times = new Set(timesByItself(its[0]!.line.text, [...before, ...its].map(({ line }) => Date.parse(line.at))))
-      const found = its.filter((one, i) => isTheirs(one) && (times.size > 0 || [...before, ...its.slice(0, i)].some(({ line }) => line.program)))
+      const found = its.filter((one, i) => isTheirs(one) && (times.size > 0 || [...before, ...its.slice(0, i)].some(({ line }) => line.program && !line.d)))
       for (const one of found) notTheirs(one)
       for (const of of agents) {
         const b = before.filter((one) => one.of === of && one.line.from === 'person' && times.has(Date.parse(one.line.at))).map(({ line }) => line.n).reverse()

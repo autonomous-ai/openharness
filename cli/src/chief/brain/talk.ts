@@ -1362,6 +1362,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   talk.voice = openVoice({ devices: talk.devices, trace: talk.trace, feelings: talk.feelings })
 
   talk.readOn()
+  talk.knowsApps()
   void readAsks()
   readTheirs()
   // Harness started again in between: that broke it as well.
@@ -1369,14 +1370,15 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   talk.unheard = talk.past.slice(-EXCHANGES)
   const isAnIdea = (id: string): boolean => { const d = talk.decisions.get(id); return d !== undefined && isIdea(d) }
   const isLeave = (id: string): boolean => talk.decisions.get(id)?.isAtKeyboard === true
-  /** What leave to run a command [ids] ask, a sentence for each computer, and nothing asked. */
+  /** What leave to run a command [ids] ask, a sentence for each computer and one for other apps, and nothing asked. */
   const leavesSaid = (ids: string[]): string => {
-    const where = new Map<string | undefined, string[]>()
+    const where = new Map<string, { who: string[]; machine?: string; app?: string }>()
     for (const id of ids) {
-      const d = talk.decisions.get(id)!, agent = talk.reader.agent(d.agent), machine = agent && yourComputer(agent, talk.reader.agents())
-      where.set(machine, [...where.get(machine) ?? [], nameOf(d.agent)])
+      const d = talk.decisions.get(id)!, agent = talk.reader.agent(d.agent), app = agent?.app, machine = agent && app === undefined ? yourComputer(agent, talk.reader.agents()) : undefined
+      const at = `${app ?? ''}\n${machine ?? ''}`
+      where.set(at, { who: [...where.get(at)?.who ?? [], nameOf(d.agent)], machine, app })
     }
-    return leaveSaid([...where].map(([machine, who]) => ({ who, machine })), talk.tongue)
+    return leaveSaid([...where.values()], talk.tongue)
   }
   /** Part 13a: the agent that asks it does nothing until it is answered: its turn is over and nothing of it runs beside. Not known:
    *  it stands still. Of one that works on Chief begins nothing by itself. */
@@ -1628,8 +1630,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
           if (line.said.ok && newest) newest.isHeard = true
           if (line.said.ok) endedAt = talk.now()
         }
-        const cut = talk.voice.line(line)
-        if (cut) talk.cutOff(cut.clip, cut.heard)
+        const over = talk.voice.line(line)
+        if (over?.heard === Infinity) talk.heardWhole(over.clip.text)
+        else if (over) talk.cutOff(over.clip, over.heard)
       }
       else if ('failed' in line) talk.failed(line.failed)
       else if ('pro' in line) {
@@ -1833,7 +1836,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     meets: talk.meets,
     tongue: () => talk.tongue,
     tongues: () => [...new Set(talk.past.filter((one) => one.heard).map((one) => tongueOf(one.heard)))],
-    shared() { talk.unheard = [...talk.unheard, ...talk.readOn()].sort((a, b) => (a.t < b.t ? -1 : 1)).slice(-EXCHANGES) },
+    shared() { talk.unheard = [...talk.unheard, ...talk.readOn()].sort((a, b) => (a.t < b.t ? -1 : 1)).slice(-EXCHANGES); talk.knowsApps() },
     fresh: tellAnew,
     async close() {
       talk.closed = true
