@@ -103,19 +103,18 @@ export function sameWays(d: { options: string[] }, its: { options: string[]; mes
 }
 
 /** The second of two that name the same ways, once the first is answered: "Billing, the subscription price: 9 too?" It says whose it is and of what, as only they can tell where it is
- *  another matter after all. All of that way is said, as a yes sends all of it, but for whose word it is by ("as the plan document says") where [known], what the first agent wrote, tells the
- *  same. Undefined where that does not fit in one breath. */
-export function askedWith(name: string, d: { topic?: string; options: string[]; question: string; spoken: string }, option: number, known: string): string | undefined {
-  const isVi = tongueOf(d.spoken) === 'vi', has = words(known)
-  const short = d.options.map((one) => {
-    const whole = one.trim().replace(/[.!?]+$/u, ''), [, way, by] = /^(\S+(?: \S+){0,2}?),? ((?:as|like|from|by|on|in|theo) .+)$/iu.exec(whole) ?? [], tail = [...words(by ?? '')].filter((word) => !SMALL_TALK.has(word))
-    return way && tail.length && !/\b(?:not|no|only|but|and|except)\b|(?<!\p{L})(?:không|chỉ|nhưng|và|trừ)(?!\p{L})/iu.test(whole) && tail.every((mark) => has.has(mark)) ? way.replace(/,$/u, '') : whole
-  })
-  const way = new Set(short.map((one) => plain(one))).size === short.length ? short[option] : undefined, topic = d.topic?.trim()
-  if (!way || !topic) return undefined
+ *  another matter after all. All of that way is said, as a yes sends all of it, but for whose word it is by ("as the plan document says") where [answered], the way they took of the
+ *  first, says the same. Undefined where that does not fit in one breath. */
+export function askedWith(name: string, d: { topic?: string; options: string[]; question: string; spoken: string }, option: number, answered: string): string | undefined {
+  const isVi = tongueOf(d.spoken) === 'vi', has = words(answered), topic = d.topic?.trim(), whole = d.options[option]?.trim().replace(/[.!?]+$/u, '')
+  if (!whole || !topic) return undefined
+  const [, way, by] = /^(\S+(?: \S+){0,2}?),? ((?:as|like|from|by|on|in|theo) .+)$/iu.exec(whole) ?? [], tail = [...words(by ?? '')].filter((word) => !SMALL_TALK.has(word))
+  const isBy = way && tail.length && !/\b(?:not|no|only|but|and|except)\b|(?<!\p{L})(?:không|chỉ|nhưng|và|trừ)(?!\p{L})/iu.test(whole) && tail.every((word) => has.has(word))
+    && !d.options.some((one, n) => n !== option && ` ${plain(one)} `.startsWith(` ${plain(way)} `))
+  const said = isBy ? way.replace(/,$/u, '') : whole
   // "Subscription price" is said small and with "the", "Hue opening time" is not: inside a sentence too it is written large.
   const [first = ''] = topic.split(' '), isName = /\p{Lu}.*\p{Lu}/u.test(first) || `${d.question}\n${d.spoken}`.split(/[.!?:]\s+|\n/).some((one) => ` ${one} `.indexOf(` ${first}`) > 0 && first !== first.toLowerCase()), what = isName ? topic : topic.charAt(0).toLowerCase() + topic.slice(1)
-  const full = isVi ? `${name}, ${what}: cũng ${way} nhé?` : `${name}, ${isName ? '' : 'the '}${what}: ${way} too?`
+  const full = isVi ? `${name}, ${what}: cũng ${said} nhé?` : `${name}, ${isName ? '' : 'the '}${what}: ${said} too?`
   return full.length <= BREATH && !unspeakable(full) ? full : undefined
 }
 

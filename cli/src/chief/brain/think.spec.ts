@@ -530,7 +530,7 @@ describe('what two of three looks would bring', () => {
     const BILL = 'Blocked on one input: the monthly price. I found 12 on the old site and 9 in the plan document. Which is right?'
     const nine = { ...tint, question: 'What is the monthly plan price: 9 or 12 dollars?', options: ['9 dollars, as the plan document says', '12 dollars, as the old site says'], spoken: 'Monthly plan: 9 or 12 dollars?', topic: 'Monthly plan price' }
     const right = { ...nine, question: 'Which subscription price is right?', options: ['12, as on the old site', '9, as in the plan document'], spoken: 'Plan doc says 9, old site says 12. Which subscription price is right?', topic: 'Subscription price' }
-    const two = (apart: string | undefined, bill = BILL, checkWaitMs?: number) => open(kept({ shop: [[-9, 'person', 'Build it'], [0, 'agent', PLAN]], pay: [[-9, 'person', 'Go'], [5, 'agent', bill]] }), { ...(checkWaitMs !== undefined && { checkWaitMs }), looks: (text) => (text.includes('Blocked on one input') ? [right, right, right] : [nine, nine, nine]), check: () => slow(JSON.stringify({ same: 'd1', ...(apart !== undefined && { apart }), settled: null, why: 'one' })) })
+    const two = (apart: string | undefined, bill = BILL, checkWaitMs?: number, its = right) => open(kept({ shop: [[-9, 'person', 'Build it'], [0, 'agent', PLAN]], pay: [[-9, 'person', 'Go'], [5, 'agent', bill]] }), { ...(checkWaitMs !== undefined && { checkWaitMs }), looks: (text) => (text.includes('Blocked on one input') ? [its, its, its] : [nine, nine, nine]), check: () => slow(JSON.stringify({ same: 'd1', ...(apart !== undefined && { apart }), settled: null, why: 'one' })) })
     const both = async (it_: ReturnType<typeof two>) => { await it_.turn(0); await it_.turn(5); expect(it_.made.map((d) => [d.agent, d.also])).toEqual([['shop', undefined], ['pay', undefined]]); return it_ }
     it('the check has both messages whole, and the second is asked with the answer to the first, of its own matter', async () => {
       const it_ = await both(two(''))
@@ -552,6 +552,11 @@ describe('what two of three looks would bring', () => {
       expect(it_.made[1]!.yes).toBe(1)
       await it_.turn(17)
       expect([it_.made[1]!.spoken, it_.made[1]!.yes]).toEqual([spoken, was])
+    })
+    it('what its way adds is said, also where the first wrote that word of something else', async () => {
+      const it_ = await both(two('', BILL, undefined, { ...right, options: ['12, as on the old site', '9, in the footer'] }))
+      it_.answer('d1', 0)
+      expect(it_.made[1]).toMatchObject({ spoken: 'pay, the subscription price: 9, in the footer too?', yes: 1 })
     })
     it('also where the check came after it had opened', async () => {
       const it_ = await both(two('', BILL, 0))

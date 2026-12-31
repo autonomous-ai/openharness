@@ -867,7 +867,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
 
   /** Two open ones of two agents that name the same ways, by the check's word and by code: which option of the second each of the first is. Nothing is put together: once they answer one of
    *  the two, the other is asked with that ("Billing, the subscription price: 9 too?"), and only a yes to it, or an answer of its own, goes to its agent. */
-  const near = new Map<string, { with: string; ways: number[]; wrote: string }>()
+  const near = new Map<string, { with: string; ways: number[] }>()
   /** Those asked so, with their own words: "too" is of what they have just said, and long after it they are asked in those again. */
   const asWas = new Map<string, Pick<Decision, 'spoken' | 'yes' | 'no'> & { until: number; said: string }>()
   const keepNear = async (d: Decision, first: Decision | undefined): Promise<string | undefined> => {
@@ -876,8 +876,8 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     if (!message || !before || lastingOf(message.text) || lastingOf(before.text) || lastingIn(d) || lastingIn(first)) return undefined
     const ways = sameWays(first, { options: d.options, message: message.text }, before.text)
     if (!ways) return undefined
-    near.set(first.id, { with: d.id, ways, wrote: [before.text, ...first.options].join('\n') })
-    near.set(d.id, { with: first.id, ways: first.options.map((_, n) => n).sort((a, b) => ways[a]! - ways[b]!), wrote: [message.text, ...d.options].join('\n') })
+    near.set(first.id, { with: d.id, ways })
+    near.set(d.id, { with: first.id, ways: first.options.map((_, n) => n).sort((a, b) => ways[a]! - ways[b]!) })
     return `It names the same ways as ${first.id}: once they answer one of the two, the other is asked with that answer.`
   }
   const askNear = (): void => {
@@ -886,9 +886,9 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       if (d && isOpen(d)) continue
       near.delete(id)
       if (!d || !other || !isOpen(other) || !wasAnswered(d, now()) || decisions.busy(other.id)) continue
-      const yes = one.ways[d.call!], who = reader.agent(other.agent), spoken = yes === undefined || !who ? undefined : askedWith(nameOf(who), other, yes, one.wrote), own = { spoken: other.spoken, yes: other.yes, no: other.no }
+      const yes = one.ways[d.call!], who = reader.agent(other.agent), spoken = yes === undefined || !who ? undefined : askedWith(nameOf(who), other, yes, d.options[d.call!]!), { spoken: was, yes: itsYes, no: itsNo } = asWas.get(other.id) ?? other
       if (!spoken || decisions.better(other.id, { spoken, yes, no: undefined })?.spoken !== spoken) continue
-      asWas.set(other.id, { ...own, until: now() + LATELY_MS, said: spoken })
+      asWas.set(other.id, { spoken: was, yes: itsYes, no: itsNo, until: now() + LATELY_MS, said: spoken })
       trace({ kind: 'decision', title: `${other.id} is asked with their answer to ${d.id}`, agent: other.agent, decision: other.id, code: [`They hear: "${spoken}"`, 'Only their yes, or an answer to it, goes there.'] })
     }
   }

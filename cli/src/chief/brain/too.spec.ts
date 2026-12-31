@@ -120,15 +120,18 @@ describe('the second of two that name the same ways, once the first is answered'
   const price = { topic: 'Subscription price', question: 'Which subscription price is right?', options: ['9, as in the plan document', '12, as on the old site'], spoken: 'Subscription price: 9 or 12?' }
   it.each<[string, Partial<typeof price>, string | undefined]>([
     ['its own matter is said, small', {}, 'Billing, the subscription price: 9 too?'],
-    ['a name stays one', { topic: 'Hue opening time', question: 'When do we open in Hue?', spoken: 'Hue opens at 8 or 10?', options: ['8 as on the door', '10 as in the mail'] }, 'Billing, Hue opening time: 8 too?'],
+    ['a name stays one', { topic: 'Hue opening time', question: 'When do we open in Hue?', spoken: 'Hue opens at 8 or 10?', options: ['8 as the plan document says', '10 as in the mail'] }, 'Billing, Hue opening time: 8 too?'],
     ['in Vietnamese', { topic: 'Giá thuê bao', question: 'Giá thuê bao nào đúng?', spoken: 'Giá thuê bao là 9 hay 12 đô?', options: ['9 đô', '12 đô'] }, 'Billing, giá thuê bao: cũng 9 đô nhé?'],
     ['not where its matter has no name', { topic: undefined }, undefined],
-    ['not where two ways are short the same', { options: ['9, as in the plan document', '9, as on the old site'] }, undefined],
+    ['and what two of its ways differ in', { options: ['9, as in the plan document', '9, as on the old site'] }, 'Billing, the subscription price: 9, as in the plan document too?'],
     ['not where that is no breath', { topic: 'Subscription price of the plan that everybody at the summer fair has asked for' }, undefined],
     ['a yes sends the whole of it, so all but whose word it is by is said', { options: ['9, without the setup fee', '12, as on the old site'] }, 'Billing, the subscription price: 9, without the setup fee too?'],
     ['also what it adds from somewhere that the first did not know', { options: ['9, from the new contract', '12'] }, 'Billing, the subscription price: 9, from the new contract too?'],
     ['and what turns it round', { options: ['Not 9, take 12', 'It stays as it is'] }, 'Billing, the subscription price: Not 9, take 12 too?'],
-  ])('%s', (_, more, says) => expect(askedWith('Billing', { ...price, ...more }, 0, 'The plan document says 9 dollars, the old site says 12. The mail and the door say so too.')).toBe(says))
+  ])('%s', (_, more, says) => expect(askedWith('Billing', { ...price, ...more }, 0, '9 dollars, as the plan document says')).toBe(says))
+
+  it.each([['Friday, in the hall', 'Friday, as in the plan document'], ['9, in euros', '9 dollars'], ['9 on trial', '9 a year']])('%s: is said whole where they answered "%s"', (way, answered) =>
+    expect(askedWith('Billing', { ...price, options: [way, 'Neither'] }, 0, answered)).toBe(`Billing, the subscription price: ${way} too?`))
 })
 
 describe('two that name the same ways', () => {
