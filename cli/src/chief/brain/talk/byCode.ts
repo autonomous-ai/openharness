@@ -46,7 +46,7 @@ import { otherThing, thingChosen, twoSaid } from '../otherThing.js'
 import { withChange } from '../withChange.js'
 import { yesWords } from '../ownOffer.js'
 import { hasAll, insteadSaid, isHalfLimit, isWrongOne, isOnlyNo, NO_LIMIT, keyOf, limitOf, limitsIt, limitToIdea, namesSaid, repeatsLimit, saysWhole, withLimit, otherAct, yesFirst } from '../second.js'
-import { asksDeadline, asksWho, deadlineSaid, tooLateSaid } from '../deadline.js'
+import { asksDeadline, asksOnly, asksWho, deadlineSaid, tooLateSaid } from '../deadline.js'
 import { againAt, dueSaid, offersToKeep, wantsTime } from '../time.js'
 import { questionOf } from '../sound.js'
 import { asksChief, quietWish, takesBack } from '../quiet.js'
@@ -390,7 +390,7 @@ export function openByCode(talk: Talking): ByCode {
   }
 
   /** Busy now, or in so many minutes. A no is one, and a time alone ("tomorrow") may be the answer. */
-  const isBusyNow = (heard: string): boolean => hasNoTime(heard) && !beginsNo(heard) && lastOf(heard) === undefined && !letsItBe(heard) && !asksLater(heard) && !saysWhen(heard) && !yesAndWhen(heard)
+  const isBusyNow = (heard: string): boolean => hasNoTime(heard) && !asksOnly(heard) && !beginsNo(heard) && lastOf(heard) === undefined && !letsItBe(heard) && !asksLater(heard) && !saysWhen(heard) && !yesAndWhen(heard)
   const holdOff = async (turn: Answering, d: Decision, line: string, did: (line: string, doing: () => Promise<unknown>) => Promise<true>): Promise<boolean> => {
     const now = talk.now(), isMoment = isWait(turn.heard), isAlone = !turn.rest
     const said = askThen(turn, d, busyUntil(turn.heard, now), 'they are busy, or want a moment', (until) => (whenIn(turn.heard, now) === undefined ? SAID.later[talk.tongue] : thenSaid(until, now, talk.tongue)))
@@ -677,7 +677,7 @@ export function openByCode(talk: Talking): ByCode {
   /** What they said to [agents] by name, without the name. */
   const unnamed = (words: string, agents: readonly string[]): string => { const names = new Set(agents.flatMap((id) => plain(talk.nameOf(id)).split(' '))); return words.split(/\s+/u).filter((word) => !names.has(plain(word))).join(' ') }
   /** "Khoan, Thông, để mai.", to what was read back to them. No yes, and nothing for its agent. */
-  const waitsWithIt = (words: string, before: string): boolean => !isYes(yesOrNoIn(words) ?? '') && !isNo(words) && (isWait(words) || hasNoTime(words) || wantsTime(words, { options: [], spoken: before }))
+  const waitsWithIt = (words: string, before: string): boolean => !isYes(yesOrNoIn(words) ?? '') && !isNo(words) && !asksOnly(words) && (isWait(words) || hasNoTime(words) || wantsTime(words, { options: [], spoken: before }))
   /** Nothing goes. Their question waits, and an order stays before them: the yes to either reads it back anew. */
   const heldBack = (turn: Answering, did: (line: string, doing: () => Promise<unknown>) => Promise<true>): Promise<boolean> => {
     const { asked: d, heard } = turn, { offer, crowd } = turn.stands
@@ -687,8 +687,12 @@ export function openByCode(talk: Talking): ByCode {
     return wantsTime(heard, d) ? did('they want time for it', () => takeTime(turn, d)) : putOff(turn, d, did)
   }
   /** What they say to a question of Chief's is read, and what it reads is done (answer.ts). Undefined: nobody has to read it, or it is no answer. */
+  /** The thing is to wait for some work, or for something to be there: "finish the text first". A wait of their own ("remind me at four", "let me look first") is none, whoever reads it so. */
+  const waitsForWork = (words: string): boolean => /(?:^| )(?:first|until|till|cho xong|xong đã|xong hãy)(?= |$)/u.test(plain(words)) && !/(?:^| )(?:i|me|my|we|us|our|anh|chị|tôi|mình|tao|remind|nhắc)(?= |$)/u.test(plain(words))
+    && !isQuestion(words) && !isWait(words) && !hasNoTime(words) && !asksLater(words) && !wantsTime(words, { options: [], spoken: '' }) && timeIn(words, talk.now()) === undefined
   const answered = async (turn: Answering, did: (line: string, doing: () => Promise<unknown>) => Promise<true>, isOver: (over: 'elsewhere' | 'changed') => Promise<true>): Promise<boolean | undefined> => {
-    if (turn.read?.of === turn.heard) return undefined
+    // "No?" may ask: the reader took it for the no, and it went. It is asked back below, as "Circles?" is.
+    if (turn.read?.of === turn.heard || (endsAsking(turn.heard) && isYesOrNo(unasked(turn.heard)) && !asksByNo(turn.heard))) return undefined
     const it = talk.isOut() ? undefined : talk.putTo(turn)
     if (!it) return undefined
     // "Kêu tụi nó …", to what Chief offered for one of them, had gone to that one alone (2026-12-31). It is an order of its own.
@@ -732,7 +736,7 @@ export function openByCode(talk: Talking): ByCode {
     if (!said) return undefined
     if (said === 'back') return did('they took it back in the same breath: nothing is sent', () => setAside(turn, SAID.unsaid[talk.tongue]))
     // "Don't cut it yet, finish the text first." wants time for the thing and not for themselves: that is a word to its agent, and had been put off here.
-    if (said.is === 'later' && !it.own && !isIdea(asked!) && turn.toldNow === 'send' && !isYesOrNo(turn.heard) && !isWait(turn.heard)) { said.is = 'own'; turn.code.push('they want time for it, and its agent to know that') }
+    if (said.is === 'later' && !it.own && !isIdea(asked!) && turn.toldNow === 'send' && waitsForWork(turn.heard)) { said.is = 'own'; turn.code.push('they want time for it, and its agent to know that') }
     const { is, asks } = said, { heard } = turn, { q, own } = it, rest = turn.rest || undefined
     turn.code.push(`to what they were asked, that is ${typeof is === 'number' ? `"${q.options[is]}"` : { own: 'an answer in their own words', later: 'that they want time for it', over: 'that it is not needed any more', else: 'no answer' }[is]}${asks ? ', and nobody is sure of it' : ''}`)
     const all_ = parts ? heard : turn.whole ?? heard, isSure = is === 0 && !isUnsure(all_) && !changesIt(all_, turn.before) && (repeatsDrop(heard, turn.before) || isSureYes(heard, turn.before, plainly ? 0 : (await talk.readingOf(turn, q))?.options[0]))

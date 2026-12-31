@@ -69,6 +69,17 @@ export function openStanding(talk: Talking): Standing {
     if (typeof is === 'number' ? !isSame(read, is) : read.ways[is] < 0.5) return false
     if (is === 0 && ADDS.test(heard)) return false
     turn.code.push(`a second reader takes their words for ${typeof is === 'number' ? `"${options[is]}"` : is}, to what Chief had asked: nothing is sent by that`)
+    // "Yes, twice as big.": the reader was late the first time, and they were asked for all of it again, one time in ten (2026-12-31). Read now, it goes as it does then.
+    if (is === 'own' && !stands.second && !turn.readLate) {
+      const how = await talk.delivery.settled(turn, crowd?.agents ?? [offer!.agent], { question: before, options })
+      if (turn.signal.aborted) return true
+      // They think aloud: the talk goes on.
+      if (how === 'open') return false
+      if (how === 'send') {
+        Object.assign(turn, { readLate: read, toldNow: how })
+        if (await talk.byCode(turn)) return true
+      }
+    }
     if (is === 1) {
       turn.whole ??= heard
       const no = talk.tongue === 'vi' ? 'không' : 'no'

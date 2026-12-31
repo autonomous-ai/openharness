@@ -108,6 +108,20 @@ describe('behind an order that went', () => {
     await say('Yes.')
     expect(devices.sends.slice(1).map((one) => one.text).join(' ')).toContain(more.replace(/[?.]$/, ''))
   })
+  // The yes to "Shall I ask Wren?" sent the order for nobody with the question (2026-12-31).
+  it.each([
+    ['How many tests are red? Also make the header blue. And tell Wren to mend the sign-in first.', 'Mend the sign-in first.', 'tell Wren to mend the sign-in first.', 'Yes.', 'How many tests are red?'],
+    ['How many tests are red? Since when? Also make the header blue. And tell Wren to mend the sign-in first.', 'Mend the sign-in first.', 'tell Wren to mend the sign-in first.', 'Yes.', 'How many tests are red? Since when?'],
+    ['Có mấy kiểm thử bị đỏ? Với lại đổi đầu trang sang xanh. Rồi kêu Wren sửa cái đăng nhập trước.', 'Sửa cái đăng nhập trước.', 'kêu Wren sửa cái đăng nhập trước.', 'Ừ.', 'Có mấy kiểm thử bị đỏ?'],
+  ].flatMap((one) => [false, true].map((is) => [one[0]!, is, one.slice(1)] as const)))('an order for nobody beside the question never goes by a yes to that: "%s" (%s)', async (heard, is, [message, part, yes, question]) => {
+    streams = is
+    reader.write(wren, 'agent', 'I am on the tests and the sign-in. Kiểm thử và đăng nhập.')
+    tells = message; order = part; says = 'I have not seen anything about that.'
+    await say(heard)
+    says = 'Nobody has said anything about that.'
+    await say(yes!)
+    expect(devices.sends.slice(1).map((one) => one.text.split('\n')[0])).toEqual([question])
+  })
   it.each(['No.', 'Thôi.', 'Yes…', 'Mm.'])('"%s" to the offer sends nothing, where its reader finds no answer in it', async (words) => {
     reader.write(wren, 'agent', 'I am on the tests and the sign-in.')
     tells = 'Mend the sign-in first.'; says = 'I have not seen anything about that.'

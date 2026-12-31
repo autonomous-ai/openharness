@@ -804,6 +804,89 @@ describe('what two of three looks would bring', () => {
   })
 })
 
+// One question was looked at from the start ten times: at each word of theirs that asked back, at each message that asked it again, and at both of two agents (2026-12-31).
+describe('one question is looked at once', () => {
+  const ask = 'The wall is dry. Paint it blue?'
+  const blue: Answer = { ...yes, kind: 'design', question: 'Paint the wall blue?', options: ['Yes, blue', 'No, keep it white'], spoken: 'The wall is dry. Paint it blue?', yes: 0, no: 1, pick: 0, facts: [] }
+  const judged = (looked: string[], name = 'wall') => looked.filter((text) => text.includes(`=== ${name}`)).map((text) => Number(/to judge is #(\d+)/.exec(text)![1]))
+  /** Looks that land when they are told to. */
+  const slow = () => {
+    const wait: Array<() => void> = []
+    return { land: () => { for (const go of wait.splice(0)) go() }, looks: () => new Promise<Answer[]>((done) => { wait.push(() => done([blue, blue, blue])) }) }
+  }
+  const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(setImmediate) }
+
+  it('goes on where they only ask back, and what they said is held against it as it opens', async () => {
+    const { land, looks } = slow(), it_ = open(kept({ wall: [[-9, 'person', 'Do the hall'], [0, 'agent', ask], [1, 'person', 'why blue?'], [2, 'person', 'is it dear?']] }), { looks })
+    for (const minute of [0, 1, 2]) { it_.go(minute); await settle() }
+    expect(judged(it_.looked)).toEqual([2])
+    land(); await it_.turn(2)
+    expect([it_.made.map((d) => [d.message, d.how]), judged(it_.looked)]).toEqual([[[2, undefined]], [2]])
+    expect(it_.weighed[0]).toMatch(/why blue\?[^]*is it dear\?/)
+  })
+  it('does not open where what looked like a question was their answer', async () => {
+    const { land, looks } = slow(), it_ = open(kept({ wall: [[-9, 'person', 'Do the hall'], [0, 'agent', ask], [1, 'person', 'yes, blue, can you start now?']] }), { looks, still: () => '{"is": "answered", "message": 3, "option": 0, "why": "they said blue"}' })
+    for (const minute of [0, 1]) { it_.go(minute); await settle() }
+    land(); await it_.turn(1)
+    expect(it_.made).toEqual([])
+  })
+  it('is taken anew where they said something else, and where nothing can tell what they said', async () => {
+    const { land, looks } = slow(), said = open(kept({ wall: [[-9, 'person', 'Do the hall'], [0, 'agent', ask], [1, 'person', 'Take the green one for the door.']] }), { looks })
+    for (const minute of [0, 1]) { said.go(minute); await settle() }
+    expect(judged(said.looked)).toEqual([2, 2])
+    land(); await said.turn(1); await think!.close()
+    const two = slow(), mute = open(kept({ wall: [[-9, 'person', 'Do the hall'], [0, 'agent', ask], [1, 'person', 'why blue?']] }), { looks: two.looks, still: () => { throw new LookFailed('timeout') } })
+    for (const minute of [0, 1]) { mute.go(minute); await settle() }
+    two.land(); await settle(); two.land(); await mute.turn(1)
+    expect([judged(mute.looked), mute.made.map((d) => d.how)]).toEqual([[2, 2], [undefined]])
+  })
+  it('is not looked at again where its agent answers them and asks the very same', async () => {
+    const it_ = open(kept({ wall: [[-9, 'person', 'Do the hall'], [0, 'agent', ask], [2, 'person', 'why blue?'], [3, 'agent', 'Blue goes with the floor. Paint it blue?']] }), { looks: () => [blue, blue, blue] })
+    await it_.turn(0); await it_.turn(2); await it_.turn(3)
+    expect([judged(it_.looked), it_.made.map((d) => d.how)]).toEqual([[2], [undefined]])
+    expect(it_.steps.some((one) => one.code?.some((code) => code.includes('asks again what it asked in #2')))).toBe(true)
+  })
+  it.each([
+    ['it worked in between', [[2, 'tool', 'Bash: mix'], [3, 'agent', 'The door is dry too. Paint it blue?']] as Said[]],
+    ['they told it something in between', [[2, 'person', 'Take the door next.'], [3, 'agent', 'It is dry. Paint it blue?']] as Said[]],
+    ['it speaks of another thing', [[3, 'agent', 'The door is dry too. Paint it blue?']] as Said[]],
+    ['it asks something else', [[2, 'person', 'why blue?'], [3, 'agent', 'It goes with the floor. Paint it green instead?']] as Said[]],
+    ['it asks one thing more', [[2, 'person', 'why blue?'], [3, 'agent', 'It goes with the floor. Paint it blue? And buy two more tins?']] as Said[]],
+  ])('is looked at where %s', async (_, more) => {
+    const it_ = open(kept({ wall: [[-9, 'person', 'Do the hall'], [0, 'agent', ask], ...more] }), { looks: () => [blue, blue, blue] })
+    await it_.turn(0); await it_.turn(3)
+    expect(judged(it_.looked).at(-1)).toBe(2 + more.length)
+  })
+  it('of two messages of one moment that ask the very same, the last is looked at', async () => {
+    const it_ = open(kept({ wall: [[-9, 'person', 'Do the hall'], [-0.1, 'agent', 'The wall in the hall is dry. Paint the wall blue?'], [0, 'agent', 'All else is done. Paint the wall blue?']] }), { looks: () => [blue, blue, blue] })
+    await it_.turn(0)
+    expect([judged(it_.looked), it_.made.length]).toEqual([[3], 1])
+  })
+
+  // The lead asked its helper to put it to them, and the helper did: they had it twice.
+  describe('of two agents, where one passes on what the other asks', () => {
+    const lead: Said[] = [[-9, 'person', 'Lead the house'], [-1, 'agent', 'The wall is dry. I asked helper to put it to you: paint the wall blue?']]
+    const helper: Said[] = [[-9, 'person', 'Talk with me here'], [-0.8, 'other', '[from lead] Please ask the person: paint the wall blue?'], [0, 'agent', 'lead would like to know: shall the wall be blue?']]
+    const same = (text: string) => { const id = /Open already:\n(d\d+)/.exec(text)?.[1]; return JSON.stringify({ same: id ?? '', settled: null, why: 'one' }) }
+    const looks = () => [blue, blue, blue]
+    it('it is open once, at the one that speaks with them', async () => {
+      const it_ = open(kept({ lead, helper }), { looks, check: same })
+      await it_.turn(-1); await it_.turn(0); await it_.turn(1)
+      expect(it_.made.filter((d) => d.how === undefined).map((d) => d.agent)).toEqual(['helper'])
+    })
+    it('and stays there, where that one was there first', async () => {
+      const it_ = open(kept({ lead: [lead[0]!, [2, 'agent', lead[1]![2]]], helper }), { looks, check: same })
+      await it_.turn(0); await it_.turn(2)
+      expect(it_.made.filter((d) => d.how === undefined).map((d) => d.agent)).toEqual(['helper'])
+    })
+    it('both stand where neither passed anything on', async () => {
+      const it_ = open(kept({ lead, helper: [helper[0]!, [0, 'agent', 'Shall the wall be blue?']] }), { looks, check: same })
+      await it_.turn(-1); await it_.turn(0); await it_.turn(1)
+      expect(it_.made.filter((d) => d.how === undefined).map((d) => d.agent)).toEqual(['lead', 'helper'])
+    })
+  })
+})
+
 describe('a question that nobody answered', () => {
   const ask = 'The rule is written. Want me to change it that way on your Pro?'
   const change: Answer = { ...yes, question: 'Change the rule on your Pro?', options: ['Yes, change it', 'No, leave it'], spoken: 'The new rule is written. Change it on your Pro?', yes: 0, no: 1, facts: [] }
@@ -825,13 +908,14 @@ describe('a question that nobody answered', () => {
     expect(one.weighed[0]).toMatch(/The question, of the agent lead[^]*Change the rule on your Pro\?[^]*The message it came from:\n#2[^]*What was said since[^]*THE PERSON:\n\| What is the volume set to\?/)
     await think!.close()
 
-    // Their other words first: the look that was under way is taken anew, with them in it.
+    // Their other words first, which only ask: the look that was under way goes on.
     const two = open(lead, { looks })
     two.go(0)
     two.go(3)
     await two.turn(4)
     expect(waits(two.made)).toEqual([2])
-    expect(two.looked.at(-1)).toMatch(/The message to judge is #2\.[^]*#2[^]*Want me to change it[^]*#3[^]*THE PERSON:\n\| What is the volume set to\?/)
+    // It read them itself here, as they were there before it had read anything.
+    expect(two.looked.filter((text) => text.includes('to judge is #2.'))).toEqual([expect.stringMatching(/Want me to change it[^]*#3[^]*THE PERSON:\n\| What is the volume set to\?/)])
     for (let minute = 6; minute < 70; minute++) await two.turn(minute)
     expect(waits(two.made)).toEqual([2])
     await think!.close()
