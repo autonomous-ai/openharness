@@ -502,6 +502,8 @@ export const asksSaid = (who: string, question: string, tongue: Tongue): string 
 /** The model would tell [who] something, and handed over nothing that a yes could be to. */
 /** They want to hear a question of [who], and none is on the list. */
 export const noQuestionSaid = (who: string | undefined, tongue: Tongue): string => tongue === 'vi' ? `[calm] Chưa có câu hỏi nào${who ? ` của ${who}` : ''} đang chờ.` : `[calm] I have no open question${who ? ` from ${who}` : ''}.`
+/** They chose before they had heard between what. */
+export const optionsFirst = (n: number, tongue: Tongue): string => (tongue === 'vi' ? `[curious] Nghe ${n === 2 ? 'hai' : 'các'} lựa chọn trước nhé?` : `[curious] Want to hear the ${n === 2 ? 'two ' : ''}options first?`)
 export const whatSaid = (who: string, tongue: Tongue): string => tongue === 'vi' ? `[curious] Nhắn gì cho ${who}?` : `[curious] What should I tell ${who}?`
 export const ORDERS = /^(?:add|allow|ask|begin|book|bring|build|buy|cancel|change|check|clean|clear|close|continue|copy|cut|delay|delete|deploy|do|double|drop|empty|finish|fix|get|give|go|hold|keep|leave|let|look|make|merge|move|open|order|pause|pay|pick|play|post|publish|pull|push|put|raise|release|remove|rename|replace|restart|run|save|send|set|share|ship|show|sign|skip|start|stay|stop|swap|switch|take|tell|test|throw|try|turn|use|wipe|wait|write)(?= |$)/i
 /** It says what is done, and not which one: "keep it closed", and not "Monday". */
