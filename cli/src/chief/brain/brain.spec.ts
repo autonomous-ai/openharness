@@ -126,7 +126,7 @@ it('their own model is asked with what was read out of old sessions, as with wha
   const book = new Book(at), texts: string[] = []
   const asked = { kind: 'design' as const, agent: site.id, machine: 'm1', message: 7, options: ['Topics', 'Dates'], facts: [], spoken: 'Topics or dates?', pick: 0, why: '', by: 'm' }
   const said = (id: string, hours: number, question: string, more: object = {}): object => { const t = new Date(START - hours * 60 * 60_000).toISOString(); return { ...asked, id, t, called: t, question, call: 1, words: 'dates', how: 'typed', ...more } }
-  book.write('decisions', said('p3-0123456789-0', 900, 'The old poster?', { imported: true }) as never)
+  book.write('decisions', said('p3-0123456789-0', 900, 'The old poster?', { imported: true, message: 0 }) as never)
   book.write('decisions', said('d1-aaa', 30, 'The new poster?') as never)
   const decide: DecideAccess = async (what, body) => { if (what === 'pick') texts.push(...(body as { asked: Array<Array<{ content: string }>> }).asked.map((order) => order.at(-1)!.content)); return {} }
   brain = await openBrain({ book: new Book(at), reader, devices, model: { ...model, decide }, log: () => {} })

@@ -26,8 +26,8 @@ import { redact } from '../listen/redact.js'
 import type { Log, PastAnswer } from '../types.js'
 
 /** An agent asks at the end of what it says. */
-const SAID_LETTERS = 2_500
-const BEGAN_LETTERS = 400
+export const SAID_LETTERS = 2_500
+export const BEGAN_LETTERS = 400
 /** Longer words are a text that was handed on, not an answer. */
 const WORDS_LETTERS = 1_500
 /** What the relay takes in one answer, packed (chief/shared/share.ts PACK_BYTES), with room to spare. */
@@ -66,10 +66,10 @@ const ALOUD = /What I said aloud to Chief: "([\s\S]*)"\s*$/
 const HANDED_ON = /\n\n(?:That is my answer to|My reply to your dial notice) /
 
 /** Keys and logins out (listen/redact.ts), and links and addresses with them: they may hold either, and say nothing of what somebody would choose. */
-const clean = (text: string): string => redact(text).replace(/https?:\/\/\S+/g, '<link>').replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, '<address>').trim()
+export const clean = (text: string): string => redact(text).replace(/https?:\/\/\S+/g, '<link>').replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, '<address>').trim()
 
 /** Their own words of a prompt; empty where none in it are, or where it is too long to be an answer. */
-function theirs(prompt: string): string {
+export function theirs(prompt: string): string {
   if (PROGRAMS.test(prompt) || OTHERS.test(prompt) || CHIEFS.test(prompt) || prompt.includes('-----BEGIN')) return ''
   // The pastes first: what reads whose words they are takes their marks away.
   const author = authorOf(prompt.replace(PASTES, ` ${PASTE} `))
