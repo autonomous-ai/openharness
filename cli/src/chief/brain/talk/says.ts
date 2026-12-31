@@ -732,7 +732,6 @@ export function openSays(talk: Talking): Says {
     const again = up || said_.includes('?') ? [] : missed(turn)
     const all = once(talk.feelings.words([became, mine, its_, again.length ? SAID.again[talk.tongue] : ''].filter(Boolean).join(' ')), `${saidIn(turn)} ${turn.words}`)
     const rest = sayable(all, Math.max(60, MOST_LETTERS - (isApart ? 0 : on?.text.length ?? 0)))
-    if (rest.length < all.length - 40) turn.code.push('cut to the sentences that fit in one clip')
     let text = [saidIn(turn), saidIn(turn) ? rest : withYes(rest, turn.front)].filter(Boolean).join(' ')
     if (isQuiet) {
       // Nor does the model offer anything behind it.

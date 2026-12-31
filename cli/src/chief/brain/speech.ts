@@ -29,7 +29,7 @@ const IN_FRONT = new RegExp(`(^|[.!?…]\\s+)((?:\\[\\w+\\]\\s*)?)(?:(?:${ANSWER
 /** [said] with none of these in front of a sentence of it: "No, that one still waits.", "Not yet. It waits for you." No other
  *  Chief sends it as an answer. Where it is the answer to what they asked it comes back at the voice (withYes). What is nothing but such a word stays: there is a sentence to be found for that (standby.ts). */
 export const withoutAnswer = (said: string): string => said.replace(IN_FRONT, (_, before: string, mark: string, first: string) => before + mark + first.toUpperCase())
-const YES_OR_NO = /^(?:yes|yep|yeah|no|nope|not yet|exactly|correct|có|không|chưa|rồi|đúng|(?:dạ|vâng)[ ,]+(?:có|không|chưa|rồi|đúng))(?=[\s,;:.!…–—])/iu
+const YES_OR_NO = /^(?:yes|yep|yeah|no|nope|not yet|exactly|correct|(?:(?:dạ|vâng)[ ,]+)?(?:có|không|chưa|rồi|đúng|xong|được)(?: (?:rồi|đâu|ạ|nhé|nha))*)(?=[\s,;:.!…–—])/iu
 /** A sentence [as] code has it, and as the model wrote it [with] its yes or no in front. */
 export interface Fronted { as: string; with: string }
 /** To "Is it live?" the yes or the no is the answer: "No, it ships Friday." had been heard as "It ships Friday." */

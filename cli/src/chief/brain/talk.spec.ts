@@ -2082,9 +2082,10 @@ describe('it begins to speak with its first sentence', () => {
     await devices.until(() => devices.pieces.at(-1)?.text === 'Docs has finished the first page.')
     expect(talk.turn()?.isPlain).toBe(true)
     goOn()
-    expect((await devices.says()).text).toBe('Docs has finished the first page. Open it to the testers tonight?')
+    // They heard it right before: it is not said again (2026-12-31).
+    expect((await devices.says()).text).toBe('Docs has finished the first page.')
     await answered()
-    expect((await say('yes')).text).toMatch(WENT)
+    expect((await say('yes, open it')).text).toMatch(WENT)
     expect(decisions.get(beta.id)).toMatchObject({ how: 'said', call: 0 })
   })
 

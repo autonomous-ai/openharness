@@ -280,3 +280,39 @@ it('what waits and they had not brought up is left out by itself, and what else 
   expect(await say('how many days are in May')).toBe('Thirty-one. Is it for the calendar?')
   expect(decisions.get(d.id)!.how).toBeUndefined()
 })
+it.each([
+  ['What is the downside of circles?', 'Circles leave less room for longer guest names. Circle or square?', 'Circles leave less room for longer guest names.'],
+  ['What is the downside of circles?', 'Circles leave less room for longer guest names. Circle, then?', 'Circles leave less room for longer guest names. Circle, then?'],
+])('what they have just heard is not said again behind an answer, with what Chief would do: "%s" "%s"', async (heard, answer, is) => {
+  const d = waits('Lamp', 'This is the visitor pass. Circle or square?', { options: ['Circle', 'Square'], topic: 'Visitor pass', pick: 0, why: 'Friendlier feel.' })
+  expect(await say('Read me Lamp question.')).toBe(d.spoken)
+  says = [answer]
+  expect(await say(heard)).toBe(is)
+  // It is before them all the same.
+  says = ['']
+  await say('The square one.')
+  expect(devices.sends.map(({ text }) => text.split('\n')[0])).toEqual(['Square'])
+})
+it.each([
+  ['how is Falcon doing', 'CI is red on two specs. The PR waits for a rebase. But the menu itself is ready. Want to see it?', 'But the menu itself is ready. Want to see it?'],
+  ['how many pages does Falcon have now', "It is on the last chapter. Nobody has said how many pages. Is it for the printer?", 'Nobody has said how many pages. Is it for the printer?'],
+])('where only one sentence has room beside its question that is the plain one, or that nobody has said it: "%s"', async (heard, answer, is) => {
+  says = [answer]
+  expect(await say(heard)).toContain(is)
+})
+it.each([['cổng sơn xong chưa', 'Xong rồi, từ trưa nay.'], ['cổng sơn xong chưa', 'Xong rồi. Mai sơn hàng rào.'], ['hôm nay sơn cổng được không', 'Được, chiều nay rảnh.']])('nor is the commonest yes in Vietnamese lost: "%s" "%s"', async (heard, answer) => {
+  says = [answer]
+  expect(await say(heard)).toBe(answer)
+})
+it.each(['yes', 'okay'])('a bare yes behind that answer sends nothing: at most the question comes again: "%s"', async (then) => {
+  const d = waits('Otter', 'The gate is dry. Open it tonight?', { topic: 'Gate', yes: 0, no: 1 })
+  await say('Read me Otter question.')
+  says = ['It dried since noon. Open it tonight?']
+  expect(await say('How long did it dry?')).toBe('It dried since noon.')
+  says = ['Sure.']
+  talk.line({ heard: { id: randomUUID(), text: then } })
+  await devices.until(() => !talk.turn())
+  await new Promise((done) => setImmediate(done))
+  if (then === 'yes') await devices.until(() => devices.clips.at(-1)!.text === d.spoken)
+  expect(devices.sends).toEqual([])
+})

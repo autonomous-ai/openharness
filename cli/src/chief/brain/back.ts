@@ -182,6 +182,10 @@ export function dated(text: string, { found, page, sources = [], now, tongue, sa
       if (!score) continue
       if (!best || score > best.score || (score === best.score && leading && sameDay(left.day, leading.at))) best = { day: left.day, score }
     }
+    // It tells of two days, each with a record: neither is the day of all of it.
+    const ofDay = (left: { day: number; fact: ReturnType<typeof evidence> }): string[] => [...undated.terms].filter((word) => left.fact.terms.has(word))
+    const isOfTwo = dates.length > 1 ? dates.every(({ at }) => its.some((left) => sameDay(left.day, at) && ofDay(left).length > 0)) : !dates.length && best !== undefined && its.some((left) => !sameDay(left.day, best!.day) && ofDay(left).filter((word) => !its.some((one) => sameDay(one.day, best!.day) && one.fact.terms.has(word))).length > 1)
+    if (isOfTwo && !IS_NOW.test(own.said)) { day = undefined; return [one] }
     if (nowScore > (best?.score ?? 0)) { day = undefined; return [one] }
     if (!best) {
       if (one.endsWith('?') && isQuestion(one) && !IS_NOW.test(own.said)) return [one]
