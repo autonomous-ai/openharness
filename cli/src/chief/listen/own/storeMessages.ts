@@ -108,8 +108,9 @@ async function messagesAfter(db: string, session: string, after: MessagePlace, b
 
 export function messagesReader(one: StoreConversation, now: () => number, left: LeftOut, eventsOf: (messages: OcMessage[]) => HistoryEvent[]): StoreReader {
   const { store: db, session } = one
+  let { first } = one
   // An id no message has, before every other of its moment.
-  let after: MessagePlace = messagePlace(one.place) ?? { tc: now() - FIRST_MS, id: '0' }
+  let after: MessagePlace = messagePlace(one.place) ?? { tc: first?.since ?? now() - FIRST_MS, id: '0' }
   /** By message, what was told of the ones after the place. */
   const told = new Map(Object.entries(after.d ?? {}).map(([id, marks]) => [id, new Set(marks)]))
   const saidOf = (messages: OcMessage[]): Said[] => saidIn(eventsOf(messages), now()).said
@@ -146,7 +147,8 @@ export function messagesReader(one: StoreConversation, now: () => number, left: 
   const read: StoreReader['read'] = async () => {
     const { found, hasParts } = await since()
     if (!found.length) { marks = ''; return { rows: [] } }
-    const { start, big, out } = leftOut(found)
+    const { start, big, out } = leftOut(found, 0, first?.most)
+    first = undefined
     const from = start ? { tc: Number(found[start - 1].tc), id: String(found[start - 1].id), ...(after.seq === undefined ? {} : { seq: Number(found[start - 1].seq) }) } : after
     const messages = await messagesAfter(db, session, from, big, hasParts), fresh = out.filter(({ id }) => !counted.has(String(id))).length
     after = from

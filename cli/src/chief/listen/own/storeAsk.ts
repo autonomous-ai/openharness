@@ -43,14 +43,14 @@ export async function pages(db: string, page: StorePage, after: SqliteParam[]): 
   return read.rows
 }
 
-/** What a read that has [used] bytes already leaves out of [rows]: each one too big, and those before [start], once it is full. */
-export function leftOut(rows: readonly SqliteRow[], used = 0): { start: number; big: SqliteRow[]; out: SqliteRow[]; bytes: number } {
+/** What a read that has [used] bytes already leaves out of [rows]: each one too big, and those before [start], once it has [most]. */
+export function leftOut(rows: readonly SqliteRow[], used = 0, most = READ_BYTES): { start: number; big: SqliteRow[]; out: SqliteRow[]; bytes: number } {
   const big: SqliteRow[] = []
   let bytes = used, start = rows.length
   for (; start > 0; start--) {
     const own = Number(rows[start - 1].bytes)
     if (own > MAX_ROW_BYTES) { big.unshift(rows[start - 1]); continue }
-    if (bytes > 0 && bytes + own > READ_BYTES) break
+    if (bytes > 0 && bytes + own > most) break
     bytes += own
   }
   return { start, big, out: [...rows.slice(0, start), ...big], bytes }

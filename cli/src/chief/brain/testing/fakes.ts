@@ -68,6 +68,7 @@ export class FakeReader implements Reader {
   /** They were told that it reads other apps: it may. */
   isReadingOutside = false
   readOutside(): void { this.isReadingOutside = true }
+  asksAbout?: Reader['asksAbout']
   away: string[] = []
   /** Those of a Harness from before computers told each other what their agents say. */
   old: string[] = []

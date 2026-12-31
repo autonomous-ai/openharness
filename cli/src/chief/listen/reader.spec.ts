@@ -420,6 +420,31 @@ describe('an agent in another app', () => {
     await until(() => expect(reader!.agent(outsideId(1))).toMatchObject({ app: 'Ghostty', state: 'working' }))
   })
 
+  it('with a long day behind it is not read while they talk, until they speak of it: what is asked of it then waits for that', async () => {
+    say('Paint the fence.', 'It is green now.')
+    const lines = readFileSync(file(), 'utf8')
+    writeFileSync(file(), `${JSON.stringify({ type: 'progress', text: 'x'.repeat(300_000) })}\n${lines}`)
+    await open()
+    reader!.line({ touch: 'talk' })
+    outside({ state: 'idle' })
+    await until(() => expect(reader!.agent(outsideId(1))).toBeDefined())
+    expect(await kept(outsideId(1))).toEqual([])
+    reader!.asksAbout!([outsideId(1)])
+    expect((await kept(outsideId(1))).at(-1)).toBe('agent: It is green now.')
+  })
+
+  it('with a long day behind it is read once their talk is over', async () => {
+    say('Paint the fence.', 'It is green now.')
+    writeFileSync(file(), `${JSON.stringify({ type: 'progress', text: 'x'.repeat(300_000) })}\n${readFileSync(file(), 'utf8')}`)
+    await open()
+    reader!.line({ speaks: { id: 1, voice: 0, began: 0 } })
+    outside({ state: 'idle' })
+    await until(() => expect(reader!.agent(outsideId(1))).toBeDefined())
+    expect(await kept(outsideId(1))).toEqual([])
+    reader!.line({ over: 'silence' })
+    await until(async () => expect((await kept(outsideId(1))).at(-1)).toBe('agent: It is green now.'))
+  })
+
   it('has no key of any form in a file, in what it tells or in what it gives, wherever in its agent it stood', async () => {
     const app = new FakeComputer('app'), keeper = keepOutside({ folder, log: (line) => { logs.push(line) } })
     app.now = here.now
