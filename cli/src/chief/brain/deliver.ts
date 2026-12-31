@@ -8,7 +8,7 @@ import { yesTo } from '../decide/yesTo.js'
 import type { About, ChiefAgent, Decision, Devices, Over, Reader, Trace } from '../types.js'
 import { aboutOf, askedDigest } from '../shared/saw.js'
 import { isIdea, isOpen } from './check.js'
-import { withWhatBefore, withWhatOf } from './thatOne.js'
+import { isUnnamed, whichThingSaid, withWhatBefore, withWhatOf } from './thatOne.js'
 import { ideaText, saysToIdea, sinceSaid } from './initiative.js'
 import { goesAhead } from './choice.js'
 import { withoutWish } from './confirmFirst.js'
@@ -1410,6 +1410,8 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
         if (strange.length) return no(`${strange.slice(0, 6).map(({ word }) => `"${word}"`).join(', ')}: nobody said that in this talk. Nothing was sent. Write the order again with what they said, and add nothing.`)
         if (plain(message) === '') return no('That message has no words. Nothing was sent. Write what they want it to do, or ask them that.')
         if (message.length > 2_000) return no('At most 2,000 letters. Nothing was sent.')
+        // "Should I ask Docs to delete that?": their yes was to a thing that nobody had named (2027-01-01).
+        if (!input.isSure && !input.isById && isUnnamed(message) && lastingOf(message, ours()) !== undefined) return no(`"${message}" does not say what, and that cannot be taken back. Nothing was sent. If the thing is clear from what you two just said, call tell again at once, with its name in place of "that" or "it", and nothing else added. If it is not clear, guess nothing, and ask only that: "${whichThingSaid(message).replace(/^\[\w+\] /u, '')}".`)
         // Said once: what is written so again is meant so.
         if (holdsBoth(message) && holdsBoth(heard) && !said.turn.putRight) { said.turn.putRight = true; return no('They put a word of it right in the same breath, and both stand in that message. Nothing was sent. Write it again as they want it now, with the last of the two alone, and send that.') }
       }

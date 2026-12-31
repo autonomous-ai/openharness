@@ -1,6 +1,7 @@
 /** What only the model can answer, held to what was done: nothing of it is said that code did not see happen. */
 import { whichSaid, isUntold } from '../speech.js'
-import { isAllTold } from '../thatOne.js'
+import { lastingOf } from '../lasting.js'
+import { isAllTold, isUnnamed, whichThingSaid } from '../thatOne.js'
 import { mayNotBeAlone } from '../quiet.js'
 import { codeLine, markIn, newCode, withoutCode, withoutOffers, withoutTags, type Marked } from '../offerMark.js'
 import { leaving } from '../letgo.js'
@@ -702,6 +703,8 @@ export function openByModel(talk: Talking): ByModel {
       const whom = mentioned(talk.reader.agents(), whole).map((one) => ({ agent: one.agent.id, heard: one.heard, words: partOf(whole, one.heard) })).filter(({ words }) => words !== whole), [one] = whom
       if (!one || whom.length > 1 || talk.isTwice(turn, one.agent, one.words)) return false
       code.push('they told an agent something by its name, and nothing went: they are asked for just that')
+      // What cannot be taken back is read back by the name of the thing, or they are asked what it is.
+      if (isUnnamed(one.words) && lastingOf(one.words) !== undefined) { await talk.finish(turn, behind(answer.endsWith('?') ? '' : answer, whichThingSaid(one.words)), { heardBySession: true }); return true }
       const name = talk.nameOf(one.agent), isTo = plain(whole).includes(`${plain(one.heard)} to `)
       await talk.finish(turn, behind(answer, `${nothingWentSaid(name, talk.tongue)} ${offerSaid(name, isTo ? `Tell ${name} to ${one.words}` : one.words, talk.tongue, false).replace(/^\[\p{L}+\] /u, '')}`), { offer: { agent: one.agent, words: one.words, isLeft: true }, heardBySession: true })
       return true
