@@ -5,6 +5,13 @@ get_filename_component(PRO_FW ${CMAKE_CURRENT_LIST_DIR}/../../../../harness-pro/
 set(PRO_MAIN ${PRO_FW}/main)
 set(PRO_SRCS
     app/pod_glue.c
+    app/pro_app.c
+    audio/pro_recorder.c
+    audio/pro_voice.c
+    audio/voice_buffer.c
+    cable/cable_features.c
+    cable/cable_json_guard.c
+    cable/pro_cable.c
     display/pro_canvas.c
     display/terminal.c
     pod/decisions.c
@@ -19,6 +26,7 @@ set(PRO_SRCS
     pod/pod_pet.c
     pod/pod_shared.c
     pod/pod_time.c
+    pod/pod_wake.c
     pod/home/ph_chief.c
     pod/home/ph_decisions.c
     pod/home/ph_ink.c
