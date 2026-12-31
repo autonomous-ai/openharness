@@ -68,6 +68,13 @@ const startup = (text: string): void => {
 const shellPath = (path: readonly string[], more = ''): void => startup(`export PATH="${[...path, SYSTEM].join(':')}"\n${more}`)
 const SHELLS = ['/bin/bash', '/bin/zsh', '/usr/bin/zsh'].filter((path) => existsSync(path))
 
+// An empty one stood before Windows' own spelling, and hid it.
+it.each([[{ Path: '/theirs' }, { Path: '/theirs' }], [{ PATH: 'relative' }, {}], [{ PATH: '/theirs:relative' }, { PATH: '/theirs' }]])(
+  'names no PATH where there is none: %j', async (given, expected) => {
+    const { withEnginePath } = await import('./enginePath.js')
+    expect(withEnginePath(given)).toStrictEqual(process.platform === 'win32' ? given : expected)
+  })
+
 describe.skipIf(process.platform === 'win32')("an engine on the PATH of the person's shell alone", () => {
   describe.each(SHELLS)('%s', (shell) => {
     it.each((['claude', 'codex'] as const).flatMap((engine) => (Object.keys(WAYS) as Array<keyof typeof WAYS>).map((way) => [engine, way] as const)))(

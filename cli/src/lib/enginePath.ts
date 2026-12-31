@@ -78,7 +78,9 @@ const full = (path: string | undefined): string[] => pathEntries(path).filter((e
 /** [environment] with the PATH an engine is found on. */
 export function withEnginePath(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   if (process.platform === 'win32') return environment
-  return { ...environment, PATH: [...new Set([...full(shellPath), ...full(environment.PATH)])].join(delimiter) || undefined }
+  const { PATH, ...others } = environment
+  const folders = [...new Set([...full(shellPath), ...full(PATH)])]
+  return folders.length ? { ...others, PATH: folders.join(delimiter) } : others
 }
 
 /** [engine]'s program by its full path, as a launch looks for it: [command] (its own setting, or its name) on that PATH, then
