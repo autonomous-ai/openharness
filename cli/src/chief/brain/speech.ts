@@ -9,6 +9,7 @@ import { AWAY, SHORT } from '../standby.js'
 import { afterYes, buildersWords, content, isYesOrNo, plain, tongueOf, onlyWhen, wrongTongue, type Tongue } from './heard.js'
 import { MASK, redact } from '../listen/redact.js'
 import { DOES_VI } from './words.js'
+import { wasSaid } from './when.js'
 import { withoutOffers } from './offerMark.js'
 
 /** What came of words for one agent, with the name the person knows it by. */
@@ -346,6 +347,8 @@ export function outcomeSaid(told: Told[], tongue: Tongue, way = 0, isBrought = f
 export interface Behind { agents: number; starting: boolean; since?: string }
 export const isBehind = (b: Behind): boolean => b.agents > 0 || b.starting || b.since !== undefined
 const clock = (at: string): string => { const time = new Date(at); return `${time.getHours()}:${String(time.getMinutes()).padStart(2, '0')}` }
+/** When something was: of today the clock is enough, of another day it says which. */
+const clockThen = (time: string, now: number, tongue: Tongue): string => (new Date(time).toDateString() === new Date(now).toDateString() ? `${tongue === 'vi' ? 'lúc' : 'at'} ${clock(time)}` : wasSaid(Date.parse(time), now, tongue))
 
 /** The computers it does not hear from now, named: what is there is as it last was. */
 export function awaySaid(machines: ReturnType<Reader['machines']>, tongue: Tongue): string {
@@ -363,13 +366,13 @@ export function oldSaid(machines: ReturnType<Reader['machines']>, tongue: Tongue
 export const namesSaid = (names: readonly string[], tongue: Tongue): string => names.length < 2 ? names[0] ?? '' : `${names.slice(0, -1).join(', ')} ${tongue === 'vi' ? 'và' : 'and'} ${names.at(-1)}`
 
 /** That there is more to look at, as a sentence of its own; nothing when there is not. */
-export function behindSaid(b: Behind, tongue: Tongue): string {
+export function behindSaid(b: Behind, tongue: Tongue, now = Date.now()): string {
   if (!isBehind(b)) return ''
-  if (tongue === 'vi') return b.since ? `Từ ${clock(b.since)} đến giờ chưa xem được các agent.` : b.agents ? `Còn ${b.agents} agent chưa đọc xong.` : 'Đang đọc các agent.'
-  return b.since ? `I could not look at your agents since ${clock(b.since)}.` : b.agents ? `I am still reading ${b.agents === 1 ? 'one' : b.agents} of your agents.` : 'I am still reading your agents.'
+  if (tongue === 'vi') return b.since ? `Từ ${clockThen(b.since, now, tongue).replace(/^lúc /u, '')} đến giờ chưa xem được các agent.` : b.agents ? `Còn ${b.agents} agent chưa đọc xong.` : 'Đang đọc các agent.'
+  return b.since ? `I could not look at your agents since ${clockThen(b.since, now, tongue).replace(/^(?:at|on) /u, '')}.` : b.agents ? `I am still reading ${b.agents === 1 ? 'one' : b.agents} of your agents.` : 'I am still reading your agents.'
 }
 /** That nothing waits, or the truth when that is not known. */
-export const nothingSaid = (b: Behind, tongue: Tongue): string => isBehind(b) ? `${tongue === 'vi' ? 'Chưa có gì.' : 'Nothing so far.'} ${behindSaid(b, tongue)}` : SAID.nothing[tongue]
+export const nothingSaid = (b: Behind, tongue: Tongue, now?: number): string => isBehind(b) ? `${tongue === 'vi' ? 'Chưa có gì.' : 'Nothing so far.'} ${behindSaid(b, tongue, now)}` : SAID.nothing[tongue]
 
 /** What waits for them, as the start of an answer: how many, and which. [topics]: as a person says them, the most pressing first. */
 export function countSaid(topics: string[], b: Behind, tongue: Tongue): string {
@@ -737,15 +740,15 @@ export const tellsNothingNew = (text: string, heard: string, alike: (a: string, 
 export const saysAgain = (one: string, text: string, alike: (a: string, b: string) => number, most: number): boolean => sentences(text).some((other) => alike(other, one) >= most)
 
 /** One agent in a sentence of code's own, when the model's does not come at once: [words] is the last thing it wrote. */
-export function glanceSaid({ name, state, at, words }: { name: string; state: ChiefState; at: string; words: string }, tongue: Tongue): string {
+export function glanceSaid({ name, state, at, words }: { name: string; state: ChiefState; at: string; words: string }, tongue: Tongue, now = Date.now()): string {
   const first = sentences(sayable(words, 400))[0] ?? ''
   const said = first.length <= 130 ? first : `${first.slice(0, 129).replace(/\s+\S*$/, '')}…`
   const told = said && !/[.!?…]$/.test(said) ? `${said}.` : said
   if (tongue === 'vi') {
-    const is = state === 'working' ? `${name} đang làm.` : state === 'failed' ? `${name} dừng vì lỗi.` : state === 'idle' || state === 'asking' ? `${name} xong lúc ${clock(at)}.` : `${name} đã đóng.`
+    const is = state === 'working' ? `${name} đang làm.` : state === 'failed' ? `${name} dừng vì lỗi.` : state === 'idle' || state === 'asking' ? `${name} xong ${clockThen(at, now, tongue)}.` : `${name} đã đóng.`
     return told ? `${is} Lần cuối nó viết: ${told}` : is
   }
-  const is = state === 'working' ? `${name} is at work.` : state === 'failed' ? `${name} stopped on a failure.` : state === 'idle' || state === 'asking' ? `${name} finished at ${clock(at)}.` : `${name} is closed.`
+  const is = state === 'working' ? `${name} is at work.` : state === 'failed' ? `${name} stopped on a failure.` : state === 'idle' || state === 'asking' ? `${name} finished ${clockThen(at, now, tongue)}.` : `${name} is closed.`
   return told ? `${is} It last said: ${told}` : is
 }
 

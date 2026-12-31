@@ -109,7 +109,7 @@ describe('"nothing needs you"', () => {
     for (const left of some) for (const tongue of ['en', 'vi'] as const) for (const said of [nothingSaid(left, tongue), countSaid([], left, tongue)]) expect(said).not.toMatch(/nothing needs|không có gì cần/i)
     expect(nothingSaid(some[0], 'en')).toBe('Nothing so far. I am still reading 30 of your agents.')
     expect(nothingSaid(some[1], 'en')).toBe('Nothing so far. I am still reading your agents.')
-    expect(nothingSaid(some[3], 'en')).toBe('Nothing so far. I could not look at your agents since 10:05.')
+    expect(nothingSaid(some[3], 'en', Date.parse(some[3].since!))).toBe('Nothing so far. I could not look at your agents since 10:05.')
     expect(nothingSaid(some[0], 'vi')).toBe('Chưa có gì. Còn 30 agent chưa đọc xong.')
   })
   it('is no more said of the rest when some wait', () => {

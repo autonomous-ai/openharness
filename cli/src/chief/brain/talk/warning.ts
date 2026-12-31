@@ -6,6 +6,7 @@ import { lastingOfAct } from '../lasting.js'
 import type { Stands } from '../brief.js'
 import { holdsLimit } from '../second.js'
 import { sentences } from '../speech.js'
+import { atSaid, clockSaid, wasSaid } from '../when.js'
 import { holdsBack } from '../words.js'
 
 /** A look can copy a whole prompt. Keep only the person's own restriction where one sentence carries it. */
@@ -51,16 +52,33 @@ function checked(name: string, warning: NonNullable<Decision['warning']>, when: 
   return short ? action.slice(0, -1) + ', and you said not to.' : action + ' ' + instruction
 }
 
-export function warningSaid(d: Decision, name: string, tongue: Tongue, ask = false): string {
+const HALF_A_DAY = 12 * 60 * 60_000
+/** The clock [when] with its day, where that is not today: what was planned for tomorrow at nine was said to be at nine. [near]: that time, or the moment it was told. */
+function onItsDay(when: string, near: string | undefined, now: number, wasDone: boolean, tongue: Tongue): string | undefined {
+  if (!when || near === undefined) return undefined
+  const [hour, minute] = when.split(':').map(Number) as [number, number], time = new Date(near)
+  time.setHours(hour, minute, 0, 0)
+  // Told of just after midnight it was the evening before. Of any other hour that is not there yet nobody knows the day.
+  if (wasDone && time.getTime() > Date.parse(near)) {
+    time.setDate(time.getDate() - 1)
+    if (Date.parse(near) - time.getTime() > HALF_A_DAY) return undefined
+  }
+  if (time.toDateString() === new Date(now).toDateString()) return undefined
+  return wasDone ? wasSaid(time.getTime(), now, tongue) : atSaid(clockSaid(time.getTime(), now, tongue), tongue)
+}
+
+export function warningSaid(d: Decision, name: string, tongue: Tongue, ask = false, now = Date.now()): string {
   const warning = d.warning!
   const { did, plan } = warning
   const against = restriction(warning.against)
   const vi = tongue === 'vi'
   const when = did ? reportTime(d) : d.due ? stamp(d.due).slice(-5) : ''
+  const onDay = onItsDay(when, did ? d.saw?.at : d.due, now, did !== undefined, tongue)
   let words = checked(name, warning, when, tongue)
+  if (words && onDay) words = words.replace(new RegExp(`(?:(?:at|lúc) )?${when}`, 'u'), () => onDay)
   if (!words) {
     const source = did ?? plan ?? d.topic ?? d.question
-    const time = !did && when && !source.includes(when) ? (vi ? ` lúc ${when}.` : ` at ${when}.`) : ''
+    const time = !did && onDay ? ` ${onDay}.` : !did && when && !source.includes(when) ? (vi ? ` lúc ${when}.` : ` at ${when}.`) : ''
     words = vi ? `${name} báo: “${source}”${time} Trước đó đã dặn: “${against}”` : `${name} says, “${source}”${time} You said, “${against}”`
   }
   if (vi) words = words.replace(/\b(\d{1,2}):(\d{2})\b/g, '$1 giờ $2')
@@ -71,14 +89,14 @@ export function warningSaid(d: Decision, name: string, tongue: Tongue, ask = fal
 
 /** The question and the offer must agree. Judge the agent's plan alone:
  * what they had forbidden, or a word invented by the look, cannot make a different act weighty. */
-export async function warningOf(d: Decision, name: string, tongue: Tongue, lasts: Lasts | undefined, signal: AbortSignal): Promise<{ text: string; stands: Stands }> {
+export async function warningOf(d: Decision, name: string, tongue: Tongue, lasts: Lasts | undefined, signal: AbortSignal, now = Date.now()): Promise<{ text: string; stands: Stands }> {
   const { did, plan } = d.warning!
   const named = plan !== undefined && lastingOfAct(plan) !== undefined
   const ask = !did && !!plan && (lasts ? await lasts({ chosen: plan, isNamed: named }, signal) !== false : named)
   const stands: Stands = did ? { tells: true, replyTo: d.id } : ask
     ? { offer: { agent: d.agent, words: tongue === 'vi' ? 'Chờ' : 'Wait', warning: d.id } }
     : { tells: true }
-  return { text: warningSaid(d, name, tongue, ask), stands }
+  return { text: warningSaid(d, name, tongue, ask, now), stands }
 }
 
 export const reportQuestion = (name: string, tongue: Tongue): string =>
