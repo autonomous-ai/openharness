@@ -56,17 +56,24 @@ describe('what an agent took is said by code alone', () => {
   })
 })
 
-describe('an answer that went is said by its first words', () => {
+describe('an answer that went is said whole, or not at all', () => {
   it.each([
     ['Navy', 'Navy, sent to Site.'], ['navy.', 'Navy, sent to Site.'], ['Yes, delete the old photos', 'Delete the old photos, sent to Site.'], ['Not yet', undefined],
-    ['Navy – it matches the logo of the shop', 'Navy, sent to Site.'], ['Navy on the front and grey on the back of it', 'Navy on the front, sent to Site.'],
-    ['Print the poster on the big printer in the hall tomorrow', 'Print the poster, sent to Site.'],
+    ['Navy – it matches the logo of the shop', undefined], ['Navy on the front and grey on the back of it', undefined],
+    ['Print the poster on the big printer in the hall tomorrow', undefined], ['Print it on the big printer', 'Print it on the big printer, sent to Site.'], ['Print it on the big old printer', undefined],
     ['Publish all of the pages tonight but not the prices', undefined], ['Publish it without the prices', 'Publish it without the prices, sent to Site.'],
     ['Yes', undefined], ['No.', undefined], ['Which one is cheaper?', undefined], ['', undefined],
     // Said by Chief these would be of itself, or point at nothing.
     ["I'll add the key tonight", undefined], ['We take the blue one', undefined], ['My own draft', undefined], ["Let's use topics", undefined], ['Here it is', undefined], ['Wait', undefined], ['Hold on', undefined], ['That one', undefined], ['Dùng màu xanh', undefined],
-    ['Open it', 'Open it, sent to Site.'], ['Only for the US', 'Only for the US, sent to Site.'], ['Use my photo', undefined], ['Send it now', undefined], ['Not now', undefined], ['Tomorrow', undefined], ['Tonight', undefined], ['In five minutes', undefined], ['Tối nay', undefined], ['Open it tomorrow', 'Open it tomorrow, sent to Site.'], ['Not blue', 'Not blue, sent to Site.'], ['But not on a Friday', undefined], ['"For the US only?" yes', undefined],
+    ['Open it', 'Open it, sent to Site.'], ['Only for the US', undefined], ['Navy, but not the back', undefined], ['All pages except the prices', undefined], ['Use my photo', undefined], ['Send it now', undefined], ['Not now', undefined], ['Tomorrow', undefined], ['Tonight', undefined], ['In five minutes', undefined], ['Tối nay', undefined], ['Open it tomorrow', 'Open it tomorrow, sent to Site.'], ['Not blue', 'Not blue, sent to Site.'], ['But not on a Friday', undefined], ['"For the US only?" yes', undefined],
   ])('"%s": %s', (went, said) => { expect(answerSaid(went, ['Site'], 'en')).toBe(said) })
+  // "Đổi thời gian chờ xuống năm, gửi cho Thuyền rồi." was said of five seconds, "Cắt phần giới thiệu còn một" of a half (2026-12-31).
+  it.each([
+    ['Cắt phần giới thiệu còn một nửa.', 'Cắt phần giới thiệu còn một nửa, gửi cho Site rồi.'], ['Đổi thời gian chờ xuống năm giây.', 'Đổi thời gian chờ xuống năm giây, gửi cho Site rồi.'], ['Dùng giọng thân mật cho phần hướng dẫn.', 'Dùng giọng thân mật cho phần hướng dẫn, gửi cho Site rồi.'],
+    ['Rút còn tám ảnh, đừng sáu.', 'Rút còn tám ảnh, đừng sáu, gửi cho Site rồi.'], ['Chạy phần thanh toán thôi, không cần chạy hết.', 'Chạy phần thanh toán thôi, không cần chạy hết, gửi cho Site rồi.'], ['Bật tiếng báo khi tải xong.', 'Bật tiếng báo khi tải xong, gửi cho Site rồi.'],
+    ['ẩn đi nhưng giữ lại cột ngày', undefined], ['Gộp đi, mà giữ lại cái bản đồ.', undefined], ['Có, trừ dòng tổng cộng.', undefined], ['Bật, chỉ ban ngày.', undefined],
+    ['Dùng dữ liệu giả để thử trang thanh toán của khách cũ', 'Dùng dữ liệu giả để thử trang thanh toán của khách cũ, gửi cho Site rồi.'], ['Dùng dữ liệu giả để thử trang thanh toán của khách hàng cũ', undefined],
+  ])('in Vietnamese, "%s": %s', (went, said) => { expect(answerSaid(went, ['Site'], 'vi')).toBe(said) })
   it('to each of them, in Vietnamese too', () => {
     expect(answerSaid('Navy', ['Site', 'Docs', 'Site'], 'en')).toBe('Navy, sent to Site and Docs.')
     expect(answerSaid('Màu xanh', ['Site'], 'vi')).toBe('Màu xanh, gửi cho Site rồi.')
