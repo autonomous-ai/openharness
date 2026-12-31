@@ -57,7 +57,7 @@ export function openLost(talk: Talking): Lost {
     if (!one.decision) for (const [was, { agent, text, decision }] of [...talk.lost]) if (!decision && agent === one.agent && order(text) === order(one.text)) talk.lost.delete(was)
     talk.lost.set(id, one); since.delete(id); since.set(id, { agent: one.agent, at, isUnknown })
     if (since.size > TAKEN) since.delete(since.keys().next().value!)
-    if (!isAsked) again.set(id, () => talk.opening.changed())
+    if (!isAsked) again.set(id, () => { void ask(id).catch((error) => talk.log(`talk: what did not arrive was not told: ${errorKind(error)}`)) })
   }
   /** An order has no question that closes: it is settled where that agent took the same since, or they took it back in so many words. In doubt they are
    *  asked: that costs a "no", and a refusal that is never told costs the order. */
@@ -117,7 +117,6 @@ export function openLost(talk: Talking): Lost {
     loses(key, { agent: agentId, text: one.text, ...(mayAgain && { mayAgain }), ...(d && { decision: d.id }) }, said ? Date.parse(said.t) : talk.now(), { isAsked, isUnknown })
     talk.trace({ kind: 'sent', title: `${talk.nameOf(agentId)} never got what was held for it`, agent: agentId, ...(d && { decision: d.id }), code: [said?.again ? 'it had gone once more by itself: they are asked' : isUnknown ? 'nobody knows whether it arrived: they are asked' : isAsked ? 'it would not get there the next time either: they are asked' : 'it goes once more by itself'] })
     if (isAsked) return await ask(key)
-    again.set(key, () => { void ask(key).catch((error) => talk.log(`talk: what did not arrive was not told: ${errorKind(error)}`)) })
     sendsLost()
   }
   /** They are asked about [key]. */

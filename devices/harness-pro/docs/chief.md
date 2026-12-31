@@ -1001,8 +1001,10 @@ Chief to devices:
 - **The clock of a turn** runs from their last word, and a slow model is never stopped for being slow: asked again it stands at
   the end of the same line. Nothing said by the fourth second: a few words by code ("I'm checking that for you."), as the first piece of the
   answer's clip, so no microphone opens in between, and only where the words were surely for Chief. An agent takes about three
-  seconds to take their word: a send that is not over in a quarter of one is told by "I'm passing that on." at once, and by what came of it, in one clip
-  up to the twenty-fifth second and in one of its own after that. Nothing is said in between, however long it takes: one order had been told three times. By the tenth, what code
+  seconds to take their word: a send that is not over in a quarter of one is told by "I'm passing that on." at once, and by what came of it, in one clip.
+  While orders go no clip is open for longer than six seconds with nothing to say (`staysOpen` in `brain/talk/says.ts`): it ends with those that are through, the microphone opens, and what comes
+  of the rest is said in a clip of its own. An order that has not gone by then goes with what they say next, unless that takes it back, and also where they say nothing; one that went and did not get there
+  is asked about. Nothing else is said in between, however long it takes: one order had been told three times. By the tenth, what code
   knows of the agent they ask about, or, where the model has looked, that nobody has said it and whom it could ask. No look after the eighth, and two at most
   (`read_agent`, `search`): asked for the token limit it once searched 45 times and never answered. What it tries to
   send and is refused four times is over as well: the model is stopped at its next tool, and asks them. At the twenty-fifth second it is

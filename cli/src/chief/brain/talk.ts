@@ -77,7 +77,7 @@ import { openTooks } from './talk/tooks.js'
 import { openStretches } from './talk/stretches.js'
 import { openLost } from './talk/lost.js'
 import { openOwed } from './talk/owed.js'
-import { quietWish } from './quiet.js'
+import { quietWish, unsentSaid } from './quiet.js'
 import { DONE_HOLDS_MS } from './done.js'
 import { asks as mayAsk } from './still.js'
 import { BACK_LETTERS, onlyCameFor, putsOwn, LIMITS, standsOf, type Ahead, type Answering, type Before, type Talking, type TalkOptions } from './talk/talking.js'
@@ -1197,7 +1197,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         else if (!turn.spoken && turn.done.size && turn.sent.length) talk.keep(talk.exchange(turn, talk.feelings.words(talk.outcome(turn))), false)
         if (turn.done.size) talk.took(turn.sent, turn.since)
         // Cut off by the quiet, asked for in it or by the light, or the talk is over: nobody told them. After what is written of it, which says that they were just asked.
-        if (isUntold && (turn.hush !== undefined || talk.isQuiet() || !talk.talking || talk.talking !== its)) talk.keepsMissed(turn)
+        if (isUntold && (turn.isLeftGoing || turn.hush !== undefined || talk.isQuiet() || !talk.talking || talk.talking !== its)) talk.keepsMissed(turn)
       }).finally(end)
       if (talk.current === turn) talk.current = undefined
       for (const release of turn.release) release()
@@ -1311,10 +1311,17 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const cutOff = isWhole ? undefined : begunHere()
     return { cutOff, whole: cutOff ? `${cutOff.text} ${bareWords(said, 'half')}` : heard, all: cutOff ? `${cutOff.said} ${said}` : said }
   }
+  /** They were told what is through, the microphone is open, and an order of theirs has not gone yet: "Thanks." had called it off without a word. It goes with what they say now,
+   *  unless that takes it back, or is the same once more. */
+  const orderLeft = (turn: Answering, next: string): string | undefined => {
+    if (turn.isGuess || turn.spoken || turn.signal.aborted || turn.hush !== undefined || !talk.isClosed(turn) || takesBack(next) || isSame(next, turn.whole ?? turn.heard)) return undefined
+    return talk.ordersLeft(turn)
+  }
   /** What is being thought about as they go on, where nothing was heard beside "One moment." and nothing goes: "Yes.", and a second later "How many orders came in?". That yes was with
    *  nobody any more (chiefTalk.e2e.ts, 2026-12-31). Not where [next] is the same recording, made out whole, or the same words once more: that takes its place. */
   const unanswered = (next: string, ms = 0): Ahead[] => {
-    const turn = talk.current
+    const turn = talk.current, left = turn && orderLeft(turn, next)
+    if (left) return [{ id: turn.id, heard: left, from: turn.from, verdict: true, ...(turn.unsure && { unsure: turn.unsure }) }]
     if (!turn || turn.isGuess || turn.spoken || (turn.clip?.hasSound && turn.clip.text !== turn.held) || turn.asking || turn.sent.length || turn.goes || turn.isRooms || turn.isCall || turn.isHalf || turn.hush !== undefined
       || talk.now() - ms < turn.from + EARLIER_MS || isWordForWord(next, turn.whole ?? turn.heard) || isSame(next, turn.whole ?? turn.heard)) return []
     const { id, heard, whole, unsure, loud, from, isWhose, isFresh, isAfterTouch, isByName, verdict } = turn
@@ -1379,6 +1386,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const { current, before } = talk
     return current && gives(current) && (!current.asked || putsOwn(before)) ? before?.step : talk.given
   }
+  const leavesGoing = (): void => { if (talk.current && gives(talk.current) && talk.isClosed(talk.current)) talk.current.isLeftGoing = true }
   const cut = (): void => {
     // They wanted quiet in what is cut off here: that holds, and the next that is said says so.
     if (talk.current?.hush !== undefined && !talk.current.spoken) talk.hushed = { until: talk.current.hush }
@@ -1727,7 +1735,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         talk.opening.poke()
       } else if ('over' in line) {
         // What is on its way to an agent goes on. So does what they said last, where the voice went under the first words to it: nobody told them more.
-        if (line.over !== 'lost' || !talk.current?.isUnheard || (talk.current.spoken && !talk.current.outlasts)) cut()
+        // Nor do they call off by their silence what Chief had told them was on its way.
+        const isWaiting = line.over === 'silence' && talk.current !== undefined && (talk.current.outlasts === true || (!talk.current.spoken && talk.isClosed(talk.current) && (!!talk.current.underway || talk.ordersLeft(talk.current) !== undefined)))
+        if (!isWaiting && (line.over !== 'lost' || !talk.current?.isUnheard || (talk.current.spoken && !talk.current.outlasts))) cut()
         // They may have hung up in the middle of a word: Chief thinks, and Auto answers, from here on.
         spoke()?.()
         isOver = line.over !== 'lost' && line.over !== 'elsewhere'
@@ -1813,8 +1823,13 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
           spoke()?.()
           return void heardStep({ title: `They said: ${heard}`, in: heard, code: ['nothing to answer, while what they said before it is thought about: that goes on'] }, line.heard.ms)
         }
-        if (ahead.length && talk.current) talk.current.isWithNext = true
-        if (!isStill) cut()
+        // Something of it went: that is written down as any other.
+        if (ahead.length && talk.current && !talk.current.goes) talk.current.isWithNext = true
+        if (!isStill && !ahead.length && talk.talking && talk.current && orderLeft(talk.current, heard) === '') talk.talking.canceled = unsentSaid(true, talk.tongue)
+        if (!isStill) {
+          if (!takesBack(heard)) leavesGoing()
+          cut()
+        }
         const to = saidTo()
         // What they had begun waits for its rest while another Chief speaks.
         if (!isAnother) talk.short = undefined
@@ -1869,6 +1884,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         isTouched = true
         touchedAt = talk.now()
         unmeant = undefined
+        leavesGoing()
         cut()
         // They hear that one now.
         if (line.touch === 'next') talk.owes()

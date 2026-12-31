@@ -137,8 +137,8 @@ export interface Turn {
   signal: AbortSignal
   /** Their time for an answer is up: they hear what went by then, and nothing goes behind that. */
   over?: Pick<AbortController, 'signal'>
-  /** What of theirs is being judged, and neither goes yet nor is refused: the clock of their answer waits for that a little (says.ts). */
-  judged?: Set<Promise<void>>
+  /** What of theirs is being judged, in their words, and neither goes yet nor is refused: the clock of their answer waits for that a little (says.ts). */
+  judged?: Map<Promise<void>, string>
   /** They only paused, and may go on: nothing is sent, decided or kept on it. */
   isGuess?: true
   /** Those they said it is not for, as Chief asked "Garden?" of a name that nobody has. */
@@ -679,10 +679,10 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
   }
   const SECOND = 'That is no small thing, so it needs their yes to the whole of it. Nothing was sent: they are asked.'
   /** [run] judges first, and calls what it is given as that is done, right before anything goes. */
-  const judging = async (turn: Turn | undefined, run: (isJudged: () => void) => Promise<Delivered>): Promise<Delivered> => {
+  const judging = async (turn: Turn | undefined, words: string, run: (isJudged: () => void) => Promise<Delivered>): Promise<Delivered> => {
     let isJudged = (): void => {}
-    const one = new Promise<void>((done) => { isJudged = done }), all = turn && (turn.judged ??= new Set())
-    all?.add(one)
+    const one = new Promise<void>((done) => { isJudged = done }), all = turn && (turn.judged ??= new Map())
+    all?.set(one, words)
     try { return await run(() => { all?.delete(one); isJudged() }) } finally { all?.delete(one); isJudged() }
   }
   /** It was still being judged as they heard that it had not gone: it went behind that, and once more as they said it again (2026-12-31). */
@@ -795,7 +795,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     turn.onWhichOpen?.(Array.isArray(is) ? is : [is, d])
     return no(WHICH_OPEN(turn.heard))
   }
-  const give = (turn: Turn, d: Decision, picked: number | null, { first, heard, words, why, same, isOver, to }: { first: string; heard: string; words: string; why?: string; /** What each was sent before, and did not get. */ same?: Again[]; /** It is not needed any more. */ isOver?: true; /** Whom they give an idea to. */ to?: string }): Promise<Delivered> => once(turn, `decide ${d.id}`, () => judging(turn, async (isJudged) => {
+  const give = (turn: Turn, d: Decision, picked: number | null, { first, heard, words, why, same, isOver, to }: { first: string; heard: string; words: string; why?: string; /** What each was sent before, and did not get. */ same?: Again[]; /** It is not needed any more. */ isOver?: true; /** Whom they give an idea to. */ to?: string }): Promise<Delivered> => once(turn, `decide ${d.id}`, () => judging(turn, words, async (isJudged) => {
     if (isAllDoubted(turn.heard, turn.unsure)) return no(GARBLED(turn.heard))
     const another = same || isOver ? undefined : isOfAnother(turn, d)
     if (another) return another
@@ -1159,7 +1159,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       // Kept with the turn by what is asked: the same question is not asked again, and another is.
       if (!isAlone(turn)) void settledIn(turn, to.map(({ id }) => id), { message: orderIn(message) })
     },
-    tell: (turn, input) => judging(turn, async (isJudged) => {
+    tell: (turn, input) => judging(turn, input.words, async (isJudged) => {
       // Copied wrongly, all that they just said counts.
       const quoted = theirs(turn, input.words), said = !quoted.ok && quoted.isUnsaid ? theirs(turn, turn!.heard) : quoted
       if (!said.ok) return said

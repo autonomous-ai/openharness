@@ -65,8 +65,10 @@ export interface Limits {
   judged: number
   /** A few words of the model's that code has its own for. */
   quick: number
+  /** While orders go, a clip has nothing to say for no longer than this: then it is over, and what comes after it is said by itself. */
+  still: number
 }
-export const LIMITS: Limits = { word: 4_000, known: 10_000, looks: 8_000, answer: 25_000, judged: 5_000, quick: 2_500 }
+export const LIMITS: Limits = { word: 4_000, known: 10_000, looks: 8_000, answer: 25_000, judged: 5_000, quick: 2_500, still: 6_000 }
 /** What every ask of the model ends in: nothing else of what it writes is spoken. */
 export const inSay = (tongue: Tongue): string => `in ${tongue === 'vi' ? 'Vietnamese' : 'English'}, as <say>[feeling] …</say>.`
 /** What it writes begins with what they hear, or with a tool. Its thoughts are stopped, and it is told [what] to write instead. */
@@ -92,6 +94,8 @@ export interface Answering extends Turn {
   isUnheard?: true
   /** It is said that their words are on their way, and what came of them is to follow. */
   outlasts?: true
+  /** They had heard that it goes, could speak, and went on to something else: where it does not get there they are told. */
+  isLeftGoing?: true
   id: string
   /** They said something of their own beside their answer: the next of what they picked comes after that. */
   goesOn?: true

@@ -41,6 +41,8 @@ const WRITING_MS = 1_500
 const OKAY = /^((?:\[\w+\] )?)(?:okay|got it|all right|ừ|được|oke)[,.!] (?=\p{L})(\p{L})/iu
 /** A send that is over by then is told as it is: only a longer one gets a word before. */
 const GOT_MS = 250
+/** So long after the last word of a clip the Pro has said that it is over, or never will. */
+const HEARD_MS = 3_000
 
 /** The same question goes to the same agent once in so long, and to so many at once. */
 const ASKED_MS = 60 * 60_000, MOST_ASKED = 3
@@ -71,7 +73,11 @@ export interface Says {
   outcome(turn: Answering): string
   hadQuestion(agents: string[], question: string): string[]
   /** Says the first of [turn]'s answer, or what comes after it, while the rest is still being written. */
-  begin(turn: Answering, text: string, stands?: Stands): void
+  begin(turn: Answering, text: string, stands?: Stands): boolean
+  /** Its clip has its last piece, or is over, and the turn goes on. */
+  isClosed(turn: Answering): boolean
+  /** What of its orders has neither gone nor been refused, as they said it; '' where that is not known, undefined where there is none. */
+  ordersLeft(turn: Answering): string | undefined
   exchange(turn: Answering, said: string): Exchange
   /** Nothing was said yet: a few words by code, and the answer goes on in the same clip. No microphone opens in between. */
   hold(turn: Answering, isLast?: boolean): void
@@ -240,10 +246,11 @@ export function openSays(talk: Talking): Says {
   /** Says the first of [turn]'s answer, or what comes after it, while the rest is still being written. */
   /** It became quiet after they spoke, by their word: what is still to come of [turn] is for the screen. */
   const isShutSince = (turn: Answering): boolean => turn.hush !== undefined || (talk.isQuiet() && (!turn.isOnQuiet || !talk.talking))
-  const begin = (turn: Answering, text: string, stands: Stands = {}): void => {
-    if (turn.hush === undefined && isShutSince(turn)) return
-    if (turn.spoken || turn.signal.aborted || !text || (turn.hush !== undefined && !turn.sent.length)) return
-    const { clip, taken } = talk.voice.say({ text, more: true, answers: turn.id, from: [turn.step], decision: turn.asked?.id }, turn.clip), was = heardBefore(clip.step)
+  const begin = (turn: Answering, text: string, stands: Stands = {}, isLast = false): boolean => {
+    if (turn.hush === undefined && isShutSince(turn)) return false
+    // Of a clip that is over the rest comes by itself, once all of it is there.
+    if (turn.spoken || turn.signal.aborted || (!text && !isLast) || (turn.hush !== undefined && !turn.sent.length) || isClosed(turn)) return false
+    const { clip, taken } = talk.voice.say({ text, more: !isLast, answers: turn.id, from: [turn.step], decision: turn.asked?.id }, turn.clip), was = heardBefore(clip.step)
     turn.clip = clip
     turn.taken ??= taken
     // The Pro did not take the first of it: nothing of it was said.
@@ -251,6 +258,36 @@ export function openSays(talk: Talking): Says {
     // They may speak into it, and the rest of it is never said: what Chief came for waits all the same.
     const stood = asks(saidIn(turn)) ? undefined : turn.asked?.advice, came = turn.stands.opens ?? turn.stands.cameFor
     talk.before = { text: saidIn(turn), at: talk.now(), step: turn.clip.step, asks: turn.asked?.id, ...(stood && { advice: stood }), ...(came && { cameFor: came }), ...stands, was }
+    if (!isLast) staysOpen(turn)
+    return true
+  }
+  /** The microphone is shut as long as a clip is open. Orders may take half a minute, one behind the other: they had sat before a light that did nothing, and what was
+   *  through by then was not told either (2026-12-31). */
+  const staysOpen = (turn: Answering): void => {
+    const clip = turn.clip!, { text } = clip
+    turn.release.push(clearing(setTimeout(() => {
+      if (turn.clip !== clip || clip.text !== text || turn.hush !== undefined || !(turn.underway || turn.judged?.size || turn.sent.length)) return
+      // What did not get there is asked about with all the rest.
+      const told = turn.sent.slice(turn.told), isThrough = told.length > 0 && told.every((one) => one.ok && !one.asks)
+      if (!begin(turn, isThrough ? outcome(turn) : '', {}, true)) return
+      if (isThrough) turn.told = turn.sent.length
+      turn.code.push('the rest is not there yet: this clip is over, and what comes of the rest is said by itself')
+    }, talk.limits.still + text.length / A_SECOND * 1_000)))
+  }
+  /** Its clip has its last piece, or is over, and the turn goes on. */
+  const isClosed = ({ clip }: Answering): boolean => clip !== undefined && (clip.isWhole || clip.isOver)
+  const ordersLeft = ({ calls, judged, whole, heard }: Answering): string | undefined => {
+    // Claude Code runs what the model calls one after another: the last may not have begun.
+    const words = [...judged?.values() ?? [], ...(calls?.all.slice(calls.begun) ?? []).flatMap(({ name, input }) => (name === 'tell' ? String((input as { words?: unknown }).words ?? '') : []))]
+    if (!words.length) return undefined
+    return words.every((one) => one && (whole ?? heard).includes(one)) ? [...new Set(words)].join(' ') : ''
+  }
+  /** The Pro takes no other clip before that one is heard. */
+  const untilHeard = async ({ clip }: Answering): Promise<void> => {
+    if (!clip || clip.isOver) return
+    let late: NodeJS.Timeout | undefined
+    await Promise.race([clip.ended, new Promise<void>((done) => { late = setTimeout(done, clip.text.length / A_SECOND * 1_000 + HEARD_MS) })])
+    clearTimeout(late)
   }
   /** What of its answer is in the clip. */
   const saidIn = (turn: Answering): string => (turn.clip?.text ?? '').slice(turn.held?.length ?? 0).trim()
@@ -427,8 +464,9 @@ export function openSays(talk: Talking): Says {
     const quiet = turn.hush!, text = [turn.sent.length || turn.declined ? outcome(turn) : '', isLeft ? unsentSaid(turn.sent.length > 0 || turn.unsent !== undefined, talk.tongue) : '', hushSaid(quiet, talk.now(), talk.tongue)].filter(Boolean).join(' ')
     talk.keep({ ...exchange(turn, [saidIn(turn), text].filter(Boolean).join(' ')), ms: talk.now() - turn.since, busy: talk.iso(quiet), hush: true, stands: {} }, true)
     // The Pro did not take what was begun: all of it is said.
-    const on = turn.clip && (!turn.taken || await turn.taken) ? turn.clip : undefined
-    await speak({ text, ...(!on?.isOver && { answers: turn.id }), from: [turn.step], ends: true, quiet: talk.iso(quiet) }, on?.isOver ? undefined : on)
+    const on = turn.clip && (!turn.taken || await turn.taken) ? turn.clip : undefined, isApart = on !== undefined && isClosed(turn)
+    if (isApart) await untilHeard(turn)
+    await speak({ text, ...(!isApart && { answers: turn.id }), from: [turn.step], ends: true, quiet: talk.iso(quiet) }, isApart ? undefined : on)
   }
   const withoutQuestions = (text: string): string => { const asks = questionsIn(text), left = asks && text.endsWith(asks) ? text.slice(0, -asks.length).trim() : text; return left || text }
   /** What was finished while they were away and is in this answer is no news for the welcome. The whole picture names no agent as a rule, so there half the words of
@@ -513,6 +551,8 @@ export function openSays(talk: Talking): Says {
       if (isAsked) said_ = [...sentences(said_).filter((one) => !what || one !== untold), askingSaid([talk.nameOf(to!)], talk.tongue, what)].join(' ')
       else if (!said_ && !became && !saidIn(turn)) said_ = SAID.noAnswer[talk.tongue]
     }
+    // It may have come to its end while that was asked.
+    const isApart = isClosed(turn)
     // "Yes. Enough for now.": what did not arrive, and what Chief has to ask, still comes first.
     if (turn.isLast && !said_.includes('?') && !missed(turn).length) {
       const n = talk.waits().length
@@ -564,7 +604,7 @@ export function openSays(talk: Talking): Says {
     // Asked whether to send it again, their yes is to that: a yes to the question itself could be the other answer.
     const again = up || said_.includes('?') ? [] : missed(turn)
     const all = once(talk.feelings.words([became, mine, its_, again.length ? SAID.again[talk.tongue] : ''].filter(Boolean).join(' ')), saidIn(turn))
-    const rest = sayable(all, Math.max(60, MOST_LETTERS - (on?.text.length ?? 0)))
+    const rest = sayable(all, Math.max(60, MOST_LETTERS - (isApart ? 0 : on?.text.length ?? 0)))
     if (rest.length < all.length - 40) turn.code.push('cut to the sentences that fit in one clip')
     let text = [saidIn(turn), rest].filter(Boolean).join(' ')
     if (isQuiet) {
@@ -620,7 +660,13 @@ export function openSays(talk: Talking): Says {
     // A clip that ran dry while the model wrote is over: what comes after it is said by itself.
     // The Pro did not take the first of it: all of it is said, and none of it counts as heard.
     if (on && turn.taken && !await turn.taken) return void await speak({ text: behind(text), answers: turn.id, ...more }, undefined, laid)
-    const clip = on?.isOver && rest ? await speak({ text: behind(turn.isUnheard ? text : rest), ...more }, undefined, laid) : await speak({ text: behind(on ? rest : text), answers: turn.id, ...more }, on, laid)
+    if (on?.isWhole && isApart) {
+      // All of it was told in that clip.
+      if (!behind(rest) && !laid) return
+      await untilHeard(turn)
+      if (turn.signal.aborted) return void keepsMissed(turn)
+    }
+    const clip = isApart && (rest || on?.isWhole) ? await speak({ text: behind(turn.isUnheard ? text : rest), ...more }, undefined, laid) : await speak({ text: behind(on ? rest : text), answers: turn.id, ...more }, on, laid)
     if (clip === undefined && mends && talk.table?.id === mends.id) talk.table = { ...talk.table, broke: true }
   }
   /** A few words by code before the answer, which goes on in the same clip. No microphone opens in between. */
@@ -630,6 +676,7 @@ export function openSays(talk: Talking): Says {
     turn.clip = clip
     turn.taken ??= taken
     turn.held = turn.clip.text
+    staysOpen(turn)
     // It asks nothing: what they were asked still is.
     if (talk.before) talk.before = { ...talk.before, at: talk.now() }
   }
@@ -661,7 +708,8 @@ export function openSays(talk: Talking): Says {
   const outlast = async (turn: Answering): Promise<void> => {
     turn.spoken = turn.outlasts = true
     turn.code.push('it is still on its way to the agent: they are told what came of it once that is known')
-    if (turn.hush !== undefined) await speak({ text: [turn.clip ? '' : SAID.underway[talk.tongue], hushSaid(turn.hush, talk.now(), talk.tongue)].filter(Boolean).join(' '), answers: turn.id, from: [turn.step], ends: true, quiet: talk.iso(turn.hush) }, turn.clip)
+    if (turn.clip?.isWhole && turn.hush === undefined) { /* they heard that it goes, and are listened to */ }
+    else if (turn.hush !== undefined) await speak({ text: [turn.clip ? '' : SAID.underway[talk.tongue], hushSaid(turn.hush, talk.now(), talk.tongue)].filter(Boolean).join(' '), answers: turn.id, from: [turn.step], ends: true, quiet: talk.iso(turn.hush) }, turn.clip)
     else if (!isShutSince(turn)) await speak({ text: turn.clip ? '' : SAID.underway[talk.tongue], answers: turn.id, keeps: talk.before, from: [turn.step] }, turn.clip)
     await Promise.allSettled(turn.done.values())
     turn.over.abort()
@@ -669,7 +717,10 @@ export function openSays(talk: Talking): Says {
     talk.keep({ ...exchange(turn, talk.feelings.words([turn.clip?.text ?? SAID.underway[talk.tongue], became].filter(Boolean).join(' '))), stands: its }, !turn.signal.aborted)
     // It is quiet by now: that it got there is seen on the screen, and what did not is asked once Chief may speak.
     if (isShut) keepsMissed(turn)
-    else if (became && !turn.signal.aborted && !talk.closed) await speak({ text: became, ...its, from: [turn.step] })
+    else if (became && !turn.signal.aborted && !talk.closed) {
+      await untilHeard(turn)
+      if (!turn.signal.aborted) await speak({ text: became, ...its, from: [turn.step] })
+    }
   }
   /** What an agent did not take after they had asked for quiet, and they never heard so: they are asked about it as the quiet ends. */
   const keepsMissed = (turn: Answering): void => {
@@ -706,8 +757,10 @@ export function openSays(talk: Talking): Says {
     })
     at(talk.limits.answer, async () => {
       // It goes, or is asked back, a moment later: they had heard that it did not go, or that it was on its way.
-      if (turn.judged?.size) await Promise.race([Promise.all(turn.judged), new Promise<void>((done) => turn.release.push(clearing(setTimeout(done, talk.limits.judged))))])
+      if (turn.judged?.size) await Promise.race([Promise.all(turn.judged.keys()), new Promise<void>((done) => turn.release.push(clearing(setTimeout(done, talk.limits.judged))))])
       if (turn.spoken || turn.signal.aborted) return
+      // They are listened to since, and nobody waits in silence: what has not gone yet may still go.
+      if (isClosed(turn) && ordersLeft(turn) !== undefined) return
       await (turn.underway && !turn.judged?.size ? outlast(turn) : turn.over.abort())
     })
   }
@@ -752,5 +805,5 @@ export function openSays(talk: Talking): Says {
     await bring([...mine, ...open.slice(at + 1).filter((d) => !mine.includes(d))], at >= 0 ? [SAID.noMore[talk.tongue], behindSaid(left, talk.tongue)].filter(Boolean).join(' ') : nothingSaid(left, talk.tongue), { answers: turn.id, from: turn.step })
   }
 
-  return { speak, openClip, keepsMissed, finish, asPut, bring, next, outcome, missed, hadQuestion, begin, exchange, hold, watch, cutOff, failed }
+  return { speak, openClip, keepsMissed, finish, asPut, bring, next, outcome, missed, hadQuestion, begin, isClosed, ordersLeft, exchange, hold, watch, cutOff, failed }
 }

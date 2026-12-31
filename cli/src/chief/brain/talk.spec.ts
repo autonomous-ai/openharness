@@ -1930,8 +1930,10 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
     hear('yes, but without the video')
     await pass(9_000)
     landed({ ok: false, reason: 'It has stopped.' })
-    await pass(10)
-    expect(last()).toMatchObject({ text: expect.stringMatching(/^(?:I'm passing that on|They'll have it in a second|I'll get that to them)\. That did not reach Docs\. It has stopped\. Send it again\?$/), answers: expect.any(String) })
+    await pass(5_000)
+    // By itself: a clip is open for six seconds of silence, and no longer.
+    expect(last()).toMatchObject({ text: 'That did not reach Docs. It has stopped. Send it again?' })
+    expect(last()).not.toHaveProperty('answers')
     // The very same words go again with their yes, and never by themselves.
     devices.taking = async () => ({ ok: true })
     hear('yes')
@@ -1953,7 +1955,7 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
     expect(last()).toMatchObject({ text: expect.stringMatching(/^(?:I'm passing that on|They'll have it in a second|I'll get that to them)\.$/) })
     await pass(15_000)
     landed({ ok: true })
-    await pass(10)
+    await pass(5_000)
     expect(last()).toMatchObject({ text: expect.stringMatching(WENT) })
     expect(last()).not.toHaveProperty('answers')
     expect(decisions.get(beta.id)).toMatchObject({ how: 'said' })
