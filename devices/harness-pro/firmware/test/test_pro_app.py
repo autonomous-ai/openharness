@@ -2510,6 +2510,57 @@ static void a_clip_comes_where_it_was_asked_for(void) {
     }
 }
 
+// How loud they are is what they mostly are, by the last four notes that they ended themselves. One soft "Yes." does not make people farther off near, and one shout does not make
+// themselves far, not in the middle of that very note either. A note that nobody ended tells nothing.
+static void how_loud_they_mostly_are(void) {
+    enum { SOFT, SHOUT, SHOUT_WITHIN, NOBODY_ENDED, SOFT_ON_THE_LIGHT, WAYS };
+    for (int way = 0; way < WAYS; way++) {
+        notif_setup();
+        to_live();
+        pro_app_chief_ready(true, true);
+        render();
+        struct pod_chief *c = &U.model.chief;
+        const int notes = way == SHOUT_WITHIN || way == SOFT_ON_THE_LIGHT ? 4 : 5;
+        for (int k = 0; k < notes; k++) {
+            const bool odd = k == 4;
+            LEVEL = odd ? way == SHOUT ? 4000 : 200 : 1000;
+            LOUDEST = LEVEL;
+            now += 1000;
+            (void)tap_tile("a1");
+            V.pending = false;
+            for (int i = 0; i < 4; i++) { now += 500; pro_app_chief_heard(false, false); pro_app_tick(); }
+            if (odd && way == NOBODY_ENDED) { LOUDEST = 0; now += POD_LISTEN_MS; pro_app_tick(); }
+            else (void)tap_tile("a1");
+            CHECK(!c->talk && c->theirs);
+            pro_app_voice_result(PRO_VOICE_OK, "", NULL);
+        }
+        if (way == SOFT_ON_THE_LIGHT) {
+            pro_app_button_press();
+            render();
+            now += 1000;
+            (void)pro_app_touch(true, 360, 330);
+            now += 80;
+            (void)pro_app_touch(false, 360, 330);
+            V.pending = false;
+            LEVEL = LOUDEST = 520;
+            for (int i = 0; i < 4; i++) { now += 500; pro_app_chief_heard(false, false); pro_app_tick(); }
+            pro_app_chief_heard(true, false);
+            pro_app_chief_end("", true);
+        }
+        if (way == SHOUT_WITHIN) {
+            now += 1000;
+            (void)tap_tile("a1");
+            V.pending = false;
+            LEVEL = LOUDEST = 4000;
+            now += 500;
+            pro_app_chief_heard(false, false);
+            pro_app_tick();
+        }
+        CHECK(c->theirs == 1000);
+        LEVEL = LOUDEST = 0;
+    }
+}
+
 // What gives a note its twenty seconds anew: a voice as near as theirs, by the Pro's own ear, and a word that the computer tells of. Nothing farther off does.
 static void what_holds_a_note(void) {
     enum { SILENCE, FARTHER, NEAR, A_WORD, NOT_KNOWN, WAYS };
@@ -2801,7 +2852,7 @@ int main(int argc, char **argv) {
         {"chief_ends_while_it_listens", chief_ends_while_it_listens},
         {"a_note_is_one_recording", a_note_is_one_recording},
         {"a_clip_comes_where_it_was_asked_for", a_clip_comes_where_it_was_asked_for},
-        {"what_holds_a_note", what_holds_a_note},
+        {"what_holds_a_note", what_holds_a_note}, {"how_loud_they_mostly_are", how_loud_they_mostly_are},
         {"nothing_the_room_does_holds_a_talk", nothing_the_room_does_holds_a_talk},
         {"small_cable_stack", small_cable_stack},
         

@@ -171,7 +171,8 @@ typedef struct {
         bool pressed;                    // this recording began at a touch of theirs: whoever speaks in it is surely them
         bool fresh;                      // they pressed a green key: it waits for its clip
         uint32_t turn_at;                // when the last turn was: the 20 s run from here, over all recordings of a talk; of a note, their last word
-        unsigned theirs;                 // how loud they are, by words that were surely theirs, 0 not known
+        unsigned theirs;                 // how loud they mostly are, by words that were surely theirs, 0 not known
+        struct { unsigned at[4]; uint8_t count; } louds;   // … how loud they were in the last ones, the newest last
         uint32_t listen_at;              // when the microphone opens for Chief, 0 never
         uint32_t over_at;                // when a talk ended at the open microphone: the light fades from here
         uint32_t sent_until;             // Live: a note has gone, and its tile stays where it is until then
@@ -373,6 +374,9 @@ const ht_need_t *pod_home_request(const pod_model_t *, const pod_agent_t *);
 bool pod_home_key(const pod_model_t *, const pod_agent_t *);
 int pod_home_keys(const pod_model_t *);
 void pod_live_arrange(pod_model_t *m);
+// Words that were surely theirs, so loud: a note that they ended themselves, or what they said to Chief. They are mostly as loud as the louder part of the last four, .7 of the way
+// from the softest on, as the computer has it (chiefPro.ts): one soft "Yes." makes nobody farther off near, and one shout does not make themselves far.
+void pod_chief_was(struct pod_chief *, unsigned level);
 // Whether that agent's key does something: it records, waits for its clip or plays it.
 bool pod_on_line(const pod_model_t *m, const char *id);
 // It has a tile on Live, in some filter: a plain terminal has none.

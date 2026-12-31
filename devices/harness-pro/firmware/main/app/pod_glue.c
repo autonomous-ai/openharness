@@ -470,6 +470,7 @@ void pod_ui_key_over(pod_ui_t *u, const char *by)
     struct pod_chief *c = &u->model.chief;
     if (hears_chief(c)) {
         if (c->heard_at || c->word_at) sends(c, c->line, clock_of(u));
+        if (c->word_at && !strcmp(by, "tap")) pod_chief_was(c, c->level);
         c->recording = false;
         put(u, POD_FX_VOICE_END, "@chief", by);
     }
