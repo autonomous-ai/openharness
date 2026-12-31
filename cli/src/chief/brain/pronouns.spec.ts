@@ -7,6 +7,7 @@ import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import { openFeelings } from './feeling.js'
 import { saysPair, withoutPair } from './pronouns.js'
+import { redact } from '../listen/redact.js'
 import { SAID } from './speech.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
@@ -63,6 +64,18 @@ describe('all that is said aloud', () => {
   ])('has none, and what is kept of it is as it was written: "%s"', async (text, heard) => { expect(await said(text)).toEqual([heard, text, heard]) })
   it.each(['Harbor hỏi: Tôi xóa các bản cũ nhé?', 'Với câu "Tôi chọn có nhé?", nói Harbor: chọn có, đúng không?', 'Tell Mực that the em dash stays.'])('and keeps what an agent wrote, and English: "%s"', async (text) => {
     expect(await said(text)).toEqual([text, text, text])
+  })
+  // The voice drops what stands in brackets, and the sentence had a hole.
+  it.each([
+    ['The password is maple-seven-cloud. Keep it for tonight?', 'The password is hidden. Keep it for tonight?'],
+    ['The password is [secret]. Keep it for tonight?', 'The password is hidden. Keep it for tonight?'],
+    ['Mật khẩu là hoa-cuc-vang. Giữ nó tối nay nhé?', 'Mật khẩu đã giấu. Giữ nó tối nay nhé?'],
+    ['Đổi mã cổng thành [secret] rồi.', 'Đổi mã cổng thành một mã đã giấu rồi.'],
+    ['Docs asks: Use [secret] as the staff code?', 'Docs asks: Use a hidden one as the staff code?'],
+  ])('says where something is hidden, and shows no more: "%s"', async (text, heard) => {
+    expect(await said(text)).toEqual([heard, heard, heard])
+    // Whatever it goes to next masks it again.
+    expect(redact(heard)).toBe(heard)
   })
 })
 

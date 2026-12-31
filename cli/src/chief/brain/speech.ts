@@ -7,7 +7,7 @@ import { FEELINGS } from './feeling.js'
 import { blockedSaid } from '../blocked.js'
 import { AWAY, SHORT } from '../standby.js'
 import { buildersWords, content, plain, tongueOf, wrongTongue, type Tongue } from './heard.js'
-import { MASK } from '../listen/redact.js'
+import { MASK, redact } from '../listen/redact.js'
 import { DOES_VI } from './words.js'
 import { withoutOffers } from './offerMark.js'
 
@@ -35,6 +35,15 @@ export const isAnswerAlone = (said: string): boolean => /\p{L}/u.test(said) && w
  *  long number, a hash. A model or a version (claude-opus-5-6, UTF-8) is not one. */
 const ID = /\b(?:(?:[\p{L}\p{N}]+[-_:])+(?:[\p{L}\p{N}]*\d[\p{L}\p{N}]*\p{L}[\p{L}\p{N}]*|\p{L}[\p{L}\p{N}]*\d[\p{L}\p{N}]{2,}|\d{3,})(?:[-_:][\p{L}\p{N}]+)*|(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,}|\d{7,})\b/giu
 const nameless = (id: string): string => { const kind = /^\p{L}{3,}(?=[-_:])/u.exec(id)?.[0]; return kind ? `one ${kind}` : '' }
+
+/** [text] masked, and what is hidden said in words: the voice drops what stands in brackets, and nothing would be heard or shown there. */
+export function hiddenSaid(text: string): string {
+  const masked = redact(text)
+  if (!masked.includes(MASK)) return text
+  const isVi = tongueOf(masked) === 'vi'
+  return masked.replace(/(^|\s)(là|is|was|are|be)\s\[secret\]/giu, (_, before: string, is: string) => `${before}${/^là$/iu.test(is) ? 'đã giấu' : `${is} hidden`}`)
+    .replaceAll(MASK, isVi ? 'một mã đã giấu' : 'a hidden one')
+}
 
 /** Without the sentences that would be heard with a hole: where a hidden value or an id with no kind to name it stood. */
 export function withoutHoles(text: string): string {
