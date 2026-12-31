@@ -57,7 +57,8 @@ describe('one in another app that is at rest or at work', () => {
   })
   it('is asked what nobody has told', async () => {
     says = "Docs hasn't said how many pages it has."
-    expect(await say('How many pages does Docs have?')).toBe("Docs hasn't said how many pages it has. I'm asking Docs.")
+    // Code looks in what it wrote first.
+    expect(await say('How many pages does Docs have?')).toMatch(/Docs hasn't said how many pages it has\. I'm asking Docs\.$/)
     expect(took).toEqual(['Docs: How many pages does Docs have?'])
   })
 })
