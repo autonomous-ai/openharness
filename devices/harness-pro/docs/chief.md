@@ -146,7 +146,9 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    went is why that went, and no reason is said twice.
    Behind an answer that compares the two, the other one is the other of that at which they pointed last.
 14. What only leads up to a sentence or ends it ("um, okay so, …", "…, please", `brain/lead.ts`) is taken off once, before anything
-   reads it. Right after a question "okay" is a yes, and stays. The agent, the model and the record have what was said whole.
+   reads it. Right after a question "okay" is a yes, and stays. The agent, the model and the record have what was said whole,
+   and the step of it says how many letters the rules read it without. A word that joins it to what was just said ("and", "then", "so", "vậy") is given back
+   (`withJoin`) to whoever reads whether it is an answer, and to what asks on about the past: "And the other one?" asks on, where "the other one" chooses.
    Which words those are stands in one place, by kind (`brain/words.ts`). "Em" is taken off as "Chief" is: "không em." is a no, and
    "hỏi em" keeps it. The "không" or "chưa" at the end of a question is no no: "được chưa?" is answered.
 15. Two things in one breath: the end counts. "Open it, wait, no" and "open it, but never mind" send nothing, and "open it, but I'm
