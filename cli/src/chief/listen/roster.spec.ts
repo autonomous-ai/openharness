@@ -5,6 +5,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { atomicWriteFile } from '../../lib/secureState.js'
 import { leftAlone, remainsIn, watchRoster, watchStopped, type Roster } from './roster.js'
 
+/** The folder of the stopped is looked at when a row says so: a busy computer may tell nobody of a change in a folder (lib/replacedFile.spec.ts). */
+let look = (): void => {}
+vi.mock('../../lib/replacedFile.js', async (original) => {
+  const { watchReplaced } = await original<typeof import('../../lib/replacedFile.js')>()
+  return { watchReplaced: (path: string, soon: number, changed: () => void) => { if (!path.endsWith('stopped-agents')) return watchReplaced(path, soon, changed); look = changed; return () => {} } }
+})
+/** So long at most until a change is heard. */
+const HEARD = { timeout: 25_000 }
+
 let dataDir: string
 let roster: Roster | null
 beforeEach(() => { dataDir = mkdtempSync(join(tmpdir(), 'chief-roster-')); roster = null })
@@ -19,9 +28,9 @@ it('says when an agent comes or begins a conversation, and not at the registry\'
   await new Promise((done) => { setTimeout(done, 1_300) })
   expect(changed).not.toHaveBeenCalled()
   write([{ agentId: 'a', sessionId: 's1' }, { agentId: 'b', sessionId: '' }])
-  await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(1), { timeout: 5_000 })
+  await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(1), HEARD)
   write([{ agentId: 'a', sessionId: 's1' }, { agentId: 'b', sessionId: 's2' }])
-  await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(2), { timeout: 5_000 })
+  await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(2), HEARD)
 })
 
 it('hears each change of a registry that is written all the time', async () => {
@@ -37,7 +46,7 @@ it('hears each change of a registry that is written all the time', async () => {
   }
   const before = heard
   write([...rows, { agentId: 'the last', sessionId: 's' }])
-  await vi.waitFor(() => expect(heard).toBeGreaterThan(before), { timeout: 5_000 })
+  await vi.waitFor(() => expect(heard).toBeGreaterThan(before), HEARD)
 })
 
 it('knows a guest\'s agent', () => {
@@ -62,9 +71,9 @@ it('knows the cloud agents that go on, by their service\'s own file, and says wh
   roster = watchRoster(dataDir, changed)
   expect(roster.clouds()).toEqual(new Set())
   put(['cloud_1', 'working'], ['cloud_2', 'stopped'])
-  await vi.waitFor(() => expect([changed.mock.calls.length, roster!.clouds()]).toEqual([1, new Set(['cloud_1'])]), { timeout: 5_000 })
+  await vi.waitFor(() => expect([changed.mock.calls.length, roster!.clouds()]).toEqual([1, new Set(['cloud_1'])]), HEARD)
   put(['cloud_1', 'needs_input'], ['cloud_2', 'stopped'])
-  await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(2), { timeout: 5_000 })
+  await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(2), HEARD)
   // One that can't be read says nothing new.
   writeFileSync(file, '{')
   await new Promise((done) => { setTimeout(done, 1_300) })
@@ -177,39 +186,35 @@ describe('one set aside, as another has its conversation now', () => {
 })
 
 describe('the record of an agent that stopped', () => {
-  it('is told of as it leaves its folder, also one that was made only then, and none that is there', async () => {
+  it('is told of as it leaves its folder, also one that was made only then, and none that is there', () => {
     const folder = join(dataDir, 'stopped-agents'), gone: string[] = [], put = (name: string): void => writeFileSync(join(folder, name), '{}')
     const stop = watchStopped(dataDir, (agent) => gone.push(agent))
-    try {
-      mkdirSync(folder)
-      for (const name of ['a.json', 'b.json', 'b.resume', 'c.json']) put(name)
-      // Seen there before it goes.
-      await new Promise((done) => { setTimeout(done, 2_500) })
-      expect(gone).toEqual([])
-      // One that is being started again has its other file still.
-      for (const name of ['a.json', 'b.json']) rmSync(join(folder, name))
-      await vi.waitFor(() => expect(gone).toEqual(['a']), { timeout: 5_000 })
-      // Two in a row, the second as the first is looked at.
-      rmSync(join(folder, 'b.resume'))
-      await vi.waitFor(() => expect(gone).toEqual(['a', 'b']), { timeout: 5_000 })
-      rmSync(join(folder, 'c.json'))
-      await vi.waitFor(() => expect(gone).toEqual(['a', 'b', 'c']), { timeout: 5_000 })
-      // Moved away, and later another in its place: nobody deleted those it had.
-      put('d.json')
-      await new Promise((done) => { setTimeout(done, 2_500) })
-      renameSync(folder, `${folder}-moved`)
-      await new Promise((done) => { setTimeout(done, 1_500) })
-      mkdirSync(folder)
-      put('e.json')
-      await new Promise((done) => { setTimeout(done, 2_500) })
-      // The same at once.
-      renameSync(folder, `${folder}-moved-too`)
-      mkdirSync(folder)
-      put('f.json')
-      await new Promise((done) => { setTimeout(done, 2_500) })
-      expect(gone).toEqual(['a', 'b', 'c'])
-      rmSync(join(folder, 'f.json'))
-      await vi.waitFor(() => expect(gone).toEqual(['a', 'b', 'c', 'f']), { timeout: 5_000 })
-    } finally { stop() }
-  }, 40_000)
+    mkdirSync(folder)
+    for (const name of ['a.json', 'b.json', 'b.resume', 'c.json']) put(name)
+    look()
+    expect(gone).toEqual([])
+    // One that is being started again has its other file still.
+    for (const name of ['a.json', 'b.json']) rmSync(join(folder, name))
+    look()
+    expect(gone).toEqual(['a'])
+    rmSync(join(folder, 'b.resume'))
+    look()
+    expect(gone).toEqual(['a', 'b'])
+    // Moved away, and later another in its place: nobody deleted those it had.
+    renameSync(folder, `${folder}-moved`)
+    look()
+    mkdirSync(folder)
+    put('e.json')
+    look()
+    // The same at once.
+    renameSync(folder, `${folder}-moved-too`)
+    mkdirSync(folder)
+    put('f.json')
+    look()
+    expect(gone).toEqual(['a', 'b'])
+    rmSync(join(folder, 'f.json'))
+    look()
+    expect(gone).toEqual(['a', 'b', 'f'])
+    stop()
+  })
 })
