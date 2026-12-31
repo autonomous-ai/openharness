@@ -1,0 +1,85 @@
+/** While a matter is talked of, "the other one", "which one" and "it" are of that: with its card or without one, and whatever Chief put in behind an answer. No agent is asked for then. Made-up words only. */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Book } from '../shared/book.js'
+import type { ChiefAgent, Decision } from '../types.js'
+import { openDecisions, type Decisions } from './decisions.js'
+import { openDelivery } from './deliver.js'
+import { openNotes } from './notes.js'
+import { openTalk, type Talk } from './talk.js'
+import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+
+let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, gives: string, asks: string[], later: string[] = [], base = 0, voices = 0
+let garden: ChiefAgent, bakery: ChiefAgent, shop: ChiefAgent, delivery: ReturnType<typeof openDelivery>
+const ORDERS = /^(?:Tell|Bảo) shop (.+)$/u
+const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+beforeEach(async () => {
+  vi.useFakeTimers({ now: new Date(2026, 11, 31, 18, 0) })
+  const book = new Book(folder())
+  reader = new FakeReader(); devices = new FakeDevices(); gives = '<say></say>'; asks = []; later = []
+  ;[bakery, garden, shop] = ['bakery', 'garden', 'shop'].map((name) => reader.add(name)) as [ChiefAgent, ChiefAgent, ChiefAgent]
+  decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
+  talk = openTalk({
+    book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: delivery = openDelivery({ reader, decisions, devices }), devices, log: () => {}, reads: async ({ d, heard }) => { const at = d.options.findIndex((one) => heard.toLowerCase().includes(one.toLowerCase())); return { options: d.options.map((_, i) => (i === at ? 0.95 : 0.01)), ways: { own: 0.01, later: 0.01, over: 0.01, else: at < 0 ? 0.95 : 0.01 } } },
+    session: { ask: async (text) => { asks.push(text); if (later.length) gives = asks.length > base ? later.shift()! : gives; const turn = talk.turn(), order = ORDERS.exec(turn?.heard ?? ''); if (order && !turn!.sent.length) await delivery.tell(turn!, { agents: ['shop'], message: order[1]!, words: turn!.heard }); return { text: gives, tokens: 1 } }, close: async () => {} },
+  })
+  talk.line({ pro: true, quiet: false }); talk.line({ locked: false })
+})
+afterEach(async () => { await talk.close(); decisions.stop(); vi.useRealTimers() })
+const heardAll = (): void => { const clip = devices.clips.at(-1); if (clip) { talk.line({ speaks: { id: clip.id, voice: 1, began: 1 } }); talk.line({ said: { id: clip.id, ok: true } }) } }
+const say = async (text: string, answer = ''): Promise<string> => {
+  gives = `<say>${answer}</say>`
+  const from = devices.clips.length; // An order is thought about once it is theirs alone.
+  if (!ORDERS.test(text)) { talk.line({ perhaps: { id: `o${voices + 1}`, text } }); await pass(700) }
+  talk.line({ heard: { id: `o${++voices}`, text } }); await pass(3_000)
+  const said = devices.clips.slice(from).map((one) => one.text).join(' '); heardAll(); await pass(500)
+  return said
+}
+const asked = (agent: ChiefAgent, question: string, options: string[], spoken: string, topic: string, more: Partial<Decision> = {}): Decision =>
+  decisions.add({ kind: 'design', agent: agent.id, message: reader.write(agent, 'agent', question).n, question, options, facts: [], spoken, topic, pick: 0, why: 'It is lighter.', yes: 0, ...more } as Parameters<Decisions['add']>[0])
+/** One long settled, and three that wait: the first is before them. */
+const scene = async (tongue: 'en' | 'vi' = 'en'): Promise<{ tea: Decision; card: Decision; coats: Decision }> => {
+  const is = <T,>(en: T, vi_: T): T => (tongue === 'en' ? en : vi_)
+  const old = asked(shop, is('Circles or squares for the museum pass?', 'Vé bảo tàng dùng hình tròn hay hình vuông?'), is(['Circles', 'Squares'], ['Hình tròn', 'Hình vuông']), is('Circles or squares for the museum pass?', 'Vé bảo tàng dùng hình tròn hay hình vuông?'), is('museum pass', 'vé bảo tàng'))
+  decisions.close(old.id, 'typed', { call: 1 })
+  const tea = asked(bakery, is('Mint tea or lemon tea for the stand?', 'Quầy trà dùng trà bạc hà hay trà chanh?'), is(['Mint tea', 'Lemon tea'], ['Trà bạc hà', 'Trà chanh']), is('The tea stand draft is ready. Mint tea or lemon tea?', 'Bản nháp quầy trà xong rồi. Trà bạc hà hay trà chanh?'), is('tea stand', 'quầy trà'))
+  const card = asked(garden, is('White orchid close-up or wide garden view for the botanical club postcard?', 'Bưu thiếp dùng ảnh cận hoa lan hay ảnh toàn khu vườn?'), is(['White orchid close-up', 'Wide garden view'], ['Ảnh cận hoa lan', 'Ảnh toàn khu vườn']), is('The botanical club postcard needs a picture: the white orchid close-up or the wide garden view?', 'Bưu thiếp cần một tấm hình: ảnh cận hoa lan hay ảnh toàn khu vườn?'), is('botanical club postcard', 'bưu thiếp'))
+  const coats = asked(shop, is('Circles or squares for the museum coat checks?', 'Thẻ gửi áo dùng hình tròn hay hình vuông?'), is(['Circles', 'Squares'], ['Hình tròn', 'Hình vuông']), is('Museum coat checks: circles look friendlier, squares fit more names. Which?', 'Thẻ gửi áo: hình tròn thân thiện hơn, hình vuông ghi được nhiều tên hơn. Chọn cái nào?'), is('coat checks', 'thẻ gửi áo'), { because: is('You already chose squares for the museum pass.', 'Anh đã chọn hình vuông cho vé bảo tàng rồi.'), why: is('More room for names.', 'Ghi được nhiều tên hơn.'), pick: 1 })
+  talk.changed()
+  talk.line({ touch: 'next', decision: tea.id }); await pass(3_000); heardAll(); await pass(500)
+  return { tea, card, coats }
+}
+const CARD = '[calm] Garden needs your pick for the botanical club postcard: the white orchid close-up or the wide garden view.'
+
+
+/** What the model says to it at first, and what as it is asked once more. */
+const sayAnew = async (text: string, first: string, then: string): Promise<string> => { base = asks.length + 1; later = [`<say>${then}</say>`]; return await say(text, first) }
+
+describe('while a matter is talked of', () => {
+  it.each(['the other one?', 'And the other one?'])('"%s" is of the two that were told, though others wait', async (words) => {
+    const { card } = await scene()
+    await say('What does garden need from me?', CARD)
+    await say('Why that one?')
+    const said = await say(words, '[calm] The close-up is easy to see from far, and the wide view is calmer.')
+    expect(said).toBe('The close-up is easy to see from far, and the wide view is calmer.')
+    expect(asks.at(-1)).toContain(`"White orchid close-up" and "Wide garden view", of ${card.id}`)
+  })
+  it('"the other one?" is of it too where Chief put another question in behind the answer', async () => {
+    const { card } = await scene()
+    await say("What's good about garden's wide view?", '[calm] The wide view shows all four ponds.')
+    expect(await say('the other one?', '[calm] It is easy to see from far.')).toBe('It is easy to see from far.')
+    expect(asks.at(-1)).toContain(`"White orchid close-up", of ${card.id}`)
+  })
+  it.each([
+    ["Read me bakery's note on the cookies.", '[calm] Cinnamon cookies travel better, and vanilla cookies cost less.', 'Which one did you recommend earlier?', 'Bakery, shop, or garden?', 'I did not pick one yet. Cinnamon travels better.'],
+    ["Read me bakery's note on the cookies.", '[calm] Cinnamon cookies travel better, and vanilla cookies cost less.', 'Which one did you recommend earlier?', 'Which one? Bakery, shop, or garden?', 'I did not pick one yet. Cinnamon travels better.'],
+    ['Đọc ghi chú của bakery về bánh đi.', '[calm] Bánh quế dễ mang đi, còn bánh vani rẻ hơn.', 'Lúc nãy em khuyên cái nào?', 'Bakery, shop hay garden?', 'Chưa chọn cái nào. Bánh quế dễ mang đi hơn.'],
+  ])('no agent is asked for, with no card of it either: "%s" "%s" "%s" "%s"', async (first, answer, words, asksWhom, then) => {
+    await say(first, answer)
+    expect(await sayAnew(words, `[curious] ${asksWhom}`, `[calm] ${then}`)).toBe(then)
+    expect(asks.at(-2)).toMatch(/talking of bakery's/)
+    expect(devices.sends).toEqual([])
+  })
+  it('and it is asked for where nothing was spoken of, or for an order', async () => {
+    expect(await say('Which one did you recommend earlier?', '[curious] Bakery, shop, or garden?')).toBe('Bakery, shop, or garden?')
+  })
+})

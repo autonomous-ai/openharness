@@ -482,6 +482,15 @@ export const askSaid = (who: string, tongue: Tongue): string => tongue === 'vi' 
 /** That their question goes to who may know, or went and has no answer yet: said in place of that offer, always with who that is: "I'm asking it."
  *  had left open whether an agent was asked at all, and which (2026-12-31). */
 export const askingSaid = (who: string[], tongue: Tongue, /** What they are asked: "what it is called". */ what = ''): string => { const asked = what && ` ${what}`; return tongue === 'vi' ? `Để hỏi ${list(who, 'và')}${asked}.` : `I'm asking ${list(who, 'and')}${asked}.` }
+const WHOM_WORDS = new Set('which one agent of them the or and do you mean is it that for cái agent nào hay hoặc và ý là của bên ai'.split(' '))
+/** "Which one? Bakery, Shop, or Docs?", "Bakery hay Shop?": it asks which agent, and nothing else. */
+export function asksOnlyWhom(text: string, names: readonly string[]): boolean {
+  if (!text.trimEnd().endsWith('?')) return false
+  const all = names.map(plain).filter(Boolean).sort((a, b) => b.length - a.length)
+  let left = ` ${plain(text)} `, n = 0
+  for (const name of all) while (left.includes(` ${name} `)) { left = left.replace(` ${name} `, ' '); n++ }
+  return n > 1 && left.split(' ').every((word) => !word || WHOM_WORDS.has(word))
+}
 const END = '(?![\\p{L}\\p{N}])', THEM = 'them|it|họ|nó|bên đó'
 /** What [text] says with no word that an agent named so is asked: "Nobody has said, I'll ask Shop.", "Chưa ai nói, để hỏi Shop xem." [name]: that agent, or
  *  undefined for "them". Undefined where it says no such thing. Only what was really asked may be said so (talk/says.ts, 2026-12-31). */

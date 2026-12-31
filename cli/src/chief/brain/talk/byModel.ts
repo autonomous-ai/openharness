@@ -28,7 +28,7 @@ import { SessionFailed, type Run } from '../session.js'
 import { limitsIt } from '../second.js'
 import { questionOf } from '../sound.js'
 import { wantsRead } from '../readOut.js'
-import { aloud, askingSaid, asksMeaning, askSaid, nothingWentSaid, untoldSaid, offerSaid, partOf, saysUntold, bareOption, bothSaid, countSaid, crowdSaid, FEW, few, heardSaid, inTongue, isAnswerAlone, isBareNoted, MORE, MOST_LETTERS, noQuestionSaid, notPlain, offersToAsk, once, optionsSaid, plainest, promisesReminder, questionsIn, SAID, sayable, saysAgain, saysUnseen, sentences, takesYes, tellSaid, tellsNothingNew, wholeSoFar, withoutAnswer, whatSaid, promisedAsk } from '../speech.js'
+import { asksOnlyWhom, aloud, askingSaid, asksMeaning, askSaid, nothingWentSaid, untoldSaid, offerSaid, partOf, saysUntold, bareOption, bothSaid, countSaid, crowdSaid, FEW, few, heardSaid, inTongue, isAnswerAlone, isBareNoted, MORE, MOST_LETTERS, noQuestionSaid, notPlain, offersToAsk, once, optionsSaid, plainest, promisesReminder, questionsIn, SAID, sayable, saysAgain, saysUnseen, sentences, takesYes, tellSaid, tellsNothingNew, wholeSoFar, withoutAnswer, whatSaid, promisedAsk } from '../speech.js'
 import { speaksOfIt } from '../could.js'
 import { inTime, ORDER_WAIT_MS } from '../orders.js'
 import type { Missed } from '../saidWhom.js'
@@ -328,7 +328,9 @@ export function openByModel(talk: Talking): ByModel {
       unread: fresh.unread.map((agent) => talk.nameOf(agent.id)),
     } : undefined
     const today = talk.brief.isFresh() ? talk.theirs : []
-    const talked = (): Talked => ({ asked: talk.onTable(), past: talk.past, unheard: talk.unheard, theirs: today, unsaid: talk.unsaid, tongue: talk.tongue, behind: talk.behind(), background, isWhy, isBare: talk.now() < talk.bareUntil, written, since, stretch, ...(talk.isQuiet() && { quietUntil: Math.max(talk.hushed?.until ?? 0, talk.begun.hush) }) })
+    // What is being talked of, where they name nobody: only an order leaves open which agent it is for.
+    const matter = isQuestion(heard) && !acting && turn.points === undefined && !mentioned(talk.reader.agents(), heard).some(({ score }) => score >= NAMED) ? talk.matterOf(turn)?.agents.map(talk.nameOf) : undefined
+    const talked = (): Talked => ({ asked: talk.onTable(), ...(matter && { matter }), past: talk.past, unheard: talk.unheard, theirs: today, unsaid: talk.unsaid, tongue: talk.tongue, behind: talk.behind(), background, isWhy, isBare: talk.now() < talk.bareUntil, written, since, stretch, ...(talk.isQuiet() && { quietUntil: Math.max(talk.hushed?.until ?? 0, talk.begun.hush) }) })
     // They went on meanwhile: the session is told nothing that it would take for said.
     if (signal.aborted || early?.signal.aborted) throw new SessionFailed('cancelled', true)
     const told = talk.brief.compose(turn, talked())
@@ -389,7 +391,7 @@ export function openByModel(talk: Talking): ByModel {
       // Beside a tool, or with a decision before them, also one they have not heard yet, it may say what its tool then refuses: those are heard whole first.
       // While it is quiet it is read to its end first: what it offers behind it is left out.
       if (turn.hush !== undefined || talk.isQuiet() || (!turn.isPlain && !isQuestion(heard) && mayNotBeAlone(heard)) || pastQuestion || namesPast(heard) || talk.brief.journal().length || turn.spoken || turn.words || besideTool || (((asked && !turn.isPlain) || acting || maybe || turn.isRefused) && !did()) || (turn.sent.length > 0 && !turn.left)) return
-      const first = wholeSoFar(soFar).map((one) => withoutAnswer(talk.feelings.words(one))).find((one) => /\p{L}/u.test(one) && !isAnswerAlone(one) && !asksForHands(one) && !isBareNoted(one) && !promisesReminder(one, ofReminding) && !promisedAsk(one, names_()) && readOf(one).isSo !== false)
+      const first = wholeSoFar(soFar).map((one) => withoutAnswer(talk.feelings.words(one))).find((one) => /\p{L}/u.test(one) && !isAnswerAlone(one) && !asksForHands(one) && !isBareNoted(one) && !promisesReminder(one, ofReminding) && !promisedAsk(one, names_()) && !asksOnlyWhom(one, names_()) && readOf(one).isSo !== false)
       if (!first || !mayBegin(first)) return
       const its = readOf(first)
       // Its voice takes about as long as the word on it: one after the other, an answer began half a second later (measured with the real model, 2026-12-31).
@@ -783,6 +785,11 @@ export function openByModel(talk: Talking): ByModel {
       talk.log('talk: the answer was in the other language')
       code.push(`it answered in the other language, and is asked for it in ${talk.tongue === 'vi' ? 'Vietnamese' : 'English'}`)
       reply = await askMore(talk.tongue === 'vi' ? 'Nói lại đúng câu đó bằng tiếng Việt: <say>…</say>' : 'Say exactly that again, in English: <say>…</say>')
+    }
+    if ((matter || turn.points !== undefined) && !turn.spoken && !did() && sentences(reply.text).some((one) => asksOnlyWhom(one, names_()))) {
+      code.push('it asked which agent they mean, while a matter is talked of: it is asked once more, of that')
+      reply = await askMore(`They mean no agent: they speak of ${matter ? `${matter.join(' and ')}'s matter, that you two are talking of` : 'what you said last'}. Answer "${heard}" of that, in one short sentence, and where nobody has said it say so. Answer ${inSay(talk.tongue)}`)
+      reply.text = sentences(reply.text).filter((one) => !asksOnlyWhom(one, names_())).join(' ')
     }
     if (reply.text && !turn.spoken && !turn.words && hasPair(reply.text)) {
       code.push('it had a word for "I" or "you" in it, and is asked for the same without')
