@@ -111,6 +111,8 @@ describe.skipIf(!REAL_CLAUDE)('LIVE on a walk', () => {
       [6, async () => {
         const name = one(AGENTS), id = ids.get(name)!
         if (atWork.has(name) || world.allGiven(id).length < due.get(name)!.length) return
+        // Nobody goes from the Pro to the keyboard in less.
+        await sleep(1_200)
         note(`· they type to ${name}, and it is at work`)
         atWork.set(name, await world.works(id))
         known.set(name, due.get(name)!.length)
