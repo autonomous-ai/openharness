@@ -28,7 +28,7 @@ import { bareWords } from '../lead.js'
 import { LIKELY } from '../toWhom.js'
 import { placeChosen } from '../readOut.js'
 import { restOf } from '../saidWhom.js'
-import { askSaid, hasThemDo, offersToAsk, passesOn, saysUntold, endsUntold, answerSaid, chosenSaid, isBareNoted, waitsSaid, asksThemAgain, behindSaid, askedSaid, askingSaid, bothSaid, few, hardToSay, isUntold, MOST_LETTERS, nothingSaid, notSentSaid, offersLater, once, optionsSaid, othersWaitSaid, outcomeSaid, questionsIn, SAID, sayable, sentences, takesYes, promisedAsk } from '../speech.js'
+import { askSaid, hasThemDo, offersToAsk, passesOn, saysUntold, endsUntold, answerSaid, chosenSaid, isBareNoted, waitsSaid, asksThemAgain, behindSaid, askedSaid, askingSaid, bothSaid, few, hardToSay, isUntold, MOST_LETTERS, nothingSaid, notSentSaid, offersLater, once, optionsSaid, othersWaitSaid, outcomeSaid, questionsIn, SAID, sayable, sentences, takesYes, promisedAsk, untoldWhat } from '../speech.js'
 import { OF_THAT } from './asksBack.js'
 import { GOT, MOMENTS } from '../../standby.js'
 import type { Clip } from '../voice.js'
@@ -398,6 +398,13 @@ export function openSays(talk: Talking): Says {
     turn.told = turn.sent.length
     return [rest, askingSaid(next.map(talk.nameOf), talk.tongue)].filter(Boolean).join(' ')
   }
+  /** Who may know what they asked in one breath with an order: whom the model names for it ([untold]), whom they name, or who has the order that it is of. */
+  const knowsBeside = (turn: Answering, agents: ChiefAgent[], untold: string): string | undefined => {
+    const orders = turn.sent.filter(({ ok, decision }) => ok && decision === undefined), asks = questionsIn(turn.whole ?? turn.heard)
+    if (!orders.length || !asks || turn.sent.some(({ text }) => text?.split('\n\n')[0]!.includes('?'))) return undefined
+    for (const named of [namedIn(agents, untold), namedIn(agents, asks)]) if (named.length) return named.length === 1 ? named[0]!.id : undefined
+    return orders.length === 1 && (OF_THAT.test(plain(asks)) || shares(asks, orders[0]!.text?.split('\n')[0] ?? '')) ? orders[0]!.agent : undefined
+  }
   /** What they asked beside something else goes to that agent, in their own words. False: it is nothing for an agent, or it did not get there. */
   const asksBeside = async (turn: Answering, id: string): Promise<boolean> => {
     const asks = questionsIn(turn.whole ?? turn.heard)
@@ -494,11 +501,15 @@ export function openSays(talk: Talking): Says {
       delete kept.asks
     }
     const on = turn.clip, became = outcome(turn, first !== undefined)
-    if (promised && !isKept && asking === undefined) {
-      const isAsked = promisedTo !== undefined && !kept.offer && await asksBeside(turn, promisedTo)
+    // Nor does a question fall that they asked in one breath with an order: "Nobody has said what it is called, Shop would know.", and Shop was not asked (2026-12-31).
+    const untold = isModels && asking === undefined && !isKept ? sentences(said_).find((one) => !one.endsWith('?') && saysUntold(one, agents_.map(({ id }) => talk.nameOf(id)))) : undefined, to = promisedTo ?? (untold === undefined ? undefined : knowsBeside(turn, agents_, untold))
+    if (asking === undefined && !isKept && (promised || to !== undefined)) {
+      const isAsked = to !== undefined && !kept.offer && await asksBeside(turn, to)
       if (turn.signal.aborted) return
-      turn.code.push(isAsked ? 'it says that an agent is asked: it is, in their own words' : 'it says that an agent is asked, and none is: that is not said')
-      said_ = isAsked ? [said_, askingSaid([talk.nameOf(promisedTo!)], talk.tongue)].filter(Boolean).join(' ') : said_ || became || saidIn(turn) ? said_ : SAID.noAnswer[talk.tongue]
+      if (isAsked || promised) turn.code.push(isAsked ? 'what they asked beside it nobody has told: who may know is asked, in their own words' : 'it says that an agent is asked, and none is: that is not said')
+      const what = isAsked && untold !== undefined ? untoldWhat(untold, talk.tongue) : ''
+      if (isAsked) said_ = [...sentences(said_).filter((one) => !what || one !== untold), askingSaid([talk.nameOf(to!)], talk.tongue, what)].join(' ')
+      else if (!said_ && !became && !saidIn(turn)) said_ = SAID.noAnswer[talk.tongue]
     }
     // "Yes. Enough for now.": what did not arrive, and what Chief has to ask, still comes first.
     if (turn.isLast && !said_.includes('?') && !missed(turn).length) {
