@@ -184,6 +184,13 @@ it.each(['the painters, hm, right', 'the painters, okay, yeah?', 'the painters, 
   expect(await say(words)).toMatch(/^(?:|I couldn't make that out\. Once more\?|Chưa nghe ra câu đó\. Nói lại giúp nhé\?)$/)
 })
 
+it('but where they ask about it the question stays, however often it was put', async () => {
+  mind = () => '<say>[curious] They come at nine. Paste them a note about it?</say>'
+  for (const words of ['when do the painters come', 'and who are they', 'what would the note say']) await say(words)
+  mind = () => '<say>[curious] That the gate is stuck. Paste them a note about it?</say>'
+  expect(await say('what is the note about')).toBe('That the gate is stuck. Paste them a note about it?')
+})
+
 it('says no sentence twice in one clip, whoever wrote it', async () => {
   mind = () => '<say>[calm] They come at nine. They come at nine. The gate is stuck.</say>'
   expect(await say('when do the painters come')).toBe('They come at nine. The gate is stuck.')

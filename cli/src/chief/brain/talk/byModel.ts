@@ -935,11 +935,11 @@ export function openByModel(talk: Talking): ByModel {
         reply.text = all.slice(0, at).join(' ')
       }
     }
-    // The question before them is put again once in a talk, beside an answer to something else. Where it is all that the model says, that is its answer
+    // The question before them is put again once in a talk, beside an answer to something else. Where they ask about it, it stays. Where it is all that the model says, that is its answer
     // to them: a "yes" to "this, or that?" had met silence.
     if (asked && reply.text && !did() && !turn.spoken && !told.view) {
       const all = sentences(reply.text), rest = all.filter((one, i) => (i > 0 && CONFIRMS.test(plain(one))) || !isIts(one)).join(' ')
-      if (rest && rest.length < reply.text.length && (talk.put.has(asked.id) || isChat)) {
+      if (rest && rest.length < reply.text.length && ((talk.put.has(asked.id) && !(isQuestion(heard) && shares(heard, `${asked.question} ${asked.topic ?? ''}`))) || isChat)) {
         code.push(isChat ? 'they just talk: what waits is not brought up' : 'the question was put to them again already: it is left out')
         reply.text = rest
       } else if (!rest && !turn.words && !turn.clip && !turn.isMine && ((await talk.oddsOf(turn)) ?? 0) < 0) {
