@@ -349,7 +349,6 @@ static void heartbeat(void)
 static uint32_t chief_pass(bool on, bool whole)
 {
     static ht_chief_times_t times;
-    if (!on) return 1000;   // dark, none of it is worked out: the wake asks for the whole
     const uint32_t began = now_ms();
     const int64_t began_us = esp_timer_get_time();
     display_lock();
@@ -357,6 +356,11 @@ static uint32_t chief_pass(bool on, bool whole)
         display_unlock();
         atomic_store(&force_frame, true);   // nothing was drawn: whichever face is next comes whole
         return 1;
+    }
+    if (!on) {   // nothing of it is drawn: the wake asks for the whole
+        const uint32_t next = chief_face_dark();
+        display_unlock();
+        return next;
     }
     const bool fresh = chief_face_take(began, whole);
     const uint32_t wake = chief_face_wake_ms(began);

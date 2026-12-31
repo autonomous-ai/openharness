@@ -4288,6 +4288,13 @@ bool ui_custom_pets(void)
     display_unlock();
     return takes;
 }
+bool ui_chief_here(void)
+{
+    display_lock();
+    const bool here = faces.chief;
+    display_unlock();
+    return here;
+}
 bool ui_chief_may_name(bool session)
 {
     display_lock();

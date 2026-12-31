@@ -3493,12 +3493,36 @@ static void a_room_again_is_a_start(void *was)
 }
 #endif
 
+#ifdef PRO_CABLE_ROOM
+// What the round dial answers itself is only counted here: it is no gap in the numbers, a gap before it is found, and it is a sign of life.
+static void the_dials_own_frames_are_counted(void)
+{
+    feed("{\"t\":\"welcome\",\"seq\":7,\"features\":[\"resync\"],\"machine\":{\"id\":\"m1\",\"name\":\"Mac\"}}");
+    const uint32_t gaps = pro_cable_seq_gaps();
+    reset();
+    cJSON *ping = cJSON_Parse("{\"t\":\"ping\",\"seq\":8}");
+    pro_cable_passes(ping);
+    assert(!nsent && !nev && pro_cable_seq_gaps() == gaps);
+    feed("{\"t\":\"clock\",\"seq\":9}");
+    assert(pro_cable_seq_gaps() == gaps);
+    cJSON_SetNumberValue(cJSON_GetObjectItem(ping, "seq"), 11);
+    pro_cable_passes(ping);
+    assert(!nsent && pro_cable_seq_gaps() == gaps + 1);
+    pro_cable_end();
+    pro_cable_passes(ping);   // nobody there
+    assert(!nsent);
+    cJSON_Delete(ping);
+    pro_cable_begin(calloc(1, pro_cable_room_size()));
+}
+#endif
+
 int main(void)
 {
 #ifdef PRO_CABLE_ROOM
     void *room = calloc(1, pro_cable_room_size());
     pro_cable_begin(room);
     a_room_again_is_a_start(room);
+    the_dials_own_frames_are_counted();
 #endif
     pro_cable_start();   // the lock and the machine table; no tasks run on the host. The round dial never calls it: here, for the hello's tests
     pro_cable_test_no_session();

@@ -476,7 +476,7 @@ next Chief where Harness starts again and Chief had not said a word to it yet (f
 the light looks as ever, and that tap had opened the microphone for nobody. Of a cable that was out nobody speaks: a talk it cut goes on
 ([below](#at-the-devices-listener)).
 
-A round dial that shows Chief says `"chief":"v5"` and `"lines":"v3"` beside its own hello of today, with no `board`. A
+A round dial that shows Chief says `"chief":"v5"` and `"lines":"v4"` beside its own hello of today, with no `board`. A
 computer with Chief names `chief` in the welcome's `features`, and from then on tells that dial all it tells a Pro: every app's
 agents, the library, the tabs with their agents, frames with a `seq` and `resync`. A computer without Chief tells it what it tells
 any round dial, to the byte, and the dial keeps its own screens. Its firmware is offered by its `hw`, as before.

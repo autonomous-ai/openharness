@@ -24,6 +24,20 @@ firmware = {Path(p).stem for p in re.findall(r'^    ([a-z]\S*\.c)$', cmake, re.M
 own = {p.stem for p in (main / 'chief').rglob('*.c')}
 assert firmware == built - own, f'in one of chief_sim.sh and chief/CMakeLists.txt alone: {sorted(firmware ^ (built - own))}'
 
+# A dial without Chief pays nothing for him: what is big in the Pro's files is in the memory of his face. So where one of them has fixed data in PSRAM,
+# that is in a build of the Pro's alone, by an #if around it.
+pro = main / '../../../harness-pro/firmware/main'
+RENDERS = {'s_scene', 's_cpu'}   # of the Pro's own render task, which the dial's image leaves out as nothing calls it
+fixed = []
+for path in [*(main / 'chief').rglob('*.c'), *(p for p in pro.rglob('*.c') if p.stem in firmware)]:
+    depth = 0
+    for number, line in enumerate(path.read_text().splitlines(), 1):
+        depth += bool(re.match(r'\s*#\s*if', line)) - bool(re.match(r'\s*#\s*endif', line))
+        name = re.search(r'static EXT_RAM_BSS_ATTR [^=;]*?(\w+)(?:\[[^\]]*\])*(?:,|;)', line)
+        if not depth and name and name[1] not in RENDERS:
+            fixed.append(f'{path.name}:{number}')
+assert not fixed, f'fixed PSRAM of every dial, also one without Chief: {fixed}'
+
 renamed = re.findall(r'^#define (\w+) chief_(\w+)$', (main / 'chief/chief_build.h').read_text(), re.M)
 assert not chief & today, f'in both, so they need a prefix in chief_build.h: {sorted(chief & today)}'
 stale = [name for name, to in renamed if name != to or name not in today or 'chief_' + name not in chief]
