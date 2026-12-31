@@ -13,7 +13,7 @@ import { lastingIn, lastingOf, lastingOfAct } from './lasting.js'
 import { namesTwoWays, needsWays, NO_WAY_BACK, questionOf, reasonOf, stiff, toneOf, WEIGHS, SAYS_I, saysI } from './sound.js'
 import { findAgent, handles } from './names.js'
 import { bothSaid, isUntold, optionsSaid, sentences, waitsOnlySaid } from './speech.js'
-import { onItsScreen, shownIn } from './still.js'
+import { asksOnceMore, onItsScreen, shownIn } from './still.js'
 import { askedOfAll, isOne } from './too.js'
 import { areIts, topicAgain, type Words } from './unlike.js'
 
@@ -235,6 +235,16 @@ async function answeredBefore({ agent, message }: Seen, { reader, decisions, now
   return asked && asks && !hasWorked && repeats(asked.text, asks.text) ? last : undefined
 }
 
+/** The one that waits already where [message] asks that very thing once more. The looks at the two run side by side, each with words of its own for it, so
+ *  the messages are compared: written twice within three seconds it had two rows (2026-12-31). */
+async function twin({ agent, message }: Seen, { reader, decisions }: Desk): Promise<{ d: Decision; n: number } | undefined> {
+  for (const d of decisions.all()) {
+    const n = d.agent === agent.id ? d.message : d.also?.find((side) => side.agent === agent.id)?.message
+    if (n !== undefined && n !== message && isOpen(d) && !isIdea(d) && !d.isAtKeyboard && await asksOnceMore(reader, agent.id, n, message)) return { d, n }
+  }
+  return undefined
+}
+
 const lines = new WeakMap<Decisions, Promise<unknown>>()
 /** One opens at a time: between the look at what is open and the opening there is time for another, and one question stood
  *  there twice (2026-12-29). */
@@ -256,9 +266,12 @@ async function openIt(seen: Seen, desk: Desk): Promise<Brought> {
   if (before) {
     return { code: [`Not opened: the person answered this in ${before.id}, "${flat(before.words || before.options[before.call ?? -1] || 'at the keyboard', 200)}", and ${name} asks the same again without having done anything since. If it still stands so in half an hour, it is looked at again.`] }
   }
+  const shown = await shownIn(reader, agent, message), screen = shown?.options
+  // What stands on its screen takes an answer of its own.
+  const same = shown ? undefined : await twin(seen, desk)
+  if (same) return { code: [`Not opened: ${name} asks in #${message} the same as #${same.n}, which waits as ${same.d.id}.`] }
   const despite = new Set<string>(), beside = new Set<string>()
   const read = seen.upTo?.n ?? message
-  const shown = await shownIn(reader, agent, message), screen = shown?.options
   // Its message is read once more only where a look has two ways and no "or" between them, or one has more of them than another.
   const hasWays = (a: Answer): boolean => a.bring && a.options.length > 1 && !a.options.some((option) => YES_OR_NO.test(option))
   const namesOne = (a: Answer): boolean => hasWays(a) && !namesTwoWays(a.spoken) && !namesTwoWays(a.question), isUneven = new Set(seen.answers.filter(hasWays).map((a) => a.options.length)).size > 1

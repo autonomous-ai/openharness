@@ -745,7 +745,8 @@ Chief to devices:
   left out. A computer whose clock is ahead brings old words that do not look old, and this bounds them.
 - **One question is looked at once.** A look goes on, whatever is said to its agent meanwhile, and that is held against it as it opens (`tookBack`); it is taken anew only where nobody could tell
   what it was, or where it was said in the very moment of opening, three times at most (`lookAnew`). What an agent asks again in the very same words, with no step of its and no other word of theirs between, is not looked at while the first is or stands open (`askedBefore`), and of two
-  messages of one moment that ask the same the last is. Where one agent asked another to put it to them, by a message that names it, and the check says it is the same, it stands at the one that puts it to
+  messages of one moment that ask the same the last is. Written twice within seconds both are looked at, so the messages are compared once more as the second opens (`asksOnceMore` in
+  `brain/still.ts`), and one that is the same from end to end within ten seconds, with nothing else said between, has no row of its own. One that leaves a sentence out has: that sentence may be what waits. A typed "yes" after such a repeat is the answer of the row that waits. Where one agent asked another to put it to them, by a message that names it, and the check says it is the same, it stands at the one that puts it to
   them, and the other hears by that one (`passedOn`).
 - **Two agents, one question** (`brain/too.ts` isOne, `brain/bring.ts` join). Asked once only where both agents wrote the
   very same, with one question in it, all that the looks made of it stands in that, and what was said from the person's last
