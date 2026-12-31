@@ -2572,6 +2572,15 @@ describe('an answer is short', () => {
     expect((await say('how many checks')).text).toBe('All 31 passed. Is that enough?')
   })
 
+  // Its first sentence is said while it still writes: the question and its time were cut behind that, as there was no more room (2026-12-31).
+  it('but a question it tells of is told whole, with the time it needs an answer by', async () => {
+    for (const all of ['For the harvest fair at the old mill, clay bowls sell faster and glass bowls look finer. Clay, or glass? By 7:40 tonight, or it goes with clay.',
+      'Cho hội mùa ở cối xay cũ, bát đất bán chạy hơn còn bát thủy tinh đẹp hơn. Nên nung loại nào? Trước 7 giờ 40 tối nay, không thì nó chọn bát đất.']) {
+      mind = () => all
+      expect((await say("read me Site's question")).text).toBe(all)
+    }
+  })
+
   it('and longer when they ask for more', async () => {
     mind = () => 'Site is live.'
     await say('how is Site')
