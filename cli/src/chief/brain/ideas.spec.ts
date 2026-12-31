@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from 'node:fs'
+import { readFileSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { KEYS } from '../listen/testing/keys.js'
@@ -11,7 +11,7 @@ import { LookFailed } from './reason.js'
 import { SessionFailed } from './session.js'
 import { FakeReader, folder } from './testing/fakes.js'
 
-const START = new Date(2026, 11, 30, 9, 0).getTime(), MINUTE = 60_000, HOUR = 60 * MINUTE
+const START = new Date(2026, 11, 30, 9, 0).getTime(), MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR
 const slow = {
   kind: 'trouble', seen: 'The checkout loses an order when the card is slow; Checkout wrote so at 08:40.', from: [{ agent: 'Checkout', quote: 'an order is lost when the card takes longer than ten seconds' }], agent: 'Checkout',
   order: 'End that an order is lost when the card is slow. At the end a slow card gives one order, paid once.', topic: 'the lost orders', spoken: 'The shop loses orders when the card is slow, and nobody is on it. Shall I ask Checkout to end that today?',
@@ -117,7 +117,7 @@ describe('what Chief thinks up by itself', () => {
     const ideas = await open()
     expect(await look(ideas)).toBeUndefined()
     expect(kept().dropped).toEqual([expect.objectContaining({ said: slow.spoken, why })])
-    await look(ideas, 2 * HOUR)
+    await look(ideas, DAY)
     expect(asked[1]).toContain(`why it was not brought:\n- ${slow.spoken} But: ${why}`)
   })
 
@@ -208,11 +208,13 @@ describe('what Chief thinks up by itself', () => {
   it('is thought of once for one who asked at a computer whose clock is ahead', async () => {
     thinks = () => []
     const ideas = await open()
-    ideas.wish(START + HOUR)
+    await look(ideas)
+    vi.setSystemTime(START + 20 * MINUTE)
+    ideas.wish(START + 2 * HOUR)
     await ideas.done()
-    expect(asked).toHaveLength(1)
+    expect(asked).toHaveLength(2)
     await look(ideas, 20 * MINUTE)
-    expect(asked).toHaveLength(1)
+    expect(asked).toHaveLength(2)
   })
 
   it('is the one that is ready where they asked for one at another computer: no round is paid for', async () => {
@@ -294,20 +296,142 @@ describe('what Chief thinks up by itself', () => {
     expect(asked).toHaveLength(2)
   })
 
-  it('comes after two hours, after a no twice as long, and after a yes as before', async () => {
-    let n = 0
-    thinks = () => [{ ...slow, topic: `the ${['blue', 'red', 'green', 'white', 'black'][n]} door`, spoken: `The ${['blue', 'red', 'green', 'white', 'black'][n]} door squeaks. Shall I ask Checkout to oil it?` }]
-    const ideas = await open(), answer = (call: 0 | 1): void => { answered(call); n++ }
-    expect((await look(ideas))?.topic).toBe('Blue door')
-    answer(1)
-    expect(await look(ideas, 3 * HOUR)).toBeUndefined()
-    expect((await look(ideas, HOUR))?.topic).toBe('Red door')
-    answer(1)
-    expect(await look(ideas, 7 * HOUR)).toBeUndefined()
-    expect((await look(ideas, HOUR))?.topic).toBe('Green door')
-    answer(0)
-    expect(await look(ideas, HOUR)).toBeUndefined()
-    expect((await look(ideas, HOUR))?.topic).toBe('White door')
+  describe('once a day', () => {
+    /** Another one each time: none is the same as the last. */
+    const DOORS = ['blue', 'red', 'green', 'white', 'black', 'brown', 'grey', 'pink']
+    const door = (n: number) => ({ ...slow, topic: `the ${DOORS[n]} door`, spoken: `The ${DOORS[n]} door squeaks. Shall I ask Checkout to oil it?` })
+    /** They are about for so many hours, and Chief looks every half hour; whatever comes is answered with [call]. What came. */
+    const about = async (ideas: IdeaMind, hours: number, call: 0 | 1 = 0): Promise<Array<string | undefined>> => {
+      const came: Array<string | undefined> = []
+      for (let n = 0; n < hours * 2; n++) {
+        const d = await look(ideas, 30 * MINUTE)
+        if (d) { came.push(d.topic); answered(call) }
+      }
+      return came
+    }
+
+    it.each([['yes', 0], ['no', 1]] as const)('there is one round and one idea by itself, however long they are about, and after a %s the next comes the next day', async (_, call) => {
+      thinks = () => [door(asked.length * 2 - 2), door(asked.length * 2 - 1)]
+      const ideas = await open()
+      expect(await about(ideas, 13, call)).toEqual(['Blue door'])
+      expect(asked).toHaveLength(1)
+      // The other one that was ready waits for the next day, or for them to ask.
+      expect(kept().ready).toHaveLength(1)
+      vi.setSystemTime(START + DAY)
+      expect(await about(ideas, 13, call)).toEqual(['Green door'])
+      expect(asked).toHaveLength(2)
+    })
+
+    it('a restart brings no second round, and no second idea', async () => {
+      thinks = () => [door(asked.length * 2 - 2), door(asked.length * 2 - 1)]
+      expect(await about(await open(), 1)).toEqual(['Blue door'])
+      for (let n = 0; n < 3; n++) {
+        decisions.stop()
+        expect(await about(await open(), 2)).toEqual([])
+      }
+      expect(asked).toHaveLength(1)
+    })
+
+    it('a Chief that begins to think at another computer of theirs brings no second one that day', async () => {
+      thinks = () => [door(asked.length * 2 - 2)]
+      expect(await about(await open(), 1)).toEqual(['Blue door'])
+      decisions.stop()
+      // What was decided is there on each of their computers; what this one keeps for itself is not.
+      rmSync(join(dir, 'ideas.json'))
+      expect(await about(await open(), 5)).toEqual([])
+      expect(asked).toHaveLength(1)
+    })
+
+    it('after three days away there is one round as they come back, and none for the days between', async () => {
+      thinks = () => [door(asked.length - 1)]
+      const ideas = await open()
+      expect(await about(ideas, 1)).toEqual(['Blue door'])
+      const gone = Date.now()
+      reader.is = { there: false, since: '', lastWord: new Date(gone).toISOString() } as Presence
+      for (let hours = 3; hours < 70; hours++) {
+        vi.setSystemTime(gone + hours * HOUR)
+        ideas.look()
+        await ideas.done()
+      }
+      expect(asked).toHaveLength(1)
+      vi.setSystemTime(START + 3 * DAY)
+      for (let i = 0; i < 40; i++) reader.write(checkout, 'person', `Please go on with the ${i}th part of the shop, ${'and tell me what the people who buy there get out of it, '.repeat(3)}`)
+      expect(await about(ideas, 13)).toEqual(['Red door'])
+      expect(asked).toHaveLength(2)
+    })
+
+    it('where a round finds nothing worth bringing there is not a word, and no other round that day', async () => {
+      thinks = () => []
+      const ideas = await open()
+      expect(await about(ideas, 13)).toEqual([])
+      expect(asked).toHaveLength(1)
+      expect(decisions.ideas()).toEqual([])
+    })
+
+    it('they may ask as often as they like: both are answered, and the one of the day comes all the same', async () => {
+      thinks = () => [door(asked.length - 1)]
+      const ideas = await open()
+      for (const topic of ['Blue door', 'Red door']) {
+        expect(await ideas.next()).toBeUndefined()
+        await ideas.done()
+        expect(decisions.open().map((d) => d.topic)).toEqual([topic])
+        answered(1)
+        vi.setSystemTime(Date.now() + 20 * MINUTE)
+      }
+      expect(asked).toHaveLength(2)
+      expect(await about(ideas, 12)).toEqual(['Green door'])
+      expect(asked).toHaveLength(3)
+    })
+
+    it('one that they had asked for is not taken for the one of the day', async () => {
+      thinks = () => [door(asked.length - 1)]
+      const ideas = await open()
+      await ideas.next()
+      await ideas.done()
+      const [d] = decisions.open()
+      expect(d).toMatchObject({ topic: 'Blue door', brought: 'asked' })
+      answered(0)
+      expect((await look(ideas, 20 * MINUTE))).toMatchObject({ topic: 'Red door', brought: 'idea' })
+    })
+
+    it('a round with no answer was none: it is thought of again half an hour later, the same day', async () => {
+      thinks = () => (asked.length < 3 ? new SessionFailed('model') : [door(0)])
+      const ideas = await open()
+      expect(await about(ideas, 13)).toEqual(['Blue door'])
+      expect(asked).toHaveLength(3)
+    })
+
+    it('nor was one with too little to think over: it comes once there is enough, the same day', async () => {
+      const all = new FakeReader(), { agents, read } = reader
+      reader.agents = () => all.agents()
+      const ideas = await open()
+      expect(await about(ideas, 2)).toEqual([])
+      expect(asked).toHaveLength(0)
+      Object.assign(reader, { agents, read })
+      expect(await about(ideas, 2)).toEqual(['Lost orders'])
+    })
+
+    it('never in the night, though they are at work: it comes in the morning, once they are about', async () => {
+      const ideas = await open(), at = (hour: number, minute = 0): void => { vi.setSystemTime(new Date(2026, 11, 31, hour, minute)) }
+      for (const hour of [0, 1, 4]) { at(hour, 30); expect(await look(ideas)).toBeUndefined() }
+      // They went to bed at half past four: nobody is about at five.
+      at(5, 10)
+      reader.is = { there: false, since: '', lastWord: new Date(2026, 11, 31, 4, 30).toISOString() } as Presence
+      ideas.look()
+      await ideas.done()
+      expect(asked).toEqual([])
+      at(10)
+      expect((await look(ideas))?.topic).toBe('Lost orders')
+    })
+
+    it('asked for in the night, it is there', async () => {
+      vi.setSystemTime(new Date(2026, 11, 31, 1, 0))
+      const ideas = await open()
+      reader.is = { ...reader.is, there: true, lastWord: new Date().toISOString() }
+      expect(await ideas.next()).toBeUndefined()
+      await ideas.done()
+      expect(decisions.open().map((d) => d.topic)).toEqual(['Lost orders'])
+    })
   })
 
   it('is not thought of while nobody is there to hear it', async () => {
@@ -339,7 +463,7 @@ describe('what Chief thinks up by itself', () => {
     await look(ideas)
     answered(0)
     isPlugged = false
-    expect(await look(ideas, 3 * HOUR)).toBeUndefined()
+    expect(await look(ideas, DAY)).toBeUndefined()
     expect(asked).toHaveLength(1)
     isPlugged = true
     expect(await look(ideas)).toBeDefined()
@@ -355,7 +479,7 @@ describe('what Chief thinks up by itself', () => {
     expect(decisions.get(d!.id)).toMatchObject({ how: 'moved_on', outcome: 'it is in somebody\'s hands: Checkout ended it at 09:20.' })
     says = () => good
     thinks = () => [menu]
-    const next = await look(ideas, 2 * HOUR)
+    const next = await look(ideas, DAY)
     expect(next?.topic).toBe('Vietnamese menu')
     expect(await look(ideas, 23 * HOUR)).toMatchObject({ id: next!.id })
     await look(ideas, 2 * HOUR)
@@ -414,7 +538,7 @@ describe('what Chief thinks up by itself', () => {
       expect(await look(ideas, later)).toBeUndefined()
       expect(asked).toHaveLength(1)
     }
-    expect((await look(ideas, HOUR))?.topic).toBe('Lost orders')
+    expect((await look(ideas, DAY))?.topic).toBe('Lost orders')
     expect(asked).toHaveLength(2)
   })
 
