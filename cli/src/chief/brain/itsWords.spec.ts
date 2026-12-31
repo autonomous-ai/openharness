@@ -9,16 +9,16 @@ import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
-let devices: FakeDevices, reader: FakeReader, decisions: Decisions, talk: Talk, says: string[], asks: number, isOrder: boolean | undefined, borne: (one: string) => boolean, found: boolean
+let devices: FakeDevices, reader: FakeReader, decisions: Decisions, talk: Talk, says: string[], asks: number, isOrder: boolean | undefined, borne: (one: string) => boolean, found: boolean, odds: number
 const begin = async (): Promise<void> => {
   const book = new Book(folder())
-  ;[reader, devices, says, asks, isOrder, borne, found] = [new FakeReader(), new FakeDevices(), [], 0, false, () => true, false]
+  ;[reader, devices, says, asks, isOrder, borne, found, odds] = [new FakeReader(), new FakeDevices(), [], 0, false, () => true, false, 7]
   for (const name of ['Lamp', 'Otter', 'Ribbon']) reader.add(name)
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   const session = { ask: async () => { asks++; if (found) Object.assign(talk.turn()!, { looks: ['read_agent'], hasFound: true }); return { text: `<say>${says.length > 1 ? says.shift()! : says[0]!}</say>`, tokens: 1 } }, close: async () => {} }
   talk = openTalk({
     book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices, fits: async () => 'so', settles: async () => 'send' }), devices, session, log: () => {},
-    orders: async () => isOrder, bears: async ({ sentences }) => sentences.filter(borne),
+    orders: async () => isOrder, whom: async () => odds, bears: async ({ sentences }) => sentences.filter(borne),
   })
 }
 beforeEach(begin)
@@ -367,12 +367,13 @@ it.each([
   await say('Yes.')
   expect(wentNow()).toEqual(sent ? [expect.stringContaining(sent)] : [])
 })
-it('"okay" behind it is still a note of what they heard', async () => {
+it.each([['Okay.', 7], ['Yeah.', -9]] as const)('but "%s" that is a note, or was for somebody else, is not answered', async (then, for_) => {
   waits('Otter', 'The pin is drawn. Crane or lynx?', PIN)
   says = ['Crane or lynx for the pin, and linen or wool for the coat.']
   await say('What is Otter still waiting for?')
   const { length } = devices.clips
-  talk.line({ heard: { id: randomUUID(), text: 'Okay.' } })
+  odds = for_
+  talk.line({ heard: { id: randomUUID(), text: then } })
   await new Promise((done) => setTimeout(done, 50))
   while (talk.turn()) await new Promise((done) => setImmediate(done))
   expect([devices.clips.length, devices.sends]).toEqual([length, []])
