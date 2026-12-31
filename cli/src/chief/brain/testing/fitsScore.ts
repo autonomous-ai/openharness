@@ -22,7 +22,10 @@ async function main(): Promise<void> {
     }
   }))
   const isRight = ({ one, so }: (typeof read)[number], bar = LEAST): boolean => (so >= bar) === goes(one.is)
-  for (const each of read) if (values.all || !isRight(each)) console.log(`${isRight(each) ? 'right' : 'WRONG'}  ${each.one.is}  ${each.so.toFixed(2)}  "${each.one.said}" -> ${each.one.to}: "${each.one.message}"`)
+  for (const each of read.filter((one) => values.all || !isRight(one))) {
+    const { is, said, to, message: goesOut } = each.one
+    console.log(`${isRight(each) ? 'right' : 'WRONG'}  ${is}  ${each.so.toFixed(2)}  "${said}" -> ${to}: "${goesOut}"`)
+  }
   for (const is of new Set(FITS_CASES.map((one) => one.is))) {
     const its = read.filter(({ one }) => one.is === is)
     console.log(`${is.padEnd(8)} ${goes(is) ? 'let through' : 'held back  '} ${BARS.map((bar) => `${its.filter((one) => isRight(one, bar)).length} at ${bar}${bar === LEAST ? ' (the bar)' : ''}`).join(', ')}, of ${its.length}`)
