@@ -43,7 +43,7 @@ request (Ken, 2026-11-23).
 | Does a new dial work fast? | From the moment a dial is connected **and** an agent is running on the computer (whichever comes last) to the first agent on the dial: under 1 min, 1–3, 3–10, over 10, none within an hour. On the first connection ever and, apart, on each day's first connection | devices component |
 | Which engines and hosts? | Computers whose dial showed an agent of each engine; of each host; distinct agents shown by engine and by host (capped per computer per day) | devices component |
 | Does the dial find the agents? | Of the agents the daemon knows from their hooks (Claude Code, Codex and the other hooked engines): placed on a host's page, on "Other", held (voice not delivered by design), or not shown, by engine; agents on "Other" by the app holding them, from a fixed product list (Warp, Zed, Cursor, Windsurf, Alacritty, Terminal.app, …) plus `unlisted`. An agent with no hook is invisible to both sides: the review says recognition covers hooked engines only | devices component |
-| Does voice reach the agent? | Voice sent: delivered (the agent's turn began within 10 s); queued (sent to an agent working or waiting on the person, whose turn did not begin within 10 s: Claude Code holds typed words until its turn ends, Codex 0.106+ steers them into the running turn); failed by fixed code (`no_turn` only for an agent that was not working, and for words the daemon hands to a Harness agent on this computer only where the core cannot say what became of the words, #6372; an empty voice by its cause: `no_audio`, no audio came; `too_long`, the recording passed the length cap; `no_speech`, an empty transcript of a recording the dial firmware's voice gate hears no speech in, no 320 ms of loud 10 ms blocks in a row; `no_words`, an empty transcript of a recording that gate hears speech in); held; cancelled. Tap to open ok / failed by code; by host | devices component |
+| Does voice reach the agent? | Voice sent: delivered (the agent's turn began within 10 s, or 20 s for words that went by Codex's queue, which Codex looks at every 10 s, #6372); queued (sent to an agent working or waiting on the person, whose turn did not begin within 10 s: Claude Code holds typed words until its turn ends, Codex 0.106+ steers them into the running turn); failed by fixed code (`no_turn` only for an agent that was not working, and for words the daemon hands to a Harness agent on this computer only where the core cannot say what became of the words, #6372; an empty voice by its cause: `no_audio`, no audio came; `too_long`, the recording passed the length cap; `no_speech`, an empty transcript of a recording the dial firmware's voice gate hears no speech in, no 320 ms of loud 10 ms blocks in a row; `no_words`, an empty transcript of a recording that gate hears speech in); held; cancelled. Tap to open ok / failed by code; by host | devices component |
 | What does voice cost? | Seconds of audio transcribed and transcription time: per-account-day buckets (under 1 min, 1–5, 5–20, over 20) and in total. Per account, not per computer: the route knows the account, not the computer, and the question is the price per person (harness-pm, 2026-11-23) | **backend, at the transcription route** (`backend/src/routes/voice.ts`): it already handles every second, signed in, and is exact |
 
 ### Phase 2
@@ -108,10 +108,11 @@ request (Ken, 2026-11-23).
     and the pull request says so.
   - Backend rule 5: a growth estimate from the vocabulary in the pull request, no production reads.
 - A wait answered by words from the dial, spoken or a reviewed draft, is the dial's once they reached the agent: a turn
-  within 10 s or while they were on their way, or, for a notice alone, queued behind its turn. A wait opened after the
-  person finished speaking (for a draft, pressed Send) is not answered by them. An answer elsewhere is counted 10 s after
-  it. Numbers from that CLI on do not compare with earlier ones (harness-pm, 2026-11-30;
-  [the rule](2026-11-30-small-fixes-1130-design.md#the-rule)).
+  within 10 s (20 s by Codex's queue, #6372) or while they were on their way, or, for a notice alone, queued behind its
+  turn. A wait opened after the person finished speaking (for a draft, pressed Send) is not answered by them. An answer
+  elsewhere is counted 10 s after it, 20 s while words by Codex's queue still wait for its agent's turn. A turn the
+  person starts themself within that time is taken for the words' own. Numbers from that CLI on do not compare with
+  earlier ones (harness-pm, 2026-11-30; [the rule](2026-11-30-small-fixes-1130-design.md#the-rule)).
 
 ## Value
 
