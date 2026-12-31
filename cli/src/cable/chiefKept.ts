@@ -6,6 +6,7 @@
 import { createHash } from 'node:crypto'
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync } from 'node:fs'
 import { join } from 'node:path'
+import { inPlaceOf } from '../chief/standby.js'
 import type { VoiceAccess } from '../chief/types.js'
 import { errorKind } from '../lib/log.js'
 import { atomicWriteFile } from '../lib/secureState.js'
@@ -38,7 +39,8 @@ export class KeptVoice {
   readonly voice: VoiceAccess = { speak: (text, signal, its) => this.speak(text, signal, its) }
 
   private async *speak(text: string, signal: AbortSignal, its?: string): AsyncGenerator<Buffer> {
-    const kept = its === undefined ? soundOf(this.file(text, await this.deps.voiceId())) : undefined
+    const voiceId = await this.deps.voiceId(), other = inPlaceOf(text)
+    const kept = its === undefined ? soundOf(this.file(text, voiceId)) ?? (other && soundOf(this.file(other, voiceId))) : undefined
     if (kept) return yield kept
     const voice = await this.deps.voice()
     if (!voice) throw Object.assign(new Error('this computer has no voice for Chief'), { code: 'NO_VOICE' })

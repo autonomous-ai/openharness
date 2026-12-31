@@ -221,7 +221,8 @@ export class FakeDevices implements Devices {
   wrote(): void { /* no other computer */ }
   /** That the model is out, or answers again, each time it was told. */
   readonly outs: boolean[] = []
-  model(out: boolean): void { this.outs.push(out); this.wake() }
+  model(out: boolean, until?: number): void { this.outs.push(out); this.outUntil = until; this.wake() }
+  outUntil: number | undefined
   /** Of each that was sent, whether it was to go only while its agent rests. */
   readonly resting: Array<true | undefined> = []
   async send(to: Parameters<Devices['send']>[0]): ReturnType<Devices['send']> {

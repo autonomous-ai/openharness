@@ -9,6 +9,7 @@
 import { randomInt, randomUUID } from 'node:crypto'
 import { isSame, moreIn } from '../chief/shared/toldAgain.js'
 import { OUT } from '../chief/standby.js'
+import { usedUpSaid } from '../chief/usedUp.js'
 import { MODES, type ChiefClip, type ChiefLine, type ChiefRead, type ChiefRow, type Mode, type ProState, type VoiceAccess } from '../chief/types.js'
 import { errorKind } from '../lib/log.js'
 import { Ahead } from './chiefAhead.js'
@@ -215,7 +216,7 @@ export class ChiefDesk {
   /** The agents with news for them, whose tiles are green. */
   green: readonly string[] = []
   /** What of Chief is out though its process is there, and since when. */
-  private readonly outs = new Set<'voice' | 'model'>()
+  private readonly outs = new Map<'voice' | 'model', number | undefined>()
   outSince: string | undefined
   /** The Pros in a room that is never quiet to their ears: the last sentence there ended by its words. */
   readonly loud = new Set<string>()
@@ -413,10 +414,10 @@ export class ChiefDesk {
 
   /** Chief's voice or its model is refused, or answers again. Without either it cannot answer them, so it is not there on any
    *  Pro: on 2026-12-29 one looked alive for hours, listened, thought and said nothing. */
-  isOut(what: 'voice' | 'model', is: boolean): void {
+  isOut(what: 'voice' | 'model', is: boolean, until?: number): void {
     // Of the voice nobody can tell a refusal from a service that is away (chiefVoice.ts), and what refuses the sign-in there refuses the model too.
     if (what === 'model') is ? this.deps.face.refused() : this.deps.face.came()
-    if (is) this.outs.add(what)
+    if (is) this.outs.set(what, until)
     else this.outs.delete(what)
     const since = this.outSince
     if ((this.outs.size > 0) === (since !== undefined)) return
@@ -433,12 +434,19 @@ export class ChiefDesk {
     this.changed()
   }
 
+  /** Why it is not there: the day's allowance is used up, until the later of the two, or it is out of reach. */
+  outSaid(tongue: 'en' | 'vi'): string {
+    const untils = [...this.outs.values()].filter((until) => until !== undefined)
+    return untils.length > 0 ? usedUpSaid(tongue, { until: Math.max(...untils) }) : OUT[tongue]
+  }
+
   /** They touched a Pro meanwhile: they wish to know. Whether it is out still, as far as a second tells: Chief's process looks after
    *  its model itself. */
   async looks(): Promise<boolean> {
     this.tell({ seen: true })
     const second = new Promise<void>((done) => { setTimeout(done, LOOK_MS).unref() })
-    await (this.outs.has('model') ? second : Promise.race([this.deps.look(), second]))
+    const voice = this.deps.look()
+    await (this.outs.has('model') ? second : Promise.race([voice, second]))
     return this.outSince !== undefined
   }
 
@@ -717,7 +725,7 @@ export class ChiefPro {
   }
 
   private saysOut(): boolean {
-    const says = this.say({ id: ownId(), text: OUT[this.port.lang() === 'vi' ? 'vi' : 'en'], ends: true }, { isAside: true })
+    const says = this.say({ id: ownId(), text: this.desk.outSaid(this.port.lang() === 'vi' ? 'vi' : 'en'), ends: true }, { isAside: true })
     if (says) this.outSaidAt = performance.now()
     return says
   }

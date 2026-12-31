@@ -1,13 +1,15 @@
 /**
  * What Chief says most, and what it must be able to say while the voice service or the model is away. The devices make each of these
  * once, while the voice works, for the voice they have and in both languages, and keep the sound on this computer. The one place for them:
- * the brain says these very texts (speech.ts), and this file loads nothing.
+ * the brain says these very texts (speech.ts), and this file loads nothing but another such one.
  *
  * None of them is an answer to what Chief asks, nor settles anything: another Chief may stand in the same office, with its microphone open.
  * "Okay.", which each said as an order went, was the yes to what the next had just asked (2026-12-29). So each is what a helper says to whom
  * it helps, and a Chief is told from a person by it (brain/room.ts `withoutChiefs`, brain/otherChief.spec.ts). A word or two may be anybody's,
  * and so may some of the others (ANYBODYS): those do no harm where they are heard.
  */
+import { usedUpTexts } from './usedUp.js'
+
 type Said = Record<'en' | 'vi', string>
 
 /** What the devices say by themselves, with Chief's voice service away: from the sound this computer keeps (cable/chiefPro.ts). */
@@ -71,7 +73,15 @@ export const BYES: Record<'en' | 'vi', string[]> = { en: ["[cheerful] I'm here i
 export const STANDBY: Record<'en' | 'vi', readonly string[]> = { en: all('en'), vi: all('vi') }
 function all(tongue: 'en' | 'vi'): string[] {
   const { asked, told } = MOMENTS[tongue]
-  return [...new Set([...[OUT, ...Object.values(AWAY), ...Object.values(SHORT)].map((one) => one[tongue]), ...GOT[tongue], ...asked, ...told, ...BYES[tongue]])]
+  return [...new Set([...[OUT, ...Object.values(AWAY), ...Object.values(SHORT)].map((one) => one[tongue]), ...GOT[tongue], ...asked, ...told, ...BYES[tongue], ...usedUpTexts(tongue)])]
+}
+/** What is said in place of [text] where its sound was never made and cannot be now: only of the day's allowance, as the voice may be used up with it. */
+export function inPlaceOf(text: string): string | undefined {
+  for (const tongue of ['en', 'vi'] as const) {
+    const at = usedUpTexts(tongue).indexOf(text)
+    if (at >= 0) return (at % 2 ? AWAY.unsentAway : AWAY.away)[tongue]
+  }
+  return undefined
 }
 /** Of those, what a person may say as well: asked to tell somebody or to look something up, where they did not hear Chief, or have no time for
  *  it. By itself it tells of no other Chief, until one was heard there (brain/room.ts). */

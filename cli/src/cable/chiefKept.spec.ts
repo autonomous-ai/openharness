@@ -4,6 +4,8 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { VoiceAccess } from '../chief/types.js'
 import { Ahead } from './chiefAhead.js'
+import { AWAY } from '../chief/standby.js'
+import { usedUpSaid } from '../chief/usedUp.js'
 import { KeptVoice } from './chiefKept.js'
 
 const SENT = '[cheerful] Sent!', OUT = "I can't think right now."
@@ -75,6 +77,20 @@ describe('sentences that need no voice service', () => {
     await voice.prepare()
     await voice.prepare()
     expect(greeted()).toBeLessThan(5_000)
+  })
+
+  it('that the day is used up is said by what was made before, where its own sound never was', async () => {
+    const { away, unsentAway } = AWAY
+    texts = [away.en, unsentAway.en]
+    const one = kept()
+    await one.prepare()
+    asked = []; works = false
+    expect(await say(one, usedUpSaid('en'))).toEqual(soundOf(away.en))
+    expect(await say(one, usedUpSaid('en', { isUnsent: true }))).toEqual(soundOf(unsentAway.en))
+    expect(asked).toEqual([])
+    works = true; texts = [usedUpSaid('en')]
+    await one.prepare()
+    expect(await say(one, usedUpSaid('en'))).toEqual(soundOf(usedUpSaid('en')))
   })
 
   it('any other is the voice service\'s, and says so when there is none', async () => {

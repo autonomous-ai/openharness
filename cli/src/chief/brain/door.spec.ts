@@ -49,6 +49,15 @@ describe('between Talk and the model', () => {
     await one.close(); ours.closeAllConnections(); await new Promise((done) => ours.close(done))
   })
 
+  it('tells who watches where the day is used up, and not where it is only busy', async () => {
+    let told: number | undefined
+    const one = await openDoor({ baseUrl: `http://127.0.0.1:${(model.address() as AddressInfo).port}`, isPlain: () => false, usedUp: (until) => { told = Math.round((until - Date.now()) / 60_000) }, log: () => {} })
+    const asks = async (after: string) => { answers = (_, response) => { response.writeHead(429, { 'retry-after': after }).end('{}') }; const its = await fetch(`${one.url}/v1/messages`, { method: 'POST', headers: { [PASS]: one.pass }, body: JSON.stringify(asked) }); await its.text(); return [its.status, told] }
+    expect(await asks('30')).toEqual([429, undefined])
+    expect(await asks('47927')).toEqual([429, 799])
+    await one.close()
+  })
+
   // fetch takes x-api-key along a redirect to another host (it drops only authorization): the key would be that host's.
   it('follows no redirect, so its key reaches no other host', async () => {
     const other = createServer((request, response) => { got.push({ url: `other:${request.url}`, headers: request.headers, body: '' }); response.writeHead(200).end('{}') })
@@ -380,14 +389,14 @@ describe('between Talk and the model', () => {
     answers = (request, response) => { if (request.url!.startsWith('/gone')) return void request.socket.destroy(); response.writeHead(status).end('{}') }
     const heard: string[] = [], heardOf = (how: string): void => { heard.push(how) }
     const theirs = (way: string) => ({ ...ours, minds: { think: { baseUrl: at(way), model: 'their think', keyHelper: 'y', key: async () => 'theirs', isTheirs: true as const } } })
-    const think = await openMindDoor(theirs('/theirs'), 'think', () => {}, heardOf)
+    const think = await openMindDoor(theirs('/theirs'), 'think', () => {}, { heard: heardOf })
     for (status of [200, 401, 403, 500, 429, 404, 200]) await (await fetch(`${think.model.baseUrl}/v1/messages`, { method: 'POST', headers: { [PASS]: think.model.pass }, body: JSON.stringify(asked) })).text()
     expect(heard).toEqual(['took', 'key', 'key', 'down', 'down', 'down', 'took'])
-    const gone = await openMindDoor(theirs('/gone'), 'think', () => {}, heardOf)
+    const gone = await openMindDoor(theirs('/gone'), 'think', () => {}, { heard: heardOf })
     expect((await fetch(`${gone.model.baseUrl}/v1/messages`, { method: 'POST', headers: { [PASS]: gone.model.pass }, body: JSON.stringify(asked) })).status).toBe(502)
     expect(heard.at(-1)).toBe('down')
     heard.length = 0
-    const ourThink = await openMindDoor({ ...ours, minds: { think: { baseUrl: at('/relay'), model: 'our other', isOurs: true } } }, 'think', () => {}, heardOf)
+    const ourThink = await openMindDoor({ ...ours, minds: { think: { baseUrl: at('/relay'), model: 'our other', isOurs: true } } }, 'think', () => {}, { heard: heardOf })
     await (await fetch(`${ourThink.model.baseUrl}/v1/messages`, { method: 'POST', headers: { [PASS]: ourThink.model.pass }, body: JSON.stringify(asked) })).text()
     expect(heard).toEqual([])
     await Promise.all([think.close(), gone.close(), ourThink.close()])
