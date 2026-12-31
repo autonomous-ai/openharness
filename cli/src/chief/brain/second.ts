@@ -141,7 +141,7 @@ function unsaidIn(more: string, known: string[]): string {
 /** All of what was asked, and why: "xóa hết cho gọn". It names nothing by itself. */
 const OF_ALL = /^\S+ (?:(?:it|them|this|that)(?: all)?|all of (?:it|them)|hết|sạch) \S/iu
 const JOINS = /^(?:and|but|then|so|và|nhưng|rồi) /iu
-const IT = /(?<=^| )(?:it|them|they|these|that|this|nó|cái đó|cái này)(?=[ ,]|$)/iu
+const IT = /(?<=^| )(?:it|them|they|these|that|this|nó|chúng|họ|cái đó|cái này)(?=[ ,]|$)/iu
 export const namesSaid = (names: string[], tongue: Tongue): string => (names.length > 1 ? `${names.slice(0, -1).join(', ')} ${tongue === 'vi' ? 'và' : 'and'} ${names.at(-1)}` : names[0]!)
 /** A complete instruction with a boundary of its own replaces the proposed action. */
 function instruction(heard: string): string | undefined {
@@ -242,10 +242,13 @@ function backSaid(who: string, { d, option, heard: all }: Whole, tongue: Tongue)
   const whole = tongue === 'vi' ? `Bảo ${who} ${what}, đúng không?` : `Should I ask ${who} to ${what}?`
   // "It" is what the option has just named: "merge the two drafts into one and publish it". "Publish and drop the old tables" does not say what it publishes.
   if (isWhole && base === own && !/^\S+ (?:and|or|then|và|hay|rồi)(?= )/iu.test(base) && content(base.slice(0, IT.exec(base)?.index)).length > 1) return whole
-  if (!d || !(IT.test(base) || (option === undefined && base === act && isBareAct(base)) || (own && act && (IT.test(act) || !act.includes(' '))))) return whole
+  const isBare = base === act && isBareAct(base)
+  if (!d || !(IT.test(base) || isBare || (own && act && (IT.test(act) || !act.includes(' '))))) return whole
   // "It" is what stands before the question.
   const before = sentences(d.spoken).filter((one) => !one.trim().endsWith('?')).join(' ').trim(), about = /^(?:what|how) about (.+?)\?*$/iu.exec(d.question.trim())?.[1]
   const first = whole.replace(/^\p{Lu}/u, (one) => one.toLowerCase())
+  // All of a long message is not said before "start": how it ends is ([wholeSaid]).
+  if (isBare && before.length + whole.length >= ROOM) return whole
   return before ? `${before} ${whole}` : own && act && !IT.test(act) ? `${act.replace(/^\p{Ll}/u, (one) => one.toUpperCase())}: ${first}` : about ? `About ${about}: ${first}` : whole
 }
 /** [blind] cannot see what they ask, and say so: what a yes would do nobody knows, and they are told just that. [goes]: what goes to [who]; without it [back], all of it as ever, and that alone where both are

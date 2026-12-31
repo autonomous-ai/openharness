@@ -23,7 +23,7 @@ import { othersNamed } from '../other.js'
 import { SessionFailed, type Run } from '../session.js'
 import { limitsIt } from '../second.js'
 import { questionOf } from '../sound.js'
-import { aloud, asksMeaning, askSaid, bareOption, bothSaid, countSaid, crowdSaid, FEW, few, heardSaid, inTongue, isAnswerAlone, isBareNoted, MORE, MOST_LETTERS, notPlain, offersToAsk, once, optionsSaid, plainest, promisesReminder, questionsIn, SAID, sayable, saysAgain, saysUnseen, sentences, tellSaid, tellsNothingNew, wholeSoFar, withoutAnswer } from '../speech.js'
+import { aloud, asksMeaning, askSaid, bareOption, bothSaid, countSaid, crowdSaid, FEW, few, heardSaid, inTongue, isAnswerAlone, isBareNoted, MORE, MOST_LETTERS, notPlain, offersToAsk, once, optionsSaid, plainest, promisesReminder, questionsIn, SAID, sayable, saysAgain, saysUnseen, sentences, takesYes, tellSaid, tellsNothingNew, wholeSoFar, withoutAnswer } from '../speech.js'
 import { speaksOfIt } from '../could.js'
 import { inTime, ORDER_WAIT_MS } from '../orders.js'
 import { undoneIn, undoneSaid } from '../undone.js'
@@ -237,9 +237,20 @@ export function openByModel(talk: Talking): ByModel {
     const sentBefore = isQuestion(heard) && (OF_DONE.test(plain(heard)) || asksStatus(heard) || asksPicture(heard) || mentioned(talk.reader.agents(), heard).length > 0) && talk.past.some((one) => took(one).length && turn.since - Date.parse(one.t) < LATELY_MS)
     // Of two orders in one breath the first has gone by then, and is none of this.
     const did = (): boolean => turn.sent.length > 0 || turn.did === true
+    /** It asks for a yes to their own order, and adds nothing: not one of two agents, no time and no number. */
+    const asksTheirs = (text: string): boolean => {
+      const all = talk.reader.agents().filter(({ state }) => state !== 'gone' && state !== 'stopped'), named = mentioned(all, text), asks = sentences(text).filter((one) => one.endsWith('?'))
+      const known = `Shall I? ${crowdSaid(all.length, heard, talk.tongue)} ${named.length === all.length ? named.map((one) => one.heard).join(' ') : ''}`
+      return asks.length > 0 && asks.every((one) => takesYes(one) && shares(one, heard) && within(one, known))
+    }
     /** "We bought a clover green sofa": the only name in it is a word for a thing, and they wanted nothing. */
     const isOfAThing = (): boolean => { const names = mentioned(talk.reader.agents(), heard); return names.length > 0 && isStated && !isOrder(heard) && names.every((one) => namesAThing(heard, one.heard)) }
-    const passesOver = (): Promise<void> => { code.push('the name in it is a word for a thing, and nothing was wanted: nothing is said'); turn.spoken = true; return talk.listenOn() }
+    const passesOver = (mark?: Marked): Promise<void> => {
+      code.push(`they only told that, and wanted nothing sent: ${mark ? 'what it offers is asked' : 'nothing is said'}`)
+      if (mark) return talk.finish(turn, '', { heardBySession: true, isModels: true, mark })
+      turn.spoken = true
+      return talk.listenOn()
+    }
     /** The model had nothing to say: whether they are for Chief all the same. Where code was sure for the name of an agent, which may be a shelf as
      *  well, or for want of anybody else in the room, nobody was asked yet, and is now, before Chief speaks into two people's talk. */
     const isMeant = async (): Promise<boolean> => {
@@ -573,6 +584,8 @@ export function openByModel(talk: Talking): ByModel {
       if (acting || maybe) reply.text = onlyQuestions(reply.text)
       // They ordered and asked in one breath, and it only asked back about the question: "Shall I ask Walnut?" was all they heard of an order to Beacon.
       if ((acting || maybe) && hasBoth) reply.text = ''
+      // "Ask all of them for a short summary." needs no "Shall I ask all six?": what would only have them say it twice is not asked.
+      if (isOrder(heard) && !asked && !reply.mark && asksTheirs(reply.text)) { code.push('it asked whether to do what they had just ordered'); reply.text = '' }
       // They spoke of one that waits, and nothing went: no sentence that states anything is said. They are asked whether it goes.
       const one = maybe && !reply.text ? talk.saidOfOne(heard, asked) : undefined
       if (one && !talk.isTwice(turn, one.d.agent, one.words)) {
@@ -589,7 +602,9 @@ export function openByModel(talk: Talking): ByModel {
         if (!did()) {
           // Of an order they would never hear that it did not go, behind the answer to their question.
           if (verdict && hasBoth && !reply.text.trimEnd().endsWith('?')) reply.text = ''
-          if (!reply.text && !verdict && !asked && isOfAThing()) return await passesOver()
+          // "Docs says the total is wrong.": the reader finds no order in it, so nothing is there that did not go.
+          const isOnlyTold = verdict === false && isNamed && isStated && !isOwnWish && !isSo && !turn.words
+          if (!reply.text && !verdict && !asked && (isOnlyTold || isOfAThing())) return await passesOver(reply.mark)
           if (!reply.text) code.push('still nothing was done, so they are told that')
           // Who wanted nothing sent hears what was so of its first answer. What is neither an order nor an answer, and names no agent, is something that Chief cannot do;
           // of a yes to nothing, after which the model said that something went, they are asked who is to hear what.

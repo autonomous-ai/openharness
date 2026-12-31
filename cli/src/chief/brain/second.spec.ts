@@ -111,6 +111,14 @@ describe('what is read back is one sentence', () => {
       expect([whole.startsWith('The question is long, and ends: "'), whole.endsWith(`As soon as I start, they go out. Shall I start?" Should I tell Docs: ${goes}?`)]).toEqual([true, true])
     }
   })
+  // "Bảo Cau xóa, đúng không?" said nothing of what (2026-12-31).
+  it.each([
+    ['Gói cũ sắp hết. Mua thêm là 90.000 đồng một tháng. Tôi mua nhé?', /Mua thêm là 90\.000 đồng một tháng\..*mua/iu],
+    ['Máy gần đầy. Tôi muốn xóa các ảnh cũ. Xóa nhé?', /Tôi muốn xóa các ảnh cũ\..*xóa/iu],
+    ['Bên bán hoa cần sửa thiệp. Tôi cấp quyền cho họ nhé?', /Bên bán hoa cần sửa thiệp\..*cấp quyền cho họ/iu],
+  ])('and what it is done to is named, where the question itself does not: "%s"', (question, whole) => {
+    expect(wholeSaid('Docs', { d: { question, spoken: question, options: ['Có', 'Không'], yes: 0 }, option: 0, heard: 'Ừ.' }, 'vi')).toMatch(whole)
+  })
   it('and what they say beside it is told as theirs, or limits it', () => {
     expect(back('Delete the old photos?', 'Delete the old photos', 'Sure, they only take up space.')).toBe('Should I ask Docs to delete the old photos, and say: they only take up space?')
     expect(back('Cho họ vào xem ảnh nhé?', 'Cấp quyền xem ảnh cho họ', 'Có, cho vào đi.')).toMatch(/, và nhắn: cho vào đi, đúng không\?$/)
