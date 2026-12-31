@@ -347,6 +347,17 @@ describe('Harness’s own Codex hooks, recorded as reviewed', () => {
     expect(new Map(held as [string, string][])).toEqual(reviewRecords(record, [join(realpathSync(spelled), 'hooks.json'), join(spelled, 'hooks.json')], settings))
   })
 
+  it('keys a default home it makes itself, under a linked home, as spelled too', async () => {
+    const root = home(), real = join(root, 'moved'), person = join(root, 'person')
+    mkdirSync(real)
+    symlinkSync(real, person)
+    vi.mocked(accountHome).mockReturnValue(person)
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    expect(await installHookSettings('codex', hooks.settings, 19473, join(person, '.codex'))).toBe(true)
+    const config = readFileSync(join(real, '.codex', 'config.toml'), 'utf8')
+    for (const at of [real, person]) expect(config).toContain(`${at}/.codex/hooks.json:session_start:0:0`)
+  })
+
   it('keys no other home by the default one\'s spelling', async () => {
     const root = home(), person = join(root, 'person'), real = join(root, 'moved'), other = join(root, 'account')
     for (const folder of [person, real, other]) mkdirSync(folder)

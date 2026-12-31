@@ -16,7 +16,6 @@
  */
 import { parse as parseToml } from 'smol-toml'
 import { createHash } from 'node:crypto'
-import { realpathSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import type { HookReviewRecord } from '../facets/hooks.js'
 import { accountHome } from '../../lib/accountHome.js'
@@ -91,17 +90,14 @@ export function reviewRecords(record: HookReviewRecord, settingsFiles: string | 
 }
 
 /**
- * The settings file of the home whose real folder is [directory], as the engine may key it: by that folder, and, where the
- * engine's default home leads there through a link, by the default home as spelled too. Which one a run of the engine uses
- * hangs on its own environment, so both are kept. Never on Windows, where the installer refuses a link on the way.
+ * The settings file of [home], whose real folder is [directory], as the engine may key it: by that folder, and, for the
+ * engine's default home where a link leads to it, by that home as spelled too. Which one a run of the engine uses hangs on
+ * its own environment, so both are kept. Told by the path alone: nothing more is opened. Never on Windows, where the
+ * installer refuses a link on the way.
  */
-export function reviewedAs(record: HookReviewRecord, directory: string, settingsFile: string, platform: NodeJS.Platform): string[] {
-  const name = basename(settingsFile), real = join(directory, name)
-  if (platform === 'win32') return [real]
-  const spelled = join(accountHome(), record.defaultHome)
-  let leads: string
-  try { leads = realpathSync(spelled) } catch { return [real] }
-  return leads === directory && spelled !== directory ? [real, join(spelled, name)] : [real]
+export function reviewedAs(record: HookReviewRecord, home: string, directory: string, settingsFile: string, platform: NodeJS.Platform): string[] {
+  const name = basename(settingsFile), real = join(directory, name), spelled = join(accountHome(), record.defaultHome, name)
+  return platform !== 'win32' && join(home, name) === spelled && spelled !== real ? [real, spelled] : [real]
 }
 
 const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -251,7 +247,7 @@ export function prepareReviewed(record: HookReviewRecord, home: string, settings
   const config = join(home, record.fileName), observed = inspectHookFile(config, 0o600)
   // Codex uses the home plus the literal hooks filename, even when that leaf is
   // an alias. The config's own leaf alias does not change that home.
-  const keyed = reviewedAs(record, observed.directory, settingsFile, platform)
+  const keyed = reviewedAs(record, home, observed.directory, settingsFile, platform)
   const records = reviewRecords(record, keyed, settings, platform, trustable)
   if (records.size === 0) throw new HookPreparationHeld('the hooks have no verifiable approval records')
   const text = observed.content ?? ''
