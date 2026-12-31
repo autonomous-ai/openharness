@@ -10,7 +10,7 @@ async function main(): Promise<void> {
   const { values } = parseArgs({ options: { all: { type: 'boolean', default: false } } })
   const { rehearsalModel } = await import('./rehearse.js')
   const model = await rehearsalModel(), access = { ...model, ...model.minds?.word }, left = [...SETTLED_CASES], took: number[] = [], read: Array<{ one: SettledCase; odds: number[] }> = []
-  await Promise.all(Array.from({ length: 16 }, async () => {
+  await Promise.all(Array.from({ length: 4 }, async () => {
     for (let one = left.shift(); one; one = left.shift()) {
       const since = Date.now(), odds = await settledOdds({ past: [], ...one }, access, new AbortController().signal).catch(() => undefined)
       if (!odds) continue

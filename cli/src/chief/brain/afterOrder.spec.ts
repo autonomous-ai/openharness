@@ -130,6 +130,20 @@ describe('behind an order that went', () => {
     expect(await say(words)).not.toMatch(/Wren has it|Sent to Wren/)
     expect(devices.sends).toHaveLength(1)
   })
+  // "Nhớ hỏi Wren số của tuần trước." was read back as "Bảo Wren nhớ hỏi Wren …": Wren would have been told to ask itself (2026-12-31).
+  it.each([
+    ['Nhớ hỏi Wren số của tuần trước.', 'Chuyển chuyện đó cho Wren nhé?', "Hỏi Wren ‘số của tuần trước’ nhé?", 'Ừ.', 'Số của tuần trước?'],
+    ['Đừng quên hỏi Wren số của tuần trước nha.', 'Chuyển chuyện đó cho Wren nhé?', "Hỏi Wren ‘số của tuần trước’ nhé?", 'Ừ.', 'Số của tuần trước?'],
+    ['Nhớ bảo Wren in lại tờ giá.', 'Chuyển chuyện đó cho Wren nhé?', 'Bảo Wren in lại tờ giá nhé?', 'Ừ.', 'In lại tờ giá.'],
+    ['Remember to ask Wren for the numbers of last week.', 'Shall I pass that on to Wren?', 'Should I ask Wren, ‘the numbers of last week’?', 'Yes.', 'The numbers of last week?'],
+    ["Don't forget to tell Wren to print the price list again.", 'Shall I pass that on to Wren?', 'Should I tell Wren, ‘print the price list again’?', 'Yes.', 'Print the price list again.'],
+  ])('"%s": what it asks back is what that agent is asked or told, and a yes sends just that', async (heard, reply, asks, yes, goes) => {
+    says = reply
+    expect(await say(heard)).toBe(asks)
+    says = 'I see.'
+    await say(yes)
+    expect(devices.sends.map((one) => one.text.split('\n')[0])).toEqual([goes])
+  })
   // The reader took "Ừ." for no answer, and "Hỏi Wren nhé?" was all they heard to it, again (2026-12-31).
   it.each([['How many tests are red? And tell Wren to mend the sign-in first.', 'Mend the sign-in first.', 'I have not seen anything about that.', 'Yes.', 'How many tests are red?'],
     ['Có mấy kiểm thử bị đỏ? Với lại kêu Wren sửa cái đăng nhập trước.', 'Sửa cái đăng nhập trước.', 'Chưa ai nói gì về chuyện đó.', 'Ừ.', 'Có mấy kiểm thử bị đỏ?']])('"%s": a bare yes is one, whatever its reader makes of it', async (heard, message, reply, yes, question) => {

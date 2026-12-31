@@ -510,6 +510,12 @@ export function partOf(words: string, who: string): string {
   const name = who.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), own = words.trim().replace(new RegExp(`^(?:please )?(?:(?:tell|ask|have|get) ${name}(?: to |: ?)|(?:nhờ |bảo |nhắn |nói (?:với )?)${name}(?:: ?| ))(?=\\S)`, 'iu'), '')
   return own.replace(/[.!…]+,\s+(\p{L})/gu, (_, first: string) => `, ${first.toLowerCase()}`)
 }
+/** "Remember to ask Kite for the bill": what Kite is asked or told, and nothing of the asking, for it is not to ask itself. Undefined: they said it another way. */
+export function remindedOf(words: string, who: string): string | undefined {
+  const name = who.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), one = words.trim().replace(/[.!…]+$/u, '').replace(/\s+(?:nha|nhé|nhe|please)$/iu, '')
+  const [, isAsked, rest] = new RegExp(`^(?:please )?(?:(?:remember|(?:don['’]?t|do not|never) forget) to|nhớ|đừng quên) (?:(ask ${name}(?! to )(?: for| about)?|hỏi ${name})|(?:tell|ask) ${name}(?: to)?|(?:nhờ|bảo|kêu|nhắn|nhắc|nói(?: với)?) ${name})(?::|,)? (\\S.*)$`, 'iu').exec(one) ?? []
+  return rest === undefined ? undefined : `${rest.replace(/^\p{Ll}/u, (first) => first.toUpperCase()).replace(/\?+$/u, '')}${isAsked || rest.endsWith('?') ? '?' : '.'}`
+}
 /** All of [words] stands in what they said themselves ([theirs], a line for each time), piece by piece as they said it. */
 export function saidIt(words: string, theirs: string): boolean {
   const lines = theirs.split('\n').map((one) => ` ${plain(one)} `), pieces = words.split(/[.,;:!?…]+(?=\s|$)/u).map(plain).filter(Boolean)
