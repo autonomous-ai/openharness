@@ -442,20 +442,22 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
   story('says a new question as it comes while they take up what it begins with, and not before ten minutes where nobody does', async (it) => {
     const agents = [await it.agent('site'), await it.agent('shop'), await it.agent('docs')]
     await it.plug()
+    await it.hands()
     it.pro.swipe('light')
     await it.goesOn(agents[0], PHONE.words)
-    await until('Chief to begin', () => it.pro.talks.length === 1 || null, 110_000, 50)
+    await until('Chief to begin', async () => { await it.hands(); return it.pro.talks.length === 1 || null }, 110_000, 1_000)
     await until('it to listen', () => it.pro.isListening || null, 15_000, 20)
     expect(await goesOn(it, 'Yes.')).toContain('Put them up today?')
     expect(await goesOn(it, 'Yes, put them up.')).toMatch(SAYS_SENT)
     await until('the talk to be over', () => it.pro.talk === null || null, 40_000, 50)
     await it.goesOn(agents[1], BUTTON.words)
-    await until('Chief to begin with the new one', () => it.pro.talks.length === 2 || null, 110_000, 50)
+    await until('Chief to begin with the new one', async () => { await it.hands(); return it.pro.talks.length === 2 || null }, 110_000, 1_000)
     // Nobody says a word to that one.
     await until('the talk to be over', () => it.pro.talk === null || null, 40_000, 50)
     await it.goesOn(agents[2], MAC.words)
     await it.pro.light(2)
-    await sleep(110_000)
+    // They are there all the while, and at nothing.
+    for (let s = 0; s < 110; s += 10) { await it.hands(); await sleep(10_000) }
     expect(it.pro.talks.map(({ by, over }) => `${by}: ${over}`)).toEqual(['chief: silence', 'chief: silence'])
   }, { ms: 500_000 })
 
