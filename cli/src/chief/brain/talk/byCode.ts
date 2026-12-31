@@ -11,6 +11,7 @@ import { callsChief } from '../lead.js'
 import { SURELY } from '../toWhom.js'
 import { type Exchange, LATELY_MS, type Stands, took } from '../brief.js'
 import { asksApproval, asksChanged, callsSaid, changeOf, meantSaid, isChange, isDismay, isForNext, isNoAfterAll, lastOf, neverMinds, onlyNo, saysWait, startles, stopping, wantsNone } from '../change.js'
+import { asBehind, behindOf, forOther, turnsRound } from '../behindIt.js'
 import { isBreach, isIdea, isOpen } from '../check.js'
 import { choiceOf, goesAhead } from '../choice.js'
 import { LATER_MS } from '../decisions.js'
@@ -516,13 +517,31 @@ export function openByCode(talk: Talking): ByCode {
     const went = first.sent.filter((one) => (one.ok || one.unknown) && one.text), agents = [...new Set(went.map(({ agent }) => agent))]
     if (!went.length) return false
     const ids = went.map(({ id }) => id)
-    if (isOff) return await did('they took it back in the same breath, and the first of it had gone: that agent is told to stop', async () => talk.finish(turn, (await stops(turn, agents, ids, true)).said))
+    const named = rest === undefined || isOff ? [] : mentioned(talk.reader.agents(), rest).filter(({ agent, score }) => score >= NAMED && !agents.includes(agent.id))
+    const other = named.length === 1 ? named[0] : undefined, its = went[0]!.text!.split('\n\n')[0]!.replace(/[\s.!…,;]+$/u, '')
+    const reading = rest === undefined || isOff ? undefined : await talk.reads?.(asBehind(namesSaid(agents.map(talk.nameOf), talk.tongue), its, rest, talk.tongue, other && talk.nameOf(other.agent.id)), turn.signal).catch(() => undefined)
+    if (turn.signal.aborted) return true
+    // Nobody read it: what is an order of its own by its words goes as that.
+    if (rest !== undefined && !isOff && !reading && turnsRound(rest) && (isOrder(rest) || isQuestion(rest) || isForChief(rest))) {
+      Object.assign(turn, { heard: rest, whole: undefined, corrects: undefined })
+      return await byCode(turn)
+    }
+    const is = rest === undefined ? 'more' : behindOf(reading, rest, other !== undefined)
+    if (is === 'other' && other) {
+      const was = mentioned(talk.reader.agents(), first.heard).find(({ agent }) => agents.includes(agent.id)), words = was && forOther(first.heard, was.heard, rest!, talk.nameOf(other.agent.id))
+      if (words) {
+        turn.unsent = (await stops(turn, agents, ids, true)).said
+        Object.assign(turn, { heard: words, whole: undefined, corrects: undefined })
+        return await byCode(turn)
+      }
+    }
+    if (isOff || is === 'stops') return await did('they took it back in the same breath, and the first of it had gone: that agent is told to stop', async () => talk.finish(turn, (await stops(turn, agents, ids, true)).said))
     if (rest === undefined) {
       const others = mentioned(talk.reader.agents(), turn.heard).flatMap(({ agent, score }) => (score >= NAMED ? agent.id : []))
       if (others.length && !others.some((id) => agents.includes(id))) turn.unsent = (await stops(turn, agents, ids, true)).said
       return false
     }
-    const words = meantSaid(`${went[0]!.text!.split('\n\n')[0]!.replace(/[\s.!…,;]+$/u, '')}, ${rest.replace(/^\p{Lu}(?=\p{Ll})/u, (letter) => letter.toLowerCase())}`, talk.tongue)
+    const words = meantSaid(`${its}, ${rest.replace(/^\p{Lu}(?=\p{Ll})/u, (letter) => letter.toLowerCase())}`, talk.tongue)
     if (!turn.unsure?.length && await talk.delivery.whole(turn, { agents, words }) === undefined) {
       await talk.delivery.takeBack(turn, agents, words)
       return await did('the same recording has more behind what went: that agent is told in full, once', () => talk.finish(turn, ''))

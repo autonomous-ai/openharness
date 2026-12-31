@@ -19,6 +19,7 @@ import { moreIn } from '../shared/toldAgain.js'
 import type { ChiefAgent, ChiefLine, Decision, Trace } from '../types.js'
 import { EXCHANGES, openBrief, took, type Exchange, type Stands } from './brief.js'
 import { bringsNothing, halts, onlyStops, wantsNone } from './change.js'
+import { limitsIt, turnsRound } from './behindIt.js'
 import { isBreach, isIdea, isOpen } from './check.js'
 import { ideaOpening } from './initiative.js'
 import { hasAsked, HEARS_THAT, namesTopic, takeByName } from './byName.js'
@@ -1107,7 +1108,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       return its
     }
     const rest = moreIn(heard, was.heard)
-    if (rest && !isOff(rest) && (isYesOrNo(rest) || isOrder(rest) || isQuestion(rest) || isForChief(rest))) return { ...its, text: rest }
+    if (rest && !isOff(rest) && (isYesOrNo(rest) || (!turnsRound(rest) && (isOrder(rest) || (isQuestion(rest) && !limitsIt(rest)) || isForChief(rest))))) return { ...its, text: rest }
     cut()
     const turn = turnOf(its.id, rest ?? heard, { ms: its.ms, unsure: its.unsure, loud: its.loud, ...(rest && { whole: heard }) })
     Object.assign(turn, { corrects: { first, ...(rest && { rest, ...(isOff(rest) && { isOff: true as const }) }) }, verdict: true, isMine: true })

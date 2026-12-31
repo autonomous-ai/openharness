@@ -20,6 +20,7 @@ import { stamp } from './page.js'
 import { SessionFailed, type Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
 import type { Overheard } from './toWhom.js'
+import type { Heard, Reading } from './reads.js'
 import { coded, FakeDevices, FakeReader, folder, obeys, readsHalf, readsSent, takenIn } from './testing/fakes.js'
 import { LEAVE } from '../listen/computer.js'
 import { lostSaid, stillSaid, MOST_LETTERS } from './speech.js'
@@ -31,6 +32,8 @@ let agents: ChiefAgent[], steps: Map<string, Step>, asked: string[], mind: (text
 let voices: number, thinksMs: number, whom: ((its: Overheard) => Promise<number>) | undefined, still: ((id: string) => Promise<boolean>) | undefined
 /** What was asked of whether it is done (done.ts), and how long that takes. */
 let judged: Array<{ asked: string; said: string }>, judgesMs: number
+/** What a second reader makes of their words (reads.ts), and what was put to it. Left out: there is none. */
+let reads: ((asked: Heard) => Promise<Reading | undefined>) | undefined, putTo: string[][] = []
 /** What was asked while it is quiet, whether that is over (quietOver.ts), and what comes of it. */
 let quietly: OnQuiet[], isOver: (said: OnQuiet) => Promise<boolean>
 /** Another app has the computer's microphone. */
@@ -47,7 +50,7 @@ const start = async (book = new Book(dir), lasts: Delivery['lasts'] = async ({ c
   /** It thinks so long before it calls a tool or says a word; who goes on meanwhile cuts that off. */
   const thinks = (signal?: AbortSignal): Promise<void> => new Promise((done, failed) => { setTimeout(done, thinksMs); signal?.addEventListener('abort', () => failed(new SessionFailed('cancelled', true))) })
   const session: Session = { ask: async (text, options) => { if (thinksMs) await thinks(options?.signal); return await answers(text, options) }, close: async () => {} }
-  talk = openTalk({ book, reader, decisions, notes, delivery, devices, session, log: () => {}, trace, isUrgent: (d) => isUrgent(d, (id) => reader.agent(id), Date.now()), ...(whom && { whom }), ...(still && { still }), isQuietOver: async (said) => { quietly.push(said); return await isOver(said) }, through: readsHalf(halves), claims: readsSent((one, said) => /^(?:Okay|I will do that)\.$/.test(one) || (one === 'It is fine.' && said.startsWith('tell '))), isDone: async (one) => { judged.push(one); if (judgesMs) await new Promise((done) => { setTimeout(done, judgesMs) }); return !/did not|waiting/.test(one.said) }, isMicHeld: async () => isMicHeld, watchMic: (told) => { mics.add(told); return () => { mics.delete(told) } } })
+  talk = openTalk({ book, reader, decisions, notes, delivery, devices, session, log: () => {}, trace, isUrgent: (d) => isUrgent(d, (id) => reader.agent(id), Date.now()), ...(whom && { whom }), ...(still && { still }), ...(reads && { reads }), isQuietOver: async (said) => { quietly.push(said); return await isOver(said) }, through: readsHalf(halves), claims: readsSent((one, said) => /^(?:Okay|I will do that)\.$/.test(one) || (one === 'It is fine.' && said.startsWith('tell '))), isDone: async (one) => { judged.push(one); if (judgesMs) await new Promise((done) => { setTimeout(done, judgesMs) }); return !/did not|waiting/.test(one.said) }, isMicHeld: async () => isMicHeld, watchMic: (told) => { mics.add(told); return () => { mics.delete(told) } } })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false })
   talk.line({ locked: false })
@@ -99,7 +102,8 @@ beforeEach(async () => {
   asked = []
   voices = 0
   thinksMs = 0
-  whom = undefined
+  whom = reads = undefined
+  putTo = []
   isMicHeld = false
   mics = new Set()
   still = undefined
@@ -5647,6 +5651,47 @@ describe('a recording that was answered is not answered again', () => {
     talk.line({ heard: { id: 'r1', text: then, ms: 300 } }); await pass(6_000)
   }
   const went = (): Array<[string, string]> => devices.sends.map(({ agentId, text }) => [reader.agent(agentId)!.name, text.split('\n\n')[0]!])
+  /** The second reader finds that in what stands behind the order: its first or its second way, one of the others, or nothing in time. */
+  const finds = async (options: number[] | undefined, ways: Partial<Reading['ways']> = {}): Promise<void> => {
+    await talk.close()
+    reads = async ({ d, heard }) => { putTo.push([d.question, ...d.options, heard]); return options && { options, ways: { own: 0, later: 0, over: 0, else: 0, ...ways } } }
+    await start()
+  }
+  it.each([
+    ['Bảo Site chạy test.', 'À không, bảo Mail.', 'Chạy test.'], ['Bảo Site chạy test.', 'Nhầm, bảo Mail chạy test.', 'Chạy test.'], ['Bảo Site chạy test.', 'thôi, để Mail làm việc đó.', 'Chạy test.'],
+    ['Tell Site to run the tests.', 'No wait, Mail.', 'Run the tests.'], ['Tell Site to run the tests.', 'No, tell Mail.', 'Run the tests.'], ['Tell Site to run the tests.', 'I mean Mail.', 'Run the tests.'],
+  ])('given to somebody else in the same breath, that one gets the order, and the first is to stop: "%s %s"', async (first, then, order) => {
+    await finds([0, 0.99])
+    await twice(first, `${first} ${then}`)
+    expect(putTo[0]!.slice(1)).toEqual(['Site', 'Mail', then])
+    expect(went().map(([who]) => who)).toEqual(['Site', 'Site', 'Mail'])
+    expect(went()[1]![1]).toMatch(/^(?:Please stop that|Dừng việc vừa rồi)/)
+    expect(went()[2]![1]).toBe(order)
+  })
+  it('and where nobody reads it, what is an order by its words is the model\'s to pass on, as one of its own', async () => {
+    await finds(undefined)
+    await twice('Tell Site to run the tests.', 'Tell Site to run the tests. Oh, tell Mail to use the short title.')
+    expect(went()).toEqual([['Site', 'Run the tests.']])
+    expect(asked.join('\n')).toContain('Oh, tell Mail to use the short title.')
+  })
+  it('and where they say what that one is to do, it gets that', async () => {
+    await finds([0, 0.99])
+    await twice('Tell Site to run the tests.', 'Tell Site to run the tests. No, tell Mail to use the short title.')
+    expect(went().map(([who]) => who)).toEqual(['Site', 'Site', 'Mail'])
+    expect(went()[2]![1]).toBe('Use the short title.')
+  })
+  it.each([['Thôi, khỏi.', [0, 0.94], {}], ['Khoan đã, để mình nghĩ lại.', [0, 0], { later: 1 }], ['Nhầm, không cần đâu.', [0, 0.04], { over: 0.87 }]] as const)('taken back in words that code does not know, it is stopped, and they hear so: "%s"', async (then, options, ways) => {
+    await finds([...options], ways)
+    await twice('Bảo Site chạy test.', `Bảo Site chạy test. ${then}`)
+    expect(went().map(([, text]) => text)).toEqual(['Chạy test.', 'Dừng việc vừa rồi nhé, đổi ý rồi.'])
+    expect(said()).toMatch(/Site/)
+    expect(said()).not.toContain('?')
+  })
+  it.each([['nhưng đừng sửa gì.', [0, 0.82], {}], ['à không, theo tên.', [0, 0.1], { own: 0.9 }], ['à không, theo tên.', [0, 0.6], {}], ['à không, theo tên.', undefined, {}], ['như Mail làm.', [0.4, 0.6], {}]] as const)('what is not surely a stop or for somebody else goes on to who has it, in full: "%s"', async (then, options, ways) => {
+    await finds(options && [...options], ways)
+    await twice('Bảo Site chạy test.', `Bảo Site chạy test, ${then}`)
+    expect(went()).toEqual([['Site', 'Chạy test.'], ['Site', `Ý mình là: Chạy test, ${then}`]])
+  })
   const said = (): string => devices.clips.map(({ text }) => text).join(' ')
 
   it.each([1, 300, 1_200, 4_000].flatMap((after) => [
