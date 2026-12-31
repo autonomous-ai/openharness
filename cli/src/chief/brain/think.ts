@@ -1182,7 +1182,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
   }
 
   /** They answered it a moment ago, for [d]: they are asked in one breath whether it goes for this one too. */
-  const sameAgain = async (it: Seen, d: Decision): Promise<{ code: string[]; asks?: Seen['asks']; by?: Answer }> => {
+  const sameAgain = async (it: Pick<Seen, 'agent' | 'name' | 'message' | 'answers'>, d: Decision): Promise<{ code: string[]; asks?: Seen['asks']; by?: Answer }> => {
     const by = it.answers.find((a) => a.bring && sameOption(d, a) !== undefined)
     const yes = by && sameOption(d, by)
     if (!by || yes === undefined) return { code: [`The check says it is the same choice as ${d.id}, which they answered a moment ago, but code does not find the two alike enough to go by that, so it stands by itself.`] }
@@ -1199,6 +1199,10 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
   /** They told another agent, or another agent knows it. This one never got that and waits, so it is asked: two cards were held back for what they had told an agent that was closed
    *  (2026-12-31). Short where it is plain which of its ways they took, and nothing more hangs on it here. */
   const saidElsewhere = async (its: { agent: ChiefAgent; name: string; message: number }, answers: Array<Pick<Answer, 'question' | 'options' | 'spoken' | 'topic' | 'kind'>>, { agent, message: said }: SaidBy, settled: string): Promise<{ code: string[]; asks?: NonNullable<Seen['asks']>; at?: number }> => {
+    // It was the answer to a card of that agent's, a moment ago: that is asked in one breath as it is for any two that ask the same.
+    const card = said.from === 'person' ? decisions.all().filter((d) => wasAnswered(d, now()) && d.agent === agent && d.message < said.n).sort((a, b) => b.message - a.message)[0] : undefined
+    const same = card && await sameAgain({ ...its, answers: answers.map((a) => ({ ...a, bring: true }) as Answer) }, card)
+    if (same?.asks) return { asks: same.asks, at: answers.findIndex((a) => a.question === same.by!.question && a.options === same.by!.options), code: [`${settled}. ${its.name} never got that and waits.`, ...same.code] }
     const [here, there, newest] = said.from === 'person' ? await Promise.all([reader.read(its.agent.id, { before: its.message + 1, limit: 1 }), reader.read(agent, { before: said.n + 1, limit: 10 }), reader.read(agent, { limit: 20 })]) : [[], [], []]
     const message = here.find((m) => m.n === its.message)?.text, known = there.map((m) => m.text).join('\n'), later = newest.filter((m) => m.from === 'person' && m.n > said.n)
     for (const [at, a] of message === undefined || lastingOf(message) ? [] : answers.entries()) {

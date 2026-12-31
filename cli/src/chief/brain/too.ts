@@ -130,7 +130,7 @@ export function optionSaid(options: string[], said: string, known: string): numb
 /** Whether [said], which they told that agent later, speaks of one of these ways again: they may have changed their mind. */
 export const namesWay = (options: string[], said: string): boolean => { const has = marksOf(said); return ownMarks(options).some((marks) => [...marks].some((mark) => has.has(mark))) }
 /** Until when the answer is asked for, which is new each time. "At nine" and "tonight" may be what is chosen. */
-const CLOCK = String.raw`(?:\d{1,2}(?::\d\d)? ?[ap]\.?m\b\.?|\d{1,2}:\d\d|\d{1,2} giờ(?: (?:sáng|trưa|chiều|tối|đêm))?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|noon|midnight)`
+const CLOCK = String.raw`(?:\d{1,2}(?::\d\d)? ?[ap]\.?m\b\.?|\d{1,2}:\d\d|\d{1,2} giờ(?: (?:sáng|trưa|chiều|tối|đêm))?|\d{1,2}(?=[.,?!]|$)|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|noon|midnight)`
 const DAY = String.raw`(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* \d{1,2}|(?:mon|tues|wednes|thurs|fri|satur|sun)day|today|tonight|tomorrow|hôm nay|tối nay|ngày mai)`
 const UNTIL = new RegExp(String.raw`(?<![\p{L}\d])(?:(?:by|before|trước) (?:${CLOCK}(?:,? (?:on )?${DAY})?|${DAY})|(?:within|in the next|trong) (?:the )?\d{1,3} (?:minutes?|hours?|phút|giờ))(?![\p{L}\d])`, 'giu')
 /** What is new in any sentence of it is heard, whatever that names. */

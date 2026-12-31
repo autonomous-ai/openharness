@@ -26,7 +26,7 @@ beforeEach(() => { folder = mkdtempSync(join(tmpdir(), 'chief-over-')) })
 afterEach(async () => { await think?.close(); decisions.stop(); rmSync(folder, { recursive: true, force: true }) })
 
 /** Walls asks for the paint at 0, and until its looks have landed it is [until]. */
-async function asks(more: Record<string, Said[]>, { until = 1, check = () => NOTHING, still = () => '{"is": "open"}' }: { until?: number; check?: (text: string) => string; still?: (text: string) => string } = {}) {
+async function asks(more: Record<string, Said[]>, { until = 1, check = () => NOTHING, still = () => '{"is": "open"}', hasCard = false }: { until?: number; /** What Stores asks has a card of its own, answered there. */ hasCard?: boolean; check?: (text: string) => string; still?: (text: string) => string } = {}) {
   const said: Record<string, Said[]> = { ...more, walls: [[-9, 'person', 'Get the kitchen ready'], [0, 'agent', 'The walls are ready. Shall I buy the white paint for the kitchen?'], ...more.walls ?? []] }
   const at = clock({
     machines: [], messages: new Map(Object.entries(said).map(([name, all]) => [name, all.map(([minute, from, text], i) => ({ n: i + 1, at: new Date(START + minute * MINUTE).toISOString(), from, text }))])),
@@ -50,6 +50,7 @@ async function asks(more: Record<string, Said[]>, { until = 1, check = () => NOT
   const session: Session = { ask: async () => ({ text: 'ok', tokens: 1 }), close: async () => {} }
   think = openThink({ folder, reader: at.reader, decisions, notes: await openNotes({ book, log: () => {} }), session, log: () => {}, now: at.now, timed: false, ask })
   at.go(START)
+  if (hasCard) decisions.add({ agent: 'stores', message: 2, kind: 'spend', question: paint.question, options: paint.options, facts: [], spoken: paint.spoken, pick: 0, why: 'x', brought: 'one' })
   await think.turn()
   return { ...at, checked, weighed, to: (minute: number) => at.go(START + minute * MINUTE), rows: (): Decision[] => decisions.all() }
 }
@@ -63,8 +64,14 @@ describe('what is over by the time it would open', () => {
     const it_ = await asks({})
     expect([it_.rows().map((d) => [d.agent, d.how]), it_.weighed.length, it_.checked.length]).toEqual([[['walls', undefined]], 0, 0])
   })
-  it('does not, where they answered it at another agent while the looks thought', async () => {
-    expect((await asks({ stores }, { check: yes })).rows().filter((d) => d.agent === 'walls')).toEqual([])
+  // It was held back as settled, and its agent waited on with nobody told (2026-12-31).
+  it('opens where they answered it at another agent while the looks thought: this one never got that', async () => {
+    const row = (await asks({ stores }, { check: yes })).rows().find((d) => d.agent === 'walls')!
+    expect([row.how, row.spoken]).toEqual([undefined, paint.spoken])
+  })
+  it('is asked in one breath, where that was the answer to a card of the other a moment ago', async () => {
+    const row = (await asks({ stores }, { check: yes, hasCard: true })).rows().find((d) => d.agent === 'walls')!
+    expect([row.how, row.spoken, row.options[row.yes!]]).toEqual([undefined, 'walls asks the same: buy it too?', 'Yes, buy it'])
   })
   it('does not, where its agent took it back meanwhile, and no model is asked where that is plain', async () => {
     const it_ = await asks({ walls: [[0.5, 'agent', 'Never mind, there are two tins in the cellar.']] })
@@ -89,11 +96,11 @@ describe('what is over by the time it would open', () => {
 
 describe('what is over by the time it would be said', () => {
   const later: Said[] = [stores[0]!, stores[1]!, [5, 'person', 'yes, go ahead']]
-  it('is not said, where they answered it at another agent since it opened', async () => {
+  it('is still said, where they answered it at another agent since it opened', async () => {
     const it_ = await asks({ stores: later }, { check: yes }), row = it_.rows().find((d) => d.agent === 'walls')!
     expect(row.how).toBeUndefined()
     it_.to(6)
-    expect([await think!.stillWaits(row.id, 5_000), decisions.get(row.id)!.how]).toEqual([false, 'moved_on'])
+    expect([await think!.stillWaits(row.id, 5_000), decisions.get(row.id)!.how, decisions.get(row.id)!.spoken]).toEqual([true, undefined, paint.spoken])
   })
   it('is said where nothing was, and nothing is asked twice', async () => {
     const it_ = await asks({ stores: later }), row = it_.rows().find((d) => d.agent === 'walls')!
