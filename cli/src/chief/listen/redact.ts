@@ -46,7 +46,7 @@ const URL_PASSWORD = /(\b[a-z][\w+.-]{1,20}:\/\/[^\s/:@"'<>]{0,100}:)(?!\d{1,5}(
 const BASIC = /(\bbasic\s{1,3})([A-Za-z\d+/]{6,}={0,2})(?![\w+/=])/gi
 
 const QUOTED = String.raw`"(?:[^"\\\n]|\\.){3,400}"|'(?:[^'\\\n]|\\.){3,400}'|${'`[^`\\n]{3,400}`'}`
-const PASSWORD = 'pass(?:word|wd|phrase|code)|pwd'
+const PASSWORD = 'pass(?:word|wd|phrase|code)|pwd|\\bpsk'
 const KEY = 'secret|token(?!i[sz])|credential|signature|(?:api|access|private|account|encryption|signing|master|auth|license|service|webhook|client|shared)[ _-]?(?:access[ _-]?)?key'
 /** `<name> = <value>`, `"<name>": "<value>"`, `<name> => <value>`; the name may go on (`token_v2`, `PASSWORD_PROD`). */
 const NAMED = new RegExp(String.raw`((?:${PASSWORD}|${KEY}|\bsig\b)\w{0,40})(["'${'`'}]?\]?\s{0,3}(?:=>|:=|[:=])\s{0,3})(${QUOTED}|[^\s"'${'`'},;<>{}()[\]]{3,400})`, 'gi')
@@ -64,8 +64,10 @@ const FLAG = new RegExp(String.raw`((?<![\w-])--?[\w-]{0,30}(?:${PASSWORD}|token
 /** `IDENTIFIED BY '…'`, `PASSWORD '…'`; and what a person says: `the password is hunter2`, `mật khẩu là …`. */
 const SQL = /(\b(?:identified\s{1,3}by|password)\s{1,3})('[^'\n]{3,200}'|"[^"\n]{3,200}")/gi
 const SPOKEN = /((?:(?:\b(?:password|passcode|passphrase)|mật khẩu)\s{1,3}(?:is|was|là)(?:\s{0,3}:)?|mật khẩu\s{0,3}:)\s{1,3})(["'`]?[^\s"'`]*\d[^\s"'`]*)/gi
+/** And how it is said in Vietnamese: `pass là …`, `mk: …`, `mật khẩu wifi là …`. */
+const SPOKEN_SHORT = /((?<![\p{L}\d_])(?:pass|pw|mk|mật khẩu(?:\s[\p{L}\d-]{1,20}){1,3})(?:\s{1,3}là(?:\s{0,3}:)?|\s{0,3}[:=])\s{0,3}["'`]?)([^\s"'`]{4,200})/giu
 /** `here is the new key …`, `the token is …`, as a person says it before they paste one. */
-const PASTED = /((?:\b(?:key|token|secret)\b|khoá|khóa)(?:\s{1,3}(?:is|was|for|to|là|này|mới|here|now|below|[\w-]{1,20})){0,3}\s{0,3}:?\s{1,3}["'`]?)([\w~+/=-]{20,400})(?![\w~+/=-])/gi
+const PASTED = /((?:\b(?:key|token|secret)\b|khoá|khóa)(?:\s{1,3}(?:is|was|for|to|là|này|mới|here|now|below|[\p{L}\w\-]{1,20})){0,4}\s{0,3}:?\s{1,3}["'`]?)([\w~+\/=\-]{20,400})(?![\w~+\/=\-])/giu
 /** A user and a password on a command line: `curl -u name:…`, `mysql -p…`, `sshpass -p …`, `docker login -p …`, `redis-cli -a …`. */
 const COMMANDS = /(\bdocker\b[^\n]{0,200}?\slogin\b[^\n]{0,200}?\s-p[ =]?|\bredis-cli\b[^\n]{0,200}?\s-a\s{0,3}|\bcurl\b[^\n]{0,300}?\s(?:-u|--user)[ =]?["']?[^\s:"']{1,100}:|\bmysql\w{0,8}\b[^\n]{0,200}?\s-p(?=\S)|\bsshpass\s{1,3}-p\s{0,3})("[^"\n]+"|'[^'\n]+'|[^\s"']{3,200})/g
 const COOKIE = /(\bcookie["']?\s{0,3}:\s{0,3}["']?)([^\n"']{8,4000})/gi
@@ -99,11 +101,13 @@ function isSecret(name: string, sign: string, given: string, before: string, aft
   // `"password": …` is a key where its quote opens it, and else a string's end (`'Clear password' : 'Unlink'`).
   if (/^["'`]/.test(sign) && !new RegExp(`${sign[0]}[\\w.-]*$`).test(before)) return false
   if (!isQuoted && IDENTIFIER.test(value) && (/^\s?[([?]/.test(after) || /\.|::|->/.test(value) || value.startsWith('_') || !/\d/.test(value) && SETS.test(before))) return false
+  // `host=db user=me password=…`, and nothing else on the way: what stands there is what it is.
+  if (/^pass|^pwd|^psk/i.test(name) && sign === '=' && !isQuoted && (/(?:^|[\s;])\w+=[^\s;,()]+[ ;]\s?$/.test(before) || /^[ ;]\s?\w+=[^\s;,()]/.test(after))) return true
   // The name again (`password: hashedPassword`) is a variable's, and words with spaces are a label's or a sentence.
   if (IDENTIFIER.test(value) && !/\d/.test(value) && /pass|secret|token|key|cred/i.test(value)) return false
   if (/^-/.test(value) || isQuoted && !/^["'`]/.test(sign) && /^[\p{L}'’,.!?:…-]+(?:\s[\p{L}'’,.!?:…-]+)+$/u.test(value) && !/phrase/i.test(name)) return false
-  if (/^[\d_.,]+$/.test(value) && (ABOUT.test(name) || !/^pass|^pwd/i.test(name))) return false
-  if (/^pass|^pwd/i.test(name)) {
+  if (/^[\d_.,]+$/.test(value) && (ABOUT.test(name) || !/^pass|^pwd|^psk/i.test(name))) return false
+  if (/^pass|^pwd|^psk/i.test(name)) {
     // In a sentence (`password: the field is empty`) only a value no word looks like is one.
     return isQuoted || sign.includes('=') || !/^[^\S\n]+[\p{L}(]/u.test(after) || /[\d!@#$%^&*_+]/.test(value)
   }
@@ -115,7 +119,7 @@ function isSecret(name: string, sign: string, given: string, before: string, aft
 /** A value that stands under the name of a password: no word that says what goes there. */
 const isPassword = (value: string): boolean => !WORD.test(value) && !REFERENCE.test(value) && !/^[\p{L}'’-]+$/u.test(value)
 /** One under [name], where nothing else tells it from a word: a password's, or what a machine made. */
-const isUnder = (name: string, value: string): boolean => (/^pass|^pwd/i.test(name) ? isPassword(value) : !WORD.test(value) && !REFERENCE.test(value) && isMade(value, 0.1))
+const isUnder = (name: string, value: string): boolean => (/^pass|^pwd|^psk/i.test(name) ? isPassword(value) : !WORD.test(value) && !REFERENCE.test(value) && isMade(value, 0.1))
 /** Whether base64 [value] is a user and a password. */
 const isPair = (value: string): boolean => /^[\x20-\x7e]{1,200}:[\x20-\x7e]{1,200}$/.test(Buffer.from(value, 'base64').toString('latin1'))
 const masked = (given: string): string => `${quote(given)}${MASK}${quote(given)}`
@@ -160,6 +164,7 @@ export function redact(text: string): string {
     .replace(COMMANDS, (_all, head: string, value: string) => `${head}${quote(value)}${MASK}${quote(value)}`)
     .replace(SQL, (_all, head: string, value: string) => `${head}${quote(value)}${MASK}${quote(value)}`)
     .replace(SPOKEN, `$1${MASK}`)
+    .replace(SPOKEN_SHORT, (all, head: string, value: string) => (/\d/.test(value) && (/\p{L}/u.test(value) || /^\d{4,}\D?$/.test(value)) ? head + MASK : all))
     .replace(PASTED, (all, head: string, value: string) => (!REFERENCE.test(value) && isMade(value, 0.2) ? head + MASK : all))
     .replace(FLAG, (all, head: string, value: string) => {
       const plain = unquoted(value)
