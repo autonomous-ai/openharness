@@ -190,3 +190,11 @@ it('a sentence with a word of those who build it is heard with the rest of the a
   expect(await say('Give me an update on the price page that we are doing')).toBe(says[0])
   expect(asks).toBe(1)
 })
+it.each([
+  ['what happened last week', 'Nobody has said anything of last week.'],
+  ['what happened last month', 'I have no notes from last month, only from this one.'],
+  ['tháng trước có gì', 'Chưa ai nói gì về tháng trước.'],
+])('that there is nothing from that time is heard as the model says it: "%s"', async (heard, answer) => {
+  says = [answer]
+  expect(await say(heard)).toBe(answer)
+})

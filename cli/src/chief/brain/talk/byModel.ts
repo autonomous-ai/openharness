@@ -12,7 +12,7 @@ import { clauses, asksFact, asksOfAll, asksWhatFirst, asksHowMuch, answersIt, as
 import { callsChief, asSaid } from '../lead.js'
 import { mentioned, NAMED } from '../names.js'
 import { nearAsked } from '../nearName.js'
-import { asksPast, dated, followsPast, missingTime, namesPast } from '../back.js'
+import { asksPast, dated, followsPast, missingTime, tellsOfNone, namesPast } from '../back.js'
 import { beside, further, lastOf } from '../beside.js'
 import { leavesUntold } from '../untold.js'
 import { asksForHands, byVoice } from '../byVoice.js'
@@ -578,8 +578,9 @@ export function openByModel(talk: Talking): ByModel {
       await heardWho()
       if (isToPerson && isBare()) return await leaves('they call somebody in the room by name, and that was for them')
     }
-    // An empty look back cannot support an answer about those days, even if today has news.
+    // An empty look back cannot support an answer about those days, even if today has news. One that says itself that there is nothing is heard as it is.
     const missing = pastQuestion && !acting && !maybe && !did() && !turn.spoken && !turn.hasFound && !turn.past?.length && !written.length
+      && !(reply.text && sentences(reply.text).every((one) => saysUnseen(one) || tellsOfNone(one)))
       ? missingTime(heard, talk.tongue) : undefined
     if (missing) {
       code.push('there is no record of the time they asked about')

@@ -48,6 +48,10 @@ export function missingTime(heard: string, tongue: Tongue): string | undefined {
   return `I have no record of ${period}.`
 }
 
+const NONE = /^(?:i|we) (?:have|know|found) (?:no \p{L}+|nothing)|^there (?:s|is|are|was) (?:no|nothing)|^nothing (?:is|was|from|about|on)|^(?:không|chưa) (?:có|thấy) (?:ghi|tin|gì)/u
+/** [text] says itself that nothing is known of it: "I have no notes from last month." */
+export const tellsOfNone = (text: string): boolean => NONE.test(plain(text))
+
 /** "And in November?" has a subject only where the last question had one. */
 export const followsPast = (text: string, before?: string): boolean =>
   !!before && asksPast(before) && new RegExp('^(?:and |what about |còn )(?:in |during |tháng )?(?:' + MONTH + '|\\d{1,2})$', 'u').test(plain(text))
