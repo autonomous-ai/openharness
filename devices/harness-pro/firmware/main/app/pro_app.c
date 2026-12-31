@@ -1352,6 +1352,7 @@ static void voice_begin_step(void)
     memcpy(upload, s_begin_upload, sizeof upload);
     s_want.on = false;
     s_beginning = true;
+    if (to[0]) s_over = s_untold.over = NULL;   // a note: with its voice.begin a talk with Chief is over, and told after it that would be of the note
     pro_app_unlock();
     if (said) pro_voice_close();
     bool see_it;
@@ -1767,7 +1768,8 @@ void pro_app_tick(void)
     if (to_chief() && voice_waiting && !begin_pending()) pod_ui_said(&s_pod, now);
     if (chief->sent_until && (int32_t)(now - chief->sent_until) >= 0) {
         chief->sent_until = 0;
-        if (s_pod.nav.screen == POD_LIVE && !s_pod.down && !to_agent() && pod_ui_at_top(&s_pod)) pod_live_arrange(&s_pod.model);
+        if (chief->lines) pod_ui_unsettle(&s_pod);
+        else if (s_pod.nav.screen == POD_LIVE && !s_pod.down && !to_agent() && pod_ui_at_top(&s_pod)) pod_live_arrange(&s_pod.model);
         change();
     }
     if (s_news_by && (int32_t)(now - s_news_by) >= 0) {

@@ -88,6 +88,7 @@ typedef struct {
     // daemon sent no caps, and for every other agent that came from the library or a tab's members.
     bool live_question;
     uint8_t caps, live_order;   // frozen on entry to Live, 0 for new arrivals
+    uint8_t live_was;           // where its key stood before they last changed places, from 1 on; 0 nowhere
 } pod_agent_t;
 
 typedef struct { int16_t x1, y1, x2, y2; } pod_rect_t;   // 0..1000
