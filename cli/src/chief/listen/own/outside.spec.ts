@@ -475,7 +475,7 @@ describe('what was typed outside is no person\'s for Harness having it by now', 
     await until(() => expect(said()).toEqual(['person: mine']))
   }
 
-  it('since when Harness has it isn\'t known yet: nothing is the person\'s until it is', async () => {
+  it('since when Harness has it isn\'t known yet: what was typed before it was seen there is not the person\'s', async () => {
     await left()
     await restart(() => { write2(); put(); inHarness({ ...HARNESS, path: path() }) })
     await until(() => expect(said('agent-h')).toEqual(theirs))
@@ -666,12 +666,15 @@ describe('one conversation, outside and in Harness', () => {
     put(inTerminal())
     start()
     await until(() => expect(said()).toEqual(['person: mine']))
-    put()
+    put(inTerminal({ state: 'stopped', until: iso(now) }))
     inHarness(hasIt(now))
     await own.settled()
     now = NOW
     write(typed('one', NOW - MINUTE), typed('the script\'s', NOW - 1_000))
     await until(() => expect(said('agent-h')).toEqual(['person: one', 'person: the script\'s']))
+    inHarness()
+    await own.settled()
+    // Looked at once more while the row is of the time before.
     inHarness()
     await own.settled()
     put(inTerminal({ from: iso(NOW) }))

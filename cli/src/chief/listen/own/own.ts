@@ -236,8 +236,8 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
   const failures = new Map<string, { times: number; stop: () => void }>()
   /** By which times what is kept of each agent outside was last gone through (`takeBackLate`). */
   const wentThrough = new Map<string, string>()
-  /** Of each conversation that no agent outside had yet: which agent of Harness let go of it, and since when at the earliest. */
-  const left = new Map<string, { agent: string; at: string }>()
+  /** Of each conversation: which agent of Harness let go of it last, since when at the earliest, and when that was seen. */
+  const left = new Map<string, { agent: string; from: string; to: string }>()
   /** What nobody can tell yet of each agent outside. */
   let doubts = new Map<string, Doubt>()
   let keys = 0, isClosed = false, isAsked = false, hasMet = false, work = Promise.resolve(), pruning = Promise.resolve(), stopPruning = (): void => {}
@@ -431,7 +431,7 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
       if ((until !== undefined || awaySince !== undefined) && wentThrough.get(agent) !== as
         && takeBack(agent, talk, (at) => (until !== undefined && at > until) || (awaySince !== undefined && at > awaySince && at < from))) wentThrough.set(agent, as)
       // Read before Listen saw that Harness had let go of it, and typed since.
-      if (before && takeBack(before.agent, talk, (at) => at >= before.at && at < from)) left.delete(talk)
+      if (before && from > before.from && takeBack(before.agent, talk, (at) => at >= before.from && at <= before.to && at < from)) left.delete(talk)
     }
   }
   /** Of what [agent] was told in [talk] as the person's, what was typed at a time that [isLate]. False: it is to be tried again. */
@@ -711,9 +711,9 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
   const leave = (one: Reading): void => {
     const at = one.waiting.findIndex((waiting) => waiting.line.from === 'person' && isUnsure(waiting, doubts.get(one.agent)))
     if (at >= 0) one.waiting.splice(at)
-    if (!isOutsideId(one.agent) && !saved.stretches?.[one.talk]) {
+    if (!isOutsideId(one.agent)) {
       left.delete(one.talk)
-      left.set(one.talk, { agent: one.agent, at: timeBefore(LEFT_MS) })
+      left.set(one.talk, { agent: one.agent, from: timeBefore(LEFT_MS), to: timeBefore(0) })
       if (left.size > LEFT_MOST) left.delete(left.keys().next().value!)
     }
     flush(one, true)
