@@ -127,7 +127,7 @@ describe('Chief’s own engine', () => {
   it('rejects a matching archive with no executable at the expected path', async () => {
     packed = archive(shipped, 'package/other')
     pkg.integrity = integrity(packed)
-    await expect(install()).rejects.toMatchObject({ kind: 'integrity' })
+    await expect(install()).rejects.toMatchObject({ kind: 'unavailable' })
     expect(files()).toEqual(['package.tgz'])
   })
 
@@ -288,6 +288,22 @@ describe('Chief’s own engine', () => {
     } finally { sendNew?.(); await engine.close(); registry.mockRestore() }
   })
 
+  it('leaves no other version once this one has answered, also one that no release names any more', async () => {
+    const engineFolder = join(folder, 'engine')
+    for (const version of ['2.1.100', '2.1.400']) {
+      mkdirSync(join(engineFolder, version), { recursive: true, mode: 0o700 })
+      writeFileSync(join(engineFolder, version, 'claude'), shipped)
+    }
+    const engine = openEngine({ folder, log: () => {}, package: pkg })
+    try {
+      engine.start()
+      await vi.waitFor(() => expect(engine.status()).toBe('ready'))
+      expect(readdirSync(engineFolder).sort()).toEqual(['2.1.100', '2.1.358', '2.1.400'])
+      engine.using(engine.file()!).answered()
+      await vi.waitFor(() => expect(readdirSync(engineFolder)).toEqual(['2.1.358']))
+    } finally { await engine.close() }
+  })
+
   // Windows holds a program that still runs, or that a scanner reads.
   it('takes the earlier version away later where it is still held as the new one has answered', async () => {
     const old = await install(), previous = { ...pkg }
@@ -320,7 +336,7 @@ describe('Chief’s own engine', () => {
   it('fetches a package once, however often what comes after it fails', async () => {
     const spawn = tied.spawnTied
     const started = vi.spyOn(tied, 'spawnTied').mockImplementation((_file, args, options) => spawn(join(folder, 'no tar'), args, options))
-    for (let i = 0; i < 2; i++) await expect(install()).rejects.toMatchObject({ kind: 'integrity' })
+    for (let i = 0; i < 2; i++) await expect(install()).rejects.toMatchObject({ kind: 'unavailable' })
     expect([requests.length, files()]).toEqual([1, ['package.tgz']])
     started.mockRestore()
     expect(readFileSync(await install())).toEqual(shipped)
@@ -331,8 +347,8 @@ describe('Chief’s own engine', () => {
     const spawn = tied.spawnTied
     const started = vi.spyOn(tied, 'spawnTied').mockImplementation((_file, args, options) => spawn(join(folder, 'no tar'), args, options))
     const room = (free: number) => ensureEngine(folder, pkg, { signal: new AbortController().signal, space: async () => free })
-    await expect(install()).rejects.toMatchObject({ kind: 'integrity' })
-    await expect(room(pkg.bytes)).rejects.toMatchObject({ kind: 'integrity' })
+    await expect(install()).rejects.toMatchObject({ kind: 'unavailable' })
+    await expect(room(pkg.bytes)).rejects.toMatchObject({ kind: 'unavailable' })
     expect([requests.length, files()]).toEqual([1, ['package.tgz']])
     await expect(room(pkg.bytes - 1)).rejects.toMatchObject({ kind: 'disk' })
     expect([requests.length, files()]).toEqual([1, []])
@@ -342,7 +358,7 @@ describe('Chief’s own engine', () => {
   it('fetches it again where the one it kept is not the pinned one, or the disk was full', async () => {
     const spawn = tied.spawnTied
     const started = vi.spyOn(tied, 'spawnTied').mockImplementation((_file, args, options) => spawn(join(folder, 'no tar'), args, options))
-    await expect(install()).rejects.toMatchObject({ kind: 'integrity' })
+    await expect(install()).rejects.toMatchObject({ kind: 'unavailable' })
     writeFileSync(join(folder, 'engine', 'package.tgz'), 'changed')
     started.mockImplementation(() => { throw Object.assign(new Error('full'), { code: 'ENOSPC' }) })
     await expect(install()).rejects.toMatchObject({ kind: 'disk' })
