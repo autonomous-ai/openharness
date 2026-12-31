@@ -529,6 +529,8 @@ export type DecideAccess = (what: 'state' | 'calls' | 'pick' | 'forget', body: o
 export interface VoiceAccess {
   /** [text] said: 16 kHz mono PCM16, each piece as the voice makes it. [voice]: another than Chief's (voices.ts). Throws `VoiceFailed`, whose words are safe to log. */
   speak(text: string, signal: AbortSignal, voice?: string): AsyncIterable<Buffer>
+  /** Something may be said within seconds: the way there is opened, which is a wait of its own. */
+  opens?(): Promise<void>
 }
 
 /**
