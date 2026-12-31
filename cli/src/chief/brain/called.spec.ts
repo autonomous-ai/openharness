@@ -3,13 +3,14 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Book } from '../shared/book.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
+import { type Modes, openMode } from '../decide/mode.js'
 import { openNotes } from './notes.js'
 import type { AskOptions, Calls } from './session.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 const ORDER = 'Otter giữ mấy góc tròn nhé'
-let voices = 0, odds: number | undefined, devices: FakeDevices, reader: FakeReader, decisions: Decisions, talk: Talk, reply: string, asked: string[], isToPerson: (heard: string) => Promise<boolean | undefined>, isOrder: boolean, tells: { agents: string[]; message: string; words: string } | undefined, notes: string[]
+let voices = 0, odds: number | undefined, devices: FakeDevices, reader: FakeReader, decisions: Decisions, talk: Talk, modes: Modes, reply: string, asked: string[], isToPerson: (heard: string) => Promise<boolean | undefined>, isOrder: boolean, tells: { agents: string[]; message: string; words: string } | undefined, notes: string[]
 beforeEach(async () => {
   const book = new Book(folder())
   ;odds = -4
@@ -26,8 +27,9 @@ beforeEach(async () => {
       return { text, tokens: 1 }
     }, close: async () => {},
   }
+  modes = openMode(book)
   talk = openTalk({
-    book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: (line) => notes.push(line),
+    modes, book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: (line) => notes.push(line),
     orders: async () => isOrder, whom: async () => odds, called: async ({ heard }) => { asked.push(heard); return await isToPerson(heard) },
   })
   talk.line({ touch: 'talk' })
@@ -59,6 +61,11 @@ describe('they call somebody in the room by name', () => {
     talk.line({ touch: 'talk' })
     isToPerson = async () => false; reply = 'It is quiet today.'
     expect(await say('We have a quiet day today.')).toBe('It is quiet today.')
+  })
+  it.each([['leans away', -1], ['does not come', undefined]])('a mode that they ask for with nobody else about is theirs, also where the word for whom it is %s', async (_, is) => {
+    odds = is; isToPerson = async () => false
+    talk.line({ perhaps: { id: `v${voices + 1}`, text: 'Go to auto.' } })
+    expect([await say('Go to auto.'), modes.get()]).toEqual([expect.stringMatching(/\S/), 'auto'])
   })
   it('what is for Chief gets its answer', async () => {
     isToPerson = async () => false; reply = 'Lovely.'

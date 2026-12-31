@@ -91,7 +91,7 @@ export function openEarly(talk: Talking): Early {
     const { heard } = turn, agents = talk.reader.agents()
     if (!talk.called || (part === undefined && (turn.asked || turn.isNamed || isYesOrNo(heard) || callsChief(heard, turn.whole) || mentioned(agents, heard).some(({ score }) => score >= NAMED)))) return undefined
     const words = part ?? heard, of = plain(words), names = calledOf(agents)
-    if (turn.personIn?.of !== of) turn.personIn = { of, says: Promise.all([talk.called({ agents: names, heard: words }, turn.signal), part === undefined ? talk.oddsOf(turn) : talk.whom({ heard: words, past: [], agents: names }, turn.signal)]).then(([called, odds]) => isForPerson(called, odds)).catch(() => undefined) }
+    if (turn.personIn?.of !== of) turn.personIn = { of, says: Promise.all([talk.called({ agents: names, heard: words }, turn.signal), part === undefined ? talk.whomOf(turn) : talk.whom({ heard: words, past: [], agents: names }, turn.signal)]).then(([called, odds]) => isForPerson(called, odds)).catch(() => undefined) }
     return turn.personIn.says
   }
   const askEarly = (turn: Answering, comes = (): void => {}): AskedEarly | undefined => {

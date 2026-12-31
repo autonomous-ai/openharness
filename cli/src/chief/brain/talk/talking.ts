@@ -180,6 +180,8 @@ export interface Answering extends Turn {
   /** The model was asked, and took them for the room's (toWhom.ts). */
   isRooms?: true
   /** How sure the model is that they are for Chief (toWhom.ts): asked once. */
+  whom?: Promise<number | undefined>
+  /** The same, where that was in doubt: without it they are taken for Chief's. */
   odds?: Promise<number | undefined>
   /** What the model was asked for it before all else was known. */
   early?: AskedEarly
@@ -447,6 +449,8 @@ export interface Turns {
   /** `acting`: these words answer what they were asked, or are an order. `maybe`: they begin as one does, and name an agent or
    *  what waits. */
   /** What the model says of whom [turn]'s words were for: how sure it is that they were for Chief. Undefined: nobody could be asked. */
+  whomOf(turn: Answering): Promise<number | undefined>
+  /** The same, where code is in doubt whom [turn] is for. */
   oddsOf(turn: Answering): Promise<number | undefined>
   /** With all else that tells whose [turn]'s words were: under 0 they are the room's. */
   weighs(turn: Answering, odds: number): number
