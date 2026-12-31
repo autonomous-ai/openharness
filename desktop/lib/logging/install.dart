@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/foundation.dart';
 
 import 'app_log.dart';
@@ -9,7 +7,6 @@ import 'dial_log_tail.dart';
 import 'log_file.dart';
 import 'log_stream.dart';
 import 'log_stream_sinks.dart';
-import 'log_writer.dart';
 
 /// Base names of the two per-day files under `~/.harness/logs`.
 const String kAppLogBase = 'app';
@@ -30,7 +27,6 @@ void installFileLogs() {
     cliLog = StreamCliLog(logStream);
     return;
   }
-  unawaited(logWriter.start());
   final directory = DailyLogFile.defaultDirectory;
   final file = FileAppLog(
     DailyLogFile(directory, kAppLogBase),

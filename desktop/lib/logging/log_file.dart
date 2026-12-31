@@ -20,7 +20,7 @@ import 'redact.dart';
 /// files let anything past [retentionDays] be pruned automatically. This caps
 /// retained age, not a busy day's byte count.
 ///
-/// The writes happen on [LogWriter]'s thread, in order, never on the app's.
+/// The writes happen on [LogWriter]'s thread, in order, not on the app's.
 /// The kernel still has an immediate write when [append] returns, unless the
 /// disk is slow. Only a [durable] write or flush also fsyncs (see [appendLog]
 /// for why routine records do not). Routine diagnostics may opt into bounded

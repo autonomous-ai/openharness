@@ -859,9 +859,9 @@ add a kind there, not at the call site.
   (`log_stream.dart` + `log_stream_sinks.dart`): a bounded ring of the last 500 entries that
   `installFileLogs` tees into. Routine DEBUG records use a one-second flush deadline,
   256 entries or 64 Ki characters. INFO/WARN and admitted ERROR records flush their preceding context;
-  export, backgrounding, normal quit and updater handoff also flush. **The app's thread never writes
-  a log file itself**: `LogWriter` (`logging/log_writer_native.dart`) does it in order on a thread
-  of its own, since a write there held the window for as long as the disk took (up to 4.2 s, #6256).
+  export, backgrounding, normal quit and updater handoff also flush. **The app's thread does not
+  write these files**: `LogWriter` (`logging/log_writer_native.dart`) does it in order on a thread
+  of its own, started before the first line (in place only if it cannot start), since a write there held the window for as long as the disk took (up to 4.2 s, #6256).
   A flush or immediate record is still with the kernel when the call returns; only a disk slower
   than 4 ms is not waited for. Normal quit and updater handoff wait for everything. Only those and
   admitted ERROR records (crashes included) fsync (`flushAppLog(durable: true)`): on Linux ext4 that

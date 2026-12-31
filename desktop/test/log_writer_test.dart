@@ -141,15 +141,42 @@ void main() {
     expect(file.currentFile.readAsStringSync(), 'before\nafter\n');
   });
 
-  test('a disk that stays behind drops nothing: the app waits then', () async {
+  test(
+    'lines that waited for a slow write go together, each file in order',
+    () {
+      final app = slow();
+      final cli = DailyLogFile(
+        dir,
+        'cli',
+        clock: () => DateTime(2026, 10, 1, 12),
+        writer: writer,
+      );
+      for (var i = 0; i < 100; i++) {
+        app.append('app $i');
+        cli.append('cli $i');
+      }
+      // The first alone, and the hundred behind it in one or two.
+      expect(time(writer.finish), lessThan(_slow * 5));
+      expect(
+        app.currentFile.readAsLinesSync(),
+        List.generate(100, (i) => 'app $i'),
+      );
+      expect(
+        cli.currentFile.readAsLinesSync(),
+        List.generate(100, (i) => 'cli $i'),
+      );
+    },
+  );
+
+  test('too far behind, the app waits and drops nothing', () async {
     writer = LogWriter(mostBehind: 2);
     await writer.start();
-    final file = sluggish();
-    for (var i = 0; i < 5; i++) {
-      file.append('$i');
-    }
+    final file = slow()
+      ..append('0')
+      ..append('1');
+    expect(time(() => file.append('2')), greaterThan(_held));
     writer.finish();
-    expect(file.currentFile.readAsStringSync(), '0\n1\n2\n3\n4\n');
+    expect(file.currentFile.readAsStringSync(), '0\n1\n2\n');
   });
 
   test('a write that fails leaves the next one to work', () async {

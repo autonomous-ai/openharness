@@ -13,10 +13,10 @@ import 'log_write.dart';
 /// the window for as long as the disk takes: up to 4.2 s on a Mac short of
 /// memory, with nothing computed (#6256).
 ///
-/// Nothing is kept less safely for it. A line written at once is still in the
-/// kernel's hands when the call returns ([settle]), as a crash of this process
-/// may come with the next one; only a disk slower than [patience] is not
-/// waited for. Quitting waits for everything ([finish]).
+/// A line written at once is still in the kernel's hands when the call returns
+/// ([settle]), as a crash of this process may come with the next one; only a
+/// disk slower than [patience] is not waited for, and a crash then loses the
+/// lines behind its write. Quitting waits for everything ([finish]).
 class LogWriter {
   LogWriter({
     this.mostBehind = 256,
@@ -38,9 +38,9 @@ class LogWriter {
   /// behind it again.
   int _gaveUpOn = 0;
 
-  /// Starts the thread, and completes once it writes. Until then, and where it
-  /// cannot be started, [add] writes in place.
-  Future<void> start() async {
+  /// Starts the thread, and completes once it writes: false if it cannot be
+  /// started. Until then, and without it, [add] writes in place.
+  Future<bool> start() async {
     final up = RawReceivePort();
     final ready = Completer<SendPort>();
     up.handler = ready.complete;
@@ -53,8 +53,10 @@ class LogWriter {
       final thread = await ready.future;
       _done = done;
       _thread = thread;
+      return true;
     } catch (e) {
       debugLogFailure('LogWriter.start failed: $e');
+      return false;
     } finally {
       up.close();
     }
@@ -94,13 +96,25 @@ class LogWriter {
   static void _write((SendPort, List<int>) start) {
     final (up, handles) = start;
     final done = _Done.of(handles);
+    final waiting = <LogWrite>[];
+    void writeAll() {
+      final given = waiting.length;
+      for (final write in LogWrite.joined(waiting)) {
+        write.run();
+      }
+      waiting.clear();
+      done.add(given);
+    }
+
     final work = RawReceivePort();
     work.handler = (Object message) {
       if (message is LogWrite) {
-        message.run();
-        done.add();
+        // The timer comes after every message already here, so what gathered
+        // behind a slow write goes to the disk in one.
+        if (waiting.isEmpty) Timer.run(writeAll);
+        waiting.add(message);
       } else if (message is SendPort) {
-        message.send(null);
+        Timer.run(() => message.send(null));
       }
     };
     up.send(work.sendPort);
@@ -126,8 +140,8 @@ final class _Done {
 
   int get count => _count.value;
 
-  void add() {
-    _count.value++;
+  void add(int writes) {
+    _count.value += writes;
     _wake.signal();
   }
 

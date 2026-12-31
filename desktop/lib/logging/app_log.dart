@@ -79,8 +79,8 @@ extension AppLogX on AppLog {
 /// written at once except routine debug entries when [bufferDebug] is enabled;
 /// INFO and WARN also write the pending context. Only an admitted ERROR (a
 /// crash included) is fsynced with it, since an fsync can hold the log for
-/// hundreds of milliseconds on Linux (see `appendLog`); a killed process still
-/// loses none of what was written.
+/// hundreds of milliseconds on Linux (see `appendLog`); a killed process loses
+/// only what a slow disk has not taken yet.
 class FileAppLog implements FlushableAppLog {
   FileAppLog(
     this._file, {

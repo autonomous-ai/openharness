@@ -51,6 +51,7 @@ import 'core/startup.dart';
 import 'core/swarm_leftovers.dart';
 import 'logging/app_log.dart';
 import 'logging/install.dart';
+import 'logging/log_writer.dart';
 import 'logging/stall_log.dart';
 import 'shortcuts/app_keymap.dart';
 import 'shortcuts/keymap_native.dart';
@@ -110,6 +111,11 @@ Future<void> startHarness({
   installFileLogs();
   startStallLog();
   CrashLog.install(handled: sayIfClipboardUnread);
+  // Before the first line, so that none is written on this thread; anything
+  // that fails meanwhile is written in place.
+  if (!await logWriter.start() && !kIsWeb) {
+    appLog.warn('app', 'the log has no thread of its own');
+  }
   appLog.info('app', 'launched');
   // A Harness-named install becomes Tim's before anything is drawn, and this
   // copy quits for the renamed one (desktop only; the phone has no install).
