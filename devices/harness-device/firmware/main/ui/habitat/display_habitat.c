@@ -41,6 +41,7 @@ void cable_transport_benchmark(void);
 #define STRIP_LINES 24
 static esp_lcd_panel_handle_t panel;
 static SemaphoreHandle_t model_lock, dma_done;
+static SemaphoreHandle_t picture_lock;   // today's picture, from its being drawn until it is painted. Taken under model_lock, given without it
 static TaskHandle_t renderer;
 static uint16_t *pixels[2];
 static ht_scene_t scenes[2];
@@ -364,6 +365,14 @@ static uint32_t chief_pass(bool on, bool whole)
     const uint32_t took = now_ms() - began;   // what drawing took is part of the wait
     return took < wake ? wake - took : 1;
 }
+void habitat_pictures_drop(void (*let_go)(void))
+{
+    xSemaphoreTake(picture_lock, portMAX_DELAY);
+    let_go();
+    for (int i = 0; i < 2; i++) ht_scene_clear(&scenes[i], 0);
+    painted = false;
+    xSemaphoreGive(picture_lock);
+}
 static void render_task(void *arg)
 {
     (void)arg;
@@ -397,6 +406,7 @@ static void render_task(void *arg)
         habitat_tick();
         const bool chief = habitat_chief_shown();
         habitat_chief_let_go();
+        if (!chief) xSemaphoreTake(picture_lock, portMAX_DELAY);
         bool fresh = !chief && habitat_scene_take(&scenes[front ^ 1]);
         uint32_t wake_ms = chief ? 1000 : habitat_next_wake_ms();
 #ifdef DEVICE_RENDER_STRESS
@@ -443,6 +453,7 @@ static void render_task(void *arg)
             front ^= 1;
             painted = false;
         }
+        if (!chief) xSemaphoreGive(picture_lock);
         render_progress(RENDER_HEALTH);
         heartbeat();
         // Notifications wake immediately; only finite reactions / voice require the short timeout.
@@ -454,7 +465,8 @@ void display_init(void)
 {
     model_lock = xSemaphoreCreateRecursiveMutex();
     dma_done = xSemaphoreCreateBinary();
-    assert(model_lock && dma_done);
+    picture_lock = xSemaphoreCreateMutex();
+    assert(model_lock && dma_done && picture_lock);
     const spi_bus_config_t bus =
         CO5300_PANEL_BUS_QSPI_CONFIG(BSP_LCD_QSPI_SCLK, BSP_LCD_QSPI_D0, BSP_LCD_QSPI_D1,
                                      BSP_LCD_QSPI_D2, BSP_LCD_QSPI_D3, HT_WIDTH * STRIP_LINES * 2);

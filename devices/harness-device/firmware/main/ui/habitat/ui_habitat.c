@@ -4213,8 +4213,14 @@ void ui_set_connected(bool value)
     display_unlock();
 }
 static ht_faces_t faces;   // today's face or Chief's (faces.h), under the display lock
-// PSRAM, and only once a computer has Chief: a dial without him has all of it free. Zero, as chief_face_begin wants it.
-static void *chief_room(void) { return heap_caps_calloc(1, chief_face_size(), MALLOC_CAP_SPIRAM); }
+// PSRAM, and only once a computer has Chief: a dial without him has all of it free. Zero, as chief_face_begin wants it. Today's custom pets, up to 1 MB
+// each, go first.
+static void *chief_room(void)
+{
+    habitat_pictures_drop(pet_store_clear);
+    change();
+    return heap_caps_calloc(1, chief_face_size(), MALLOC_CAP_SPIRAM);
+}
 bool habitat_chief_shown(void) { return ht_faces_shown(&faces, s.view == OTA) == HT_FACE_CHIEF; }
 void habitat_chief_let_go(void) { heap_caps_free(ht_faces_let_go(&faces)); }
 void habitat_face_touch_cancel(void)
@@ -4271,6 +4277,13 @@ bool ui_chief_welcome(bool chief, bool fresh)
     }
     display_unlock();
     return turn == HT_FACES_ANEW;
+}
+bool ui_custom_pets(void)
+{
+    display_lock();
+    const bool takes = !faces.room;
+    display_unlock();
+    return takes;
 }
 bool ui_chief_may_name(bool session)
 {

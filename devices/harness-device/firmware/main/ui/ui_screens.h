@@ -51,6 +51,8 @@ bool ui_chief_welcome(bool chief, bool fresh);
 void ui_chief_unlinked(void);
 // Whether the hello may name Chief, in a session or outside one.
 bool ui_chief_may_name(bool session);
+// Whether the dial takes custom pets. Not with Chief's face, which has their memory: they are asked for again once it is free.
+bool ui_custom_pets(void);
 // The glass follows the computer's lock (#6433, glass.h): a session began, the daemon's `wake` and `sleep`, and its
 // `clock` (checked by the caller) for the resting screen.
 void ui_glass_session(void);

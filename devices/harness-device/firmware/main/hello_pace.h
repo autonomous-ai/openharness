@@ -23,5 +23,5 @@ typedef struct { bool sent, host, burst; unsigned says; int64_t last_us, arrived
 
 // Whether a hello is due now; when it is, the call counts it as sent. host is the USB host as read now,
 // session whether a daemon has welcomed the dial. says is what the hello would say that can change while the cable stays
-// (ui_chief_may_name): a change is said at once, and once.
+// (ui_chief_may_name, ui_custom_pets): a change is said at once, and once.
 bool hello_pace_due(hello_pace_t *p, int64_t now_us, bool host, bool session, unsigned says);

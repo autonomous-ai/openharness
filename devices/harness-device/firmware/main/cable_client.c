@@ -294,8 +294,8 @@ static void send_hello(void)
     // this computer last sent it — which after a reboot, a reset or a second window is not the same.
     msg_settings(&root);
     // Custom pets: the newest pack version this build reads (2: a pack may carry a relaxing scene, pet_store.c; it
-    // still reads 1), and these packs are already held, so the daemon sends only what is missing.
-    msg_number(&root, "pets", 2);
+    // still reads 1), and these packs are already held, so the daemon sends only what is missing. 0: it takes none now.
+    msg_number(&root, "pets", ui_custom_pets() ? 2 : 0);
     {
         char held[PET_STORE_MAX_PACKS][17];
         const size_t n = pet_store_held(held, PET_STORE_MAX_PACKS);
@@ -952,12 +952,14 @@ static void lists_forget(void)
     ui_needs_forget();
 }
 
+static void pet_refuse_transfer(void);
 static void session_up(const cJSON *p)
 {
-    const bool had_needs = cable_client_supports(CABLE_FEATURE_NEEDS);
+    const bool had_needs = cable_client_supports(CABLE_FEATURE_NEEDS), had_chief = cable_client_supports(CABLE_FEATURE_CHIEF);
     atomic_store(&s_features, cable_features_parse(p));
     // A daemon that went back to an older one inside the silence window sends no rows and takes no answer to the held ones.
     if (had_needs && !cable_client_supports(CABLE_FEATURE_NEEDS)) ui_needs_forget();
+    if (!had_chief && cable_client_supports(CABLE_FEATURE_CHIEF)) pet_refuse_transfer();   // his face takes the memory
     const bool anew = ui_chief_welcome(cable_client_supports(CABLE_FEATURE_CHIEF), !s_session);
     if (anew) lists_forget();   // they were sent to a dial with Chief
     const char *app = str_of(p, "app");
@@ -1318,6 +1320,13 @@ static void pet_forget_transfer(void)
     pet_store_abort();
 }
 
+static void pet_refuse_transfer(void)
+{
+    if (!s_pet_id[0]) return;
+    pet_reply("pet.error", s_pet_id, "memory");
+    pet_forget_transfer();
+}
+
 static void handle_pet_offer(const cJSON *p)
 {
     const char *id = str_of(p, "id");
@@ -1330,6 +1339,10 @@ static void handle_pet_offer(const cJSON *p)
     if (!cJSON_IsNumber(size) || !cJSON_IsNumber(crc) || size->valuedouble <= 22 || size->valuedouble > PET_STORE_MAX_BYTES ||
         crc->valuedouble < 0 || crc->valuedouble > 4294967295.0) {
         pet_reply("pet.error", id, "shape");
+        return;
+    }
+    if (!ui_custom_pets()) {   // the daemon forgives it at the next hello, which asks for them or says that there are none
+        pet_reply("pet.error", id, "memory");
         return;
     }
     pet_forget_transfer();
@@ -1695,7 +1708,8 @@ static void session_task(void *arg)
     while (1) {
         // Only reads: the host, the session flag and what the hello may say; everything the session owns stays with the reader.
         const bool session = atomic_load(&s_session);
-        if (hello_pace_due(&pace, esp_timer_get_time(), usb_serial_jtag_is_connected(), session, ui_chief_may_name(session))) {
+        if (hello_pace_due(&pace, esp_timer_get_time(), usb_serial_jtag_is_connected(), session,
+                           ui_chief_may_name(session) | ui_custom_pets() << 1)) {
             send_hello();
         }
         // A tick past HELLO_BURST_MS: the wake comes 251 ticks after the tick the clock was last read in, so always more

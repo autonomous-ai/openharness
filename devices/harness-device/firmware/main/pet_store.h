@@ -43,6 +43,9 @@ void pet_store_abort(void);
 void pet_store_map(const char *all, const char *const *engines, const char *const *ids, size_t n);
 // Forget a held pack, or abort the partial pack still being received under that id. A held pack is is freed once the frame that may still draw it is over.
 void pet_store_drop(const char *id);
+// All of it goes, now: every pack, the snapshot's own and the half-received one too. Cable task, while no picture that was drawn from them is painted
+// or kept (habitat_pictures_drop). The mapping stays: the daemon sends it once a cable.
+void pet_store_clear(void);
 // The pet for `engine`: the engine's own mapping, else "all", else NULL, from the snapshot the last
 // pet_store_release_frame took: map, drop and finish only STAGE a change, so every lookup between two releases
 // agrees. Valid until the next release_frame.
