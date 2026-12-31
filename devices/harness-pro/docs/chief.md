@@ -1058,6 +1058,9 @@ Chief to devices:
   order, a no or an agent that is gone ends it.
 - **Who is offered to hear something, and asks for just that, hears it** (`wantsOffered` in `brain/readOut.ts`): "What's going on with Shop?", "Tell me about the bread bags.", and "Go with the second one.", which chooses between what they have not heard yet. It is read out at once, and the offer is not made again.
 - **A change to what was read back is read back in its place** (`amends` in `brain/deliver.ts`): "Make it three tins, not four.", also with a "No," before it. "Make it so." is a yes. One thing more is a change too: "Add a wide brush to that." has both read back in one. "No, keep them after all.", to "should I ask Docs to delete them?", is the other option, and goes.
+- **A no that says what they want instead is a yes to that** (`brain/instead.ts`): "No, 60.", straight to "Pay the bill of 80 euros?", has 60 paid, and is as weighty as the bill is: it is read back with the
+  question and goes with their yes, as "60, not 80." does, whether the model takes it as their words, as the no or as an order. "No.", "No, too early." and "No, keep them." are a no and go at
+  once, and so does "No, 60." to what can be taken back ("Print 80 copies?").
 - **What the model asks back of an answer is what the yes sends** (`askOwn` in `brain/talk/asksBack.ts`): "Save the draft every five minutes instead?" "Yes." sends
   that sentence. A limit they said beside their yes stands in it, else their own words are said back; a question no yes answers ("Which months?") keeps nothing for
   one. What cannot be taken back is read back whole after it, as ever.
