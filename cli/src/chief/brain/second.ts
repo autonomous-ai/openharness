@@ -204,22 +204,39 @@ function endOf(asked: string, words: string, who: string, tongue: Tongue): strin
 /** That a sum of money is in it. None is ever picked out of it: "2,400 dollars left on the card" was read back as the price of the rent (2027-01-01). */
 const HAS_SUM = new RegExp(`[$€£₫] ?\\d|\\d ?(?:[$€£₫]|[đk](?!\\p{L}))|(?<!\\p{L})(?:usd|eur|vnd|gbp) ?\\d|\\d (?:a|per|mỗi|một) (?:day|week|month|year|ngày|tuần|tháng|năm)(?!\\p{L})|(?<!\\p{L})(?:\\d[\\d.,]*|\\p{L}+(?:teen|ty)|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|hundred|thousand|million|half|một|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười|mươi|mốt|tư|lăm|trăm|nghìn|ngàn|triệu|rưỡi)[ -]?(?:dollars?|euros?|pounds?|francs?|bucks|quid|usd|eur|vnd|dong|cents|đồng|đô|nghìn|ngàn|triệu|tỷ|tỉ)(?!\\p{L})`, 'iu')
 const PAYS = /^(?:pay|tip|settle|buy|book|order|purchase|renew|transfer|đóng|trả(?! lời)|thanh toán|mua|đặt|cọc|chuyển|nạp|ứng|gia hạn)(?= |$)/u
+/** So much stands before the question at most, in letters: 260 were 17 seconds of voice. */
+const MOST_BEFORE = 140
+/** The payment that [option] of [d] is: [does] as the option has it, [all] as the question does where the sum is in that, and [told], what the agent said of the money. Where that is too long, what is of the same thing. */
+function paymentOf(d: Pick<Decision, 'question' | 'spoken' | 'options' | 'yes'>, option: number): { does: string; all?: string; told?: string } | undefined {
+  const said = inside(bareOption(d.options[option]!)), act = actOf(d), asks = sentences(d.spoken).filter((one) => /\?\s*$/u.test(one)).at(-1)?.trim().replace(/\?+$/u, '') ?? '', does = isYesOrNo(said) ? act ?? inside(asks.replace(ENDS_VI, '')) : said
+  if (option !== (d.yes ?? option) || !does || saysNot(does) || !(PAYS.test(plain(does)) || lastingOf(does) === 'pay')) return undefined
+  if (HAS_SUM.test(does)) return { does }
+  if (act !== undefined && HAS_SUM.test(act)) return { does, all: act }
+  // With no word for the money a number is it: "Rent is 900 and due today."
+  const tells = sentences(d.spoken).filter((one) => !/\?\s*$/u.test(one)).map((one) => one.trim()), sums = tells.filter((one) => HAS_SUM.test(one)), money = sums.length ? sums : tells.filter((one) => /\d{2}/u.test(one)), its = content(said)
+  const told = [money, money.filter((one) => content(one).some((word) => its.includes(word)))].map((some) => some.join(' ')).find((one) => one !== '' && one.length <= MOST_BEFORE)
+  return { does, ...(told !== undefined && { told }) }
+}
+const isAllOf = (does: string, all: string): boolean => { const had = content(all); return !HAS_MORE.test(` ${plain(all)} `) && content(does).every((word) => had.includes(word)) }
+/** What another agent is given of that instead, in the words that are read back: the sum is in both. */
+export function insteadOf(d: Pick<Decision, 'question' | 'spoken' | 'options' | 'yes'>, option: number): string {
+  const pays = paymentOf(d, option), wants = bareOption(d.options[option]!).replace(/[\s.!?…]+$/u, '')
+  if (pays?.all && isAllOf(pays.does, pays.all)) return `${pays.all.replace(/^\p{Ll}/u, (one) => one.toUpperCase())}.`
+  return `${pays?.told ? `${pays.told} ` : ''}${wants}.`
+}
 /** All of it, as they are asked once more. A payment has its sum in that: "Bảo Mực đóng cọc, đúng không?" said nothing of the 200 euro (2027-01-01). */
 export function wholeSaid(who: string, whole: Whole, tongue: Tongue): string {
-  const back = allSaid(who, whole, tongue), { d, option } = whole
-  if (!d || option === undefined || option !== (d.yes ?? option) || HAS_SUM.test(back)) return back
-  const said = inside(bareOption(d.options[option]!)), act = actOf(d), does = isYesOrNo(said) ? act ?? '' : said
-  if (!does || saysNot(does) || !(PAYS.test(plain(does)) || lastingOf(does) === 'pay')) return back
-  const isVi = tongue === 'vi', all = act !== undefined && HAS_SUM.test(act) ? act : undefined, plainBack = isVi ? `Bảo ${who} ${said}, đúng không?` : `Should I ask ${who} to ${said}?`
-  if (all && back === plainBack) {
-    const had = content(all)
-    if (HAS_MORE.test(` ${plain(all)} `) || !content(said).every((word) => had.includes(word))) return `${all.replace(/^\p{Ll}/u, (one) => one.toUpperCase())}: ${back.replace(/^\p{Lu}/u, (one) => one.toLowerCase())}`
-    return isVi ? `Bảo ${who} ${all}, đúng không?` : `Should I ask ${who} to ${all}?`
-  }
-  // What the agent told of the money stands before it, whole: it says to whom as well. Where that is too long, what is of the same thing.
-  // With no word for the money a number is it: "Rent is 900 and due today."
-  const tells = sentences(d.spoken).filter((one) => !/\?\s*$/u.test(one)).map((one) => one.trim()), sums = tells.filter((one) => HAS_SUM.test(one)), told = sums.length ? sums : tells.filter((one) => /\d{2}/u.test(one)), its = content(said)
-  return [told, told.filter((one) => content(one).some((word) => its.includes(word)))].filter((some) => some.length).map((some) => `${some.join(' ')} ${back}`).find(isHeardWhole) ?? back
+  const back = allSaid(who, whole, tongue), { d, option } = whole, pays = d && option !== undefined ? paymentOf(d, option) : undefined
+  if (!pays) return back
+  const isVi = tongue === 'vi', { all, does, told } = pays, asks = (words: string): string => (isVi ? `Bảo ${who} ${words}, đúng không?` : `Should I ask ${who} to ${words}?`)
+  if (all && back === asks(does)) return isAllOf(does, all) ? asks(all) : `${all.replace(/^\p{Ll}/u, (one) => one.toUpperCase())}: ${back.replace(/^\p{Lu}/u, (one) => one.toLowerCase())}`
+  const last = sentences(back).at(-1)!.trim(), before = back.slice(0, back.length - last.length).trim()
+  // "The question is long, and ends: …" says less than the money and the question. What they add to their yes stays in it.
+  const isEnd = /^(?:The question is long|Câu hỏi dài)/u.test(back)
+  if (isEnd && !isYesOrNo(whole.heard)) return back
+  if (before.length <= MOST_BEFORE && !isEnd && (all || HAS_SUM.test(back))) return back
+  const question = /^(?:Should I ask|Bảo) /u.test(last) ? last : asks(does)
+  return told === undefined || HAS_SUM.test(question) ? (before.length > MOST_BEFORE && !isEnd ? question : back) : `${told} ${question}`
 }
 /** All that would be done, and by whom, as one question. Where that names nothing grave, only what the agent told before it says what their answer does, and that stands before it:
  *  "Should I ask Docs to start?" had written to 240 people (2026-12-31). */

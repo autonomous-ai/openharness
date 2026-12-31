@@ -314,7 +314,9 @@ export function openAsksBack(talk: Talking): AsksBack {
     const isVi = talk.tongue === 'vi', idea = d && isIdea(d) ? d : undefined
     // Given to another, it is asked with that one's name in it.
     const asksIt = d && (questionsIn(d.spoken) || d.question).replaceAll(talk.nameOf(d.agent), idea ? who : talk.nameOf(d.agent))
-    const read = (heard: string, option?: number): string => wholeSaid(who, { ...(d && !idea && { d }), ...(option !== undefined && { option }), heard }, talk.tongue)
+    const one = (heard: string, option?: number): string => wholeSaid(who, { ...(d && !idea && { d }), ...(option !== undefined && { option }), heard }, talk.tongue)
+    // Another one gets what the first told of the money with the order (second.ts insteadOf): both are said.
+    const read = (heard: string, option?: number): string => { const all = instead === undefined ? [] : sentences(heard), order = all.pop(); return order === undefined || !all.length ? one(heard, option) : `${all.map((each) => each.trim()).join(' ')} ${one(order.trim(), option)}` }
     // Of an idea they hear once more what it asks, as what they said to it goes with it anyway.
     const quote = turn.stands.quote, whole_ = idea ? sureSaid(asksIt!, talk.tongue) : quote && agents.length === 1 && agents[0] === quote.agent && words_ === yesWords(quote.words, talk.tongue) ? yesSaid(who, quote.words, talk.tongue) : read(words_, option_)
     // One short sentence, with what cannot be taken back in it: nobody listens to a page of it, and what goes are their own words.

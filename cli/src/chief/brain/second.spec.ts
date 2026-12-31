@@ -899,10 +899,19 @@ describe('a payment is read back with its sum, and to whom it goes where that wa
     expect(back('The printer sent a bill of 80 dollars. Settle it?', 'Yes').match(/80 dollars/gu)).toHaveLength(1)
     expect(back('The printer sent a bill of 80 dollars. Pay it?', 'Pay the bill', 'Yes, but only 40 dollars.')).not.toContain('80 dollars')
   })
-  it('where all of it is too long to be heard, only what is of the same thing stands before it', () => {
-    const long = 'The account at the bank by the station has 2,400 dollars in it today, after the wages, the power, the water and the phone went out of it this morning. '
-    expect(back(`The rent is 900 dollars. ${long}Pay it?`, 'Pay the rent of 900')).toContain('The rent is 900 dollars.')
-    expect(back(`${long}${long}Go on and pay?`, 'Pay the printer')).not.toContain('2,400')
+  // 260 letters are 17 seconds of voice.
+  const LONG = 'The account at the bank by the station has 2,400 dollars in it today, after the wages, the power, the water and the phone went out of it this morning.'
+  it.each([
+    ['only what is of the same thing', `The rent is 900 dollars. ${LONG} Pay it?`, 'Pay the rent', 'The rent is 900 dollars. Should I ask Lamp to pay the rent?'],
+    ['the money alone, and not all that was told', `The printer wrote twice this week and is waiting for an answer from us by Friday noon. The bill is 80 dollars. The cards look good and are on the shelf by the door. Pay it?`, 'Pay it', 'The bill is 80 dollars. Should I ask Lamp to pay it?'],
+    ['the same for a yes', `The printer wrote twice this week and is waiting for an answer from us by Friday noon. The bill is 80 dollars. The cards look good and are on the shelf by the door. Settle it?`, 'Yes', 'The bill is 80 dollars. Should I ask Lamp to settle it?'],
+    ['the question alone', `${LONG} Pay the printer?`, 'Pay the printer', 'Should I ask Lamp to pay the printer?'],
+  ])('at most 140 letters stand before the question: %s', (_, spoken, option, said) => {
+    expect(back(spoken, option)).toBe(said)
+  })
+  it('and what they add to their yes is never cut off with it', () => {
+    for (const option of ['Yes', 'Pay it', 'Pay the bill']) expect(back(`${LONG} The bill is 80 dollars. The cards look good and are on the shelf by the door. Pay it?`, option, 'Yes, but only 40.')).toContain('only 40')
+    expect(back(`${LONG} The bill is 80 dollars. The cards look good and are on the shelf by the door. Settle it?`, 'Yes', 'Yes, but only 40.')).toContain('only 40')
   })
   it('a second act or a condition of the question is not read back as if it went along', () => {
     expect(back('Đóng tiền cọc phòng 200 euro rồi đăng bài nhé?', 'Đóng cọc')).toBe('Đóng tiền cọc phòng 200 euro rồi đăng bài: bảo Lamp đóng cọc, đúng không?')

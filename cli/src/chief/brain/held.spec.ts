@@ -237,17 +237,17 @@ describe('what Chief asks back is what their yes is to', () => {
   })
   // "Pay them?" "Yes, ask Harbor.": it went round in circles, "Who should I tell, and what should I say?" "Yes." "Yes to paying the bills, or yes to Harbor?" (2027-01-01).
   it.each([
-    [BILLS, 'Yes, ask Shop.', 'Should I ask Shop to pay the two open bills?', 'Pay the two open bills.'],
-    [BILLS, 'Yes, tell Shop to do it.', 'Should I ask Shop to pay the two open bills?', 'Pay the two open bills.'],
-    [BILLS, 'Yes, but ask Shop.', 'Should I ask Shop to pay the two open bills?', 'Pay the two open bills.'],
-    [BILLS, 'Yes, let Shop handle it.', 'Should I ask Shop to pay the two open bills?', 'Pay the two open bills.'],
-    [BILLS, 'Yes, let Shop take care of it.', 'Should I ask Shop to pay the two open bills?', 'Pay the two open bills.'],
-    [BILLS, 'Yes, ask Shop to pay them.', 'Should I ask Shop to pay the two open bills?', 'Pay the two open bills.'],
-    [BILLS, 'Ask Shop to do it.', 'Should I ask Shop to pay the two open bills?', 'Pay the two open bills.'],
-    [BILLS, 'Let Shop do it.', 'Should I ask Shop to pay the two open bills?', 'Pay the two open bills.'],
-    [BILLS, 'No, let Shop do it.', 'Should I ask Shop to pay the two open bills?', 'Pay the two open bills.'],
-    [BILLS, 'Go ahead, ask Shop.', 'Should I ask Shop to pay the two open bills?', 'Pay the two open bills.'],
-    [BILLS, 'Okay, have Shop do that, please.', 'Should I ask Shop to pay the two open bills?', 'Pay the two open bills.'],
+    [BILLS, 'Yes, ask Shop.', 'Docs can pay the two open bills now, 80 and 200 dollars. Should I ask Shop to pay the two open bills?', 'Docs can pay the two open bills now, 80 and 200 dollars. Pay the two open bills.'],
+    [BILLS, 'Yes, tell Shop to do it.', 'Docs can pay the two open bills now, 80 and 200 dollars. Should I ask Shop to pay the two open bills?', 'Docs can pay the two open bills now, 80 and 200 dollars. Pay the two open bills.'],
+    [BILLS, 'Yes, but ask Shop.', 'Docs can pay the two open bills now, 80 and 200 dollars. Should I ask Shop to pay the two open bills?', 'Docs can pay the two open bills now, 80 and 200 dollars. Pay the two open bills.'],
+    [BILLS, 'Yes, let Shop handle it.', 'Docs can pay the two open bills now, 80 and 200 dollars. Should I ask Shop to pay the two open bills?', 'Docs can pay the two open bills now, 80 and 200 dollars. Pay the two open bills.'],
+    [BILLS, 'Yes, let Shop take care of it.', 'Docs can pay the two open bills now, 80 and 200 dollars. Should I ask Shop to pay the two open bills?', 'Docs can pay the two open bills now, 80 and 200 dollars. Pay the two open bills.'],
+    [BILLS, 'Yes, ask Shop to pay them.', 'Docs can pay the two open bills now, 80 and 200 dollars. Should I ask Shop to pay the two open bills?', 'Docs can pay the two open bills now, 80 and 200 dollars. Pay the two open bills.'],
+    [BILLS, 'Ask Shop to do it.', 'Docs can pay the two open bills now, 80 and 200 dollars. Should I ask Shop to pay the two open bills?', 'Docs can pay the two open bills now, 80 and 200 dollars. Pay the two open bills.'],
+    [BILLS, 'Let Shop do it.', 'Docs can pay the two open bills now, 80 and 200 dollars. Should I ask Shop to pay the two open bills?', 'Docs can pay the two open bills now, 80 and 200 dollars. Pay the two open bills.'],
+    [BILLS, 'No, let Shop do it.', 'Docs can pay the two open bills now, 80 and 200 dollars. Should I ask Shop to pay the two open bills?', 'Docs can pay the two open bills now, 80 and 200 dollars. Pay the two open bills.'],
+    [BILLS, 'Go ahead, ask Shop.', 'Docs can pay the two open bills now, 80 and 200 dollars. Should I ask Shop to pay the two open bills?', 'Docs can pay the two open bills now, 80 and 200 dollars. Pay the two open bills.'],
+    [BILLS, 'Okay, have Shop do that, please.', 'Docs can pay the two open bills now, 80 and 200 dollars. Should I ask Shop to pay the two open bills?', 'Docs can pay the two open bills now, 80 and 200 dollars. Pay the two open bills.'],
     [DOUBLES, 'Yes, let Shop do it instead.', 'Should I ask Shop to delete the forty doubles?', 'Delete the forty doubles.'],
     [FONT, 'Yes, ask Shop.', 'Should I ask Shop to use a lighter font for the menu?', 'Use a lighter font for the menu.'],
     [ANH, 'Ừ, bảo Shop đi.', 'Bảo Shop xoá bốn mươi ảnh trùng, đúng không?', 'Xoá bốn mươi ảnh trùng.'],
@@ -288,6 +288,18 @@ describe('what Chief asks back is what their yes is to', () => {
   it.each(["I'll write the summary myself.", 'Push my branch to main.', 'Let Docs open the folder.'])('nor is "%s" for anybody but the one that asks', async (option) => {
     await ask('Docs is through with the summary. Go on?', option, 'Leave it.'); reply = 'I see.'
     expect(await say('Yes, ask Shop.')).not.toMatch(/Should I ask Shop/)
+  })
+  // What was read back and what goes are the same words, the sum in both.
+  it.each([
+    [['The printer sent a bill of 80 dollars. Settle it?', 'Settle the bill.', 'Not yet.'], 'Yes, ask Shop.', 'The printer sent a bill of 80 dollars. Should I ask Shop to settle the bill?', 'The printer sent a bill of 80 dollars. Settle the bill.'],
+    [['Pay the room deposit of 200 euros?', 'Pay the deposit.', 'Not yet.'], 'Yes, ask Shop.', 'Should I ask Shop to pay the room deposit of 200 euros?', 'Pay the room deposit of 200 euros.'],
+    [['Đóng tiền cọc phòng 200 euro nhé?', 'Đóng cọc', 'Chưa'], 'Ừ, để Shop làm đi em.', 'Bảo Shop đóng tiền cọc phòng 200 euro, đúng không?', 'Đóng tiền cọc phòng 200 euro.'],
+    [['Khách sạn cần cọc 200 euro. Đóng cọc nhé?', 'Đóng cọc', 'Chưa'], 'Ừ, để Shop làm đi em.', 'Khách sạn cần cọc 200 euro. Bảo Shop đóng cọc, đúng không?', 'Khách sạn cần cọc 200 euro. Đóng cọc.'],
+  ] as const)('%j "%s"', async ([spoken, yes, no], words, back, goes) => {
+    const d = await ask(spoken, yes, no), isVi = words.startsWith('Ừ')
+    expect([(await say(words)).replace(/^\[\w+\] /, ''), sent()]).toEqual([back, []])
+    const told = await say(isVi ? 'Ừ.' : 'Yes.'); expect([sent(), decisions.get(d.id)?.how]).toEqual([[goes], 'moved_on'])
+    expect(told).toMatch(isVi ? /^(?:\[\w+\] )?Đã nhắn Shop/ : /^(?:\[\w+\] )?Told Shop/); expect(told.length).toBeLessThan(120)
   })
   it('and it stays open after a no', async () => {
     const d = await ask(...BILLS); await say('Yes, ask Shop.'); expect(decisions.get(d.id)?.how).toBeUndefined()
