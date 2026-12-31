@@ -360,7 +360,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
         const named = decisions.get(text(input.decision)), d = named && isOpen(named) ? named : decisions.get(turn.table ?? '')
         if (!d || !isOpen(d)) throw new Refused('That is not a waiting decision. Give the id of one that is.')
         if (!putsOff(turn.heard, now())) throw new Refused(`They said nothing of putting it off: "${turn.heard}". Nothing was changed. Answer what they said.`)
-        if (asksOnly(turn.heard)) throw new Refused(`They only ask something, and put nothing off: "${turn.heard}". Nothing was changed. Answer that.`)
+        if (asksOnly(turn.heard, turn.before)) throw new Refused(`They only ask something, and put nothing off: "${turn.heard}". Nothing was changed. Answer that.`)
         const ahead = (time: number | undefined): time is number => time !== undefined && time > now() && time < now() + 60 * 24 * 3_600_000
         // Their own time first: what code can read of it is what they said.
         const { until, due } = againAt(d, [timeIn(turn.heard, now()), timeIn(text(input.until), now())].find(ahead), now(), LATER_MS)

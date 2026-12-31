@@ -837,7 +837,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     // No answer in time is asked for once more by itself.
     const reading = read().then((one) => one ?? (turn.signal.aborted ? undefined : read()))
       // A question puts nothing off: "How long do I have to decide?" was read as a wish to wait, and moved it by an hour (2026-12-31).
-      .then((one) => (one && one.ways.later > 0 && asksOnly(turn.heard) ? { ...one, ways: { ...one.ways, later: 0, else: one.ways.else + one.ways.later } } : one))
+      .then((one) => (one && one.ways.later > 0 && asksOnly(turn.heard, turn.before) ? { ...one, ways: { ...one.ways, later: 0, else: one.ways.else + one.ways.later } } : one))
     all.set(key, reading)
     return reading
   }
