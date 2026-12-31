@@ -61,14 +61,17 @@ describe.skipIf(process.platform === 'win32')('a session', () => {
   it('has a home of its own, so it leaves nothing in theirs, and only the key\'s helper is told of theirs', async () => {
     const theirs = join(dir, "the person's home")
     vi.stubEnv('HOME', theirs)
-    vi.stubEnv('XDG_CACHE_HOME', join(theirs, 'cache'))
+    const set = ['XDG_CACHE_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME']
+    for (const name of set) vi.stubEnv(name, join(theirs, name))
     open()
     const own = join(dir, 'claude', 'talk')
     expect((await session.ask('env HOME')).text).toBe(own)
-    expect((await session.ask('env XDG_CACHE_HOME')).text).toBe(join(own, '.cache'))
+    for (const name of set) expect((await session.ask(`env ${name}`)).text).not.toContain(theirs)
     const args = JSON.parse((await session.ask('args')).text) as string[], { apiKeyHelper } = JSON.parse(args[args.indexOf('--settings') + 1]!) as { apiKeyHelper: string }
     expect(apiKeyHelper).toMatch(/ print-key$/)
-    expect(execFileSync('/bin/sh', ['-c', apiKeyHelper.replace('print-key', 'env')], { encoding: 'utf8' })).toMatch(new RegExp(`^HOME=${theirs}$`, 'm'))
+    for (const name of set) vi.stubEnv(name, undefined)
+    const told = execFileSync('/bin/sh', ['-c', apiKeyHelper.replace('print-key', 'env')], { encoding: 'utf8' }).split('\n')
+    expect(told).toEqual(expect.arrayContaining([`HOME=${theirs}`, ...set.map((name) => `${name}=${join(theirs, name)}`)]))
   })
 
   it('takes its program\'s old logs away after a week', async () => {

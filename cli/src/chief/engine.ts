@@ -38,7 +38,7 @@ function failure(error: unknown, signal: AbortSignal): InstallFailed {
   return new InstallFailed(code === 'ENOSPC' || code === 'EDQUOT' ? 'disk' : 'unavailable')
 }
 
-async function localPackage(): Promise<EnginePackage> {
+export async function localPackage(): Promise<EnginePackage> {
   const { platform, arch } = process
   const musl = platform === 'linux' && !(process.report.getReport() as { header: { glibcVersionRuntime?: string } }).header.glibcVersionRuntime
   // An Intel Node under Rosetta needs the native binary. The Intel build needs AVX.

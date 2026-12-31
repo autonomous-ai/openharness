@@ -1585,8 +1585,8 @@ so, and never before.
 
 1. **Chief ends.** The devices process stops it, and waits until it lets its folder go: it holds `run.lock` for as long as it
    runs, sessions and all. So nothing of before is in a memory that could write it again.
-2. **The folder goes, whole,** whatever part of Chief wrote in it, but for the person's own model, a setting and none of their
-   words (`own-model.json`, [Your own model](#your-own-model)). `book.json` is left, with new letters and with what is
+2. **The folder goes, whole,** whatever part of Chief wrote in it, but for what has none of their words: the person's own model,
+   a setting (`own-model.json`, [Your own model](#your-own-model)), and Chief's own program (`engine/`), without which it would hear nothing for minutes. `book.json` is left, with new letters and with what is
    forgotten: how many lines of each computer were there, which is exact where a clock is not, and the time, for lines that had
    not come here. None of it is ever taken from another computer again.
 3. **Chief starts over,** from the agents' last day.

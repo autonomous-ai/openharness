@@ -159,16 +159,19 @@ const TOOL_MS = 130_000
  *  would win over the helper's, and be sent to our relay. In any case, as Windows reads a name in any. */
 const THEIRS = /^(?:ANTHROPIC_|CLAUDE|MCP_|OTEL_|DISABLE_|ENABLE_|MAX_|API_TIMEOUT|NODE_OPTIONS$|NO_PROXY$)/i
 
+/** Where a program keeps its files, before its home. They would lead Claude Code out of Chief's folder. */
+const PLACES = ['XDG_CACHE_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME']
+
 function environment({ model, tools, thinks = 0 }: SessionOptions, home: string): NodeJS.ProcessEnv {
-  const kept = Object.fromEntries(Object.entries(process.env).filter(([key]) => !THEIRS.test(key)))
+  const kept = Object.fromEntries(Object.entries(process.env).filter(([key]) => !THEIRS.test(key) && !PLACES.includes(key)))
   const direct = [process.env.NO_PROXY ?? process.env.no_proxy, '127.0.0.1', 'localhost'].filter(Boolean).join(',')
   return {
     ...kept,
     // Its tools are on this computer: never through the person's proxy.
     NO_PROXY: direct, no_proxy: direct,
     CLAUDE_CONFIG_DIR: home,
-    // It keeps logs of its tools where the computer keeps caches, by the home (macOS) or these: a line of a talk may stand in them.
-    ...(process.platform === 'win32' ? { LOCALAPPDATA: home } : { HOME: home, XDG_CACHE_HOME: join(home, '.cache') }),
+    // It keeps logs of its tools where the computer keeps caches, by the home: a line of a talk may stand in them.
+    ...(process.platform === 'win32' ? { LOCALAPPDATA: home } : { HOME: home }),
     ANTHROPIC_BASE_URL: model.baseUrl,
     ...(model.pass && { ANTHROPIC_CUSTOM_HEADERS: `${PASS}: ${model.pass}` }),
     ANTHROPIC_MODEL: model.model,
@@ -204,7 +207,8 @@ function launch(options: SessionOptions, home: string): Program | null {
   if (!file) return null
   const env = environment(options, home)
   // The key is found from the person's home, which Claude Code is not given. Windows' own account names it there.
-  const helper = process.platform === 'win32' ? options.model.keyHelper : `HOME=${shellSingleQuote(accountHome())} ${options.model.keyHelper}`
+  const theirs = [['HOME', accountHome()], ...PLACES.map((name) => [name, process.env[name]])].flatMap(([name, value]) => (value ? [`${name}=${shellSingleQuote(value)}`] : []))
+  const helper = process.platform === 'win32' ? options.model.keyHelper : [...theirs, options.model.keyHelper].join(' ')
   const prompt = join(home, 'system.md')
   secureStateDirectory(home)
   atomicWriteFile(prompt, options.system, 'cache')
