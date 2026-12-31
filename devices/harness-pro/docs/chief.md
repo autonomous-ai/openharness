@@ -1030,7 +1030,7 @@ Chief to devices:
 - **"I settled that already"** (`brain/letgo.ts`) closes a question at once, and its agent is told that it is settled, where "we do not
   need that" tells it that it is not needed. Where the question looks like one they did settle, it is named by what is
   different: "The shop needs a second key, for its tests. Get it?" What they settled is told only where it changes this one ("A new key stops the first one. Make it anyway?"), and a choice of two stays a choice: "Heron, or gull?", never "Heron on it?" (`brain/unlike.ts`).
-  **A card is one matter** (`brain/oneMatter.ts`): where a look made its options of two ("Teal, heron", "Teal, gull", …), those of the one its agent asks about stay, so that no yes answers another. That others did something ("they opened
+  **A card is one matter** (`brain/oneMatter.ts`): where a look made its options of two ("Teal, heron", "Teal, gull", …), those of the one its agent asks about stay, so that no yes answers another. A bundle that the agent offers as one ("red with white, or green with blue?") stays whole. That others did something ("they opened
   the beta") closes nothing, nor does "nobody did it"; "she told him yesterday" may be of anything, so the second reader is asked.
 - **One question and one agent at a time**: a question that they ask for is read once, in its own words and with no advice; what another
   agent asks comes with that agent first ("Garden asks: …"). What was just sent is told by its words, also where the agent's name was heard

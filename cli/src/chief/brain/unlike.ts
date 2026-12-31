@@ -6,10 +6,10 @@
 import type { Decision } from '../types.js'
 import { alike, invented, unspeakable, yesAndNo } from './check.js'
 import { flat } from './describe.js'
-import { plain, tongueOf, wrongTongue, type Tongue } from './heard.js'
+import { content, plain, tongueOf, wrongTongue, type Tongue } from './heard.js'
 import type { Answer } from './look.js'
 import { stamp } from './page.js'
-import { COUNTS } from './speech.js'
+import { COUNTS, sentences } from './speech.js'
 import { asSaid, asksToLeave, namesOneOfTwo } from './sound.js'
 
 /** They have it in mind for some days. */
@@ -81,6 +81,12 @@ function wrongHour(spoken: string, at: string, known: string): string | undefine
 /** "You chose green for the front door.", "as you said". */
 const TELLS_SETTLED = /\b(?:you(?:['’]ve| have)? (?:already |just )?(?:picked|chose|chosen|settled|decided|gave|given|said|took|taken|went (?:for|with))|as you (?:said|asked|wanted))\b|(?:^|[\s,])(?:đã (?:chọn|chốt|quyết|đưa|duyệt|đồng ý)|như đã (?:nói|dặn))(?=[\s,.!?]|$)/iu
 
+/** Whether [spoken] tells of what they [settled]. "The paint you took is for the back door" has a word of this one alone, and none of that one. */
+function tellsSettled(spoken: string, its: Asks, settled: Decision): boolean {
+  const of = (d: Asks | Decision): Set<string> => new Set(content(`${choice(d)} ${d.spoken} ${d.topic ?? ''}`)), own = of(its), had = of(settled)
+  return sentences(spoken).some((one) => { const all = content(one.replace(TELLS_SETTLED, ' ')); return TELLS_SETTLED.test(one) && !(tongueOf(settled.spoken) === tongueOf(its.spoken) && all.some((word) => own.has(word) && !had.has(word)) && !all.some((word) => had.has(word) && !own.has(word))) })
+}
+
 /** What the model said, held to what can be heard and to what is known; or why not. */
 export function readUnlike(text: string, its: Asks, settled: Decision, message: string, tongue: Tongue): Unlike | { bad: string } {
   let said: { new?: unknown; changes?: unknown; spoken?: unknown; topic?: unknown; what_for?: unknown; yes?: unknown; no?: unknown }
@@ -94,7 +100,7 @@ export function readUnlike(text: string, its: Asks, settled: Decision, message: 
   const isOld = settled.topic !== undefined && alike(topic, settled.topic) === 1 && topic.split(/\s+/).length <= settled.topic.split(/\s+/).length
   const unknown = invented(spoken, known) ?? wrongHour(spoken, at, [its.question, its.spoken, ...its.options, ...its.facts, message].join('\n'))
   const bad = unspeakable(spoken) ?? (spoken.length > MOST ? `it is ${spoken.length} letters long, ${MOST} at most` : wrongTongue(spoken, tongue) ? 'it is in the other language' : asksToLeave(spoken) ? 'a yes to it would leave things as they are'
-    : TELLS_SETTLED.test(spoken) && !(typeof said.changes === 'string' && said.changes.trim()) ? 'it tells of what they settled, which changes nothing here' : namesOneOfTwo(spoken, its.options) ? 'it names one of two ways, and a no does not say the other'
+    : tellsSettled(spoken, its, settled) && !(typeof said.changes === 'string' && said.changes.trim()) ? 'it tells of what they settled, which changes nothing here' : namesOneOfTwo(spoken, its.options) ? 'it names one of two ways, and a no does not say the other'
     : unknown ? `it says ${unknown}, which nothing says` : !topic || isOld ? 'it is called as the other one was' : undefined)
   if (bad) return { bad }
   const index = (one: unknown): number | undefined => (Number.isInteger(one) && its.options[one as number] !== undefined ? one as number : undefined)

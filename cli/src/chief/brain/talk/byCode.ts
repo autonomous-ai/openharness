@@ -162,6 +162,8 @@ export interface ByCode {
 }
 
 /** They heard it, and say so. */
+/** With the name of who was to get it these call no message off: "Stop Site." is an order of its own, and "Leave it to Site." has it done. */
+const NOT_OF_IT = /(?:^| )(?:leave|let|matter|để)(?= |$)|(?:^| )(?:stop|halt|dừng|ngừng|ngưng)(?: (?:please|now|lại|ngay|đi))*$/u
 const TAKES_NOTE = /^(?:(?:oh|ah|well|that s|very|sounds|yes|yeah|ok|okay|à|ồ) )*(?:ok|okay|yes|yeah|yep|yup|sure|right|alright|all right|good|great|fine|cool|nice|perfect|lovely|excellent|awesome|got it|i see|understood|noted|makes sense|i know|i understand|i get it|i heard(?: you| that| it)?|(?:nghe|hiểu|biết|rõ) rồi|m+ ?h+m+|u+h+ ?h+u+h+|ừ+m*|vâng|dạ|được(?: rồi)?|rồi|tốt|hay)(?: (?:then|thanks|chief|good|great|rồi|nhé|lắm|quá))*$/u
 /** So soon after Chief's words "okay" is to them. */
 const BEHIND_MS = 4_000
@@ -1610,7 +1612,7 @@ export function openByCode(talk: Talking): ByCode {
     const { offer: offered, crowd: many, whose: ofTheirs, again: lost, rest: others_, later: off, leaves: needed } = turn.stands, back = offered ?? many ?? ofTheirs ?? lost ?? others_ ?? off ?? needed
     const isExact = asked !== undefined && optionOf(asked.options, heard) !== undefined, namesIt = asked !== undefined && namesThing(heard, `${asked.question} ${asked.options.join(' ')} ${asked.topic ?? ''}`)
     // "Don't send that to Shop.", "Cancel that request to Shop.": with the name of who was to get it, it is that no as well. Of another agent it is not.
-    const whose_ = [offered?.agent, ...many?.agents ?? []], toThem = mentioned(talk.reader.agents(), heard).filter(({ agent }) => whose_.includes(agent.id)), offWords = withoutWhom(heard, toThem.map((one) => one.heard)), isOffForIt = toThem.length > 0 && (drops(offWords) || wantsNone(offWords))
+    const whose_ = [offered?.agent, ...many?.agents ?? []], toThem = mentioned(talk.reader.agents(), heard).filter(({ agent }) => whose_.includes(agent.id)), offWords = withoutWhom(heard, toThem.map((one) => one.heard)), isOffForIt = toThem.length > 0 && !NOT_OF_IT.test(offWords) && (drops(offWords) || wantsNone(offWords))
     const isDropped = drops(plain(heard)) || isOffForIt || (asked !== undefined && !namesIt && letsGo(heard, asked) !== undefined)
     if (back && !needed && (!isNo(heard) || drops(plain(heard))) && isDropped && !(offered && agreesTo(heard, offered.words)) && !(isExact && offered?.decision === asked?.id)) {
       turn.whole ??= heard
