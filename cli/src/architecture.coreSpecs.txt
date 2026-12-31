@@ -1122,7 +1122,6 @@ services/background.spec.ts
 services/cloud.spec.ts
 services/connectors.spec.ts
 services/devices.spec.ts
-services/devicesChief.spec.ts
 services/devicesGuard.spec.ts
 services/devicesListener.spec.ts
 services/devicesProcess.spec.ts
