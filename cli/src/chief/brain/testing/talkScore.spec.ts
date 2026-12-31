@@ -22,8 +22,8 @@ it('has every conversation run with the product\'s own Talk, and says what went 
 
 it('knows whether Chief is to be quiet after it, and whether the model took that back', async () => {
   const free = named('talk again')
-  expect((await converse(free, model, { session: scripted('Speaking up again.'), pause: 0 })).lines).toContain('WRONG  is quiet still')
-  expect((await converse(named('is Docs quiet'), model, { session: scripted('Docs waits for you: the old video, or pictures only.'), pause: 0 })).lines.join('\n')).not.toContain('WRONG')
+  expect((await converse(free, model, { session: scripted('Speaking up again.'), pause: 0, isSo: readsSent() })).lines).toContain('WRONG  is quiet still')
+  expect((await converse(named('is Docs quiet'), model, { session: scripted('Docs waits for you: the old video, or pictures only.'), pause: 0, isSo: readsSent() })).lines.join('\n')).not.toContain('WRONG')
 })
 
 it('has a decision come, and Chief begin with it', async () => {
