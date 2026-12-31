@@ -6,7 +6,7 @@ import { isSaw } from '../../shared/saw.js'
 import type { ChiefAgent, ChiefChange, ChiefMessage, Decision, Reader, Saw } from '../../types.js'
 import { isIdea, isOpen } from '../check.js'
 import { plain } from '../heard.js'
-import { saysNothingYet, wantsLeave } from './says.js'
+import { OWN, saysNothingYet, wantsLeave } from './says.js'
 
 /** What is older is no news. */
 const NEWS_MS = 4 * 60 * 60_000
@@ -148,8 +148,10 @@ export function openNews({ reader, decisions, now }: { reader: Pick<Reader, 'age
     last: (id) => latest.get(id),
     heard(id, { of: what, ...until }) {
       const agent = reader.agent(id), its = theirs.get(id)
-      if (what === 'own') { if (undelivered.get(id)?.at === until.at) undelivered.delete(id); return }
-      if (agent?.state === 'asking' && !isForVoice(agent)) knowsLeave.add(id)
+      const own = undelivered.get(id)
+      // Words that did not reach it as it waits for their leave: with that they know both.
+      if (agent?.state === 'asking' && !isForVoice(agent) && (what !== 'own' || Object.values(OWN.permission).includes(own?.text ?? ''))) knowsLeave.add(id)
+      if (what === 'own') { if (own?.at === until.at) undelivered.delete(id); return }
       const was = upTo.get(id)
       if (until.at > (was?.at ?? '') || (was && isBehind({ text: '', ...until }, was))) upTo.set(id, until)
       if ((undelivered.get(id)?.at ?? '') <= until.at) undelivered.delete(id)

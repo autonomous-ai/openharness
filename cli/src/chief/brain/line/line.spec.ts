@@ -527,6 +527,15 @@ describe('what it needs of them', () => {
     await take({ touch: 'next', to: site.id })
     expect(last()!.text).toBe('Which colour? Blue, or Green?')
   })
+  it('that it needs leave is said once, also where a note did not reach it for that: both say the same', async () => {
+    calls(site, 'Paint the door.')
+    await asks(site, 'Do you want to run rm -r old?', ['Yes', 'No'])
+    devices.taking = async () => ({ ok: false, reason: BLOCKED.permission.reason })
+    await press(site)
+    await tells(site, 'Yes.')
+    expect(await hear(site)).toBe('I need your permission first. That waits at the computer.')
+    expect(green()).toEqual([])
+  })
   it('leave to do something is given at the computer: nothing of it is read out', async () => {
     await press(site)
     await says(site, 'Go on.')
