@@ -15,11 +15,19 @@ static int sc(int v, unsigned z16) { int n = v * (int)z16; return n >= 0 ? (n + 
 const ht_pet_t *pod_pet_for(const char *engine)
 {
     if (!engine) return NULL;
+#ifndef POD_PETS_DIAL
     if (!strcmp(engine, "codex")) return &pod_codex_pet;   // first, so an import_pets.sh re-run that restores a Codex row in ht_pets changes nothing
+#endif
     for (unsigned i = 0; i < ht_pet_count; i++)
         if (!strcmp(engine, ht_pets[i].engine)) return &ht_pets[i];
     return NULL;
 }
+#ifdef POD_PETS_DIAL   // ht_pets are the round dial's own: none is HD, has a black twin or an asking look of its own
+static bool is_hd(const ht_pet_t *pet) { (void)pet; return false; }
+static const ht_pet_t *black_twin(const ht_pet_t *pet) { return pet; }
+static const ht_pet_scene_t *pod_ask_scene_for(const char *engine, bool black) { (void)engine; (void)black; return NULL; }
+#else
+static bool is_hd(const ht_pet_t *pet) { return pet == &pod_codex_pet; }   // Codex: the one HD pet
 // The pet the black screens draw (#4912): Codex's black twin (the same cells and timing, a black palette and an edge patch), else the pet itself.
 static const ht_pet_t *black_twin(const ht_pet_t *pet) { return pet == &pod_codex_pet ? &pod_codex_pet_black : pet; }
 // The ASK scene of an engine (NULL: the small pet's asking loop plays); `black`: its black twin where it has one.
@@ -29,6 +37,7 @@ static const ht_pet_scene_t *pod_ask_scene_for(const char *engine, bool black)
     if (!strcmp(engine, "codex")) return black ? &pod_codex_ask_black : &pod_codex_ask;
     return NULL;
 }
+#endif
 // `black` only for the art draw() plays: layout, extents and timing always come from the warm scene.
 static const ht_pet_scene_t *scene_of(const ht_pet_t *pet, pod_scene_t which, bool black)
 {
@@ -374,8 +383,6 @@ void pod_mark_default_big(ht_scene_t *s, int x, int y, int size, uint16_t ground
     ht_pro_text(s, x + (size - w) / 2, y + (size - f->height) / 2 - size / 16, w, f, ht_rgb(0x6f746f), ">_");
 }
 
-static bool is_hd(const ht_pet_t *pet) { return pet == &pod_codex_pet; }   // Codex: the one HD pet
-
 int pod_pet_ink_h(const char *engine, pod_scene_t scene, int side, unsigned zoom8)
 {
     const ht_pet_t *pet = pod_pet_for(engine);
@@ -405,6 +412,9 @@ int pod_pet_ink_h(const char *engine, pod_scene_t scene, int side, unsigned zoom
 // pet's asking loop) it pops in once, zoom 10 -> 13 -> 16 over the first 250 ms, and bobs round(4 sin(2 pi u / loop_ms)) px.
 static void put_ask_bubble(const ctx_t *c, int from, unsigned loop_ms, uint32_t age)
 {
+#ifdef POD_PETS_DIAL
+    (void)c; (void)from; (void)loop_ms; (void)age;   // no room of an agent there
+#else
     ht_scene_t *s = c->s;
     if (s->count <= from) return;
     int top = s->runs[from].y, right = 0;
@@ -415,6 +425,7 @@ static void put_ask_bubble(const ctx_t *c, int from, unsigned loop_ms, uint32_t 
     int x = clampi(right + 6, c->bx, c->bx + c->side - pod_ask_bubble.cols);
     int y = clampi(top + 6 + bob, imax(top, c->by), c->by + c->side - pod_ask_bubble.rows);
     pod_cell16(s, x, y, &pod_ask_bubble, u < 125 ? 10u : u < 250 ? 13u : 16u);
+#endif
 }
 enum { DRAW_BEAT = 1, DRAW_FLAT = 2, DRAW_BLACK = 4 };   // DRAW_BLACK: the pet's black twin where it has one (the black screens)
 static void draw(ht_scene_t *s, int x, int y, int side, const char *engine, pod_scene_t scene,

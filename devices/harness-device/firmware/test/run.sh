@@ -208,7 +208,7 @@ mv "$out"/chief/{chief_beside,chief_face_model}.o "$out"
 python3 "$here/../../../harness-pro/firmware/scripts/gen_live_art.py" --round --check
 cc -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}" -include "$here/../main/chief/chief_build.h" \
    -I "$here/../main/chief" -I "$here/../../../harness-pro/firmware/main/display" -I "$here/../../../harness-pro/firmware/main" \
-   -o "$out/test_round_key" "$here/test_round_key.c" "$out"/chief/*.o -lm
+   -o "$out/test_round_key" "$here/test_round_key.c" "$out"/chief/*.o "$out/pets.o" -lm
 "$out/test_round_key"
 python3 "$here/test_chief_names.py" "$out"/chief/*.o
 python3 "$here/chief_switch_check.py" "$out"/chief/*.o "$out/chief_face_model.o"

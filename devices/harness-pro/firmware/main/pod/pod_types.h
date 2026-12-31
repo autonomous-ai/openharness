@@ -8,6 +8,10 @@
 #include "engine_logos.h"
 
 enum { HT_CELL_COLS_MAX = 480 };   // the widest frame the rasters unpack a row of (the builder's props: 259)
+#ifdef POD_PETS_DIAL   // the round dial's Chief draws the pets that are in its image already (its terminal.h): the same cells, with no patch
+typedef struct { uint16_t cols; uint8_t rows, cell; const uint16_t *palette; const uint8_t *cells; const uint16_t *row_at; } ht_cell_frame_t;
+static inline const uint8_t *ht_cell_patch(const ht_cell_frame_t *f, int row) { (void)f; (void)row; return 0; }
+#else
 typedef struct {
     uint16_t cols, rows;
     uint8_t cell;
@@ -20,6 +24,8 @@ typedef struct {
     const uint8_t *patch;
     const uint16_t *patch_at;
 } ht_cell_frame_t;
+static inline const uint8_t *ht_cell_patch(const ht_cell_frame_t *f, int row) { return f->patch ? f->patch + f->patch_at[row] : 0; }   // that row's
+#endif
 
 typedef struct { uint16_t w, h; const uint16_t *px; const uint8_t *a; } ht_icon_t;
 

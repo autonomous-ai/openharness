@@ -1,6 +1,6 @@
 # Chief on the round dial: the Pro's own files where they are, each with chief_build.h before it, which gives them this glass's sizes and the names
 # that both firmwares have a prefix. A component of its own, as nothing else of the dial is built so. test/chief_sim.sh builds the same files for the
-# host, and test_chief_names.py holds the two lists to each other. What nothing refers to the linker drops: the Pro's pets (2.2 MB) today.
+# host, and test_chief_names.py holds the two lists to each other. Its pets are today's dial's own.
 get_filename_component(PRO_FW ${CMAKE_CURRENT_LIST_DIR}/../../../../harness-pro/firmware ABSOLUTE)
 set(PRO_MAIN ${PRO_FW}/main)
 set(PRO_SRCS
@@ -10,9 +10,6 @@ set(PRO_SRCS
     pod/decisions.c
     pod/engine_logos.c
     pod/needs.c
-    pod/pets.c
-    pod/pets_ask.c
-    pod/pets_codex.c
     pod/pod_apps.c
     pod/pod_draw.c
     pod/pod_inflate.c
