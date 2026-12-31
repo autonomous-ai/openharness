@@ -52,7 +52,7 @@ describe('the stretch of time they ask about', () => {
     'What did Docs do in the last hour?', 'Did the order page go live this morning?', 'Tell Docs to stop this afternoon.', 'Something happened this morning.', 'Is it done this morning?', 'What happened last week?', 'What happened in November?', 'What happened yesterday?', 'What happens this afternoon?',
     'What is new since the last release?', 'Is anything due today?', 'How many orders came in this morning?', 'Anything new for the last hour of the show?', 'Sáng nay có gì?', 'The last hour was quiet.',
     'Can you tell the team what changed today?', 'Can you tell everyone what is new today?', 'Can you give everyone a summary of today?', 'What should we do this afternoon?', 'Is there anything I should do today?', 'Anything I need to do this afternoon?',
-    'What needs to get done today?', 'Are they done for today?', 'Did they get my update today?', 'Did they finish today?', 'What happened this morning was bad.', 'Update me this afternoon.', 'Give me a summary this evening.', 'Can you catch me up this afternoon?', 'Did anything go wrong in the last hour?', 'Is anything broken today?', 'What is broken this morning?', 'What broke today?'])('%s is none', (heard) => {
+    'What needs to get done today?', 'Are they done for today?', 'Did they get my update today?', 'Did they finish today?', 'What happened this morning was bad.', 'How about this afternoon?', 'What about today?', 'How about the last hour?', 'Update me this afternoon.', 'Give me a summary this evening.', 'Can you catch me up this afternoon?', 'Did anything go wrong in the last hour?', 'Is anything broken today?', 'What is broken this morning?', 'What broke today?'])('%s is none', (heard) => {
     expect(stretchIn(heard, NOW)).toBeUndefined()
   })
 
@@ -147,6 +147,8 @@ describe('what is told of it', () => {
   // Code says only what is surely so. Of the rest it never says "nothing new": the model reads it, beside what there is now.
   it.each(['The guide went to the printer', 'The order page moved to the new server', 'Docs picked the blue cover', 'The old shop page is removed', 'The guide is finished, with no errors left', 'The read-only page is live', 'The second half of the guide is finished', 'The next release is out',
     'The guide is half finished', 'Two orders are open', 'The launch is on Friday', 'The guide is ready to be written', 'The list has to be sent', 'The guide should be finished by noon', 'The page is 60 percent built', 'The page was finished but taken down', 'The build is queued', 'Two of five pages are written',
+    'People can sign in with Google now', 'Mia signed the lease, only the keys are missing', 'Customers can pay by card again', 'The oven starts again', 'The next release went to the first ten customers', 'The menu is in Spanish and French, German is still to come',
+    'Docs picked the blue cover, not the green one', 'The failed payment went through on the second try', 'The import that failed is through now', 'The page that would not open is back',
   ])('leaves "%s", gone from the page, to the model', (gone) => {
     const its = { page: pageOf({ Shop: [['The launch is on Monday', 5]] }), left: [left('Docs', gone, 20)] }
     expect(say(its)).toBeUndefined()
@@ -182,6 +184,15 @@ describe('what is told of it', () => {
     const page = pageOf({ Garden: [['Stuck: the gate fails to open', 5]], Docs: [['The guide is finished', 6]], Shop: [['The menu page is live', 50]] })
     expect(say({ page, before: [{ t: ago(2), heard: 'How is the Garden going?', said: 'Stuck: the gate fails to open.' }, { t: ago(1), heard: 'And the others?', said: 'Docs has good news. The guide is finished. Shop is fine.' }] })).toBe('Shop: the menu page is live.')
   })
+  it('is of the one they asked about, too, where a sentence names another in passing', () => {
+    const page = pageOf({ Shop: [['The menu page is live', 90]], Docs: [['The guide for the shop is finished', 5]] })
+    expect(say({ page, before: [{ t: ago(2), heard: 'How is Docs?', said: 'The guide for the shop is finished.' }] })).toBe('Nothing new in the last hour.')
+  })
+  it('takes no thing for heard whose words are all in another that they heard', () => {
+    const page = pageOf({ Shop: [['The first page of the new summer menu is printed', 5], ['The guide is drawn', 6], ['The word list is ready', 7], ['The new summer menu is printed', 8]] }), first = say({ page })!, before = [{ t: ago(0), heard: 'Anything in the last hour?', said: first }]
+    expect(first).toMatch(/ One more besides\.$/)
+    expect(say({ page, before, stretch: moreOf('What else?', before, NOW)! })).toBe('Shop: the new summer menu is printed.')
+  })
   it('takes no other number or language of a thing for heard', () => {
     const steps = [1, 2, 3, 4].map((n): [string, number] => [`Step ${n} of the new menu page is done`, n]), page = pageOf({ Shop: steps }), first = say({ page })!, before = [{ t: ago(0), heard: 'Anything in the last hour?', said: first }]
     expect(first).toMatch(/ One more besides\.$/)
@@ -205,6 +216,8 @@ describe('what is told of it', () => {
 
   it('is left to the model, with the same lines, where one of the first has no words for the ear', () => {
     expect(say({ left: [left('Docs', 'All 14 checks are green', 20)] })).toBeUndefined()
+    // Said without what stands behind the colon it would leave out the trouble.
+    expect(say({ left: [left('Shop', 'Checked the orders: two are wrong', 20)] })).toBeUndefined()
     const its = asked({ page: pageOf({ Docs: [['PR #231 merged, src/app.ts is done, 14/14 specs green', 10]], Shop: [['The menu page is live', 20]] }) })
     expect(stretchSaid(its)).toBeUndefined()
     expect(stretchLines(its)).toEqual([expect.stringMatching(/^Docs, done, at 14:20: PR #231 merged/), 'Shop, done, at 14:10: The menu page is live'])
