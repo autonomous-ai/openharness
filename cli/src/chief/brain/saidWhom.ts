@@ -1,6 +1,6 @@
 /**
- * Whom an order goes to is the model's to tell, as they call an agent whatever they like. Two things are code's: "everyone", or several, is only for words that say so, and whom
- * they leave out gets nothing.
+ * Whom an order goes to is the model's to tell, as they call an agent whatever they like. Code holds the border: "it" is one, "them" and "both" are those just spoken of,
+ * "everyone" is only for words that say all of them, and whom they leave out gets nothing.
  */
 import type { ChiefAgent } from '../types.js'
 import { plain } from './heard.js'
@@ -32,8 +32,11 @@ const ALL_OF = new RegExp(`(?:^| )(?:${[
   'cả (?:nhóm|đội|đám|bọn|tụi|lũ|team|mấy đứa)', 'mọi (?:người|agent|đứa|con(?! số))', 'ai (?:cũng|nấy)', 'không ai', '(?:đứa|agent|con) nào cũng', 'không (?:đứa|agent|con) nào', 'tất cả (?:(?:các|mấy) )?(?:agent|đứa|con(?! số)|tụi|bọn|mọi người)',
   'hết (?:tụi|bọn|mấy đứa|thảy)', 'toàn bộ (?:agent|nhóm|đội|tụi|bọn)', '(?:tụi|bọn|chúng|mấy đứa)(?: nó)? (?:đều|tất cả)',
 ].join('|')})(?= |$)|(?:(?:^| )${TELL} |^(?:cho )?)nguyên (?:cả )?(?:nhóm|đội|đám|bọn|tụi|lũ|team)(?= |$)|^(?:(?:yes|yeah|no|okay|ok|for|to|ừ|dạ|vâng|cho) )*(?:all|tất cả|hết)(?: (?:please|luôn|nha|nhé|đi|em))*$|^(?:please )?(?:stop|pause|hold|wake|call) all(?: please)?$|^all (?:stop|pause|wait|hold|rest|halt|go|continue|save|commit)(?= |$)|^(?:(?:thôi|hôm nay|bây giờ|từ giờ|giờ|tối nay|ngày mai|mai|rồi|ok|vậy|thì|ừ|cho) )+tất cả ${REST}(?= |$)`, 'u')
-/** Or so many of them: "both" are no six. "All three titles" are none. */
-const SO_MANY = new RegExp(`(?:^| )(?:(both|cả hai)|(?:you|all) (${MANY_EN}) (?:of (?:you|them)|agents|should|must|can|have to|need to)|(?:${TELL} |${LET} |^)(?:you|all) (${MANY_EN})(?! \\p{L}+s(?= |$))|you (${MANY_EN})|cả (${MANY_VI}) (?:đứa|con(?! số)|agent|tụi|bọn)|(?:(?:${TELL}|cho) |^)cả (${MANY_VI}))(?= |$)`, 'u')
+/** "Tell both", "bảo hai đứa nó": the two just spoken of. "Both files" are things. */
+const BOTH = '(?:(?:(?:you|they|them) )?both(?: of (?:you|them))?|(?:the|you) two(?: of (?:you|them))?|(?:cả )?hai đứa(?: (?:nó|đó|kia|này))?|cả hai)'
+const TOLD_BOTH = new RegExp(`(?:^| )${TELL} ${BOTH}(?= |$)(?! \\p{L}+s(?= |$))|${HEAD}${BOTH} (?:should|must|can|may|need to|have to|${REST})(?= |$)`, 'u')
+/** Or so many of them: "all three" are no six. "All three titles" are none. */
+const SO_MANY = new RegExp(`(?:^| )(?:(both|cả hai|the two of (?:you|them)|hai đứa)|(?:you|all) (${MANY_EN}) (?:of (?:you|them)|agents|should|must|can|have to|need to)|(?:${TELL} |${LET} |^)(?:you|all) (${MANY_EN})(?! \\p{L}+s(?= |$))|you (${MANY_EN})|cả (${MANY_VI}) (?:đứa|con(?! số)|agent|tụi|bọn)|(?:(?:${TELL}|cho) |^)cả (${MANY_VI}))(?= |$)`, 'u')
 const NUMBERS = [...`${MANY_EN} ${MANY_VI}`.matchAll(/\(\?:([^)]+)\)/gu)].map(([, words]) => words!.split('|'))
 /** How many these words say. Undefined: no number of them. */
 const soMany = (words: string): number | undefined => {
@@ -63,22 +66,55 @@ export interface Picked {
   isAll: boolean
   /** Their own words for whom it is for, as the model copied them. */
   who?: string
-  /** What Chief said last: "So both wait?" "Yes." [heardPast]: what they said before it; [past]: what the two said right before it, and [told] who got something then. */
+  /** What Chief said last, and the talk before: "So both wait?" "Yes." */
   before?: string
-  heardPast?: string
-  past?: string
-  told?: string[]
+  talk?: ReadonlyArray<{ heard: string; said: string; sent?: ReadonlyArray<{ agent: string; ok: boolean }> }>
   /** Who got this very order in this turn already, and who got any: told one by one they are as many. */
   also?: string[]
   sent?: string[]
 }
-/** Where it goes to everyone or to several, whether they said so: in words for all of them, by whom they call it, or by the name of one of them, now or in this talk. */
-export function isToAll(agents: ChiefAgent[], { heard, earlier, to, isAll, who, before = '', past = '' }: Picked): boolean {
-  if (!isAll && to.length < 2) return true
-  const text = [earlier, heard].filter(Boolean).join(' '), its = plain(who ?? '')
-  if (namesIn(agents, text).named.length || SAYS_ALL.test(plain(`${before} ${text}`)) || placeOf(plain(text), its) >= 0) return true
-  const spoken = mentioned(agents, `${past} ${before}`, () => true).map(({ agent }) => agent.id)
-  return !isAll && to.every((id) => spoken.includes(id))
+/** "Them" are of the last that was said, and of no more than so many exchanges before it. */
+const JUST = 3
+/** Those just spoken of, back to where they are [n]. Of so many that they named themselves in one breath, what Chief told of others beside it makes no more; and one that has
+ *  written nothing has no news, so what Chief told of it counts for nobody, but where Chief only asked them which. */
+function spokenOf(agents: ChiefAgent[], { earlier, before = '', talk = [] }: Picked, n: number): string[] {
+  const named = (words: string): string[] => [...new Set(mentioned(agents, words, () => true).filter(({ score }) => score >= NAMED).map(({ agent }) => agent.id))], all = new Set<string>(), asked = earlier !== undefined && before.trimEnd().endsWith('?') ? before : undefined, has = new Set(agents.filter(({ last }) => last > 0).map(({ id }) => id))
+  for (const { heard, said, sent = [] } of [...talk.slice(-JUST), ...(before !== '' && talk.at(-1)?.said !== before ? [{ heard: '', said: before, sent: [] }] : [])].reverse()) {
+    const own = named(heard)
+    if (!all.size && own.length === n) return own
+    for (const id of [...own, ...named(said).filter((one) => said === asked || has.has(one)), ...sent.flatMap(({ agent, ok }) => (ok ? agent : []))]) all.add(id)
+    if (all.size >= n) break
+  }
+  return [...all]
+}
+/** Whether it may go to all whom the model picked. "ask": only they can say whether all of these shall have it. Else those whom they do mean, and none where that is not known. */
+export function isToAll(agents: ChiefAgent[], picked: Picked): true | 'ask' | string[] {
+  const { heard, earlier, to, isAll, who, before = '', talk = [], also = [], sent = [] } = picked, text = [earlier, heard].filter(Boolean).join(' '), its = plain(who ?? '')
+  if (namesIn(agents, text).named.length) {
+    const named = new Set(mentioned(agents, text, () => true).map(({ agent }) => agent.id))
+    return to.length < 3 || to.every((id) => named.has(id)) ? true : 'ask'
+  }
+  const theirs = [heard, ...(earlier ? [earlier] : [])].map(plain), all = [...theirs, ...(before.trimEnd().endsWith('?') ? [plain(before)] : [])], ids = [...new Set([...to, ...also])], isMany = isAll || ids.length > 1
+  const isOne = (one: string): boolean => TOLD_ONE.test(one), isThem = (one: string): boolean => TOLD_THEM.test(one), saysAll = (one: string): boolean => ALL_OF.test(one) || (ALL_DO.test(one) && !/^(?:đứa|agent) nào (?!cũng )/u.test(one)) || one.startsWith('tất cả ')
+  // "The painter" is nobody's word for all of them, and "it", as the model copied that, is none for the painter.
+  const isNamedSo = placeOf(plain(text), its) >= 0 && !isOne(its) && !isOne(`tell ${its}`) && !isThem(`tell ${its}`)
+  /** Where they mean so many of those just spoken of. */
+  const only = (n: number, orNone: true | 'ask' | string[], least = n): true | 'ask' | string[] => { const spoken = spokenOf(agents, picked, n); return spoken.length < least ? orNone : ids.every((id) => spoken.includes(id)) || spoken }
+  // Where no more than two run there are no others that they could mean.
+  const areTwo = agents.filter(({ state }) => state !== 'gone' && state !== 'stopped').length < 3
+  // "All of them.", to "Which one?", is what counts, and no longer the "it" before that.
+  if (earlier === undefined || !(saysAll(theirs[0]!) || soMany(theirs[0]!) !== undefined) || isOne(theirs[0]!) || isThem(theirs[0]!)) {
+    // In other words it is the same order to one more, unless they called that one something of its own.
+    if (theirs.some(isOne)) return new Set([...ids, ...(isNamedSo ? [] : sent)]).size > 1 ? [] : true
+    if (theirs.some((one) => TOLD_BOTH.test(one))) return areTwo || only(2, [])
+    if (theirs.some((one) => (isMany ? isThem(one) : THEM_ALONE.test(one)))) return areTwo || only(2, to.length > 1 ? 'ask' : [], 1)
+  }
+  if (!isMany || all.some(saysAll)) return true
+  const many = all.map(soMany).find((one) => one !== undefined)
+  if (many !== undefined) return areTwo || only(many, many === 2 ? [] : ids.length > many ? 'ask' : true)
+  if (isNamedSo) return ids.length > 2 && (isAll || ids.length >= agents.length) ? 'ask' : true
+  const spoken = mentioned(agents, [...talk.map((one) => one.heard), before].join(' '), () => true).map(({ agent }) => agent.id)
+  return !isAll && ids.every((id) => spoken.includes(id)) ? true : all.some((one) => SAYS_ALL.test(one)) ? 'ask' : []
 }
 /** Those that they say it is not for: "all but Site". */
 export const leftOut = (agents: ChiefAgent[], heard: string): string[] => namesIn(agents, heard).not

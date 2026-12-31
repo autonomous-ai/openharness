@@ -80,7 +80,7 @@ describe('a yes goes once, at the first', () => {
   it.each(YES)('and to "to all of them?": "%s"', async (yes) => {
     for (const name of ['Shop', 'Mail']) reader.add(name)
     mind = async () => { await delivery.tell(talk.turn(), { agents: ['everyone'], message: 'Save your work.', words: talk.turn()!.heard }); return '<say></say>' }
-    expect(await say('Everybody saves their work.')).toMatch(/\?$/)
+    expect(await say('Tell them to save their work.')).toMatch(/\?$/)
     expect(went()).toEqual([])
     const said = await say(yes)
     expect([said, isDone(said), went().length]).toEqual([said, true, 4])

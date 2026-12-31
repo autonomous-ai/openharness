@@ -972,9 +972,12 @@ Chief to devices:
   something is deleted, paid or published it is asked once more, in one short question, and never a third time.
 - **What goes on a yes to an idea is what they heard** (`ideaText` in `brain/initiative.ts`): the idea as Chief put it, what was said of it since, and what they said to it, word for word. The
   order that Chief had in mind stays in the record, and is not sent.
-- **Whom an order is for is the model's alone to tell** (`brain/saidWhom.ts`), as they call an agent whatever they like. "Everyone", or several, is only for words that say so or name one of
-  them, without those they leave out ("all but Lamp"): else they are asked which one. A name that stands there as any other word may, in small letters or at the head of a sentence, is told
-  to the model with what they said. Where they named another too and it got nothing, the model hears that once the order went, and calls `tell` for that one only if they want something of it.
+- **Whom an order is for is the model's alone to tell** (`brain/saidWhom.ts`), as they call an agent whatever they like. Code holds the border. "It" is one agent, however many the model
+  calls. "Them" and "both" are those just spoken of: the two that they named last, else those that Chief told of, and of one that has written nothing Chief has no news, so that counts for
+  nobody. Another gets nothing, and the model hears whom they mean. With nobody just spoken of, "both" lacks which two, and "them" is asked once: "All eight?". Words that say all of them
+  ("everyone", "all of you", "cả nhóm", "đứa nào cũng") go to all at once, without those they leave out ("all but Lamp"). Else they are asked which one. A name that stands there as any other
+  word may, in small letters or at the head of a sentence, is told to the model with what they said. Where they named another too and it got nothing, the model hears that once the order
+  went, and calls `tell` for that one only if they want something of it.
 - **Every message for an agent is read before it goes** (`brain/fits.ts`): whether it is what they want that agent to get now. The model that holds the talk is asked for one word, with the last
   eight lines of the talk and what went to whom then: it is so, says more than they did, is against it, is an order from before, or says nothing to do. It goes where that is likely enough (`LEAST`).
   Else, or with no word in 2.5 s, nothing goes, and the model hears why. Of a word that only code can count, a number that nobody said, no model is asked: it does not go. What they

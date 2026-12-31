@@ -24,7 +24,7 @@ import { afterYes, against, agrees, answersIt, asksAFact, asksMore, asksOfChief,
 import { asksFirst } from './picking.js'
 import { asSaid, bareWords } from './lead.js'
 import { findAgent, handles, mentioned, NAMED } from './names.js'
-import { isToAll, leftOut, pickedIn, withoutAll } from './saidWhom.js'
+import { isToAll, leftOut, pickedIn, saysAllDo, withoutAll } from './saidWhom.js'
 import { isGiven, isSame, mostly, readingSaid, type Reading, type Way } from './reads.js'
 import { agrees_, leaving, letsGo, saysDone, saysDoneBySelf } from './letgo.js'
 import type { Fit, Written } from './fits.js'
@@ -299,6 +299,8 @@ const aboutWhom = (told: unknown[]): string[] => told.flatMap((one) => {
 const heeding = (turn: Turn): Turn => { const its = heeded.get(turn) ?? heedingOf(turn); heeded.set(turn, its); return its }
 /** One for each turn: what is remembered of a turn is found again at its next call. */
 const heeded = new WeakMap<Turn, Turn>()
+/** In these the model has heard that their words may give it to all: once is enough. */
+const hadAll = new WeakSet<Turn>()
 const heedingOf = (turn: Turn): Turn => new Proxy(turn, { get: (of, key): unknown => {
   const its: unknown = Reflect.get(of, key)
   return typeof its !== 'function' || !ASKS.has(key) ? its : (...told: unknown[]): unknown => {
@@ -968,8 +970,17 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
         const say = (ids: string[], and: string): string => ids.map((id) => names.get(id) ?? id).join(and)
         return no(`They say that it is not for ${say(picked.out, ' or ')}. Nothing was sent. ${theOther !== undefined ? `Of those you asked about ${say([theOther], '')} is left: tell that one now.` : `Ask in one short question which of the others it is for${picked.left.length ? `: ${say(picked.left, ' or ')}` : ''}.`}`)
       }
-      if (!input.isById && !isOffered && !input.isSure && theOther === undefined && !isToAll(reader.agents(), { heard, earlier, to: goesTo, isAll, who: input.who, before, past: said.turn.talk?.map((one) => one.heard).join(' ') })) {
-        return no(`"${heard}" does not say that all of them should have it, nor which one. Nothing was sent. Ask which one they mean.`)
+      const whom = input.isById || isOffered || input.isSure || theOther !== undefined || isToAll(reader.agents(), {
+        heard, earlier, to: goesTo, isAll, who: input.who, before, talk: said.turn.talk, sent: said.turn.sent.flatMap(({ agent, ok, unknown }) => (ok || unknown ? agent : [])),
+        also: said.turn.sent.flatMap(({ agent, ok, unknown, text }) => ((ok || unknown) && text && plain(text.split('\n\n')[0]!) === plain(input.message) ? agent : [])),
+      })
+      if (Array.isArray(whom) && whom.length) return no(`"${heard}" is for ${whom.map((id) => names.get(id) ?? id).join(' and ')}, whom you two just spoke of, and for nobody else. Nothing was sent. Tell those, and no other.`)
+      // Of those that run not two are left: then it is which one.
+      if (Array.isArray(whom) || (whom === 'ask' && to.length === 1)) return no(`"${heard}" does not say that all of them should have it, nor which one. Nothing was sent. Ask which one they mean.`)
+      // "Nobody touches the map" had gone to the one that draws maps, and to nobody else.
+      if (whom === true && !input.isById && !isOffered && !input.isSure && !earlier && !isAll && to.length < running.length - leftOut(running, heard).length && !hadAll.has(said.turn) && saysAllDo(reader.agents(), heard)) {
+        hadAll.add(said.turn)
+        return no(`"${heard}" may give it to all of your agents, not to ${goesTo.map((id) => names.get(id) ?? id).join(' and ')} alone. Nothing was sent yet. Call tell once more, with "everyone". If they do mean only that one, call this one again as it was.`)
       }
       // "But not before Monday" stood in the question and is not in the order: it is read back with that.
       if (!isOffered && !input.isSure && forgetsLimit(said.turn, input.message, undefined, to.map((agent) => agent.id))) return no(NOT_ASKED)
@@ -1039,7 +1050,8 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       if (isEnding && to.length === 1) {
         return no(`"${message}" ends a whole project. Nothing was sent: ${said.turn.onEnding?.({ agent: to[0]!.id, words: message }) === false ? AGAIN : 'they are asked first.'}`)
       }
-      if (isEnding) {
+      // "Them", with nobody just spoken of, had once reached eight agents (2026-12-29).
+      if (isEnding || whom === 'ask') {
         said.turn.onCrowd?.({ agents: ids, message, words: aloud })
         return no(`That is for ${to.length} agents. Nothing was sent: they are asked first whether all of them should have it.`)
       }
