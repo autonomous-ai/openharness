@@ -216,7 +216,7 @@ and what an agent did itself, asks or waits for stays. That one stops or does ot
   else behind it, or the judge is not sure or gave no verdict, or it was heard badly, late or from afar: "Stop Shop?" Said to somebody in the room: silence.
   What they choose in its place ("No, the other one.") goes by the same borders, and only where it can be undone, for which the judge has the question beside
   it; else they are asked. (`howToStop` in `talk/byCode.ts`)
-  "Stop.", "No, stop that.", "Dừng lại." take back what went too, however soon they come behind the order, where it is the last that they said; further from it they are to what Chief says
+  "Stop.", "No, stop that.", "Stop, don't do that.", "Dừng lại." take back what went too, however soon they come behind the order, where it is the last that they said; further from it they are to what Chief says
   (`stopsThat` in `change.ts`). The judge takes a bare "Stop." for the room's. So with nobody else heard lately, and within ten seconds of the order, that agent is told to stop without it, and with others
   about they are asked: "Stop Shop?" There they are asked by a stop in any words ("Leave it.", "Dừng lại đi, đủ rồi."), and what else is said there right behind
   an order ("Thôi, để mai làm.", "Do it again.") goes by the judge, whatever else speaks for Chief: the room's where it says so, and asked first where it is not sure.
