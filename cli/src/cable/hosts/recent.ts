@@ -171,8 +171,8 @@ function openStore(provider: ExternalProvider, folders: Folders, deps: RecentDep
     if (root?.id) for (const one of all) if (wanted.size < FOLDERS_MOST && !wanted.has(one.folder)) wanted.set(one.folder, one)
     for (const [folder, stop] of watches) if (!wanted.has(folder)) { stop(); watches.delete(folder) }
     for (const { folder, names } of wanted.values()) if (!watches.has(folder)) {
-      // Twice: the end of what is being written may come with no change that is seen here.
-      watches.set(folder, deps.watch([folder], (file) => { if (file === undefined || !names || names.includes(file)) ask(2) }))
+      // After a change twice: the end of what is being written may come with none that is seen here. A look names no file.
+      watches.set(folder, deps.watch([folder], (file) => { if (file === undefined || !names || names.includes(file)) ask(file === undefined ? 1 : 2) }))
     }
   }
 

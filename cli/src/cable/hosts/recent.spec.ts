@@ -247,6 +247,7 @@ describe('which process has one', () => {
     talk('talk-1')
     processes = [pi(7)]
     const recent = await tied(), before = told
+    await scan(recent)
     for (const none of [[], null]) {
       processes = none
       await scan(recent)
@@ -306,6 +307,15 @@ describe('when a list is asked for', () => {
     expect(ofPi()).toBe(4)
     await soon(10 * MINUTE)
     expect([ofPi(), lists.length]).toEqual([4, 8])
+  })
+
+  it('a look that names no change is one list', async () => {
+    talk('talk-1')
+    await open()
+    await soon(MINUTE)
+    await change(piFolder('/work/garden'))
+    await soon(5 * MINUTE)
+    expect(ofPi()).toBe(2)
   })
 
   it('a store\'s own files alone say that it changed', async () => {
