@@ -82,11 +82,27 @@ function day(t: string, zone: string): string {
 const isOwnWay = ({ call, how, words }: Decision): boolean => call === null && (how === 'said' || how === 'typed') && !!words?.trim()
 /** They gave an agent a password or a key that it asked for. */
 const isGiven = ({ question, options, words, reason }: Decision): boolean => [words, reason].some((said) => said && !options.includes(said) && isHandedOver(question, said))
-/** What the person had answered when [asked] was opened, with one of its options or in a way of their own, the oldest first. */
+/** Text without what does not tell two of them apart. */
+export const flat = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+/** What Chief opened was answered within seconds or some minutes of what they typed: of 31 calls 264 s at most, and one at 20 minutes (2027-01-01). "Yes" of another day is another call. */
+const SAME_MS = 30 * 60_000
+/** Their words of a call, as far as they tell it from another. Kept, as it is asked at each question. */
+const spoke = new WeakMap<Decision, string>(), wordsOf = (words = ''): string => flat(words).slice(0, 200)
+const spokeOf = (d: Decision): string => { const its = spoke.get(d) ?? wordsOf(d.words); spoke.set(d, its); return its }
+/** Whether [own], a decision of Chief's, is the call that [its] typed words made: of the same agent, and to the same message, or in the same words at that time. An agent writes on while they answer: of 31
+ *  only 6 stood on the message right before the answer, and the words found 31 of 33. */
+export function isSameCall(own: Decision, its: { agent: string; message: number; words?: string; at: number }): boolean {
+  const isSaid = spokeOf(own) !== '' && spokeOf(own) === wordsOf(its.words) && Math.abs(answeredAt(own) - its.at) <= SAME_MS
+  return [own, ...own.also ?? []].some(({ agent, message }) => agent === its.agent && (isSaid || (message > 0 && message === its.message)))
+}
+/** What the person had answered when [asked] was opened, with one of its options or in a way of their own, the oldest first. What Chief opened itself and had read out of their typing too (past.ts) is one call: its own. */
 export function known(asked: Pick<Decision, 't'>, all: readonly Decision[]): Decision[] {
   const isOption = (d: Decision): boolean => d.how !== 'later' && d.how !== 'moved_on' && d.how !== 'auto' && Number.isInteger(d.call) && d.options[d.call!] !== undefined
   const opened = Date.parse(asked.t), isTheirs = (d: Decision): boolean => d.options.length > 1 && d.options.length <= MOST_OPTIONS && (isOption(d) || isOwnWay(d)) && !isGiven(d)
-  return all.filter(isTheirs).map((d) => ({ d, at: answeredAt(d) })).filter(({ at }) => at < opened).sort((a, b) => a.at - b.at || (a.d.id < b.d.id ? -1 : 1)).map(({ d }) => d)
+  const past = all.filter(isTheirs).map((d) => ({ d, at: answeredAt(d) })).filter(({ at }) => at < opened).sort((a, b) => a.at - b.at || (a.d.id < b.d.id ? -1 : 1)).map(({ d }) => d)
+  const own = new Map<string, Decision[]>()
+  for (const d of past) if (!d.imported) for (const { agent } of [d, ...d.also ?? []]) { const its = own.get(agent); if (its) its.push(d); else own.set(agent, [d]) }
+  return past.filter((d) => !d.imported || !(d.message > 0) || !own.get(d.agent)?.some((one) => isSameCall(one, { agent: d.agent, message: d.message, words: d.words, at: answeredAt(d) })))
 }
 
 function terms({ question, options, facts, t }: Asked, zone: string): Set<string> {

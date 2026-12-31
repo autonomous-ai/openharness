@@ -87,7 +87,8 @@ their computers                     the computer that thinks                    
 old sessions, Claude Code and  ->   read into decisions   ->  decisions.jsonl  -- by their sign-in -->  train, hold against recalling
 Codex, newest first                 (Qwen4, one word                ^                                          |
                                     at a time)                       |                                          v
-what they answer each day  --------------------------------------> guessed before they answer  <-- one letter -- their own model
+what Chief brings them     --------------------------------------> guessed before they answer  <-- one letter -- their own model
+what they type each day    ->   read minutes later, the same way ->  decisions.jsonl
 ```
 
 1. **Collect** (`decide/collect.ts`, on each computer of theirs). Every session of Claude Code and Codex that lies on it, in Harness or from before,
@@ -108,10 +109,14 @@ what they answer each day  --------------------------------------> guessed befor
    it had 57, so what is held against the unsure ones says little.
    Where more of what they answered makes a decision than before (`LOOK` in `read.ts`), all of it is looked at once more, and what is there stays.
 3. **When.** It begins with Chief, by itself, the newest first over all their computers (`decide/past.ts`), and ends when each has
-   said that there is nothing older. It begins where Chief's own record of them does, as it saw what they decided since. Claude Code deletes a session after
+   said that there is nothing older. It begins where Chief's own record of them does. Claude Code deletes a session after
    30 days, so of somebody new there is a month of it, and all of Codex. Four at once while nobody talks and the model is as quick as ever, none while it is
    slow. A restart goes on where it was, and so does another computer that takes the thinking over. A computer that is off, or that has no page to give, is waited for, a week at most, and
    holds up none of the others.
+   And Chief goes on: what they type to an agent is read the same way five minutes later, out of Chief's own record of every agent on every computer. Most of what they decide
+   there it never opens, as they had answered before a look was through: 106 of 115 such answers of one person in two and a half days (2027-01-01). What it opened itself, or gave
+   the agent for them, is passed over, and one that came both ways is one call, its own (`known`): of the same agent, and to the same message or in the same words within half an hour.
+   One round takes 21 ms beside a record of 40,000 messages, and nothing runs while nobody types. Whoever had Chief before has the days since then read at the first start.
 4. **Train** (`decide/trainer.ts` says when, `training/` does it). From every decision there is: none is too old, or one too many. First with 300, or with
    100 where there are no more to be had; again by day each time there are half as many more than Chief knew then, however many that is; and every night, at
    three, with 20 new ones or more. The newest two fifths of those that they made without having heard Chief's pick judge it, a thousand at most, and all
@@ -216,8 +221,8 @@ ours: they have the pick by past calls, made by their own model.
 | Record | Made | Size | Removed |
 |---|---|---|---|
 | `settings.jsonl`: a line `mode` each time it is changed; the newest stands, on every computer of theirs | as they change it | 60 bytes | kept |
-| `decisions.jsonl`: with those that were read out of old sessions, `imported`, all there are | once | 1.5 KB each | with the rest of it |
-| `past.json`: how far back each computer is read, and how many answers were | as it goes | 1 KB | kept: it says that it is done |
+| `decisions.jsonl`: with those that were read out of old sessions and out of what they type, `imported`, all there are; of the latter `message` is the agent's that they answered | once, and then some minutes after each | 1.5 KB each | with the rest of it |
+| `past.json`: how far back each computer is read, and how many answers were; of what they type since, from when on it is read (`from`) and the number of the last message to each agent that is done (`typed`), no word of theirs | as it goes | 1 KB, and 50 bytes an agent | kept: it says that it is done. The mark of an agent that is gone as the next is written, once every computer is within reach |
 | in the backend's database, `User.decideServer`: the name of the GPU server that has their model | as it takes their first calls | 10 bytes | with the account; replaced where that server is gone |
 | in the backend's Redis, `chief-decide:owed:<server>`: whom that GPU server has still to forget, by the digest of their account | as somebody is forgotten while it is away | 32 bytes each | as it next asks for work; after 30 days, when it has forgotten them by itself |
 | in the backend's Redis: when each GPU server was last heard of and its room; the words that a signature used; which piece of work was taken | each time it asks for work, every 25 s | 60 bytes | after a day; after two minutes; after one |

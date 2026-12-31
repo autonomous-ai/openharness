@@ -2,7 +2,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Decision, PastAnswer, Step, Trace } from '../types.js'
+import type { ChiefAgent, Decision, PastAnswer, Step, Trace } from '../types.js'
+import { FakeReader } from '../brain/testing/fakes.js'
 import { LookFailed, type LookAccess } from '../brain/reason.js'
 import { AT_ONCE, openPast, PAGE, type Past } from './past.js'
 import { LOOK, PASS, pastId, type None } from './read.js'
@@ -20,6 +21,8 @@ let pace: 'usual' | 'slow' | 'silent' | undefined, forgot: { w: string } | undef
 /** What the reading gives for each, what is under way, and how many at once at most. */
 let reads: (answer: PastAnswer) => Decision | None | Error, seen: number[], under: Array<{ n: number; go(): void }>, most: number, isHeld: boolean
 let past: Past | undefined
+/** The agents as Listen has them, and what was typed to them since. */
+let live: FakeReader, clock: number, answers: PastAnswer[]
 const decided = (answer: PastAnswer): Decision => ({ id: pastId(answer), t: answer.at, called: answer.at, kind: 'design', agent: answer.agent, machine: answer.machine, message: 0, question: 'Which way?', options: ['One', 'Two'], facts: [], spoken: '', pick: -1, why: '', by: 'm', call: 0, words: answer.words, how: 'typed', imported: true })
 const numberOf = ({ agent }: Pick<PastAnswer, 'agent'>): number => Number(agent.slice(1))
 
@@ -27,14 +30,16 @@ beforeEach(() => {
   folder = mkdtempSync(join(tmpdir(), 'chief-past-'))
   shelf = numbers(40, 1).map((n) => typed(n)); isOff = new Set(); neverGives = new Set(); asked = []; kept = []; own = []; tookBack = []; logs = []; steps = []; told = 0; pace = 'usual'; forgot = undefined
   reads = decided; seen = []; under = []; most = 0; isHeld = false; past = undefined
+  clock = Date.parse(at(60)); live = new FakeReader(() => clock); answers = []
 })
 afterEach(async () => { await past?.close(); rmSync(folder, { recursive: true, force: true }) })
 
-function open(more: { againMs?: number; soonMs?: number } = {}): void {
+function open(more: { againMs?: number; soonMs?: number; afterMs?: number; now?: () => number } = {}): void {
   past = openPast({
     book: { folder, get forgot() { return forgot as never } }, access: {} as LookAccess, log: (line) => logs.push(line), trace: ((step) => { steps.push(step); return 's' }) as Trace, pace: () => pace, told: () => { told++ },
     decisions: { all: () => own, past: () => kept, bringIn: (d) => { kept.push(d) }, takeBack: (id) => { tookBack.push(id); kept = kept.filter((d) => d.id !== id) } },
     reader: {
+      agents: () => live.agents(), read: (id, options) => live.read(id, options), follow: (told) => live.follow(told),
       machines: () => ['desk', 'laptop'].map((id) => ({ id, name: id, reachable: !isOff.has(id) })),
       past: async (machine, { before, limit }) => {
         asked.push({ machine, ...(before && { before }) })
@@ -45,7 +50,7 @@ function open(more: { againMs?: number; soonMs?: number } = {}): void {
       },
     },
     read: async (answer, _access, signal) => {
-      seen.push(numberOf(answer))
+      seen.push(numberOf(answer)); answers.push(answer)
       if (isHeld) await new Promise<void>((go) => { const one = { n: numberOf(answer), go: () => { under = under.filter((other) => other !== one); go() } }; under.push(one); most = Math.max(most, under.length); signal.addEventListener('abort', one.go) })
       if (signal.aborted) throw new LookFailed('cancelled')
       const found = reads(answer)
@@ -196,7 +201,7 @@ describe('Chief looks back', () => {
   it('and one that only reads yet is waited for, so that the newest of all come first', async () => {
     neverGives.add('laptop')
     open()
-    await vi.waitFor(() => { expect(asked.some(({ machine }) => machine === 'laptop')).toBe(true) })
+    await vi.waitFor(() => { expect(asked.some(({ machine }) => machine === 'laptop')).toBe(true) }, { interval: 1 })
     neverGives.clear()
     await isDone()
     expect(seen).toEqual(numbers(40, 1))
@@ -298,4 +303,262 @@ it('stops at once', async () => {
   await vi.waitFor(() => { expect(under).toHaveLength(AT_ONCE) })
   await past!.close()
   expect([kept, logs, seen.length]).toEqual([[], [], AT_ONCE])
+})
+
+describe('and goes on, with what they type to their agents', () => {
+  const MIN = 60_000, HOUR = 60 * MIN, real = setTimeout
+  /** Nothing is on the shelves, and the look back is through. */
+  beforeEach(() => {
+    vi.useFakeTimers({ now: clock, toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    shelf = []
+    clock = Date.now()
+    writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: LOOK, began: new Date(clock).toISOString(), looked: 40, machines: { desk: 'all', laptop: 'all' }, isAll: true }))
+    // An agent's name is no number here.
+    reads = decided
+  })
+  afterEach(() => { vi.useRealTimers() })
+  /** It lets others in between two answers. */
+  const lets = async (): Promise<void> => { for (let n = 0; n < 60; n++) await new Promise((go) => { setImmediate(go) }) }
+  const pass = async (ms: number): Promise<void> => { for (const end = clock + ms; clock < end;) { clock = Math.min(end, clock + 10_000); await vi.advanceTimersByTimeAsync(10_000); await lets() } }
+  const starts = async (): Promise<void> => { open({ now: () => clock, againMs: 10 * MIN, soonMs: 10_000 }); await pass(10_000) }
+  const again = async (): Promise<void> => { await past!.close(); await starts() }
+  const says = (agent: ChiefAgent, text = 'Part 7 is ready. One way or two?') => live.write(agent, 'agent', text)
+  /** Each a second after what was before it: an answer is known by when it was typed. */
+  const types = (agent: ChiefAgent, text: string) => { clock += 1_000; return live.write(agent, 'person', text) }
+  const words = (): string[] => answers.map((one) => one.words)
+  const file = () => JSON.parse(readFileSync(join(folder, 'past.json'), 'utf8')) as { typed?: Record<string, number>; from?: string }
+
+  it('an answer that nobody opened is kept, with its message\'s number and what they had begun it with, and not before five minutes', async () => {
+    const site = live.add('Site', { folder: '/work/garden' })
+    await starts()
+    types(site, 'Draw the gate.')
+    const asks = says(site)
+    types(site, 'One, please.')
+    await pass(4 * MIN)
+    expect(seen).toEqual([])
+    await pass(2 * MIN)
+    // The first had nothing of an agent's before it.
+    expect(answers).toEqual([{ agent: site.id, machine: site.machine, project: 'garden', at: expect.any(String), said: asks.text, began: 'Draw the gate.', words: 'One, please.' }])
+    expect(kept).toMatchObject([{ agent: site.id, message: asks.n, call: 0, id: pastId(answers[0]!) }])
+    expect(logs).toEqual(['[chief] past: 1 answers of today looked at, 1 kept'])
+    expect([told, past!.isOver()]).toEqual([1, true])
+  })
+  it('also of who types all day long, and none twice', async () => {
+    const site = live.add('Site')
+    await starts()
+    for (let n = 0; n < 30; n++) { says(site, `Part ${n} is ready. One way or two?`); types(site, `One for ${n}.`); await pass(MIN) }
+    expect(words().length).toBeGreaterThan(20)
+    await pass(10 * MIN)
+    expect(words()).toEqual(Array.from({ length: 30 }, (_, n) => `One for ${n}.`))
+  })
+  it('two in a row to one message are both read, and the second has the first before it', async () => {
+    const site = live.add('Site')
+    await starts()
+    const asks = says(site)
+    types(site, 'One.'); types(site, 'And in blue.')
+    await pass(6 * MIN)
+    expect(answers.map((one) => [one.words, one.began])).toEqual([['One.', ''], ['And in blue.', 'One.']])
+    expect(kept.map(({ message }) => message)).toEqual([asks.n, asks.n])
+  })
+  it('the same word to two agents in one minute is two answers', async () => {
+    const [site, docs] = [live.add('Site'), live.add('Docs')]
+    await starts()
+    for (const agent of [site, docs]) { says(agent); types(agent, 'Yes.') }
+    await pass(6 * MIN)
+    expect(answers.map((one) => one.agent).sort()).toEqual([docs.id, site.id].sort())
+  })
+  it.each<[string, Partial<Decision>]>([['typed', { how: 'typed', call: 0 }], ['said', { how: 'said', call: 0 }], ['taken by Auto', { how: 'auto', call: 0 }], ['still open', { how: undefined, call: undefined }], ['put off', { how: 'later', call: undefined }]])('none to a message that Chief had opened itself: %s', async (_, is) => {
+    const site = live.add('Site'), docs = live.add('Docs')
+    await starts()
+    const one = says(site), other = says(docs)
+    own = [{ ...decided(typed(1)), id: 'd1-aaa', imported: undefined, agent: site.id, message: one.n, also: [{ agent: docs.id, message: other.n }], ...is } as unknown as Decision]
+    types(site, 'One, please.'); types(docs, 'Two, please.')
+    await pass(6 * MIN)
+    expect(seen).toEqual([])
+    // What it left behind is nobody's.
+    own = [{ ...own[0]!, how: 'moved_on', call: undefined }]
+    says(site); own[0]!.message = site.last
+    types(site, 'Two then.')
+    await pass(6 * MIN)
+    expect(words()).toEqual(['Two then.'])
+  })
+  it('but one that they answered in words of which nobody knows which option they are is read like any other', async () => {
+    const site = live.add('Site')
+    await starts()
+    const one = says(site), answer = types(site, 'Neither, leave it out.')
+    own = [{ ...decided(typed(1)), id: 'd1-aaa', imported: undefined, agent: site.id, message: one.n, how: 'typed', call: undefined, words: 'Neither, leave it out.', called: answer.at } as unknown as Decision]
+    await pass(6 * MIN)
+    expect(words()).toEqual(['Neither, leave it out.'])
+    // Where it is known that it was none of them, that is an answer.
+    const next = says(site, 'And the gate? One way or two?')
+    own = [{ ...own[0]!, message: next.n, call: null, words: 'no gate' } as Decision]
+    types(site, 'No gate at all.')
+    await pass(6 * MIN)
+    expect(words()).toHaveLength(1)
+  })
+  it('nor what Chief gave the agent for them, nor the same words again that a decision of Chief\'s has', async () => {
+    const site = live.add('Site')
+    await starts()
+    says(site)
+    types(site, 'One\n\nThat is my answer to "One way or two?" What I said aloud to Chief: "One."')
+    types(site, 'Make it blue.\n\nThis is for you, Site. I said it aloud to Chief.')
+    says(site, 'Which one?')
+    const last = types(site, 'Two, please!')
+    own = [{ ...decided(typed(1)), id: 'd1-aaa', imported: undefined, agent: site.id, message: 1, how: 'said', call: 1, words: 'two please', called: last.at } as unknown as Decision]
+    await pass(6 * MIN)
+    expect(seen).toEqual([])
+  })
+  it('nor what an agent or a program wrote, a command, a paste, or a password that was asked for', async () => {
+    const site = live.add('Site')
+    await starts()
+    says(site)
+    live.write(site, 'other', 'One.')
+    for (const text of ['/compact', '<task-notification>One.</task-notification>', '[m1234567 from Lead · Claude Code · Desk] One.', 'x'.repeat(2_000)]) types(site, text)
+    says(site, 'What is the password?')
+    types(site, 'sunflower')
+    await pass(6 * MIN)
+    expect([seen, kept]).toEqual([[], []])
+    // They are done with all the same.
+    expect(file().typed).toEqual({ [site.id]: live.agent(site.id)!.last })
+  })
+  it('and an agent that is told the same each day has each of them read', async () => {
+    const site = live.add('Site')
+    await starts()
+    const first = says(site)
+    own = [{ ...decided(typed(1)), id: 'd1-aaa', imported: undefined, agent: site.id, message: first.n, how: 'typed', call: 0, words: 'Yes.', called: new Date(clock).toISOString() } as unknown as Decision]
+    clock += 24 * HOUR; vi.setSystemTime(clock)
+    says(site, 'Part 8 is ready. One way or two?'); types(site, 'Yes.')
+    await pass(6 * MIN)
+    expect(words()).toEqual(['Yes.'])
+  })
+  it('no key that stands in it goes to a model', async () => {
+    const site = live.add('Site')
+    await starts()
+    says(site, 'It runs with sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789AbCdEfGh now. One way or two?')
+    types(site, 'One, see https://example.com/a')
+    await pass(6 * MIN)
+    expect(JSON.stringify(answers)).not.toMatch(/AbCdEfGh|example\.com/)
+    expect(answers).toHaveLength(1)
+  })
+  it('goes on after a restart in the middle where it was, and reads none twice', async () => {
+    const site = live.add('Site')
+    await starts()
+    for (let n = 0; n < 12; n++) { says(site, `Part ${n}. One way or two?`); types(site, `One for ${n}.`) }
+    isHeld = true
+    await pass(5 * MIN + 20_000)
+    under[0]!.go(); await pass(10_000); under[0]!.go(); await pass(10_000)
+    await past!.close()
+    const had = kept.length
+    expect(had).toBeGreaterThan(1)
+    isHeld = false; answers = []
+    await starts()
+    await pass(MIN)
+    expect(kept).toHaveLength(12)
+    expect(new Set(kept.map(({ id }) => id)).size).toBe(12)
+    expect(answers).toHaveLength(12 - had)
+  })
+  it('the first start of somebody who has Chief for three days reads these three days, and nothing before them', async () => {
+    const site = live.add('Site')
+    const day = async (word: string): Promise<void> => { says(site, `${word}: one way or two?`); types(site, `One ${word}.`); clock += 24 * HOUR; vi.setSystemTime(clock) }
+    await day('before')
+    // Chief came then.
+    writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: LOOK, began: new Date(clock + HOUR).toISOString(), looked: 40, machines: { desk: 'all', laptop: 'all' }, isAll: true }))
+    own = [{ ...decided(typed(1)), id: 'd1-aaa', imported: undefined, agent: 'other', message: 9, t: new Date(clock).toISOString() } as unknown as Decision]
+    for (const word of ['first', 'second', 'third']) await day(word)
+    await starts()
+    expect(words()).toEqual(['One first.', 'One second.', 'One third.'])
+    await again()
+    expect(words()).toHaveLength(3)
+  })
+  it('one that has more than a page of them in that time is read whole', async () => {
+    const site = live.add('Site')
+    for (let n = 0; n < PAGE + 30; n++) { says(site, `Part ${n}. One way or two?`); types(site, `One for ${n}.`) }
+    clock += HOUR; vi.setSystemTime(clock)
+    await starts()
+    await pass(MIN)
+    expect(words()).toHaveLength(PAGE + 30)
+  })
+  it('another computer that takes over begins a day before the newest that was kept, and passes over what is there', async () => {
+    rmSync(join(folder, 'past.json'))
+    const site = live.add('Site')
+    const day = (n: number): void => { says(site, `Part ${n}: one way or two?`); types(site, `One ${n}.`); clock += 20 * HOUR; vi.setSystemTime(clock) }
+    for (const n of [1, 2, 3, 4]) day(n)
+    own = [{ ...decided(typed(1)), id: 'd1-aaa', imported: undefined, agent: 'other', message: 9, t: at(0) } as unknown as Decision]
+    // The other had come to the third.
+    const third = (await live.read(site.id, { by: 'person' }))[2]!
+    kept = [{ ...decided(typed(1)), id: pastId({ agent: site.id, at: third.at }), agent: site.id, message: 5, called: third.at }]
+    await starts()
+    expect(words()).toEqual(['One 2.', 'One 4.'])
+    // And a restart begins no anew: the newest that was kept is its own now.
+    expect(file().from).toBe(new Date(Date.parse(third.at) - 24 * HOUR).toISOString())
+  })
+  it('after they had Chief forget, nothing older', async () => {
+    const site = live.add('Site')
+    says(site); types(site, 'One, before.')
+    clock += HOUR; vi.setSystemTime(clock)
+    forgot = { w: new Date(clock).toISOString() }
+    own = [{ ...decided(typed(1)), id: 'd1-aaa', imported: undefined, agent: 'other', message: 9, t: at(0) } as unknown as Decision]
+    clock += MIN; vi.setSystemTime(clock)
+    says(site); types(site, 'One, after.')
+    clock += HOUR; vi.setSystemTime(clock)
+    await starts()
+    expect(words()).toEqual(['One, after.'])
+  })
+  it('none while the model is slow, and it is asked again where it gives no answer', async () => {
+    const site = live.add('Site')
+    await starts()
+    pace = 'slow'
+    says(site); types(site, 'One.')
+    await pass(20 * MIN)
+    expect(seen).toEqual([])
+    let fails = 1
+    reads = (answer) => (fails-- > 0 ? new LookFailed('unreachable') : decided(answer))
+    pace = 'usual'
+    // It looks whether the model still is by the real clock.
+    await new Promise((done) => real(done, 30))
+    await pass(MIN)
+    expect([seen.length, kept.length]).toEqual([1, 0])
+    await pass(11 * MIN)
+    expect([seen.length, kept.length]).toEqual([2, 1])
+  })
+  it('never beside the look back: it waits until that is through', async () => {
+    rmSync(join(folder, 'past.json'))
+    shelf = numbers(6, 1).map((n) => typed(n))
+    isHeld = true
+    const site = live.add('Site')
+    await starts()
+    says(site); types(site, 'One, now.')
+    await pass(20 * MIN)
+    expect(words()).not.toContain('One, now.')
+    isHeld = false
+    for (const one of [...under]) one.go()
+    await pass(MIN)
+    expect(words().at(-1)).toBe('One, now.')
+  })
+  it('nothing runs while nobody types', async () => {
+    const site = live.add('Site')
+    await starts()
+    says(site)
+    live.write(site, 'other', 'One.')
+    await pass(MIN)
+    expect(vi.getTimerCount()).toBe(0)
+    types(site, 'One.'); types(site, 'Or two.')
+    expect(vi.getTimerCount()).toBe(1)
+    await pass(6 * MIN)
+    expect([words().length, vi.getTimerCount()]).toEqual([2, 0])
+  })
+  it('an agent that is gone leaves no mark, once every computer can say so', async () => {
+    const [site, docs] = [live.add('Site'), live.add('Docs')]
+    await starts()
+    for (const agent of [site, docs]) { says(agent); types(agent, 'One.') }
+    await pass(6 * MIN)
+    expect(Object.keys(file().typed!).sort()).toEqual([docs.id, site.id].sort())
+    vi.spyOn(live, 'agents').mockImplementation(() => [live.agent(site.id)!])
+    isOff.add('laptop')
+    says(site); types(site, 'Two.'); await pass(6 * MIN)
+    expect(Object.keys(file().typed!)).toHaveLength(2)
+    isOff.clear()
+    says(site); types(site, 'Three.'); await pass(6 * MIN)
+    expect(Object.keys(file().typed!)).toEqual([site.id])
+  })
 })

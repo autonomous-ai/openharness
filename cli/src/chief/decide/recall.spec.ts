@@ -50,6 +50,26 @@ describe('the past calls beside a question', () => {
     expect(known(last, [...all, { ...last, call: 0, how: 'said', called: last.t }])).toEqual(past)
   })
 
+  it('are one where Chief opened what was read out of their typing too, whichever came first: its own', () => {
+    const its: Decision = { ...known(last, all)[0]!, imported: undefined, agent: 'a1', message: 7 }, read: Decision = { ...its, id: 'p2-0123456789', imported: true }
+    const ids = (...some: Decision[]): string[] => known(last, some).map(({ id }) => id)
+    expect(ids(read, its)).toEqual([its.id])
+    expect(ids(its, { ...read, called: new Date(Date.parse(its.called ?? its.t) - 60_000).toISOString() })).toEqual([its.id])
+    expect(ids({ ...its, agent: 'a2', message: 3, also: [{ agent: 'a1', message: 7 }] } as Decision, read)).toEqual([its.id])
+    // Of another message, or one from an old session, which has no number.
+    expect(ids(its, { ...read, message: 8, words: 'another' })).toHaveLength(2)
+    expect(ids({ ...its, message: 0 }, { ...read, message: 0 })).toHaveLength(2)
+    // The agent had written on: by the words, where both are of one half hour.
+    const later = (minutes: number, more: Partial<Decision> = {}): Decision => ({ ...read, message: 5, words: 'YES, please!', called: new Date(Date.parse(its.called ?? its.t) - minutes * 60_000).toISOString(), ...more }), said = { ...its, words: 'Yes, please.' }
+    expect(ids(said, later(5))).toEqual([its.id])
+    expect(ids(said, later(29))).toEqual([its.id])
+    expect(ids(said, later(24 * 60))).toHaveLength(2)
+    expect(ids(said, later(5, { agent: 'a3' }))).toHaveLength(2)
+    expect(ids(said, later(5, { words: 'No.' }))).toHaveLength(2)
+    expect(ids({ ...said, words: undefined }, later(5, { words: '!' }))).toHaveLength(2)
+    // One that they did not answer takes no other's place.
+    expect(ids({ ...its, how: 'moved_on', call: undefined }, read)).toEqual([read.id])
+  })
   it('are those as well that they answered in a way of their own, once it is known that it was none of the options', () => {
     const its = { ...known(last, all)[0]!, call: null, words: 'neither, sell it' }
     for (const how of ['said', 'typed'] as const) expect(known(last, [{ ...its, how }])).toHaveLength(1)
