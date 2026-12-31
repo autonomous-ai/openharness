@@ -87,7 +87,7 @@ export function askShell(
     child.stdout?.on('data', (chunk: Buffer) => {
       bytes += chunk.length
       if (bytes > maxBytes) { cut('limit'); return }
-      if (!settled) chunks.push(chunk)
+      chunks.push(chunk)
       early()
     })
     child.once('exit', (code) => { exitedWell = code === 0; early() })
