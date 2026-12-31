@@ -7,7 +7,7 @@ import type { ChiefMessage, Decision, Devices, Log, NewSince, Reader, Trace } fr
 import type { Brief, Exchange, Stands } from '../brief.js'
 import type { Theirs } from '../toldChief.js'
 import type { Decisions } from '../decisions.js'
-import { LOOKS, looksNoMore, type Again, type Delivery, type Turn } from '../deliver.js'
+import { isRefusedOut, LOOKS, looksNoMore, type Again, type Delivery, type Turn } from '../deliver.js'
 import type { Feelings } from '../feeling.js'
 import type { Tongue } from '../heard.js'
 import type { Notes } from '../notes.js'
@@ -60,9 +60,12 @@ export const inSay = (tongue: Tongue): string => `in ${tongue === 'vi' ? 'Vietna
 /** What it writes begins with what they hear, or with a tool. Its thoughts are stopped, and it is told [what] to write instead. */
 export const heardFirst = (tongue: Tongue, told?: Begins['told'], what = 'call a tool if they decided or gave an order, else answer'): Begins =>
   ({ strays, else: `They hear none of that, and they are waiting. No more thoughts: ${what} ${inSay(tongue)}`, told })
-/** Nor does it look on after its last look: that is refused, and it began the next, for twelve seconds of nothing (2026-12-30). */
-export const looksNoFurther = (turn: Turn, tongue: Tongue): Begins['vain'] => (tool) => (looksNoMore(turn) && LOOKS.some((look) => look === tool)
-  ? `They hear none of that, and they are waiting. Nothing more can be looked up: answer with what you have, in one sentence. If you did not find it, say so and ask which one they mean, ${inSay(tongue)}` : undefined)
+/** Nor does it go on with what is refused by now. It began one look after the other, for twelve seconds of nothing (2026-12-30), and tried the same order a thousand times (2026-12-31). */
+export const goesNoFurther = (turn: Turn, tongue: Tongue): Begins['vain'] => (tool) => {
+  const what = isRefusedOut(turn) ? 'Nothing was sent, and nothing will be now: ask them one short question,' : looksNoMore(turn) && LOOKS.some((look) => look === tool)
+    ? 'Nothing more can be looked up: answer with what you have, in one sentence. If you did not find it, say so and ask which one they mean,' : undefined
+  return what && `They hear none of that, and they are waiting. ${what} ${inSay(tongue)}`
+}
 /** An option no longer than this is said back as it is. */
 export const BACK_LETTERS = 60
 /** Whether a decision still waits is asked of a model where something was written since, and for no longer than this. */

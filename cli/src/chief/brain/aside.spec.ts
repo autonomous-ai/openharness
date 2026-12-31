@@ -16,7 +16,7 @@ import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 const THOUGHTS = 'The gate note is waiting for a decision. The person said that they would rather not do it by themselves. That could be a no to it, or a wish that somebody else does it. I should think about which of the tools fits. '.repeat(4)
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, van: ChiefAgent, note: Decision
 /** What the model writes, one after the other; a function for what it does first. */
-let writes: Array<string | { looks: string[] } | (() => Promise<string>)>
+let writes: Array<string | { looks: string[]; /** What each of these calls does, where it is no look. */ does?: () => Promise<unknown> } | (() => Promise<string>)>
 let given: string[], steps: Step[], voices: number
 
 /** As the real one does: what strays is stopped, it is told what to write, and a second time nothing comes of it. */
@@ -27,9 +27,15 @@ const session: Session = {
     for (let tries = 0; ; tries++) {
       const next = writes.shift() ?? '<say></say>'
       if (typeof next === 'object') {
-        const no = next.looks.map((tool) => { const vain = begins?.vain?.(tool); if (vain === undefined) (talk.turn()!.looks ??= []).push(`${tool} ${talk.turn()!.looks!.length}`); return vain }).find((one) => one !== undefined)
+        let no: string | undefined
+        for (const tool of next.looks) {
+          no = begins?.vain?.(tool)
+          if (no !== undefined) break
+          if (next.does) await next.does()
+          else (talk.turn()!.looks ??= []).push(`${tool} ${talk.turn()!.looks!.length}`)
+        }
         if (no === undefined) { tries--; continue }
-        begins!.told?.('looks')
+        begins!.told?.('vain')
         given.push(no)
         continue
       }
@@ -91,10 +97,21 @@ it('is told to answer as it goes on looking after its second look, and may still
   expect((await say('when do they come to the back door on Friday')).join(' ')).toMatch(/Do you mean the painters\?/)
   expect(given).toHaveLength(2)
   expect(given[1]).toBe('They hear none of that, and they are waiting. Nothing more can be looked up: answer with what you have, in one sentence. If you did not find it, say so and ask which one they mean, in English, as <say>[feeling] …</say>.')
-  expect(steps.find((one) => one.prompt === 'talk' && one.runs)!.code).toContain('it went on looking after its last look: it was stopped, and told to answer')
+  expect(steps.find((one) => one.prompt === 'talk' && one.runs)!.code).toContain('it went on with a tool that was of no more use: it was stopped, and told to answer')
   writes = [{ looks: ['search', 'read_agent', 'decide'] }, '<say>[calm] They come at nine.</say>']
   expect((await say('and what if they come by the garden')).join(' ')).toMatch(/They come at nine\./)
   expect(given).toHaveLength(3)
+})
+
+// Refused four times it was told to call no tool, and it called the same one a thousand times more, for 25 seconds (chiefOrders.e2e.ts, 2026-12-31).
+it.each(['tell', 'decide', 'search'])('is told to ask as it goes on after four refusals, with whatever tool: %s', async (tool) => {
+  let tried = 0
+  const does = async (): Promise<void> => { tried++; expect(await delivery.tell(talk.turn(), { agents: ['Shelf'], message: 'Paint the shed.', words: 'the wide one' })).toMatchObject({ ok: false }) }
+  writes = [{ looks: ['tell', 'tell', 'tell', 'tell', tool, tool, tool], does }, '<say>[curious] What shall I tell Shelf?</say>']
+  expect((await say('tell Shelf to take the wide one')).join(' ')).toMatch(/What shall I tell Shelf\?/)
+  expect([tried, given.length, devices.sends]).toEqual([4, 2, []])
+  expect(given[1]).toBe('They hear none of that, and they are waiting. Nothing was sent, and nothing will be now: ask them one short question, in English, as <say>[feeling] …</say>.')
+  expect(steps.find((one) => one.prompt === 'talk' && one.runs)!.code).toContain('it went on with a tool that was of no more use: it was stopped, and told to answer')
 })
 
 it('still does what they want of it', async () => {

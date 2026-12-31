@@ -29,7 +29,7 @@ import { ORDER_WAIT_MS } from '../orders.js'
 import { undoneIn, undoneSaid } from '../undone.js'
 import { loudness } from '../volume.js'
 import type { Unheard } from './early.js'
-import { BACK_LETTERS, heardFirst, inSay, looksNoFurther, STILL_MS, type Talking, type Answering } from './talking.js'
+import { BACK_LETTERS, heardFirst, goesNoFurther, inSay, STILL_MS, type Talking, type Answering } from './talking.js'
 
 /** Past the devices' own bound on a delivery: an agent that is slow to take it is waited for. */
 const DELIVERY_MS = 130_000
@@ -320,8 +320,8 @@ export function openByModel(talk: Talking): ByModel {
     const ask = async (words: string, timeoutMs = DELIVERY_MS): Promise<{ text: string; claimed: boolean; isDone?: boolean; isOfTelling?: boolean; isReminder?: boolean; isMarked: boolean; /** Nothing but that it has heard. */ isNoted?: boolean; isLost?: boolean; isUndated?: boolean; mark?: Marked }> => {
       const how = { ...heardFirst(talk.tongue, (why) => {
         turn.isWriting = false
-        code.push(`${why === 'looks' ? 'it went on looking after its last look' : 'it wrote what it thought instead of an answer'}: it was stopped, and told to answer`)
-      }), vain: looksNoFurther(turn, talk.tongue) }
+        code.push(`${why === 'vain' ? 'it went on with a tool that was of no more use' : 'it wrote what it thought instead of an answer'}: it was stopped, and told to answer`)
+      }), vain: goesNoFurther(turn, talk.tongue) }
       const live = show?.(step)
       try {
         const reply = await talk.session.ask(`${withoutTags(words)}\n${codeLine(offerCode)}`, {

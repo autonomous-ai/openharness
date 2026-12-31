@@ -93,7 +93,7 @@ export interface Begins {
    *  and it began the next (the owner's own question, played anew on 2026-12-30). */
   vain?(tool: string): string | undefined
   /** It was stopped, and told so. */
-  told?: (why: 'thoughts' | 'looks') => void
+  told?: (why: 'thoughts' | 'vain') => void
 }
 
 /** A turn as the person may watch it (Step): all the model thought, called and wrote, not its last words alone. */
@@ -401,7 +401,7 @@ export function openSession(options: SessionOptions): Session {
         if (turn) turn.usesTool = true
         const vain = !turn || turn.settled || turn.strays ? undefined : turn.begins?.vain?.(toolName(event.content_block.name))
         if (vain !== undefined) {
-          log(`${name}: it went on looking after it was told to answer, and was stopped after ${Date.now() - turn!.since} ms`)
+          log(`${name}: it went on with a tool that was of no more use, and was stopped after ${Date.now() - turn!.since} ms`)
           Object.assign(turn!, { strays: 'before', vain })
           interrupt(from)
         }
@@ -487,7 +487,7 @@ export function openSession(options: SessionOptions): Session {
       if (strays === 'before' && done.strayed++ === 0 && claude === from) {
         Object.assign(done, { strays: undefined, vain: undefined, said: '', usesTool: false, first: undefined })
         turn = done
-        begins!.told?.(vain === undefined ? 'thoughts' : 'looks')
+        begins!.told?.(vain === undefined ? 'thoughts' : 'vain')
         // What is told may have ended it.
         if (!done.settled) give(from, vain ?? begins!.else)
         else turn = null

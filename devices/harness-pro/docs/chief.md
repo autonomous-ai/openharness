@@ -906,7 +906,8 @@ Chief to devices:
   seconds to take their word: a send that is not over in a quarter of one is told by "I'm passing that on." at once, by "Your message is on its way."
   at the fourth second, and by what came of it, all in one clip. By the tenth, what code
   knows of the agent they ask about, or that nobody has said it and whom it could ask. No look after the eighth, and two at most
-  (`read_agent`, `search`): asked for the token limit it once searched 45 times and never answered. At the twenty-fifth it is
+  (`read_agent`, `search`): asked for the token limit it once searched 45 times and never answered. What it tries to
+  send and is refused four times is over as well: the model is stopped at its next tool, and asks them. At the twenty-fifth second it is
   over: "I can't find that. Which one do you mean?" where it had looked, "I can't think right now." only for a model that gave
   nothing at all. An order still on its way then is told of once it is there.
 - **Who only wants to know something is answered with no tool to choose** (`brain/door.ts`). With tools in its request this model writes what it

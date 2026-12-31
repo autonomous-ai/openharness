@@ -244,6 +244,8 @@ const MOST_LOOKS = 2
 const MOST_REFUSED = 4
 /** The tools that only look something up. */
 export const LOOKS = ['read_agent', 'search', 'look_back'] as const
+/** Nothing that it tries now is sent. */
+export const isRefusedOut = (turn: Turn): boolean => (turn.refusals ?? 0) >= MOST_REFUSED
 /** Nothing more is looked up for this answer. */
 export const looksNoMore = (turn: Turn): boolean => turn.isLate === true || (turn.looks?.length ?? 0) >= MOST_LOOKS
 
@@ -1148,7 +1150,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
   }
   /** Marks a turn whose way out was refused, and ends that after a few times. */
   const marked = async (turn: Turn | undefined, answer: () => Promise<Delivered>): Promise<Delivered> => {
-    if (turn && (turn.refusals ?? 0) >= MOST_REFUSED) return no('Refused too often. Nothing was sent, and nothing will be now: call no tool. Ask them one short question.')
+    if (turn && isRefusedOut(turn)) return no('Refused too often. Nothing was sent, and nothing will be now: call no tool. Ask them one short question.')
     const given = await answer()
     if (!given.ok && turn) { turn.isRefused = true; turn.refusals = (turn.refusals ?? 0) + 1 }
     return given
