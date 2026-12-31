@@ -1469,7 +1469,7 @@ describe('what the person says', () => {
     await tap()
     expect(await say('Có')).toMatchObject({ text: expect.stringMatching(WENT_VI) })
     mind = () => { throw new SessionFailed('missing') }
-    expect(await say('mọi thứ sao rồi')).toMatchObject({ text: 'Không có gì cần quyết. Đang chuẩn bị, chờ mình vài phút nhé.' })
+    expect(await say('mọi thứ sao rồi')).toMatchObject({ text: 'Không có gì cần quyết. Chief đang chuẩn bị, chờ vài phút nhé.' })
   })
 
   it('needs no answer when it was nothing, or only a sound', async () => {
