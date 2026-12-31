@@ -489,6 +489,12 @@ function goesOut(words: string, tongue: Tongue, isWhole = false): string {
 /** Whether they want that told to [who], in their own words. [isWhole]: the words are not theirs, and all of them are said: "the rest as you said it" is
  *  so of nothing that they never said. */
 export const tellSaid = (who: string, words: string, tongue: Tongue, isWhole = false): string => { const what = goesOut(partOf(words, who), tongue, isWhole); return tongue === 'vi' ? `[curious] Nói ${who}: ${what} nhé?` : `[curious] Shall I tell ${who}: ${what}?` }
+/** They do not want it told now. */
+export const notToldSaid = (who: string[], tongue: Tongue): string => { const [last, ...more] = [...who].reverse(), all = [more.reverse().join(', '), last].filter(Boolean); return tongue === 'vi' ? `Chưa nói gì với ${all.join(' và ')}.` : `I won't tell ${all.join(' or ')} yet.` }
+/** They want it told another time, which Chief cannot promise. */
+export const tellNowSaid = (who: string[], tongue: Tongue): string => { const [last, ...more] = [...who].reverse(), all = [more.reverse().join(', '), last].filter(Boolean); return tongue === 'vi' ? `[curious] Nói với ${all.join(' và ')} ngay bây giờ nhé?` : `[curious] Tell ${all.join(' and ')} now?` }
+/** Whether what they said of an option was the answer. */
+export const sendsSaid = (option: string, who: string[], tongue: Tongue): string => { const what = bareOption(option).replace(INSIDE, (first) => first.toLowerCase()), [last, ...more] = [...who].reverse(), all = [more.reverse().join(', '), last].filter(Boolean); return tongue === 'vi' ? `[curious] Gửi ${what} cho ${all.join(' và ')} nhé?` : `[curious] Send ${what} to ${all.join(' and ')}?` }
 /** What the model hands over, as code asks it: always with the name, and with all that goes (offerMark.ts). [asks]: it is a question to that agent. */
 export function offerSaid(who: string, words: string, tongue: Tongue, asks = words.trim().endsWith('?')): string {
   const what = goesOut(partOf(words, who), tongue, true), isOne = sentences(words).length < 2

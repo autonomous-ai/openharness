@@ -40,7 +40,7 @@ import { asksOfWork, asksWhether, openAskedFor, standsSaid } from '../askedFor.j
 import { asksOwn, asksReady, sinceSaid, whetherDone } from '../plain.js'
 import { wantsRead } from '../readOut.js'
 import { besideYes } from '../room.js'
-import { asksRest, backSaid, MOST_LETTERS, asksHalf, awaySaid, anotherSaid, halfHeard, sentences, arrivedSaid, canceledSaid, notSentSaid, offerSaid, sendingSaid, stoppedSaid, toldSaid, neverWentSaid, saysUnsent, type Went, asksThemAgain, asksWhole, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, knowsSaid, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, saysWaits, takesYes, tellSaid, thatOneSaid, viewSaid, waitsSaid, waitsYet, whichSaid, whySaid, hadNoAnswer, saysUnknown } from '../speech.js'
+import { notToldSaid, asksRest, backSaid, MOST_LETTERS, asksHalf, awaySaid, anotherSaid, halfHeard, sentences, arrivedSaid, canceledSaid, notSentSaid, offerSaid, sendingSaid, stoppedSaid, toldSaid, neverWentSaid, saysUnsent, type Went, asksThemAgain, asksWhole, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, knowsSaid, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, saysWaits, takesYes, tellSaid, thatOneSaid, viewSaid, waitsSaid, waitsYet, whichSaid, whySaid, hadNoAnswer, saysUnknown } from '../speech.js'
 import { BYES } from '../../standby.js'
 import { otherThing, thingChosen, twoSaid } from '../otherThing.js'
 import { withChange } from '../withChange.js'
@@ -698,7 +698,17 @@ export function openByCode(talk: Talking): ByCode {
     // Nor does a bare yes or no to the one thing Chief offers: taken for no answer, the same offer was all they got for it, again (2026-12-31).
     const offers = it.own && turn.stands.offer && !turn.second ? questionsIn(turn.before) : '', isBare = offers !== '' && takesYes(offers) && (isYesOrNo(turn.heard) || /^(?:thôi|khỏi)(?: (?:khỏi|đi|nhé|nha))*$/u.test(plain(turn.heard))) && !isShaky(turn.heard, turn.unsure) && !isBareHum(turn.heard) && !/(?:…|\.{2,})\s*$/u.test(turn.heard)
     const plainly: Said | undefined = added ?? (isBare && isYes(turn.heard) ? { is: 0 } : isBare ? { is: 1 } : undefined)
+    const telling = turn.toldNow === undefined && !plainly ? talk.delivery.settled(turn, it.own?.agents ?? [asked!.agent], it.q) : undefined
     const read = plainly ?? await talk.said(turn, it), said = plainly ?? (read && await stated(turn, it.q, read))
+    if (telling && !turn.signal.aborted && said !== 'back') {
+      const how = await telling, to = it.own?.agents ?? [asked!.agent]
+      if (turn.signal.aborted) return true
+      // A no to an offer sends nothing anyway, and a plain no or wait to a question is its answer (deliver.ts).
+      if ((how === 'hold' || how === 'later') && (it.own ? said?.is !== 1 && said?.is !== 'over' : said?.is === 'own' || said?.asks || talk.delivery.speaksOfTelling(turn, asked!))) return did('they do not want it told now: nothing is sent, and it stays open', () => talk.finish(turn, notToldSaid(to.map(talk.nameOf), talk.tongue), {}))
+      // Nobody can tell, and they speak of the telling: what was offered is asked once more.
+      if (it.own && how === 'unsure' && said?.is !== 1) turn.toldNow = said?.is === 0 && !said.asks ? 'send' : 'open'
+      else if (how !== 'unsure') turn.toldNow = how
+    }
     // Only named to them so far, and answered at once: it was not before them until it was read back whole. Now it is.
     const { asks: of } = turn.stands
     if (it.own && !asked && of !== undefined && turn.second?.key.startsWith(`${of}|`)) { turn.asked = asked = talk.openOf([of])[0]; turn.table = asked?.id; turn.put ??= turn.stands.put }
