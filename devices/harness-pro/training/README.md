@@ -195,7 +195,10 @@ How sure it is decides nothing: Auto has no bar, as one does not find the calls 
 that they want none of the options, it is theirs.
 
 What they want in place of the options is not guessed: their own words were right in 11 of 136, and options written by a model that knows their past calls held what
-they wanted in 39 of 168, those of one that knows nothing of them in 36.
+they wanted in 39 of 168, those of one that knows nothing of them in 36. Nor does it help to learn how they write: a 9B taught with 12,983 of their
+answers sounds like them, and said what they then did in 1 of 47, in 8 with the best of eight tries. Taught with the words of 532 answers of their own way it said it in 2 or 3,
+and Qwen4 with their past calls in 6, with all that they had told their other agents that day in 7, with 76 habits written from those 532 in 7. Two in three of the 47 were a
+new thought, or something that only they knew (2027-01-01).
 
 `made_up.py --elsewhere` writes the decisions of somebody who never takes an option with one kind of thing.
 
@@ -214,7 +217,9 @@ it down, wanted another thing, or had it stopped), only wanted to see or change 
 
 Which small thing they would have minded can hardly be told beforehand: how sure their own model is tells two of them apart 61 and 57 times in 100 (50 is a coin),
 Qwen4 with thought, the agent's whole message and the 16 nearest past answers 49 and 52, a score learned from eleven things known of the call 57 and 56. It is no
-matter of a larger model.
+matter of a larger model. Nor does it help to leave to them all that is laid before them to judge (a design, a plan, a text): on 1,431 questions of one person Auto then took 269 and not
+476, and 86 in 100 of those were fine with them where 85 had been; with all that is a matter of taste left out as well it took 53. How long ago they had written to the agent,
+how many questions its message had and how long it was looked good on one half of the questions, and did nothing on the other (2027-01-01).
 
 ## What they ask for with it
 
