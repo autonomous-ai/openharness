@@ -149,6 +149,8 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
           recall: (d, all, signal) => pickBeside(d, [...decisions.past(), ...all], accessFor('think'), { signal }),
           own: model.decide && openOwn(model.decide),
           proposes: (asked, signal) => proposes(asked, model, signal),
+          // Also where the pick stayed what it was: what is brought to them, or taken, waited for it.
+          picked: (id) => { decisions.weighed(); auto?.look(id) },
           tongues: () => talk?.tongues() ?? [],
           toldChief: openToldChief({ book, folder }),
           reached(until) {
@@ -239,6 +241,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   auto = openAuto({
     reader, decisions, devices, modes, log, trace,
     isHere: () => isMine === true && think !== undefined, isTalking: () => talk!.talking() !== undefined || given !== undefined || line!.isBusy(),
+    picking: (id) => think?.think.isPicking(id),
     still: (id, ms) => think?.think.stillWaits(id, ms) ?? Promise.resolve(false),
     small: async (d) => isSmall(d, (await reader.read(d.agent, { before: d.message + 1, limit: 1 })).find(({ n }) => n === d.message), model, new AbortController().signal),
   })

@@ -13,7 +13,7 @@ begins with Advice; who has come to trust it goes to Auto.
 | | What waits for them | What they hear | A bare "yes" |
 |---|---|---|---|
 | **Advice** | every decision | the question, and what Chief would do: "Site is ready. Open it now, or on Monday? I'd say Monday." | takes the advice |
-| **Auto** | only what Chief is not sure of, or may not decide | that one, as in Advice | takes the advice |
+| **Auto** | what is no small thing, and what Chief would not do as its agent proposes | that one, as in Advice | takes the advice |
 | **Ask** | every decision | the question alone | as the question says |
 
 - One mode for the person, on every computer and Pro of theirs, from the moment it is changed. By voice as well: "go to auto", "just ask me", "give me
@@ -37,15 +37,28 @@ begins with Advice; who has come to trust it goes to Auto.
 All of these, else it is brought as in Advice. Code holds them, right before the words go:
 
 1. The mode is Auto now, the decision is open, nobody has answered, and its agent still waits for it.
-2. Their own model picked, at least as sure as the bar of the night that made it (`enough: true` on the decision, set by `brain/better.ts` as the pick
-   is made): from there up nine in ten hold, on decisions it had never seen.
-3. Its pick is what the agent itself proposes. Chief says yes for them where they would; where it thinks they would not, it asks.
+2. Its agent proposes one of the options, and Chief's pick is that one, whoever picked: their own model where there is one, else recalling, else the look. Chief says
+   yes for them where they would; where it thinks they would not, it asks. Nothing goes before the last of these has picked: recalling is there first, and their own
+   model may take another up to five seconds later (`isPicking` in `brain/better.ts`).
+3. Whoever picked does not find it likelier that they want none of the options (`other: true` on the decision).
 4. It is a small thing that can be made the other way tomorrow (`decide/final.ts`). Not by its kind (`FINAL_KINDS`), nor by a plain word for deleting, paying,
    sending, publishing or letting in, in the question or in any option. And the model says one word on top, "free" or "ask": it holds back what no list of words
    knows ("Say yes to the landlord?") and what only the person can answer or do ("Clap once now?"). Many questions name nothing themselves ("Go on?", "Which
    way?"): the model has all that the agent wrote, as one step of thirty may be the grave one, and the plain words count there too. A message too long to be kept
    whole is the person's. No question on an agent's screen either, which may be a permission prompt. Measured on 60 new questions of that kind: none is taken (`brain/testing/smallScore.ts`).
 5. Not more than three in a row to one agent with no word of the person's own to it in between: then it is brought to them.
+
+How sure the pick is counts for nothing. Of 1,607 calls of one person that their model had not seen
+([training/README.md](../training/README.md#what-auto-takes)):
+
+| Auto takes | of all | just what they said | first wanted to see or change a part | they minded |
+|---|---|---|---|---|
+| what it is as sure of as nine in ten | 1 in 100 | 0.84 | 0.11 | 0.05 |
+| what it is as sure of as three in four | 12 in 100 | 0.75 | 0.05 | 0.18 |
+| every small one that its agent proposes, unless the pick is something else | 26 in 100 | 0.63 | 0.12 | 0.19 |
+
+A bar does not find the ones they mind, it only makes everything fewer: with one of nine in ten nobody would notice that Auto is on. So it goes on with what is small,
+which can be made the other way tomorrow, and stops at what is not.
 
 Never while they talk with Chief, and only by the computer that thinks (`decide/auto.ts`). In the seconds that one is weighed it waits for nobody, so the
 light does not go on for what Chief takes. One whose agent does not take it is theirs, and is not sent again by itself.

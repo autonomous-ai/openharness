@@ -104,6 +104,8 @@ export interface Think {
   /** Whether a decision still waits, right before it is said: asked once more when anything was written since that was last
    *  known, for [ms] at most, and then what is known already counts. */
   stillWaits(id: string, ms: number): Promise<boolean>
+  /** Whether somebody may still pick another for it (better.ts). Undefined where none was asked here. */
+  isPicking(id: string): boolean | undefined
   /** Waits for the looks under way, then tells the session all there is: what the replay calls by its own clock. */
   turn(): Promise<Turned | undefined>
   close(): Promise<void>
@@ -137,6 +139,8 @@ export interface ThinkOptions {
   own?: OwnAsk
   /** What the agent itself proposes, which both of them are told (proposes.ts). */
   proposes?: Proposes
+  /** Of one the last that was asked has picked, or failed (better.ts). */
+  picked?: (id: string) => void
   /** Every step, whole, for whoever watches. It takes no time of Chief's. */
   trace?: Trace
   now?: () => number
@@ -281,7 +285,7 @@ const rank = (a: ChiefAgent) => (a.state === 'asking' ? 0 : a.state === 'failed'
 /** At a start: those that ask, then those the person wrote to last, then what is newest. */
 const firstAtStart = (a: ChiefAgent, b: ChiefAgent) => Number(b.state === 'asking') - Number(a.state === 'asking') || (Date.parse(b.personAt) || 0) - (Date.parse(a.personAt) || 0) || Date.parse(b.at) - Date.parse(a.at)
 
-export function openThink({ folder, reader, decisions, notes, session, ask, recall, own, proposes, log, trace = () => '', now = Date.now, tongues, timed = true, checkWaitMs = CHECK_WAIT_MS, from: since, reached, toldChief }: ThinkOptions): Think {
+export function openThink({ folder, reader, decisions, notes, session, ask, recall, own, proposes, picked, log, trace = () => '', now = Date.now, tongues, timed = true, checkWaitMs = CHECK_WAIT_MS, from: since, reached, toldChief }: ThinkOptions): Think {
   const file = path(folder, READ_FILE)
   const news = new Map<string, News>()
   const looks = new Map<string, Looked>()
@@ -351,7 +355,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     reader, decisions, ask, nameOf, trace, log, now, timed, signal: stop.signal,
     isLooking: (id, after, before) => looksAt(id).some((l) => !l.isDone && l.message > after && l.message < before),
   })
-  const better = openBetter({ reader, decisions, ask, recall, own, proposes, trace, log, signal: stop.signal })
+  const better = openBetter({ reader, decisions, ask, recall, own, proposes, picked, trace, log, signal: stop.signal })
   /** Whether what the page says still holds. The replay's page is judged as it was written. */
   const holds = timed ? openHolds({ reader, notes, ask, nameOf, of: seen.of, trace, log, now, signal: stop.signal, waits: (id) => { const d = decisions.get(id); return d !== undefined && isOpen(d) }, found: () => schedule() }) : undefined
 
@@ -1345,6 +1349,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       return { agents, starting: isReading || (timed && now() - opened < STARTING_MS && reader.machines().length > 1), ...(mute && { since: mute }) }
     },
     stillWaits: (id, ms) => waits.stillWaits(id, ms),
+    isPicking: better.isPicking,
     async turn() {
       await lookAgain()
       const batches: string[] = [], replies: string[] = [], taken: Turned['looks'] = []

@@ -38,7 +38,7 @@ const OWN = 'own'
 /** What is known of its words: `isSaid`, they say how it differs from one that was settled, and stay; `first`, what code says before them. */
 export type AsHeard = Pick<Heard, 'theirs' | 'tongue'> & { isSaid?: boolean; first?: string }
 
-export function openBetter({ reader, decisions, ask, recall, own, proposes, trace, log, signal }: {
+export function openBetter({ reader, decisions, ask, recall, own, proposes, picked, trace, log, signal }: {
   reader: Reader
   decisions: Decisions
   ask: Asking
@@ -46,11 +46,13 @@ export function openBetter({ reader, decisions, ask, recall, own, proposes, trac
   recall?: Recall
   own?: OwnAsk
   proposes?: Proposes
+  /** Of one the last that was asked has picked, or failed: nobody picks another any more. */
+  picked?: (id: string) => void
   trace: Trace
   log: Log
   signal: AbortSignal
 }) {
-  const later = new Set<Promise<void>>()
+  const later = new Set<Promise<void>>(), picking = new Map<string, boolean>()
   const meanwhile = (work: Promise<void>): void => {
     const one = work.catch((error: unknown) => { if (!signal.aborted) log(`[chief] think: a decision could not be said or picked better (${errorKind(error)})`) }).finally(() => { later.delete(one) })
     later.add(one)
@@ -138,11 +140,11 @@ export function openBetter({ reader, decisions, ask, recall, own, proposes, trac
 
   /** Chief's own pick, written down before they answer: by the model of their own where there is one, and made with what they chose before beside the
    *  question. The looks never see a past call: what someone tends to choose is no reason to ask them less. */
-  const pickBetter = async (d: Decision, cause?: string): Promise<void> => {
+  const pickBetter = async (d: Decision, cause: string | undefined, over: () => void): Promise<void> => {
     if (!recall && !own) return
     // Once they have answered, nobody asks what Chief would have picked.
-    const over = new AbortController(), until = AbortSignal.any([signal, over.signal])
-    const unfollow = decisions.follow(() => { const now = decisions.get(d.id); if (!now || !isOpen(now)) over.abort() })
+    const answered = new AbortController(), until = AbortSignal.any([signal, answered.signal])
+    const unfollow = decisions.follow(() => { const now = decisions.get(d.id); if (!now || !isOpen(now)) answered.abort() })
     const ofLooks = { pick: d.pick, why: d.why }, named = (option: number): string => `"${d.options[option]}"`, tongue = tongueOf(d.spoken)
     const beside = ({ beside: n }: Better): string => (n === 1 ? 'one of their own past calls' : `${n} of their own past calls`)
     const ofLook = (pick: number): string => (pick === ofLooks.pick ? 'The look would have picked the same.' : `The look would have picked ${named(ofLooks.pick)}.`)
@@ -158,7 +160,7 @@ export function openBetter({ reader, decisions, ask, recall, own, proposes, trac
       const asking = own?.(asked, until)
       // A model of their own may take seconds, or give nothing in the end: what recalling picks stands until then. Where that fails it does so below.
       let isWaited = asking !== undefined
-      recalling.then((found) => { if (found && isWaited && !signal.aborted) decisions.better(d.id, { pick: found.pick, why: found.pick === ofLooks.pick ? ofLooks.why : '', beside: found.beside }) }, () => {})
+      recalling.then((found) => { if (found && isWaited && !signal.aborted) decisions.better(d.id, { pick: found.pick, why: found.pick === ofLooks.pick ? ofLooks.why : '', beside: found.beside, other: found.isOther || undefined }) }, () => {})
       const theirs = await asking
       isWaited = false
       if (theirs && !signal.aborted) {
@@ -166,12 +168,13 @@ export function openBetter({ reader, decisions, ask, recall, own, proposes, trac
         const ofLook_ = theirs.pick === ofLooks.pick ? ofLooks.why : ''
         const sure = Math.round(theirs.sure * 100) / 100
         const lines = (why: string, found?: Better): string[] => [
-          ...first, `Their own model would take ${named(theirs.pick)}, ${Math.round(sure * 100)}% sure${theirs.enough ? ': as sure as of those that it has nine in ten right of' : ''}.`,
+          ...first, `Their own model would take ${named(theirs.pick)}, ${Math.round(sure * 100)}% sure${theirs.isOther ? ', and finds it likelier that they want something else' : ''}.`,
           ...(found ? [`With ${beside(found)} beside the question Chief's model would take ${found.pick === theirs.pick ? 'the same' : named(found.pick)}.`] : []), ofLook(theirs.pick),
           `${why ? `Why: ${why}` : 'There is no why: a model of theirs gives none.'} They hear it only when they ask.`,
         ]
         // At once: who answers within seconds is told by it too, which of the two was right.
-        if (!decisions.better(d.id, { pick: theirs.pick, by: OWN, sure, enough: theirs.enough, why: ofLook_, beside: undefined })) return
+        if (!decisions.better(d.id, { pick: theirs.pick, by: OWN, sure, other: theirs.isOther || undefined, why: ofLook_, beside: undefined })) return
+        over()
         show(theirs.pick, lines(ofLook_))
         const found = await recalling
         if (!found || signal.aborted || !decisions.better(d.id, { recalled: found.pick })) return
@@ -185,7 +188,8 @@ export function openBetter({ reader, decisions, ask, recall, own, proposes, trac
         ...first, ...(asking ? ['Their own model gave none.'] : []), `It read ${beside(found)} beside the question. They hear it only when they ask.`, ofLook(found.pick), last,
       ]
       // The pick at once, and its why once that is there: they hear neither before they ask.
-      if (!decisions.better(d.id, { pick: found.pick, why: isSame ? ofLooks.why : '', beside: found.beside })) return show(found.pick, lines('They had answered it by then, so the look\'s pick stays on record.'))
+      if (!decisions.better(d.id, { pick: found.pick, why: isSame ? ofLooks.why : '', beside: found.beside, other: found.isOther || undefined })) return show(found.pick, lines('They had answered it by then, so the look\'s pick stays on record.'))
+      over()
       const why = isSame ? ofLooks.why : reasonOf([await found.why()], 'pick', tongue)
       if (signal.aborted) return
       if (!isSame) decisions.better(d.id, { why })
@@ -199,8 +203,17 @@ export function openBetter({ reader, decisions, ask, recall, own, proposes, trac
       meanwhile(sayBetter(d, cause, heard))
       meanwhile(tellAbout(d, cause, heard))
       meanwhile(tellComes(d, cause, heard))
-      meanwhile(pickBetter(d, cause))
+      picking.set(d.id, true)
+      // Its why is asked for behind that, and is no part of it.
+      const over = (): void => {
+        if (!picking.get(d.id)) return
+        picking.set(d.id, false)
+        if (!signal.aborted) picked?.(d.id)
+      }
+      meanwhile(pickBetter(d, cause, over).finally(over))
     },
+    /** Whether somebody may still pick another: recalling, or behind it a model of their own, which may take seconds. Undefined where none was asked here. */
+    isPicking: (id: string): boolean | undefined => picking.get(id),
     /** What was open before Chief started, or before there was such a thing, has nothing written down of what it is about. */
     fill(): void {
       for (const d of decisions.all()) if (isOpen(d) && !d.about) meanwhile(tellAbout(d, undefined, {}))

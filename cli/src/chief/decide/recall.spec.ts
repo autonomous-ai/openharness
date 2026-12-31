@@ -126,7 +126,7 @@ describe('a pick with past calls beside it', () => {
 
   it('is the likeliest over every order of the options, one word each, and has the look\'s reason where it is the same', async () => {
     likes = (options) => Object.fromEntries(Object.entries(options).map(([letter, option]) => [letter, option === 'Release it' ? 0.8 : 0.2]))
-    expect(await pickBeside(open, all, access)).toEqual({ pick: 0, beside: 16, why: expect.any(Function) })
+    expect(await pickBeside(open, all, access)).toEqual({ pick: 0, beside: 16, isOther: false, why: expect.any(Function) })
     expect(asked).toHaveLength(3)
     expect(new Set(asked.map(({ text }) => text.split('Options:\n').at(-1)))).toEqual(new Set([`A. Release it\nB. Hold it\nC. ${OWN_WAY}`, `A. Hold it\nB. ${OWN_WAY}\nC. Release it`, `A. ${OWN_WAY}\nB. Release it\nC. Hold it`]))
     for (const { system, text } of asked) { expect(system).toBe(prompt('think-pick')); expect(text).toContain('They chose: ') }
@@ -144,7 +144,7 @@ describe('a pick with past calls beside it', () => {
   })
   it('is never a way of their own, also where that is the likeliest: then the likeliest of the others, and none where these are even', async () => {
     likes = (options) => Object.fromEntries(Object.entries(options).map(([letter, option]) => [letter, option === OWN_WAY ? 0.8 : option === 'Hold it' ? 0.15 : 0.05]))
-    expect((await pickBeside(open, all, access))!.pick).toBe(1)
+    expect(await pickBeside(open, all, access)).toMatchObject({ pick: 1, isOther: true })
     likes = (options) => Object.fromEntries(Object.entries(options).map(([letter, option]) => [letter, option === OWN_WAY ? 0.8 : 0.1]))
     expect(await pickBeside(open, all, access)).toBeUndefined()
   })
