@@ -24,6 +24,10 @@ void pro_app_begin(void *room, void *renderer);
 // He goes: from the first call on every other one here is refused, the clip stops and the recording is dropped. True once the speaker and the
 // recorder have let go: only then may the room be freed. Asked again until it is.
 bool pro_app_end(void);
+// The dial's side button: a press, as it comes, talks to Chief (pod_ui_button), and held it sends nothing. Its own task calls them.
+void pro_app_dial_button(void);
+void pro_app_dial_button_held(void);
+bool pro_app_talking(void);   // what they say is recorded
 #endif
 
 void pro_app_lock(void);

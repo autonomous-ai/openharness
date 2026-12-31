@@ -47,8 +47,13 @@ void ui_land_after_reload(void);
 void ui_set_connected(bool connected);
 // Every welcome: whether this computer has Chief, whose face then takes the glass, and whether a session begins with it, and whether
 // it is another computer than the last one (`moved`), of which his face then keeps nothing. And the end of the session: his face stays, with nobody there.
-void ui_chief_welcome(bool chief, bool fresh, bool moved);
+// True: the session begins anew with this welcome, as there was no memory for his face (faces.h).
+bool ui_chief_welcome(bool chief, bool fresh, bool moved);
 void ui_chief_unlinked(void);
+// Whether the hello may name Chief, in a session or outside one.
+bool ui_chief_may_name(bool session);
+// Whether the dial takes custom pets. Not with Chief's face, which has their memory: they are asked for again once it is free.
+bool ui_custom_pets(void);
 // The glass follows the computer's lock (#6433, glass.h): a session began, the daemon's `wake` and `sleep`, and its
 // `clock` (checked by the caller) for the resting screen.
 void ui_glass_session(void);
@@ -324,7 +329,15 @@ bool ui_question_show(const char *project_id, const char *agent_name, const char
 void ui_question_close(const char *project_id, const char *request_id);
 
 
-// Physical BOOT button pressed. Routes to "back" (cancel voice / dismiss the question) while a
+// The side button (ptt.c), for the face that is on the glass: Chief's, or today's below. `woke`: the press lit the glass, which is all it does on
+// Chief's face. Held: before the glass turns dark. Safe from any task.
+void ui_button_pressed(bool woke);
+void ui_button_released(void);
+void ui_button_held(void);
+// A press is worth an interrupt: on Chief's face they talk as it comes.
+bool ui_button_quick(void);
+
+// Today's face: physical BOOT button pressed. Routes to "back" (cancel voice / dismiss the question) while a
 // question is on screen, otherwise offers to stop the Lead at work on this computer. `woke`: the press woke the glass, and
 // does nothing to a needs page or a message over one. Safe from any task.
 void ui_boot_pressed(bool woke);

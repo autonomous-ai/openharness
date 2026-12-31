@@ -12,8 +12,8 @@ for path in main.rglob('*.c'):
 assert created, 'no task creations found'
 
 source = (main / 'ram_telemetry.c').read_text()
-fn = re.search(r'ram_telemetry_periodic\([^)]*\)\s*\{.*?^\}', source, re.M | re.S)
-assert fn, 'ram_telemetry_periodic not found'
+fn = re.search(r'ram_telemetry_stacks\([^)]*\)\s*\{.*?^\}', source, re.M | re.S)
+assert fn, 'ram_telemetry_stacks not found'
 arr = re.search(r'tasks\[\]\s*=\s*\{(.*?)\};', fn.group(0), re.S)
 assert arr, 'tasks[] not found'
 tasks = re.findall(r'"([^"]+)"', arr.group(1))

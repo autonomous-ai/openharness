@@ -1691,6 +1691,32 @@ void pro_app_button_hold(void)
     if (wakes) pro_app_wake(PRO_WAKE_BUTTON);
 }
 
+#ifdef PRO_APP_ROOM
+void pro_app_dial_button(void)
+{
+    if (!enter()) return;
+    pod_ui_button(&s_pod, ms());
+    settle();
+    leave();
+}
+
+void pro_app_dial_button_held(void)
+{
+    if (!enter()) return;
+    pod_ui_button_held(&s_pod);
+    settle();
+    leave();
+}
+
+bool pro_app_talking(void)
+{
+    if (!enter()) return false;
+    const bool talking = pod_ui_talking(&s_pod);
+    pro_app_unlock();
+    return talking;
+}
+#endif
+
 // ---- the render task's steps ----------------------------------------------------------------------------
 
 void pro_app_tick(void)
