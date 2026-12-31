@@ -5,8 +5,6 @@ import { asksAgain, asksElse, asksMore, isNo, letsItBe, shares } from '../heard.
 import { mentioned } from '../names.js'
 import { asksWhatSaid, asksWhichOnes, BUSY_MS, busyUntil, isBusy, isWait, opensIt, wantsIt, whenIn, whoseSaid } from '../opening.js'
 import { laterSaid, moreWaits, offSaid, pick, restSaid, topicIn, whatWaits, whichTopicSaid } from '../picking.js'
-import { hasMoney } from '../private.js'
-import { isPrivate } from '../quiet.js'
 import { ownReport } from '../report.js'
 import { READS, wantsRead } from '../readOut.js'
 import { answersSaid, nothingSaid, SAID } from '../speech.js'
@@ -33,11 +31,10 @@ export function openByList(talk: Talking): ByList {
     talk.finished = of ? talk.finished.filter(({ agent }) => !of.has(agent.id)) : []
     return answersSaid(all, talk.tongue)
   }
-  /** The same in the welcome itself, for as many as it names: the first of more, and nothing private where somebody may hear it. What an agent said in no words that can be
+  /** The same in the welcome itself, for as many as it names: the first of more. What an agent said in no words that can be
    *  spoken is left out, as that it is done stands before it. */
   const answersNow = (): { text: string; told: Talking['finished'] } => {
-    const names = talk.reader.agents().map(({ name }) => name), isAlone = !talk.mayBeHeard()
-    const all = talk.finished.flatMap((one) => { const says = saysOf(one); return says !== undefined && (isAlone || !(hasMoney(says) || isPrivate(says, names))) ? [{ one, says }] : [] })
+    const all = talk.finished.flatMap((one) => { const says = saysOf(one); return says === undefined ? [] : [{ one, says }] })
     const told = all.slice(0, new Set(talk.finished.map(({ agent }) => agent.id)).size > 3 ? 1 : 2)
     return { text: answersSaid(told.map(({ one, says }) => ({ who: talk.nameOf(one.agent.id), asked: '', says })), talk.tongue), told: told.map(({ one }) => one) }
   }

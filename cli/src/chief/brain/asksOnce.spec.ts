@@ -36,7 +36,7 @@ const say = async (text: string, after = 2_000): Promise<string> => {
   return devices.clips.slice(from).map((clip) => clip.text).join(' ')
 }
 const ask = async (spoken: string, yes: string, no: string): Promise<Decision> => {
-  const d = decisions.add({ kind: 'ship', agent: docs.id, message: reader.write(docs, 'agent', spoken).n, question: spoken, options: [yes, no], facts: [], spoken, pick: 0, why: '', isPrivate: false, yes: 0, no: 1 })
+  const d = decisions.add({ kind: 'ship', agent: docs.id, message: reader.write(docs, 'agent', spoken).n, question: spoken, options: [yes, no], facts: [], spoken, pick: 0, why: '', yes: 0, no: 1 })
   const from = devices.clips.length
   talk.line({ touch: 'next', decision: d.id }); await devices.until(() => devices.clips.length > from)
   return d

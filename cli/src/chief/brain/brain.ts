@@ -41,7 +41,6 @@ import { openTalk, TALK_HOLDS, type Talk } from './talk.js'
 import { readsAs } from './reads.js'
 import { bears } from './borne.js'
 import { unclaimed } from './claims.js'
-import { mayBeAloud } from './aloud.js'
 import { isDone } from './done.js'
 import { endsOf } from './gone.js'
 import { isQuietOver } from './quietOver.js'
@@ -123,7 +122,6 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     talk.isNew(version, () => { try { atomicWriteFile(saidIn, version, 'cache') } catch (error) { log(`the version was not kept (${errorKind(error)})`) } })
   }
   const untold = whenAsked(took)
-  const isWork = (words: string[], signal: AbortSignal): Promise<boolean> => mayBeAloud(words, word, signal)
   const tools = await openTools({ reader, decisions, notes, talk: { delivery, turn: () => talk?.turn() }, log, trace: inTalk })
   const door = await openTalkDoor(model, { isPlain: () => talk?.turn()?.isPlain === true, writes: () => { const turn = talk?.turn(); if (turn) turn.isWriting = true }, heard: heardOf('talk'), log })
   const ideasDoor = await openMindDoor(model, 'ideas', log, heardOf('ideas')), thinkDoor = await openMindDoor(model, 'think', log, heardOf('think'))
@@ -154,7 +152,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
       think = {
         session: own,
         think: openThink({
-          folder, reader, decisions, notes, session: own, ask: asking(accessFor('think')), isWork, log, trace, from,
+          folder, reader, decisions, notes, session: own, ask: asking(accessFor('think')), log, trace, from,
           recall: (d, all, signal) => pickBeside(d, [...decisions.past(), ...all], accessFor('think'), { signal }),
           own: model.decide && openOwn(model.decide),
           proposes: (asked, signal) => proposes(asked, model, signal),
@@ -196,7 +194,6 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     isTheirs: model.minds?.talk?.isTheirs === true,
     isUrgent: (d) => isUrgent(d, (id) => reader.agent(id), Date.now()),
     behind: () => think?.think.behind() ?? { agents: 0, starting: isMine !== false },
-    ordinary: asking(accessFor('think')).ordinary,
     report: (asked) => reason({ ...asked, ...REPORT_TOKENS, access: accessFor('talk'), timeoutMs: SENTENCE_MS, first: true }),
     standing: (asked) => reason({ ...asked, ...ASKED_TOKENS, access: accessFor('talk'), timeoutMs: READS_MS, first: true }),
     isOut: reach.isOut,
@@ -207,7 +204,6 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     aside: (asked, signal) => whose(asked, word, signal),
     reads: (asked, signal) => readsAs(asked, word, signal),
     bears: (asked, signal) => bears(asked, accessFor('talk'), signal),
-    isWork,
     isDone: (asked, signal) => isDone(asked, word, signal),
     ends: (asked, signal) => endsOf(asked, word, signal),
     isQuietOver: (said, signal) => isQuietOver(said, word, signal),
@@ -234,7 +230,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   let shown: string | undefined, picking: NodeJS.Timeout | undefined
   /** Sent again when a row came, went or moved, or Chief's choice for one or the mode is another; and with why each stands there, for whoever watches. */
   show = () => {
-    const mode = modes.get(), open = decisions.open(), all = rowsOf(decisions.rows(), reader, Date.now(), mode, talk.mayBeHeard(), talk.covered), rows = all.map(({ why: _, ...row }) => ({ ...row, options: decisions.get(row.id)?.options.map(bareOption) })), now = `${mode} ${JSON.stringify(rows)}`
+    const mode = modes.get(), open = decisions.open(), all = rowsOf(decisions.rows(), reader, Date.now(), mode), rows = all.map(({ why: _, ...row }) => ({ ...row, options: decisions.get(row.id)?.options.map(bareOption) })), now = `${mode} ${JSON.stringify(rows)}`
     // The look's pick is Chief's after a while, with nobody writing anything.
     const soon = Math.min(...open.map((d) => pickedIn(d, Date.now())).filter((ms) => ms > 0))
     clearTimeout(picking)

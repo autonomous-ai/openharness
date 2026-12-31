@@ -4,14 +4,14 @@ import type { AddressInfo } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision } from '../types.js'
-import type { Decisions } from './decisions.js'
+import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
 import { openDoor, PASS } from './door.js'
 import { openNotes } from './notes.js'
 import { isCutOff, reason, sawLine } from './reason.js'
 import { SessionFailed, type Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder, ordinaryDesk } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 describe('what they hear of it', () => {
   let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, docs: ChiefAgent
@@ -25,7 +25,7 @@ describe('what they hear of it', () => {
     const book = new Book(folder())
     reader = new FakeReader(); devices = new FakeDevices(); voices = 0; isCut = true; odds = 4; answer = fails
     reader.add('Site'); docs = reader.add('Docs')
-    decisions = await ordinaryDesk({ book, reader, model: 'm', log: () => {} })
+    decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
     const session: Session = { close: async () => {}, ask: async () => { const out = await answer(); return { text: out, tokens: 1, run: { out, ms: 1 } } } }
     talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, session, log: () => {}, whom: async () => odds, isCutOff: () => isCut, claims: async ({ sentences }) => (isCut ? [] : [...sentences]), isTheirs })
     decisions.follow(() => talk.changed())

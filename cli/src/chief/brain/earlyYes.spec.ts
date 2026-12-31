@@ -1,7 +1,7 @@
-/** Where others are about a question of an agent's stays covered ("Thông có câu hỏi. Nghe luôn nhé?"). Who answers it before it was read out hears it whole, and their yes to that goes. */
+/** Of several that wait they hear what each is about. Who answers one at that, before it was read out, hears it whole, and their yes to that goes. */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Book } from '../shared/book.js'
-import type { ChiefAgent } from '../types.js'
+import type { ChiefAgent, Decision } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes } from './notes.js'
@@ -49,14 +49,17 @@ const say = async (text: string): Promise<string> => {
   return devices.clips.slice(from).map((clip) => clip.text).join(' ')
 }
 const sent = (): string[] => devices.sends.map((one) => one.text.split('\n')[0]!)
-const VI = ['Chỗ lưu trữ sắp hết. Mua thêm là 200.000 đồng một tháng. Tôi mua nhé?', 'Mua thêm chỗ lưu trữ, hai trăm nghìn một tháng.', 'Không', 'Mua đi.', 'Shop có câu hỏi. Nghe luôn nhé?'] as const
-const EN = ['The storage is nearly full. More costs 200 dollars a month. Shall I buy it?', 'Buy more storage, two hundred dollars a month.', 'No', 'Buy more storage.', 'Shop has a question for you. Want to hear it?'] as const
+const VI = ['Chỗ lưu trữ sắp hết. Mua thêm là 200.000 đồng một tháng. Tôi mua nhé?', 'Mua thêm chỗ lưu trữ, hai trăm nghìn một tháng.', 'Không', 'Mua đi.', 'Chỗ lưu trữ', 'Còn gì đang chờ?'] as const
+const EN = ['The storage is nearly full. More costs 200 dollars a month. Shall I buy it?', 'Buy more storage, two hundred dollars a month.', 'No', 'Buy more storage.', 'Storage', 'What is waiting?'] as const
 
-/** It is only offered to them, they answer it, and it is read back whole. */
-const early_ = async ([question, yes, no, early, covered]: readonly string[]): Promise<string> => {
-  const d = decisions.add({ kind: 'ship', agent: shop.id, message: reader.write(shop, 'agent', question!).n, question: question!, options: [yes!, no!], facts: [], spoken: question!, pick: 0, why: '', isPrivate: false, yes: 0, no: 1 }), from = devices.clips.length
-  talk.line({ touch: 'next', decision: d.id }); await devices.until(() => devices.clips.length > from)
-  expect(devices.clips.at(-1)!.text).toBe(covered)
+/** They hear only what it is about, they answer it, and it is read back whole. */
+const early_ = async ([question, yes, no, early, topic, waiting]: readonly string[]): Promise<string> => {
+  const add = (question: string, options: string[], topic: string): Decision => decisions.add({ kind: 'ship', agent: shop.id, message: reader.write(shop, 'agent', question).n, question, options, facts: [], spoken: question, pick: 0, why: '', yes: 0, no: 1, topic })
+  const d = add(question!, [yes!, no!], topic!); add(topic === EN[4] ? 'Print the menu?' : 'In thực đơn nhé?', topic === EN[4] ? ['Print it', 'Leave it'] : ['In đi', 'Để đó'], topic === EN[4] ? 'Menu' : 'Thực đơn')
+  talk.line({ touch: 'talk' })
+  const named = await say(waiting!)
+  expect(named.toLowerCase()).toContain(topic!.toLowerCase())
+  expect(named).not.toMatch(/200/)
   does = () => delivery.decide(talk.turn()!, { decision: d.id, option: yes!, words: talk.turn()!.heard, clear: true } as never)
   expect(await say(early!)).toMatch(/hai trăm nghìn một tháng.*\?$|(?:two hundred|200) dollars a month.*\?$/)
   return d.id
@@ -64,14 +67,13 @@ const early_ = async ([question, yes, no, early, covered]: readonly string[]): P
 
 // "Ừ, Thông.", to what it costs read back whole, sent nothing, and Chief began again with "Thông có câu hỏi" (2026-12-31).
 it.each([['Ừ, Shop.', 1, VI], ['Không, Shop.', 0, VI], ['Ừ.', 1, VI], ['Yes, Shop.', 1, EN], ['No, Shop.', 0, EN], ['Yes.', 1, EN]] as const)('answered before it was read out, it is read back whole, and "%s" to that sends it %d times', async (words, times, its) => {
-  const [, yes, , , covered] = its
+  const [, yes] = its
   await early_(its)
   expect(sent()).toEqual([])
   does = undefined
   const then = await say(words)
   expect(sent()).toEqual(times ? [yes] : [])
   if (times) expect(then).toMatch(/Shop/)
-  expect(then).not.toBe(covered)
 })
 
 // "Khoan, Thông, để mai.", to what was read back: the agent had "Khoan, để mai." (2026-12-31).

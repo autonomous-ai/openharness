@@ -35,7 +35,7 @@ const say = async (text: string, after = 2_000, isOut = true): Promise<string> =
 }
 const people = async (): Promise<void> => { odds = -5; for (const one of ['they moved the desk over there', 'she is back on Thursday']) expect(await say(one)).toBe(''); odds = 4; talk.line({ over: 'silence' }) }
 const ask = async (question: string, more: Partial<Decision> = {}): Promise<Decision> => {
-  const d = decisions.add({ kind: 'ship', agent: shop.id, message: reader.write(shop, 'agent', question).n, question, options: ['Print it now', 'Wait with it'], facts: [], spoken: question, pick: 0, why: '', isPrivate: false, yes: 0, no: 1, ...more } as Parameters<Decisions['add']>[0])
+  const d = decisions.add({ kind: 'ship', agent: shop.id, message: reader.write(shop, 'agent', question).n, question, options: ['Print it now', 'Wait with it'], facts: [], spoken: question, pick: 0, why: '', yes: 0, no: 1, ...more } as Parameters<Decisions['add']>[0])
   const from = devices.clips.length
   talk.line({ touch: 'next', decision: d.id }); await devices.until(() => devices.clips.length > from)
   return d
@@ -67,22 +67,14 @@ describe('where others are about', () => {
     await ask(POSTER); odds = undefined
     expect([await say('Then I am in.'), sent()]).toEqual(['', []])
   })
-  it('"Go ahead, read it to me." to that invitation has it read', async () => {
-    await ask('The pay for Mina is ready. Raise it?', { isPrivate: true } as Partial<Decision>)
-    expect([await say('Go ahead, read it to me.'), sent()]).toEqual([expect.stringMatching(/Raise it\?/), []])
-  })
-  it.each(['Read it, Docs.', 'Read it to Docs.', 'No, do not read it.', 'Đừng đọc.', 'No, not now.'])('keeps the offer covered even if the model repeats it after "%s"', async words => {
-    const d = await ask('The fee is 83 dollars. Use the reserved account?', { isPrivate: true })
-    reply = d.spoken
-    expect(await say(words)).not.toMatch(/83|reserved account/i)
-    expect(decisions.open()).toContainEqual(d)
-    expect(sent()).toEqual([])
-  })
-  it('still answers an unrelated question after an offer', async () => {
-    await ask('The fee is 83 dollars. Use the reserved account?', { isPrivate: true })
+  // They were asked whether they wanted to hear it, and heard neither whom it was about nor what for (2026-12-31).
+  it.each([['money', 'The fee is 83 dollars. Pay it?'], ['a person', 'The pay for Mina is ready. Raise it?'], ['a password', 'The new password is ready. Send it to Omar?']])('a question about %s is read out like any other, and is what they answer', async (_, question) => {
+    const d = await ask(question)
+    expect(devices.clips.at(-1)!.text).toBe(question)
+    expect([await say('Go ahead, read it to me.'), sent()]).toEqual([expect.stringContaining(question), []])
     reply = 'The cover is ready.'
-    expect(await say('How is Docs doing?')).toBe(reply)
-    expect(sent()).toEqual([])
+    expect([await say('How is Docs doing?'), sent()]).toEqual([reply, []])
+    expect(decisions.open()).toContainEqual(d)
   })
   it('a no with no verdict drops no order of theirs that is read back', async () => {
     await say('Tell Shop to delete the May photos.')

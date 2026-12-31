@@ -23,33 +23,30 @@ const MAY = `@ (?:can|may|should|could|will|to|please) ${GO}|@ làm được|@ $
 const SELF = /(?:^| )(?:let me|let s|let us|(?:i|we|he|she|they)(?: just)? (?:ll|will|can|could|should|may|might|must|have to|need to)|để (?:anh|em|chị|tôi|mình))(?= )/u
 /** Cut off in the middle, a word of their own to that agent, or the thing that it is called after, or a question with no mark: "tell Shop to", "tell Shop thanks", "I want to shop", "can Shop do it". */
 const ELSE = /(?: (?:to|for|the|a|and|with|of|from|là|nói với|cho|của|để|nói))$|(?:^| )(?:(?:tell|bảo|nhắn|nói với) @ (?:thanks|thank you|cảm ơn)|(?:want|like|going) to @)(?= |$)|^(?:can|could|may|should|will|would|is|does|did) @/u
-/** To a private one: the words that open it. */
-const READ = '(?:go on|(?:let me|i want to|i d like to) hear (?:it|that|@|the @ one|the one from @)|let s hear(?: (?:it|that|from|@|s|one|the))*|(?:tell me )?what(?: (?:s|is|does|did|do|was|it|that|the|one|for|from|about|to|@|say|says|saying|said|ask|asks|asking|asked|want|wants|wanted|need|needs|have|has|got|question|message))+|tell me(?: (?:it|about|@|s|the|one|that|from))*|read(?: (?:me|it|that|this|one|the|message|question|from|of|s|@|out|loud|aloud|to|for))*|(?:đọc|mở)(?: (?:nó|cái|đó|này|ấy|tin|câu|của|@|đi|lên|ra|to|nghe|xem|thử|cho|tôi|anh|em|chị|mình))*|cho (?:tôi|anh|chị|mình|em) nghe|cho nghe|nghe(?: (?:đi|thử|xem|luôn|của|cái|tin|@))*|(?:là )?(?:@ )?(?:nói|hỏi|cần|muốn|nhắn|có|kêu|báo) (?:cái )?(?:gì|chi)|(?:có )?(?:chuyện|việc|cái) gì|gì)'
 const among = (ways: string): RegExp => new RegExp(`(?:^| )(?:${ways})(?= |$)`, 'gu'), has = (ways: string): RegExp => new RegExp(`(?:^| )(?:${ways})(?= |$)`, 'u')
-const [YESES, PASSES, GIVENS, MAYS, READS] = [YES, PASS, GIVEN, MAY, READ].map(among) as [RegExp, RegExp, RegExp, RegExp, RegExp]
-const [HAS_YES, HAS_PASS, HAS_GIVEN, HAS_READ] = [YES, PASS, GIVEN, READ].map(has) as [RegExp, RegExp, RegExp, RegExp]
-export const asksToHear = (said: string): boolean => HAS_READ.test(said)
+const [YESES, PASSES, GIVENS, MAYS] = [YES, PASS, GIVEN, MAY].map(among) as [RegExp, RegExp, RegExp, RegExp]
+const [HAS_YES, HAS_PASS, HAS_GIVEN] = [YES, PASS, GIVEN].map(has) as [RegExp, RegExp, RegExp]
 /** "Ờ" and "cứ" are a yes where they go on to say whom for; before a name alone "ờ" is a pause for thought. */
 const HAS_LOW = /^(?:ờ|cứ)(?= )/u, IS_ROUND = /(?:^| )(?:cho|của|với) @(?= |$)/u
 const OFFERS = /(?:^| )(?:tell|ask|send|pass|let) |(?:^| )(?:gửi|nhắn|chuyển|báo|bảo|nói|hỏi) (?:cho |với )?@/u
 const SAYS_NOTHING = new Set(EMPTY.split('|'))
 /** The words of those ways: none of them is a name that was heard wrong. */
-export const WAY_WORDS: ReadonlySet<string> = new Set([YES, EMPTY, PASS, GIVEN, READ].join('|').match(/\p{L}+/gu))
+export const WAY_WORDS: ReadonlySet<string> = new Set([YES, EMPTY, PASS, GIVEN].join('|').match(/\p{L}+/gu))
 
 const JOINS = /(?:^| )(?:and|or|then|but|và|hoặc|hay|rồi|nhưng)(?= |$)/u, NOT = /(?:^| )(?:no|not|don t|never|không|đừng|chưa|khỏi|thôi)(?= |$)/u
 /** What only repeats what was asked says nothing new: "print it", to "Print it?". Of two things in one question they may want the one that they say. */
 const repeats = (does: string | undefined): Set<string> => new Set(does && !JOINS.test(does) && !NOT.test(does) ? does.split(' ').filter((word) => word !== '@') : [])
 
 /** [said]: their words, plain, with @ for the name. [asked]: Chief's, the same way. [does]: what a yes to it does, in its words. */
-export function isWayOfYes(said: string, { asked, does, isToRead }: { asked: string; does?: string; isToRead?: boolean }): boolean {
+export function isWayOfYes(said: string, { asked, does }: { asked: string; does?: string }): boolean {
   if (!said.split(' ').includes('@')) return false
-  const theirs = isToRead ? said.replace(READS, ' @') : said, own = repeats(does)
-  if (SELF.test(theirs) || ELSE.test(theirs)) return false
+  const own = repeats(does)
+  if (SELF.test(said) || ELSE.test(said)) return false
   // Their yes is what is left of the sentence without what the agent may do, or is to be told.
-  const round = theirs.replace(GIVENS, ' @').replace(PASSES, ' @').replace(MAYS, ' @').trim(), isYes = HAS_YES.test(round) || GLAD.test(round) || HAS_GIVEN.test(theirs)
+  const round = said.replace(GIVENS, ' @').replace(PASSES, ' @').replace(MAYS, ' @').trim(), isYes = HAS_YES.test(round) || GLAD.test(round) || HAS_GIVEN.test(said)
   // "Ờ, Cau cắt đi.", to "Cắt ngắn nhé?".
-  const isLow = HAS_LOW.test(theirs) && round.split(' ').some((word) => own.has(word) && !SAYS_NOTHING.has(word))
-  if (!isYes && !isLow && !(isToRead ? HAS_READ.test(said) : HAS_PASS.test(theirs) ? HAS_LOW.test(theirs) || OFFERS.test(asked) : HAS_LOW.test(theirs) && IS_ROUND.test(theirs))) return false
+  const isLow = HAS_LOW.test(said) && round.split(' ').some((word) => own.has(word) && !SAYS_NOTHING.has(word))
+  if (!isYes && !isLow && !(HAS_PASS.test(said) ? HAS_LOW.test(said) || OFFERS.test(asked) : HAS_LOW.test(said) && IS_ROUND.test(said))) return false
   // With no yes of theirs, the same order once more is an order.
   return round.replace(YESES, ' ').replace(GLAD, ' ').split(' ').every((word) => word === '' || word === '@' || SAYS_NOTHING.has(word) || ((isYes || isLow) && own.has(word)))
 }

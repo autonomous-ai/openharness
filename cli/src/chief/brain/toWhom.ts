@@ -89,7 +89,7 @@ const ROOM_MS = 10 * 60_000
 /** And that another Chief stands in it for a working day, as desks stay where they are. */
 const DESKS_MS = 8 * 60 * 60_000
 /** And that others work there for a week, over a long weekend too: their first two sentences of a day were taken for the person's, and what they agreed on among
- *  themselves went (2026-12-30). What is private (private.ts) goes by this. */
+ *  themselves went (2026-12-30). */
 const MANY_MS = 7 * 24 * 60 * 60_000
 /** What others said lately, as the judge is told it. */
 const TOLD_MS = 60_000, TOLD = 4

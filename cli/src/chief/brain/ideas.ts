@@ -70,7 +70,7 @@ export const isNew = ({ tone }: { tone?: Tone }): boolean => tone === 'cheerful'
 const WAYS: Record<Tongue, [string, string]> = { en: ['Yes, do it', 'No, leave it'], vi: ['Ừ, làm đi', 'Không, để đó'] }
 
 /** One that can be brought. [agent]: by its id. */
-export interface Idea { kind: Kind; agent: string; seen: string; quotes: string[]; order: string; topic: string; spoken: string; because?: string; about?: string; isPrivate?: boolean }
+export interface Idea { kind: Kind; agent: string; seen: string; quotes: string[]; order: string; topic: string; spoken: string; because?: string; about?: string }
 /** Held against all that was written at [at]: how it stands. No [is]: the model gave no word, and it is asked again. [step]: the round it came of. */
 interface Good extends Idea { is?: string; at: string; step?: string }
 interface Kept { /** When it last thought all over. */ at: string; /** That round gave nothing yet: it is on, or was cut off; or it had no answer, and is asked again after half an hour. */ none?: 'begun' | 'failed'; /** The best first. */ ready: Good[]; dropped: Array<{ said: string; why: string; at: string }> }
@@ -109,7 +109,6 @@ export function readIdeas(written: string, { agents, known, tongue, now }: { age
     const isWhy = because && because.length <= BECAUSE_LETTERS && !because.includes('?') && !COMPUTERS.test(because) && !wrongTongue(because, tongue) && !invented(because, [its])
     ideas.push({
       kind, agent: agent.id, seen, order, spoken, topic: ownTopic([text(one.topic)], { question: questionOf(spoken), spoken }, [], agent.name),
-      ...(typeof one.isPrivate === 'boolean' && { isPrivate: one.isPrivate }),
       quotes: (Array.isArray(one.from) ? one.from as Array<{ quote?: unknown }> : []).map((from) => text(from?.quote)).filter(Boolean),
       ...(isWhy && { because }), ...('about' in about && { about: about.about }),
     })
@@ -317,7 +316,6 @@ export function openIdeas({ folder, reader, decisions, notes, open: openMind, lo
     const names = handles(reader.agents()), taken = decisions.open().map((d) => topicFor(d, names.get(d.agent) ?? '')), [yes, no] = WAYS[wrongTongue(idea.spoken, 'en') ? 'vi' : 'en'], question = questionOf(idea.spoken)
     const d = decisions.add({
       kind: 'idea', agent: idea.agent, message: 0, question, options: [yes, no], yes: 0, no: 1, pick: 0, why: idea.because ?? '', spoken: idea.spoken, order: idea.order, tone: TONE[idea.kind], brought: 'idea',
-      ...(idea.isPrivate !== undefined && { isPrivate: idea.isPrivate }),
       topic: ownTopic([idea.topic], { question, spoken: idea.spoken }, taken, agent.name), facts: [`What did you see? ${flat(idea.seen, 300)}`, ...(idea.is ? [`How does it stand now? ${idea.is}`] : [])],
       ...(idea.because && { because: idea.because }), ...(idea.about && { about: idea.about }),
     })

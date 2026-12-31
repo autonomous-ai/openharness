@@ -184,8 +184,7 @@ export function openSelf(talk: Talking): Self {
     own() {
       const { asks, opens } = owed?.stands ?? {}, isOpen = (id: string): boolean => talk.decisions.open().some((d) => d.id === id)
       // What it asks was answered elsewhere meanwhile.
-      const isCovered = (id: string): boolean => { const d = talk.decisions.get(id); return d !== undefined && talk.covered(d) }
-      if (owed && (talk.now() - owed.at > OLD_MS || [asks, ...opens ?? []].some((id) => id !== undefined && isCovered(id)) || (asks !== undefined && !isOpen(asks)) || (opens?.length && !opens.some(isOpen)))) owed = undefined
+      if (owed && (talk.now() - owed.at > OLD_MS || (asks !== undefined && !isOpen(asks)) || (opens?.length && !opens.some(isOpen)))) owed = undefined
       if (owed) return { id: owed.id, text: owed.text, stands: owed.stands, ids: asks === undefined ? opens ?? [] : [asks] }
       if (back && talk.now() - backAt > (late ? OLD_MS : NEWS_MS)) back = late = undefined
       const rows = back || version || isFirst() || owesRest() ? talk.waits() : [], ids = rows.map(({ id }) => id)

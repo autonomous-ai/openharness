@@ -41,7 +41,7 @@ const say = async (text: string, is: number | undefined = odds, loud = NEAR, isO
 const unjudged = async (text: string): Promise<string> => { odds = undefined; return await say(text) }
 const others = async (): Promise<void> => { for (const one of ['they moved the desk over there', 'she is back on Thursday']) expect(await say(one, -5)).toBe('') }
 const ask = async (question = 'The poster is ready. Print it?', more: Partial<Decision> = {}): Promise<Decision> => {
-  const d = decisions.add({ kind: 'ship', agent: attic.id, message: reader.write(attic, 'agent', question).n, question, options: ['Print it now', 'Wait with it'], facts: [], spoken: question, pick: 0, why: '', isPrivate: false, yes: 0, no: 1, ...more } as Parameters<Decisions['add']>[0])
+  const d = decisions.add({ kind: 'ship', agent: attic.id, message: reader.write(attic, 'agent', question).n, question, options: ['Print it now', 'Wait with it'], facts: [], spoken: question, pick: 0, why: '', yes: 0, no: 1, ...more } as Parameters<Decisions['add']>[0])
   const from = devices.clips.length
   talk.line({ touch: 'next', decision: d.id }); await devices.until(() => devices.clips.length > from)
   return d
@@ -90,12 +90,6 @@ describe('in a room of many', () => {
     expect([await unjudged('Print it now.'), sent()]).toEqual(['', []])
     await unjudged('Print it now.')
     expect(sent()).toEqual(['Print it now'])
-  })
-  it('what is private is offered, and read out on a plain yes', async () => {
-    await ask('Pay for Omar is ready. Send it?', { isPrivate: true, topic: 'Pay review for Omar' })
-    expect(devices.clips.at(-1)!.text).not.toContain('Omar')
-    expect(await say('Yes.', 7)).toContain('Omar')
-    expect(sent()).toEqual([])
   })
 })
 

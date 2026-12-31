@@ -7,21 +7,12 @@ import { searchIn, type Found, type SearchOptions } from '../../listen/search.js
 import type { PageMarks } from '../../shared/book.js'
 import type { About, ChiefAccount, ChiefAgent, ChiefChange, ChiefClip, ChiefMessage, ChiefRow, Devices, Mode, Reader } from '../../types.js'
 import type { Claimed } from '../claims.js'
-import { openDecisions, type Decisions } from '../decisions.js'
 import type { Delivery } from '../deliver.js'
 import { plain } from '../heard.js'
 import { sectionsOf } from '../page.js'
 import type { Session } from '../session.js'
 import type { Talk } from '../talk.js'
 import type { Answering } from '../talk/talking.js'
-
-/** Ordinary work: nothing of it private, unless a test marks it so. */
-export async function ordinaryDesk(options: Parameters<typeof openDecisions>[0]): Promise<Decisions> {
-  const decisions = await openDecisions(options)
-  const { add } = decisions
-  decisions.add = decision => add({ isPrivate: false, ...decision })
-  return decisions
-}
 
 /** Chief's folder on one computer: what is opened there is `d1-aaa`, `d2-aaa` and on. */
 export const folder = (letters = 'aaaaaaaa'): string => {

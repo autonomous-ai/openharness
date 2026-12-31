@@ -218,7 +218,7 @@ describe('a name that is not the one Chief asks for', () => {
   const asks = async (isName = true): Promise<string> => {
     await again(0); is = isName
     const [price] = [reader.add('Price page'), reader.add('Menu')], question = 'Raise the price of the soup?'
-    const d = decisions.add({ kind: 'ship', agent: price!.id, message: reader.write(price!, 'agent', question).n, question, options: ['Raise it', 'Keep it'], facts: [], spoken: question, pick: 0, why: '', isPrivate: false, yes: 0, no: 1 } as Parameters<Decisions['add']>[0])
+    const d = decisions.add({ kind: 'ship', agent: price!.id, message: reader.write(price!, 'agent', question).n, question, options: ['Raise it', 'Keep it'], facts: [], spoken: question, pick: 0, why: '', yes: 0, no: 1 } as Parameters<Decisions['add']>[0])
     const from = devices.clips.length
     talk.line({ touch: 'next', decision: d.id }); await devices.until(() => devices.clips.length > from)
     return await say('Ask Mia about it.')

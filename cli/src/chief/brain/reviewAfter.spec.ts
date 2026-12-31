@@ -29,7 +29,7 @@ const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 /** A decision that waits, called [topic]. */
 const waits = (topic: string, more: Partial<Decision> = {}): Decision => {
   const agent = agents[decisions.all().length % agents.length]
-  return decisions.add({ isPrivate: false,
+  return decisions.add({
     kind: 'design', agent: agent.id, message: reader.write(agent, 'agent', `${topic}?`).n, question: `${topic}?`, options: ['Yes, do it', 'No, leave it'], facts: [], spoken: `The ${topic.toLowerCase()} are ready. Shall we take them?`, pick: 0, why: 'x', yes: 0, no: 1, topic, ...more,
   })
 }
@@ -71,7 +71,7 @@ const SENT = (from = 0): string[] => devices.sends.slice(from).map((one) => `${r
 const two = async (): Promise<number> => {
   const van = reader.add('Van')
   await talk.close()
-  const add = (agent: ChiefAgent, topic: string, question: string, options: string[], more: Partial<Decision> = {}): Decision => decisions.add({ isPrivate: false, kind: 'design', agent: agent.id, message: reader.write(agent, 'agent', question).n, question, options, facts: [], spoken: question, topic, pick: 0, why: 'w', ...more } as never)
+  const add = (agent: ChiefAgent, topic: string, question: string, options: string[], more: Partial<Decision> = {}): Decision => decisions.add({ kind: 'design', agent: agent.id, message: reader.write(agent, 'agent', question).n, question, options, facts: [], spoken: question, topic, pick: 0, why: 'w', ...more } as never)
   add(van, 'Door colour', 'Blue or yellow for the door?', ['Blue', 'Yellow']); add(agents[0], 'Beta', 'Open the beta tonight?', ['Yes, open it', 'Keep it closed'], { yes: 0, no: 1 })
   await start()
   talk.line({ touch: 'talk' }); talk.line({ nothing: true }); await pass(50)

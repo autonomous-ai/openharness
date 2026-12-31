@@ -674,7 +674,7 @@ export function openByCode(talk: Talking): ByCode {
     // A no to what would be added needs no reader: one of ten took it for no answer (2026-12-31).
     const added: Said | undefined = !it.own && asked && !isIdea(asked) && asked.no !== undefined && isNotAdded(asked, asked.no, turn.heard) ? { is: asked.no } : undefined
     const read = added ?? await talk.said(turn, it), said = added ?? (read && await stated(turn, it.q, read))
-    // Covered as others are about, it was not before them until it was read back whole: now it is.
+    // Only named to them so far, and answered at once: it was not before them until it was read back whole. Now it is.
     const { asks: of } = turn.stands
     if (it.own && !asked && of !== undefined && turn.second?.key.startsWith(`${of}|`)) { turn.asked = asked = talk.openOf([of])[0]; turn.table = asked?.id; turn.put ??= turn.stands.put }
     if (it.own && turn.second && !turn.signal.aborted && said !== 'back' && typeof said?.is !== 'number') {
@@ -836,7 +836,7 @@ export function openByCode(talk: Talking): ByCode {
       const { rest, until } = hush, isAsked = asked !== undefined || questionsIn(turn.before) !== ''
       const isOrder_ = isOrder(rest) || whomTold(rest, talk.reader.agents()).length > 0 || takesBack(rest), goes = rest !== '' && (isOrder_ || (!isQuestion(rest) && (isAsked || (!asksChief(rest) && !isHum(rest)))))
       turn.isOwed = goes && !asksChief(rest) && (isOrder_ || (isAsked && !turn.stands.opens))
-      // What they asked is answered as while it is quiet, nothing private aloud, and the quiet comes behind it.
+      // What they asked is answered as while it is quiet, and the quiet comes behind it.
       if (rest && !isOrder_ && (isQuestion(rest) || asksChief(rest))) {
         turn.code.push('they asked something, and want quiet: that is answered, and then it is quiet')
         turn.quietAfter = until
