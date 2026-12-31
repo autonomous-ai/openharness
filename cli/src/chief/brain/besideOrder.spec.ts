@@ -8,12 +8,11 @@ import type { AskOptions, Calls } from './session.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
-let devices: FakeDevices, calls: Calls | undefined, decisions: Decisions, talk: Talk, tells: { agents: string[]; message: string; words: string } | undefined, unseen: string, isOrder: boolean
+let devices: FakeDevices, calls: Calls | undefined, decisions: Decisions, talk: Talk, tells: { agents: string[]; message: string; words: string } | undefined, unseen: string
 beforeEach(async () => {
   const book = new Book(folder()), reader = new FakeReader()
   devices = new FakeDevices()
   calls = undefined
-  isOrder = true
   reader.add('Lamp')
   reader.write(reader.add('Otter'), 'agent', 'I draw the gates for the fair now.')
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
@@ -29,12 +28,12 @@ beforeEach(async () => {
       return { text: `<say>${text}</say>`, tokens: 1 }
     }, close: async () => {},
   }
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, orders: async () => isOrder })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, orders: async () => true })
 })
 afterEach(async () => { await talk.close(); decisions.stop() })
-const say = async (text: string): Promise<string> => {
+const say = async (text: string, unsure?: string[]): Promise<string> => {
   const from = devices.clips.length
-  talk.line({ heard: { id: `v${from}`, text } })
+  talk.line({ heard: { id: `v${from}`, text, ...(unsure && { unsure }) } })
   await devices.until(() => devices.clips.length > from)
   while (talk.turn()) await new Promise((done) => setImmediate(done))
   return devices.clips.slice(from).map((one) => one.text).join(' ')
@@ -76,9 +75,9 @@ it('an order that is a question itself is no question beside it', async () => {
   expect(await say('Can you ask Otter when the fair is?')).not.toContain('Eleven')
 })
 it('where the order is read back first, the question is answered after their yes, and once', async () => {
-  isOrder = false
+  // One word of it may have been heard wrong.
   tells = { agents: ['Otter'], message: 'The small gate in green.', words: 'Otter, the small gate in green' }; unseen = 'Eleven of them, by its last word.'
-  expect(await say('How many gates are drawn? Otter, the small gate in green.')).toMatch(/Otter.*\?$/)
+  expect(await say('How many gates are drawn? Otter, the small gate in green.', ['green'])).toMatch(/Otter.*\?$/)
   expect(devices.sends).toEqual([])
   expect(await say('Yes.')).toMatch(/Otter.*Eleven of them/)
   expect(devices.sends).toHaveLength(1)

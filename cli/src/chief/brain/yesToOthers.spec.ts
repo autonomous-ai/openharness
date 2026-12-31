@@ -12,7 +12,7 @@ import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes, type Notes } from './notes.js'
 import type { Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, readsSent } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, notes: Notes, delivery: Delivery, talk: Talk
 let site: ChiefAgent, docs: ChiefAgent
@@ -41,7 +41,7 @@ beforeEach(async () => {
   borne = () => false
   judged = []
   const session: Session = { ask: async () => { asked++; await tries(); return { text: `<say>${claims}</say>`, tokens: 1 } }, close: async () => {} }
-  talk = openTalk({ book, reader, decisions, notes, delivery, devices, session, log: () => {}, bears: async (asked) => { judged.push(asked); return asked.sentences.filter(borne) } })
+  talk = openTalk({ book, reader, decisions, notes, delivery, devices, session, log: () => {}, bears: async (asked) => { judged.push(asked); return asked.sentences.filter(borne) }, claims: readsSent((one) => one === 'Okay.') })
 })
 afterEach(async () => { await talk.close(); decisions.stop(); vi.useRealTimers() })
 

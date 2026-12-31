@@ -1496,6 +1496,9 @@ describe('Chief at the devices', () => {
     expect(line.mock.calls).toEqual([['machine-1']])
     // Taken, though this computer has no voice for it.
     expect(tell('chiefSay', { id: 7, text: 'The phone prices.' })).toEqual({ ok: true })
+    const makes = vi.spyOn(desk, 'makes')
+    expect(tell('chiefMakes', { text: 'The phone prices.' })).toBeUndefined()
+    expect(makes.mock.calls).toEqual([['The phone prices.']])
     const through = vi.spyOn(desk, 'through')
     expect(tell('chiefThrough', { id: 'v1', chance: 0.25 })).toBeUndefined()
     expect(through.mock.calls).toEqual([['v1', { chance: 0.25 }]])
@@ -1790,7 +1793,7 @@ describe('the devices\' own listener (services/devicesListener.ts)', () => {
     start({ listen: listener.listen })
     expect(listener.listen).toHaveBeenCalledTimes(1)
     const [{ handlers, log }] = listener.given
-    expect(Object.keys(handlers)).toEqual(['front', 'attach', 'tab', 'thread', 'tabs', 'wrote', 'dial', 'orcaFront', 'notify', 'noticeList', 'noticeDone', 'notice', 'nudge', 'limits', 'quota', 'unlock', 'lock', 'chief', 'chiefList', 'chiefSay', 'chiefThrough', 'chiefEnd', 'chiefKeys', 'chiefNews', 'chiefVolume', 'chiefSend', 'chiefWrote', 'chiefModel', 'chiefTake', 'chiefPast', 'chiefDrop', 'chiefForget', 'chiefOwnModel', 'eyeAsk', 'eyeShow', 'vscode', 'vscode-state'])
+    expect(Object.keys(handlers)).toEqual(['front', 'attach', 'tab', 'thread', 'tabs', 'wrote', 'dial', 'orcaFront', 'notify', 'noticeList', 'noticeDone', 'notice', 'nudge', 'limits', 'quota', 'unlock', 'lock', 'chief', 'chiefList', 'chiefSay', 'chiefMakes', 'chiefThrough', 'chiefEnd', 'chiefKeys', 'chiefNews', 'chiefVolume', 'chiefSend', 'chiefWrote', 'chiefModel', 'chiefTake', 'chiefPast', 'chiefDrop', 'chiefForget', 'chiefOwnModel', 'eyeAsk', 'eyeShow', 'vscode', 'vscode-state'])
     // The eye module's own (cable/eye/eye.ts): one stream more than its line holds, so the module refuses the 6th itself.
     expect(handlers.eyeAsk).toMatchObject({ maxBytes: 1024, perSecond: 2, keyed: { limit: EYE_ASK_STREAMS } })
     expect(EYE_ASK_STREAMS).toBe(6)

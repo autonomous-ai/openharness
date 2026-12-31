@@ -1576,7 +1576,7 @@ export class CableSession {
    *  which `voice.end` clears at once, so an abort, a new recording or the port closing still stops what is in flight. */
   private voiceSegments?: VoiceRecording
   private voiceUploadId = ''
-  /** The last recording to Chief, or on a line of LIVE, that is over. */
+  /** The last recording to Chief, or note on LIVE, that is over. */
   private chiefEnded?: string
   /** The last frame a voice was answered with, and when, by performance.now(): a resync sends it once more (resync).
    *  Cleared by the next voice.begin, so it never answers a newer voice. */

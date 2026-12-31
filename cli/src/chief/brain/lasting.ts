@@ -117,9 +117,9 @@ export function lastingIn(d: Pick<Decision, 'kind' | 'question' | 'spoken' | 'op
   return lastingOf(d.question, agents) ?? lastingOf(d.spoken, agents) ?? (/(?:^| )(?:costs?|pay|price is|for) (?:\S+ ){0,3}?(?:dollars|euros)(?= |$)/u.test(plain(d.spoken)) && /(?:^| )(?:go ahead|go on|do it|take it|get it|order|book|proceed)(?= |$)/u.test(plain(d.question)) ? 'pay' : undefined) ?? OF_KIND[d.kind]
 }
 const isOnlyThat = (said: string): boolean => /^(?:yes|có|ok|okay|sure|do it|go ahead|ừ|được|đồng ý|làm)(?= |$)/u.test(said)
-/** What a yes to an idea would have done, by its order and by what they were asked. */
-export const lastingOfIdea = (d: Pick<Decision, 'order' | 'question' | 'spoken'>, agents: string[] = []): Lasting | undefined =>
-  [d.order ?? '', d.question, ...sentences(d.spoken).filter((one) => one.trim().endsWith('?'))].map((one) => lastingOf(one, agents)).find(Boolean)
+/** What a yes to an idea would have done, by what they were asked. */
+export const lastingOfIdea = (d: Pick<Decision, 'question' | 'spoken'>, agents: string[] = []): Lasting | undefined =>
+  [d.question, ...sentences(d.spoken).filter((one) => one.trim().endsWith('?'))].map((one) => lastingOf(one, agents)).find(Boolean)
 /** An option that leaves it as it is, or for another day. */
 export const isResting = (option: string): boolean => RESTS.test(plain(option.replace(/^(?:yes|no|có|không)(?=\W)[\s,.:–-]*/iu, '')))
 /** It waits, or stays as it is, and says no more than that. "Skip the check", "stop it", "keep going without the backup" and "không chờ duyệt nữa" rest too (above), and something may

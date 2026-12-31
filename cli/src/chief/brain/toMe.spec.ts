@@ -7,6 +7,7 @@ import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
+import type { Fit } from './fits.js'
 import { asksWhichOne, chosenOf, isAnswer } from './heard.js'
 import { openNotes } from './notes.js'
 import type { Session } from './session.js'
@@ -18,6 +19,8 @@ let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: De
 let mind: () => string | Promise<string>
 /** It does nothing but that, also where they give an order. */
 let isClumsy: boolean
+/** What reads each message before it goes. */
+let fits: () => Promise<Fit | undefined>
 const does: Session['ask'] = async () => ({ text: await mind(), tokens: 1 })
 const session: Session = { ask: (...given) => (isClumsy ? does : obeys(() => talk, delivery, () => reader.agents(), does))(...given), close: async () => {} }
 
@@ -33,7 +36,8 @@ beforeEach(async () => {
   mind = () => '<say>[calm] They come at nine.</say>'
   ;[van] = ['Van', 'Shelf'].map((name) => reader.add(name))
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
-  delivery = openDelivery({ reader, decisions, devices })
+  fits = async () => 'so'
+  delivery = openDelivery({ reader, decisions, devices, fits: () => fits() })
   talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, claims: async ({ sentences }) => [...sentences] })
 })
 afterEach(async () => { await talk.close(); decisions.stop() })
@@ -363,16 +367,6 @@ describe('an order for another is no part of an answer', () => {
     await say(words)
     expect(goes()).toEqual([`shelf: ${message}`])
   })
-  // "Deploy, not tonight" is no "Deploy.", so what they quoted has to say as much as the message does. The model hears why, and quotes the order alone.
-  it('"Not now, tell Shelf to use title 2." goes as soon as the model takes the order by itself', async () => {
-    await asks()
-    isClumsy = true
-    const why: unknown[] = []
-    mind = async () => { for (const words of ['Not now, tell Shelf to use title 2', 'tell Shelf to use title 2']) why.push(await delivery.tell(talk.turn(), { agents: ['Shelf'], message: 'Use title 2.', words })); return '<say></say>' }
-    await say('Not now, tell Shelf to use title 2.')
-    expect(why).toMatchObject([{ ok: false, why: expect.stringContaining('copy into words only the part that is this order') }, { ok: true }])
-    expect(goes()).toEqual(['shelf: Use title 2.'])
-  })
   // A time before an order that no question was put before is the order's own.
   it('"Tomorrow, tell Shelf to use title 2" is told with its time', async () => {
     talk.line({ touch: 'talk' })
@@ -398,7 +392,7 @@ describe('an order for another is no part of an answer', () => {
   })
   // "Shall I tell Van: tell Shelf to bring two, no three?": a "Yes." to that would have sent it to the wrong one.
   describe('an order for another is not offered to the one that asked, whatever the model makes of it', () => {
-    beforeEach(async () => { await asks(); isClumsy = true })
+    beforeEach(async () => { await asks(); isClumsy = true; fits = async () => 'against' })
     it.each(["don't tell Van, tell Shelf to bring the lamp", 'tell Shelf to bring two lamps, no three', 'Tell the one with the lamps to stop it.', 'đừng nhắn Van nhắn Shelf lau bàn', 'không phải Van mà Shelf mới là người lau bàn'])('"%s"', async (words) => {
       const tried: string[] = []
       for (const does of ['nothing', 'refused'] as const) {

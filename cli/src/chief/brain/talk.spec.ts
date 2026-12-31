@@ -15,7 +15,7 @@ import { openSession, SessionFailed, type AskOptions, type Session } from './ses
 import type { Behind } from './speech.js'
 import { MOMENTS } from '../standby.js'
 import { openTalk, TALK_HOLDS, type Talk } from './talk.js'
-import { coded, FakeDevices, FakeReader, folder, obeys, takenIn, written } from './testing/fakes.js'
+import { coded, FakeDevices, FakeReader, folder, obeys, readsSent, takenIn, written } from './testing/fakes.js'
 
 /** The last line of a request, whatever the code: behind [before], and nothing after it. */
 const endsWithCode = (before: RegExp): RegExp => new RegExp(`${before.source}\\n${codeLine('~').replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace('~', '\\w+')}$`)
@@ -53,6 +53,8 @@ const session: Session = {
 }
 /** What whoever watches is shown, each step as it stands at the end. */
 let steps: Map<string, Step>
+/** What sounds as if something went, beside what always does. */
+let sounds: (one: string) => boolean
 const trace: Trace = (step) => {
   const id = step.id ?? `s${steps.size + 1}`
   steps.set(id, { ...steps.get(id), ...step, id } as Step)
@@ -60,7 +62,7 @@ const trace: Trace = (step) => {
 }
 const story = (): string[] => [...steps.values()].map((step) => `${step.id} ${step.kind}${step.from?.length ? ` from ${step.from.join(' ')}` : ''}: ${step.title.replace(/\[[a-z]+\] /g, '')}`)
 const start = (model = session): Talk => talk = openTalk({
-  book: new Book(dir), reader, decisions, notes, delivery, devices, session: model, now: () => Date.now(), log: (line) => { if (process.env.LOUD) console.log(line) }, trace,
+  book: new Book(dir), reader, decisions, notes, delivery, devices, session: model, now: () => Date.now(), log: (line) => { if (process.env.LOUD) console.log(line) }, trace, claims: readsSent((one) => sounds(one)),
 })
 const hear = (text: string): string => {
   const id = `v${++voices}`
@@ -96,6 +98,7 @@ beforeEach(async () => {
   steps = new Map()
   delivery = openDelivery({ reader, decisions, devices, trace })
   asked = []
+  sounds = () => false
   mind = () => { throw new Error('no model was needed') }
   start()
 })
@@ -855,6 +858,7 @@ describe('a decision', () => {
     "Docs is redoing the start page. I'll tell Docs to keep the old video.",
   ])('a promise alone makes no offer to tell an agent: "%s"', async (answer) => {
     mind = () => `<say>${answer}</say>`
+    sounds = (one) => one.includes("I'll tell")
     const said = (await say('By the way, the old video is still needed for the fair.')).text
     expect(said).not.toContain('?')
     expect(said).not.toMatch(/I'll tell/)
@@ -943,11 +947,13 @@ describe('a decision', () => {
       await decide(beta.id, 'open it now', 'Yes')
       return "I've sent it to Site. Docs is idle."
     }
+    sounds = (one) => one.startsWith("I've sent")
     expect((await say('open it now, and how are the docs')).text).toBe('That did not reach Site. It has stopped. Docs is idle. Send it again?')
     expect(decisions.open()).toHaveLength(1)
   })
 
   it('asks the model again when it did nothing with an answer or an order, and then says only a question', async () => {
+    sounds = (one) => !one.endsWith('?')
     const said = ["I'm sending PM the go-ahead.", 'Which one do you mean, Site or Docs?']
     mind = () => said.shift()!
     expect(await say('tell them to go')).toMatchObject({ text: 'Which one do you mean, Site or Docs?' })
@@ -1608,6 +1614,7 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
     const heading = open(site, 'Make the heading white?', { kind: 'design', options: ['Make it white', 'Leave it black'] })
     talk.line({ touch: 'next', decision: heading.id })
     await pass(100)
+    sounds = (one) => one === 'I sent it to Site.'
     mind = after(4_500, () => 'I sent it to Site. Is that right?')
     hear('Yes, but not today.')
     await pass(4_600)
@@ -2058,7 +2065,10 @@ describe('it begins to speak with its first sentence', () => {
       const goOn = slow(first, rest)
       hear(words)
       await devices.until(() => devices.pieces.length > from)
+      const n = asked.length
       goOn()
+      // What it said that it would do has to be done: it is asked for that, and says the same.
+      if (first.startsWith("I'll tell")) { while (asked.length === n) await new Promise((done) => setImmediate(done)); goOn() }
       await devices.says()
       expect(devices.pieces.slice(from).map(({ text }) => text)).toEqual(heard)
     }
@@ -2860,6 +2870,7 @@ describe('an order Chief asked back about', () => {
     mind = () => 'Which one, Site or Docs?'
     await say('tell them to stop')
     mind = () => 'Okay, Docs is stopped.'
+    sounds = (one) => one === 'Docs is stopped.'
     expect((await say('Docs')).text).toBe(`I didn't send "Docs". Could you say the whole message again?`)
     expect(devices.sends).toEqual([])
   })

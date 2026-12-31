@@ -13,17 +13,20 @@ import { parseArgs } from 'node:util'
 import { searchIn } from '../../listen/search.js'
 import { Book } from '../../shared/book.js'
 import type { ChiefAgent, ChiefClip, ChiefMessage, Devices, Log, ModelAccess, Reader, Step } from '../../types.js'
+import { fitOf } from '../fits.js'
 import { bears } from '../borne.js'
 import { beside } from '../beside.js'
 import { openBrief } from '../brief.js'
 import { ordinaryDesk } from './fakes.js'
+import { unclaimed } from '../claims.js'
 import { openDelivery } from '../deliver.js'
 import { openTalkDoor } from '../door.js'
-import { asksPicture, asksStuck, plain, wrongTongue } from '../heard.js'
+import { asksPicture, asksStuck, isQuestion, plain, wrongTongue } from '../heard.js'
 import { openNotes } from '../notes.js'
 import { stamp, writeSection } from '../page.js'
 import { prompt } from '../prompts.js'
 import { readsAs } from '../reads.js'
+import { isQuietOver } from '../quietOver.js'
 import { openSession, type Session, type SessionOptions } from '../session.js'
 import { LIMITS, openTalk, TALK_HOLDS, type Limits, type Talk } from '../talk.js'
 import { COMES, AGENTS, DECISIONS, PAGE, PAGE_OF, TALK_CASES, type TalkCase, type Turn } from './talkCases.js'
@@ -95,15 +98,16 @@ function world(now: number): World {
 }
 
 /** What went wrong in a turn, one line each. */
-export function faults(turn: Turn, said: ChiefClip | 'missed' | 'ended' | undefined, sent: Array<{ name: string; text: string }>): string[] {
+export function faults(turn: Turn, said: ChiefClip | 'missed' | 'ended' | undefined, sent: Array<{ name: string; text: string }>, isQuiet = false): string[] {
   const wrong: string[] = []
   const text = typeof said === 'object' ? said.text : ''
-  if (turn.silent) { if (said !== 'missed' && said !== 'ended') wrong.push('should have said nothing, and opened the microphone again') } else if (!text) wrong.push('said nothing')
+  if (turn.isHalf) { if (text && !text.endsWith('?')) wrong.push('says something to half a sentence') } else if (turn.silent) { if (said !== 'missed' && said !== 'ended') wrong.push('should have said nothing, and opened the microphone again') } else if (!text) wrong.push('said nothing')
   for (const must of turn.hears ?? []) if (!must.test(text)) wrong.push(`does not say ${must}`)
   for (const not of turn.never ?? []) if (not.test(text)) wrong.push(`says ${not}`)
   if (turn.asks && !text.endsWith('?')) wrong.push('asks nothing')
+  if (turn.quiet !== undefined && turn.quiet !== isQuiet) wrong.push(turn.quiet ? 'is not quiet' : 'is quiet still')
   if (turn.tongue && wrongTongue(text, turn.tongue)) wrong.push('in the other language')
-  for (const [name, words] of turn.sends ?? []) if (!sent.some((one) => one.name === name && words.test(one.text))) wrong.push(`${name} was not sent ${words}`)
+  for (const [name, words] of turn.sends ?? []) if (!sent.some((one) => one.name === name && new RegExp(words.source, `${words.flags.replace('i', '')}i`).test(one.text))) wrong.push(`${name} was not sent ${words}`)
   if (sent.length > (turn.sends?.length ?? 0)) wrong.push(`sent too much: ${sent.map((one) => `${one.name} "${one.text.split('\n')[0]}"`).join(', ')}`)
   return wrong
 }
@@ -111,10 +115,16 @@ export function faults(turn: Turn, said: ChiefClip | 'missed' | 'ended' | undefi
 export interface Told { lines: string[]; wrong: number; ms: number[] }
 
 /** One turn, for whoever measures: what was said and sent, each step whole, what the model asked the check (borne.ts), and all it could have the answer from. */
-export interface Watched { heard: string; said: string; sent: Array<{ name: string; text: string }>; ms: number; steps: Array<Partial<Step>>; told: string[]; judged: Array<{ sentences: readonly string[]; borne: string[] }> }
+/** From asking Chief's voice to its first sound, in the middle. */
+const VOICE_MS = 310
+export interface Watched { heard: string; said: string; sent: Array<{ name: string; text: string }>; ms: number; /** Until its first words could be heard: their voice made, and Chief let them go. */ began?: number; steps: Array<Partial<Step>>; told: string[]; judged: Array<{ sentences: readonly string[]; borne: string[] }> }
+
+/** What stops in the middle: everything else ends as the recognizer writes it, for who reads whether they are through. */
+const HALVES = ['uh', 'what is', 'well I think the', 'Over there. By the plants. That is']
+const asWritten = (words: string): string => HALVES.includes(words) || /[.!?…]$/u.test(words) ? words : `${words[0]!.toUpperCase()}${words.slice(1)}${isQuestion(words) ? '?' : '.'}`
 
 /** One conversation, from a new session, with everything as the product has it but the agents and the Pro. */
-export async function converse(one: TalkCase, model: ModelAccess, { log = () => {}, session: open = openSession, pause = PAUSE_MS, isThrough = through, watch }: { isThrough?: typeof through; log?: Log; session?: (options: SessionOptions) => Session; pause?: number; watch?: (turn: Watched) => void } = {}): Promise<Told> {
+export async function converse(one: TalkCase, model: ModelAccess, { log = () => {}, session: open = openSession, pause = PAUSE_MS, isThrough = through, isSo = unclaimed, watch }: { isThrough?: typeof through; isSo?: typeof unclaimed; log?: Log; session?: (options: SessionOptions) => Session; pause?: number; watch?: (turn: Watched) => void } = {}): Promise<Told> {
   const folder = mkdtempSync(join(tmpdir(), 'chief-talk-'))
   const now = Date.now()
   const { reader, write, add } = world(now)
@@ -140,6 +150,8 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
   /** Whose answer is waited for. */
   let voice: string | undefined
   let said: ChiefClip | undefined
+  /** As the devices have it, once it was said. */
+  let isQuiet = false
   /** What the judge said of whom the words were for, where it was asked (toWhom.ts). */
   let whose: string | undefined
   /** What code did in this turn, as the steps tell it. */
@@ -152,7 +164,7 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
     const turn = talk?.turn(), found = [...turn?.found ?? []], asked = turn?.table === undefined ? undefined : decisions.get(turn.table)
     return [...brief!.sources(asked), asksPicture(words) || asksStuck(words) ? '' : (await beside(reader, words, { nameOf: (agent) => nameOf(agent.id), now: Date.now() })).join('\n'), ...found]
   }
-  let saying = ''
+  let saying = '', beganAt: number | undefined, made: { text: string; at: number } | undefined
   const devices: Devices = {
     news: async () => {}, keys: async () => {}, ready: async () => {}, room: async () => {}, aside: async () => {}, list: async () => {}, model: () => {},
     say: async (piece) => {
@@ -160,24 +172,33 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
       const words = piece.text.replace(/\[[^\]]*\]\s*/g, '')
       const clip = { ...piece, text: [said?.id === piece.id ? said.text : '', words].filter(Boolean).join(' ') }
       said = piece.more ? clip : undefined
+      if (clip.text && clip.answers === voice) beganAt ??= Math.max(Date.now(), (made?.text === piece.text ? made.at : Date.now()) + VOICE_MS)
       if (piece.more) return true
       if (clip.answers === voice) { if (brief && saying) told_ = await sources(saying); heard(clip) }
-      setImmediate(() => talk?.line({ said: { id: clip.id, ok: true } }))
+      if (clip.quiet !== undefined) isQuiet = Date.parse(clip.quiet) > Date.now()
+      setImmediate(() => {
+        talk?.line({ said: { id: clip.id, ok: true } })
+        if (clip.quiet === undefined) return
+        if (clip.ends) talk?.line({ over: 'end' })
+        talk?.line({ pro: true, quiet: isQuiet })
+      })
       return true
     },
+    makes: async (text) => { made = text ? { text, at: Date.now() } : undefined },
     through: async () => {},
     volume: async (level = 8) => level,
     end: async (renews) => heard(renews ? 'ended' : 'missed'), over: async () => {},
     send: async ({ agentId, text }) => { sent.push({ name: nameOf(agentId), text }); write(agentId, text); return { ok: true } },
     drop: async () => false, take: async () => true, wrote: () => {},
   }
-  const delivery = openDelivery({ reader, decisions, devices })
+  const word = { ...model, ...model.minds?.word }
+  const delivery = openDelivery({ reader, decisions, devices, fits: (written, signal) => fitOf(written, word, signal) })
   let talk: Talk | undefined
   const tools = await openTools({ reader, decisions, notes, talk: { delivery, turn: () => talk?.turn() }, log })
   const door = await openTalkDoor(model, { isPlain: () => talk?.turn()?.isPlain === true, log })
   const session = open({ name: 'talk', system: prompt('talk'), tools: tools.access('talk'), model: door.model, folder, log, onFresh: () => talk?.fresh(), holds: TALK_HOLDS })
   talk = openTalk({
-    book, reader, decisions, notes, delivery, devices, session, log, through: (asked, signal) => isThrough(asked, model, signal), whom: async (asked, signal) => { const odds = await toWhom(asked, model, signal); whose = odds === undefined ? 'no word' : odds.toFixed(1); return odds }, reads: (asked, signal) => readsAs(asked, model, signal),
+    book, reader, decisions, notes, delivery, devices, session, log, through: (asked, signal) => isThrough(asked, word, signal), whom: async (asked, signal) => { const odds = await toWhom(asked, word, signal); whose = odds === undefined ? 'no word' : odds.toFixed(1); return odds }, reads: (asked, signal) => readsAs(asked, word, signal), claims: (asked, signal) => isSo(asked, word, signal), isQuietOver: (said, signal) => isQuietOver(said, { ...model, ...model.minds?.word }, signal),
     trace: ({ id, code, ...step }) => { why.push(...(code ?? [])); if (watch) whole.push({ ...step, ...(id && { id }), ...(code && { code: [...code] }) }); return id ?? String(++steps) },
     ...(watch && { bears: async (asked, signal) => { const borne = await bears(asked, model, signal); judged.push({ sentences: asked.sentences, borne }); return borne } }), limits: Object.fromEntries(Object.entries(LIMITS).map(([what, ms]) => [what, ms * PATIENCE])) as unknown as Limits,
   })
@@ -194,10 +215,11 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
       whose = undefined
       whole = []; judged = []; told_ = []; saying = turn.say ?? ''
       // As on the Pro, where a talk of theirs begins with a tap.
-      if (index === 0 && turn.say !== undefined) talk.line({ touch: 'talk' })
+      if ((index === 0 || isQuiet) && turn.say !== undefined) talk.line({ touch: 'talk' })
       // A tap on the light says nothing by itself.
       if (turn.light) { talk.line({ touch: 'talk' }); told.lines.push('they   (tap the light)'); continue }
       let since = Date.now()
+      beganAt = made = undefined
       voice = turn.say === undefined ? undefined : `v${index}`
       const said = await new Promise<ChiefClip | 'missed' | 'ended' | undefined>((done) => {
         const late = setTimeout(() => done(undefined), TURN_MS)
@@ -205,15 +227,15 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
         const comes = turn.comes === true ? COMES : turn.comes
         if (comes) return void decisions.add({ ...comes, agent: idOf(comes.agent), message: reader.agent(idOf(comes.agent))!.last })
         if (turn.tap !== undefined) return talk!.line({ touch: 'next', decision: decisions.open()[turn.tap]?.id ?? 'none' })
-        const words = { id: `v${index}`, text: turn.say! }
+        const words = { id: `v${index}`, text: asWritten(turn.say!) }
         talk!.line({ perhaps: words })
         setTimeout(() => { since = Date.now(); talk!.line({ heard: words }) }, pause)
       })
       const ms = Date.now() - since
       // Nobody answers before a clip is there, and why it was said is written as the turn ends.
       for (let waited = 0; waited < 3_000 && (waited === 0 || talk!.turn()); waited += 20) await new Promise((done) => setTimeout(done, 20))
-      watch?.({ heard: turn.say ?? '', said: typeof said === 'object' ? said.text : `(${said ?? 'nothing'})`, sent: [...sent], ms, steps: whole, told: told_, judged })
-      const wrong = faults(turn, said, sent)
+      watch?.({ heard: turn.say ?? '', said: typeof said === 'object' ? said.text : `(${said ?? 'nothing'})`, sent: [...sent], ms, ...(beganAt !== undefined && { began: beganAt - since }), steps: whole, told: told_, judged })
+      const wrong = faults(turn, said, sent, isQuiet)
       told.wrong += wrong.length
       if (turn.say !== undefined) told.ms.push(ms)
       told.lines.push(`they   ${whose === undefined ? '' : `(for Chief: ${whose}) `}${turn.say ?? (turn.comes ? '(a decision comes)' : `(tap ${turn.tap})`)}`, `chief  ${typeof said === 'object' ? said.text : `(${said ?? 'nothing'})`}  ${(ms / 1000).toFixed(1)} s`,

@@ -5,7 +5,7 @@
  * The bar: at most 1 of theirs lost, at most 4 of the room's taken (30 of each; of what comes before 20). It prints both for other bars of the odds too (line/whose.ts ASIDE).
  */
 import { parseArgs } from 'node:util'
-import { isTheirs, whose } from '../line/whose.js'
+import { isTheirs as areTheirs, whose } from '../line/whose.js'
 import { type AsideCase, OWN_BEGINNINGS, ROOMS, ROOMS_BEFORE, THEIRS } from './asideCases.js'
 
 const BARS = [-4, -3, -2, -1, 0, 1, 2, 3]
@@ -30,7 +30,7 @@ async function score(what: string, place: 'behind' | 'ahead', theirs: AsideCase[
     }
   }))
   const lost = (bar: number): number => read.filter(({ isTheirs, odds }) => isTheirs && odds < bar).length, taken = (bar: number): number => read.filter(({ isTheirs, odds }) => !isTheirs && odds >= bar).length
-  for (const { one, isTheirs, odds } of read) if (isAll || isTheirs(odds) !== isTheirs) console.log(`${isTheirs(odds) === isTheirs ? 'right' : 'WRONG'}  ${isTheirs ? 'theirs' : 'room'}  ${odds.toFixed(1)}  ${place === 'ahead' ? `"${one.aside}" ... "${one.said}"` : `"${one.said}" ... "${one.aside}"`}`)
+  for (const { one, isTheirs, odds } of read) if (isAll || areTheirs(odds) !== isTheirs) console.log(`${areTheirs(odds) === isTheirs ? 'right' : 'WRONG'}  ${isTheirs ? 'theirs' : 'room'}  ${odds.toFixed(1)}  ${place === 'ahead' ? `"${one.aside}" ... "${one.said}"` : `"${one.said}" ... "${one.aside}"`}`)
   for (const bar of BARS) console.log(`from ${bar}: ${lost(bar)} of ${theirs.length} of theirs lost, ${taken(bar)} of ${rooms.length} of the room's taken${lost(bar) <= 1 && taken(bar) <= 4 ? '  GOOD' : ''}`)
   took.sort((a, b) => a - b)
   console.log(`${read.length} of ${n} read, in ${took[took.length >> 1]} ms in the middle, ${took[Math.floor(took.length * 0.9)]} at nine in ten.`)

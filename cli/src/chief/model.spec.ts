@@ -243,7 +243,7 @@ describe('with the sign-in', () => {
     expect(await toWhom({ heard: 'And the desk plants?', past: [] }, access, signal)).toBeGreaterThan(0)
     answers('2')
     const d = { question: 'Which lamp for the porch?', options: ['The small one', 'The tall one'], spoken: 'The small lamp, or the tall one?' }
-    expect((await readsAs({ d, before: d.spoken, heard: 'The tall one.' }, access, signal))!.options).toEqual([0, 1])
+    expect((await readsAs({ d, since: [], heard: 'The tall one.' }, access, signal))!.options).toEqual([0, 1])
     answers('yes')
     expect(await asking(access).borne('The notes: the porch lamp is up.\n\nThe sentence: "The porch has its lamp."', signal)).toBeGreaterThan(0)
     expect(backend.asked.map(({ path, headers }) => [path, headers.authorization])).toEqual([

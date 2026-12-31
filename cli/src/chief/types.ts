@@ -257,7 +257,7 @@ export interface ChiefClip {
   answers?: string
   /** The decision it is about: its row is lit until a clip about another or about none, or the talk's end. */
   about?: string
-  /** The agent that says it, on its line of LIVE, and the voice it has (voices.ts). Chief's own have neither. */
+  /** The agent whose green key on LIVE it is for, and the voice it has (voices.ts). Chief's own have neither. */
   to?: string
   voice?: string
   /** The talk is over with it: a goodbye. After every other clip the microphone opens. Of a clip that comes in pieces, the last
@@ -291,6 +291,8 @@ export interface Devices {
   keys(ids: readonly string[]): Promise<void>
   /** False: no Pro, asleep, quiet or already speaking; and of what adds to a clip, that the clip is over. */
   say(clip: ChiefClip): Promise<boolean>
+  /** [text] may be said in a moment: its voice is made meanwhile, and kept until `say` has these very words. The Pro is told nothing of it. Without words, what was made and not said is thrown away. */
+  makes(text?: string): Promise<void>
   /** How likely it is, from 0 to 1, that they were through with what `perhaps` [id] told, again as their silence grows: under 0.5 the microphone waits for the rest. */
   through(id: string, chance: number): Promise<void>
   /** On the light: Chief has what comes next to that, for which the microphone stays open. [isPlain]: it was a yes, a no or an option to a question of Chief's. */
@@ -493,7 +495,7 @@ export interface ModelAccess {
    */
   key(refused?: string): Promise<string>
   /** Another model for one of Chief's minds: where it is, and its name there. It is paid for by the word, and what it is told leaves for its
-   *  maker. `word`: the talk's own, where it tells one word and how sure it is of it. A mind that is left out runs on this one. [isOurs]: one Harness
+   *  maker. `word`: the talk's own, where it tells one word and how sure it is of it: with it nothing of the talk asks this one. A mind that is left out runs on this one. [isOurs]: one Harness
    *  chose, through its own relay, with this one's key: only such a one falls back to this one where it fails. [isTheirs]: one the person chose
    *  ("Your own model"), with its own key, which stops there instead: nothing goes where they did not choose. */
   minds?: Partial<Record<'talk' | 'word' | 'ideas' | 'think', OtherMind>>
