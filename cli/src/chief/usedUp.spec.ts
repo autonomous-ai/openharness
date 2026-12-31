@@ -18,8 +18,8 @@ describe('the day\'s allowance is used up', () => {
   ])('in %s it is over at %s', (tz, en, vi) => {
     process.env.TZ = tz
     for (const off of [0, 60_000, -60_000]) {
-      expect(usedUpSaid('en', { until: MIDNIGHT + off })).toBe(`[sorry] Today's limit is used up. I can answer again at ${en}.`)
-      expect(usedUpSaid('vi', { until: MIDNIGHT + off, isUnsent: true })).toBe(`[sorry] Chưa gửi được. [concerned] Hôm nay dùng hết hạn mức rồi. Tới ${vi} mới trả lời tiếp được.`)
+      expect(usedUpSaid('en', { until: MIDNIGHT + off })).toBe(`[sorry] I've used up my limit for today. I can answer again at ${en}.`)
+      expect(usedUpSaid('vi', { until: MIDNIGHT + off, isUnsent: true })).toBe(`[sorry] Chưa gửi được. [concerned] Hôm nay Chief dùng hết hạn mức rồi. Tới ${vi} mới trả lời tiếp được.`)
     }
     expect(usedUpTexts('en', NOW)).toContain(usedUpSaid('en', { until: MIDNIGHT }))
   })

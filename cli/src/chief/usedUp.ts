@@ -19,8 +19,8 @@ export function usedUntil(status: number, retryAfter: string | null | undefined,
 export function usedUpSaid(tongue: Tongue, { until, isUnsent = false }: { until?: number; isUnsent?: boolean } = {}): string {
   const midnight = until === undefined ? undefined : Math.round(until / DAY_MS) * DAY_MS, at = midnight !== undefined && Math.abs(until! - midnight) <= NEAR_MS ? hourSaid(new Date(midnight), tongue) : undefined
   return tongue === 'vi'
-    ? `[sorry] ${isUnsent ? 'Chưa gửi được. [concerned] ' : ''}Hôm nay dùng hết hạn mức rồi. ${at ? `Tới ${at} mới trả lời tiếp được.` : 'Có lại là báo ngay nhé.'}`
-    : `[sorry] ${isUnsent ? 'That is not sent. ' : ''}Today's limit is used up. ${at ? `I can answer again at ${at}.` : "I'll tell you when I'm back."}`
+    ? `[sorry] ${isUnsent ? 'Chưa gửi được. [concerned] ' : ''}Hôm nay Chief dùng hết hạn mức rồi. ${at ? `Tới ${at} mới trả lời tiếp được.` : 'Có lại là báo ngay nhé.'}`
+    : `[sorry] ${isUnsent ? 'That is not sent. ' : ''}I've used up my limit for today. ${at ? `I can answer again at ${at}.` : "I'll tell you when I'm back."}`
 }
 
 /** All that it may say on this computer. The next midnight, and no other: a place has had other hours. */
