@@ -1,18 +1,20 @@
 /** An agent in another app is one of theirs like any: a question or an order goes to it. One that waits for them there takes nothing, and they hear where to answer it. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { BLOCKED } from '../blocked.js'
+import { BLOCKED, inApp, waitsInApp } from '../blocked.js'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes } from './notes.js'
-import { bothSaid, optionsSaid, outcomeSaid } from './speech.js'
+import { areThereSaid, bothSaid, leaveSaid, optionsSaid, outcomeSaid } from './speech.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder, written } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, docs: ChiefAgent, shop: ChiefAgent, says: string, delivery: Delivery, took: string[]
 /** What the model's tool is given, once. */
 let order: { to: ChiefAgent; message: string } | undefined
+/** What the model was last told. */
+let told = ''
 beforeEach(async () => {
   vi.useFakeTimers({ now: new Date(2026, 11, 31, 14, 0) })
   const book = new Book(folder())
@@ -33,6 +35,7 @@ beforeEach(async () => {
     book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, log: () => {},
     session: {
       ask: async (text) => {
+        told = text
         const its = order
         order = undefined
         if (its) await delivery.tell(talk.turn(), { agents: [its.to.id], isById: true, message: its.message, words: its.message })
@@ -270,5 +273,34 @@ describe('one that asks after the last word they wrote to anybody', () => {
     order = { to: shop, message: 'count the bags' }
     await say('Tell Shop to count the bags.')
     expect(await say('Okay.')).toBe('')
+  })
+})
+
+// "What is Docs in iTerm doing?" "No agent of yours is in iTerm.": the model was told what made it and its computer, and never the app (2027-01-01).
+describe('in which app it is', () => {
+  it('is told to the model of each, and of those in Harness beside them', async () => {
+    await say('What are they all up to these days?')
+    expect(told).toMatch(/Docs · Claude Code in iTerm on /)
+    expect(told).toMatch(/Shop · Claude Code in Harness on /)
+  })
+  it('and is not spoken of where all are in Harness', async () => {
+    reader.write(docs, 'agent', 'I am working on the guide.', { state: 'idle', app: undefined })
+    await say('What are they all up to these days?')
+    expect(told).toMatch(/Docs · Claude Code on /)
+  })
+  it('tells two of one name apart, and is said once', async () => {
+    const other = reader.add('Docs')
+    reader.write(other, 'agent', 'The price table is done.', { state: 'idle', app: 'Cursor' })
+    waits(); decisions.add({ kind: 'access', agent: docs.id, message: reader.agent(docs.id)!.last, question: 'Which door is it?', options: [], facts: [], spoken: THERE, pick: -1, why: '', isAtKeyboard: true, brought: 'think' })
+    decisions.follow(() => talk.changed()); talk.changed()
+    await pass(5 * 60_000)
+    expect(devices.clips.map(({ text }) => text)).toEqual([expect.stringMatching(/(?:^|\W)Docs in iTerm needs you\. Open it to answer\.$/)])
+    talk.line({ said: { id: devices.clips[0]!.id, ok: true } })
+    expect(await say('Yes.')).toBe('It is in iTerm.')
+  })
+  it('and once in all that names it with its app', () => {
+    expect([inApp('Docs in iTerm', 'iTerm'), waitsInApp('Docs in iTerm', 'iTerm')]).toEqual(['Docs in iTerm', THERE])
+    expect(leaveSaid([{ who: ['Docs in iTerm', 'Shop'], app: 'iTerm' }], 'en')).toBe('Docs and Shop in iTerm need you. Open them to answer.')
+    expect(areThereSaid([{ name: 'Docs in iTerm', app: 'iTerm' }, { name: 'Docs in Cursor', app: 'Cursor' }], 'en')).toBe('Docs is in iTerm and Docs is in Cursor.')
   })
 })

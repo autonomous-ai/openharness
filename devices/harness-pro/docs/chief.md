@@ -1409,7 +1409,8 @@ Chief to devices:
   waits: the turn it is in is stopped, and it is told the same again once the talk is over. Where one model answers both, all of it waits: the first word took 4.7 s with
   looks on the same model, 0.5 s without ("While they talk", below).
 - **Names** (`brain/names.ts`). Each agent has one name to say, made in code: its title with no path, host, date or id, four
-  words at most, and two of one name told apart by their computer or project. What the person said is matched to it by
+  words at most, and two of one name told apart by their computer, app or project
+  ("Docs in iTerm"; where any agent is in another app, the model is told of each in which it is). What the person said is matched to it by
   letters and by sound, as a transcriber knows no names. That tells whom they ask about, and what is before them; whom an order is for the model
   reads by itself.
   By its sound alone a word is a name only where somebody is told or asked something ("tell goat to wait", of one called Kite), or does what

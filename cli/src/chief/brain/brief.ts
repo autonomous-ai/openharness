@@ -22,7 +22,7 @@ import type { Again } from './deliver.js'
 import type { Turn } from './deliver.js'
 import { asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, asksWhy, content, doubts, isOrder, isQuestion, leavesIt, plain, wantsMore, type PutOf, type Tongue, type Advice } from './heard.js'
 import { asSaid } from './lead.js'
-import { mentioned, NAMED, named, namesOf, type Name } from './names.js'
+import { madeBy, mentioned, NAMED, named, namesOf, type Name } from './names.js'
 import { byPlace, inOrderOf, justOf, whomTheyMean, mayName, saysWhom, talkOfWhom } from './saidWhom.js'
 import { changeOf, givesIt, slipOf } from './slip.js'
 import type { Notes } from './notes.js'
@@ -340,7 +340,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
   const agentLine = (agent: ChiefAgent, { say, full }: Name, isBare = false, wrote?: ReadonlySet<string>): string => {
     const words = lastWords.get(agent.id), theirs = wrote?.has(agent.id) ? theirWords.get(agent.id) : undefined
     return [
-      `${say}${full.length > say.length ? ` (whole title: ${full})` : ''}`, `${agent.engine} on ${agent.machineName}`, `${agent.state} since ${stamp(agent.at)}`,
+      `${say}${full.length > say.length ? ` (whole title: ${full})` : ''}`, madeBy(agent, reader.agents()), `${agent.state} since ${stamp(agent.at)}`,
       ...(agent.personAt ? [`they wrote to it last at ${stamp(agent.personAt)}${theirs ? `: "${theirs.text}"` : ''}`] : []),
       ...(agent.startedBy ? [`works for ${agent.startedBy}`] : []),
       ...(agent.state === 'asking' && agent.question ? [`asks: "${itsLine(agent.question.text, 200)}"`] : words && !isBare ? [`said: "${words.text}"`] : []),
