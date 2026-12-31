@@ -47,7 +47,8 @@ static bool on_line(const struct pod_chief *c) { return c->talk && c->line[0]; }
 
 static bool toast_due(pod_ui_t *u, uint32_t now_ms);
 static uint32_t talk_of(const pod_ui_t *u);
-static int *grid_y(pod_ui_t *u) { return u->nav.app[0] ? &u->nav.app_y : &u->nav.live_y; }
+static int *grid_y(pod_ui_t *u) { return u->nav.picking ? &u->nav.pick_y : u->nav.app[0] ? &u->nav.app_y : &u->nav.live_y; }
+static int grid_max(const pod_ui_t *u) { return pod_live_max(u->nav.picking ? pod_line(&u->model, NULL) - 1 : pod_members(&u->nav, &u->model, NULL)); }
 bool pod_ui_at_top(const pod_ui_t *u) { return !(u->nav.app[0] ? u->nav.app_y : u->nav.live_y) && !u->grid.from; }
 
 // A key of Live that a finger is on goes in at once. It comes up again as that turns into a stroke or a swipe, or the finger leaves.
@@ -62,7 +63,7 @@ static void glide(pod_ui_t *u, uint32_t now)
     int *y = grid_y(u), *x = &u->nav.apps_x;
     if (!u->down || u->cancelled) {
         if (!u->grid.takes && (u->grid.from || *y % POD_LIVE_STEP))
-            *y = pod_glide_go(&u->grid, *y + u->grid.from, 0, pod_live_max(pod_members(&u->nav, &u->model, NULL)), POD_LIVE_STEP, now);
+            *y = pod_glide_go(&u->grid, *y + u->grid.from, 0, grid_max(u), POD_LIVE_STEP, now);
         if (!u->apps.takes && u->apps.from) *x = pod_glide_go(&u->apps, *x + u->apps.from, 0, u->frame.apps_max, 0, now);
     }
     u->moved |= u->grid.from != 0;
@@ -643,12 +644,24 @@ void pod_ui_tell_screen(pod_ui_t *u)
     if (u->model.chief.ready && u->model.chief.lines) say(u, "screen", NAME[u->nav.screen]);
 }
 
+// The apps to pick from come onto the glass, or leave it. A finger that is on its way then was meant for what was there: many tap twice by habit.
+static void picker(pod_ui_t *u, bool on, uint32_t now)
+{
+    u->nav.picking = on;
+    u->nav.pick_y = 0;
+    u->grid = (pod_glide_t){0};
+    u->came_ms = now ? now : 1;
+    u->dirty = u->moved = true;
+    pod_nav_sync(&u->nav, &u->model);   // it follows the computer again
+}
+
 static void show(pod_ui_t *u, pod_screen_t screen)   // the person goes there: no talk takes them anywhere else
 {
     const pod_screen_t from = u->nav.screen;
     u->back = POD_LIGHT;
     if (from == screen) return;
     u->nav.screen = screen;
+    u->nav.picking = false;
     pod_ui_tell_screen(u);
     if (from == POD_LIGHT && (hears_chief(&u->model.chief) || u->model.chief.listen_at)) closes(u, clock_of(u));
     if (from == POD_LIVE && on_line(&u->model.chief)) {
@@ -697,7 +710,7 @@ static travels_t travels(pod_ui_t *u)
 {
     if (u->nav.screen == POD_DECISIONS) return (travels_t){&u->model.decisions.offset, decisions_max(&u->model.decisions), DEC_PITCH, NULL};
     if (sliding_apps(u)) return (travels_t){&u->nav.apps_x, u->frame.apps_max, 0, &u->apps};
-    return (travels_t){grid_y(u), pod_live_max(pod_members(&u->nav, &u->model, NULL)), POD_LIVE_STEP, &u->grid};
+    return (travels_t){grid_y(u), grid_max(u), POD_LIVE_STEP, &u->grid};
 }
 
 // How fast the finger leaves, px a second along the stroke: by where it was in the last moments. One that has rested has none.
@@ -849,8 +862,17 @@ static void tapped(pod_ui_t *u, uint32_t now, bool *changed)
         if (a) tile_tap(u, a, now);
         break;
     }
+    case POD_A_APPS:
+        picker(u, true, now);
+        break;
     case POD_A_PICK_APP:   // nothing on the computer changes by it: whom each app holds is known here
         u->moved = true;
+        if (u->nav.picking) {
+            const bool stays = !strcmp(h->id, u->nav.app);
+            if (!stays) pod_copy_str(u->nav.front, sizeof u->nav.front, u->model.app_shown);   // whatever came to the front meanwhile
+            picker(u, false, now);
+            if (stays) break;
+        }
         pod_copy_str(u->nav.app, sizeof u->nav.app, h->id);
         u->nav.app_y = 0;
         u->nav.slides_at = 0;
@@ -958,6 +980,7 @@ static void touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bool *c
     if (swiped(u, x, y, now_ms)) {
         u->tap_ms = 0;
         *changed = true;
+        if (u->nav.picking) { picker(u, false, now_ms); return; }
         const bool right = x < u->start_x;   // the finger goes left: what lies right of this screen comes
         if (right && u->nav.screen < POD_LIVE) show(u, u->nav.screen + 1);
         else if (!right && u->nav.screen > POD_DECISIONS) show(u, u->nav.screen - 1);

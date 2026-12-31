@@ -11,10 +11,17 @@
 #include "pod/pod_pet.h"
 #include "pro_canvas.h"
 
-static EXT_RAM_BSS_ATTR live_art_t s_art;
 enum { TILE = LIVE_TILE_W * LIVE_TILE_H, DIMMED = POD_KEY_LAMPS - 1 };
+#ifdef POD_KEY_ROUND   // a dial whose computer has no Chief pays nothing for it
+static struct unpacked { live_art_t art; uint16_t lamp[DIMMED * TILE]; } *s_unpacked;
+#define s_art (s_unpacked->art)
+#define s_lamp (s_unpacked->lamp)
+static void *key_take(size_t bytes);   // round_key.h
+#else
+static EXT_RAM_BSS_ATTR live_art_t s_art;
 static EXT_RAM_BSS_ATTR uint16_t s_black[TILE];   // a black key at rest, as it stands in the plate: for one that is on its way to another place
 static EXT_RAM_BSS_ATTR uint16_t s_lamp[DIMMED * TILE];   // a green key at rest, a tile for each step of its lamp but the last, which is s_art.lit
+#endif
 static atomic_bool s_ready;
 
 // ---- light --------------------------------------------------------------------------------------------------
@@ -37,6 +44,9 @@ static inline uint32_t part(uint32_t v, unsigned of255) { return v * of255 * 257
 
 void pod_key_unpack(void)
 {
+#ifdef POD_KEY_ROUND
+    if (!s_unpacked && !(s_unpacked = key_take(sizeof *s_unpacked))) return;
+#endif
     if (!pod_inflate((uint8_t *)&s_art, sizeof s_art, live_art, sizeof live_art)) return;   // it is ours, and a test unpacks it
     for (int n = 0; n < DIMMED; n++) {
         const int32_t lamp = 5243 + 27525 * n / DIMMED;   // of 32768. Its least is .16: at any moment one glance finds the green ones
@@ -48,8 +58,10 @@ void pod_key_unpack(void)
 #undef MIXED
         }
     }
+#ifndef POD_KEY_ROUND
     enum { FIRST_X = 12 + (POD_KEY_W - LIVE_TILE_W) / 2, FIRST_Y = 78 + (POD_KEY_W - LIVE_TILE_W) / 2 };   // of the first key in the plate
     for (int y = 0; y < LIVE_TILE_H; y++) memcpy(&s_black[y * LIVE_TILE_W], &s_art.plate[(size_t)(FIRST_Y + y) * HT_WIDTH + FIRST_X], LIVE_TILE_W * sizeof s_black[0]);
+#endif
     atomic_store(&s_ready, true);
 }
 
@@ -57,6 +69,9 @@ bool pod_key_ready(void) { return atomic_load(&s_ready); }
 
 void pod_key_nothing(ht_scene_t *s) { pod_own(s, 0, 0, 0, 0, NULL); }
 
+#ifdef POD_KEY_ROUND
+#include "pod/round_key.h"
+#else
 static void picture(ht_scene_t *s, int x, int y, int w, int h, const uint16_t *px, unsigned much)
 {
     if (much) ht_pro_image_faded(s, x, y, &(ht_pro_bitmap_t){.pixels = px, .width = (uint16_t)w, .height = (uint16_t)h}, much);
@@ -113,6 +128,7 @@ int pod_key(ht_scene_t *s, int x, int y, pod_key_depth_t depth, unsigned green, 
     picture(s, x + RIM, y + RIM, LIVE_TILE_W, LIVE_TILE_H, lit, green);
     return DOWN[depth];
 }
+#endif
 
 // ---- the plate's edge ---------------------------------------------------------------------------------------
 

@@ -8,7 +8,8 @@
 #define POD_AGENTS_MAX 100
 #define DEC_ROWS 1            // DECISIONS: one fills the glass
 #define DEC_PITCH 466
-#define POD_LIVE_TOP 0        // LIVE: no line of apps, and pages of six agents, each a whole glass
+#define POD_LIVE_BY_APP 1     // LIVE: one app, in the middle
+#define POD_LIVE_TOP 0        // … so no line of apps, and pages of six agents, each a whole glass
 #define POD_LIVE_COLS 6
 #define POD_LIVE_ROWS 1
 #define POD_LIVE_STEP 466
@@ -16,6 +17,8 @@
 #define POD_NOTICE_W 400
 #define POD_BOTTOM_Y 401      // as far down as the Pro's 620 of 720
 #define BAKE_ARENA_PX (64 * 1024)   // 128 KB of PSRAM, for the Pro's 720. Full, it starts over
+
+#define POD_KEY_ROUND 1       // LIVE's keys: discs (pod_key.h), from this dial's own pod/live_art.h and pod/round_key.h
 
 // ---- names ---------------------------------------------------------------------------------------------------
 // The two firmwares grew from one, and these are in both. The Chief copy's have a prefix. test_chief_names.py holds the list to what is so.
