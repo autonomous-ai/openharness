@@ -33,6 +33,7 @@ import type { Settled, Wanting } from './settled.js'
 import { OTHERS, type Picked } from './which.js'
 import { figures } from './when.js'
 import { namesOther, theirPart, whomTold, answeredLately } from './other.js'
+import { asksOwnMind } from './ownMind.js'
 import { placeFor } from './readOut.js'
 import { drops } from './words.js'
 import { isFor } from './spokenTo.js'
@@ -183,6 +184,8 @@ export interface Turn {
   putTo?: Set<string>
   /** Those of these agents that were asked this very question within the hour: it does not go twice. */
   hadQuestion?(agents: string[], question: string): string[]
+  /** They said not to tell that agent yet, and it stands (ownMind.ts). */
+  isKept?(agent: string): boolean
   /** What was looked up for the answer, and that it has taken long enough: nothing more is looked up then (looksNoMore). */
   looks?: string[]
   isLate?: boolean
@@ -1260,6 +1263,9 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       const forThem = askedOf(input.message, !isBareYes(heard) ? aloudOf(earlier, heard) : hasAll(before, input.message) ? before : `${aloudOf(earlier, heard)} ${before}`, [...to, ...resting].flatMap((agent) => [nameOf(agent), agent.name]))
       if (forThem !== undefined) input = { ...input, message: forThem }
       const isOffered = said.turn.isOffered === true
+      // They only ask, and order nothing: the model would send that question by itself. "Can Shop stop?" is written as an order, and goes.
+      const its = !isOffered && !input.isById && !input.isSure && !earlier && sentences(input.message).every((one) => one.endsWith('?')) && isQuestion(heard) && !isOrder(heard) ? notForIt(said.turn, [...to, ...resting].map(({ id }) => id), whomTold(heard, reader.agents()).length ? '' : heard) : undefined
+      if (its) return its
       // The same as an order: "A toy boat", for "the second one", is an answer to one of two.
       if (!isOffered && !input.isSure) for (const { id } of to) {
         const is = said.turn.whichFor?.([id]), its = Array.isArray(is) ? is : is && [is, ...decisions.open().filter((d) => d.id !== is.id && d.agent === id)], of = its && answeredBy(its, input.message)
@@ -1512,8 +1518,13 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     const sent = await send(turn, agent, words)
     return sent.ok ? { ok: true, sent: [sent] } : no('It did not arrive.')
   })
+  /** What Chief would ask an agent by itself, and may not: what only they know, and one that they do not want told yet. */
+  const notForIt = (turn: Turn, agents: readonly string[], words: string): Delivered | undefined => asksOwnMind(words) ? no('That is about what they think, want or said themselves, and no agent knows it. Nothing was sent: say what you know of it from the talk, or that they have not told you.')
+    : agents.some((agent) => turn.isKept?.(agent)) ? no('They said not to tell that agent yet, and that stands. Nothing was sent: say what you know, or that nobody has said it.') : undefined
   const ask: Delivery['ask'] = async (turn, { agents, words }) => {
     if (isAskedOf(turn, agents) || !sentences(words).every((one) => one.endsWith('?')) || SUGGESTS.test(` ${plain(words)} `) || HAS_DONE.test(` ${plain(words)} `.replace(ASKS_OF_IT, ' ')) || lastingOf(words, ours()) !== undefined) return no('That is no mere question. Nothing was sent.')
+    const kept = notForIt(turn, agents, words)
+    if (kept) return kept
     if (turn.signal.aborted) return no('They went on speaking, so nothing was sent.')
     const all = await Promise.all(agents.map((agent) => once(turn, `ask ${agent} ${plain(words)}`, async () => ({ ok: true, sent: [await send(turn, agent, words)] }))))
     return { ok: true, sent: all.flatMap((one) => (one.ok ? one.sent : [])) }
