@@ -9,8 +9,8 @@ export const BLOCKED = {
   screen: { reason: "It can't take a message right now.", ...TAKES_NONE },
   draft: { reason: 'It already has an unsent draft, which was left alone.', en: (who: string) => `${who} already has an unsent draft. I left it alone.`, vi: (who: string) => `${who} đang có lời nhắn viết dở. Chief vẫn để nguyên.` },
 } as const
-/** [who] in another [app], which is empty where nobody knows it. */
-export const inApp = (who: string, app: string, isVi = false): string => (app ? `${who} ${isVi ? 'trong' : 'in'} ${app}` : who)
+/** [who] in another [app], which is empty where nobody knows it. One of two of a name is called by its app already. */
+export const inApp = (who: string, app: string, isVi = false): string => (app && !who.endsWith(` in ${app}`) ? `${who} ${isVi ? 'trong' : 'in'} ${app}` : who)
 /** One in another [app] that waits for them there. What it asks can neither be read nor answered from here. */
 export const waitsInApp = (name: string, app: string): string => `${inApp(name, app)} needs you. Open it to answer.`
 const IN_APP = /^(?:.* in (.+)|.+) needs you\. Open it to answer\.$/u

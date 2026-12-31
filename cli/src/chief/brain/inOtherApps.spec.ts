@@ -1,22 +1,26 @@
 /** An agent in another app is one of theirs like any: a question or an order goes to it. One that waits for them there takes nothing, and they hear where to answer it. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { BLOCKED } from '../blocked.js'
+import { BLOCKED, inApp, waitsInApp } from '../blocked.js'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes } from './notes.js'
-import { bothSaid, optionsSaid, outcomeSaid } from './speech.js'
+import { areThereSaid, bothSaid, leaveSaid, optionsSaid, outcomeSaid } from './speech.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder, written } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, docs: ChiefAgent, shop: ChiefAgent, says: string, delivery: Delivery, took: string[]
 /** What the model's tool is given, once. */
 let order: { to: ChiefAgent; message: string } | undefined
+/** The question that the model gives their words to, once. */
+let decides: Decision | undefined
+/** What the model was last told. */
+let told = ''
 beforeEach(async () => {
   vi.useFakeTimers({ now: new Date(2026, 11, 31, 14, 0) })
   const book = new Book(folder())
-  reader = new FakeReader(); devices = new FakeDevices(); says = ''; took = []; order = undefined
+  reader = new FakeReader(); devices = new FakeDevices(); says = ''; took = []; order = decides = undefined
   docs = reader.add('Docs'); shop = reader.add('Shop')
   reader.write(docs, 'agent', 'I am working on the guide and the letters.', { state: 'idle', app: 'iTerm' })
   reader.write(shop, 'agent', 'The prices are in.', { state: 'idle' })
@@ -33,8 +37,12 @@ beforeEach(async () => {
     book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, log: () => {},
     session: {
       ask: async (text) => {
+        told = text
         const its = order
         order = undefined
+        const d = decides, heard = talk.turn()?.heard ?? ''
+        decides = undefined
+        if (d) await delivery.decide(talk.turn(), { decision: d.id, words: heard, clear: true })
         if (its) await delivery.tell(talk.turn(), { agents: [its.to.id], isById: true, message: its.message, words: its.message })
         return { text: written(says, text), tokens: 1 }
       },
@@ -176,5 +184,139 @@ describe('a yes to one that is answered in its app', () => {
     await say('What is waiting?')
     for (const words of ['Yes.', 'Okay.', 'Either.', 'No.']) await say(words)
     for (const { text } of devices.clips) expect(text).not.toMatch(/undefined|null|^\s*,|(?:^|[\s,])(?:or|hay)\s*\?/u)
+  })
+})
+
+// They had written to it last and gone to a browser: it waited in silence for good, and to their "Yes." nothing was said (2027-01-01).
+describe('one that asks after the last word they wrote to anybody', () => {
+  beforeEach(() => { decisions.follow(() => talk.changed()) })
+  const row = (agent: ChiefAgent, spoken = THERE): Decision => decisions.add({ kind: 'access', agent: agent.id, message: reader.agent(agent.id)!.last, question: 'Which door is it?', options: [], facts: [], spoken, pick: -1, why: '', isAtKeyboard: true, brought: 'think' })
+  const heardLast = (agent: ChiefAgent): void => {
+    const at = new Date().toISOString()
+    reader.is = { there: true, since: new Date(Date.now() - 60_000).toISOString(), lastWord: at }
+    reader.write(agent, 'person', 'Hang the door.', { state: 'working', ...(agent === docs && { app: 'iTerm' }) })
+  }
+  it('in another app is told once, two minutes after it asked, at the next break', async () => {
+    heardLast(docs)
+    await pass(5_000)
+    waits(); row(docs)
+    await pass(110_000)
+    expect(devices.clips).toEqual([])
+    await pass(4 * 60_000)
+    expect(devices.clips.map(({ text }) => text)).toEqual([expect.stringContaining(THERE)])
+    talk.line({ said: { id: devices.clips[0]!.id, ok: true } }); talk.line({ over: 'silence' })
+    await pass(3 * 60 * 60_000)
+    expect(devices.clips).toHaveLength(1)
+  })
+  it('in another app and asks it in what it wrote, with nothing on its screen: the same', async () => {
+    heardLast(docs)
+    await pass(5_000)
+    reader.write(docs, 'agent', 'Which door is it?', { state: 'idle', app: 'iTerm' })
+    decisions.add({ kind: 'design', agent: docs.id, message: reader.agent(docs.id)!.last, question: 'Which door is it?', options: ['Red', 'Blue'], facts: [], spoken: 'Docs asks which door it is: red or blue?', topic: 'the door', pick: -1, why: '', brought: 'think' })
+    await pass(110_000)
+    expect(devices.clips).toEqual([])
+    await pass(4 * 60_000)
+    expect(devices.clips.map(({ text }) => text).join(' ')).toMatch(/door/)
+  })
+  it('in another app and was answered there in those two minutes: not a word', async () => {
+    heardLast(docs)
+    waits(); const d = row(docs)
+    await pass(60_000)
+    reader.write(docs, 'agent', 'It is the red one.', { state: 'working', app: 'iTerm', question: undefined })
+    decisions.close(d.id, 'moved_on')
+    await pass(60 * 60_000)
+    expect(devices.clips).toEqual([])
+  })
+  it('in Harness stays with them, as it did', async () => {
+    heardLast(shop)
+    reader.write(shop, 'agent', 'May I run it?', { state: 'asking', question: { id: 'p2', text: 'May I run it?', options: ['Yes', 'No'], isLeave: true } }); row(shop, 'Shop needs you at the computer.')
+    await pass(60 * 60_000)
+    expect(devices.clips).toEqual([])
+  })
+  it.each([['Yes.', 'It is in iTerm.'], ['Yeah.', 'It is in iTerm.'], ['Yes, please.', 'It is in iTerm.']])('gets no silence for "%s", though nobody has told of it yet', async (yes, said) => {
+    heardLast(docs)
+    waits(); row(docs)
+    await pass(30_000)
+    expect(await say(yes)).toBe(said)
+    expect(took).toEqual([])
+  })
+  it('and none where the model has told of it', async () => {
+    waits(); row(docs)
+    says = 'Docs is waiting for you to say which door it is.'
+    await say('How is Docs doing?')
+    expect(await say('Yes.')).toBe('It is in iTerm.')
+  })
+  const shopWaits = (app?: string): void => { reader.write(shop, 'agent', 'May I run it?', { state: 'asking', ...(app && { app }), question: { id: 'p2', text: 'May I run it?', options: ['Yes', 'No'], isLeave: true } }); row(shop, 'Shop needs you.') }
+  it.each([['iTerm', 'They are in iTerm.'], ['Terminal', 'Docs is in iTerm and Shop is in Terminal.']])('of two, the other in %s, both are meant', async (app, said) => {
+    waits(); row(docs); shopWaits(app)
+    expect(await say('Yes.')).toBe(said)
+  })
+  it('two that Chief told of by itself: a yes gets where they are, and is met with silence no more', async () => {
+    waits(); row(docs); shopWaits('iTerm')
+    await pass(5 * 60_000)
+    expect(devices.clips.map(({ text }) => text)).toEqual([expect.stringMatching(/Docs and Shop in iTerm need you\. Open them to answer\./)])
+    talk.line({ said: { id: devices.clips[0]!.id, ok: true } })
+    expect(await say('Yes.')).toBe('They are in iTerm.')
+    expect(took).toEqual([])
+  })
+  it('and two in Harness: a yes gets a word too', async () => {
+    reader.write(docs, 'agent', 'May I?', { state: 'asking', app: undefined, question: { id: 'p1', text: 'May I?', options: ['Yes', 'No'], isLeave: true } }); row(docs); shopWaits()
+    await pass(5 * 60_000)
+    expect(devices.clips.at(-1)!.text).toMatch(/permission/)
+    talk.line({ said: { id: devices.clips.at(-1)!.id, ok: true } })
+    expect(await say('Yes.')).toBe('Noted.')
+  })
+  it('nor where Chief had said only that one thing waits: they hear who it is', async () => {
+    waits(); row(docs)
+    says = 'Nothing new since yesterday. One thing waits for you.'
+    await say('How did the garden turn out?')
+    expect(devices.clips.at(-1)!.text).toMatch(/One thing waits for you/)
+    expect(await say('Yes.')).toBe(THERE)
+  })
+  it('but "Okay." to what became of an order is none for it', async () => {
+    waits(); row(docs)
+    order = { to: shop, message: 'count the bags' }
+    await say('Tell Shop to count the bags.')
+    expect(await say('Okay.')).toBe('')
+  })
+})
+
+// "What is Docs in iTerm doing?" "No agent of yours is in iTerm.": the model was told what made it and its computer, and never the app (2027-01-01).
+describe('in which app it is', () => {
+  it('is told to the model of each, and of those in Harness beside them', async () => {
+    await say('What are they all up to these days?')
+    expect(told).toMatch(/Docs · Claude Code in iTerm on /)
+    expect(told).toMatch(/Shop · Claude Code in Harness on /)
+  })
+  it('and is not spoken of where all are in Harness', async () => {
+    reader.write(docs, 'agent', 'I am working on the guide.', { state: 'idle', app: undefined })
+    await say('What are they all up to these days?')
+    expect(told).toMatch(/Docs · Claude Code on /)
+  })
+  it('tells two of one name apart, and is said once', async () => {
+    const other = reader.add('Docs', { id: 'docs-2-0000-4000' })
+    reader.write(other, 'agent', 'The price table is done.', { state: 'idle', app: 'Cursor' })
+    waits(); decisions.add({ kind: 'access', agent: docs.id, message: reader.agent(docs.id)!.last, question: 'Which door is it?', options: [], facts: [], spoken: THERE, pick: -1, why: '', isAtKeyboard: true, brought: 'think' })
+    decisions.follow(() => talk.changed()); talk.changed()
+    await pass(5 * 60_000)
+    expect(devices.clips.map(({ text }) => text)).toEqual([expect.stringMatching(/(?:^|\W)Docs in iTerm needs you\. Open it to answer\.$/)])
+    talk.line({ said: { id: devices.clips[0]!.id, ok: true } })
+    expect(await say('Yes.')).toBe('It is in iTerm.')
+  })
+  it('and once in all that names it with its app', () => {
+    expect([inApp('Docs in iTerm', 'iTerm'), waitsInApp('Docs in iTerm', 'iTerm')]).toEqual(['Docs in iTerm', THERE])
+    expect(leaveSaid([{ who: ['Docs in iTerm', 'Shop'], app: 'iTerm' }], 'en')).toBe('Docs and Shop in iTerm need you. Open them to answer.')
+    expect(areThereSaid([{ name: 'Docs in iTerm', app: 'iTerm' }, { name: 'Docs in Cursor', app: 'Cursor' }], 'en')).toBe('Docs is in iTerm and Docs is in Cursor.')
+  })
+})
+
+// "Tell it yes." "Bakery asks: run the print command for the price list?": the yes to that could go nowhere either (2027-01-01).
+describe('an answer that they give Chief for one that waits in its app', () => {
+  it.each(['Tell it yes.', 'Say yes to it.', 'Tell Docs yes.', 'Tell it no.', 'Tell it the red one.'])('"%s" is asked for no second time: they hear where it is', async (words) => {
+    waits()
+    decides = decisions.add({ kind: 'access', agent: docs.id, message: reader.agent(docs.id)!.last, question: 'Which door is it?', options: [], facts: [], spoken: THERE, pick: -1, why: '', isAtKeyboard: true, brought: 'think' })
+    const d = decides
+    expect(await say(words)).toBe(`Nothing sent. ${THERE}`)
+    expect([took, decisions.get(d.id)?.how]).toEqual([[], undefined])
   })
 })

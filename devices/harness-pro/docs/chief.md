@@ -374,6 +374,10 @@ agent to agent to see what waits, is what it is there for (owner, 2026-12-29). `
   questions, its leave to run a command, its news or what is urgent of it: they see it in its own window. Only a deadline it named
   comes, once, at the last useful moment, and a time they said themselves. Leaving it is a prompt to another agent, going away, a
   talk with Chief or its closing; what waited then comes at that pause. What Chief typed for them to an agent is no talk with it.
+  Of an agent in another app nobody sees whether they still look at it, so what it asks is theirs alone for two minutes from when it
+  asked, and then comes once at the next pause. A "Yes." to one that waits in its app is answered with where it is ("It is in iTerm.",
+  of several "They are in iTerm."), told of or not, and sends nothing. "Tell it
+  yes." is asked for no second time either: "Nothing sent. Docs in iTerm needs you. Open it to answer."
 - While the agent works on, its question stays on the list. A deadline the agent named can bring it up once even then.
   Chief gives fifteen minutes to act. If it first hears of the deadline with less time left, it waits half of what remains.
   Chief checks the deadline at the warning time even while another item waits for a break. The warning can come within a minute of the previous talk, and one with fifteen minutes or less left is not held back as Chief began a talk within the last ten. Quiet, a lock, absence, a live talk or
@@ -1408,7 +1412,9 @@ Chief to devices:
   waits: the turn it is in is stopped, and it is told the same again once the talk is over. Where one model answers both, all of it waits: the first word took 4.7 s with
   looks on the same model, 0.5 s without ("While they talk", below).
 - **Names** (`brain/names.ts`). Each agent has one name to say, made in code: its title with no path, host, date or id, four
-  words at most, and two of one name told apart by their computer or project. What the person said is matched to it by
+  words at most, and two of one name told apart by their computer, app or project
+  ("Docs in iTerm"; where any agent is in another app, the model is told of each in which it is). An order to a name that two have, said once,
+  goes to one, the report says which, and nothing is asked for the other. What the person said is matched to it by
   letters and by sound, as a transcriber knows no names. That tells whom they ask about, and what is before them; whom an order is for the model
   reads by itself.
   By its sound alone a word is a name only where somebody is told or asked something ("tell goat to wait", of one called Kite), or does what

@@ -22,7 +22,7 @@ import { backSaid, daySaid, dayOf, followsPast, namesPast } from './back.js'
 import { around } from './outward.js'
 import { withoutOrders } from './describe.js'
 import { withoutTags } from './offerMark.js'
-import { findAgent, handles } from './names.js'
+import { findAgent, handles, madeBy } from './names.js'
 import type { Notes } from './notes.js'
 import { sectionsOf, stamp, writeSection, type Section } from './page.js'
 import { readRule } from './rules.js'
@@ -134,7 +134,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
         while (from > 0 && letters + lines[from - 1].length <= LETTERS[session]) letters += lines[--from].length
         // The newest is shown however long it is.
         const kept = lines.slice(Math.min(from, Math.max(0, lines.length - 1)))
-        const state = `${nameOf(agent)}: ${agent.engine} on ${agent.machineName}, ${agent.state}, last changed ${stamp(agent.at)}.`
+        const state = `${nameOf(agent)}: ${madeBy(agent, reader.agents())}, ${agent.state}, last changed ${stamp(agent.at)}.`
         return kept.length ? `${state}\n${kept.join('\n')}` : `${state} Nothing was written${before ? ` before #${before}` : ''}.`
       },
     },

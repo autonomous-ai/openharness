@@ -90,6 +90,9 @@ export function yourComputer(agent: ChiefAgent, agents: readonly ChiefAgent[]): 
   const isOwn = !agents.some((other) => other.machineName !== agent.machineName && computer(other).replace(/^the /, '').split('.')[0] === before)
   return isOwn && before ? before : said.replace(/\./g, ' ')
 }
+/** What made [agent], in which app it is, and on which computer, for a model. The app only where not all of [agents] are in Harness. */
+export const madeBy = (agent: ChiefAgent, agents: readonly ChiefAgent[]): string => `${agent.engine}${agents.some(({ app }) => app !== undefined) ? ` in ${appOf(agent)}` : ''} on ${agent.machineName}`
+const appOf = ({ app }: ChiefAgent): string => app ?? 'Harness'
 /** "This Mac", in an agent's words, is the one it runs on, and they may sit at another. */
 const THIS_ONE = /(?<![\p{L}\p{M}\p{N}])(?:(?:this|the local) (?:mac(?:book)?(?: (?:mini|studio|pro|air))?|computer|laptop|pc|machine(?! learning))|(?:cái |con )?(?:máy(?: tính)?|mac|laptop) này)(?![\p{L}\p{M}\p{N}])/giu
 export const atItsComputer = (text: string, agent: ChiefAgent): string => text.replace(THIS_ONE, (said) => {
@@ -104,10 +107,11 @@ const nth = (before: number, said: string): string => `${ORDER[before] ?? `numbe
 /** What Harness calls one until it has a title: "Claude Code harness 12-29 21:40". */
 const BEGUN = /^.+ harness \d{1,2}-\d{1,2} (\d{1,2}:\d{2})(?::\d{2})?$/
 
-/** Those of one name, told apart as a person would: the computer, the project, the kind. Never an id. */
+/** Those of one name, told apart as a person would: the computer, the app, the project, the kind. Never an id. */
 function apart(agents: ChiefAgent[], name: string): Map<string, string> {
   const ways: Array<(agent: ChiefAgent) => string> = [
     (agent) => ` on ${computer(agent)}`,
+    (agent) => ` in ${appOf(agent)}`,
     (agent) => { const at = BEGUN.exec(agent.name)?.[1]; return at ? ` from ${at}` : '' },
     (agent) => (project(agent) && letters(project(agent)) !== letters(name) ? ` in ${project(agent)}` : ''),
     (agent) => (project(agent) && letters(project(agent)) !== letters(name) ? ` in ${project(agent)} on ${computer(agent)}` : ` on ${computer(agent)}`),
