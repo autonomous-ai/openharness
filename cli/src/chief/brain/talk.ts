@@ -784,8 +784,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   const asksNear = async (turn: Answering): Promise<boolean> => {
     const near = turn.forRoom ? undefined : nearIn(talk.reader.agents(), turn.heard)
     if (!near) return false
-    // "Đọc xong chưa?" is no question about Docs. Where nobody could say, only what is written as a name is one.
-    const is = await talk.isMisheard?.({ ...near, names: near.agents.map(talk.nameOf) }, turn.signal) ?? near.isWritten
+    // "Đọc xong chưa?" is no question about Docs. Where nobody could say, only what is written as a name in a sentence of Vietnamese is one: in English it is mostly somebody they know.
+    const is = await talk.isMisheard?.({ ...near, names: near.agents.map(talk.nameOf) }, turn.signal) ?? (near.isWritten && !near.isEnglish)
     if (!is || turn.signal.aborted) return false
     turn.code.push('a name that nobody has sounds like one of theirs: that one is asked for, and what they said is kept')
     await talk.finish(turn, `[curious] ${near.agents.map(talk.nameOf).join(talk.tongue === 'vi' ? ' hay ' : ' or ')}?`, { near })

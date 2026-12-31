@@ -163,3 +163,23 @@ describe('in small letters, and split in two', () => {
     expect(nearIn(all, 'Bay Keri vừa nói gì?')).toBeUndefined()
   })
 })
+describe('in English', () => {
+  it.each([['Is the chair done?', undefined], ['When is share done?', 'Shop'], ['Any news from ducks?', 'Docs'], ['Is shock done?', 'Shop'], ['Fine, and tell Dux.', 'Docs'], ['Let shut know I said so.', 'Shop'], ['Ask big cherry for the price.', 'Bakery'], ['Is Schacht still busy?', 'Shop']])('"%s" has a word that sounds like %s', async (heard, name) => {
+    await four()
+    expect(nearIn(all, heard)?.agents.map((id) => reader.agent(id)!.name)).toEqual(name && [name])
+  })
+  it.each(['Read me shops question.', 'What does that do?', 'What did she say about it?', 'Docs, get it ready for Jorge.', 'Tell me a story.', 'Yes, send the parcel to Mia and Jo.', 'No, get the blue one for Jorge.'])('"%s" costs no look by the model', async (heard) => {
+    await four()
+    expect(nearIn(all, heard)).toBeUndefined()
+  })
+  it.each(['Tell Shawn to come up.', 'What did Doug want?'])('"%s" is about somebody they know, where nobody could say in time', async (heard) => {
+    await four(); is = undefined
+    expect(nearIn(all, heard)).toBeDefined()
+    expect(await say(heard)).not.toMatch(/^(?:Docs|Shop|Garden|Bakery)\?$/u)
+    expect(judged).toHaveLength(1)
+  })
+  it('a syllable needs less there than in Vietnamese', async () => {
+    await four()
+    expect(barOf(nearIn(all, 'Is shock done?')!)).toBeLessThan(barOf(nearIn(all, 'Kêu sót đóng cái hộp lại.')!))
+  })
+})

@@ -180,7 +180,7 @@ export interface Turn {
   /** Told as a delivery is over, with the words of theirs it was for. */
   onSent?: (words: string, missed?: Missed[]) => void
   /** What they and Chief have said in this talk before that, and in their last few exchanges. */
-  talk?: ReadonlyArray<{ heard: string; said: string; /** One of its words may be another. */ isDoubted?: true; sent?: ReadonlyArray<{ agent: string; ok: boolean; went?: string }> }>
+  talk?: ReadonlyArray<{ t?: string; heard: string; said: string; /** One of its words may be another. */ isDoubted?: true; sent?: ReadonlyArray<{ agent: string; ok: boolean; went?: string }> }>
   /** What the model calls in the message that it writes now. */
   calls?: Calls
   /** Their words say nothing of what was asked: with nothing else to say, Chief says nothing. */
@@ -410,6 +410,8 @@ const LIMIT_TO = /(?:^| )(?:not|no|never|except|but|without|trừ|không|đừng
 /** One of them, and not which: "Dollars for the second one.", "only the first one, dollars". "Go for it." is no such thing. */
 const FOR_ONE = /(?:^| )(?:(?:only|just) (?:for |to |in |on )?(?:one|(?:the )?(?:first|second|third|last|other|former|latter|that|this) (?:one|agent))(?= |$)|(?:for |to |in |on )?one of (?:them|those|the two)(?= |$)|(?:for|in|on) (?:the )?(?:first|second|third|last|other|former|latter|that|this) (?:one|agent)(?= |$)|for (?:one|(?:the )?(?:first|second|third|last|other|former|latter)|him|her)(?= |$))|(?:^| )(?:cho |chỉ )(?:(?:cái|con|đứa|bên|thằng) (?:đầu|thứ|kia|này|đó|sau|cuối)(?: \p{L}+)?|một|nó)(?= |$)/u
 const TO_ONE = /(?:^| )to (?:the )?(?:first|second|third|last|other|former|latter|that|this) (?:one|agent)$/u
+/** Who had an order so shortly before has it, where they give the same to one more. Later it may be to do once more. */
+const JUST_HAD_MS = 2 * 60_000
 export function openDelivery({ reader, decisions, devices, trace = untraced, lasts, needs, picks, fits = async () => 'so', isOpen: isOpenTo = async () => false }: { reader: Reader; decisions: Decisions; devices: Devices; trace?: Trace; /** Asked where the words of it say nothing. Without it, the words alone tell. */ lasts?: Lasts; /** Asked where they said more than the order. Without it, the agent reads all of it. */ needs?: Needs; /** Asked whether one that they name to "Which one?" is the one they pick. Without it, it is. */ picks?: Picks; /** Whether a message is what they want an agent to get now (fits.ts). Undefined: nobody could say. Left out, each is. */ fits?: (written: Written, signal: AbortSignal) => Promise<Fit | undefined>; /** Whether they left it open which agent they mean (which.ts). Left out, they never do. */ isOpen?: (picked: Picked, signal: AbortSignal) => Promise<boolean> }): Delivery {
   const send = async (turn: Turn, agent: string, text: string, { decision, about }: { decision?: string; about?: About } = {}): Promise<Sent> => {
     const who = handles(reader.agents()).get(agent) ?? 'an agent', since = Date.now()
@@ -1183,7 +1185,10 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       isJudged()
       const sent = await Promise.all(to.map(async (agent) => once(said.turn, `tell ${agent.id} ${order}`, async () => ({ ok: true, sent: [wentAs(agent) ?? await send(said.turn, agent.id, first.some((one) => one.agent === agent.id) ? meantSaid(forYou(text, message, agent, reader.agents()), tongueOf(message)) : forYou(text, message, agent, reader.agents()))] }))))
       // Another of theirs that got nothing, and that this message does not speak of: whether they want something of it is the model's to tell.
-      const got = new Set(said.turn.sent.map(({ agent }) => agent)), missed = isOffered || input.isById || input.isSure ? [] : missedIn(reader.agents(), { heard, before, talk: said.turn.talk }, message, got), left = missed.map(({ name }) => name)
+      // Who has just this order, by the same recording or a turn ago, got it: "Tell Docs to wait.", and then "Tell Docs and Site to wait."
+      const last = said.turn.talk?.at(-1), lately = last?.t !== undefined && Date.now() - Date.parse(last.t) < JUST_HAD_MS ? last : undefined
+      const hadIt = [...first.map(({ agent, text }) => ({ agent, went: text!.split('\n\n')[0]! })), ...(lately?.sent ?? []).filter(({ ok }) => ok)].filter(({ went }) => went !== undefined && bringsNothing(message, went))
+      const got = new Set([...said.turn.sent, ...hadIt].map(({ agent }) => agent)), missed = isOffered || input.isById || input.isSure ? [] : missedIn(reader.agents(), { heard, before, talk: said.turn.talk }, message, got), left = missed.map(({ name }) => name)
       said.turn.onSent?.(words, missed)
       return { ok: true, sent: sent.flatMap((one) => (one.ok ? one.sent : [])), ...(left.length && { left: [...new Set(left)] }), ...(missed[0]?.as && { leftAs: missed[0].as }) }
     }),

@@ -5752,6 +5752,7 @@ describe('a recording that was answered is not answered again', () => {
   it('and where it was for one more agent, that one alone gets it', async () => {
     await twice('Tell Site to run the tests.', 'Tell Site and Mail to run the tests.')
     expect(went()).toEqual([['Site', 'Run the tests.'], ['Mail', 'Run the tests.']])
+    expect(said()).not.toContain('?')
   })
   it.each([40, 300, 690, 2_500])('a yes to what Chief read back goes on as it is, and nobody hears that it was not sent: %i ms later', async (after) => {
     talk.line({ touch: 'talk' }); await pass(50)

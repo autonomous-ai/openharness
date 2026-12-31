@@ -1,5 +1,5 @@
 /** A question that stood beside an order: what Chief offers to ask an agent is that question, and never the order again, which went. Made-up words only. */
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Book } from '../shared/book.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
@@ -82,4 +82,29 @@ it('where the order is read back first, the question is answered after their yes
   expect(await say('Yes.')).toMatch(/Otter.*Eleven of them/)
   expect(devices.sends).toHaveLength(1)
   expect(devices.sends[0]!.text).not.toContain('How many')
+})
+
+// The same recording made out longer, and one of its own right after: who had the order a moment before was asked for once more.
+describe('the same order for one more', () => {
+  const told = async (id: string, text: string): Promise<string> => {
+    const from = devices.clips.length
+    talk.line({ heard: { id, text } })
+    await devices.until(() => devices.clips.length > from)
+    while (talk.turn()) await new Promise((done) => setImmediate(done))
+    return devices.clips.slice(from).map((one) => one.text).join(' ')
+  }
+  it.each([['the same recording', 'r1'], ['the next one', 'r2']])('%s: that one alone gets it, and nobody asks what the first is to be told', async (_, id) => {
+    tells = { agents: ['Lamp'], message: 'Count the chairs.', words: 'Tell Lamp to count the chairs' }; unseen = ''
+    await told('r1', 'Tell Lamp to count the chairs.')
+    tells = { agents: ['Otter'], message: 'Count the chairs.', words: 'Tell Lamp and Otter to count the chairs' }
+    const heard = await told(id, 'Tell Lamp and Otter to count the chairs.')
+    expect(devices.sends.map(({ text }) => text.split('\n')[0])).toEqual(['Count the chairs.', 'Count the chairs.'])
+    expect(heard).toMatch(/Otter/); expect(heard).not.toContain('?')
+  })
+  it('another order for the first is still asked for', async () => {
+    tells = { agents: ['Lamp'], message: 'Dust the shelves.', words: 'Tell Lamp to dust the shelves' }; unseen = ''
+    await told('r1', 'Tell Lamp to dust the shelves.')
+    tells = { agents: ['Otter'], message: 'Count the chairs.', words: 'Tell Lamp and Otter to count the chairs' }
+    expect(await told('r2', 'Tell Lamp and Otter to count the chairs.')).toMatch(/Lamp\?/)
+  })
 })
