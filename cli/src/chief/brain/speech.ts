@@ -209,8 +209,8 @@ export function stoppedSaid(told: Told[], tongue: Tongue): string {
 /** What was read back for more of them went to [to] alone. */
 export function othersWaitSaid(to: string[], others: string[], tongue: Tongue): string {
   const isVi = tongue === 'vi', n = others.length, count = COUNTS[tongue][n] ?? String(n), who = list(to, isVi ? 'và' : 'and')
-  if (isVi) return `${who} làm nhé. ${n === 1 ? others[0]! : `${count[0]!.toUpperCase()}${count.slice(1)} agent còn lại`} chờ.`
-  return `${who} ${to.length === 1 ? 'does' : 'do'} it. ${n === 1 ? `${others[0]!} waits` : `The other ${count} wait`}.`
+  if (isVi) return `Mới xác nhận cho ${who} thôi. ${n === 1 ? others[0]! : `${count[0]!.toUpperCase()}${count.slice(1)} agent còn lại`} vẫn chờ.`
+  return `Only ${who} ${to.length === 1 ? 'has' : 'have'} your go-ahead. ${n === 1 ? `${others[0]!} is` : `The other ${count} are`} still waiting.`
 }
 /** They ask what an agent was told: the words that [went], and what became of them. */
 export function toldSaid(state: Sending, who: string, went: string, tongue: Tongue): string {
@@ -236,6 +236,8 @@ export function waitsSaid(who: string[], tongue: Tongue, isBrought = false, befo
 }
 /** What stands last in what was said is of a message that may have arrived: the next word of it is "it". */
 const CANNOT_TELL = /(?:I can't tell whether [^.]* got (?:it|your message)|Không rõ [^.]* đã nhận (?:được|lời nhắn) chưa)\.$/u
+/** They have just heard that nobody knows whether their words got there. Nothing is asked with it. */
+export const saysUnknown = (said: string): boolean => /(?:I can't tell whether [^.]* got (?:it|your (?:message|answer))|Không rõ [^.]* đã nhận (?:được|lời nhắn|câu trả lời) chưa)\.$/u.test(said.trim())
 const WAITS = /(?:[^\s.!?][^.!?]* (?:has a question open|each have a question open|đang có câu hỏi mở)\. )?(?:I'll pass (?:your message|it) |Sẽ chuyển (?:lời )?cho |Khi câu hỏi đóng lại sẽ |Câu nào đóng lại thì chuyển ).*?\.(?= |$) ?/u
 /** [who] is one of those that [said] tells of, and not a part of a longer name: "Site" is not "Site map". */
 const tellsOf = (said: string, who: string): boolean => new RegExp(`(?<=^|(?:to|and|cho|và|,) )${who.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=,| (?:and|và|has|each|đang|đều|when|once|as|khi) )`, 'u').test(said)
@@ -419,7 +421,7 @@ export const askedSaid = (who: string[], isNamed: boolean, tongue: Tongue): stri
 /** Words of theirs that were held for a busy agent and never got there. [isAnswer]: to a question of its. */
 export function lostSaid(who: string[], isAnswer: boolean, tongue: Tongue, /** Nobody knows whether they got there. */ isUnknown = false): string {
   const to = [...new Set(who)], names = list(to, tongue === 'vi' ? 'và' : 'and')
-  if (isUnknown) return `${sendingSaid('unknown', to, tongue, { what: isAnswer ? 'answer' : 'message' })} ${questionsIn(SAID.again[tongue])}`
+  if (isUnknown) return sendingSaid('unknown', to, tongue, { what: isAnswer ? 'answer' : 'message' })
   // One yes sends all of them: they hear how many.
   if (who.length > to.length) {
     const n = COUNTS[tongue][who.length] ?? `${who.length}`, isTwo = who.length === 2
@@ -659,7 +661,8 @@ export const SAID = {
   changed: { en: '[calm] One of them has changed since. I sent nothing, and will ask you again.', vi: '[calm] Có một agent vừa đổi rồi. Chief chưa gửi gì, và sẽ hỏi lại.' },
   isNew: { en: '[cheerful] The new version is on.', vi: '[cheerful] Bản mới chạy rồi.' },
   isReady: { en: 'Ready when you are.', vi: 'Sẵn sàng nhé.' },
-  whichOne: { en: '[curious] Which one should I tell?', vi: '[curious] Nhắn cho ai đây?' },
+  whichOne: { en: '[curious] Who should I tell?', vi: '[curious] Nhắn cho ai đây?' },
+  whichStops: { en: '[curious] Who should I tell to stop?', vi: '[curious] Nhắn ai dừng lại đây?' },
   whom: { en: '[curious] Who should I tell, and what should I say?', vi: '[curious] Nhắn cho ai, và nhắn gì?' },
   closed: { en: '[concerned] That agent is closed now. Nothing was sent.', vi: '[concerned] Agent đó đã đóng rồi. Chưa gửi gì cả.' },
   missing: { en: '[concerned] I need Claude Code on this computer to answer.', vi: '[concerned] Máy này cần có Claude Code thì mới trả lời được.' },

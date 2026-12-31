@@ -226,7 +226,7 @@ export interface Turn {
   /** Told when their words would end a whole project, and nobody had put that to them: they go once they said yes to it. */
   onEnding?: (order: { agent: string; words: string; decision?: string }) => boolean | void
   /** Told when they left it open which agent an order is for: they are asked. */
-  onWhich?: () => void
+  onWhich?: (message: string) => void
   /** Told when an order is for many: it goes once they said yes to that. */
   onCrowd?: (order: { agents: string[]; message: string; words: string }) => void
 }
@@ -1031,7 +1031,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       const isShown = earlier !== undefined || isAll || (said.turn.asked !== undefined && goesTo.includes(said.turn.asked.agent))
       // "Tell them to stop.", with nobody just spoken of: it goes to no one that was picked, and no model is asked first.
       if (Array.isArray(whom) && goesTo.length === 1 && !isShown && said.turn.onWhich) {
-        said.turn.onWhich()
+        said.turn.onWhich(input.message)
         return no(WHICH_ONE(heard))
       }
       // Of those that run not two are left: then it is which one.
@@ -1093,7 +1093,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
         if (how !== 'so' && !(how === 'before' && ordersNow(heard, message))) return no(`"${message}" ${NOT_SO[how].is} "${now}". Nothing was sent. ${NOT_SO[how].then}`)
         if (opens && (await opens).every(Boolean)) {
           if (said.turn.signal.aborted) return no('They went on speaking, so nothing was sent.')
-          said.turn.onWhich?.()
+          said.turn.onWhich?.(message)
           return no(WHICH_ONE(now))
         }
       }

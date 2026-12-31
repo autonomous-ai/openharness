@@ -348,7 +348,7 @@ describe('in Auto', () => {
 
 // A timer does not count the time that a Mac sleeps: what they had put off came as late as it had slept, unless something else woke Chief (chiefReaches, 2026-12-30).
 describe('though this Mac slept in between', () => {
-  const asks = (): string[] => devices.clips.map(({ text }) => text).filter((text) => /(?:minute|time)\?|Blue|One thing needs you/.test(text)), t = new Date(START).toISOString()
+  const asks = (): string[] => devices.clips.map(({ text }) => text).filter((text) => /(?:minute|time|again)\?|Blue|One thing needs you/.test(text)), t = new Date(START).toISOString()
   const over = (): void => { const clip = devices.clips.at(-1); if (clip) brain.line({ said: { id: clip.id, ok: true } }); brain.line({ over: 'silence' }) }
   /** Chief has said who it is, and one of another computer's is there. */
   const waits = async (more: Record<string, unknown> = {}): Promise<void> => {
