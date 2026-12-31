@@ -129,6 +129,8 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
   story('where others were heard this week: of what is private it says only whose it is, and the rest once they ask for it by its name', async (it, mind) => {
     const pay = matter('Pay for Mina', 'Raise it this month?')
     mind.brings.push({ when: pay.words, open: { ...pay.open, isPrivate: true } })
+    // With nobody to tell whose words they are there is silence where others are about.
+    it.relay.whom = () => 0.97
     const shop = await it.agent('shop')
     await it.plug()
     await it.says(shop, pay.words)
