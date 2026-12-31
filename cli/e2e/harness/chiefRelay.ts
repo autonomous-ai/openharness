@@ -186,6 +186,8 @@ export class ChiefRelay {
     if (path.endsWith('/chat/completions') && body.includes('Write one word: open or shown.')) return this.word(['shown', 'open'], 0.98, res)
     // What they said beside an order goes along with it (brain/needed.ts).
     if (path.endsWith('/chat/completions') && body.includes('Write one word: needed or beside.')) return this.word(['needed', 'beside'], 0.97, res)
+    // A word that sounds like an agent's name is a word of their own (brain/nearName.ts).
+    if (path.endsWith('/chat/completions') && body.includes('Write one word: name or word.')) return this.word(['word', 'name'], 0.98, res)
     if (path.endsWith('/chat/completions') && body.includes('Write one word: private or work.')) return this.hide(body, res)
     if (path.endsWith('/chat/completions') && this.whom && body.includes('Heard now: ')) return this.judge(body, res)
     if (path.endsWith('/chat/completions') && this.reads && body.includes('own, later, over, else')) return this.read(body, res)
