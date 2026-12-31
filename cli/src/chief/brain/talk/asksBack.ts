@@ -15,10 +15,8 @@ import { CHANGE_MS, othersNamed, yesOrNoIn } from '../other.js'
 import { isSame, type Way } from '../reads.js'
 import { isAsking } from './standing.js'
 import type { Marked } from '../offerMark.js'
-import { limitOf } from '../second.js'
-import { saysWhen } from '../heard.js'
-import { asksElsewhere } from '../heard.js'
 import { askWhatSaid } from '../speech.js'
+import { narrows, wantsAll } from '../narrows.js'
 import { askedIn, asksNow, asTold, isRemark, yesSaid, yesTo, yesWords } from '../ownOffer.js'
 import { lastingOf } from '../lasting.js'
 import { isUnnamed, whichThingSaid } from '../thatOne.js'
@@ -331,13 +329,24 @@ export function openAsksBack(talk: Talking): AsksBack {
     const all: Stands = { ...stands, second: { key, agents, ...(comes && { comes }), at: (decision !== undefined && turn.second?.key.startsWith(`${decision}|`) ? turn.second.at : undefined) ?? (decision === undefined || turn.table === decision ? turn.tableAt : turn.putAt?.(decision)) ?? turn.from }, ...(asks && { asks: asks.id }) }
     return { text, stands: all }
   }
+  const matterOf_ = (d: Decision): string => `${d.question} ${d.spoken} ${d.options.join(' ')}`
+  const isReadBack = ({ stands }: Exchange, d: Decision): boolean => stands !== undefined && (stands.asks === d.id || stands.put?.of === d.id || stands.offer?.decision === d.id) && (stands.second ?? stands.offer ?? stands.crowd) !== undefined || (stands?.put?.of === d.id && stands.put.how !== 'view')
+  /** What they said of [d] since it was asked, the newest first, until Chief asked them for the whole of it: what they say to that is all of it. */
+  const saidOf = (d: Decision): Exchange[] => {
+    const past = [...talk.past].reverse().filter((one) => talk.now() - Date.parse(one.t) <= TABLE_MS), whole = plain(askWhatSaid(talk.nameOf(d.agent), talk.tongue).replace(/\[\w+\] ?/gu, '')), at = past.findIndex((one) => plain(one.said.replace(/\[\w+\] ?/gu, '')) === whole)
+    return at < 0 ? past : past.slice(0, at)
+  }
+  /** Whether [one] changes how [d] is to be. An order that went to another is none of it. */
+  const changes = (one: Exchange, d: Decision, before: Exchange | undefined): boolean => one.heard !== '' && !one.sent?.some(({ ok }) => ok) && narrows(one.heard, matterOf_(d), before !== undefined && isReadBack(before, d))
   const heldOf: AsksBack['heldOf'] = (d) => {
-    let after: Exchange | undefined
-    for (const one of [...talk.past].reverse()) {
-      if (talk.now() - Date.parse(one.t) > TABLE_MS) return undefined
-      const { stands } = one, isOf = stands?.asks === d.id || stands?.put?.of === d.id || stands?.offer?.decision === d.id
-      if (stands && isOf && (stands.second || stands.offer || stands.crowd || (stands.put && stands.put.how !== 'view'))) return after && isNo(after.heard) ? undefined : one
-      if (one.heard !== '') after = one
+    const all = saidOf(d)
+    for (const [at, one] of all.entries()) {
+      if (isReadBack(one, d)) {
+        const after = all.slice(0, at).reverse().find(({ heard }) => heard !== '')
+        return after && isNo(after.heard) ? undefined : one
+      }
+      // They want it otherwise since, or all of it.
+      if (wantsAll(one.heard) || changes(one, d, all[at + 1])) return undefined
     }
     return undefined
   }
@@ -346,22 +355,16 @@ export function openAsksBack(talk: Talking): AsksBack {
     const its = new Set(content(`${held?.said ?? ''} ${d.question} ${d.spoken} ${d.options.join(' ')}`)), ALL = /(?:^| )(?:all|every|everything|both|tất cả|hết)(?= |$)/u
     return content(words).every((word) => its.has(word)) && (!ALL.test(plain(words)) || ALL.test(plain(held?.said ?? '')))
   }
-  /** "Can it go on Monday?", "Could you do that tomorrow?": they ask, and want it then. A few words lead to the time. */
-  const wantsThen = (heard: string): boolean => {
-    const own = /^(?:can|could|should|may|might|what if) (?:it|they|that|this|we|you|i) (.+)$/u.exec(plain(heard))?.[1]?.split(' ') ?? []
-    return own.slice(0, 5).some((_, at) => saysWhen(own.slice(at).join(' ')))
-  }
-  const LIMITS_IT = /(?:^| )(?:only|just|except|but|not|chỉ|trừ|nhưng)(?= )/u
-  /** They said since [d] was asked how it is to be, or how not, and neither [held] nor [words] has it: "No, June.", "Can we only take the ones from May?". */
+  /** They said since [d] was asked how it is to be, and neither [held] nor [words] has it: "No, June.", "Can we only take the ones from May?". */
   const leftOut = (d: Decision, held: Exchange | undefined, words: string): boolean => {
-    for (const one of [...talk.past].reverse()) {
-      if (talk.now() - Date.parse(one.t) > TABLE_MS || one.said === askWhatSaid(talk.nameOf(d.agent), talk.tongue)) return false
-      const { heard } = one, said = plain(heard)
-      if (heard === '' || one.sent?.some(({ ok }) => ok) || isYesOrNo(heard)) continue
-      const isWhen = wantsThen(heard)
-      if (!isWhen && isQuestion(heard) && asksElsewhere(heard, d)) continue
-      const limits = isWhen || limitOf(heard) !== undefined || LIMITS_IT.test(` ${said}`) || (held !== undefined && isNo(heard.split(/[,.;]/u)[0]!))
-      if (limits) return !addsNothing(heard, d, { ...one, said: held?.said ?? words })
+    const all = saidOf(d)
+    for (const [at, one] of all.entries()) {
+      if (wantsAll(one.heard)) return false
+      if (changes(one, d, all[at + 1])) {
+        // "The May ones.": may is no word of content to code.
+        const its = ` ${plain(held?.said ?? words)} `
+        return !addsNothing(one.heard, d, { said: held?.said ?? words }) || (!content(one.heard).length && !plain(one.heard).split(' ').every((word) => /^(?:yes|no|but|only|just|the|and|i|we|it|of|please|not)$/u.test(word) || its.includes(` ${word} `)))
+      }
     }
     return false
   }
@@ -487,6 +490,9 @@ export function openAsksBack(talk: Talking): AsksBack {
    *  option that nobody had said (2026-12-29). */
   const askWhether = async (turn: Answering, d: Decision, isBare = isYesOrNo(turn.heard) || agrees_(turn.heard)): Promise<void> => {
     if (!isBare) return await talk.finish(turn, tellSaid(talk.whoHas(d.id), turn.heard, talk.tongue), { offer: { agent: d.agent, words: turn.heard, decision: d.id } })
+    // With what they had said to it, where it was read back so, and not the whole of it as if they had said nothing.
+    const held = !isNo(turn.heard) && !turn.second && !turn.put ? heldOf(d) : undefined
+    if (held && held !== talk.past.at(-1)) return await asBefore(turn, d, '')!()
     const again = tongueOf(d.spoken) === talk.tongue ? undefined : await askShort(turn, d, 'The question once more, in their language', `Ask them this once more, as one question: "${questionsIn(d.spoken) || d.spoken}"`)
     await talk.finish(turn, again ?? d.spoken, { asks: d.id })
   }

@@ -1,0 +1,47 @@
+/**
+ * Whether what they say narrows the thing that is asked about: "only the ones from May", "not Dana's", "No, 60.", "Tomorrow morning.", "Can it go on Monday?". What cannot be
+ * taken back never goes without that. "I'm not sure yet.", "I just had lunch." and "That's not bad." narrow nothing: a delete was asked about without end behind them (2027-01-01).
+ */
+import { isNo, isQuestion, onlyWhen, plain, saysWhen, shares } from './heard.js'
+
+/** Which of them: "only the first two", "I mean the ones from June". "The last one was funny." tells of one. */
+const WHICH = /(?:^| )(?:(?:the|only|just|not|except|but|those|these|chỉ|trừ) (?:\p{L}+ ){0,2}(?:ones?|half|first|last)|(?:chỉ|trừ) (?:mấy |những |các )?(?:cái|dòng|bản))(?= |$)(?!(?: ones?)? (?:is|was|are|were|s|looks?|sounds?) )/u, HALF = /^(?:(?:no|yes|only|just|but|make it|pay|delete|do) )*half(?: of (?:it|them|that))?$/u
+/** "Keep Dana's.", "Can you leave out the newest?", "Everything but the newest." "Keep them." is their no. */
+const NOT_ALL = /^(?:(?:yes|no|but|and|please|can we|could we|can you|could you) )*(?:not all(?: of (?:it|them|those|these))?|leave (?!(?:it|them|that|this|me) out).+ out)$/u
+const SPARES = /^(?:(?:yes|no|but|and|please|just|can you|could you|can we|could we|let s) )*(?:(?:keep|leave out|skip|spare|(?:don t|do not) (?:delete|remove|pay|publish|send|touch))|(?:everything|all|all of them|all of it) (?:but|except)|(?:giữ|chừa|bỏ qua|đừng xo[áa]|đừng xóa)(?: lại)?) (?!(?:it|them|that|this|those|these|all|both|everything|going|on|me|up|in|lại|nó|hết|yet|now|please|anything|you|calm|quiet)(?= |$))\p{L}/u
+/** It is of them, of the day, or of what was just said. */
+const CHAT = /^(?:(?:oh|well|hmm?|but|and|so|yeah|yes|no) )*(?:i|i m|it s|it is|it was|that s|that is|that was|this is|we|we re|you|you re|he|he s|she|she s|they|they re|there|there s|who|why|what|how|let|let s|maybe|perhaps) /u
+const LED = /(?:^| )(?:only|except|without|not|chỉ|trừ) (.+)$/u, FOR = /^(?!at all(?: |$))(?:for|to|in|from|on|at|cho|ở|từ|của|tháng|ngày) /u
+const OWNS = /(?:^| )(?:only|just|except|without|not|but) (?!(?:it|that|this|he|she|there|here|what|who|how|where|let) )\p{L}+ s(?= |$)/u, NAMES = /(?:^|\s)(?:only|just|except|without|not)\s+(?:for\s+|to\s+)?(?!I(?:\s|['’]))\p{Lu}\p{L}+/iu
+/** A no that goes on to something else than what they want instead. */
+const NO_MORE = /^(?:wait|thanks|thank you|not|don t|do not|never|stop|leave|forget|hold|let|i|maybe|later|sorry|nothing|way|idea|no|that|it|please|khoan|đừng|thôi|để)(?= |$)/u
+const NOW = /^(?:.* )?(?:now|today|tonight|bây giờ|hôm nay|tối nay)$/u
+
+/** So much, where a sum or a number was asked about: "No, 60.", "Fifty dollars.", "Could it be 50 instead?". "Dinner at 7." is none. */
+const NUMBER = '(?:\\d[\\d .]*|(?:twen|thir|for|fif|six|seven|eigh|nine)ty(?: \\p{L}+)?|ten|(?:a|one|two|three|four|five) hundred|\\p{L}+ mươi)', LEAD = '(?:(?:yes|no|nope|but|only|just|not|make it|say|pay|rather|chỉ|không) )*'
+const SO_MUCH = new RegExp(`^${LEAD}${NUMBER}(?: \\p{L}+)?(?: (?:only|instead|then|please|thôi))*$|^(?:can|could|should) (?:it|we|you|that) (?:be|make it|pay|do) ${NUMBER}(?= |$)`, 'u'), IN_ALL = new RegExp(`(?:^| )(?:${NUMBER} not|not ${NUMBER}|(?:more|less|over|under) than|at most|no more than|up to) ${NUMBER}(?= |$)|^${LEAD}(?:the first )?(?:${NUMBER}|two|three|four|five|six|seven|eight|nine) of (?:them|those|these)$`, 'u'), HAS_NUMBER = new RegExp(`(?:^| )${NUMBER}(?= |$)`, 'u')
+/** "Can it go on Monday?", "Could you do that tomorrow?", "Is Monday okay?": they ask, and want it then. "Can we talk tomorrow?" is of them. */
+const wantsThen = (said: string, of: string): boolean => {
+  if (NOW.test(said)) return false
+  const is = (/^(?:is|would) (.+?) (?:be )?(?:ok|okay|fine|alright|all right|possible|good|better)$/u.exec(said) ?? /^(?:what|how) about (.+)$/u.exec(said))?.[1]
+  if (is !== undefined) return saysWhen(is)
+  const [, who = '', what = ''] = /(?:^| )(?:talk|speak|discuss|decide|meet|call)(?= |$)/u.test(said) ? [] : /^(?:can|could|should|may|might|what if) (it|they|that|this|we|you|i) (.+)$/u.exec(said) ?? [], own = what.split(' ')
+  return (!/^(?:we|you|i)$/u.test(who) || /(?:^| )(?:it|that|this|them|those|these)(?= )/u.test(what) || shares(what, of)) && own.slice(0, 5).some((_, at) => saysWhen(own.slice(at).join(' ')))
+}
+/** [of] is what was asked, and [isBack]: it had been read back to them. */
+export function narrows(heard: string, of: string, isBack = false): boolean {
+  const said = plain(heard)
+  if (wantsThen(said, of) || WHICH.test(said) || HALF.test(said) || SPARES.test(said) || NOT_ALL.test(said) || (HAS_NUMBER.test(plain(of)) && (SO_MUCH.test(said) || IN_ALL.test(said)))) return true
+  if (isQuestion(heard) || CHAT.test(said)) return false
+  if (onlyWhen(heard) && !NOW.test(said)) return true
+  const rest = LED.exec(said)?.[1], [head = '', ...more] = heard.split(/[,.;]\s*/u), instead = plain(more.join(' '))
+  if (OWNS.test(said) || (rest !== undefined && (FOR.test(rest) || shares(rest, of))) || new RegExp(NAMES.source, 'u').test(heard.replace(/^\p{Lu}/u, (one) => one.toLowerCase()))) return true
+  // "To the testers only."
+  if (FOR.test(said) && /(?: only| thôi)$/u.test(said)) return true
+  return isBack && isNo(head) && instead !== '' && instead.split(' ').length < 5 && !NO_MORE.test(instead)
+}
+/** "Delete all of them.": whatever they had said of some of them before is over. */
+export const wantsAll = (heard: string): boolean => {
+  const said = plain(heard)
+  return !isQuestion(heard) && !SPARES.test(said) && !CHAT.test(said) && !/(?:^| )(?:not|don t|never|forget|đừng|không)(?= )/u.test(said) && (/(?:^| )(?:all of (?:them|it|those|these)|them all|it all|all (?:the )?\d+|(?:tất cả|hết)(?= (?:đi|luôn|nha|nhé)|$))(?= |$)/u.test(said) || /^(?:(?:yes|no|just|please|delete|remove|clear|pay|publish|send|take|do|xo[áa]|xóa) )*(?:all|everything)(?: (?:please|then|now))?$/u.test(said))
+}

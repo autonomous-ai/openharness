@@ -422,7 +422,7 @@ export function openByCode(talk: Talking): ByCode {
   const behindSmall = (turn: Answering, d: Decision): 'yes' | 'no' | undefined => {
     const { heard, before, stands } = turn, said = plain(heard), goes = goesAhead(d, heard) !== undefined || sendsOff(heard), is = /^(?:yes|yeah|yep|yup|ừ+|có|vâng|dạ)$/u.test(said) || (goes && !isNo(heard) && talk.heldOf(d)) ? 'yes' : /^(?:no|nope|không)$/u.test(said) ? 'no' : undefined
     if (is === undefined || endsAsking(heard) || isIdea(d) || isUntold(d) || d.how === 'later' || turn.question || turn.second || turn.put || turn.isBack || !before || before.includes('?')) return undefined
-    if (putsOwn(stands) || stands.opens || stands.cameFor || stands.tells || stands.near || stands.later || talk.past.at(-1)?.sent?.some(({ ok }) => ok)) return undefined
+    if (putsOwn(stands) || stands.opens || stands.cameFor || stands.tells || stands.near || stands.later || (talk.past.at(-1)?.sent?.some(({ ok }) => ok) && !talk.heldOf(d))) return undefined
     return !isAt(turn, d) || isAside(turn, d) ? is : undefined
   }
   /** A yes to [d] behind something else, and what it takes cannot be taken back: it is read back as their yes to it, so the next one sends it and no third is needed. */
@@ -1183,6 +1183,9 @@ export function openByCode(talk: Talking): ByCode {
         }
         if (small === 'no' && means === 'neither') return did('a no behind something small they had asked, and the question is a choice: it is put again', () => talk.askWhether(turn, asked!, true))
       }
+      // They were asked for the whole of it, and say yes: the whole of what was asked is read back, and not the same words once more.
+      const isWhole = asked && !turn.question && SAYS_YES.test(plain(heard)) && isYesOrNo(heard) && plain(turn.before.replace(/\[\w+\] ?/gu, '')) === plain(askWhatSaid(talk.nameOf(asked.agent), talk.tongue).replace(/\[\w+\] ?/gu, '')) ? readBackOf(turn, asked, understood({ ...asked, advice: undefined }, heard)) : undefined
+      if (isWhole) return did('asked for the whole of it they say yes: what was asked is read back', isWhole)
       if (turn.isNod) return did('they heard it, and were asked nothing: nothing is answered', () => talk.leave(turn, { as: 'heard' }))
       const is = behindYes && !putsOff && !thenElse(heard, asked!) ? undefined : await answered(turn, did, isOver)
       if (is !== undefined) return is
