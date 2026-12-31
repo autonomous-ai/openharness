@@ -28,7 +28,7 @@ import { homeOf } from './choices.js'
 import { isShared, shareHistory } from './claudeHistory.js'
 import { isCodexShared, shareCodexHistory } from './codexHistory.js'
 import type { CoreDoor } from './coreDoor.js'
-import { isRemoving, ownFolder, removeFolder, removeLeftovers, type Leftovers, type Removal } from './folderRemoval.js'
+import { holdsHistory, isRemoving, ownFolder, removeFolder, removeLeftovers, type Leftovers, type Removal } from './folderRemoval.js'
 import { unlinkHarnessLinks } from './harnessLinks.js'
 import { straightenLinks } from './historyLinks.js'
 import type { ProfileLists } from './profileLists.js'
@@ -794,7 +794,11 @@ export function createFolders({
 
   /** Why [account]'s folder stays. Null: it is the one that was made, and it is sure that nobody is in it. */
   async function whyKept(account: Added, rows: readonly AgentView[]): Promise<string | null> {
-    if ((await rowsOn(account, rows)).length) return 'an agent uses it'
+    // One whose home nobody knows runs on no account that was never signed in to: it is asked for only where a conversation is
+    // in the folder (#6495).
+    const isKnown = (row: AgentView): boolean => row.active !== true || homesOf(row, account.engine).some(Boolean)
+    if ((await rowsOn(account, rows.filter(isKnown))).length) return 'an agent uses it'
+    if (rows.some((row) => row.engine === account.engine && !isKnown(row)) && await holdsHistory(account.engine, account.home)) return 'an agent may use it'
     if (!await shellAnswers()) return 'shell not read'
     const launch = await env()
     if (!await ownFolder(account, { profiles: profilesOf(account.engine), systemDefault: defaultFolder(account.engine, launch) })) return 'another folder'
@@ -922,13 +926,17 @@ export async function rowsOn({ engine, home: folder }: { engine: AccountEngine; 
   return rows.filter((_, i) => using[i])
 }
 
+/** Where [row] says that its agent's home is, each way it can. */
+const homesOf = (row: AgentView, engine: AccountEngine): Array<string | null | undefined> =>
+  [engine === 'codex' ? row.codexHome : row.claudeHome, row.launch && 'home' in row.launch ? row.launch.home?.home : null, homeOf(row)]
+
 /** Whether the agent of [row] runs in the folder that really is [real], or is on its way there. One started by hand may have
  *  no home in its row: then its conversation says it, by the home its path names, as the conversations of every account are
  *  System default's by a link (#5900). One that runs and says none at all, as one started by hand before its first hook, may
  *  be on any account. */
 async function uses(row: AgentView, engine: AccountEngine, real: string): Promise<boolean> {
   if (row.engine !== engine) return false
-  const homes = [engine === 'codex' ? row.codexHome : row.claudeHome, row.launch && 'home' in row.launch ? row.launch.home?.home : null, homeOf(row)]
+  const homes = homesOf(row, engine)
   if (row.active === true && homes.every((path) => !path)) return true
   const found = await Promise.all(homes.map((path) => path ? realOf(path) : null))
   return found.some((path) => path !== null && within(real, path))
