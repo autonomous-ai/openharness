@@ -88,6 +88,25 @@ describe('the question to the model', () => {
     vi.stubGlobal('fetch', async () => { throw new TypeError('fetch failed') })
     expect(await ask()).toBeUndefined()
   })
+  // On a computer under load 39 of 1,507 had no word in 2.5 s, and with others about that is silence (2026-12-31).
+  it.each([['with others about', true, 3_000, 2], ['with others about, and later than that', true, 6_000, undefined], ['at home', false, 3_000, undefined]] as const)('%s (%s) a word that comes after %i ms counts as %s', async (_, isMany, after, odds) => {
+    vi.useFakeTimers()
+    // It is the runtime's own, and goes by the real clock.
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => { const stop = new AbortController(); setTimeout(() => stop.abort(), ms); return stop.signal })
+    try {
+      const word = JSON.stringify({ choices: [{ logprobs: { content: [{ token: '', top_logprobs: [{ token: 'chief', logprob: -0.31326 }, { token: 'room', logprob: -1.31326 }] }] } }] })
+      vi.stubGlobal('fetch', (_url: string, { signal }: { signal: AbortSignal }) => new Promise((tell, fail) => {
+        signal.addEventListener('abort', () => fail(new Error('aborted')))
+        setTimeout(() => tell(new Response(word)), after)
+      }))
+      const since = Date.now(), told = ask({ ...(isMany && { isMany }) }).then((is) => ({ is, ms: Date.now() - since }))
+      await vi.advanceTimersByTimeAsync(7_000)
+      const { is, ms } = await told
+      if (odds === undefined) expect(is).toBeUndefined()
+      else expect(is).toBeCloseTo(odds, 3)
+      expect(ms).toBeLessThanOrEqual(isMany ? 5_000 : 2_500)
+    } finally { timeout.mockRestore(); vi.useRealTimers() }
+  })
   it('and a model of theirs, which gives no odds, is not asked', async () => {
     expect(await toWhom({ heard: 'the blue ones, over there', past: [] }, { ...model, isTheirs: true }, new AbortController().signal)).toBeUndefined()
     expect(sent).toEqual([])

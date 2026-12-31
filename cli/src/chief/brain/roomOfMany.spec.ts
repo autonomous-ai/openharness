@@ -115,6 +115,10 @@ describe('people beside the Pro', () => {
     })
   })
 
+  it('the judge has more time once others are about, as no word of it is silence there', async () => {
+    await say('why is that'); await others(...CHAT); await say('why is that then')
+    expect([overheard[0]!.isMany, overheard.at(-1)!.isMany]).toEqual([undefined, true])
+  })
   it('the judge is told what others said in the last minute, the newest last, and four at most', async () => {
     await others('one was late', ...CHAT, 'who does the numbers', 'Peter does')
     await say('why is that')
