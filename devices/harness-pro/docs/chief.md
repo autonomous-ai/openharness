@@ -1596,7 +1596,8 @@ An answer goes to the question it was given to, or nowhere. It never goes into a
   are none of this: they are for all of those. A name in a limit ("yes, when Shop is done") or in a question behind it is not whom it is for. A no, or
   "never mind", sends no order, and a question that is asked again is no yes.
 - **To what Chief asked last:** a bare yes, or a no, answers a question only while the talk is about that: Chief's last word was the question, or what was
-  said since is of its agent. Behind anything else nothing goes and the question is put once more; the yes to that goes. What Chief had offered is over with
+  said since is of its agent. Where Chief has just asked something else, "Another one?", a yes is to that, whatever stands behind it ("yes, read it"), and
+  praise behind a plain answer is no yes. Behind anything else nothing goes and the question is put once more; the yes to that goes. What Chief had offered is over with
   the next other thing that is said, also where Chief says nothing to it. "Hm" and "let me think" leave it standing.
 - **What is said behind it** (`wentSaid` in `brain/speech.ts`): whom, and what: "Told Shop: use navy." At most eight words of it, sixteen in Vietnamese, where a
   word is written in two, and of a longer one that there is more. So a wrong one is heard, and can be taken back.
