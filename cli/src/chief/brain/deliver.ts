@@ -1191,7 +1191,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       showing.catch(() => {})
       const heldBy = async (how: Settled): Promise<Delivered | undefined> => {
         if (how === 'send') return undefined
-        if (how === 'open' && said.turn.isAskedBack?.(ids, message) && !isNo(heard) && !beginsNo(heard) && !isQuestion(heard) && !isUnsure(heard)) return undefined
+        if (how === 'open' && said.turn.isAskedBack?.(ids, message)) return undefined
         // One judge finds an order in it, the other nothing decided: they alone can tell.
         if (how === 'open' && (isOffered || isOrder(heard) || await said.turn.holdsOrder?.())) {
           said.turn.leftOpen = { agents: ids, message: orderIn(message).replace(/,? (?:nhé|nha|nhá)(?=[.!]*$)/iu, '') }

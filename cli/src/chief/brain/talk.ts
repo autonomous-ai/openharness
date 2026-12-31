@@ -28,7 +28,7 @@ import { ideaOpening } from './initiative.js'
 import { hasAsked, takeByName } from './byName.js'
 import { isToChief, maySaySoLittle } from './silence.js'
 import { newCode } from './offerMark.js'
-import { isBareYes, type Again, type Turn } from './deliver.js'
+import { isBareYes, isUnsure, type Again, type Turn } from './deliver.js'
 import { openFeelings } from './feeling.js'
 import { handsTo } from './hands.js'
 import { clauses, thinksAloud, asksAgain, asksAPerson, asksBackground, asksDecided, asksIfSo, asksPicture, asksStatus, asksView, asksWhatFor, asksWhy, beginsNo, breaksOff, content, doubts, hadEnough, isAnswer, isBegun, isForChief, isHum, isNo, isNoise, isNote, isOrder, isQuestion, isYes, isYesOrNo, letsItBe, namesThing, onlyAnswers, ordersIt, plain, readsAsAnswer, saysBye, shares, shortOf, type Tongue, tongueOf, wantsMore, wantsQuiet, namesAThing, asksForIt, stopsShort, saysStop } from './heard.js'
@@ -998,8 +998,11 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     }
     turn.holdsOrder = () => talk.hasOrder(turn)
     turn.isAskedBack = (ids, message) => {
-      const { offer } = turn.stands, its = new Set(content(offer?.words ?? ''))
-      return offer?.isLeft === true && ids.length === 1 && ids[0] === offer.agent && content(message).every((word) => its.has(word))
+      const { offer } = turn.stands
+      if (!offer?.isLeft || ids.length !== 1 || ids[0] !== offer.agent) return false
+      // "Yes, at some point." says more than yes, and is weighed.
+      const its = new Set(content(`${offer.words} ${talk.nameOf(offer.agent)} tell ask do go bảo hỏi nhắn nói làm gửi`)), { heard } = turn
+      return [message, heard].every((text) => content(text).every((word) => its.has(word))) && !isNo(heard) && !beginsNo(heard) && !isQuestion(heard) && !isUnsure(heard)
     }
     turn.onEither = (d) => {
       if (turn.spoken || turn.asking) return

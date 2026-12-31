@@ -246,7 +246,7 @@ describe('in the talk', () => {
       await say(yes)
       expect(lines().slice(before)).toEqual([message.split(/ nhé\.|\./)[0]].map((one) => expect.stringContaining(one!)))
     })
-    it.each(['No.', 'No, leave it.'])('and "%s" sends nothing', async (no) => {
+    it.each(['No.', 'No, leave it.', 'Yes, at some point.', 'Yes, once I have seen it.', 'Hm, maybe.'])('and "%s" sends nothing', async (no) => {
       says = [ROWS[0][2]]; tells = { agents: ['Otter'], message: ROWS[0][1] }
       await say(ROWS[0][0])
       says = ['Fine.']; tells = undefined
