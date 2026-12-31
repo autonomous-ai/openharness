@@ -140,10 +140,10 @@ describe('processTreeKillDeps', () => {
   afterEach(() => vi.restoreAllMocks())
 
   it('reads the connected host\'s table, ends with TerminateProcess (process.kill SIGKILL), and is this process', async () => {
-    const call = vi.fn(async () => ({ state: 'ok' as const, value: { rows: [row(900, 4, 100)] } }))
+    const call = vi.fn(async () => ({ state: 'ok' as const, value: { rows: [row(900, 0, 100)] } }))
     const d = processTreeKillDeps({ call } as never)
     expect(d.self).toBe(process.pid)
-    expect(await d.rows()).toEqual([row(900, 4, 100)])
+    expect(await d.rows()).toEqual([row(900, 0, 100)])
     expect(call).toHaveBeenCalledWith({ op: 'processes' })
     const kill = vi.spyOn(process, 'kill').mockImplementation(() => true)
     d.kill(900)

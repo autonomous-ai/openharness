@@ -21,6 +21,7 @@ It takes the place of the open line, on which they talked with an agent turn by 
 | 20 s with no word as near as theirs, counted from their last one, or from the press | goes up to that last word, where it was for that agent; with none nothing goes |
 | ten minutes; another app that takes the microphone, as a call does; the cable pulled; Harness that ends | the same, and it ends in "…", so that the agent sees that the end is missing |
 
+- A note goes to its agent once. One that broke off went as far as it was made out by then, and what is made out of it later goes nowhere.
 - What is not the person's own doing never costs them a word. Chief's process away, or its model: the note records on, and the devices keep it until he is back.
 - **Near** is a word in which somebody spoke at least half as loud as they mostly did in their last four notes that they ended themselves (one soft one, or one shout, changes nothing); before there was one, every voice counts.
 - **Whose it was** is asked of the model only for a note that nobody ended, once (`brain/line/whose.ts`): a song, or a colleague, may be all that is in it. Under one half nothing goes, and

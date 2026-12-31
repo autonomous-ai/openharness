@@ -614,6 +614,27 @@ describe('POST /api/chief/v1/messages', () => {
     expect((await ask(token)).status).toBe(200)
   })
 
+  it('gives back the place and the room of one that stands behind another on its connection, once the caller hangs up', async () => {
+    const token = await chiefToken(), long = JSON.stringify({ stream: true, max_tokens: 100, messages: [{ role: 'user', content: PROMPT + 'x'.repeat(3 * 1024 * 1024) }] })
+    relay.answer = () => { /* at work */ }
+    relay.left = 0
+    const head = (size: number): string => `POST /api/chief/v1/messages HTTP/1.1\r\nhost: x\r\nauthorization: Bearer ${token}\r\ncontent-type: application/json\r\ncontent-length: ${size}\r\n\r\n`
+    const small = JSON.stringify({ stream: true, max_tokens: 100, messages: [{ role: 'user', content: PROMPT }] })
+    // More of them than a person has places or room for, were any kept: 3 MB each of the 16.
+    for (let n = 0; n < 8; n++) {
+      relay.asked.length = 0
+      const both = connect(Number(new URL(base).port), '127.0.0.1', () => { both.write(head(small.length) + small + head(long.length) + long) })
+      both.on('error', () => {})
+      await vi.waitFor(() => { expect(relay.asked).toHaveLength(2) }, { timeout: 5_000 })
+      both.destroy()
+      // And the relay is at work for nobody: its request ends with the caller.
+      await vi.waitFor(() => { expect(relay.left).toBe(2 * (n + 1)) }, { timeout: 2_000 })
+    }
+    relay.answer = (res) => { answerWords(res, [ANSWER]) }
+    expect((await post('/api/chief/v1/messages', token, long)).status).toBe(200)
+    expect((await ask(token)).status).toBe(200)
+  }, 30_000)
+
   it('refuses one that is nested without end, and says no more of it than of any other', async () => {
     const token = await chiefToken(), deep = '['.repeat(100_000) + ']'.repeat(100_000)
     for (const body of [

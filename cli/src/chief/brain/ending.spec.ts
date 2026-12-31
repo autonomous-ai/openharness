@@ -31,8 +31,10 @@ it('is an answer as any other where the question is about just that', () => {
     ['Cancel the garden project?', ['Yes', 'No'], 'cancel the project'], ['Raise the prices, or cancel the project?', ['Raise them', 'Cancel the project'], 'scrap the whole project'], ['The project costs too much. Go on, or stop?', ['Go on', 'Stop it'], 'stop the project'],
     ['Should I cancel the whole project?', ['Yes, cancel it', 'No, go on'], 'cancel the project'], ['Dự án tốn quá. Làm tiếp hay huỷ?', ['Làm tiếp', 'Huỷ'], 'huỷ dự án đi'], ['The disk is full. Delete everything, or only the old ones?', ['Delete everything', 'Only the old ones'], 'delete everything'],
     ['Remove the old photos, or keep them?', ['Remove the old photos', 'Keep them'], 'delete them'],
+    ['Delete the old photos?', ['Delete the old photos', 'No'], 'Sure, delete it all, it is tidier.'], ['Tôi muốn xóa các ảnh cũ. Xóa nhé?', ['Xóa các ảnh cũ.', 'Không'], 'Được, xóa hết cho gọn.'],
   ] as Array<[string, string[], string]>) expect(endsUnasked(words, asks(question, options)), question).toBe(false)
   for (const [question, options, words] of [
+    ['Delete the old photos?', ['Delete the old photos', 'No'], 'Sure, delete everything.'], ['Xóa các ảnh cũ nhé?', ['Xóa các ảnh cũ.', 'Không'], 'Ừ, xóa hết dự án đi.'], ['Add the photos?', ['Add them', 'No'], 'Sure, delete it all.'],
     ['Add the garden tonight?', ['Yes, add it', 'No, later'], 'cancel the project'], ['Remove the old photos, or keep them?', ['Remove the old photos', 'Keep them'], 'scrap the project'], ['Go on with the prices, or stop here?', ['Go on', 'Stop here'], 'stop the project'], ['Dark green or light green?', ['Dark', 'Light'], 'kill it'],
   ] as Array<[string, string[], string]>) expect(endsUnasked(words, asks(question, options)), question).toBe(true)
   // For an order there is no question: "tell Garden to stop it" is theirs to give.

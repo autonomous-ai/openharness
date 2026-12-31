@@ -7,17 +7,20 @@
 import { errorKind } from '../../../lib/log.js'
 import type { Decision } from '../../types.js'
 import { asksApproval, asksChanged } from '../change.js'
+import { couldDo } from '../could.js'
 import { asksDecided, asksElse, asksOptions, asksSent, asksView, asksWhy, hadEnough, isHum, isNoise, isQuestion, isYesOrNo, optionOf, plain, saysBye, saysThanks, shortOf, stopsShort, understood, wantsAnswer } from '../heard.js'
 import { isIdea } from '../check.js'
 import { asksForIdea, asksWhose, wantsIdea } from '../initiative.js'
-import { asSaid } from '../lead.js'
+import { asSaid, callsChief } from '../lead.js'
 import { asksLimits } from '../limits.js'
-import { mentioned } from '../names.js'
+import { mentioned, NAMED } from '../names.js'
 import { asksOfItself, asksWhatsNew, isGreeting, wantsIt } from '../opening.js'
 import { pick } from '../picking.js'
 import { asksWhether } from '../askedFor.js'
 import { asksDone, asksReady } from '../plain.js'
+import { saysAllDo } from '../saidWhom.js'
 import { SessionFailed } from '../session.js'
+import { calledOf, isForPerson } from '../toWhom.js'
 import { loudness } from '../volume.js'
 import { passedOn } from '../words.js'
 import type { Answering, Talking } from './talking.js'
@@ -43,6 +46,11 @@ export interface AskedEarly {
   drop(): void
 }
 export interface Early {
+  /** Whether an order for an agent is in what they said (orders.ts), asked once for the same words: at their pause, where that is known to be needed. */
+  hasOrder(turn: Answering): Promise<boolean | undefined>
+  /** Whether [turn], or [part] of it, is for somebody in the room whom they call by name: one answer of both that tell of it (toWhom.ts), asked once for the same words, at their pause.
+   *  Undefined where nobody has to be asked. */
+  forPerson(turn: Answering, part?: string): Promise<boolean | undefined> | undefined
   /** Asks the model for [turn], where something else has to be known first. [comes]: its answer does. */
   askEarly(turn: Answering, comes?: () => void): AskedEarly | undefined
   /** They paused, and [heard] may be all they say. [whole]: as they said it, where something only led up to it or ended it (lead.ts). [isLate]: only these words
@@ -57,8 +65,8 @@ export interface Early {
 }
 
 /** All that the model is asked about [turn] by: code may change it while it finds out whether it has the answer itself. */
-const askedOf = ({ heard, whole, before, question, earlier, wish, means, put, stands, asked, acting, maybe, mayBeCall, rest, left, hush }: Answering): string => JSON.stringify(
-  [plain(heard), plain(whole ?? heard), before, question, earlier, wish, means, put, stands, asked?.id, asked?.advice?.said, acting, maybe, mayBeCall, rest || undefined, left, hush])
+const askedOf = ({ heard, whole, before, question, earlier, wish, means, put, stands, asked, acting, maybe, isMaybeRead, mayBeCall, rest, left, hush }: Answering): string => JSON.stringify(
+  [plain(heard), plain(whole ?? heard), before, question, earlier, wish, means, put, stands, asked?.id, asked?.advice?.said, acting, maybe && !isMaybeRead, mayBeCall, rest || undefined, left, hush])
 
 export function openEarly(talk: Talking): Early {
   /** They want something, and only the model can tell what comes of it. What code answers it answers all the same: this spares the model most of that. */
@@ -73,6 +81,18 @@ export function openEarly(talk: Talking): Early {
     if (asksForIdea(heard) || (came && wantsIdea(heard, came.topic)) || (asked && isIdea(asked) && asksWhose(heard))) return false
     if (asked && (asksWhy(heard) || asksOptions(heard) || asksView(heard) || passedOn(plain(heard)) !== undefined || talk.thenElse(heard, asked))) return false
     return talk.whoWaits(heard) === undefined && talk.pageSays(heard, asked) === undefined
+  }
+  const hasOrder: Early['hasOrder'] = (turn) => {
+    const of = plain(turn.heard)
+    if (turn.orderIn?.of !== of) turn.orderIn = { of, says: (talk.orders?.({ agents: talk.reader.agents().map(({ id }) => talk.nameOf(id)), heard: turn.heard }, turn.signal) ?? Promise.resolve(undefined)).catch(() => undefined) }
+    return turn.orderIn.says
+  }
+  const forPerson: Early['forPerson'] = (turn, part) => {
+    const { heard } = turn, agents = talk.reader.agents()
+    if (!talk.called || (part === undefined && (turn.asked || turn.isNamed || isYesOrNo(heard) || callsChief(heard, turn.whole) || mentioned(agents, heard).some(({ score }) => score >= NAMED)))) return undefined
+    const words = part ?? heard, of = plain(words), names = calledOf(agents)
+    if (turn.personIn?.of !== of) turn.personIn = { of, says: Promise.all([talk.called({ agents: names, heard: words }, turn.signal), part === undefined ? talk.whomOf(turn) : talk.whom({ heard: words, past: [], agents: names }, turn.signal)]).then(([called, odds]) => isForPerson(called, odds)).catch(() => undefined) }
+    return turn.personIn.says
   }
   const askEarly = (turn: Answering, comes = (): void => {}): AskedEarly | undefined => {
     // Beside the question whose words they are only a question is asked: what else they want has been thought about since their pause.
@@ -130,6 +150,9 @@ export function openEarly(talk: Talking): Early {
       const odds = talk.oddsOf(turn)
       if (isLate) void odds.then((is) => { if (is !== undefined && talk.guess?.turn === turn && talk.weighs(turn, is) < 0) void talk.devices.room(id) }, () => {})
     }
+    // Code waits for that before it does anything (byCode.ts). Asked only once they were through, it came too late for every other one (2026-12-31).
+    if (couldDo(heard, talk.reader.agents()) || saysAllDo(talk.reader.agents(), heard)) void hasOrder(turn)
+    void forPerson(turn)
     // What they want in their own words goes as it is, once a second reader has said that it answers.
     const reading = turn.asked && !isQuestion(heard) ? turn.reading?.(turn.asked) : undefined
     if (turn.asked && talk.isTheirAnswer(turn, turn.asked)) return void (reading ?? Promise.resolve()).then(comes)
@@ -156,5 +179,5 @@ export function openEarly(talk: Talking): Early {
     talk.turnOver()
   }
 
-  return { askEarly, guessAt, isGuessed, stand, drop }
+  return { hasOrder, forPerson, askEarly, guessAt, isGuessed, stand, drop }
 }

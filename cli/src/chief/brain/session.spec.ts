@@ -63,10 +63,10 @@ describe.skipIf(process.platform === 'win32')('a session', () => {
       open()
       let looks = 0, how = ''
       const since = Date.now(), { text, run } = await session.ask('seek boxes', { begins: { strays, else: 'say never', vain: (tool) => (tool === 'search' && ++looks > 2 ? 'say <say>[calm] I do not know.</say>' : undefined), told: (why) => { how = why } } })
-      expect([text, how, run!.tools!.length]).toEqual(['<say>[calm] I do not know.</say>', 'looks', 2])
+      expect([text, how, run!.tools!.length]).toEqual(['<say>[calm] I do not know.</say>', 'vain', 2])
       expect(Date.now() - since).toBeLessThan(2_500)
       expect((await session.ask('say still here')).text).toBe('still here')
-      expect(logged.join()).toMatch(/talk: it went on looking after it was told to answer, and was stopped after \d+ ms/)
+      expect(logged.join()).toMatch(/talk: it went on with a tool that was of no more use, and was stopped after \d+ ms/)
     })
     it('gives nothing when it does so again: nobody waits a third time for it', async () => {
       open()

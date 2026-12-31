@@ -2,6 +2,7 @@
 """Chief on the round dial, through chief_sim: the Pro's own files at this glass, by touch, clock and picture.
 usage: test_chief_sim.py <chief_sim>"""
 import json
+import math
 import re
 import subprocess
 import sys
@@ -66,6 +67,12 @@ def ink(rgb):
 def lines(now, *inks):
     """The words on the glass from the top down, all or those in these inks."""
     return [w['text'] for w in sorted(now['words'], key=lambda w: (w['y'], w['x'])) if not inks or w['ink'] in map(ink, inks)]
+
+
+def apps(now, *inks):
+    """The same without the names on the keys of LIVE."""
+    on = [w for w in now['words'] for k in now['keys'] if (w['x'] + w['w'] / 2 - k['x']) ** 2 + (w['y'] + w['h'] / 2 - k['y']) ** 2 < 75 ** 2]
+    return lines({'words': [w for w in now['words'] if w not in on]}, *inks)
 
 
 def said(now):
@@ -352,16 +359,16 @@ class Apps(Glass):
 
     def test_the_middle_is_the_app_in_front(self):
         d = self.live(NAMES, 'vscode')
-        self.assertEqual(lines(d.now), ['VS Code'])
-        self.assertEqual((d('front claude')['app'], lines(d.now)), ('claude', ['Claude']))
+        self.assertEqual(apps(d.now), ['VS Code'])
+        self.assertEqual((d('front claude')['app'], apps(d.now)), ('claude', ['Claude']))
         d = self.live(NAMES)   # nothing known is in front: our own
-        self.assertEqual(lines(d.now), ['Tim'])
+        self.assertEqual(apps(d.now), ['Tim'])
 
     def test_a_tap_has_the_others_stand_round_it(self):
         d = self.live(NAMES, 'codex')
         d.tap()
-        self.assertEqual(sorted(lines(d.now)), sorted(NAMES.values()))
-        self.assertEqual(lines(d.now, LIGHT), ['ChatGPT'])   # where they are
+        self.assertEqual(sorted(apps(d.now)), sorted(NAMES.values()))
+        self.assertEqual(apps(d.now, LIGHT), ['ChatGPT'])   # where they are
         self.assertEqual(d.now['outside'], 0)
         for name in NAMES.values():
             x, y = self.place(d, name)
@@ -371,7 +378,7 @@ class Apps(Glass):
         d = self.live(NAMES, 'codex')
         d.tap()
         d.tap(*self.place(d, 'Cursor'))
-        self.assertEqual((d.now['app'], lines(d.now), said(d.now)), ('cursor', ['Cursor'], []))   # the computer is asked for nothing
+        self.assertEqual((d.now['app'], apps(d.now), said(d.now)), ('cursor', ['Cursor'], []))   # the computer is asked for nothing
         d('front codex')   # told again, and still in front
         self.assertEqual(d.now['app'], 'cursor')
         self.assertEqual(d('front vscode')['app'], 'vscode')   # they went on to another
@@ -380,22 +387,22 @@ class Apps(Glass):
         d = self.live(NAMES, 'codex')
         for x, y in ((MIDDLE, MIDDLE), (60, 120)):   # the app they are in, or the dark
             d.tap()
-            self.assertEqual(len(lines(d.now)), 6)
+            self.assertEqual(len(apps(d.now)), 6)
             d.tap(x, y)
-            self.assertEqual((d.now['app'], lines(d.now)), ('codex', ['ChatGPT']))
+            self.assertEqual((d.now['app'], apps(d.now)), ('codex', ['ChatGPT']))
 
     def test_a_swipe_and_the_button_leave_it(self):
         d = self.live(NAMES, 'codex')
         d.tap()
         d('wait 1000')
         d.stroke(120, MIDDLE, 380, MIDDLE)
-        self.assertEqual((d.now['screen'], lines(d.now)), ('live', ['ChatGPT']))
+        self.assertEqual((d.now['screen'], apps(d.now)), ('live', ['ChatGPT']))
         d.tap()
         self.assertEqual(d('press')['screen'], 'listen')
         d('release')
         d('wait 1000')
         d.stroke(380, MIDDLE, 120, MIDDLE)
-        self.assertEqual(lines(d.now), ['ChatGPT'])
+        self.assertEqual(apps(d.now), ['ChatGPT'])
 
     def test_who_taps_twice_by_habit_opens_it_once(self):
         d = self.live(NAMES, 'codex')
@@ -404,7 +411,7 @@ class Apps(Glass):
         d(f'down {MIDDLE} {MIDDLE}')
         d('wait 40')
         d(f'up {MIDDLE} {MIDDLE}')
-        self.assertEqual(len(lines(d.now)), 6)
+        self.assertEqual(len(apps(d.now)), 6)
 
     def test_nothing_moves_as_they_choose(self):
         d = self.live(NAMES, 'codex')
@@ -425,12 +432,12 @@ class Apps(Glass):
         d('apps harness:Tim:1 codex:ChatGPT:1')
         self.assertEqual(d.now['app'], 'codex')
         d.tap()
-        self.assertEqual(len(lines(d.now)), 2)
+        self.assertEqual(len(apps(d.now)), 2)
         d('apps harness:Tim:1')   # with one there is nothing to choose
-        self.assertEqual(lines(d.now), ['Tim'])
+        self.assertEqual(apps(d.now), ['Tim'])
         d.tap()
-        self.assertEqual(lines(d.now, LIGHT), [])
-        self.assertEqual(lines(d('link 0')), [])
+        self.assertEqual(apps(d.now, LIGHT), [])
+        self.assertEqual(apps(d('link 0')), [])
 
     def test_a_green_dot_where_news_waits(self):
         def green(d):
@@ -457,7 +464,7 @@ class Apps(Glass):
             seen = set()
             for _ in range(3):
                 self.assertEqual(d.now['outside'], 0)
-                self.assertEqual(len(lines(d.now, LIGHT)), 1)   # where they are, on each
+                self.assertEqual(len(apps(d.now, LIGHT)), 1)   # where they are, on each
                 seen |= {h['id'] for h in d.now['hits']}
                 last = d.now
                 d.stroke(MIDDLE, 330, MIDDLE, 180)
@@ -471,10 +478,10 @@ class Apps(Glass):
         for n in range(1, len(MANY) + 1):
             with self.subTest(n):
                 d = self.live(MANY[:n], names={i: 'Mmmmmm Mmmmmm' for i in MANY})
-                self.assertEqual(d.now['outside'], 0)
                 d.tap()
-                self.assertEqual(d.now['outside'], 0)
-                boxes = [h for h in d.now['hits'] if h['w'] < SIDE]   # the one in the middle is of the whole glass, as is the dark
+                if n > 1:   # else LIVE is there as before, whose plate goes to the edge
+                    self.assertEqual(d.now['outside'], 0)
+                boxes = [h for h in d.now['hits'] if h['w'] < SIDE and not h['id'].endswith('-agent')]   # the one in the middle is of the whole glass, as is the dark
                 self.assertEqual(len(boxes), min(n - 1, 6))
                 for i, a in enumerate(boxes):   # their corners are bare, so those may meet
                     for b in boxes[:i]:
@@ -484,11 +491,12 @@ class Apps(Glass):
         for name in 'Mmmmmm Mmmmmm', 'Internationalisation', 'Visual Studio Code':
             with self.subTest(name):
                 d = self.live(('harness', 'vscode'), 'vscode', {'harness': 'Tim', 'vscode': name})
-                self.assertLessEqual(d.now['words'][0]['w'], 116 + 2)   # and the two a line has beside it
-                self.assertTrue(name.startswith(lines(d.now)[0]))
+                middle = apps(d.now)[0]
+                self.assertLessEqual(next(w for w in d.now['words'] if w['text'] == middle)['w'], 116 + 2)   # and the two a line has beside it
+                self.assertTrue(name.startswith(middle))
         names = {i: 'Internationalisation' for i in NAMES}
         d = self.live(NAMES, 'vscode', names)
-        middle = lines(d.now)[0]
+        middle = apps(d.now)[0]
         self.assertGreater(lines(d.tap(), LIGHT)[0], middle)   # with no keys there it has more letters
 
 
@@ -527,8 +535,437 @@ class Room(unittest.TestCase):
     """A constant of Chief's takes PSRAM on this chip: the dial has the fonts and the logos that it draws, and no other."""
     def test_no_font_and_no_logo_for_nothing(self):
         names = subprocess.run(['nm', SIM], check=True, capture_output=True, text=True).stdout
-        self.assertEqual(set(re.findall(r'\b_?alpha_(\w+)', names)), {'ph_sb_40', 'ph_sb_32', 'ph_sb_24', 'ph_rg_30', 'ph_rg_24'})
+        self.assertEqual(set(re.findall(r'\b_?alpha_(\w+)', names)), {'ph_sb_40', 'ph_sb_32', 'ph_sb_24', 'ph_sb_20', 'ph_rg_30', 'ph_rg_24'})
         self.assertEqual(set(re.findall(r'\b_?l_\w+_(\d+)_px\b', names)), {'34'})
+
+
+TIM = ('fw:claude:harness:firmware-pro ota:claude:harness:dial-ota be:codex:harness:backend cli:codex:harness:harness-cli web:muse:harness:website '
+       'desk:cursor:harness:desktop docs:codex:harness:docs vault:muse:harness:obsidian-vault').split()
+SHOP = 'shop:claude:vscode'
+
+
+class Live(Glass):
+    def live(self, agents, front='harness'):
+        d = self.dial()
+        d(f'front {front}')
+        d('apps harness:Tim:8 vscode:VS_Code:1')
+        d('agents ' + ' '.join([*agents, SHOP]))
+        d.stroke(380, MIDDLE, 120, MIDDLE)
+        d('wait 1000')
+        self.assertEqual(d.now['screen'], 'live')
+        return d
+
+    def many(self, n):
+        return self.live([f'a{i:02}:codex:harness' for i in range(n)])
+
+    def key(self, d, of):
+        return next(k for k in d.now['keys'] if k['id'] == of)
+
+    def press(self, d, of):
+        k = self.key(d, of)
+        return d.tap(k['x'], k['y'])
+
+    def next_page(self, d):
+        d.stroke(MIDDLE, 330, MIDDLE, 180)
+        return d('wait 1000')
+
+    def dots(self, d):
+        """The colour of the middle of each dot, from the top."""
+        px, found = d.picture(), []
+        for y in range(140, 326):
+            x = MIDDLE + round((215 ** 2 - (y + .5 - MIDDLE) ** 2) ** .5)
+            p = px[y * SIDE + x]
+            kind = 'green' if p[1] > 150 and p[0] < 100 else 'white' if min(p) > 200 else 'grey' if p == (56, 68, 80) else None
+            if kind and (not found or found[-1][1] < y - 2):
+                found.append([kind, y])
+            elif kind:
+                found[-1][1] = y
+        return [kind for kind, _ in found]
+
+    def test_from_one_to_six_stand_round_the_app(self):
+        for n in range(1, 7):
+            for paged in False, True:
+                with self.subTest(n, paged=paged):
+                    d = self.many(6 + n if paged else n)
+                    if paged:
+                        self.next_page(d)
+                    keys = d.now['keys']
+                    self.assertEqual([k['id'] for k in keys], [f'a{i:02}' for i in range(6 * paged, 6 * paged + n)])
+                    for i, k in enumerate(keys):
+                        off = ((k['x'] - MIDDLE) ** 2 + (k['y'] - MIDDLE) ** 2) ** .5
+                        self.assertTrue(76 + 56 < off < MIDDLE - 4 - 75 + 1, off)   # clear of the icon, and of the edge
+                        self.assertEqual((k['figure'], k['much'], k['green'], k['light'], k['depth']), ('codex', 255, 0, 0, 0))
+                        for other in keys[:i]:
+                            self.assertGreaterEqual((k['x'] - other['x']) ** 2 + (k['y'] - other['y']) ** 2, 150 ** 2)
+                        if paged:   # and none lies on the dots, which stand at the right
+                            self.assertGreater(((k['x'] - 448) ** 2 + (k['y'] - MIDDLE) ** 2) ** .5, 75 + 15)
+
+    def test_all_of_a_key_is_the_fingers_and_of_one_key_alone(self):
+        for n, paged in [(n, paged) for n in range(1, 7) for paged in (False, True)]:
+            with self.subTest(n, paged=paged):
+                d = self.many(6 + n if paged else n)
+                if paged:
+                    self.next_page(d)
+                self.assertEqual(sum(h['id'] != '' for h in d.now['hits']), n)
+                for k in d.now['keys']:
+                    for turn in range(0, 360, 15):   # the last that is hit counts, the app in the middle too
+                        x, y = k['x'] + 63 * math.cos(math.radians(turn)), k['y'] + 63 * math.sin(math.radians(turn))
+                        on = [h['id'] for h in d.now['hits'] if h['x'] <= x < h['x'] + h['w'] and h['y'] <= y < h['y'] + h['h']]
+                        self.assertEqual(on[-1:], [k['id']], turn)
+
+    def test_a_name_stays_on_its_key(self):
+        names = ['firmware-pro', 'checkout-flow_redesign', 'customer-orders-service-and-backups', 'WWWWWWWWWWWWW_WWWWWWWWWW', 'harness-support', 'a']
+        d = self.live([f'n{i}:claude:harness:{n}' for i, n in enumerate(names)])
+        for k in d.now['keys']:
+            rows = [w for w in d.now['words'] if abs(w['x'] + w['w'] / 2 - k['x']) < 3 and abs(w['y'] - k['y']) < 75]
+            self.assertIn(len(rows), (1, 2))
+            for w in rows:
+                base = w['y'] + 20
+                for x in w['x'] + 1, w['x'] + w['w'] - 1:
+                    self.assertLess((x - k['x']) ** 2 + (base - k['y']) ** 2, 72 ** 2, w['text'])
+        self.assertIn('support', lines(d.now))
+
+    def test_pages_and_their_dots(self):
+        d = self.live(TIM)
+        self.assertEqual(([k['id'] for k in d.now['keys']], self.dots(d)), (['fw', 'ota', 'be', 'cli', 'web', 'desk'], ['white', 'grey']))
+        self.next_page(d)
+        self.assertEqual(([k['id'] for k in d.now['keys']], self.dots(d)), (['docs', 'vault'], ['grey', 'white']))
+        self.assertEqual(self.dots(self.live(TIM[:6])), [])
+
+    def test_news(self):
+        d = self.live(TIM)
+        d('news be vault')
+        d('wait 1000')   # they come to the front
+        self.assertEqual([(k['id'], k['green']) for k in d.now['keys']][:3], [('be', 255), ('vault', 255), ('fw', 0)])
+        self.assertEqual(self.dots(d), ['white', 'grey'])
+        lamps = {(d('wait 40'), self.key(d, 'be')['lamp'])[1] for _ in range(50)}
+        self.assertEqual((min(lamps), max(lamps)), (0, 7))   # it calls
+        self.next_page(d)
+        self.assertEqual(([k['green'] for k in d.now['keys']], self.dots(d)), ([0, 0], ['green', 'white']))
+        d('news')
+        d('wait 1000')
+        self.assertEqual(self.dots(d), ['grey', 'white'])
+
+    def test_what_is_new_stands_first_as_they_come(self):
+        d = self.live(TIM)
+        self.next_page(d)
+        d('news vault')
+        d('button')
+        d('wait 1000')
+        d.stroke(380, MIDDLE, 120, MIDDLE)
+        d('wait 1000')
+        self.assertEqual((d.now['page'], d.now['keys'][0]['id']), (0, 'vault'))
+
+    def test_news_beyond_the_dots(self):
+        d = self.many(96)
+        self.press(d, 'a00')   # as long as it records all stay where they are
+        d('news a95')
+        self.assertEqual(self.dots(d), ['white'] + 5 * ['grey'] + ['green'])
+        self.press(d, 'a00')
+        d('wait 5000')
+        self.assertEqual((d.now['keys'][0]['id'], self.dots(d)), ('a95', ['white'] + 6 * ['grey']))
+        for _ in range(9):
+            self.next_page(d)
+        self.assertEqual(self.dots(d), ['green', 'grey', 'grey', 'white', 'grey', 'grey', 'grey'])
+
+    def test_a_figure_works_as_its_agent_does(self):
+        d = self.live(TIM)
+        d('turn fw started')
+        self.assertEqual([k['id'] for k in d.now['keys'] if k['works']], ['fw'])
+        d('turn fw done')
+        self.assertEqual([k['id'] for k in d.now['keys'] if k['works']], [])
+
+    def test_a_press_records_and_a_press_sends(self):
+        for of, ring in ('fw', 0), ('desk', 255):   # Claude has a pet that listens, Cursor has none
+            with self.subTest(of):
+                d = self.live(TIM)
+                k = self.key(d, of)
+                d('wait 1000')
+                d(f'down {k["x"]} {k["y"]}')
+                self.assertEqual(self.key(d, of)['depth'], 2)
+                d('wait 2000')   # a press is a press however long
+                self.assertEqual(said(d(f'up {k["x"]} {k["y"]}')), [('voice.begin', of, '@chief')])
+                d('hears 80')
+                d('wait 600')
+                self.assertEqual((self.key(d, of)['much'], self.key(d, of)['light']), (0, ring))
+                self.assertGreater(sum(map(sum, (p for i, p in enumerate(d.picture()) if (i % SIDE - k['x']) ** 2 + (i // SIDE - k['y']) ** 2 < 40 ** 2))), 100000)
+                self.assertTrue(all(o['much'] == 255 for o in d.now['keys'] if o['id'] != of))
+                self.assertEqual(said(self.press(d, of)), [('voice.end', '@chief', 'tap')])
+                if not ring:
+                    d('wait 300')
+                    self.assertEqual(self.key(d, of)['much'], 0)   # its pet sends their words, to its end
+                d('wait 8000')
+                self.assertEqual((self.key(d, of)['much'], self.key(d, of)['light']), (255, 0))
+
+    def test_a_press_on_a_green_one_plays_what_is_new(self):
+        d = self.live(TIM)
+        d('news be')
+        d('wait 1000')
+        self.assertEqual(said(self.press(d, 'be')), [('line', 'be', 'next')])
+        d('wait 500')
+        self.assertEqual([(k['green'], k['lamp'], k['light']) for k in d.now['keys'] if k['id'] == 'be'], [(255, 7, 0)])   # lit until its clip begins
+        d('speaks 70')
+        d('wait 600')
+        self.assertEqual((self.key(d, 'be')['green'], self.key(d, 'be')['much'], self.key(d, 'be')['light']), (0, 0, 255))
+        d('news')
+        d('spoke')
+        d('wait 1000')
+        self.assertEqual((self.key(d, 'be')['green'], self.key(d, 'be')['much'], self.key(d, 'be')['light'], said(d.now)), (0, 255, 0, []))
+        self.assertEqual(said(self.press(d, 'be')), [('voice.begin', 'be', '@chief')])   # and the next one records
+
+    def test_a_stroke_up_throws_the_note_away_and_turns_no_page(self):
+        d = self.live(TIM)
+        for of in 'fw', 'cli':   # at the top, and at the bottom
+            with self.subTest(of):
+                self.press(d, of)
+                d('hears 80')
+                d('wait 600')
+                k = self.key(d, of)
+                d(f'down {k["x"]} {k["y"] + 40}')
+                for up in 0, 40, 90:
+                    d('wait 16')
+                    self.assertEqual(self.key(d, of)['y'], k['y'])
+                    d(f'move {k["x"]} {k["y"] - up}')
+                self.assertEqual(said(d(f'up {k["x"]} {k["y"] - 90}')), [('voice.abort', '@chief', '')])
+                d('wait 400')
+                self.assertEqual((d.now['page'], self.key(d, of)['much'], self.key(d, of)['light']), (0, 255, 0))   # as it was, at once
+
+    def test_keys_glide_to_their_new_places(self):
+        d = self.live(TIM)
+        at = {k['id']: (k['x'], k['y']) for k in d.now['keys']}
+        d('order cli docs')   # one of this page, and one of the next
+        d('wait 20')
+        way, drawn = [], []
+        while d.now['moving'] and len(way) < 40:
+            way.append({k['id']: (k['x'], k['y']) for k in d.now['keys']})
+            words = {w['text']: w for w in d.now['words']}
+            drawn += [abs(words[name]['x'] + words[name]['w'] / 2 - way[-1][of][0]) < 3 and 0 < words[name]['y'] - way[-1][of][1] < 25   # its name goes with it
+                      for of, name in (('cli', 'harness-cli'), ('be', 'backend'), ('web', 'website'))]
+            drawn.append([*words].index('backend') < [*words].index('harness-cli'))   # who comes up lies over who goes down
+            for x, y in at['fw'], (MIDDLE, MIDDLE):   # no finger presses one meanwhile, nor the app in the middle
+                d(f'down {x} {y}')
+                self.assertEqual((said(d(f'up {x} {y}')), len(d.now['keys']) > 4), ([], True))
+            d('wait 20')
+        self.assertTrue(10 <= len(way) <= 16, len(way))
+        now = {k['id']: (k['x'], k['y']) for k in d.now['keys']}
+        self.assertEqual([*now], ['cli', 'docs', 'fw', 'ota', 'be', 'web'])
+        self.assertEqual(now['cli'], at['fw'])
+        self.assertTrue(all(drawn))
+        for of in 'cli', 'fw', 'docs', 'desk':   # each straight, on and on, and none jumps
+            steps = [w[of] for w in way if of in w]
+            self.assertGreater(len(steps), 4, of)
+            far = [((x - steps[0][0]) ** 2 + (y - steps[0][1]) ** 2) ** .5 for x, y in steps]
+            self.assertEqual(far, sorted(far))
+            self.assertLess(max(b - a for a, b in zip(far, far[1:])), 80, of)
+        mid = way[len(way) // 2]['cli']
+        self.assertTrue(abs(mid[0] - at['cli'][0]) < 3 and at['fw'][1] < mid[1] < at['cli'][1], mid)
+        self.assertEqual(said(self.press(d, 'cli')), [('voice.begin', 'cli', '@chief')])
+        d('order vault')
+        d('wait 1000')
+        self.assertEqual({k['id']: (k['x'], k['y']) for k in d.now['keys']}, now)   # not while one records
+
+    def test_more_than_a_picture_holds_change_places_in_one(self):
+        d = self.many(96)
+        for _ in range(7):
+            self.next_page(d)
+        places = [(k['x'], k['y']) for k in d.now['keys']]
+        d('order ' + ' '.join(f'a{i:02}' for i in reversed(range(96))))
+        for _ in range(20):
+            d('wait 20')
+            self.assertEqual([(k['x'], k['y']) for k in d.now['keys']], places)
+        self.assertEqual(d.now['keys'][0]['id'], 'a53')
+
+    def test_one_leaves_as_they_glide(self):
+        d = self.many(7)
+        d('news a06')
+        d('wait 100')
+        self.assertTrue(d.now['moving'])
+        d('agents ' + ' '.join(f'a{i:02}:codex:harness' for i in range(1, 7)))   # and the page that a06 comes from is no more
+        self.assertEqual((d.now['moving'], sorted(k['id'] for k in d.now['keys'])), (1, [f'a{i:02}' for i in range(1, 7)]))
+        for _ in range(20):
+            d('wait 20')
+        self.assertEqual((d.now['moving'], d.now['keys'][0]['id']), (0, 'a06'))
+
+    def test_the_apps_to_pick_from_take_a_finger_whatever_comes(self):
+        d = self.live(TIM)
+        d.tap()
+        w = next(w for w in d.now['words'] if w['text'] == 'VS Code')
+        d('wait 1000')
+        d('order cli docs')   # of the keys that are out of sight
+        d('wait 50')
+        x, y = w['x'] + w['w'] // 2, w['y'] - 30
+        d(f'down {x} {y}')
+        self.assertEqual(d(f'up {x} {y}')['app'], 'vscode')
+
+    def test_however_many_change_places(self):
+        d = self.many(96)
+        for page, first in (0, range(95, 60, -1)), (4, range(0, 96, 7)), (15, range(50, 90)):
+            for _ in range(page - d.now['page']):
+                self.next_page(d)
+            d('order ' + ' '.join(f'a{i:02}' for i in first))
+            for _ in range(20):
+                d('wait 20')
+                self.assertLessEqual(len(d.now['keys']), 20)   # and the simulator fails where they take more than a picture holds
+            self.assertEqual((d.now['page'], len(d.now['keys']), d.now['moving']), (page, 6, 0))
+
+    def test_a_stroke_and_a_swipe_press_nothing(self):
+        d = self.live(TIM)
+        k = self.key(d, 'cli')   # at the bottom
+        d(f'down {k["x"]} {k["y"]}')
+        self.assertEqual(self.key(d, 'cli')['depth'], 2)
+        d('wait 16')
+        self.assertEqual(said(d(f'move {k["x"]} {k["y"] - 90}')), [])
+        self.assertEqual(said(d(f'up {k["x"]} {k["y"] - 150}')), [])
+        d('wait 1000')
+        self.assertEqual(d.now['page'], 1)
+        self.assertNotIn('voice.begin', [fx for fx, *_ in said(d.stroke(120, 157, 380, 157))])
+        self.assertEqual(d.now['screen'], 'chief')
+
+    def test_without_a_computer_they_are_dim(self):
+        d = self.live(TIM)
+        d('link 0')
+        d('wait 1000')
+        self.assertTrue(d.now['keys'] and all(k['much'] == 96 for k in d.now['keys']))
+
+    def test_the_cable_goes_out_and_in(self):
+        d = self.live(TIM, 'vscode')
+        d.tap()
+        w = next(w for w in d.now['words'] if w['text'] == 'Tim')
+        d.tap(w['x'] + w['w'] // 2, w['y'] - 30)   # they picked another than the one in front
+        d('wait 1000')
+        self.next_page(d)
+        before = [k['id'] for k in d.now['keys']]
+        self.assertEqual(before, ['docs', 'vault'])
+        d('link 0')
+        d('wait 1000')
+        self.assertEqual([k['id'] for k in d.now['keys']], before)
+        d('link 1')
+        d('chief 1')
+        d('agents ' + ' '.join([*TIM, SHOP]))
+        self.assertEqual([k['id'] for k in d.now['keys']], before)
+        d('front vscode')
+        d('wait 1000')
+        self.assertEqual((d.now['app'], [k['id'] for k in d.now['keys']]), ('harness', before))
+
+    def test_none_changes_places_as_the_cable_goes_out(self):
+        d = self.live(TIM)
+        d('asks cli')
+        before = [k['id'] for k in d.now['keys']]
+        d('link 0')
+        d('wait 1000')
+        self.assertEqual([k['id'] for k in d.now['keys']], before)
+
+    def test_a_key_that_records_as_the_cable_goes_out(self):
+        d = self.live(TIM)
+        self.press(d, 'ota')
+        d('hears 80')
+        d('wait 600')
+        d('link 0')
+        d('wait 1000')
+        self.assertEqual([(k['id'], k['much'], k['light']) for k in d.now['keys']], [(a.split(':')[0], 96, 0) for a in TIM[:6]])
+
+    def test_an_open_note_stays_in_sight(self):   # Chief is away, and what they say goes as a note
+        d = self.live(TIM)
+        d('chief 0')
+        self.next_page(d)
+        self.assertIn(('voice.begin', 'docs', ''), said(self.press(d, 'docs')))
+        d('agents ' + ' '.join([*TIM[1:], SHOP]))   # one of the page before it leaves
+        self.assertIn('docs', [k['id'] for k in d.now['keys']])
+
+    def test_the_key_that_records_stays_in_sight(self):
+        d = self.live(TIM)
+        self.press(d, 'ota')
+        d('wait 500')
+        self.assertEqual((d('front vscode')['app'], self.key(d, 'ota')['much']), ('harness', 0))
+        self.assertEqual(said(d.now), [])   # and it goes on
+        d('agents ' + ' '.join([a for a in TIM if a[:3] != 'ota'] + ['ota:claude:vscode', SHOP]))   # its agent is in the other app now
+        self.assertEqual((d.now['app'], self.key(d, 'ota')['much']), ('vscode', 0))
+        d('agents ' + ' '.join([a for a in TIM if a[:3] != 'ota'] + ['ota:claude:cursor', SHOP]))   # an app that the computer has not told of yet
+        self.assertEqual((d.now['app'], [k['id'] for k in d.now['keys']]), ('cursor', ['ota']))
+        d = self.live(TIM)
+        self.next_page(d)
+        self.press(d, 'docs')
+        d('wait 500')
+        d('front vscode')
+        self.assertEqual((d.now['app'], d.now['page'], self.key(d, 'docs')['much']), ('harness', 1, 0))   # its page, too
+
+    def test_live_goes_where_they_are_once_its_key_is_at_rest(self):
+        def note(d):
+            self.press(d, 'ota')
+            d('hears 80')
+            d('wait 1000')
+        with self.subTest('sent'):
+            d = self.live(TIM)
+            note(d)
+            d('front vscode')
+            self.press(d, 'ota')
+            d('wait 300')
+            self.assertEqual((d.now['app'], self.key(d, 'ota')['much']), ('harness', 0))   # its pet sends their words
+            self.assertEqual((d('wait 8000')['app'], [k['id'] for k in d.now['keys']]), ('vscode', ['shop']))
+        with self.subTest('thrown away'):
+            d = self.live(TIM)
+            note(d)
+            d('front vscode')
+            d('button')
+            self.assertEqual((d('wait 100')['app'], d.now['screen']), ('vscode', 'live'))
+        with self.subTest('not under a finger'):
+            d = self.live(TIM)
+            note(d)
+            d('front vscode')
+            self.press(d, 'ota')
+            d('wait 400')
+            k = self.key(d, 'fw')
+            d(f'down {k["x"]} {k["y"]}')
+            self.assertEqual(d('wait 8000')['app'], 'harness')
+            self.assertIn(('voice.begin', 'fw', '@chief'), said(d(f'up {k["x"]} {k["y"]}')))
+        with self.subTest('played'):
+            d = self.live(TIM)
+            d('news ota')
+            d('wait 1000')
+            self.press(d, 'ota')
+            d('front vscode')
+            d('speaks 60')
+            self.assertEqual(d('wait 1000')['app'], 'harness')
+            d('news')
+            d('spoke')
+            self.assertEqual(d('wait 100')['app'], 'vscode')
+        with self.subTest('its agent went to another app'):
+            d = self.live(TIM)
+            note(d)
+            d('agents ' + ' '.join([a for a in TIM if a[:3] != 'ota'] + ['ota:claude:vscode', SHOP]))
+            self.assertEqual(d.now['app'], 'vscode')
+            d('button')
+            self.assertEqual(d('wait 100')['app'], 'harness')
+        with self.subTest('picked'):
+            d = self.live(TIM, 'vscode')
+            d.tap()
+            w = next(w for w in d.now['words'] if w['text'] == 'Tim')
+            d.tap(w['x'] + w['w'] // 2, w['y'] - 30)
+            note(d)
+            d('button')
+            self.assertEqual(d('wait 8000')['app'], 'harness')   # what they picked holds
+            d('front harness')
+            self.assertEqual(d('front vscode')['app'], 'vscode')   # until the next change of app
+
+    def test_the_apps_to_pick_from_end_what_a_key_does(self):
+        for plays in False, True:
+            with self.subTest(plays=plays):
+                d = self.live(TIM)
+                d('news ota' if plays else 'news')
+                d('wait 1000')
+                self.press(d, 'ota')
+                d('wait 1000')
+                if plays:
+                    d('speaks 60')
+                    d('news')
+                asked = said(d.tap())
+                self.assertEqual(len(apps(d.now)), 2)
+                self.assertEqual(asked, [] if plays else [('voice.end', '@chief', 'tap')])   # as on the way to another screen
+                d('wait 1000')
+                d.tap()   # they stay in this app
+                d('wait 8000')
+                self.assertTrue(all(k['much'] == 255 and not k['light'] for k in d.now['keys']))
+
 
 
 if __name__ == '__main__':

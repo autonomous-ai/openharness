@@ -1,11 +1,11 @@
 // Chief on the round dial, for the host: the Pro's own files as chief_build.h has them, with a finger, a computer and a clock that a test moves.
 // One command a line on stdin, and for each one line of JSON on stdout: what the dial shows, and what it asked of the app meanwhile.
-//   link 0|1                  chief 0|1 (he is there, and the computer knows lines)
-//   agents <id>:<engine>:<app> ...       apps <id>:<name, _ for a space>:<count> ...       front <id>, the app in front on the computer       news <id> ...
+//   link 0|1, the cable (chief 0 comes with it)                  chief 0|1 (he is there, and the computer knows lines)
+//   agents <id>:<engine>:<app>[:<name, _ for a space>] ...       turn <id> <kind> ...       asks <id>, on its screen       apps <id>:<name, _ for a space>:<count> ...       front <id>, the app in front on the computer       news <id> ...       order <id> ..., whom they had to do with last
 //   decisions <mode> [<id>|<topic>|<agent>|<engine>|<pick>|<0 or 1, urgent>[|<minutes since it opened>];...]       green <id>
 //   down|move|up <x> <y>      press|release, the side button; held for 0.8 s the glass turns dark and the face hears of it      wait <ms>
 //   hears <0..100>  said      how loud they are at the open microphone; and they pause: what they said goes to him
-//   speaks <0..100>  spoke    his clip begins, that loud; and is over
+//   speaks <0..100>  spoke    his clip begins, that loud; and is over. On LIVE it is that of the green key they pressed
 //   toast <words>             waiting 0|1 (asleep, until the computer comes)
 //   picture <file.ppm>        the glass, black outside of its round
 // The rules of a talk that are the app's (the pauses, the twenty seconds) are not here: said, speaks and spoke stand for them.
@@ -14,6 +14,7 @@
 #include <string.h>
 
 #include "app/pod_glue.h"
+#include "chief_live.h"
 #include "chief_panel.h"
 #include "pod/home/ph.h"
 #include "pod/pod_key.h"
@@ -35,6 +36,7 @@ static void draw(void)
     ht_scene_t *next = &scenes[shown == 0];
     ht_scene_clear(next, 0);
     pod_ui_render(&ui, next, now);
+    if (next->count == HT_RUNS) fail("more than a picture holds");
     ph_light_paint();
     ht_damage_t d;
     ht_damage(shown < 0 ? NULL : &scenes[shown], next, &d);
@@ -74,8 +76,9 @@ static void agents(char *rest)
     pod_roster_row_t rows[POD_AGENTS_MAX];
     int n = 0;
     for (char *row; n < POD_AGENTS_MAX && *(row = field(&rest, " "));) {
-        const char *id = field(&row, ":"), *engine = field(&row, ":");
-        rows[n++] = (pod_roster_row_t){.id = id, .name = id, .engine = engine, .machine = "Mac", .host = row};
+        const char *id = field(&row, ":"), *engine = field(&row, ":"), *app = field(&row, ":"), *name = field(&row, ":");
+        for (char *p = row = (char *)name; (p = strchr(p, '_'));) *p = ' ';
+        rows[n++] = (pod_roster_row_t){.id = id, .name = *name ? name : id, .engine = engine, .machine = "Mac", .host = app};
     }
     pod_ui_roster(&ui, rows, n);
 }
@@ -103,6 +106,13 @@ static void news(char *rest)
     int n = 0;
     for (const char *id; n < POD_NEWS_MAX && *(id = field(&rest, " "));) ids[n++] = id;
     pod_model_news(&ui.model, ids, n);
+    pod_ui_unsettle(&ui);
+}
+
+static void order(char *rest)
+{
+    for (int i = 0; i < POD_FAMILIAR_MAX; i++) snprintf(ui.model.familiar[i], sizeof ui.model.familiar[i], "%s", field(&rest, " "));
+    pod_ui_unsettle(&ui);
 }
 
 static void decisions(char *rest)
@@ -140,14 +150,21 @@ static void picture(const char *path)
     if (fclose(f)) fail("the picture was not written");
 }
 
-// What is drawn past the round, or so near to its edge that it looks cut off.
+// What is drawn past the round, or so near to its edge that it looks cut off. The ground is not: the bare night, or the plate of LIVE's keys, which is shaded.
 static int outside(void)
 {
     enum { WITHIN = HT_WIDTH - 8 };   // twice the distance from the middle: four px are left
+    static ht_scene_t bare;
+    static uint16_t ground[HT_WIDTH * HT_HEIGHT];
+    bare = scenes[shown];
+    const ht_rect_t first = bare.count ? ht_run_bounds(&bare.runs[0]) : (ht_rect_t){0};
+    const bool plate = bare.count && bare.runs[0].pro_kind == POD_OWN && first.w == HT_WIDTH && first.h == HT_HEIGHT;   // it comes first
+    bare.count = plate;
+    chief_raster(&bare, (ht_rect_t){0, 0, HT_WIDTH, HT_HEIGHT}, ground);
     int n = 0;
     for (int y = 0; y < HT_HEIGHT; y++) for (int x = 0; x < HT_WIDTH; x++) {
         const int dx = 2 * x + 1 - HT_WIDTH, dy = 2 * y + 1 - HT_HEIGHT;
-        n += dx * dx + dy * dy > WITHIN * WITHIN && glass[y * HT_WIDTH + x] != glass[0];
+        n += dx * dx + dy * dy > WITHIN * WITHIN && glass[y * HT_WIDTH + x] != (plate ? ground[y * HT_WIDTH + x] : glass[0]);
     }
     return n;
 }
@@ -165,6 +182,18 @@ static void words(void)   // every line of words on the glass, and its ink
     }
 }
 
+static void keys(void)   // LIVE's keys where they are now, in their order, as the picture has them there
+{
+    chief_live_key_t seen[CHIEF_LIVE_SEEN];
+    const int n = ui.nav.screen == POD_LIVE && !ui.nav.picking ? chief_live_seen(&ui.nav, &ui.model, now, seen) : 0;
+    printf("],\"moving\":%d,\"keys\":[", ui.nav.slides_at != 0);
+    for (int i = 0; i < n; i++) {
+        const pod_key_t k = pod_key_read(&scenes[shown], seen[i].x - POD_KEY_W / 2, seen[i].y - POD_KEY_H / 2);
+        printf("%s{\"id\":\"%s\",\"x\":%d,\"y\":%d,\"depth\":%d,\"green\":%d,\"lamp\":%d,\"figure\":\"%s\",\"much\":%d,\"works\":%d,\"light\":%d}", i ? "," : "", seen[i].a->id, seen[i].x, seen[i].y,
+               k.depth, k.green, k.lamp, k.figure ? k.figure : "", k.much, k.works, k.light);
+    }
+}
+
 static void tell(void)
 {
     static const char *const FX[] = {[POD_FX_VOICE_BEGIN] = "voice.begin", [POD_FX_VOICE_END] = "voice.end",
@@ -177,6 +206,7 @@ static void tell(void)
         printf("%s{\"action\":%d,\"id\":\"%s\",\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d}", i ? "," : "", h->action, h->id, h->x, h->y, h->w, h->h);
     }
     words();
+    keys();
     printf("],\"asked\":[");
     pod_out_t out[8];
     const int n = pod_ui_take_outs(&ui, out, 8);
@@ -201,7 +231,11 @@ int main(void)
         struct pod_chief *c = &ui.model.chief;
         int x = 0, y = 0;
         bool changed;
-        if (!strcmp(what, "link")) pod_ui_link(&ui, atoi(field(&rest, " ")));
+        if (!strcmp(what, "link")) {
+            const bool up = atoi(field(&rest, " "));
+            if (!up) *c = (struct pod_chief){.theirs = c->theirs, .louds = c->louds};   // as pro_app_link
+            pod_ui_link(&ui, up);
+        }
         else if (!strcmp(what, "chief")) {
             const bool there = atoi(field(&rest, " "));
             if (!there) pod_ui_talk_over(&ui, NULL);
@@ -212,9 +246,18 @@ int main(void)
         } else if (!strcmp(what, "agents")) agents(rest);
         else if (!strcmp(what, "apps")) apps(rest);
         else if (!strcmp(what, "news")) news(rest);
+        else if (!strcmp(what, "order")) order(rest);
         else if (!strcmp(what, "front")) {
             snprintf(computer.front, sizeof computer.front, "%s", field(&rest, " "));
             pod_ui_apps(&ui, computer.rows, computer.n, computer.front, now);
+        }
+        else if (!strcmp(what, "asks")) {
+            pod_ui_needs_on(&ui, true);
+            pod_ui_question(&ui, field(&rest, " "), "Which one?");
+        }
+        else if (!strcmp(what, "turn")) {
+            const char *id = field(&rest, " ");
+            pod_ui_turn(&ui, id, field(&rest, " "), "", 0, now);
         }
         else if (!strcmp(what, "decisions")) decisions(rest);
         else if (!strcmp(what, "green")) decisions_green(&ui.model.decisions, field(&rest, " "), now);
@@ -235,8 +278,11 @@ int main(void)
         else if (!strcmp(what, "speaks")) {
             ui.frame.speech_level = atoi(field(&rest, " "));
             c->talk = c->speaking = true;
-            c->thinking = false;
-        } else if (!strcmp(what, "spoke")) pod_ui_spoke(&ui);
+            c->thinking = c->fresh = false;
+        } else if (!strcmp(what, "spoke")) {
+            pod_ui_spoke(&ui);
+            if (c->line[0]) pod_ui_talk_over(&ui, NULL);
+        }
         else if (!strcmp(what, "picture")) picture(field(&rest, " "));
         else fail("no such command");
         draw();

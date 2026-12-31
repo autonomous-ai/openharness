@@ -12,17 +12,19 @@ void chief_middle(ht_scene_t *s, int x, int cy, const ht_pro_font_t *face, unsig
     ph_text(s, x - w / 2, cy, w + 2, face, ink, line);
 }
 
-void chief_dots(ht_scene_t *s, int count, int at, bool there)
+void chief_dots(ht_scene_t *s, int count, int at, bool there, int most, uint32_t news)
 {
-    enum { MOST = 9, SMALL = 6, SIZE = 8, LARGE = 12 };
+    enum { SMALL = 6, SIZE = 8, LARGE = 12 };
     if (count < 2) return;
-    const int n = count < MOST ? count : MOST, last = count - n, before = at - n / 2, first = before < 0 ? 0 : before > last ? last : before;
+    const int n = count < most ? count : most, last = count - n, before = at - n / 2, first = before < 0 ? 0 : before > last ? last : before;
     for (int i = 0; i < n; i++) {
         const bool on = first + i == at, more = (!i && first) || (i == n - 1 && first < last);
+        const int page = first + i;
+        const bool green = news && (news & (!more ? 1u << page : i ? ~0u << page : (2u << page) - 1));   // of all that it stands for
         const int size = on ? LARGE : more ? SMALL : SIZE;
         const float turn = (i - (n - 1) / 2.f) * .085f;
         const int x = (int)lroundf(POD_W / 2 + 215 * cosf(turn)), y = (int)lroundf(POD_W / 2 + 215 * sinf(turn));
-        ht_pro_rect_aa(s, x - size / 2, y - size / 2, size, size, size / 2, ht_rgb(!on ? 0x3A4656 : there ? PH_ROOM_INK : 0x7C8794));
+        ht_pro_rect_aa(s, x - size / 2, y - size / 2, size, size, size / 2, ht_rgb(green ? PH_NEWS : !on ? 0x3A4656 : there ? PH_ROOM_INK : 0x7C8794));
     }
 }
 

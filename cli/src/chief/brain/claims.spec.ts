@@ -1,4 +1,5 @@
 /** What Chief says to an order that it sent nothing of: what is so is heard, and what sounds as if it went is not. Made-up words only. */
+import { randomUUID } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Book } from '../shared/book.js'
 import { unclaimed, type Claimed } from './claims.js'
@@ -65,7 +66,7 @@ describe('an order that nothing was sent of', () => {
   afterEach(async () => { await talk.close(); decisions.stop() })
   const say = async (text: string): Promise<string> => {
     const from = devices.clips.length
-    talk.line({ heard: { id: 'v1', text } })
+    talk.line({ heard: { id: randomUUID(), text } })
     await devices.until(() => devices.clips.length > from)
     while (talk.turn()) await new Promise((done) => setImmediate(done))
     return devices.clips.slice(from).map(({ text }) => text).join(' ')

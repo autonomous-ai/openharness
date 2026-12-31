@@ -1,7 +1,7 @@
 /** Words of theirs that never got to their agent: the very same go once more by themselves, and where those do not arrive either they are asked. */
-import { LOST } from '../../../cable/chiefHeld.js'
 import { errorKind } from '../../../lib/log.js'
 import type { Exchange, Stands } from '../brief.js'
+import { isChange, wantsNone } from '../change.js'
 import type { Again, Turn } from '../deliver.js'
 import { sentOf } from './says.js'
 import { plain } from '../heard.js'
@@ -13,7 +13,7 @@ import type { Talking } from './talking.js'
 
 export interface Lost {
   /** What came of words that an agent did not have yet when they were sent. */
-  landed(line: { id: string; agentId: string; ok: boolean; reason?: string }): Promise<void>
+  landed(line: { id: string; agentId: string; ok: boolean; unknown?: true; again?: true }): Promise<void>
   /** They want an order no more that had not gone. */
   forgo(id: string): void
   /** They want these no more, and nobody knows whether they went: whichever computer holds one drops it. */
@@ -45,7 +45,7 @@ const order = (text: string): string => plain(text.split('\n')[0]!).replace(/(?:
 
 export function openLost(talk: Talking): Lost {
   /** When what was lost had been said, and to whom: also of what is settled since. */
-  const since = new Map<string, { agent: string; at: number; isAside: boolean }>()
+  const since = new Map<string, { agent: string; at: number; isAside: boolean; isUnknown: boolean }>()
   const taken: Array<{ agent: string; order: string; at: number }> = []
   /** What is to go once more, or goes now, with what is to be done once that is known. */
   const again = new Map<string, () => void>()
@@ -55,28 +55,30 @@ export function openLost(talk: Talking): Lost {
     for (const one of sent) if (one.ok && one.text) taken.push({ agent: one.agent, order: order(one.text), at })
     taken.splice(0, taken.length - TAKEN)
   }
-  const loses = (id: string, one: Again, at: number, isAside = false, isAgain = false): void => {
+  const loses = (id: string, one: Again, at: number, isAside = false, { isAsked = false, isUnknown = false } = {}): void => {
     // The same order said again, and refused again: one yes sends it once.
     if (!one.decision) for (const [was, { agent, text, decision }] of [...talk.lost]) if (!decision && agent === one.agent && order(text) === order(one.text)) talk.lost.delete(was)
-    talk.lost.set(id, one); since.delete(id); since.set(id, { agent: one.agent, at, isAside })
+    talk.lost.set(id, one); since.delete(id); since.set(id, { agent: one.agent, at, isAside, isUnknown })
     if (since.size > TAKEN) since.delete(since.keys().next().value!)
-    if (!isAgain) again.set(id, () => talk.opening.changed())
+    if (!isAsked) again.set(id, () => talk.opening.changed())
   }
   /** An order has no question that closes: it is settled where that agent took the same since, or they took it back in so many words. In doubt they are
    *  asked: that costs a "no", and a refusal that is never told costs the order. */
-  const isSettled = ([id, { agent, text }]: [string, Again]): boolean => taken.some((one) => one.agent === agent && one.order === order(text) && one.at > (since.get(id)?.at ?? Infinity)) || talk.past.some(({ t, heard, said: told, sent }, i) => {
+  const isSettled = ([id, { agent, text }]: [string, Again]): boolean => taken.some((one) => one.agent === agent && one.order === order(text) && one.at > (since.get(id)?.at ?? Infinity)) || talk.past.some(({ t, heard, said: told, sent, again: isAgain }, i) => {
     if (Date.parse(t) <= (since.get(id)?.at ?? Infinity)) return false
     // They asked whether it got there, and were told: of the last one.
     const isLast = ![...since.values()].some((one) => one.agent === agent && one.at > since.get(id)!.at && one.at < Date.parse(t))
     if (isLast && (['en', 'vi'] as const).some((tongue) => told.includes(arrivedSaid({ who: [talk.nameOf(agent)], how: 'not' }, tongue)))) return true
-    // At another computer: the same order, by the words that went.
-    if (sent?.some((one) => one.agent === agent && one.ok && order(one.went ?? '') === order(text))) return true
+    // At another computer: the same order, by the words that went. Where nobody knows of that one either, it is the one that is followed.
+    if (sent?.some((one) => one.agent === agent && (one.ok || (one.unknown && !isAgain)) && order(one.went ?? '') === order(text))) return true
     // To another that never arrived, and was asked about just then.
     if (talk.past[i - 1]?.stands?.again) return false
     // "The logo is new. Don't tell Docs." is about the logo.
     const said = pieces(heard), notTo = said.filter((one) => NOT_TO.exec(one)?.[1] === plain(talk.nameOf(agent)))
     if (!sent?.length && notTo.length && said.every((one) => notTo.includes(one) || NO_MORE.test(one))) return true
-    return NO_MORE.test(plain(heard)) && talk.lost.size === 1 && !talk.past[i - 1]?.said.trim().endsWith('?')
+    // Said alone it is to what went last: an older order, or one to another, is none of that.
+    const last = talk.past.slice(0, i).findLast((line) => line.sent?.length)
+    return NO_MORE.test(plain(heard)) && talk.lost.size === 1 && !talk.past[i - 1]?.said.trim().endsWith('?') && (!last || last.sent!.some((one) => one.agent === agent && (one.went === undefined || order(one.went) === order(text))))
   })
   const lostRows = (): Waits[] => {
     for (const row of [...talk.lost]) if (!row[1].decision && isSettled(row)) talk.lost.delete(row[0])
@@ -96,9 +98,9 @@ export function openLost(talk: Talking): Lost {
   }
   /** Asks whether what did not arrive the second time either goes again. */
   const askAgain = async (all: string[]): Promise<{ text: string; stands: Stands; ids: string[] }> => {
-    const bare = all.filter((id) => !hasNewer(id)), ids = bare.length ? bare : all.slice(0, 1), again = ids.map((id) => talk.lost.get(id)!)
+    const isUnknown = since.get(all[0]!)?.isUnknown === true, bare = all.filter((id) => !hasNewer(id) && (since.get(id)?.isUnknown === true) === isUnknown), ids = bare.length ? bare : all.slice(0, 1), again = ids.map((id) => talk.lost.get(id)!)
     const [{ agent }] = again as [Again]
-    return { ids, text: !bare.length ? stillSaid(talk.nameOf(agent), forAloud(ids[0]!), talk.tongue) : lostSaid(again.map((one) => talk.nameOf(one.agent)), again.every((one) => one.decision), talk.tongue), stands: { again, ...(again.length === 1 && again[0].decision && { asks: again[0].decision }) } }
+    return { ids, text: !bare.length && !isUnknown ? stillSaid(talk.nameOf(agent), forAloud(ids[0]!), talk.tongue) : lostSaid(again.map((one) => talk.nameOf(one.agent)), again.every((one) => one.decision), talk.tongue, isUnknown), stands: { again, ...(again.length === 1 && again[0].decision && { asks: again[0].decision }) } }
   }
   const write = (what: Pick<Exchange, 'landed' | 'unwanted'>): void => {
     const line: Exchange = { t: talk.iso(talk.now()), heard: '', said: '', ...what }
@@ -106,21 +108,22 @@ export function openLost(talk: Talking): Lost {
     try { talk.book.write('talk', { ...line }) } catch (error) { talk.log(`talk: what came of an order was not kept: ${errorKind(error)}`) }
   }
   /** What came of words that an agent did not have yet when they were sent. */
-  const landed: Lost['landed'] = async ({ id, agentId, ok, reason }) => {
+  const landed: Lost['landed'] = async ({ id, agentId, ok, unknown, again: mayAgain }) => {
     const one = talk.underWay.get(id)
     if (!one) return
     const { unwanted } = one
-    write({ landed: { id, ok } })
+    write({ landed: { id, ok, ...(unknown && { unknown }) } })
     if (!one.text || ok || unwanted) return
     const d = one.decision === undefined ? undefined : talk.decisions.lost(one.decision, agentId)
     // An answer that is none of theirs any more: its question is open and asked again as itself, or gone. It never goes alone.
     if (one.decision !== undefined && !d) return talk.opening.changed()
     // Since they said it, and not since it was lost: they may have typed it while it was held.
     const key = d?.id ?? `lost:${id}`, said = talk.past.find((line) => line.sent?.some((to) => to.id === id))
-    // Its agent may have had them, where nobody can read that: by themselves they would go twice, and nobody would hear of it.
-    const isAsked = said?.again === true || reason === LOST.unknown
-    loses(key, { agent: agentId, text: one.text, ...(d && { decision: d.id }) }, said ? Date.parse(said.t) : talk.now(), undefined, isAsked)
-    talk.trace({ kind: 'sent', title: `${talk.nameOf(agentId)} never got what was held for it`, agent: agentId, ...(d && { decision: d.id }), code: [said?.again ? 'it had gone once more by itself: they are asked' : isAsked ? 'nobody knows whether it arrived: they are asked' : 'it goes once more by itself'] })
+    // Only what surely never got there, and may the next time, goes by itself: else its agent could have it twice, and nobody would hear of it.
+    // Nor where so much was said since that nobody knows what came after it.
+    const isAsked = said?.again === true || !said || !mayAgain, isUnknown = unknown === true
+    loses(key, { agent: agentId, text: one.text, ...(mayAgain && { mayAgain }), ...(d && { decision: d.id }) }, said ? Date.parse(said.t) : talk.now(), undefined, { isAsked, isUnknown })
+    talk.trace({ kind: 'sent', title: `${talk.nameOf(agentId)} never got what was held for it`, agent: agentId, ...(d && { decision: d.id }), code: [said?.again ? 'it had gone once more by itself: they are asked' : isUnknown ? 'nobody knows whether it arrived: they are asked' : isAsked ? 'it would not get there the next time either: they are asked' : 'it goes once more by itself'] })
     if (isAsked) return await ask(key)
     again.set(key, () => { void ask(key).catch((error) => talk.log(`talk: what did not arrive was not told: ${errorKind(error)}`)) })
     sendsLost()
@@ -147,8 +150,23 @@ export function openLost(talk: Talking): Lost {
       talk.lost.delete(id)
       return true
     }
-    if (hasNewer(id)) return false
-    const turn: Turn = { heard: one.text.split('\n')[0]!, before: '', signal: new AbortController().signal, sent: [], done: new Map(), step: '' }, own = { agent: one.agent, from: talk.now(), to: Infinity }
+    // Something of theirs was for that agent since, whatever became of it, the next they said was a no or a wait, or it is a word to stop, that would stop what came after: they are asked.
+    const isOver = (): boolean => {
+      const next = talk.past.find((line) => line.heard && Date.parse(line.t) > at)
+      return hasNewer(id) || talk.past.some(({ t, sent, again: isAgain }) => !isAgain && Date.parse(t) > at && sent?.some((to) => to.agent === one.agent && order(to.went ?? '') !== order(one.text))) || (next !== undefined && wantsNone(next.heard))
+    }
+    if (!one.mayAgain || isOver() || isChange(one.text.split('\n')[0]!)) return false
+    const turn: Turn = { heard: one.text.split('\n')[0]!, before: '', signal: new AbortController().signal, sent: [], done: new Map(), step: '' }
+    // What cannot be taken back is asked about first, as is what nobody could tell that of: what was said around their yes is long over.
+    const d = one.decision === undefined ? undefined : talk.decisions.get(one.decision)
+    const lasting = await Promise.all([talk.delivery.whole(turn, { agents: [one.agent], words: one.text }), d && typeof d.call === 'number' ? talk.delivery.whole(turn, { decision: d.id, option: d.call }) : undefined])
+    // They may have taken it back while that was looked at.
+    if (!one.decision && isSettled([id, one])) {
+      talk.lost.delete(id)
+      return true
+    }
+    if (lasting.some(Boolean) || talk.lost.get(id) !== one || isOver() || talk.current || talk.speaking || talk.guess) return false
+    const own = { agent: one.agent, from: talk.now(), to: Infinity }
     byItself.push(own)
     byItself.splice(0, byItself.length - TAKEN)
     const given = await talk.delivery.again(turn, [one]).finally(() => { own.to = talk.now() }), [went] = turn.sent
@@ -157,6 +175,8 @@ export function openLost(talk: Talking): Lost {
       talk.lost.delete(id)
       took(turn.sent, at)
     }
+    // It may have arrived this time, and that is what they are asked.
+    if (went.unknown) since.set(id, { ...since.get(id)!, isUnknown: true })
     // Beside what they had said, and never the last thing that was: what stands before them is as it was.
     const line: Exchange = { t: talk.iso(at + 1), heard: '', said: '', again: true, sent: sentOf(turn.sent) }
     talk.past = [...talk.past, line].sort((a, b) => (a.t < b.t ? -1 : 1))
