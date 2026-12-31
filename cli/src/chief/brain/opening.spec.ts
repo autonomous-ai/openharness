@@ -1,24 +1,29 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { type Around, type Back, BACK_MS, busyUntil, hasNoTime, isBusy, isNear, isWait, newsAndSaid, type Opening, openingSaid, openOpening, quietOverSaid, type Raised, restMs, wantsIt } from './opening.js'
+import { APART_MS, type Around, type Back, busyUntil, hasNoTime, isBusy, isNear, isWait, newsAndSaid, type Opening, openingSaid, openOpening, quietOverSaid, type Raised, restMs, wantsIt } from './opening.js'
+import { openMoment, type Moment } from './moment.js'
 import type { Waits } from './picking.js'
 
 const topics: Record<string, string> = { a: 'Phone prices', b: 'Button edge', c: 'Mac 5' }
-let open: string[], around: Around, begun: { raised: Map<string, Raised>; at: number; until: number; hush: number; times: number; shutAt: number }
-let deadlines: Map<string, number>
+let open: string[], around: Around, begun: { raised: Map<string, Raised>; at: number; until: number; noAt: number; hush: number; times: number; shutAt: number }
+let deadlines: Map<string, number>, moment: Moment
 /** The agent they are talking with now (part 5). */
 let talkingWith: string | undefined
+let isStill: (id: string) => Promise<boolean>, ideas: Set<string>
 let urgent: Set<string>, news: Set<string>, leaves: Set<string>, moving: Set<string>, said: Array<{ ids: string[]; back?: Back }>, held: string[], isTaken: boolean, opening: Opening
 /** Whether another app has the computer's microphone, as each look finds it; how many looks there were. */
 let micHeld: () => Promise<boolean>, looks: number
 const waits = (): Waits[] => open.map((id) => ({ id, topic: topics[id] ?? id, agent: id }))
 const MINUTE = 60_000, HOUR = 60 * MINUTE
 const start = (): Opening => opening = openOpening({
-  waits, deadline: (id) => deadlines.get(id), isUrgent: (id) => urgent.has(id), isNews: (id) => news.has(id), isLeave: (id) => leaves.has(id), isStill: async (id) => !moving.has(id), isWith: (id) => id === talkingWith, around: () => around, begun: () => begun,
+  waits, deadline: (id) => deadlines.get(id), isUrgent: (id) => urgent.has(id), isNews: (id) => news.has(id), isLeave: (id) => leaves.has(id), isStill: (id) => isStill(id), isIdea: (id) => ideas.has(id), isWith: (id) => id === talkingWith, around: () => around, begun: () => begun, moment,
   begin: async (ids, back) => {
     if (!isTaken) return undefined
     said.push({ ids, ...(back && { back }) })
-    for (const id of ids) { const times = (begun.raised.get(id)?.times ?? 0) + 1; begun.raised.set(id, { times, at: Date.now(), due: Date.now() + restMs(times), isMissed: true }) }
+    for (const id of ids) { const { times = 0, heard } = begun.raised.get(id) ?? {}; begun.raised.set(id, { times: times + 1, ...(heard && { heard }), at: Date.now(), due: Date.now() + APART_MS, isMissed: true }) }
     begun = { ...begun, at: Date.now(), times: begun.times + 1 }
+    moment.spoke(Date.now(), moment.numbers(around.didAt))
+    // Nobody says a word, and the talk is over.
+    setTimeout(() => moment.ended('silence'), 20_000)
     return ids
   },
   held: (id, why) => { held.push(`${id}: ${why}`) },
@@ -26,25 +31,33 @@ const start = (): Opening => opening = openOpening({
 })
 const opens = (id: string): void => { open.push(id); opening.changed() }
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
-/** They said something to it: it was no empty room. */
-const answered = (id: string, more: Partial<Raised> = {}): void => { begun.raised.set(id, { ...begun.raised.get(id)!, isMissed: undefined, ...more }) }
+/** They said something to it, and left it open: it was no empty room. */
+const answered = (id: string, more: Partial<Raised> = {}): void => {
+  const was = begun.raised.get(id)!, heard = (was.heard ?? 0) + 1
+  begun.raised.set(id, { ...was, isMissed: undefined, ...(more.isNotNow ? {} : { heard, due: Date.now() + restMs(heard) }), ...more })
+  moment.ended(more.isNotNow || more.isTheirs ? 'no' : 'took')
+  if (more.isNotNow) begun.noAt = Date.now()
+}
 
 beforeEach(() => {
   vi.useFakeTimers({ now: new Date(2026, 11, 29, 12, 0) })
   open = []
-  around = { pro: true, quiet: false, locked: false, there: true, isHere: true, didAt: 0, isTalking: false, endedAt: 0 }
-  begun = { raised: new Map(), at: 0, until: 0, hush: 0, times: 0, shutAt: 0 }
+  around = { pro: true, quiet: false, locked: false, there: true, didAt: 0, isTalking: false, endedAt: 0 }
+  begun = { raised: new Map(), at: 0, until: 0, noAt: 0, hush: 0, times: 0, shutAt: 0 }
   deadlines = new Map()
   talkingWith = undefined
   urgent = new Set()
   news = new Set()
   leaves = new Set()
   moving = new Set()
+  ideas = new Set()
+  isStill = async (id) => !moving.has(id)
   said = []
   held = []
   isTaken = true
   micHeld = async () => false
   looks = 0
+  moment = openMoment()
   start()
 })
 afterEach(() => { opening.close(); vi.useRealTimers() })
@@ -71,6 +84,7 @@ describe('Chief begins a talk', () => {
     opens('b')
     await pass(5_100)
     expect(said).toEqual([{ ids: ['a', 'b'] }])
+    for (const id of ['a', 'b']) answered(id)
     await pass(59 * MINUTE)
     opening.poke()
     await pass(30_000)
@@ -93,7 +107,7 @@ describe('Chief begins a talk', () => {
     await pass(20_100)
     answered('a')
     const times = [Date.now()]
-    for (let i = 0; i < 8 * 60; i++) { await pass(MINUTE); if (said.length > times.length) times.push(Date.now()) }
+    for (let i = 0; i < 8 * 60; i++) { await pass(MINUTE); if (said.length > times.length) { times.push(Date.now()); answered('a') } }
     expect(times.slice(1).map((at, i) => Math.round((at - times[i]) / HOUR))).toEqual([1, 2, 4])
     open = []
     opening.changed()
@@ -108,9 +122,23 @@ describe('Chief begins a talk', () => {
     start()
     await pass(20_100)
     expect(said).toEqual([{ ids: ['a'] }])
+    answered('a')
     await pass(59 * MINUTE)
     // Brought again within the hour of each other: in one (part 13a).
     expect(said).toEqual([{ ids: ['a'] }, { ids: ['a', 'b'] }])
+  })
+
+  it('again for what nobody took up at a better moment, less often each time, also where it is urgent', async () => {
+    urgent.add('b')
+    for (const id of ['a', 'b']) {
+      open = [id]
+      opening.changed()
+      const from = said.length
+      await pass(30 * MINUTE)
+      const soon = said.length - from
+      await pass(150 * MINUTE)
+      expect([soon > 0, soon < 4, said.length - from < 12], `${id}: ${soon}, then ${said.length - from}`).toEqual([true, true, true])
+    }
   })
 
   it('not for one that was over before', async () => {
@@ -150,7 +178,7 @@ describe('Chief begins a talk', () => {
     await pass(20_100)
     expect(said).toEqual([])
     expect(held).toEqual([`a: ${why}`])
-    around = { pro: true, quiet: false, locked: false, there: true, isHere: true, didAt: 0, isTalking: false, endedAt: 0 }
+    around = { pro: true, quiet: false, locked: false, there: true, didAt: 0, isTalking: false, endedAt: 0 }
     opening.poke()
     // A moment, for it to be known that they came back.
     await pass(1_900)
@@ -177,7 +205,8 @@ describe('Chief begins a talk', () => {
     expect(said).toHaveLength(2)
     expect(held.at(-1)).toMatch(/: Chief began a talk less than ten minutes ago$/)
     await pass(2 * MINUTE)
-    expect(said.at(-1)).toEqual({ ids: ['c', 'd'] })
+    // And with it, as nobody had taken it up.
+    expect(said.at(-1)).toEqual({ ids: ['a', 'b', 'c', 'd'] })
   })
 
   it('not for ten minutes after a talk they tapped shut, but with what is urgent, at the time they said, and as they come back', async () => {
@@ -217,10 +246,12 @@ describe('Chief begins a talk', () => {
     expect(said).toEqual([])
     await pass(1_100)
     expect(said).toHaveLength(1)
+    answered('a')
     await pass(55 * MINUTE)
     opens('b')
     await pass(20_100)
     expect(said).toHaveLength(2)
+    answered('b')
     // The hour of the first is over.
     await pass(5 * MINUTE)
     expect(said).toHaveLength(2)
@@ -416,84 +447,142 @@ describe('Chief begins a talk', () => {
     expect(said.filter(({ ids }) => ids.includes('m'))).toHaveLength(1)
   })
 
-  // Part 13a: a good moment. What they do tells a pause: a prompt sent, a touch of a Pro, their coming back, or a minute with nothing.
-  describe('at a pause in what they do', () => {
+  it('nothing for ten minutes after a no, a new one neither, but what is urgent, near its deadline or at their time', async () => {
+    opens('a')
+    await pass(20_100)
+    answered('a', { isNotNow: true })
+    opens('b')
+    await pass(9 * MINUTE)
+    // A prompt that went is a moment for all else, and coming back is one.
+    moment.sent(Date.now()); opening.back(0)
+    await pass(30_000)
+    expect(said).toHaveLength(1)
+    expect(held).toContain('b: they wanted none less than ten minutes ago')
+    await pass(8 * MINUTE)
+    expect(said).toHaveLength(2)
+    for (const is of [(id: string) => { urgent.add(id) }, (id: string) => { deadlines.set(id, Date.now() + 8 * MINUTE) }]) {
+      for (const id of [...open]) if (begun.raised.has(id)) answered(id, { isNotNow: true })
+      const from = said.length, id = `new${from}`
+      is(id)
+      opens(id)
+      await pass(5 * MINUTE)
+      expect(said).toHaveLength(from + 1)
+    }
+  })
+
+  // What Chief says by itself waits for a moment at which they would take it (moment.ts).
+  describe('at a break in what they do', () => {
     const does = (): void => { around = { ...around, didAt: Date.now() } }
-    it('not while they work: at the next prompt they send', async () => {
-      does()
+    /** They type on for so long: a line of the desk every five seconds. */
+    const types = async (ms: number): Promise<void> => { for (const end = Date.now() + ms; Date.now() < end;) { moment.hands({ touched: Date.now(), worked: Date.now(), keys: 5, mouse: 0 }); opening.moved(); await pass(5_000) } }
+
+    it('not while they type: as they stop', async () => {
+      const stood = vi.fn(async () => true)
+      isStill = stood
       opens('a')
-      await pass(40_000)
+      await types(5 * MINUTE)
       expect(said).toEqual([])
-      expect(held).toContain('a: they are at work: it waits for a pause')
-      does()
-      opening.poke()
-      await pass(2_100)
+      expect(held).toContain('a: they are typing: it waits for a break')
+      // No agent is asked anything at each key.
+      expect(stood.mock.calls.length).toBeLessThan(12)
+      await pass(90_000)
       expect(said).toEqual([{ ids: ['a'] }])
     })
-    it('a minute after the last thing they did, where no prompt comes', async () => {
-      does()
+    it('as a prompt of theirs went, five seconds later', async () => {
       opens('a')
-      await pass(59_000)
+      await types(MINUTE)
+      does()
+      moment.sent(Date.now())
+      opening.poke()
+      await pass(4_000)
       expect(said).toEqual([])
       await pass(1_100)
       expect(said).toEqual([{ ids: ['a'] }])
     })
     it('with what came up meanwhile, in the same opening', async () => {
-      does()
       opens('a')
-      await pass(30_000)
+      await types(30_000)
       opens('b')
-      await pass(31_000)
+      await types(30_000)
+      await pass(MINUTE)
       expect(said).toEqual([{ ids: ['a', 'b'] }])
     })
-    // They sit at other work, for all that is known: without an end to it they were never told.
-    it('two minutes at most after the first that waits, where nothing was seen of them for ten: later ones do not move that', async () => {
-      around = { ...around, isHere: false, didAt: Date.now() - 20 * MINUTE }
+    it('not while people talk near the Pro, and once they are through', async () => {
+      moment.voices(true)
       opens('a')
-      await pass(MINUTE)
-      expect(held).toContain('a: nothing was seen of them for ten minutes: it waits for a sign of them, two minutes at most')
-      opens('b')
-      await pass(50_000)
-      opens('c')
-      await pass(9_000)
+      await pass(3 * HOUR)
       expect(said).toEqual([])
-      await pass(1_100)
-      expect(said).toEqual([{ ids: ['a', 'b', 'c'] }])
-    })
-    it('at once as they do something in those two minutes, or come back', async () => {
-      around = { ...around, isHere: false, didAt: Date.now() - 20 * MINUTE }
-      opens('a')
-      await pass(MINUTE)
-      around = { ...around, isHere: true, didAt: Date.now() }
-      opening.back(0)
-      await pass(2_100)
-      expect(said).toEqual([{ ids: ['a'], back: { finished: 0 } }])
-    })
-    it('two minutes at most after it is due again, too', async () => {
-      opens('a')
-      await pass(20_100)
-      expect(said).toHaveLength(1)
-      const due = begun.raised.get('a')!.due
-      around = { ...around, isHere: false }
-      await pass(due + 2 * MINUTE - 1_000 - Date.now())
-      expect(said).toHaveLength(1)
-      await pass(1_100)
-      expect(said).toHaveLength(2)
-    })
-    it('what is urgent as before', async () => {
-      does()
-      urgent.add('a')
-      opens('a')
-      await pass(20_100)
+      expect(held).toContain('a: people talk near the Pro: it waits until they are through')
+      moment.voices(false)
+      opening.moved()
+      await pass(30_000)
       expect(said).toEqual([{ ids: ['a'] }])
     })
-    it('leave to run a command as before', async () => {
+    it('any five seconds do once it has waited for two hours', async () => {
+      opens('a')
+      await types(HOUR)
+      expect(said).toEqual([])
+      await types(HOUR + MINUTE)
+      expect(said).toEqual([{ ids: ['a'] }])
+    })
+    it('as they come back, and not within five seconds of a key', async () => {
+      around = { ...around, there: false }
+      opens('a')
+      await pass(10 * MINUTE)
+      around = { ...around, there: true }
+      does()
+      moment.hands({ touched: Date.now(), worked: Date.now(), keys: 1, mouse: 0 })
+      opening.back(0)
+      await pass(4_900)
+      expect(said).toEqual([])
+      await pass(200)
+      expect(said).toEqual([{ ids: ['a'], back: { finished: 0 } }])
+    })
+    it('a key as Chief is about to speak still puts it off', async () => {
+      micHeld = async () => { moment.hands({ touched: Date.now(), worked: Date.now(), keys: 1, mouse: 0 }); micHeld = async () => false; return false }
+      opens('a')
+      await pass(20_100)
+      expect(said).toEqual([])
+      await pass(15_000)
+      expect(said).toEqual([{ ids: ['a'] }])
+    })
+    it('what is urgent goes at once', async () => {
+      urgent.add('a')
+      opens('a')
+      await types(25_000)
+      expect(said).toEqual([{ ids: ['a'] }])
+    })
+    it('and so does the time they said, though another waits for a break', async () => {
+      begun.raised.set('b', { times: 1, at: Date.now(), due: Date.now() + 3 * MINUTE + 2_000, isTheirs: true })
+      opening.close()
+      open = ['b']
+      start()
+      opens('a')
+      await types(3 * MINUTE)
+      expect(said).toEqual([])
+      await types(10_000)
+      expect(said).toEqual([{ ids: ['b', 'a'] }])
+    })
+    it('leave to run a command waits for one as all else does', async () => {
       news.add('l')
       leaves.add('l')
-      does()
       opens('l')
-      await pass(2 * MINUTE + 100)
+      await types(3 * MINUTE)
+      expect(said).toEqual([])
+      await pass(MINUTE)
       expect(said).toEqual([{ ids: ['l'] }])
+    })
+    it.each([['a question', () => {}], ['one with a time its agent set', () => { deadlines.set('a', Date.now() + 3 * HOUR) }], ['an idea', () => { news.add('a'); ideas.add('a') }]] as const)('%s that they wanted none of, with no time, comes again at a break, from ten minutes on', async (_, is) => {
+      is()
+      opens('a')
+      await pass(20_100)
+      expect(said).toHaveLength(1)
+      answered('a', { isNotNow: true })
+      opening.poke()
+      await pass(9 * MINUTE)
+      expect(said).toHaveLength(1)
+      await pass(8 * MINUTE)
+      expect(said).toHaveLength(2)
     })
   })
 
@@ -502,7 +591,7 @@ describe('Chief begins a talk', () => {
   // Part 5: while they talk with an agent, Chief brings nothing of it, until they leave it; then at the next pause (13a).
   describe('of the agent they are talking with', () => {
     /** They write to [agent], and are with it from then on. */
-    const writes = (agent: string): void => { talkingWith = agent; around = { ...around, didAt: Date.now() }; opening.poke() }
+    const writes = (agent: string): void => { talkingWith = agent; around = { ...around, didAt: Date.now() }; moment.sent(Date.now()); opening.poke() }
 
     it('nothing, for as long as they are with it, while the others go as before', async () => {
       writes('a')
@@ -520,7 +609,7 @@ describe('Chief begins a talk', () => {
       opens('a')
       await pass(30 * MINUTE)
       writes('c')
-      await pass(BACK_MS + 100)
+      await pass(5_100)
       expect(said).toEqual([{ ids: ['a'] }])
     })
 
@@ -528,14 +617,14 @@ describe('Chief begins a talk', () => {
       writes('a')
       opens('a')
       await pass(5 * MINUTE)
-      around = { ...around, there: false, isHere: false }
+      around = { ...around, there: false }
       talkingWith = undefined
       opening.poke()
       await pass(HOUR)
       expect(said).toEqual([])
-      around = { ...around, there: true, isHere: true, didAt: Date.now() }
+      around = { ...around, there: true, didAt: Date.now() }
       opening.back(0)
-      await pass(BACK_MS + 100)
+      await pass(5_100)
       expect(said).toEqual([{ ids: ['a'], back: { finished: 0 } }])
     })
 
@@ -545,7 +634,7 @@ describe('Chief begins a talk', () => {
       await pass(30 * MINUTE)
       expect(said).toEqual([])
       writes('c')
-      await pass(BACK_MS + 100)
+      await pass(5_100)
       expect(said).toEqual([{ ids: ['a'] }])
     })
 
@@ -641,7 +730,6 @@ describe('Chief begins a talk', () => {
     it('keeps its own clock when a second row waits for a pause after ten minutes without a sign', async () => {
       due('a', 47)
       await pass(22 * MINUTE)
-      around.isHere = false
       opens('b')
       open = ['b', 'a']
       await pass(2 * MINUTE)
@@ -717,7 +805,8 @@ describe('Chief begins a talk', () => {
       expect(said).toEqual([{ ids: ['b'] }])
       deadlines.set('a', Date.now() + 7 * MINUTE)
       open = ['b', 'a']; opening.changed()
-      await pass(20_100)
+      // Right after they let one go by it takes a better moment, and half of its time at most.
+      await pass(3.5 * MINUTE + 100)
       expect(said.at(-1)?.ids).toEqual(['a'])
       expect(said).toHaveLength(2)
     })
@@ -770,7 +859,7 @@ describe('Chief begins a talk', () => {
       let finish!: () => void
       opening = openOpening({
         waits, deadline: (id) => deadlines.get(id), isUrgent: () => false,
-        around: () => around, begun: () => begun, held: () => {},
+        around: () => around, begun: () => begun, moment, held: () => {},
         isStill: () => new Promise<boolean>((resolve) => { finish = () => resolve(true) }),
         begin: async (ids) => { said.push({ ids }); return ids },
       })
@@ -839,8 +928,9 @@ describe('Chief begins a talk', () => {
       await pass(start + (hour + 1) * HOUR - Date.now())
       record()
     }
+    // Nobody answers one of them all day: two of those that wait for three minutes alone go by unsaid.
     expect(count).toEqual(day === 'busy'
-      ? { openings: 14, useful: 11, deadlines: 6, finished: 1, watching: 1, repeated: 1, working: 0 }
+      ? { openings: 12, useful: 10, deadlines: 6, finished: 1, watching: 1, repeated: 0, working: 0 }
       : { openings: 3, useful: 2, deadlines: 1, finished: 0, watching: 1, repeated: 0, working: 0 })
   })
 
@@ -987,12 +1077,12 @@ describe('an answer to "Got a minute?", as people speak', () => {
 })
 
 describe('until when they want none of it', () => {
-  const NOW = new Date(2026, 11, 29, 14, 0).getTime(), minutes = (words: string): number => Math.round((busyUntil(words, NOW) - NOW) / 6_000) / 10
-  it('is their own time, two minutes for "hold on", and an hour for "later"', () => {
+  const NOW = new Date(2026, 11, 29, 14, 0).getTime(), minutes = (words: string): number => Math.round(((busyUntil(words, NOW) ?? NaN) - NOW) / 6_000) / 10
+  it('is their own time, two minutes for "hold on", and none for "later" or a no', () => {
     for (const [words, n] of [
       ['five minutes', 5], ['give me ten minutes', 10], ['half an hour', 30], ['in twenty minutes', 20], ['just five more minutes', 5], ['an hour', 60], ['5 phút nữa', 5], ['cho anh mười phút', 10], ['nửa tiếng nữa', 30],
       ['one second', 2], ['hold on', 2], ['wait', 2], ['just a moment', 2], ["I'll be right back", 2], ['yeah one sec', 2], ['chờ chút', 2], ['đợi xíu', 2],
-      ['later', 60], ['not now', 60], ['busy', 60], ['no', 60], ["I'm in a meeting", 60], ['để sau', 60],
+      ['later', NaN], ['not now', NaN], ['busy', NaN], ['no', NaN], ["I'm in a meeting", NaN], ['để sau', NaN],
     ] as const) { expect(minutes(words), words).toBe(n); expect(isBusy(words), words).toBe(true); expect(wantsIt(words), words).toBe(false) }
   })
   it('and a yes with a condition is a yes, a "not really" a no', () => {

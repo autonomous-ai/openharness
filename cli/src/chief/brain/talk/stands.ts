@@ -6,7 +6,7 @@ import type { Decision } from '../../types.js'
 import type { Exchange } from '../brief.js'
 import { isIdea, isOpen } from '../check.js'
 import { isHum, lastTongues, type Tongue } from '../heard.js'
-import { BUSY_MS, type Raised } from '../opening.js'
+import { APART_MS, BUSY_MS, type Raised, restMs } from '../opening.js'
 import type { Waits } from '../picking.js'
 import { isUntold } from '../speech.js'
 import { STILL_MS, TABLE_MS, type Talking, type Before } from './talking.js'
@@ -41,6 +41,8 @@ export interface StandsOn {
   /** When they were told of a piece of news or an idea; not where they put an idea off since, and it has come back. */
   toldOf(id: string): Raised | undefined
   recent(): Before | undefined
+  /** The talk is over: where Chief had asked them something and they said no word, that is learnt from (moment.ts). [isTapped]: they tapped it shut. */
+  letGoBy(isTapped: boolean): void
 }
 
 export function openStandsOn(talk: Talking): StandsOn {
@@ -78,6 +80,10 @@ export function openStandsOn(talk: Talking): StandsOn {
     }
     return news.filter((one) => !one.again)
   }
+  /** Whether what Chief began with asked them something. */
+  let isAsking = false
+  /** It ended, or Chief begins anew, and they had said nothing. Where it only told them something there was nothing to say. */
+  const letGoBy = (isTapped: boolean): void => talk.moment.ended(!isAsking ? undefined : isTapped ? 'no' : 'silence')
   /** When the last talk ended that was heard of, at whichever computer. */
   let overAt = 0
   const heed = (one: Exchange): void => {
@@ -94,6 +100,9 @@ export function openStandsOn(talk: Talking): StandsOn {
     }
     // What was finished while they were away is told once, heard or not.
     if (one.began) {
+      letGoBy(false)
+      talk.moment.spoke(at, one.moment)
+      isAsking = one.said.includes('?')
       for (const id of one.told ?? []) talk.raise(id, at)
       talk.opened = one.began
       for (const id of talk.opened) talk.raise(id, at, true)
@@ -104,18 +113,21 @@ export function openStandsOn(talk: Talking): StandsOn {
     if (one.many && one.on === talk.book.me) talk.wasOfMany(at)
     // The end of an older one, at another computer, may be heard of late.
     if (one.over && at > Math.max(overAt, talk.endedAt)) { overAt = at; talk.begun.shutAt = one.by === 'tap' ? at : 0 }
+    if (one.over && at >= talk.begun.at) letGoBy(one.by === 'tap')
     // The table on an end line says where they left off, not that the question was put again.
     const asks = one.over ? undefined : one.stands?.asks ?? one.table
     for (const id of [...(asks === undefined ? [] : [asks]), ...one.told ?? []]) talk.raise(id, at)
     if (!one.heard) return
+    talk.moment.ended(isHum(one.heard) ? undefined : one.notNow || one.busy || one.hush ? 'no' : 'took')
+    if (one.notNow) talk.begun.noAt = Math.max(talk.begun.noAt, at)
     // They were there to hear it. "Later" is until then, for these as for any other.
     // A line of before it had a time says `true`: an hour, as it was then.
     const until = (one.busy as unknown) === true ? at + BUSY_MS : Date.parse(one.busy ?? '')
     if (one.hush) { if (until > talk.begun.hush) talk.begun.hush = until } else if (until > talk.begun.until) talk.begun.until = until
     for (const id of talk.opened) {
-      const was = talk.begun.raised.get(id)!
+      const was = talk.begun.raised.get(id)!, heard = (was.heard ?? 0) + 1
       // A hum acknowledges the opening. The question stays on the list until it changes or comes due.
-      const due = isHum(one.heard) ? { due: Infinity } : until ? { due: until, isTheirs: true } : {}
+      const due = isHum(one.heard) ? { due: Infinity } : until ? { due: until, isTheirs: true } : one.notNow ? { due: at + APART_MS, isNotNow: true } : { heard, due: at + restMs(heard) }
       talk.begun.raised.set(id, { ...was, isMissed: undefined, ...due })
     }
     talk.opened = []
@@ -189,5 +201,5 @@ export function openStandsOn(talk: Talking): StandsOn {
   /** Those of these that still wait, in this order. */
   const openOf = (ids: string[]): Decision[] => { const open = talk.decisions.open(); return ids.flatMap((id) => open.filter((d) => d.id === id)) }
 
-  return { readOn, lastTongue, onTable, forget, breaks, openOf, nextUp, lay, keep, heed, row, waits, ideaRows, nextIdea, toldOf, recent }
+  return { readOn, lastTongue, onTable, forget, breaks, openOf, nextUp, lay, keep, heed, row, waits, ideaRows, nextIdea, toldOf, recent, letGoBy }
 }

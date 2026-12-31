@@ -313,12 +313,16 @@ agent to agent to see what waits, is what it is there for (owner, 2026-12-29). `
   once more on their return if nobody answered.
 - As a decision opens: it waits 20 s for others, and opens once for all. One that waited while Chief was not running, and that
   they never heard of, counts as opened.
-- At a pause in what they do (part 13a): not while they work, but as they send a prompt to any agent, touch a Pro or come back,
-  or after a minute in which they did nothing Chief sees, which counts only while they are here (unlocked, a sign of them in the
-  last ten minutes). Two minutes at most after the first that waits, and what comes up later does not move that: who gave no
-  sign for ten minutes may sit at other work. Where the computer is locked, or there was no sign of them in the last minute, it waits
-  for their coming back. That they type is not known: a minute with no prompt is taken for a pause. What is urgent, leave to
-  run a command, a time they said and the first words go as before, and take the rest with them. What came up
+- At a moment at which they would take it (`brain/moment.ts`). While they type, click or talk with somebody it lets them be, and it speaks as they pause, have sent a prompt off or come back.
+  A small model for each person, on their own computers, makes a chance of seven numbers: how much they typed and were at the mouse in the last minutes, how long the last thing they did is
+  ago, voices near the Pro, a prompt sent or their coming back within a minute, and how often they wanted none lately. The chance that is needed falls while something waits, to nothing after two
+  hours, but never within five seconds of a key, a click or a scroll, nor while people talk near the Pro. A yes, a no and silence each move the model, silence half as much as a no, as nobody
+  knows whether they heard it. What only tells them something and asks nothing is no refusal. For each time that one thing was brought for nothing its bar falls twice as slowly, so nobody is asked
+  of it all day. After a minute of typing without a break it speaks 20 s after the last key, after ten minutes about 90 s after it. On made-up days of 60 hours it began within three seconds of a key or
+  a click 16 % of the times for somebody who runs agents (93 % by the rule before), 10 % for one who writes a text (89 %), 9 % for one who reads (52 %), and while people were talking 1 % (60 %).
+  Half of what waited was told within 81 to 463 s, nine in ten within 20 minutes. On Windows and Linux, where the keyboard is not known, the same model runs on what Chief sees: a prompt, a touch of a Pro.
+  What is urgent, near its deadline, or at a time they said goes at once, as the very first words do, and takes the rest with it. What is urgent goes at once the first time only: unanswered, it
+  waits for a moment from then on. A break that is waited for holds back no time they said of another question. What came up
   meanwhile is in the same opening. Of several questions, a near deadline comes first. Otherwise Chief starts with
   the question that would free the most agents, counting only those that have stopped to wait. Ties keep list order.
 - Nothing of the agent they are talking with (part 5): the one they wrote to last, while they have been here since. Not its
@@ -327,8 +331,7 @@ agent to agent to see what waits, is what it is there for (owner, 2026-12-29). `
   talk with Chief or its closing; what waited then comes at that pause. What Chief typed for them to an agent is no talk with it.
 - While the agent works on, its question stays on the list. A deadline the agent named can bring it up once even then.
   Chief gives fifteen minutes to act. If it first hears of the deadline with less time left, it waits half of what remains.
-  A pause for another item keeps its own end. Chief checks the deadline at the warning time even if the pause had
-  no end time. The warning can come within a minute of the previous talk, and one with fifteen minutes or less left is not held back as Chief began a talk within the last ten. Quiet, a lock, absence, a live talk or
+  Chief checks the deadline at the warning time even while another item waits for a break. The warning can come within a minute of the previous talk, and one with fifteen minutes or less left is not held back as Chief began a talk within the last ten. Quiet, a lock, absence, a live talk or
   a missing Pro still prevents speech.
   Deadlines within fifteen minutes of the first go together in one sentence, with the earliest time named. Before speaking,
   Chief checks that the choice still waits and there is time left. It leaves a settled or expired choice alone, even on
@@ -368,12 +371,15 @@ agent to agent to see what waits, is what it is there for (owner, 2026-12-29). `
   agent still needs answered can begin a talk. Chief checks again before asking and says how long it has waited where
   that is known. If the agent says it chose A, Chief says so once. If the outcome is unclear, Chief says that once.
   Both come with other news on return or when asked. Chief never repeats the expired promise as though the time were ahead.
-- Again, for as long as an ordinary question waits: an hour after it was last put to them, then two, four and so on up to a day. One question alone comes back as
+- Again, for as long as an ordinary question waits: one they took up and left open an hour after it was last put to them, then two, four and so on up to a day; one that was only announced, and got
+  a no or silence, at a good moment from ten minutes on. One question alone comes back as
   "Site's still waiting for an answer. Want to hear the question again?", without "again" where they never heard it, and a yes tells it. With one that is
-  brought again come all that are brought again within the hour: of several, one opening, never one each. "Later" and
-  "not now" are an hour, a time they say is that time ("one second" is two minutes, "next month" the 1st, `brain/when.ts`): then it comes
+  brought again come all that are brought again within the hour: of several, one opening, never one each. A "no", "later" or
+  "not now" to "Got a minute?" holds until their next break, from ten minutes on, also for a question with a deadline and for an idea of Chief's. "Later" to a question they have heard is an hour. A time they say is that time ("one second" is two minutes, "next month" the 1st, `brain/when.ts`): then it comes
   back by itself. Of several that they gave a minute for, "later" is to the one before them, and the next comes with it.
-- "Not now, how's the shop?" is an answer to that alone, and Chief begins none for an hour.
+- "Not now, how's the shop?" is an answer to that alone, and what Chief came for waits for their next break.
+- After a no nothing is said for ten minutes, a new question neither, but what is urgent, near its deadline (15 minutes), or at a time they said. Who tapped Chief's question shut without a word said no to it.
+- "Not now" to the introduction: the count is left out, and what waits comes at their next break.
 - "Enough for now", "I have to go", "the rest later" and "not now" in the middle of several (`saysEnough`, words.ts) end the talk: nothing
   is answered, sent or put off, and they hear how many wait on their screen. Chief begins none for an hour, "for today" until the
   morning. They hear whose question they stopped at, as "Stop." may have been
@@ -386,8 +392,7 @@ agent to agent to see what waits, is what it is there for (owner, 2026-12-29). `
   phone or another computer too: Chief said "Welcome back" to an empty desk by it. Who sits there and reads for longer hears it at their next touch, two
   seconds later. After ten minutes without a touch nothing is said, and no warning either: these come with the first touch, where they
   are still of use. **The only exception (the product owner, 2026-12-31):** a time that they set themselves ("remind me at 8") is kept there all the same, as it is a promise: said once, by itself, and unanswered again at the first touch, not in between. One that Chief chose ("later", "in a bit", or moved before a deadline) waits for them. On Windows and Linux nobody can tell when the keyboard was touched: there it is said to whoever did something at any of their
-  computers within the hour. What is said to an empty room is not lost. What waits
-  for a pause, though, waits for their next sign then (above).
+  computers within the hour. What is said to an empty room is not lost.
 - Never while they speak, record or are in a talk, nor within 60 s of one; never quiet, asleep or with the computer locked; nor into
   an image that goes over to the Pro. As it is plugged in that goes first, and Chief begins once it is over. An image that comes
   later waits for the end of a talk.
@@ -575,6 +580,7 @@ Devices to Chief, as lines of the stream `{"type":"chief"}`, one open at a time:
 | `{"pro":true,"quiet":false}` | A Pro with Chief is there and awake, or not; `quiet`: Chief is to be quiet, at every computer of the person's (`quiet.jsonl`), also with no Pro awake here too: ended meanwhile, what their wish for quiet put off comes as it ends; a time they named themselves stands, and before it only a warning comes. While an image goes over to it, it is not: from its greeting until it is known that none comes (5 s at most) or that it failed, or until it greets again on that image. Sent as the stream opens and on each change. |
 | `{"pro":false,"quiet":false,"isMute":true}` | One is there, and its port gives too little for a voice (`supply` with `volume` 0). Chief begins nothing, no `chiefSay` is taken, and an answer that nobody could hear ends the talk: no microphone opens behind it. The newest of what was not said is kept for an hour, and said once there is a voice; what they say meanwhile takes its place. |
 | `{"seen":true}` | They touched a Pro, in any way, or were at another of their computers: once in 30 s at most. |
+| `{"voices":true}` | People began to talk near the Pro while nobody records, or are through (`false`): no sound, and no sign that the person is there. Chief waits until they are through. Without a Pro there are none. |
 | `{"locked":false}` | Whether this computer's screen is locked. Sent as the stream opens and on each change. A development build, whose Pro stays on, says of no lock. |
 | `{"speaking":true}` | They began to say something to Chief, at `voice.begin`: looks give way. `false` when it ends with nothing to hear; a `heard` with words ends it too. |
 | `{"perhaps":{"id":"<voice>","text":"…","unsure":["…"],"loud":-20.8}}` | They paused for half a second, or in a room where no pause is heard the stream has closed what they said, or it reads as a whole sentence, and this may be all they say. How likely that is Chief tells by its `id` (`chiefThrough`). Chief asks its model at once what only that can answer, and says, sends, decides and keeps nothing on it ("yes" may go on "but not Europe"). A `heard` with the same `id` and words: it was all, and its answer comes. `speaking` again, or any other `heard`: what was begun is dropped. A `chiefSay` for a recording that is not over yet is refused. `to`: they say it on the line of that agent on LIVE, where it goes once it is over ([live-talk.md](live-talk.md)). |
@@ -648,7 +654,7 @@ Chief to devices:
   minutes with none of that. Then Listen says what is new since they went: what opened, what ended
   without them, and what an agent finished that they had asked it for themselves.
   When the keyboard and the mouse were last touched the system itself counts, and one small program tells it as they are touched (`osascript`, on a Mac: no
-  permission, 24 MB, 0.1 % of a core, and silent while nobody is there). What was typed is never looked at, and no time of it is kept but the last. A `-dev` build on a Mac, and no
+  permission, and silent while nobody is there), with in how many of the last seconds there were keys, and clicks, scrolls or drags. What was typed is never looked at, and no time of it is kept but the last. A `-dev` build on a Mac, and no
   released one, also takes `dev-touch` in Chief's folder, touched, for one touch at that moment, to be tried with nobody at the computer; it is taken out on 4 January 2027. On Windows and
   Linux, and where that program ends, what they write to an agent on any of their computers counts in its place.
 - **Accounts** (no model). The person's Claude Code and Codex accounts, as `harness accounts` tells of them: how much of the
@@ -1374,7 +1380,7 @@ and fixed words only, which they may pass on. Three of them need the person:
   nothing on, is a time they looked for themselves (`opened.ts`). One that Chief wrote to meanwhile counts as unknown, and an
   agent opened outside Harness is not seen.
 - **The longest wait**: how long an agent's question waited while they were there, until Chief told of it, they answered, or it
-  needed no answer any more; beside how often Chief began a talk, it says whether two minutes for a pause is right (part 13a).
+  needed no answer any more; beside how often Chief began a talk, it says whether Chief finds the right moments.
 
 ## Design: what is stored
 
@@ -1396,7 +1402,7 @@ each of the person's computers ([One Chief, every computer](#one-chief-every-com
 | `quiet.jsonl`: until when Chief is to be quiet, a line each time they say so | as they do | 100 bytes each | 30 days; the last line of each computer is kept |
 | `decisions.jsonl`: each decision, the pick, the person's call and what came of it | as it opens, is made and ends; and those they made before Chief was there, once, 1,000 at most, `imported` | about 3.5 KB each, 1.5 KB from before | kept: Chief learns from it. `harness chief forget` |
 | `past.json`: how far back Chief looked on each computer, and at how many answers | as it goes, once ([how](decision-model.md#how-it-builds-itself)) | 1 KB | kept: it says that it is done |
-| `talk.jsonl`: what was said, both ways; where Chief broke in, where their last words were (an agent and a message's number); of what went to an agent its first line | each turn of talk | 1 KB a turn | 30 days; of each computer's last line its number stays, with no words |
+| `talk.jsonl`: what was said, both ways; where Chief broke in, where their last words were (an agent and a message's number), and the moment (`moment`: seven numbers of how busy they were, on their own computers and read by nobody but `brain/moment.ts`); of what went to an agent its first line | each turn of talk | 1 KB a turn | 30 days; of each computer's last line its number stays, with no words |
 | `told-chief.json`: how far this computer's talk was told to Think, by its letters | after each round that took it | under 1 KB | replaced |
 | `steps/<day>.jsonl`, past 50 MB `<day>.1.jsonl` and on: each step of the brain, whole ([Watching it](#watching-it)) | as it is taken, once somebody has watched | about 100 MB a busy day | 7 days, and the oldest first past 500 MB. The log ends after 7 days without a look |
 | `marks.jsonl`: the steps the person marked right or wrong, and why, each with the step itself; and earlier marks on sends (`send:<id>`, [Counting it](#counting-it)) | when they do | about 20 KB each; 100 bytes a send | kept, with `decisions.jsonl` |

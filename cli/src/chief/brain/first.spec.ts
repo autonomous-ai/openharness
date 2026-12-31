@@ -119,7 +119,8 @@ describe('Chief says who it is, once', () => {
     await start()
     await pass(22 * 60_000)
     waits('Disk space', 1)
-    await pass(2 * 60_000 + 100)
+    // Nobody answered what it had asked then: this one waits for a better moment.
+    await pass(20 * 60_000)
     expect(last()).toMatch(/disk space/i)
     expect(devices.clips.map(({ text }) => text).join(' ')).not.toContain(INTRO)
     expect(devices.clips.filter(({ about }) => about === d.id)).toHaveLength(1)
@@ -435,9 +436,10 @@ describe('and at once', () => {
     waits('Phone prices')
     reads(0)
     const { length } = devices.clips
-    await pass(55 * 60_000)
+    // The rest of the introduction is not said a minute later: what waits comes by itself, at a break.
+    await pass(50_000)
     expect(texts()).toHaveLength(length)
-    await pass(10 * 60_000)
+    await pass(30 * 60_000)
     expect(texts().length).toBeGreaterThan(length)
     expect(last()).not.toMatch(/One thing needs you\.|I'm Chief/)
   })

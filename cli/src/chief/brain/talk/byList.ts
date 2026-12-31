@@ -3,7 +3,7 @@ import { oneLine } from '../brief.js'
 import { isIdea } from '../check.js'
 import { asksAgain, asksElse, asksMore, isNo, letsItBe, plain, shares } from '../heard.js'
 import { mentioned } from '../names.js'
-import { asksWhatSaid, asksWhichOnes, BUSY_MS, busyUntil, isBusy, isWait, opensIt, setsTime, wantsIt, whenIn, whoseSaid } from '../opening.js'
+import { asksWhatSaid, asksWhichOnes, BUSY_MS, busyUntil, isBusy, opensIt, setsTime, wantsIt, whenIn, whoseSaid } from '../opening.js'
 import { laterSaid, moreWaits, offSaid, pick, restSaid, topicIn, whatWaits, whichTopicSaid } from '../picking.js'
 import { ownReport } from '../report.js'
 import { placeChosen, READS, wantsOffered, wantsRead } from '../readOut.js'
@@ -86,14 +86,16 @@ export function openByList(talk: Talking): ByList {
     // "Not now, later" to the opening is about the talk: what waits stays. With a time of theirs it is about that.
     const hush = opens && (isBusy(heard) || letsItBe(heard)) && !turn.acting && !turn.maybe
     // "What else is waiting?" leaves out what they know of already, and is answered further down.
-    if (!got || ('all' in got && asksElse(heard)) || (hush && busyUntil(heard, talk.now()) - talk.now() <= BUSY_MS)) {
+    if (!got || ('all' in got && asksElse(heard)) || (hush && (busyUntil(heard, talk.now()) ?? 0) - talk.now() <= BUSY_MS)) {
       // Whom or what they name with it, they speak of.
       const isToIt = opens && (wantsIt(heard) || (opensIt(heard) && whenIn(heard, talk.now()) === undefined && talk.namesIn(heard).length === 0 && !all.some((one) => shares(heard, `${one.topic} ${one.question}`))))
       if (opens && !hush && isToIt) return talk.openOf(opens).length ? go(talk.openOf(opens).map(({ id }) => id), 'they have a minute') : opens.length && all.length ? go([all[0].id], 'they have a minute, and what Chief came for is settled: what waits first is brought') : did('they want to hear what was answered', () => talk.finish(turn, tellAnswers()))
       // "Tell Docs to wait until tomorrow" is an order of their own, and no "tomorrow" to that.
       if (hush) {
         if (talk.talking) talk.talking.isLater = true
-        const now = talk.now(), until = busyUntil(heard, now), text = whenIn(heard, now) === undefined ? (isWait(heard) ? SAID.sure : SAID.busy)[talk.tongue] : thenSaid(until, now, talk.tongue)
+        const now = talk.now(), until = busyUntil(heard, now)
+        if (until === undefined) return did('not now: Chief waits for their next break', () => talk.finish(turn, SAID.busy[talk.tongue], { ends: true, notNow: true }))
+        const text = whenIn(heard, now) === undefined ? SAID.sure[talk.tongue] : thenSaid(until, now, talk.tongue)
         return did(`not now: Chief begins none for ${Math.round((until - now) / 60_000)} minutes`, () => talk.finish(turn, text, { ends: true, busy: until }))
       }
       if (rest && isNo(heard)) return did('they do not want that put off', () => talk.finish(turn, SAID.okay[talk.tongue], asked ? { asks: asked.id } : { goesOn: true }))

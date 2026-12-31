@@ -4,7 +4,7 @@
  *
  * One small model for each person, made on their own computers: seven numbers of the moment, each with a weight, give the chance that they take it up. It begins with the weights of FIRST, and what
  * became of each time that Chief spoke up moves them, so somebody who never answers is spoken to less and less, and who does is spoken to sooner. How high that chance has to be falls while something
- * waits, to nothing after two hours: who works without a pause misses nothing for good.
+ * waits, to nothing after two hours, so who works without a pause misses nothing for good. Each time it was brought for nothing that takes twice as long, so nobody is asked of one thing all day.
  */
 
 /** What the keyboard and the mouse told (listen/desk.ts). `touched`: when either was last touched, the mouse moved too. `worked`: the last key, click, scroll or drag. `keys`, `mouse`: in how many seconds
@@ -25,7 +25,7 @@ export const SIGNS = [
   'sent',
   /** They came back within a minute, or what kept Chief still is over. */
   'back',
-  /** How often they wanted none since they took one up last, each counting half as much after every twenty minutes. */
+  /** How often they wanted none since they took one up last, each counting half as much after every twenty minutes, and half as much as that where nobody answered. */
   'refused',
 ] as const
 type Sign = typeof SIGNS[number]
@@ -39,31 +39,35 @@ const MINUTE = 60_000
 const BUSY_HALF_MS = 2 * MINUTE, PAUSE_MS = 30_000, VOICES_HALF_MS = 20_000, REFUSED_HALF_MS = 20 * MINUTE, JUST_MS = MINUTE, AWAY_MS = 3 * MINUTE
 /** A prompt is known a moment after the key that sent it. */
 const SENT_LATE_MS = 3_000
-/** The chance that something new needs, and after how long it needs none any more. */
+/** The chance that something new needs, and after how long it needs none any more: twice as long for each time that it was brought and not taken up, so that nobody is asked of one thing all day. */
 const NEEDS = 0.65, MOST_MS = 120 * MINUTE
 /** Not within this of the last thing they did, however long it has waited. */
 const STILL_MS = 5_000
 /** So far ahead a moment is looked for, if they do nothing more: then it is looked at anew. */
 const AHEAD_MS = MINUTE
-/** So many of the last times it learns from, and so many steps that takes. */
-const TIMES = 60, STEPS = 400
+/** So many of the last times it learns from, how firmly FIRST holds against them, and so many steps that takes. */
+const TIMES = 60, HOLD = 2, STEPS = 400
+/** Nobody answered: half a no. Nobody knows whether they heard it. */
+const SILENCE = 0.5
 
 const half = (ms: number, its: number): number => 2 ** (-Math.max(0, ms) / its)
 export const chance = (signs: Signs, weights: Weights): number => 1 / (1 + Math.exp(-SIGNS.reduce((sum, sign) => sum + weights[sign] * signs[sign], weights.base)))
-export const needs = (waitedMs: number): number => NEEDS * Math.max(0, 1 - Math.max(0, waitedMs) / MOST_MS) ** 2
+export const needs = (things: readonly Waiting[], at: number): number => Math.min(...things.map(({ since, tries }) => NEEDS * Math.max(0, 1 - Math.max(0, at - since) / (MOST_MS * 2 ** tries)) ** 2))
 
-export interface Time { signs: Signs; took: boolean }
+export interface Time { signs: Signs; took: boolean; /** How much it says: 1, or SILENCE. */ share: number }
 /** The weights that fit best what became of each time, held near FIRST: a few times move them a little. */
 export function fitted(times: readonly Time[]): Weights {
   const weights = { ...FIRST }, all = ['base', ...SIGNS] as const
-  const step = 1 / (1 + times.reduce((sum, { signs }) => sum + 1 + SIGNS.reduce((of, sign) => of + signs[sign] ** 2, 0), 0) / 4)
+  const step = 1 / (HOLD + times.reduce((sum, { signs, share }) => sum + share * (1 + SIGNS.reduce((of, sign) => of + signs[sign] ** 2, 0)), 0) / 4)
   for (let i = 0; i < STEPS; i++) {
-    const wrong = times.map(({ signs, took }) => chance(signs, weights) - Number(took))
-    for (const one of all) weights[one] -= step * (weights[one] - FIRST[one] + times.reduce((sum, { signs }, n) => sum + wrong[n]! * (one === 'base' ? 1 : signs[one]), 0))
+    const wrong = times.map(({ signs, took, share }) => share * (chance(signs, weights) - Number(took)))
+    for (const one of all) weights[one] -= step * (HOLD * (weights[one] - FIRST[one]) + times.reduce((sum, { signs }, n) => sum + wrong[n]! * (one === 'base' ? 1 : signs[one]), 0))
   }
   return weights
 }
 
+/** One thing that waits: since when, or since it was last brought, and how often it was brought without being taken up. */
+export interface Waiting { since: number; tries: number }
 export interface Next {
   /** When Chief may speak, if they do nothing more until then. */
   at: number
@@ -80,14 +84,14 @@ export interface Moment {
   back(): void
   /** A line of the talk says that Chief spoke up, and at what moment: `numbers`, where it has them. */
   spoke(at: number, numbers?: readonly number[]): void
-  /** They took it up, or did not. Undefined: neither, and nothing is learnt from it. */
-  ended(took?: boolean): void
+  /** What came of it: they took it up, wanted none, or nobody answered. Undefined: nothing is learnt from it. */
+  ended(how?: 'took' | 'no' | 'silence'): void
   /** The moment as it is, for that line. [didAt]: the last thing Chief saw them do. */
   numbers(didAt: number): number[]
-  /** For what waits since [since]. */
-  next(since: number, didAt: number): Next
+  /** For [things] together: the most pressing of them decides. */
+  next(things: readonly Waiting[], didAt: number): Next
   /** The moment in words, for whoever watches. */
-  told(since: number, didAt: number): string
+  told(things: readonly Waiting[], didAt: number): string
 }
 
 const WHY: Partial<Record<Sign, string>> = {
@@ -97,7 +101,7 @@ const WHY: Partial<Record<Sign, string>> = {
 
 export function openMoment(now: () => number = Date.now): Moment {
   let busy = { at: 0, keys: 0, mouse: 0 }, touched = 0, worked = 0, sentAt = 0, backAt = 0, isVoices = false, voicesTo = 0
-  let times: Time[] = [], refusals: number[] = [], open: { at: number; signs?: Signs } | undefined, learnt: Weights | undefined
+  let times: Time[] = [], refusals: Array<{ at: number; share: number }> = [], open: { at: number; signs?: Signs } | undefined, learnt: Weights | undefined
   const signsAt = (at: number, didAt: number): Signs => {
     const fades = half(at - busy.at, BUSY_HALF_MS)
     return {
@@ -106,7 +110,7 @@ export function openMoment(now: () => number = Date.now): Moment {
       voices: isVoices ? 1 : voicesTo ? half(at - voicesTo, VOICES_HALF_MS) : 0,
       sent: Number(at - sentAt < JUST_MS && worked <= sentAt + SENT_LATE_MS),
       back: Number(at - backAt < JUST_MS),
-      refused: refusals.reduce((sum, one) => sum + half(at - one, REFUSED_HALF_MS), 0),
+      refused: refusals.reduce((sum, one) => sum + one.share * half(at - one.at, REFUSED_HALF_MS), 0),
     }
   }
   const weights = (): Weights => learnt ??= fitted(times)
@@ -125,29 +129,30 @@ export function openMoment(now: () => number = Date.now): Moment {
     sent(at) { sentAt = Math.max(sentAt, at) },
     back() { backAt = now() },
     spoke(at, numbers) {
-      if (open) moment.ended(false)
+      if (open) moment.ended('silence')
       open = { at, ...(numbers && { signs: Object.fromEntries(SIGNS.map((sign, i) => [sign, numbers[i] ?? 0])) as Signs }) }
     },
-    ended(took) {
+    ended(how) {
       if (!open) return
-      if (took !== undefined) {
-        refusals = took ? [] : [...refusals, open.at].slice(-TIMES)
-        if (open.signs) { times = [...times, { signs: open.signs, took }].slice(-TIMES); learnt = undefined }
+      if (how) {
+        const took = how === 'took', share = how === 'silence' ? SILENCE : 1
+        refusals = took ? [] : [...refusals, { at: open.at, share }].slice(-TIMES)
+        if (open.signs) { times = [...times, { signs: open.signs, took, share }].slice(-TIMES); learnt = undefined }
       }
       open = undefined
     },
     numbers: (didAt) => { const its = signsAt(now(), didAt); return SIGNS.map((sign) => Math.round(its[sign] * 100) / 100) },
-    next(since, didAt) {
+    next(things, didAt) {
       const from = now(), last = Math.max(worked, didAt), its = weights()
-      const isOne = (at: number): boolean => !isVoices && at - last >= STILL_MS && chance(signsAt(at, didAt), its) >= needs(at - since)
+      const isOne = (at: number): boolean => !isVoices && at - last >= STILL_MS && chance(signsAt(at, didAt), its) >= needs(things, at)
       let at = from
       while (at < from + AHEAD_MS && !isOne(at)) at += 1_000
       const signs = signsAt(from, didAt), worst = (Object.keys(WHY) as Sign[]).reduce((a, b) => (its[b] * signs[b] < its[a] * signs[a] ? b : a))
       return { at, why: its[worst] * signs[worst] < -0.3 ? WHY[worst]! : 'it waits for a break in what they do' }
     },
-    told(since, didAt) {
+    told(things, didAt) {
       const at = now(), signs = signsAt(at, didAt)
-      return `the moment: ${chance(signs, weights()).toFixed(2)}, and ${needs(at - since).toFixed(2)} were enough · ${SIGNS.filter((sign) => signs[sign] >= 0.05).map((sign) => `${sign} ${signs[sign].toFixed(2)}`).join(', ')}`
+      return `the moment: ${chance(signs, weights()).toFixed(2)}, and ${needs(things, at).toFixed(2)} were enough · ${SIGNS.filter((sign) => signs[sign] >= 0.05).map((sign) => `${sign} ${signs[sign].toFixed(2)}`).join(', ')}`
     },
   }
   return moment
