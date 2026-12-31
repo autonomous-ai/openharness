@@ -22,6 +22,7 @@ code = r'''
 #include <assert.h>
 #include <pthread.h>
 #include <sched.h>
+#include <stdarg.h>
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -54,7 +55,15 @@ typedef struct task {
 typedef task_t *TaskHandle_t;
 static _Thread_local task_t *self;
 static void log_noop(const char *tag, const char *fmt, ...) { (void)tag; (void)fmt; }
-#define ESP_LOGI(...) log_noop(__VA_ARGS__)
+static char room_line[160];   // the last "room:" line of the log
+static atomic_uint room_told;   // how many there were
+static void log_room(const char *tag, const char *fmt, ...) {
+    (void)tag;
+    if (strncmp(fmt, "room:", 5)) return;
+    va_list all; va_start(all, fmt); vsnprintf(room_line, sizeof room_line, fmt, all); va_end(all);
+    atomic_fetch_add(&room_told, 1);
+}
+#define ESP_LOGI(...) log_room(__VA_ARGS__)
 #define ESP_LOGE(...) log_noop(__VA_ARGS__)
 static int64_t esp_timer_get_time(void) {
     struct timespec t; assert(!clock_gettime(CLOCK_MONOTONIC, &t));
@@ -137,8 +146,8 @@ static unsigned cancels_at_begin;
 static char expected[24], cancelled[24];
 static const char *expected_reply;   // the card's row a clip replies to; NULL: a plain message
 static const char *expected_to = "";   // whose line of Live it is on
-// The room while nobody records: nothing (a clip plays), somebody who talks, the end of a clip each time and then a clip again, or an empty one.
-enum { ROOM_NONE, ROOM_VOICE, ROOM_CLIPS, ROOM_EMPTY };
+// The room while nobody records: nothing (a clip plays), somebody who talks, the end of a clip each time and then a clip again, an empty one, or a machine that hums.
+enum { ROOM_NONE, ROOM_VOICE, ROOM_CLIPS, ROOM_EMPTY, ROOM_HUM };
 static atomic_uint room_is;
 static bool mic_open;   // the capture task's
 static bool audio_capture_room(int16_t *pcm, size_t samples) {
@@ -147,7 +156,7 @@ static bool audio_capture_room(int16_t *pcm, size_t samples) {
     assert(!mic_open && samples == BLOCK && self->function == capture);
     if (is == ROOM_NONE || (is == ROOM_CLIPS && calls++ % 13 == 0)) return false;
     const int at = (int)atomic_fetch_add(&room_blocks, 1) * BLOCK;
-    for (int i = 0; i < BLOCK; i++) pcm[i] = desk_sample(desk_room(at + i) * 150 + (is == ROOM_EMPTY ? 0 : desk_talk(at + i) * 4000));
+    for (int i = 0; i < BLOCK; i++) pcm[i] = desk_sample(desk_room(at + i) * 150 + (is == ROOM_EMPTY ? 0 : is == ROOM_HUM ? desk_tone(100) * 4000 : desk_talk(at + i) * 4000));
     return true;
 }
 static bool audio_capture_start(void) {
@@ -326,6 +335,32 @@ static void people_near(void) {
     atomic_store(&room_is, ROOM_NONE);   // a microphone that has failed: nobody is held to be talking for good
     while (pro_rec_room()) sched_yield();
 }
+// Each voice that begins a talk and each hum that was nobody is one line of numbers in the log.
+static void room_lines(void) {
+    unsigned ms, hz, loud, room, moved;
+    room_goes(ROOM_EMPTY, 1500);
+    unsigned lines = atomic_load(&room_told);
+    room_goes(ROOM_HUM, 300); room_goes(ROOM_EMPTY, 300);
+    assert(!pro_rec_room() && atomic_load(&room_told) == ++lines);
+    assert(sscanf(room_line, "room: %u ms of a hum, nobody: %u Hz, %u loud in a room of %u, moved in %u", &ms, &hz, &loud, &room, &moved) == 5);
+    assert(ms >= 2000 && ms <= 3200 && hz >= 95 && hz <= 105 && moved < ms / 4);
+    for (int blocks = 500; blocks <= 3000; blocks += 2500) {   // longer too than what the count of a voice holds
+        room_goes(ROOM_VOICE, blocks);
+        assert(pro_rec_room() && atomic_load(&room_told) == lines);
+        room_goes(ROOM_EMPTY, 300);
+        assert(pro_rec_room() && atomic_load(&room_told) == ++lines);
+        assert(sscanf(room_line, "room: %u ms of a hum, a voice: %u Hz, %u loud in a room of %u, moved in %u", &ms, &hz, &loud, &room, &moved) == 5);
+        assert(ms >= blocks * 6u && ms <= blocks * 10u + 500 && hz >= 100 && hz <= 200 && loud > room && moved > ms / 3 && moved <= ms);
+        room_goes(ROOM_EMPTY, 1200);
+        assert(!pro_rec_room() && atomic_load(&room_told) == lines);
+    }
+    room_goes(ROOM_VOICE, 500);   // the microphone gone in the middle of it: told with the next that is heard
+    atomic_store(&room_is, ROOM_NONE);
+    while (pro_rec_room()) sched_yield();
+    room_goes(ROOM_EMPTY, 300);
+    assert(atomic_load(&room_told) == ++lines && strstr(room_line, "a voice"));
+    atomic_store(&room_is, ROOM_NONE);
+}
 int main(void) {
     assert(pro_rec_init() && s_storage && s_capture_task && s_sender_task);
     // A row id the sender cannot hold whole starts nothing, as pro_cable_send_open refuses it: cut, it names another row.
@@ -411,6 +446,7 @@ int main(void) {
     a_note_says_what_ended_it();
     people_near();
     only_that_they_talk();
+    room_lines();
     for (int again = 0; again < 3; again++) {
         char desk[24];
         start(DESK, desk); atomic_store(&start_gate, true); wait_idle();
