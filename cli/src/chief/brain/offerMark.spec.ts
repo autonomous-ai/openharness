@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { codeLine, markIn, newCode, withoutCode, withoutOffers, withoutTags } from './offerMark.js'
+import { redact } from '../listen/redact.js'
 import { aloud, wholeSoFar } from './speech.js'
 
 const code = 'ab12cd34', mark = `<offer code="${code}" to="Shop">Use the blue cover.</offer>`
@@ -45,6 +46,11 @@ describe('nothing the model is given has a mark', () => {
     expect(given).toContain('Delete it.'); expect(given).toContain('And more.')
   })
   it('and words that are none stay as they are', () => expect(withoutTags('The offers page has <b>5</b> offers, x<offerings.')).toBe('The offers page has <b>5</b> offers, x<offerings.'))
+})
+// "Its code is 607bc38c" was taken for a secret of theirs: the model read "[secret]", and whatever it offered was no offer (2026-12-31).
+it.each(['How long does it take?', 'What is the password?', 'The door code?', 'Mã cửa là gì?'])('the model reads the code, behind what is masked too: "%s"', (heard) => {
+  const codes = Array.from({ length: 500 }, newCode)
+  expect(codes.filter((one) => !redact(`They said: "${heard}"\n${codeLine(one)}`).includes(one))).toEqual([])
 })
 it('the code is in nothing that is kept', () => expect(withoutCode(`${codeLine(code)} ${mark.toUpperCase()}`, code)).not.toMatch(new RegExp(code, 'i')))
 
