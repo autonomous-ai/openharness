@@ -282,7 +282,9 @@ said; one more puts it to rest.
   with a voice in it (the Pro listens for its hum, as a desk's noise is as loud): for noise the microphone stays open. A full
   office is never quiet: from the first word made out the pause is theirs, as the Pro knows by then how loud their voice is,
   and what is not half as loud is somebody else. The words end it too, where somebody beside them is as loud
-  (`chief.heard`), and none for 4 s after one is an end, should their stream hang.
+  (`chief.heard`), and none for 4 s after one is an end, should their stream hang. There Chief thinks
+  about what they said from the first second without a word, as it does at a pause elsewhere, and whose the words
+  behind it are is asked then too: it is over as soon as in a quiet room, but for a word begun before that, of which it is asked first.
 - How long they are waited for as they stop, their words tell, and no clock. As they pause the model that holds the talk is asked whether they are through, and for as long as it
   says no it is asked again at 1.5, 3, 5, 8 and 12 s of silence, each time told how long (`brain/pause.ts`, `through.ts`, measured by `brain/testing/throughScore.ts`). It is told what Chief said last, and the question that still waits for their answer with
   its options where Chief has gone on to something else since: "The other one." is all of it then, and had read as the half of something for 12 s. Who
@@ -291,6 +293,8 @@ said; one more puts it to rest.
   where it is the first behind a tap and answers no question of his (`toldAt`, `brain/talk/early.ts`): both came only behind the five seconds, 1 to 2 s more. What is whole and wants something is over 1.95 s after their last sound, and later the more they have said: 35 ms for each word beyond the
   sixth, so 2.44 s behind 20 words and 3.4 s behind 48 and more. A plain yes, no or option to Chief's question is over after 1.05 s, and a tap ends it at once. Of 420 places in long
   dictations where somebody went on behind a whole sentence this lets go at 38 % within 1.5 s, where it was 74 % before (2026-12-31).
+  A sound in the room that begins within that time, or before Chief has what comes next, may be their voice: it is over once the recognizer has shown that no word came of it, 3.7 s after their last word at the
+  longest in a room that is hardly ever quiet. What sounds only behind their time begins nothing anew: each sound had, and a whole order had waited for 10 s (2026-12-31).
 - And the microphone stays open until Chief has what comes next, for 3 s at most, or for that longer breath: his first sentence, a tool he calls, or code that has the answer (`ready`). What code will say itself, as how long they have, who moved a deadline, what an agent was told, or that the one that asks is not told yet, is known at the pause (`likely`, `brain/talk/byCode.ts`): no model is waited for, and its voice is made then. He thinks from the
   pause on, about orders too; nothing is sent or done before it is known that this was all, and a word more drops it: all of it is one turn. What else the answer needs is asked
   there as well: whether a question answers what stands before them, and the model wherever code finds that it has no answer of its own ("What did I decide about the sign?"
