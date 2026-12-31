@@ -294,12 +294,12 @@ describe('an agent takes two or three seconds to take their word', () => {
     expect(last()).toMatch(/^(?:I'm passing that on|They'll have it in a second|I'll get that to them)\. .*\?$/)
     expect(last()).not.toMatch(/Sent|is there|have your/)
   })
-  it('and after four seconds, that it is still on its way', async () => {
+  it('and nothing more while it goes: one line then, and one when it is there', async () => {
     const [d] = await there('Beta'); talk.line({ touch: 'next', decision: d!.id }); await pass(50)
-    talk.line({ heard: { id: 'theirs', text: 'yes, do it' } }); await pass(4_500)
-    expect(devices.pieces.at(-1)).toMatchObject({ text: 'Your message is on its way.', more: true })
+    talk.line({ heard: { id: 'theirs', text: 'yes, do it' } }); await pass(20_000)
+    expect(devices.pieces.at(-1)).toMatchObject({ text: expect.stringMatching(HEARD), more: true })
     took(true); await pass(50)
-    expect(last()).toMatch(/^(?:I'm passing that on|They'll have it in a second|I'll get that to them)\. Your message is on its way\. (?:Sent to [^!]+!|Done, it is with [^.]+\.|It is with [^.]+ now\.|[^.?!]+, sent to [^.]+\.)$/)
+    expect(last()).toMatch(/^(?:I'm passing that on|They'll have it in a second|I'll get that to them)\. (?:Sent to [^!]+!|Done, it is with [^.]+\.|It is with [^.]+ now\.|[^.?!]+, sent to [^.]+\.)$/)
   })
   it('and no second "okay" comes after the first', async () => {
     const [d] = await there('Beta'); talk.line({ touch: 'next', decision: d!.id }); await pass(50)
@@ -2489,11 +2489,12 @@ describe('Chief begins', () => {
     expect(await say('Chief?')).toBe(phone.spoken)
   })
 
-  it('and an order of their own is done first, with the decision after it in the same clip, and a question of theirs answered by itself', async () => {
+  it('and an order of their own is done first, or a question of theirs answered, by itself: the decision comes as they take note of it', async () => {
     const phone = waits('Phone prices')
     await pass(20_100)
-    expect(await say('tell Docs to wait until tomorrow')).toMatch(new RegExp(`Docs.* ${phone.spoken.replace(/[.?]/g, '\\$&')}$`))
+    expect(await say('tell Docs to wait until tomorrow')).toMatch(WENT)
     expect(devices.sends).toHaveLength(1)
+    expect(await say('Okay.')).toContain(phone.spoken)
     expect(await say('yes')).toMatch(WENT)
     expect(devices.sends).toHaveLength(2)
     talk.line({ over: 'silence' })
@@ -2510,7 +2511,8 @@ describe('Chief begins', () => {
     const shop = waits('Shop colours')
     await pass(20_100)
     expect(await say('tell Mail to scrap the whole project')).toMatch(/Mail.*\?$/)
-    expect(await say('yes')).toMatch(new RegExp(`Mail.* ${shop.spoken.replace(/[.?]/g, '\\$&')}$`))
+    expect(await say('yes')).toMatch(/Mail[^?]*$/)
+    expect(await say('Thanks.')).toContain(shop.spoken)
   })
 
   it('and "not now" before something of their own puts off what it came for: that alone is answered, and Chief begins none for an hour', async () => {

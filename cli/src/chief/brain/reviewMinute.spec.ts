@@ -69,11 +69,13 @@ const minute = async (): Promise<Decision[]> => {
   return all
 }
 const sentTo = (): string[] => devices.sends.map((one) => `${reader.agent(one.agentId)!.name}: ${one.text.split('\n')[0]}`)
-it.each<[string, string]>([['tell Shop to stop until tomorrow', 'Shop'], ['tell Docs to stop until tomorrow', 'Docs']])('M1 an order of their own goes, and what Chief came for comes after it: "%s"', async (words, name) => {
+it.each<[string, string]>([['tell Shop to stop until tomorrow', 'Shop'], ['tell Docs to stop until tomorrow', 'Docs']])('M1 an order of their own goes, and what Chief came for comes as they take note of that: "%s"', async (words, name) => {
   const [first] = await minute()
   const text = await say(words)
   expect(sentTo().map((one) => one.split(':')[0])).toEqual([name])
-  expect(text).toContain(first.spoken)
+  expect(text).not.toContain(first.spoken)
+  expect(await say('okay')).toContain(first.spoken)
+  expect(sentTo()).toHaveLength(1)
 })
 it.each(['put them up tonight', 'yes, put them up', 'keep the old ones', 'a wide one', 'the first one', 'the second one', 'the button, a wide one'])('M2 an answer to what was not put to them yet is not lost: it goes to its own question, or that is put to them: "%s"', async (words) => {
   await minute()

@@ -62,7 +62,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
   }
   /** Whether their words went all the same, by code. What is on its way is waited for. */
   const wasSent = async (it: ChiefWorld): Promise<boolean> => {
-    await until('what became of it', () => it.pro.greens > 0 || (!it.pro.speaking && !/on its way/i.test(it.pro.heard.at(-1)?.text ?? '')) || null, 60_000, 50)
+    await until('what became of it', () => it.pro.greens > 0 || (!it.pro.speaking && !/(?:on its way|passing that on|have it in a second|get that to them)\.$/i.test(it.pro.heard.at(-1)?.text ?? '')) || null, 60_000, 50)
     // It may be on its way with nothing said of it yet.
     if (!it.pro.greens) await new Promise((done) => setTimeout(done, 4_000))
     return it.pro.greens > 0
