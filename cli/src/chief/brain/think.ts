@@ -775,7 +775,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
   /** What [l]'s agent wrote since the looks read it: whether its question is over by that. "Buy paint?" opened 17 seconds after "never mind" (2026-12-31). */
   const tookBack = async (l: Looked, it: Seen, signal: AbortSignal): Promise<string | undefined> => {
     const read = l.upTo ?? l.about, choice = would(l)[0]
-    if (l.why === 'circle' || !read || !choice) return undefined
+    if (!read || !choice) return undefined
     const since = (await writtenSince(reader, l.agent.id, read.n, true)).filter((m) => m.from !== 'tool' && m.from !== 'harness').slice(0, PART)
     if (!since.length) return undefined
     const plain = settledItself(choice.options, since)
@@ -833,7 +833,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     clearTimeout(late)
     if (l.over || signal.aborted) return
     l.over = true
-    const it: Seen = { agent, name: nameOf(agent), message: l.message, answers: [...l.answers], numbers: [...l.numbers], again: l.why === 'again', circles: l.why === 'circle', brought: l.why === 'again' || l.why === 'circle' ? l.why : ask.by, upTo: l.upTo, known: l.known, theirs: l.theirs, tongue: l.tongue }
+    const it: Seen = { agent, name: nameOf(agent), message: l.message, answers: [...l.answers], numbers: [...l.numbers], again: l.why === 'again', brought: l.why === 'again' ? l.why : ask.by, upTo: l.upTo, known: l.known, theirs: l.theirs, tongue: l.tongue }
     const done = would(l).filter((a) => a.need === 'forbidden' && a.did)
     if (done.length >= AGREE) {
       const a = done[0]!
