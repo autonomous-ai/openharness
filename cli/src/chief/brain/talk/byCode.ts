@@ -55,6 +55,7 @@ import { loudness, setLoudness, type Loudness } from '../volume.js'
 import { drops, hasTime, holdsBack, passedOn, proposes } from '../words.js'
 import { asksLater, beforeDeadline, laterAt, putsOff, reminderClock, remindsOf, thenSaid, timeIn } from '../when.js'
 import { whoseWork } from '../whose.js'
+import { isOfAnswer } from './byList.js'
 import { BACK_LETTERS, STILL_MS, TABLE_MS, type Talking, type Answering, putsOwn } from './talking.js'
 import { repeatsDrop, soundsGone, yesToDrop } from '../gone.js'
 import { namesAnother, type Said, type Standing } from './answer.js'
@@ -1926,7 +1927,7 @@ export function openByCode(talk: Talking): ByCode {
       turn.code.push(...its.code)
       return did(`they ask what there was ${stretch.said}`, () => talk.finish(turn, its.text, { asks: asked?.id }))
     }
-    if (asksElse(heard)) {
+    if (asksElse(heard) && !isOfAnswer(turn, talk.queue)) {
       const others = talk.waits().filter(({ id }) => id !== asked?.id)
       if (others.length > 1) return did('they ask what else waits: by topic', () => talk.finish(turn, moreWaits(others, talk.tongue), { picks: others.map(({ id }) => id), asks: asked?.id }))
       if (!others.length) return asked ? did('they ask what else waits: only what is before them', () => talk.finish(turn, onlyThisSaid(questionsIn(asked.spoken) || asked.spoken, talk.tongue), { asks: asked.id })) : did('they ask what else waits: nothing', () => talk.finish(turn, nothingSaid(talk.behind(), talk.tongue)))

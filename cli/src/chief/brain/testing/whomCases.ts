@@ -21,6 +21,19 @@ export interface WhomCase {
 }
 
 export const WHOM_CASES: WhomCase[] = [
+  // At home, in a talk that goes on: no work, and for Chief all the same. Until 2026-12-31 the ears had 37 of 66 such for the room; now 7 where nobody else was heard (`--alone`), and none of the others' for Chief.
+  {
+    heard: 'How is Garden doing?', said: 'Garden is on the last bed. Two sacks of soil are left.', ago: 6,
+    theirs: [
+      'Any ideas for dinner tonight?', 'What should I cook tonight?', 'Has it said anything yet?', 'What do you feel like eating tonight?', 'I like the idea of something warm for tonight.', 'Do you think it will rain later?', 'Something simple, maybe soup.',
+      'What would you give my sister for her birthday?', 'What film should I watch?', 'Any idea what I could bake on Sunday?', 'What would you have for lunch?', 'Is it cold outside today?', 'Maybe just bread and cheese then.', 'How do I get a wine stain out?', 'Tell me something nice.',
+    ],
+    others: [
+      'Did you eat already?', 'Can you pass me the salt?', 'He never came home that night.', 'Mum, dinner is on the table.', 'Are we still going for lunch at one?', 'Take your shoes off before you come in.', 'Have you fed the cat?', 'Could you hold the door for me?', 'Dad, the taxi is here.',
+      'Shall we take the bus or walk?', 'Put your coat on, it is cold out.', 'No, the doctor is on Thursday, not Friday.', 'You left your keys on my desk again.', 'We had pasta there last summer, remember?',
+    ],
+    chiefs: [],
+  },
   {
     heard: 'anything new', said: 'The beta is ready. Open it to everyone tonight?', ago: 6,
     theirs: [

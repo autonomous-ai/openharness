@@ -2377,7 +2377,7 @@ describe('Chief begins', () => {
     expect(await say('Chief?')).toBe(phone.spoken)
   })
 
-  it('and something of their own is done first, with the decision after it in the same clip', async () => {
+  it('and an order of their own is done first, with the decision after it in the same clip, and a question of theirs answered by itself', async () => {
     const phone = waits('Phone prices')
     await pass(20_100)
     expect(await say('tell Docs to wait until tomorrow')).toMatch(new RegExp(`Docs.* ${phone.spoken.replace(/[.?]/g, '\\$&')}$`))
@@ -2390,7 +2390,9 @@ describe('Chief begins', () => {
     const button = waits('Button edges')
     await pass(20_100)
     mind = () => '<say>[happy] The page is live since ten.</say>'
-    expect(await say('how is the page of Site')).toBe(`The page is live since ten. Docs asks: ${button.spoken}`)
+    // Not on the end of an answer: they may go on with it. It comes as they take note of it.
+    expect(await say('how is the page of Site')).toBe('The page is live since ten.')
+    expect(await say('Okay.')).toContain(button.spoken)
     talk.line({ over: 'silence' })
     await pass(15 * 60_000)
     const shop = waits('Shop colours')

@@ -264,7 +264,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   let newest: { turn: Answering; before: Talking['before']; table: Talking['table']; isHeard?: true } | undefined
   /** [goesOn]: at another Pro, or here once the cable is back. After any other end nothing it asked is before them any more. */
   const talkEnds = (how: 'silence' | 'touch' | 'goodbye' | 'lost' | 'elsewhere', code: string[] = []): void => {
-    const goesOn = how === 'lost' || how === 'elsewhere', isTaken = how === 'lost' && isMicTaken
+    const goesOn = how === 'lost' || how === 'elsewhere', isTaken = how === 'lost' && isMicTaken, cameFor = talk.before?.cameFor ?? []
     newest = undefined
     unwatchMic?.()
     unwatchMic = undefined
@@ -283,6 +283,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     }
     if (talk.talking) talk.write({ id: talk.talking.step, ended: talk.talking.isLater && how === 'goodbye' ? 'later' : how === 'elsewhere' ? 'lost' : how, ms: talk.now() - talk.talking.at, ...(code.length && { code }) })
     if (talk.talking) lastTalk = { from: talk.talking.at, at: talk.now() }
+    // They talked of something else until they were silent, and never heard what Chief had come for: it does not rest as what they heard does.
+    if (how === 'silence') for (const id of cameFor) { const was = talk.begun.raised.get(id); if (was) talk.begun.raised.set(id, { ...was, due: talk.now() }) }
     talk.talking = undefined
     talk.garbled = { in: '', times: 0 }
     // What it says by itself after that is in the language they mostly talk to it in, whatever the last words were in.
@@ -548,8 +550,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   /** The first they say after a touch that was to talk, and not to stop Chief. */
   const isWoken = (turn: Answering): boolean => turn.isAfterTouch === true && !turn.isAfterStop
   talk.whomOf = (turn) => {
-    const others = room.said().filter((one) => !isSame(turn.heard, one) && !isWordForWord(turn.heard, one))
-    return turn.whom ??= talk.whom({ heard: turn.whole ?? turn.heard, ...saidBefore(), ...(others.length && { room: others }), agents: calledOf(talk.reader.agents()), ...(isWoken(turn) && { isTouched: true as const }), ...(room.isOfMany() && { isMany: true as const }) }, turn.signal)
+    const others = room.said().filter((one) => !isSame(turn.heard, one) && !isWordForWord(turn.heard, one)), isAlone = !others.length && !room.isOfMany() && !room.hasOthers()
+    return turn.whom ??= talk.whom({ heard: turn.whole ?? turn.heard, ...saidBefore(), ...(others.length && { room: others }), agents: calledOf(talk.reader.agents()), ...(isWoken(turn) && { isTouched: true as const }), ...(isAlone && { isAlone }), ...(room.isOfMany() && { isMany: true as const }) }, turn.signal)
   }
   talk.oddsOf = (turn) => turn.odds ??= talk.whomOf(turn)
   const pause = openPause(talk.through, talk.devices, talk.aside, (id) => talk.toldAt(id))
@@ -769,6 +771,14 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       return true
     }
     const { seen, near, lean } = weights, sure = sureOf(odds, weights)
+    // Its name is for nobody else, but where another Chief stands. What that would send is asked first.
+    if (sure < 0 && callsChief(turn.heard, turn.whole) && !room.hasChief()) {
+      turn.code.push('they call Chief by its name: it is for Chief, whatever the model says')
+      turn.forRoom = turn.isDoubt = turn.isCall = turn.mayBeCall = undefined
+      turn.isMine = true
+      doubtsWhose(true)
+      return true
+    }
     // They say again what had got silence, and it is theirs: so it was the first time.
     if (sure >= 0 && wasPassed) room.forget()
     room.heard(odds + voice)
