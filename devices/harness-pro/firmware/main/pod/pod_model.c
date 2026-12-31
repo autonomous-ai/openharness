@@ -3,7 +3,6 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "pod/pod_mem.h"   // EXT_RAM_BSS_ATTR: the scratch below lives in PSRAM, not internal RAM
 
 
 // ── strings ──────────────────────────────────────────────────────────────────────────────────────────
@@ -533,10 +532,10 @@ void pod_model_swarms(pod_model_t *m, const cable_swarm_t *items, const char *co
 void pod_model_swarms_meta(pod_model_t *m, const cable_swarm_t *items, const char *const *agent_ids[],
                            const uint8_t agent_id_counts[], int n, const char *selected,
                            const cable_tile_t *tiles, int tile_count, const pod_member_meta_t (*meta)[POD_PANES_MAX]) {
-    // ~9.7 KB: far over the cable_link task's 12 KB stack, so it is file-static. Every model feed is single-writer
-    // (the cable task, under pro_app_lock), so one scratch is never used by two callers at once.
-    static EXT_RAM_BSS_ATTR pod_tab_t nt[POD_TABS_MAX];
-    memset(nt, 0, sizeof nt);
+    // ~9.7 KB: too much for the cable_link task's 12 KB stack. Every model feed is single-writer (the cable task, under
+    // pro_app_lock), so one scratch is never used by two callers at once.
+    pod_tab_t *const nt = m->next_tabs;
+    memset(nt, 0, sizeof m->next_tabs);
     if (n < 0 || !items) n = 0;
     if (n > POD_TABS_MAX) n = POD_TABS_MAX;
     m->swarm_n = (uint8_t)n;   // listed, not shown: a window whose tabs hold no agent is still open
@@ -603,8 +602,8 @@ void pod_model_swarms_meta(pod_model_t *m, const cable_swarm_t *items, const cha
 
     // The window's tab hidden here: selected points past the list, so no tab is marked current.
     uint8_t nsel = (uint8_t)(nsel_out >= 0 ? nsel_out : out);
-    if (out != m->tab_count || nsel != m->selected || memcmp(nt, m->tabs, sizeof nt)) {
-        memcpy(m->tabs, nt, sizeof nt);
+    if (out != m->tab_count || nsel != m->selected || memcmp(nt, m->tabs, sizeof m->tabs)) {
+        memcpy(m->tabs, nt, sizeof m->tabs);
         m->tab_count = (uint8_t)out;
         m->selected = nsel;
         m->revision++;
@@ -1192,9 +1191,9 @@ bool pod_has_news(const pod_model_t *m, const char *id)
 
 void pod_model_news(pod_model_t *m, const char *const ids[], int n)
 {
-    static EXT_RAM_BSS_ATTR char was[POD_NEWS_MAX][ID_MAX];   // under the app's lock, as the model is
+    char (*const was)[ID_MAX] = m->last_news;
     const int had = m->news_count;
-    memcpy(was, m->news, sizeof was);
+    memcpy(was, m->news, sizeof m->last_news);
     int count = 0;
     for (int old = 0; old < 2; old++) {   // those that were none before, then the others in their order
         for (int i = 0; i < (old ? had : n); i++) {

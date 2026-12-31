@@ -183,20 +183,25 @@ static void play_scene(ctx_t *c, const ht_pet_scene_t *e, unsigned level, unsign
 // centres and fits this, not the box. Found by playing the scene over a few seconds, once per scene.
 typedef struct { int x0, y0, x1, y1; } extent_t;
 static unsigned s_scans;
+// A whole scene (tens of KB): in PSRAM, not internal RAM. The render task is the only caller.
+#ifdef PRO_APP_ROOM   // it is in the memory of Chief's face, as pro_app.c's tables are
+static ht_scene_t *s_scratch;
+void pod_pet_scan_into(ht_scene_t *scratch) { s_scratch = scratch; }
+#else
+static EXT_RAM_BSS_ATTR ht_scene_t s_scratch[1];
+#endif
 unsigned pod_pet_extent_scans(void) { return s_scans; }
 static extent_t scene_extent(const ht_pet_scene_t *e, unsigned level)
 {
     s_scans++;
-    // A whole scene (tens of KB): in PSRAM, not internal RAM. The render task is the only caller.
-    static EXT_RAM_BSS_ATTR ht_scene_t scratch;
     extent_t u = {0x7fff, 0x7fff, -0x7fff, -0x7fff};
     for (unsigned n = 0; n < 24 + 128; n++) {
         uint32_t clock_ms = n < 24 ? n * e->step_ms : (n - 24) * 41u;
-        ctx_t c = {&scratch, -4000, -4000, 8000, 0, 0, 16, 16, 0xffffff, false, false, false};
-        scratch.count = 0;
+        ctx_t c = {s_scratch, -4000, -4000, 8000, 0, 0, 16, 16, 0xffffff, false, false, false};
+        s_scratch->count = 0;
         play_scene(&c, e, level, scene_clock_step(e, clock_ms, false), clock_ms);
-        for (int i = 0; i < scratch.count; i++) {
-            const ht_run_t *r = &scratch.runs[i];
+        for (int i = 0; i < s_scratch->count; i++) {
+            const ht_run_t *r = &s_scratch->runs[i];
             if (r->w <= 0 || r->pro_height <= 0) continue;
             u.x0 = imin(u.x0, r->x); u.y0 = imin(u.y0, r->y);
             u.x1 = imax(u.x1, r->x + r->w); u.y1 = imax(u.y1, r->y + r->pro_height);

@@ -210,6 +210,9 @@ typedef struct {
     ht_need_texts_t texts;
     bool needs_on, texts_on;
     uint8_t needs_lines;                 // the page's lines as the card view last laid it out, for the glue's clamp
+    // Scratch of one call of a feed, too large for the reader's stack: the tabs of pod_model_swarms_meta, the news before of pod_model_news.
+    pod_tab_t next_tabs[POD_TABS_MAX];
+    char last_news[POD_NEWS_MAX][ID_MAX];
 } pod_model_t;
 
 // Copy src into dst[cap], cut on a UTF-8 codepoint boundary (always valid, always NUL-terminated); src may be dst.
