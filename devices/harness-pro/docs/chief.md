@@ -114,6 +114,7 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    not seen anything about it, or that it has no answer. They are asked to say it once more only where they asked nothing and a
    question stands before them; a yes alone to that hears once that it takes the whole of it (`SAID.whole`), and "Okay." is about to say
    it. What is for the room gets silence.
+   An order behind a word to somebody who wants them just now ("Greta, one second. Tell Pixel to make the button round.") is read without that word (`orderBehind` in `brain/room.ts`).
    One word right behind Chief's last, not much softer than theirs are, is theirs whatever the judge makes of it, with others about too: "Why?" is
    made out as "Wow." or "Mom.". They are asked for it once more, once, and nothing goes by it. An answer ends there: a question they
    heard within the last ten minutes is not read whole again behind it, by the model or by code, and stands before them all the same.

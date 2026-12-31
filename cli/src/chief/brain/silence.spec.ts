@@ -19,7 +19,7 @@ beforeEach(async () => {
   decisions = await openDecisions({ book, reader: its, model: 'm', log: () => {} })
   talk = openTalk({
     book, reader: its, decisions, notes, delivery: openDelivery({ reader: its, decisions, devices }), devices, session: { ask: async () => ({ text: gives, tokens: 1 }), close: async () => {} }, log: () => {},
-    whom: async (asked) => { told.push(asked.isAlone === true); return odds }, orders: async () => isOrder, through: async () => (through === undefined ? undefined : { through, telling: 0 }), claims: async ({ sentences }) => sentences.filter((one) => isSo || one.startsWith('Nobody has said how many')), trace: (step) => { steps.push(...step.code ?? []); return step.id ?? `t${++hears}` },
+    whom: async (asked) => { told.push(asked.isAlone === true); return asked.heard.includes('Greta') ? -5 : odds }, orders: async () => isOrder, through: async () => (through === undefined ? undefined : { through, telling: 0 }), claims: async ({ sentences }) => sentences.filter((one) => isSo || one.startsWith('Nobody has said how many')), trace: (step) => { steps.push(...step.code ?? []); return step.id ?? `t${++hears}` },
   })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false })
@@ -275,5 +275,21 @@ describe('an answer ends there', () => {
     await heardIt(); talk.line({ over: 'end' }); await pass(20 * 60_000); talk.line({ touch: 'talk' }); await pass(100)
     gives = '<say>[calm] The wide view for the poster shows more plants.</say>'
     expect(await say("What's good about Bakery's wide view for the poster?")).toContain('Which one for the poster?')
+  })
+})
+
+// "Greta, one second. Tell Pixel to make the button round.": the order was dropped with the word to Greta (2026-12-31).
+describe('an order behind a word to somebody else', () => {
+  it.each(['Greta, one second. Tell Garden to water the roses.', 'Hang on, Greta. Tell Garden to water the roses.', 'Greta, chờ chút. Bảo Garden tưới hoa hồng đi.', "Sorry Greta, just a moment. Ask Garden to water the roses."])('is for Chief, without that word: "%s"', async (words) => {
+    talk.line({ touch: 'talk' }); await pass(100); odds = 4; isOrder = true; gives = '<say></say>'
+    const said = await say(words)
+    // The stand-in calls no tool: they hear what did not go.
+    expect(said).toMatch(/Garden to water the roses"|Bảo Garden tưới hoa hồng đi"/)
+    expect(said).not.toMatch(/Greta|second|moment|chờ/)
+  })
+  it.each(['Greta, one second. Tell Garden it is raining, will you, when you go out.', 'Greta, one second. The roses need water.', 'Greta, tell Peter to water the roses.'])('and what is all for them is let be: "%s"', async (words) => {
+    talk.line({ touch: 'talk' }); await pass(100); odds = 4; isOrder = false; gives = '<say></say>'
+    await say(words)
+    expect(devices.sends).toEqual([])
   })
 })

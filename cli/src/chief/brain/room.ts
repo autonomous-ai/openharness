@@ -10,7 +10,7 @@ import type { ChiefAgent, Decision } from '../types.js'
 import { saysThere, afterYes, asksBackground, asksBeside, asksDecided, asksOptions, asksPicture, asksStatus, asksView, content, doubts, hadEnough, isBare, isOrder, isForChief, isGlad, isHum, isNoise, isQuestion, isYesOrNo, leavesIt, onlyAnswers, plain, readsAsAnswer, saysBye, saysThanks, shares, shortOf, understood, wantsMore } from './heard.js'
 import { EXACT, mentioned, NAMED, SURE } from './names.js'
 import { pick, type Waits } from './picking.js'
-import { OF_ITSELF_SAID } from './opening.js'
+import { isWait, OF_ITSELF_SAID } from './opening.js'
 import { whomTold } from './other.js'
 import { ORDERS, sentences } from './speech.js'
 
@@ -112,6 +112,15 @@ export function orderBeside(heard: string, agents: ChiefAgent[]): string | undef
     if (!called && !ORDERS.test(rest) && !/^(?:come|pass|bring|get|grab|look|listen|đi|đưa|cầm|lấy|ra|về|mở|đóng)(?= |$)/u.test(rest)) continue
     const own = said.slice(0, match.index).trimEnd()
     if (isTold(own)) return own
+  }
+  return undefined
+}
+/** An order behind a word to somebody who wants them just now: "Greta, one second. Tell Pixel to make the button round." The order alone. All of it was dropped with that word (2026-12-31). */
+export function orderBehind(heard: string, agents: ChiefAgent[]): string | undefined {
+  const said = heard.normalize('NFC').trim()
+  for (const { index, 0: mark } of said.matchAll(/[,.!?;…]+\s+/gu)) {
+    const word = said.slice(0, index), rest = said.slice(index + mark.length), name = [...word.matchAll(/\p{Lu}\p{Ll}+/gu)].map(([one]) => one).find((one) => personNamed(one, agents) && isWait(word.replace(one, ' ').replace(/^[\s,]*(?:sorry|xin lỗi)(?= |,)/iu, ' ').replace(/[\s,]+/g, ' ').trim()))
+    if (name) return whomTold(rest, agents).length ? rest : undefined
   }
   return undefined
 }

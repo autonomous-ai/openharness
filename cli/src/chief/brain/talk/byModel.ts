@@ -795,6 +795,7 @@ export function openByModel(talk: Talking): ByModel {
         const answer = few(sentences(reply.text).filter((one) => !one.endsWith('?')).join(' '), FEW, turn.words)
         if (answer && isQuestion(heard) && !asksToHear(heard) && talk.past.some((one) => talk.now() - Date.parse(one.t) < HEARD_MS && one.stands?.asks === d.id)) {
           code.push('they have just heard that one: it is before them again, and is not read to them again')
+          talk.table = { id: d.id, at: talk.now() }
           return await talk.finish(turn, answer, { heardBySession: true, isModels: true, asks: d.id })
         }
         // It has told how that stands: only what is asked comes after it. In another language than the talk's nothing does.
