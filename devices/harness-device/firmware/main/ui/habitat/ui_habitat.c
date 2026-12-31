@@ -689,12 +689,15 @@ static void glass_news(void)
     display_dim(false);
     change();
 }
-// Something that lights the glass: over a locked computer, for a minute.
-static void glass_alert(void)
+// Something that lights the glass: over a locked computer, for a minute. Not with Chief's face on, where nothing would say why: what alerts there is
+// for his rules. True: it is an alert here, which rings too.
+static bool glass_alert(void)
 {
+    if (glass.chief) return false;
     ht_glass_alert(&glass, ms());
     glass_news();
     display_wake();
+    return true;
 }
 static void view(view_t v)
 {
@@ -4793,7 +4796,7 @@ bool ui_notify_summary(const char *id, const char *name, const char *machine, co
         s.last_celebration = now;
     }
     change();
-    if (alert) glass_alert();
+    alert = alert && glass_alert();
     display_unlock();
     return alert;
 }
@@ -4814,7 +4817,7 @@ bool ui_turn_error(const char *id, const char *message)
         if (s.view == MESSAGE) { s.error_until = ms() + ERROR_VIEW_MS; if (!s.error_until) s.error_until = 1; }
     }
     change();
-    if (ring) glass_alert();
+    ring = ring && glass_alert();
     display_unlock();
     return ring;
 }
@@ -4912,7 +4915,7 @@ bool ui_needs_replace(const ht_need_t *rows, int count, int total)
     if (clarify) s.clarify_shut = true;   // after all that the list moves itself
     needs_glow_note(true);
     change();
-    if (rings) glass_alert();
+    rings = rings && glass_alert();
     display_unlock();
     return rings;
 }
@@ -5008,8 +5011,7 @@ bool ui_question_show(const char *id, const char *name, const char *machine, con
     // The question is shown on the home face, in the recap's place (render_home): no screen opens
     // for it. The display wakes so a person glancing over sees it; a list row does not, as it rang before.
     change();
-    bool ring = !list;
-    if (ring) glass_alert();
+    const bool ring = !list && glass_alert();
     display_unlock();
     return ring;
 }
