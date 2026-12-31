@@ -371,7 +371,7 @@ export function openByModel(talk: Talking): ByModel {
     const isKnown = asked !== undefined && !background && !asksToHear(heard) && talk.hasHeard(asked.id)
     /** It puts the question again that is before them, or brings up in small talk what waits. */
     const isIts = (one: string): boolean => asked !== undefined
-      && ((one.endsWith('?') && within(one.replace(STILL, ''), `${asked.spoken} ${asked.question} ${asked.options.join(' ')}`)) || ((STILL.test(one) || isChat) && nearTo([asked], one, 2).length > 0) || (isChat && WAITING.test(one)))
+      && ((one.endsWith('?') && !asksMeaning(one) && within(one.replace(STILL, ''), `${asked.spoken} ${asked.question} ${asked.options.join(' ')}`)) || ((STILL.test(one) || isChat) && nearTo([asked], one, 2).length > 0) || (isChat && WAITING.test(one)))
     /** What it says of the past, with its day. */
     const ofThen = (one: string): string | undefined => {
       const found = talk.brief.journal(turn.past)
@@ -958,9 +958,9 @@ export function openByModel(talk: Talking): ByModel {
     // ("Circle or square? I'd say circle.", behind what they had asked of circles, 2026-12-31). It is where they do not know what it is about, or ask for it. Where it is all that the model
     // says, that is its answer to them: a "yes" to "this, or that?" had met silence.
     if (asked && reply.text && !did() && !turn.spoken && !told.view) {
-      const all = sentences(reply.text), at = isKnown ? all.findIndex((one) => isIts(one) && one.endsWith('?')) : -1
+      const all = sentences(reply.text), isAgain = isKnown && !isFirst, at = isAgain ? all.findIndex((one) => isIts(one) && one.endsWith('?')) : -1
       const rest = all.filter((one, i) => (i > 0 && CONFIRMS.test(plain(one))) || !(isIts(one) || (at > 0 && i > at && nearTo([asked], one, 1).length))).join(' ')
-      if (rest && rest.length < reply.text.length && (isKnown || (talk.put.has(asked.id) && !asksOfQuestion(heard, asked)) || isChat)) {
+      if (rest && rest.length < reply.text.length && (isAgain || (talk.put.has(asked.id) && !asksOfQuestion(heard, asked)) || isChat)) {
         code.push(isChat ? 'they just talk: what waits is not brought up' : 'the question was put to them again already: it is left out')
         reply.text = rest
       } else if (!rest && !turn.words && !turn.clip && !turn.isMine && ((await talk.oddsOf(turn)) ?? 0) < 0) {
@@ -1011,8 +1011,8 @@ export function openByModel(talk: Talking): ByModel {
       }
       turn.asksWhat = true
     }
-    // They know now what it is about, or have what they asked before their "yes", or more of what they have not heard yet: the question comes, so that their next one is to that.
-    const again = asked && !turn.spoken && (background || (!isKnown && (asksMore(heard) || (isFirst && !did())))) && (turn.words || reply.text) && !`${turn.words} ${reply.text}`.includes('?') ? questionOf(asked.spoken) : ''
+    // They know now what it is about, have what they asked behind their "yes", which has not been taken, or more of what they have not heard yet: the question comes, so that their next one is to that.
+    const again = asked && !turn.spoken && (background || (isFirst && !did()) || (!isKnown && asksMore(heard))) && (turn.words || reply.text) && !`${turn.words} ${reply.text}`.includes('?') ? questionOf(asked.spoken) : ''
     if (again && tongueOf(again, talk.tongue) === talk.tongue) return await talk.finish(turn, `${reply.text} ${again}`.trim(), { heardBySession: true, isModels: true, mark: reply.mark, asks: asked!.id })
     // Only code brings a question again: what the model promises of a reminder never comes.
     if (!did() && !turn.words && (promisesReminder(whole, ofReminding) || (reply.text && !reply.text.endsWith('?') && remindsOf(heard) !== undefined))) {

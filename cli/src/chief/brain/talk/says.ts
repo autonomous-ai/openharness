@@ -639,10 +639,12 @@ export function openSays(talk: Talking): Says {
     const kept: Awaited<ReturnType<Talking['offerOf']>> = isOwn ? await talk.offerOf(turn, said_, mark, mayAsk) : { text: said_ }
     if (turn.signal.aborted) return
     // What went ahead while the rest was written counts too: "Docs hasn't said which day." was all they heard, and Docs was asked nothing (2026-12-31).
-    const ahead = turn.words.replace(/\[\w+\]\s*/gu, ''), knowsIt = isOwn && mayAsk && !kept.quote && !stands.crowd && mark === undefined ? whoKnows(turn, `${withoutQuestions(ahead)} ${said_}`.trim()) : undefined
+    const ahead = turn.words.replace(/\[\w+\]\s*/gu, ''), isByCode = isModels && !isOwn && !stands.quote && stands.second === undefined && turn.asked !== undefined && stands.offer?.agent === turn.asked.agent, knowsIt = (isOwn || isByCode) && mayAsk && !kept.quote && !stands.crowd && mark === undefined ? whoKnows(turn, `${withoutQuestions(ahead)} ${said_}`.trim()) : undefined
     if (knowsIt && !asksOwn && (kept.offer?.agent ?? knowsIt.id) === knowsIt.id) {
       turn.code.push('nobody has said what they ask, and it offers nobody: code knows whose matter that is')
       const asks = askSaid(talk.nameOf(knowsIt.id), talk.tongue)
+      // "Hỏi Falcon nhé?", which code put behind "Chưa ai nói.": of the question before them its own agent is asked at once.
+      if (isByCode) { const { offer: _, ...rest } = stands; stands = rest }
       Object.assign(kept, { text: [...sentences(kept.text).filter((one) => !one.endsWith('?')), asks].join(' '), asks, offer: { agent: knowsIt.id, words: `${(questionsIn(turn.heard) || turn.heard).replace(/[\s.!?…]+$/u, '')}?` } })
     }
     said_ = kept.text

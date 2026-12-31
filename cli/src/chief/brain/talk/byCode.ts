@@ -1761,7 +1761,7 @@ export function openByCode(talk: Talking): ByCode {
     // What it is about was written down as it opened (about.ts). Asked for it once more, they did not get that: the model says it in other words,
     // or what else is known where they want more.
     if (asked?.about && (asksWhatFor(heard) || (asksMore(heard) && !asksElse(heard))) && !wrongTongue(asked.about, talk.tongue) && !talk.past.some(({ said }) => plain(said).includes(plain(asked.about!)))) {
-      return did('they ask what it is about, or for more of it: that was written down as it opened', () => talk.finish(turn, `[calm] ${asked.about} ${questionOf(asked.spoken)}`, { asks: asked.id }))
+      return did('they ask what it is about, or for more of it: that was written down as it opened', () => talk.finish(turn, `[calm] ${asked.about} ${asksWhatFor(heard) || !talk.hasHeard(asked.id) ? questionOf(asked.spoken) : ''}`.trim(), { asks: asked.id }))
     }
     // Yes and no in one breath: they are asked about the last.
     const turned = isYesOrNo(heard) ? undefined : lastOf(heard)
