@@ -263,7 +263,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   let newest: { turn: Answering; before: Talking['before']; table: Talking['table']; isHeard?: true } | undefined
   /** [goesOn]: at another Pro, or here once the cable is back. After any other end nothing it asked is before them any more. */
   const talkEnds = (how: 'silence' | 'touch' | 'goodbye' | 'lost' | 'elsewhere', code: string[] = []): void => {
-    const goesOn = how === 'lost' || how === 'elsewhere', isTaken = how === 'lost' && isMicTaken
+    const goesOn = how === 'lost' || how === 'elsewhere', isTaken = how === 'lost' && isMicTaken, cameFor = talk.before?.cameFor ?? []
     newest = undefined
     unwatchMic?.()
     unwatchMic = undefined
@@ -282,6 +282,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     }
     if (talk.talking) talk.write({ id: talk.talking.step, ended: talk.talking.isLater && how === 'goodbye' ? 'later' : how === 'elsewhere' ? 'lost' : how, ms: talk.now() - talk.talking.at, ...(code.length && { code }) })
     if (talk.talking) lastTalk = { from: talk.talking.at, at: talk.now() }
+    // They talked of something else until they were silent, and never heard what Chief had come for: it does not rest as what they heard does.
+    if (how === 'silence') for (const id of cameFor) { const was = talk.begun.raised.get(id); if (was) talk.begun.raised.set(id, { ...was, due: talk.now() }) }
     talk.talking = undefined
     talk.garbled = { in: '', times: 0 }
     // What it says by itself after that is in the language they mostly talk to it in, whatever the last words were in.
