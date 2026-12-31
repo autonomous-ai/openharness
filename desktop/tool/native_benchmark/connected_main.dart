@@ -24,6 +24,7 @@ import 'package:harness/core/startup.dart';
 import 'package:harness/core/test_run.dart';
 import 'package:harness/desktop_workspace.dart';
 import 'package:harness/logging/install.dart';
+import 'package:harness/logging/log_writer.dart';
 import 'package:harness/shortcuts/app_keymap.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/pane_layout_store.dart';
@@ -584,6 +585,7 @@ Future<void> main() async {
   );
   installFileLogs();
   CrashLog.install();
+  await logWriter.start();
   final keymap = AppKeymap(store: AppKeymap.fileStore());
   await Future.wait([loadPersistedSettings(), keymap.start()]);
   final app = ConnectedFixtureApp(

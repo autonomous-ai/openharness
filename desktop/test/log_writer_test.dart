@@ -49,9 +49,9 @@ void main() {
     dir.deleteSync(recursive: true);
   });
 
-  DailyLogFile slow() => DailyLogFile(
+  DailyLogFile slow([String base = 'app']) => DailyLogFile(
     dir,
-    'app',
+    base,
     clock: () => DateTime(2026, 10, 1, 12),
     writer: writer,
     appendFile: _slowDurableAppend,
@@ -178,6 +178,24 @@ void main() {
     writer.finish();
     expect(file.currentFile.readAsStringSync(), '0\n1\n2\n');
   });
+
+  test(
+    'too far behind, it waits for one write, not for all that wait',
+    () async {
+      writer = LogWriter(mostBehind: 5);
+      await writer.start();
+      final files = [
+        for (final base in ['a', 'b', 'c', 'd']) slow(base),
+      ];
+      final first = slow()..append('0');
+      for (final file in files) {
+        file.append('1');
+      }
+      // Waits for the first; the four behind it then go to four files.
+      first.append('2');
+      expect(time(() => first.append('3')), lessThan(_slow * 2.5));
+    },
+  );
 
   test('a write that fails leaves the next one to work', () async {
     writer = LogWriter(patience: const Duration(seconds: 10));

@@ -42,15 +42,18 @@ class LogWriter {
   /// started. Until then, and without it, [add] writes in place.
   Future<bool> start() async {
     final up = RawReceivePort();
-    final ready = Completer<SendPort>();
+    final ready = Completer<Object?>();
     up.handler = ready.complete;
     try {
       final done = _Done();
-      await Isolate.spawn(_write, (
-        up.sendPort,
-        done.handles,
-      ), debugName: 'harness log');
-      final thread = await ready.future;
+      await Isolate.spawn(
+        _write,
+        (up.sendPort, done.handles),
+        onExit: up.sendPort,
+        debugName: 'harness log',
+      );
+      // Its port, or null if it ended first.
+      final thread = await ready.future as SendPort;
       _done = done;
       _thread = thread;
       return true;
@@ -98,12 +101,13 @@ class LogWriter {
     final done = _Done.of(handles);
     final waiting = <LogWrite>[];
     void writeAll() {
-      final given = waiting.length;
-      for (final write in LogWrite.joined(waiting)) {
-        write.run();
-      }
+      final joined = LogWrite.joined(waiting);
       waiting.clear();
-      done.add(given);
+      for (final (write, given) in joined) {
+        write.run();
+        // One by one: the app may wait for the next, not for all of them.
+        done.add(given);
+      }
     }
 
     final work = RawReceivePort();

@@ -20,8 +20,8 @@ class LogWrite {
   final ({String base, String before})? prune;
 
   /// [writes] in as few as leave each file the same: those to one file that
-  /// follow each other there become one.
-  static Iterable<LogWrite> joined(List<LogWrite> writes) {
+  /// follow each other there become one. With each, how many it stands for.
+  static List<(LogWrite, int)> joined(List<LogWrite> writes) {
     final joined = <List<LogWrite>>[];
     final last = <String, List<LogWrite>>{};
     for (final write in writes) {
@@ -34,14 +34,18 @@ class LogWrite {
         joined.add(last[write.file.path] = [write]);
       }
     }
-    return joined.map(
-      (each) => LogWrite(
-        each.first.file,
-        each.map((write) => write.text).join(),
-        each.first.append,
-        prune: each.first.prune,
-      ),
-    );
+    return [
+      for (final each in joined)
+        (
+          LogWrite(
+            each.first.file,
+            each.map((write) => write.text).join(),
+            each.first.append,
+            prune: each.first.prune,
+          ),
+          each.length,
+        ),
+    ];
   }
 
   /// Best-effort: a log must never break what it only observes.
