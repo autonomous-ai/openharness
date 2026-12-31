@@ -23,7 +23,7 @@ import { within, asksOfAll, asksWhatFirst, asksFact, asksStatus, asksTaste, asks
 import { enoughUntil, putOffBefore } from '../opening.js'
 import { toldTo, whomTold } from '../other.js'
 import { asksChief, hushSaid, unsentSaid } from '../quiet.js'
-import { withoutWhatOf } from '../thatOne.js'
+import { withoutWhatBefore, withoutWhatOf } from '../thatOne.js'
 import { asksWhatWaits, leftSaid, thoseSaid } from '../picking.js'
 import { bringsUp, nearTo } from '../near.js'
 import { findAgent, handles, mentioned, NAMED, namedIn } from '../names.js'
@@ -415,7 +415,7 @@ export function openSays(talk: Talking): Says {
     // The model had an agent asked what they asked Chief: no order of theirs went.
     const isTheirQuestion = told.length > 0 && onlyAsks(turn) && told.every((one) => one.ok && !one.asks && one.decision === undefined && one.text?.split('\n')[0]!.endsWith('?'))
     // Both in one breath, so that a wrong one can be taken back. An order they said themselves, with all that it is.
-    const its = told[0]?.decision === undefined ? undefined : talk.decisions.get(told[0].decision), sent = told[0]?.text?.split('\n')[0] ?? '', went = turn.asked ? withoutWhatOf(sent, turn.asked) : sent
+    const its = told[0]?.decision === undefined ? undefined : talk.decisions.get(told[0].decision), sent = told[0]?.text?.split('\n')[0] ?? '', went = withoutWhatBefore(turn.asked ? withoutWhatOf(sent, turn.asked) : sent, turn.before)
     const isOneAnswer = its !== undefined && !isIdea(its) && told.every((one) => one.ok && !one.held && !one.asks && one.decision === its.id && one.text?.split('\n')[0] === sent)
     const answer = isOneAnswer && !took ? answerSaid(went, told.map((one) => names.get(one.agent) ?? 'it'), talk.tongue) : undefined, isForAloud = answer !== undefined && !unsayable(answer)
     // "Told Shop: use navy.": whom, and what, so that a wrong one is heard and can be taken back.
