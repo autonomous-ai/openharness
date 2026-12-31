@@ -93,5 +93,6 @@ static void ptt_task(void *arg)
 void ptt_start(void)
 {
     // Priority 3 — below the LVGL task (4) so button polling never preempts UI rendering.
-    xTaskCreate(ptt_task, "ptt", 4096, NULL, 3, NULL);
+    // The stack: a press on Chief's face begins a recording and tells the computer, on this task (test_stack_sizes.py).
+    xTaskCreate(ptt_task, "ptt", 6144, NULL, 3, NULL);
 }
