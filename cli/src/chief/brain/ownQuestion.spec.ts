@@ -45,7 +45,7 @@ const put = async (question: string, options: string[]): Promise<Decision> => {
 }
 const TEST = 'Falcon wants to run the long test overnight. Start it tonight?', GRAMS = 'Should Falcon write the units in grams?', FILES = 'Falcon muốn viết lại phần đọc tệp cho nhanh hơn. Cho viết lại nhé?'
 
-it.each([['Yes, pay the two bills.', 'Pay the two bills.'], ['Sure. Go on with the tests.', 'Go on with the tests.'], ['Ừ, chạy lại đi.', 'Chạy lại đi.'], ['Có bản sao không?', undefined], ['Ok button is too small.', undefined], ['Được rồi.', undefined], ['Yes, but only the small ones.', undefined], ['Ừ, nhưng chỉ tháng năm thôi.', undefined], ['Pay the two bills.', undefined], ['Yes.', undefined]])('"%s" without its yes is %j', (words, goes) => { expect(withoutYes(words)).toBe(goes) })
+it.each([['Yes, pay the two bills.', 'Pay the two bills.'], ['Sure. Go on with the tests.', 'Go on with the tests.'], ['Ừ, chạy lại đi.', 'Chạy lại đi.'], ['Có bản sao không?', undefined], ['Ok button is too small.', undefined], ['Được rồi.', undefined], ['Yes, but only the small ones.', undefined], ['Ừ, nhưng chỉ tháng năm thôi.', undefined], ['Pay the two bills.', undefined], ['Yes.', undefined], ['Yes, go ahead.', undefined], ['Ừ, làm đi.', undefined], ['Yes, do it.', undefined]])('"%s" without its yes is %j', (words, goes) => { expect(withoutYes(words)).toBe(goes) })
 describe('what they ask of a question that waits', () => {
   it.each([
     [TEST, 'How long does it take?', "Falcon hasn't said how long it takes.", 'How long does the long test take?', "I'm asking Falcon."],
