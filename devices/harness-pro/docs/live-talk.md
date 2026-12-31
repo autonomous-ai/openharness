@@ -123,6 +123,7 @@ again is asked only where that can help. Words that wait, behind a draft in its 
   written as the message comes, so that a press is answered at once.
 - An agent that asks on its screen: the question, and the choices in few words. One that failed: that it did, and why, in one sentence.
 - "Let me look first" is nothing yet: it is not green.
+- What it writes behind something they have not heard goes behind that, and one press says it all, the newest three messages at most; only what it told in passing gives way to its answer. A word of theirs begins anew.
 - What was heard here counts as told: Chief does not bring it again. What Chief has put to them or told is no news here.
 
 ## On the cable
