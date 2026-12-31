@@ -77,6 +77,21 @@ export function whichOpenSaid(all: ReadonlyArray<{ topic?: string; spoken: strin
   if (topics.some((one) => !one) || new Set(topics).size < topics.length) return `${tongue === 'vi' ? 'Cho câu nào?' : 'To which one?'} ${all.map(({ spoken }) => questionsIn(spoken) || spoken).join(tongue === 'vi' ? ' Hay: ' : ' Or: ')}`
   return tongue === 'vi' ? `Cho ${list(topics, 'hay')}?` : `For ${list(topics.map((one) => `the ${one}`), 'or')}?`
 }
+/** They name an agent, and none that asks [d], and say nothing but an answer: "Yes. Mill.", "Mill, the second one.", "Mill, honey." That is never the answer to [d]. "Mill can wait. Honey." is, and
+ *  so is a name that is one of its options. */
+export function isAnothers(d: Decision, { rest, named, heard }: Said): boolean {
+  if (!named.length || heard.includes('?') || [d.agent, ...(d.also ?? []).map(({ agent }) => agent)].some((id) => named.includes(id))) return false
+  const its = new Set(plain(d.options.join(' ')).split(' '))
+  return isYesOrNo(rest) || plain(rest).replace(PLACE, ' ').replace(FILLS, ' ').trim().split(/\s+/u).every((word) => !word || BESIDE.has(word) || its.has(word) || isYesOrNo(word))
+}
+/** A name in [heard] is one that [d] speaks of itself: "Does it go to Mill, or to Docs?" */
+export const hasNameOf = (d: Decision, agents: ChiefAgent[], heard: string): boolean => mentioned(agents, heard).some(({ agent, score }) => score >= NAMED && agent.id !== d.agent && mentioned(agents, wordsOf(d)).some((one) => one.agent.id === agent.id && one.score >= NAMED))
+/** A yes or a no with no name in it, right behind what Chief said of another agent and of nothing in [d]: that is to what it said last. */
+export function isStale(d: Decision, { rest, named }: Said, before: string, agents: ChiefAgent[]): boolean {
+  if (named.length || !isYesOrNo(rest) || !before || before.trimEnd().endsWith('?')) return false
+  const its = new Set(content(wordsOf(d))), whose = mentioned(agents, before).filter(({ score }) => score >= NAMED).map(({ agent }) => agent.id)
+  return whose.length > 0 && !whose.includes(d.agent) && !content(before).some((word) => its.has(word))
+}
 const FIRST = { en: ['First', 'Second', 'Third'], vi: ['Thứ nhất', 'Thứ hai', 'Thứ ba'] }
 const within = (text: string): string => text.replace(/^\p{Lu}(?=\p{Ll})/u, (first) => first.toLowerCase())
 /** "And one more, about the gate." Where one has no name of its own, how many. */

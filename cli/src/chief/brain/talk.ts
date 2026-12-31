@@ -663,6 +663,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     })
     if (may === undefined) return await saysSo(turn)
     if (!silent) return
+    // Its offer is over with the next other thing that is said, though Chief says nothing to it: "It is cold today.", and "Yes." sent it (2026-12-31).
+    const { before } = talk
+    if (before && !signal.aborted && !turn.isGuess && (putsOwn(before) || before.second || before.put) && content(turn.heard).length > 0 && !isHum(turn.heard) && !isWait(turn.heard) && !thinksAloud(turn.heard)) talk.before = { ...before, isPast: true }
     if (silent.as === 'room' && !signal.aborted) its!.passedAt = talk.now()
     talk.trace({ id: turn.step, code: [...turn.code, `nothing was said: ${may}`] })
     if (signal.aborted) return
@@ -1026,7 +1029,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       const order = message === undefined ? undefined : agents.length === 1 ? { offer: { agent: agents[0]!, words: message } } : { crowd: { agents, message, words } }
       turn.asking = how === 'later' && order ? talk.finish(turn, tellNowSaid(who, talk.tongue), { ...order, heardBySession: true })
         : how !== 'unsure' ? talk.finish(turn, notToldSaid(who, talk.tongue), { heardBySession: true })
-          : isShort ? talk.finish(turn, sendsSaid(d.options[option]!, who, talk.tongue), { asks: d.id, put: { option, how: 'back' }, heardBySession: true })
+          : isShort ? talk.finish(turn, sendsSaid(d.options[option]!, who, talk.tongue), { asks: d.id, put: { of: d.id, option, how: 'back' }, heardBySession: true })
             : agents.length === 1 ? talk.finish(turn, tellSaid(who[0]!, message ?? words, talk.tongue), { offer: { agent: agents[0]!, words: message ?? words, ...(d && { decision: d.id }) }, heardBySession: true })
               : talk.finish(turn, crowdSaid(agents.length, message ?? words, talk.tongue), { crowd: { agents, message: message ?? words, words }, heardBySession: true })
       turn.asking.catch(() => { /* told where it is waited for */ })

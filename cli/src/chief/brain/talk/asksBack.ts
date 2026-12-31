@@ -5,7 +5,7 @@ import type { ChiefAgent, Decision } from '../../types.js'
 import { isIdea } from '../check.js'
 import type { Stands } from '../brief.js'
 import { endSaid } from '../ending.js'
-import { afterYes, breaksOff, content, doubts, forbidden, isAllDoubted, isLedByAnswer, isNo, isOrder, isQuestion, isYes, isYesOrNo, leavesAsIs, ordersIt, plain, saysNot, shares, stopsShort, tongueOf, wishesForWork, within, wrongTongue, reportsOf, type Choice, type Put } from '../heard.js'
+import { afterYes, breaksOff, content, doubts, forbidden, isAllDoubted, isLedByAnswer, isNo, isOrder, isQuestion, isYes, isYesOrNo, leavesAsIs, ordersIt, plain, saysNot, shares, stopsShort, tongueOf, wishesForWork, within, wrongTongue, reportsOf, type Choice, type PutOf } from '../heard.js'
 import { toldOf } from '../deliver.js'
 import { giveSaid, ideaBack } from '../initiative.js'
 import { agrees_, leaving } from '../letgo.js'
@@ -30,7 +30,7 @@ const FACT_LETTERS = 80
 
 export interface AsksBack {
   /** The one option that what Chief asks names whole: a yes to it is to that. */
-  putIn(d: Decision, text: string): Put | undefined
+  putIn(d: Decision, text: string): PutOf | undefined
   /** [question] is the decision's own again, in a few words of it, and nothing more: "Open it for the US only?" is another. */
   isItsQuestion(d: Decision, question: string): boolean
   /** What the model says and hands over ([mark]), as they hear it: the question is code's, with the name and all that goes, and just that is kept for their yes. What
@@ -84,12 +84,12 @@ export const OF_THAT = /(?:^| )(?:that|this|it|those|these|đó|này|nó|vậy)(
 
 export function openAsksBack(talk: Talking): AsksBack {
   /** The one option that what Chief asks names whole: a yes to it is to that. */
-  const putIn = (d: Decision, text: string): Put | undefined => {
+  const putIn = (d: Decision, text: string): PutOf | undefined => {
     const asked = new Set(content(questionsIn(text))), question = questionsIn(text), off = leaving(d)
     // "So no sign, then?" is the one of two that leaves it, and a yes to it is that. It had been taken for the question itself.
-    if (off !== undefined && isTurned(d, question) && !offersToAsk(question) && !asksEither(question) && within(question, wordsOf(d))) return { option: off, how: 'back' }
+    if (off !== undefined && isTurned(d, question) && !offersToAsk(question) && !asksEither(question) && within(question, wordsOf(d))) return { of: d.id, option: off, how: 'back' }
     const all = d.options.flatMap((option, index) => { const own = content(option); return own.length && own.every((word) => asked.has(word)) ? [index] : [] })
-    return all.length === 1 && !offersToAsk(questionsIn(text)) && isItsQuestion(d, questionsIn(text)) && !asksEither(questionsIn(text)) ? { option: all[0], how: 'back' } : undefined
+    return all.length === 1 && !offersToAsk(questionsIn(text)) && isItsQuestion(d, questionsIn(text)) && !asksEither(questionsIn(text)) ? { of: d.id, option: all[0], how: 'back' } : undefined
   }
   /** [question] is the decision's own again, in a few words of it, and nothing more: "Open it for the US only?" is another. */
   const isItsQuestion = (d: Decision, question: string): boolean => content(question).length > 0 && within(question, wordsOf(d)) && !isTurned(d, question) && saysWhatOf(d, question)
@@ -213,11 +213,11 @@ export function openAsksBack(talk: Talking): AsksBack {
     // The model may have said the other one: a yes is to what they heard.
     const near = (of: string): number => { const known = new Set(content(of)); return content(text ?? '').filter((word) => known.has(word)).length }
     const isIt = text !== undefined && d.options.every((other, index) => index === choice.option || near(other) < Math.max(1, near(option)))
-    await talk.finish(turn, isIt ? text : say(bareOption(option).split(/[:;,]/)[0]), { put: { option: choice.option, how: choice.how ?? 'back' } })
+    await talk.finish(turn, isIt ? text : say(bareOption(option).split(/[:;,]/)[0]), { asks: d.id, put: { of: d.id, option: choice.option, how: choice.how ?? 'back' } })
   }
   const askUnread = async (turn: Answering, d: Decision, goes: number | 'own' | 'over', is: number | Way, to?: string): Promise<void> => {
     // Whom they named stays in the question: they had said Shop, and were offered Timer again.
-    if (to !== undefined) return talk.finish(turn, giveSaid(talk.nameOf(to), talk.tongue), { asks: d.id, heardBySession: true, put: { option: d.yes ?? 0, how: 'back', to } })
+    if (to !== undefined) return talk.finish(turn, giveSaid(talk.nameOf(to), talk.tongue), { asks: d.id, heardBySession: true, put: { of: d.id, option: d.yes ?? 0, how: 'back', to } })
     if (is === 'over' || goes === 'over') return askNeeded(turn, d)
     if (is === 'later') return talk.finish(turn, SAID.wait[talk.tongue], { later: d.id, asks: d.id, heardBySession: true })
     // It is sure of none, and thinks of that one as well.
@@ -289,7 +289,7 @@ export function openAsksBack(talk: Talking): AsksBack {
     if (whole) return whole
     // What Chief took for them stays as it is until then (talk/tooks.ts).
     const isTook = d?.how === 'auto', asks = isTook ? turn.asked : d ?? turn.asked
-    const stands: Stands = isTook ? { took: [d.id], redo: { id: d.id, ...(option !== undefined ? { option } : { words }) } } : d && option !== undefined ? { put: { option, how: 'back', ...(to !== undefined && { to }) } } : agents.length === 1 || d ? { offer: { agent: (d && !isIdea(d) ? d.agent : undefined) ?? agents[0]!, words, ...(d && { decision: d.id }), ...(turn.isChiefs && { isChiefs: true as const }) } } : { crowd: { agents, message: words, words } }
+    const stands: Stands = isTook ? { took: [d.id], redo: { id: d.id, ...(option !== undefined ? { option } : { words }) } } : d && option !== undefined ? { put: { of: d.id, option, how: 'back', ...(to !== undefined && { to }) } } : agents.length === 1 || d ? { offer: { agent: (d && !isIdea(d) ? d.agent : undefined) ?? agents[0]!, words, ...(d && { decision: d.id }), ...(turn.isChiefs && { isChiefs: true as const }) } } : { crowd: { agents, message: words, words } }
     if (turn.currentFact && stands.offer) stands.offer.fact = turn.stands.offer?.fact
     // With a limit of theirs it may not be so.
     const comes = d?.comes && option === d.comes.option && !isMore && !wrongTongue(d.comes.said, talk.tongue) && text.length + d.comes.said.length < MOST_WHOLE ? d.comes.said : undefined
@@ -317,14 +317,14 @@ export function openAsksBack(talk: Talking): AsksBack {
     if (limit !== undefined) { await askLimited(turn, d, limit, to); return true }
     turn.code.push('its agent would be asked for more than they heard: that is said back first, and nothing is sent')
     if (more.length > 2 * BACK_LETTERS) await talk.finish(turn, SAID.moreToIt[talk.tongue], { asks: d.id, heardBySession: true })
-    else await talk.finish(turn, backSaid(more, talk.tongue), { asks: d.id, heardBySession: true, put: { option: d.yes ?? 0, how: 'back', ...(to !== undefined && { to }) } })
+    else await talk.finish(turn, backSaid(more, talk.tongue), { asks: d.id, heardBySession: true, put: { of: d.id, option: d.yes ?? 0, how: 'back', ...(to !== undefined && { to }) } })
     return true
   }
   /** An idea of Chief's own, and words that are no clear yes and no clear no to it. */
   const askIdea = async (turn: Answering, d: Decision): Promise<void> => {
     const read = isAsking(turn.heard) ? undefined : await turn.reading?.(d), [yes, no] = [d.yes ?? 0, d.no ?? 1]
     // It is not offered once more to who does not want it: the no is said back, and a yes to that leaves it.
-    if (read !== undefined && isSame(read, no) && turn.put?.option !== no && !turn.spoken) return talk.finish(turn, backSaid(d.options[no]!, talk.tongue), { asks: d.id, heardBySession: true, put: { option: no, how: 'back' } })
+    if (read !== undefined && isSame(read, no) && turn.put?.option !== no && !turn.spoken) return talk.finish(turn, backSaid(d.options[no]!, talk.tongue), { asks: d.id, heardBySession: true, put: { of: d.id, option: no, how: 'back' } })
     // The whole order is read back to who wants it, and not to who only asked something, or thought aloud.
     const isWanted = read !== undefined && isSame(read, yes)
     const { text, option, limit } = ideaBack(d, turn.whole ?? turn.heard, talk.tongue, turn.put)
@@ -333,7 +333,7 @@ export function openAsksBack(talk: Talking): AsksBack {
     turn.code.push("it is an idea of Chief's own: what they may have meant is asked back, and nothing is sent")
     const more = !isWanted ? undefined : await talk.delivery.whole(turn, { decision: d.id, option: d.yes ?? 0, ...(turn.put?.to !== undefined && { to: turn.put.to }) })
     if (more) return askSecond(turn, more)
-    await talk.finish(turn, text, { asks: d.id, heardBySession: true, ...(option !== undefined && { put: { option, how: 'back' } }) })
+    await talk.finish(turn, text, { asks: d.id, heardBySession: true, ...(option !== undefined && { put: { of: d.id, option, how: 'back' } }) })
   }
   /** Asks them which. What the model meant, or the way of what they said, is said back; else all there is to choose from is put to
    *  them, and none of it put forward: of two the first one was, and it was the opposite (2026-12-29). */

@@ -8,7 +8,7 @@ import { asksIn, OTHERS_LETTERS, outward } from '../outward.js'
 import type { Decision } from '../../types.js'
 import { EVERYDAY, EXCHANGES, LATELY_MS, oneLine, took, type Since, type Stands, type Talked } from '../brief.js'
 import { alike, isBreach, isIdea } from '../check.js'
-import { clauses, asksFact, asksWhatFirst, asksHowMuch, answersIt, asksToHear, asksForIt, asksBackground, asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksTaste, asksView, asksWhatFor, asksWhy, content, doubts, echoes, hasMoreParts, isAnswer, isForChief, isNote, isOrder, isQuestion, isYesOrNo, ordersIt, passesOn, plain, type Put, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, turnsAway, viewOf, wantsAnswer, wantsMore, wantsFrom, wishesForWork, within, wrongTongue, afterYes, isYes, optionOf, namesAThing, saysStop } from '../heard.js'
+import { clauses, asksFact, asksWhatFirst, asksHowMuch, answersIt, asksToHear, asksForIt, asksBackground, asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksTaste, asksView, asksWhatFor, asksWhy, content, doubts, echoes, hasMoreParts, isAnswer, isForChief, isNote, isOrder, isQuestion, isYesOrNo, ordersIt, passesOn, plain, type PutOf, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, turnsAway, viewOf, wantsAnswer, wantsMore, wantsFrom, wishesForWork, within, wrongTongue, afterYes, isYes, optionOf, namesAThing, saysStop } from '../heard.js'
 import { callsChief, asSaid } from '../lead.js'
 import { mentioned, NAMED } from '../names.js'
 import { nearAsked } from '../nearName.js'
@@ -183,7 +183,7 @@ export function openByModel(talk: Talking): ByModel {
         if (leans !== undefined && d.id === asked?.id && leans !== leaving(d) && limitsIt(heard)) { turn.unclear = leans; return }
         const more = option !== undefined ? await talk.delivery.whole(turn, { decision: d.id, option }) : undefined
         if (more) return await talk.askSecond(turn, more)
-        if (option !== undefined && tongueOf(d.options[option]) === talk.tongue && bareOption(d.options[option]).length <= BACK_LETTERS) return void talk.finish(turn, heardSaid(d.options[option], talk.tongue), { put: { option, how: 'back' }, heardBySession: true })
+        if (option !== undefined && tongueOf(d.options[option]) === talk.tongue && bareOption(d.options[option]).length <= BACK_LETTERS) return void talk.finish(turn, heardSaid(d.options[option], talk.tongue), { asks: d.id, put: { of: d.id, option, how: 'back' }, heardBySession: true })
         const both = option === undefined && d.options.every((one) => tongueOf(one) === talk.tongue) ? d.options.length === 2 ? bothSaid(d.options, talk.tongue) : d.options.map(bareOption).join().length <= 2 * BACK_LETTERS ? optionsSaid(d.options, talk.tongue) : undefined : undefined
         if (both) return void talk.finish(turn, both, { asks: d.id, isBack: true, heardBySession: true })
         // In their language only the model can ask it: their yes is to the option all the same.
@@ -312,7 +312,7 @@ export function openByModel(talk: Talking): ByModel {
     }
     const background = asked && asksWhatFor(heard) ? await backgroundOf(asked) : undefined
     /** They ask why Chief would do that, and code had no reason that they have not heard. */
-    const would: Put | undefined = turn.put?.how === 'view' ? turn.put : !turn.put && asked?.advice ? { option: asked.advice.option, how: 'view' } : undefined, isWhy = asked !== undefined && would !== undefined && asksWhy(heard)
+    const would: PutOf | undefined = turn.put?.how === 'view' ? turn.put : !turn.put && asked?.advice ? { of: asked.id, option: asked.advice.option, how: 'view' } : undefined, isWhy = asked !== undefined && would !== undefined && asksWhy(heard)
     /** They speak of none of their work: a song, the day, how Chief is. What waits is not brought up in a moment like that: they had asked
      *  for a song, and heard that a note was still waiting (2026-12-29). */
     const isChat = !acting && !maybe && !asksPicture(heard) && !asksStatus(heard) && !asksView(heard) && !asksDecided(heard) && !asksBackground(heard) && !wantsMore(heard) && !turn.isRefused
@@ -341,7 +341,7 @@ export function openByModel(talk: Talking): ByModel {
     talk.unsaid = []
     const isPicture = !stretch && asksPicture(heard), isOwners = !acting && !background && !told.view && (isPicture || asksStatus(heard))
     /** Its own view, once it has said it: what a "do that" is to. */
-    const itsView = (said: string): Put | undefined => (isWhy ? would : told.view && asked ? { option: viewOf(asked, said), how: 'view' } : undefined)
+    const itsView = (said: string): PutOf | undefined => (isWhy ? would : told.view && asked ? { of: asked.id, option: viewOf(asked, said), how: 'view' } : undefined)
     /** It had nothing to say to words that nothing says were for it: "A ladder. No." It gave the room back to itself, and heard it for longer. */
     const isEcho = (one: string): boolean => !turn.isOurs && !did() && echoes(one, heard)
     /** It puts the question again that is before them, or brings up in small talk what waits. */
@@ -977,7 +977,7 @@ export function openByModel(talk: Talking): ByModel {
     // "Do you mean Garden?", to a name that nobody has: what they said is kept with it, and their yes takes that along.
     const near = offer || did() || turn.sent.length ? undefined : nearAsked(talk.reader.agents(), heard, `${turn.words} ${reply.text}`)
     if (near) code.push('it asked whether one is meant that sounds like the name they said: what they said is kept with that')
-    await talk.finish(turn, reply.text || (turn.clip || turn.sent.length ? '' : turn.did ? SAID.okay[talk.tongue] : SAID.sorry[talk.tongue]), { heardBySession: true, isModels: true, mark: reply.mark, ...(offer && { offer }), ...(near && { near }), put: !reply.text && !turn.words ? undefined : turn.unclear !== undefined && reply.text.endsWith('?') ? { option: turn.unclear, how: 'back' } : put, view: told.view, ...(background && { asks: asked!.id }) })
+    await talk.finish(turn, reply.text || (turn.clip || turn.sent.length ? '' : turn.did ? SAID.okay[talk.tongue] : SAID.sorry[talk.tongue]), { heardBySession: true, isModels: true, mark: reply.mark, ...(offer && { offer }), ...(near && { near }), put: !reply.text && !turn.words ? undefined : turn.unclear !== undefined && asked && reply.text.endsWith('?') ? { of: asked.id, option: turn.unclear, how: 'back' } : put, view: told.view, ...(background && { asks: asked!.id }) })
   }
 
   /** What is behind a decision: what its agent was asked last before it, and its own message that needs them. */

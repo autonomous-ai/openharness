@@ -470,7 +470,7 @@ export function openSays(talk: Talking): Says {
       const { offer: _, ...rest } = stands
       turn.code.push("it is an idea of Chief's own, and no agent waits for their words: the idea itself is asked back")
       said_ = back.text
-      stands = { ...rest, asks: bare.id, ...(back.option !== undefined && { put: { option: back.option, how: 'back' } }) }
+      stands = { ...rest, asks: bare.id, ...(back.option !== undefined && { put: { of: bare.id, option: back.option, how: 'back' } }) }
     }
     // "I'm passing that on." was said a moment ago: an "Okay" after it says nothing.
     if (turn.held) said_ = said_.replace(OKAY, (_, mark: string, first: string) => `${mark}${first.toUpperCase()}`)
@@ -575,12 +575,16 @@ export function openSays(talk: Talking): Says {
     const named_ = stands.asks !== undefined && text.endsWith('?') ? talk.decisions.get(stands.asks) : undefined
     // One that they had put off waits for its time, and is before them all the same once it is put to them.
     const brought = up ?? (stands.several ? undefined : talk.decisions.open().find((d) => plain(text).includes(plain(d.spoken))) ?? (named_?.how === 'later' ? named_ : undefined))
+    // A yes is to what is asked now, and not to what stood before them until then: one had gone to another agent (2026-12-31).
+    const of_ = stands.asks ?? stands.put?.of, now_ = !brought && of_ !== undefined && of_ !== talk.table?.id && text.endsWith('?') && !stands.offer && !stands.crowd ? talk.decisions.get(of_) : undefined
+    if (now_ && isOpen(now_)) talk.lay(now_)
     // More than one is before them, and none of them alone.
-    if (stands.several) { talk.table = undefined; for (const id of stands.several) talk.decisions.put(id) }
+    if (stands.several || (stands.place && !stands.place.ids.includes(talk.table?.id ?? ''))) talk.table = undefined
+    for (const id of stands.several ?? []) talk.decisions.put(id)
     if (brought) talk.lay(brought)
     const laid = brought && talk.table
     const put = stands.put ?? (turn.asked && !stands.several && !stands.isBack && !brought && text.endsWith('?') ? talk.putIn(turn.asked, text) : undefined)
-    const asks = asksThemAgain(text) || stands.several ? undefined : stands.asks ?? brought?.id ?? (turn.asked && (!text.endsWith('?') || put || stands.isBack || talk.isItsQuestion(turn.asked, questionsIn(text))) ? turn.asked.id : undefined)
+    const asks = asksThemAgain(text) || stands.several ? undefined : of_ ?? brought?.id ?? (turn.asked && (!text.endsWith('?') || put || stands.isBack || talk.isItsQuestion(turn.asked, questionsIn(text))) ? turn.asked.id : undefined)
     // Its question was said again, if not what comes before it.
     const mends = talk.table?.broke && asks === talk.table.id && text.endsWith('?') ? talk.table : undefined
     if (mends) talk.table = { ...mends, broke: undefined }

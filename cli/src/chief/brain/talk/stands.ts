@@ -211,6 +211,10 @@ export function openStandsOn(talk: Talking): StandsOn {
   }
 
   const askWhichOpen = async (turn: Answering, its: Decision[]): Promise<void> => {
+    if (its.length === 1) {
+      turn.code.push('they name one agent, and what is before them is of another: nothing is sent, and it is put to them again')
+      return await talk.finish(turn, its[0]!.spoken, { asks: its[0]!.id })
+    }
     turn.code.push('a place in a list, or a yes, and more than one question of that agent is open: nothing is sent, and they are asked which')
     const { rest } = saidTo(talk.reader.agents(), turn.heard)
     await talk.finish(turn, whichOpenSaid(its.map((d) => ({ spoken: d.spoken, ...(d.topic !== undefined && { topic: talk.topics.of(talk.asWritten(d), talk.tongue) ?? d.topic }) })), talk.tongue), { place: { ids: its.map(({ id }) => id), words: turn.heard, rest } })
