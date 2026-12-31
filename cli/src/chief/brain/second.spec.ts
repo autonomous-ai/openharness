@@ -560,7 +560,7 @@ describe('there is one door, and every sender goes through it', () => {
   it('and these are all of them: a new one is walked here too', () => {
     // [again] sends what had their yes already, [letGo] never picks what deletes (above), [whole] only tells what is read back, and [ahead] asks
     // what an order will wait for, and sends nothing (ahead.spec.ts). [remind] and [ask] send nothing that needs a yes (below), [takeBack] is an order to stop, and [lasts] is the judge itself, which warnings ask too. [settled] and [speaksOfTelling] only tell whether something is to go now.
-    expect(Object.keys(delivery).sort()).toEqual([...new Set([...Object.keys(WAYS).map((way) => way.split(',')[0]!), 'again', 'ahead', 'lasts', 'letGo', 'whole', 'remind', 'ask', 'takeBack', 'settled', 'speaksOfTelling'])].sort())
+    expect(Object.keys(delivery).sort()).toEqual([...new Set([...Object.keys(WAYS).map((way) => way.split(',')[0]!), 'again', 'ahead', 'aheadOf', 'lasts', 'letGo', 'whole', 'remind', 'ask', 'takeBack', 'settled', 'speaksOfTelling'])].sort())
   })
   it('what they had ordered goes once more by itself only where it can be taken back', async () => {
     const order = { agent: docs.id, words: 'Delete the old photos.' }

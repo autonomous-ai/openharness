@@ -16,6 +16,7 @@ import { mentioned, NAMED } from '../names.js'
 import { asksOfItself, asksWhatsNew, isGreeting, wantsIt } from '../opening.js'
 import { pick } from '../picking.js'
 import { asksOfWork } from '../askedFor.js'
+import { mostly } from '../reads.js'
 import { asksDone, asksReady } from '../plain.js'
 import { saysAllDo } from '../saidWhom.js'
 import { SessionFailed } from '../session.js'
@@ -165,13 +166,19 @@ export function openEarly(talk: Talking): Early {
       comes()
     }
     if (isLate) void odds.then((is) => { if (is !== undefined && talk.guess?.turn === turn && talk.weighs(turn, is) < 0) void talk.devices.room(id) }, () => {})
+    // So is what an answer waits for before it goes: asked only once they were through, it took them another second (2026-12-31).
+    const { asked: of } = turn, choice = of && !isIdea(of) && !isQuestion(heard) ? understood(of, heard, turn.put, turn.before, turn.isBack) : undefined
+    if (of && typeof choice === 'object') void talk.delivery.aheadOf(turn, of, choice.option)
     if (isPlain) return void talk.devices.ready(id, true)
     // Code waits for that before it does anything (byCode.ts). Asked only once they were through, it came too late for every other one (2026-12-31).
     if (couldDo(heard, talk.reader.agents()) || saysAllDo(talk.reader.agents(), heard)) void hasOrder(turn)
     void forPerson(turn)
     // Whether it answers what stands before them is asked of a question too, before code does anything: asked only once they were through, it took 0.4 s more (2026-12-31).
     const stands = talk.putTo(turn)
-    if (stands && talk.isToRead(turn, stands)) void talk.readingOf(turn, stands.q)
+    if (stands && talk.isToRead(turn, stands)) {
+      void talk.readingOf(turn, stands.q).then((read) => { const is = read && mostly(read); if (of && !stands.own && typeof is === 'number') void talk.delivery.aheadOf(turn, of, is) })
+      if (!isYesOrNo(heard)) void talk.delivery.settled(turn, stands.own?.agents ?? [of!.agent], stands.q)
+    }
     // What they want in their own words goes as it is, once a second reader has said that it answers.
     const reading = turn.asked && !isQuestion(heard) ? turn.reading?.(turn.asked) : undefined
     if (turn.asked && talk.isTheirAnswer(turn, turn.asked)) return void (reading ?? Promise.resolve()).then(comes)

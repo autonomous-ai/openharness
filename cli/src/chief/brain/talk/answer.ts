@@ -3,8 +3,8 @@
  * done. On 2026-12-31 an idea got six yeses and never went: the model had read each of them right, and behind it a rule of code said no each time.
  */
 import type { Exchange } from '../brief.js'
-import { isOpen } from '../check.js'
-import { asksMore, breaksOff, isQuestion, plain, takenBack } from '../heard.js'
+import { isIdea, isOpen } from '../check.js'
+import { asksMore, breaksOff, isQuestion, isShaky, isYesOrNo, optionOf, plain, takenBack } from '../heard.js'
 import { yesToDrop } from '../gone.js'
 import { isUntold, questionsIn, sentences } from '../speech.js'
 import { mentioned, NAMED } from '../names.js'
@@ -28,6 +28,9 @@ export interface Answers {
   /** Undefined: nobody has to read it, or nobody could. */
   said(turn: Answering, it: Standing): Promise<Said | undefined>
 }
+
+/** The option of what they were asked just before that they said word for word, with nothing beside it: code knows it, and no model reads it. "Tulips?" asks. */
+export const optionSaid = ({ asked, before, heard, unsure }: Answering, { own }: Standing): number | undefined => (!own && asked && /\?\s*$/u.test(before) && plain(before).endsWith(plain(questionsIn(asked.spoken) || asked.spoken)) && !isIdea(asked) && !isYesOrNo(heard) && !isQuestion(heard) && !isShaky(heard, unsure) && !/(?:[?…]|\.{2,})\s*$/u.test(heard) ? optionOf(asked.options, heard) : undefined)
 
 export function openAnswers(talk: Talking): Answers {
   /** What they were asked back already, in the talk that is on: the same is not asked twice. */
@@ -64,6 +67,7 @@ export function openAnswers(talk: Talking): Answers {
   }
   const isToRead: Answers['isToRead'] = (turn, { q, own }) => {
     const { heard } = turn, asker = own?.agents[0] ?? turn.asked!.agent
+    if (optionSaid(turn, { q, own }) !== undefined) return false
     // They broke off, or took it back in the same breath: there is no answer to read. With an order for another agent in the same sentence the model has both.
     if (breaksOff(heard, [...q.options]) !== undefined || (takenBack(heard, turn.asked, turn.before) && yesToDrop(heard, q.question) !== 'yes') || theirPart(heard, talk.reader.agents(), asker) !== heard) return false
     return true
