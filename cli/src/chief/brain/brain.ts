@@ -10,6 +10,7 @@ import { isIdea, isOpen } from './check.js'
 import { openDecisions } from './decisions.js'
 import { openInTheirs, writeTheirs } from './inTheirs.js'
 import { fitOf } from './fits.js'
+import { settledOf } from './settled.js'
 import { isMisheard } from './nearName.js'
 import { topicElse } from './topics.js'
 import { isOpenWhich } from './which.js'
@@ -108,7 +109,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   const word = model.minds?.word ? { ...model, ...model.minds.word, instead: { baseUrl: model.baseUrl, model: model.model, away: openAway({ gone: () => log('reason: the model of the small questions does not answer: ours does for a minute') }) } } : accessFor('talk')
   const lasts = lastsBy(word, () => reader.agents().map(({ name }) => name))
   const theirs = openInTheirs(decisions, { ask: (of, tongue, signal) => writeTheirs(of, tongue, accessFor('think'), signal), tongue: () => talk?.tongue() ?? 'en', isCovered: (d) => !talk || talk.covered(d) })
-  const delivery = openDelivery({ reader, decisions: theirs.decisions, asWritten: theirs.asWritten, devices, trace: inTalk, lasts, fits: (written, signal) => fitOf(written, word, signal), isOpen: (picked, signal) => isOpenWhich(picked, word, signal), needs: needsBy(word, log), picks: picksBy(word) })
+  const delivery = openDelivery({ reader, decisions: theirs.decisions, asWritten: theirs.asWritten, devices, trace: inTalk, lasts, fits: (written, signal) => fitOf(written, word, signal), settles: (wanting, signal) => settledOf(wanting, word, signal), isOpen: (picked, signal) => isOpenWhich(picked, word, signal), needs: needsBy(word, log), picks: picksBy(word) })
   let think: { think: Think; session: Session; past: Past; trainer?: Trainer; ideas: IdeaMind } | undefined
   /** When they last asked for an idea and there was none, on whichever computer: for the Chief that thinks after this one, too. */
   let wished: number | undefined

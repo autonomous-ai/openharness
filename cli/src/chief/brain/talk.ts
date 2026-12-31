@@ -48,7 +48,7 @@ import { openReports, reportSaid, type Report } from './report.js'
 import { callsSomebody, forWhom, isCall, isChiefs, orderBeside, withoutChiefs, withoutMachines, namesSomebody } from './room.js'
 import { SessionFailed } from './session.js'
 import { keyOf, takesIt } from './second.js'
-import { aloud, asksHalf, asksWhole, countSaid, leaveSaid, MOST_LETTERS, questionsIn, restSaid, SAID, whatSaid, optionsFirst, sentences } from './speech.js'
+import { aloud, asksHalf, asksWhole, bareOption, countSaid, crowdSaid, leaveSaid, MOST_LETTERS, notToldSaid, questionsIn, restSaid, SAID, sendsSaid, tellNowSaid, tellSaid, whatSaid, optionsFirst, sentences } from './speech.js'
 import { untraced } from './steps.js'
 import { openVoice } from './voice.js'
 import { wantsTime } from './time.js'
@@ -75,7 +75,7 @@ import { openLost } from './talk/lost.js'
 import { quietWish } from './quiet.js'
 import { DONE_HOLDS_MS } from './done.js'
 import { asks as mayAsk } from './still.js'
-import { putsOwn, LIMITS, standsOf, type Ahead, type Answering, type Before, type Talking, type TalkOptions } from './talk/talking.js'
+import { BACK_LETTERS, putsOwn, LIMITS, standsOf, type Ahead, type Answering, type Before, type Talking, type TalkOptions } from './talk/talking.js'
 import { dayOf, theirWords, toldToday } from './toldChief.js'
 import { openLate } from './talk/late.js'
 import { sentByChief, wasNow, type Was } from './whereWas.js'
@@ -840,7 +840,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const { talking } = talk, word = plain(near.word)
     if (!talking || talking.maybeNames?.includes(word)) return false
     // "Đọc xong chưa?" is no question about Docs. Where nobody could say in time, nobody is asked for.
-    const act = near.agents.length === 1 ? actOf(near) : undefined
+    const act = near.agents.length === 1 ? actOf(near) : undefined, { asked } = turn
+    // "Two is fine. Let me ask Khoi first, don't send it.", to a question of an agent's: that is no word for one who sounds like it.
+    if (asked && turn.table === asked.id && talk.delivery.speaksOfTelling(turn, asked) && await talk.delivery.settled(turn, [asked.agent], asked) === 'hold') return false
     const [is, isWeighty] = await Promise.all([near.isTold ?? talk.isMisheard?.({ ...near, names: near.agents.map(talk.nameOf) }, turn.signal), act !== undefined && talk.delivery.lasts?.({ chosen: act }, turn.signal).catch(() => undefined)])
     if (!is || turn.signal.aborted) return false
     talking.maybeNames = [...talking.maybeNames ?? [], word].slice(-MOST_MAYBE)
@@ -907,6 +909,19 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       if (turn.spoken || turn.asking) return
       turn.code.push(`a second reader takes their words for ${readingSaid(reading, d.options)}: nothing is sent, and they are asked`)
       turn.asking = talk.askUnread(turn, d, goes, mostly(reading), to)
+      turn.asking.catch(() => { /* told where it is waited for */ })
+    }
+    turn.onHeld = (how, { agents, decision, option, message, words }) => {
+      if (turn.spoken || turn.asking) return
+      const d = decision === undefined ? undefined : talk.decisions.get(decision), who = agents.map(talk.nameOf)
+      turn.code.push(how === 'hold' ? 'they do not want it told now: nothing is sent, and it stays open' : how === 'later' ? 'they want it told another time: nothing is sent, and they are asked whether it is to go now' : 'nobody can tell whether they want that sent now: nothing is sent, and they are asked')
+      const isShort = d && option !== undefined && tongueOf(d.options[option]!) === talk.tongue && bareOption(d.options[option]!).length <= BACK_LETTERS
+      const order = message === undefined ? undefined : agents.length === 1 ? { offer: { agent: agents[0]!, words: message } } : { crowd: { agents, message, words } }
+      turn.asking = how === 'later' && order ? talk.finish(turn, tellNowSaid(who, talk.tongue), { ...order, heardBySession: true })
+        : how !== 'unsure' ? talk.finish(turn, notToldSaid(who, talk.tongue), { heardBySession: true })
+          : isShort ? talk.finish(turn, sendsSaid(d.options[option]!, who, talk.tongue), { asks: d.id, put: { option, how: 'back' }, heardBySession: true })
+            : agents.length === 1 ? talk.finish(turn, tellSaid(who[0]!, message ?? words, talk.tongue), { offer: { agent: agents[0]!, words: message ?? words, ...(d && { decision: d.id }) }, heardBySession: true })
+              : talk.finish(turn, crowdSaid(agents.length, message ?? words, talk.tongue), { crowd: { agents, message: message ?? words, words }, heardBySession: true })
       turn.asking.catch(() => { /* told where it is waited for */ })
     }
     turn.onEither = (d) => {
