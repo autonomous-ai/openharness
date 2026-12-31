@@ -315,7 +315,8 @@ export function openAsksBack(talk: Talking): AsksBack {
     const words = turn.whole ?? turn.heard, last = talk.past.at(-1), hasGone = last?.sent?.some((one) => one.ok) && turn.since - Date.parse(last.t) < CHANGE_MS
     const isOne = turn.acting || isOrder(words) || wishesForWork(words)
     // It is no order, whatever order stands open before it: nobody says a "No." again to have it sent.
-    if (isNo(words) && !isCutOff) return SAID.okay[talk.tongue]
+    // To one that was read back they hear that nothing went.
+    if (isNo(words) && !isCutOff) return !hasGone && (turn.put || turn.second) ? SAID.unsaid[talk.tongue] : SAID.okay[talk.tongue]
     // Right after a sending "nothing was sent" would sound as if that had not gone: what did not is named.
     if (isCutOff) return !hasGone ? SAID.offlineUnsent[talk.tongue] : isOne ? notSentSaid(words, talk.tongue, true) : SAID.offline[talk.tongue]
     return !isOne && (hasGone || reportsOf(words, talk.reader.agents().map(({ id }) => talk.nameOf(id)))) ? SAID.okay[talk.tongue] : notSentSaid(words, talk.tongue)

@@ -40,10 +40,10 @@ export function wantsTime(words: string, d: Pick<Decision, 'options' | 'spoken' 
 }
 
 const HOUR = 60 * 60_000, MINUTE = 60_000
-/** When it comes again: at their time, else in an hour; before its own time where that is sooner. */
-export function againAt(d: Pick<Decision, 'due'>, theirs: number | undefined, now: number): { until: number; due?: number } {
-  const until = theirs !== undefined && theirs > now ? theirs : now + HOUR, due = d.due === undefined ? NaN : Date.parse(d.due)
-  if (!(due > now && due <= until + 10 * MINUTE)) return { until }
+/** When it comes again: at their time, else in [aWhile]; before its own time where that is sooner. */
+export function againAt(d: Pick<Decision, 'due'>, theirs: number | undefined, now: number, aWhile = HOUR): { until: number; due?: number } {
+  const isTheirs = theirs !== undefined && theirs > now, until = isTheirs ? theirs : now + aWhile, due = d.due === undefined ? NaN : Date.parse(d.due)
+  if (!(due > now && due <= until + (isTheirs ? 1 : 10) * MINUTE)) return { until }
   return { until: Math.max(now + 2 * MINUTE, due - Math.min(15 * MINUTE, (due - now) / 3)), due }
 }
 /** Its own time, in one sentence, where that is sooner than they want it. */
