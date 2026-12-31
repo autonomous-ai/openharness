@@ -50,6 +50,7 @@ void ui_set_connected(bool connected);
 // True: the session begins anew with this welcome, as there was no memory for his face (faces.h).
 bool ui_chief_welcome(bool chief, bool fresh, bool moved);
 void ui_chief_unlinked(void);
+bool ui_chief_here(void);   // his face is on, or comes back after an update
 // Whether the hello may name Chief, in a session or outside one.
 bool ui_chief_may_name(bool session);
 // Whether the dial takes custom pets. Not with Chief's face, which has their memory: they are asked for again once it is free.

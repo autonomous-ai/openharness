@@ -346,9 +346,13 @@ static void heartbeat(void)
 // One pass of Chief's face, with its own scenes and damage, into the same strips. Returns when the next is due.
 static uint32_t chief_pass(bool on, bool whole)
 {
-    if (!on) return 1000;   // dark, none of it is worked out: the wake asks for the whole
     const uint32_t began = now_ms();
     display_lock();
+    if (!on) {   // nothing of it is drawn: the wake asks for the whole
+        const uint32_t next = chief_face_dark();
+        display_unlock();
+        return next;
+    }
     const bool fresh = chief_face_take(began, whole);
     const uint32_t wake = chief_face_wake_ms(began);
     display_unlock();

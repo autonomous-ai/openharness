@@ -2,6 +2,8 @@
 // Without him every frame is today's, as before. With him each frame has one that answers it, a talk goes from the tap to his last word, and as he goes
 // in the middle of one his memory is held until the speaker has let go.
 // What today's face is told is only noted, by name (test_chief_wire.py makes those functions).
+#define MALLOC_CAP_8BIT 0
+#define heap_caps_calloc(n, size, caps) calloc(n, size)
 #include "../main/cable_client.c"
 #include "chief_face.h"
 
@@ -9,7 +11,12 @@
 #include <stdio.h>
 
 char today_log[8192];
-void today(const char *name) { strncat(today_log, name, sizeof today_log - strlen(today_log) - 2); strcat(today_log, " "); }
+void today(const char *name)
+{
+    if (!strcmp(name, "fw_update_tick")) return;   // each of the reader's
+    strncat(today_log, name, sizeof today_log - strlen(today_log) - 2);
+    strcat(today_log, " ");
+}
 extern char chief_host_all[16384];
 extern uint32_t chief_host_ms;
 extern bool chief_host_here, chief_host_mic, chief_host_speaker, chief_host_speaks, chief_host_played, chief_host_lent;
@@ -18,9 +25,13 @@ void chief_host_run(void);
 extern void (*chief_face_test_later)(void *);
 bool model_talks(void), model_linked(void), model_there(void);
 int model_agents(void);
+bool model_key_at(const char *id, int *x, int *y);
 bool chief_audio_speaking(void);
 
 bool usb_serial_jtag_is_connected(void) { return chief_host_here; }
+
+void ui_settings_read(ui_settings_t *out) { *out = (ui_settings_t){.brightness = 80}; }
+bool ui_settings_apply(const ui_settings_t *want, uint32_t fields, char *error, size_t cap) { (void)want; (void)fields; (void)error; (void)cap; today("ui_settings_apply"); return true; }
 
 // ---- the glass: what ui_habitat.c does with a welcome, without its locks (chief_switch_check.py has its own) ----
 static void *s_room;
@@ -128,8 +139,11 @@ int main(void)
     clear();
     numbered(WELCOME(WITH));
     CHECK(s_face_on && chief_host_lent && model_linked() && times("machines.list") == 1 && times("agents.list") == 1);
+    CHECK(chief_face_test_later);
+    chief_face_test_later(NULL);   // his light and LIVE's keys are made
     clear();
     ready();
+    numbered("{\"t\":\"apps\",\"shown\":\"vscode\",\"apps\":[{\"id\":\"vscode\",\"name\":\"VS Code\",\"count\":1}]}");
     numbered("{\"t\":\"agents.begin\"}");
     numbered("{\"t\":\"agent\",\"id\":\"a1\",\"name\":\"site\",\"engine\":\"claude\",\"host\":\"vscode\"}");
     numbered("{\"t\":\"agents.end\"}");
@@ -143,7 +157,7 @@ int main(void)
     CHECK(!strcmp(chief_host_all, "{\"t\":\"pong\"}\n"));
     clear();
     numbered("{\"t\":\"settings.set\",\"brightness\":50}");
-    CHECK(times("settings.state") == 1 && strstr(chief_host_all, "\"ok\":true") && told("ui_set_brightness"));
+    CHECK(times("settings.state") == 1 && strstr(chief_host_all, "\"ok\":true") && told("ui_settings_apply") == 1);
     clear();
     numbered("{\"t\":\"hello\"}");
     CHECK(times("\"t\":\"hello\"") == 1 && times("\"chief\":\"v5\"") == 1);
@@ -170,12 +184,14 @@ int main(void)
     clear();
     numbered("{\"t\":\"fw.offer\",\"version\":\"9.9.9\",\"size\":5,\"sha256\":\"x\"}");
     CHECK(!told("fw_update_offer"));   // not while they talk: it comes again with a later hello
-    tap(233, 233);
+    numbered("{\"t\":\"chief.heard\"}");
+    passes(600);
+    numbered("{\"t\":\"chief.heard\",\"over\":true}");   // they have ended, by the computer's ear
     passes(200);
-    CHECK(times("voice.end") + times("voice.abort") == 1 && !model_talks());
+    CHECK(times("voice.end") == 1 && !times("voice.abort") && model_talks());
     clear();
     numbered("{\"t\":\"chief.say\",\"id\":4,\"answer\":true}");
-    clip(4, 0, 8192);
+    clip(4, 0, 0);
     CHECK(times("\"t\":\"chief.ack\",\"id\":4,\"offset\":4096") == 1);
     clip(4, 4096, 8192);
     CHECK(times("\"offset\":8192") == 1);
@@ -184,26 +200,53 @@ int main(void)
     chief_host_speaks = false; chief_host_played = true;
     passes(100);
     CHECK(times("\"t\":\"chief.played\",\"id\":4,\"ok\":true") == 1);
+    passes(400);
+    if (model_talks()) tap(233, 233);   // he listens again: enough
+    passes(1500);
+    CHECK(!model_talks());
 
-    // An agent's note, on its own line.
+    // An agent's note, on its own line: the key turns green, a press asks for it, and it is played.
+    for (int x = 380; x >= 120; x -= 52) { chief_host_ms += 16; chief_face_touch(true, x, 233, chief_host_ms); }
+    chief_host_ms += 16; chief_face_touch(false, 120, 233, chief_host_ms);
+    numbered("{\"t\":\"chief.news\",\"ids\":[\"a1\"]}");
+    passes(2000);
+    int x, y;
+    CHECK(model_key_at("a1", &x, &y));
+    clear();
+    tap(x, y);
+    passes(40);
+    CHECK(times("\"t\":\"chief.control\"") == 1 && strstr(chief_host_all, "\"op\":\"next\"") && strstr(chief_host_all, "\"to\":\"a1\"") && !times("voice.begin"));
     clear();
     numbered("{\"t\":\"chief.say\",\"id\":5,\"to\":\"a1\"}");
     clip(5, 0, 4096);
     CHECK(times("\"t\":\"chief.ack\",\"id\":5,\"offset\":4096") == 1);
     passes(100);
-    if (chief_host_speaks) { chief_host_speaks = false; passes(100); }
-    CHECK(times("\"t\":\"chief.played\",\"id\":5") == 1 && !times("resync"));
+    CHECK(chief_host_speaks);
+    chief_host_speaks = false; chief_host_played = true;
+    passes(100);
+    CHECK(times("\"t\":\"chief.played\",\"id\":5,\"ok\":true") == 1 && !times("resync"));
 
-    // The dark glass: his app goes on, and what he says is still told as said.
+    // The glass turns dark as he speaks: his clip is over then, the computer is told so, and lit again he is there.
+    for (int at = 120; at <= 380; at += 52) { chief_host_ms += 16; chief_face_touch(true, at, 233, chief_host_ms); }
+    chief_host_ms += 16; chief_face_touch(false, 380, 233, chief_host_ms);
+    passes(2000);
     clear();
     numbered("{\"t\":\"chief.say\",\"id\":6}");
     clip(6, 0, 4096);
+    passes(40);
+    CHECK(chief_host_speaks && chief_face_busy());
     chief_host_ms += 20; (void)chief_face_dark();
-    const bool spoke = chief_host_speaks;
-    chief_host_speaks = false;
+    chief_host_speaks = false; chief_host_played = false;
     chief_host_ms += 20; (void)chief_face_dark();
     session_tick(NULL);
-    CHECK(spoke && times("\"t\":\"chief.played\",\"id\":6") == 1);
+    CHECK(times("\"t\":\"chief.played\",\"id\":6") == 1 && !chief_face_busy());
+    passes(100);
+    numbered("{\"t\":\"chief.say\",\"id\":8}");
+    clip(8, 0, 4096);
+    CHECK(times("\"t\":\"chief.ack\",\"id\":8,\"offset\":4096") == 1);
+    passes(40);
+    chief_host_speaks = false; chief_host_played = true;
+    passes(1000);
 
     // A frame is lost: he asks for it, once.
     clear();

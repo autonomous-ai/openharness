@@ -14,6 +14,18 @@ void model_chief(bool there) { there ? pro_app_chief_ready(true, true) : pro_app
 bool model_linked(void) { return pro_app_test_pod()->model.linked; }
 bool model_talks(void) { return pro_app_test_pod()->model.chief.talk; }
 int model_agents(void) { return pro_app_test_pod()->model.agent_count; }
+bool model_key_at(const char *id, int *x, int *y)   // LIVE's key of this agent, as it was drawn last
+{
+    const pod_out_frame_t *f = &pro_app_test_pod()->frame;
+    for (int i = 0; i < f->hit_count; i++) {
+        const pod_hit_t *h = &f->hits[i];
+        if (h->action != POD_A_FOLLOW || strcmp(h->id, id)) continue;
+        *x = h->x + h->w / 2;
+        *y = h->y + h->h / 2;
+        return true;
+    }
+    return false;
+}
 bool model_down(void) { return pro_app_test_pod()->down; }
 bool model_there(void) { return pro_app_test_pod()->model.chief.ready; }
 // No microphone opens here, so the talk that a tap begins is over with it. That there was one is known by its end.

@@ -87,6 +87,8 @@ static uint32_t habitat_next_wake_ms(void) { assert(!chief_up); return 1000; }
 static bool habitat_chief_shown(void) { assert(locked); return chief_up; }
 static void habitat_chief_let_go(void) { assert(locked); let_go++; }
 bool chief_face_take(uint32_t now, bool whole) { assert(locked && chief_up && now==clock_ms); chief_takes++; chief_wholes+=whole; return whole || mode==6; }
+static unsigned chief_darks;
+uint32_t chief_face_dark(void) { assert(locked && chief_up); chief_darks++; return 1000; }
 uint32_t chief_face_wake_ms(uint32_t now) { assert(locked); (void)now; return 33; }
 int chief_face_changed(bool whole, chief_part_t part[CHIEF_PARTS_MAX]) {
     assert(!locked); clock_ms+=mode==6 ? 50 : 10; part[0]=(chief_part_t){0,0,whole ? HT_WIDTH : 2,whole ? HT_HEIGHT : 2}; return 1;
@@ -159,7 +161,7 @@ int main(void) {
     // A late picture leaves less of the wait, and never none.
     run(6,1000,1000,false,3); assert(chief_frames==3 && due==1);
     // Dark, nothing of it is worked out; the wake draws it whole.
-    run(0,1000,1000,true,2); assert(!chief_takes && !chief_frames && due==1000);
+    run(0,1000,1000,true,2); assert(!chief_takes && !chief_frames && chief_darks==2 && due==1000);   // his rules go on in the dark
     run(3,1000,1000,true,2); assert(chief_takes==1 && chief_wholes==1 && chief_frames==1);
     // Today's face comes back: whole, though nothing on it is new.
     chief_up=false; run(0,1000,1000,false,1); assert(!frames);

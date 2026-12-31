@@ -91,6 +91,11 @@ static bool ui_chief_welcome(bool chief, bool fresh, bool moved)
     return chief_anew;
 }
 static void ui_chief_unlinked(void) { chief_unlinks++; }
+static bool ui_chief_here(void) { return chief_named; }
+enum { FOR_DIAL = 1, FOR_CHIEF = 2 };
+static bool s_chief;   // Chief's end of the cable is test_chief_wire.c's
+static void pro_cable_on_frame(uint8_t version, uint8_t type, const uint8_t *payload, size_t len, void *ctx) { (void)version; (void)type; (void)payload; (void)len; (void)ctx; }
+static void pro_cable_passes(const cJSON *root) { (void)root; }
 static void ui_set_selected_machine(const char *id) { (void)id; }
 static void last_words_report(void) {}
 static void xSemaphoreTake(int lock, int wait) { (void)lock; (void)wait; }
@@ -133,7 +138,7 @@ static void ui_needs_text(const char *id, const char *text) {
 for name in ['cable_client_supports', 'str_of', 'bool_of', 'count_of', 'need_text', 'handle_needs', 'handle_needs_text',
              'handle_clarify_result', 'lists_forget', 'session_up', 'link_down', 'session_down']:
     code += function(name)
-code += dispatch + function('on_frame')
+code += dispatch + function('frame_for') + function('on_frame')
 code += r'''
 static char wire[CABLE_MAX_PAYLOAD + 1];
 static void deliver(void) {
