@@ -1,6 +1,9 @@
 /**
- * Whether the person is there, by a touch of any of their computers or Pros, a prompt to an agent, and the lock of this
- * computer. A prompt can turn out to have been a program's, so the last touch is kept separately.
+ * Whether the person is there, for Chief to begin a talk or to keep still: by this computer's keyboard and mouse (desk.ts), by what
+ * the devices say they did on a Pro, and by the lock of this computer. Where nobody can tell when the keyboard was touched, by what
+ * they write to any agent of theirs, which says that they are about and not where: written on a phone it has Chief speak to an empty
+ * desk. Each is told as it happens: nothing is asked for or looked at, and one timer runs while they are there. And what is new
+ * since they went.
  */
 import { quotaStop } from '../../cable/quotaStop.js'
 import type { ChiefMessage, Decision, NewSince, Presence, Reader } from '../types.js'
@@ -24,7 +27,7 @@ export interface PresenceWatch {
   now(): Presence
   /** They did something at a Pro. */
   seen(): void
-  /** A keyboard or mouse was last touched at [at], by this computer's clock. */
+  /** This computer's keyboard or mouse was last touched at [at]. From then on that says whether they are there, and what they write to an agent does not. */
   touched(at: number): void
   /** Nobody can tell any more when it was. */
   untold(): void
@@ -52,8 +55,9 @@ export function openPresence(changed: (presence: Presence) => void, before?: See
   /** Whether it is known what they did in the ten minutes before now. */
   const knowsBefore = (): boolean => !!before || clock() - openedAt >= THERE_MS
 
-  const sign = (): number => (tells ? Math.max(deskAt, seenAt) : seenAt)
-  const known = (): Presence => ({ there, since: iso(since), lastWord: iso(seenAt), ...(wentAt ? { wentAt: iso(wentAt) } : {}), ...(tells && { deskAt: iso(sign()) }) })
+  const known = (): Presence => ({ there, since: iso(since), lastWord: iso(seenAt), ...(wentAt ? { wentAt: iso(wentAt) } : {}), ...(tells && { deskAt: iso(deskAt) }) })
+  /** The last sign of them that says where they are. */
+  const sign = (): number => (tells ? deskAt : seenAt)
   /** [lastAt]: when they had done something before what they do now, at this computer or another. */
   const look = (lastAt = sign()): void => {
     clearTimeout(timer)
@@ -75,25 +79,21 @@ export function openPresence(changed: (presence: Presence) => void, before?: See
   }
   look()
   isTold = true
-  const notice = (lastAt: number): void => {
-    look(lastAt)
-    if (!isLocked && sign() - lastAt >= AT_DESK_MS && clock() - sign() < AT_DESK_MS) atDesk()
-  }
   const wrote = (at: number): void => {
     look()
     const lastAt = sign()
     if (!isTold || Math.min(at, clock()) <= seenAt) return
     seenAt = at
-    notice(lastAt)
+    look(lastAt)
   }
   /** They did something at the desk at [at]. */
-  const did = (at: number, seen = false): void => {
+  const did = (at: number): void => {
     look()
-    const lastAt = sign()
-    if (!isTold || Math.min(at, clock()) <= deskAt) return
+    const lastAt = sign(), was = deskAt
+    if (!isTold || Math.min(at, clock()) <= was) return
     deskAt = at
-    if (seen) seenAt = at
-    notice(lastAt)
+    look(lastAt)
+    if (tells && at - was >= AT_DESK_MS) atDesk()
   }
 
   return {
@@ -102,7 +102,8 @@ export function openPresence(changed: (presence: Presence) => void, before?: See
     seen() {
       didAt = clock()
       if (!tells) { deskAt = didAt; return wrote(didAt) }
-      did(didAt, true)
+      seenAt = didAt
+      did(didAt)
     },
     touched(at) {
       if (!tells) {

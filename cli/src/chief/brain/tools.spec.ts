@@ -427,10 +427,16 @@ describe('Talk', () => {
     decisions.close(d.id, 'moved_on')
     const e = open()
     saying('ask me tomorrow at nine', { table: e.id })
+    expect(decisions.get(d.id)!.isSet).toBeUndefined()
     // Theirs, and not what the model makes of it.
     expect(await use('talk', 'later', { until: new Date(Date.now() + 50 * 24 * 3_600_000).toISOString() })).toMatchObject({ refused: false })
     const until = new Date(decisions.get(e.id)!.until!)
     expect([until.getHours(), until.getTime() - Date.now() < 48 * 3_600_000]).toEqual([9, true])
+    // A time of theirs, and one that only the model wrote down.
+    expect(decisions.get(e.id)!.isSet).toBe(true); decisions.close(e.id, 'moved_on')
+    const f = open(); saying('not now', { table: f.id })
+    expect(await use('talk', 'later', { until: new Date(Date.now() + 3 * 3_600_000).toISOString() })).toMatchObject({ refused: false })
+    expect(decisions.get(f.id)!.isSet).toBeUndefined()
   })
 
   // The request says that there is none (door.ts). A model called one all the same, and Chief kept the rule "Can you see the printer" (2026-12-30).

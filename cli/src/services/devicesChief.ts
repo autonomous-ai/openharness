@@ -56,7 +56,7 @@ export interface ChiefSharing extends Pick<Share, 'resume' | 'proCame' | 'proWen
   alive(machineId: string): void
   /** Whether the lane is to be held for this, with no dial here or elsewhere. */
   isWaiting(): boolean
-  wordsWritten(deskAt?: number): void
+  wordsWritten(): void
   readsApps(): void
 }
 
@@ -122,10 +122,7 @@ export function createChiefSharing(deps: ChiefSharingDeps): ChiefSharing {
     },
     proCame: () => run((share) => { share.proCame(); words?.proCame() }),
     proWent: () => there((share) => { share.proWent(); words?.proWent() }),
-    wordsWritten: (deskAt) => there(() => {
-      if (deskAt === undefined) words?.wrote('words')
-      else words?.wrote('words', deskAt)
-    }),
+    wordsWritten: () => there(() => words?.wrote('words')),
     readsApps() {
       const at = folder()
       if (at) there(() => { if (folder() === at) words?.readsApps() })

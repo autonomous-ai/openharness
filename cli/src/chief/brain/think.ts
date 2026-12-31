@@ -484,7 +484,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       }
     }
     const words = had.messages.findLast((m) => m.from === 'agent' && m.n > agent.answered)?.n ?? agent.last
-    for (const m of messages) if (m.from === 'tool' || isWord(m)) (asksBack(m) ? askedBackAt : workedAt).set(id, m.n)
+    for (const m of messages) if (m.update || isWord(m)) (asksBack(m) ? askedBackAt : workedAt).set(id, m.n)
     const its = isOver && agent.state !== 'asking' ? had.messages.find((m) => m.n === words && m.from === 'agent') : undefined, sameAs = its && askedBefore(agent, its)
     if (isOver && isNew) {
       had.due = had.messages.length > 0 || agent.state === 'asking'
@@ -807,7 +807,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
   const tookBack = async (l: Looked, it: Seen, signal: AbortSignal): Promise<{ over?: string; /** Their words are in it, and nobody could tell what they are. */ isUntold?: true } | undefined> => {
     const read = l.upTo ?? l.about, choice = would(l)[0]
     if (!read || !choice) return undefined
-    const since = (await writtenSince(reader, l.agent.id, read.n, true)).filter((m) => m.from !== 'tool' && m.from !== 'harness').slice(0, PART)
+    const since = (await writtenSince(reader, l.agent.id, read.n, true)).filter((m) => m.from !== 'harness').slice(0, PART)
     if (!since.length) return undefined
     const plain = settledItself(choice.options, since)
     const isTheirs = since.some(isWord)

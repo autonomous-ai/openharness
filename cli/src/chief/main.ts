@@ -29,7 +29,7 @@ export interface ChiefParts {
   devices: Devices
   past: Reader['past']
   /** Words were written that the person's other computers lack. */
-  wroteWords: (deskAt?: number) => void
+  wroteWords: () => void
   /** The person was told that Chief reads the agents in other apps too: from now on it does. */
   readsApps: () => void
   /** Only Listen runs: no Pro was at this computer for long, and one is at another of theirs. */

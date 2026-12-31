@@ -67,7 +67,7 @@ export interface Decisions {
    *  that still waits is asked anew then, by itself. */
   parted(id: string): Promise<boolean>
   /** It no longer waits. [why], for whoever watches. `call`: which option it was, when that is known; also for one closed as typed before it was. */
-  close(id: string, how: 'typed' | 'later' | 'moved_on', settled?: Pick<Decision, 'call' | 'words' | 'outcome' | 'until'>, why?: string): Decision | undefined
+  close(id: string, how: 'typed' | 'later' | 'moved_on', settled?: Pick<Decision, 'call' | 'words' | 'outcome' | 'until' | 'isSet'>, why?: string): Decision | undefined
   /** [agent] has its answer, or needs none any more. The others that asked the same still wait for theirs. */
   settled(id: string, agent: string, how: 'typed' | 'moved_on', settled?: Pick<Decision, 'call' | 'words' | 'outcome'>, why?: string): Decision | undefined
   /** Whether its line does not say which question of its agent's it is, as one from before that was written, or of an older Chief. From then on it does,
@@ -316,10 +316,11 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
     const d = decisions.get(id)
     if (!d) return undefined
     if (!isOpen(d) && !(isBreach(d) && (settled.words || settled.outcome) && how !== 'later')) return d.how === 'typed' && d.call === undefined && settled.call !== undefined ? save({ ...d, call: settled.call }) : undefined
-    const { until: _, ...rest } = d
+    const { until: _, isSet: __, ...rest } = d, { isSet, ...its } = settled
     // Never past the time its agent has for it, whoever puts it off.
-    const until = how === 'later' ? { until: new Date(againAt(d, settled.until === undefined ? undefined : Date.parse(settled.until), now(), LATER_MS).until).toISOString() } : {}
-    const closed = save({ ...rest, ...settled, how, called: new Date(now()).toISOString(), ...until }, why)
+    const again = how === 'later' ? againAt(d, settled.until === undefined ? undefined : Date.parse(settled.until), now(), LATER_MS) : undefined
+    const until = again && { until: new Date(again.until).toISOString(), ...(isSet && again.due === undefined && { isSet }) }
+    const closed = save({ ...rest, ...its, how, called: new Date(now()).toISOString(), ...until }, why)
     if (how === 'later') bringBack()
     tell()
     return closed
@@ -579,7 +580,7 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
       const d = decisions.get(id)
       // One that Chief took for them is theirs once their own answer to it arrived ("no, open it now"), and stays as it was where it did not.
       if (!d || !(isOpen(d) || (d.how === 'auto' && sent.some((one) => one.ok)))) return undefined
-      const { until: _, ...rest } = d
+      const { until: _, isSet: __, ...rest } = d
       const answer = { call: call ?? null, ...(words && { words }), ...(reason && { reason }) }
       const took = new Set(sent.filter((one) => one.ok).map((one) => one.agent))
       // A no to an idea is told to nobody, and settles it. A yes is whoever's took it: "give it to Docs instead".
@@ -609,7 +610,7 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
     took(id, call, sent) {
       const d = decisions.get(id)
       if (!d || !isOpen(d)) return undefined
-      const { until: _, tried: __, ...rest } = d
+      const { until: _, tried: __, isSet: ___, ...rest } = d
       const made = save({ ...rest, call, sent, how: 'auto', called: new Date(now()).toISOString() })
       answering.delete(id)
       tell()

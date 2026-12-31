@@ -21,7 +21,7 @@ import { openOutside } from './own/outside.js'
 import { openOwn, type OwnOptions, type OwnParts } from './own/own.js'
 import { openStates, STATES_PACE, type StatesOptions, type StatesPace } from './own/states.js'
 import { openStores } from './own/stores.js'
-import { AT_DESK_MS, openPresence, type Seen } from './presence.js'
+import { openPresence, type Seen } from './presence.js'
 import { leftAlone, remainsIn, watchRoster, watchStopped } from './roster.js'
 import { search } from './search.js'
 
@@ -111,13 +111,7 @@ export async function createReader({ folder, log, past, forgotten, wrote, readsA
     saveAt = at
     saving = setTimeout(save, at - ms)
   }
-  const unwatch = isAlone ? undefined : deps.desk?.({
-    touched(at) {
-      person.touched(at)
-      if (now() - at < AT_DESK_MS) wrote(Math.trunc(at))
-    },
-    untold: person.untold, log,
-  })
+  const unwatch = isAlone ? undefined : deps.desk?.({ touched: person.touched, untold: person.untold, log })
 
   // Those in other apps stand in a file of the devices' process, which has none before the person was told that they are read.
   const outside = openOutside({ folder, harness: deps.source, log })
@@ -145,8 +139,6 @@ export async function createReader({ folder, log, past, forgotten, wrote, readsA
   const met = states.met().then(() => { if (isClosed) return; isMet = true; here.met() })
   await Promise.race([met, new Promise<void>((done) => { late = setTimeout(done, FIRST_READ_MS) })])
   clearTimeout(late)
-  // A peer's committed rows can be present without a change on this computer.
-  person.wrote(wroteAt())
   save()
 
   return {
@@ -171,7 +163,6 @@ export async function createReader({ folder, log, past, forgotten, wrote, readsA
     followDesk(touched) { atDesk.add(touched); return () => { atDesk.delete(touched) } },
     line(line) {
       if ('words' in line) others?.line(line)
-      else if ('deskAt' in line) person.touched(line.deskAt)
       else if ('locked' in line) person.locked(line.locked)
       // `speaking` tells of the microphone, which opens by itself after whatever Chief says: no sign of them.
       else if ('seen' in line || 'touch' in line || 'perhaps' in line || ('heard' in line && line.heard.text)) person.seen()

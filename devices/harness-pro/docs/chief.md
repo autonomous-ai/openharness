@@ -330,8 +330,8 @@ agent to agent to see what waits, is what it is there for (owner, 2026-12-29). `
 - The examples in `prompts/talk.md` hold no news: {what stands in marks} is taken from what the talk was given (`shapes.spec.ts`). An agent that
   has written nothing yet is given as that, in its line and where a search by its name finds nothing.
 - “Remind me ten minutes before the deadline” gets the clock time back straight away. When the time comes,
-  Chief asks aloud also where nothing was touched for a minute, as they may sit there and read. At an empty desk it waits for
-  their first touch (below). Quiet, a lock, a live talk or a missing Pro still holds it back.
+  Chief asks aloud also where nothing was touched for a minute, as they may sit there and read. At an empty desk too, where they set the time
+  themselves (below). Quiet, a lock, a live talk or a missing Pro still holds it back.
   The decision keeps the time after the row returns, so Chief can say what it promised. An answer ends the reminder.
 - A plan that would break an instruction can need attention even without a question. Chief checks the person's
   recent messages to that agent, their rules and their decisions for it, including any later permission. A row
@@ -372,9 +372,13 @@ agent to agent to see what waits, is what it is there for (owner, 2026-12-29). `
 - As they come back after ten minutes away: two seconds later, with what is new and with what nobody had answered. At once it met the
   finger that had brought them back, and a Pro takes nothing that Chief begins with under one. What a Pro does not take is tried again after
   three seconds, then six, and so on up to a minute.
-- A touch of a keyboard, mouse or Pro on any of their computers, or a prompt they wrote to an agent, counts for one minute.
-  The Pro can be on the Studio while they work on the MacBook. What a program wrote does not count. Chief holds what waits
-  for their next sign, and a return still means ten minutes away. A lock on the Pro's computer keeps it quiet.
+- Only to somebody at the desk that the Pro stands on (anh Dee, 2026-12-31): the
+  keyboard or the mouse of its computer, or the Pro, was touched in the last minute. What they write to an agent is no sign of it, as it comes from a
+  phone or another computer too: Chief said "Welcome back" to an empty desk by it. Who sits there and reads for longer hears it at their next touch, two
+  seconds later. After ten minutes without a touch nothing is said, and no warning either: these come with the first touch, where they
+  are still of use. **The only exception (the product owner, 2026-12-31):** a time that they set themselves ("remind me at 8") is kept there all the same, as it is a promise: said once, by itself, and unanswered again at the first touch, not in between. One that Chief chose ("later", "in a bit", or moved before a deadline) waits for them. On Windows and Linux nobody can tell when the keyboard was touched: there it is said to whoever did something at any of their
+  computers within the hour. What is said to an empty room is not lost. What waits
+  for a pause, though, waits for their next sign then (above).
 - Never while they speak, record or are in a talk, nor within 60 s of one; never quiet, asleep or with the computer locked; nor into
   an image that goes over to the Pro. As it is plugged in that goes first, and Chief begins once it is over. An image that comes
   later waits for the end of a talk.
@@ -630,12 +634,13 @@ Chief to devices:
   (`sharing/controlHistory.ts`), and that computer's Listen reads it there before a word is written. What was typed while a
   guest held control, within 2 s of control changing hands, or where that can't be read or the time is unknown, is marked as
   words that answer nothing (`program`): that agent's news, never an answer, an order or something learnt.
-- **Presence** (no model, `listen/presence.ts`). A prompt to an agent, a touch of a keyboard, mouse or Pro, or speech to Chief
-  on any of their computers counts. Unlocking this computer counts too. After ten minutes with none of that they are away.
-  On return, Listen says what opened, what ended without them and what an agent finished that they had asked it for.
-  On a Mac with Chief running, one `osascript` reads the system's time since the last keyboard or mouse touch (`listen/desk.ts`).
-  The other computers with a Pro get the time with the exchange of words (`shared/words.ts`). No key or mouse position is read.
-  Listen alone runs no keyboard watcher. On it, on Windows and Linux, or when the watcher ends, a prompt still counts.
+- **Presence** (no model, `listen/presence.ts`). They are there for ten minutes after the last thing they did at the desk: touched this computer's
+  keyboard or mouse (`listen/desk.ts`), touched a Pro, spoke to Chief, unlocked this computer; and not while it is locked. Back is there again after ten
+  minutes with none of that. Then Listen says what is new since they went: what opened, what ended
+  without them, and what an agent finished that they had asked it for themselves.
+  When the keyboard and the mouse were last touched the system itself counts, and one small program tells it as they are touched (`osascript`, on a Mac: no
+  permission, 24 MB, 0.1 % of a core, and silent while nobody is there). What was typed is never looked at, and no time of it is kept but the last. On Windows and
+  Linux, and where that program ends, what they write to an agent on any of their computers counts in its place.
 - **Accounts** (no model). The person's Claude Code and Codex accounts, as `harness accounts` tells of them: how much of the
   session and the week is used on each, when that resets, and which are at their limit. Read from each computer at the
   start, every 5 minutes, and once an agent stops at a limit. An account several computers are signed in to is one.
@@ -850,6 +855,8 @@ Chief to devices:
   code does after the first, among other projects too. What a sentence hangs on ("if the test passes") is never cut off. One that names a
   day or a time that has passed is over, and lines that are written again on another day are asked for anew. And with more said than the
   page has room for, the projects that moved longest ago lose it first, so that Think can always write.
+  In two languages a sentence is one: each is held to the other by the same one word, and where one of them falls, or only one
+  language has it, both do. Where nothing came of both twice, the language they speak is said alone.
 - **What the person tells Chief** (`brain/toldChief.ts`). Once a talk is over (its end, two minutes with nothing new, or found as
   Chief begins), Think reads what they said in it, from this computer's own lines of `talk.jsonl` by a mark: a restart loses nothing
   and tells nothing twice, and two computers never tell one line. Only what Chief took as theirs: what was the room's, and words it
@@ -1873,7 +1880,7 @@ that wrote the line, 0 where it had not read it; `saw` is the same message for e
 `order` is there only on an idea of Chief's own (`kind` `idea`): what `agent` is asked to do on a yes.
 
 `how` is `said` (to Chief), `typed` (to the agent), `later` or `moved_on`. One put off comes back at `until`, two hours on
-unless they said when, and always before `due`. `also` names the other agents that wait on the same answer, `[{"agent":"<id>","message":88}]`: the
+unless they said when, and always before `due`. `isSet`: they named that time themselves. `also` names the other agents that wait on the same answer, `[{"agent":"<id>","message":88}]`: the
 person is asked once, and the answer goes to each. `screen` is the question open on the agent's screen it is about, and
 once that is gone the decision is too. `yes` and `no`: the option a bare yes or no to `spoken` takes, left out when that names
 two ways. `still`: nothing said until then answers it. `brought`: which text of the looks opened it, or `think` where none did.
