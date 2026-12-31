@@ -79,7 +79,9 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    guest invited with Can control typed into their agent while it held control is that agent's news, never the person's word:
    it answers no decision and nothing is learnt from it. So is what nobody can tell they typed themselves, and the decision stays
    open. A teammate's message (`harness send`) is an agent's word.
-5. Keys and tokens are taken out of every text before it is stored or sent to the model.
+5. Keys and tokens are taken out of every text before it is stored or sent to the model, and once more where a request leaves, whoever makes
+   it. A text is shortened after that, or loses the word it was cut in: half a key is no shape that a mask knows. `cli/src/chief/keysLeave.spec.ts`
+   sends every form of one down each way out, and is red for a way out that it does not name.
 6. Chief's pick is written down before the person answers, and told only when they ask for it.
 7. What an agent is sent makes sense to one who heard nothing of the talk: the choice in full, the question as the person
    heard it, then all they said. An assent ("okay, do that") is to the option Chief put forward last, its own view among
