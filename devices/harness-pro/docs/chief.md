@@ -1001,7 +1001,7 @@ Chief to devices:
   What the model does send is not this reader's to judge: `fits` alone tells whether they want it, and "Mực says the total is wrong" tells of Mực.
 - **Who calls somebody in the room by name hears nothing of Chief** (`isForPerson` in `brain/toWhom.ts`). "Felix, could you stop the music, please?" had been told whom Chief reaches, or asked who that is: with nobody else
   heard lately, code takes all words for Chief. Two words of the model tell, asked at once: whom they were for (`whom`), and whether a person is called by name (`called`, with the names of the agents: "Harper, run the tests" is an agent's name
-  misheard). Only where both say so is nothing said. Nothing with an agent's name in it is asked about, nor an answer to what Chief had just asked. What stands beside an order that went ("..., and Felix, the door please") is left alone the
+  misheard). Nothing is said only where a name is called and the words were not clearly for Chief. Nothing with an agent's name in it is asked about, nor an answer to what Chief had just asked. What stands beside an order that went ("..., and Felix, the door please") is left alone the
   same way. Where nobody could say in time, they get their answer.
 - **A name to "Which one?" is the one they pick, or one they rule out** (`brain/picks.ts`). The name alone picks it, also as "The kitchen, please.". Where they say more, a one-word question tells: "Docs is busy" rules Docs
   out, and Docs gets nothing. Of two it is the other then, of more they are asked among the rest, and where nobody could say, the one they named is read back. The order they

@@ -69,8 +69,10 @@ export async function isCalled({ agents, heard }: MaybeOrder, access: LookAccess
 }
 /** From here on somebody is called. */
 const CALLS = -1
-/** The one answer of both: for a person in the room only where one is called by name, and the words were for the room by [toWhom], too. */
-export const isForPerson = (called: boolean | undefined, odds: number | undefined): boolean | undefined => (called === false ? false : called === undefined || odds === undefined ? undefined : odds < 0)
+/** The one answer of both: for a person in the room only where one is called by name, and [toWhom] does not clearly have the words for Chief. Alone it leans a little to Chief at "Khôi tắt nhạc giùm anh với." (up to 0.9),
+ *  and has an agent's misheard name that sounds like a person's far beyond that (from 2.1; 28 made-up sentences, five times each, 2026-12-31). */
+export const isForPerson = (called: boolean | undefined, odds: number | undefined): boolean | undefined => (called === false ? false : called === undefined || odds === undefined ? undefined : odds < FOR_CHIEF)
+const FOR_CHIEF = 1.5
 
 /** Where nobody else was heard, words are for Chief unless the model is this sure that they are not: at home none of theirs may get silence. */
 const QUIET = 2
