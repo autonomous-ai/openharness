@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Book } from '../shared/book.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
+import { namesAThing } from './heard.js'
 import { openNotes } from './notes.js'
 import { isOrdered, type MaybeOrder } from './orders.js'
 import { openTalk, type Talk } from './talk.js'
@@ -109,7 +110,7 @@ describe('in the talk', () => {
   })
   it.each([['says no', async () => false], ['fails', async () => undefined], ['is slow', () => new Promise<undefined>(() => {})]])('what the model would send all the same, where the word for it %s, is read back first and goes with their yes', async (_, none) => {
     verdict = none; asks = 1; says = ['']; tells = { agents: ['Otter'], message: 'The gate is too small.' }
-    expect(await say('Otter says the gate is too small.')).toMatch(/Otter.*gate is too small.*\?/)
+    expect(await say('The gate is too small for Otter.')).toMatch(/Otter.*gate is too small.*\?/)
     expect(devices.sends).toEqual([])
     tells = undefined
     await say('Yes.')
@@ -196,6 +197,26 @@ describe('in the talk', () => {
     expect(said).not.toMatch(/^(?:Okay|Noted|Got it)/)
     expect(devices.sends).toEqual([])
   })
+  // "Mực nói tổng tiền bị sai." was offered to Mực itself, four times of four (2026-12-31).
+  it.each([['Otter says the count is off.', 'Otter'], ['Otter nói tổng bị sai.', 'Otter'], ['Otter vừa báo là tổng bị sai.', 'Otter']])('what an agent said is not offered to that one, though the model would tell it: "%s"', async (heard, to) => {
+    verdict = async () => false; asks = 1; says = ['']; tells = { agents: [to], message: heard.replace(/^Otter (?:says|nói|vừa báo là) /, '') }
+    expect(await say(heard)).not.toMatch(/(?:tell|to|Nói|Bảo) Otter.*\?$/iu)
+    expect(devices.sends).toEqual([])
+  })
+  it.each(['Otter nói nhỏ thôi nhé.', 'Otter báo lại tổng đi.', 'Otter nói Ribbon tổng bị sai.', 'Emojis are out for Otter.'])('and what may be an order to it still is: "%s"', async (heard) => {
+    verdict = async () => false; asks = 1; says = ['']; tells = { agents: ['Otter'], message: heard }
+    expect(await say(heard)).toMatch(/Otter.*\?$/u)
+    expect(devices.sends).toEqual([])
+  })
+  // "We bought a clover green sofa": that word is no agent there, and "I didn't send that" is no answer to it.
+  it('of a thing that has the name of one, nothing is said where only a claim would be', async () => {
+    verdict = async () => false
+    says = ['Got it, it will look lovely.']
+    talk.line({ heard: { id: 'v1', text: 'we bought a ribbon green sofa for the office' } })
+    await devices.until(() => asks > 1); while (talk.turn()) await new Promise((done) => setImmediate(done))
+    expect([devices.clips.map((one) => one.text).filter(Boolean), devices.sends]).toEqual([[], []])
+  })
+  it.each([['a clover green sofa', 'a clover', true], ['cái ghế màu mực', 'mực', true], ['the clover says no', 'the clover', false], ['tell Clover it is green', 'clover', false], ['mực nói sai rồi', 'mực', false]])('"%s": whether "%s" is a thing there', (words, name, is) => { expect(namesAThing(words, name)).toBe(is) })
   it('what claims nothing is said as it is, and nobody is asked twice', async () => {
     verdict = async () => false
     says = ['Then the count is off by one.']

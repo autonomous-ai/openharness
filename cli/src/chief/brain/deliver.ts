@@ -22,7 +22,7 @@ import { hasMore } from './byName.js'
 import { isSameOrder } from './sameOrder.js'
 import { keepsSlip, slipOf } from './slip.js'
 import { forgets, hasAll, holdsLimit, isNoToIt, isYesAlone, leavesOut, repeatsLimit, stands, keyOf, type ReadBack, type Second, limitOf, limitsIt, limitToIdea, withLimit } from './second.js'
-import { afterYes, isLedByAnswer, against, agrees, answersIt, asksAFact, asksIfAny, asksMore, asksOfChief, asksWhy, asksWhyNot, asSpoken, beforeDoubt, beginsNo, chooses, clauses, content, doubts, endsAsking, isAbout, isAllDoubted, isBare, isHalf, isLimitAlone, isNo, isOrder, isQuestion, isRetry, isSameWay, isShaky, isTold as knowsOf, isYes, isYesOrNo, misheard, namesThing, optionOf, plain, type Put, readsAsAnswer, readsAsWish, restates, saidOfIt, saysAll, saysNot, saysThere, saysWhat, saysWhen, shares, takenBack, tellsOfOthers, theirWords, tongueOf, unasked, understood, wantsForMe, within, yesAndWhen } from './heard.js'
+import { afterYes, isLedByAnswer, against, agrees, answersIt, asksAFact, asksIfAny, asksMore, asksOfChief, asksWhy, asksWhyNot, asSpoken, beforeDoubt, beginsNo, chooses, clauses, content, doubts, endsAsking, isAbout, isAllDoubted, isBare, isHalf, isLimitAlone, isNo, isOrder, isQuestion, isRetry, isSameWay, isShaky, isTold as knowsOf, isYes, isYesOrNo, misheard, namesThing, optionOf, plain, type Put, readsAsAnswer, readsAsWish, restates, saidOfIt, saysAll, saysNot, saysThere, saysWhat, saysWhen, shares, takenBack, tellsOfOthers, theirWords, tongueOf, unasked, understood, wantsForMe, within, yesAndWhen, tellsWhatSaid } from './heard.js'
 import { asksFirst } from './picking.js'
 import { asSaid, bareWords } from './lead.js'
 import { findAgent, handles, mentioned, NAMED } from './names.js'
@@ -1082,6 +1082,8 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       }
       // "Mực says the total is wrong" tells of Mực, and had gone to it as an order. It is asked first, however the model puts it.
       if (!input.isById && !isOffered && !input.isSure && said.turn.isOrdered && await said.turn.isOrdered() !== true) {
+        const spoken = mentioned(reader.agents(), heard)
+        if (spoken.length === 1 && ids.includes(spoken[0]!.agent.id) && tellsWhatSaid(heard, spoken[0]!.heard)) return no('They tell what that one said, and order nothing. Nothing was sent. Say one short sentence to that, or ask whether something should be done about it.')
         return no(`They may only be telling you that. Nothing was sent: ${said.turn.onShaky?.({ agents: ids, message, words: aloud, isNoOrder: true }) === false ? AGAIN : 'they are asked first.'}`)
       }
       // Said to many, or to what Chief had offered: those are asked again by code before this (byCode.ts).

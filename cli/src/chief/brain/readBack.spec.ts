@@ -123,7 +123,7 @@ describe('in a place with people what they say is the answer', () => {
 })
 
 describe('what cannot be taken back is read back, and goes at the yes to just that', () => {
-  it.each([['No, wait with it.', 'no, wait with it'], ['The long title.', 'the long title'], ['No, the long one.', 'the long title, the long one']])('"%s" is read back as that, and never as the yes with something behind it', async (words, goes) => {
+  it.each([['No, wait with it.', 'no, wait with it'], ['The long title.', 'the long title'], ['No, the long one.', 'should I tell Docs: the long title?']])('"%s" is read back as that, and never as the yes with something behind it', async (words, goes) => {
     await ask('Draft 10 has two titles. Publish it with the short title?', { options: ['The short title', 'The long title'], yes: 0, no: 1 })
     expect(await say(words)).toContain(goes)
   })
