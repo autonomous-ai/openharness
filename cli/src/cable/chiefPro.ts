@@ -676,7 +676,7 @@ export class ChiefPro {
       // Newer rows are on their way: half of these would be drawn for nothing.
       if (this.desk.rows !== rows) return
       // What it shows of each, and no more: the options are for hearing alone.
-      const items = rows.slice(at, at + ROWS_A_FRAME).map(({ id, topic, agent, since, urgent, pick, cover }) => ({ id, topic: this.hides(id, cover) ? cover! : topic, ...(since && { since }), ...(pick && !this.hides(id, cover) && { pick }), ...(urgent ? { agent: `${urgent} · ${cutToRow(agent, ROW_BYTES - Buffer.byteLength(`${urgent} · `))}`, urgent: true } : { agent }) }))
+      const items = rows.slice(at, at + ROWS_A_FRAME).map(({ id, topic, agent, engine, since, urgent, pick, cover }) => ({ id, topic: this.hides(id, cover) ? cover! : topic, ...(engine && { engine }), ...(since && { since }), ...(pick && !this.hides(id, cover) && { pick }), ...(urgent ? { agent: `${urgent} · ${cutToRow(agent, ROW_BYTES - Buffer.byteLength(`${urgent} · `))}`, urgent: true } : { agent }) }))
       await this.port.send({ t: 'chief.list', total: rows.length, at, items, ...(mode && { mode }) })
     }
   }

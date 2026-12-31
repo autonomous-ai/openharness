@@ -65,7 +65,7 @@ class Day:
         self.going = False   # Chief is about to go
         self.places, self.changed_places = [], 0       # the keys on the glass, and since when
         self.finger, self.touched = False, 0           # a finger is on the glass, and when it last came or went
-        self.wants = {}           # what each key of Live should be, and since when
+        self.wants, self.sends = {}, ("", 0)           # what each key of Live should be, and since when
         self.owed = []            # their turns on lines of which the Pro is not told yet whose words they were
         self.looks, self.talked, self.swiped = 0, False, 0   # looks at the glass; a talk was on at the last one; when they last went to another screen
         self.thinks_since = None
@@ -173,7 +173,7 @@ class Day:
         self.rule(self.mode_word(s) != "ask" or not [r for r in s["runs"] if r.get("text", "").startswith("Option")], "a pick in Ask")
         ids = [r["id"] for r in s["rows"]]
         self.rule(len(ids) == len(set(ids)) and len(ids) <= 57, "a row is there twice")
-        self.rule(all(-49 * 126 <= r["y"] <= 57 * 126 for r in s["rows"]), "a row stands nowhere")
+        self.rule(all(-49 * 192 <= r["y"] <= 57 * 192 for r in s["rows"]), "a row stands nowhere")
         if s["light"] != "thinks" or s["note"]:   # his answer waits behind a note, however long that is
             self.thinks_since = None
         elif self.thinks_since is None:
@@ -193,7 +193,13 @@ class Day:
             want, since, _ = self.wants[k]
             if self.shown - since < 400:   # on its way there
                 continue
-            self.rule((b["light"], b["seen"] > 0) == ((255, False) if want == "the light" else (0, True)), f"the key of {k} should be {want}, and has {b}")
+            shows = (b["light"], b["seen"] > 0, b["pet"])   # its pet listens in place of the light, and sends their words once as they hang up
+            may = [(255, False, ""), (0, False, "listens")] if want == "the light" else [(0, True, ""), (0, False, "sends")] if want == "black" and self.shown - since < 4500 else [(0, True, "")]
+            if b["pet"] == "sends":
+                self.sends = (k, self.shown)
+            elif self.sends[0] == k and self.shown - self.sends[1] < 250:   # figure and name come back
+                may.append((0, False, ""))
+            self.rule(shows in may, f"the key of {k} should be {want}, and has {b}")
             self.rule(not told or b["green"] == (255 if want in ("lit", "green") else 0), f"the key of {k} should be {want}, and new is {s['news']}: {b}")
             self.rule(want != "lit" or b["lamp"] == 15, "the one they wait for is not lit")
         self.rule(len({b["lamp"] for k, b in keys.items() if b["green"] and k not in lit | on and b["is"] == "up"}) < 2, "they do not blink together")
@@ -721,7 +727,7 @@ class Day:
     @staticmethod
     def sliding(s):   # a slide that was on its way ends, also under a finger. As it begins the rows stand on whole places, and one is empty
         ys = [r["y"] for r in s["rows"]]
-        return any(y % 126 for y in ys) or ys[:1] > [0] or any(b - a != 126 for a, b in zip(ys, ys[1:])) or any(r["green"] for r in s["rows"])
+        return any(y % 192 for y in ys) or ys[:1] > [0] or any(b - a != 192 for a, b in zip(ys, ys[1:])) or any(r["green"] for r in s["rows"])
 
     def tap(self, h, ms=80):
         x, y = h["x"] + h["w"] // 2, h["y"] + h["h"] // 2
@@ -887,7 +893,7 @@ class Day:
             self.tap(tile)
             self.run(self.t + 200)
             self.rule(self.upload is None and self.noted == tile["id"], "a second tap does not send it")
-            self.run(self.t + 1200)
+            self.run(self.t + 3800)   # its pet has sent it by then
             self.rule(self.screen()["keys"][tile["id"]]["seen"], "a second tap, and its key is not as it was")
         self.run(self.t + 3000)
         self.swipe(110, 610)

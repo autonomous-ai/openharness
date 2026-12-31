@@ -16,7 +16,7 @@
 typedef struct { int16_t x, y, w, h; pod_action_t action; int16_t arg; char id[ID_MAX]; } pod_hit_t;
 // A key of Live over time. Its green and its light come and go; let go, it rises from `up` on.
 typedef struct { bool on, moves; uint32_t at; } pod_turn_t;
-typedef struct { char id[ID_MAX]; pod_turn_t green, light; bool held, rises; uint32_t in, up; } pod_live_key_t;
+typedef struct { char id[ID_MAX]; pod_turn_t green, light; bool held, rises, pet; uint32_t in, up; } pod_live_key_t;   // pet: it listened there last, and not the ring
 typedef struct { ht_scene_t *scene; pod_hit_t hits[32]; uint8_t hit_count;
                  int apps_max;       // how far the line of the apps runs on past the glass, in pixels
                  int speech_level;   // 0..100 from the current speaker block

@@ -201,7 +201,8 @@ describe('the model that learns from what they decide', () => {
   const { signal } = new AbortController()
   const says = (status: number, body: unknown): Reply => (res, asked) => asked.path.startsWith('/api/chief/decide/') ? json(res, status, body) : withChief(res, asked)
 
-  it.each([['with a key file', () => keyFile(JSON.stringify({ key: 'Pump_abc', url: relay.url }))], ['with the sign-in alone', () => {}]])('is asked by this computer\'s sign-in, %s, and packed: whose it is is said by nothing else', async (_with, make) => {
+  it.each([['with a key file', () => keyFile(JSON.stringify({ key: 'Pump_abc', url: relay.url }))], ['with a key file that names a server for it, as the testers had', () => keyFile(JSON.stringify({ key: 'Pump_abc', url: relay.url, own: { url: `${relay.url}/own` } }))],
+    ['with the sign-in alone', () => {}]])('is asked by this computer\'s sign-in, %s, and packed: whose it is is said by nothing else', async (_with, make) => {
     make()
     const { decide } = (await modelAccess(log))!
     backend.asked.length = 0

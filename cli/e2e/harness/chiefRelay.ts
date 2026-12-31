@@ -170,6 +170,8 @@ export class ChiefRelay {
     }
     if (path.endsWith('/chat/completions') && body.includes('The person, since they began: ')) return this.through(body, res)
     // What they said beside an order goes along with it (brain/needed.ts).
+    // Whom they name as Chief asked whom an order is for is the one they pick (brain/picks.ts), but for one that they call busy.
+    if (path.endsWith('/chat/completions') && body.includes('Tell whether they pick that one to do it')) return this.word(['yes', 'no'], /They said: [^\n]*(?:busy|\bnot\b|bận)/i.test(body) ? 0.02 : 0.98, res)
     if (path.endsWith('/chat/completions') && body.includes('Write one word: needed or beside.')) return this.word(['needed', 'beside'], 0.97, res)
     if (path.endsWith('/chat/completions') && this.whom && body.includes('Heard now: ')) return this.judge(body, res)
     if (path.endsWith('/chat/completions') && this.reads && body.includes('The ways to answer it:')) return this.read(body, res)

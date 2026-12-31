@@ -133,6 +133,17 @@ describe('two copies', () => {
     expect(file(b, 'decisions')).toBe(file(a, 'decisions'))
   })
 
+  it('what only a Chief of before wrote is taken by nobody, and what comes after it is', () => {
+    const [a, b] = [book(), book()]
+    for (const line of [{ mode: 'advice' }, { own: 'k'.repeat(43) }, { history: false }]) a.write('settings', line)
+    give(a, b)
+    expect(news(b).map(({ mode, own, history }) => [mode, own, history])).toEqual([['advice', undefined, undefined]])
+    a.write('settings', { mode: 'auto' })
+    give(a, b)
+    expect(news(b).map(({ mode }) => mode)).toEqual(['auto'])
+    expect(b.have().settings).toEqual({ [a.me]: 4 })
+  })
+
   it('tell each process of the other\'s lines alone, once', () => {
     const chief = book(), devices = new Book(chief.folder, now), other = book()
     chief.write('talk', talk('mine'))

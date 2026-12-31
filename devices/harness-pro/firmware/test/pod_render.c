@@ -112,12 +112,16 @@ static void note(const char *screen, const char *id)
 }
 
 // A line of Live: they talk with the agent itself.
-static void line(const char *screen, const char *id)
+static void line(const char *screen, const char *id, uint32_t since)
 {
     struct pod_chief *c = &M.chief;
     if (has(screen, ":line")) {
         c->talk = true;
         snprintf(c->line, sizeof c->line, "%s", id);
+    }
+    if (has(screen, ":sends")) {   // they have hung up, and its pet sends their words
+        snprintf(c->sends, sizeof c->sends, "%s", id);
+        c->sends_at = since;
     }
     if (has(screen, ":waits")) c->fresh = c->thinking = true;
     c->lines = !has(screen, ":needs") && !c->direct[0];   // a computer that knows lines tells which are green; with one that does not, who asks is
@@ -135,10 +139,10 @@ static void decisions(const char *screen)
         {"Old backups", "infra"}, {"Answer a review", "support"}, {"Free plan limits", "shop"}, {"Who gets access", "backend"},
         {"French or Spanish", "docs"}, {"Longer trial", "billing"}, {"New icon", "brand"}, {"Test on tablets", "mobile"},
         {"Terms of the raffle", "legal"}, {"Two or three columns", "site"}, {"Old servers off", "infra"}, {"Weekly report", "support"}},
-      LONG[] = {{"Office printer contract for two more years", "contracts-and-office-supplies-2026"},
+      LONG[] = {{"Office printer contract for two more years", "by 9:00 tomorrow \u00b7 contracts-and-office-supp"},
         {"Send the new price list before Friday", "prices-and-offers-for-shops-in-europe"}, {"Internationalisation", "a"},
         {"Move the whole site to the new plan", "accounts-and-billing"}, {"OK?", "site"}},
-      VIET[] = {{"M\u1edf b\u1ea3n th\u1eed", "trang web"}, {"Gi\u00e1 b\u00e1n \u1edf ch\u00e2u \u00c2u", "c\u1eeda h\u00e0ng"},
+      VIET[] = {{"M\u1edf b\u1ea3n th\u1eed", "by 18:00 \u00b7 trang web"}, {"Gi\u00e1 b\u00e1n \u1edf ch\u00e2u \u00c2u", "c\u1eeda h\u00e0ng"},
         {"H\u1ee3p \u0111\u1ed3ng m\u00e1y in", "ph\u00e1p l\u00fd"}, {"T\u00ean c\u1ee7a \u1ee9ng d\u1ee5ng", "th\u01b0\u01a1ng hi\u1ec7u"},
         {"Tr\u1ea3 l\u1ea1i ti\u1ec1n th\u00e1ng Ba", "k\u1ebf to\u00e1n"}};
     static const uint32_t AGES[] = {9 * 60 + 20, 25 * 60, 3700, 3 * 3600 + 900, 26 * 3600, 3 * 86400 + 900};   // the older under the newer, as it may be
@@ -152,10 +156,12 @@ static void decisions(const char *screen)
         snprintf(d->id, sizeof d->id, "d%d", i);
         snprintf(d->topic, sizeof d->topic, "%s", vi ? VIET[i % 5].topic : big ? LONG[i % 5].topic : ROWS[i % 20].topic);
         snprintf(d->agent, sizeof d->agent, "%s", vi ? VIET[i % 5].agent : big ? LONG[i % 5].agent : ROWS[i % 20].agent);
+        static const char *const ENGINES[] = {"claude", "codex", "claude", "cursor", "opencode", "", "grok", "muse", "copilot", "kilo", "amp", "devin", "pi", "agy", "hermes", "commandcode"};
+        if (has(screen, ":pick")) snprintf(d->engine, sizeof d->engine, "%s", ENGINES[i % 16]);
         d->urgent = i == 0 && n > 1 && !has(screen, ":calm");
         static const char *const PICKS[] = {"Open it now", "The new one", "The same price as in the US, tax on top", "", "On Monday"},
           *const VPICKS[] = {"M\u1edf ngay b\u00e2y gi\u1edd", "Gi\u1eef nguy\u00ean gi\u00e1 nh\u01b0 \u1edf M\u1ef9, c\u1ed9ng th\u00eam thu\u1ebf", "K\u00fd", "", "\u0110\u1ec3 th\u1ee9 Hai"};
-        if (has(screen, ":pick")) snprintf(d->pick, sizeof d->pick, "%s", (vi ? VPICKS : PICKS)[i % 5]);
+        if (has(screen, ":pick")) snprintf(d->pick, sizeof d->pick, "%s", big && i == 1 ? "The list from last year, with every price raised by ten percent" : (vi ? VPICKS : PICKS)[i % 5]);
         d->since = EPOCH - AGES[i % 6];
     }
     l->rows = (uint8_t)n;
@@ -232,7 +238,7 @@ static bool build(const char *screen, uint32_t *now, bool relative)
         if (has(screen, ":alone")) pod_model_apps(&M, NULL, 0, "");
         if (has(screen, ":empty")) { pod_model_agents_begin(&M); pod_model_agents_end(&M); pod_model_apps(&M, NULL, 0, ""); }
         note(screen, "fw");
-        line(screen, "ota");
+        line(screen, "ota", relative ? 1 : *now);
         c->turn_at = *now - (has(screen, ":late") ? 17000 : 3000);
         return true;
     }

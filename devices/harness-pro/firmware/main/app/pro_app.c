@@ -1296,6 +1296,7 @@ void pro_app_voice_result(int kind, const char *text, const char *upload_id)
     pro_app_lock();
     const bool other = upload_id && strcmp(upload_id, s_begin_upload);   // the last turn's, late (#5666)
     if (kind != PRO_VOICE_OK && upload_id && s_gone_upload[0] && !strcmp(upload_id, s_gone_upload) && s_pod.nav.screen == POD_LIVE) {
+        s_pod.model.chief.sends[0] = 0;
         s_gone_upload[0] = 0;   // what they said on a line was not made out, and they are told, also while they are heard on, or the line is over
         pod_ui_notice(&s_pod, text && text[0] ? text : "Voice failed", ms());
         change();

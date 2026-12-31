@@ -1,5 +1,5 @@
 // Live, a keypad: nine keys of black glass, one for each agent, for everyone and for every filter (docs/live-talk.md). A key is a figure and a name. Black, it has nothing new; green
-// and blinking, it has; the one on which somebody talks has the light alone. Dim are all of them while the Pro has no computer.
+// and blinking, it has; the one on which somebody talks has the light alone, or while they do, its agent's pet, which sends their words as they hang up. Dim are all of them while the Pro has no computer.
 #include <string.h>
 
 #include "pod/home/ph.h"
@@ -138,6 +138,39 @@ static void words(ht_scene_t *s, int x, int baseline, const ht_pro_font_t *f, in
     else pod_key_nothing(s);
 }
 
+// ---- its pet -------------------------------------------------------------------------------------------------
+
+static uint32_t sending_ms(const char *engine)
+{
+    uint32_t step;
+    const uint32_t steps = pod_pet_steps(engine, POD_SCENE_SEND, &step);
+    return steps * step;
+}
+enum { GOES = 140, BACK = 160 };   // figure and name
+
+ph_pet_t ph_live_pet(const pod_model_t *m, const pod_agent_t *a, uint32_t now)
+{
+    const struct pod_chief *c = &m->chief;
+    if (!m->linked || !pod_pet_for(a->engine)) return PH_PET_NONE;
+    if (pod_talks_on(m, a->id)) return c->speaking ? PH_PET_NONE : PH_PET_LISTENS;
+    const int32_t age = (int32_t)(now - c->sends_at);
+    return !strcmp(a->id, c->sends) && !pod_is_awaited(m, a->id) && !pod_is_green(m, a) && age > -1000 && age < (int32_t)sending_ms(a->engine) ? PH_PET_SENDS : PH_PET_NONE;
+}
+
+// One listens at most, and one sends. Each has as many runs whether it is there or not, behind those of all keys.
+typedef struct { const pod_agent_t *a; int cx, cy; } pet_at_t;
+static void pet(ht_scene_t *s, const pet_at_t *p, bool listens, uint32_t now, uint32_t since)
+{
+    enum { RUNS = 10 };
+    const int first = s->count;
+    if (p->a) {
+        const int side = !strcmp(p->a->engine, "claude") ? 176 : 132, x = p->cx - side / 2, y = p->cy - side / 2;   // as large as the glass takes: Claude's is wide
+        if (listens) pod_pet_draw_flat(s, x, y, side, p->a->engine, POD_SCENE_LISTEN, now, 0, 0x000000, 8);   // the glass is as good as black: a frame is made smaller once
+        else pod_pet_draw_black(s, x, y, side, p->a->engine, POD_SCENE_SEND, now, since, 8);
+    }
+    while (s->count < first + RUNS && s->count < HT_RUNS) pod_key_nothing(s);
+}
+
 // ---- a key ---------------------------------------------------------------------------------------------------
 
 // Its life on the glass goes on from the last picture. One that comes onto the glass is as it is.
@@ -156,7 +189,7 @@ static pod_live_key_t *key_of(pod_out_frame_t *f, const char *id, bool green, bo
 }
 
 // The place at (x, y) is this agent's. It takes as many runs whatever it shows, so that nothing else is drawn anew for it.
-static void key(pod_out_frame_t *f, const pod_model_t *m, const pod_agent_t *a, int x, int y, uint32_t now)
+static void key(pod_out_frame_t *f, const pod_model_t *m, const pod_agent_t *a, int x, int y, uint32_t now, pet_at_t pets[2])
 {
     enum { DIM = 96, FIRST = 43, SECOND = 69 };   // the baselines, from the middle of its face
     ht_scene_t *s = f->scene;
@@ -167,7 +200,12 @@ static void key(pod_out_frame_t *f, const pod_model_t *m, const pod_agent_t *a, 
     const unsigned green = turn(&k->green, news && !k->light.on && !k->light.moves, now, 120, 160);
     const unsigned light = turn(&k->light, talks && !k->green.on && !k->green.moves, now, 200, 200);
     const uint32_t since = now - k->light.at;   // figure and name go before the light is there, and come back as it leaves
-    const float seen = !k->light.moves ? !k->light.on : k->light.on ? 1 - ease(since / 140.f) : ease(((float)since - 60) / 160);
+    float seen = !k->light.moves ? !k->light.on : k->light.on ? 1 - ease(since / (float)GOES) : ease(((float)since - 60) / BACK);
+    const ph_pet_t does = ph_live_pet(m, a, now);
+    const uint32_t sent = now - m->chief.sends_at - sending_ms(a->engine);   // since when it has: they come back then
+    const bool sends = does == PH_PET_SENDS, back = !talks && !sends && !strcmp(a->id, m->chief.sends) && sent < BACK;
+    if (sends || back) seen = sends ? 0 : ease(sent / (float)BACK);
+    if (talks) k->pet = does == PH_PET_LISTENS;
     const pod_key_depth_t down = depth(k, !strcmp(f->finger, a->id), f->strokes, now);
     const bool lit = awaited || talks || down != POD_KEY_UP;
 
@@ -177,9 +215,10 @@ static void key(pod_out_frame_t *f, const pod_model_t *m, const pod_agent_t *a, 
     rows_of(a->name, row);
     const unsigned ink = ph_mix(INK, GLASS, (unsigned)(seen * (m->linked ? 100 : 45) + .5f));
     for (int i = 0; i < 2; i++) words(s, cx - wide(row[i]) / 2, cy + (i ? SECOND : FIRST), &ph_sb_24, 24, ink, seen > 0 ? row[i] : "");
-    if (light) ph_agent_light(f, m, cx, cy - 2, light, now);
+    if (sends || (does == PH_PET_LISTENS && k->light.on && since >= GOES)) pets[sends] = (pet_at_t){a, cx, cy - 2};
+    if (light && !k->pet && !sends) ph_agent_light(f, m, cx, cy - 2, light, now);
     else pod_key_nothing(s);
-    f->moves |= talks || k->green.moves || k->light.moves || k->rises;
+    f->moves |= talks || sends || back || k->green.moves || k->light.moves || k->rises;
     f->blinks |= k->green.on && !lit;
     f->works |= works && !k->light.on;
 }
@@ -272,11 +311,13 @@ void ph_live(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m, uin
     }
     plate(s, moved, scroll < 0 || scroll > limit);
     const bool there = rests % POD_LIVE_STEP == 0 && nav->away <= POD_NEARLY && nav->away >= -POD_NEARLY;
+    pet_at_t pets[2] = {{0}};   // who listens, and who sends
     for (int i = first; i < end; i++) {
         const int x = LEFT + POD_KEY_W * (i % POD_LIVE_COLS), y = POD_LIVE_TOP - scroll + POD_LIVE_STEP * (i / POD_LIVE_COLS), at = y + nav->away;
-        key(f, m, list[i], x, y, now);
+        key(f, m, list[i], x, y, now, pets);
         if (there && at >= POD_LIVE_TOP && at < BOTTOM) pod_hit_add_id(f, x, at, POD_KEY_W, POD_LIVE_STEP, POD_A_FOLLOW, (int)(list[i] - m->agents), list[i]->id);   // all of its place is the finger's
     }
+    for (int i = 0; i < 2; i++) pet(s, &pets[i], !i, now, m->chief.sends_at);
     const int under = moved * 2 < POD_LIVE_STEP ? moved : POD_LIVE_STEP - moved;
     for (int top = 0; top < 2; top++) pod_key_shade(s, top ? POD_LIVE_TOP : BOTTOM, top, under < UNDER ? (unsigned)(255 * under / UNDER) : 255);
     if (moved) {   // they go under the edges of the plate
