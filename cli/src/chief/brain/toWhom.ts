@@ -12,7 +12,7 @@ import type { ChiefAgent } from '../types.js'
 import { content } from './heard.js'
 import type { MaybeOrder } from './orders.js'
 import type { LookAccess } from './reason.js'
-import { oddsOf } from './reason.js'
+import { oddsOf, twice } from './reason.js'
 import { prompt } from './prompts.js'
 import { questionsIn } from './speech.js'
 
@@ -44,7 +44,7 @@ const PAST = 2
 const TWO_TALKS = "So two talks go on side by side: theirs, and the one with Chief. Tell by the meaning which of the two the words heard now go on with. What speaks of the same thing as Chief's last words is for Chief, however lively the room is."
 const TOUCHED = 'They touched the device a moment ago to talk with Chief, and these are the first words since.'
 /** From these odds on it is for Chief: this model says "room" a little too soon. */
-const EVEN = -0.5
+const EVEN = -1
 /** The log of the odds that it was for Chief, from [EVEN] on: over 0, it more likely was. Undefined: the model told nothing. */
 export async function toWhom(asked: Overheard, access: LookAccess, signal: AbortSignal): Promise<number | undefined> {
   // One of theirs gives no odds, and a bare "room" would have them get silence: code's own rules tell.
@@ -55,7 +55,8 @@ export async function toWhom(asked: Overheard, access: LookAccess, signal: Abort
   const others = asked.room?.length ? `\nOther people in the room said in the last minute:\n${asked.room.map((one) => `Somebody: ${one}`).join('\n')}\n${TWO_TALKS}` : ''
   const called = asked.agents?.length ? `Their agents: ${asked.agents.join(', ')}.\n` : ''
   const text = [called, lines.length ? `Before:\n${lines.join('\n')}` : '', last, asked.isTouched ? TOUCHED : '', others, `\nHeard now: "${heard}"`].filter(Boolean).join('\n')
-  return await oddsOf({ system: prompt('whom'), text: redact(text), access, of: 'chief', against: 'room', timeoutMs: WHOM_MS, signal }).then((odds) => odds - EVEN, () => undefined)
+  const odds = await twice((timeoutMs, until) => oddsOf({ system: prompt('whom'), text: redact(text), access, of: 'chief', against: 'room', timeoutMs, signal: until }), access, signal, WHOM_MS)
+  return odds === undefined ? undefined : odds - EVEN
 }
 
 /**
@@ -84,7 +85,7 @@ const ROOM_MS = 10 * 60_000
 /** And that another Chief stands in it for a working day, as desks stay where they are. */
 const DESKS_MS = 8 * 60 * 60_000
 /** And that others work there for a week, over a long weekend too: their first two sentences of a day were taken for the person's, and what they agreed on among
- *  themselves went (2026-12-30). A yes that needs the agent's name (byName.ts) and what is private (private.ts) both go by this. */
+ *  themselves went (2026-12-30). What is private (private.ts) goes by this. */
 const MANY_MS = 7 * 24 * 60 * 60_000
 /** What others said lately, as the judge is told it. */
 const TOLD_MS = 60_000, TOLD = 4
@@ -97,8 +98,6 @@ export interface Room {
   said(): string[]
   /** Somebody else has spoken since [at]. */
   saidSince(at: number): boolean
-  /** Somebody else has spoken in the last ten minutes, in a room of many. */
-  isLively(): boolean
   /** Others work here, too: heard twice within a working day, in the last seven days. One sentence may be the person's own, taken wrongly, and "Good." or "Thanks." is
    *  theirs to Chief: alone in their room nothing changes for them. */
   isOfMany(): boolean
@@ -143,7 +142,6 @@ export function openRoom(now: () => number): Room {
     wasOfMany(at) { manyBefore = Math.max(manyBefore, at); manyAt = Math.max(manyAt, at) },
     said: () => isOfMany() ? within(TOLD_MS).slice(-TOLD).map(({ words }) => words) : [],
     saidSince: (since) => said.some(({ at }) => at > since),
-    isLively: () => isOfMany() && within(ROOM_MS).length > 0,
     isOfMany,
     forget() { theirs.pop() },
     lean: () => Math.max(LEAST, Math.min(hasChief() ? 0 : QUIET, QUIET - EACH * lately().reduce((sum, { of }) => sum + of, 0))),
@@ -152,8 +150,7 @@ export function openRoom(now: () => number): Room {
   }
 }
 
-/** From this much of the judge's odds on, words where others are about are the person's to Chief. With others heard lately, at their usual loudness, it takes 55 of 81 of theirs,
- *  2 of 53 of others' and 2 of 52 of another Chief's (whomCases.ts, 2026-12-31); by the model before 39 of 79 of theirs. */
+/** From this much of the judge's odds on nobody doubts that they are for Chief: what stops a sending goes at once. */
 export const SURELY = 2
 /** And from this much on Chief may ask back what they mean. */
 export const LIKELY = 1

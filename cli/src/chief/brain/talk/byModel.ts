@@ -269,8 +269,8 @@ export function openByModel(talk: Talking): ByModel {
       turn.spoken = true
       return talk.listenOn()
     }
-    /** The model had nothing to say: whether they are for Chief all the same. Where code was sure for the name of an agent, which may be a shelf as
-     *  well, or for want of anybody else in the room, nobody was asked yet, and is now, before Chief speaks into two people's talk. */
+    /** The model had nothing to say: whether they are for Chief all the same. The judge's own word counts here, and not what else
+     *  spoke for Chief: an agent may be called as a shelf is, and two people may talk of that. */
     const isMeant = async (): Promise<boolean> => {
       if (isGreeting(heard)) return false
       // With no verdict, a question about the very work just put to them still deserves an answer.
@@ -717,7 +717,7 @@ export function openByModel(talk: Talking): ByModel {
       code.push(put.option === undefined ? 'its view is none of the options that code can tell: what a "do that" is to, only the model can say' : `its view is "${asked!.options[put.option]}": a "do that" now means this`)
     }
     // Only readPrivate can read a covered offer. A refusal or an order can skip the near check below.
-    if (turn.isAmong && turn.stands.reads && !turn.spoken && reply.text && talk.openOf(turn.stands.reads).some(d =>
+    if (turn.stands.reads && !turn.spoken && reply.text && talk.openOf(turn.stands.reads).some(d =>
       talk.covered(d) && shares(reply.text, `${d.topic ?? ''} ${d.question} ${d.spoken}`))) {
       code.push('the answer repeats a private question that was only offered: it stays covered')
       return await talk.finish(turn, '', { heardBySession: true, tells: true })

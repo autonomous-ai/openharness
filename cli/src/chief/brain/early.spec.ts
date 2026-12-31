@@ -217,14 +217,13 @@ it.each(['Chief, who are you?', 'Chief, what can you do?', 'Chief, are you alway
 })
 
 const news = async (): Promise<void> => {
-  // Somebody else was heard here: code alone does not know whose a question is.
-  isJudged = true
   talk.line({ touch: 'talk' })
   talk.line({ heard: { id: 'v0', text: 'how is Site', ms: 200 } })
   await settle()
   write('Site is live since ten.')
   await settle()
   devices.clips.length = asked.length = judged.length = 0
+  isJudged = true
 }
 const OPEN = 'and how many people came to the shop today'
 
@@ -283,8 +282,12 @@ it('what was somebody else\'s has no answer, and the model is told so before it 
   expect([...steps.values()].findLast((one) => one.kind === 'talk')).toMatchObject({ early: 'dropped' })
   talk.line({ heard: { id: 'v2', text: 'how is Docs', ms: 200 } })
   await settle()
+  whose!(4)
+  await settle()
   expect(asked.at(-1)).toContain(`Nobody heard what you wrote to "${OPEN}"`)
   talk.line({ heard: { id: 'v3', text: 'how is Site', ms: 200 } })
+  await settle()
+  whose!(4)
   await settle()
   expect(asked.at(-1)).not.toContain('Nobody heard what you wrote to "and how many')
 })

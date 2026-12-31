@@ -133,9 +133,9 @@ describe('an offer of Chief\'s with people about', () => {
     reply = '<offer to="Docs">Delete the old releases.</offer>'
     await say('nobody needs the old releases')
     reply = 'I see.'
-    expect(await named('Yes, Docs.')).toMatch(/\? To confirm, say “yes, Docs\.”$/)
+    expect(await named('Yes.')).toMatch(/\?$/)
     expect(sent()).toEqual([])
-    await named('Yes, Docs.')
+    await named('Yes.')
     expect(sent()).toHaveLength(1)
   })
   it('a loose "Shall I pass that on to Docs?" has their own words asked, and the yes sends those', async () => {

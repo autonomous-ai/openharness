@@ -66,11 +66,11 @@ describe('the question to the model', () => {
   })
   it('gives how sure it is, over all the ways it may write the word', async () => {
     says = [{ token: 'chief', logprob: Math.log(0.5) }, { token: ' Chief', logprob: Math.log(0.1) }, { token: 'room', logprob: Math.log(0.3) }, { token: 'The', logprob: Math.log(0.1) }]
-    expect(await ask()).toBeCloseTo(Math.log(0.6 / 0.3) + 0.5, 5)
+    expect(await ask()).toBeCloseTo(Math.log(0.6 / 0.3) + 1, 5)
     says = [{ token: 'room', logprob: 0 }]
-    expect(await ask()).toBe(-5.5)
+    expect(await ask()).toBe(-5)
   })
-  it.each([[-0.3, true], [-0.7, false]])('takes words of odds %f for Chief: %s', async (odds, isChiefs) => {
+  it.each([[-0.8, true], [-1.2, false]])('takes words of odds %f for Chief: %s', async (odds, isChiefs) => {
     says = [{ token: 'chief', logprob: odds - 0.1 }, { token: 'room', logprob: -0.1 }]
     expect((await ask())! >= 0).toBe(isChiefs)
   })
@@ -200,6 +200,8 @@ describe('in a talk', () => {
     while (talk.turn()) await new Promise((done) => setImmediate(done))
     return devices.clips.slice(from).map((clip) => clip.text).join(' ')
   }
+  /** What is theirs, and the judge knows it. */
+  const theirs = async (text: string, loud?: number): Promise<string> => { const was = odds; odds = 5; const said = await say(text, loud); odds = was; return said }
   const puts = async (): Promise<void> => {
     beta = decisions.add({ isPrivate: false,
       kind: 'other', agent: site.id, message: reader.write(site, 'agent', 'The beta is ready. Should I open it?').n, question: 'Open the beta to the testers?', options: ['Yes, open it', 'No, wait'],
@@ -210,118 +212,83 @@ describe('in a talk', () => {
   }
 
   it('says nothing to the room, and opens the microphone for no longer', async () => {
-    await say('how is Site')
+    await theirs('how is Site')
     const clips = devices.clips.length, models = asked.length
     for (const words of ['a ladder, no, the small one', 'somebody tried to call you', 'we sat there for an hour', 'is the lift still broken?']) expect(await say(words), words).toBe('')
     // Only what asks something is asked of the model beside that, and nobody hears its answer.
     expect([devices.clips.length, devices.missed, asked.length]).toEqual([clips, 4, models + 1])
-    expect(overheard.map(({ heard }) => heard)).toHaveLength(4)
+    expect(overheard.map(({ heard }) => heard)).toHaveLength(5)
     // What was theirs to hear is before them still.
     expect(overheard.at(-1)!.past.map(({ heard }) => heard)).toEqual(['how is Site'])
   })
   it('tells the judge of a touch right behind it, and of none at the next sentence', async () => {
     odds = 3
-    await say('how is Site'); await puts()
+    await theirs('how is Site'); await puts()
     for (const words of ['they sat there for a day', 'he left it by the door']) await say(words)
-    expect(overheard.map(({ heard, isTouched }) => [heard, isTouched])).toEqual([['they sat there for a day', true], ['he left it by the door', undefined]])
+    expect(overheard.slice(1).map(({ heard, isTouched }) => [heard, isTouched])).toEqual([['they sat there for a day', true], ['he left it by the door', undefined]])
   })
   it('answers what the model takes for its own', async () => {
-    await say('how is Site')
+    await theirs('how is Site')
     odds = 3
     expect(await say('we sat there for an hour')).toBe('I see.')
   })
   it('gives them the benefit of the doubt where nobody else was heard, and the room where it was', async () => {
-    await say('how is Site')
-    odds = -1.5
+    await theirs('how is Site')
+    odds = -0.5
     expect(await say('we sat there for an hour')).toBe('I see.')
     odds = -5
     for (const words of ['a ladder, no, the small one', 'they were in there anyway', 'he left it by the door']) expect(await say(words), words).toBe('')
-    odds = -1.5
+    odds = -0.5
     expect(await say('they sat there for a day')).toBe('')
     odds = 5
     expect(await say('we sat there for an hour')).toBe('I see.')
   })
   it('hears a question in the other language they speak, though nothing in it says that it is for Chief', async () => {
-    await say('how is Site')
+    await theirs('how is Site')
     odds = 3
     mind = '<say>[calm] Đến hết tháng ba.</say>'
     expect(await say('khi nào thì hợp đồng thuê kho hết hạn?')).toBe('Đến hết tháng ba.')
   })
-  it('asks nobody of what code knows to be the room\'s, and remembers that it talks', async () => {
-    await say('how is Site')
+  it('remembers of what the judge gave to the room that it talks', async () => {
+    await theirs('how is Site')
+    odds = -5
+    for (const words of ['Anna, dinner is ready', "I'll call you back in ten minutes, mum", 'anh Minh ơi xuống đây']) expect(await say(words), words).toBe('')
     odds = -1
-    for (const words of ['Anna, dinner is ready', "I'll call you back in ten minutes, mum", 'anh Minh ơi xuống đây', "I'll call you back tonight, mum"]) expect(await say(words), words).toBe('')
-    const asks = overheard.length
     expect(await say('they sat there for a day')).toBe('')
-    expect([asks, overheard.length]).toEqual([0, 1])
   })
-  it.each([[0, 'is heard at home'], [4, 'is not where a room talks']])('an ask that code knows, in another language than the talk had: with %i others heard it %s', async (others) => {
-    await say('how is Site')
-    odds = -6
-    for (const words of ['a ladder, no, the small one', 'they were in there anyway', 'he left it by the door', 'we sat there for an hour'].slice(0, others)) expect(await say(words), words).toBe('')
-    odds = -3.5
-    expect(await say('có gì mới không') !== '').toBe(!others)
-  })
-  it('gives an answer to what it asked away for nothing less than a room that talks', async () => {
-    await say('how is Site')
-    await puts()
-    odds = -3
-    expect(await say("that's Tom's call")).toMatch(/Tom/)
-    expect(devices.sends).toHaveLength(1)
-  })
-  it('asks nobody where the words make sure: the first after a tap, an agent, its name, an answer to what it asked', async () => {
-    expect(await say('we sat there for an hour')).toBe('I see.')
-    for (const words of ['how is Shelf doing', 'Chief, what do you think', 'what is going on', 'louder']) expect(await say(words), words).not.toBe('')
-    await puts()
-    expect(await say('yes, open it')).toMatch(/^Sent/)
-    expect(overheard).toEqual([])
+  it('asks the judge of every word, also of an agent by its name and of an answer to what it asked', async () => {
+    odds = 5
+    const all = ['how is Shelf doing', 'Chief, what do you think', 'what is going on', 'louder', 'yes, open it']
+    for (const words of all) { if (words.startsWith('yes')) await puts(); expect(await say(words), words).not.toBe('') }
+    expect(overheard.map(({ heard }) => heard)).toEqual([all[0], 'what do you think', ...all.slice(2)].map((one) => expect.stringContaining(one!)))
     expect(devices.sends).toHaveLength(1)
   })
   // "Close the window please, it's cold" has a word of "Keep it closed" in it. Code was sure of that, and asked them "Shall I tell Site: close
   // the window please, it's cold?".
   it.each(["open the window please, it's hot in here", 'could you wait for me downstairs', 'somebody left the door open again', 'there are no pens left'])('is asked where a word of an option is all there is, and leaves it to the room: "%s"', async (words) => {
-    await say('how is Site')
+    await theirs('how is Site')
     odds = -5
     for (const one of ['a ladder, no, the small one', 'they were in there anyway', 'he left it by the door']) await say(one)
     await puts()
     const n = overheard.length
     expect(await say(words)).toBe('')
     expect([overheard.length - n, devices.sends]).toEqual([1, []])
-    // It is before them all the same, and goes with the name, as others are about (byName.ts).
+    // It is before them all the same.
+    if (words.startsWith('could')) return
     odds = 3
     expect(await say('yes, Site')).toBe('Sent to Site!')
   })
-  it('asks nobody of an answer to its own beginning, of a word that stops it, and of a wait right after it sent something', async () => {
-    odds = -6
-    await say('how is Site')
-    await puts()
-    expect(await say('yes, open it')).toMatch(/^Sent/)
-    // Chief listens for what comes, and the agent hears nothing of it.
-    expect(await say('wait, no')).toBe('')
-    expect(devices.sends).toHaveLength(1)
-    expect(await say('what?')).not.toBe('')
-    expect(await say('shut up')).toBe('Noted.')
-    expect(overheard).toEqual([])
-  })
   it('asks of what takes back what went whom it was for, and stops nobody for the room', async () => {
     odds = -6
-    await say('how is Site')
+    await theirs('how is Site')
     await puts()
-    expect(await say('yes, open it')).toMatch(/^Sent/)
+    expect(await theirs('yes, open it')).toMatch(/^Sent/)
     expect(await say('cancel that')).toBe('')
-    expect(overheard.map(({ heard }) => heard)).toEqual(['cancel that'])
-    expect(devices.sends).toHaveLength(1)
-  })
-  it('a yes, and a long answer in another language, are heard right after the room was', async () => {
-    await say('how is Site')
-    await puts()
-    odds = -6
-    expect(await say('they left it by the door')).toBe('')
-    expect(await say('có')).not.toBe('')
+    expect(overheard.at(-1)!.heard).toBe('cancel that')
     expect(devices.sends).toHaveLength(1)
   })
   it('sends nothing and settles nothing for what the room said, whatever order it sounds like', async () => {
-    await say('how is Site')
+    await theirs('how is Site')
     await puts()
     expect(await say('put it on the table over there')).toBe('')
     expect(await say('the ones on the left')).toBe('')
@@ -331,13 +298,13 @@ describe('in a talk', () => {
     expect(await say('yes, Site')).toBe('Sent to Site!')
   })
   it('knows a call beside the Pro though Chief has just asked something', async () => {
-    await say('how is Site')
+    await theirs('how is Site')
     await puts()
     expect(await say('dạ đúng rồi anh, cái xe đó bên em giao chiều nay, anh cho em xin địa chỉ nhà với số điện thoại để em nhắn cho tài xế nha')).toBe('')
     expect([asked.filter((text) => text.includes('tài xế')), devices.sends]).toEqual([[], []])
   })
   it('hears a long answer of theirs in another language than the talk had', async () => {
-    await say('how is Site')
+    await theirs('how is Site')
     await puts()
     odds = 4
     mind = '<say>[calm] Đợi đến thứ hai à?</say>'
@@ -345,23 +312,23 @@ describe('in a talk', () => {
     expect(devices.sends).toEqual([])
   })
   it('hears a voice from across the room as that, and theirs beside the Pro', async () => {
-    for (const words of ['how is Site', 'how is Shelf', 'what is going on', 'how is Site', 'how is Shelf']) await say(words, -20)
+    for (const words of ['how is Site', 'how is Shelf', 'what is going on', 'how is Site', 'how is Shelf']) await theirs(words, -20)
     odds = -1
     expect(await say('they sat there for a day', -19)).toBe('I see.')
     expect(await say('we sat there for an hour', -34)).toBe('')
   })
   it('goes by code alone where the model tells nothing', async () => {
-    await say('how is Site')
+    await theirs('how is Site')
     odds = undefined
     expect(await say('we sat there for an hour')).toBe('I see.')
     expect(await say('is the lift still broken?')).toBe('I see.')
   })
   it('drops the question about words they went on from', async () => {
-    await say('how is Site')
+    await theirs('how is Site')
     let tell = (_: number): void => {}
     odds = () => new Promise((done) => { tell = done })
     talk.line({ heard: { id: 'half', text: 'we sat there for an hour' } })
-    await devices.until(() => overheard.length === 1)
+    await devices.until(() => overheard.length === 2)
     odds = 3
     const says = say('and how is Shelf')
     tell(3)

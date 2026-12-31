@@ -27,9 +27,9 @@ it('knows whether Chief is to be quiet after it, and whether the model took that
 })
 
 it('has a decision come, and Chief begin with it', async () => {
-  // Twenty seconds are gathered before it begins: one conversation is enough here, and the others go with the real model.
+  // Twenty seconds are gathered before it begins: one conversation is enough here, and the others go with the real model: with others about nothing is answered without its judge.
   const none = (): Session => ({ ask: async () => { throw new SessionFailed('model') }, close: async () => {} })
-  const told = await Promise.all(['hi, to got a minute', 'the office, to got a minute'].map((name) => converse(named(name), model, { session: none, pause: 0 })))
+  const told = await Promise.all(['hi, to got a minute'].map((name) => converse(named(name), model, { session: none, pause: 0 })))
   expect(told.map((one) => one.lines.join('\n')).join('\n')).not.toContain('WRONG')
 }, 60_000)
 

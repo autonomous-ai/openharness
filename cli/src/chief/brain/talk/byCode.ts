@@ -294,8 +294,8 @@ export function openByCode(talk: Talking): ByCode {
     if (more?.goesOn) turn.goesOn = true
     return await restThen(turn)
   }
-  /** All that they said since what is before them was put to them. A yes that only had the name asked for (byName.ts) is none of it. */
-  const sinceAsked = (turn: Answering): Exchange[] => talk.past.filter((one) => one.heard !== '' && one.stands?.byName === undefined && Date.parse(one.t) >= (turn.tableAt ?? 0))
+  /** All that they said since what is before them was put to them.  */
+  const sinceAsked = (turn: Answering): Exchange[] => talk.past.filter((one) => one.heard !== '' && Date.parse(one.t) >= (turn.tableAt ?? 0))
   /** What Chief asked with this was whether to tell others than the one that asks [d]. */
   const isOfOthers = ({ offer, crowd, whose }: Stands, d: Decision): boolean => crowd !== undefined || whose !== undefined || (offer !== undefined && offer.agent !== d.agent)
   /** What [d] asks is what the talk is at: 'said', Chief said it last; 'near', they asked something, and nothing else came in between: an
@@ -397,9 +397,12 @@ export function openByCode(talk: Talking): ByCode {
     return mode && asked && (optionOf(asked.options, heard) !== undefined || typeof understood({ ...asked, advice: undefined }, heard, turn.put, turn.before, turn.isBack) === 'object') ? undefined : mode
   }
   const whoseWish: ByCode['whoseWish'] = async (turn) => {
-    if (!turn.isAmong && !turn.isWhose && turn.odds === undefined) return 'theirs'
+    if (!turn.isWhose && turn.odds === undefined) return 'theirs'
     const odds = await talk.oddsOf(turn)
-    return odds === undefined ? 'unknown' : odds >= 0 ? 'theirs' : talk.weighs(turn, odds) >= 0 ? 'unknown' : 'others'
+    if (odds === undefined) return 'unknown'
+    // At home a mode that code knows is theirs, also where the judge leans a little away.
+    const isHeard = odds >= 0 || talk.weighs(turn, odds) >= 0
+    return !isHeard ? 'others' : odds >= 0 || (turn.isSure && !turn.isWhose && !talk.mayBeHeard()) ? 'theirs' : 'unknown'
   }
   /** Whoever is in the room can say "go to auto", and in Auto Chief answers agents by itself. */
   const goesTo = async (turn: Answering, mode: Mode, did: (line: string, doing: () => Promise<unknown>) => Promise<true>): Promise<true> => {
@@ -481,8 +484,8 @@ export function openByCode(talk: Talking): ByCode {
     if (lost.length) talk.unwant(lost.map(({ id }) => id))
     return all
   }
-  /** Others are about, it came from across the room, a word of it may have been heard wrong, or it was made out late and said before that went: nothing goes by that alone. */
-  const mayBeOthers = (turn: Answering): boolean => turn.needsName === true || turn.isAmong === true || turn.isAcross === true || turn.from < Date.parse(talk.past.findLast((one) => one.sent?.length)?.t ?? '') || isShaky(turn.heard, turn.unsure) || isAllDoubted(turn.heard, turn.unsure)
+  /** It came from across the room, a word of it may have been heard wrong, or it was made out late and said before that went: nothing goes by that alone. */
+  const mayBeOthers = (turn: Answering): boolean => turn.isAcross === true || turn.from < Date.parse(talk.past.findLast((one) => one.sent?.length)?.t ?? '') || isShaky(turn.heard, turn.unsure) || isAllDoubted(turn.heard, turn.unsure)
   /** Whether what they take back is stopped at once: the last that Chief said is of that sending and of nothing else, and the judge is sure that it is said
    *  to Chief. Else they are asked, or it is for somebody in the room. */
   const howToStop = async (turn: Answering): Promise<'goes' | 'asks' | 'others'> => {
@@ -709,26 +712,13 @@ export function openByCode(talk: Talking): ByCode {
     // The model tells whose that is, and code sends nothing for it.
     if (turn.mayBeCall) return false
     if (!turn.isCall && !turn.isRooms) {
-      // What cannot be taken back was read back for more of them than they say yes for: it is read back for these. With the bare names of these it goes to them, and the others wait.
+      // What cannot be taken back was read back for more of them than they say yes for: it is read back for these.
       if (turn.only && turn.second && isYesOrNo(heard)) {
-        const { put, offer, crowd } = turn.stands, { only: agents, second, others } = turn, decision = offer ? offer.decision : crowd ? undefined : asked?.id, words = offer?.words ?? crowd?.message ?? heard
+        const { put, offer, crowd } = turn.stands, { only: agents } = turn, decision = offer ? offer.decision : crowd ? undefined : asked?.id, words = offer?.words ?? crowd?.message ?? heard
         const option = put?.option, what = option === undefined ? words : asked?.options[option] ?? words
-        if (!others) {
-          turn.code.push('their yes is for fewer of them than it was read back for: nothing goes')
-          await talk.askSecond(turn, { key: keyOf(agents, what, decision), agents, words, ...(decision !== undefined && { decision }), ...(option !== undefined && { option }), ...(put?.to !== undefined && { to: put.to }) })
-          return true
-        }
-        if (second.key !== keyOf(agents, what, decision)) {
-          turn.second = { ...second, key: keyOf(agents, what, decision) }
-          turn.code.push('they named these alone: it goes to them, and the others wait')
-          const isDone = await byCode(turn)
-          // A question of theirs stays open by itself. An order stands before them for the others, as it was read back.
-          if (decision === undefined && talk.before && turn.sent.some(({ ok }) => ok)) {
-            const who = (ids: string[]): string => namesSaid(ids.map(talk.nameOf), talk.tongue), { ids, all } = others, [one, ...more] = ids
-            talk.before = { ...talk.before, text: turn.before.replace(who(all), who(ids)), ...(more.length ? { crowd: { agents: ids, message: words, words } } : { offer: { agent: one!, words } }), second: { ...second, key: keyOf(ids, words), agents: ids }, byName: 'yes' }
-          }
-          return isDone
-        }
+        turn.code.push('their yes is for fewer of them than it was read back for: nothing goes')
+        await talk.askSecond(turn, { key: keyOf(agents, what, decision), agents, words, ...(decision !== undefined && { decision }), ...(option !== undefined && { option }), ...(put?.to !== undefined && { to: put.to }) })
+        return true
       }
       const is = await answered(turn, did, isOver)
       if (is !== undefined) return is
@@ -795,10 +785,6 @@ export function openByCode(talk: Talking): ByCode {
     if (stands.replyTo && !turn.question && (isYesOrNo(heard) || agrees_(heard) || isGlad(heard) || isHum(heard))) {
       return did('the report offered no order to approve', () => talk.finish(turn, ''))
     }
-    // It might send the other option: what was read back, or was to be confirmed, is refused, and that is all.
-    if (turn.isAmong && (turn.second || stands.byName === 'yes') && (isNo(heard) || isOnlyNo(heard))) return did('a no to what was read back sends nothing', () => talk.finish(turn, SAID.unsaid[talk.tongue], { heardBySession: true }))
-    // "Yes, Shop.", to "To confirm, say no, Shop", may confirm that no.
-    if (stands.byName === 'no' && turn.isByName && isYes(heard)) return did('they were asked for a no, and that is a yes: nothing goes, and it is asked again', () => talk.finish(turn, turn.before, { ...stands, byName: undefined, ...(asked && { asks: asked.id }) }))
     const wasBack = turn.put?.how === 'back' || turn.isBack === true || putsOwn(stands)
     // They may have heard half of it, or none, and it may be minutes ago. What they choose by its own words is as clear as ever.
     if (turn.broke && !stands.opens && !stands.tells && (asked || wasBack || turn.second || asksIt) && (isYesOrNo(heard) || isHum(heard) || agrees_(heard) || isGladYes(heard) || wantsAsked(heard) || isRetry(heard) || (leadsWithYes(heard) && !shares(heard, `${turn.before} ${asked ? `${asked.question} ${asked.options.join(' ')}` : ''}`)))) {
