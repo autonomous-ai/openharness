@@ -446,7 +446,8 @@ terminal to see.
   away while it listens sends what they said until then, as with a tap. They hear the answer to that, and who does so while Chief thinks or
   speaks hears it to its end, and the talk is over with it, unless they are back on the light by then.
 - DECISIONS is a list to pick from: a large card for each, three on the glass and under them how many more there are, the most pressing
-  first. On a card, from the top: the logo of its agent's engine, the agent and how long ago it opened, small ("docs · 9m", "1h", "2d"); its topic in two to four words,
+  first. On a card stands one of four icons, which says what it is: a bulb an idea of Chief's, a rocket something ready to go out, a triangle something to be careful with, a bubble any
+  other question. Beside it, from the top: the agent and how long ago it opened, small ("docs · 9m", "1h", "2d"); its topic in two to four words,
   large, on two lines where one does not hold it; what they would choose. What does not fit ends with its last whole word, without dots. At the top right stands what Chief does with that ([decision-model.md](decision-model.md)). An urgent one
   (an agent stands still on it, and its time is within the next 24 hours or was up to an hour ago) says by when in place of how long ago:
   that time alone is amber. A tap on a card: Chief says that one's question, as

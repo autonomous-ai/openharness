@@ -258,7 +258,8 @@ static void a_card_has_its_icon(void)
 {
     enum { INK = 0xC9D6E8, GREY = 0x7C8794, GREEN = 0x7DE6B0, SIDE = 48, TITLE = 54, AXIS = 74 };
     static const char *const topics[] = {"Open the beta", "Office printer contract for two more years"};
-    static uint16_t glass[SIDE * SIDE], shape[4][SIDE * SIDE];
+    static uint16_t glass[SIDE * SIDE];
+    const uint8_t *shape[4];
     int first = POD_W;
     for (int k = 0; k < 4 * 32; k++) {
         const dec_icon_t icon = (dec_icon_t)(k / 32);
@@ -287,17 +288,17 @@ static void a_card_has_its_icon(void)
         for (int i = 0; i < SIDE * SIDE; i++) {
             full += glass[i] == drawn_by->fg;
             if (glass[i] && drawn_by->x + i % SIDE < first) first = drawn_by->x + i % SIDE;
-            if (k % 32 == 0) shape[icon][i] = glass[i];
-            else CHECK(!glass[i] == !shape[icon][i]);
+            CHECK(glass[i] == ht_pro_over(drawn_by->fg, 0, drawn_by->bitmap.alpha[i]));
         }
-        CHECK(full > 100 && full < SIDE * SIDE / 3);
+        if (k % 32 == 0) shape[icon] = drawn_by->bitmap.alpha;
+        CHECK(drawn_by->bitmap.alpha == shape[icon] && full > 100 && full < SIDE * SIDE / 3);
         // A part of it is the part of the whole, as the glass is drawn in strips.
         uint16_t strip[SIDE * 5] = {0};
         ht_pro_raster(drawn_by, (ht_rect_t){drawn_by->x + 7, drawn_by->y + 20, SIDE, 5}, strip);
         for (int y = 0; y < 5; y++) for (int x = 0; x < SIDE; x++) CHECK(strip[y * SIDE + x] == (x + 7 < SIDE ? glass[(y + 20) * SIDE + x + 7] : 0));
     }
     CHECK(abs(first - TITLE) <= 1);
-    for (int a = 0; a < 4; a++) for (int b = 0; b < a; b++) CHECK(memcmp(shape[a], shape[b], sizeof shape[a]));
+    for (int a = 0; a < 4; a++) for (int b = 0; b < a; b++) CHECK(memcmp(shape[a], shape[b], SIDE * SIDE));
 }
 
 // Urgent: the time alone is amber, behind whose it is, and stands for how long ago it is. A computer that says no time leaves the text as
@@ -328,7 +329,7 @@ static void long_words_leave_the_time(void)
 {
     static const char LONG[] = "The same price as in the US, with all the taxes on top of it for each";
     decision_t two[2] = {{.id = "d1", .topic = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW", .agent = "by 18:00 \xc2\xb7 WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW", .urgent = true},
-        {.id = "d2", .topic = "Send the new price list before Friday", .agent = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW", .engine = "codex", .since = 1798000000 - 172800}};
+        {.id = "d2", .topic = "Send the price list by Friday", .agent = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW", .engine = "codex", .since = 1798000000 - 172800}};
     strcpy(two[0].pick, LONG);
     lists(two, 2, "advice");
     pod_model_wall(&M, 1798000000, NOW);
@@ -345,7 +346,7 @@ static void long_words_leave_the_time(void)
         cut = n > 20 && n < strlen(LONG) && !strncmp(r->text, LONG, n) && strchr(" ,", LONG[n]);
     }
     CHECK(aged && cut);
-    CHECK(said("Send the new price list before Friday")->pro_font == &ph_sb_34);
+    CHECK(said("Send the price list by Friday")->pro_font == &ph_sb_34);
 }
 
 // A topic that one line does not hold stands whole on two, between whose it is and what they would choose, and clear of both and of the card's edge.
