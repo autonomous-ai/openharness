@@ -128,6 +128,9 @@ bool chief_face_touch(bool down, int x, int y, uint32_t now_ms)
 }
 
 void chief_face_touch_cancel(void) { pro_app_touch_cancel(); }
+void chief_face_button(uint32_t now_ms) { (void)now_ms; pro_app_dial_button(); }
+void chief_face_button_held(void) { pro_app_dial_button_held(); }
+bool chief_face_talking(void) { return pro_app_talking(); }
 
 bool chief_face_take(uint32_t now_ms, bool whole)
 {

@@ -418,6 +418,16 @@ void pet_store_drop(const char *id)
     unlock();
 }
 
+void pet_store_clear(void)
+{
+    lock();
+    pack_free(s_in);
+    s_in = NULL;
+    for (int i = 0; i < PET_STORE_MAX_PACKS; i++) { retire(s_packs[i]); s_packs[i] = NULL; }   // but for those of the snapshot, which go now
+    for (int i = 0; i < PET_STORE_MAX_PACKS; i++) { pack_free(s_live[i]); s_live[i] = NULL; }
+    unlock();
+}
+
 static pack_t *live_pack(const char *id)
 {
     if (!id || !id[0]) return NULL;

@@ -1,7 +1,6 @@
-// Voice toggle on the physical BOOT button (GPIO0): press once to start recording, press again
-// to stop; auto-stops after 30s. (GPIO0 doubles as factory-reset, but ONLY when held at
-// power-on; during runtime it's the voice button.)
+// The dial's two keys: the side button (BOOT, GPIO0) and, where there is one, the PWR key. ptt.c says what each does.
+// Held at power-on, BOOT is the factory reset (board.c).
 #pragma once
 
-// Start the button poll task. Call after ui_set_voice().
+// Start their task. Call after the UI and the codec are up.
 void ptt_start(void);

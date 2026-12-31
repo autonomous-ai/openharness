@@ -689,12 +689,15 @@ static void glass_news(void)
     display_dim(false);
     change();
 }
-// Something that lights the glass: over a locked computer, for a minute.
-static void glass_alert(void)
+// Something that lights the glass: over a locked computer, for a minute. Not with Chief's face on, where nothing would say why: what alerts there is
+// for his rules. True: it is an alert here, which rings too.
+static bool glass_alert(void)
 {
+    if (glass.chief) return false;
     ht_glass_alert(&glass, ms());
     glass_news();
     display_wake();
+    return true;
 }
 static void view(view_t v)
 {
@@ -3941,7 +3944,8 @@ uint32_t habitat_next_wake_ms(void)
 // A voice message or an update under way: the lock waits for its end, and then a minute, as on the Pro.
 static bool glass_busy(void)
 {
-    return s.voice_open || s.voice_waiting || audio_client_active() || s.view == OTA || fw_update_active();
+    return s.voice_open || s.voice_waiting || audio_client_active() || s.view == OTA || fw_update_active() ||
+           (glass.chief && chief_face_talking());
 }
 static void glass_dark(void)
 {
@@ -4209,8 +4213,14 @@ void ui_set_connected(bool value)
     display_unlock();
 }
 static ht_faces_t faces;   // today's face or Chief's (faces.h), under the display lock
-// PSRAM, and only once a computer has Chief: a dial without him has all of it free. Zero, as chief_face_begin wants it.
-static void *chief_room(void) { return heap_caps_calloc(1, chief_face_size(), MALLOC_CAP_SPIRAM); }
+// PSRAM, and only once a computer has Chief: a dial without him has all of it free. Zero, as chief_face_begin wants it. Today's custom pets, up to 1 MB
+// each, go first.
+static void *chief_room(void)
+{
+    habitat_pictures_drop(pet_store_clear);
+    change();
+    return heap_caps_calloc(1, chief_face_size(), MALLOC_CAP_SPIRAM);
+}
 bool habitat_chief_shown(void) { return ht_faces_shown(&faces, s.view == OTA) == HT_FACE_CHIEF; }
 void habitat_chief_let_go(void) { if (!faces.chief && faces.room && chief_face_ended()) heap_caps_free(ht_faces_let_go(&faces)); }
 void habitat_face_touch_cancel(void)
@@ -4234,10 +4244,11 @@ void habitat_face_touch(bool down, int x, int y, uint32_t now)
         break;
     }
 }
-void ui_chief_welcome(bool chief, bool fresh, bool moved)
+bool ui_chief_welcome(bool chief, bool fresh, bool moved)
 {
     display_lock();
-    switch (ht_faces_welcome(&faces, chief, fresh, chief_room)) {
+    const ht_faces_turn_t turn = ht_faces_welcome(&faces, chief, fresh, chief_room);
+    switch (turn) {
     case HT_FACES_TO_CHIEF:
         // Nothing on his face shows a microphone that today's opened.
         if (s.voice_open || audio_client_active()) dispatch((action_t){.kind = A_VOICE_ABORT});
@@ -4264,8 +4275,25 @@ void ui_chief_welcome(bool chief, bool fresh, bool moved)
         if (moved) chief_face_link(false);   // another computer, with no silence between: nothing the last one told is its
         chief_face_link(true);               // the cable is back
         break;
+    case HT_FACES_ANEW:
+        break;
     }
     display_unlock();
+    return turn == HT_FACES_ANEW;
+}
+bool ui_custom_pets(void)
+{
+    display_lock();
+    const bool takes = !faces.room;
+    display_unlock();
+    return takes;
+}
+bool ui_chief_may_name(bool session)
+{
+    display_lock();
+    const bool may = ht_faces_may_name(&faces, session);
+    display_unlock();
+    return may;
 }
 void ui_chief_unlinked(void)
 {
@@ -4796,7 +4824,7 @@ bool ui_notify_summary(const char *id, const char *name, const char *machine, co
         s.last_celebration = now;
     }
     change();
-    if (alert) glass_alert();
+    alert = alert && glass_alert();
     display_unlock();
     return alert;
 }
@@ -4817,7 +4845,7 @@ bool ui_turn_error(const char *id, const char *message)
         if (s.view == MESSAGE) { s.error_until = ms() + ERROR_VIEW_MS; if (!s.error_until) s.error_until = 1; }
     }
     change();
-    if (ring) glass_alert();
+    ring = ring && glass_alert();
     display_unlock();
     return ring;
 }
@@ -4915,7 +4943,7 @@ bool ui_needs_replace(const ht_need_t *rows, int count, int total)
     if (clarify) s.clarify_shut = true;   // after all that the list moves itself
     needs_glow_note(true);
     change();
-    if (rings) glass_alert();
+    rings = rings && glass_alert();
     display_unlock();
     return rings;
 }
@@ -5011,8 +5039,7 @@ bool ui_question_show(const char *id, const char *name, const char *machine, con
     // The question is shown on the home face, in the recap's place (render_home): no screen opens
     // for it. The display wakes so a person glancing over sees it; a list row does not, as it rang before.
     change();
-    bool ring = !list;
-    if (ring) glass_alert();
+    const bool ring = !list && glass_alert();
     display_unlock();
     return ring;
 }
@@ -5717,4 +5744,35 @@ void ui_boot_released(void)
     }
     display_unlock();
 }
-
+bool ui_button_quick(void)
+{
+    display_lock();
+    const bool quick = habitat_chief_shown();
+    display_unlock();
+    return quick;
+}
+void ui_button_pressed(bool woke)
+{
+    display_lock();
+    if (ht_faces_press(&faces, s.view == OTA) == HT_FACE_CHIEF) {
+        s.last_touch = ms();
+        glass_unlocked = 0;
+        glass_news();
+        if (!woke) chief_face_button(ms());
+        habitat_render_notify();
+    } else
+        ui_boot_pressed(woke);
+    display_unlock();
+}
+void ui_button_released(void)
+{
+    display_lock();
+    if (ht_faces_release(&faces, s.view == OTA) == HT_FACE_TODAY) ui_boot_released();
+    display_unlock();
+}
+void ui_button_held(void)
+{
+    display_lock();
+    if (ht_faces_held(&faces)) chief_face_button_held();
+    display_unlock();
+}

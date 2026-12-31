@@ -184,6 +184,11 @@ void pod_ui_touch(pod_ui_t *, bool down, int x, int y, uint32_t now_ms, bool *ch
 void pod_ui_touch_cancel(pod_ui_t *);   // the contact is dropped; an open recording does not depend on it and stays
 // The side button: another screen gives way to the light, and there it ends the talk.
 void pod_ui_back(pod_ui_t *, uint32_t now_ms);
+// The round dial's, which talks (devices/harness-device). A press, as it comes: to the light, and there what a tap on it does; from another screen a talk
+// begins with it, or goes on as by that tap. A note that records on LIVE is thrown away first. With Chief away the light says so, and nothing opens.
+void pod_ui_button(pod_ui_t *, uint32_t now_ms);
+// Held, it darkens the glass: the talk is over, and what the microphone heard since the press is not sent.
+void pod_ui_button_held(pod_ui_t *);
 // They touched the Pro in any way: the computer is told, once in 30 s.
 void pod_ui_touched(pod_ui_t *, uint32_t now_ms);
 

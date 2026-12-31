@@ -85,7 +85,7 @@ static void needs_enter(const char *id,bool by_itself,uint32_t at) { (void)id;(v
 static void display_lock(void) {}
 static void display_unlock(void) {}
 static int wakes;
-static void glass_alert(void) { wakes++; }
+static bool glass_alert(void) { wakes++; return true; }
 static bool queue(action_t a) {
     if (congested) return false;
     queued=a; if (a.kind==A_ANSWER) queued_answers++; return true;

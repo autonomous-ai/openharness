@@ -198,7 +198,7 @@ cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bou
 "$out/test_glass"
 
 cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}" \
-   -o "$out/test_faces" "$here/test_faces.c" "$here/../main/ui/habitat/faces.c"
+   -o "$out/test_faces" "$here/test_faces.c" "$here/../main/ui/habitat/faces.c" "$here/../main/hello_pace.c"
 "$out/test_faces"
 
 # Chief on this dial (main/chief): the Pro's own files at this glass, driven by touch and a clock of their own.
