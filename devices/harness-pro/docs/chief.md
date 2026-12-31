@@ -2015,7 +2015,8 @@ has it until a release.
   at a pause where that one is sure of nothing Chief may think about them ahead, and nothing is done on them before the end. Of
   102 texts made of Vietnamese clips all stay, and of 42 of English ones 40 go to the English stream (2026-12-31). It costs the
   day's voice twice. A note to an agent has one stream, and so has a dial set to any other language.
-- **The fallback transcriber is asked at the pause**, 0.2 s after the Pro told of it, where no stream is sure of enough by then: the
+- **The fallback transcriber is asked at the pause**, 0.2 s after the Pro told of it, where no stream has a word by then, or far too few for the sound: it
+  counts against their day of listening as the stream does, and of 490 recordings that were sent so in a day it was of use to 31, each of them such a one (2026-12-31). The
   microphone waits anyway, and the words are there as it shuts, not 1.6 to 2.2 s later. They count only where nothing at all is
   heard behind them. Once for a pause, twice for a recording at most. Where the stream made out some of it and then does not end, they are
   taken 0.7 s after the end of the recording: a stream that ends does so within 0.34 s, and one that did not was waited for for 2.5 s and the clip

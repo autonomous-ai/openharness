@@ -291,12 +291,13 @@ export class VoiceStream implements VoiceRecording {
     })
   }
 
-  /** The dial says that they stopped for a moment. What the stream missed by then is asked for at once. [isKnown]: asked by when it would be sure of them: whether somebody else is. */
+  /** The dial says that they stopped for a moment. Where the stream has no word by then, or far too few for the sound, all is asked for at once, and nowhere else: it is
+   *  charged to their day once more. Of 490 so asked 31 were used, 30 of them with no word and one with too few (2026-12-31). [isKnown]: asked by when it would be sure of them: whether somebody else is. */
   paused(isKnown?: () => boolean): void {
     if (this.sure !== undefined || this.aheads >= AHEAD_MOST || this.finishing || this.phase !== 'live' || this.ahead()) return
     this.sure = this.timer.set(() => {
       this.sure = undefined
-      if (this.phase !== 'live' || !this.isFit() || isKnown?.() || this.isSure()) return
+      if (this.phase !== 'live' || !this.isFit() || isKnown?.() || this.hasEnough()) return
       this.aheads++
       this.aheadAt = this.now()
       const ask = this.ask()
@@ -304,6 +305,12 @@ export class VoiceStream implements VoiceRecording {
         if (this.asked === ask) this.aheadMs = this.now() - this.aheadAt
       })
     }, SURE_MS + this.farMs())
+  }
+
+  /** It has told of words, sure of them or not, that can take as long to say as was spoken. */
+  private hasEnough(): boolean {
+    const text = this.soFar()?.text ?? ''
+    return text !== '' && !isTooFew(text, this.spokenFrom(0))
   }
 
   /** The stream is sure of words, and they can be all of what was said. */
