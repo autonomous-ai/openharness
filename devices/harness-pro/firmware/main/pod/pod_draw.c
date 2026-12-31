@@ -338,18 +338,24 @@ static void cell_raster_core(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
 // frame or another ground is another entry. When the table or the arena is full it starts over; a raster looks its entry up (and bakes it) when it
 // runs, so nothing holds an entry across rasters. Render task only.
 // 360 K pixels (720 KB of PSRAM): every frame the Notices faces and the recap's RELAX and REST scenes can show for all four pets at once come to 353 K.
-#ifndef BAKE_ARENA_PX
-#define BAKE_ARENA_PX (360 * 1024)
-#endif
 enum { BAKE_SLOTS = 64 };
 typedef struct { const ht_cell_frame_t *f; const uint8_t *cells, *patch; const uint16_t *palette; uint16_t ground, w, h, cols, rows; uint8_t z, s16; uint32_t off; } bake_t;
 static bake_t s_bake[BAKE_SLOTS];
 static unsigned s_nbake;
 static uint32_t s_arena_used;
 static unsigned s_bakes_made;
-static EXT_RAM_BSS_ATTR uint16_t s_arena[BAKE_ARENA_PX];
+#ifdef BAKE_ARENA_PX   // a build that sets its size gives it as well, when it has the memory for it. Until then nothing is baked
+static uint16_t *s_arena;
+#define ARENA_PX (s_arena ? (size_t)BAKE_ARENA_PX : 0)
+#else
+#define ARENA_PX (360 * 1024)
+static EXT_RAM_BSS_ATTR uint16_t s_arena[ARENA_PX];
+#endif
 
 void pod_cell_bake_reset(void) { s_nbake = 0; s_arena_used = 0; s_bakes_made = 0; }
+#ifdef BAKE_ARENA_PX
+void pod_cell_bake_into(uint16_t *arena) { s_arena = arena; pod_cell_bake_reset(); }
+#endif
 unsigned pod_cell_bakes(void) { return s_bakes_made; }
 unsigned pod_cell_bake_px(void) { return s_arena_used; }
 
@@ -372,11 +378,11 @@ static const bake_t *bake_of(const ht_run_t *r)
             b->cols == f->cols && b->rows == f->rows && b->w == r->w && b->h == r->pro_height) return b;
     }
     size_t px = (size_t)r->w * (size_t)r->pro_height;
-    if (px > BAKE_ARENA_PX) return NULL;
+    if (px > ARENA_PX) return NULL;
     // Full: start the arena over (the arena never evicts one entry). The screen shown re-bakes what it draws, which fits: no
     // screen needs more than the arena (the Working card about 126 K px), while a session that visits every Notices, Recap and
     // Working pet adds up to more.
-    if (s_nbake >= BAKE_SLOTS || px > BAKE_ARENA_PX - s_arena_used) { s_nbake = 0; s_arena_used = 0; }
+    if (s_nbake >= BAKE_SLOTS || px > ARENA_PX - s_arena_used) { s_nbake = 0; s_arena_used = 0; }
     ht_run_t plain = *r;   // the same run at the origin, an ordinary cell run: resampled over the ground into the arena
     plain.x = 0; plain.y = 0; plain.text[0] = 0;
     uint16_t *dst = s_arena + s_arena_used;

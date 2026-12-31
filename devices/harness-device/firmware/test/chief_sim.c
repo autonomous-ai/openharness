@@ -6,6 +6,7 @@
 //   down|move|up <x> <y>      button      wait <ms>
 //   hears <0..100>  said      how loud they are at the open microphone; and they pause: what they said goes to him
 //   speaks <0..100>  spoke    his clip begins, that loud; and is over
+//   toast <words>             waiting 0|1 (asleep, until the computer comes)
 //   picture <file.ppm>        the glass, black outside of its round
 // The rules of a talk that are the app's (the pauses, the twenty seconds) are not here: said, speaks and spoke stand for them.
 #include <stdio.h>
@@ -216,6 +217,8 @@ int main(void)
             if (!rest || sscanf(rest, "%d %d", &x, &y) != 2) fail("a finger needs its place");
             pod_ui_touch(&ui, strcmp(what, "up") != 0, x, y, now, &changed);
         } else if (!strcmp(what, "button")) pod_ui_back(&ui, now);
+        else if (!strcmp(what, "toast")) pod_ui_toast(&ui, rest ? rest : "", now);
+        else if (!strcmp(what, "waiting")) ui.waiting_for_host = atoi(field(&rest, " "));
         else if (!strcmp(what, "wait")) wait_ms((uint32_t)atoi(field(&rest, " ")));
         else if (!strcmp(what, "hears")) {
             ui.frame.mic_level = atoi(field(&rest, " "));
