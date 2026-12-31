@@ -493,6 +493,8 @@ export interface Turns {
   /** What is being talked of as they say this: whose, and which question that is open for it (matter.ts). "That deadline", "it" and "the other one" are of this, and never of what is on the table. */
   /** The last short question that the model wrote for one of theirs: none of its words need be in that. */
   askedShort?: { of: string; said: string }
+  /** What they said a bare no to, and Chief has not asked again since: no bare yes is to that. */
+  turnedDown: ReadonlySet<string>
   matterOf(turn: Pick<Answering, 'heard' | 'whole'>): Matter | undefined
   /** How a second reader reads their words to that question: once for each. */
   readingOf(turn: Answering, q: Heard['d'] & { id: string }): Promise<Reading | undefined>

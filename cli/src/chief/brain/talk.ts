@@ -86,6 +86,7 @@ import { BACK_LETTERS, onlyCameFor, putsOwn, LIMITS, standsOf, type Ahead, type 
 import { dayOf, theirWords, toldToday } from './toldChief.js'
 import { openLate } from './talk/late.js'
 import { sentByChief, wasNow, type Was } from './whereWas.js'
+import { turnsDown } from './whichOpen.js'
 
 export { LIMITS, type Limits } from './talk/talking.js'
 
@@ -200,7 +201,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     underWay: new Map<string, NonNullable<Exchange['sent']>[number]>(),
     queue: [],
     unheard: [],
-    unsaid: [],
+    unsaid: [], turnedDown: new Set(),
     feelings: openFeelings(),
     halfHeard: new Set<string>(),
     way: 0,
@@ -876,6 +877,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
 
   const afterWhat = (): 'question' | undefined => talk.recent()?.text.endsWith('?') ? 'question' : undefined
   const isSaid: Talking['isSaid'] = (turn, { ms, from, code }) => {
+    if (turn.asked && !turn.forRoom && turnsDown(turn.asked, turn.heard)) talk.turnedDown = new Set([...talk.turnedDown, turn.asked.id])
     const { before, table } = talk
     // A Chief that started in the middle of a talk goes on with it. One that is over is not begun again: nobody would tell of its end.
     // With these words, and not a millisecond after them: they are the first of it (saidHere).
@@ -1060,6 +1062,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       ...(by && { isByName: true as const }), ...(by?.only && { only: by.only }), ...(others && { others }),
       step: talk.listening?.step ?? '',
     }
+    // As it was before these words.
+    turn.turnedDown = talk.turnedDown
     if (!isGuess) isSaid(turn, { ms, from: last?.step })
     // Their words, or the rest of them, to a question: each is read once.
     if (reads) turn.reading = (d) => talk.readingOf(turn, d)

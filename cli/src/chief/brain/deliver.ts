@@ -36,7 +36,7 @@ import { namesOther, theirPart, whomTold, answeredLately } from './other.js'
 import { placeFor } from './readOut.js'
 import { drops } from './words.js'
 import { isFor } from './spokenTo.js'
-import { answeredBy, hasNameOf, isAnothers, isAskedIn, isBareTo, saidTo } from './whichOpen.js'
+import { answeredBy, hasNameOf, isAnothers, isAskedIn, isBareTo, saidTo, turnsDown } from './whichOpen.js'
 import { askedOf, partOf, bareOption, isUntold, offersToAsk, questionsIn, saidIt, sentences, takesYes } from './speech.js'
 import type { Calls } from './session.js'
 import { type Needs, shownOf } from './needed.js'
@@ -264,6 +264,8 @@ export interface Turn {
   matter?: () => string[] | undefined
   /** The short question that Chief had last put for one of theirs. */
   askedShort?: { of: string; said: string }
+  /** What they said a bare no to, and Chief has not asked again since. */
+  turnedDown?: ReadonlySet<string>
   /** They were asked which, and it is this one. */
   isOf?: string
   /** Told of those: nothing is sent, and they are asked which. */
@@ -824,6 +826,11 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       turn.onWhichOpen?.([...decisions.open().filter((one) => said.named.includes(one.agent) && !isIdea(one) && !isUntold(one)), d])
       return no(NAMES_ANOTHER(turn.heard, d.id))
     }
+    // "Open it tonight?" "Thôi." "Ừ.": the no had met silence, and the yes behind it had it opened. Only asking again, or an answer in full, brings it back.
+    if (turn.turnedDown?.has(d.id) && isBareTo(d, said.rest) && !beginsNo(said.rest)) {
+      turn.onWhichOpen?.([d])
+      return no(NAMES_ANOTHER(turn.heard, d.id))
+    }
     if (turn.isOf !== d.id && !turn.isOffered && turn.put?.of !== d.id && !turn.second && !turn.isBack && !isIdea(d) && isBareTo(d, said.rest) && turn.before && !advisedTo(turn, d) && !(turn.askedShort?.of === d.id && plain(turn.before).endsWith(plain(turn.askedShort.said))) && !isAskedIn(d, turn.before, turn.matter?.(), turn.talk?.at(-1)?.heard)) {
       turn.onWhichOpen?.([d])
       return no(NAMES_ANOTHER(turn.heard, d.id))
@@ -833,11 +840,19 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     turn.onWhichOpen?.(Array.isArray(is) ? is : [is, d])
     return no(WHICH_OPEN(turn.heard))
   }
+  const SAYS_YES = /^(?:yes|yeah|yep|sure|ok|okay|ừ|ừm|có|được|dạ|vâng)(?= |$)/u
+  /** That option is what a bare no takes: the no itself, beside a yes the other one, what leaves things as they are, or what they said in those very words. */
+  const isTheNo = (d: Decision, at: number, heard: string): boolean => { const option = d.options[at] ?? '', other = d.options.length === 2 ? d.options[1 - at]! : ''; return at === d.no || SAYS_YES.test(plain(other)) || at === leaving(d) || isResting(option) || beginsNo(option) || saysNot(option) || shares(option, heard) }
   const give = (turn: Turn, d: Decision, picked: number | null, { first, heard, words, why, same, isOver, to }: { first: string; heard: string; words: string; why?: string; /** What each was sent before, and did not get. */ same?: Again[]; /** It is not needed any more. */ isOver?: true; /** Whom they give an idea to. */ to?: string }): Promise<Delivered> => once(turn, `decide ${d.id}`, () => judging(turn, { agents: [to ?? d.agent], words: '' }, async (isJudged) => {
     if (turn.notTo?.includes(to ?? d.agent)) return no(CALLED_OFF)
     if (isAllDoubted(turn.heard, turn.unsure)) return no(GARBLED(turn.heard))
     const another = same || isOver ? undefined : isOfAnother(turn, d)
     if (another) return another
+    // "Thôi.", "No thanks.": a no by itself chooses nothing but the no, whatever a reader makes of it.
+    if (!same && !isOver && picked !== null && !turn.isOffered && turnsDown(d, turn.heard) && !(turn.put?.of === d.id && turn.put.option !== picked) && !isTheNo(d, picked, turn.heard)) {
+      turn.onWhichOpen?.([d])
+      return no(`"${turn.heard}" is a no, and "${d.options[picked]!}" is none. Nothing was sent.`)
+    }
     // It was read as no answer: nothing goes by it, whatever the model takes it for.
     if (!same && !isOver && turn.table === d.id && turn.read?.of === turn.heard && turn.read.is === 'else') return no(`"${turn.heard}" is no answer to ${d.id}. Nothing was sent. Answer what they say.`)
     // "Yes, but only for the team", where Chief had said that it would keep it closed: the agent would read it as the yes to its own question.
