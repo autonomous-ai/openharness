@@ -479,6 +479,24 @@ export const askSaid = (who: string, tongue: Tongue): string => tongue === 'vi' 
 /** That their question goes to who may know, or went and has no answer yet: said in place of that offer, always with who that is: "I'm asking it."
  *  had left open whether an agent was asked at all, and which (2026-12-31). */
 export const askingSaid = (who: string[], tongue: Tongue): string => (tongue === 'vi' ? `Để hỏi ${list(who, 'và')}.` : `I'm asking ${list(who, 'and')}.`)
+const END = '(?![\\p{L}\\p{N}])', THEM = 'them|it|họ|nó|bên đó'
+/** What [text] says with no word that an agent named so is asked: "Nobody has said, I'll ask Shop.", "Chưa ai nói, để hỏi Shop xem." [name]: that agent, or
+ *  undefined for "them". Undefined where it says no such thing. Only what was really asked may be said so (talk/says.ts, 2026-12-31). */
+export function promisedAsk(text: string, names: readonly string[]): { rest: string; name?: string } | undefined {
+  const who = [...names].sort((a, b) => b.length - a.length).map((one) => one.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')).concat(THEM).join('|')
+  const asks = new RegExp(`^\\s*(?:(?:so|and|but|then|nên|vậy|rồi|thì|còn) )*(?:(?:i(?:['’]ll| will|['’]m| am)|let me) (?:(?:just|now|go|and) )*(?:ask|asking|check with|checking with)|(?:(?:để|sẽ|đang|em|mình|tôi|chief) )+(?:thử )?hỏi(?: lại| thử)?) (${who})${END}`, 'iu')
+  let name: string | undefined, has = false
+  const rest = sentences(text).flatMap((one) => {
+    if (one.endsWith('?')) return [one]
+    const parts = one.split(/(?<=[,;:–—]) ?/u), at = parts.findIndex((part) => asks.test(part))
+    if (at < 0) return [one]
+    has = true
+    name ??= names.find((each) => each.toLowerCase() === asks.exec(parts[at]!)![1]!.toLowerCase())
+    const before = parts.slice(0, at).join(' ').replace(/[\s,;:–—-]+$/u, '')
+    return before ? [`${before}.`] : []
+  }).join(' ')
+  return has ? { rest, ...(name !== undefined && { name }) } : undefined
+}
 export const askedSaid = (who: string[], tongue: Tongue): string => (tongue === 'vi' ? `Đã hỏi ${list(who, 'và')}, đang chờ trả lời.`
   : `I've asked ${list(who, 'and')}, and ${who.length > 1 ? 'they have' : 'it has'} not answered yet.`)
 /** Words of theirs that were held for a busy agent and never got there. [isAnswer]: to a question of its. */

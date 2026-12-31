@@ -4,22 +4,23 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
-import { openDelivery } from './deliver.js'
+import { openDelivery, type Delivery } from './deliver.js'
 import { thinksAloud } from './heard.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder, written } from './testing/fakes.js'
 
-let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, falcon: ChiefAgent, says: string, asked: number
+let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, falcon: ChiefAgent, says: string, asked: number, delivery: Delivery, order: string | undefined
 beforeEach(async () => {
   vi.useFakeTimers({ now: new Date(2026, 11, 31, 14, 0) })
   const book = new Book(folder())
-  reader = new FakeReader(); devices = new FakeDevices(); asked = 0; says = ''
+  reader = new FakeReader(); devices = new FakeDevices(); asked = 0; says = ''; order = undefined
   falcon = reader.add('Falcon'); reader.add('Harbor')
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
+  delivery = openDelivery({ reader, decisions, devices })
   talk = openTalk({
-    book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, log: () => {},
-    session: { ask: async (text) => { asked++; return { text: written(says, text), tokens: 1 } }, close: async () => {} },
+    book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, log: () => {},
+    session: { ask: async (text) => { asked++; if (order) { const message = order; order = undefined; await delivery.tell(talk.turn(), { agents: [falcon.id], isById: true, message, words: message }) } return { text: written(says, text), tokens: 1 } }, close: async () => {} },
   })
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false })
 })
@@ -226,6 +227,30 @@ describe('a fact of an agent\'s matter that nobody has told', () => {
     reader.write(falcon, 'agent', 'I am working on the price list.')
     says = ''
     await say(heard)
+    expect(sent()).toEqual([])
+  })
+})
+
+// It had been sent an order, and "to ask Bống" was said beside that: nothing was asked (2026-12-31).
+describe('who says that an agent is asked has asked it', () => {
+  it.each([
+    ['Tell Falcon to use the old font again. What is that font called?', 'Use the old font again.', "Nobody has said what it is called, I'll ask Falcon.", 'What is that font called?', "Nobody has said what it is called. I'm asking Falcon."],
+    ['Tell Falcon to use the old font again. What is that font called?', 'Use the old font again.', "Nobody has said. I'll check with Falcon.", 'What is that font called?', "Nobody has said. I'm asking Falcon."],
+    ['Cho Falcon dùng lại phông cũ. Phông đó tên gì nhỉ?', 'Dùng lại phông cũ.', 'Chưa ai nói tên phông đó, để hỏi Falcon xem.', 'Phông đó tên gì nhỉ?', 'Chưa ai nói tên phông đó. Để hỏi Falcon.'],
+    ['Cho Falcon dùng lại phông cũ. Phông đó tên gì nhỉ?', 'Dùng lại phông cũ.', 'Chưa rõ, em sẽ hỏi Falcon nhé.', 'Phông đó tên gì nhỉ?', 'Chưa rõ. Để hỏi Falcon.'],
+  ])('beside an order: "%s" "%s" "%s"', async (heard, goes, first, question, last) => {
+    order = goes; says = first
+    const said = await say(heard)
+    expect(sent()).toEqual([`Falcon: ${goes.replace(/\.$/, '')}.`, `Falcon: ${question}`])
+    expect(said).toMatch(/Falcon/)
+    expect(said.endsWith(last)).toBe(true)
+  })
+  it.each([
+    ['What do you think of blue, Chief?', "It is a calm one. I'll ask Falcon about it.", 'It is a calm one.'],
+    ['Em nghĩ sao về màu xanh?', 'Màu đó dịu, để hỏi Falcon xem.', 'Màu đó dịu.'],
+  ])('or does not say so, where that is for no agent: "%s" "%s"', async (heard, first, last) => {
+    says = first
+    expect(await say(heard)).toBe(last)
     expect(sent()).toEqual([])
   })
 })
