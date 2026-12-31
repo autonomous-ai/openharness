@@ -131,6 +131,7 @@ export async function removeOwnedFile(file: string, owned: (content: string) => 
  * The limit: Codex keys a record by the hook's place in the settings file (block, hook) and holds its hash, which
  * covers the whole command. A record for a hook of Harness's that is no longer in the file, written by another
  * release, another port or another install folder, matches neither and stays: a stale entry Codex no longer uses.
+ * So does one under the default home as spelled, once its link was taken away or leads elsewhere.
  */
 export async function removeReviewedHooks(record: HookReviewRecord, home: string, settingsFile: string,
   held: { before: Settings | null; now: () => Settings }, platform: NodeJS.Platform = hostPlatform()): Promise<HookFileRemoval> {

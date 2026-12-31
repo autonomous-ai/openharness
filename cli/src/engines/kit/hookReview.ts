@@ -16,6 +16,7 @@
  */
 import { parse as parseToml } from 'smol-toml'
 import { createHash } from 'node:crypto'
+import { realpathSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import type { HookReviewRecord } from '../facets/hooks.js'
 import { accountHome } from '../../lib/accountHome.js'
@@ -92,15 +93,18 @@ export function reviewRecords(record: HookReviewRecord, settingsFiles: string | 
 /**
  * The settings file of [home], as the engine may key it: by the home's real folder, and, for the engine's default home where
  * a link leads to it, by that home as spelled too. Which one a run of the engine uses hangs on its own environment, so both
- * are kept. The default home is told by its path, or, installed by its real one, by the records under its spelling that
- * its config already holds: nothing more is opened. Never on Windows, where the installer refuses a link on the way.
+ * are kept. The default home is told by its path. Installed by its real one, it is looked up only where the config already
+ * holds records under its spelling, so no other home's install opens it; another home may share that config, and then the
+ * records are not this home's. Never on Windows, where the installer refuses a link on the way.
  */
 export function reviewedAs(record: HookReviewRecord, home: string, config: { directory: string; content: string | null },
   settingsFile: string, platform: NodeJS.Platform): string[] {
-  const name = basename(settingsFile), real = join(config.directory, name), spelled = join(accountHome(), record.defaultHome, name)
+  const name = basename(settingsFile), real = join(config.directory, name)
+  const own = join(accountHome(), record.defaultHome), spelled = join(own, name)
   if (platform === 'win32' || spelled === real) return [real]
-  const held = () => config.content?.includes(`${JSON.stringify(spelled).slice(0, -1)}:`)
-  return join(home, name) === spelled || held() ? [real, spelled] : [real]
+  if (join(home, name) === spelled) return [real, spelled]
+  if (!config.content?.includes(`${JSON.stringify(spelled).slice(0, -1)}:`)) return [real]
+  try { return realpathSync(own) === config.directory ? [real, spelled] : [real] } catch { return [real] }
 }
 
 const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')

@@ -361,6 +361,35 @@ describe('Harness’s own Codex hooks, recorded as reviewed', () => {
     expect(new Map(held)).toEqual(reviewRecords(record, [join(real, 'hooks.json'), join(spelled, 'hooks.json')], settings))
   })
 
+  it.each([['the default home', true], ['the other home', false]])('leaves the default home\'s records alone when another home shares its config, kept in %s', async (_where, inDefault) => {
+    const root = home(), person = join(root, 'person'), own = join(person, '.codex'), other = join(root, 'account')
+    for (const folder of [person, own, other]) mkdirSync(folder)
+    const [kept, linked] = inDefault ? [own, other] : [other, own]
+    // The person's own hook stands where the other home has Harness's.
+    const theirs = `[hooks.state.${JSON.stringify(`${own}/hooks.json:stop:0:0`)}]\ntrusted_hash = "sha256:theirs"\n`
+    writeFileSync(join(kept, 'config.toml'), theirs)
+    symlinkSync(join(kept, 'config.toml'), join(linked, 'config.toml'))
+    vi.mocked(accountHome).mockReturnValue(person)
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    expect(await installHookSettings('codex', hooks.settings, 19473, other)).toBe(true)
+    const config = readFileSync(join(kept, 'config.toml'), 'utf8')
+    expect(config).toContain(theirs)
+    expect(config).toContain(`${other}/hooks.json:stop:0:0`)
+    expect(config.split(`${own}/hooks.json:`)).toHaveLength(2)
+  })
+
+  it('leaves records under the default home\'s spelling as they are once its link leads nowhere', async () => {
+    const root = home(), person = join(root, 'person'), own = join(person, '.codex'), other = join(root, 'account')
+    for (const folder of [person, other]) mkdirSync(folder)
+    symlinkSync(join(root, 'gone'), own)
+    const old = `[hooks.state.${JSON.stringify(`${own}/hooks.json:stop:0:0`)}]\ntrusted_hash = "sha256:old"\n`
+    writeFileSync(join(other, 'config.toml'), old)
+    vi.mocked(accountHome).mockReturnValue(person)
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    expect(await installHookSettings('codex', hooks.settings, 19473, other)).toBe(true)
+    expect(readFileSync(join(other, 'config.toml'), 'utf8')).toContain(old)
+  })
+
   it('keys a default home it makes itself, under a linked home, as spelled too', async () => {
     const root = home(), real = join(root, 'moved'), person = join(root, 'person')
     mkdirSync(real)
