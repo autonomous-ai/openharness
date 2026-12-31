@@ -1823,11 +1823,14 @@ export function openByCode(talk: Talking): ByCode {
     const goesOnWith = isNote || (SAYS_YES.test(plain(heard)) && wantsIt(heard) && talk.past.at(-1)?.sent?.some(({ ok }) => ok) === true)
     if (!asked && goesOnWith && turn.stands.cameFor && !turn.before.includes('?')) return did('they have heard that, and what Chief came for comes now', () => talk.finish(turn, ''))
     // "Yes." behind "Crane or lynx for the pin, and linen or wool for the coat." chooses neither: it is asked which, and had met silence. "Okay" is a note.
-    if (!asked && isNote && /^(?:oh |well )?(?:yes|yeah|yep|yup)(?= |$)/u.test(plain(heard)) && !turn.stands.offer && !turn.stands.again && !turn.sent.length && !turn.before.includes('?') && / or /iu.test(turn.before)) {
-      const [d] = talk.decisions.open().filter((one) => !isIdea(one) && !isUntold(one) && isAllTold(one, turn.before, talk.nameOf(one.agent)))
+    if (!asked && isNote && /^(?:oh |well )?(?:yes|yeah|yep|yup)(?= |$)/u.test(plain(heard)) && !turn.stands.offer && !turn.stands.again && !turn.sent.length && !turn.before.includes('?')) {
+      const [d] = !/ or /iu.test(turn.before) ? [] : talk.decisions.open().filter((one) => !isIdea(one) && !isUntold(one) && isAllTold(one, turn.before, talk.nameOf(one.agent)))
       // Where a yes means one of them it is to its own question, and to nothing that names two ways.
-      const odds = d && await talk.oddsOf(turn)
+      const odds = d || turn.stands.asks !== undefined ? await talk.oddsOf(turn) : undefined
       if (d && !(odds !== undefined && odds < 0 && talk.weighs(turn, odds) < 0)) return did('they said yes to two ways: they are asked which', () => talk.finish(turn, d.yes === undefined ? optionsSaid(d.options, tongueOf(d.spoken)) : talk.late.expired(d) ? talk.asPut(d, heard) : questionsIn(d.spoken) || d.spoken, { asks: d.id }))
+      // And the question that stands behind what Chief just told of it is never met with silence.
+      const left = d || turn.stands.opens || turn.stands.cameFor ? undefined : talk.decisions.open().find((one) => one.id === turn.stands.asks && !isUntold(one) && shares(turn.before, `${one.topic ?? ''} ${one.question} ${one.spoken} ${one.about ?? ''} ${one.options.join(' ')} ${one.facts.join(' ')}`))
+      if (left && !(odds !== undefined && odds < 0 && talk.weighs(turn, odds) < 0)) return did('they said yes behind what they were told of a question that still waits: it is put again', () => talk.finish(turn, talk.asPut(left, heard), { asks: left.id }))
     }
     if (!asked && isNote && !(turn.stands.offer && SAYS_YES.test(plain(heard))) && turn.before && !turn.before.includes('?') && !turn.stands.opens && !turn.stands.tells && !turn.stands.again) return did('they take note of what Chief said: nothing is said to it', () => talk.leave(turn, { as: 'heard' }))
     // They want time for it, or take Chief up on its offer to keep it: that is nothing for its agent.

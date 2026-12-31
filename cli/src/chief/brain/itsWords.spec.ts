@@ -1,6 +1,6 @@
 /** What the model answered is what they hear: code cuts none of it for something else that waits, and puts no sentence of its own in its place. Made-up words only. */
 import { randomUUID } from 'node:crypto'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Decision } from '../types.js'
 import { Book } from '../shared/book.js'
 import { openDecisions, type Decisions } from './decisions.js'
@@ -9,18 +9,20 @@ import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
-let devices: FakeDevices, reader: FakeReader, decisions: Decisions, talk: Talk, says: string[], asks: number, isOrder: boolean | undefined, borne: (one: string) => boolean, found: boolean, odds: number, put: string
+let devices: FakeDevices, reader: FakeReader, decisions: Decisions, talk: Talk, says: string[], asks: number, isOrder: boolean | undefined, borne: (one: string) => boolean, found: boolean, odds: number, put: string, made: string[]
 const begin = async (): Promise<void> => {
   const book = new Book(folder())
-  ;[reader, devices, says, asks, isOrder, borne, found, odds] = [new FakeReader(), new FakeDevices(), [], 0, false, () => true, false, 7]
+  ;[reader, devices, says, asks, isOrder, borne, found, odds, made] = [new FakeReader(), new FakeDevices(), [], 0, false, () => true, false, 7, []]
   for (const name of ['Lamp', 'Otter', 'Ribbon']) reader.add(name)
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   const session = { ask: async (text: string) => { asks++; put = text; if (found) Object.assign(talk.turn()!, { looks: ['read_agent'], hasFound: true }); return { text: `<say>${says.length > 1 ? says.shift()! : says[0]!}</say>`, tokens: 1 } }, close: async () => {} }
   talk = openTalk({
     book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices, fits: async () => 'so', settles: async () => 'send' }), devices, session, log: () => {},
-    orders: async () => isOrder, whom: async () => odds, bears: async ({ sentences }) => sentences.filter(borne),
+    orders: async () => isOrder, whom: async () => odds, claims: async ({ sentences }) => [...sentences], wroteSo: async ({ sentence, who, wrote }) => { read = { who, wrote }; return !made.includes(sentence) }, bears: async ({ sentences }) => sentences.filter(borne),
   })
 }
+let read: { who: readonly string[]; wrote: readonly string[] } | undefined
+beforeEach(() => { read = undefined })
 beforeEach(begin)
 afterEach(async () => { await talk.close(); decisions.stop() })
 const say = async (text: string): Promise<string> => {
@@ -449,4 +451,61 @@ it('but behind word of an agent that they asked for by name, a bare yes is not t
   await new Promise((done) => setTimeout(done, 80))
   while (talk.turn()) await new Promise((done) => setImmediate(done))
   expect(wentNow()).toEqual([])
+})
+// It had only written that it can pay it (2027-01-01).
+describe('what an agent did not write is not put in its mouth', () => {
+  const OPEN = 'Otter says the bill is still open, so it is not paid yet.'
+  beforeEach(() => { reader.write(agent('Otter'), 'agent', 'The printer bill came. I can pay it now, 80 dollars.') })
+  it('the model is asked for what that agent wrote, and that is heard', async () => {
+    made = [OPEN]
+    says = [OPEN, 'Otter hasn\'t said so. It only says it can pay it now.']
+    expect(await say('Isn\'t the bill of Otter already paid?')).toBe('Otter hasn\'t said so. It only says it can pay it now. I\'m asking Otter.')
+    expect(put).toContain('I can pay it now, 80 dollars.')
+    expect(read).toMatchObject({ who: ['Otter'], wrote: [expect.stringContaining('I can pay it now, 80 dollars.')] })
+  })
+  it('and where it says so each time, nothing of it is heard', async () => {
+    made = [OPEN]
+    says = [OPEN]
+    expect(await say('Isn\'t the bill of Otter already paid?')).toMatch(/^(?!.*(?:open|paid)).*I'm asking Otter\.$/)
+  })
+  it('what two of them say is held to the words of both, with who wrote what', async () => {
+    reader.write(agent('Lamp'), 'agent', 'The fence needs nine boards.')
+    says = ['Otter says it can pay the bill, and Lamp says the fence needs nine boards.']
+    expect(await say('What do Otter and Lamp say?')).toBe(says[0])
+    expect(read).toMatchObject({ who: ['Lamp', 'Otter'], wrote: expect.arrayContaining(['Lamp: The fence needs nine boards.', 'Otter: The printer bill came. I can pay it now, 80 dollars.']) })
+  })
+  it('no code of theirs is given to who judges it, and no word that the person wrote to them', async () => {
+    reader.write(agent('Otter'), 'person', 'Pay the bill of Otter tonight.')
+    reader.write(agent('Otter'), 'agent', 'It is in the file:\n\n```\nconst bill = 80\n```\n\nDone with that.')
+    says = ['Otter says it can pay the bill now.']
+    await say('What is with the bill of Otter?')
+    expect(read!.wrote.join(' ')).not.toMatch(/const bill|tonight/)
+  })
+  it('what it did write is heard at once, and what has no agent say anything is not read', async () => {
+    says = ['Otter says it can pay the bill now.']
+    expect([await say('What is with the bill of Otter?'), asks]).toEqual(['Otter says it can pay the bill now.', 1])
+    read = undefined
+    says = ['The bill is 80 dollars.']
+    await say('How much is the bill of Otter?')
+    expect(read).toBeUndefined()
+  })
+})
+it.each([
+  'It\'s the first version of your site that others can use. You wanted to be asked before anyone can see it. That\'s all I have on it.',
+  'All 31 checks pass. You wanted to be asked before anyone could see it, so this is that moment.',
+  'All 31 checks pass. The letters are two thirds done, so the invites aren\'t ready to go out yet.',
+])('a yes behind what they were told of a question that waits is never met with silence: "%s"', async (last) => {
+  for (const name of ['Site', 'Mail', 'Prices']) reader.add(name)
+  waits('Site', 'The beta is ready and all checks pass. Open it to the testers tonight?', BETA)
+  talk.line({ touch: 'next', decision: decisions.open()[0]!.id })
+  await new Promise((done) => setTimeout(done, 50))
+  while (talk.turn()) await new Promise((done) => setImmediate(done))
+  says = ['All 31 checks pass, and it can be closed again within a minute. Prices in euros are untested, and the invite mail is written but not scheduled.']
+  await say('Tell me more.')
+  says = [last]
+  const told = await say('More details please.'), { length } = devices.clips
+  talk.line({ heard: { id: randomUUID(), text: 'Yes.' } })
+  await new Promise((done) => setTimeout(done, 80))
+  while (talk.turn()) await new Promise((done) => setImmediate(done))
+  expect([told, devices.clips.slice(length).map(({ text }) => text).join(' ')]).toEqual([last, expect.stringMatching(/^Open it, sent to Site\.$|Open it to the testers tonight\?$/)])
 })
