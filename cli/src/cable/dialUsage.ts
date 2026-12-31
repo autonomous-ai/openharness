@@ -25,8 +25,8 @@ export interface HookedAgent extends DialAgent { listed: boolean }
 
 /** A voice's end, as the cable session tells it. [card]: its words answered that agent's card (Diego, 2026-11-30), whose
  *  own wait its send ended already, on the dial (answeredOnDial). [seconds], [lang]: how long the recording was, and the
- *  language its dial is set to, where it said one. */
-export type VoiceEnd = DialVoiceEnd & { card?: true; seconds?: number; lang?: string }
+ *  language its dial is set to, where it said one. [late]: Codex's queue took them, whose turn can start a while after. */
+export type VoiceEnd = DialVoiceEnd & { card?: true; seconds?: number; lang?: string; late?: true }
 
 export interface DialUsageDeps {
   sink: DialUsageSink
@@ -157,6 +157,10 @@ const DAY_MS = 86_400_000
 // The spec's measures: delivered is a turn within 10 s, where the core does not say what became of the words (wordsGiven), the
 // wrong-agent proxies are 30 s and 10 s.
 const DELIVERED_MS = 10_000
+// Words Codex's queue took: a Codex that did not write them looks every 10 s (codex-rs ext/queue service.rs), and its
+// turn's start is told by a hook, of up to 5 s, after a new session's own of as long.
+const LATE_MS = 20_000
+const waitOf = (late: true | undefined) => late ? LATE_MS : DELIVERED_MS
 const REDIRECT_MS = 30_000
 const INTERRUPT_MS = 10_000
 const FIRST_AGENT_NONE_MS = 3_600_000
@@ -331,7 +335,7 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
 
   // spoken: when the person finished speaking, for a draft when they pressed Send: they knew of no wait opened after it.
   interface Words { agentId: string; since: number; spoken: number; card?: true; dial?: string }
-  interface SentWords extends Words { working: boolean; stop: () => void }
+  interface SentWords extends Words { working: boolean; late?: true; stop: () => void }
   /** Words handed to the core, by wordsGiven: [fate], the last it said of them; [heard], told each once a voice took them. */
   interface Given { agentId: string; at: number; fate?: WordsFate; heard?: () => void }
   interface Voice extends SentWords { host?: DialUsageHost; lang?: string; seconds?: number; given?: Given }
@@ -473,13 +477,13 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
     prompted(start.announced, start.at)
     deliver(voice, voice.lang, host, start.at)
   }
-  const draftSent = (agentId: string, since: number, dial: string | undefined, card?: true) => {
+  const draftSent = ({ agentId, since, card, late }: VoiceEnd & { outcome: 'draft_sent' }, dial: string | undefined) => {
     const words: Words = { agentId, since, spoken: since, card, dial }
     // Read, never spent: a voice still on its way may own that start.
     if (startedMeanwhile(agentId, since)) return reached(words, false)
     if (drafts.length >= VOICES_WAITING_MAX) draftEnded(drafts[0])
-    const draft: SentWords = { ...words, working: deps.working(agentId), stop: () => {} }
-    draft.stop = after(DELIVERED_MS, () => draftEnded(draft))
+    const draft: SentWords = { ...words, working: deps.working(agentId), late, stop: () => {} }
+    draft.stop = after(waitOf(late), () => draftEnded(draft))
     drafts.push(draft)
   }
 
@@ -494,12 +498,13 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
   interface HeldWait { wait: Wait; endedAt: number; bucket?: typeof DIAL_WAIT_BUCKETS[number]; stop: () => void }
   const heldWaits = new Set<HeldWait>()
   const openWaits = () => [...waits.values(), ...unplugged.values()]
-  /** Held for the dial's words: a wait ends before its turn's start is counted, or before the send returns. With no
-   *  [bucket], a wait the totals do not know. */
+  /** Held for the dial's words: a wait ends before its turn's start is counted, or before the send returns, and
+   *  as long as words waiting for that agent now may wait. With no [bucket], a wait the totals do not know. */
   const hold = (wait: Wait, endedAt: number, bucket?: HeldWait['bucket']) => {
     if (heldWaits.size >= WAITS_MAX) release(heldWaits.values().next().value as HeldWait, 'elsewhere')
     const held: HeldWait = { wait, endedAt, bucket, stop: () => {} }
-    held.stop = after(DELIVERED_MS, () => release(held, 'elsewhere'))
+    const late = [...voices, ...drafts].find(words => words.late && words.agentId === wait.agentId)?.late
+    held.stop = after(waitOf(late), () => release(held, 'elsewhere'))
     heldWaits.add(held)
   }
   /** Each dial's rings add up by themselves: the dial that answered, and elsewhere for the others. */
@@ -606,7 +611,7 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
       if (end.outcome === 'other') return
       const dial = dialFor(end.agentId)
       if (end.card && (end.outcome === 'sent' || end.outcome === 'draft_sent')) account.count(dial, 'press_reply')
-      if (end.outcome === 'draft_sent') return draftSent(end.agentId, end.since, dial, end.card)
+      if (end.outcome === 'draft_sent') return draftSent(end, dial)
       const host = hostOf(end.agentId)
       add('dial_voice_installation_days')
       if (host) add(`dial_voice_host_${host}_installation_days`)
@@ -635,16 +640,16 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
         const started = !words || words.fate === 'typed' || words.fate === 'started' || words.fate === 'unknown' ? startedMeanwhile(end.agentId, end.since) : undefined
         if (started) return deliveredBy(started, { ...end, dial, given: words }, host)
         if (voices.length >= VOICES_WAITING_MAX) noTurn(voices[0])
-        const { agentId, since, spoken, card, lang, seconds } = end
+        const { agentId, since, spoken, card, lang, seconds, late } = end
         // Read at the send: by the 10 s end the turn the words waited behind may be over.
-        const voice: Voice = { agentId, since, spoken, card, dial, lang, seconds, host, given: words, working: deps.working(agentId), stop: () => {} }
+        const voice: Voice = { agentId, since, spoken, card, dial, lang, seconds, host, given: words, working: deps.working(agentId), late, stop: () => {} }
         voices.push(voice)
         if (words) {
           // Held behind the turn under way, they are queued all the same: they answer its notices as any queued words do.
           if (voice.working) voice.stop = after(DELIVERED_MS, () => reached(voice, true))
           words.heard = () => fated(voice)
           words.heard()
-        } else voice.stop = after(DELIVERED_MS, () => noTurn(voice))
+        } else voice.stop = after(waitOf(late), () => noTurn(voice))
       }
     },
 

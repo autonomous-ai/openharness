@@ -633,7 +633,7 @@ describe("the ChatGPT app's wake (docs/plans/2026-11-23-dial-chatgpt-voice-resti
     t.advance(250)
     t.queued[0].resolve({ outcome: 'queued' })
     await turn()
-    expect(sent).toEqual({ done: true, value: { ok: true } })
+    expect(sent).toEqual({ done: true, value: { ok: true, late: true } })
     expect(said()).toEqual({ lines: ['[codex-app] wake · sent · 250 ms'], counts: ['codex-wake-sent'] })
     expect(t.left()).toEqual(NONE)
     // It waits for no copy and no poll: a thread the app loads fires no hook until a turn runs.
@@ -700,7 +700,7 @@ describe("the ChatGPT app's wake (docs/plans/2026-11-23-dial-chatgpt-voice-resti
     expect(await t.wake.send(CODEX_SECOND, 'second')).toEqual(BUSY_TESTS)
     t.queued[0].resolve({ outcome: 'queued' })
     await turn()
-    expect(first.value).toEqual({ ok: true })
+    expect(first.value).toEqual({ ok: true, late: true })
     // A Claude wake waits: words for a ChatGPT thread are refused naming it.
     const claude = track(t.wake.send(TARGET, 'third'))
     expect(await t.wake.send(CODEX_SECOND, 'second')).toEqual({
@@ -754,7 +754,7 @@ describe("the ChatGPT app's wake (docs/plans/2026-11-23-dial-chatgpt-voice-resti
     expect(sent.done).toBe(false)
     t.queued[0].resolve({ outcome: 'queued' })
     await turn()
-    expect(sent.value).toEqual({ ok: true })
+    expect(sent.value).toEqual({ ok: true, late: true })
     expect(said()).toEqual({ lines: ['[codex-app] wake · sent · 30000 ms'], counts: ['codex-wake-sent'] })
   })
 
@@ -794,7 +794,7 @@ describe("the ChatGPT app's wake (docs/plans/2026-11-23-dial-chatgpt-voice-resti
     await turn()
     t.queued[1].resolve({ outcome: 'queued' })
     await turn()
-    expect(again.value).toEqual({ ok: true })
+    expect(again.value).toEqual({ ok: true, late: true })
   })
 
   // A thread with no process is on no list, and its link can start it: no send of the observed source marks its words, so
@@ -811,7 +811,7 @@ describe("the ChatGPT app's wake (docs/plans/2026-11-23-dial-chatgpt-voice-resti
       expect(t.marked).toEqual([{ ...mark, refused: [] }])
       t.queued[0].resolve({ outcome: 'queued' })
       await turn()
-      expect(sent.value).toEqual({ ok: true })
+      expect(sent.value).toEqual({ ok: true, late: true })
       expect(t.marked).toEqual([{ ...mark, refused: [false] }])
     })
 
@@ -882,7 +882,7 @@ describe("the ChatGPT app's wake (docs/plans/2026-11-23-dial-chatgpt-voice-resti
     expect(t.wake.waitsFor(THREAD)).toBe(false)
     t.queued[0].resolve({ outcome: 'queued' })
     await turn()
-    expect(sent.value).toEqual({ ok: true })
+    expect(sent.value).toEqual({ ok: true, late: true })
     // Stopped while it links: over, it waits for nothing.
     void t.wake.send(CODEX, WORDS)
     t.wake.stop('codex')
@@ -909,7 +909,7 @@ describe("the ChatGPT app's wake (docs/plans/2026-11-23-dial-chatgpt-voice-resti
     expect(t.threads()).toEqual([THREAD])
     t.queued[0].resolve({ outcome: 'queued' })
     await turn()
-    expect(codex.value).toEqual({ ok: true })
+    expect(codex.value).toEqual({ ok: true, late: true })
     expect(said().counts).toEqual(['wake-sent', 'codex-wake-sent'])
   })
 
@@ -920,14 +920,14 @@ describe("the ChatGPT app's wake (docs/plans/2026-11-23-dial-chatgpt-voice-resti
     await turn()
     t.queued[0].resolve({ outcome: 'queued' })
     await turn()
-    expect(first.value).toEqual({ ok: true })
+    expect(first.value).toEqual({ ok: true, late: true })
     const second = track(t.wake.send(CODEX, 'second'))
     expect(t.links.map(({ args }) => args)).toEqual([[THREAD, CODEX.agentId], [THREAD, CODEX.agentId]])
     t.links[1].resolve('ok')
     await turn()
     t.queued[1].resolve({ outcome: 'queued' })
     await turn()
-    expect(second.value).toEqual({ ok: true })
+    expect(second.value).toEqual({ ok: true, late: true })
     expect(t.threads()).toEqual([THREAD, THREAD])
     expect(t.queued.map(({ text }) => text)).toEqual(['first', 'second'])
     expect(said().counts).toEqual(['codex-wake-sent', 'codex-wake-sent'])
