@@ -138,7 +138,7 @@ int main(void)
     // He comes. Both know the welcome, and the lists are asked for once.
     clear();
     numbered(WELCOME(WITH));
-    CHECK(s_face_on && chief_host_lent && model_linked() && times("machines.list") == 1 && times("agents.list") == 1);
+    CHECK(s_face_on && !chief_host_lent && model_linked() && times("machines.list") == 1 && times("agents.list") == 1);
     CHECK(chief_face_test_later);
     chief_face_test_later(NULL);   // his light and LIVE's keys are made
     clear();
@@ -148,6 +148,20 @@ int main(void)
     numbered("{\"t\":\"agent\",\"id\":\"a1\",\"name\":\"site\",\"engine\":\"claude\",\"host\":\"vscode\"}");
     numbered("{\"t\":\"agents.end\"}");
     CHECK(model_there() && model_agents() == 1 && !today_log[0]);
+    // Codecs that open take the USB port's clock for a moment (#4851): so not while the lists come in, and a tap until then opens no talk.
+    for (int i = 0; i < 10; i++) {
+        numbered("{\"t\":\"clock\",\"now\":1700000000,\"offset\":0}");
+        passes(100);
+        CHECK(!chief_host_lent);
+    }
+    clear();
+    tap(233, 233);
+    numbered("{\"t\":\"clock\",\"now\":1700000000,\"offset\":0}");
+    passes(60);
+    CHECK(!model_talks() && !times("voice.begin") && !chief_host_lent);
+    passes(400);
+    CHECK(chief_host_lent);
+    clear();
     numbered("{\"t\":\"turn.started\",\"agentId\":\"a1\",\"text\":\"x\"}");
     numbered("{\"t\":\"summary\",\"agentId\":\"a1\",\"text\":\"x\",\"tier\":\"alert\"}");
     CHECK(!today_log[0]);
@@ -274,6 +288,7 @@ int main(void)
     // … and with the microphone open: it is shut, and the computer hears no more of it.
     seq = 0;
     numbered(WELCOME(WITH)); ready();
+    numbered("{\"t\":\"agents.begin\"}"); numbered("{\"t\":\"agents.end\"}");
     passes(1500);
     tap(233, 233);
     passes(300);
@@ -286,6 +301,10 @@ int main(void)
     // The cable is pulled, and another computer greets within the 15 s: with his face still on, it is a new start for both.
     seq = 0;
     numbered(WELCOME(WITH)); ready();
+    for (int i = 0; i < 45; i++) { numbered("{\"t\":\"clock\",\"now\":1700000000,\"offset\":0}"); passes(100); }
+    CHECK(!chief_host_lent);
+    for (int i = 0; i < 10; i++) { numbered("{\"t\":\"clock\",\"now\":1700000000,\"offset\":0}"); passes(100); }
+    CHECK(chief_host_lent);   // a computer that sends no list, or is never quiet: 5 s, and no longer
     chief_host_here = false;
     passes(600);
     CHECK(!s_session);
