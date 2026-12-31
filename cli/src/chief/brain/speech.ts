@@ -582,6 +582,9 @@ export function promisedAsk(text: string, names: readonly string[]): { rest: str
 }
 /** "Ask them.", and nobody knows what. */
 export const askWhatSaid = (who: string, tongue: Tongue): string => (tongue === 'vi' ? `[curious] Hỏi ${who} chuyện gì?` : `[curious] What should I ask ${who}?`)
+/** A bare yes behind a no of theirs, with something else in between: nothing is open there, and silence had said nothing of it (2027-01-01). [isNo]: they had said it in so many words. */
+export const noStandsSaid = (who: string, isNo: boolean, tongue: Tongue): string => (tongue === 'vi' ? (isNo ? `Vừa nãy đã nói không với ${who} rồi, vẫn vậy nhé.` : `${who} có câu trả lời rồi, vẫn vậy nhé.`)
+  : isNo ? `You said no to ${who}, and that stands.` : `${who} has your answer, and that stands.`)
 export const askedSaid = (who: string[], tongue: Tongue): string => (tongue === 'vi' ? `Đã hỏi ${list(who, 'và')}, đang chờ trả lời.`
   : `I've asked ${list(who, 'and')}, and ${who.length > 1 ? 'they have' : 'it has'} not answered yet.`)
 /** They called it off before it went. */

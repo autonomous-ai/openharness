@@ -12,6 +12,7 @@
  * Each step is written down for whoever watches (steps.ts), and nothing waits for that.
  */
 import { byItsName, inOrderOf, namesTwo } from './saidWhom.js'
+import { refused } from './refused.js'
 import { actOf, besideName, isAskedOf, isOther, isOwnWord, meantBy, nearIn, ofTalk, toStranger, withName } from './nearName.js'
 import { openTopics } from './topics.js'
 import { openMoment } from './moment.js'
@@ -2092,7 +2093,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         }
         spoke()?.()
         const stood = isStill || last?.tells || !isHum(heard) || isBareHum(heard) ? undefined : talk.onTable()
-        if (stood && !isIdea(stood)) return go(run(Object.assign(turnOf(line.heard.id, whole, { ms: line.heard.ms, unsure, loud: line.heard.loud, whole: all === whole ? undefined : all }), { isNod: true as const })))
+        if ((stood && !isIdea(stood)) || (!stood && !isStill && refused(heard, talk.past.at(-1)?.said ?? '', talk.past, talk.now()))) return go(run(Object.assign(turnOf(line.heard.id, whole, { ms: line.heard.ms, unsure, loud: line.heard.loud, whole: all === whole ? undefined : all }), { isNod: true as const })))
         if (isHum(heard)) {
           heardStep({ title: `They said: ${heard}`, in: heard, code: ['they heard it, and were asked nothing: nothing is answered'] }, line.heard.ms)
           // Written down, as news that nobody heard is told once more.
