@@ -6,7 +6,7 @@
 import { NONE_OF_THEM } from '../shared/saw.js'
 import type { ChiefAgent, ChiefMessage, Decision, Reader } from '../types.js'
 import { quoted, shown } from './describe.js'
-import { content, plain } from './heard.js'
+import { content, plain, shares } from './heard.js'
 import { stamp } from './page.js'
 import { jsonIn } from './reason.js'
 import { asDigits, clocksIn, dueToday, withoutDots } from './sound.js'
@@ -246,32 +246,40 @@ export async function asksOnceMore(reader: Pick<Reader, 'read'>, agent: string, 
 
 const NEEDS_NOT = /\b(?:no longer (?:need|needs|needed|matters?|relevant|open)|never ?mind|(?:my|the|that|this) question (?:is|was|has been) (?:settled|answered|closed|moot|gone)|(?:ignore|forget|skip) (?:my|the|that) (?:last |earlier )?question|(?:do not|don['’]t) need (?:your|an) (?:answer|word|decision|yes) any ?more)\b/i
 const TOOK = /\b(?:I(?:['’]ve| have|['’]ll| will)? (?:just |now )?(?:went|go|going|gone|took|take|taken|chose|choose|chosen|picked|pick|used|use|decided)|(?:went|going) with)\b/i
-// Only words for what they and the agent have before them: the orders, tickets and requests of a shop's customers are its work.
-const MATTERS = '(?:(?:mock|test|trial|practice|demo|open|pending) )*(?:tasks|questions|things|topics|matters|to-?dos|work|stuff)', BEFORE = '(?:previous|earlier|prior|old|older|past|former)', OVER = '(?:closed|done|finished|over|complete|completed|cancell?ed|dropped|settled|off|void|obsolete|no longer (?:needed|relevant|open))'
-const ALL_BEFORE = `(?:(?:all |all of )?(?:(?:the|my|your|our|those|these) )?${BEFORE} ${MATTERS}|(?:every|any)thing (?:(?:that )?(?:i|we) (?:asked|said|gave|told)(?: you)?(?: for| to do)? )?(?:(?:from )?before(?: this| that| now)?|earlier|so far|until now|up to now)|all requests (?:i|we) made (?:before|earlier))`
-const ALL_VI = '(?:(?:tất cả|mọi|toàn bộ|hết|các|mấy|những) )+(?:việc|câu hỏi|chuyện|thứ|yêu cầu)(?: thử)? (?:trước đó|trước đây|trước giờ|từ trước|trước|cũ)'
+// Only words for what they and the agent have before them: the orders and tickets of a shop's customers are its work, and so are its things.
+const MATTERS = '(?:(?:mock|test|trial|practice|demo|open|pending) )*(?:tasks|questions|topics|matters|to-?dos)', EARLIER = '(?:previous|earlier|prior|old|older|past|former)', CLOSED = '(?:closed|cancell?ed|dropped|settled|void|obsolete)', OVER = `(?:${CLOSED}|done|finished|over|completed?)`
+const ALL_BEFORE = `all (?:of )?(?:(?:the|my|your|our|those|these) )?${EARLIER} ${MATTERS}`, ARE = '(?:are|were|have been)(?: (?:now|already))*', NOW = '(?: (?:now|already|for good|please|thanks))*'
+const OLD_VI = '(?:việc|câu hỏi|chuyện)(?: thử)? (?:trước đó|trước đây|trước giờ|từ trước|trước|cũ)', ALL_VI = `(?:(?:tất cả|mọi|toàn bộ|hết|các|mấy|những) )+${OLD_VI}`, EVERY_VI = `(?:tất cả|mọi|toàn bộ|hết)(?: (?:các|mấy|những))? ${OLD_VI}`, NOW_VI = '(?: (?:rồi|hết|luôn|cả|đi|nhé|nha|ạ))*'
+/** The whole of a sentence, and nothing behind it: "close them, once the page is up" closes nothing yet. */
 const CLOSES = [
-  new RegExp(`^${ALL_BEFORE} (?:is|are|was|were|has been|have been|counts? as)(?: (?:all|now|already))* ${OVER}(?<rest>.*)$`, 'u'),
-  new RegExp(`^(?:please |just |now )*(?:close|drop|forget|ignore|cancel|discard|scrap|disregard|skip)(?: about)? ${ALL_BEFORE.replace('all requests', '(?:all )?requests')}(?<rest>.*)$`, 'u'),
-  new RegExp(`^(?:please |just |now )*(?:close|drop|forget|ignore|cancel|discard|scrap|disregard|skip)(?: about)? all (?:the |my |our )?${BEFORE} requests(?<rest>.*)$`, 'u'),
-  new RegExp(`^(?:we(?:'re| are)|i(?:'m| am)) (?:all )?(?:done|finished|through) with ${ALL_BEFORE}(?<rest>.*)$`, 'u'),
-  new RegExp(`^${ALL_VI}(?: (?:đã|đều|coi như|thì|là|giờ|được))* (?:xong|đóng|bỏ|hủy|huỷ|khép|kết thúc|dừng|không cần nữa)(?<rest>.*)$`, 'u'),
-  new RegExp(`^(?:bỏ|quên|đóng|khép|hủy|huỷ|dẹp)(?: (?:qua|luôn))* ${ALL_VI}(?<rest>.*)$`, 'u'),
-]
-/** What may follow: another part of the sentence, or a word that adds nothing. */
-const GOES_ON = /^(?: (?:now|already|for good|today|then|thanks|please|rồi|hết|luôn|cả|đi|nhé|nha|ạ))*(?:$|\s*[,;:–—(-]| (?:so|and|then|now) )/u
-/** All but one, or not all: which one is for the model. */
-const EXCEPT = /(?:^|[^\p{L}])(?:except|excepting|but|apart|aside|besides|unless|until|other than|only|not|still|trừ|ngoại|nhưng|riêng|chưa|không phải|vẫn)(?=$|[^\p{L}])/u
-/** Something is kept of it, in whichever sentence: "The desk still waits, though." */
-const KEEPS_SOME = /(?<!\p{L})(?:but|except|besides|still|though|however|only|apart|keep|keeps|trừ|nhưng|vẫn|ngoài|riêng|giữ|còn)(?!\p{L})/iu
+  `${ALL_BEFORE}(?: ${ARE})? ${OVER}${NOW}`, `(?:(?:the|my|your|our|those|these) )?${EARLIER} ${MATTERS} ${ARE} (?:all ${OVER}|${CLOSED})${NOW}`,
+  `(?:please )?(?:close|drop|forget|cancel|discard|scrap|disregard)(?: about)? ${ALL_BEFORE}${NOW}`, `(?:we(?:'re| are)|i(?:'m| am)) (?:done|finished|through) with ${ALL_BEFORE}${NOW}`,
+  `${EVERY_VI}(?: (?:đã|đều|coi như|là))* xong${NOW_VI}`, `${ALL_VI}(?: (?:đã|đều|coi như|là))* (?:đóng|bỏ|hủy|huỷ)${NOW_VI}`, `(?:bỏ|quên|đóng|hủy|huỷ) (?:hết|tất cả|toàn bộ) ${ALL_VI}${NOW_VI}`, `(?:bỏ|quên|đóng|hủy|huỷ) (?=hết|tất cả|toàn bộ)${ALL_VI}${NOW_VI}`,
+].map((one) => new RegExp(`^${one}$`, 'u'))
+/** Something is kept of it: "New one: the lamp. The desk still waits, though." */
+const KEEPS_SOME = /(?<!\p{L})(?:can wait|waits|waiting|later|tonight|chờ|lát|but|except|besides|still|though|however|only|apart|keep|keeps|trừ|nhưng|vẫn|ngoài|riêng|giữ|còn)(?!\p{L})/iu
+const GREETS = /^(?:hi|hey|hello|ok|okay|so|well|right|note|chào|à|ừ)(?:$|[,.!] ?)/u, STARTS_OVER = /^(?:(?:we|let's|lets) )?start (?:over|fresh|anew)$|^(?:làm lại|bắt đầu lại)(?: từ đầu)?$/u, NEW_ONE = /^(?:(?:the )?(?:new|next) (?:one|question|task)|câu mới|việc mới) ?:/iu
 /** They tell an agent that all it had before is closed: "All previous tasks are closed." It answers no question of those, and one of them was read out as waiting and took an order
- *  four minutes later (2026-12-31). Said of some of it, asked, or hung on something, it is for the model: what is closed here is never heard of again. */
+ *  four minutes later (2026-12-31). Only where that is the whole of the message, or a new matter follows by name: any sentence beside it may turn it round ("The lamp can wait."), and
+ *  what is closed here is never heard of again. All else is for the model. */
 export function closesAll(text: string): boolean {
-  if (TO.test(text) || KEEPS_SOME.test([...sentences(text)].join(' '))) return false
-  return [...sentences(text)].filter(Boolean).slice(0, 4).some((said) => {
-    if (/\?$/.test(said)) return false
-    const own = said.toLowerCase().replaceAll('’', "'").replace(/[.!…\s]+$/u, '').replace(/^(?:ok|okay|so|hi|hey|hello|well|right|note|fyi|by the way|à|ok rồi|này)[,:]? /u, '').replace(/^\p{L}+, /u, '')
-    return CLOSES.some((one) => { const rest = one.exec(own)?.groups?.rest; return rest !== undefined && GOES_ON.test(rest) && !EXCEPT.test(rest) })
+  const all = [...sentences(text)].filter(Boolean), own = (one: string): string => one.toLowerCase().replaceAll('’', "'").replace(/[.!…\s]+$/u, '')
+  while (all.length && GREETS.test(own(all[0]!)) && own(all[0]!).replace(GREETS, '') === '') all.shift()
+  const [first, ...rest] = all
+  if (!first || !CLOSES.some((closes) => closes.test(own(first).replace(GREETS, '')))) return false
+  if (rest[0] && STARTS_OVER.test(own(rest[0]))) rest.shift()
+  return !rest.length || (NEW_ONE.test(rest[0]!) && !rest.some((one) => KEEPS_SOME.test(one)))
+}
+/** "Close all old tasks." is an order, and may be the answer to whoever offered it: "Shall I clear the finished cards?" */
+const IS_ORDER = /^(?:please )?(?:close|drop|forget|cancel|discard|scrap|disregard|bỏ|quên|đóng|hủy|huỷ)(?!\p{L})/u, OFFERS = /\b(?:shall|should|can|may) i\b|\b(?:do|would) you (?:want|like)\b|(?:nhé|không|chứ) ?\?/iu
+/** The message of the person's among [since] that closes all from before. Not where it answers its agent, [asked] being what came before those: "Close all old tasks." after
+ *  its "Close all old tasks, or keep them?" is of nothing else. */
+export function closedBy(since: ChiefMessage[], asked: ChiefMessage | undefined): ChiefMessage | undefined {
+  return since.find((m, at) => {
+    if (m.from !== 'person' || m.program || !closesAll(m.text)) return false
+    const before = [asked, ...since.slice(0, at)].filter((one) => one?.from === 'agent').map((one) => one!.text), last = before.at(-1) ?? ''
+    if (IS_ORDER.test(m.text.toLowerCase().trim().replace(GREETS, ''))) return !OFFERS.test(last) && !before.some((text) => shares(m.text, text))
+    return !asks(last) || !shares(m.text, last)
   })
 }
 
