@@ -1451,6 +1451,11 @@ export function stopsShort(words: string, names: string[] = []): boolean {
   if (STOPS.test(said)) return !/(?:^| )(?:so|think|hope|guess|where was|where am) i$/u.test(said) && !/^(?:yes|no|ok|okay) (?:it is|they are|i was|it was)$/u.test(said)
   return HANGS.test(said) && !all.slice(0, -1).some((word) => GOES_TOGETHER.test(word))
 }
+/** "I think that", "the one that", "so that": what they say of it is still to come. */
+const LEADS_ON = /(?:^| )(?:(?:so|such|now|given|provided|except|think|thinks|thought|hope|hopes|believe|guess|suppose|mean|means|is|was|one|ones|all|everything|something|anything|nothing|sure|afraid|glad|sorry|aware|out)|(?:the|a|an|any|every|some|my|your|our|their|his|her|its) \p{L}+|(?:tell|tells|told|remind|reminds) (?:(?:the|my|our) )?\p{L}+) that$/u
+const HALF_OPENS = /^(?:(?:and|but|so|or|well|okay|ok|yes|no) )*(?:if|when|whenever|while|before|after|because|unless|until|since|once|though|although|as|with|for|like|about|of)(?= )/u
+/** A whole sentence that ends in "that" or "it", with its full stop: "My boss has to say that." */
+export const endsInThat = (words: string): boolean => { const said = plain(words); return /[.!]\s*$/u.test(words) && !/(?:…|\.{2,})\s*$/u.test(words) && /^\S+ .*\S+ (?:that|this|it|them)$/u.test(said) && !LEADS_ON.test(said) && !HALF_OPENS.test(said) }
 const TAIL = /(?:^| )(?:but (?:not|only|just|also)|just|only|maybe|so|well|also|like|u+h*m+|u+h+|but|and|or|if|when|because|cause|unless|with|the|a|an|my|our|i|we|let s|let me|can|could|nhưng mà|nhưng|mà|và|chỉ|để|tại vì|tại|vì|nếu|khi|với|hay|hoặc|cho|thì|là)$/u
 /** The answer that they gave, where they broke off behind it: "sure" of "sure. Just", "open it" of "open it, but". [options]: what may be chosen. */
 export function breaksOff(words: string, options: string[] = []): string | undefined {

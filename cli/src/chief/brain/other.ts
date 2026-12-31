@@ -12,6 +12,34 @@ export function whomTold(words: string, agents: ChiefAgent[]): string[] {
   const said = plain(words), named = mentioned(agents, words).filter(({ score }) => score >= NAMED)
   return (passesOn(said.replace(/^(?:(?:and|then|also|but|và|rồi|còn) )+/u, '')) ? named : named.filter(({ heard }) => new RegExp(`(?:^| )have (?:the )?${heard} `, 'u').test(said))).map(({ agent }) => agent.id)
 }
+/** What may stand around a name where somebody is to do what was asked, and says nothing more of it. */
+const FILLS = /(?:^| )(?:please|just|to|do|doing|handle|take care of|it|that|this|one|them|for me|instead|then|làm|lo|đi|nhé|nha|ạ|luôn|giúp|hộ|việc|đó|này|nó|em|anh|chị)(?= |$)/gu
+const LEAD = /^(?:(?:yes|yeah|yep|yup|ok|okay|sure|go ahead|no|nope|nah|but|please|just|ừ+|ừa|vâng|dạ|không|thôi|nhưng|mà) )+/u, YES_LEAD = /(?:^| )(?:yes|yeah|yep|yup|ok|okay|sure|go ahead|ừ+|ừa|vâng|dạ) /u, NO_LEAD = /(?:^| )(?:no|nope|nah|không|thôi) /u
+const GIVES_TO = /^(?:ask|tell|have|let|get|bảo|nhắn|nhờ|kêu|để) @(?= |$)/u, DOES = /(?: |^)(?:do|handle|take care of|làm|lo)(?= |$)/u
+const BESIDES = /(?:^| )(?:and|also|as well|too|both|about|cả|cũng|nữa|và|ask|tell|have|let|get|give|bảo|nhắn|nhờ|hỏi|kêu|để|giao|cho)(?= |$)/gu
+/** Whom they name, and what they say with @ for that name. */
+const namedOne = (words: string, agents: ChiefAgent[]): { id: string; said: string } | undefined => {
+  const named = mentioned(agents, words).filter(({ score }) => score >= NAMED), said = ` ${plain(words)} `
+  if (new Set(named.map(({ agent }) => agent.id)).size !== 1) return undefined
+  const at = named.find(({ heard }) => said.includes(` ${plain(heard)} `))
+  return at && { id: at.agent.id, said: said.replace(` ${plain(at.heard)} `, ' @ ').trim() }
+}
+/** Behind a yes they name somebody, and nothing that is to be done: "Yes, ask Harbor as well." */
+export const onlyNames = (words: string, agents: ChiefAgent[]): boolean => {
+  const one = namedOne(words, agents), lead = LEAD.exec(one?.said ?? '')?.[0] ?? ''
+  return one !== undefined && YES_LEAD.test(lead) && !NO_LEAD.test(lead) && one.said.slice(lead.length).replace(BESIDES, '').replace(FILLS, '').replace('@', '').trim() === ''
+}
+/** To "Pay them?" of another agent: "Yes, ask Harbor." and "Let Harbor do it." have that done by Harbor. [option]: what would be done, whose first word they may say as well.
+ *  Undefined: it says more, names nobody or several, or only has that one asked or told of it. */
+export function givenTo(words: string, option: string, agents: ChiefAgent[]): string | undefined {
+  const one = namedOne(words, agents), lead = LEAD.exec(one?.said ?? '')?.[0] ?? '', rest = one?.said.slice(lead.length) ?? '', behind = rest.replace(GIVES_TO, '')
+  if (!one || behind === rest || isQuestion(words)) return undefined
+  // With no yes before it, "ask Harbor" may be for anything: that Harbor is to do it stands there.
+  if ((!YES_LEAD.test(lead) || NO_LEAD.test(lead)) && !DOES.test(rest)) return undefined
+  // "Ask Harbor to pay them." names what is done, and "to pay the first one" is another thing.
+  const its = plain(option).split(' ')[0]!, left = behind.replace(FILLS, '').trim()
+  return left === '' || left === its ? one.id : undefined
+}
 /** Of those, whom it is told to: "tell Site to ask Garden for the list" is Site's alone. */
 export function toldTo(words: string, agents: ChiefAgent[]): string[] {
   const to = whomTold(words, agents)

@@ -206,6 +206,31 @@ describe('what is over in the middle of a sentence', () => {
     await says('Yes.', 0.97)
     expect(devices.sends).toEqual([])
   })
+  // "Delete them?" "My boss has to say that." "My boss has to say that… what?" "Yes." and four more: nothing was said to any (2027-01-01).
+  it.each(['Yes.', 'Yeah.', 'Có.'])('"%s" to that has the open question put again, and sends nothing', async (yes) => {
+    talk.line({ touch: 'next', decision: beta().id })
+    await devices.says()
+    takes = 'own'
+    await says('Only for the ones who', 0.03)
+    takes = 'else'; const from = devices.clips.length
+    await says(yes, 0.97)
+    expect([devices.clips.slice(from).map(({ text }) => text), devices.sends]).toEqual([[expect.stringMatching(/tonight\?$/)], []])
+  })
+  it.each(['My boss has to say that.', 'The boss said that.', 'I would like that.', 'My sister should see this.', 'Only Kim can do it.'])('"%s" is whole, whatever the reader of pauses makes of it', async (words) => {
+    talk.line({ touch: 'next', decision: beta().id })
+    await devices.says()
+    takes = 'own'; const from = devices.clips.length
+    await says(words, 0.03)
+    expect(devices.clips.slice(from).map(({ text }) => text).join(' ')).not.toContain('what?')
+    expect(devices.read.at(-1)![1]).toBeGreaterThanOrEqual(0.5)
+  })
+  it.each(['My boss has to say that', 'I think that.', 'Only the one that.', 'The problem is that.', 'If you delete that.', 'When you get to it.', 'Because of that.', 'And after that.', 'I just found out that.', 'We wait so that.', 'Tell the cook that.'])('"%s" is half as before', async (words) => {
+    talk.line({ touch: 'next', decision: beta().id })
+    await devices.says()
+    takes = 'own'
+    await says(words, 0.03)
+    expect([devices.clips.at(-1)!.text, devices.read.at(-1)![1]]).toEqual([expect.stringContaining('… what?'), 0.03])
+  })
   // "Give me a moment" was met with "Give me a moment… what?", and so were six of ten who only thought aloud (2026-12-31).
   describe('who thinks aloud, or wants time, is left to think', () => {
     it.each([['Hmm, the beta, the beta, what did we have in there.', 'else'], ['Give me a moment.', 'later'], ['Hang on, I am still thinking.', 'later'], ['Màu cam à, cam thì, hôm trước mình thấy ở đâu rồi nhỉ.', 'else']] as const)('with a question before them: "%s"', async (words, way) => {

@@ -448,6 +448,21 @@ describe('an order that only points goes with what Chief had just told them', ()
     // Whoever brings it, a bare one is never read back.
     order = 'Delete that.'; expect(await say('Tell Falcon to delete that.')).toBe('Delete what?'); await say('Yes.'); expect(sent()).toHaveLength(1)
   })
+  // "Bảo Thông xoá mấy bản nháp cũ." read back, "Sóng đang làm gì?", its answer, "Ừ.": nothing was said, four times (2027-01-01).
+  it.each(['Yes.', 'Yeah.', 'Yeah, yeah.', 'Ừ.', 'Vâng.', 'Vâng ạ.', 'Dạ.', 'Ừ em.', 'Có.'])('behind something else they had asked, "%s" has what was read back asked anew, and the next one sends it, once', async (yes) => {
+    const isVi = !yes.startsWith('Y')
+    order = isVi ? 'Xoá mấy bản nháp cũ.' : 'Delete the old drafts.'
+    const back = await say(isVi ? 'Bảo Falcon xoá mấy bản nháp cũ.' : 'Tell Falcon to delete the old drafts.'); expect(back).toMatch(/\?$/)
+    says = isVi ? 'Harbor đang làm hướng dẫn, chưa có gì mới.' : 'Harbor is on the guide, and has nothing new.'; await say(isVi ? 'Harbor đang làm gì?' : 'What is Harbor doing?'); says = 'Okay.'
+    expect([await say(yes), sent()]).toEqual([back, []])
+    await say(yes); expect(sent()).toHaveLength(1)
+    await say(yes); expect(sent()).toHaveLength(1)
+  })
+  it.each(['Okay.', 'Right.', 'Ừm.'])('"%s" there only says that they heard: nothing is asked, and nothing goes', async (note) => {
+    order = 'Delete the old drafts.'; await say('Tell Falcon to delete the old drafts.')
+    says = 'Harbor is on the guide, and has nothing new.'; await say('What is Harbor doing?'); says = ''
+    expect([await say(note), sent()]).toEqual(['', []])
+  })
   it('and they hear it back without that', () => {
     const goes = withWhatBefore('Send it to print.', 'The "old" flyer is ready.')
     expect(goes).toBe("About \"The 'old' flyer is ready.\": send it to print."); expect(withoutWhatBefore(goes, 'The "old" flyer is ready.')).toBe('Send it to print.'); expect(withoutWhatBefore('Stop.', 'The flyer is ready.')).toBe('Stop.')
