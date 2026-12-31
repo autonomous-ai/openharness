@@ -3,7 +3,7 @@
  * pictures that Garden asks about had got the reason for a tea, as Bakery's question was still the last that was put to them; "And the other
  * one?" had got the list of all that waits, and once more where others were still to come behind that question (2026-12-31).
  */
-import { bareOption } from './speech.js'
+import { bareOption, sentences } from './speech.js'
 import { asksWhy, content, isQuestion, plain, within, type Tongue } from './heard.js'
 import type { Decision } from '../types.js'
 
@@ -34,12 +34,16 @@ export function isAllTold(d: Pick<Decision, 'options'>, text: string, name: stri
   return at.length > 1 && at.every((one, i) => one >= 0 && (i === 0 || one > at[i - 1]!))
 }
 
+/** Chief says itself which it would take: "I'd say the close-up." */
+const PICKS = /^(?:(?:and|so|but|then|well|to me|for me) )*(?:i (?:d|would)(?: (?:say|go|pick|take|choose|use|suggest|recommend|lean|keep|have))|i (?:suggest|recommend|prefer|like|lean)|my (?:pick|choice|vote)|(?:chief|em|mình) (?:chọn|nghiêng|thích)|nên)(?= )/u
 /** Which option they point at. [last]: what Chief said last, and what they had said before that. 'which': it may be either. Undefined: none was spoken of. */
 export function pointedAt(d: Pick<Decision, 'options'>, points: 'that' | 'other', last: { said: string; heard: string }, name: string, advice?: { option: number; said: string }): number | 'which' | undefined {
   // "I'd say the close-up", behind the question: that is the one.
   if (advice && last.said.includes(advice.said)) return ofTwo(d, points, advice.option)
   // "The wide view shows all four, which the close-up does not", to what they asked of the wide view: the other one is the close-up.
   const said = toldIn(d.options, last.said, name), heard = toldIn(d.options, last.heard, name)
+  const own = sentences(last.said).map((one) => one.replace(/^\[\w+\]\s*/u, '')).findLast((one) => PICKS.test(plain(one))), put = own ? toldIn(d.options, own, name) : []
+  if (put.length === 1 && (points === 'that' || heard.length !== 1)) return ofTwo(d, points, put[0]!)
   const [first, then] = points === 'other' ? [heard, said] : [said, heard], some = first.length === 1 ? first : then.length === 1 ? then : [...first, ...then]
   if (points === 'that' && said.length === 1 && heard.length === 1 && said[0] !== heard[0]) return 'which'
   return some.length === 0 ? undefined : some.length > 1 ? 'which' : ofTwo(d, points, some[0]!)

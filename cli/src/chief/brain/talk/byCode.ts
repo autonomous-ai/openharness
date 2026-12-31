@@ -895,12 +895,14 @@ export function openByCode(talk: Talking): ByCode {
   /** "Why that one?" "And the other one?" "Why?": what of Chief's last words they point at (thatOne.ts). 'which': it may be either. 'went': an order of theirs. */
   const pointsOf = (turn: Answering): number[] | 'last' | 'which' | 'went' | undefined => {
     if (whyTheirs(turn)) return 'went'
-    const { heard, before, stands } = turn, last = talk.past.at(-1)
+    // "And the other one", with no question mark, asks on: without its "And" it chose.
+    const { before, stands } = turn, heard = withJoin(turn), last = talk.past.at(-1)
     // Known since their pause: this turn's own is no exchange before it.
     if (typeof turn.points === 'object') return turn.points
     const chain = pointed && pointed.talking === talk.talking && pointed.heard === last?.heard ? pointed : undefined
     const asked = turn.asked && (chain?.of === turn.asked.id || isAt(turn, turn.asked) !== undefined || talk.matterOf(turn)?.decision === turn.asked.id) ? turn.asked : undefined
-    const isThat = stands.means && asked ? meantOf(asked, heard, talk.nameOf(asked.agent)) : undefined
+    // "So steel.", to "Do you mean the oak, or the steel?": that chooses, where "steel" alone says which they mean.
+    const isThat = stands.means && asked && !(/^(?:so|then|vậy|thế)(?= )/u.test(plain(heard)) && !/\?\s*$/u.test(heard)) ? meantOf(asked, turn.heard, talk.nameOf(asked.agent)) : undefined
     if (isThat !== undefined) return [isThat]
     // Of what Chief took for them it knows itself why (tooks.ts).
     if (!isOfLast(heard) || !before || stands.picks || stands.took) return undefined
@@ -919,6 +921,9 @@ export function openByCode(talk: Talking): ByCode {
     const then = chain?.of === asked.id && asked.options.length === 2 ? chain.option : undefined
     if (then !== undefined && points === 'other') return [1 - then]
     const told = pointedAt(asked, points, { said: before, heard: last?.heard ?? '' }, talk.nameOf(asked.agent), asked.advice), one = typeof told === 'number' ? told : then ?? told
+    // "Which tea should it have?" has not said what there is to choose: they hear of each. Behind one question after another the other one is the next of those.
+    const isOneOfMany = isMore || talk.past.some((line) => Date.parse(line.t) >= (talk.talking?.at ?? 0) && line.stands?.asks !== undefined && line.stands.asks !== asked.id)
+    if (one === undefined && points === 'other' && before.endsWith('?') && asked.yes === undefined && asked.options.length === 2 && !isOneOfMany) return [0, 1]
     // Behind "Shall we take them?" there is no other choice: the other is what else waits.
     return typeof one === 'number' ? [one] : one ?? (isMore || (points === 'other' && before.endsWith('?')) ? undefined : 'last')
   }
