@@ -312,7 +312,8 @@ export class VoiceStream implements VoiceRecording {
     }
     if (this.phase !== 'opening' || this.aborted) return
     this.token = token
-    const ws = new WebSocket(this.dial.url, [token], { perMessageDeflate: false, maxPayload: MAX_PAYLOAD })
+    // Said at the opening, and only with words to name: any other stream is the service's as it always was.
+    const ws = new WebSocket(`${this.dial.url}${this.terms.length ? '&terms=1' : ''}`, [token], { perMessageDeflate: false, maxPayload: MAX_PAYLOAD })
     this.ws = ws
     let status = 0
     ws.on('unexpected-response', (_request, response) => {
