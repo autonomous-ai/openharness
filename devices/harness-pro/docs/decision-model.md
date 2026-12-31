@@ -193,7 +193,8 @@ ours: they have the pick by past calls, made by their own model.
 ## On the cable, and between the processes
 
 - `chief.list` also has `"mode":"advice"|"auto"|"ask"`, in each of its frames. A Pro that is told none, or one it does not know, shows no word there.
-- Each row may have `pick`: the option's own words, 56 letters at most, cut at a word. The Pro shows it under the topic, after the word "Advice:", in a
+- Each row may have `pick`: the option's own words, 56 letters at most, cut at a word; of an idea of Chief's own the first words of what its agent would
+  be told. The Pro shows it under the topic, after the word "Advice:", in a
   soft light blue and on two lines, cut between two words where the card has no room for it. None in Ask, and none where there is no pick yet: one that comes later sends the list again.
 - `chief.control {op:"mode", mode:"auto"}` as they tap: the mode they went to, not "the next", so that two that cross do no harm. The Pro shows it at
   once, and the picks go with a tap to Ask. What the next `chief.list` says stands, but for 3 s after a tap only the mode they tapped is taken from one: a

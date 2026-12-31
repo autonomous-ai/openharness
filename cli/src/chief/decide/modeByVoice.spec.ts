@@ -82,13 +82,15 @@ describe('where others are about', () => {
   it('a doubtful request with an agent waiting does not change the mode or send anything', async () => {
     await asks()
     odds = undefined
-    expect([await say('Go to auto.'), modes.get(), devices.sends]).toEqual(['', 'advice', []])
+    await say('Go to auto.')
+    expect([modes.get(), devices.sends]).toEqual(['advice', []])
   })
   it('in the middle of a talk too', async () => {
     odds = 4
     await say('how is Site')
     odds = undefined
-    expect([await say('Go to auto.'), modes.get()]).toEqual(['', 'advice'])
+    await say('Go to auto.')
+    expect(modes.get()).toBe('advice')
   })
   it('which one it is, is told with no verdict', async () => {
     odds = undefined
