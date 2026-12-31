@@ -254,7 +254,7 @@ describe('the small questions of a talk', () => {
     expect(new Set(asked.map(({ what }) => what))).toEqual(new Set(['whom', 'reads']))
     expect(asked.filter(({ url, model: name }) => !url.startsWith('http://127.0.0.1:2/') || name !== 'words')).toEqual([])
   })
-  // Two of them need its odds, which a model of theirs has none of: those are asked of nobody.
+  // Whom words were for needs its odds, which a model of theirs has none of: that is asked of nobody.
   it('on a model of theirs for the talk they are asked of that one, and none of Chief\'s', async () => {
     await brain.close()
     const asked: Array<{ url: string; text: string }> = []

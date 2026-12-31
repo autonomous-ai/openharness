@@ -1602,8 +1602,8 @@ format, the model's name there, and its key (`shared/ownModel.ts`).
   and Chief's last sentence, or on LIVE the agent's), whether what an agent's open line there heard was for it (`line-whom`), whether
   they would think that something went by what Chief says, where nothing did (`claims`), whether a message is what they want that agent to get now
   (`fits`: the last eight lines of the talk and what went then, as well), whether the quiet they asked for is over with what they say (`quiet-over`), whether an order for an agent is in what they just said (`orders`), whether they pick the agent they name to "Which one?" (`picks`), and whether an agent has to know what they said beside its order (`needed`). What nobody can read there is read back, or not said, or not sent.
-- **What needs the model's odds, and theirs gives none:** whether words were for Chief (`whom`) and which option their words are for
-  (`reads`). With a model of theirs for the talk nobody is asked, and code's own rules tell.
+- **What needs the model's odds, and theirs gives none:** whether words were for Chief (`whom`). With a model of theirs for the talk nobody is asked, and code's own rules tell. What
+  their words are to a question (`reads`) it is asked too: the one word it writes counts.
 - **What stays on ours whatever is chosen:** whether what Auto would answer is a small thing (`think-undo`: the question and the message that asks it, whole).
   Hearing and the voice too: they go through the Harness server on the sign-in, or a tester's key file, and read nothing of this setting.
 

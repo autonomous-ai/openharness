@@ -755,7 +755,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     if (turn.before && !turn.before.includes(q.spoken) && since.at(-1)?.words !== bare(turn.before)) since.push({ who: 'Chief', words: bare(turn.before) })
     const read = async (): Promise<Reading | undefined> => await talk.reads!({ d: q, since, heard: turn.heard, ...(advice && { advice }) }, turn.signal).catch(() => undefined)
     // No answer in time is asked for once more by itself.
-    const reading = read().then((one) => one ?? (turn.signal.aborted || talk.isTheirs ? undefined : read()))
+    const reading = read().then((one) => one ?? (turn.signal.aborted ? undefined : read()))
     all.set(key, reading)
     return reading
   }
