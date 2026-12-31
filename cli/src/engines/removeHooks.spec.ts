@@ -416,7 +416,7 @@ describe('Codex\'s review records on a second uninstall', () => {
 })
 
 describe('Codex\'s review records of a linked default home (#6488)', () => {
-  it.each([['with its hooks', false], ['by a second uninstall', true]])('go under both spellings, %s', async (_when, hooksGone) => {
+  it.each([['with its hooks', false, false], ['by a second uninstall', true, false], ['by its real path alone', false, true]])('go under both spellings, %s', async (_when, hooksGone, byReal) => {
     const { root, targets } = machine()
     const real = join(realpathSync(root), 'moved'), home = join(root, 'person', '.codex')
     mkdirSync(real); mkdirSync(dirname(home)); symlinkSync(real, home)
@@ -429,6 +429,7 @@ describe('Codex\'s review records of a linked default home (#6488)', () => {
       // The person's own, under Codex's own spelling.
       const theirs = `model = "o3"\n\n[hooks.state.${JSON.stringify(`${home}/hooks.json:stop:7:0`)}]\ntrusted_hash = "sha256:theirs"\n`
       writeFileSync(config, `${theirs}\n${installed}`)
+      if (byReal) targets.codex.homes = [real]
       if (hooksGone) writeFileSync(join(home, 'hooks.json'), JSON.stringify({ hooks: {} }))
       await removeEngineHooks(targets)
       expect(readFileSync(config, 'utf8')).toBe(theirs)

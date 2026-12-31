@@ -347,6 +347,20 @@ describe('Harness’s own Codex hooks, recorded as reviewed', () => {
     expect(new Map(held as [string, string][])).toEqual(reviewRecords(record, [join(realpathSync(spelled), 'hooks.json'), join(spelled, 'hooks.json')], settings))
   })
 
+  it('keeps the default home\'s spelling in step when the same home is installed by its real path', async () => {
+    const root = home(), real = join(root, 'moved'), person = join(root, 'person'), spelled = join(person, '.codex')
+    for (const folder of [real, person]) mkdirSync(folder)
+    symlinkSync(real, spelled)
+    vi.mocked(accountHome).mockReturnValue(person)
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    await installHookSettings('codex', hooks.settings, 19473, spelled)
+    // The hook's command names the home it was installed by, so its hash is another.
+    await installHookSettings('codex', hooks.settings, 19473, real)
+    const settings = JSON.parse(readFileSync(join(real, 'hooks.json'), 'utf8'))
+    const held = [...readFileSync(join(real, 'config.toml'), 'utf8').matchAll(/^\[hooks\.state\."(.*)"\]\ntrusted_hash = "(.*)"$/gm)].map((m): [string, string] => [m[1], m[2]])
+    expect(new Map(held)).toEqual(reviewRecords(record, [join(real, 'hooks.json'), join(spelled, 'hooks.json')], settings))
+  })
+
   it('keys a default home it makes itself, under a linked home, as spelled too', async () => {
     const root = home(), real = join(root, 'moved'), person = join(root, 'person')
     mkdirSync(real)

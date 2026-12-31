@@ -90,14 +90,17 @@ export function reviewRecords(record: HookReviewRecord, settingsFiles: string | 
 }
 
 /**
- * The settings file of [home], whose real folder is [directory], as the engine may key it: by that folder, and, for the
- * engine's default home where a link leads to it, by that home as spelled too. Which one a run of the engine uses hangs on
- * its own environment, so both are kept. Told by the path alone: nothing more is opened. Never on Windows, where the
- * installer refuses a link on the way.
+ * The settings file of [home], as the engine may key it: by the home's real folder, and, for the engine's default home where
+ * a link leads to it, by that home as spelled too. Which one a run of the engine uses hangs on its own environment, so both
+ * are kept. The default home is told by its path, or, installed by its real one, by the records under its spelling that
+ * its config already holds: nothing more is opened. Never on Windows, where the installer refuses a link on the way.
  */
-export function reviewedAs(record: HookReviewRecord, home: string, directory: string, settingsFile: string, platform: NodeJS.Platform): string[] {
-  const name = basename(settingsFile), real = join(directory, name), spelled = join(accountHome(), record.defaultHome, name)
-  return platform !== 'win32' && join(home, name) === spelled && spelled !== real ? [real, spelled] : [real]
+export function reviewedAs(record: HookReviewRecord, home: string, config: { directory: string; content: string | null },
+  settingsFile: string, platform: NodeJS.Platform): string[] {
+  const name = basename(settingsFile), real = join(config.directory, name), spelled = join(accountHome(), record.defaultHome, name)
+  if (platform === 'win32' || spelled === real) return [real]
+  const held = () => config.content?.includes(`${JSON.stringify(spelled).slice(0, -1)}:`)
+  return join(home, name) === spelled || held() ? [real, spelled] : [real]
 }
 
 const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -247,7 +250,7 @@ export function prepareReviewed(record: HookReviewRecord, home: string, settings
   const config = join(home, record.fileName), observed = inspectHookFile(config, 0o600)
   // Codex uses the home plus the literal hooks filename, even when that leaf is
   // an alias. The config's own leaf alias does not change that home.
-  const keyed = reviewedAs(record, home, observed.directory, settingsFile, platform)
+  const keyed = reviewedAs(record, home, observed, settingsFile, platform)
   const records = reviewRecords(record, keyed, settings, platform, trustable)
   if (records.size === 0) throw new HookPreparationHeld('the hooks have no verifiable approval records')
   const text = observed.content ?? ''
