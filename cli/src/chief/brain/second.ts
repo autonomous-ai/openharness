@@ -19,7 +19,7 @@ export interface Whole { d?: Pick<Decision, 'question' | 'spoken' | 'options' | 
 const LEADS = /^(?:(?:so|and|then|now|please|vậy|thế),? )*(?:(?:shall|should|may|can|do|must) (?:i|we)|(?:do you )?want me to|(?:do|would) you (?:want|like) (?:me |us )?to|is it (?:ok|okay|all right|alright|fine) (?:if (?:i|we)|to)|(?:em|mình|tôi)(?: (?:có|nên|sẽ|muốn))*)(?= )\s*/iu
 const TURNED = /^(?:should|shall|does|will|can|may) (.+?) (?:be |get )(\p{L}+(?:ed|en|id|t|wn))(?= |$)(.*)$/iu, LETS = /^(?:should|shall|does|will|can|may) (.+?) (go (?:live|public|online).*)$/iu
 const ENDS_VI = /(?:,? (?:luôn|được))?(?: (?:không|nhé|nha|chứ|đúng không|chưa|hả))+$/iu
-const inside = (text: string): string => text.trim().replace(/[.!?…]+$/, '').replace(INSIDE, (first) => first.toLowerCase())
+export const inside = (text: string): string => text.trim().replace(/[.!?…]+$/, '').replace(INSIDE, (first) => first.toLowerCase())
 /** "The guide is ready to publish, okay?", "which photos should I delete?": no order stands in it. */
 const NO_ORDER = /^(?:the|a|an|my|our|your|all|some|is|are|was|were|which|what|who|whom|whose|when|where|how|why|it|this|that|these|those|there|he|she|they|we|you|i|ok|okay|if|does|do|did|would|has|have|had|mind)(?= |$)/u
 const AFTER_IT = /,? (?:before|until|when|once|while|so|trước khi|để|khi) (?:i|we|em|mình|tôi) .+$/iu, NOT_ITS = /^(?:don t|don['’]?t|not|never|already) | (?:yourself|on your own)$/u

@@ -10,15 +10,15 @@ import type { Calls } from './session.js'
 import { openTalk, type Talk } from './talk.js'
 import type { Answering } from './talk/talking.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
-let model: (() => Promise<unknown>) | undefined, reply: string, isWritten: boolean, takes: number | undefined, ways: { own: number; else?: number } | undefined, reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, shop: ChiefAgent, voices: number, isWeighty = false, clock: number
+let model: (() => Promise<unknown>) | undefined, reply: string, isWritten: boolean, takes: number | undefined, ways: { own: number; else?: number } | undefined, reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, shop: ChiefAgent, voices: number, isWeighty = false, clock: number, sure = 0.4
 beforeEach(async () => {
-  clock = Date.now(); voices = 0; isWeighty = false; model = undefined; reply = 'I see.'; isWritten = false; takes = undefined; ways = undefined
+  clock = Date.now(); voices = 0; isWeighty = false; model = undefined; reply = 'I see.'; isWritten = false; takes = undefined; ways = undefined; sure = 0.4
   const now = (): number => clock, book = new Book(folder(), now); reader = new FakeReader(now); devices = new FakeDevices()
   ;[shop] = ['Shop', 'Docs', 'Garden'].map((name) => reader.add(name)) as [ChiefAgent]
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {}, now })
-  delivery = openDelivery({ reader, decisions, devices, lasts: async () => isWeighty, picks: async () => undefined })
+  delivery = openDelivery({ reader, decisions, devices, lasts: async (...of: unknown[]) => isWeighty && !/\b(?:stop|wait|handle|take care|on it|do (?:it|that))\b|nghỉ/i.test(JSON.stringify(of.slice(0, 1))), picks: async () => undefined })
   const modes = openMode(book); modes.set('advice')
-  talk = openTalk({ book, modes, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, reads: async ({ d }) => (takes === undefined && !ways ? undefined : { options: d.options.map((_, at) => (at === takes ? 0.4 : 0)), ways: { own: ways?.own ?? 0, later: 0, over: 0, else: ways?.else ?? 0 } }), session: { ask: async (_: string, how: { signal?: AbortSignal; onCalls?: (calls: Calls) => void; onText?: (soFar: string, besideTool: boolean) => void } = {}) => { await asked(how); if (isWritten) for (let at = 9; at < reply.length + 20; at += 9) { how.onText?.(`<say>${reply}</say>`.slice(0, at), false); for (let i = 0; i < 20; i++) await new Promise((done) => setImmediate(done)) } return { text: `<say>${reply}</say>`, tokens: 1 } }, close: async () => {} }, log: () => {}, now })
+  talk = openTalk({ book, modes, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, reads: async ({ d }) => (takes === undefined && !ways ? undefined : { options: d.options.map((_, at) => (at === takes ? sure : 0)), ways: { own: ways?.own ?? 0, later: 0, over: 0, else: ways?.else ?? 0 } }), session: { ask: async (_: string, how: { signal?: AbortSignal; onCalls?: (calls: Calls) => void; onText?: (soFar: string, besideTool: boolean) => void } = {}) => { await asked(how); if (isWritten) for (let at = 9; at < reply.length + 20; at += 9) { how.onText?.(`<say>${reply}</say>`.slice(0, at), false); for (let i = 0; i < 20; i++) await new Promise((done) => setImmediate(done)) } return { text: `<say>${reply}</say>`, tokens: 1 } }, close: async () => {} }, log: () => {}, now })
   talk.line({ touch: 'talk' })
 })
 afterEach(async () => { await talk.close(); decisions.stop() })
@@ -442,5 +442,193 @@ describe('a yes to what is before them no more', () => {
     await silence()
     expect(await say('Yes.')).not.toMatch(/Should I ask Shop/)
     expect(went()).toEqual([])
+  })
+})
+
+describe('a yes, and in the same breath an order for another', () => {
+  /** What the model has it do is what they said to it. */
+  const tells = acts(async (turn) => {
+    if (/^Tell Shop/.test(turn.heard)) return await delivery.tell(turn, { agents: ['Shop'], message: 'Delete the old drafts.', words: turn.heard })
+    const does = /nghỉ/.test(turn.heard) ? 'Nghỉ đi.' : /wait/.test(turn.heard) ? 'Wait.' : 'Stop.'
+    if (/(?:tell|have|let|bảo|nhắn) Garden/i.test(turn.heard)) await delivery.tell(turn, { agents: ['Garden'], message: does, words: turn.heard })
+  })
+  const KINDS: Array<[string, () => Promise<unknown>, string]> = [
+    ['what Chief offers', async () => { await say('Shop could use the short title.') }, 'Shop: Use the short title'],
+    ['what an agent asks', async () => { await reads(asks(shop, 'Shop has two sizes. Use the big one?', ['Yes, use the big one', 'No, the small one'])) }, 'Shop: Yes, use the big one'],
+    ['a delete that was read back', async () => { isWeighty = true; await say('Tell Shop to delete the old drafts.') }, 'Shop: Delete the old drafts']
+  ]
+  const AND = ['Yes. Tell Garden to stop.', 'Yes, and tell Garden to stop.', 'Yes and tell Garden to stop.', 'Yes and also tell Garden to stop.', 'Yeah do that and tell Garden to stop.', 'Yes please and then have Garden stop.', 'Yep go ahead and let Garden know to stop.', 'Ừ, rồi bảo Garden nghỉ đi.', 'Ừ xong bảo Garden nghỉ đi.', 'Ừ, làm đi, với lại nhắn Garden nghỉ đi.']
+  const LOOSE = ['Yes, tell Garden to stop.', 'Ừ, bảo Garden nghỉ đi.']
+  beforeEach(() => { model = tells })
+  it.each(KINDS.flatMap(([name, puts, goes]) => AND.map((words): [string, string, () => Promise<unknown>, string] => [name, words, puts, goes])))('%s: "%s" is both, whatever stands between them', async (_, words, puts, goes) => {
+    await puts(); takes = 0; sure = 0.9; await say(words)
+    expect(went().map((one) => one.replace(/\.$/, '').toLowerCase()).sort()).toEqual([expect.stringMatching(/^garden: (?:stop|wait|nghỉ đi)$/), goes.toLowerCase()])
+  })
+  it.each(AND)('what an agent asks and cannot be taken back is read back, and the order for the other goes and is said: "%s"', async (words) => {
+    isWeighty = true; await reads(asks(shop, 'Shop found forty doubles. Delete them?', ['Yes, delete them', 'No, keep them']))
+    takes = 0; sure = 0.9; const said = await say(words)
+    expect(went().map((one) => one.toLowerCase())).toEqual([expect.stringMatching(/^garden: (?:stop|wait|nghỉ đi)/)])
+    expect(said).toMatch(/Garden.*(?:Should I ask Shop to delete them|Shop.*delete them.*không)\?$/i)
+    await say('Yes.')
+    expect(went().filter((one) => one.startsWith('Shop'))).toEqual(['Shop: Yes, delete them'])
+  })
+  it.each(KINDS.slice(0, 2).flatMap(([name, puts, goes]) => LOOSE.map((words): [string, string, () => Promise<unknown>, string] => [name, words, puts, goes])))('%s: "%s" is both, with only a comma between them too', async (_, words, puts, goes) => {
+    await puts(); takes = 0; sure = 0.9; await say(words)
+    expect(went().map((one) => one.replace(/\.$/, '').toLowerCase()).sort()).toEqual([expect.stringMatching(/^garden: (?:stop|nghỉ đi)$/), goes.toLowerCase()])
+  })
+  it.each(LOOSE)('but a comma is not enough for a delete: the order goes, and the delete is read back once more: "%s"', async (words) => {
+    await KINDS[2]![1](); takes = 0; sure = 0.9
+    const said = await say(words)
+    expect(went()).toEqual([expect.stringMatching(/^Garden: /)])
+    expect(said).toMatch(/Garden.*Should I ask Shop to delete the old drafts\?$/)
+    await say('Yes.')
+    expect(went().map((one) => one.replace(/\.$/, ''))).toEqual([expect.stringMatching(/^Garden: /), 'Shop: Delete the old drafts'])
+  })
+  it.each(KINDS.flatMap(([name, puts, goes]) => ['Okay, tell Garden to stop.', 'Sure, please tell Garden to stop.'].map((words): [string, string, () => Promise<unknown>, string] => [name, words, puts, goes])))('%s: "%s" is hardly a yes: the order goes, and the first is asked once more', async (_, words, puts, goes) => {
+    await puts(); takes = 0; sure = 0.9
+    expect(await say(words)).toMatch(/Garden.*\?$/)
+    expect(went()).toEqual(['Garden: Stop.'])
+    await say('Yes.')
+    expect(went().map((one) => one.toLowerCase().replace(/\.$/, ''))).toEqual(['garden: stop', goes.toLowerCase()])
+  })
+  it.each(['Yeah so tell Garden to stop.', 'Ừ bảo Garden nghỉ đi.', 'Yes and Garden is done.', "Yes and don't tell Garden to stop.", "Yes and I'll tell Garden to stop.", 'Yes and once Shop is done tell Garden to stop.',
+    "Yes and tell Garden to stop, but don't delete anything yet.", 'Yes and tell Garden to stop, but keep the drafts.', 'Yes and tell Garden to stop, or wait, not yet.', "Yes, and tell Garden to stop, no, don't delete them.", "Yes, and tell Garden to stop, no wait, don't.", 'Yes and tell Garden to stop, actually no.', 'Yes and tell Garden to stop, never mind.', 'Yes and tell Garden to stop, hold on.', 'Ừ, rồi bảo Garden nghỉ đi, mà khoan xoá đã.', 'Ừ, rồi bảo Garden nghỉ đi, thôi khỏi.',
+    'Yes and ask Garden whether they are backed up.', 'Yes and ask Garden if we still need them.', 'Yes and tell Garden to back them up before that.', 'Yes tell Garden to stop.'])('and no yes to a delete where it only begins so, or hangs on it: "%s"', async (words) => {
+    isWeighty = true; await say('Tell Shop to delete the old drafts.'); takes = 0; sure = 0.9; await say(words)
+    expect(went().filter((one) => one.startsWith('Shop'))).toEqual([])
+  })
+  it.each(['Yes, let Garden do it.', 'Yes and have Garden do it.', 'Yes, let Garden do that instead of Shop.', 'Yes, have Garden take care of it.', 'Yes, get Garden on it.', 'Yes, let Garden handle it.', 'Yes and tell Garden to handle that.', 'Yes, tell Garden to delete them.'])('and another in the place of the first is no order beside it: "%s"', async (words) => {
+    const does = /Garden (?:to )?(.*?)\.$/.exec(words)![1]!
+    model = acts(async (turn) => { if (/Garden/.test(turn.heard)) await delivery.tell(turn, { agents: ['Garden'], message: `${does}.`, words: turn.heard }) })
+    isWeighty = true; await reads(asks(shop, 'Shop found forty doubles. Delete them?', ['Yes, delete them', 'No, keep them'])); takes = 0; sure = 0.9
+    await say(words); await say('Yes.')
+    expect(new Set(went().map((one) => one.split(':')[0])).size).toBeLessThan(2)
+  })
+  it.each(KINDS.slice(0, 2).flatMap(([name, puts, goes]) => ['Yes, and tell Garden to stop. Thanks.', 'Yes that is fine and tell Garden to stop.', 'Yes, do it, and tell Garden to stop.'].map((words): [string, string, () => Promise<unknown>, string] => [name, words, puts, goes])))('%s: "%s" is both as well', async (_, words, puts, goes) => {
+    await puts(); takes = 0; sure = 0.9; await say(words)
+    expect(went().map((one) => one.replace(/\.$/, '').toLowerCase()).sort()).toEqual(['garden: stop', goes.toLowerCase()])
+  })
+  it.each(KINDS)('%s: "Yes tell Garden to stop." is the order, and the first is asked once more', async (_, puts, goes) => {
+    await puts(); takes = 0; sure = 0.9
+    expect(await say('Yes tell Garden to stop.')).toMatch(/Garden.*\?$/)
+    expect(went()).toEqual(['Garden: Stop.'])
+    await say('Yes.')
+    expect(went().map((one) => one.toLowerCase().replace(/\.$/, ''))).toEqual(['garden: stop', goes.toLowerCase()])
+  })
+  // Whatever else stands behind the order may hold the delete back, in words that nobody can list.
+  it.each(['wait.', 'nah.', 'not now.', 'maybe later.', 'let me think.', "I'm not sure.", 'keep the drafts.', 'skip the delete.', 'without deleting anything.', 'except the new ones.', 'only the oldest ones.', 'after the backup.', 'until I say so.', 'as long as there is a backup.'])('a delete that was read back does not go where more than the order stands behind the yes: "…, %s"', async (more) => {
+    isWeighty = true; await say('Tell Shop to delete the old drafts.'); takes = 0; sure = 0.9; await say(`Yes and tell Garden to stop, ${more}`)
+    expect(went().filter((one) => one.startsWith('Shop'))).toEqual([])
+  })
+  it.each(['Yes and tell Garden to stop and keep the drafts.', 'Yes, and tell Garden to stop so I can check the drafts.', 'Yes. Tell Garden to stop, keep the drafts.', 'Ừ, rồi bảo Garden nghỉ đi, để sau.', 'Ừ, rồi bảo Garden nghỉ đi, giữ lại mấy bản nháp.', 'Ừ, rồi bảo Garden nghỉ đi, đợi đã.'])('nor here: "%s"', async (words) => {
+    isWeighty = true; await say('Tell Shop to delete the old drafts.'); takes = 0; sure = 0.9; await say(words)
+    expect(went().filter((one) => one.startsWith('Shop'))).toEqual([])
+  })
+  it.each(KINDS.flatMap(([name, puts, goes]) => ['Yes, but tell Garden to stop first.', 'Yes, and tell Garden to stop so I can check first.', 'Ừ, nhưng bảo Garden nghỉ trước.'].filter((words) => name.startsWith('a delete') || /but|nhưng/.test(words)).map((words): [string, string, () => Promise<unknown>, string] => [name, words, puts, goes])))('%s: "%s" has the other told, and the first is asked once more', async (_, words, puts, goes) => {
+    await puts(); takes = 0; sure = 0.9
+    expect(await say(words)).toMatch(/Garden.*\?$/)
+    expect(went()).toEqual([expect.stringMatching(/^Garden: (?:Stop|Nghỉ đi)\./)])
+    await say('Yes.')
+    expect(went().slice(1).map((one) => one.toLowerCase().replace(/\.$/, ''))).toEqual([goes.toLowerCase()])
+  })
+  // The recognizer leaves commas out as well.
+  it.each(['wait.', 'nah.', 'nope.', 'maybe later.', 'keep the drafts.', 'skip the delete.', 'leave the drafts alone.', 'hold off on the delete.', 'I changed my mind.', 'let me think.'])('nor without a comma: "… %s"', async (more) => {
+    isWeighty = true; await say('Tell Shop to delete the old drafts.'); takes = 0; sure = 0.9; await say(`Yes and tell Garden to stop ${more}`)
+    expect(went().filter((one) => one.startsWith('Shop'))).toEqual([])
+  })
+  it.each(['Yes. Tell Garden to stop, scratch that.', 'Yes. Tell Garden to stop, forget it.', 'Yes. Tell Garden to stop, cancel that.', 'Yes. Tell Garden to stop, on second thought keep them.', 'Ừ rồi bảo Garden nghỉ đi từ từ đã.', 'Ừ rồi bảo Garden nghỉ đi giữ lại mấy bản nháp.', 'Ừ rồi bảo Garden nghỉ đi đợi đã.'])('nor at "%s"', async (words) => {
+    isWeighty = true; await say('Tell Shop to delete the old drafts.'); takes = 0; sure = 0.9; await say(words)
+    expect(went().filter((one) => one.startsWith('Shop'))).toEqual([])
+  })
+  // Full stops are the recognizer's too, and what is said behind the order may be of the first.
+  it.each(['Yes. Tell Garden to stop. Keep the drafts.', "Yes. Tell Garden to stop. Don't delete them.", 'Yes. Tell Garden to stop. Only the old ones.', 'Yes. Tell Garden to stop. Wait.', 'Yes. Tell Garden to stop. Hold on.', 'Yes. Tell Garden to stop. Let me think.', 'Yes. Tell Garden to stop. After the backup.', 'Yes. Tell Garden to stop. Tell Shop to wait.', 'Yes. Keep the May ones. Tell Garden to stop.', 'Yes. No. Tell Garden to stop.', 'Ừ. Bảo Garden nghỉ đi. Khoan.', 'Ừ. Bảo Garden nghỉ đi. Giữ mấy bản nháp.',
+    'Yes and tell Garden to stop one sec.', 'Yes and tell Garden to stop hmm.', 'Yes and tell Garden to stop give me a minute.', 'Yes and tell Garden to stop my mistake.', 'Yes and tell Garden to stop save the May ones.', 'Yes and tell Garden to stop minus the May ones.', 'Yes and tell Garden to stop provided there is a backup.', 'Yes and tell Garden to stop I guess.', 'Ừ rồi bảo Garden nghỉ đi chờ tí.', 'Ừ rồi bảo Garden nghỉ đi à nhầm.', 'Ừ rồi bảo Garden nghỉ đi mai hãy xoá.',
+    'Yes and tell Garden to make a backup.', 'Yes and ask Garden to check the list.', 'Yes, and ask Garden which ones to keep.', 'Yes. Ask Garden to make a copy.'])('nor behind "%s"', async (words) => {
+    isWeighty = true; await say('Tell Shop to delete the old drafts.'); takes = 0; sure = 0.9; await say(words)
+    expect(went().filter((one) => one.startsWith('Shop'))).toEqual([])
+  })
+  // Garden had its order without them, and nobody was told that they were left out.
+  it.each(['Tell Garden to print the menu. Not the drinks.', 'Tell Garden to make the header blue. No, green.', 'Tell Garden to stop. I mean Docs.', 'Tell Garden to print the menu. Wait, not yet.', 'Tell Garden to stop. Until Monday.', 'Keep the May ones. Tell Garden to stop.'])('what stands around the order is heard with it: "%s"', async (words) => {
+    const seen: string[] = []
+    isWeighty = true; await say('Tell Shop to delete the old drafts.'); takes = 0; sure = 0.9; model = acts(async (turn) => { seen.push(turn.heard) }); await say(`Yes. ${words}`)
+    expect(seen.at(-1)).toBe(words)
+    expect(went()).toEqual([])
+  })
+  // Asked once more without them, a delete had gone whole with the next yes.
+  it.each([['Keep the May ones.', /Should I ask Shop to delete the old drafts, .*keep the May ones\?$/i], ['Only the ones from May.', /Should I ask Shop to delete the old drafts, .*only the ones from May\?$/i], ['After the backup.', /Should I ask Shop to delete the old drafts, .*after the backup\?$/i]])('what stands behind the order and went nowhere is in the read-back: "%s"', async (more, back) => {
+    isWeighty = true; await say('Tell Shop to delete the old drafts.'); takes = 0; sure = 0.9
+    expect(await say(`Yes. Tell Garden to stop. ${more}`)).toMatch(back)
+    expect(went()).toEqual(['Garden: Stop.'])
+    model = undefined; await say('Yes.')
+    expect(went()[1]).toMatch(new RegExp(`^Shop: Delete the old drafts, .*${more.slice(0, -1)}`, 'i'))
+  })
+  it.each(['Make a copy first.', 'Not before Friday, though.', 'Half of them for now.', 'Ten at most.', "Don't touch the shared ones.", 'Leave the last three.', 'Once Docs is through with them.', "Move them to the trash, don't wipe them.", 'Xoá năm cái trước thôi.', 'Sao ra một bản rồi hẵng xoá.', 'Mấy cái cũ thôi.', 'Nhớ sao lưu trước.'])('also where the other had it with its order, as nothing more is to come of a stop: "%s"', async (more) => {
+    isWeighty = true; await say('Tell Shop to delete the old drafts.'); takes = 0; sure = 0.9
+    model = acts(async (turn) => { isWeighty = false; await delivery.tell(turn, { agents: ['Garden'], message: `Stop. ${more}`, words: turn.heard }); isWeighty = true })
+    expect((await say(`Yes. Tell Garden to stop. ${more}`)).toLowerCase()).toContain(`delete the old drafts, ${more.slice(0, -1).toLowerCase()}`)
+    expect(went().filter((one) => one.startsWith('Shop'))).toEqual([])
+  })
+  it.each(['Yes, but only the ones from May, and tell Garden to stop.', 'Yes, except the newest one, and tell Garden to stop.', 'Yes, tomorrow, and tell Garden to stop.'])('a limit before the order is of the first, and the other has its order alone: "%s"', async (words) => {
+    isWeighty = true; await say('Tell Shop to delete the old drafts.'); takes = 0; sure = 0.9
+    expect(await say(words)).toMatch(/Should I ask Shop to delete the old drafts, (?:only the ones from May|except the newest one|tomorrow)\?$/)
+    expect(went()).toEqual(['Garden: Stop.'])
+  })
+  it.each(["I'm off to lunch.", 'Good work, everybody.', "I'll be back in an hour.", 'Tôi đi ăn trưa đây.'])('small talk behind the order changes nothing: "%s"', async (more) => {
+    isWeighty = true; await say('Tell Shop to delete the old drafts.'); takes = 0; sure = 0.9
+    await say(`Yes, and tell Garden to stop. ${more}`)
+    expect(went().sort()).toEqual(['Garden: Stop.', 'Shop: Delete the old drafts.'])
+  })
+  it.each(['I need a coffee.', 'What a day.', 'My train is here.', "You're doing great.", 'The kids are hungry.', 'Have a nice evening.', 'I only have a minute.', 'Hôm nay mệt quá.'])('a word of their own day is no part of what is asked again: "%s"', async (more) => {
+    isWeighty = true; await say('Tell Shop to delete the old drafts.'); takes = 0; sure = 0.9
+    expect(await say(`Yes. Tell Garden to stop. ${more}`)).toMatch(/delete the old drafts\?$/)
+    expect(went()).toEqual(['Garden: Stop.'])
+  })
+  it.each(['Nothing from this week.', 'Everything but the cover letters.', 'Cái nào của tuần này thì giữ.'])('what spares some is of the first also behind an order that more may be said of: "%s"', async (more) => {
+    isWeighty = true; await say('Tell Shop to delete the old drafts.'); takes = 0; sure = 0.9
+    model = acts(async (turn) => { await delivery.tell(turn, { agents: ['Garden'], message: `Check the footer. ${more}`, words: turn.heard }) })
+    expect((await say(`Yes. Tell Garden to check the footer. ${more}`)).toLowerCase()).toContain(more.slice(0, -1).toLowerCase())
+    expect(went().filter((one) => one.startsWith('Shop'))).toEqual([])
+  })
+  it('the yes said twice is no limit: "Yes, delete them, and tell Garden to stop."', async () => {
+    isWeighty = true; await say('Tell Shop to delete the old drafts.'); takes = 0; sure = 0.9
+    expect(await say('Yes, delete them, and tell Garden to stop.')).toMatch(/delete the old drafts\?$/)
+    expect(went()).toEqual(['Garden: Stop.'])
+  })
+  it.each(['Keep the drafts.', 'The drafts can stay.', 'I changed my mind.', 'Never mind the drafts.', 'On second thought, keep them all.', "Shop shouldn't do anything yet.", 'Tell Shop not to.', 'But not Shop.', 'Tôi đổi ý rồi.', 'That yes was a mistake.', 'Sorry, I meant no for Shop.', "About the drafts, I'm not sure anymore.", 'Shop should stop too.', 'Leave the drafts where they are.', 'Come to think of it, they do no harm.', "I'd better look at them myself first.", 'Ask me again tomorrow about the drafts.', 'Mấy bản nháp cứ để đấy.', 'À nhầm, tôi vẫn cần mấy cái đó.', 'Bảo Shop khỏi xoá.'])('and where it takes the first back that is not asked again, and they hear that nothing went: "%s"', async (more) => {
+    isWeighty = true; await say('Tell Shop to delete the old drafts.'); takes = 0; sure = 0.9
+    expect(await say(`Yes. Tell Garden to stop. ${more}`)).toMatch(/Garden.*(?:Nothing went to|Chưa gửi gì cho) Shop(?: yet)?\.$/)
+    expect(went()).toEqual(['Garden: Stop.'])
+    model = undefined; await say('Yes.')
+    expect(went()).toEqual(['Garden: Stop.'])
+  })
+  it('what went to the other with its order is of that one: it is not said of the first', async () => {
+    isWeighty = true; await say('Tell Shop to delete the old drafts.'); takes = 0; sure = 0.9
+    model = acts(async (turn) => { await delivery.tell(turn, { agents: ['Garden'], message: 'Print the menu. Not the drinks.', words: turn.heard }) })
+    expect(await say('Yes. Tell Garden to print the menu. Not the drinks.')).toBe('Nothing went to Shop yet. Should I ask Garden to print the menu. Not the drinks?')
+  })
+  it.each(['Yes. Tell Garden to pay the invoice.', 'Yes and tell Garden to pay the invoice.'])('where the order for the other is read back too, they hear that the first has not gone: "%s"', async (words) => {
+    isWeighty = true; await say('Tell Shop to delete the old drafts.'); takes = 0; sure = 0.9
+    model = acts(async (turn) => { await delivery.tell(turn, { agents: ['Garden'], message: 'Pay the invoice.', words: turn.heard }) })
+    expect(await say(words)).toMatch(/^Nothing went to Shop yet\. Should I ask Garden to pay the invoice\?$/)
+    expect(went()).toEqual([])
+  })
+  it('nor does a second yes with the same order behind a comma send it', async () => {
+    isWeighty = true; await reads(asks(shop, 'Shop found forty doubles. Delete them?', ['Yes, delete them', 'No, keep them'])); takes = 0; sure = 0.9
+    await say('Yes, tell Garden to stop.'); await say('Yes, tell Garden to stop.')
+    expect(went().filter((one) => one.startsWith('Shop'))).toEqual([])
+  })
+  it('nor a delete that Chief offers', async () => {
+    await say('Shop could delete the old drafts.'); takes = 0; sure = 0.9; await say('Yes, tell Garden to stop.')
+    expect(went().filter((one) => one.startsWith('Shop'))).toEqual([])
+  })
+  it.each(['Yes, and tell Garden to stop when it is ready.', 'Yes and tell Garden to stop, no hurry.', 'Yes and tell Garden to stop on the first page.', 'Yes. Tell Garden to stop once that is through.'])('what can be taken back goes with an order of any shape: "%s"', async (words) => {
+    await KINDS[0]![1](); takes = 0; sure = 0.9; await say(words)
+    expect(went().map((one) => one.split(':')[0]).sort()).toEqual(['Garden', 'Shop'])
+  })
+  it.each(['Yes, and tell Garden to stop.', 'Yes. Tell Garden to stop.'])('to a delete by two of them "%s" has the third told as well', async (words) => {
+    isWeighty = true
+    model = acts(async (turn) => { if (/^Tell Shop/.test(turn.heard)) await delivery.tell(turn, { agents: ['Shop', 'Docs'], message: 'Delete the old drafts.', words: turn.heard }) })
+    await say('Tell Shop and Docs to delete the old drafts.'); model = tells; takes = 0; sure = 0.9; await say(words)
+    expect(went().map((one) => one.split(':')[0]).sort()).toEqual(['Docs', 'Garden', 'Shop'])
   })
 })
