@@ -1590,7 +1590,8 @@ An answer goes to the question it was given to, or nowhere. It never goes into a
   nothing, and it is asked again; the yes to that goes only where the message that asked, or that very question, still stands. What was read
   back ("Shall I delete the old photos?") is held to the question as they first heard it.
 - **In another app** (iTerm): an agent that waits for the person there takes nothing from Chief, no answer and no order, as its
-  question cannot be read or answered from here: *"Docs in iTerm needs you. Open it to answer."*
+  question cannot be read or answered from here: *"Docs in iTerm needs you. Open it to answer."* An order for it: *"Nothing sent."* before
+  that, and nobody asks whether to send it again. One that is at rest or at work there gets what they say like any other.
 - **Not known:** each send has an id, noted on disk before the first key. An answer that is lost on the way is asked for again by that id,
   40 s in all, and typed no second time. What nobody knows then is said so (*"I can't tell whether Shop got your answer."*), and its question
   stays with them until its agent goes on; said once more, it goes when its agent has rested half a minute without it. With no room to note

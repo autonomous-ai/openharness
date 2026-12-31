@@ -539,7 +539,7 @@ export function leaveSaid(asks: ReadonlyArray<{ who: string[]; machine?: string;
   const vi = tongue === 'vi', every = asks.map(({ who, ...its }) => ({ names: [...new Set(who)], ...its }))
   const all = every.filter(({ app }) => app === undefined), apps = every.filter(({ app }) => app !== undefined), isOne = apps.flatMap(({ names }) => names).length === 1
   const inApps = list(apps.map(({ names, app }) => `${list(names, vi ? 'và' : 'and')} ${vi ? 'trong' : 'in'} ${app}`), vi ? 'và' : 'and')
-  const there = !apps.length ? [] : [vi ? `${inApps} cần bạn. Mở ${isOne ? 'nó' : 'chúng'} lên để trả lời.` : `${inApps} ${isOne ? 'needs' : 'need'} you. Open ${isOne ? 'it' : 'them'} to answer.`]
+  const there = !apps.length ? [] : [vi ? `${inApps} ${isOne ? '' : 'đều '}đang chờ trả lời. Mở lên để trả lời nhé.` : `${inApps} ${isOne ? 'needs' : 'need'} you. Open ${isOne ? 'it' : 'them'} to answer.`]
   if (!all.length) return there.join(' ')
   const each = all.map(({ names, machine }) => vi ? `${list(names, 'và')} ${names.length > 1 ? 'đều ' : ''}cần quyền chạy ${names.length > 1 ? '' : 'một '}lệnh${machine ? ` trên ${machine}` : ''}.`
     : `${list(names, 'and')} ${names.length > 1 ? 'each need' : 'needs'} permission to run a command${machine ? ` on your ${machine}` : ''}.`)

@@ -67,6 +67,7 @@ import { APP_LIMIT, AppRings, DialRing, appOf, pagesOf, type RingRank } from './
 import { FRONT_NONE } from './hosts/frontApp.js'
 import { deriveAnswerCard } from '../lib/deviceRecap.js'
 import type { PersonDialog } from '../engines/facets/screen.js'
+import { waitsInApp } from '../chief/blocked.js'
 import { dialTakes, isPersonDialog } from './dialogLines.js'
 import { capsLetters, type AppEntry, type AppList, type AppPick, type DialView, type HostAgent, type HostAgentState, type PaneSwitch, type PaneTell, type SendKind, type SwitchCause, type ViewCause } from './hosts/types.js'
 
@@ -968,7 +969,7 @@ export class DaemonCableHost implements CableHost {
    *  that state too, as its next prompt, and the question stayed open. */
   asksOutside(agentId: string): string | undefined {
     const agent = this.outside(agentId)
-    return agent?.state === 'needs-you' ? `${agent.name} in ${agentPlaceName(agent)} needs you. Open it to answer.` : undefined
+    return agent?.state === 'needs-you' ? waitsInApp(agent.name, agentPlaceName(agent)) : undefined
   }
 
   capsOf(agentId: string, opts: { apps?: boolean } = {}): string | undefined {
