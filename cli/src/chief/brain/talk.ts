@@ -557,7 +557,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   /** What speaks for Chief beside the judge's word: they say again what had got silence, or it is the first after a touch that was to talk, with nobody else heard since; the
    *  voice; and what else was heard here. */
   const weighed = (turn: Answering, wasPassed: boolean): { voice: number; seen: number; near: number; lean: number } => {
-    const voice = nearer(turn.loud, louds()), seen = wasPassed ? 3 : isWoken(turn) && !room.saidSince(touchedAt) ? 2 : 0, lean = room.lean()
+    const voice = nearer(turn.loud, louds()), seen = wasPassed ? 3 : isWoken(turn) && voice > FAR && !room.saidSince(touchedAt) ? 2 : 0, lean = room.lean()
+    // Whoever touched it stands beside it: from far away it is somebody else, or another Chief.
     // Where nobody else is, a near voice says who speaks and not to whom: "are we going for lunch?" to a colleague is as loud.
     return { voice, seen, near: lean > 0 ? Math.min(0, voice) : voice, lean }
   }
