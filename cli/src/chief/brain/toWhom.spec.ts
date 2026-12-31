@@ -253,15 +253,26 @@ describe('in a talk', () => {
     odds = 3
     expect(await say('yes, Site')).toBe('Sent to Site!')
   })
-  it('asks nobody of an answer to its own beginning, of a word that stops it, and of a change of mind right after it sent something', async () => {
+  it('asks nobody of an answer to its own beginning, of a word that stops it, and of a wait right after it sent something', async () => {
     odds = -6
     await say('how is Site')
     await puts()
     expect(await say('yes, open it')).toMatch(/^Sent/)
-    expect(await say('wait, no')).not.toBe('')
+    // Chief listens for what comes, and the agent hears nothing of it.
+    expect(await say('wait, no')).toBe('')
+    expect(devices.sends).toHaveLength(1)
     expect(await say('what?')).not.toBe('')
     expect(await say('shut up')).toBe('Noted.')
     expect(overheard).toEqual([])
+  })
+  it('asks of what takes back what went whom it was for, and stops nobody for the room', async () => {
+    odds = -6
+    await say('how is Site')
+    await puts()
+    expect(await say('yes, open it')).toMatch(/^Sent/)
+    expect(await say('cancel that')).toBe('')
+    expect(overheard.map(({ heard }) => heard)).toEqual(['cancel that'])
+    expect(devices.sends).toHaveLength(1)
   })
   it('a yes, and a long answer in another language, are heard right after the room was', async () => {
     await say('how is Site')

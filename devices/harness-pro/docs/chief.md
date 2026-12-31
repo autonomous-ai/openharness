@@ -196,6 +196,7 @@ the sentence it says so: “Done, I've passed that on.” What an agent did itse
 - **By a no nothing goes.** "No.", "Don't.", "Later.", "Not yet.", "Thôi.", "Để sau." right after a sending: they hear where that stands ("Shop has
   it."), and no agent hears of it. One that waits behind a question of its agent is taken back, and then that is said. Nobody can tell: that is said. It did
   not arrive, or was only read back: "Nothing sent." "Wait.", "Hold on.", "No, wait.", "Khoan đã." is said to Chief: it says nothing, and listens for what comes.
+  With a question before them "Actually, no.", "No, sorry." is its no; "Oh no.", "Nhầm rồi." says that something is wrong and not what, so it is no answer.
 - **Taking back what went is an order, in so many words** ("Cancel that.", "Undo that.", "Take that back.", "Never mind.", "Don't send it.", "I changed my
   mind.", "Huỷ cái đó.", "Thôi đừng gửi nữa."). That agent is told to stop at once, and they hear so ("It had reached Shop already. I told Shop to stop."),
   where the last that Chief said is of that sending and of nothing else, and the judge is sure that it is said to Chief (`SURELY`). Where Chief said something
