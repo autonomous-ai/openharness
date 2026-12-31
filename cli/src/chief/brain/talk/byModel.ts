@@ -95,6 +95,7 @@ const beginningOf = (text: string): string => {
   return first
 }
 const IS_SO: Read = { isSo: true, word: Promise.resolve(true) }
+const NOT_SO: Read = { isSo: false, word: Promise.resolve(false) }
 /** What one answer of its has written by now. */
 interface Written { soFar: string; besideTool: boolean; /** The sentence that would begin it, and is read. */ waitsFor?: Read; waitsForOrder?: true; waitsForWho?: true; isOver?: true }
 
@@ -404,6 +405,8 @@ export function openByModel(talk: Talking): ByModel {
       if (!talk.claims || ONLY_ASKS.test(one) || (sentBefore && isToldSo) || (did() && !turn.left)) return IS_SO
       // "Docs hasn't said how many pages it has.", to who asked just that, says of nothing that it was done: it was taken out, twice, and they heard "I have no answer to that." (2026-12-31)
       if (asksFact(said) && !/[,;:–—]|\bI\b/u.test(one) && saysUntold(one, talk.reader.agents().map(({ id }) => talk.nameOf(id)))) return IS_SO
+      // "Folded it is, and did you want the gold edge too?", and nothing had gone: the reader took it for a question (2026-12-31).
+      if (asked?.options.some((option) => ` ${plain(one)} `.includes(` ${plain(bareOption(option))} it is `))) return NOT_SO
       const had = reads.get(key)
       if (had) return had
       const its: Read = { word: talk.claims({ said, sentences: [one] }, signal).then((open) => its.isSo = open.length > 0) }
