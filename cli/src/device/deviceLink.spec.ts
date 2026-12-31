@@ -396,6 +396,22 @@ describe('the lane for the account\'s dials', () => {
   })
 
   // A dial host's lost machines are back once its own socket is (devices.ts): told at each open, a reconnect's too.
+  // Of each the log had "Error" alone, and nobody could say which it was (2026-12-31).
+  it('fails with a code of its own where no answer comes in time, no hello is answered, or the socket goes', async () => {
+    const { server, link } = await lane({ handshakeMs: 200 })
+    await link.online()
+    await link.establish(LINKED)
+    const asks = (timeoutMs: number) => link.rpc('notice_post', {}, LINKED, { sealedOnly: true, timeoutMs }).catch((error: Error) => error)
+    expect(await asks(20)).toMatchObject({ message: 'notice_post timed out', code: 'REQUEST_TIMEOUT' })
+    const cut = asks(5_000)
+    await until('the request', () => server.received.filter((frame) => frame.machineId === LINKED).length >= 2)
+    server.closeCurrent(1012)
+    expect(await cut).toMatchObject({ message: 'socket closed (1012)', code: 'LANE_CLOSED' })
+    const quiet = await lane({ handshakeMs: 20, welcome: false })
+    await quiet.link.online()
+    expect(await quiet.link.establish(LINKED).catch((error: Error) => error)).toMatchObject({ code: 'HELLO_TIMEOUT' })
+  })
+
   it('says each time its socket opens, after a drop too', async () => {
     const { server, link } = await lane()
     let opened = 0
@@ -629,7 +645,7 @@ describe('the lane for the account\'s dials', () => {
       await vi.advanceTimersByTimeAsync(9_999)
       expect(lines.some((line) => line.includes('notice_post timed out'))).toBe(false)
       await vi.advanceTimersByTimeAsync(1)
-      expect(await asked).toEqual(new Error('notice_post timed out'))
+      expect(await asked).toMatchObject({ message: 'notice_post timed out', code: 'REQUEST_TIMEOUT' })
       expect(lines).toContain('device: notice_post timed out after 25000 ms')
     } finally { vi.useRealTimers() }
   })
@@ -724,7 +740,7 @@ describe('the lane for the account\'s dials', () => {
       await vi.advanceTimersByTimeAsync(24_999)
       expect(lines.some((line) => line.includes('notice_post timed out'))).toBe(false)
       await vi.advanceTimersByTimeAsync(1)
-      expect(await asked).toEqual(new Error('notice_post timed out'))
+      expect(await asked).toMatchObject({ message: 'notice_post timed out', code: 'REQUEST_TIMEOUT' })
       expect(lines).toContain('device: notice_post timed out after 25000 ms')
     } finally { vi.useRealTimers() }
   })
@@ -1393,7 +1409,7 @@ describe('a late reply from a slow machine', () => {
       const models = link.rpc('models_list', {}, LINKED).catch((error: Error) => error)
       await vi.advanceTimersByTimeAsync(15_000)
       tick(15_000)
-      expect(await models).toEqual(new Error('models_list timed out'))
+      expect(await models).toMatchObject({ message: 'models_list timed out', code: 'REQUEST_TIMEOUT' })
       // Its late answer to something else: the machine is slow, not gone, and the list waits on.
       seal.open.mockResolvedValueOnce({ frame: { type: 'models_list_result', machineId: LINKED, payload: { requestId: 'late', models: [] } } })
       server.send({ type: 'models_list_result', machineId: LINKED, payload: { __e2e: { n: 3 } } })
@@ -1401,7 +1417,7 @@ describe('a late reply from a slow machine', () => {
       await vi.advanceTimersByTimeAsync(29_999)
       expect(lines.some((line) => line.includes('agents_list timed out'))).toBe(false)
       await vi.advanceTimersByTimeAsync(1)
-      expect(await list).toEqual(new Error('agents_list timed out'))
+      expect(await list).toMatchObject({ message: 'agents_list timed out', code: 'REQUEST_TIMEOUT' })
       expect(lines).toContain('device: agents_list timed out after 45000 ms')
     } finally { vi.useRealTimers() }
   })
@@ -1419,12 +1435,12 @@ describe('a late reply from a slow machine', () => {
       await vi.advanceTimersByTimeAsync(1)
       tick(25_000)
       expect(lines).toContain('device: agents_list timed out after 25000 ms')
-      expect(await list).toEqual(new Error('agents_list timed out'))
+      expect(await list).toMatchObject({ message: 'agents_list timed out', code: 'REQUEST_TIMEOUT' })
       // Still nothing: the next list has the 15 s anything else has.
       const next = link.rpc('agents_list', {}, LINKED).catch((error: Error) => error)
       await vi.advanceTimersByTimeAsync(15_000)
       expect(lines).toContain('device: agents_list timed out after 15000 ms')
-      expect(await next).toEqual(new Error('agents_list timed out'))
+      expect(await next).toMatchObject({ message: 'agents_list timed out', code: 'REQUEST_TIMEOUT' })
     } finally { vi.useRealTimers() }
   })
 
@@ -1442,7 +1458,7 @@ describe('a late reply from a slow machine', () => {
       await heardOver(() => lines.filter((line) => line.includes('unmatched agents_list_result')).length === 2)
       await vi.advanceTimersByTimeAsync(20_000)
       expect(lines).toContain('device: agents_list timed out after 30000 ms')
-      expect(await list).toEqual(new Error('agents_list timed out'))
+      expect(await list).toMatchObject({ message: 'agents_list timed out', code: 'REQUEST_TIMEOUT' })
     } finally { vi.useRealTimers() }
   })
 
@@ -1456,7 +1472,7 @@ describe('a late reply from a slow machine', () => {
       expect(lines.some((line) => line.includes('agents_list timed out'))).toBe(false)
       await vi.advanceTimersByTimeAsync(1)
       expect(lines).toContain('device: agents_list timed out after 45000 ms')
-      expect(await list).toEqual(new Error('agents_list timed out'))
+      expect(await list).toMatchObject({ message: 'agents_list timed out', code: 'REQUEST_TIMEOUT' })
     } finally { vi.useRealTimers() }
   })
 
