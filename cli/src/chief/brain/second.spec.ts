@@ -468,8 +468,8 @@ describe('there is one door, and every sender goes through it', () => {
   }
   it('and these are all of them: a new one is walked here too', () => {
     // [again] sends what had their yes already, [takeBack] an order to stop, or what [whole] found to need no question (sending.spec.ts), [letGo] never picks what deletes (above), [whole] only tells what is read back, and [ahead] asks
-    // what an order will wait for, and sends nothing (ahead.spec.ts).
-    expect(Object.keys(delivery).sort()).toEqual([...new Set([...Object.keys(WAYS).map((way) => way.split(',')[0]!), 'again', 'ahead', 'letGo', 'takeBack', 'whole'])].sort())
+    // what an order will wait for, and sends nothing (ahead.spec.ts). [lasts] is the judge itself, which warnings ask too.
+    expect(Object.keys(delivery).sort()).toEqual([...new Set([...Object.keys(WAYS).map((way) => way.split(',')[0]!), 'again', 'ahead', 'lasts', 'letGo', 'takeBack', 'whole'])].sort())
   })
   it.each(Object.keys(WAYS))('%s', async (way) => {
     const go = WAYS[way]!()

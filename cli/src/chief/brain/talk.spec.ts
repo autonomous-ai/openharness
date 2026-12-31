@@ -1451,7 +1451,7 @@ describe('the questions a chief of staff is asked', () => {
     // In Vietnamese it is the same question, and not one about the agent of the turn before.
     await say('có gì mới không')
     expect(asked[1]).toContain('They ask for the whole picture')
-    expect(devices.clips.at(-1)!.text).toBe("Có hai việc cần quyết: Site's question và Docs's question. Shop stopped: its key is missing.")
+    expect(devices.clips.at(-1)!.text).toBe("Có hai việc cần quyết: câu hỏi của Site và câu hỏi của Docs. Shop stopped: its key is missing.")
   })
 
   it('"who\'s stuck" is answered from the agents that cannot go on', async () => {
