@@ -905,8 +905,8 @@ describe('looks at many agents at once', () => {
     const it_ = open(kept({ wall: [[-9, 'person', 'Go'], ...stops] }), { looks: () => new Promise<Answer[]>((done) => { land.push(() => done(three(0))) }) })
     for (const [minute] of stops) { it_.go(minute); await settle() }
     for (let i = 0; i < 8; i++) { for (const go of land.splice(0)) go(); await settle() }
-    // The oldest first, as it waited longest.
-    expect(judged(it_.looked)).toEqual([2, 6, 12, 14, 16])
+    // The question at once, beside the first report; then the oldest first, as it waited longest.
+    expect(judged(it_.looked)).toEqual([2, 6, 10, 12, 14, 16])
   })
   it('leave out no end of a turn that is theirs without a question in it', async () => {
     const land: Array<() => void> = []
@@ -925,6 +925,28 @@ describe('looks at many agents at once', () => {
     land[0]!(); await settle()
     // The two differ, and the third is asked before the next question.
     expect(judged(it_.looked)).toEqual([2, 2])
+  })
+  it.each([
+    ['at once beside a report', 'The wall is dry.', 'Paint the door blue?', [2, 4]],
+    ['behind another question', 'Paint the wall blue?', 'Paint the door blue?', [2]],
+    ['in turn where it asks nothing either', 'The wall is dry.', 'The door is dry.', [2]],
+  ])('read what comes next of an agent %s', async (_, first, next, both) => {
+    const it_ = open(kept({ wall: [[-9, 'person', 'Go'], [0, 'agent', first], [0.1, 'other', 'Do the door.'], [0.2, 'agent', next]] }), { looks: () => new Promise<Answer[]>(() => {}) })
+    for (const minute of [0, 0.1, 0.2]) { it_.go(minute); await settle() }
+    expect(judged(it_.looked)).toEqual(both)
+  })
+  it('know a question for one, however much was written after it', async () => {
+    const more = Array.from({ length: 90 }, (_, i): Said => [1 + i / 60, 'other', `Step ${i}.`])
+    const it_ = open(kept({ wall: [[-9, 'person', 'Go'], [0, 'agent', 'Paint the wall blue?'], ...more, [30, 'agent', 'Sell the van?']] }), { looks: () => new Promise<Answer[]>(() => {}) })
+    it_.go(0); await settle()
+    for (const [minute] of more) { it_.go(minute); await settle() }
+    it_.go(30); await settle()
+    expect(judged(it_.looked)).toEqual([2])
+  })
+  it('know what stands on its screen for a question, also without a mark', async () => {
+    const it_ = open(kept({ wall: [[-9, 'person', 'Go'], [0, 'agent', 'The wall is dry.'], [0.1, 'other', 'Do the door.'], [0.2, 'agent', 'Choose the colour of the door\n- Red\n- Blue']] }, { wall: { state: 'asking', question: { id: 'q', text: 'Choose the colour of the door', options: ['Red', 'Blue'] } } }), { looks: () => new Promise<Answer[]>(() => {}) })
+    for (const minute of [0, 0.1, 0.2]) { it_.go(minute); await settle() }
+    expect(judged(it_.looked)).toEqual([2, 4])
   })
   it('are not held up by a second look at the same agent', async () => {
     const it_ = open(kept({ wall: [[-9, 'person', 'Go'], [0, 'agent', 'The wall is dry.'], [32, 'agent', 'Put it live tonight?']] }), { looks: (text) => (text.includes('looked at when it stopped') ? new Promise<Answer[]>(() => {}) : three(0)) })
