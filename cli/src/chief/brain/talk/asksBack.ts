@@ -19,7 +19,7 @@ import { asksNow, asTold, yesSaid, yesTo, yesWords } from '../ownOffer.js'
 import { lastingOf } from '../lasting.js'
 import { behindAnswer, blindSaid, hasAll, isHeardWhole, isMore as saysMore, keyOf, limitsIt, limitToIdea, namesSaid, sureSaid, wholeSaid, type Second } from '../second.js'
 import { SessionFailed } from '../session.js'
-import { laterSaid, asksEither, askSaid, asksSaid, backSaid, bareOption, bothSaid, crowdSaid, few, hasThemDo, heardSaid, MOST_LETTERS, MOST_WHOLE, needlessSaid, notSentSaid, offerSaid, offersToAsk, optionsSaid, passesOn, questionsIn, SAID, sayable, sentences, takesYes, tellAsked, tellSaid, whatSaid } from '../speech.js'
+import { laterSaid, asksEither, askSaid, asksSaid, backSaid, bareOption, bothSaid, crowdSaid, few, hasThemDo, heardSaid, MOST_LETTERS, MOST_WHOLE, needlessSaid, notSentSaid, offerSaid, remindedOf, offersToAsk, optionsSaid, passesOn, questionsIn, SAID, sayable, sentences, takesYes, tellAsked, tellSaid, whatSaid } from '../speech.js'
 import { unsaidOfIdea } from '../unsaid.js'
 import { BACK_LETTERS, heardFirst, inSay, type Talking, type Answering } from './talking.js'
 
@@ -162,7 +162,7 @@ export function openAsksBack(talk: Talking): AsksBack {
     // Of what they said to another in the same breath it gets nothing: only what they asked last beside it is for it.
     const asked_ = turn.sent.length ? sentences(turn.left ?? '').findLast((one) => one.endsWith('?')) : undefined
     const own = to && isLoose(question) ? (turn.sent.length ? (asked_ !== undefined && !isOrder(asked_) ? asked_ : undefined) : ownWords(turn.heard)) : undefined
-    if (to && own !== undefined && own.length <= MOST_WHOLE) return putTo(to, own)
+    if (to && own !== undefined && own.length <= MOST_WHOLE) return putTo(to, remindedOf(own, talk.nameOf(to.id)) ?? own)
     // What an agent asks is told by code, with its name.
     const about = mentioned(agents, turn.heard).map(({ agent }) => agent), of = new Map((about.length ? about : namedIn(agents, text).filter(({ id }) => id !== to?.id)).map((agent) => [agent.id, agent]))
     const waits = (await Promise.all([...of.values()].map(async (agent) => ({ agent, asks: await asksNow(agent, talk.reader) })))).flatMap(({ agent, asks }) => (asks === undefined ? [] : [{ agent, asks }]))
