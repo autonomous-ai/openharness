@@ -9,7 +9,7 @@
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
-import { keepOutside, openOutsideFile, outsideKnownAt, type OutsideRow, ROWS_MOST } from '../../chief/shared/outsideFile.js'
+import { type Given, GIVEN_MS, givenDigest, keepOutside, openOutsideFile, outsideKnownAt, type OutsideRow, ROWS_MOST } from '../../chief/shared/outsideFile.js'
 import { PROCESS_ENGINES, type ProcessEngine } from '../../engines/types.js'
 import { errorKind } from '../../lib/log.js'
 import { processAlive, processTtys } from '../../lib/sessionSearch/externals/support.js'
@@ -75,6 +75,9 @@ export interface OutsideList {
   scanned(): void
   /** The dial sent [agentId], by its id on the dial, a Clarify. */
   clarified(agentId: string | undefined): void
+  /** Harness puts [words] for the person into the queue of [engine]'s [conversation]: told before it does, as the turn may begin at once.
+   *  The returned function takes that back, for words that did not go in. */
+  given(engine: string, conversation: string, words: string): () => void
   close(): Promise<void>
 }
 
@@ -146,7 +149,7 @@ const isAnybodys = (engine: ProcessEngine, isResting: boolean): boolean => isRes
 const isOurs = (engine: string): engine is ProcessEngine => PROCESS_ENGINES.some((one) => one === engine)
 
 export function openOutsideList(deps: OutsideListDeps): OutsideList {
-  const whose = conversations(deps.conversations), held = new Map<string, Held>(), clarifies = new Map<string, string>()
+  const whose = conversations(deps.conversations), held = new Map<string, Held>(), clarifies = new Map<string, string>(), gave = new Map<string, Given[]>()
   /** A question's id is of this run: after another start its prompts are counted from the first. */
   const run = randomUUID()
   let looking: NodeJS.Timeout | undefined, asking: NodeJS.Timeout | undefined, holding: NodeJS.Timeout | undefined, homes = ''
@@ -164,7 +167,7 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
   const seen = openOutsideFile({ folder: deps.folder, changed: () => {} }), before = seen.rows() ?? []
   seen.close()
   const keeper = keepOutside({ folder: deps.folder, log: deps.log })
-  for (const { path, store, clarifiedAt, from, until, awaySince, process: had, ...row } of before) {
+  for (const { path, store, clarifiedAt, from, until, awaySince, process: had, given, ...row } of before) {
     const theirs = had && from && (path || store) ? { process: had, from: Date.parse(from) } : undefined
     held.set(row.id, {
       // What stands there with none of its words may have been a script's until we stopped.
@@ -175,6 +178,7 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
       verdict: { told: { folder: row.folder, path, store } }, dueAt: Infinity, wait: AGAIN_MS, isAsked: false,
     })
     if (clarifiedAt) clarifies.set(row.id, clarifiedAt)
+    if (given) gave.set(row.id, given)
   }
 
   /** Those that Harness took over, as they are told of for the last time. */
@@ -313,17 +317,19 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
     drop(id)
   }
 
+  const givenTo = (id: string, now: number): Given[] => (gave.get(id) ?? []).filter(({ at }) => now - Date.parse(at) < GIVEN_MS)
+
   /** Null: it is not told of, or not yet. */
   function rowOf(one: Held, now: number): OutsideRow | null {
     const { verdict, row } = one
     if (!verdict?.told || (verdict.again && now - one.seenAt < HEAD_WAIT_MS)) return null
-    const { folder, path, store } = verdict.told, clarifiedAt = clarifies.get(row.id)
+    const { folder, path, store } = verdict.told, clarifiedAt = clarifies.get(row.id), given = givenTo(row.id, now)
     const { process: had, from, until } = isGone(one) ? one.gone! : { process: one.isPersons ? processNow(one) : undefined, from: fromOf(one), until: one.until }
     return { ...row, folder, ...(path && { path }), ...(store && { store }), hasTerminal: row.hasTerminal && row.state !== 'stopped',
       ...((isGone(one) || one.isPersons || one.inTerminal || isToldByProcess(row.engine)) && { from: iso(from) }), ...(until !== undefined && { until: iso(until) }),
       // While it isn't known whether it is that process still, `from` is of none of its times.
       ...(one.awaySince !== undefined && (!one.was || isGone(one)) && { awaySince: iso(one.awaySince) }),
-      ...(had && { process: had }), ...(clarifiedAt && { clarifiedAt }) }
+      ...(had && { process: had }), ...(clarifiedAt && { clarifiedAt }), ...(given.length > 0 && { given }) }
   }
 
   function tell(): void {
@@ -575,6 +581,14 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
       if (!agent?.sessionId || isOver) return
       clarifies.set(observedAgentId(agent.engine, agent.sessionId), iso(Date.now()))
       this.changed()
+    },
+    given(engine, conversation, words) {
+      const id = observedAgentId(engine, conversation), now = Date.now(), one = { at: iso(now), words: givenDigest(words) }
+      const set = (all: Given[]): void => { gave.delete(id); if (all.length) gave.set(id, all); this.changed() }
+      set([...givenTo(id, now), one])
+      // Of one that is not told of yet too: words wake it.
+      if (gave.size > ROWS_MOST) gave.delete(gave.keys().next().value!)
+      return () => set((gave.get(id) ?? []).filter((other) => other !== one))
     },
     async close() {
       isOver = true

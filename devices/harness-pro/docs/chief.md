@@ -445,7 +445,8 @@ agent to agent to see what waits, is what it is there for (owner, 2026-12-29). `
 terminal to see.
 
 - Once the agent's turn is over, its newest order is that one, and nothing it started still runs: no command (one that is
-  left on, a server, holds it back for ten minutes) and no agent of its own at work. Never of a failed turn or a question of
+  left on, a server, holds it back for ten minutes) and no agent of its own at work. Of one in another app nobody can tell what still
+  runs: there the end of its turn is the end (`still.ts` `isQuiet`). Never of a failed turn or a question of
   the agent's own, which are decisions, nor where it says that more is to come, nor of "stop" and "wait". What they typed
   themselves they are looking at: that stays for "Welcome back". A newer order to the same agent takes its place.
 - **What Chief asked an agent for them is owed to them** (`brain/talk/owed.ts`): the answer is said by itself as soon as it is there, "Falcon says: It has 40 pages.",
@@ -686,7 +687,9 @@ Chief to devices:
   before have none, and the last words of a turn are still its answer.
 - **Whose words a prompt is** (`listen/authors.ts`, `listen/again.ts`). What Harness tells an agent itself, for a button
   of the person's too, and what it or an engine marks as another's is never the person's. What Harness's own plugin puts into a Claude Code outside Harness
-  for the person (their words to Chief, or at a dial) is theirs, wherever they were: so what came of an order there is told. A timer's and a script's have no
+  for the person (their words to Chief, or at a dial) is theirs, wherever they were: so what came of an order there is told. Codex marks what comes out of its
+  queue, and not who put it there: it is theirs where the devices' process put in just those words before (`given` in `outside.json`, a digest and the time), each
+  time once, and a program's otherwise. A timer's and a script's have no
   mark in most conversations, and count as theirs to every part of Chief unless Listen finds out: by
   the call that set the timer, or because nobody types the same 80 letters three times in a day. So prompts to one agent
   that begin with the same 80 letters, but for the numbers in them, are a program's from the third in a day on, the

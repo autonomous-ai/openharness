@@ -39528,7 +39528,7 @@ describe('the agents outside Harness, written down while Chief listens (cable/ho
 
   it('a Clarify that went is told to it', async () => {
     const clarified = vi.fn()
-    outsideLists.open.mockReturnValueOnce({ changed: () => {}, scanned: () => {}, clarified, close: async () => {} })
+    outsideLists.open.mockReturnValueOnce({ changed: () => {}, scanned: () => {}, clarified, given: () => () => {}, close: async () => {} })
     const listener = fakeListener()
     const { port, turned } = begin({ listen: listener.listen })
     await turned(true)
@@ -39545,12 +39545,27 @@ describe('the agents outside Harness, written down while Chief listens (cable/ho
     expect(clarified.mock.calls).toEqual([[ID], [ID]])
   })
 
+  it('what goes into a Codex\'s queue is told to it before it goes, and taken back where the queue would not have it', async () => {
+    const THREAD = '01a1de76-a3b7-7270-b39e-1245893274c1', seenBy: string[] = [], ends: CodexRunEnd[] = [0, 1]
+    const given = vi.fn((_engine: string, _thread: string, words: string) => { seenBy.push(`given ${words}`); return () => { seenBy.push(`back ${words}`) } })
+    outsideLists.open.mockReturnValueOnce({ changed: () => {}, scanned: () => {}, clarified: () => {}, given, close: async () => {} })
+    const { port, turned } = begin({ codex: { ...codex, run: async () => { seenBy.push('queued'); return ends.shift()! } } })
+    await turned(true)
+    port.observed(hook('session-start', { engine: 'codex', sessionId: THREAD, transcriptPath: join(env.CODEX_HOME, 'sessions', '2026', '11', '15', `rollout-2026-11-15T16-07-59-${THREAD}.jsonl`) }))
+    const dial = seen.dial as unknown as DaemonCableHost, id = observedAgentId('codex', THREAD)
+    await dial.listAgentSnapshot()
+    expect(await dial.sendTurn(id, 'go on')).toEqual({ ok: true, late: true })
+    expect(await dial.sendTurn(id, 'stop')).toMatchObject({ ok: false })
+    expect(given.mock.calls.map(([engine, thread]) => [engine, thread])).toEqual([['codex', THREAD], ['codex', THREAD]])
+    expect(seenBy).toEqual(['given go on', 'queued', 'given stop', 'queued', 'back stop'])
+  })
+
   it.each<[string, { faults?: string[] }, (() => OutsideList)?]>([
     ['its part fails at every call', { faults: ['fleet', 'outside'] }],
     ['it can\'t be opened', {}, () => { throw new TypeError('sess-1') }],
     ['it throws whatever it is told', {}, () => {
       const fail = (): never => { throw new TypeError('sess-1') }
-      return { changed: fail, scanned: fail, clarified: fail, close: async () => fail() }
+      return { changed: fail, scanned: fail, clarified: fail, given: fail, close: async () => fail() }
     }],
   ])('the dial hears what it hears without it: %s', async (_, over, opened) => {
     vi.useFakeTimers()
@@ -40643,7 +40658,7 @@ describe('what finds the agents outside Harness, while Chief listens here (servi
 
     it('is told to Chief\'s list as it comes, with no other change', async () => {
       const changed = vi.fn()
-      outsideLists.open.mockReturnValueOnce({ changed, scanned: () => {}, clarified: () => {}, close: async () => {} })
+      outsideLists.open.mockReturnValueOnce({ changed, scanned: () => {}, clarified: () => {}, given: () => () => {}, close: async () => {} })
       written()
       for (const id of ['in-terminal', 'found-cmux', 'found-hc']) readers.known.delete(id)
       const all = await computer({ cmux: noCmux, herdr, hc, opencode, orca, claudeAppStore: emptyClaudeStore, bundleId: async () => undefined })

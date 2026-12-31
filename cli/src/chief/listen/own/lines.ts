@@ -62,14 +62,16 @@ const WORD = JSON.stringify({ type: 'assistant', message: { role: 'assistant', c
 
 /** Whether [line] of Codex's begins a turn of the person's or of another's, or ends one; undefined for any other line. A turn that
  *  was typed in is marked `user`, an editor's or an older version's has no mark, and `codex exec` marks its own,
- *  also in a conversation that the person began. By a mark that is not known here it is another's. */
-function codexTurn(line: string): 'person' | 'another' | 'over' | undefined {
+ *  also in a conversation that the person began. One out of its queue is marked so, and not by whom it was put there. By a mark that
+ *  is not known here it is another's. */
+function codexTurn(line: string): 'person' | 'queue' | 'another' | 'over' | undefined {
   if (!/"(?:task_started|task_complete|turn_aborted)"/.test(line)) return undefined
   const { type, payload } = JSON.parse(line) as { type?: unknown; payload?: { type?: unknown; turn_attribution?: { turn_trigger?: unknown } | null } }
   if (type !== 'event_msg') return undefined
   if (payload?.type === 'task_complete' || payload?.type === 'turn_aborted') return 'over'
   if (payload?.type !== 'task_started') return undefined
-  return ['user', undefined, null].includes(payload.turn_attribution?.turn_trigger as string) ? 'person' : 'another'
+  const trigger = payload.turn_attribution?.turn_trigger
+  return trigger === 'queue' ? 'queue' : ['user', undefined, null].includes(trigger as string) ? 'person' : 'another'
 }
 
 /** Why a line is kept that has no open call: how the ones after it are read hangs on it. */
@@ -101,6 +103,8 @@ export class Lines {
   hasCalled = false
   /** The last line is of a turn that its engine marks as another's than the person's. */
   isAnothers = false
+  /** It is one out of the engine's queue: another's too, unless it is known who put it there. */
+  isQueued = false
   /** What a call in it has a schedule ask later. */
   scheduled: string[] = []
   /** The call that has no result yet, and the question it asks. */
@@ -136,6 +140,7 @@ export class Lines {
     this.hasCalled = said.some(({ from }) => from === 'tool')
     this.scheduled = scheduledIn(said)
     this.isAnothers = this.engine === 'codex' && this.kept.some(({ sets }) => sets === 'turn')
+    this.isQueued = this.isAnothers && this.kept.some(({ line: one, sets }) => sets === 'turn' && codexTurn(one) === 'queue')
     return said.filter(isWord)
   }
 
@@ -182,7 +187,7 @@ export class Lines {
 
   /** What [line] sets for those after it, if anything. [isTold]: it said something itself. */
   private setBy(line: string, isTold: boolean): Sets | undefined {
-    if (this.engine === 'codex') return codexTurn(line) === 'another' ? 'turn' : codexGoalOf(line) === null ? undefined : 'goal'
+    if (this.engine === 'codex') return ['another', 'queue'].includes(codexTurn(line)!) ? 'turn' : codexGoalOf(line) === null ? undefined : 'goal'
     if (this.engine === 'amp') return ampRecord(line)?.t === 'turn_start' ? 'turn' : undefined
     if (this.engine !== 'claude') return undefined
     if (isTold) return line.includes('"attachment"') && stopHookContinuation(JSON.parse(line) as Record<string, unknown>) !== null ? 'continued' : undefined

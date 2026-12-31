@@ -22,6 +22,13 @@ const SINCE = 20_000
 export const writtenSince = (reader: Pick<Reader, 'agent' | 'read'>, agent: string, n: number, isFresh = false): Promise<ChiefMessage[]> =>
   reader.read(agent, { after: n, ...(!isFresh && { before: (reader.agent(agent)?.last ?? n) + 1 }), limit: SINCE })
 
+/** Whether nothing of [agent] runs any more, its turn being over. Of one in another app nobody can tell: the end of its turn is the end. Of one whose computer
+ *  does not say now it is false. */
+export const isQuiet = async (reader: Pick<Reader, 'runs'>, { id, app }: ChiefAgent): Promise<boolean> => {
+  const runs = await reader.runs(id).catch(() => null)
+  return runs === 0 || (runs === null && app !== undefined)
+}
+
 type Question = NonNullable<ChiefAgent['question']>
 const flat = (text: string): string => text.replace(/\s+/g, ' ').trim()
 const rowsOf = (text: string): string[] => text.split('\n').map(flat).filter(Boolean)

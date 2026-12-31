@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { ChiefMessage, Decision } from '../types.js'
-import { asks, closedBy, closesAll, deadline, givenToAnother, readStill, settledItself, stillText } from './still.js'
+import type { ChiefAgent, ChiefMessage, Decision } from '../types.js'
+import { asks, closedBy, closesAll, deadline, givenToAnother, isQuiet, readStill, settledItself, stillText } from './still.js'
 
 const at = (minutes: number) => new Date(2026, 11, 29, 13, minutes).toISOString()
 const said = (n: number, from: ChiefMessage['from'], text: string): ChiefMessage => ({ n, from, text, at: at(n) })
@@ -206,4 +206,13 @@ describe('an answer that Chief gave to another question of its agent', () => {
     expect(gives(q('Print the poster?'), 'yes, and change the rule')).toBe(false)
     for (const more of [{ facts: ['The rule is on it.'] }, { options: ['Yes, with the rule', 'No'] }, { question: 'Print the poster with the rule?' }]) expect([more, gives(q('Print the poster?', more), 'yes, and the rule')]).toEqual([more, true])
   })
+})
+
+it.each<[string, number | null, string | undefined, boolean]>([
+  ['with nothing left', 0, undefined, true], ['with a command left', 2, undefined, false], ['of which its computer says nothing now', null, undefined, false],
+  ['in another app, of which nobody can tell', null, 'iTerm', true], ['in another app, with one left', 1, 'iTerm', false],
+])('one %s: whether it is quiet once its turn is over', async (_, runs, app, is) => {
+  const agent = { id: 'shelf', ...(app && { app }) } as ChiefAgent
+  expect(await isQuiet({ runs: async () => runs }, agent)).toBe(is)
+  expect(await isQuiet({ runs: async () => { throw new Error('away') } }, agent)).toBe(app !== undefined)
 })

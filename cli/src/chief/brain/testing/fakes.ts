@@ -125,9 +125,9 @@ export class FakeReader implements Reader {
   accounts(): ChiefAccount[] { return this.used }
   agents(): ChiefAgent[] { return [...this.list.values()] }
   agent(id: string): ChiefAgent | undefined { return this.list.get(id) }
-  /** What still runs of an agent whose turn is over. */
+  /** What still runs of an agent whose turn is over: of one in another app nobody can tell (listen/own/outside.ts). */
   readonly still = new Map<string, number | null>()
-  async runs(id: string): Promise<number | null> { return this.still.get(id) ?? 0 }
+  async runs(id: string): Promise<number | null> { return this.still.has(id) ? this.still.get(id)! : (this.list.get(id)?.app === undefined ? 0 : null) }
   async read(id: string, { before = Infinity, after, limit = 50, by }: Parameters<Reader['read']>[1] = {}): Promise<ChiefMessage[]> {
     const found = (this.said.get(id) ?? []).filter((message) => message.n < before && message.n > (after ?? 0) && (!by || message.from === by))
     return after === undefined ? found.slice(-limit) : found.slice(0, limit)

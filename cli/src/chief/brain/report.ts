@@ -18,7 +18,7 @@ import { prompt } from './prompts.js'
 import { jsonIn, LookFailed, type Reason } from './reason.js'
 import { MOST_LETTERS, notPlain, sayable, sentences, withoutHoles } from './speech.js'
 import { untraced } from './steps.js'
-import { asks } from './still.js'
+import { asks, isQuiet } from './still.js'
 
 /** After an agent's turn: whether it goes on by itself, and whether a command of its own still runs, is known by then. */
 const SETTLE_MS = 5_000
@@ -298,7 +298,7 @@ export function openReports({ reader, waits, reason, log, now = Date.now, trace,
     // Its own question is a decision's, and so is what it left open since.
     if (asks(words.replace(COURTESY, ' ')) || WAITS.test(words) || waits().some((d) => d.agent === id && d.message > agent.person)) return
     const isNew = now() - Date.parse(last.at) < RUNS_MS
-    if (isNew && (helps(agent) || await reader.runs(id) !== 0)) return again(LOOK_MS)
+    if (isNew && (helps(agent) || !await isQuiet(reader, agent))) return again(LOOK_MS)
     if (signal.aborted) return
     const given = asked.text.split('\n')[0]
     const names = handles(reader.agents()), { news, step, isLater } = await writeReport({ who: names.get(id) ?? 'It', others: order.others.flatMap((one) => names.get(one) ?? []), heard: order.heard, given: asked.text, since: since.map(({ text }) => withoutOrders(text)), tongue: order.tongue }, { reason, signal, log, agent: id, trace })

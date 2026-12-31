@@ -998,7 +998,18 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const claude = createClaudeAppAdapter({ ...apps, bin: openBin, inFront: () => cableHost.latestFront() === 'claude', windows })
   const claudePane = (localId: string): Pane => ({ adapter: claude.id, id: localId })
   // Run from the home folder, so no project's .codex/ is read; each send names the Codex home whose config it loads.
-  const codexQueue = createCodexQueue({ ...(deps.codex ?? codexQueueDeps(chatGptPackage)), cwd: accountHome() })
+  const queue = createCodexQueue({ ...(deps.codex ?? codexQueueDeps(chatGptPackage)), cwd: accountHome() })
+  /** With whose the words are told to Chief, as Codex tells of none who queued them. */
+  const codexQueue: typeof queue = {
+    ...queue,
+    async send(threadId, text, isApp, home) {
+      let takeBack: (() => void) | undefined
+      part.call('outside', () => { takeBack = outsideList?.given('codex', threadId, text) })
+      const result = await queue.send(threadId, text, isApp, home)
+      if (result.outcome === 'failed' || result.outcome === 'busy') part.call('outside', () => takeBack?.())
+      return result
+    },
+  }
   // The stream a watch holds open on the devices' listener: a rest or a tap on an agent in Terminal, iTerm2 or Ghostty
   // asks it to select that agent's tab (docs/specs/2026-11-15-dial-terminal-follow.md). Only macOS's apps select a tab
   // by its tty: elsewhere no agent's is read, and none has a tab. The dial's words go on it too, for Harness Device to
