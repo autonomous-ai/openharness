@@ -42,6 +42,8 @@ export interface Better {
   pick: number
   /** How many past calls were beside the question. */
   beside: number
+  /** It finds it likelier that they take none of the options (`Decision.other`). */
+  isOther: boolean
   /** Why it would take that, in a call of its own once this is asked for: the look's, where that picked the same. Empty when none comes. */
   why(): Promise<string>
 }
@@ -153,6 +155,12 @@ export function meanOf(count: number, logs: readonly number[][]): number[] {
   return shared(Array.from({ length: count }, (_, option) => all.reduce((sum, one) => sum + one[option]!, 0) / all.length))
 }
 
+/** The likeliest of the options by [mean], where [OWN_WAY] stands last. Only what is there to take is picked; [isOther]: that they go a way of their own is likelier than any of it. */
+export function likeliest(mean: readonly number[]): { pick: number; best: number; isOther: boolean } {
+  const options = mean.slice(0, -1), best = Math.max(...options)
+  return { pick: options.indexOf(best), best, isOther: mean.at(-1)! > best }
+}
+
 /** Chief's pick for a decision that is open, with the person's past calls beside it: the likeliest of its options over every order of them and
  *  [OWN_WAY], a second in all. Undefined when there are none, or the model gave no answer: then the look's stands. */
 export async function pickBeside(decision: Decision, all: readonly Decision[], access: LookAccess, { signal }: { signal?: AbortSignal } = {}): Promise<Better | undefined> {
@@ -164,8 +172,8 @@ export async function pickBeside(decision: Decision, all: readonly Decision[], a
   if (!logs) return undefined
   // Even: nothing over all orders tells one from another, as where a model with no odds names the same letter in each (part 9). The same logs added up in another
   // order differ in the last place.
-  const mean = meanOf(count, logs).slice(0, options), best = Math.max(...mean), pick = mean.indexOf(best)
-  if (mean.filter((one) => best - one < EVEN).length > 1) return undefined
+  const mean = meanOf(count, logs), { pick, best, isOther } = likeliest(mean)
+  if (mean.slice(0, options).filter((one) => best - one < EVEN).length > 1) return undefined
   const why = async (): Promise<string> => {
     if (pick === decision.pick) return decision.why
     try {
@@ -176,5 +184,5 @@ export async function pickBeside(decision: Decision, all: readonly Decision[], a
       throw error
     }
   }
-  return { pick, beside: past.length, why }
+  return { pick, beside: past.length, isOther, why }
 }

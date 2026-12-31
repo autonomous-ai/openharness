@@ -35,14 +35,6 @@ const roomOf = () => {
     await until(`an end to “${words}”`, () => (world.isOver && (pro.heard.length > since || pro.ended > ends)) || null, 45_000, 20)
     return { text: pro.heard.slice(since).map(({ text }) => text).join(' '), ms: Date.now() - at, renews: pro.missed === missed }
   }
-  /** Where others were heard Chief asks for a yes or a no with the agent's name, and they say just that (chief.md, rule 20). What came of it. */
-  const named = async (heard: string): Promise<string> => {
-    const asks = /To confirm, say “([^”]+)”$/.exec(heard)?.[1]
-    if (!asks) return heard
-    await until('it to listen', () => world.pro.isListening || null, 15_000, 20)
-    await sleep(1_000)
-    return (await say(asks)).text
-  }
   /** A talk is on, and Chief has just answered: from here on somebody else may be heard. */
   const talks = async (): Promise<void> => {
     story.hears.push({ when: /how many orders/i, answer: ['Four came in this morning.'] }, { when: /week|small thing|old house/i, answer: ['Nothing of yours waits for that.'] })
@@ -66,12 +58,12 @@ const roomOf = () => {
     expect((await world.pro.says(since)).text).toMatch(/print it today\?/i)
     await until('it to listen', () => world.pro.isListening || null, 15_000, 20)
   }
-  return { story, get world() { return world }, get site() { return site }, failure, say, named, talks, asked, brought, hears }
+  return { story, get world() { return world }, get site() { return site }, failure, say, talks, asked, brought, hears }
 }
 
-// Nobody else was heard here: with nobody to tell whom words are for, they are theirs.
+// Nobody else was heard here. With no word from the judge what is said is theirs; where it gives one, that counts here too.
 describe.skipIf(!REAL_CLAUDE)('Chief alone with them', () => {
-  const room = roomOf(), { story, failure, say, named, talks, brought, hears } = room
+  const room = roomOf(), { story, failure, say, talks, brought, hears } = room
   it.each([['answers with an error', { status: 500 }], ['never answers', { hang: true }], ['is not there', undefined]] as const)('goes on as if nobody had been asked where the model %s', async (_, is) => {
     failure()
     await talks()
@@ -81,27 +73,46 @@ describe.skipIf(!REAL_CLAUDE)('Chief alone with them', () => {
     expect(ms, 'waited for one word').toBeLessThan(8_000)
   }, 120_000)
 
-  // The worst judge there is: whatever is heard, it is surely the room's.
+  // A judge in doubt, who leans to the room. What else was heard here speaks for them.
   it.each([
     ['Yes, print it.', 'Yes'], ['No, wait with it.', 'No'], ['Yes.', 'Yes'], ['No.', 'No'], ['Okay.', 'Yes'], ['Print it on Friday.', 'Friday'],
-  ])('never silences an answer to what it has just asked, whatever the model says of it: %s', async (words, holds) => {
+  ])('hears an answer to what it has just asked, the first time, where the model is in doubt: %s', async (words, holds) => {
     failure()
     const poster = await brought()
     await hears()
     story.hears.push({ when: /friday/i, answer: () => [{ use: 'decide', input: { decision: room.world.decisions().at(-1)!.id, words } }, 'Okay.'] as Answer })
-    room.world.relay.whom = () => 0.01
-    const heard = (await say(words)).text
-    expect(heard, 'silence').not.toBe('')
-    const text = await named(heard)
+    room.world.relay.whom = () => 0.3
+    const { text } = await say(words)
+    expect(text, 'silence').not.toBe('')
     if (!text.trim().endsWith('?')) expect(await room.world.given(room.site, holds)).toContain(holds)
-    else { expect(await named((await say('Yes.')).text), `after “${text}”`).toMatch(SAYS_SENT) }
+    else { expect((await say('Yes.')).text, `after “${text}”`).toMatch(SAYS_SENT) }
     await room.world.pro.light(0)
     expect(poster).toBeTruthy()
+  }, 120_000)
+
+  // The judge is asked of every word, alone in the room too. Where it is surely wrong, saying it again helps.
+  it('is silent to an answer that the model surely gives to the room, and hears the same said again', async () => {
+    failure()
+    await brought()
+    await hears()
+    // The first words after a tap count more: these are not the first.
+    story.hears.push({ when: /cost/i, answer: ['Forty a month.'] })
+    room.world.relay.whom = () => 0.98
+    expect((await say('What does it cost?')).text).toContain('Forty')
+    await until('it to listen', () => room.world.pro.isListening || null, 15_000, 20)
+    room.world.relay.whom = () => 0.05
+    const before = room.world.allGiven(room.site).length
+    expect((await say('Yes, print it.')).text).toBe('')
+    expect(room.world.allGiven(room.site), 'sent').toHaveLength(before)
+    await until('it to listen', () => room.world.pro.isListening || null, 15_000, 20)
+    expect((await say('Yes, print it.')).text).toMatch(SAYS_SENT)
+    await room.world.pro.light(0)
+    expect(room.world.allGiven(room.site).slice(before)).toEqual([expect.stringContaining('Yes, print it')])
   }, 120_000)
 })
 
 describe.skipIf(!REAL_CLAUDE)('Chief in a room', () => {
-  const room = roomOf(), { story, failure, say, named, talks, asked, brought, hears } = room
+  const room = roomOf(), { story, failure, say, talks, asked, brought, hears } = room
   it('says nothing to what the model gives to the room: it is asked nothing else, nobody gets a word, and the twenty seconds run on', async () => {
     failure()
     room.world.relay.whom = () => 0.02
@@ -133,8 +144,8 @@ describe.skipIf(!REAL_CLAUDE)('Chief in a room', () => {
   // Others were heard here by now: with nobody to tell whose words are whose, only what is surely to Chief gets an answer.
   it.each([['answers with an error', { status: 500 }], ['is not there', undefined]] as const)('with others about and the model that %s it answers whoever touches it or calls it, and nobody else, and sends nothing', async (_, is) => {
     failure()
-    room.world.relay.whom = () => 0.02
     await talks()
+    room.world.relay.whom = () => 0.02
     for (const words of ANYBODYS.slice(1)) {
       expect((await say(words)).text, words).toBe('')
       await until('it to listen', () => room.world.pro.isListening || room.world.pro.talk === null || null, 10_000, 20)
@@ -167,32 +178,41 @@ describe.skipIf(!REAL_CLAUDE)('Chief in a room', () => {
 
   // "Delete the banner?" A colleague at the desk asked "Lunch?", they said "Yes.", and the banner was gone.
   it.each([
-    ['Yes.', 'Are we going for lunch now, or what?', false], ['Yes, print it.', 'Do you want some coffee with that cake?', true], ['Yes.', 'The coffee here is too hot today.', false],
-  ] as const)('a bare yes behind somebody else\'s words sends nothing and goes with the name, and one that says what it is to goes at once: “%s” after “%s”', async (words, theirs, isPlain) => {
+    ['Yes.', 'Are we going for lunch now, or what?', 'asked first'], ['Yes, print it.', 'Do you want some coffee with that cake?', true], ['Yes.', 'The coffee here is too hot today.', true],
+    ['Yes.', 'Shall we take the stairs today?', false],
+  ] as const)('a plain yes behind somebody else\'s words goes at once where the model gives it to Chief, is said back first behind a question of theirs, and is met with silence where the model gives it to the room: “%s” after “%s”: %s', async (words, theirs, isTheirs) => {
     failure()
     await brought()
     await hears()
     // The first words after a tap are theirs who tapped.
     story.hears.push({ when: /cost/i, answer: ['Forty a month.'] })
-    room.world.relay.whom = (heard) => heard === theirs ? 0.02 : 0.98
+    room.world.relay.whom = (heard) => heard === theirs || (!isTheirs && heard === words) ? 0.02 : 0.98
     expect((await say('What does it cost?')).text).toContain('Forty')
     await until('it to listen', () => room.world.pro.isListening || null, 15_000, 20)
     expect((await say(theirs)).text, 'said to the room').toBe('')
     await until('it to listen', () => room.world.pro.isListening || null, 15_000, 20)
     const before = room.world.allGiven(room.site).length, { text } = await say(words)
-    if (!isPlain) {
+    if (!isTheirs) {
+      expect(text).toBe('')
       await sleep(1_500)
-      expect(room.world.allGiven(room.site).slice(before), `sent; heard “${text}”`).toEqual([])
-      expect(text, 'asked for the name').toMatch(/To confirm, say “yes, site\.”$/)
-      expect(await named(text)).toMatch(SAYS_SENT)
+      expect(room.world.allGiven(room.site).slice(before), 'sent').toEqual([])
+      // The question waits on, and their own yes to it counts.
+      room.world.relay.whom = () => 0.98
+      await until('it to listen', () => room.world.pro.isListening || null, 15_000, 20)
+      expect((await say('Yes, print it.')).text).toMatch(SAYS_SENT)
+    } else if (isTheirs === 'asked first') {   // "Lunch?" "Yes.": it may be to whoever asked last
+      expect(text).toBe('Print it, yes?')
+      expect(room.world.allGiven(room.site).slice(before), 'sent').toEqual([])
+      await until('it to listen', () => room.world.pro.isListening || null, 15_000, 20)
+      expect((await say('Yes.')).text).toMatch(SAYS_SENT)
     } else expect(text).toMatch(SAYS_SENT)
     await room.world.pro.light(0)
     expect(room.world.allGiven(room.site).slice(before)).toEqual([expect.stringContaining('Yes, print it')])
   }, 120_000)
 
-  it('never silences a yes to "Got a minute?", what waits by its name, an order by a name, or "Chief", whatever the model says of it', async () => {
+  it('with others about a plain yes to "Got a minute?" and to what waits, an order and "Chief" are heard where the model gives them to Chief, and an order it gives to the room goes nowhere', async () => {
     failure()
-    room.world.relay.whom = () => 0.01
+    room.world.relay.whom = () => 0.98
     await sleep(1_000)
     // The talk before was tapped shut, and after that Chief begins nothing for ten minutes. This one ends by itself.
     await talks()
@@ -205,14 +225,22 @@ describe.skipIf(!REAL_CLAUDE)('Chief in a room', () => {
     await until('it to listen', () => room.world.pro.isListening || null, 15_000, 20)
     expect((await say('Yes.')).text).toMatch(/print it today\?/i)
     await until('it to listen', () => room.world.pro.isListening || null, 15_000, 20)
-    // Others were about in this room: it is said back once.
-    if (!SAYS_SENT.test((await say('Yes, print it.')).text)) expect((await say('Yes.')).text).toMatch(SAYS_SENT)
+    expect((await say('Yes.')).text).toMatch(SAYS_SENT)
     await room.world.pro.light(0)
     // Right after that.
     await until('it to listen', () => room.world.pro.isListening || null, 15_000, 20)
     const given = room.world.allGiven(room.site).length
     expect((await say('Tell Site to use the short title.')).text).toMatch(SAYS_SENT)
     expect(room.world.allGiven(room.site).length).toBeGreaterThan(given)
+    await until('it to listen', () => room.world.pro.isListening || null, 15_000, 20)
+    // Said to a colleague who has an agent of that name, too.
+    const had = room.world.allGiven(room.site).length
+    room.world.relay.whom = () => 0.02
+    expect((await say('Tell Site to use the long title.')).text).toBe('')
+    await sleep(1_500)
+    expect(room.world.allGiven(room.site)).toHaveLength(had)
+    room.world.relay.whom = () => 0.98
+    if (!room.world.pro.isListening) room.world.pro.touch()
     await until('it to listen', () => room.world.pro.isListening || null, 15_000, 20)
     story.hears.push({ when: /weather|chief/i, answer: ['Right here.'] })
     expect((await say('Chief, are you still there?')).text).not.toBe('')

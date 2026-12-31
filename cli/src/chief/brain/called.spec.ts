@@ -13,7 +13,7 @@ const ORDER = 'Otter giữ mấy góc tròn nhé'
 let voices = 0, odds: number | undefined, devices: FakeDevices, reader: FakeReader, decisions: Decisions, talk: Talk, modes: Modes, reply: string, asked: string[], isToPerson: (heard: string) => Promise<boolean | undefined>, isOrder: boolean, tells: { agents: string[]; message: string; words: string } | undefined, notes: string[]
 beforeEach(async () => {
   const book = new Book(folder())
-  ;odds = -4
+  ;odds = 0.9
   ;[devices, reader, asked, notes, isToPerson, isOrder, tells, reply] = [new FakeDevices(), new FakeReader(), [], [], async () => true, false, undefined, 'I only reach your agents.']
   for (const name of ['Lamp', 'Otter']) reader.add(name)
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
@@ -47,10 +47,6 @@ describe('they call somebody in the room by name', () => {
   it.each(['Felix, could you stop the music?', 'omar the meeting is at three not at four', 'Nora, tell the driver to wait downstairs.', 'Khôi tắt nhạc giùm anh với.', 'bách ơi họp lúc ba giờ chứ không phải bốn giờ'])('and hear nothing: "%s"', async (heard) => {
     expect([await say(heard), devices.sends]).toEqual(['', []])
     expect(asked).toEqual([heard])
-  })
-  it('nor where the word for whom it was leans a little to Chief: a name that is called weighs more', async () => {
-    odds = 0.9
-    expect([await say('Khôi tắt nhạc giùm anh với.'), devices.sends]).toEqual(['', []])
   })
   it.each([['was clearly for Chief', 2.1], ['came to nothing', undefined]])('not where the word for whom it was %s: both have to say so', async (_, is) => {
     odds = is; reply = 'Lovely.'

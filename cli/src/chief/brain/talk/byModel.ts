@@ -282,15 +282,15 @@ export function openByModel(talk: Talking): ByModel {
       talk.keep({ t: talk.iso(turn.since), heard, said: '' }, true)
       return talk.listenOn()
     }
-    /** The model had nothing to say: whether they are for Chief all the same. Where code was sure for the name of an agent, which may be a shelf as
-     *  well, or for want of anybody else in the room, nobody was asked yet, and is now, before Chief speaks into two people's talk. */
+    /** The model had nothing to say: whether they are for Chief all the same. The judge's own word counts here, and not what else
+     *  spoke for Chief: an agent may be called as a shelf is, and two people may talk of that. */
     const isMeant = async (): Promise<boolean> => {
       if (isGreeting(heard)) return false
       // With no verdict, a question about the very work just put to them still deserves an answer.
       const follows = asked && turn.isOurs && !turn.isOfRoom && !turn.isWhose && isQuestion(heard.replace(TAG, ''))
         && shares(heard, `${asked.question} ${asked.spoken} ${asked.topic ?? ''}`)
       // Alone with Chief, who had just asked them: where nobody could say whom it was for, it was for Chief.
-      const isBack = isAnswering && !turn.isAmong && !turn.isOfRoom && !turn.forRoom
+      const isBack = isAnswering && !talk.mayBeHeard() && !turn.isOfRoom && !turn.forRoom
       if (!turn.isMine && (turn.isSure || follows || isBack)) {
         const odds = await talk.oddsOf(turn)
         if (odds === undefined ? turn.isNamed || follows || isBack : odds >= 0) turn.isMine = true
@@ -761,7 +761,7 @@ export function openByModel(talk: Talking): ByModel {
       code.push(put.option === undefined ? 'its view is none of the options that code can tell: what a "do that" is to, only the model can say' : `its view is "${asked!.options[put.option]}": a "do that" now means this`)
     }
     // Only readPrivate can read a covered offer. A refusal or an order can skip the near check below.
-    if (turn.isAmong && turn.stands.reads && !turn.spoken && reply.text && talk.openOf(turn.stands.reads).some(d =>
+    if (turn.stands.reads && !turn.spoken && reply.text && talk.openOf(turn.stands.reads).some(d =>
       talk.covered(d) && shares(reply.text, `${d.topic ?? ''} ${d.question} ${d.spoken}`))) {
       code.push('the answer repeats a private question that was only offered: it stays covered')
       return await talk.finish(turn, '', { heardBySession: true, tells: true })

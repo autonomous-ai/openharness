@@ -6,7 +6,7 @@
 import { parseArgs } from 'node:util'
 import { nearer, toWhom } from '../toWhom.js'
 import { ORDER_CASES } from './orderCases.js'
-import { WHOM_CASES } from './whomCases.js'
+import { NAMED_AGENTS, NAMED_CASES, WHOM_CASES } from './whomCases.js'
 
 const OF = ['theirs', 'others', 'chiefs'] as const
 /** So many dB under theirs: at the same desk, at the next one, across the office. */
@@ -21,11 +21,11 @@ async function main(): Promise<void> {
   const { values } = parseArgs({ options: { all: { type: 'boolean', default: false } } })
   const { rehearsalModel } = await import('./rehearse.js')
   const model = await rehearsalModel(), access = { ...model, ...model.minds?.word }, took: number[] = [], read: Array<{ of: (typeof OF)[number]; heard: string; said: string; odds: number | undefined }> = []
-  const left = OF.flatMap((of) => WHOM_CASES.flatMap(({ heard: earlier, said, ago, [of]: all }) => all.map((heard) => ({ of, earlier, said, ago, heard }))))
+  const left = OF.flatMap((of) => [...WHOM_CASES.map((one) => ({ ...one, agents: AGENTS })), ...NAMED_CASES.map((one) => ({ ...one, agents: NAMED_AGENTS }))].flatMap(({ heard: earlier, said, ago, agents, [of]: all }) => all.map((heard) => ({ of, earlier, said, ago, agents, heard }))))
   await Promise.all(Array.from({ length: AT_ONCE }, async () => {
     for (let next = left.shift(); next; next = left.shift()) {
-      const { of, earlier, said, ago, heard } = next, since = Date.now()
-      const odds = await toWhom({ heard, past: [{ heard: earlier, said }], before: { text: said, ago: ago * 1_000 }, agents: AGENTS }, access, new AbortController().signal)
+      const { of, earlier, said, ago, agents, heard } = next, since = Date.now()
+      const odds = await toWhom({ heard, past: [{ heard: earlier, said }], before: { text: said, ago: ago * 1_000 }, agents }, access, new AbortController().signal)
       took.push(Date.now() - since)
       read.push({ of, heard, said, odds })
     }

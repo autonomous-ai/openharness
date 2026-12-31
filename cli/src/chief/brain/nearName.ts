@@ -6,7 +6,7 @@
  */
 import { redact } from '../listen/redact.js'
 import type { ChiefAgent } from '../types.js'
-import { isYes, isYesOrNo } from './heard.js'
+import { isNo, isYes, isYesOrNo, plain } from './heard.js'
 import { mentioned, NAMED, namesOf, SURE } from './names.js'
 import { prompt } from './prompts.js'
 import { chancesOf, type LookAccess } from './reason.js'
@@ -127,6 +127,13 @@ export const isMisheard = async (asked: MaybeName, access: LookAccess, signal: A
 export const withName = ({ heard, word }: Pick<Near, 'heard' | 'word'>, name: string): string => heard.replace(new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])${word}(?![\\p{L}\\p{M}\\p{N}])`, 'u'), () => name)
 /** So many words are an answer to "Docs?", and more are something else. */
 const SHORT = 4
+/** It is not whoever was asked for: "No.", "No, Mia.", "Not Menu.", or all of it said once more behind a no. Then what they had said stands as they said it. */
+export function isOther({ heard: was, word, agents: asked }: Near, agents: ChiefAgent[], heard: string): boolean {
+  const said = plain(heard), rest = said.replace(/^(?:(?:no|nope|nah|không|not|phải|à|ơ)(?: |$))+/u, ''), its = mentioned(agents, heard).filter(({ score }) => score >= NAMED)
+  // "No, Garden." says whom they mean; "Not Menu." only whom they do not.
+  if (its.length) return its.every(({ agent }) => asked.includes(agent.id)) && /(?:^| )(?:not|không phải) /u.test(said) && rest.split(' ').length <= SHORT
+  return isNo(heard) || (rest !== said && (rest === plain(was) || (rest.split(' ').length <= SHORT && ` ${rest} `.includes(` ${plain(word)} `))))
+}
 /** Whom they mean by their answer to that: the one asked for, or whom they name instead. */
 export function meantBy({ agents: asked }: Near, agents: ChiefAgent[], heard: string): string | undefined {
   const its = heard.trim().split(/\s+/).length > SHORT ? [] : mentioned(agents, heard).filter(({ score }) => score >= NAMED)

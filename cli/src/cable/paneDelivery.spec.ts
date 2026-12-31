@@ -808,6 +808,18 @@ describe('deliver, for Chief', () => {
     expect(r.timers.size).toBe(0)
   })
 
+  it('refused minutes after it was held: whoever follows it hears that, with the core\'s reason', async () => {
+    const r = rig(), fate = vi.fn(), became = r.pane.deliver('h', 'Ship it.', seen(async () => 'working'), false, fate), id = r.id(1)
+    r.queue(id)
+    r.to(PANE_QUEUED_MS)
+    expect(await answered(became)).toStrictEqual({ end: 'queued', reason: undefined })
+    expect(fate).not.toHaveBeenCalled()
+    r.to(180_000)
+    r.tell(id, 'rejected', 'draft_open')
+    expect(fate.mock.calls).toStrictEqual([['refused', 'draft_open']])
+    expect(r.timers.size).toBe(0)
+  })
+
   // The person began to type their answer as Chief came to give one: theirs went first, and Chief's came right behind it.
   describe('that may not wait', () => {
     const nowBy = (look: Parameters<PaneDelivery['deliver']>[2]) => { const r = rig(); return { r, became: r.pane.deliver('h', 'Ship it.', look, true) } }

@@ -173,7 +173,7 @@ describe('what another Chief says beside this one', () => {
     await new Promise((done) => setImmediate(done))
     expect(await heard('tell Shelf to')).toBe('Tell Shelf to… what?')
     expect(await heard('Shall I bring it up again later?')).toBe('')
-    expect([devices.sends, asks]).toEqual([[], 0])
+    expect(devices.sends).toEqual([])
     // Theirs goes on where they had stopped.
     expect(await heard('stop')).toMatch(/Shelf/)
   })
@@ -181,17 +181,18 @@ describe('what another Chief says beside this one', () => {
   // It knows then where it stands: beside another Chief, whose person speaks to it here as well.
   it('makes a full office of the room: what only may be theirs is asked about from then on', async () => {
     await puts()
-    odds = -5
-    // At home whatever reads as an answer is one.
+    odds = -3
+    // At home a doubt is for them.
     expect(await heard('It is green. I would open it.')).not.toBe('')
     await closes()
     await opens()
     await puts()
-    odds = -5
+    odds = -3
     expect(await heard("I'm passing that on. Sent to Docs!")).toBe('')
     expect(await heard('It is green. I would open it.')).toBe('')
     expect(devices.sends).toEqual([])
     // Their own yes, beside the Pro, goes at once there too.
+    odds = 5
     await heard('Okay.')
     expect(devices.sends).toHaveLength(1)
   })

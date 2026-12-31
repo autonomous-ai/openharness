@@ -9,14 +9,12 @@ import { CODE_LEFT_OUT, outward } from '../outward.js'
 import { prompt } from '../prompts.js'
 import { BLOCKED } from '../../blocked.js'
 import { reason, type LookAccess } from '../reason.js'
-import { bareOption, sayable, sentences } from '../speech.js'
+import { bareOption, MOST_LETTERS, sayable, sentences } from '../speech.js'
 
 /** Its standing prompt, `prompts/line-says.md`. */
 export const LINE_PROMPT = 'line-says'
 /** One that is said word for word has no more letters. */
 const SHORT = 200
-/** A clip of fourteen seconds. */
-const MOST = 260
 /** Of a long message its beginning and its end are read: there it says what came of it, and what it wants. */
 const BEGINS = 1_500, ENDS = 2_500
 const SAYS_MS = 8_000, TOKENS = 200
@@ -32,19 +30,18 @@ const ONLY_OKAY = /^(?:ok(?:ay)?|sure|got it|right|on it|alright|will do|underst
 /** It tells them nothing yet: they are not kept with it. */
 export const saysNothingYet = (text: string): boolean => { const said = text.trim(); return said === '' || (said.length <= 220 && (ANNOUNCES.test(said) || ONLY_OKAY.test(said))) }
 
-/** What can be said of [text] by code: how it begins, and what it asks at its end. */
+/** What can be said of [text] by code: all of it where a clip has room, else how it begins, and what it asks at its end. */
 export function byCode(text: string): string {
   const written = sentences(text.replace(/```[^]*?(?:```|$)/g, ' ').replace(/^\s*(?:[-*•]|\d+[.)])\s+/gm, '')), whole = written.filter((one) => unsayable(one) === undefined && !one.endsWith(':'))
   // "The head is named, `81fe2c0a`." has a hole in it, and "My three days:" has nothing behind it.
   const all = (whole.length ? whole : written).map((one) => sayable(one)).filter((one) => /\p{L}/u.test(one) && unsayable(one) === undefined)
-  const [first = ''] = all, last = all.at(-1) ?? '', said = last !== first && last.endsWith('?') ? `${first} ${last}` : [first, all[1]].filter(Boolean).join(' ')
-  return sayable(said.length <= MOST ? said : first, MOST)
+  return sayable(all.join(' '), MOST_LETTERS)
 }
 
 /** [text] of an agent, to be heard in [tongue]. [asked]: what they had said to it. [failure]: what it stopped on. '' where it tells nothing yet. */
 export async function saysOf({ text, asked, failure, tongue, isSoon }: { text: string; asked?: string; failure?: string; tongue: Tongue; /** Nobody waits for it yet. */ isSoon?: boolean }, access: LookAccess, signal: AbortSignal): Promise<string> {
   if (failure === undefined && saysNothingYet(text)) return ''
-  if (failure === undefined && isPlain(text) && tongueOf(text, tongue) === tongue) return sayable(text, MOST)
+  if (failure === undefined && isPlain(text) && tongueOf(text, tongue) === tongue) return sayable(text, MOST_LETTERS)
   // That model is one of others: no code goes there, and there is none to say.
   const words = outward(text, { most: Infinity }).replaceAll(CODE_LEFT_OUT, '').trim()
   const whole = [words, failure !== undefined && `[Here it stopped on a failure: ${failure || 'nobody knows which'}]`].filter(Boolean).join('\n\n'), some = whole.length > BEGINS + ENDS ? `${whole.slice(0, BEGINS)}\n…\n${whole.slice(-ENDS)}` : whole
@@ -53,7 +50,7 @@ export async function saysOf({ text, asked, failure, tongue, isSoon }: { text: s
     access, thinking: 0, maxTokens: TOKENS, timeoutMs: SAYS_MS, signal, ...(isSoon ? { first: true } : { theirs: true }),
   }).then((found) => found.text.trim(), () => undefined)
   if (written === '-' || written === '–') return ''
-  const said = sayable((written ?? '').replace(/^["“]|["”]$/g, '').replace(/\[[a-z]+\]\s*/gi, ''), MOST)
+  const said = sayable((written ?? '').replace(/^["“]|["”]$/g, '').replace(/\[[a-z]+\]\s*/gi, ''), MOST_LETTERS)
   // A path in it all the same, or nothing at all: how the message begins, and what it asks.
   return said && unsayable(said) === undefined ? said : failure === undefined ? byCode(text) : OWN.failed[tongue]
 }
@@ -106,5 +103,5 @@ export function screenSaid({ question }: Pick<ChiefAgent, 'question'>, tongue: T
   if (wantsLeave({ question })) return OWN.permission[tongue]
   const ways = question.options.map(bareOption).filter((one) => one.length <= 40 && unsayable(one) === undefined), asks = sayable(question.text, 160)
   const isTold = ways.length < 2 || ways.length > 4 || ways.every((one) => asks.toLowerCase().includes(one.toLowerCase()))
-  return sayable([asks, isTold ? '' : `${ways.slice(0, -1).join(', ')}, ${tongue === 'vi' ? 'hay' : 'or'} ${ways.at(-1)}?`].filter(Boolean).join(' '), MOST)
+  return sayable([asks, isTold ? '' : `${ways.slice(0, -1).join(', ')}, ${tongue === 'vi' ? 'hay' : 'or'} ${ways.at(-1)}?`].filter(Boolean).join(' '), MOST_LETTERS)
 }

@@ -4085,6 +4085,9 @@ export class CableSession {
     const level = segments.level()
     logTurn(level, String(transcript.length))
     if (!current()) return
+    // A note that nobody ended, with the room behind it: how far it is theirs is known of the words that were followed, and nobody else is asked.
+    const followed = note?.to === undefined ? undefined : chief?.followed(note.talk)
+    transcript ||= followed ?? ''
     // Speech the transcriber returned nothing for: sent once more as the dial recorded it, unraised,
     // when it went up raised (#5173: Diego's 6 s Vietnamese Reply, heard=1 gain=4 transcript=0) or when the answer offered
     // the backend's fallback, which it then asks for (#5574). One that went up as it came with none offered, here or in
@@ -4102,7 +4105,7 @@ export class CableSession {
     // Words that are far too few for what was said never count as they are: a "Yes, but not today." was "Yes," to the first transcriber.
     // The second one hears all of it; where it knows no better, each word is doubted, and Chief asks back.
     let isDoubted = false
-    if (note && transcript && (retry ? isTooFew(transcript, level.spoken) : isShort(transcript))) {
+    if (note && transcript && followed === undefined && (retry ? isTooFew(transcript, level.spoken) : isShort(transcript))) {
       const again = retry ? undefined : await segments.again(CHIEF_RETRY_MS, true)
       if (!retry) this.log(`cable: voice too few · ${!again ? 'nobody else to ask' : again.end === 'answered' ? `transcript=${again.text.length}` : again.end}`)
       if (!current()) return

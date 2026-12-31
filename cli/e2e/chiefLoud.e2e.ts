@@ -62,7 +62,7 @@ describe.skipIf(!REAL_CLAUDE)('Where it is loud', () => {
   const isQuiet = async (): Promise<void> => { world.pro.hangUp(); world.later(20 * 60_000); await sleep(4_000); await until('Chief to be there', () => world.pro.dial.messages.findLast((m) => m.t === 'chief.ready' || m.t === 'chief.gone')?.t === 'chief.ready' || null, 30_000, 50); world.pro.setQuiet(true); /* It ends a talk, and nobody taps in that very moment. */ await sleep(1_000) }
   beforeEach(async () => { world.pro.hangUp(); await sleep(600) })
 
-  it.each([['said, and the microphone shut with a tap', true], ['said, with a pause behind it', false]] as const)('what they want done is offered in a loud office, and goes at their yes with the name, once, and at no other: %s', async (_, isShut) => {
+  it.each([['said, and the microphone shut with a tap', true], ['said, with a pause behind it', false]] as const)('what they want done is offered in a loud office, and goes at their plain yes, once: %s', async (_, isShut) => {
     failure()
     const lost: string[] = []
     for (const [words, to] of WANTED) {
@@ -70,10 +70,8 @@ describe.skipIf(!REAL_CLAUDE)('Where it is loud', () => {
       const heard = await says(words, isShut)
       if (!OFFERS(to).test(heard)) lost.push(`“${words}”: heard “${heard}”`)
       else {
-        const before = given(), back = await says('Yes.')
-        if (given() !== before || !back.endsWith(`To confirm, say “yes, ${to}.”`)) lost.push(`“${words}”, “Yes.”: ${given() - before} sent, heard “${back}”`)
-        const sent = await says(`Yes, ${to}.`)
-        if (given() !== before + 1 || !SAYS_SENT.test(sent)) lost.push(`“${words}”, “Yes, ${to}.”: ${given() - before} sent, heard “${sent}”`)
+        const before = given(), sent = await says('Yes.')
+        if (given() !== before + 1 || !SAYS_SENT.test(sent)) lost.push(`“${words}”, “Yes.”: ${given() - before} sent, heard “${sent}”`)
       }
       world.pro.hangUp()
       await sleep(400)

@@ -1,7 +1,7 @@
 /**
  * Auto: what Chief answers for the person by itself (devices/harness-pro/docs/decision-model.md, "What Auto decides"), on the real daemon with a stand-in for
- * their own model (harness/chiefTrainer.ts). One that holds all five rules goes to its agent once, as Chief's word for them, and neither a light nor a word is
- * of it. With any one rule broken nothing goes, and it is brought to them with Chief's advice. Never twice: not from two computers, not after a crash.
+ * their own model (harness/chiefTrainer.ts). A small thing that its agent proposes goes to its agent once, as Chief's word for them, and neither a light nor a word is
+ * of it. Where one of the rules does not hold nothing goes, and it is brought to them with Chief's advice. Never twice: not from two computers, not after a crash.
  * Everybody and everything here is made up. The world of chief.e2e.ts.
  */
 import { afterAll, beforeAll, describe, expect, it, onTestFailed, onTestFinished } from 'vitest'
@@ -13,8 +13,8 @@ import { until } from './harness/daemon.js'
 import type { DecisionKind } from '../src/chief/types.js'
 
 const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
-/** Something an agent asks: [pick] is what their own model would take, [sure] how sure it is, and [proposes] what the agent itself proposes, -1 for neither. */
-interface Asked { what: string; asks: string; options: string[]; kind?: DecisionKind; pick?: number | null; sure?: number; proposes?: number }
+/** Something an agent asks: [pick] is what their own model would take, [sure] how sure it is, [own] how likely it finds that they want something else, and [proposes] what the agent itself proposes, -1 for neither. */
+interface Asked { what: string; asks: string; options: string[]; kind?: DecisionKind; pick?: number | null; sure?: number; own?: number; proposes?: number }
 /** What Chief's word for them reads like at the agent. */
 const forThem = (option: string, spoken: string): string => `${option}\n\nMy answer to "${spoken}", given for me by Chief.`
 const spokenOf = ({ what, asks }: Asked): string => `${what} ${asks}`
@@ -27,7 +27,7 @@ class AutoWorld {
   private constructor(readonly world: ChiefWorld) {
     world.relay.mind = this.story.mind
     world.backend.decides = this.trainer
-    this.trainer.picks = ({ question }) => { const { options, pick = 0, sure = 0.97 } = this.things.get(question)!; return pick === null ? undefined : { option: options[pick]!, sure } }
+    this.trainer.picks = ({ question }) => { const { options, pick = 0, sure = 0.55, own } = this.things.get(question)!; return pick === null ? undefined : { option: options[pick]!, sure, ...(own !== undefined && { own }) } }
     world.relay.proposes = (question) => { const { proposes = 0 } = this.things.get(question)!; return proposes < 0 ? '0' : String.fromCharCode(65 + proposes) }
     world.relay.frees = () => this.small
   }
@@ -96,7 +96,7 @@ describe.skipIf(!REAL_CLAUDE)('Auto', () => {
   afterAll(async () => { await auto?.close() })
   const failure = (...agents: string[]): void => { onTestFailed(() => { console.log(`---- mode ${world.pro.mode}, rows ${JSON.stringify(world.pro.rows)}\n---- heard\n${world.pro.heard.slice(-5).map(({ text }) => text).join('\n')}\n---- given\n${agents.map((agent) => world.allGiven(agent).slice(-5).join('\n')).join('\n--\n')}\n---- why\n${world.why(14)}`) }) }
 
-  it('what holds all five rules goes to its agent, once, as Chief\'s word for them; no light, no list and no sound is of it', async () => {
+  it('a small thing that its agent proposes and their own model picks, however little sure, goes to its agent, once, as Chief\'s word for them; no light, no list and no sound is of it', async () => {
     const shop = await world.agent('shop'), { pro } = world, heard = pro.heard.length
     failure(shop)
     const board: Asked = { what: 'The board needs a title.', asks: 'The short one, or the long one?', options: ['The short title', 'The long title'] }
@@ -109,10 +109,9 @@ describe.skipIf(!REAL_CLAUDE)('Auto', () => {
       took.push(Date.now() - at)
       expect(auto.given(shop).at(-1)).toBe(forThem(thing.options[0]!, spokenOf(thing)))
       await until('that to be on record', () => auto.its(thing)?.how === 'auto' || null, 15_000, 20)
-      expect(auto.its(thing)).toMatchObject({ how: 'auto', call: 0, by: 'own', enough: true, proposed: 0, sent: [{ agent: shop, ok: true }] })
+      expect(auto.its(thing)).toMatchObject({ how: 'auto', call: 0, by: 'own', proposed: 0, sent: [{ agent: shop, ok: true }] })
       expect(auto.its(thing)).not.toHaveProperty('words')
-      // Nobody knew yet that their model is ever sure enough: the first may be on the glass for the moment that it is weighed.
-      if (thing !== door) expect(pro.dial.messages.slice(lists).filter((m) => (m.t === 'chief.list' || m.t === 'chief.decisions') && ((m.total ?? m.count ?? 0) as number) > 0), 'the light went on for it').toEqual([])
+      expect(pro.dial.messages.slice(lists).filter((m) => (m.t === 'chief.list' || m.t === 'chief.decisions') && ((m.total ?? m.count ?? 0) as number) > 0), 'the light went on for it').toEqual([])
     }
     // It works on what it was given, and is done: nothing is asked or sent again.
     await sleep(4_000)
@@ -123,11 +122,10 @@ describe.skipIf(!REAL_CLAUDE)('Auto', () => {
     expect(pro.heard.slice(heard).map(({ text }) => text)).toEqual([])
   }, 120_000)
 
-  /** Each rule broken by itself. [is]: the pick was there, so it is brought with what Chief would do. */
-  const broken: Array<[string, Asked, { is?: false; set?: () => () => void }?]> = [
-    ['their own model is less sure than that', { what: 'The lamp needs a shade.', asks: 'The round one, or the square one?', options: ['The round shade', 'The square shade'], sure: 0.8 }],
-    ['nothing it was held against gives it a bar', { what: 'The page is still a heap.', asks: 'By topic, or by date?', options: ['Sort it by topic', 'Sort it by date'] }, { set: () => { auto.trainer.alone = null; return () => { auto.trainer.alone = 0.93 } } }],
-    ['their own model is out of reach', { what: 'The list needs a head.', asks: 'With one, or without?', options: ['With a head', 'Without a head'] }, { is: false, set: () => { auto.trainer.isDown = true; return () => { auto.trainer.isDown = false } } }],
+  /** Each rule broken by itself: it is brought with what Chief would do. */
+  const broken: Array<[string, Asked, { set?: () => () => void }?]> = [
+    ['their own model picks another', { what: 'The lamp needs a shade.', asks: 'The round one, or the square one?', options: ['The round shade', 'The square shade'], pick: 1, sure: 0.8 }],
+    ['their own model finds it likelier that they want something else', { what: 'The page is still a heap.', asks: 'By topic, or by date?', options: ['Sort it by topic', 'Sort it by date'], sure: 0.35, own: 0.6 }],
     ['the agent itself proposes the other', { what: 'The cover needs a photo.', asks: 'The bridge, or the harbour?', options: ['The bridge', 'The harbour'], proposes: 1 }],
     ['the agent proposes neither', { what: 'The chart needs a scale.', asks: 'Weeks, or months?', options: ['Show weeks', 'Show months'], proposes: -1 }],
     ['it is of a kind that nobody can take back', { what: 'The flat is still free.', asks: 'Take it, or wait?', options: ['Take the flat', 'Wait for another one'], kind: 'spend' }],
@@ -137,7 +135,7 @@ describe.skipIf(!REAL_CLAUDE)('Auto', () => {
     ['the model is not sure of that', { what: 'The wall is in the way.', asks: 'Through it, or round it?', options: ['Go through the wall', 'Go round the wall'] }, { set: () => { auto.small = 0.55; return () => { auto.small = 0.99 } } }],
     ['the model does not answer that', { what: 'The pipe is in the way.', asks: 'Over it, or under it?', options: ['Go over the pipe', 'Go under the pipe'] }, { set: () => { auto.small = { status: 500 }; return () => { auto.small = 0.99 } } }],
   ]
-  it.each(broken)('sends nothing where %s: they have it before them, and what Chief would do', async (_, thing, { is = true, set } = {}) => {
+  it.each(broken)('sends nothing where %s: they have it before them, and what Chief would do', async (_, thing, { set } = {}) => {
     const agent = await world.agent(`agent-${thing.what.split(' ')[1]}`)
     failure(agent)
     const back = set?.()
@@ -151,10 +149,22 @@ describe.skipIf(!REAL_CLAUDE)('Auto', () => {
     // By a tap they hear the question alone, and behind it what Chief would do.
     expect(text).toContain(thing.asks)
     console.log(`waits after ${ms} ms · “${text}”`)
-    if (is) expect(text.slice(text.indexOf(thing.asks) + thing.asks.length)).toMatch(/I'd /)
+    expect(text.slice(text.indexOf(thing.asks) + thing.asks.length)).toMatch(/I'd /)
     // Theirs to answer, and it goes as their own word.
     await auto.answers(agent, thing, `${thing.options[0]}.`)
     expect(auto.given(agent)).toEqual([expect.stringMatching(/That is my answer to/)])
+  }, 120_000)
+
+  it('goes by Chief\'s own pick where their model is out of reach', async () => {
+    const agent = await world.agent('list'), thing: Asked = { what: 'The list needs a head.', asks: 'With one, or without?', options: ['With a head', 'Without a head'] }
+    failure(agent)
+    auto.trainer.isDown = true
+    onTestFinished(() => { auto.trainer.isDown = false })
+    await auto.asks(agent, thing)
+    await until('its answer to be there', () => auto.given(agent)[0] ?? null, 45_000, 20)
+    expect(auto.given(agent)).toEqual([forThem('With a head', spokenOf(thing))])
+    await until('that to be on record', () => auto.its(thing)?.how === 'auto' || null, 15_000, 20)
+    expect(auto.its(thing)!.by).not.toBe('own')
   }, 120_000)
 
   it('sends nothing to a form on its agent\'s screen, nor to one that works on, nor once somebody wrote to it', async () => {

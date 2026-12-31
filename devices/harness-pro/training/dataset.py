@@ -25,7 +25,7 @@ ANSWERED = ("call", "words", "reason", "how", "until", "called", "sent", "outcom
 # the pick can copy it, and once this model makes the pick it would be reading its own answers. That they had heard it is kept
 # beside the question (`seen`), for nightly.py to tell.
 LEFT_OUT = ("id", "on", "n", "w", "agent", "machine", "message", "saw", "also", "alone", "screen", "shows", "isAtKeyboard", "still", "yes", "no",
-            "topic", "tone", "because", "about", "due", "isPlan", "isPrivate", "checkedNames", "warning", "pick", "why", "by", "brought", "beside", "recalled", "sure", "enough", "final", "tried",
+            "topic", "tone", "because", "about", "due", "isPlan", "isPrivate", "checkedNames", "warning", "pick", "why", "by", "brought", "beside", "recalled", "sure", "enough", "other", "final", "tried",
             "imported", "read", "order", "afterView", "comes")
 
 SYSTEM = (
@@ -59,10 +59,6 @@ class Question:
     """What Chief picked with their past calls beside the question, also where a model of their own picked in the end; None
     where it did not."""
     recalled: int | None = None
-    """Something in it cannot be taken back, or nobody has said that nothing is: Chief never decides one like it alone."""
-    final: bool = True
-    """How sure the reading of an old session was that their words say this call. What they told Chief itself says it."""
-    read: float = 1.0
     """They had heard Chief's pick when they answered. It counts like any other: in Advice nearly every call is one. Who only read it on
     the Pro's row is not marked."""
     seen: bool = False
@@ -189,8 +185,6 @@ def understood(text):
                 imported=bool(last.get("imported")),
                 words="; ".join(clip(last[field], 300) for field in ("words", "reason") if last.get(field)),
                 recalled=recalled if is_option(recalled, options) else None,
-                final=first.get("final") is not False,
-                read=last["read"] if isinstance(last.get("read"), (int, float)) else 1.0,
                 # A copy may omit the mark.
                 seen=any(line.get("afterView") is True for line in history),
             ))

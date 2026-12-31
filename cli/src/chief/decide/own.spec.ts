@@ -9,20 +9,18 @@ const FENCE: Pick<Decision, 'kind' | 't' | 'question' | 'options' | 'facts' | 's
 }
 type Order = Array<{ role: string; content: string }>
 
-/** Its server: [says] how likely each letter is, by the option that stands there, and [judged] the same by the model that was judged. */
+/** Its server: [says] how likely each letter is, by the option that stands there. */
 type Says = (letters: Record<string, string>) => Record<string, number>
-let asked: Array<{ what: string; orders: Order[] }>, says: Says, judged: Says | undefined, alone: number | null | undefined
+let asked: Array<{ what: string; orders: Order[] }>, says: Says
 const letters = (order: Order): Record<string, string> => Object.fromEntries([...order[1]!.content.split('Options:\n')[1]!.matchAll(/^([A-Z])\. (.*)$/gmu)].map(([, letter, option]) => [letter!, option!]))
 const own: DecideAccess = async (what, body) => {
   const its = (body as { asked: Order[] }).asked
   asked.push({ what, orders: its })
   const rows = (by: Says): number[][] => its.map((order) => { const next = by(letters(order)); return Array.from({ length: 26 }, (_, n) => Math.log(next[String.fromCharCode(65 + n)] ?? 1e-6)) })
-  return { letters: rows(says), ...(judged && { judged: rows(judged) }), alone }
+  return { letters: rows(says) }
 }
-/** So sure of that one, and the rest shared by the others. */
-const likes = (one: string, sure: number): Says => (its) => Object.fromEntries(Object.entries(its).map(([letter, option]) => [letter, option === one ? sure : (1 - sure) / (Object.keys(its).length - 1)]))
 beforeEach(() => {
-  asked = []; alone = undefined; judged = undefined
+  asked = []
   // It likes white, wherever white stands.
   says = (its) => Object.fromEntries(Object.entries(its).map(([letter, option]) => [letter, option === 'White' ? 0.7 : 0.1]))
 })
@@ -51,7 +49,7 @@ describe('what it is asked', () => {
 })
 describe('what it picks', () => {
   it('is what it likes best over all orders, and how sure it is of that', async () => {
-    expect(await ownPick(FENCE, own)).toEqual({ pick: 1, sure: expect.closeTo(0.7, 5) })
+    expect(await ownPick(FENCE, own)).toEqual({ pick: 1, sure: expect.closeTo(0.7, 5), isOther: false })
   })
   it('is no letter that it likes for its place', async () => {
     says = (its) => Object.fromEntries(Object.keys(its).map((letter) => [letter, letter === 'A' ? 0.9 : 0.05]))
@@ -59,40 +57,18 @@ describe('what it picks', () => {
   })
   it('goes by the letters of its options alone', async () => {
     says = (its) => ({ ...Object.fromEntries(Object.entries(its).map(([letter, option]) => [letter, option === 'Green' ? 0.006 : 0.002])), Z: 0.5, E: 0.4 })
-    expect(await ownPick(FENCE, own)).toEqual({ pick: 2, sure: expect.closeTo(0.5, 5) })
+    expect(await ownPick(FENCE, own)).toEqual({ pick: 2, sure: expect.closeTo(0.5, 5), isOther: false })
   })
-  it('is never a way of their own: where that is the likeliest it is the best of the others, and not sure enough for anything', async () => {
+  it('is never a way of their own: where that is the likeliest it is the best of the others, and says so', async () => {
     says = (its) => Object.fromEntries(Object.entries(its).map(([letter, option]) => [letter, option === OWN_WAY ? 0.7 : option === 'White' ? 0.2 : 0.05]))
-    alone = 0.6
-    expect(await ownPick(FENCE, own)).toEqual({ pick: 1, sure: expect.closeTo(0.2, 5) })
+    expect(await ownPick(FENCE, own)).toEqual({ pick: 1, sure: expect.closeTo(0.2, 5), isOther: true })
+    // One option likelier than that is enough, whatever the others share.
+    says = (its) => Object.fromEntries(Object.entries(its).map(([letter, option]) => [letter, option === OWN_WAY ? 0.35 : option === 'White' ? 0.4 : 0.125]))
+    expect(await ownPick(FENCE, own)).toMatchObject({ pick: 1, isOther: false })
   })
 })
-describe('Chief may take it alone, as far as it goes', () => {
-  it.each([[0.69, true], [0.71, undefined], [null, undefined], [undefined, undefined]])('where the model that was judged is as sure as the bar, %j: %s', async (from, enough) => {
-    alone = from; judged = likes('White', 0.7)
-    expect((await ownPick(FENCE, own))!.enough).toBe(enough)
-  })
-  it('by how sure that one is, and not the one that picks', async () => {
-    alone = 0.8
-    says = likes('White', 0.95); judged = likes('White', 0.7)
-    expect(await ownPick(FENCE, own)).toEqual({ pick: 1, sure: expect.closeTo(0.95, 5) })
-    says = likes('White', 0.4); judged = likes('White', 0.9)
-    expect(await ownPick(FENCE, own)).toEqual({ pick: 1, sure: expect.closeTo(0.4, 5), enough: true })
-  })
-  it('only where both pick the same', async () => {
-    alone = 0.6
-    says = likes('White', 0.9); judged = likes('Green', 0.9)
-    expect(await ownPick(FENCE, own)).toEqual({ pick: 1, sure: expect.closeTo(0.9, 5) })
-    judged = likes(OWN_WAY, 0.9)
-    expect((await ownPick(FENCE, own))!.enough).toBeUndefined()
-  })
-  const some = Array.from({ length: 26 }, () => -1)
-  it.each<[string, unknown]>([
-    ['is not there', undefined], ['is null', null], ['has fewer orders', [some, some, some]], ['has fewer letters', [some, some, some, [-1, -2, -3]]], ['has a letter that is no number', [some, some, some, [-1, null, -2, -3]]], ['is no list', 'a page'],
-  ])('never where what that one said %s, and the pick stands', async (_what, said) => {
-    alone = 0.1
-    expect(await ownPick(FENCE, async (...rest) => ({ ...await own(...rest) as object, judged: said }))).toEqual({ pick: 1, sure: expect.closeTo(0.7, 5) })
-  })
+it('what an older server says of a bar is not read', async () => {
+  expect(await ownPick(FENCE, async (...rest) => ({ ...await own(...rest) as object, judged: [[0]], alone: 0.1 }))).toEqual({ pick: 1, sure: expect.closeTo(0.7, 5), isOther: false })
 })
 it('is asked one after the other, however many decisions come at once', async () => {
   let now = 0, most = 0
@@ -110,7 +86,7 @@ it('is asked one after the other, however many decisions come at once', async ()
 describe('there is none', () => {
   const some = Array.from({ length: 26 }, () => -1)
   it.each<[string, unknown]>([
-    ['nothing', null], ['no letters', { alone: 0.5 }], ['fewer orders than it was asked', { letters: [some, some, some] }], ['fewer letters than there are options and ours', { letters: [some, some, some, [-1, -2, -3]] }],
+    ['nothing', null], ['no letters', { way: 'sft' }], ['fewer orders than it was asked', { letters: [some, some, some] }], ['fewer letters than there are options and ours', { letters: [some, some, some, [-1, -2, -3]] }],
     ['a letter that is no number', { letters: [some, some, some, [-1, null, -2, -3]] }], ['a page of somebody\'s', '<html>'],
   ])('where it says %s', async (_what, said) => { expect(await ownPick(FENCE, async () => said)).toBeUndefined() })
   it('where it is not used, or nobody is there', async () => { expect(await ownPick(FENCE, async () => { throw new Error('HTTP_409') })).toBeUndefined() })

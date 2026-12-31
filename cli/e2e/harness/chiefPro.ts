@@ -91,7 +91,7 @@ export interface Heard {
   still: number
 }
 /** A row of DECISIONS. */
-export interface Row { id: string; topic: string; agent: string; /** When it opened, in seconds since 1970. */ since?: number; urgent?: boolean; /** What Chief would choose, in the option's own words. */ pick?: string }
+export interface Row { id: string; topic: string; agent: string; icon?: string; /** When it opened, in seconds since 1970. */ since?: number; urgent?: boolean; /** What Chief would choose, in the option's own words. */ pick?: string }
 /** How Chief goes about what waits, as it stands over DECISIONS; a tap goes to the next (devices/harness-pro/docs/decision-model.md). */
 export const MODES = ['advice', 'auto', 'ask'] as const
 export type Mode = (typeof MODES)[number]

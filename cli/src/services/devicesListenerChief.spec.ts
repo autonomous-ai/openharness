@@ -168,7 +168,7 @@ describe('Chief\'s messages', () => {
   it('the decisions are rows with an id a Pro takes, each handed on as its fields alone', () => {
     const { did, handlers } = acts()
     const row: ChiefRow = { id: 'd142-k3f', topic: 'Phone prices', agent: 'button edge' }
-    const longest = Array.from({ length: CHIEF_ROWS_MAX }, (_, i) => ({ id: `${i}`.padStart(24, 'd'), topic: '\u0001'.repeat(CHIEF_ROW_TEXT_MAX - 1) + 'x', agent: 'a'.repeat(CHIEF_ROW_TEXT_MAX), engine: 'e'.repeat(24), since: 2 ** 32 - 1, urgent: 'a'.repeat(CHIEF_ROW_TEXT_MAX),
+    const longest = Array.from({ length: CHIEF_ROWS_MAX }, (_, i) => ({ id: `${i}`.padStart(24, 'd'), topic: '\u0001'.repeat(CHIEF_ROW_TEXT_MAX - 1) + 'x', agent: 'a'.repeat(CHIEF_ROW_TEXT_MAX), icon: 'idea' as const, engine: 'e'.repeat(24), since: 2 ** 32 - 1, urgent: 'a'.repeat(CHIEF_ROW_TEXT_MAX),
       options: Array.from({ length: CHIEF_OPTIONS_MAX }, () => '\u0001'.repeat(CHIEF_OPTION_MAX - 1) + 'x'), pick: '\u0001'.repeat(CHIEF_OPTION_MAX - 1) + 'x' }))
     for (const rows of [[], [{ ...row, why: 'x' }, { ...row, engine: 'codex', since: 1_798_000_000, urgent: 'by 18:00', pick: 'Take them' }], longest]) expect(handle(handlers.chiefList, { type: 'chiefList', rows })).toBeUndefined()
     expect(did.list.mock.calls).toEqual([[[], undefined], [[row, { ...row, engine: 'codex', since: 1_798_000_000, urgent: 'by 18:00', pick: 'Take them' }], undefined], [longest, undefined]])
@@ -178,6 +178,18 @@ describe('Chief\'s messages', () => {
       [{ ...row, options: 'Yes' }], [{ ...row, options: [' '] }], [{ ...row, options: [7] }], [{ ...row, options: ['a'.repeat(CHIEF_OPTION_MAX + 1)] }],
       [{ ...row, options: Array.from({ length: CHIEF_OPTIONS_MAX + 1 }, () => 'x') }], [{ ...row, pick: ' ' }], [{ ...row, pick: 'a'.repeat(CHIEF_OPTION_MAX + 1) }]]) expect(handle(handlers.chiefList, { type: 'chiefList', rows: bad })).toBe(REFUSED)
     expect(did.list).toHaveBeenCalledTimes(3)
+  })
+
+  it('a row goes on with its icon, and one that names no icon there is keeps its place, without it', () => {
+    const { did, handlers } = acts(), row = { id: 'd1', topic: 'Old photos', agent: 'desk plants' }
+    for (const icon of ['idea', 'ship', 'care']) {
+      expect(handle(handlers.chiefList, { type: 'chiefList', rows: [{ ...row, icon }] })).toBeUndefined()
+      expect(did.list).toHaveBeenLastCalledWith([{ ...row, icon }], undefined)
+    }
+    for (const icon of ['', 'moon', 'IDEA', 7, null, {}, ['idea'], 'constructor']) {
+      expect(handle(handlers.chiefList, { type: 'chiefList', rows: [{ ...row, icon }] })).toBeUndefined()
+      expect(did.list, String(icon)).toHaveBeenLastCalledWith([row], undefined)
+    }
   })
 
   // It comes from an agent's frame, maybe of a newer computer, and only picks a picture.

@@ -13,7 +13,7 @@ begins with Advice; who has come to trust it goes to Auto.
 | | What waits for them | What they hear | A bare "yes" |
 |---|---|---|---|
 | **Advice** | every decision | the question, and what Chief would do: "Site is ready. Open it now, or on Monday? I'd say Monday." | takes the advice |
-| **Auto** | only what Chief is not sure of, or may not decide | that one, as in Advice | takes the advice |
+| **Auto** | what is no small thing, and what Chief would not do as its agent proposes | that one, as in Advice | takes the advice |
 | **Ask** | every decision | the question alone | as the question says |
 
 - One mode for the person, on every computer and Pro of theirs, from the moment it is changed. By voice as well: "go to auto", "just ask me", "give me
@@ -36,15 +36,30 @@ begins with Advice; who has come to trust it goes to Auto.
 All of these, else it is brought as in Advice. Code holds them, right before the words go:
 
 1. The mode is Auto now, the decision is open, nobody has answered, and its agent still waits for it.
-2. Their own model picked, at least as sure as the bar of the night that made it (`enough: true` on the decision, set by `brain/better.ts` as the pick
-   is made): from there up nine in ten hold, on decisions it had never seen.
-3. Its pick is what the agent itself proposes. Chief says yes for them where they would; where it thinks they would not, it asks.
+2. Its agent proposes one of the options, and Chief's pick is that one, whoever picked: their own model where there is one, else recalling, else the look. Chief says
+   yes for them where they would; where it thinks they would not, it asks. Nothing goes before the last of these has picked: recalling is there first, and their own
+   model may take another up to five seconds later (`isPicking` in `brain/better.ts`).
+3. Whoever picked does not find it likelier that they want none of the options (`other: true` on the decision).
 4. It is a small thing that can be made the other way tomorrow (`decide/final.ts`). Not by its kind (`FINAL_KINDS`), nor by a plain word for deleting, paying,
    sending, publishing or letting in, in the question or in any option. And the model says one word on top, "free" or "ask": it holds back what no list of words
    knows ("Say yes to the landlord?") and what only the person can answer or do ("Clap once now?"). Many questions name nothing themselves ("Go on?", "Which
    way?"): the model has all that the agent wrote, as one step of thirty may be the grave one, and the plain words count there too. A message too long to be kept
    whole is the person's. No question on an agent's screen either, which may be a permission prompt. Measured on 60 new questions of that kind: none is taken (`brain/testing/smallScore.ts`).
+   And what would be read back to them at a yes of their own (`brain/effect.ts`: it cannot be taken back, something protects less after it, or its agent cannot see what it asks) is theirs, too,
+   as is one of which nobody can say that in time.
 5. Not more than three in a row to one agent with no word of the person's own to it in between: then it is brought to them.
+
+How sure the pick is counts for nothing. Of 1,607 calls of one person that their model had not seen
+([training/README.md](../training/README.md#what-auto-takes)):
+
+| Auto takes | of all | just what they said | first wanted to see or change a part | they minded |
+|---|---|---|---|---|
+| what it is as sure of as nine in ten | 1 in 100 | 0.84 | 0.11 | 0.05 |
+| what it is as sure of as three in four | 12 in 100 | 0.75 | 0.05 | 0.18 |
+| every small one that its agent proposes, unless the pick is something else | 26 in 100 | 0.63 | 0.12 | 0.19 |
+
+A bar does not find the ones they mind, it only makes everything fewer: with one of nine in ten nobody would notice that Auto is on. So it goes on with what is small,
+which can be made the other way tomorrow, and stops at what is not.
 
 Never while they talk with Chief, and only by the computer that thinks (`decide/auto.ts`). In the seconds that one is weighed it waits for nobody, so the
 light does not go on for what Chief takes. One whose agent does not take it is theirs, and is not sent again by itself.
@@ -102,23 +117,12 @@ what they answer each day  --------------------------------------> guessed befor
    option alone, as no pick can be right about the others: used where it had more of them right than
    recalling, and than what needs no model. The one that is used is then trained on all of them, as what it knows goes stale: of one person's clearest
    calls it had 90 in 100 right in the week after it learned, 86 in the next, 83 after that.
-5. **The bar for Auto** is found on the calls that judged it, among those Auto could ever take (its pick is the agent's own, nothing in it is final) and
-   whose reading is sure: from the surest down, as far as nine in ten holds by the lower end of where the true share lies (nine times in ten it is no less).
-   All of 15 right is the least that says so. Else there is none, and Auto takes nothing: somebody new gets it later, and then it holds. With all that Auto
-   leaves to the person it takes 1 in 100 of one person's calls, 84 in 100 of these just what they said and 5 in 100 against what they wanted; in one of two periods
-   there was no bar at all ([training/README.md](../training/README.md#what-auto-takes)). Those count here that they decided in a way of their own, and a pick there is a wrong one: that is what
-   the bar is for. `"own": 41` in `runs.jsonl` is how many of those that judged it were such. Of the tenth of
-   all calls it was surest of, 0.91 and 0.88 were right in two periods, and 0.76 and 0.84 with a model that knew of options alone.
-   How sure a model is of the same question differs from one training to the next, so the bar holds for the one that was judged, and not for the one that is trained
-   on all of them afterwards: another model took from 0 to 75 in 100 by it, 83 in 100 of them right, and its own 21, 88 right, before what cannot be undone was
-   left out. So both are kept: the one trained on
-   all picks, and Chief may decide alone only where the judged one picks the same and is as sure as the bar.
-6. **What they decided after they heard Chief's pick** (`afterView`) is learned from, and judges nobody: neither which way is used nor the bar for Auto. In Advice, where everybody begins,
+5. **What they decided after they heard Chief's pick** (`afterView`) is learned from, and judges nobody. In Advice, where everybody begins,
    that is nearly every decision, so without these their model would stop learning the day they get it, and who heard the pick and chose otherwise says most of
    all. But they mostly go along with it, and a model that was judged by these would be right by its own word. Each night says how it did with them as well,
    `"seen": {"of": 120, "right": 101}` in `runs.jsonl`: how far above `right` of the others that is shows how far a pick sways them. Who only read the pick on the Pro's row is not marked, so these stand among the others. The one number that is to rise stands beside it, `"against": {"of": 154, "right": 39}`: of the calls where they
    chose otherwise than the agent proposed, how many it saw coming. Whoever only goes along has none of these.
-7. **Use** (`decide/own.ts`). Asked for each decision as it opens, before they answer, so each one is also its test.
+6. **Use** (`decide/own.ts`). Asked for each decision as it opens, before they answer, so each one is also its test.
 
 ## The pick
 
@@ -126,10 +130,10 @@ Each decision has one (`pick`), written down before the person answers, so that 
 
 Behind the options stands one more in all that a model is shown, always the last, and it turns through the orders with the others: "None of these: something of their
 own". It is in no decision, is never picked and never shown to the person. How sure the pick is, is its share of all of them: where they will most likely go a way of
-their own nothing reaches the bar, and Auto brings it to them. What is picked among the options is right in 397 of 507 and 403 of 500. A question has 25 options at most.
+their own, Auto brings it to them (`other`). What is picked among the options is right in 397 of 507 and 403 of 500. A question has 25 options at most.
 
 - **Their own model** (`decide/own.ts`) is asked in the words it was trained on, for one letter, once for each order of the options and all at once; the
-  likeliest option by the mean of the logs is the pick. How sure it is for Auto is said by the one that was judged, asked in the same request. It has five seconds, and nobody waits for it. On 678 calls of one person that nothing had been chosen by it had 543
+  likeliest option by the mean of the logs is the pick. It has five seconds, and nobody waits for it. On 678 calls of one person that nothing had been chosen by it had 543
   right, and recalling 521 (44 to 22, p 0.009).
 - **Recalling** (`decide/recall.ts`), from the first day, and wherever their own model is not there, not trained yet or slow: Chief's own model, asked the
   same with the 16 past calls most like it beside the question, of the same kind first and then by the words they share, each with what they chose and
@@ -153,9 +157,9 @@ whose model it is comes from the sign-in alone.
 
 | | |
 |---|---|
-| `GET /api/chief/decide/state` | `{"ready":true,"learning":false,"at":"…","calls":1000,"knew":1040,"newest":"…","right":331,"of":400,"recalled":318,"alone":{"sure":0.66,"share":0.44,"right":0.91}}`, with `"failed":true` where the last night learned nothing: it is tried again the next night, not before. `at` when it last learned, from how many `calls`, the `newest` of them made then, and how many Chief `knew` as it sent them: some are set aside there, such as an answer that was given again, so half as many more is held against that number. A GPU server that does not say it is older, and then what Chief itself last sent counts, where that is more; `alone` is the bar for Auto, null where there is none. While it learns, `since` when that came there. Of somebody without a model: `ready` and `learning` false, and no GPU server is asked. |
-| `PUT /api/chief/decide/calls` | `{"zone":"Europe/Paris","knew":1040,"calls":[…]}`: every line of their decisions, whole each time, 64 MB at most and 8 MB packed, some 25,000 decisions; above it the newest go. 100,000 lines at most, as one that was reworded has several. Only the fields that `training/dataset.py` names, and `final` where something in it cannot be taken back. 202 with the state, and it learns; the same again changes nothing. 400 no calls or no such zone, 507 no room for one more person. |
-| `POST /api/chief/decide/pick` | `{"asked":[[{"role":"user","content":"…"}],…]}`, a question once for each order of its options: `{"letters":[[26 numbers],…],"judged":[[26 numbers],…],"alone":0.66}`, for each order how likely each letter is, as logs, by the model in use and by the one that was judged, and the bar's `sure`; without a bar `{"letters":…,"alone":null}`. 26 orders at most, 12,000 letters in one and 60,000 in all. One question at a time for each person: 503 for a second. 409 where no model of theirs is in use. |
+| `GET /api/chief/decide/state` | `{"ready":true,"learning":false,"at":"…","calls":1000,"knew":1040,"newest":"…","right":331,"of":400,"recalled":318}`, with `"failed":true` where the last night learned nothing: it is tried again the next night, not before. `at` when it last learned, from how many `calls`, the `newest` of them made then, and how many Chief `knew` as it sent them: some are set aside there, such as an answer that was given again, so half as many more is held against that number. A GPU server that does not say it is older, and then what Chief itself last sent counts, where that is more. While it learns, `since` when that came there. Of somebody without a model: `ready` and `learning` false, and no GPU server is asked. |
+| `PUT /api/chief/decide/calls` | `{"zone":"Europe/Paris","knew":1040,"calls":[…]}`: every line of their decisions, whole each time, 64 MB at most and 8 MB packed, some 25,000 decisions; above it the newest go. 100,000 lines at most, as one that was reworded has several. Only the fields that `training/dataset.py` names. 202 with the state, and it learns; the same again changes nothing. 400 no calls or no such zone, 507 no room for one more person. |
+| `POST /api/chief/decide/pick` | `{"asked":[[{"role":"user","content":"…"}],…]}`, a question once for each order of its options: `{"letters":[[26 numbers],…]}`, for each order how likely each letter is, as logs. 26 orders at most, 12,000 letters in one and 60,000 in all. One question at a time for each person: 503 for a second. 409 where no model of theirs is in use. |
 | `DELETE /api/chief/decide/forget` | nothing. 200 once every GPU server of the list has forgotten them or is owed it: one that is away, or does not say that it is done, is told as it next asks for work, for thirty days. 503 where that could not be kept either: Chief asks again until it is done. |
 
 Where their GPU server is away it is 503, and the pick by past calls stands. An account may ask 600, 12, 300 and 12 times an hour, and have 4, 1, 2 and 1 on
@@ -181,7 +185,7 @@ of 24 GB or one of 48:
 Each card that learns has twenty hours a day for nights, and each person counts with the minutes of their last one, half an hour at least and two hours at most: room
 for 40 people on a card, and for fewer as their nights grow longer. One more card, or one more server, is all there is to do for more people. `chief_decide_room` falls to 0 on every server before anybody is refused.
 
-Their decisions are gone from there as the learning ends; what stays is the adapter, the one that was judged beside it, and numbers. Chief keeps nothing of its own about it: what the server
+Their decisions are gone from there as the learning ends; what stays is the adapter, and numbers. Chief keeps nothing of its own about it: what the server
 says is where it stands. So it also sees whether what was learned is from before they had everything forgotten ([chief.md](chief.md#forgetting)), and has it
 forgotten there first. Where a person set Think to a model of their own ([chief.md](chief.md#your-own-model)), nothing of theirs goes to a GPU server of
 ours: they have the pick by past calls, made by their own model.
@@ -212,7 +216,7 @@ ours: they have the pick by past calls, made by their own model.
 | in the backend's database, `User.decideServer`: the name of the GPU server that has their model | as it takes their first calls | 10 bytes | with the account; replaced where that server is gone |
 | in the backend's Redis, `chief-decide:owed:<server>`: whom that GPU server has still to forget, by the digest of their account | as somebody is forgotten while it is away | 32 bytes each | as it next asks for work; after 30 days, when it has forgotten them by itself |
 | in the backend's Redis: when each GPU server was last heard of and its room; the words that a signature used; which piece of work was taken | each time it asks for work, every 25 s | 60 bytes | after a day; after two minutes; after one |
-| on their GPU server, `people/<digest of their account>/`: the calls while it learns; the adapter, `runs.jsonl` | each night, and by day with half as many more | 5 MB, 64 at most; 160 MB, and as much for the one that was judged | the calls as the learning ends, or as the server next starts; an older adapter with the next; all of it as they have Chief forget, with the account, or after 30 days in which their Chief asked nothing; where no model came of it, 14 days after anything in their folder last changed |
+| on their GPU server, `people/<digest of their account>/`: the calls while it learns; the adapter, `runs.jsonl` | each night, and by day with half as many more | 5 MB, 64 at most; 160 MB | the calls as the learning ends, or as the server next starts; an older adapter with the next; all of it as they have Chief forget, with the account, or after 30 days in which their Chief asked nothing; where no model came of it, 14 days after anything in their folder last changed |
 
 What passes the Harness server, the calls and the questions, is in its memory and in Redis' as it passes, and in no log, measure or record.
 

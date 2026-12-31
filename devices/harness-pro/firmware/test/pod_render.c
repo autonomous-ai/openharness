@@ -156,8 +156,8 @@ static void decisions(const char *screen)
         snprintf(d->id, sizeof d->id, "d%d", i);
         snprintf(d->topic, sizeof d->topic, "%s", vi ? VIET[i % 5].topic : big ? LONG[i % 5].topic : ROWS[i % 20].topic);
         snprintf(d->agent, sizeof d->agent, "%s", vi ? VIET[i % 5].agent : big ? LONG[i % 5].agent : ROWS[i % 20].agent);
-        static const char *const ENGINES[] = {"claude", "codex", "claude", "cursor", "opencode", "", "grok", "muse", "copilot", "kilo", "amp", "devin", "pi", "agy", "hermes", "commandcode"};
-        if (has(screen, ":pick")) snprintf(d->engine, sizeof d->engine, "%s", ENGINES[i % 16]);
+        static const dec_icon_t ICONS[] = {DEC_ICON_SHIP, DEC_ICON_ASK, DEC_ICON_IDEA, DEC_ICON_CARE};
+        d->icon = ICONS[i % 4];
         d->urgent = i == 0 && n > 1 && !has(screen, ":calm");
         static const char *const PICKS[] = {"Open it now", "The new one", "The same price as in the US, tax on top", "", "On Monday"},
           *const VPICKS[] = {"M\u1edf ngay b\u00e2y gi\u1edd", "Gi\u1eef nguy\u00ean gi\u00e1 nh\u01b0 \u1edf M\u1ef9, c\u1ed9ng th\u00eam thu\u1ebf", "K\u00fd", "", "\u0110\u1ec3 th\u1ee9 Hai"};
@@ -282,7 +282,7 @@ static void write_spec(const char *path, const char *screen)
         case 1: kind = "text"; break; case 2: kind = "rect"; break; case 3: kind = "image"; break;
         case 4: kind = "rect-aa"; break; case 5: kind = "rect-aa-stroke"; break;
         case 16: kind = "pet-cell"; break; case 17: kind = "arc"; break; case 18: kind = "gradient"; break; case 19: kind = "triangle"; break;
-        case 21: kind = "fade"; break;
+        case 21: kind = "fade"; break; case 22: kind = "own"; break;
         }
         fprintf(f, "%s{\"i\":%d,\"kind\":\"%s\",\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d", i ? "," : "", i, kind, b.x, b.y, b.w, b.h);
         if (r->pro_kind == 1) {

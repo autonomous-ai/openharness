@@ -70,6 +70,8 @@ export interface ChiefSendDeps {
 }
 
 const no = (reason: string): Became => ({ ok: false, reason })
+/** How a computer answers whose Harness knows nothing of what Chief asks it. */
+export const knowsNothing = (code: unknown): boolean => code === 'BAD_REQUEST' || code === 'UNSUPPORTED' || code === 'NOT_ALLOWED'
 /** Nobody said in time what came of it. An order went as a prompt, or not at all; an answer may stand on a screen, and is not looked for among
  *  the prompts: not found there it was called lost, and went once more. */
 const lateOf = ({ about }: Send): Became => ({ ok: false, reason: REASONS.unknown, unknown: true, ...(!about && { follow: 'unknown' as const }) })
@@ -137,7 +139,7 @@ export function createChiefSend(deps: ChiefSendDeps): (words: ChiefWords, waited
       }
       if (code === NOT_LINKED) return no(`${name} is not linked to this computer.`)
       // It has no way to take a send, as its Harness knows nothing of Chief, or takes no notice from here; a dial's words it takes all the same.
-      if (code === 'BAD_REQUEST' || code === 'UNSUPPORTED' || code === 'NOT_ALLOWED') return 'plain'
+      if (knowsNothing(code)) return 'plain'
       // It starts.
       if (code !== 'NOT_READY' || until - Date.now() <= AGAIN_MS) return { ...no(`${name} cannot be reached now.`), isAway: true }
       await pause(AGAIN_MS)

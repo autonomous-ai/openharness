@@ -79,3 +79,42 @@ export const WHOM_CASES: WhomCase[] = [
     chiefs: ['Harbor thử lần thứ ba rồi, cửa vẫn chưa mở được.', 'Từ trưa tới giờ không có gì mới.', 'Hoá đơn gửi lúc chín giờ, chưa ai trả lời.', 'Cái đó của Kettle, nó muốn xoá thư mục cũ.', 'Máy kia đang ngủ nên không thấy được ở đó chạy gì.', 'Site đang chờ. Nó hỏi tên mới được chưa.'],
   },
 ]
+
+/** What the agents of [NAMED_CASES] are called: words of every day, that people beside the Pro say to each other as well. */
+export const NAMED_AGENTS = ['Attic', 'Kettle', 'Garden', 'Curtain', 'Bếp', 'Vườn', 'Vali']
+/** Two people talked beside a Pro of a thing that one of its agents is called after, and Chief answered into it (2026-12-31). */
+export const NAMED_CASES: WhomCase[] = [
+  {
+    heard: 'what is new', said: 'Attic has the list ready. Sort it by year?', ago: 7,
+    theirs: ['tell Attic to sort it by name', 'is Kettle done yet', 'Attic can go ahead', 'Garden should wait for Attic', 'what does Curtain want', 'ask Kettle how long it takes', 'stop Garden for now', 'no, Attic, by name'],
+    others: [
+      'we carried the old chairs up to the attic', 'the attic is too hot in summer', 'is the kettle still on', 'put the kettle on, will you', 'she planted beans in the garden', 'the garden needs water every evening',
+      'the curtain got stuck right after the second song', 'who pulls the curtain when the king comes in',
+    ],
+    chiefs: [],
+  },
+  {
+    heard: 'how is Garden', said: 'Garden finished an hour ago.', ago: 12,
+    theirs: ['and Curtain', 'then Garden can start on the next one', 'did Kettle say why', 'tell Curtain to use the red one', 'good, and what about Attic', 'let Kettle do that instead', 'which one is Curtain on'],
+    others: [
+      'there is a mouse in the attic again', 'you descale a kettle with vinegar', 'my mother sat in the garden until it got dark', 'the kids painted the curtain themselves', 'we take the small kettle on the trip', 'he sleeps in the attic when his aunt visits', 'mind the curtain, it is still wet',
+    ],
+    chiefs: [],
+  },
+  {
+    heard: 'có gì mới không', said: 'Bếp làm xong danh sách rồi. Xếp theo ngày nhé?', ago: 7,
+    theirs: ['bảo Bếp xếp theo tên đi', 'Vali xong chưa', 'Vườn đang làm gì đó', 'cho Bếp làm luôn', 'nhắn Vườn chờ Bếp nhé', 'hỏi Vali khi nào xong', 'dừng Vườn lại đã', 'còn Bếp thì sao'],
+    others: [
+      'trong bếp còn nồi canh đó', 'ai lau bếp hôm qua vậy', 'ngoài vườn muỗi quá trời', 'bà ngoại trồng rau trong vườn', 'cái vali này nặng dữ', 'vali để trên nóc tủ á', 'mua cái bếp mới chưa', 'tưới vườn xong thì vô ăn cơm',
+    ],
+    chiefs: [],
+  },
+  {
+    heard: 'Vườn sao rồi', said: 'Vườn xong từ một tiếng trước.', ago: 12,
+    theirs: ['vậy cho Vườn làm cái tiếp theo', 'Bếp có nói gì không', 'bảo Vali dùng bản ngắn', 'còn Vali', 'để Bếp lo cái đó', 'Vườn làm nhanh vậy', 'kêu Vali làm lại đi'],
+    others: [
+      'con mèo trốn trong bếp', 'vali của em bị gãy bánh xe rồi', 'mấy đứa nhỏ diễn kịch ngoài vườn', 'đi Đà Lạt nhớ mang vali nhỏ thôi', 'bếp nhà chị hướng nào', 'sáng nay vườn đầy lá luôn', 'xếp đồ vô vali chưa con',
+    ],
+    chiefs: [],
+  },
+]
