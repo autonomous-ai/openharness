@@ -6,12 +6,16 @@
  * A row the host could not identify (a process it may not open, or a pid reused during the scan) comes with an
  * empty `startMarker` and is dropped: nothing may be matched, validated or signalled on a pid alone. As `ps`'s
  * read, a failed read is `null`, never `[]`: "we could not look" is not "nothing is running".
+ *
+ * A row's `parentPid` names its parent, or nobody (0). Windows never re-parents a process and gives a dead one's pid out
+ * again, so the pid alone can name a program that started later, which is no parent of it.
  */
 import { execFile } from 'node:child_process'
 import type { PtyHostClient } from '../ptyHost/client.js'
 import { ptyHostBinary } from '../ptyHost/launch.js'
 import { exitZeroOutput, patientExec, type ExecDone, type PatientExecOptions } from '../patientExec.js'
 import type { ProcessRow } from '../processTable.js'
+import { startMarkerMs } from '../processProof.js'
 
 /** As long as `ps` is given (processTable.ts). */
 export const WINDOWS_PS_TIMEOUT_MS = 3_000
@@ -59,7 +63,17 @@ export function windowsProcessTable(value: unknown): ProcessRow[] | null {
     if (row) rows.push(row)
   }
   // The scan lists the host itself at the least: an empty table is a read that failed.
-  return rows.length ? rows : null
+  return rows.length ? withKnownParents(rows) : null
+}
+
+/** [rows], each with the parent that is known to have started no later than it did, or with none. */
+function withKnownParents(rows: ProcessRow[]): ProcessRow[] {
+  const started = new Map(rows.map((row) => [row.pid, startMarkerMs(row.startMarker)]))
+  for (const row of rows) {
+    const own = started.get(row.pid) ?? null, parent = started.get(row.parentPid) ?? null
+    if (own === null || parent === null || parent > own) row.parentPid = 0
+  }
+  return rows
 }
 
 function readWithBinary(options: WindowsProcessRowsOptions): Promise<ProcessRow[] | null> {
