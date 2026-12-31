@@ -189,6 +189,7 @@ bool audio_speech_ready(void) { return chief_host_speaker; }
 bool audio_supply(unsigned *mv, unsigned *volume, bool *took_power) { (void)mv; (void)volume; (void)took_power; return false; }
 bool audio_speaking(void) { return chief_host_speaks; }
 bool audio_played(void) { return chief_host_played; }
+bool audio_unheard(void) { return false; }
 bool audio_speech_waits(void) { return false; }
 unsigned audio_speech_level(void) { return 0; }
 void audio_silence(void) {}
