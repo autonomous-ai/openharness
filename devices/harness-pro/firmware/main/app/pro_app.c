@@ -106,7 +106,7 @@ static int s_fxn;
 // One voice begins at a time. Under the lock: `on`, one is asked for and waits until the voice before it has let go;
 // s_beginning, a pro_voice_begin is in flight. Until both are over no voice is no voice yet, not none: the tick's R11 leaves
 // the recording alone.
-static struct { bool on; uint32_t since; char agent[ID_MAX], to[ID_MAX]; } s_want;   // to: whose line of Live the words to Chief's Harness are on
+static struct { bool on; uint32_t since; char agent[ID_MAX], to[ID_MAX]; } s_want;   // to: the agent whose key of Live the note is on
 static bool s_beginning;
 static bool begin_pending(void) { return s_want.on || s_beginning; }
 // Under the lock: the end of a voice is queued and pro_voice_end has not returned. The voice still reads as recording.
@@ -319,7 +319,7 @@ enum { CLIP_NONE, CLIP_COMING, CLIP_READY, CLIP_PLAYING, CLIP_ENDED, CLIP_OVER }
 #define CLIP_START_BYTES 16000
 #define CLIP_LEAST_BYTES 8000
 #define CLIP_SLOW_MS 100u
-#define CLIP_COMES_MS 5000u    // a line whose time is up waits so long for more of a clip that has not begun
+#define CLIP_COMES_MS 5000u    // a green key that they pressed waits so long for more of a clip that has not begun
 static EXT_RAM_BSS_ATTR int16_t s_clip_pcm[16 * AUDIO_SAMPLE_RATE];
 static struct { uint32_t id, held, total, came_ms; char about[DEC_ID_MAX], to[ID_MAX]; bool ends, cut, ok; } s_clip;
 static atomic_int s_clip_at;
@@ -369,7 +369,7 @@ static void clip_drop(void)
     audio_silence();
     const int at = atomic_load(&s_clip_at);
     if (at == CLIP_ENDED || at == CLIP_OVER) return;   // it was heard
-    if (at == CLIP_COMING || (at == CLIP_READY && s_clip.to[0])) atomic_store(&s_clip_at, CLIP_NONE);   // of an agent on its line nothing was heard: it is no cut
+    if (at == CLIP_COMING || (at == CLIP_READY && s_clip.to[0])) atomic_store(&s_clip_at, CLIP_NONE);   // of an agent's nothing was heard: it is no cut
     s_clip.cut = true;
 }
 
@@ -1647,12 +1647,10 @@ void pro_app_host_wake(void)
     atomic_store(&s_locked, false);
     s_lock_waits = false;
     if (s_pod.waiting_for_host) change();   // a touch may have already lit the glass
-    if (!pro_app_asleep()) {
-        pro_app_unlock();
-        return;
-    }
-    pro_app_wake(PRO_WAKE_UNLOCK);
+    const bool wakes = pro_app_asleep();
     pro_app_unlock();
+    if (!wakes) return;
+    pro_app_wake(PRO_WAKE_UNLOCK);
     ESP_LOGI(TAG, "glass: unlock wake");
 }
 
@@ -1666,25 +1664,23 @@ static bool s_button_woke;   // under the lock: the press in progress woke the s
 void pro_app_button_press(void)
 {
     pro_app_lock();
-    s_button_woke = pro_app_asleep();
-    if (s_button_woke) {
-        pro_app_wake(PRO_WAKE_BUTTON);
-    } else {
+    const bool wakes = s_button_woke = pro_app_asleep();
+    if (!wakes) {
         pro_app_bump_activity();
+        if (!pod_ui_updating(&s_pod)) pod_ui_back(&s_pod, ms());   // the update screen ignores it, as touches
     }
-    if (!s_button_woke && !pod_ui_updating(&s_pod)) pod_ui_back(&s_pod, ms());   // the update screen ignores it, as touches
     settle();
     leave();
+    if (wakes) pro_app_wake(PRO_WAKE_BUTTON);   // it tells the computer: with no lock held
 }
 
 void pro_app_button_hold(void)
 {
     pro_app_lock();
-    if (!s_button_woke) {
-        if (pro_app_asleep()) pro_app_wake(PRO_WAKE_BUTTON);
-        else (void)sleep_locked(PRO_SLEEP_BUTTON);
-    }
+    const bool wakes = !s_button_woke && pro_app_asleep();
+    if (!s_button_woke && !wakes) (void)sleep_locked(PRO_SLEEP_BUTTON);
     leave();
+    if (wakes) pro_app_wake(PRO_WAKE_BUTTON);
 }
 
 // ---- the render task's steps ----------------------------------------------------------------------------

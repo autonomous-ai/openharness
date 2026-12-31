@@ -50,12 +50,15 @@ under the glass. A key is a figure and a name, and nothing else (approved on 202
   The line of apps does the same, and rests anywhere.
 - **The plate lies over the keys.** As they move they go in under its edges, above and below, which throw a soft shadow on them; at rest there is none. The light of a green key that is out of
   sight comes out under the edge on its side, in its column, and calls with the others.
-- **The key whose line is open** is up and black, with no name and no figure, for as long as the line is open. While they talk its agent's own pet listens there, and while the agent
-  speaks there is the ring in its middle, which moves with that voice, and with theirs where the engine has no pet (Claude, Codex, Muse and Fo have one). Nobody thinks there. Neither the
-  pet nor the ring nor its glow reaches the key's edge. As they hang up with something said, by a second press or on another key, the pet sends their words: once, to its end (`ph_live_pet`).
-  Then figure and name are back; nothing says "Sent". Where they said nothing, or the words did not arrive, nothing is sent and the key is as it was at once (2026-12-31).
-- **A green key that they pressed** blinks no more and stays lit until its voice begins. Then its green goes, and only then its ring comes: never is there both. With no voice within 10 s
-  it is at rest, and green again where it still has something.
+- **The key that records** is up and black, with no name and no figure. Its agent's own pet listens there (Claude, Codex, Muse and Fo have one), and where the engine has none there is the
+  ring, which moves with their voice. As the note goes with something said, by a press, another key, a swipe or its time, the pet sends their words: once, to its end (`ph_live_pet`). Then
+  figure and name are back; nothing says "Sent". Of a note in which nothing was said, or that was thrown away, nothing is sent, and the key is as it was at once. Where its agent
+  answers before the pet is through, the key is green, with its figure, right then.
+- **The key that plays** has the ring in its middle, with no name and no figure, and it moves with the agent's voice. Neither the pet nor the ring nor its glow reaches the key's edge.
+- **A green key that they pressed** blinks no more and stays lit until its clip begins. Then its green goes, and only then its ring comes: never is there both. With no clip within 10 s
+  it is at rest, and green where it still has something.
+- **Keys that take other places** glide there, each straight and all at once: those that come up over those that go down, in their own shape, and under the edges of the plate. A finger
+  presses none meanwhile. Where more than twenty would be in sight at once they stand at their new places in one picture.
 - **Nothing on a key changes with the length of its name.** It has one row, or two, and ends without dots.
 - An agent whose computer is away has no key. While the Pro itself has no computer all of them are dim and still, and the line above them is as dim.
 - **At the top** stand All and then a word for each app they have agents in: Tim, and behind him the others in the order in which they got their first agent. A tap there shows the
@@ -79,6 +82,7 @@ under the glass. A key is a figure and a name, and nothing else (approved on 202
 | A stroke, once the finger has left | to the next row 200 to 350; farther with the finger's speed, 3,000 px a second at the most, slowed evenly by 5,000 in each: six rows in 860. From 250 px a second it goes on to the next row and never back |
 | The shadow of an edge | 14 px deep, two thirds of the light gone at the edge; whole once a key has gone 24 px under it |
 | The light under an edge | 16 px deep, as wide as a key; it goes as the first 60 px of the key itself come into sight |
+| To another place | 300, eased, whichever the way |
 | The call, every 2000 | two pulses 440 apart: up in 80, full until 200, down until 440; the lamp between .16 and 1 |
 | The ring comes, goes | 200, eased. Figure and name go in 140, and come back in the last 160 of it |
 | A figure that hardly moves at work | nods by -4 to +3 px, eight steps of 66 |
