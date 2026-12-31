@@ -1039,6 +1039,7 @@ lib/windows/gitBashTimeout.real.spec.ts
 lib/windows/guestEngine.spec.ts
 lib/windows/guestHostBackend.spec.ts
 lib/windows/guestRequests.spec.ts
+lib/windows/guestSetupClient.spec.ts
 lib/windows/hermesLaunch.spec.ts
 lib/windows/hookEnd.windows.real.spec.ts
 lib/windows/hookFiles.real.spec.ts

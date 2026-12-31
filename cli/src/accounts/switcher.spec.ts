@@ -5260,7 +5260,7 @@ describe("a person's Now always moves the agent", () => {
         await pressNow()
         let over = false
         void ended.then(() => { over = true })
-        for (let i = 0; !over && i < 200; i++) { await until(() => over || watching > 0 || vi.getTimerCount() > 0); await vi.advanceTimersByTimeAsync(SECOND) }
+        for (let i = 0; !over && i < 200; i++) { await until(() => over || watching > 0); await vi.advanceTimersByTimeAsync(SECOND) }
         expect(await ended).toBe('went_back')
         expect([cuts.length, restarts.length, unsent()]).toEqual([1, 0, ['messageLost']])
         expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'went_back' })
