@@ -1901,7 +1901,7 @@ describe('the devices\' own listener (services/devicesListener.ts)', () => {
     start({ listen: listener.listen })
     expect(listener.listen).toHaveBeenCalledTimes(1)
     const [{ handlers, log }] = listener.given
-    expect(Object.keys(handlers)).toEqual(['front', 'attach', 'tab', 'thread', 'tabs', 'wrote', 'dial', 'orcaFront', 'notify', 'noticeList', 'noticeDone', 'notice', 'nudge', 'limits', 'quota', 'unlock', 'lock', 'chief', 'chiefList', 'chiefSay', 'chiefMakes', 'chiefThrough', 'chiefEnd', 'chiefKeys', 'chiefNews', 'chiefVolume', 'chiefSend', 'chiefWrote', 'chiefModel', 'chiefTake', 'chiefPast', 'chiefDrop', 'chiefForget', 'chiefOwnModel', 'eyeAsk', 'eyeShow', 'vscode', 'vscode-state'])
+    expect(Object.keys(handlers)).toEqual(['front', 'attach', 'tab', 'thread', 'tabs', 'wrote', 'dial', 'orcaFront', 'notify', 'noticeList', 'noticeDone', 'notice', 'nudge', 'limits', 'quota', 'unlock', 'lock', 'chief', 'chiefList', 'chiefSay', 'chiefMakes', 'chiefThrough', 'chiefEnd', 'chiefKeys', 'chiefNews', 'chiefVolume', 'chiefSend', 'chiefWords', 'chiefReadsApps', 'chiefWrote', 'chiefModel', 'chiefTake', 'chiefPast', 'chiefDrop', 'chiefForget', 'chiefOwnModel', 'eyeAsk', 'eyeShow', 'vscode', 'vscode-state'])
     // The eye module's own (cable/eye/eye.ts): one stream more than its line holds, so the module refuses the 6th itself.
     expect(handlers.eyeAsk).toMatchObject({ maxBytes: 1024, perSecond: 2, keyed: { limit: EYE_ASK_STREAMS } })
     expect(EYE_ASK_STREAMS).toBe(6)
@@ -39428,6 +39428,23 @@ describe('the agents outside Harness, written down while Chief listens (cable/ho
     expect(outsideLists.isRead).toBe(false)
   })
 
+  it('opens the outside list only once the person has been told, without a test switch', async () => {
+    const listener = fakeListener(), began = vi.fn(() => ({ stop: vi.fn() }))
+    let first = (): void => {}
+    start({ listen: listener.listen, onFirstView: (run) => { first = run }, chief: { start: began, voice: async () => null } })
+    const folder = chiefFolder('machine-1', dataDir)!
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(join(folder, 'pro.json'), JSON.stringify({ 'machine-1': new Date().toISOString() }))
+    first()
+    await eventually(() => expect(began).toHaveBeenCalled())
+    expect(outsideLists.open).not.toHaveBeenCalled()
+    const tell = () => (listener.given[0]!.handlers.chiefReadsApps as ListenerHandler).handle({ type: 'chiefReadsApps' }, never)
+    tell()
+    await eventually(() => expect(outsideLists.open).toHaveBeenCalledOnce())
+    tell()
+    expect(outsideLists.open).toHaveBeenCalledOnce()
+  })
+
   it('is written from the first scan on, follows each hook, and stops with Chief', async () => {
     vi.useFakeTimers()
     let agents: RegisteredSession[] = []
@@ -40098,11 +40115,16 @@ describe('what finds the agents outside Harness, while Chief listens here (servi
 
   it('one whose list opens as the devices stop starts nothing', async () => {
     const all = await computer()
-    const asked = all.turned(true)
-    for (let i = 0; i < 4; i++) await Promise.resolve()
     outsideLists.open.mockClear()
-    await all.port.stop()
-    await asked
+    const open = outsideLists.open.getMockImplementation()!
+    let stopped: Promise<void> | undefined
+    outsideLists.open.mockImplementationOnce((deps) => {
+      const list = open(deps)
+      stopped = all.port.stop()
+      return list
+    })
+    await all.turned(true)
+    await stopped
     await settle()
     expect(outsideLists.open).toHaveBeenCalledTimes(1)
     expect([all.starts(), readers.scans]).toEqual([[], 0])

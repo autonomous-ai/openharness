@@ -40,7 +40,7 @@ import { isFileName, Kept, KEPT_BYTES, KEPT_DAYS, shared, type KeptLine, type Ma
 import { redact } from '../listen/redact.js'
 import { BACK_MOST } from '../listen/theirs.js'
 import type { ChiefAgent, ChiefMessage, ChiefState } from '../types.js'
-import { ProTime } from './proTime.js'
+import { ProTime, type ProNews } from './proTime.js'
 
 /** Words are gathered for so long from the first of them. */
 export const GATHER_MS = 2_000
@@ -188,7 +188,7 @@ interface Said {
   /** When, by its own clock. */
   t: string
   /** When a Pro was last at each computer (proTime.ts). */
-  pro: Record<string, string>
+  pro: ProNews
   /** What was said until then is forgotten: the person's last word on it that this side knows of (book.ts `Forgot`). */
   forgotten?: string
   /** The last agent deleted at the other that this side was told of. */
@@ -211,7 +211,7 @@ function saidIn(value: unknown): Said | null {
   if (v !== 1 || at === null) return null
   const has = object(have), { run, from, to, newest } = object(words), { on, rev, from: since, more } = object(states)
   return {
-    v, t: at, pro: object(pro) as Record<string, string>, ...(until !== null && { forgotten: until }), told: isCount(told) ? told : 0,
+    v, t: at, pro: object(pro) as ProNews, ...(until !== null && { forgotten: until }), told: isCount(told) ? told : 0,
     ...(isCount(has.n) && { have: { ...(isRun(has.run) && { run: has.run }), n: has.n, ...(isStamp(has.on) && isCount(has.rev) && { on: has.on, rev: has.rev }) } }),
     ...(isRun(run) && isCount(from) && isCount(to) && isCount(newest) && from < to && newest <= NUMBER_MOST && { words: { run, from, to, newest } }),
     ...(isStamp(on) && isCount(rev) && { states: { on, rev, ...(isCount(since) && { from: since }), ...(more === true && { more }) } }),
@@ -348,6 +348,7 @@ export interface WordsDeps {
   changed(machine: string, tookBack?: number[], agents?: string[]): void
   /** A Pro is at one of the computers within 7 days, or no longer is: Chief listens here, or ends. */
   turned(isOn: boolean, alone: boolean): void
+  apps?(isOn: boolean): void
   saved?(last: number): void
   /** Reachability can change without any new messages. */
   reach?(machine: string): void
@@ -383,6 +384,7 @@ export class Words {
     this.pro = new ProTime({
       folder: deps.folder, self: deps.self, log: deps.log, now: this.now,
       saved: deps.saved,
+      apps: deps.apps,
       changed: (isOn, here) => {
         if (!isOn) this.rest()
         deps.turned(isOn, isOn && !here)
@@ -408,6 +410,10 @@ export class Words {
   }
 
   proWent(): void { this.pro.went() }
+
+  readsApps(): void {
+    if (!this.isStopped && this.pro.readsApps()) this.exchangeAll(true)
+  }
 
   /** Listen wrote `words` of this computer's agents, or one of these stands otherwise. Words of the same moment go with a state. */
   wrote(what: 'words' | 'states'): void {
@@ -891,7 +897,7 @@ export class Words {
       if (this.isOver(store)) throw coded('CHANGED')
       peer.isHeard = true
       peer.isOld = false
-      this.pro.hear(said.pro, said.t)
+      if (this.pro.hear(said.pro, said.t)) this.exchangeAll(true, (other) => other !== peer)
       peer.told = said.told
       peer.has = said.have
       if (peer.left && said.have?.run === peer.left.run && said.have.n > peer.left.from) {

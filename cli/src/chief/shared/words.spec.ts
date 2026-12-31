@@ -50,6 +50,7 @@ class Computer {
   /** The numbers of the lines its followers were told were not the person's. */
   readonly tookBack: number[][] = []
   readonly turns: boolean[] = []
+  readonly apps: boolean[] = []
   rows: AgentRow[] = []
   accounts: import('../listen/accounts.js').AccountThere[] = []
   words: Words
@@ -76,6 +77,7 @@ class Computer {
       ask: (to, payload) => ask(this, net.find(({ id }) => id === to)!, payload),
       forgotten: () => this.forgotten,
       accounts: () => this.accounts,
+      apps: (isOn) => { this.apps.push(isOn) },
       states: () => this.rows, changed: (machine, tookBack) => { this.changes.push(machine); if (tookBack) this.tookBack.push(tookBack) }, turned: (isOn) => { this.turns.push(isOn) },
       log: (line) => { this.lines.push(line) }, now: this.now,
     })
@@ -1030,6 +1032,58 @@ describe('what is forgotten', () => {
     await pass(DAY + AGAIN_MS)
     expect(desk.texts('laptop')).toEqual(['a2', 'a3'])
     expect(desk.texts('desk')).toEqual(['mine'])
+  })
+})
+
+describe('hearing agents in other apps', () => {
+  it('waits for the first telling, reaches a computer with no Pro once, and stops when Listen ends', async () => {
+    const [desk, laptop] = await pair()
+    expect([desk.apps, laptop.apps]).toEqual([[], []])
+    laptop.words.readsApps()
+    await quiet()
+    expect(laptop.apps).toEqual([])
+    desk.words.readsApps()
+    desk.words.readsApps()
+    await quiet()
+    expect([desk.apps, laptop.apps]).toEqual([[true], [true]])
+    laptop.restart()
+    await quiet()
+    expect(laptop.apps).toEqual([true, false, true])
+    await pass(7 * DAY + MINUTE)
+    expect([desk.apps, laptop.apps]).toEqual([[true, false], [true, false, true, false]])
+    await desk.plug()
+    expect([desk.apps.at(-1), laptop.apps.at(-1)]).toEqual([true, true])
+  })
+
+  it('does not carry the telling into another account or accept a late call from the former one', async () => {
+    const desk = await new Computer('desk').plug()
+    desk.words.readsApps()
+    expect(desk.apps).toEqual([true])
+    desk.folder = join(root, 'another')
+    mkdirSync(desk.folder, { mode: 0o700 })
+    desk.words.listed()
+    desk.words.readsApps()
+    await desk.plug()
+    expect(desk.apps).toEqual([true, false])
+    desk.words.readsApps()
+    expect(desk.apps).toEqual([true, false, true])
+    desk.isSignedIn = false
+    desk.words.listed()
+    expect(desk.apps).toEqual([true, false, true, false])
+  })
+
+  it('tells a computer that was away on its next exchange, and keeps the telling when words are forgotten', async () => {
+    const [desk, laptop] = await pair()
+    laptop.isOn = false
+    desk.words.readsApps()
+    await quiet()
+    expect(laptop.apps).toEqual([])
+    await desk.forget()
+    desk.restart()
+    laptop.isOn = true
+    desk.words.back(laptop.id)
+    await quiet()
+    expect(laptop.apps).toEqual([true])
   })
 })
 
