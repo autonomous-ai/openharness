@@ -11,6 +11,12 @@ import 'package:window_manager/window_manager.dart';
 import 'package:harness/core/snapshot_store.dart';
 
 const _window = MethodChannel('window_manager');
+const _screen = MethodChannel('dev.leanflutter.plugins/screen_retriever');
+const _display = {
+  'id': 'display',
+  'size': {'width': 1920.0, 'height': 1080.0},
+  'visiblePosition': {'dx': 0.0, 'dy': 0.0},
+};
 
 void main() {
   final messenger =
@@ -25,11 +31,27 @@ void main() {
             ? 'setPreventClose ${(call.arguments as Map)['isPreventClose']}'
             : call.method,
       );
-      return null;
+      return switch (call.method) {
+        'isFullScreen' || 'isMaximized' || 'isMinimized' => false,
+        'getBounds' => {'x': 0.0, 'y': 0.0, 'width': 1280.0, 'height': 800.0},
+        _ => null,
+      };
     });
+    messenger.setMockMethodCallHandler(
+      _screen,
+      (call) async => switch (call.method) {
+        'getPrimaryDisplay' => _display,
+        'getAllDisplays' => {
+          'displays': [_display],
+        },
+        'getCursorScreenPoint' => {'dx': 100.0, 'dy': 100.0},
+        _ => null,
+      },
+    );
   });
   tearDown(() {
     messenger.setMockMethodCallHandler(_window, null);
+    messenger.setMockMethodCallHandler(_screen, null);
     for (final listener in windowManager.listeners) {
       windowManager.removeListener(listener);
     }
