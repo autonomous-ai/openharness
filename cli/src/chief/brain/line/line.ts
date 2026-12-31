@@ -16,10 +16,12 @@ import type { Decisions } from '../decisions.js'
 import { bareWords } from '../lead.js'
 import { tongueOf, understood, type Tongue } from '../heard.js'
 import { handles } from '../names.js'
+import { whenTaken } from '../microphone.js'
 import type { LookAccess } from '../reason.js'
 import { openNews, type Heard, type New } from './news.js'
 import { OWN, saysNothingYet, saysOf, screenSaid, wantsLeave, whyNot } from './says.js'
 import { openVoices } from './voices.js'
+import { type HeardThere, isTheirs } from './whose.js'
 
 /** So long after their last word to it an agent's answer is waited for: one at work is read anew, and to a note of a Pro that shows no green it is spoken. */
 const LATELY_MS = 60_000
@@ -45,14 +47,18 @@ export interface LineOptions {
   book: Book
   reader: Reader
   decisions: Pick<Decisions, 'all'>
-  devices: Pick<Devices, 'say' | 'send' | 'news' | 'keys'>
+  devices: Pick<Devices, 'say' | 'send' | 'news' | 'keys' | 'over'>
   /** The model of the talk. */
   access: LookAccess
   voices: readonly string[]
   /** The language they speak, before they have said a word here. */
   tongue: () => Tongue
+  /** The odds that words were for that agent, and not for somebody in the room (whose.ts). */
+  whose?: (asked: HeardThere, signal: AbortSignal) => Promise<number | undefined>
   /** They talk with Chief. */
   isTalking?: () => boolean
+  /** Whether another app has the computer's microphone (microphone.ts). */
+  watchMic?: (told: (isHeld: boolean) => void) => () => void
   /** Something was written down that the talk with Chief has to know: what they heard here is told. */
   wrote?: () => void
   trace: Trace
@@ -83,11 +89,14 @@ interface Told { at: number; words: string; isNote?: true }
 /** It is to be answered. [n]: the agent's newest message then. [p]: theirs, once it stands there. [first]: the first of its that answers them. */
 interface Asked { n: number; p?: number; first?: number }
 
-export function openLine({ book, reader, decisions, devices, access, voices: all, tongue, isTalking = () => false, wrote = () => {}, trace, log, now = Date.now }: LineOptions): Line {
+export function openLine({ book, reader, decisions, devices, access, voices: all, tongue, whose = async () => undefined, isTalking = () => false, watchMic = () => () => {}, wrote = () => {}, trace, log, now = Date.now }: LineOptions): Line {
   const news = openNews({ reader, decisions: decisions.all, now }), voices = openVoices(book, all), stop = new AbortController()
   let screen: 'light' | 'live' | 'decisions' | undefined
+  let unwatchMic: (() => void) | undefined
   let press = 0, touchedAt = -Infinity, number = randomInt(2_000_000_000), green = '', order = '', isOver = false
   const told = new Map<string, Told>(), asked = new Map<string, Asked>(), clips = new Map<number, Clip>(), versions = new Map<string, { key: string; text: Promise<string> }>(), spoken = new Map<string, Tongue>()
+  /** What they heard last of each. */
+  const lastSaid = new Map<string, string>()
   /** When they last had to do with each here: a note to it, or something of its that they heard. */
   const lastAt = new Map<string, string>()
   const iso = (at: number): string => new Date(at).toISOString(), nameOf = (id: string): string => handles(reader.agents()).get(id) ?? news.nameOf(id) ?? 'an agent of another app'
@@ -162,6 +171,7 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
   const knowsWait = ({ to, said }: Clip): void => { if (WAITS.includes(said)) waitsSaid.set(to, now()) }
   /** They heard that, or as much of it as they wanted. */
   const wasHeard = ({ to, said, item, told }: Clip): void => {
+    lastSaid.set(to, said)
     if (item) news.heard(to, { at: item.at, of: item.of, ...(item.of === 'message' && { n: item.n }) })
     keep({ heard: '', said, to, ...(item && item.of !== 'own' && { upTo: item.at, words: sawOf(item).text }), ...(told.length && { told }) })
   }
@@ -219,10 +229,17 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
   }
   const given = new Map<string, Promise<unknown>>()
   /** A note is over: it goes to [to], or they hear that nothing of it was made out. */
-  const hears = async ({ id, text, loud, ms = 0 }: { id: string; text: string; loud?: number; ms?: number }, to: string): Promise<void> => {
+  const hears = async ({ id, text, loud, ms = 0, isLeft }: { id: string; text: string; loud?: number; ms?: number; isLeft?: true }, to: string): Promise<void> => {
     const words = text.trim(), ended = now() - ms, answers = stood.get(to)?.findLast(({ at }) => at <= ended)
     if (!words) { news.lost(to, OWN.unheard[tongueWith(to)]); return look() }
-    await inTurn(given, to, () => goes({ id, words, answers, ...(loud !== undefined && { loud }) }, to))
+    // Nobody ended it: a song, or a colleague, may be all that is in it. In doubt it goes, as they pressed for that agent.
+    const before = told.get(to)?.words, last = lastSaid.get(to)
+    const odds = isLeft && whose({ heard: words, before: before === undefined ? [] : [before], ...(last !== undefined && { last }) }, stop.signal).catch(() => undefined)
+    await inTurn(given, to, async () => {
+      const chance = await odds
+      if (typeof chance === 'number' && !isTheirs(chance)) return void trace({ kind: 'heard', title: `For somebody else in the room: ${words}`, in: words, code: [`nobody ended that note, and it goes to nobody: ${chance.toFixed(1)}`] })
+      await goes({ id, words, answers, ...(loud !== undefined && { loud }) }, to)
+    })
   }
   /** What they said goes to that agent as it is. What it does not get, or not yet, is news of it. [answers]: what it had asked on its screen. */
   const goes = async ({ id, words, loud, answers }: { id: string; words: string; loud?: number; answers?: Stood }, to: string): Promise<void> => {
@@ -261,7 +278,7 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
       if (!answer.unknown) asked.delete(to)
       trace({ id: step, title: `It did not reach ${nameOf(to)}: ${words}`, code: [answer.reason ?? 'no reason was given'] })
       // What it would take is said again, where it asks for one of a few.
-      became = (/takes only one of its own/i.test(answer.reason ?? '') && screenSaid(reader.agent(to) ?? {}, its)) || whyNot(answer, its)
+      became = (/takes only one of its own/i.test(answer.reason ?? '') && screenSaid(reader.agent(to) ?? {}, its)) || whyNot(answer, its, !reader.agent(to))
     }
     if (became) news.lost(to, became)
     look()
@@ -326,6 +343,11 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
         keep({ heard: text, said: '', to })
         return true
       }
+      if ('recorded' in line) {
+        unwatchMic?.()
+        unwatchMic = undefined
+        return true
+      }
       if ('outside' in line) {
         const { agent, ...its } = line.outside
         news.apart(agent, its)
@@ -337,6 +359,9 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
         screen = 'live'
         touchedAt = now()
         press++
+        // An app that takes the microphone from here on, as a call does, has what they say then.
+        unwatchMic?.()
+        unwatchMic = line.touch === 'talk' ? whenTaken(watchMic, false, () => going(devices.over())) : undefined
         if (line.touch === 'talk') begins(to)
         else going(says(to))
         return true
@@ -354,7 +379,7 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
         // They are there, and wait no more.
         if (![...underway.values()].includes(to)) waitsSaid.delete(to)
         if (ok) { if (WAITS.includes(news.of(to)?.text ?? '')) news.lost(to) }
-        else { asked.delete(to); news.nowhere(to); news.lost(to, whyNot({ reason }, tongueWith(to))) }
+        else { asked.delete(to); news.nowhere(to); news.lost(to, whyNot({ reason }, tongueWith(to), !reader.agent(to))) }
         look()
         return true
       }
@@ -381,6 +406,7 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
     async close() {
       isOver = true
       stop.abort()
+      unwatchMic?.()
       unfollow()
       clearInterval(looking)
       clearInterval(atWork)

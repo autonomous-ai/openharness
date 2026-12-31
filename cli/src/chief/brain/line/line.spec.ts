@@ -103,7 +103,7 @@ describe('what they say', () => {
       if (isHeard) await hear(site)
       expect(await take({ sent: { id: 'h1', agentId: site.id, ok: false, reason: 'It is not running.' } })).toBe(true)
       expect(green()).toEqual([site.id])
-      expect(await hear(site)).toBe("That did not reach me. I'm offline.")
+      expect(await hear(site)).toBe("I'm not running any more.")
       expect(green()).toEqual([])
     })
     it('and does get there: its key is black again by itself; and what Chief itself had sent is Chief\'s', async () => {
@@ -120,7 +120,7 @@ describe('what they say', () => {
       await press(site)
       await says(site, 'And the lamp.')
       await take({ sent: { id: 'h1', agentId: site.id, ok: true } })
-      expect(await hear(site)).toBe("That did not reach me. I'm offline.")
+      expect(await hear(site)).toBe("I'm not running any more.")
     })
   })
   it('goes to the one it was recorded for, whatever is pressed meanwhile', async () => {
@@ -152,7 +152,7 @@ describe('what they say', () => {
     expect([devices.clips, devices.green.at(-1)]).toEqual([[], [site.id]])
   })
   it.each([
-    ['It is not running.', "That did not reach me. I'm offline."], ['It is asking for permission on its screen. That is answered at the keyboard.', 'I need your permission first. That waits at the computer.'], ['Words already wait in its prompt. They have to be sent or cleared first.', 'That did not reach me. Words already wait in my prompt.'],
+    ['It is not running.', "I'm not running any more."], ['It is not there any more.', "I'm not running any more."], ['studio is off.', 'My computer is off.'], ['studio cannot be reached now.', "That did not reach me. My computer can't be reached right now."], ['It is asking for permission on its screen. That is answered at the keyboard.', 'I need your permission first. That waits at the computer.'], ['Words already wait in its prompt. They have to be sent or cleared first.', 'That did not reach me. Words already wait in my prompt.'],
     [BLOCKED.permission.reason, 'I need your permission first. That waits at the computer.'], [BLOCKED.question.reason, 'What I ask on my screen is answered at the computer.'], [BLOCKED.screen.reason, 'That did not reach me. Something is open on my screen.'], [BLOCKED.draft.reason, 'That did not reach me. Words already wait in my prompt.'],
     ['It did not take them. Try again.', 'That did not reach me. Say it once more?'],
   ])('of an agent that does not get them: its key turns green, and a press says why: %s', async (reason, said) => {
@@ -457,7 +457,7 @@ describe('what it needs of them', () => {
       calls(site, 'Paint the door.')
       await writesTo(site, 'The door is blue.')
       await refuses('It is not running.')
-      expect(await hear(site)).toBe("That did not reach me. I'm offline.")
+      expect(await hear(site)).toBe("I'm not running any more.")
       expect(green()).toEqual([site.id])
       await line.close(); start(); await take({ screen: 'live' }); await pass(50)
       expect(green()).toEqual([site.id])
@@ -975,6 +975,13 @@ describe('an agent of another app, which nobody reads', () => {
     await ended('It closes at six.')
     expect(green()).toEqual([ID])
   })
+  it('that did not get them says what its app says of it, and not to say it again', async () => {
+    devices.taking = async () => ({ ok: false, reason: 'Type in Orca for chats.' })
+    await take({ touch: 'talk', to: ID })
+    await take({ heard: { id: 'n1', text: 'Is the pier open?', to: ID } })
+    await take({ touch: 'next', to: ID })
+    expect(last()!.text).toBe('That did not reach me. Type in Orca for chats.')
+  })
   it('one that failed says so, and one that only begins to look says nothing yet', async () => {
     await ended('Let me look at the tests first.')
     expect(green()).toEqual([])
@@ -982,6 +989,42 @@ describe('an agent of another app, which nobody reads', () => {
     await ended('', { failed: true })
     await take({ touch: 'next', to: ID })
     expect(last()!.text).toBe('I stopped on a failure.')
+  })
+})
+describe('a note that nobody ended', () => {
+  const left = (text: string): Promise<boolean> => take({ heard: { id: `v${++notes}`, text, to: site.id, isLeft: true } })
+  it('is asked about once: what was for that agent goes, and what was not goes to nobody, and nothing is said of it', async () => {
+    const asked_: unknown[] = []; let odds: number | undefined = 1
+    await line.close(); start({ whose: async (one) => { asked_.push(one); return odds } })
+    await press(site); await left('Count the pages, please.')
+    expect(devices.sends).toEqual([{ agentId: site.id, text: 'Count the pages, please.' }])
+    odds = -1
+    await press(site); await left('Oh, the harbour lights are calling.')
+    expect([devices.sends.length, devices.clips, green()]).toEqual([1, [], []])
+    expect(asked_).toEqual([{ heard: 'Count the pages, please.', before: [] }, { heard: 'Oh, the harbour lights are calling.', before: ['Count the pages, please.'] }])
+    // With no word from the model it goes; and one that they ended goes always, and nobody is asked.
+    odds = undefined
+    await press(site); await left('And the last one.')
+    odds = -9
+    await press(site); await tells(site, 'Yes.')
+    expect([devices.sends.map(({ text }) => text).slice(1), asked_.length]).toEqual([['And the last one.', 'Yes.'], 3])
+  })
+})
+describe('a call on the computer, or a dictation', () => {
+  it('that begins while they record has what they say then: the devices end the note, and none that is over', async () => {
+    let mic = (_isHeld: boolean): void => {}, watched = 0
+    await line.close()
+    start({ watchMic: (told) => { mic = told; watched++; return () => { watched-- } } })
+    await take({ screen: 'live' })
+    await press(site); mic(false); mic(true); await pass()
+    expect([devices.overs, watched]).toEqual([1, 1])
+    await take({ recorded: true })
+    expect(watched).toBe(0)
+    // One that was on before they pressed ends nothing: they want both.
+    await press(site); mic(true); await pass()
+    expect(devices.overs).toBe(1)
+    await take({ touch: 'next', to: docs.id })
+    expect(watched).toBe(0)
   })
 })
 describe('how the keys stand', () => {

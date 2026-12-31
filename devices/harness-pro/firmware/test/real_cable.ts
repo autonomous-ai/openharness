@@ -207,7 +207,7 @@ export class World {
         this.hears(line)
         return true
       } },
-      voice: async () => this.speaker, start: () => ({ stop: () => {} }), connected: () => {}, left: () => {}, wakeDisplay: () => {}, look: async () => {}, soon: () => {}, here: () => {},
+      voice: async () => this.speaker, start: () => ({ stop: () => {} }), notes: { keep: () => {}, take: () => [] }, connected: () => {}, left: () => {}, wakeDisplay: () => {}, look: async () => {}, soon: () => {}, here: () => {},
       talking: () => {}, mayBegin: () => true, volumes: { of: () => 10, set: () => {} },
       // The record every computer of the person's shares: it outlives Harness.
       quiet: { isQuiet: () => this.quiet, told: () => { this.quiet = true; this.desk.quieted() } },

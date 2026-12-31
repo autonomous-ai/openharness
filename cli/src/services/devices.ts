@@ -36,6 +36,7 @@ import { OpenQuestions } from '../cable/chiefQuestion.js'
 import { LEVEL_MAX } from '../cable/chiefVolume.js'
 import { CHIEF_HELD_FILE, ChiefHeld, endOf } from '../cable/chiefHeld.js'
 import { CHIEF_VOICE_FOLDER, KeptVoice } from '../cable/chiefKept.js'
+import { CHIEF_NOTES_FILE, chiefNotes } from '../cable/chiefNotes.js'
 import { VoiceWatch } from '../cable/chiefVoice.js'
 import { STANDBY } from '../chief/standby.js'
 import { createChiefSend, REASONS } from '../cable/chiefSend.js'
@@ -1925,6 +1926,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   })
   const chief: ChiefDesk = new ChiefDesk({
     lines: chiefLines,
+    notes: chiefNotes(join(core.dataDir, CHIEF_NOTES_FILE)),
     voice: async () => keptVoice.voice,
     start: () => {
       if (deps.chief) return deps.chief.start(log)
