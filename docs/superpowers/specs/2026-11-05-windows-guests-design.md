@@ -129,6 +129,9 @@ idempotent on every step:
    task security descriptor grants the owner), which performs only a fixed, validated set:
    `ensure <email>`, `remove <user>`, `share <user> <read|write> <path>`, `unshare <user>`.
    Requests and answers are files in ACL'd folders, never a command line from the owner.
+   One at a time: the daemon holds `requests\setup.lock` from before it writes a request until it
+   takes it back. Any other request there was left by a process that ended while it waited: the
+   next to hold the lock removes it before it asks, so it is never carried out.
 4. A **guest host task template** (`\Harness\Guests\…`) registered on first use with
    `LogonType=Password`, `RunLevel=LeastPrivilege`, hidden; its SD lets the owner start/stop it.
 5. The relay/hook runtime is the owner's; nothing privileged listens for guests beyond the

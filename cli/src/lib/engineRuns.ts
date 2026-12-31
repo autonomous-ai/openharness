@@ -21,8 +21,8 @@ import { currentBootId } from './bootId.js'
 import { howLong, type EngineName } from './engineLines.js'
 import { FileLockBusy, withFileLock } from './fileLock.js'
 import { errorKind } from './log.js'
+import { lockOwnerReused } from './lockOwnerReused.js'
 import { lockOwnerAlive, processExists, processStartMarker } from './processLiveness.js'
-import { START_SLACK_MS, startMarkerMs } from './processProof.js'
 import { processRows } from './processTable.js'
 import { atomicWriteFileAsync, jsonArray, probeState, requireState, StateFileUnreadable } from './secureState.js'
 
@@ -211,14 +211,6 @@ async function processRuns(pid: number, start: string, exists: EngineRunsDeps['e
   return !started.startsWith('w:') || started === start
 }
 
-/** Whether the live [pid] is another process than the one that made the lock, which says only when it did. On Windows it
- *  is when it started after that and before [now]: a start later than now says only that the clock was set back. */
-async function reused({ pid, since }: { pid: number; since: number }, now: number): Promise<boolean> {
-  if (process.platform !== 'win32') return false
-  const started = startMarkerMs(startIn(await table(), pid))
-  return started !== null && started > since + START_SLACK_MS && started <= now
-}
-
 /** Why the record could not be read or written, as an error's code. */
 export function failureCode(error: unknown): string {
   if (error instanceof FileLockBusy) return 'EBUSY'
@@ -275,7 +267,7 @@ export function engineRuns(dataDir: string, log: (line: string) => void = () => 
   }
 
   const locked = <T>(body: () => Promise<T>): Promise<T> =>
-    withFileLock(lock, body, { waitMs: LOCK_WAIT_MS, reused: (owner) => reused(owner, now()) })
+    withFileLock(lock, body, { waitMs: LOCK_WAIT_MS, reused: (owner) => lockOwnerReused(owner, now()) })
 
   const past = ({ began, until }: Entry): boolean => now() >= until || now() < began - CLOCK_SLACK_MS
 

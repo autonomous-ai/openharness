@@ -1,9 +1,13 @@
-import { describe, expect, it } from 'vitest'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { guestUserFor } from '../guestAccounts.js'
 import {
   GuestSetupError, WINDOWS_GUEST_TASK, createGuestSetupClient, type GuestSetupFs,
 } from './guestSetupClient.js'
 import { guestAnswerFile, guestRequestFile } from './guestRequests.js'
+import { WINDOWS_GUEST_REQUESTS } from './guestTree.js'
 
 const OWNER = 'C:\\Users\\owner'
 const EMAIL = 'member@example.com'
@@ -31,6 +35,7 @@ class MemFs implements GuestSetupFs {
     return text
   }
   exists(path: string) { return this.files.has(path) }
+  list(path: string) { return [...this.files.keys()].filter((file) => file.startsWith(`${path}\\`)).map((file) => file.slice(path.length + 1)) }
   unlink(path: string) { this.files.delete(path) }
 }
 
@@ -39,24 +44,32 @@ const answer = (request: Record<string, unknown>, over: Record<string, unknown> 
   return JSON.stringify({ id: request.id, ok: true, user, home: `C:\\Users\\${user}`, workspace: `C:\\Users\\${user}\\work`, ...over })
 }
 
-/** A setup task stand-in that answers the request it finds, as the SYSTEM script would. */
+const waiting = (fs: MemFs): string[] => fs.list(WINDOWS_GUEST_REQUESTS).filter((name) => name.endsWith('.json'))
+
+/** A setup task stand-in: as the SYSTEM script, it answers the request it finds when it is the only one, and else ends. */
 function setup(fs: MemFs, respond: (request: Record<string, unknown>) => string | null = (r) => answer(r)) {
   let runs = 0
+  const carriedOut: unknown[] = []
   const startTask = async () => {
     runs++
-    const request = [...fs.files.keys()].find((path) => path.startsWith('C:\\ProgramData\\HarnessGuests\\requests\\') && path.endsWith('.json'))
-    if (!request) throw new Error('no request')
-    const body = JSON.parse(fs.read(request)) as Record<string, unknown>
+    const names = waiting(fs)
+    if (names.length !== 1) return
+    const body = JSON.parse(fs.read(`${WINDOWS_GUEST_REQUESTS}\\${names[0]}`)) as Record<string, unknown>
+    carriedOut.push(body.id)
     const response = respond(body)
     if (response !== null) fs.write(guestAnswerFile(String(body.id)), response)
   }
-  return { startTask, runs: () => runs }
+  return { startTask, runs: () => runs, carriedOut }
 }
+
+let dir: string
+beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'guest-setup-')) })
+afterEach(() => { rmSync(dir, { recursive: true, force: true }) })
 
 const client = (fs: MemFs, startTask: () => Promise<void>, over: Record<string, unknown> = {}) => {
   let clock = 0
   return createGuestSetupClient({
-    ownerHome: OWNER, fs, startTask, timeoutMs: 1_000, pollMs: 100,
+    ownerHome: OWNER, fs, startTask, lock: join(dir, 'lock'), timeoutMs: 1_000, pollMs: 100,
     sleep: async (ms) => { clock += ms }, now: () => clock, ...over,
   })
 }
@@ -122,6 +135,103 @@ describe('the guest setup client', () => {
       return answer(request)
     })
     await expect(client(fs, task.startTask).removeGuest(USER)).rejects.toMatchObject({ code: 'REQUEST_FAILED', message: 'Windows still holds the profile.' })
+  })
+
+  /** What an earlier daemon left: [count] requests nobody waits for any more. */
+  const leave = (fs: MemFs, count: number): string[] => Array.from({ length: count }, (_, i) => {
+    const id = i.toString(16).padStart(32, '0')
+    fs.write(guestRequestFile(id), JSON.stringify({ id, op: 'share', user: USER, folders: [{ path: 'C:\\Users\\owner\\old', write: true }] }))
+    return id
+  })
+
+  it.each([1, 109])('is answered with %i requests left by an earlier daemon, and none of those is carried out', async (count) => {
+    const fs = new MemFs()
+    const left = leave(fs, count)
+    fs.write(`${guestRequestFile('f'.repeat(32))}.tmp`, '{"id":')
+    const task = setup(fs)
+    await expect(client(fs, task.startTask).ensureGuest(EMAIL)).resolves.toMatchObject({ user: USER })
+    expect(task.carriedOut).toHaveLength(1)
+    expect(left).not.toContain(task.carriedOut[0])
+    expect(fs.list(WINDOWS_GUEST_REQUESTS)).toEqual([])
+  })
+
+  it('asks nothing while an earlier request cannot be removed, and says so', async () => {
+    const fs = new MemFs()
+    const [left] = leave(fs, 1)
+    const unlink = fs.unlink.bind(fs)
+    fs.unlink = (path) => { if (path !== guestRequestFile(left)) unlink(path) }
+    const task = setup(fs)
+    await expect(client(fs, task.startTask).ensureGuest(EMAIL)).rejects.toMatchObject({ code: 'REQUEST_FAILED', message: expect.stringContaining('earlier') })
+    expect(task.runs()).toBe(0)
+    expect(fs.list(WINDOWS_GUEST_REQUESTS)).toEqual([`${left}.json`])
+  })
+
+  it('removes only requests, by their own names: another .json there is left, nothing is asked, and it says so', async () => {
+    const fs = new MemFs()
+    leave(fs, 2)
+    const others = ['package.json', 'A'.repeat(32) + '.json', '1'.repeat(33) + '.json', 'notes.json.tmp', 'readme.txt']
+    for (const name of others) fs.write(`${WINDOWS_GUEST_REQUESTS}\\${name}`, 'theirs')
+    const task = setup(fs)
+    await expect(client(fs, task.startTask).ensureGuest(EMAIL)).rejects.toMatchObject({ code: 'REQUEST_FAILED', message: expect.stringContaining('not a guest setup request') })
+    expect(task.runs()).toBe(0)
+    expect(fs.list(WINDOWS_GUEST_REQUESTS).filter((name) => others.includes(name))).toEqual(others)
+  })
+
+  it('removes an earlier request that is held for a moment', async () => {
+    const fs = new MemFs()
+    const [left] = leave(fs, 1)
+    const unlink = fs.unlink.bind(fs)
+    let held = 2
+    fs.unlink = (path) => { if (path !== guestRequestFile(left) || held-- <= 0) unlink(path) }
+    await expect(client(fs, setup(fs).startTask).ensureGuest(EMAIL)).resolves.toMatchObject({ user: USER })
+  })
+
+  it('two daemons at once: one waits for the other, and both are answered', async () => {
+    const fs = new MemFs()
+    let most = 0
+    const task = setup(fs, (request) => { most = Math.max(most, waiting(fs).length); return answer(request) })
+    const other = guestUserFor('other@example.com')
+    const [a, b] = await Promise.all([
+      client(fs, task.startTask).ensureGuest(EMAIL),
+      client(fs, task.startTask).ensureGuest('other@example.com'),
+    ])
+    expect([a.user, b.user]).toEqual([USER, other])
+    expect(most).toBe(1)
+    expect(task.carriedOut).toHaveLength(2)
+  })
+
+  it('says another setup runs when its turn does not come in time, and leaves that one alone', async () => {
+    const fs = new MemFs()
+    const [theirs] = leave(fs, 1)
+    writeFileSync(join(dir, 'lock'), JSON.stringify({ pid: process.pid, since: Date.now(), token: 'theirs' }))
+    const task = setup(fs)
+    await expect(client(fs, task.startTask, { timeoutMs: 50, pollMs: 5 }).removeGuest(USER)).rejects.toMatchObject({ code: 'TIMEOUT', message: expect.stringContaining('Another') })
+    expect(task.runs()).toBe(0)
+    expect(waiting(fs)).toEqual([`${theirs}.json`])
+  })
+
+  it.each([['long ago', -22 * 60_000], ['ahead of a clock set back', 22 * 60_000]])('a lock from %s is nobody\'s, whoever has its number now', async (_when, off) => {
+    const fs = new MemFs()
+    // A live process, and nothing says when it started: what a plain account sees of a service.
+    writeFileSync(join(dir, 'lock'), JSON.stringify({ pid: process.pid, since: Date.now() + off, token: 'theirs' }))
+    await expect(client(fs, setup(fs).startTask, { timeoutMs: 50, pollMs: 5 }).removeGuest(USER)).resolves.toBeUndefined()
+  })
+
+  it('is answered when the task still carries out what an ended daemon asked: Windows ignores a start meanwhile', async () => {
+    const fs = new MemFs()
+    const task = setup(fs)
+    let ignored = 2
+    const startTask = async () => { if (ignored-- <= 0) await task.startTask() }
+    await expect(client(fs, startTask, { timeoutMs: 60_000 }).ensureGuest(EMAIL)).resolves.toMatchObject({ user: USER })
+    expect(task.carriedOut).toHaveLength(1)
+  })
+
+  it('takes its request back however it ends', async () => {
+    const fs = new MemFs()
+    const task = setup(fs)
+    fs.exists = () => { throw new Error('the folder is gone') }
+    await expect(client(fs, task.startTask).ensureGuest(EMAIL)).rejects.toThrow('the folder is gone')
+    expect(waiting(fs)).toEqual([])
   })
 
   it('names the task the setup makes, at the Harness task folder', () => {
