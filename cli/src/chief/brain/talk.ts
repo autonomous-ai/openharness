@@ -19,7 +19,7 @@ import { redact } from '../listen/redact.js'
 import { moreIn } from '../shared/toldAgain.js'
 import type { ChiefAgent, ChiefLine, Decision, Trace } from '../types.js'
 import { EXCHANGES, openBrief, took, type Exchange, type Stands } from './brief.js'
-import { bringsNothing, halts, STOP_MS, stopsThat, onlyStops, wantsNone } from './change.js'
+import { bringsNothing, halts, STOP_MS, maybeStops, stopsThat, onlyStops, wantsNone } from './change.js'
 import { limitsIt, turnsRound } from './behindIt.js'
 import { isBreach, isIdea, isOpen } from './check.js'
 import { ideaOpening } from './initiative.js'
@@ -612,7 +612,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const isNamed = turn.isNamed === true || callsChief(turn.heard, turn.whole) || /^(?:\S+ )?chief$/.test(plain(turn.heard))
     // Where others are about Chief speaks to who calls it or says an agent's name, to an answer to what it has asked, and to "Cancel that." right after it
     // sent something. All else there has to be surely theirs: "Then I am in.", to a colleague, had been answered fifty times a day (2026-12-31).
-    const isAsked = hasAsked(turn.before, turn.stands), isToSent = (saidHere().at(-1)?.sent?.length ?? 0) > 0 && STOPS.test(plain(turn.heard))
+    const isAsked = hasAsked(turn.before, turn.stands), isAfterSent = (saidHere().at(-1)?.sent?.length ?? 0) > 0, isToSent = isAfterSent && STOPS.test(plain(turn.heard))
     const names = isMany ? mentioned(talk.reader.agents(), turn.heard).filter(({ score }) => score >= NAMED) : []
     // "Docs, stop the tests." calls it; "Right, shop, and the curtains in white." may not.
     const all = turn.whole ?? turn.heard, head = /[,:]/.test(all) ? plain(all.split(/[,:]/)[0]!).replace(CALLS, '') : ''
@@ -671,7 +671,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     // first, as who tapped stands at the Pro.
     const isAcross = voice <= FAR
     // "Stop.", right behind their own order: whoever it is from, that agent is asked about (`howToStop`), and it says nothing of the room.
-    if (isMany && isToSent && !isAcross && stopsThat(all) && turn.from - (talk.lastOrder?.from ?? 0) < STOP_MS) { turn.vague = undefined; return true }
+    if (isMany && isAfterSent && !isAsked && !isAcross && !names.length && maybeStops(all) && turn.from - (talk.lastOrder?.from ?? 0) < STOP_MS) { turn.vague = undefined; turn.isStop = true; return true }
     // Nor is it sure where it may answer somebody else. A bare one is asked back.
     const isToThem = answersOther(turn)
     // What code knows how to answer is asked of a colleague as well: "What is next?" In a room of many the judge tells of all but a yes or a no to
@@ -722,9 +722,13 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     if (sure >= 0 && turn.isDoubt) turn.forRoom = turn.isDoubt = undefined
     if (sure >= 0 && odds >= 0) turn.isMine = true
     if (wasPassed) turn.vague = undefined
+    // "Thôi, để mai làm." or "Do it again.", to a colleague, right behind an order: what code sees in it is nothing against the judge.
+    const isUnlike = isMany && isAfterSent && !isQuestion(all) && !isAsked && !isCalled && !names.length && !wasPassed && !wantsNone(all)
+    if (isUnlike && odds < 0) return isRooms()
     if (sure < 0 || (turn.isUncalled && (!isTold || isAsked) && !wasPassed && sure - (isBetween ? BETWEEN : 0) < SURELY)) return isRooms(sure >= 0)
     if (wasPassed) room.theirs(isAsWas)
-    if (isAgainst) doubtsWhose(true, true)
+    // Nor does it go to that agent by what code sees where the judge is not sure: it is asked first.
+    if (isAgainst || (isUnlike && odds < SURELY)) doubtsWhose(true, true)
     else doubtsWhose()
     return true
   }

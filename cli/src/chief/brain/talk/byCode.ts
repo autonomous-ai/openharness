@@ -490,7 +490,7 @@ export function openByCode(talk: Talking): ByCode {
   const howToStop = async (turn: Answering): Promise<'goes' | 'asks' | 'others'> => {
     const isCalled = turn.isNamed === true || callsChief(turn.heard, turn.whole), isOfIt = turn.isToSending === true || talk.before?.went === true
     // "Stop." by itself the judge takes for the room's, wherever it is said. With nobody else heard, right behind their own order, it is to that.
-    const isBehind = isOfIt && stopsThat(turn.whole ?? turn.heard) && turn.from - orderedAt() < STOP_MS
+    const isBehind = turn.isStop === true || (isOfIt && stopsThat(turn.whole ?? turn.heard) && turn.from - orderedAt() < STOP_MS)
     if (isBehind && !talk.isAmong() && !talk.isCrowded() && !mayBeOthers(turn)) return 'goes'
     const odds = isCalled ? SURELY : await talk.oddsOf(turn)
     // With others about they are asked: in silence that agent had worked on, and they thought that it had stopped.
@@ -863,12 +863,12 @@ export function openByCode(talk: Talking): ByCode {
       await talk.finish(turn, talk.talking ? '' : said, { asks: turn.asked?.id, ...its })
     })
     // A no with nothing before them, right after a sending: what became of that one is looked up first, and only then said.
-    const after = isTheirs && asked === undefined && !turn.second && !stands.offer && !stands.crowd && !stands.opens && !stands.later && !stands.leaves && wantsNone(whole) ? sentBefore(turn, whole) ?? lastBut() : undefined
+    const after = isTheirs && asked === undefined && !turn.second && !stands.offer && !stands.crowd && !stands.opens && !stands.later && !stands.leaves && (turn.isStop || wantsNone(whole)) ? sentBefore(turn, whole) ?? lastBut() : undefined
     if (after?.heard && after.sent?.some(({ went }) => !isChange(went ?? '')) && turn.since - Date.parse(after.t) < CHANGE_MS) {
       const of = (is: (one: NonNullable<Exchange['sent']>[number]) => boolean | undefined): string[] => [...new Set(after.sent!.filter(is).map(({ agent }) => agent))]
       if (saysWait(whole)) { turn.spoken = true; return did('they say wait, right after something went: nothing goes, and Chief listens for what comes', () => talk.listenOn(true)) }
       if (await howToStop(turn) === 'others') return isRooms(turn, did)
-      const gone = of((one) => one.ok), lost = of((one) => one.unknown || one.unwanted), isOnlyNo = onlyNo(whole), stop = gone.length && !isOnlyNo ? await stops(turn, gone, after.sent!.map(({ id }) => id)) : undefined
+      const gone = of((one) => one.ok), lost = of((one) => one.unknown || one.unwanted), isOnlyNo = !turn.isStop && onlyNo(whole), stop = gone.length && !isOnlyNo ? await stops(turn, gone, after.sent!.map(({ id }) => id)) : undefined
       const said = [lost.length ? sendingSaid('unknown', lost.map(talk.nameOf), talk.tongue) : '', stop?.said, isOnlyNo && gone.length ? arrivedSaid({ who: gone.map(talk.nameOf), how: after.sent!.every((one) => one.held) ? 'held' : 'has' }, talk.tongue) : ''].filter(Boolean).join(' ') || sendingSaid('not gone', '', talk.tongue)
       return did(isOnlyNo ? 'a no, right after something went: nothing goes by it, and they hear where that stands' : 'they want no more of what was just sent: who has it is told to stop, or they are asked', () => talk.finish(turn, said, stop?.stands ?? { went: true }))
     }

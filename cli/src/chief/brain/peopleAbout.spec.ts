@@ -11,6 +11,8 @@ import { FakeDevices, FakeReader, folder, obeys, written } from './testing/fakes
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, docs: ChiefAgent, clock: number, voices: number, odds: number | undefined
 let reply = 'I see.', steps = 0
+/** The model takes what it hears for a word to Docs, and calls the tool with it. */
+let isTold = false
 const now = (): number => clock
 beforeEach(async () => {
   clock = Date.now(); voices = 0; odds = 4
@@ -19,8 +21,8 @@ beforeEach(async () => {
   ;[docs] = ['Docs', 'Shop'].map((name) => reader.add(name)) as [ChiefAgent]
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {}, now })
   const delivery = openDelivery({ reader, decisions, devices })
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: obeys(() => talk, delivery, () => reader.agents(), async (text) => ({ text: written(reply, text), tokens: 1 })), close: async () => {} }, log: () => {}, trace: ({ id }) => id ?? `s${++steps}`, now, whom: async () => odds })
-  reply = 'I see.'
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: obeys(() => talk, delivery, () => reader.agents(), async (text) => { if (isTold) await delivery.tell(talk.turn()!, { agents: ['Docs'], message: talk.turn()!.heard, words: talk.turn()!.heard } as never); return { text: written(reply, text), tokens: 1 } }), close: async () => {} }, log: () => {}, trace: ({ id }) => id ?? `s${++steps}`, now, whom: async () => odds })
+  reply = 'I see.'; isTold = false
   tap()
   for (let n = 0; n < 6; n++) await say('how is Docs')
 })
@@ -160,6 +162,24 @@ describe('a stop right behind an order, with others about', () => {
     await say('Tell Docs to use the short title.'); odds = its
     expect((await say('No, stop.')).replace(/\[\w+\] /g, '')).toBe('Stop Docs?')
     expect(sent()).toHaveLength(1)
+  })
+  it.each(['Stop it, that\'s enough.', 'Leave it.', 'That\'s enough.', 'Dừng lại đi, đủ rồi.', 'Để đó đi.', 'Đủ rồi.', 'Dừng lại đi, không cần nữa.'])('so has it in other words, against a judge who says that it is the room\'s: "%s"', async (words) => {
+    await people()
+    await say('Tell Docs to use the short title.'); odds = -3.7
+    expect((await say(words)).replace(/\[\w+\] /g, '')).toMatch(/^(?:Stop Docs\?|Dừng Docs nhé\?)$/)
+    expect(sent()).toHaveLength(1)
+  })
+  it.each(['No, I go home at six.', 'Not today, she is away.', 'Thôi, để mai làm.', 'Khoan, chờ chút đã.', 'Never on a Friday.'])('and what only begins like one is the room\'s where the judge says so: "%s"', async (words) => {
+    await people()
+    await say('Tell Docs to use the short title.'); odds = -3.7
+    expect(await say(words)).toBe('')
+    expect(sent()).toHaveLength(1)
+  })
+  it.each(['Thôi, để mai làm.', 'Do it again.'].flatMap((words) => [[words, -0.7, false], [words, 0.3, false], [words, 1.6, false], [words, 6, true]] as const))('where the judge is not sure whose they are, no words go to that agent: "%s" %d', async (words, its, goes) => {
+    await people()
+    await say('Tell Docs to use the short title.'); odds = its; isTold = true
+    await say(words)
+    expect(sent().length > 1).toBe(goes)
   })
   it('and is the room\'s once it is long behind it', async () => {
     await people()

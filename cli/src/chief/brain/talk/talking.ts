@@ -138,6 +138,8 @@ export interface Answering extends Turn {
   isUncalled?: boolean
   /** Others are about, and this may be to them. Before it asks back or says that nothing went, Chief asks the judge: it has to be sure (much), or not against it (little). */
   vague?: 'little' | 'much'
+  /** With others about, a stop in any words right behind an order: they are asked, whoever said it. */
+  isStop?: true
   /** They said it with the name. */
   isByName?: true
   /** They did, and too long after the question: they are asked for it again, and never met with silence. */
