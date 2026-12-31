@@ -199,13 +199,16 @@ void pod_key_figure(ht_scene_t *s, int cx, int cy, const char *engine, bool work
 
 // ---- the ring -----------------------------------------------------------------------------------------------
 
+#ifndef POD_KEY_ROUND
+static const uint16_t *light_rows(const ht_run_t *r, int y, int from, int to) { (void)from; (void)to; return r->bitmap.pixels + 2 * y * r->bitmap.width; }
+#endif
 // Each point is the light of four in the picture, so that threads finer than a point stay whole.
 static void light_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
 {
     const unsigned much = r->radius ? r->radius : 255;
     const int x0 = clip.x > r->x ? clip.x : r->x, x1 = clip.x + clip.w < r->x + r->w ? clip.x + clip.w : r->x + r->w;
     for (int y = clip.y > r->y ? clip.y : r->y; y < clip.y + clip.h && y < r->y + r->pro_height; y++) {
-        const uint16_t *up = r->bitmap.pixels + 2 * (y - r->y) * r->bitmap.width, *low = up + r->bitmap.width;
+        const uint16_t *up = light_rows(r, y - r->y, x0 - r->x, x1 - r->x), *low = up + r->bitmap.width;
         uint16_t *d = out + (y - clip.y) * clip.w - clip.x;
         for (int x = x0; x < x1; x++) {
             const uint16_t four[4] = {up[2 * (x - r->x)], up[2 * (x - r->x) + 1], low[2 * (x - r->x)], low[2 * (x - r->x) + 1]};
