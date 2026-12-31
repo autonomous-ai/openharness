@@ -76,10 +76,22 @@ static const board_t *board(void) {static const board_t b={"dial-stub"};return &
 static const char *cable_fw_version(void) {return "0.0.99";}
 static bool device_mac_str(char *out,size_t n) {snprintf(out,n,"aa:bb");return true;}
 static void msg_settings(cJSON **root) {(void)root;}
-static size_t pet_store_held(char ids[][17],size_t max) {(void)ids;(void)max;return 0;}
+static unsigned pets_held, pet_offers, pet_aborts, pets_changed;
+static bool custom_pets=true;   // today's face is the dial's, and has them
+static bool ui_custom_pets(void) {return custom_pets;}
+static void ui_pets_changed(void) {pets_changed++;}
+static atomic_bool s_session;
+static bool ui_chief_may_name(bool session) {(void)session;return false;}   // with him: test_chief_wire.c
+static size_t pet_store_held(char ids[][17],size_t max) {assert(max>=pets_held);if(pets_held)strcpy(ids[0],"0102030405060708");return pets_held;}
+static bool pet_store_offer(const char *id,uint32_t size,uint32_t crc) {(void)id;(void)size;(void)crc;pet_offers++;return true;}
+static bool pet_store_slice(const uint8_t *data,size_t len) {(void)data;(void)len;return true;}
+static int pet_store_finish(void) {return 0;}
+static void pet_store_abort(void) {pet_aborts++;}
+static char s_pet_id[17];
+static uint32_t s_pet_size,s_pet_written;
 '''
 code += defines('ID_MAX', 'CABLE_READ_TOKEN_MAX', 'CABLE_APP_ID_MAX', 'CABLE_PRODUCT', 'CABLE_PROTO_VERSION')
-code += defines('PET_STORE_MAX_PACKS', source=(MAIN / 'pet_store.h').read_text())
+code += defines('PET_STORE_MAX_PACKS', 'PET_STORE_MAX_BYTES', 'PET_ERR_CRC', 'PET_ERR_VERSION', source=(MAIN / 'pet_store.h').read_text())
 for name in ['cable_client_supports', 'send_json', 'msg']:
     code += function(name)
 for name in ['msg_check', 'msg_string', 'msg_number', 'msg_bool', 'msg_array', 'msg_item']:
@@ -89,7 +101,9 @@ for name in ['select_machine', 'select_swarm', 'send_turn', 'stop_turn', 'send_f
              'voice_begin', 'carry', 'form', 'visit', 'select_text', 'draft', 'voice_end',
              'voice_abort', 'voice_cancel', 'voice_confirm', 'fw_error', 'fw_progress', 'pick_app', 'clarify', 'needs_text']:
     code += function('cable_client_' + name)
-code += function('cable_client_request_agents') + function('send_hello')
+code += function('cable_client_request_agents') + function('send_hello') + function('str_of')
+for name in ['pet_reply', 'pet_forget_transfer', 'pet_refuse_transfer', 'handle_pet_offer', 'handle_pet_slice']:
+    code += function(name)
 code += r'''
 enum { CASES=30 };
 static void run(unsigned which) {
@@ -128,6 +142,26 @@ static void run(unsigned which) {
     case 29:cable_client_needs_text("0123abcd");break;
     default:assert(false);
     }
+}
+static void offer(void) {
+    cJSON *p=cJSON_Parse("{\"id\":\"0102030405060708\",\"size\":1000,\"crc\":7}");assert(p);
+    handle_pet_offer(p);cJSON_Delete(p);
+}
+// With Chief's face there are no custom pets: none is asked for, and one that is offered all the same, or is on its way as he comes, is refused as
+// for want of memory, which the computer forgives at the next hello.
+static void pets(void) {
+    pets_held=1;send_hello();assert(strstr(wire,"\"pets\":2,\"petIds\":[\"0102030405060708\"]"));
+    offer();assert(pet_offers==1&&strstr(wire,"pet.accept"));
+    pet_refuse_transfer();
+    assert(!strcmp(wire,"{\"t\":\"pet.error\",\"id\":\"0102030405060708\",\"reason\":\"memory\"}")&&!s_pet_id[0]);
+    static const uint8_t late[4];
+    sends=0;handle_pet_slice(late,sizeof late);pet_refuse_transfer();assert(!sends);   // what was still in the cable, and nothing on its way
+    custom_pets=false;pets_held=0;
+    send_hello();assert(strstr(wire,"\"pets\":0,\"petIds\":[]"));
+    offer();assert(pet_offers==1&&!strcmp(wire,"{\"t\":\"pet.error\",\"id\":\"0102030405060708\",\"reason\":\"memory\"}"));
+    custom_pets=true;
+    send_hello();assert(strstr(wire,"\"pets\":2,\"petIds\":[]"));   // asked for again
+    offer();assert(pet_offers==2&&strstr(wire,"pet.accept"));pet_forget_transfer();sends=0;
 }
 int main(void) {
     cJSON_Hooks hooks={.malloc_fn=allocate,.free_fn=deallocate};cJSON_InitHooks(&hooks);
@@ -212,6 +246,7 @@ int main(void) {
       assert(cJSON_IsString(tier)&&!strcmp(tier->valuestring,"v1"));
       const cJSON *needs=cJSON_GetObjectItemCaseSensitive(hello,"needs");
       assert(cJSON_IsString(needs)&&!strcmp(needs->valuestring,"v1"));cJSON_Delete(hello); }
+    pets();
     fail_send=true;assert(!send_json(msg("ping")));assert(live==retained);
     fail_send=false;
     // The shipping bridge has agents.list but ignores agents.refresh. Core tab

@@ -15,6 +15,8 @@ void cable_transport_benchmark(void);
 #include "board_pins.h"
 #include "board.h"
 #include "chief_face.h"
+#include "chief_times.h"
+#include "ram_telemetry.h"
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_panel_ops.h"
 #include "esp_lcd_co5300.h"
@@ -41,6 +43,7 @@ void cable_transport_benchmark(void);
 #define STRIP_LINES 24
 static esp_lcd_panel_handle_t panel;
 static SemaphoreHandle_t model_lock, dma_done;
+static SemaphoreHandle_t picture_lock;   // today's picture, from its being drawn until it is painted. Taken under model_lock, given without it
 static TaskHandle_t renderer;
 static uint16_t *pixels[2];
 static ht_scene_t scenes[2];
@@ -345,12 +348,28 @@ static void heartbeat(void)
 // One pass of Chief's face, with its own scenes and damage, into the same strips. Returns when the next is due.
 static uint32_t chief_pass(bool on, bool whole)
 {
-    if (!on) return 1000;   // dark, none of it is worked out: the wake asks for the whole
+    static ht_chief_times_t times;
     const uint32_t began = now_ms();
+    const int64_t began_us = esp_timer_get_time();
     display_lock();
+    if (!habitat_chief_shown()) {   // he went since the render task asked, and his room may be gone
+        display_unlock();
+        atomic_store(&force_frame, true);   // nothing was drawn: whichever face is next comes whole
+        return 1;
+    }
+    if (!on) {   // nothing of it is drawn: the wake asks for the whole
+        const uint32_t next = chief_face_dark();
+        display_unlock();
+        return next;
+    }
     const bool fresh = chief_face_take(began, whole);
     const uint32_t wake = chief_face_wake_ms(began);
+    const char *screen = chief_face_screen();
     display_unlock();
+    ht_chief_times_t left;
+    if (ht_chief_times_on(&times, screen, began, &left))
+        ESP_LOGI("chief", "screen=%s pictures=%lu raster_us=%lu raster_max_us=%lu all_us=%lu all_max_us=%lu", left.screen, (unsigned long)left.pictures,
+                 (unsigned long)(left.raster_us / left.pictures), (unsigned long)left.raster_max_us, (unsigned long)(left.all_us / left.pictures), (unsigned long)left.all_max_us);
     if (fresh) {
         render_progress(RENDER_DAMAGE);
         chief_part_t part[CHIEF_PARTS_MAX];
@@ -359,10 +378,25 @@ static uint32_t chief_pass(bool on, bool whole)
             damage.rect[i] = (ht_rect_t){part[i].x, part[i].y, part[i].w, part[i].h};
             damage.pixels += (uint32_t)(part[i].w * part[i].h);
         }
-        if (damage.count) paint(NULL, &damage);
+        if (damage.count) {
+            const uint32_t raster_us = paint(NULL, &damage);
+            ht_chief_times_drew(&times, raster_us, (uint32_t)(esp_timer_get_time() - began_us));
+        }
+    }
+    if (ht_chief_times_settled(&times, began, chief_face_making())) {
+        ram_telemetry_checkpoint(screen);
+        ram_telemetry_stacks();
     }
     const uint32_t took = now_ms() - began;   // what drawing took is part of the wait
     return took < wake ? wake - took : 1;
+}
+void habitat_pictures_drop(void (*let_go)(void))
+{
+    xSemaphoreTake(picture_lock, portMAX_DELAY);
+    let_go();
+    for (int i = 0; i < 2; i++) ht_scene_clear(&scenes[i], 0);
+    painted = false;
+    xSemaphoreGive(picture_lock);
 }
 static void render_task(void *arg)
 {
@@ -397,6 +431,7 @@ static void render_task(void *arg)
         habitat_tick();
         const bool chief = habitat_chief_shown();
         habitat_chief_let_go();
+        if (!chief) xSemaphoreTake(picture_lock, portMAX_DELAY);
         bool fresh = !chief && habitat_scene_take(&scenes[front ^ 1]);
         uint32_t wake_ms = chief ? 1000 : habitat_next_wake_ms();
 #ifdef DEVICE_RENDER_STRESS
@@ -443,6 +478,7 @@ static void render_task(void *arg)
             front ^= 1;
             painted = false;
         }
+        if (!chief) xSemaphoreGive(picture_lock);
         render_progress(RENDER_HEALTH);
         heartbeat();
         // Notifications wake immediately; only finite reactions / voice require the short timeout.
@@ -454,7 +490,8 @@ void display_init(void)
 {
     model_lock = xSemaphoreCreateRecursiveMutex();
     dma_done = xSemaphoreCreateBinary();
-    assert(model_lock && dma_done);
+    picture_lock = xSemaphoreCreateMutex();
+    assert(model_lock && dma_done && picture_lock);
     const spi_bus_config_t bus =
         CO5300_PANEL_BUS_QSPI_CONFIG(BSP_LCD_QSPI_SCLK, BSP_LCD_QSPI_D0, BSP_LCD_QSPI_D1,
                                      BSP_LCD_QSPI_D2, BSP_LCD_QSPI_D3, HT_WIDTH * STRIP_LINES * 2);

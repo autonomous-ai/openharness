@@ -31,6 +31,8 @@ int main(void)
     CHECK(!pod_key_ready());
     pod_key_unpack();
     CHECK(pod_key_ready());
+    static ht_scene_t scan;   // in the app it is in his state (pod_ui_init)
+    pod_pet_scan_into(&scan);
 
     // The ground is there from edge to edge, a breath lighter at its top.
     begin();

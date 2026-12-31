@@ -14,6 +14,9 @@ void habitat_face_touch_cancel(void);
 bool habitat_chief_shown(void);
 // The render task, between two pictures: frees the memory of a face that is gone.
 void habitat_chief_let_go(void);
+// Under the display lock: lets go of what today's pictures are drawn from, once the one that is being painted is through. None is kept that may point at
+// it, so the next is drawn whole.
+void habitat_pictures_drop(void (*let_go)(void));
 void habitat_render_notify(void);
 void habitat_input_stamp(int64_t now_us);
 typedef struct {

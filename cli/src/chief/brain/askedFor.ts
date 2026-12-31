@@ -153,10 +153,10 @@ export function standsSaid(all: Part[], names: ReadonlyMap<string, string>, tong
   const said = (part: Part): string => {
     const who = nameOf(part.agent)
     switch (part.how) {
-      case 'waits': return isVi ? `${who} đang chờ câu trả lời của bạn.` : `${who} waits for your answer.`
+      case 'waits': return isVi ? `${who} đang chờ câu trả lời.` : `${who} waits for your answer.`
       case 'not yet': return isVi ? `${who} báo là chưa xong.` : `${who} says it is not done.`
       case 'at it': return isVi ? `${who} vẫn đang làm.` : `${who} is still at it.`
-      case 'unclear': case 'unread': return isAway ? (isVi ? `Bạn nhờ ${who} ${wasSaid(part.at, now, 'vi')}: ${short(part.ask)}.` : `You asked ${who} ${wasSaid(part.at, now, 'en')}: ${short(part.ask)}.`)
+      case 'unclear': case 'unread': return isAway ? (isVi ? `Đã nhờ ${who} ${wasSaid(part.at, now, 'vi')}: ${short(part.ask)}.` : `You asked ${who} ${wasSaid(part.at, now, 'en')}: ${short(part.ask)}.`)
         : isVi ? `${who} có viết, nhưng chưa rõ đã xong chưa.` : `${who} has written since, and I can't tell from it yet.`
       case 'silent': return isVi ? `${namesSaid(quiet('silent'), tongue)} chưa báo gì.` : `I've heard nothing from ${namesSaid(quiet('silent'), tongue)} yet.`
       case 'nothing': return isVi ? `${namesSaid(quiet('nothing'), tongue)} chưa nói gì về việc đó.` : `${namesSaid(quiet('nothing'), tongue)} said nothing about it.`

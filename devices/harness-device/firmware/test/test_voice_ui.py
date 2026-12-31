@@ -149,7 +149,7 @@ static uint32_t glass_unlocked;
 void ht_glass_link(ht_glass_t *g, bool up, uint32_t now) { (void)now; g->linked = up; }
 static bool clock_up(void) { return false; }
 static void glass_news(void) {}
-static void glass_alert(void) { display_wake(); }
+static bool glass_alert(void) { display_wake();  return true; }
 static void glass_tick(void) {}
 int workspace_index(const char *id) { (void)id; return 0; }
 void tabs_open(void) { assert(false); }

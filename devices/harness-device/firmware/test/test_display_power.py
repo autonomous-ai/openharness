@@ -21,6 +21,7 @@ def function(name):
 code = r'''
 #include "terminal.h"
 #include "chief_face.h"
+#include "chief_times.h"
 #include <assert.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -71,17 +72,35 @@ static void display_bump_activity(void);
 static bool display_is_asleep(void) { return atomic_load(&asleep); }
 static void power(bool on) { if(on) wakes++; else sleeps++; }
 static void display_lock(void) { locks++; locked=true; }
-static void display_unlock(void) { locked=false; }
+static bool leaves;   // a welcome without Chief waits for the lock, and has it as soon as it is free
+static void display_unlock(void) { locked=false; if (leaves) leaves=chief_up=false; }
+// Taken by the render task from the moment it has today's picture until that is painted, and by whoever takes away what it is drawn from.
+static int picture_lock;
+static bool picture_held;
+#define portMAX_DELAY 0
+static void xSemaphoreTake(int lock, int wait) { (void)lock; (void)wait; assert(locked && !picture_held); picture_held=true; }
+static void xSemaphoreGive(int lock) { (void)lock; assert(picture_held); picture_held=false; }
+static unsigned scene_clears, drops;
+void ht_scene_clear(ht_scene_t *scene, uint16_t color) { assert(picture_held && !color); memset(scene, 0, sizeof *scene); scene_clears++; }
+static void drop(void) { assert(picture_held); drops++; }
 static void habitat_tick(void) { ticks++; }
 static bool habitat_scene_take(ht_scene_t *out) { (void)out; return mode==4 || mode==5; }
 static uint32_t habitat_next_wake_ms(void) { assert(!chief_up); return 1000; }
 static bool habitat_chief_shown(void) { assert(locked); return chief_up; }
 static void habitat_chief_let_go(void) { assert(locked); let_go++; }
 bool chief_face_take(uint32_t now, bool whole) { assert(locked && chief_up && now==clock_ms); chief_takes++; chief_wholes+=whole; return whole || mode==6; }
-uint32_t chief_face_wake_ms(uint32_t now) { assert(locked); (void)now; return 33; }
+static unsigned chief_darks;
+uint32_t chief_face_dark(void) { assert(locked && chief_up); chief_darks++; return 1000; }
+uint32_t chief_face_wake_ms(uint32_t now) { assert(locked && chief_up); (void)now; return 33; }
 int chief_face_changed(bool whole, chief_part_t part[CHIEF_PARTS_MAX]) {
     assert(!locked); clock_ms+=mode==6 ? 50 : 10; part[0]=(chief_part_t){0,0,whole ? HT_WIDTH : 2,whole ? HT_HEIGHT : 2}; return 1;
 }
+const char *chief_face_screen(void) { assert(locked && chief_up); return "brief"; }
+bool chief_face_making(void) { return false; }
+static int64_t esp_timer_get_time(void) { return (int64_t)clock_ms * 1000; }
+// What the log says of the memory takes a while: never while the model waits for the lock.
+static void ram_telemetry_checkpoint(const char *at) { assert(!locked && at); }
+static void ram_telemetry_stacks(void) { assert(!locked); }
 static uint32_t due;   // how long the render task waits
 static int esp_lcd_panel_disp_on_off(int p, bool on) {
     (void)p; panel_on=on;
@@ -94,20 +113,21 @@ void ht_damage(const ht_scene_t *before, const ht_scene_t *after, ht_damage_t *o
     if (!before) { out->count=1; out->pixels=HT_WIDTH*HT_HEIGHT; full_frames++; }
 }
 static uint32_t paint(const ht_scene_t *scene, const ht_damage_t *damage) {
-    assert(!locked && panel_on && damage->count && !scene == chief_up);
+    assert(!locked && picture_held == !chief_up && panel_on && damage->count && !scene == chief_up);
     if (chief_up) { assert(damage->pixels==(uint32_t)damage->rect[0].w*damage->rect[0].h); chief_frames++; } else frames++;
     return 0;
 }
 static unsigned ulTaskNotifyTake(int clear, uint32_t timeout) {
-    assert(clear && timeout<=1000); due=timeout;
+    assert(clear && timeout<=1000 && !picture_held); due=timeout;
     if (++waits==stop_after) longjmp(finished,1);
     // Normal idle wake follows a quiet/asleep iteration, with no fresh model.
     if (mode==3 && waits==1) display_wake();
+    if (mode==7 && waits==1) chief_up=true;   // he is back before the next pass
     return 0;
 }
 '''
 code += re.search(r'^#define DISPLAY_REST_PERCENT.*\n', (path.parent.parent / 'display.h').read_text(), re.M).group(0)
-for name in ['elapsed_since', 'display_bump_activity', 'display_idle_ms', 'display_dim', 'display_sleep', 'display_wake', 'chief_pass', 'render_task']:
+for name in ['elapsed_since', 'display_bump_activity', 'display_idle_ms', 'display_dim', 'display_sleep', 'display_wake', 'chief_pass', 'habitat_pictures_drop', 'render_task']:
     code += function(name)
 code += r'''
 static void run(int which, uint32_t now, uint32_t activity, bool sleep, unsigned loops) {
@@ -150,12 +170,27 @@ int main(void) {
     // A late picture leaves less of the wait, and never none.
     run(6,1000,1000,false,3); assert(chief_frames==3 && due==1);
     // Dark, nothing of it is worked out; the wake draws it whole.
-    run(0,1000,1000,true,2); assert(!chief_takes && !chief_frames && due==1000);
+    run(0,1000,1000,true,2); assert(!chief_takes && !chief_frames && chief_darks==2 && due==1000);   // his rules go on in the dark
     run(3,1000,1000,true,2); assert(chief_takes==1 && chief_wholes==1 && chief_frames==1);
     // Today's face comes back: whole, though nothing on it is new.
     chief_up=false; run(0,1000,1000,false,1); assert(!frames);
     chief_drawn=true; stop_after=1; waits=0; if (!setjmp(finished)) render_task(NULL);
     assert(frames==1 && full_frames==1 && !chief_drawn);
+    // He goes between the look at whose face it is and his picture: nothing of him is asked any more, and the next pass draws today's face whole.
+    leaves=chief_up=true; run(0,1000,1000,false,1); assert(!chief_up && !chief_takes && !chief_frames && !frames && due==1);
+    leaves=chief_up=true; run(0,1000,1000,false,2); assert(!chief_takes && frames==1 && full_frames==1 && !chief_drawn);
+    // In the dark as well, where his rules would go on.
+    chief_darks=0; leaves=chief_up=true; run(0,1000,1000,true,1); assert(!chief_up && !chief_darks && !frames);
+    // Or his, where he is back by then: the glass has none of it yet.
+    leaves=chief_up=true; run(7,1000,1000,false,2); assert(chief_takes==1 && chief_wholes==1 && chief_frames==1 && !frames);
+    chief_up=chief_drawn=false;
+    // What today's pictures are drawn from goes: not under one that is being painted, none is kept that points at it, and the next is drawn whole.
+    run(4,1000,1000,false,1); memset(scenes,1,sizeof scenes); full_frames=0;
+    display_lock(); habitat_pictures_drop(drop); display_unlock();
+    static const ht_scene_t none;
+    assert(drops==1 && scene_clears==2 && !picture_held && !memcmp(&scenes[0],&none,sizeof none) && !memcmp(&scenes[1],&none,sizeof none));
+    stop_after=1; waits=0; if (!setjmp(finished)) render_task(NULL);
+    assert(full_frames==1);
     puts("Display power: production render-loop wake/repaint race, quiet wake, no sleep of its own, the resting light, Chief's face in its place PASS");
 }
 '''

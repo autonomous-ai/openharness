@@ -22,6 +22,8 @@ They are "on" where a piece is missing: the last sentence stops before what it w
 "I have a question about the soup." → on
 "First, the soup is too salty." → on
 "Let's talk about the menu." → through
+"I want a recipe from the cook." → through
+"I want a recipe from" → on
 "The soup was too salty yesterday." → telling
 "I talked to the cook. He has a new idea for the menu." → telling
 "I talked to the cook. He has a new idea for" → on
@@ -40,6 +42,7 @@ Chief said "Sent! The cook has it." "Okay." → through
 "Have the cook use the old pot. Which one was that?" → through
 "Nói đầu bếp là" → on
 "Nói đầu bếp bớt mặn lại." → through
+"Anh cần thực đơn ngắn từ bếp." → through
 "nhắn bếp để món canh lên" → on
 "nhắn bếp để món canh lên trước" → through
 Chief asked "Đặt bột luôn nhé?" "Để nghĩ chút." → on

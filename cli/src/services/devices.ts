@@ -2009,6 +2009,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       keptVoice.greeted()
       void keptVoice.prepare()
     }),
+    asked: () => chiefWeek.asked(),
     left: () => part.call('chief', () => {
       chiefSharing.proWent()
       // Its week counts from now: a Pro plugged in for days was here all that time.

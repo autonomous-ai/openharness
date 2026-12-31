@@ -371,6 +371,7 @@ static void say_run(void)   // up to now
 }
 bool audio_speaking(void) { say_run(); return g_say.on; }
 bool audio_played(void) { return !audio_speaking() && g_say.played; }
+bool audio_unheard(void) { return !audio_speaking() && !g_say.at; }
 void audio_speak_more(uint32_t count, bool whole)
 {
     say_run();

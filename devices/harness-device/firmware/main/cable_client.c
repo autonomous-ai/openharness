@@ -1,5 +1,6 @@
 #include "cable_client.h"
 #include "cable_scroll.h"
+#include "chief_face.h"
 
 #include <stdlib.h>
 #include <stdatomic.h>
@@ -70,6 +71,7 @@ static cable_machines_t  s_machines;
 static char              s_machine_id[MACHINE_ID_MAX];
 
 static atomic_bool       s_session;
+static bool              s_chief;     // his face is on: whose each frame is, frame_for says. The reader's alone
 static atomic_uint       s_features;
 static bool              s_started; // boot owner; successful start is idempotent
 // Only the USB reader accesses this after start. A volatile 64-bit value is
@@ -282,6 +284,12 @@ static void send_hello(void)
     msg_string(&root, "wake", "v1");
     msg_string(&root, "glass", "v1");
     msg_string(&root, "needsRows", "v1");   // holds HT_NEEDS_MAX rows, a list in several frames (#5826)
+    // It can show Chief, and records and plays voice notes on his LIVE. A computer that has him names `chief` in its welcome, and from
+    // then on speaks to this dial as to a Pro (devices/harness-pro/docs/chief.md). Not where there was no memory for his face.
+    if (ui_chief_may_name(atomic_load(&s_session))) {
+        msg_string(&root, "chief", "v5");
+        msg_string(&root, "lines", "v4");
+    }
     // Which of the two dials this is (board.h) — informational, so a log or a bug report can say. A
     // daemon that predates the field ignores it.
     msg_string(&root, "hw", board()->name);
@@ -294,8 +302,8 @@ static void send_hello(void)
     // this computer last sent it — which after a reboot, a reset or a second window is not the same.
     msg_settings(&root);
     // Custom pets: the newest pack version this build reads (2: a pack may carry a relaxing scene, pet_store.c; it
-    // still reads 1), and these packs are already held, so the daemon sends only what is missing.
-    msg_number(&root, "pets", 2);
+    // still reads 1), and these packs are already held, so the daemon sends only what is missing. 0: it takes none now.
+    msg_number(&root, "pets", ui_custom_pets() ? 2 : 0);
     {
         char held[PET_STORE_MAX_PACKS][17];
         const size_t n = pet_store_held(held, PET_STORE_MAX_PACKS);
@@ -923,9 +931,39 @@ static void handle_question_close(const cJSON *p, const char *agent_id)
     ui_question_close(agent_id, request);
 }
 
+// What only the daemon on the other end can vouch for: the session is over, or begins anew on the same cable.
+static void lists_forget(void)
+{
+    // FORGET THE AGENTS. They belonged to a daemon that is no longer there, and a tile is not a memory —
+    // it is a claim that something is running on the other end of this cable right now. Keeping the list
+    // up leaves the dial showing agents from whichever computer it was last plugged into, which reads as
+    // working rather than as disconnected: the "Not connected" badge is one line of text against a full
+    // carousel that says otherwise, and the carousel wins.
+    if (s_agents_lock) {
+        xSemaphoreTake(s_agents_lock, portMAX_DELAY);
+        s_agent_count = 0;
+        s_agents_total = 0; s_has_window = false; s_agents_machine_view = false;
+        s_agents_tab[0] = 0; s_agents_generation++;
+        s_agents_building = false;
+        xSemaphoreGive(s_agents_lock);
+        ui_request_agent_reload();   // refresh_task reconciles the now-empty list → the tiles go
+    }
+    // FORGET THE MACHINES, for the same reason. A row is a claim that a computer is reachable right now,
+    // and with the cable gone nothing on this side can vouch for any of them. `s_selected_machine` is left
+    // alone deliberately: a session that comes back on the same computer should land where it was.
+    cable_machines_clear(&s_machines);
+    ui_machines_clear();
+    // And the apps: the next daemon may be an older one that sends none, which must read as no apps, not as the last one's.
+    // Not on every welcome: each keepalive greeting is welcomed, and a keepalive is sent no `apps` again.
+    ui_apps_forget();
+    // And the Needs you rows: each has buttons that only a daemon can answer, and its cards may have ended meanwhile.
+    ui_needs_forget();
+}
+
+static void pet_refuse_transfer(void);
 static void session_up(const cJSON *p)
 {
-    const bool had_needs = cable_client_supports(CABLE_FEATURE_NEEDS);
+    const bool had_needs = cable_client_supports(CABLE_FEATURE_NEEDS), had_chief = cable_client_supports(CABLE_FEATURE_CHIEF);
     atomic_store(&s_features, cable_features_parse(p));
     // A daemon that went back to an older one inside the silence window sends no rows and takes no answer to the held ones.
     if (had_needs && !cable_client_supports(CABLE_FEATURE_NEEDS)) ui_needs_forget();
@@ -933,7 +971,11 @@ static void session_up(const cJSON *p)
     const cJSON *machine = p ? cJSON_GetObjectItemCaseSensitive(p, "machine") : NULL;
     const char *mid = str_of(machine, "id");
     // Against what the screen shows, before it is overwritten: another computer may greet before the silence of the last one is over.
-    ui_chief_welcome(cable_client_supports(CABLE_FEATURE_CHIEF), !s_session, s_shown && mid && strcmp(mid, s_machine_id) != 0);
+    const bool moved = s_shown && mid && strcmp(mid, s_machine_id) != 0;
+    if (!had_chief && cable_client_supports(CABLE_FEATURE_CHIEF)) pet_refuse_transfer();   // his face takes the memory
+    const bool anew = ui_chief_welcome(cable_client_supports(CABLE_FEATURE_CHIEF), !s_session, moved);
+    s_chief = ui_chief_here();
+    if (anew) lists_forget();   // they were sent to a dial with Chief
     const char *name = str_of(machine, "name");
     snprintf(s_machine_name, sizeof(s_machine_name), "%s", name ? name : "Machine");
     // The CABLED computer's identity, and what `local` is judged against. Proto 1 put the dial's own MAC
@@ -944,7 +986,7 @@ static void session_up(const cJSON *p)
     const char *selected = str_of(p, "selected");
     ui_set_selected_machine(selected && selected[0] ? selected : s_machine_id);
 
-    const bool was = s_session;
+    const bool was = s_session && !anew;
     s_session = true;
     s_shown = true;
     ui_set_connected(true);
@@ -966,8 +1008,10 @@ static void session_up(const cJSON *p)
         // ASK FOR BOTH, EXPLICITLY. A rebooted dial greets with the same mac and the same firmware, so
         // the daemon's re-attach test reads that greeting as a keepalive and pushes nothing at all — the
         // dial would sit on an empty carousel opposite a daemon convinced it had already spoken.
-        send_json(msg("machines.list"));
-        send_json(msg("agents.list"));
+        if (!s_chief) {   // his cable asks for its own
+            send_json(msg("machines.list"));
+            send_json(msg("agents.list"));
+        }
         // Now that someone is listening: why this boot happened, and what was said before it if the
         // answer is a crash. Framed like every other line, so it lands in the same file.
         last_words_report();
@@ -999,30 +1043,7 @@ static void session_down(const char *why)
     // `had_needs` by them.
     atomic_store(&s_features, 0);
 
-    // FORGET THE AGENTS. They belonged to a daemon that is no longer there, and a tile is not a memory —
-    // it is a claim that something is running on the other end of this cable right now. Keeping the list
-    // up leaves the dial showing agents from whichever computer it was last plugged into, which reads as
-    // working rather than as disconnected: the "Not connected" badge is one line of text against a full
-    // carousel that says otherwise, and the carousel wins.
-    if (s_agents_lock) {
-        xSemaphoreTake(s_agents_lock, portMAX_DELAY);
-        s_agent_count = 0;
-        s_agents_total = 0; s_has_window = false; s_agents_machine_view = false;
-        s_agents_tab[0] = 0; s_agents_generation++;
-        s_agents_building = false;
-        xSemaphoreGive(s_agents_lock);
-        ui_request_agent_reload();   // refresh_task reconciles the now-empty list → the tiles go
-    }
-    // FORGET THE MACHINES, for the same reason. A row is a claim that a computer is reachable right now,
-    // and with the cable gone nothing on this side can vouch for any of them. `s_selected_machine` is left
-    // alone deliberately: a session that comes back on the same computer should land where it was.
-    cable_machines_clear(&s_machines);
-    ui_machines_clear();
-    // And the apps: the next daemon may be an older one that sends none, which must read as no apps, not as the last one's.
-    // Here only, not on a welcome: every keepalive greeting is welcomed, and a keepalive is sent no `apps` again.
-    ui_apps_forget();
-    // And the Needs you rows: each has buttons that only a daemon can answer, and its cards may have ended meanwhile.
-    ui_needs_forget();
+    lists_forget();
     s_machine_name[0] = '\0';
     s_machine_id[0] = '\0';
     ui_chief_unlinked();
@@ -1312,6 +1333,13 @@ static void pet_forget_transfer(void)
     pet_store_abort();
 }
 
+static void pet_refuse_transfer(void)
+{
+    if (!s_pet_id[0]) return;
+    pet_reply("pet.error", s_pet_id, "memory");
+    pet_forget_transfer();
+}
+
 static void handle_pet_offer(const cJSON *p)
 {
     const char *id = str_of(p, "id");
@@ -1324,6 +1352,10 @@ static void handle_pet_offer(const cJSON *p)
     if (!cJSON_IsNumber(size) || !cJSON_IsNumber(crc) || size->valuedouble <= 22 || size->valuedouble > PET_STORE_MAX_BYTES ||
         crc->valuedouble < 0 || crc->valuedouble > 4294967295.0) {
         pet_reply("pet.error", id, "shape");
+        return;
+    }
+    if (!ui_custom_pets()) {   // the daemon forgives it at the next hello, which asks for them or says that there are none
+        pet_reply("pet.error", id, "memory");
         return;
     }
     pet_forget_transfer();
@@ -1412,6 +1444,7 @@ static void handle_message(const cJSON *root)
 
     if (strcmp(t, "welcome") == 0) { session_up(p); return; }
     if (strcmp(t, "ping") == 0) { send_json(msg("pong")); return; }
+    if (s_chief && strcmp(t, "hello") == 0) { send_hello(); return; }   // a computer that started again asks who is there
     if (strcmp(t, "clock") == 0) { handle_clock(p); return; }
     if (strcmp(t, "wake") == 0) { ui_glass_wake(); return; }
     if (strcmp(t, "sleep") == 0) { ui_glass_sleep(); return; }
@@ -1582,6 +1615,7 @@ static void handle_message(const cJSON *root)
     if (strcmp(t, "visit.state") == 0) { ui_visit_state(p); return; }
     if (strcmp(t, "toast") == 0) { ui_cable_toast(str_of(p, "text")); return; }
     if (strcmp(t, "fw.offer") == 0) {
+        if (s_chief && chief_face_busy()) return;   // declined as below: a talk is not cut for it
         const cJSON *size = cJSON_GetObjectItemCaseSensitive(p, "size");
         // Declining is silence: fw_update_offer() answers with `fw.accept` only when it is willing, and
         // the daemon offers again on the next hello.
@@ -1607,10 +1641,21 @@ static void handle_message(const cJSON *root)
     ESP_LOGD(TAG, "unhandled message '%s'", t);
 }
 
+// Whose a frame is while Chief's face is on. The link, the image, the settings, the glass and the pets are the dial's; all that is shown is his.
+enum { FOR_DIAL = 1, FOR_CHIEF = 2 };
+static unsigned frame_for(const char *t)
+{
+    static const char *const BOTH[] = {"welcome", "wake", "sleep"}, *const DIAL[] = {"hello", "ping", "settings.set", "fw.offer"};
+    if (!t) return FOR_CHIEF;
+    for (unsigned i = 0; i < sizeof BOTH / sizeof BOTH[0]; i++)
+        if (!strcmp(t, BOTH[i])) return FOR_DIAL | FOR_CHIEF;
+    for (unsigned i = 0; i < sizeof DIAL / sizeof DIAL[0]; i++)
+        if (!strcmp(t, DIAL[i])) return FOR_DIAL;
+    return strncmp(t, "pet.", 4) ? FOR_CHIEF : FOR_DIAL;
+}
+
 static void on_frame(uint8_t version, uint8_t type, const uint8_t *payload, size_t payload_len, void *ctx)
 {
-    (void)version;
-    (void)ctx;
     if (type == CABLE_TYPE_FW) {
         s_last_rx_us = esp_timer_get_time();
         // Straight to flash, on this task. That is deliberate and it is what the credit window is sized
@@ -1622,6 +1667,11 @@ static void on_frame(uint8_t version, uint8_t type, const uint8_t *payload, size
     if (type == CABLE_TYPE_PET) {
         s_last_rx_us = esp_timer_get_time();
         handle_pet_slice(payload, payload_len);
+        return;
+    }
+    if (type == CABLE_TYPE_PCM && s_chief) {   // what he says
+        s_last_rx_us = esp_timer_get_time();
+        pro_cable_on_frame(version, type, payload, payload_len, ctx);
         return;
     }
     if (type != CABLE_TYPE_JSON) {
@@ -1642,8 +1692,12 @@ static void on_frame(uint8_t version, uint8_t type, const uint8_t *payload, size
     }
     if (!root) { s_bad++; return; }
     s_last_rx_us = esp_timer_get_time();
-    handle_message(root);
+    // The dial first: a welcome brings him, or ends him.
+    const unsigned whose = frame_for(str_of(root, "t"));
+    if (!s_chief || (whose & FOR_DIAL)) handle_message(root);
+    if (s_chief && !(whose & FOR_CHIEF)) pro_cable_passes(root);
     cJSON_Delete(root);
+    if (s_chief && (whose & FOR_CHIEF)) pro_cable_on_frame(version, type, payload, payload_len, ctx);
 }
 
 // ── session task ────────────────────────────────────────────────────────────────────────────────────
@@ -1677,6 +1731,7 @@ static void session_tick(void *ctx)
         s_link_hint = hint;
         ui_set_link_hint(hint);
     }
+    if (s_chief) pro_cable_tick(ctx);
 }
 
 static void session_task(void *arg)
@@ -1687,8 +1742,10 @@ static void session_task(void *arg)
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     hello_pace_t pace = {0};
     while (1) {
-        // Only reads: the host and the session flag; everything the session owns stays with the reader.
-        if (hello_pace_due(&pace, esp_timer_get_time(), usb_serial_jtag_is_connected(), atomic_load(&s_session))) {
+        // Only reads: the host, the session flag and what the hello may say; everything the session owns stays with the reader.
+        const bool session = atomic_load(&s_session);
+        if (hello_pace_due(&pace, esp_timer_get_time(), usb_serial_jtag_is_connected(), session,
+                           ui_chief_may_name(session) | ui_custom_pets() << 1)) {
             send_hello();
         }
         // A tick past HELLO_BURST_MS: the wake comes 251 ticks after the tick the clock was last read in, so always more

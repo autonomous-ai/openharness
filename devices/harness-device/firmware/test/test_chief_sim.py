@@ -140,7 +140,7 @@ class Chief(Glass):
         d('wait 1000')
         self.assertEqual(d.stroke(120, MIDDLE, 380, MIDDLE)['screen'], 'decisions')
         d('wait 1000')
-        self.assertEqual(d('button')['screen'], 'chief')
+        self.assertEqual(d('press')['screen'], 'listen')
 
     def test_live_goes_page_by_page(self):
         d = self.dial()
@@ -182,6 +182,56 @@ LONGEST = {
 
 
 assert all(len(t.encode()) <= 48 and len(a.encode()) <= 48 and len(p.encode()) <= 80 for t, a, p in LONGEST.values())
+
+
+class Button(Glass):
+    """The side button: a press talks to Chief from any screen, and a hold darkens the glass."""
+    TALK, OVER = [('chief', '', 'talk'), ('voice.begin', '@chief', '')], [('voice.abort', '@chief', ''), ('chief', 'tap', 'over')]
+
+    def test_a_press_talks_at_once_from_any_screen(self):
+        for x0, x1, tells in ((0, 0, []), (380, 120, [('chief', 'light', 'screen')]), (120, 380, [('chief', 'light', 'screen')])):
+            d = self.dial()
+            if x0:
+                self.assertNotEqual(d.stroke(x0, MIDDLE, x1, MIDDLE)['screen'], 'chief')
+            d('wait 1000')
+            self.assertEqual([a for a in said(d('press')) if a[2] != 'seen'], tells + self.TALK)   # not at the release
+            self.assertEqual(d.now['screen'], 'listen')
+            d('wait 200')
+            self.assertEqual((said(d('release')), d.now['screen']), ([], 'listen'))
+            d('wait 1000')
+            self.assertEqual((said(d('press')), d.now['screen']), (self.OVER, 'chief'))   # as a tap: nobody was heard
+
+    def test_it_is_a_tap_on_the_light(self):
+        d = self.dial()
+        for each in ('press', 'release'):
+            d(each)
+        d('hears 80')
+        d('wait 1000')
+        self.assertEqual(said(d('press')), [('chief', 'tap', 'last'), ('voice.end', '@chief', '')])
+        d = self.dial()
+        d.tap()
+        d('said')
+        d('speaks 60')
+        d('wait 1000')
+        self.assertEqual(said(d('press')), [('chief', '', 'stop')])
+
+    def test_held_it_sends_nothing(self):
+        d = self.dial()
+        d('press')
+        d('hears 80')
+        self.assertEqual((said(d('wait 799')), d.now['screen']), ([], 'listen'))
+        self.assertEqual((said(d('wait 1')), d.now['screen']), (self.OVER, 'chief'))
+        d('wait 1000')
+        self.assertEqual(said(d('release')), [])
+
+    def test_nobody_there(self):
+        d = self.dial(ready=False)
+        d.stroke(380, MIDDLE, 120, MIDDLE)
+        d('wait 1000')
+        self.assertEqual((said(d('press')), d.now['screen']), ([], 'off'))
+        d('release')
+        d('chief 1')
+        self.assertEqual([a for a in said(d('wait 1000')) if a[0].startswith('voice')], [])
 
 
 class Decisions(Glass):
@@ -348,7 +398,8 @@ class Apps(Glass):
         d.stroke(120, MIDDLE, 380, MIDDLE)
         self.assertEqual((d.now['screen'], apps(d.now)), ('live', ['ChatGPT']))
         d.tap()
-        self.assertEqual(d('button')['screen'], 'chief')
+        self.assertEqual(d('press')['screen'], 'listen')
+        d('release')
         d('wait 1000')
         d.stroke(380, MIDDLE, 120, MIDDLE)
         self.assertEqual(apps(d.now), ['ChatGPT'])
@@ -599,7 +650,8 @@ class Live(Glass):
         d = self.live(TIM)
         self.next_page(d)
         d('news vault')
-        d('button')
+        d('press')
+        d('release')
         d('wait 1000')
         d.stroke(380, MIDDLE, 120, MIDDLE)
         d('wait 1000')
@@ -855,8 +907,9 @@ class Live(Glass):
             d = self.live(TIM)
             note(d)
             d('front vscode')
-            d('button')
-            self.assertEqual((d('wait 100')['app'], d.now['screen']), ('vscode', 'live'))
+            d('press')
+            d('release')
+            self.assertEqual((d('wait 100')['app'], d.now['screen']), ('vscode', 'listen'))   # and he listens
         with self.subTest('not under a finger'):
             d = self.live(TIM)
             note(d)
@@ -883,7 +936,8 @@ class Live(Glass):
             note(d)
             d('agents ' + ' '.join([a for a in TIM if a[:3] != 'ota'] + ['ota:claude:vscode', SHOP]))
             self.assertEqual(d.now['app'], 'vscode')
-            d('button')
+            d('press')
+            d('release')
             self.assertEqual(d('wait 100')['app'], 'harness')
         with self.subTest('picked'):
             d = self.live(TIM, 'vscode')
@@ -891,7 +945,8 @@ class Live(Glass):
             w = next(w for w in d.now['words'] if w['text'] == 'Tim')
             d.tap(w['x'] + w['w'] // 2, w['y'] - 30)
             note(d)
-            d('button')
+            d('press')
+            d('release')
             self.assertEqual(d('wait 8000')['app'], 'harness')   # what they picked holds
             d('front harness')
             self.assertEqual(d('front vscode')['app'], 'vscode')   # until the next change of app

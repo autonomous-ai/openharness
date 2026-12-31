@@ -109,7 +109,11 @@ it.each<[string, string]>([['yes', 'Yes, open it'], ['no', 'Keep it closed'], ['
   expect(SENT(n).join() || last()).toMatch(new RegExp(`^Site: (?:${text})$|\\?$`, 'i'))
 })
 const one = async (): Promise<number> => { reader.add('Van'); talk.line({ touch: 'talk' }); await say('tell Van to paint the door blue'); expect(SENT()).toHaveLength(1); await pass(2_000); return devices.sends.length }
-it.each(CHANGES)('A4 after an order, with nothing that waits: "%s" goes to Van alone, and not without a question', async (words) => {
+it('A4 after an order, with nothing that waits, "stop" is told to Van, as nobody else is about', async () => {
+  const n = await one(); await say('stop')
+  expect(SENT(n)).toEqual([expect.stringMatching(/^Van: Please stop that/)])
+})
+it.each(CHANGES.filter((words) => words !== 'stop'))('A4 after an order, with nothing that waits: "%s" goes to Van alone, and not without a question', async (words) => {
   const n = await one(); await say(words)
   expect(SENT(n)).toEqual([])
 })

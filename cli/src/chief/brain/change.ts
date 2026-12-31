@@ -157,15 +157,27 @@ export const isDismay = (heard: string): boolean => startles(heard) && !saysWait
 export const isNoAfterAll = (heard: string): boolean => startles(heard) && !saysWait(heard) && !isDismay(heard) && /(?:^| )(?:no|nope|nah|không)(?= |$)/u.test(plain(heard))
 /** "Never mind.", "forget it" may be of whatever was spoken of last, as "cancel that" is not. */
 export const neverMinds = (heard: string): boolean => NEVER.test(plain(heard))
+/** "Stop.", "No, stop that.", "Thôi, dừng lại đi.": right after an order it is to that order, and further from it to nothing that went. */
+const STOP = /^(?:(?:no|nope|nah|oh|wait|hey|sorry|actually|please|ok|okay|chief|không|khoan|đã|nhầm|thôi|ơ|à|ê|hold on|hang on) )*(?:(?:stop|halt)(?: (?:it|that|this|there))?|(?:dừng|ngừng|ngưng)(?: (?:lại|nó|việc đó|cái đó))?)(?: (?:stop|please|now|right there|dừng|ngay|đi|em|nhé|nha|lại|đã|liền))*$/u
+/** So long after their own order a bare "Stop." is to that. */
+export const STOP_MS = 10_000
+export const stopsThat = (heard: string): boolean => !/\?\s*$/.test(heard) && STOP.test(plain(heard))
+const ENOUGH = /^(?:(?:no|oh|please|ok|okay|just|không|thôi|ơ|à) )*(?:leave (?:it|that)(?: (?:there|alone|be))?|(?:(?:that|it) (?:s|is) )?enough|để (?:đó|đấy|yên)|đủ|không cần)(?: (?:please|now|already|rồi|đi|em|nhé|nha|nữa|đã))*$/u
+/** So does "Dừng lại đi, đủ rồi." or "Leave it.": a stop in any words, with nothing to do instead. Only enough to ask by. */
+export const maybeStops = (heard: string): boolean => {
+  if (/\?\s*$/.test(heard)) return false
+  const parts = heard.split(/[,.!;…]+/u).filter((one) => plain(one)), others = parts.filter((one) => !stopsThat(one) && !ENOUGH.test(plain(one)))
+  return parts.length > others.length && !others.some((one) => isOrder(one))
+}
 /** In so many words they want back what went. A no is none: it may be to anything, and by a no nothing goes. */
-export const takesBack = (heard: string): boolean => { const words = plain(heard); return wantsBack(heard) || /^(?:(?:no|oh|wait|actually|please|ok|okay|sorry) )*(?:drop|scrap) (?:it|that|this)(?: (?:please|then|now))*$/u.test(words) }
+export const takesBack = (heard: string): boolean => { const words = plain(heard); return wantsBack(heard) || stopsThat(heard) || /^(?:(?:no|oh|wait|actually|please|ok|okay|sorry) )*(?:drop|scrap) (?:it|that|this)(?: (?:please|then|now))*$/u.test(words) }
 
 /** They stop what has just been sent, whatever else is before them: "wait, no", "undo that". */
 export const halts = (heard: string): boolean => { const words = plain(heard); return wantsBack(heard) || (HALT.test(words) && HALTS.test(words)) }
 
 /** A no with nothing else before them, right after a sending: "Don't.", "Later.", "Để sau." Of a question it would be the answer. */
 const NONE = /^(?:(?:no|nope|nah|oh|wait|actually|please|ok|okay|sorry|thôi|à|ơ|không|khoan) )*(?:(?:do not|don t|dont)(?: (?:send|do|tell|pass)(?: (?:it|that|this|them|him|her))?(?: on)?)?|later|not now|not yet|hold (?:it|on|off)|(?:cancel|drop|scrap) (?:it|that|this)|đừng(?: (?:gửi|nhắn|làm|báo))?(?: (?:nó|nữa|vội|đi))*|thôi|để sau|khoan(?: đã)?|hủy|huỷ)(?: (?:yet|now|please|then|for now|nhé|nha|đi|đã))*$/u
-export const wantsNone = (heard: string): boolean => !/\?\s*$/.test(heard) && ((NONE.test(plain(heard)) && !UNDOES_NOT.test(heard.normalize('NFC'))) || halts(heard))
+export const wantsNone = (heard: string): boolean => !/\?\s*$/.test(heard) && ((NONE.test(plain(heard)) && !UNDOES_NOT.test(heard.normalize('NFC'))) || halts(heard) || stopsThat(heard))
 /** A no or a wait, and not in so many words that they want it back: nothing goes by it. */
 export const onlyNo = (heard: string): boolean => wantsNone(heard) && !takesBack(heard)
 /** [words] without what is in them twice in a row: "to to", "Yes. Yes.". A figure may be: "1 1". */
