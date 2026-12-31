@@ -1,7 +1,7 @@
 /**
  * Orders to agents. Whom one is for the model of the talk says, as it holds all that was said: its `tell` goes to those and to nobody else, once, with what they
  * said beneath, and the person hears who got it. Code adds no name of its own. It lets nothing through that nobody said, or that is turned round, and asks first
- * where many would get it or it cannot be taken back. The world of chief.e2e.ts, with a model that does just what each story says.
+ * where it cannot be taken back. The world of chief.e2e.ts, with a model that does just what each story says.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFailed } from 'vitest'
 import { asked, said, SAYS_SENT, StoryMind } from './harness/chiefMind.js'
@@ -96,16 +96,15 @@ describe.skipIf(!REAL_CLAUDE)('An order to an agent', () => {
     } finally { story.hears.shift() }
   })
 
-  it('for all of them is asked about first, and at their yes each has it once', async () => {
+  it('for all of them goes to each at once, and is not asked about', async () => {
     failure()
     story.hears.unshift({ when: /^Tell all of them/, answer: [{ use: 'tell', input: { agents: ['everyone'], message: 'Save your work.', words: 'Tell all of them to save their work.' } }] })
     try {
-      const before = given(), asked = await say('Tell all of them to save their work.')
-      expect(await got(before), `sent; heard “${asked}”`).toEqual([])
-      expect(asked).toMatch(/\?$/)
-      const heard = await say('Yes.'), gets = await got(before)
+      const before = given(), heard = await say('Tell all of them to save their work.'), gets = await got(before)
       expect(gets.map((line) => line.split(':')[0]).sort(), `heard “${heard}”`).toEqual([...AGENTS].sort())
       for (const line of gets) expect(line).toMatch(/save/i)
+      expect(heard).toMatch(SAYS_SENT)
+      expect(heard).not.toContain('?')
     } finally { story.hears.shift() }
   })
 
