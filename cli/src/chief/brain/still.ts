@@ -199,6 +199,22 @@ export function asksNoMore(before: string, later: string, isThread = false): boo
   return has!.length > 0 && has!.every((one) => had!.some((its) => isSame(its, one)) && new Set(content(asWords(one))).size >= 2 && (isThread || !POINTS.test(plain(one))))
 }
 
+/** The same words again this soon are the same question: later they may be of the next thing, as what an agent did between is not told here. */
+const MOMENT_MS = 10_000
+const linesOf = (text: string): string[] => text.replaceAll('**', '').split(/(?<=[.!?…])\s+|\n+/u).map((one) => one.trim()).filter(Boolean)
+/** Whether two messages say the same, sentence by sentence. One of signs alone ("✅") has no words to compare, and counts as it stands. */
+const saysSame = (a: string, b: string): boolean => {
+  const [its, others] = [linesOf(a), linesOf(b)]
+  return its.length > 0 && its.length === others.length && its.every((one, k) => one === others[k] || (!!plain(one) && isSame(one, others[k]!)))
+}
+/** Whether message [b] of [agent]'s is [a] written once more, whichever is the older: the same from end to end within a moment, and between them nobody said another thing. One that
+ *  leaves a sentence out is none: what it leaves out may be the very thing that waits, and no list of words tells that. */
+export async function asksOnceMore(reader: Pick<Reader, 'read'>, agent: string, a: number, b: number): Promise<boolean> {
+  const [from, to] = [Math.min(a, b), Math.max(a, b)], all = await reader.read(agent, { after: from - 1, before: to + 1, limit: 100 }), [first, last] = [all[0], all.at(-1)]
+  if (first?.n !== from || last?.n !== to || !(Date.parse(last.at) - Date.parse(first.at) <= MOMENT_MS)) return false
+  return all.every((m) => m.from === 'agent' ? saysSame(first.text, m.text) : m.from !== 'person' && (m.from !== 'other' || !!m.program))
+}
+
 const NEEDS_NOT = /\b(?:no longer (?:need|needs|needed|matters?|relevant|open)|never ?mind|(?:my|the|that|this) question (?:is|was|has been) (?:settled|answered|closed|moot|gone)|(?:ignore|forget|skip) (?:my|the|that) (?:last |earlier )?question|(?:do not|don['’]t) need (?:your|an) (?:answer|word|decision|yes) any ?more)\b/i
 const TOOK = /\b(?:I(?:['’]ve| have|['’]ll| will)? (?:just |now )?(?:went|go|going|gone|took|take|taken|chose|choose|chosen|picked|pick|used|use|decided)|(?:went|going) with)\b/i
 const letters = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []

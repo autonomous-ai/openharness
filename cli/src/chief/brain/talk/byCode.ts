@@ -727,6 +727,8 @@ export function openByCode(talk: Talking): ByCode {
       // Nobody can tell, and they speak of the telling: what was offered is asked once more.
       if (it.own && how === 'unsure' && said?.is === 0) said.asks = true
       else if (it.own && how === 'unsure' && said?.is !== 1) turn.toldNow = 'open'
+      // A plain yes to it is a yes, whatever the judge makes of it: its "open" had eaten that yes, and the order went to nobody.
+      else if (it.own && how === 'open' && said?.is === 0 && !said.asks && !isUnsure(turn.heard) && !isQuestion(turn.heard)) turn.toldNow = 'send'
       else if (how !== 'unsure') turn.toldNow = how
     }
     // Only named to them so far, and answered at once: it was not before them until it was read back whole. Now it is.
@@ -834,7 +836,8 @@ export function openByCode(talk: Talking): ByCode {
     const { heard, before, stands } = turn, asked = turn.asked && isAt(turn, turn.asked) !== undefined ? turn.asked : undefined, last = talk.past.at(-1)
     const isThat = stands.means && asked ? meantOf(asked, heard, talk.nameOf(asked.agent)) : undefined
     if (isThat !== undefined) return [isThat]
-    if (!isOfLast(heard) || !before || stands.picks || talk.queue.length) return undefined
+    // Of what Chief took for them it knows itself why (tooks.ts).
+    if (!isOfLast(heard) || !before || stands.picks || stands.took || talk.queue.length) return undefined
     const points = pointsAt(heard), went = last?.sent?.filter((one) => one.ok) ?? []
     if (points === undefined) {
       // "Why?", behind "Sent to Shop!", had got why an old question of Shop's was still theirs (2026-12-31).
@@ -917,10 +920,11 @@ export function openByCode(talk: Talking): ByCode {
       if (put && asksAsWritten(turn.heard)) return did('they ask for it as its agent wrote it', () => talk.finish(turn, talk.asWritten(put).spoken, { asks: put.id }))
       const time = turn.forRoom || turn.isWhose ? undefined : ofDeadline(turn)
       if (time) return did("they ask how long they have, or who moved that: the time is its agent's, and nothing is put off", () => talk.finish(turn, time.said, turn.asked?.id === time.d.id ? { asks: time.d.id } : {}))
+      // Nothing is waited for where neither is asked: what they said yes to may go in that moment, and they are to hear that it changed.
       // Read as an answer it had put off the one before them, and not the one they named.
-      if (!turn.forRoom && !turn.isWhose && !turn.isGuess && !isShaky(turn.heard, turn.unsure) && await remindedOf(turn, did)) return true
+      if (!turn.forRoom && !turn.isWhose && !turn.isGuess && !isShaky(turn.heard, turn.unsure) && remindsAbout(turn.heard) !== undefined && await remindedOf(turn, did)) return true
       // Before any reader has their words: what they name to "do you mean this one, or that one?" is chosen by nobody.
-      const pointed = turn.forRoom || turn.isWhose ? undefined : await pointsBack(turn, did)
+      const pointed = turn.forRoom || turn.isWhose || pointsOf(turn) === undefined ? undefined : await pointsBack(turn, did)
       if (pointed !== undefined) return pointed
       const is = await answered(turn, did, isOver)
       if (is !== undefined) return is

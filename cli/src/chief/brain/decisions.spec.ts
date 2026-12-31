@@ -214,6 +214,16 @@ describe('what no longer waits, with no model', () => {
     expect(decisions.get(beta.id)).toMatchObject({ how: 'typed', words: 'yes', call: 0 })
   })
 
+  it.each([['Beta is ready. Ship it?', 'typed'], ['The docs are ready. Ship it?', undefined]])('takes a yes after the same words once more for its answer, and after others for none: %s', async (again, how) => {
+    const { n } = reader.write(site, 'agent', 'Beta is ready. Ship it?')
+    // In the words of a look, which are not its agent's.
+    const beta = decisions.add({ kind: 'ship', agent: site.id, message: n, question: 'Put the beta out?', options: ['Yes', 'No'], facts: [], spoken: 'Put the beta out?', pick: 0, why: 'It is ready.', yes: 0, no: 1 })
+    reader.write(site, 'agent', again)
+    reader.write(site, 'person', 'Yes')
+    await settled()
+    expect(decisions.get(beta.id)!.how).toBe(how)
+  })
+
   // One "Yes" at the keyboard closed both questions of an agent, and the older was never asked again (chief-check, 2026-12-29).
   it('takes a bare yes at the keyboard for the newest question of its agent alone', async () => {
     const price = ask(site, 'Raise the pump price by five?', { yes: 0, no: 1 })
