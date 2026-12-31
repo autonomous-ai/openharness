@@ -712,6 +712,16 @@ describe('one conversation, outside and in Harness', () => {
     expect(said()).toEqual([])
   })
 
+  it('what they gave it through Harness is theirs, wherever they were by then, and at once', async () => {
+    const through = (text: string, at: number): string => `${JSON.stringify({ type: 'user', uuid: `p${at}`, timestamp: iso(at), promptSource: 'system', origin: { kind: 'plugin', name: 'harness-device', asUser: true }, message: { role: 'user', content: text } })}\n`
+    writeFileSync(path(), through('How many pages?', FROM + 1) + says('Forty.', FROM + 2))
+    put(inTerminal({ until: iso(UNTIL), awaySince: iso(UNTIL) }))
+    start()
+    await until(() => expect(said()).toEqual(['person: How many pages?', 'agent: Forty.']))
+    write(typed('the script\'s', NOW - 1_000), through('And the letters?', NOW))
+    await until(() => expect(said().slice(2)).toEqual(['program: the script\'s', 'person: And the letters?']))
+  })
+
   it.each([['', false], [', with Listen off meanwhile', true]])('Harness gives it back: what was typed before the person was at that terminal is not theirs%s', async (_, isAgain) => {
     writeFileSync(path(), typed('mine', FROM + 1))
     inHarness(hasIt(FROM))

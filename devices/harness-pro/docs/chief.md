@@ -676,7 +676,8 @@ Chief to devices:
   and it is about a third of what an agent says. Each is a message marked `update`: no place in a history is known by it, as files from
   before have none, and the last words of a turn are still its answer.
 - **Whose words a prompt is** (`listen/authors.ts`, `listen/again.ts`). What Harness tells an agent itself, for a button
-  of the person's too, and what it or an engine marks as another's is never the person's. A timer's and a script's have no
+  of the person's too, and what it or an engine marks as another's is never the person's. What Harness's own plugin puts into a Claude Code outside Harness
+  for the person (their words to Chief, or at a dial) is theirs, wherever they were: so what came of an order there is told. A timer's and a script's have no
   mark in most conversations, and count as theirs to every part of Chief unless Listen finds out: by
   the call that set the timer, or because nobody types the same 80 letters three times in a day. So prompts to one agent
   that begin with the same 80 letters, but for the numbers in them, are a program's from the third in a day on, the
