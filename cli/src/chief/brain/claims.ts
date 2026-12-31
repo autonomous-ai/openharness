@@ -17,6 +17,8 @@ export interface Claimed { said: string; sentences: readonly string[] }
 
 /** They wait for it: where the word does not come by then, code says what it knows. */
 const CLAIMS_MS = 2_500
+/** And so long once more where nobody had said it by then: an answer that is so was thrown away for that, and the model, asked anew, told of something else (2026-12-31). */
+const ANEW_MS = 1_500
 /** The log of the odds from which on it does: as likely as not. */
 export const CLAIMS_FROM = 0
 
@@ -26,8 +28,9 @@ export const claimOdds = async (said: string, sentence: string, access: LookAcce
 })
 
 /** Those [sentences] that have nobody think that something went, in their order. None where nobody could say. */
-export async function unclaimed({ said, sentences }: Claimed, access: LookAccess, signal: AbortSignal): Promise<string[]> {
+export async function unclaimed({ said, sentences }: Claimed, access: LookAccess, signal: AbortSignal, timeoutMs = CLAIMS_MS): Promise<string[]> {
   // A late one threw away an answer that was so, and they heard "I have no answer to that." (2026-12-31): it is asked for once more.
-  const sent = await Promise.all(sentences.map((one) => twice((timeoutMs, until) => claimOdds(said, one, access, until, timeoutMs), access, signal, CLAIMS_MS)))
+  const oddsIn = (one: string, most: number): Promise<number | undefined> => twice((left, until) => claimOdds(said, one, access, until, left), access, signal, most)
+  const sent = await Promise.all(sentences.map(async (one) => await oddsIn(one, timeoutMs) ?? (signal.aborted || access.isTheirs ? undefined : await oddsIn(one, Math.min(ANEW_MS, timeoutMs)))))
   return sentences.filter((_, i) => (sent[i] ?? CLAIMS_FROM) < CLAIMS_FROM)
 }
