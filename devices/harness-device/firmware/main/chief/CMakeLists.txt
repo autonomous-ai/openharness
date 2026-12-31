@@ -6,8 +6,11 @@ set(PRO_MAIN ${PRO_FW}/main)
 set(PRO_SRCS
     app/pod_glue.c
     app/pro_app.c
+    audio/audio_capture.c
+    audio/beep_tone.c
     audio/pro_recorder.c
     audio/pro_voice.c
+    audio/speech_power.c
     audio/voice_buffer.c
     cable/cable_features.c
     cable/cable_json_guard.c
@@ -37,7 +40,7 @@ idf_component_register(
     SRCS ${CHIEF_SRCS} ${PRO_SRCS}
     INCLUDE_DIRS "."
     PRIV_INCLUDE_DIRS "${PRO_MAIN}/display" "${PRO_MAIN}"
-    PRIV_REQUIRES app_update esp_app_format esp_codec_dev esp_driver_usb_serial_jtag esp_timer json
+    PRIV_REQUIRES app_update esp_app_format esp_codec_dev esp_driver_gpio esp_driver_i2c esp_driver_i2s esp_driver_usb_serial_jtag esp_timer json nvs_flash
 )
 # format-truncation: as the Pro and main have it.
 target_compile_options(${COMPONENT_LIB} PRIVATE -include "${CMAKE_CURRENT_LIST_DIR}/chief_build.h" -Wno-format-truncation)
