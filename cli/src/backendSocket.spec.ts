@@ -1449,7 +1449,7 @@ describe('BackendSocket outbound queue', () => {
     } })
     await vi.waitFor(() => expect(wrap).toHaveBeenCalledWith('viewer-a', 'git_project_info_result', 'preview-1', preview))
     // The fence travels with the request — no registered agents here, so it is the home folder alone.
-    expect(read).toHaveBeenCalledWith('/remote/workspace', { refresh, knownRoots: [], anywhere: false })
+    expect(read).toHaveBeenCalledWith('/remote/workspace', { refresh, knownRoots: [], anywhere: false, sharedForEdit: expect.any(Function) })
     expect(parseSent(ws)).toContainEqual(expect.objectContaining({ targetConnId: 'viewer-a', frame: {
       type: 'git_project_info_result', payload: { __e2e: { v: 1, k: 'p', n: 1, ct: 'encrypted-preview' } },
     } }))
@@ -1478,7 +1478,7 @@ describe('BackendSocket outbound queue', () => {
     } })
     await vi.waitFor(() => expect(wrap).toHaveBeenCalledWith('viewer-a', 'scm_project_info_result', 'preview-2', preview))
     // The same fence git_project_info passes: no registered agents here, so the home folder alone.
-    expect(detect).toHaveBeenCalledWith('/remote/workspace', { refresh, knownRoots: [], anywhere: false })
+    expect(detect).toHaveBeenCalledWith('/remote/workspace', { refresh, knownRoots: [], anywhere: false, sharedForEdit: expect.any(Function) })
     expect(parseSent(ws)).toContainEqual(expect.objectContaining({ targetConnId: 'viewer-a', frame: {
       type: 'scm_project_info_result', payload: { __e2e: { v: 1, k: 'p', n: 1, ct: 'encrypted-preview' } },
     } }))
@@ -1505,7 +1505,7 @@ describe('BackendSocket outbound queue', () => {
       type: 'scm_project_info', payload: { __e2e: { v: 1, k: 'p', n: 1, ct: 'encrypted-request' } },
     } })
     await vi.waitFor(() => expect(wrap).toHaveBeenCalledWith('viewer-a', 'scm_project_info_result', 'scm-error', { kind: 'none', error: 'INVALID_PATH' }))
-    expect(read).toHaveBeenCalledWith('', { refresh: false, knownRoots: [], anywhere: false })
+    expect(read).toHaveBeenCalledWith('', { refresh: false, knownRoots: [], anywhere: false, sharedForEdit: expect.any(Function) })
     await socket.stop()
   })
 
@@ -1578,7 +1578,7 @@ describe('BackendSocket outbound queue', () => {
       type: 'git_project_info', payload: { __e2e: { v: 1, k: 'p', n: 1, ct: 'encrypted-request' } },
     } })
     await vi.waitFor(() => expect(wrap).toHaveBeenCalledWith('viewer-a', 'git_project_info_result', 'git-error', { error: 'UNAVAILABLE' }))
-    expect(read).toHaveBeenCalledWith('', { refresh: false, knownRoots: [], anywhere: false })
+    expect(read).toHaveBeenCalledWith('', { refresh: false, knownRoots: [], anywhere: false, sharedForEdit: expect.any(Function) })
     await socket.stop()
   })
 

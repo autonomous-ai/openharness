@@ -236,61 +236,6 @@ typedef GitProcessStarter = Future<Process> Function(
   Map<String, String> environment,
 );
 
-final _branchRefreshes = <String, Future<Map<String, List<String>?>>>{};
-
-/// Coalesce concurrent pickers, including linked worktrees of the same repo.
-/// Ask for names only; downloading objects is deferred until Start.
-Future<Map<String, List<String>?>> _refreshRemoteBranches(
-  String source, {
-  GitProcessStarter? startProcess,
-}) async {
-  final key = await _commonDir(source, startProcess);
-  if (key == null) {
-    throw const ProjectFolderException('Git is unavailable.');
-  }
-  if (_branchRefreshes[key] case final pending?) return pending;
-  final refresh = () async {
-    final remotes = await _git(source, ['remote'], startProcess: startProcess);
-    if (remotes.code != 0) {
-      throw const ProjectFolderException('Git is unavailable.');
-    }
-    final results = await Future.wait([
-      for (final remote
-          in remotes.output.split('\n').where((s) => s.isNotEmpty))
-        () async {
-          try {
-            final result = await _git(
-              source,
-              ['ls-remote', '--heads', '--', remote],
-              timeout: const Duration(seconds: 8),
-              startProcess: startProcess,
-            );
-            return MapEntry(
-              remote,
-              result.code == 0
-                  ? [
-                      for (final line in result.output.split('\n'))
-                        if (line.split('\t') case [_, final ref]
-                            when ref.startsWith('refs/heads/'))
-                          ref.substring('refs/heads/'.length),
-                    ]
-                  : null,
-            );
-          } on ProjectFolderException {
-            return MapEntry<String, List<String>?>(remote, null);
-          }
-        }(),
-    ]);
-    return Map<String, List<String>?>.fromEntries(results);
-  }();
-  _branchRefreshes[key] = refresh;
-  try {
-    return await refresh;
-  } finally {
-    _branchRefreshes.remove(key);
-  }
-}
-
 /// Whether [path] or a folder above it holds `.git`: a directory, or the file
 /// a linked worktree has.
 Future<bool> insideGitCheckout(String path) async {
@@ -313,11 +258,10 @@ Future<bool> insideGitCheckout(String path) async {
   }
 }
 
-/// Read cached choices, or explicitly refresh remote branches first. Refresh
-/// failures retain usable local results and are reported separately.
+/// What the repository at [source] has saved here. No remote is asked: that is
+/// the daemon's (git_project_info with `refresh`), on this computer too.
 Future<Map<String, dynamic>> readLocalGitProject(
   String source, {
-  bool refresh = false,
   GitProcessStarter? startProcess,
   Future<bool> Function(String path) insideCheckout = insideGitCheckout,
 }) async {
@@ -334,17 +278,6 @@ Future<Map<String, dynamic>> readLocalGitProject(
     final root = await git(['rev-parse', '--show-toplevel']);
     if (root.code != 0) {
       return root.code == 128 ? {'isGit': false} : {'error': 'GIT_UNAVAILABLE'};
-    }
-    Map<String, List<String>?>? discovered;
-    if (refresh) {
-      try {
-        discovered = await _refreshRemoteBranches(
-          source,
-          startProcess: startProcess,
-        );
-      } on ProjectFolderException {
-        /* Keep saved choices available offline. */
-      }
     }
     final results = await Future.wait([
       git(['symbolic-ref', '--quiet', 'HEAD']),
@@ -371,19 +304,6 @@ Future<Map<String, dynamic>> readLocalGitProject(
         if (line.split('\t') case [final ref, final name, ''])
           {'ref': ref, 'name': name, 'remote': ref.startsWith('refs/remotes/')},
     ];
-    for (final entry
-        in discovered?.entries ?? const <MapEntry<String, List<String>?>>[]) {
-      final names = entry.value;
-      if (names == null) continue;
-      final prefix = 'refs/remotes/${entry.key}/';
-      branches.removeWhere(
-        (branch) => (branch['ref'] as String).startsWith(prefix),
-      );
-      branches.addAll([
-        for (final name in names)
-          {'ref': '$prefix$name', 'name': '${entry.key}/$name', 'remote': true},
-      ]);
-    }
     final refs = {for (final branch in branches) branch['ref']};
     // Where new work starts by default: the remote's default branch, as a
     // clone names it, else its main or master.
@@ -415,10 +335,6 @@ Future<Map<String, dynamic>> readLocalGitProject(
     }
     return {
       'isGit': true,
-      if (refresh)
-        'refreshed':
-            discovered != null &&
-            discovered.values.every((names) => names != null),
       'root': root.output,
       'branch': results[0].code == 0
           ? results[0].output.replaceFirst('refs/heads/', '')
