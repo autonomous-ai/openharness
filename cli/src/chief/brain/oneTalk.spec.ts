@@ -5042,10 +5042,13 @@ describe('what Chief asked last is what they turn down, and the question before 
   describe('an offer to tell another', () => {
     const offered = async (order: string, asked_: RegExp): Promise<Decision> => { const d = await asks(); expect(await say(order)).toMatch(asked_); return d }
     const OFFERS: Array<[string, RegExp]> = [['Mail could use the short title', /^Shall I tell Mail: use the short title\?$/], ['tell Mail to scrap the whole project', /Mail.*\?$/]]
-    it.each(OFFERS.flatMap(([order, back]) => [...NOES, 'No, leave it.', "It's not needed any more.", 'Cancel that.'].map((no) => [order, no, back] as const)))('%s: "%s" is to that, and what they were asked before it comes again', async (order, no, back) => {
+    it.each(OFFERS.flatMap(([order, back]) => [...NOES, 'No, leave it.', "It's not needed any more.", 'Cancel that.'].map((no) => [order, no, back] as const)))('%s: "%s" is to that, and what they were asked before it waits: it is not read again until they ask', async (order, no, back) => {
       const d = await offered(order, back)
-      expect(await say(no)).toMatch(AGAIN)
+      const heard = await say(no)
+      expect(heard).toMatch(/^(?:Nothing sent|Okay|Chưa gửi gì cả|Được)\.?/)
+      expect(heard).not.toMatch(AGAIN)
       expect([devices.sends.length, decisions.get(d.id)!.how]).toEqual([0, undefined])
+      expect(await say('What did Site ask?')).toMatch(AGAIN)
       // To that they may answer.
       await say('Yes.')
       expect(devices.sends.map((one) => [reader.agent(one.agentId)!.name, one.text.split('\n')[0]])).toEqual([['Site', 'Yes, do it']])

@@ -229,6 +229,28 @@ describe('nothing of another agent stands behind an answer, whoever would put it
     expect(heard).not.toMatch(NONE)
     expect(decisions.open()).toHaveLength(1)
   })
+  // Round after round the question that they had heard stood behind "Nothing sent." once more (2026-12-31).
+  const CALLED_OFF = [['Tell Site to delete the old picnic draft.', 'Delete the old picnic draft.', 'Actually, no need.'], ['Tell Site to pay the printer\'s invoice.', 'Pay the printer\'s invoice.', 'Don\'t send that to Site.'], ['Tell Site to publish the tulip newsletter.', 'Publish the tulip newsletter.', 'Cancel that request to Site.'], ['Tell Site to delete the old picnic draft.', 'Delete the old picnic draft.', 'No.'], ['Bảo Site xoá bản nháp cũ.', 'Xoá bản nháp cũ.', 'Thôi khỏi.']] as const
+  it.each(CALLED_OFF.flatMap((one) => [[...one, 0], [...one, 1]] as const))('an order that is read back is called off: the question they have heard is not read again: "%s" (%s) "%s", %i turns behind it', async (words, message, off, between) => {
+    await comes()
+    expect(await say('Yes.')).toContain('a fish or a crab?')
+    if (between) await say(...TURNS[0])
+    tells = message
+    expect(await say(words)).toMatch(/\?$/)
+    const heard = await say(off)
+    expect(devices.sends).toHaveLength(0)
+    expect(heard).toMatch(/Nothing sent|Okay|Chưa gửi|Được/)
+    expect(heard).not.toMatch(NONE)
+    expect(decisions.open()).toHaveLength(1)
+    // It waits on, and they hear it as they ask.
+    expect(await say(words.startsWith('Bảo') ? 'Đọc lại câu hỏi của Bakery đi.' : 'What does Bakery want?')).toMatch(/fish.*crab/)
+  })
+  it('called off by the name of another agent it is not that order: that one stays before them', async () => {
+    tells = 'Delete the old picnic draft.'
+    await say('Tell Site to delete the old picnic draft.')
+    expect(await say("Don't send that to Garden.")).not.toMatch(/^Nothing sent\.$/)
+    expect(devices.sends).toHaveLength(0)
+  })
   const OF_OTHERS = ['Bakery still needs your pick for the market sign.', 'Bakery asks: a fish or a crab?', 'And the market sign is waiting: a fish or a crab?']
   it.each(OF_OTHERS.flatMap((more) => [[more, false], [more, true]] as const))('nor what the model adds of it: "%s" (as it is written: %s)', async (more, written) => {
     await comes(); isWritten = written

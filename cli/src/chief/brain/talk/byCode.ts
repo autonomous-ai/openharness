@@ -705,6 +705,8 @@ export function openByCode(talk: Talking): ByCode {
     talk.table = undefined
     return did('they want it another time: it is put off', () => talk.finish(turn, said, { goesOn: true }))
   }
+  /** What they call off, without [names] of whom it was for, and by no other name than "it": "cancel that request to Shop". */
+  const withoutWhom = (heard: string, names: string[]): string => names.reduce((words, name) => words.replace(new RegExp(` (?:(?:to|for|cho|tới|đến|với) )?${plain(name)}(?= |$)`, 'u'), ''), ` ${plain(heard)}`).replace(/ (?:that|this|the) (?:request|message|order|note)(?= |$)/u, ' that').replace(/ (?:yêu cầu|lời nhắn|tin|lệnh) (?:đó|này|ấy)(?= |$)/u, ' nó').trim()
   /** What they said to [agents] by name, without the name. */
   const unnamed = (words: string, agents: readonly string[]): string => { const names = new Set(agents.flatMap((id) => plain(talk.nameOf(id)).split(' '))); return words.split(/\s+/u).filter((word) => !names.has(plain(word))).join(' ') }
   /** "Khoan, Thông, để mai.", to what was read back to them. No yes, and nothing for its agent. */
@@ -1579,8 +1581,10 @@ export function openByCode(talk: Talking): ByCode {
     // "Never mind.", and the agent of the question before that was told that it is not needed any more (chiefWalk.e2e.ts, seed 214, 2026-12-29).
     const { offer: offered, crowd: many, whose: ofTheirs, again: lost, rest: others_, later: off, leaves: needed } = turn.stands, back = offered ?? many ?? ofTheirs ?? lost ?? others_ ?? off ?? needed
     const isExact = asked !== undefined && optionOf(asked.options, heard) !== undefined, namesIt = asked !== undefined && namesThing(heard, `${asked.question} ${asked.options.join(' ')} ${asked.topic ?? ''}`)
-    const isDropped = drops(plain(heard)) || (asked !== undefined && !namesIt && letsGo(heard, asked) !== undefined)
-    if (back && !needed && !isNo(heard) && isDropped && !(offered && agreesTo(heard, offered.words)) && !(isExact && offered?.decision === asked?.id)) {
+    // "Don't send that to Shop.", "Cancel that request to Shop.": with the name of who was to get it, it is that no as well. Of another agent it is not.
+    const whose_ = [offered?.agent, ...many?.agents ?? []], toThem = mentioned(talk.reader.agents(), heard).filter(({ agent }) => whose_.includes(agent.id)), offWords = withoutWhom(heard, toThem.map((one) => one.heard)), isOffForIt = toThem.length > 0 && (drops(offWords) || wantsNone(offWords))
+    const isDropped = drops(plain(heard)) || isOffForIt || (asked !== undefined && !namesIt && letsGo(heard, asked) !== undefined)
+    if (back && !needed && (!isNo(heard) || drops(plain(heard))) && isDropped && !(offered && agreesTo(heard, offered.words)) && !(isExact && offered?.decision === asked?.id)) {
       turn.whole ??= heard
       turn.code.push('they turn down what Chief asked last: that is a no to it')
       const no = talk.tongue === 'vi' ? 'không' : 'no'
@@ -1887,9 +1891,10 @@ export function openByCode(talk: Talking): ByCode {
       // An order of theirs is let go of; to "Shall I ask Docs?" they only turn down what Chief offers.
       // Nor is "nothing sent" so of what they had asked whether to stop.
       const said = isQuestion(offer.words) || isChange(offer.words) ? SAID.okay[talk.tongue] : sendingSaid('not gone', talk.nameOf(offer.agent), talk.tongue)
-      // What they were asked comes again where they answered it with that order. Not where they had gone on to something else since.
-      if (asked && sinceAsked(turn).length > 1) return did('they do not want it asked, or told', () => aside(said))
-      return did('they do not want it asked, or told', () => talk.finish(turn, asked ? `${said} ${questionsIn(asked.spoken) || asked.spoken}` : said, asked ? { asks: asked.id } : { goesOn: true }))
+      // Was it their answer to what they were asked, that one is still being talked over, and is put to them again. Any other question they have heard: it waits,
+      // and is read again as they ask for it, or as its time is nearly up.
+      if (asked && offer.decision === asked.id && sinceAsked(turn).length <= 1) return did('they do not want that as their answer: they are asked again', () => talk.finish(turn, `${said} ${questionsIn(asked.spoken) || asked.spoken}`, { asks: asked.id }))
+      return did('they do not want it asked, or told', () => (asked ? aside(said) : talk.finish(turn, said, { goesOn: true })))
     }
     // "No, remove the old photos": the no is to what was said back, and what comes after it is their answer.
     else if (offer && asked && AFTER_NO.test(heard)) {
