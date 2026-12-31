@@ -10,9 +10,10 @@ type Frame = { type?: unknown; agentId?: unknown; payload?: unknown; replay?: un
 
 /** The events a watch is told: a harness's activity changing, its turn ending, a question opening or closing, its
  *  start, failed launch or hold changing (`agent_synced`), and the harness going. `turn_heartbeat` is how the daemon
- *  says a harness works (core/turns/heartbeats.ts), and is told as the `agent_activity` it would be for any other state.
+ *  says a harness works (core/turns/heartbeats.ts), and is told as the `agent_activity` it would be for any other state. So
+ *  is `turn_started`: the first heartbeat is 5 s after it, and what was written until then counted as a turn that is over.
  *  `user_message` is told to a watch of turns only, each time, but for one read again from a transcript. */
-const TOLD = new Set(['user_message', 'agent_activity', 'turn_heartbeat', 'turn_ended', 'commander_question', 'commander_question_close', 'agent_synced', 'agent_deleted'])
+const TOLD = new Set(['user_message', 'agent_activity', 'turn_started', 'turn_heartbeat', 'turn_ended', 'commander_question', 'commander_question_close', 'agent_synced', 'agent_deleted'])
 
 /** As many harnesses as a full tab holds (agentClient/deskTab.ts `DESK_MAX_PANES`), so one `harness wait` follows all a
  *  tab has (#5656). A number of the core's own: agentClient/deskTab.spec.ts holds the two equal. */
