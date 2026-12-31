@@ -632,7 +632,7 @@ export function openByModel(talk: Talking): ByModel {
       const isAsked = isTheirs && (await talk.delivery.ask(turn, { agents, words: asks })).ok
       if (isAsked) turn.told = turn.sent.length
       const borne = asks !== '' && !isAsked && says.length && talk.bears ? await talk.bears({ asked: heard, told: [...talk.brief.sources(asked), written.join('\n'), ...turn.found ?? []], sentences: says }, signal) : []
-      const said = [...(isAsked ? [askingSaid(names, false, talk.tongue)] : borne), agents.length === 1 ? offerSaid(names[0]!, message, talk.tongue) : crowdSaid(agents.length, message, talk.tongue)].join(' ')
+      const said = [...(isAsked ? [askingSaid(names, talk.tongue)] : borne), agents.length === 1 ? offerSaid(names[0]!, message, talk.tongue) : crowdSaid(agents.length, message, talk.tongue)].join(' ')
       await talk.finish(turn, said, { ...(agents.length === 1 ? { offer: { agent: agents[0]!, words: message, isLeft: true as const } } : { crowd: { agents, message, words: heard } }), heardBySession: true })
       return true
     }
