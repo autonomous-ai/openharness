@@ -31,6 +31,7 @@ import { prompt } from './prompts.js'
 import { pickBeside } from '../decide/recall.js'
 import { openOwn } from '../decide/own.js'
 import { proposes } from '../decide/proposes.js'
+import { openAway } from './away.js'
 import { holdLooks, isCutOff, LookFailed, reason, takesKey, untilFree, whenAsked } from './reason.js'
 import { REPORT_TOKENS, SENTENCE_MS } from './report.js'
 import { ASKED_TOKENS, READS_MS } from './askedFor.js'
@@ -103,7 +104,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   const isTheirs = (mind: Mind): boolean => model.minds?.[mind]?.isTheirs === true
   const accessFor = (mind: Mind) => accessOf(model, mind, heardOf(mind))
   /** What the talk asks for one word: whom words were for, whether they are through, what they answer, whether what Chief says is so, whether a message is what they want an agent to get, what cannot be taken back. On a model of theirs it is that one. */
-  const word = model.minds?.word ? { ...model, ...model.minds.word } : accessFor('talk')
+  const word = model.minds?.word ? { ...model, ...model.minds.word, instead: { baseUrl: model.baseUrl, model: model.model, away: openAway({ gone: () => log('reason: the model of the small questions does not answer: ours does for a minute') }) } } : accessFor('talk')
   const lasts = lastsBy(word, () => reader.agents().map(({ name }) => name))
   const delivery = openDelivery({ reader, decisions, devices, trace: inTalk, lasts, fits: (written, signal) => fitOf(written, word, signal), isOpen: (picked, signal) => isOpenWhich(picked, word, signal), needs: needsBy(word, log), picks: picksBy(word) })
   let think: { think: Think; session: Session; past: Past; trainer?: Trainer; ideas: IdeaMind } | undefined

@@ -282,6 +282,21 @@ describe('the small questions of a talk', () => {
     expect(new Set(asked.map(({ what }) => what))).toEqual(new Set(['whom', 'reads']))
     expect(asked.filter(({ url, model: name }) => !url.startsWith('http://127.0.0.1:2/') || name !== 'words')).toEqual([])
   })
+  // For a minute or two nobody answered them, and orders were not sent (2026-12-31).
+  it("where the talk's own model says nothing to them, Chief's is asked the same", async () => {
+    await brain.close()
+    const asked: Array<{ url: string; model: string }> = []
+    vi.stubGlobal('fetch', async (url: string, { body, signal }: { body: string; signal: AbortSignal }) => {
+      asked.push({ url: String(url), model: (JSON.parse(body) as { model: string }).model })
+      if (url.startsWith('http://127.0.0.1:2/')) return await new Promise((_, failed) => { signal.addEventListener('abort', () => failed(signal.reason)) })
+      return new Response(JSON.stringify({ choices: [{ logprobs: { content: [{ top_logprobs: [{ token: 'chief', logprob: -0.01 }] }] } }] }))
+    })
+    brain = await openBrain({ book: new Book(at), reader, devices, model: { ...model, minds: { word: { baseUrl: 'http://127.0.0.1:2', model: 'words' } } }, log: () => {} })
+    brain.line({ pro: true, quiet: false })
+    brain.line({ heard: { id: 'v1', text: 'the painters would want to see it first' } })
+    await pass(3_000)
+    expect(new Set(asked.map(({ url, model: name }) => `${url} ${name}`))).toEqual(new Set(['http://127.0.0.1:2/v1/chat/completions words', `${model.baseUrl}/v1/chat/completions ${model.model}`]))
+  })
   // Whom words were for needs its odds, which a model of theirs has none of: that is asked of nobody.
   it('on a model of theirs for the talk they are asked of that one, and none of Chief\'s', async () => {
     await brain.close()

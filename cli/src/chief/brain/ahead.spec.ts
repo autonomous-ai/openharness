@@ -73,7 +73,7 @@ it('what is not what they want is not held up by whom it is for', async () => {
   expect([await going, went()]).toEqual([false, []])
 })
 
-it('counts for that very question alone, and is asked again where nobody could say in time', async () => {
+it('counts for that very question alone, and is read back where nobody could say in time: they wait no longer for it', async () => {
   // Chief said something meanwhile.
   const over = paused(HEARD, [EUROS]), going = call(EUROS)
   await until(() => weighed.length === 1)
@@ -84,9 +84,9 @@ it('counts for that very question alone, and is asked again where nobody could s
     weighed = []; fits = fails; devices.sends.length = 0
     const again = paused(HEARD, [EUROS]), goes = call(EUROS)
     await until(() => weighed.length === 1)
-    fits = async () => 'so'
+    fits = async () => 'so'; readBack.length = 0
     again(true)
-    expect([await goes, weighed.length, went().length]).toEqual([true, 2, 1])
+    expect([await goes, weighed.length, went().length, readBack]).toEqual([false, 1, 0, ['Use euros.']])
   }
 })
 

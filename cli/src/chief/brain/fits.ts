@@ -16,8 +16,8 @@ export type Fit = (typeof WAYS)[number]
 
 /** So many lines of the talk before it. */
 const PAST = 8
-/** They wait for it: where the word does not come by then, the message does not go. */
-const FITS_MS = 2_500
+/** They wait for it: where the word does not come by then the message is read back to them, within four seconds of their last word. */
+const FITS_MS = 2_000
 /** So sure that it is what they want. */
 export const LEAST = 0.4
 
@@ -26,7 +26,7 @@ export const talkLines = (past: Written['past']): string[] => past.flatMap((one)
 
 /** How likely each of [WAYS] is, in their order. Rejects where nobody could say. */
 export async function fitsOdds({ past, said, to, message }: Written, access: LookAccess, signal: AbortSignal): Promise<number[]> {
-  return await chancesOf({ system: prompt('fits'), text: redact([...talkLines(past), `They say now: "${said}"`, `Message to ${to}: "${message}"`].join('\n')), access, words: WAYS, timeoutMs: FITS_MS, signal })
+  return await chancesOf({ system: prompt('fits'), text: redact([...talkLines(past), `They say now: "${said}"`, `Message to ${to}: "${message}"`].join('\n')), access, words: WAYS, timeoutMs: FITS_MS, signal, isToSend: true })
 }
 /** Undefined: nobody could say in time. */
 export async function fitOf(written: Written, access: LookAccess, signal: AbortSignal): Promise<Fit | undefined> {

@@ -1,0 +1,168 @@
+/** The second model server beside the first: when it is asked, whose answer counts, and when the first is left alone (away.ts). */
+import { createServer, type Server, type ServerResponse } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { openAway, type Away } from './away.js'
+import { effectOf, guardOf } from './effect.js'
+import { fitOf } from './fits.js'
+import { chancesOf, LookFailed, type LookAccess } from './reason.js'
+import { readsAs } from './reads.js'
+
+type Does = (response: ServerResponse) => void
+let servers: Server[], does: { first: Does; second: Does }, got: Array<{ at: 'first' | 'second'; model: string }>, stopped: string[], time: number, away: Away, gone: number, access: LookAccess
+const says = (word: string, after = 0, sure = 1): Does => (response) => { setTimeout(() => response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ choices: [{ logprobs: { content: [{ top_logprobs: [{ token: word, logprob: Math.log(sure) }, ...(sure < 1 ? [{ token: word === 'yes' ? 'no' : 'yes', logprob: Math.log(1 - sure) }] : [])] }] } }] })), after) }
+const nothing: Does = () => {}
+const fails = (status: number): Does => (response) => { response.writeHead(status).end() }
+
+beforeEach(async () => {
+  got = []; stopped = []; time = gone = 0; servers = []
+  does = { first: says('yes'), second: says('no') }
+  const open = async (at: 'first' | 'second'): Promise<string> => {
+    const server = createServer((request, response) => {
+      let body = ''
+      request.on('data', (part) => { body += part }).on('end', () => { got.push({ at, model: (JSON.parse(body) as { model: string }).model }); does[at](response) })
+      response.on('close', () => { if (!response.writableFinished) stopped.push(at) })
+    })
+    servers.push(server)
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+    return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  }
+  away = openAway({ now: () => time, gone: () => { gone++ } })
+  access = { baseUrl: await open('first'), model: 'one', key: async () => 'k', instead: { baseUrl: await open('second'), model: 'two', away } }
+})
+afterEach(async () => { for (const server of servers) { server.closeAllConnections(); await new Promise((done) => server.close(done)) } })
+/** Waited for so long, the second is asked at half of that. */
+const TIME = 200
+const ask = async (signal = new AbortController().signal, timeoutMs = TIME, isToSend?: true): Promise<string> => {
+  const [yes] = await chancesOf({ system: 's', text: 't', access, words: ['yes', 'no'], timeoutMs, signal, ...(isToSend && { isToSend }) })
+  return yes! > 0.5 ? 'first' : 'second'
+}
+const at = (): string[] => got.map((one) => one.at)
+
+describe('a small question', () => {
+  it('is asked of the first alone while that answers', async () => {
+    expect([await ask(), got, gone]).toEqual(['first', [{ at: 'first', model: 'one' }], 0])
+  })
+
+  it('is asked of the second beside a first that says nothing; its answer counts, and the first is stopped', async () => {
+    does.first = nothing
+    expect([await ask(), got]).toEqual(['second', [{ at: 'first', model: 'one' }, { at: 'second', model: 'two' }]])
+    await expect.poll(() => stopped).toEqual(['first'])
+  })
+
+  it('is answered by whichever comes first, and the second is stopped', async () => {
+    does = { first: says('yes', 150), second: nothing }
+    expect([await ask(undefined, 400), at()]).toEqual(['first', ['first']])
+    does.first = says('yes', 260)
+    expect([await ask(undefined, 400), at()]).toEqual(['first', ['first', 'first', 'second']])
+    await expect.poll(() => stopped).toEqual(['second'])
+  })
+
+  it('goes to the second alone for a minute once the first said nothing twice in a row', async () => {
+    does.first = nothing
+    for (let n = 0; n < 3; n++) { expect(await ask()).toBe('second'); time++ }
+    expect([at(), gone]).toEqual([['first', 'second', 'first', 'second', 'second'], 1])
+    time += 60_000
+    does.first = says('yes')
+    expect(await ask()).toBe('first')
+  })
+
+  it('many of one moment count as one', async () => {
+    does.first = nothing
+    expect(await Promise.all([ask(), ask(), ask()])).toEqual(['second', 'second', 'second'])
+    expect(away.is()).toBe(false)
+  })
+
+  // Ours judges worse: what sends something has to be sure there, and the first is waited for meanwhile.
+  it('of what sends something the second is believed only where it is sure', async () => {
+    does = { first: says('yes', 260), second: says('no', 0, 0.9) }
+    expect(await ask(undefined, 400)).toBe('second')
+    expect(await ask(undefined, 400, true)).toBe('first')
+    does.second = says('no', 0, 0.96)
+    expect(await ask(undefined, 400, true)).toBe('second')
+    does = { first: nothing, second: says('no', 0, 0.9) }
+    await expect(ask(undefined, TIME, true)).rejects.toThrow(LookFailed)
+    // The first is as sure as ever.
+    does.first = says('yes', 0, 0.6)
+    time += 60_000
+    expect(await ask(undefined, TIME, true)).toBe('first')
+  })
+
+  it.each<[string, () => void]>([['is refused', () => { does.first = fails(500) }], ['finds nobody', () => { access.baseUrl = 'http://127.0.0.1:1' }]])('goes to the second at once where it %s, and for a minute', async (_, breaks) => {
+    breaks()
+    expect([await ask(undefined, 5_000), away.is(), gone]).toEqual(['second', true, 1])
+  })
+
+  it.each<[string, string, () => Promise<unknown>, unknown]>([
+    ['whether it is what they want', 'so', () => fitOf({ past: [], said: 'Tell Docs to stop.', to: 'Docs', message: 'Stop.' }, access, new AbortController().signal), 'so'],
+    ['what their answer is', 'own', () => readsAs({ d: { question: 'Print it?', options: ['Yes', 'No'], spoken: 'Print it?' }, since: [], heard: 'the blue one' }, access, new AbortController().signal), expect.anything()],
+    ['whether something protects less', 'plain', () => guardOf({ chosen: 'Turn the light on.' }, access, new AbortController().signal), false],
+    ['whether it can be taken back', 'undo', () => effectOf({ chosen: 'Turn the light on.' }, access, new AbortController().signal), expect.any(Number)],
+  ])('so it is with %s', async (_, word, asks, is) => {
+    does.first = fails(500)
+    // The rest of the odds has to be of that question's own words.
+    const other = { so: 'against', own: 'else', plain: 'loosens', undo: 'never' }[word]!
+    does.second = (response) => { response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ choices: [{ logprobs: { content: [{ top_logprobs: [{ token: word, logprob: Math.log(0.9) }, { token: other, logprob: Math.log(0.1) }] }] } }] })) }
+    expect(await asks()).toBeUndefined()
+    does.second = (response) => { response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ choices: [{ logprobs: { content: [{ top_logprobs: [{ token: word, logprob: Math.log(0.99) }, { token: other, logprob: Math.log(0.01) }] }] } }] })) }
+    expect(await asks()).toEqual(is)
+  })
+
+  it('that the first answers with none of its words is not asked of the second: that is an answer', async () => {
+    does.first = says('perhaps')
+    await expect(ask(undefined, 5_000)).rejects.toThrow(new LookFailed('unreadable'))
+    expect([at(), away.is()]).toEqual([['first'], false])
+  })
+
+  it.each<[string, () => Does]>([['a word', () => says('yes')], ['none of its words', () => says('perhaps')]])('between two silences %s of the first counts, and it is asked on', async (_, between) => {
+    for (const it of [nothing, between(), nothing]) { does.first = it; await ask().catch(() => {}) }
+    expect(away.is()).toBe(false)
+  })
+
+  it('a silence from before it failed does not count behind that', async () => {
+    does.first = nothing
+    const slow = ask()
+    await expect.poll(() => got.length).toBe(1)
+    does.first = fails(500)
+    await ask()
+    await slow
+    time += 60_000
+    does.first = nothing
+    await ask()
+    expect(away.is()).toBe(false)
+  })
+
+  it('a key that has to be fetched is no silence of the server', async () => {
+    let n = 0
+    // Longer than the second is waited for with; the next that asks for it has it.
+    access.key = async () => { if (n++ % 2 === 0) await new Promise((done) => setTimeout(done, TIME * 1.2)); return 'k' }
+    for (let i = 0; i < 3; i++) expect(await ask(undefined, TIME * 2)).toBe('first')
+    expect([away.is(), at()]).toEqual([false, ['first', 'first', 'first']])
+  })
+
+  it('that has longer than two seconds has the second beside it after one', async () => {
+    does.first = nothing
+    const since = Date.now()
+    expect(await ask(undefined, 5_000)).toBe('second')
+    expect(Date.now() - since).toBeLessThan(2_000)
+  })
+
+  it('fails in its time where both say nothing, and fails as the first did where both refuse', async () => {
+    does = { first: nothing, second: nothing }
+    await expect(ask()).rejects.toThrow(new LookFailed('timeout'))
+    does = { first: fails(500), second: fails(500) }
+    await expect(ask()).rejects.toThrow(new LookFailed('model'))
+  })
+
+  it('says nothing of the first where whoever asked wants it no more', async () => {
+    does.first = nothing
+    for (let n = 0; n < 3; n++) {
+      const stop = new AbortController(), asks = ask(stop.signal, 5_000)
+      await expect.poll(() => got.length).toBe(n + 1)
+      stop.abort()
+      await expect(asks).rejects.toThrow(new LookFailed('cancelled'))
+      time++
+    }
+    expect([away.is(), at()]).toEqual([false, ['first', 'first', 'first']])
+  })
+})
