@@ -4,7 +4,7 @@
  */
 import type { ChiefState, Decision, Over, Reader } from '../types.js'
 import { FEELINGS } from './feeling.js'
-import { blockedSaid } from '../blocked.js'
+import { blockedSaid, inApp } from '../blocked.js'
 import { AWAY, SHORT } from '../standby.js'
 import { afterYes, buildersWords, content, isYesOrNo, plain, tongueOf, onlyWhen, wrongTongue, type Tongue, isQuestion } from './heard.js'
 import { MASK, redact } from '../listen/redact.js'
@@ -602,7 +602,7 @@ export const laterSaid = (who: string, tongue: Tongue, isSame = false): string =
 export function leaveSaid(asks: ReadonlyArray<{ who: string[]; machine?: string; app?: string }>, tongue: Tongue): string {
   const vi = tongue === 'vi', every = asks.map(({ who, ...its }) => ({ names: [...new Set(who)], ...its }))
   const all = every.filter(({ app }) => app === undefined), apps = every.filter(({ app }) => app !== undefined), isOne = apps.flatMap(({ names }) => names).length === 1
-  const inApps = list(apps.map(({ names, app }) => `${list(names, vi ? 'và' : 'and')} ${vi ? 'trong' : 'in'} ${app}`), vi ? 'và' : 'and')
+  const inApps = list(apps.map(({ names, app }) => inApp(list(names, vi ? 'và' : 'and'), app!, vi)), vi ? 'và' : 'and')
   const there = !apps.length ? [] : [vi ? `${inApps} ${isOne ? '' : 'đều '}đang chờ trả lời. Mở lên để trả lời nhé.` : `${inApps} ${isOne ? 'needs' : 'need'} you. Open ${isOne ? 'it' : 'them'} to answer.`]
   if (!all.length) return there.join(' ')
   const each = all.map(({ names, machine }) => vi ? `${list(names, 'và')} ${names.length > 1 ? 'đều ' : ''}cần quyền chạy ${names.length > 1 ? '' : 'một '}lệnh${machine ? ` trên ${machine}` : ''}.`

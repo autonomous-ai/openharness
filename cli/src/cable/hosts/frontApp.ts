@@ -89,6 +89,10 @@ export function frontAppId(value: string): string {
   return exe === name && Object.hasOwn(LINUX_APPS, name) ? LINUX_APPS[name] : FRONT_NONE
 }
 
+/** The app a Linux process's name is of. None that ends in `.exe`: Claude Code's own program from npm is `claude.exe` there too, and
+ *  every one was taken for the Claude app (2026-12-31). */
+export const linuxAppId = (name: string): string => (/\.exe$/i.test(name) ? FRONT_NONE : frontAppId(name))
+
 // The spellings each app's window is known by on Linux: X11's WM_CLASS class and Wayland's app id, which some desktops
 // lower-case. A class nobody could confirm has no row.
 const WINDOW_CLASSES: Readonly<Record<string, readonly string[]>> = {

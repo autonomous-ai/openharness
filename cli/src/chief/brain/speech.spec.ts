@@ -207,6 +207,8 @@ it('says of one in another app where to answer it, beside leave in Harness in on
   expect(leaveSaid([{ who: ['Docs', 'Site'], app: 'iTerm' }], 'en')).toBe('Docs and Site in iTerm need you. Open them to answer.')
   expect(leaveSaid([docs, { who: ['Site'], app: 'Cursor' }], 'en')).toBe('Docs in iTerm and Site in Cursor need you. Open them to answer.')
   expect(leaveSaid([docs, { who: ['Site'], app: 'Cursor' }], 'vi')).toBe('Docs trong iTerm và Site trong Cursor đều đang chờ trả lời. Mở lên để trả lời nhé.')
+  expect(leaveSaid([{ who: ['Docs'], app: '' }], 'en')).toBe('Docs needs you. Open it to answer.')
+  expect(leaveSaid([{ who: ['Docs'], app: '' }], 'vi')).toBe('Docs đang chờ trả lời. Mở lên để trả lời nhé.')
   expect(leaveSaid([docs, shop], 'en')).toBe("Shop needs permission to run a command on your MacBook. I can't approve it by voice. Docs in iTerm needs you. Open it to answer.")
   expect(leaveSaid([docs, shop], 'vi')).toBe('Shop cần quyền chạy một lệnh trên MacBook. Không thể duyệt bằng giọng nói. Docs trong iTerm đang chờ trả lời. Mở lên để trả lời nhé.')
 })

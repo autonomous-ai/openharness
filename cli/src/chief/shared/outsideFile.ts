@@ -42,7 +42,7 @@ export interface OutsideRow {
   name: string
   /** By its name alone. */
   folder: string
-  /** The app it is in, by name. */
+  /** The app it is in, by name. Empty where nobody knows it: it is in a tmux. */
   app: string
   state: (typeof STATES)[number]
   /** Since when it stands so, ISO. */

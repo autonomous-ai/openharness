@@ -58,7 +58,7 @@ import { notNewsOf, silentCard, type NotNews } from '../lib/agentNotifications.j
 import { DIAL_VOICE_SURFACE, DIAL_VOICE_SURFACE_HEADER, type DialOpenEnd } from '../lib/dialUsageContract.js'
 import { HarnessSource } from './hosts/harness.js'
 import { AppFilter, type AppCounts } from './hosts/appFilter.js'
-import { agentPlace, agentPlaceName, appDisplayName } from './hosts/hostDetect.js'
+import { agentPlace, appDisplayName, openedInName } from './hosts/hostDetect.js'
 import { observedAgentId } from './hosts/observed.js'
 import type { HostEntry, HostRegistry } from './hosts/registry.js'
 import { messageOf, OutsideHolds, type DeviceTell } from './outsideHolds.js'
@@ -969,7 +969,7 @@ export class DaemonCableHost implements CableHost {
    *  that state too, as its next prompt, and the question stayed open. */
   asksOutside(agentId: string): string | undefined {
     const agent = this.outside(agentId)
-    return agent?.state === 'needs-you' ? waitsInApp(agent.name, agentPlaceName(agent)) : undefined
+    return agent?.state === 'needs-you' ? waitsInApp(agent.name, openedInName(agent)) : undefined
   }
 
   capsOf(agentId: string, opts: { apps?: boolean } = {}): string | undefined {
@@ -1663,7 +1663,7 @@ export class DaemonCableHost implements CableHost {
       const sent = await source.send(agent, text).finally(answered)
       return sent.ok ? sent : sent.busy ? this.holds.hold({ agent, source }, text, undefined, tell) : { ok: false, machine: '', reason: sent.reason, message: sent.reason }
     }
-    const message = unreachedInApp(on.agent.name, agentPlaceName(on.agent))
+    const message = unreachedInApp(on.agent.name, openedInName(on.agent))
     return { ok: false, machine: '', reason: message, message }
   }
 
