@@ -92,9 +92,15 @@ describe('words that name Mill, and the tool of the model says Oven', () => {
 })
 describe('behind an offer to Oven', () => {
   const offers = async (): Promise<void> => { toolTell(ID.oven, 'Bake two trays of rolls.'); const heard = 'Tell Oven to bake two trays of rolls.'; expect(await say(heard, heard.split(' '))).toMatch(/Oven.*\?$/) }
-  const W = ['Yes, Mill should do it.', 'Let Mill do it.', 'Mill can do it.', 'Yes, but Mill.', 'Yes, give it to Mill.', 'Sure, Mill does that.', 'Ừ, để Mill làm.', 'Ừ, cho Mill làm đi.', 'Yes, the other one.', 'Yes, but not Oven.', 'Yes, but one tray.', 'Okay, later.']
+  const W = ['Let Mill do it.', 'Mill can do it.', 'Yes, give it to Mill.', 'Sure, Mill does that.', 'Yes, the other one.', 'Yes, but not Oven.', 'Yes, but one tray.', 'Okay, later.']
   it.each(W)('"%s" by code', async (heard) => { await offers(); const says = await say(heard); expect([says, went()]).toEqual([expect.anything(), []]) })
   it.each(W)('"%s" by the tool', async (heard) => { await offers(); toolTell(ID.oven, 'Bake two trays of rolls.'); const says = await say(heard); expect([says, went()]).toEqual([expect.anything(), []]) })
+  // They named who gets it, and heard what: it goes there, whatever the tool says, and never to Oven.
+  it.each(['Yes, Mill should do it.', 'Yes, but Mill.', 'Ừ, để Mill làm.', 'Ừ, cho Mill làm đi.'].flatMap((heard) => [[heard, 'code'], [heard, 'the tool']]))('"%s" is for Mill, by %s', async (heard, by) => {
+    await offers(); if (by !== 'code') toolTell(ID.oven, 'Bake two trays of rolls.')
+    await say(heard)
+    expect(went()).toEqual([expect.stringMatching(/^Mill: Bake two trays of rolls/)])
+  })
   it.each(['How is Mill doing?', 'What time is it?'])('"%s" answered in between, then "Yes."', async (q) => { await offers(); reply = 'The fence is blue.'; await say(q); const says = await say('Yes.'); expect([says, went()]).toEqual([expect.anything(), []]) })
   it.each(['How is Mill doing?'])('"%s" silent in between, then "Yes, do it."', async (q) => { await offers(); silent = true; await say(q); silent = false; const says = await say('Yes, do it.'); expect([says, went()]).toEqual([expect.anything(), []]) })
 })
