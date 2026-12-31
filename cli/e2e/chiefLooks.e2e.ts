@@ -56,6 +56,8 @@ describe.skipIf(!REAL_CLAUDE)('What Chief is told of an agent', () => {
     mind.brings.push({ when: 'All of them are moved', open: { kind: 'delete', question: 'Delete the old photos?', options: ['Yes, delete them', 'No, keep them'], spoken: 'All the photos are moved. Delete the old ones?' } })
     const told = () => it.relay.of('think').filter(({ asked }) => asked.includes(wrote)).length
     const ends = await it.works(docs)
+    // No engine has written a sentence a hundredth of a second after its turn began.
+    await sleep(1_000)
     await it.writes(docs, `${wrote} I go on with the rest.`)
     // What is news is told within a second, where none was told for half a minute.
     await sleep(8_000)
