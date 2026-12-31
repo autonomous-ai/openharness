@@ -1284,7 +1284,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         else talk.lay(d)
         const stands: Stands = hidden ? { tells: true, reads: [d.id] } : notice?.stands ?? { asks: d.id }
         talk.before = { ...stands, text: clip.text, at: talk.now(), step: clip.step }
-        talk.keep({ t: iso(talk.now()), heard: '', said: clip.text, stands, began: [late ?? d.id], ...await brokeIn() }, false)
+        talk.keep({ t: iso(talk.now()), heard: '', said: clip.text, stands, began: [late ?? d.id], ...(d.warning && { warned: true as const }), ...await brokeIn() }, false)
         return [late ?? d.id]
       }
       // What did not arrive comes first, by itself.

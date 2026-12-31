@@ -85,7 +85,7 @@ export function openSelf(talk: Talking): Self {
   const toldAt = (id: string): number => talk.begun.raised.get(id)?.at ?? -Infinity
   const running = (): number => talk.reader.agents().filter(({ state }) => state !== 'stopped' && state !== 'gone').length
   // The named warning is already a first word. A later count cannot stand in for it, even after a restart.
-  const warned = (): boolean => talk.past.some((one) => one.stands?.offer?.warning || one.stands?.replyTo)
+  const warned = (): boolean => talk.past.some((one) => one.warned || one.stands?.offer?.warning || one.stands?.replyTo)
   const owesRest = (): boolean => !warned() && !talk.isOut() && talk.now() - toldAt(HELLO) < REST_MS && toldAt(REST) < toldAt(HELLO)
   const isNobodys = (): boolean => !warned() && !talk.past.some((one) => one.heard !== '') && talk.past.filter((one) => one.began?.includes(FIRST)).length < 2
   const isFirst = (): boolean => met !== undefined && isNobodys() && !talk.isOut()
