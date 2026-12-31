@@ -10,7 +10,7 @@ import { CLAUDE_ENV } from './engineAccount.js'
 
 vi.hoisted(() => { process.env.HARNESS_ENV_FILE = process.env.DOTENV_CONFIG_PATH = '' })
 
-const SYSTEM = '/usr/bin:/bin'
+const SYSTEM = '/usr/bin:/bin', PASSWORD = 'made-up-password'
 const NOT_READ = { error: 'SHELL_NOT_READ', detail: "Couldn't read your shell's setup. Try again." }
 let root: string, home: string, said: string[]
 
@@ -27,8 +27,8 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllEnvs()
-  // No line holds a PATH, or any place on it.
-  expect(said.filter((line) => line.includes(root))).toEqual([])
+  // No line holds a PATH, any place on it, or a proxy's password.
+  expect(said.filter((line) => line.includes(root) || line.includes(PASSWORD))).toEqual([])
   rmSync(root, { recursive: true, force: true })
 })
 
@@ -60,7 +60,11 @@ const WAYS = {
   },
 } as const
 /** The shell's startup file, of either shell. */
-const startup = (text: string): void => { for (const name of ['.bashrc', '.zshrc']) writeFileSync(join(home, name), `${text}\n`) }
+const startup = (text: string): void => {
+  for (const name of ['.bashrc', '.zshrc']) writeFileSync(join(home, name), `${text}\n`)
+  // As Linux distributions set it up: a login bash reads this one alone.
+  writeFileSync(join(home, '.bash_profile'), '. "$HOME/.bashrc"\n')
+}
 const shellPath = (path: readonly string[], more = ''): void => startup(`export PATH="${[...path, SYSTEM].join(':')}"\n${more}`)
 const SHELLS = ['/bin/bash', '/bin/zsh', '/usr/bin/zsh'].filter((path) => existsSync(path))
 
@@ -191,7 +195,7 @@ describe.skipIf(process.platform === 'win32')('what is started with it', () => {
   it.each(['claude', 'codex'])("%s signs in with the shell's PATH, and with no key of anybody's", async (engine) => {
     const { path } = WAYS.nvm(engine), ran = join(root, 'ran')
     put(join(path[0]!, engine), `#!/bin/sh\n/usr/bin/env > "${ran}.tmp"\nmv "${ran}.tmp" "${ran}"\nexec sleep 20\n`)
-    shellPath(path, 'export MADE_UP_KEY=shell ANTHROPIC_AUTH_TOKEN=shell OPENAI_API_KEY=shell HTTPS_PROXY=http://127.0.0.1:9')
+    shellPath(path, 'export MADE_UP_KEY=shell ANTHROPIC_AUTH_TOKEN=shell OPENAI_API_KEY=shell')
     for (const name of [...CLAUDE_ENV, 'DISPLAY', 'WAYLAND_DISPLAY']) vi.stubEnv(name, 'daemon')
     const signIn = await service()
     expect(await ask(signIn, engine)).toEqual({ ok: true, state: 'starting' })
@@ -199,7 +203,57 @@ describe.skipIf(process.platform === 'win32')('what is started with it', () => {
     const has = Object.fromEntries(readFileSync(ran, 'utf8').split('\n').map((line) => [line.split('=', 1)[0]!, line.slice(line.indexOf('=') + 1)]))
     await ask(signIn, engine, { cancel: true })
     expect(has.PATH).toBe([...path, SYSTEM].join(':'))
-    for (const name of [...CLAUDE_ENV, 'DISPLAY', 'WAYLAND_DISPLAY', 'MADE_UP_KEY', 'OPENAI_API_KEY', 'HTTPS_PROXY']) expect(has).not.toHaveProperty(name)
+    for (const name of [...CLAUDE_ENV, 'DISPLAY', 'WAYLAND_DISPLAY', 'MADE_UP_KEY', 'OPENAI_API_KEY']) expect(has).not.toHaveProperty(name)
+  })
+
+  // A company's proxy and its own certificate, set in the shell alone. What the daemon has itself stays, in either spelling.
+  it.each(['claude', 'codex'])("%s signs in through the shell's proxy, where the daemon has none", async (engine) => {
+    const { path } = WAYS.nvm(engine), ran = join(root, 'ran'), proxy = `http://me:${PASSWORD}@127.0.0.1:9`
+    put(join(path[0]!, engine), `#!/bin/sh\n/usr/bin/env > "${ran}.tmp"\nmv "${ran}.tmp" "${ran}"\nexec sleep 20\n`)
+    const from = { HTTPS_PROXY: proxy, https_proxy: proxy, ALL_PROXY: proxy, all_proxy: proxy, NO_PROXY: 'a.example', no_proxy: 'a.example',
+      NODE_EXTRA_CA_CERTS: '/made/up/ca.pem', SSL_CERT_FILE: '/made/up/cert.pem' }
+    shellPath(path, `export http_proxy=${proxy} HTTP_PROXY=${proxy} SSL_CERT_DIR=/made/up ${Object.entries(from).map(([name, value]) => `${name}=${value}`).join(' ')}`)
+    for (const name of ['http_proxy', 'SSL_CERT_DIR', ...Object.keys(from)]) vi.stubEnv(name, undefined)
+    vi.stubEnv('HTTP_PROXY', 'http://127.0.0.1:10')
+    const signIn = await service()
+    expect(await ask(signIn, engine)).toEqual({ ok: true, state: 'starting' })
+    await vi.waitFor(() => expect(existsSync(ran)).toBe(true), { timeout: 10_000 })
+    const has = Object.fromEntries(readFileSync(ran, 'utf8').split('\n').map((line) => [line.split('=', 1)[0]!, line.slice(line.indexOf('=') + 1)]))
+    await ask(signIn, engine, { cancel: true })
+    expect(has).toMatchObject({ ...from, HTTP_PROXY: 'http://127.0.0.1:10' })
+    for (const name of ['http_proxy', 'SSL_CERT_DIR']) expect(has).not.toHaveProperty(name)
+  })
+
+  // Not tried with a real one: Codex is said not to sign in through such a proxy, so it goes on as it does today.
+  it.each([['claude', true], ['codex', false]] as const)("%s and a SOCKS proxy of the shell's: passed on, %s", async (engine, isPassed) => {
+    const { path } = WAYS.nvm(engine), ran = join(root, 'ran'), proxy = 'socks5://127.0.0.1:9'
+    put(join(path[0]!, engine), `#!/bin/sh\n/usr/bin/env > "${ran}.tmp"\nmv "${ran}.tmp" "${ran}"\nexec sleep 20\n`)
+    shellPath(path, `export ALL_PROXY=${proxy} HTTPS_PROXY=http://127.0.0.1:9`)
+    for (const name of ['ALL_PROXY', 'all_proxy', 'HTTPS_PROXY', 'https_proxy']) vi.stubEnv(name, undefined)
+    const signIn = await service()
+    expect(await ask(signIn, engine)).toEqual({ ok: true, state: 'starting' })
+    await vi.waitFor(() => expect(existsSync(ran)).toBe(true), { timeout: 10_000 })
+    const has = readFileSync(ran, 'utf8').split('\n')
+    await ask(signIn, engine, { cancel: true })
+    expect([has.includes(`ALL_PROXY=${proxy}`), has.includes('HTTPS_PROXY=http://127.0.0.1:9')]).toEqual([isPassed, true])
+  })
+
+  it("a run of another engine: the shell's PATH first, and every other variable the daemon's own where it has one", async () => {
+    const own = join(root, 'own')
+    mkdirSync(own)
+    vi.stubEnv('PATH', `${own}:${SYSTEM}`)
+    vi.stubEnv('BOTH', 'daemon')
+    const { path } = WAYS.nvm('codex')
+    shellPath(path, 'export BOTH=shell ONLY_SHELL=shell')
+    const [{ engineEnvironment, engineProgram, shellPathSoon }, { oneShotParentEnv, warmLoginShellEnvironment }, { managedNodePath }] =
+      await Promise.all([import('./enginePath.js'), import('./loginShellEnv.js'), import('./nodeRuntime.js')])
+    const node = managedNodePath()
+    await Promise.all([shellPathSoon(), warmLoginShellEnvironment()])
+    const program = engineProgram('codex')!
+    expect(engineEnvironment(program, oneShotParentEnv())).toMatchObject({ PATH: [...path, '/usr/bin', '/bin', own].join(':'), BOTH: 'daemon', ONLY_SHELL: 'shell' })
+    // What the daemon starts by itself has its own PATH and its own Node, not the shell's.
+    expect([process.env.PATH, managedNodePath()]).toEqual([`${own}:${SYSTEM}`, node])
+    expect(node).not.toBe(join(path[0]!, 'node'))
   })
 
   it('the background job that holds a conversation is stopped before it is resumed', async () => {
