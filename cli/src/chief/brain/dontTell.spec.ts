@@ -180,6 +180,19 @@ describe('a wait of the thing itself', () => {
     await say("Don't draw them yet, finish the text first.")
     expect([sent().length, decisions.get(d.id)!.how === 'later']).toEqual([goes, goes === 0])
   })
+  it.each(['Hold it until the frames are in.', 'Khoan vẽ, viết cho xong đã.'])('goes, where it is for some work: "%s"', async (words) => {
+    await ask()
+    reading = { options: [0, 0], ways: { ...ways, later: 1 } }; settles = () => 'send'
+    await say(words)
+    expect(sent()).toHaveLength(1)
+  })
+  // Whatever the judge says: that is said to Chief.
+  it.each(['Remind me at 4.', 'Ask me again later.', 'Not now.', 'Later.', 'Let me think about it.', 'Let me look at them first.', 'I need to see it first.', 'Not until tonight.', 'Give me a minute first.', 'Wait until I am home.', 'Ask me first thing tomorrow.', 'Để anh coi đã.', 'Nhắc anh lúc 4 giờ.', 'Để sau đi.', 'Chờ anh về tới nhà đã.', 'Anh đang bận, để xong đã.'])('and a putting off to Chief never does: "%s"', async (words) => {
+    await ask()
+    reading = { options: [0, 0], ways: { ...ways, later: 1 } }; settles = () => 'send'
+    await say(words)
+    expect(sent()).toEqual([])
+  })
 })
 describe('an order', () => {
   it('that its agent is not to hear yet stays here', async () => {
