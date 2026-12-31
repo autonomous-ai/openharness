@@ -25,10 +25,11 @@
  * sharing of one shared with this account changed), after each change made here, and every few minutes
  * while anything is shared either way.
  */
-import { isAbsolute, join, parse, resolve, sep, win32 } from 'node:path'
+import { join, resolve, sep, win32 } from 'node:path'
 import { statSync } from 'node:fs'
 import type { CoreApi, CorePorts, GuestLaunchInput, ServiceRequests } from '../core/api.js'
 import { createGuestAccounts, guestHomeRoot, guestWorkspaceFor, type SharedFolder } from '../lib/guestAccounts.js'
+import { normalizeFolders, SHARE_POLICY_FILE, SHARED_FOLDERS_MAX } from '../lib/sharedFolders.js'
 import { guestHelperStatus, installGuestHelper, type GuestHelperInstallResult, type GuestHelperState } from '../lib/guestHelperInstall.js'
 import { codeOrLength, errorKind } from '../lib/log.js'
 import { codeOf, lineOf, type KnownLines } from '../lib/knownLine.js'
@@ -44,8 +45,6 @@ export { SHARED_MACHINES_REQUESTS } from '../core/api.js'
 
 /** The most addresses one machine is shared with (the backend's `SHARE_EMAILS_MAX`). */
 export const SHARE_EMAILS_MAX = 100
-/** The most folders the owner shares with guests. */
-export const SHARED_FOLDERS_MAX = 20
 /** How often the sharing is read again while anything is shared either way, and while nothing is. */
 const BUSY_MS = 2 * 60_000
 const IDLE_MS = 15 * 60_000
@@ -94,21 +93,6 @@ function policyOf(saved: Record<string, unknown> | null): LocalPolicy {
   if (!saved) return OFF
   const raw = saved as Partial<LocalPolicy>
   return { emails: normalizeEmails(raw.emails) ?? [], sameDomain: raw.sameDomain === true, folders: normalizeFolders(raw.folders) ?? [] }
-}
-
-/** Folders as the owner shares them: full paths, each once, never /; null when one is not. One a line in the
- *  helper's record, so a name may hold no tab or newline. */
-export function normalizeFolders(raw: unknown): SharedFolder[] | null {
-  if (!Array.isArray(raw) || raw.length > SHARED_FOLDERS_MAX) return null
-  const folders: SharedFolder[] = []
-  for (const folder of raw) {
-    const { path, write } = (folder ?? {}) as { path?: unknown; write?: unknown }
-    if (typeof path !== 'string' || !isAbsolute(path) || path.length > 4096 || /[\t\n\r\0]/.test(path) || typeof write !== 'boolean') return null
-    const resolved = resolve(path)
-    if (resolved === parse(resolved).root || folders.some((f) => f.path === resolved)) return null
-    folders.push({ path: resolved, write })
-  }
-  return folders
 }
 
 /** Whether two resolved paths name one folder on [platform]: Windows has one spelling per folder, so it ignores
@@ -234,7 +218,7 @@ export function guestLaunchInput(payload: Record<string, unknown>): GuestLaunchI
 
 export function startSharedMachines(core: CoreApi, overrides: Partial<SharedMachinesDeps> = {}): ServiceRequests {
   const log = overrides.log ?? ((line: string) => console.log(`[shared-machines] ${line}`))
-  const file = overrides.file ?? join(core.dataDir, 'shared-machines.json')
+  const file = overrides.file ?? join(core.dataDir, SHARE_POLICY_FILE)
   const deps: SharedMachinesDeps = {
     port: overrides.port !== undefined ? overrides.port : null,
     file,

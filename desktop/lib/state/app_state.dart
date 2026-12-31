@@ -15786,7 +15786,9 @@ class AppNotifier extends ChangeNotifier {
   Future<Map<String, dynamic>> Function(String machineId, String path)?
   gitProjectReaderForTest;
 
-  /// Git choices are read on the machine that owns this project.
+  /// Git choices are read on the machine that owns this project. On this
+  /// computer what is saved is read here, and its daemon asks the remotes, as
+  /// every computer's does: when it can't, the saved choices stay.
   Future<Map<String, dynamic>> readGitProject(
     String machineId,
     String path, {
@@ -15800,12 +15802,25 @@ class AppNotifier extends ChangeNotifier {
       if (!await Directory(path).exists()) {
         return {'error': 'PROJECT_UNAVAILABLE'};
       }
-      return readLocalGitProject(path, refresh: refresh);
+      if (!refresh) return readLocalGitProject(path);
+      final fresh = await _askGitProject(machineId, machine, path, true);
+      if (fresh['isGit'] == true) return fresh;
+      return {...await readLocalGitProject(path), 'refreshed': false};
     }
+    return _askGitProject(machineId, machine, path, refresh);
+  }
+
+  Future<Map<String, dynamic>> _askGitProject(
+    String machineId,
+    MachineState machine,
+    String path,
+    bool refresh,
+  ) async {
+    // This computer is reached without the backend, whatever that says of it.
     if (connectionForTest == null &&
-        (machine.nodeOnline == false ||
-            machine.needsLink ||
-            machine.connectionStatus != ConnectionStatus.connected)) {
+        (machine.connectionStatus != ConnectionStatus.connected ||
+            (!machine.isLocalMachine &&
+                (machine.nodeOnline == false || machine.needsLink)))) {
       return {'error': 'UNAVAILABLE'};
     }
     try {

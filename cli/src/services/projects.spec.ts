@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Asker } from '../core/api.js'
 import { listDir, listDrives } from '../lib/fsBrowse.js'
@@ -7,6 +10,7 @@ import { MediaPreviewError, readMediaPreviewChunk } from '../lib/mediaPreview.js
 import { projectPreview } from '../lib/projectPreview.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { readSessionGitPullRequest } from '../lib/sessionGitPullRequest.js'
+import { SHARE_POLICY_FILE } from '../lib/sharedFolders.js'
 import { detectScmProject } from '../scm/scmProjects.js'
 import { fakeCore } from '../testing/fakeCore.js'
 import { PROJECTS_REQUESTS, startProjects } from './projects.js'
@@ -88,9 +92,9 @@ describe('the project and folder readers', () => {
   it('git_project_info and project_preview: read within the home and the folders agents run in', async () => {
     const { ask } = setup()
     expect(await ask('git_project_info', { path: '/work/app', refresh: true })).toEqual({ path: '/work/app', branch: 'main' })
-    expect(readGitProject).toHaveBeenLastCalledWith('/work/app', { refresh: true, knownRoots: ['/work/app'], anywhere: false })
+    expect(readGitProject).toHaveBeenLastCalledWith('/work/app', { refresh: true, knownRoots: ['/work/app'], anywhere: false, sharedForEdit: expect.any(Function) })
     await ask('git_project_info', { path: 9 })
-    expect(readGitProject).toHaveBeenLastCalledWith('', { refresh: false, knownRoots: ['/work/app'], anywhere: false })
+    expect(readGitProject).toHaveBeenLastCalledWith('', { refresh: false, knownRoots: ['/work/app'], anywhere: false, sharedForEdit: expect.any(Function) })
     expect(await ask('project_preview', { path: '/work/app' })).toEqual({ path: '/work/app', readme: '# app' })
     expect(projectPreview).toHaveBeenLastCalledWith('/work/app', ['/work/app'], false)
     await ask('project_preview')
@@ -105,12 +109,28 @@ describe('the project and folder readers', () => {
     expect(await ask('project_preview', { path: '/work/app' })).toEqual({ error: 'UNAVAILABLE' })
   })
 
+  it('git_project_info and scm_project_info: hand on the folders shared for edit, as this computer keeps them when they are asked for', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'projects-'))
+    try {
+      const requests = startProjects(fakeCore({ dataDir, agents: { live: vi.fn(() => []) } }))
+      await requests.git_project_info!({ path: '/work/app' }, ASKER)
+      await requests.scm_project_info!({ path: '/work/app' }, ASKER)
+      const [read, edit] = [join(dataDir, 'read'), join(dataDir, 'edit')]
+      writeFileSync(join(dataDir, SHARE_POLICY_FILE), JSON.stringify({ folders: [{ path: read, write: false }, { path: edit, write: true }] }))
+      for (const probe of [vi.mocked(readGitProject), vi.mocked(detectScmProject)]) {
+        expect(probe.mock.calls.at(-1)![1]!.sharedForEdit!()).toEqual([edit])
+      }
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
   it('scm_project_info: the same probe through the SCM seam, with the same fence, and `none` when it fails', async () => {
     const { ask } = setup()
     expect(await ask('scm_project_info', { path: '/work/app', refresh: true })).toEqual({ kind: 'git', git: { isGit: true } })
-    expect(detectScmProject).toHaveBeenLastCalledWith('/work/app', { refresh: true, knownRoots: ['/work/app'], anywhere: false })
+    expect(detectScmProject).toHaveBeenLastCalledWith('/work/app', { refresh: true, knownRoots: ['/work/app'], anywhere: false, sharedForEdit: expect.any(Function) })
     await ask('scm_project_info', { path: 9 })
-    expect(detectScmProject).toHaveBeenLastCalledWith('', { refresh: false, knownRoots: ['/work/app'], anywhere: false })
+    expect(detectScmProject).toHaveBeenLastCalledWith('', { refresh: false, knownRoots: ['/work/app'], anywhere: false, sharedForEdit: expect.any(Function) })
     vi.mocked(detectScmProject).mockRejectedValueOnce(new Error('probe failed'))
     expect(await ask('scm_project_info', { path: '/work/app' })).toEqual({ kind: 'none', error: 'UNAVAILABLE' })
   })
@@ -138,9 +158,9 @@ describe('the project and folder readers', () => {
     await requests.fs_list_dir!(payload, asker)
     expect(listDir).toHaveBeenLastCalledWith('/data/work', may)
     await requests.git_project_info!(payload, asker)
-    expect(readGitProject).toHaveBeenLastCalledWith('/data/work', { refresh: false, knownRoots: ['/work/app'], anywhere: may })
+    expect(readGitProject).toHaveBeenLastCalledWith('/data/work', { refresh: false, knownRoots: ['/work/app'], anywhere: may, sharedForEdit: expect.any(Function) })
     await requests.scm_project_info!(payload, asker)
-    expect(detectScmProject).toHaveBeenLastCalledWith('/data/work', { refresh: false, knownRoots: ['/work/app'], anywhere: may })
+    expect(detectScmProject).toHaveBeenLastCalledWith('/data/work', { refresh: false, knownRoots: ['/work/app'], anywhere: may, sharedForEdit: expect.any(Function) })
     await requests.project_preview!(payload, asker)
     expect(projectPreview).toHaveBeenLastCalledWith('/data/work', ['/work/app'], may)
     const drives = await requests.fs_list_dir!({ ...payload, drives: true }, asker)
