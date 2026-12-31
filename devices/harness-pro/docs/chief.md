@@ -998,7 +998,12 @@ Chief to devices:
   write to themselves, or only their own words where they ask what they said. The closest come first: those with most of their words, a
   rare one for more than a common one; a new one before an old one; words that stand near to one another; an answer before what was told
   in passing, however much of that has come since. Before all of them, of "my printer", come three where an agent writes "your printer".
-  Of a long one stand its beginning, which says what it came to, and the place where their words are. None to a question that names nothing ("is it done yet?"), to small talk, and to how a project stands that the page has.
+  Of a long one stand its beginning, which says what it came to, and the place where their words are. None to small talk, and to how a project stands that the page has. Where they only ask on
+  ("Why?", "is it done yet?") it is of what Chief has just said: the words of its last sentence are looked for.
+  Where the model says that none of it tells what they ask, code looks once more while they hear that it takes a moment: at any day, and in the twelve newest messages of the
+  agents that they or Chief just spoke of, two at most. The model answers from what is new in that, 4,000 letters of it at most, and may look itself with other words. Not where they only asked on in
+  English, as the words are known there: with nothing new its first answer is said at once. A look of its own is a call to it more, and all of it took 1.6 to 5.4 s in four of four, of which the
+  look was 0.1 s (2026-12-31). Of days that are over (`look_back`) it always looks itself.
   `search` gives both sessions the same, and says where no message has every word.
 - **Without a model** (`brain/reach.ts`, `brain/talk/self.ts`). The first refusal of our key (401, 403), of whatever call, is known
   to all of Chief: no look begins, Think waits, and nothing is asked for the person. Claude Code tells of one 2.3 s after the
@@ -1857,7 +1862,9 @@ has it until a release.
   day's voice twice. A note to an agent has one stream, and so has a dial set to any other language.
 - **The fallback transcriber is asked at the pause**, 0.2 s after the Pro told of it, where no stream is sure of enough by then: the
   microphone waits anyway, and the words are there as it shuts, not 1.6 to 2.2 s later. They count only where nothing at all is
-  heard behind them. Once for a pause, twice for a recording at most.
+  heard behind them. Once for a pause, twice for a recording at most. Where the stream made out some of it and then does not end, they are
+  taken 0.7 s after the end of the recording: a stream that ends does so within 0.34 s, and one that did not was waited for for 2.5 s and the clip
+  asked for anew, 3.3 s in all (2026-12-31).
 - **Far fewer words than speech never count as they are.** The stream hears one language: "Yes, … but not today." on a Pro set to
   Vietnamese was "Yes,", and an agent had it (2026-12-30). So the computer counts for how long somebody spoke in a note to Chief
   (`spokenFrom` in `cli/src/cable/voiceLevel.ts`). More than 0.4 s and 0.1 s a letter, or more than 0.4 s behind what the stream was

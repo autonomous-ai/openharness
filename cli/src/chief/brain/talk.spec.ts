@@ -2101,6 +2101,48 @@ describe('it begins to speak with its first sentence', () => {
     expect(plain).toEqual([true, false])
   })
 
+  // The model looked it up itself: a call to it for the words to look for, and another behind them, 3.9 and 4.4 s of silence in the middle of its answer (2026-12-31).
+  it.each([['at once, where that is of these days', 1, 0], ['once more with no tool, where it is older', 9, 1]])('a bare "Why?" is answered from what was written of what they had just heard, %s', async (_when, days, looks) => {
+    const { now } = reader as unknown as { now: () => number }
+    Object.assign(reader, { now: () => now() - days * 24 * 3_600_000 })
+    reader.write(docs, 'person', 'Make the label.')
+    reader.write(docs, 'agent', 'I took blue, as the printer has no other ink.')
+    Object.assign(reader, { now })
+    const texts: string[] = [], plain: unknown[] = []
+    mind = (text) => { texts.push(text); plain.push(talk.turn()?.isPlain); if (texts.length === 3) expect([talk.turn()?.hasFound, talk.turn()?.found?.join()]).toEqual([true, expect.stringContaining('no other ink')]); return texts.length === 1 ? 'Docs painted the harbor label blue.' : text.includes('no other ink') ? 'The printer has no other ink.' : 'Nobody has said yet.' }
+    hear('What is new on the label?')
+    await devices.says()
+    hear('Why?')
+    const said = await devices.says()
+    expect(looks ? LOOKS.map((look) => `${look} The printer has no other ink.`) : ['The printer has no other ink.']).toContain(said.text)
+    expect(plain).toEqual(Array(2 + looks).fill(true))
+  })
+
+  it.each([['they speak another language than the agents write', 'vi', 'Giờ mở cửa dời sang chín giờ.', 'Vì sao?'], ['they name something, and what was found of it need not be it', 'en', 'The opening moved to nine.', 'Why did the invoice fail?']])('the model may look itself where %s', async (_what, lang, first, heard) => {
+    const { now } = reader as unknown as { now: () => number }
+    Object.assign(reader, { now: () => now() - 9 * 24 * 3_600_000 })
+    reader.write(docs, 'person', 'Make the page.')
+    reader.write(docs, 'agent', 'The invoice page has a new header.')
+    Object.assign(reader, { now })
+    const plain: unknown[] = []
+    mind = () => { plain.push(talk.turn()?.isPlain); return [first, lang === 'vi' ? 'Chưa ai nói.' : 'Nobody has said yet.', lang === 'vi' ? 'Văn phòng cảng còn đóng cửa.' : 'The card was refused.'][plain.length - 1]! }
+    hear(lang === 'vi' ? 'Mấy giờ mở cửa?' : 'When is the opening?')
+    await devices.says()
+    hear(heard)
+    await devices.says()
+    expect(plain).toEqual([true, true, false])
+  })
+
+  it('says that nobody has said it with no look behind that, where they only asked on and nothing else was written of it', async () => {
+    let asks = 0
+    mind = () => { asks++; return asks === 1 ? 'The opening moved to nine.' : '[sorry] Nobody has said why.' }
+    hear('When is the opening?')
+    await devices.says()
+    hear('Why?')
+    const said = await devices.says()
+    expect([asks, said.text]).toEqual([2, expect.stringMatching(/^Nobody has said/)])
+  })
+
   describe('what Chief did not hear', () => {
     it('names the missing computer even when it has old news from there', async () => {
       reader.write(site, 'agent', 'The poster is finished.')

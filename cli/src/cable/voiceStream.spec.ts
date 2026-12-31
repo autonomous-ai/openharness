@@ -7,7 +7,7 @@ import { WebSocketServer, type RawData, type WebSocket as ServerSocket } from 'w
 import { spoken } from './__fixtures__/voiceClips.js'
 import { DeviceLine } from './deviceLine.js'
 import { realTimer, VoiceSegments, type SegmentTimer, type SegmentTranscriber, type Transcription } from './voiceSegments.js'
-import { AGAIN_MAX_BYTES, AGAIN_MAX_SECONDS, LAST_WORD_MS, NO_WORD_MS, SURE_MS, VoiceStream } from './voiceStream.js'
+import { AGAIN_MAX_BYTES, AGAIN_MAX_SECONDS, AHEAD_FINAL_MS, LAST_WORD_MS, NO_WORD_MS, STREAM_FINAL_MS, SURE_MS, VoiceStream } from './voiceStream.js'
 
 /** Bytes in one second of 16 kHz mono 16-bit audio. */
 const SECOND = 32_000
@@ -515,6 +515,71 @@ describe('VoiceStream: a note to Chief that no word came of', () => {
       fire(2_500)
       await expect(again).resolves.toEqual({ text: '', end: 'timed out' })
       expect(calls[0]!.signal.aborted).toBe(true)
+    })
+
+    // On 2026-12-31 a stream never said that it was through: it was waited for for 2.5 s and the clip asked for anew, 3.3 s in all, with this there since the pause.
+    it('is what they said where the stream does not end, and that is waited for no longer than any end takes', async () => {
+      const { stream, p, calls, fire, lines } = await paused()
+      calls[0]!.resolve('What does it need?')
+      await settled()
+      const done = stream.finish(true)
+      fire(AHEAD_FINAL_MS)
+      await expect(done).resolves.toBe('What does it need?')
+      expect(calls).toHaveLength(1)
+      await vi.waitFor(() => expect(p.closed).toBe(true))
+      stream.abort()
+      expect(streamLine(lines)).toEqual([expect.stringMatching(/ end=again kind=final_timeout$/)])
+      expect(lines.filter((line) => line.includes('asked ahead'))).toEqual([expect.stringContaining(' used=1')])
+    })
+    it('and there a moment later it is taken then', async () => {
+      const { stream, calls, fire } = await paused(), done = stream.finish(true)
+      fire(AHEAD_FINAL_MS)
+      calls[0]!.resolve('What does it need?')
+      await expect(done).resolves.toBe('What does it need?')
+    })
+    it('and none of what the stream made out says anything of it then: neither what it missed nor what it doubts', async () => {
+      const { stream, p, calls, fire, heard } = await paused()
+      p.say({ type: 'partial', text: 'What does it', final: true, start: 0, end: 0.4, unsure: ['it'] })
+      await heard(2)
+      expect([stream.spokenAfter() > 400, stream.unsure()]).toEqual([true, ['it']])
+      calls[0]!.resolve('What does it need?')
+      const done = stream.finish(true)
+      fire(AHEAD_FINAL_MS)
+      await expect(done).resolves.toBe('What does it need?')
+      expect([stream.spokenAfter(), stream.unsure()]).toEqual([0, []])
+    })
+    it('but words that the stream was sure of by then are not given away for it', async () => {
+      const { stream, p, calls, fire, heard } = await paused()
+      calls[0]!.resolve('Tell him to deploy it today, and do it at once.')
+      await settled()
+      const done = stream.finish(true)
+      p.partial('Tell Huy not to deploy it today, and do not do it at once.', true, 0, SAID.length / SECOND)
+      await heard(2)
+      fire(AHEAD_FINAL_MS)
+      await settled()
+      fire(STREAM_FINAL_MS - AHEAD_FINAL_MS)
+      await expect(done).resolves.toMatch(/^Tell Huy not to deploy/)
+    })
+    it('but an end that comes in that time has the say', async () => {
+      const { stream, p, calls, pending } = await paused()
+      calls[0]!.resolve('What does it mean?')
+      await settled()
+      const done = stream.finish(true)
+      p.say({ type: 'done', text: 'What does it need?', ms: 9 })
+      await expect(done).resolves.toBe('What does it need?')
+      expect([pending(AHEAD_FINAL_MS), pending(STREAM_FINAL_MS)]).toEqual([false, false])
+    })
+    it.each([['none', ''], ['far too few', 'What']])('and where that has %s, the stream is waited for as ever, and the clip asked for', async (_name, text) => {
+      const { stream, calls, fire } = await paused()
+      calls[0]!.resolve(text)
+      await settled()
+      const done = stream.finish(true)
+      fire(AHEAD_FINAL_MS)
+      await settled()
+      fire(STREAM_FINAL_MS - AHEAD_FINAL_MS)
+      await vi.waitFor(() => expect(calls).toHaveLength(2))
+      calls[1]!.resolve('What does it need?')
+      await expect(done).resolves.toBe('What does it need?')
     })
 
     it('is not asked where the stream is sure of all that was said, and its words are the ones that count', async () => {
