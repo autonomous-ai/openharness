@@ -282,6 +282,14 @@ describe('how the model is asked', () => {
     await askedFor(2); says(first, guard)
     expect([await lasts, open.length]).toEqual([is, 2])
   })
+  it.each([[0.25, true], [0.02, true], [0.01, true], [0.005, false], [0.002, false]])('one that it takes for gone for good with only %d is read back: %s', async (gone, is) => {
+    const lasts = lastsBy(access())({ chosen: 'Throw out the old maps' }, never)
+    await askedFor(2); bodies.forEach((body, i) => {
+      if (body.includes('loosens')) return answers(open[i]!, 'plain')
+      open[i]!.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ choices: [{ logprobs: { content: [{ top_logprobs: [{ token: 'undo', logprob: Math.log(1 - gone) }, { token: 'never', logprob: Math.log(gone) }] }] } }] }))
+    })
+    expect(await lasts).toBe(is)
+  })
   it('a guard that nobody could ask is a question to them', async () => {
     const lasts = lastsBy(access())({ chosen: 'Sort the guests by table' }, never)
     await askedFor(2); bodies.forEach((body, i) => { if (body.includes('loosens')) open[i]!.writeHead(500).end(); else answers(open[i]!, 'undo') })

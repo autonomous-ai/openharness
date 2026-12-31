@@ -34,6 +34,10 @@ export const effectOf = ({ d, chosen }: Going, access: LookAccess, signal: Abort
   text: d ? `The agent asked: "${d.spoken}"\n${d.spoken.includes(d.question) ? '' : `In short: "${d.question}"\n`}${offered(d, chosen)}` : `${ordered(chosen)}\n${PICKS}`,
 }), access, signal, timeoutMs)
 
+/** Over these odds it is read back. Ordinary words lie at the very bottom: of 940 plays none came this far, and at even odds one in ten orders to throw something out
+ *  went at once (2026-12-31). */
+const IS_GRAVE = -5
+
 /** What goes, with the end of the message it answers, masked. */
 function toldOf({ d, chosen, wrote = '' }: Going): string {
   const its = wrote.slice(-WROTE).trim(), asked = d && [its && `The agent wrote: "${its}"`, !its.includes(d.spoken) && `The agent asked: "${d.spoken}"`, !`${its} ${d.spoken}`.includes(d.question) && `In short: "${d.question}"`, offered(d, chosen)].filter(Boolean).join('\n')
@@ -77,7 +81,7 @@ export const lastsBy = (access: LookAccess): Lasts => async (going, signal) => {
     if (going.isNamed) { const is = await isDraft(going, access, signal); return is === undefined ? undefined : !is }
     if (going.isLeft || (!going.d && isUndone(going.chosen))) return false
     const odds = await effectOf(going, access, signal)
-    return odds === undefined ? undefined : odds > 0
+    return odds === undefined ? undefined : odds > IS_GRAVE
   }
   const [lasts, guard] = await Promise.all([first(), guardOf(going, access, signal)])
   if (guard === 'blind') return guard
