@@ -138,7 +138,7 @@ describe('all that was asked before, closed by the person', () => {
     // A sentence beside it turns it round, however it is worded.
     'All earlier tasks are done. The lamp can wait.', 'All earlier tasks are done. Not the lamp.', 'All earlier tasks are done. Remind me of the lamp tonight.', 'Các việc trước đã xong. Cái đèn để anh nghĩ thêm.', 'Mọi việc trước đã xong. Cái đèn thì chờ anh.', 'Mọi việc trước đã đóng. Cái đèn thì chờ anh.',
     'Do this when the page is up. Close all old tasks.', 'Do these after lunch:\n1. Close all old tasks.\n2. Paint the wall.', 'The page should say this. All previous tasks are closed.', 'All previous tasks are closed. Is that right?', 'It is not true. All old tasks are closed.', 'Drop all the old questions. The FAQ has ten new ones.',
-    'All previous tasks are closed. New one: the lamp. The desk still waits.', 'Mấy việc trước đã xong.', 'Mấy việc cũ xong rồi.',
+    'All previous tasks are closed. New one: the lamp. The desk still waits.', 'All previous tasks are closed. New one: the lamp can wait, I will answer it tonight.', 'Mấy việc trước đã xong.', 'Mấy việc cũ xong rồi.',
     // An answer that Chief gave, by their voice or by itself, is to its question.
     'Close all old tasks\n\nThat is my answer to "Close all previous tasks?" What I said aloud to Chief: "yes, close all old tasks"', 'Close all old tasks\n\nMy answer to "Close all old tasks, or keep them?", given for me by Chief.',
   ])('is not: %s', (text) => expect(closesAll(text)).toBe(false))

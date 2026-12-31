@@ -257,7 +257,7 @@ const CLOSES = [
   `${EVERY_VI}(?: (?:đã|đều|coi như|là))* xong${NOW_VI}`, `${ALL_VI}(?: (?:đã|đều|coi như|là))* (?:đóng|bỏ|hủy|huỷ)${NOW_VI}`, `(?:bỏ|quên|đóng|hủy|huỷ) (?:hết|tất cả|toàn bộ) ${ALL_VI}${NOW_VI}`, `(?:bỏ|quên|đóng|hủy|huỷ) (?=hết|tất cả|toàn bộ)${ALL_VI}${NOW_VI}`,
 ].map((one) => new RegExp(`^${one}$`, 'u'))
 /** Something is kept of it: "New one: the lamp. The desk still waits, though." */
-const KEEPS_SOME = /(?<!\p{L})(?:but|except|besides|still|though|however|only|apart|keep|keeps|trừ|nhưng|vẫn|ngoài|riêng|giữ|còn)(?!\p{L})/iu
+const KEEPS_SOME = /(?<!\p{L})(?:can wait|waits|waiting|later|tonight|chờ|lát|but|except|besides|still|though|however|only|apart|keep|keeps|trừ|nhưng|vẫn|ngoài|riêng|giữ|còn)(?!\p{L})/iu
 const GREETS = /^(?:hi|hey|hello|ok|okay|so|well|right|note|chào|à|ừ)(?:$|[,.!] ?)/u, STARTS_OVER = /^(?:(?:we|let's|lets) )?start (?:over|fresh|anew)$|^(?:làm lại|bắt đầu lại)(?: từ đầu)?$/u, NEW_ONE = /^(?:(?:the )?(?:new|next) (?:one|question|task)|câu mới|việc mới) ?:/iu
 /** They tell an agent that all it had before is closed: "All previous tasks are closed." It answers no question of those, and one of them was read out as waiting and took an order
  *  four minutes later (2026-12-31). Only where that is the whole of the message, or a new matter follows by name: any sentence beside it may turn it round ("The lamp can wait."), and

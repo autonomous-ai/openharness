@@ -18,8 +18,8 @@ const WEIGH_SOON_MS = 300
 const WEIGH_MS = 60_000
 /** With each part of what was said, so many messages before that are known to answer nothing. */
 const BEFORE = 3
-/** They drop more than what was asked last. "That is all" and "not at all" are none of it. */
-const OF_ALL = /(?<!\b(?:at|after|that is|that's|that’s|is) )\b(?:all|everything|both)\b|(?<!\p{L})(?:tất cả|mọi|hết|cả hai)(?!\p{L})/iu
+/** They drop more than what was asked last: all of it, or what is of before. "All right" and "hết giờ" are none of it. */
+const OF_ALL = /\b(?:all|both|none) (?:of )?(?:them|it|that|this|these|those|the|my|your)\b(?! (?:already|right)\b)|\beverything\b|\b(?:previous|earlier|prior|old|older|past) (?:tasks|questions|ones|things|matters|topics|stuff)\b|(?<!\p{L})(?:tất cả|cả hai|(?:hết|mọi|mấy|các|những) (?:(?:mấy|các|những) )?(?:việc|câu hỏi|câu|chuyện)|(?:việc|câu hỏi|câu|chuyện) (?:cũ|trước))(?!\p{L})/iu
 
 export interface Waits {
   /** More was said to [agent], whose question [id] waits, or by it. [isSoon]: someone wrote to it, or it stopped. */

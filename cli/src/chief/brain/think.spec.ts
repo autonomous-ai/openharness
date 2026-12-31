@@ -1328,6 +1328,11 @@ describe('a question that nobody answered', () => {
       ['also where that was never brought', [[3, 'agent', `${lamp} No hurry.`], [4, 'person', 'never mind']], '{"is": "moot", "message": 6, "why": "never mind"}', [undefined]],
       ['also in many words', [[3, 'agent', lamp], [4, 'person', 'forget it, I will do that one myself']], '{"is": "moot", "message": 6, "why": "they do it"}', [undefined, 'moved_on']],
       ['"that is all" is no all', [[3, 'agent', lamp], [4, 'person', 'never mind, that is all for today']], '{"is": "moot", "message": 6, "why": "never mind"}', [undefined, 'moved_on']],
+      ['no word of all: all right, never mind', [[3, 'agent', lamp], [4, 'person', 'all right, never mind']], '{"is": "moot", "message": 6, "why": "never mind"}', [undefined, 'moved_on']],
+      ['no word of all: hết giờ rồi, thôi bỏ đi', [[3, 'agent', lamp], [4, 'person', 'hết giờ rồi, thôi bỏ đi']], '{"is": "moot", "message": 6, "why": "never mind"}', [undefined, 'moved_on']],
+      ['no word of all: forget all about the lamp', [[3, 'agent', lamp], [4, 'person', 'forget all about the lamp']], '{"is": "moot", "message": 6, "why": "never mind"}', [undefined, 'moved_on']],
+      ['of all before: the old ones are off the table, we start fresh', [[3, 'agent', lamp], [4, 'person', 'the old ones are off the table, we start fresh']], '{"is": "moot", "message": 6, "why": "they drop all"}', ['moved_on', 'moved_on']],
+      ['of all before: mấy việc cũ thì thôi nhé, làm cái mới', [[3, 'agent', lamp], [4, 'person', 'mấy việc cũ thì thôi nhé, làm cái mới']], '{"is": "moot", "message": 6, "why": "they drop all"}', ['moved_on', 'moved_on']],
       ['one that drops all of it, in many words, is for the older one too', [[3, 'agent', lamp], [4, 'person', 'I am through with all of that from last week, none of it matters to me any more']], '{"is": "moot", "message": 6, "why": "they drop all"}', ['moved_on', 'moved_on']],
       ['and one that names it is for it', [[3, 'agent', lamp], [4, 'person', 'forget about the rule']], '{"is": "moot", "message": 6, "why": "they drop the rule"}', ['moved_on']],
     ] as Array<[string, Said[], string, Array<string | undefined>]>)('%s', async (_, more, says, how) => {
