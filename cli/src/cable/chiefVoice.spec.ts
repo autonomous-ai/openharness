@@ -34,6 +34,21 @@ beforeEach(() => { vi.useFakeTimers(); does = ['sound']; asked = []; changes = [
 afterEach(() => { vi.useRealTimers() })
 
 describe('whether Chief has a voice', () => {
+  it('the way to it is opened as it was asked for last, and whether there is one is not looked into', async () => {
+    const opens = vi.fn(async () => {}), voice = vi.fn(async (): Promise<VoiceAccess | null> => ({ opens, async *speak() { throw refused } }))
+    const one = new VoiceWatch({ voice, changed: (isOut) => { changes.push(isOut) }, wanted: () => true, log: () => {} })
+    await one.opens()
+    expect([voice.mock.calls.length, changes]).toEqual([0, []])
+    await one.access()
+    // No sign-in for a moment: at a pause of theirs that would have ended the talk.
+    voice.mockResolvedValue(null)
+    await one.opens()
+    expect([opens.mock.calls.length, voice.mock.calls.length, changes]).toEqual([1, 1, []])
+    await one.access()
+    await one.opens()
+    expect([opens.mock.calls.length, changes]).toEqual([1, [true]])
+  })
+
   it('an agent says it in its own, also as it is said once more; the plain word is Chief\'s', async () => {
     does = [away, 'sound']
     for await (const _ of (await watch().access())!.speak(SHOP, new AbortController().signal, 'an agent\'s')) { /* It speaks. */ }

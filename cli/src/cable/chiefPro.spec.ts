@@ -2392,6 +2392,20 @@ describe('how long they are waited for as they stop', () => {
     expect(over(pro, at)).toEqual([ms])
   })
 
+  it('the way to its voice is opened at each of their pauses, before there is anything to say', async () => {
+    const opens = vi.fn(async () => {}), all = deskOf({ voice: async () => ({ ...voiceOf(), opens }) }), { pro } = recording(all)
+    await pass(1_000)
+    expect(opens).not.toHaveBeenCalled()
+    await stops(pro, HALF)
+    await pass(1)
+    expect(opens).toHaveBeenCalledTimes(1)
+    pro.control('resume')
+    opens.mockRejectedValueOnce(new Error('away'))
+    await stops(pro, `${HALF} I can look at it?`)
+    await pass(1)
+    expect(opens).toHaveBeenCalledTimes(2)
+  })
+
   // No clock cuts off whoever is in the middle of a sentence: it is read again as the silence grows, and that tells.
   it.each([[5_000], [12_000], [undefined]])('in the middle: held until it reads as all of it after %s ms, or for fourteen seconds', async (through) => {
     const { desk, lines, pro } = recording(), at = await stops(pro, HALF), { id } = perhaps(lines)[0]!

@@ -233,6 +233,9 @@ export class ChiefDesk {
     return voice && this.ahead.over(voice)
   }
 
+  /** They paused: Chief may speak within seconds. */
+  nears(): void { void this.deps.voice().then((voice) => voice?.opens?.()).catch(() => { /* It is asked for as it speaks, and told of then. */ }) }
+
   /** A Pro said hello. */
   connect(port: ChiefPort): ChiefPro {
     const pro = new ChiefPro(this, port)
@@ -1381,6 +1384,7 @@ export class ChiefPro {
         this.paused = performance.now()
         this.back = this.heldAt = undefined
         this.hasVoice = true
+        this.desk.nears()
         this.listened()
         return
       case 'resume': {

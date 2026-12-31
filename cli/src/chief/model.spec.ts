@@ -28,6 +28,7 @@ type Reply = (res: ServerResponse, asked: Asked) => unknown
 /** A server on 127.0.0.1 that keeps what it was asked and answers as the test says. */
 class Fake {
   readonly asked: Asked[] = []
+  connections = 0
   reply: Reply = (res) => { res.writeHead(500).end() }
   private constructor(private readonly server: Server, readonly url: string) {}
   static async start(): Promise<Fake> {
@@ -41,6 +42,7 @@ class Fake {
         fake.reply(res, asked)
       })
     })
+    server.on('connection', () => { fake.connections++ })
     await new Promise<void>((listening) => server.listen(0, '127.0.0.1', listening))
     fake = new Fake(server, `http://127.0.0.1:${(server.address() as AddressInfo).port}`)
     return fake
@@ -445,6 +447,29 @@ describe('the voice', () => {
     // An agent on LIVE has a voice of its own (voices.ts).
     await all((await voice()).speak('Yes.', never, VOICES[0]!.id))
     expect(relay.asked[1]!.path).toBe(`/elevenlabs/text-to-speech/${VOICES[0]!.id}/stream?output_format=pcm_16000&enable_logging=false`)
+  })
+
+  // 3 of 29 answers waited 3.1 to 3.9 s for their voice, and 5 more 1.4 to 1.6 s: a connection of its own each time, as none lasts from one answer to the next (2026-12-31).
+  it.each(['the relay', 'the Harness server'])('goes over the connection to %s that was opened for it, and nothing is said there before', async (which) => {
+    const isFile = which === 'the relay', there = isFile ? relay : backend
+    if (isFile) keyFile(JSON.stringify({ key: 'Pump_abc', url: `${relay.url}/of/theirs` }))
+    const its = await voice()
+    there.asked.length = 0
+    there.reply = (res, asked) => asked.method === 'OPTIONS' ? res.writeHead(404).end('no such page') : sound(res, asked)
+    await its.opens!()
+    // It is free again behind the end of its answer.
+    await new Promise(setImmediate)
+    const { connections } = there
+    await all(its.speak('Yes.', never))
+    expect([there.asked.length, there.connections]).toEqual([2, connections])
+    expect(there.asked[0]).toMatchObject({ method: 'OPTIONS', path: '/', body: null })
+    expect(Object.keys(there.asked[0]!.headers)).not.toEqual(expect.arrayContaining([expect.stringMatching(/key|auth/)]))
+    there.reply = refused(500, 'DOWN')
+    await its.opens!()
+  })
+  it('that cannot be reached is no error before it is asked for', async () => {
+    keyFile(JSON.stringify({ key: 'Pump_abc', url: gone }))
+    await (await voice()).opens!()
   })
 
   it('is the Harness server\'s with the sign-in it is handed, renewed when refused', async () => {

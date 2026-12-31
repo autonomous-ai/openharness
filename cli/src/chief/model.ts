@@ -53,6 +53,7 @@ const TOKEN_WAIT_MS = 10_000
 const RENEW_MS = 10 * 60_000
 /** Past the backend's own 30 s, so its answer is the one heard. */
 const SPEECH_WAIT_MS = 35_000
+const OPENS_MS = 10_000
 
 /** How a process has the sign-in's token: `core.account.accessToken` in the devices process, which holds no credential. */
 export type AccessToken = (options?: TokenOptions) => Promise<string>
@@ -127,7 +128,7 @@ export async function voiceAccess(log: Log, accessToken: AccessToken): Promise<V
   return found('voice', log, async () => {
     const file = keyFile()
     if (file) {
-      return { speak: (text, signal, voice = VOICE.id) => spoken(signal, (over) => fetch(`${file.url}${VOICE.path}${voice}${VOICE.sound}${KEEPS_NOTHING}`, {
+      return { opens: () => opensTo(file.url), speak: (text, signal, voice = VOICE.id) => spoken(signal, (over) => fetch(`${file.url}${VOICE.path}${voice}${VOICE.sound}${KEEPS_NOTHING}`, {
         method: 'POST', redirect: 'error', signal: over, headers: { 'content-type': 'application/json', 'xi-api-key': file.key },
         body: JSON.stringify({ text: redact(text), model_id: VOICE.model, voice_settings: VOICE.settings }),
       })) }
@@ -135,7 +136,7 @@ export async function voiceAccess(log: Log, accessToken: AccessToken): Promise<V
     // Asked for what it says, not for the token.
     if (!served) await chiefToken(accessToken)
     served = true
-    return { speak: (text, signal) => spoken(signal, (over) => signedIn(accessToken, '/api/chief/speech', { text: redact(text) }, over)) }
+    return { opens: () => opensTo(backendHttpBase()), speak: (text, signal) => spoken(signal, (over) => signedIn(accessToken, '/api/chief/speech', { text: redact(text) }, over)) }
   })
 }
 
@@ -313,6 +314,12 @@ async function refusal(answer: Response): Promise<{ code: string; why: string }>
   // The CLI updates by itself and can be the first to have Chief.
   if (answer.status === 404) return { code, why: NO_CHIEF }
   return { code, why: `the server answered ${code}` }
+}
+
+/** A connection to [url], for what is asked there within the next four seconds. No key, no sign-in and no words go over it. Never rejects: what is asked then opens its own, as ever. */
+async function opensTo(url: string): Promise<void> {
+  // Not HEAD: behind that Node closes the connection.
+  await fetch(new URL(url).origin, { method: 'OPTIONS', redirect: 'manual', signal: AbortSignal.timeout(OPENS_MS) }).then((answer) => answer.arrayBuffer()).catch(() => {})
 }
 
 /** The sound of what [ask] asked for, as it comes. */

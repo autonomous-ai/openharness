@@ -28,6 +28,7 @@ export interface VoiceWatchDeps {
 
 export class VoiceWatch {
   private outAt: number | undefined
+  private last: VoiceAccess | null = null
   /** The day's allowance is used up until then: nothing is asked for, but at a touch, as it may be raised meanwhile. */
   private until = 0
   private lookedAt = -Infinity
@@ -44,8 +45,12 @@ export class VoiceWatch {
   async access(): Promise<VoiceAccess | null> {
     const voice = await this.deps.voice()
     if (!voice) this.goes('none on this computer')
+    this.last = voice
     return voice && { speak: (text, signal, its) => this.speak(voice, text, signal, its) }
   }
+
+  /** The way to it is opened as it was asked last, as something may be said within seconds. Whether there is a voice is not looked into: nobody waits for one yet, and a talk does not end for that. */
+  async opens(): Promise<void> { if (this.outAt === undefined) await this.last?.opens?.() }
 
   private async *speak(voice: VoiceAccess, text: string, signal: AbortSignal, its?: string): AsyncGenerator<Buffer> {
     if (Date.now() < this.until) throw new VoiceFailed('used up for today', 'USED_UP', this.until)
