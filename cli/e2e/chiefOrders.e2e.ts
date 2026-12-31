@@ -197,7 +197,7 @@ describe.skipIf(!REAL_CLAUDE)('An order to an agent', () => {
 
   // "Mia" sounds like the agent "menu", and is no agent. A "No." to "menu?" had lost the order, and the order said again was asked about again, for as long as they said it (2026-12-31).
   it.each([
-    ['name', 'No.'], ['name', 'No, Mia.'], ['name', 'No, ask Mia about it.'], ['hangs', undefined],
+    ['name', 'No.'], ['name', 'No, Mia.'], ['name', 'Not menu.'], ['name', 'No, ask Mia about it.'], ['hangs', undefined],
   ] as const)('goes on as they said it where a name in it is not the agent it sounds like, and that is asked once at most: the model says “%s”, they say “%s”', async (is, no) => {
     failure()
     const { pro } = world, price = ids.get('price page')!, menu = `card ${++banners}`
