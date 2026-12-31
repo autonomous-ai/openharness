@@ -478,7 +478,8 @@ describe.skipIf(!REAL_CLAUDE)('LIVE as voice notes', () => {
     await live.speaks('Mind the leaves.')
     await live.presses(birch)
     await first(birch, 'the second to be first')
-    expect([place(ash) - place(birch)]).toEqual([1])
+    // Among those that are not green; what comes of a note may turn it green in this very moment.
+    expect(pro.keys.indexOf(ash) - pro.keys.indexOf(birch)).toBe(1)
     await live.green(ash, birch)
     expect(pro.order.slice(0, pro.news.length).sort(), 'green ones first').toEqual([...pro.news].sort())
     // A clip that was heard counts too.
@@ -804,7 +805,9 @@ describe.skipIf(!REAL_CLAUDE)('LIVE as voice notes, over a restart, on two compu
       await live.green(far)
       // What they type there is no news at either.
       await world.says(idle, 'The road is dry.', second)
-      expect((await live.hears(far)).text).toMatch(/bridge up/)
+      let { text } = await live.hears(far)
+      while (THINKS.test(text)) { await live.green(far); ({ text } = await live.hears(far)) }
+      expect(text).toMatch(/bridge up/)
       await until('it to be green no more', () => !pro.news.includes(far) || null, 30_000, 20)
       await sleep(4_000)
       expect(pro.news).toEqual([])
