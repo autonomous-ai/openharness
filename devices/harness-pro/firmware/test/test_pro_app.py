@@ -2773,9 +2773,34 @@ static void small_cable_stack(void) {
     CHECK(S.count <= HT_RUNS);
 }
 
+#ifdef PRO_APP_ROOM
+// The round dial gives the app its room as Chief comes, and takes it back as he goes: with the next one it is as after a start.
+static void a_room_again_is_a_start(void)
+{
+    reset();
+    pro_app_link(true, "MacBook");
+    pro_app_chief_ready(true, false);
+    CHECK(pro_app_test_pod()->model.chief.ready);
+    void *was = pro_app_test_pod(), *next = calloc(1, pro_app_room_size());
+    CHECK(next);
+    pro_app_begin(next, NULL);
+    CHECK((void *)pro_app_test_pod() != was && !pro_app_test_pod()->model.chief.ready && !pro_app_test_pod()->model.linked);
+    free(was);   // the model is the first of the room: nothing looks into the old one any more
+    pro_app_link(true, "MacBook");
+    pro_app_chief_ready(true, false);
+    CHECK(pro_app_test_pod()->model.chief.ready);
+}
+#endif
+
 int main(int argc, char **argv) {
+#ifdef PRO_APP_ROOM
+    pro_app_begin(calloc(1, pro_app_room_size()), NULL);
+#endif
     pod_key_unpack();
     static const struct { const char *name; void (*run)(void); } tests[] = {
+#ifdef PRO_APP_ROOM
+        {"a_room_again_is_a_start", a_room_again_is_a_start},
+#endif
         {"a_slow_voice_on_a_still_live", a_slow_voice_on_a_still_live},
         {"a_voice_waits_for_the_start", a_voice_waits_for_the_start},
         {"live_wants_a_real_swipe", live_wants_a_real_swipe},
@@ -3005,7 +3030,7 @@ with tempfile.TemporaryDirectory(prefix="harness-pro-app-") as directory:
     source.write_text(code)
     modules = sorted(POD.glob("*.c")) + sorted(POD.glob("*/*.c")) + [APP / "pod_glue.c", APP / "pro_app.c", APP / "pro_touch.c",
                                          DISP / "touch_health.c", DISP / "pro_canvas.c", DISP / "terminal.c", fonts]
-    for label, extra in (("upright", []),):
+    for label, extra in (("upright", []), ("room", ["-DPRO_APP_ROOM"])):   # room: as the round dial has it (app/pro_app_room.h)
         # The callbacks run on the cable_link task's 12 KB stack, the touch task's contact path on 10 KB: no frame of
         # pro_app.c, pro_touch.c or the glue may pass 1 KB.
         for guarded in (APP / "pod_glue.c", APP / "pro_app.c", APP / "pro_touch.c"):
