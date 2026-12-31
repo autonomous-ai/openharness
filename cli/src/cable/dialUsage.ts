@@ -157,6 +157,10 @@ const DAY_MS = 86_400_000
 // The spec's measures: delivered is a turn within 10 s, where the core does not say what became of the words (wordsGiven), the
 // wrong-agent proxies are 30 s and 10 s.
 const DELIVERED_MS = 10_000
+// Words Codex's queue took: a Codex that did not write them looks every 10 s (codex-rs ext/queue service.rs), and its
+// turn's start is told by a hook, of up to 5 s, after a new session's own of as long.
+const LATE_MS = 20_000
+const waitOf = (late: true | undefined) => late ? LATE_MS : DELIVERED_MS
 const REDIRECT_MS = 30_000
 const INTERRUPT_MS = 10_000
 const FIRST_AGENT_NONE_MS = 3_600_000
@@ -473,13 +477,13 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
     prompted(start.announced, start.at)
     deliver(voice, voice.lang, host, start.at)
   }
-  const draftSent = (agentId: string, since: number, dial: string | undefined, card?: true) => {
+  const draftSent = ({ agentId, since, card, late }: VoiceEnd & { outcome: 'draft_sent' }, dial: string | undefined) => {
     const words: Words = { agentId, since, spoken: since, card, dial }
     // Read, never spent: a voice still on its way may own that start.
     if (startedMeanwhile(agentId, since)) return reached(words, false)
     if (drafts.length >= VOICES_WAITING_MAX) draftEnded(drafts[0])
     const draft: SentWords = { ...words, working: deps.working(agentId), stop: () => {} }
-    draft.stop = after(DELIVERED_MS, () => draftEnded(draft))
+    draft.stop = after(waitOf(late), () => draftEnded(draft))
     drafts.push(draft)
   }
 
@@ -606,7 +610,7 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
       if (end.outcome === 'other') return
       const dial = dialFor(end.agentId)
       if (end.card && (end.outcome === 'sent' || end.outcome === 'draft_sent')) account.count(dial, 'press_reply')
-      if (end.outcome === 'draft_sent') return draftSent(end.agentId, end.since, dial, end.card)
+      if (end.outcome === 'draft_sent') return draftSent(end, dial)
       const host = hostOf(end.agentId)
       add('dial_voice_installation_days')
       if (host) add(`dial_voice_host_${host}_installation_days`)
@@ -644,7 +648,7 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
           if (voice.working) voice.stop = after(DELIVERED_MS, () => reached(voice, true))
           words.heard = () => fated(voice)
           words.heard()
-        } else voice.stop = after(DELIVERED_MS, () => noTurn(voice))
+        } else voice.stop = after(waitOf(end.late), () => noTurn(voice))
       }
     },
 

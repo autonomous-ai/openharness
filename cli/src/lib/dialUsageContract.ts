@@ -372,11 +372,12 @@ export type DialVoiceEnd =
   // since: when the send began, wall-clock ms: the words can start the agent's turn before the send returns.
   // spoken: when the recording ended, wall-clock ms: the send begins only after transcription, and a wait opened meanwhile
   // is not one the words answer.
-  | { outcome: 'sent'; agentId: string; since: number; spoken: number }
+  // late: Codex's queue took them, whose turn can start a while after.
+  | { outcome: 'sent'; agentId: string; since: number; spoken: number; late?: true }
   | { outcome: 'failed'; code: DialVoiceFailure; agentId?: string }
   | { outcome: 'cancelled'; agentId?: string }
   | { outcome: 'other' } // a draft, a form field, a search: use, not voice to an agent
   // A reviewed draft the person sent: its words answer a wait, with no voice outcome of their own. since: as above,
   // at the person's press of Send.
-  | { outcome: 'draft_sent'; agentId: string; since: number }
+  | { outcome: 'draft_sent'; agentId: string; since: number; late?: true }
 export type DialOpenEnd = { outcome: 'ok' } | { outcome: 'failed'; code: DialOpenFailure }
