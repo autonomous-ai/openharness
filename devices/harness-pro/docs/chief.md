@@ -111,6 +111,13 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    not seen anything about it, or that it has no answer. They are asked to say it once more only where they asked nothing and a
    question stands before them; a yes alone to that hears once that it takes the whole of it (`SAID.whole`), and "Okay." is about to say
    it. What is for the room gets silence.
+   One door stands at the end of every turn (`brain/silence.ts`): in an open talk they have heard something, or one of its reasons allows
+   silence, and that reason is written in the step. The reasons: they went on; the talk is over, or quiet as they asked; what comes of it is told;
+   a call, or another Chief; they want no word ("hold on"); it was for somebody else in the room. What answers them only says that it has nothing for them.
+   Said straight to Chief it is dropped only where the judge is sure that it is somebody else's (`AGAINST` in `brain/talk.ts`): into its question, or as a question, an order or a request within 10 s of its last word. Except where
+   something says that it is somebody else's: a voice clearly quieter than those that talk with Chief, another person's name, a sign of the room in the words, or
+   somebody else heard before in this talk by a voice not known to be as near. With no judge in time, or one that is not sure, they hear what was offered, or one short question back, once in a row.
+   So two people who talk to each other hear at most that. This loosens hearing and reading only: what an order takes before it goes is as it was.
 14. What only leads up to a sentence or ends it ("um, okay so, …", "…, please", `brain/lead.ts`) is taken off once, before anything
    reads it. Right after a question "okay" is a yes, and stays. The agent, the model and the record have what was said whole.
    Which words those are stands in one place, by kind (`brain/words.ts`). "Em" is taken off as "Chief" is: "không em." is a no, and
@@ -481,8 +488,8 @@ question or of news, one word of Talk's model has to say so too, of the agent's 
 For a covered row Chief sends the topic and a short cover to the devices process. Only the cover goes in the list on each Pro. It says
 “Private”, or “Private · before 11:45” where a plan can still be stopped, and asks for no tap. A tap sends the true topic on
 that Pro alone, under the usual 48-byte limit, for at most a minute or until the talk ends. The person can ask to hear the
-question by its whole topic ("What about Mina's pay?") or say “read it to me” after a tap: it only reads, and answers nothing. At one word of the topic, or a topic that another
-waiting one shares, it is offered first. The list is covered again even when another Pro takes over.
+question by its whole topic ("What about Mina's pay?"), ask what its agent needs ("What does Shop need from me?"), or say “read it to me” right behind Chief's offer or after a tap: it only reads, and answers nothing.
+At one word of the topic, or a topic that another waiting one shares, it is offered first. The list is covered again even when another Pro takes over.
 
 ### Proposal for the Pro
 
@@ -1094,7 +1101,8 @@ Chief to devices:
   out too; with none open they hear “I have no open question from Shop.” To an answer to what Chief itself has just asked it is not silent: what it makes nothing of
   it asks back about, in one short question. Only words for somebody else in the room get none.
 - **A remark is no answer** (`saidOfIt` in `brain/heard.ts`): "Shop is the one with the signs." tells of it, and nothing goes. Behind "Got a minute?" the question is read
-  out then. Before they have heard it only what says outright what they want of what it named is an answer: “The sign one, use nine.”
+  out then. Before they have heard it only what says outright what they want of what it named is an answer: “The sign one, use nine.” Who chooses by place
+  among options that they have not heard, "Shop. Go with the second one.", hears "Want to hear the two options first?", and nothing goes.
 - **A room of many** (`openRoom` in `brain/toWhom.ts`): where others were heard twice within eight hours, in the last seven days, whoever stands beside the person is as
   loud as they are, and no loudness tells the two apart, nor what the person says to a colleague: the model tells, and hears what others said in the last minute, four sentences at most,
   as "Why is that?" goes on with one of two talks. What the person says again is not shown to it as somebody else's. Where it is not sure of an answer, Chief does what that answer says or

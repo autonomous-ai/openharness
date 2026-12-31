@@ -184,9 +184,11 @@ describe('others were heard here, and Chief begins: what they say to its own que
         expect(await say(words)).not.toBe('')
         expect(devices.sends).toEqual([])
       })
-  it.each([-1, undefined])('but not what a colleague says to it (%s)', async (odds) => {
+  it.each([-1, undefined])('but nothing goes by what a colleague says to it (%s)', async (odds) => {
     await opens('en', /^Hey, got a minute\? It's about .+\.$/, odds)
-    expect(await say('Then I am in.')).toBe('')
+    // Where the judge is not sure they hear a word (silence.ts), and nothing goes by it.
+    expect(await say('Then I am in.')).not.toBe('')
+    expect(devices.sends).toEqual([])
   })
 })
 
