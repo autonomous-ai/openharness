@@ -15,6 +15,8 @@ void cable_transport_benchmark(void);
 #include "board_pins.h"
 #include "board.h"
 #include "chief_face.h"
+#include "chief_times.h"
+#include "ram_telemetry.h"
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_panel_ops.h"
 #include "esp_lcd_co5300.h"
@@ -346,12 +348,19 @@ static void heartbeat(void)
 // One pass of Chief's face, with its own scenes and damage, into the same strips. Returns when the next is due.
 static uint32_t chief_pass(bool on, bool whole)
 {
+    static ht_chief_times_t times;
     if (!on) return 1000;   // dark, none of it is worked out: the wake asks for the whole
     const uint32_t began = now_ms();
+    const int64_t began_us = esp_timer_get_time();
     display_lock();
     const bool fresh = chief_face_take(began, whole);
     const uint32_t wake = chief_face_wake_ms(began);
+    const char *screen = chief_face_screen();
     display_unlock();
+    ht_chief_times_t left;
+    if (ht_chief_times_on(&times, screen, began, &left))
+        ESP_LOGI("chief", "screen=%s pictures=%lu raster_us=%lu raster_max_us=%lu all_us=%lu all_max_us=%lu", left.screen, (unsigned long)left.pictures,
+                 (unsigned long)(left.raster_us / left.pictures), (unsigned long)left.raster_max_us, (unsigned long)(left.all_us / left.pictures), (unsigned long)left.all_max_us);
     if (fresh) {
         render_progress(RENDER_DAMAGE);
         chief_part_t part[CHIEF_PARTS_MAX];
@@ -360,7 +369,14 @@ static uint32_t chief_pass(bool on, bool whole)
             damage.rect[i] = (ht_rect_t){part[i].x, part[i].y, part[i].w, part[i].h};
             damage.pixels += (uint32_t)(part[i].w * part[i].h);
         }
-        if (damage.count) paint(NULL, &damage);
+        if (damage.count) {
+            const uint32_t raster_us = paint(NULL, &damage);
+            ht_chief_times_drew(&times, raster_us, (uint32_t)(esp_timer_get_time() - began_us));
+        }
+    }
+    if (ht_chief_times_settled(&times, began, chief_face_making())) {
+        ram_telemetry_checkpoint(screen);
+        ram_telemetry_stacks();
     }
     const uint32_t took = now_ms() - began;   // what drawing took is part of the wait
     return took < wake ? wake - took : 1;

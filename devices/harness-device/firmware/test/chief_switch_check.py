@@ -236,7 +236,8 @@ int main(int argc, char **argv)
     assert(rests > none + none / 4);
     assert(!glass_busy());
     touches = 0; tap(233, 233);
-    assert(!touches && model_tapped()); model_talk(true);
+    assert(!touches && model_tapped() && !strcmp(chief_face_screen(), "chief")); model_talk(true);
+    assert(!strcmp(chief_face_screen(), "talk"));   // for the log
     after(100);
     void *was = room;
     ui_chief_welcome(true, false, false); ui_chief_welcome(true, true, false);

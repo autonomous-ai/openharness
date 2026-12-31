@@ -21,6 +21,7 @@ def function(name):
 code = r'''
 #include "terminal.h"
 #include "chief_face.h"
+#include "chief_times.h"
 #include <assert.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -91,6 +92,12 @@ uint32_t chief_face_wake_ms(uint32_t now) { assert(locked); (void)now; return 33
 int chief_face_changed(bool whole, chief_part_t part[CHIEF_PARTS_MAX]) {
     assert(!locked); clock_ms+=mode==6 ? 50 : 10; part[0]=(chief_part_t){0,0,whole ? HT_WIDTH : 2,whole ? HT_HEIGHT : 2}; return 1;
 }
+const char *chief_face_screen(void) { assert(locked); return "brief"; }
+bool chief_face_making(void) { return false; }
+static int64_t esp_timer_get_time(void) { return (int64_t)clock_ms * 1000; }
+// What the log says of the memory takes a while: never while the model waits for the lock.
+static void ram_telemetry_checkpoint(const char *at) { assert(!locked && at); }
+static void ram_telemetry_stacks(void) { assert(!locked); }
 static uint32_t due;   // how long the render task waits
 static int esp_lcd_panel_disp_on_off(int p, bool on) {
     (void)p; panel_on=on;

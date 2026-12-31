@@ -28,6 +28,9 @@ bool chief_face_talking(void);
 // The next picture, where one is due or the glass wants the whole. False: there is none.
 bool chief_face_take(uint32_t now_ms, bool whole);
 uint32_t chief_face_wake_ms(uint32_t now_ms);
+// For the log: the screen he is on, by a fixed name, or "talk" in one, and whether what his face needs is still being worked out.
+const char *chief_face_screen(void);
+bool chief_face_making(void);
 
 // The render task alone, without the lock, after a take that gave a picture: which parts of the glass it changes, and one of them in the panel's order.
 int chief_face_changed(bool whole, chief_part_t part[CHIEF_PARTS_MAX]);
