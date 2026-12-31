@@ -1,4 +1,4 @@
-"""A night has the better of the two ways used, says from where on Chief may decide by it, and leaves none of the person's words behind."""
+"""A night has the better of the two ways used, and leaves none of the person's words behind."""
 
 import contextlib
 import io
@@ -17,7 +17,6 @@ import made_up
 import nightly
 from score import CHIEF, PROPOSED, RECALLED
 
-ALONE = {"sure": 0.66, "share": 0.44, "right": 0.91}
 ZONE = "Asia/Tokyo"
 HERE = Path(__file__).parent
 
@@ -36,7 +35,7 @@ class ANight(unittest.TestCase):
         made_up.write(self.decisions, count=200)
         self.asked = []
 
-    def night(self, new=30, recalled=20, fails=None, count=None, others=10, seed=None, held=80, heard=0, alone=ALONE, **options):
+    def night(self, new=30, recalled=20, fails=None, count=None, others=10, seed=None, held=80, heard=0, **options):
         """A night with a stand-in for the two scripts that need the model. The numbers are what each has right: of the same
         calls from the first on, so that whichever has more had every one of the other's too. Of the newest `heard` beside them the new one has all."""
 
@@ -51,7 +50,7 @@ class ANight(unittest.TestCase):
                 (out / "weights").write_text(f"learned from {'all' if '--all' in given else 'the older'}, seed {seed or 1}")
                 return ""
             right = {given[given.index("--adapter") + 1]: new, CHIEF: recalled, RECALLED: recalled, PROPOSED: others, "always the first": others, "the most common": others + 1}
-            return json.dumps({"held": held, "marks": {name: "1" * count + "0" * (held - count) + ("1" if name in (given[given.index("--adapter") + 1], CHIEF) else "0") * heard for name, count in right.items()}, "alone": {given[given.index("--adapter") + 1]: alone}}) + "\n"
+            return json.dumps({"held": held, "marks": {name: "1" * count + "0" * (held - count) + ("1" if name in (given[given.index("--adapter") + 1], CHIEF) else "0") * heard for name, count in right.items()}}) + "\n"
 
         if count or seed:
             made_up.write(self.decisions, count=count or 200, seed=seed or 1)
@@ -71,30 +70,33 @@ class Night(ANight):
     def test_where_training_is_better_the_one_that_learned_from_all_is_used(self):
         """What was judged has not seen the newest calls, which say most of what the person is like now."""
         code, line = self.night(new=21, recalled=20)
-        self.assertEqual((code, self.kept(), line["used"], line["alone"]), (0, "learned from all, seed 1", "trained", ALONE))
+        self.assertEqual((code, self.kept(), line["used"]), (0, "learned from all, seed 1", "trained"))
         self.assertEqual(line["did"], "recalled 20, trained 21 of the same 80 calls (1 to 0, p 1.00)")
         self.assertEqual([(name, "--all" in given) for name, given in self.asked], [("train.py", False), ("score.py", False), ("train.py", True)])
 
     def models(self):
-        """What lies in the folder: the one in use, and the one that was judged."""
+        """What lies in the folder of the one in use."""
         return {str(path.relative_to(self.folder / "adapter")): path.read_text() for path in (self.folder / "adapter").rglob("weights")}
 
-    def test_the_one_that_was_judged_is_kept_beside_it_where_there_is_a_bar(self):
-        """How sure one is of the same question differs from one training to the next: the bar holds for the one that it was found with."""
+    def test_the_one_that_was_judged_is_not_kept(self):
+        """It has not seen the newest calls. A folder of before 2026-12-31 has one in it, and the next night leaves it out."""
         self.night(seed=1)
-        self.assertEqual(self.models(), {"weights": "learned from all, seed 1", f"{nightly.JUDGED}/weights": "learned from the older, seed 1"})
+        self.assertEqual(self.models(), {"weights": "learned from all, seed 1"})
+        old = self.folder / "adapter" / "judged"
+        old.mkdir()
+        (old / "weights").write_text("learned from the older, seed 0")
         self.night(seed=2)
-        self.assertEqual(self.models(), {"weights": "learned from all, seed 2", f"{nightly.JUDGED}/weights": "learned from the older, seed 2"})
+        self.assertEqual(self.models(), {"weights": "learned from all, seed 2"})
         self.assertEqual(len([*self.folder.glob("adapter-*")]), 1)
-        _, line = self.night(seed=3, alone=None)
-        self.assertEqual((self.models(), line["alone"], line["used"]), ({"weights": "learned from all, seed 3"}, None, "trained"))
 
-    def test_a_night_that_ends_between_its_two_trainings_leaves_the_old_two(self):
+    def test_a_night_says_nothing_of_deciding_alone(self):
+        self.assertFalse({*self.night()[1]} & {"alone", "own"})
+
+    def test_a_night_that_ends_between_its_two_trainings_leaves_the_old_one(self):
         self.night(seed=1)
         before = self.models()
         code, line = self.night(seed=2, fails=("--all", nightly.Stopped("stopped")))
         self.assertEqual((code, line["used"], self.models()), (1, "trained", before))
-        self.assertEqual(len(before), 2)
 
     def test_the_newest_two_fifths_judge_it(self):
         """With one, a model that is better by 3 in 100 loses one night in five, by luck alone."""
@@ -132,13 +134,13 @@ class Night(ANight):
         order = {id: place for place, id in enumerate(dict.fromkeys(line["id"] for line in lines if "call" in line))}
         self.decisions.write_text("".join(json.dumps({**line, **({"call": None, "words": "neither, sell it", **more} if "call" in line and which(order[line["id"]]) else {})}) + "\n" for line in lines))
 
-    def test_a_call_in_their_own_way_is_learned_from_and_judges_the_bar_alone(self):
+    def test_a_call_in_their_own_way_is_learned_from_and_judges_nobody(self):
         """No pick can be right about it, and the number that a person sees must not fall because more is counted."""
         made_up.write(self.decisions, count=200)
         # Fifty to learn from, and ten among those that judge it: of the 140 with an option the newest 56 do, from place 134 on.
         self.own(lambda place: place < 50 or 140 <= place < 150)
         _, line = self.night(new=30, recalled=20, held=66)
-        self.assertEqual((line["answered"], line["learned"], line["held"], line["own"]), (200, 134, 56, 10))
+        self.assertEqual((line["answered"], line["learned"], line["held"]), (200, 134, 56))
         # The stand-in has the first so many right: ten of these are theirs, and count for nobody.
         self.assertEqual((line["right"]["trained"], line["right"][RECALLED]), (20, 10))
         self.assertEqual(line["did"], "recalled 10, trained 20 of the same 56 calls (10 to 0, p 0.00)")
@@ -151,13 +153,7 @@ class Night(ANight):
         self.own(lambda place: 120 <= place < 130, afterView=True)
         self.own(lambda place: 185 <= place < 190)
         _, line = self.night(held=89)
-        self.assertEqual((line["held"], line["seen"], line["against"], line["own"]), (74, {"of": 0, "right": 0}, {"of": 0, "right": 0}, 5))
-
-    def test_how_many_were_in_their_own_way_is_of_those_that_judge_the_bar(self):
-        self.assertEqual(self.night()[1]["own"], 0)
-        self.own(lambda place: 150 <= place < 160, read=0.8, imported=True)
-        self.own(lambda place: 160 <= place < 164, read=0.97, imported=True)
-        self.assertEqual(self.night(held=88)[1]["own"], 4)
+        self.assertEqual((line["held"], line["seen"], line["against"]), (74, {"of": 0, "right": 0}, {"of": 0, "right": 0}))
 
     def test_who_mostly_goes_their_own_way_has_too_few_that_judge_it(self):
         self.own(lambda place: place % 5)
@@ -169,7 +165,7 @@ class Night(ANight):
         made_up.write(self.decisions, count=300)
         self.heard(lambda place: place >= 150)
         _, line = self.night(new=25, recalled=30, held=60, heard=150)
-        self.assertEqual((line["answered"], line["learned"], line["held"], line["used"], line["alone"]), (300, 90, 60, "recalled", None))
+        self.assertEqual((line["answered"], line["learned"], line["held"], line["used"]), (300, 90, 60, "recalled"))
         self.assertEqual(line["did"], "recalled 30, trained 25 of the same 60 calls (0 to 5, p 0.06)")
         self.assertEqual((line["right"]["trained"], line["seen"]), (25, {"of": 150, "right": 150}))
         # Both scripts part them at the same moment as it does here.
@@ -177,7 +173,7 @@ class Night(ANight):
         # As it is without them, but for what the model learned from.
         self.folder = self.root / "people" / "two"
         _, alone = self.night(new=25, recalled=30, held=60, count=150)
-        self.assertEqual([alone[key] for key in ("did", "right", "held", "learned", "against", "used", "alone")], [line[key] for key in ("did", "right", "held", "learned", "against", "used", "alone")])
+        self.assertEqual([alone[key] for key in ("did", "right", "held", "learned", "against", "used")], [line[key] for key in ("did", "right", "held", "learned", "against", "used")])
 
     def test_where_they_heard_every_pick_what_is_used_stays_used(self):
         self.night()
@@ -210,10 +206,10 @@ class Night(ANight):
                 self.night(count=2000, seed=2)
         self.assertEqual(given, [120 * 60, 480 * 60, 0])
 
-    def test_what_is_as_good_or_worse_is_not_used_and_decides_nothing_alone(self):
+    def test_what_is_as_good_or_worse_is_not_used(self):
         for number, (new, recalled, said) in enumerate(((20, 20, "(0 to 0, p 1.00)"), (15, 30, "(0 to 15, p 0.00)")), 1):
             _, line = self.night(new=new, recalled=recalled, seed=number)
-            self.assertEqual((self.kept(), line["used"], line["alone"]), (None, "recalled", None))
+            self.assertEqual((self.kept(), line["used"]), (None, "recalled"))
             self.assertIn(said, line["did"])
 
     def test_one_that_is_no_better_than_what_needs_no_model_is_not_used(self):
@@ -240,7 +236,10 @@ class Night(ANight):
     def test_the_same_decisions_read_anew_are_learned_again(self):
         self.night()
         lines = [json.loads(line) for line in self.decisions.read_text().splitlines()]
+        # How surely a call was read is no part of what it learns from, and which option it was is.
         self.decisions.write_text("".join(json.dumps({**line, "read": 0.9}) + "\n" for line in lines))
+        self.assertEqual(self.night()[1]["did"], "nothing new")
+        self.decisions.write_text("".join(json.dumps({**line, **({"call": 1 - min(line["call"], 1)} if "call" in line else {})}) + "\n" for line in lines))
         self.assertNotEqual(self.night()[1]["did"], "nothing new")
 
     def test_the_same_decisions_after_a_failure_are_tried_again(self):
@@ -354,7 +353,7 @@ class ForReal(ANight):
             "    time.sleep(0.1)\n"
             "    mark.unlink()\n"
             "    if name == 'train.py': pathlib.Path(arguments[arguments.index('--out') + 1]).mkdir(); return ''\n"
-            "    return json.dumps({'held': 80, 'marks': {str(work / 'new'): '1' * 30 + '0' * 50, 'recalled': '1' * 18 + '0' * 62, 'always the first': '0' * 80}, 'alone': {str(work / 'new'): None}})\n"
+            "    return json.dumps({'held': 80, 'marks': {str(work / 'new'): '1' * 30 + '0' * 50, 'recalled': '1' * 18 + '0' * 62, 'always the first': '0' * 80}})\n"
             "sys.exit(nightly.night(pathlib.Path(sys.argv[2]), 'UTC', run=run))\n"
         )
         folders = [self.root / "people" / name for name in ("one", "two")]

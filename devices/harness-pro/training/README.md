@@ -24,27 +24,18 @@ One night alone, by hand: `home/venv/bin/python nightly.py people/kim --zone Asi
    and removes it when it ends, also when it fails or is stopped. The model is on the disk, and nothing is fetched.
 2. The newest two fifths of the calls that they made without having heard Chief's pick judge it, a thousand at most, and all since the first of these is held out.
    What they decided after they had heard Chief's pick is learned from, and judges nobody. What they decided in a way of their own, with none of the options, is
-   learned from and held out like the rest, and judges only the bar (5): no pick can be right about it. Under 40 that judge (100 calls) it says "not enough yet" and trains nothing.
+   learned from and held out like the rest, and judges nobody either: no pick can be right about it. Under 40 that judge (100 calls) it says "not enough yet" and trains nothing.
 3. It trains an adapter on all of the rest, each shown once (up to three times where there are few), and asks
    for the held-out calls: that one, and recalling: Chief's own pick where it was made with past calls beside it, else the
    untrained model with the same. Beside them stands what needs no model: what the agent proposes, always the first, the most
    common.
 4. Training is used where it had more of those calls right than recalling, and more than each of the others. What is used is
-   then trained the same way once more, on all their calls: the newest say most of what they are like now. The one that was judged stays
-   beside it, in its folder (`adapter/judged`), where there is a bar (5).
-5. It finds from how sure on Chief may decide alone, on those of the held-out calls that it could ever take: its answer is what
-   the agent proposes, nothing in it is final, and the reading of it is sure (`read` 0.95 or more). From the surest down, as
-   far as nine in ten holds: by the lower end of where the true share lies, nine times in ten it is no less. All of 15 right is the
-   least that says so; else there is no such bar. Where they went a way of their own its answer is a wrong one. The bar holds for the
-   model that it was found with, so that one says how sure: on 507 calls that none had seen, 56 pairs of two models each, another model
-   took from 0 to 75 in 100 by it, 83 in 100 of them right, and its own 21 in 100, 88 right, 84 in the worst pair (2026-12-31),
-   before what cannot be undone was left out.
-6. It prints one line, "recalled 20, trained 26 of the same 40 calls (6 to 0, p 0.03): trained is used", and writes its
+   then trained the same way once more, on all their calls: the newest say most of what they are like now. The one that was judged is not kept.
+5. It prints one line, "recalled 20, trained 26 of the same 40 calls (6 to 0, p 0.03): trained is used", and writes its
    numbers to `runs.jsonl`, also how it did on the held-out calls that they made after they heard Chief's pick (`seen`),
-   and on those where they went against what the agent proposed (`against`), all of calls with an option; and how many of those that
-   judged the bar were in a way of their own (`own`). None of their words are in either. The same decisions again are "nothing new".
+   and on those where they went against what the agent proposed (`against`), all of calls with an option. None of their words are in either. The same decisions again are "nothing new".
 
-One night at a time on a card, two hours and a minute more for every 40 calls, eight hours at most, one adapter a person, or two with a bar, 160 MB each. First comes who never
+One night at a time on a card, two hours and a minute more for every 40 calls, eight hours at most, one adapter a person, 160 MB. First comes who never
 had one, then whose last one is longest ago: nobody has more of the cards than others, however often they send. One that is cut off by a restart is begun again, once.
 
 ## When Chief asks
@@ -57,9 +48,7 @@ The calls are gone from there once it has learned. It listens to nobody: it asks
 own, and knows a person by an id alone ([how, and how there can be more of
 them](../docs/decision-model.md#where-it-learns-any-number-of-gpu-servers)). A question is asked once for each order of its
 options, all at once, and answered in 0.3 s (a 4090 at the other end of the tunnel). The first after a new adapter takes
-longer than the 5 s Chief gives it, and recalling's pick stands for that one. What waited 5 s for the card is read for nobody. Nothing asked is kept or logged. Where the night has a bar the same
-question goes to the one that was judged too, and the answer is `{"letters": …, "judged": …, "alone": 0.853}`: Chief may decide alone where both pick the same and the
-judged one is as sure as the bar. Without a bar, or without that model, it is `{"letters": …, "alone": null}`. Five orders took 140 ms, and twice that for both. Asked so, by
+longer than the 5 s Chief gives it, and recalling's pick stands for that one. What waited 5 s for the card is read for nobody. Nothing asked is kept or logged. The answer is `{"letters": …}`. Five orders took 140 ms. Asked so, by
 Chief's own code (`cli/src/chief/decide/own.ts`), it chose as in the test before on 177 of 178 calls: all but that first one,
 which a start now asks itself. One question at a time for each person, 26 orders at most, 12,000 letters in one and 60,000 in all.
 
@@ -183,11 +172,11 @@ that people always take one of the options. Learned from and asked with `OWN_WAY
 |---|---|---|
 | Which option, where they took one | 397 of 507 | 411 of 500 |
 | What the agent had proposed, and they went along with in their own words | 89 of 93 | 108 of 115 |
-| Of the tenth of all calls it was surest of, right | **0.91** | **0.88** |
-| The same with a model that knows of options alone | 0.76 | 0.84 |
-| Of the surest fifth, right | 0.84 | 0.81 |
 
 Learned twice, once with the end of what the agent wrote beside it, it is the same: 397 and 403.
+
+How sure it is decides nothing: Auto has no bar, as one does not find the calls they mind and only makes everything fewer ([What Auto takes](#what-auto-takes)). Where it finds it likelier
+that they want none of the options, it is theirs.
 
 What they want in place of the options is not guessed: their own words were right in 11 of 136, and options written by a model that knows their past calls held what
 they wanted in 39 of 168, those of one that knows nothing of them in 36.
@@ -202,10 +191,10 @@ it down, wanted another thing, or had it stopped), only wanted to see or change 
 
 | Auto says yes to a small thing where the pick is the agent's own and | of all calls | just what they said | not what they said, and fine to them | they would have minded | see or change a part first |
 |---|---|---|---|---|---|
-| nine in ten hold, as it is built | 1 in 100 (19 of 780, none of 827) | 0.84 | 0.00 | 0.05 | 0.11 |
+| nine in ten hold | 1 in 100 (19 of 780, none of 827) | 0.84 | 0.00 | 0.05 | 0.11 |
 | eight in ten hold | 2 in 100 (32, none) | 0.72 | 0.04 | 0.12 | 0.12 |
 | three in four hold | 12 in 100 (71, 117) | 0.75 | 0.02 | 0.18 | 0.05 |
-| nothing else | 26 in 100 (172, 238) | 0.63 | 0.06 | 0.19 | 0.12 |
+| nothing else, as it is built | 26 in 100 (172, 238) | 0.63 | 0.06 | 0.19 | 0.12 |
 
 Which small thing they would have minded can hardly be told beforehand: how sure their own model is tells two of them apart 61 and 57 times in 100 (50 is a coin),
 Qwen4 with thought, the agent's whole message and the 16 nearest past answers 49 and 52, a score learned from eleven things known of the call 57 and 56. It is no

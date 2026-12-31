@@ -46,7 +46,7 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from dataset import understood
-from nightly import JUDGED, add_run, runs_of, used_in
+from nightly import add_run, runs_of, used_in
 from score import RECALLED
 
 HERE = Path(__file__).parent
@@ -78,9 +78,9 @@ CARD_WAIT = 5
 # person's 2,460 had 28. Never with less than so many, as a first night is short and the later ones are not, nor with more than four times that, so that one
 # person never takes a whole card's place. By heads, a hundred to a card, it was up to 47 hours a day (2026-12-30).
 A_DAY, A_NIGHT = 1200, 30
-# An adapter is 160 MB on the disk, a person has two, and while the next two are made these are there as well. So much of the disk stays free.
-EACH, FREE = 700_000_000, 5_000_000_000
-# As much of the card, one or two a person: those asked for last stay on it.
+# An adapter is 160 MB on the disk, and while the next one is made it is there as well. So much of the disk stays free.
+EACH, FREE = 350_000_000, 5_000_000_000
+# As much of the card, one a person: those asked for last stay on it.
 ON_THE_CARD = 12
 GONE_AFTER = 30 * 24 * 3600
 # Who sent something once, and nothing came of it, keeps no place for that long.
@@ -97,15 +97,9 @@ def adapter_of(folder):
     return adapter.resolve() if used_in(folder) == "trained" and adapter.exists() else None
 
 
-def models_of(folder):
-    """What answers for this person, in the order it is read in: the one that was judged, where there is one, and then the one in use. None where nothing is used."""
-    adapter = adapter_of(folder)
-    return [one for one in (adapter / JUDGED, adapter) if one.exists()] if adapter else []
-
-
 def name_of(adapter):
-    """Whose it is, and whether it is the one that was judged. Not from when: the one before it would stay on the card."""
-    return f"{adapter.parent.parent.name}-{JUDGED}" if adapter.name == JUDGED else adapter.parent.name
+    """Whose it is. Not from when: the one before it would stay on the card."""
+    return adapter.parent.name
 
 
 def night_of(folder, field):
@@ -129,7 +123,7 @@ def state_of(folder):
     since = waits_since(folder)
     runs, read, run = runs_of(folder), night_of(folder, "answered"), night_of(folder, "right")
     last = {"at": runs[-1].get("at"), "calls": read.get("answered", 0), "newest": read.get("newest"), **({"knew": read["knew"]} if "knew" in read else {}), **({} if "answered" in runs[-1] else {"failed": True})} if runs else {}
-    numbers = {"right": run["right"]["trained"], "of": run["held"], "recalled": run["right"][RECALLED], "alone": run.get("alone")} if run else {}
+    numbers = {"right": run["right"]["trained"], "of": run["held"], "recalled": run["right"][RECALLED]} if run else {}
     learning = {"learning": False} if since is None else {"learning": True, "since": f"{datetime.fromtimestamp(since, timezone.utc):%Y-%m-%dT%H:%M:%SZ}"}
     return {"ready": adapter_of(folder) is not None, **learning, **last, **numbers}
 
@@ -257,7 +251,7 @@ class People:
     def adapters(self):
         """Those in use, the one that was asked for last at the end."""
         folders = sorted(self.folders(), key=lambda folder: (folder / "seen").stat().st_mtime if (folder / "seen").exists() else 0)
-        return [adapter for folder in folders for adapter in models_of(folder)]
+        return [adapter for folder in folders if (adapter := adapter_of(folder))]
 
 
 class Reader:
@@ -375,7 +369,7 @@ class Learner:
         try:
             told = json.loads(now.read_text())
             print(self.night(folder, told["zone"], "".join(json.dumps(call) + "\n" for call in told["calls"]), card, told.get("knew")), flush=True)
-            for adapter in models_of(folder):
+            if adapter := adapter_of(folder):
                 with contextlib.suppress(Exception):
                     self.reader.ask(adapter, [FIRST], wait=LOOK)
         except Exception as error:
@@ -456,24 +450,16 @@ class Desk:
 
     def picked(self, person, sent):
         folder = self.people.of(person)
-        models = models_of(folder) if folder else []
-        if not models:
+        adapter = adapter_of(folder) if folder else None
+        if not adapter:
             return 409, {"error": "no model is used for them"}
-        # From how sure on Chief may decide one like it alone, by the night that made these models: another may end while this waits for the card. It holds for the one
-        # that was judged, so without that one there is none.
-        *judged, adapter = models
-        alone = (night_of(folder, "right").get("alone") or {}).get("sure") if judged else None
         asked = asked_in(sent)
         if not asked:
             return 400, {"error": "no question"}
-        said = {"letters": self.letters(adapter, asked), **({"judged": self.letters(judged[0], asked)} if alone is not None else {})}
-        return 200, {**said, "alone": alone}
-
-    def letters(self, adapter, asked):
         letters = [[round(chance, 4) for chance in one] for one in self.reader.ask(adapter, asked)]
         if not all(isfinite(chance) for one in letters for chance in one):
             raise ArithmeticError
-        return letters
+        return 200, {"letters": letters}
 
     def forget(self, person, _):
         self.people.forget(person)
