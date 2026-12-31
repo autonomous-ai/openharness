@@ -1,26 +1,33 @@
 /**
- * Whether the person is there, for Chief to begin a talk or to keep still: by what they write to any agent of theirs, by what
- * the devices say they did on a Pro, and by the lock of this computer. Each is told as it happens: nothing is asked for or
- * looked at, and one timer runs while they are there. And what is new since they went.
+ * Whether the person is there, by a touch of any of their computers or Pros, a prompt to an agent, and the lock of this
+ * computer. A prompt can turn out to have been a program's, so the last touch is kept separately.
  */
 import { quotaStop } from '../../cable/quotaStop.js'
 import type { ChiefMessage, Decision, NewSince, Presence, Reader } from '../types.js'
 
 /** So long after the last thing they did they are there, and so long away makes their return a coming back. */
 export const THERE_MS = 10 * 60_000
+/** So long after the last touch of the keyboard, the mouse or a Pro somebody is at the desk, and hears Chief. Who sits there and reads for longer is told at
+ *  their next touch; who left is not spoken to. */
+export const AT_DESK_MS = 60_000
 /** A timer stands still while the computer sleeps, so while they are there the clock is looked at as often as this. */
 const LOOK_MS = 60_000
 /** What they did longer ago is read late, of a computer that was away or at the start: they are there, and did not come just
  *  now. */
 const JUST_NOW_MS = 60_000
 
-/** What of it outlives a restart. `didAt`: the last thing they did that was no word to an agent. */
-export interface Seen { there: boolean; since: number; seenAt: number; wentAt?: number; didAt?: number }
+/** What of it outlives a restart. `didAt`: the last thing they did that was no word to an agent. `deskAt`: the last touch at the desk, the keyboard's and the
+ *  mouse's too, where that is known. */
+export interface Seen { there: boolean; since: number; seenAt: number; wentAt?: number; didAt?: number; deskAt?: number }
 
 export interface PresenceWatch {
   now(): Presence
   /** They did something at a Pro. */
   seen(): void
+  /** A keyboard or mouse was last touched at [at], by this computer's clock. */
+  touched(at: number): void
+  /** Nobody can tell any more when it was. */
+  untold(): void
   /** They last wrote to an agent at [at], which is only read of now. */
   wrote(at: number): void
   /** What was taken for their word to an agent at [was] was a program's: they last wrote at [at], 0 for never. */
@@ -32,68 +39,100 @@ export interface PresenceWatch {
 
 const iso = (at: number): string => (at ? new Date(at).toISOString() : '')
 
-/** [changed] is told as they come and as they go. */
-export function openPresence(changed: (presence: Presence) => void, before?: Seen, clock: () => number = Date.now): PresenceWatch {
-  let { there, since, seenAt, wentAt, didAt = 0 }: Seen = before ?? { there: false, since: 0, seenAt: 0 }
+/** [changed] is told as they come and as they go, [atDesk] as they touch something at the desk after a minute without. */
+export function openPresence(changed: (presence: Presence) => void, before?: Seen, clock: () => number = Date.now, atDesk: () => void = () => {}): PresenceWatch {
+  let { there, since, seenAt, wentAt, didAt = 0, deskAt = didAt }: Seen = before ?? { there: false, since: 0, seenAt: 0 }
   /** Null until the devices have said. */
   let isLocked: boolean | null = null
+  /** It is known when the keyboard and the mouse are touched. */
+  let tells = false
   let timer: NodeJS.Timeout | undefined
   let isTold = false, isClosed = false
   const openedAt = clock()
   /** Whether it is known what they did in the ten minutes before now. */
   const knowsBefore = (): boolean => !!before || clock() - openedAt >= THERE_MS
 
-  const known = (): Presence => ({ there, since: iso(since), lastWord: iso(seenAt), ...(wentAt ? { wentAt: iso(wentAt) } : {}) })
+  const sign = (): number => (tells ? Math.max(deskAt, seenAt) : seenAt)
+  const known = (): Presence => ({ there, since: iso(since), lastWord: iso(seenAt), ...(wentAt ? { wentAt: iso(wentAt) } : {}), ...(tells && { deskAt: iso(sign()) }) })
   /** [lastAt]: when they had done something before what they do now, at this computer or another. */
-  const look = (lastAt = seenAt): void => {
+  const look = (lastAt = sign()): void => {
     clearTimeout(timer)
     // The clock may have been set back.
     seenAt = Math.min(seenAt, clock())
-    const left = seenAt + THERE_MS - clock(), isThere = !isLocked && seenAt > 0 && left > 0
+    deskAt = Math.min(deskAt, clock())
+    const left = sign() + THERE_MS - clock(), isThere = !isLocked && sign() > 0 && left > 0
     if (isThere && !isClosed) timer = setTimeout(() => look(), Math.min(left, LOOK_MS))
     if (isThere === there) {
-      if (!there && !isLocked) since = Math.max(since, seenAt)
+      if (!there && !isLocked) since = Math.max(since, sign())
       return
     }
     there = isThere
     // Gone since the last of it, not since the lock: they may have been at another computer all along.
     const gone = Math.max(since, lastAt)
-    wentAt = there && gone && seenAt - gone >= THERE_MS && clock() - seenAt < JUST_NOW_MS && knowsBefore() ? gone : undefined
-    since = isLocked ? clock() : seenAt
+    wentAt = there && gone && sign() - gone >= THERE_MS && clock() - sign() < JUST_NOW_MS && knowsBefore() ? gone : undefined
+    since = isLocked ? clock() : sign()
     if (isTold) changed(known())
   }
   look()
   isTold = true
+  const notice = (lastAt: number): void => {
+    look(lastAt)
+    if (!isLocked && sign() - lastAt >= AT_DESK_MS && clock() - sign() < AT_DESK_MS) atDesk()
+  }
   const wrote = (at: number): void => {
     look()
-    const lastAt = seenAt
-    if (!isTold || Math.min(at, clock()) <= lastAt) return
+    const lastAt = sign()
+    if (!isTold || Math.min(at, clock()) <= seenAt) return
     seenAt = at
-    look(lastAt)
+    notice(lastAt)
+  }
+  /** They did something at the desk at [at]. */
+  const did = (at: number, seen = false): void => {
+    look()
+    const lastAt = sign()
+    if (!isTold || Math.min(at, clock()) <= deskAt) return
+    deskAt = at
+    if (seen) seenAt = at
+    notice(lastAt)
   }
 
   return {
     // By the clock, whatever the timer did.
     now: () => { look(); return known() },
-    seen() { didAt = clock(); wrote(didAt) },
+    seen() {
+      didAt = clock()
+      if (!tells) { deskAt = didAt; return wrote(didAt) }
+      did(didAt, true)
+    },
+    touched(at) {
+      if (!tells) {
+        // What they did before is known where it was kept. Else they were there all along, for all that anybody knows.
+        const lastAt = before?.deskAt
+        deskAt = Math.max(deskAt, at)
+        tells = true
+        return look(lastAt)
+      }
+      did(at)
+    },
+    untold() { tells = false; look() },
     wrote,
     tookBack(was, at) {
       // They did something else since.
       if (!isTold || seenAt > was) return
       seenAt = Math.max(at, didAt)
-      if (!there && !isLocked) since = seenAt
+      if (!there && !isLocked) since = sign()
       look()
     },
     locked(locked) {
       look()
-      const lastAt = seenAt
+      const lastAt = sign()
       if (!isTold || locked === isLocked) return
       // Unlocked is something they did; that it is not locked, as the devices are first heard, is none.
-      if (isLocked && !locked) seenAt = didAt = clock()
+      if (isLocked && !locked) seenAt = didAt = deskAt = clock()
       isLocked = locked
       look(lastAt)
     },
-    known: () => ({ there, since, seenAt, ...(wentAt ? { wentAt } : {}), ...(didAt ? { didAt } : {}) }),
+    known: () => ({ there, since, seenAt, ...(wentAt ? { wentAt } : {}), ...(didAt ? { didAt } : {}), ...(tells && { deskAt }) }),
     close() { clearTimeout(timer); isTold = false; isClosed = true },
   }
 }
@@ -102,6 +141,9 @@ export function openPresence(changed: (presence: Presence) => void, before?: See
 const NEWEST = 10
 
 /** What is new since [since], ISO: of [decisions], and of what the agents of [reader] finished that the person had asked for. */
+/** What an agent has finished, by an id that is the same on every computer and after a restart: a line of the talk that tells of it keeps this. */
+export const finishOf = (agent: string, at: string): string => `done ${at} ${agent}`
+
 export async function newSince(reader: Pick<Reader, 'agents' | 'read'>, decisions: readonly Decision[], since: string): Promise<NewSince> {
   const finished: NewSince['finished'] = [], broken: NewSince['broken'] = []
   for (const agent of [...reader.agents()]) {

@@ -65,6 +65,8 @@ const NEAR = 0.72, NEAR_ENGLISH = 0.66, CLEAR = 0.08
 const KIN = new Set('that this these those anh chị em cô chú bác cậu dì ông bà mẹ má ba bố con cháu vợ chồng bạn sếp khách ai họ nó tụi bọn mấy đứa hai cả tất mọi hết'.split(' '))
 /** What stands between that and a name: "nhắn lại Sóng", "bảo bé Sóng". With no name behind it, it may be one that was misheard. */
 const BEFORE_NAME = new Set('bé cái lại xem thử'.split(' '))
+/** "Don't ask me again.", "tell us later": whoever is told there is no agent, whatever stands behind it. */
+const ONE_OF_US = /^(?:me|us|you|him|her|it|them)(?= |$)/iu
 /** One word to three: "ga đơn". */
 const words = (n: number): string => `([\\p{L}\\p{M}\\p{N}]+${' [\\p{L}\\p{M}\\p{N}]+'.repeat(n - 1)})`
 /** A place in a sentence, before and behind what stands there. */
@@ -135,7 +137,7 @@ function nearest(agents: ChiefAgent[], heard: string): Near | undefined {
     const behind = heard.slice(heard.search(new RegExp(`${START}${word} `, 'u'))).trim().split(/[^\p{L}\p{M}\p{N}]+/u).slice(1)
     return isTheirs(behind.find((one) => !BEFORE_NAME.has(lower(one)) && !KIN.has(lower(one))) ?? '')
   }
-  const stands = [...english, ...found(VIETNAMESE)], all = stands.filter((word) => !KIN.has(lower(word)) && !word.split(' ').some(isTheirs) && !isBefore(word))
+  const stands = [...english, ...found(VIETNAMESE)], all = stands.filter((word) => !KIN.has(lower(word)) && !ONE_OF_US.test(word) && !word.split(' ').some(isTheirs) && !isBefore(word))
   // "Docs, wait for Jorge." and "Have Docs ask Jorge" call one of them: whoever else is in it is theirs.
   if (stands.some(isTheirs) || agents.some((agent) => wordsOf(agent).some((one) => lower(heard).startsWith(`${lower(one)}, `)))) return undefined
   const least = (word: string): number => (english.includes(word) ? NEAR_ENGLISH : NEAR)
@@ -167,6 +169,13 @@ export function actOf({ heard, word }: Pick<Near, 'heard' | 'word'>): string | u
   const act = TO_DO.map((way) => new RegExp(way.replace('NAME', () => word), 'u').exec(heard.trim())?.[1]).find((one) => one !== undefined)
   return act === undefined || /[.!?…]\s/u.test(act) || /^(?:and|or|not|và|hay|hoặc|đừng|không) /u.test(act) ? undefined : act[0]!.toUpperCase() + act.slice(1)
 }
+/** An order to one name, which nobody here has: "Tell George to water the pots." With nobody it is near to for sure they are asked whom to tell. "Tell Mia that the soup is hot" is no order to an agent. */
+const TO_STRANGER = ['[Tt]ell|[Aa]sk|[Rr]emind|[Gg]et', '[Nn]hờ|[Bb]ảo|[Nn]hắn|[Nn]hắc|[Kk]êu|[Dd]ặn'].map((verbs, i) => new RegExp(`^(?:(?:[Aa]nd|[Ss]o|[Tt]hen|[Oo]kay|[Pp]lease|[Cc]an you|[Cc]ould you),? )*(?:${verbs}) (\\p{Lu}[\\p{L}\\p{M}]+)${i ? ' (?!(?:là|rằng) )' : ',? to '}`, 'u'))
+export function toStranger(agents: ChiefAgent[], heard: string): Near | undefined {
+  const word = TO_STRANGER.map((way) => way.exec(heard.trim())?.[1]).find((one) => one !== undefined)
+  if (word === undefined || word === 'Chief' || isEveryday(word.toLowerCase()) || KIN.has(word.toLowerCase()) || mentioned(agents, word, () => true).some(({ score }) => score >= NAMED)) return undefined
+  return actOf({ heard, word }) === undefined ? undefined : { heard, word, agents: [], parts: 1 }
+}
 /** So many words are an answer to "Docs?", and more are something else. */
 const SHORT = 4
 /** It is not whoever was asked for: "No.", "No, Mia.", "Not Menu.", or all of it said once more behind a no. Then what they had said stands as they said it. */
@@ -174,7 +183,8 @@ export function isOther({ heard: was, word, agents: asked }: Near, agents: Chief
   const said = plain(heard), rest = said.replace(/^(?:(?:no|nope|nah|không|not|phải|à|ơ)(?: |$))+/u, ''), its = mentioned(agents, heard).filter(({ score }) => score >= NAMED)
   // "No, Garden." says whom they mean; "Not Menu." only whom they do not.
   if (its.length) return its.every(({ agent }) => asked.includes(agent.id)) && /(?:^| )(?:not|không phải) /u.test(said) && rest.split(' ').length <= SHORT
-  return isNo(heard) || (rest !== said && (rest === plain(was) || (rest.split(' ').length <= SHORT && ` ${rest} `.includes(` ${plain(word)} `))))
+  // With nobody asked for, a no is to telling anybody.
+  return (isNo(heard) && asked.length > 0) || (rest !== said && (rest === plain(was) || (rest.split(' ').length <= SHORT && ` ${rest} `.includes(` ${plain(word)} `))))
 }
 /** Whom they mean by their answer to that: the one asked for, or whom they name instead. */
 export function meantBy({ agents: asked }: Near, agents: ChiefAgent[], heard: string): string | undefined {

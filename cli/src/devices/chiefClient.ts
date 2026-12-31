@@ -42,7 +42,7 @@ export interface ChiefClient extends Devices {
   openChief(onLine: (line: ChiefLine) => void): { close(): void }
   past: NonNullable<Reader['past']>
   /** Words of this computer's agents were written, for the person's other computers: told once for a burst. */
-  wroteWords(): void
+  wroteWords(deskAt?: number): void
   readsApps(): void
 }
 
@@ -67,6 +67,7 @@ function lineOf(text: string): ChiefLine | null {
   if (object(heard) && typeof heard.id === 'string' && typeof heard.text === 'string') return { heard: { id: heard.id, text: heard.text, ...(typeof heard.ms === 'number' && { ms: heard.ms }), ...doubted(heard), ...loudness(heard), ...(typeof heard.to === 'string' && { to: heard.to }), ...(heard.isLeft === true && { isLeft: true as const }), ...(heard.text === '' && heard.tooMany === true && { tooMany: true as const }) } }
   if (object(speaks) && typeof speaks.id === 'number' && typeof speaks.voice === 'number' && typeof speaks.began === 'number') return { speaks: { id: speaks.id, voice: speaks.voice, began: speaks.began } }
   if (seen === true) return { seen }
+  if (typeof value.deskAt === 'number' && Number.isSafeInteger(value.deskAt) && value.deskAt > 0) return { deskAt: value.deskAt }
   if (typeof opened === 'string') return { opened }
   if (typeof locked === 'boolean') return { locked }
   if ((touch === 'talk' || touch === 'next') && typeof to === 'string') return { touch, to }
@@ -190,7 +191,10 @@ export function createChiefClient(dataDir: string, deps: {
     keys: (ids) => keysShown.say(ids.slice(0, KEYS_MAX)),
     news: (ids) => newsShown.say(ids.slice(0, KEYS_MAX)),
     wrote: (to) => { void wroteShown.say(to) },
-    wroteWords() { words ??= setTimeout(() => { words = undefined; void tell(dataDir, { type: 'chiefWords' }) }, WORDS_MS) },
+    wroteWords(deskAt) {
+      if (deskAt !== undefined) { void tell(dataDir, { type: 'chiefWords', deskAt }); return }
+      words ??= setTimeout(() => { words = undefined; void tell(dataDir, { type: 'chiefWords' }) }, WORDS_MS)
+    },
     readsApps() { void tell(dataDir, { type: 'chiefReadsApps' }) },
     model: (out) => { void modelShown.say(out) },
     async take(id, forThem) {

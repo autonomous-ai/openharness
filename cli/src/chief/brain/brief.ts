@@ -86,7 +86,7 @@ export interface Exchange {
   warned?: true
   /** Chief broke in by itself with it: where their own last words to agents were before it (whereWas.ts). */
   was?: Was
-  /** What came of these orders was in it, as they had asked about the agent: it is not told by itself any more. */
+  /** What came of these orders was in it, as they had asked about the agent, or what was finished while they were away: it is not told by itself any more. */
   told?: string[]
   /** They said not now to that: Chief begins none before this, ISO. */
   busy?: string
@@ -373,12 +373,14 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       const agents = listed()
       const waiting = decisions.open(), needs = waiting.filter((d) => !isIdea(d))
 
+      /** The agent's own time, apart from when Chief asks again: the one had been told as the other. */
+      const needsBy = (d: Decision): string => (d.due === undefined || isIdea(d) ? '' : `${nameOf(d.agent)} ${Date.parse(d.due) > at ? 'needs' : 'needed'} the answer by ${stamp(d.due)}: that time is its own, and nobody has changed it.`)
       const waits = (d: Decision): string => [
         `${d.id} · ${isIdea(d) ? 'your own idea: nobody asked for it, and nobody waits for it' : who(d)}: ${d.question} Options: ${d.options.map((option) => `"${option}"`).join(' or ')}.`,
         d.facts.length ? `Facts: ${d.facts.slice(0, FACTS_SHOWN).join('; ')}.` : '',
         isIdea(d) ? `On a yes ${nameOf(d.agent)}, or whomever they name for it, is asked: "${oneLine(d.order!, 300)}" On a no nobody is told anything.` : '',
         d.sent ? `They answered "${oneLine(d.words ?? '', 80)}", and it did not reach the agent.` : '',
-        `To put it to them, say: "${d.spoken}"`,
+        needsBy(d), `To put it to them, say: "${d.spoken}"`,
       ].filter(Boolean).join(' ')
 
       /** An agent that was told something has done nothing until it says so. */
@@ -387,7 +389,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
         return words && words.at > from && !isBare ? `Since then ${nameOf(id)} said: "${words.text}"` : `Nothing from ${nameOf(id)} since.`
       }).join(' ')
       const became = (d: Decision): string => {
-        if (d.how === 'later') return `Put off until ${stamp(d.until ?? at)}.`
+        if (d.how === 'later') return `You ask them this again at ${stamp(d.until ?? at)}: that is your own reminder, and no time of its agent's. ${needsBy(d) || 'Its agent gave no time by which it needs the answer.'}`
         const call = `${d.how === 'auto' ? 'you took it for them, as they want it in Auto:' : `they ${d.how === 'said' ? 'told you' : 'typed'}`} ${typeof d.call === 'number' ? `"${d.options[d.call]}"` : `"${oneLine(d.words ?? '', 120)}"`} at ${stamp(d.called!)}.`
         return `${call} ${d.outcome ? `What came of it: ${oneLine(d.outcome, 160)}` : d.sent?.some((one) => one.held) ? 'It gets this when its turn ends.' : since(sides(d), d.called!)}`
       }

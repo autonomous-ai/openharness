@@ -146,6 +146,29 @@ describe('this computer', () => {
     expect(reader!.agent(shed.id)!.personAt > personAt).toBe(true)
   })
 
+  it('says of none that was at work that it is done, as Harness and Listen start again', async () => {
+    const shed = agent('shed', ['Paint the shed.', 'It is blue now.'])
+    shed.row.activity = { state: 'working', epoch: 'run-1' }
+    await open()
+    expect(reader!.agent(shed.id)!.state).toBe('working')
+    await reader!.close()
+    here.say(shed, 'The first wall is dry.')
+    save(shed)
+    // As the daemon has it until it has read its conversation.
+    shed.row.activity = { state: 'idle', epoch: 'run-2' }
+    changes = []
+    await open()
+    await until(async () => expect((await kept(shed.id)).at(-1)).toBe('agent: The first wall is dry.'))
+    expect(reader!.agent(shed.id)!.state).toBe('working')
+    here.push(shed, 'agent_activity', { state: 'working' })
+    here.say(shed, 'The second too.')
+    save(shed)
+    await until(async () => expect((await kept(shed.id)).at(-1)).toBe('agent: The second too.'))
+    expect(changes.filter(({ ended }) => ended)).toEqual([])
+    here.push(shed, 'turn_ended', { state: 'idle' })
+    await until(() => expect(changes.filter(({ ended }) => ended).map(({ agent: its }) => its.state)).toEqual(['idle']))
+  })
+
   it('goes on after the words a Chief of before kept', async () => {
     const shed = agent('shed', ['Paint the shed.', 'It is blue now.'])
     const at = JSON.parse(shed.lines[0]!).timestamp
@@ -241,7 +264,9 @@ describe('another computer', () => {
 
   it('is not asked for where this Listen runs alone', async () => {
     const shed = agent('shed', ['Paint the shed.', 'It is blue now.'])
-    await open({ isAlone: true }, { others: () => { throw new Error('it was opened') } })
+    const desk = vi.fn(() => () => {})
+    await open({ isAlone: true }, { desk, others: () => { throw new Error('it was opened') } })
+    expect(desk).not.toHaveBeenCalled()
     expect(reader!.agents().map(({ id }) => id)).toEqual([shed.id])
     const { rows } = JSON.parse(readFileSync(join(folder, 'states.json'), 'utf8'))
     expect(rows).toMatchObject([{ id: shed.id, state: 'idle' }])
@@ -249,6 +274,57 @@ describe('another computer', () => {
 })
 
 describe('whether the person is there', () => {
+  it('knows a fresh prompt already on disk at startup, even with no local agent', async () => {
+    const now = Date.now(), personAt = new Date(now - 5_000).toISOString()
+    peer.agents = [theirs('other-pond', { personAt })]
+    const listen = await open({}, { now: () => now, desk: ({ touched }) => { touched(now - 3_600_000); return () => {} } })
+    expect(listen.presence()).toMatchObject({ there: true, deskAt: personAt })
+    expect(changes).toEqual([])
+  })
+
+  it('counts a person’s prompt on another computer, and takes it back if it was a program’s', async () => {
+    const now = Date.now(), touched = vi.fn(), closed = vi.fn()
+    const pond = theirs('other-pond', { personAt: new Date(now - 3_600_000).toISOString() })
+    peer.agents = [pond]
+    const desk = vi.fn<NonNullable<ReaderDeps['desk']>>(({ touched }) => {
+      touched(now - 3_600_000)
+      return closed
+    })
+    const listen = await open({}, { desk, now: () => now })
+    const stop = listen.followDesk!(touched)
+    const personAt = new Date(now).toISOString()
+    peer.agents = [{ ...pond, personAt }]
+    peer.tell({ agent: peer.agents[0]!, messages: [], ended: false })
+    expect(listen.presence()).toMatchObject({ there: true, lastWord: personAt, deskAt: personAt })
+    expect(touched).toHaveBeenCalledOnce()
+    peer.agents = [pond]
+    peer.tookBack!(personAt)
+    expect(listen.presence()).toMatchObject({ there: false, deskAt: pond.personAt })
+    const local = desk.mock.calls[0]![0]
+    local.touched(now)
+    expect(listen.presence()).toMatchObject({ there: true, deskAt: personAt })
+    expect(touched).toHaveBeenCalledTimes(2)
+    stop()
+    await listen.close()
+    expect(closed).toHaveBeenCalledOnce()
+  })
+
+  it('passes on a local touch once, without sending a peer’s touch back', async () => {
+    const now = Date.now(), wrote = vi.fn(), awake = vi.fn()
+    const desk = vi.fn<NonNullable<ReaderDeps['desk']>>(() => () => {})
+    const listen = await open({ wrote }, { desk, now: () => now })
+    const { touched } = desk.mock.calls[0]![0]
+    touched(now - 3_600_000)
+    listen.followDesk!(awake)
+    listen.line({ deskAt: now - 3_000 })
+    expect(listen.presence()).toMatchObject({ there: true, deskAt: new Date(now - 3_000).toISOString() })
+    expect(awake).toHaveBeenCalledOnce()
+    expect(wrote).not.toHaveBeenCalled()
+    touched(now)
+    expect(wrote.mock.calls).toEqual([[now]])
+    expect(awake).toHaveBeenCalledOnce()
+  })
+
   it('is by what they write on any computer, what they do on their Pro and the lock, and outlives a restart', async () => {
     const presences: Presence[] = [], ago = new Date(Date.now() - 3_600_000).toISOString(), pond = theirs('other-pond', { personAt: ago }, 'The pond is full.')
     peer.agents = [pond]

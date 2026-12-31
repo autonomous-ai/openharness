@@ -9,7 +9,7 @@ chief:
 - they ask what one asks a helper at any time: what is new, what this is, whether it went out, who does what, how it stands
 - an order, a question, an idea, a plan or a fact about their agents and their work, also where Chief said nothing about that: they often go on with something new. An agent is called by its name, by a part of it, by what it works on, or by something misheard that sounds like it, and it is spoken of, or to, as a person is: "Ask Attic how warm it is.", "The stairs should go first.", "bảo Attic chờ chút"
 - they speak to Chief as to a person: greet it, ask how it is or how things are going, thank it, tell it to rest, say goodbye
-- what one asks any helper: a sum, the time, a song, a reminder
+- what one asks any helper or a friend, of their work or not: a sum, the time, a song, a reminder, what to cook, which book to take along, whether it will snow, what it would like itself
 - one or two words misheard in the middle of such a thing change nothing
 
 room:
@@ -17,7 +17,7 @@ room:
 - one tells or explains something to somebody beside them: what "he", "we" or "you" did, how a thing works, what the other should try. It may well be about work like theirs, a build, a branch, a server, a training. But it asks Chief nothing and gives it no order
 - the names of their agents are everyday words too. In such a talk "the attic" is an attic, and no agent
 - words that are plainly to somebody who stands there, or one side of a phone call
-- another device beside it that speaks to its own person as Chief does: it says how some agent stands, what is done or what waits, what it would do, that it has sent something, or asks "Shall I tell ...?", "Paint it now?". Nobody says such a thing to Chief: a person asks, answers and orders. The agents it speaks of are most often none of theirs
+- another device beside it that speaks to its own person as Chief does: it says how some agent stands, what is done or what waits, what it would do, that it has sent something, or asks "Shall I tell ...?", "Paint it now?". Nobody says such a thing to Chief: a person asks, answers and orders. It is for the room also where it takes up what Chief spoke of. The agents it speaks of are most often none of theirs
 - a scrap: a few words that neither answer what Chief said last nor ask it anything, tell it anything or give it an order, as they stand. But the beginning of an answer, where they stopped to think, is for Chief: "But", "well I think the"
 - another language than the one they talk to Chief in, where nobody would say it to Chief: food, the way home, a colleague's day. They speak two languages themselves and change between them in the middle of a talk: an answer, "busy now", "later", "what is it", a question or an order is for Chief in either
 
@@ -34,6 +34,9 @@ Silence after words that were for Chief is as bad as an answer into somebody els
 "Print is done since nine." then "còn gì nữa không" chief
 "Print is done since nine." then "cái đó là sao" chief
 "Print is done since nine." then "ăn cơm chưa em" room
+"Print is done since nine." then "which book would you take on a train" chief
+"Print is done since nine." then "maybe one with short stories" chief
+"Print is done since nine." then "are you coming down for coffee" room
 "Hang the poster in the hall?" then "ask Lena, it's hers" chief
 "Hang the poster in the hall?" then "Lena runs all of the hall" chief
 "Hang the poster in the hall?" then "the old one is still good, by the way" chief

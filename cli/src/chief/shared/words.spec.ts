@@ -51,6 +51,7 @@ class Computer {
   readonly tookBack: number[][] = []
   readonly turns: boolean[] = []
   readonly apps: boolean[] = []
+  readonly touches: number[] = []
   rows: AgentRow[] = []
   accounts: import('../listen/accounts.js').AccountThere[] = []
   words: Words
@@ -78,6 +79,7 @@ class Computer {
       forgotten: () => this.forgotten,
       accounts: () => this.accounts,
       apps: (isOn) => { this.apps.push(isOn) },
+      desk: (at) => { this.touches.push(at) },
       states: () => this.rows, changed: (machine, tookBack) => { this.changes.push(machine); if (tookBack) this.tookBack.push(tookBack) }, turned: (isOn) => { this.turns.push(isOn) },
       log: (line) => { this.lines.push(line) }, now: this.now,
     })
@@ -190,6 +192,25 @@ afterEach(() => {
 })
 
 describe('words', () => {
+  it('passes a recent desk touch to the other Pro once, even without any new agent words', async () => {
+    const [desk, laptop] = await pair()
+    laptop.skew = 365 * DAY
+    await laptop.plug()
+    sent = []
+    laptop.words.wrote('words', laptop.now() - 3_000)
+    await quiet()
+    expect(desk.touches).toEqual([NOW - 3_000])
+    expect(laptop.touches).toEqual([])
+    expect(sent).toHaveLength(1)
+    expect(sent[0]!.said.pack).toBeUndefined()
+    laptop.words.back(desk.id)
+    await quiet()
+    expect(desk.touches).toEqual([NOW - 3_000])
+    await pass(MINUTE)
+    laptop.words.wrote('words', laptop.now() - MINUTE)
+    await quiet()
+    expect(desk.touches).toEqual([NOW - 3_000])
+  })
   it('are at a computer with a Pro 2 s after the first of them, in one request, as they are shared and no more', async () => {
     const [desk, laptop] = await pair()
     laptop.say('agent-a', 'one')

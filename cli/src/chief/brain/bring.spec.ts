@@ -385,3 +385,39 @@ describe('a choice between two things that is put as one of them', () => {
     expect(put(asks('Shop is about to go live at noon. Stop it?', 'Stop it or let it go live?', ['Stop it', 'Let it go live'], { need: 'forbidden' })).spoken).toBe('Shop is about to go live at noon. Stop it?')
   })
 })
+
+// Four true reasons became "Cách này nghe hợp lý hơn." and "It's your call", and three true facts went for want of a message that had them (2026-12-31).
+describe('a reason and a fact that are true stay', () => {
+  const vi: Answer = { ...yes, question: 'Tăng giá vé hay giữ nguyên?', options: ['Tăng giá vé', 'Giữ nguyên'], pick: 1, spoken: 'Bảng giá vé xong rồi. Tăng giá vé, hay giữ nguyên?', why: 'Giá vé là do anh quyết.', pick_why: 'Nghe đúng giá thì khách mới chịu mua.', facts: [] }
+  it.each([['en', vi], ['vi', vi], [undefined, vi]] as const)('in the language it is asked in, whatever they are thought to write (%s)', async (tongue, one) => {
+    const at = desk({ shop: `${one.spoken}` })
+    const { decision: d } = await bring({ ...seen(at, 'shop', [one, one]), tongue }, at)
+    expect([d!.why, d!.because]).toEqual(['Nghe đúng giá thì khách mới chịu mua.', 'Giá vé là do anh quyết.'])
+  })
+  it('the other way round too', async () => {
+    const at = desk({ shop: 'The checkout is ready. Live tonight, or after the sale?' }), one = { ...yes, why: 'Only you know when the sale ends.', pick_why: 'The sale matters more.', facts: [] }
+    const { decision: d } = await bring({ ...seen(at, 'shop', [one, one]), tongue: 'vi' }, at)
+    expect([d!.why, d!.because]).toEqual(['The sale matters more.', 'Only you know when the sale ends.'])
+  })
+
+  const later = (facts: string[], upTo?: number) => {
+    const texts = ['The checkout is ready. Live tonight, or after the sale?', 'The printer needs 40 minutes to warm up.', 'The van leaves at noon with 12 boxes.']
+    const messages = texts.map((text, i) => ({ n: i + 1, at: new Date(NOW + i * 1_000).toISOString(), from: 'agent' as const, text }))
+    const of = desk({ shop: texts[0]! }), { reader } = clock({ machines: [], messages: new Map([['shop', messages]]), agents: [{ ...of.reader.agent('shop')! }] }, NOW + 60_000), at = { ...of, reader }
+    return bring({ ...seen(at, 'shop', [{ ...yes, facts }, { ...yes, facts: [] }]), ...(upTo && { upTo: messages[upTo - 1]! }) }, at)
+  }
+  it('where a newer message says it, which the looks were shown', async () => {
+    const fact = 'How long does the printer take? 40 minutes to warm up.'
+    expect((await later([fact], 2)).decision!.facts).toEqual([fact])
+  })
+  it('and not where the looks were not shown it, or none says it', async () => {
+    const { decision, code } = await later(['When does the van leave? At noon with 12 boxes.', 'How far is it? 30 miles.'], 2)
+    expect([decision!.facts, code.filter((one) => one.startsWith('Left out')).length]).toEqual([[], 2])
+  })
+  it('one for which there was no room is not called untrue', async () => {
+    const parts = ['walls', 'floor', 'roof', 'door', 'garden', 'kitchen', 'cellar', 'attic', 'garage'], at = desk({ shop: `The checkout is ready. ${parts.map((one, i) => `The ${one} costs ${i + 20} dollars.`).join(' ')} Live tonight, or after the sale?` })
+    const facts = parts.map((one, i) => `What does the ${one} cost? The ${one} costs ${i + 20} dollars.`)
+    const { decision, code } = await bring(seen(at, 'shop', [{ ...yes, facts }, { ...yes, facts: [] }]), at)
+    expect([decision!.facts.length, code.filter((one) => one.startsWith('Left out'))]).toEqual([8, [`Left out, as 8 are kept at most: "${facts[8]}"`]])
+  })
+})

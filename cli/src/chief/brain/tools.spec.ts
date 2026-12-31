@@ -535,6 +535,12 @@ describe('Talk', () => {
     expect(await use('talk', 'remember', { drop: 7 })).toMatchObject({ refused: true })
   })
 
+  it.each(['Why not later?', 'What happens if I choose tomorrow at nine?', 'Sao không để mai được?'])('puts nothing off for a question: "%s"', async (heard) => {
+    const d = open(); saying(heard, { table: d.id })
+    expect(await use('talk', 'later', { until: 'tomorrow at nine' })).toMatchObject({ refused: true, text: expect.stringContaining('Answer that') })
+    expect(decisions.get(d.id)!.how).toBeUndefined()
+  })
+
   it('puts off until a time in their words, also when the model writes it down wrong, or names no decision that waits', async () => {
     for (const [until, decision] of [['tomorrow at nine', undefined], ['9am tomorrow', undefined], ['soon', 'd12'], [undefined, 'd12-nope'], ['2026-13-45', undefined]] as const) {
       const d = open()

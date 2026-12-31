@@ -13,6 +13,7 @@ import { keepStates } from '../shared/statesFile.js'
 import type { ChiefAgent, ChiefChange, OpenReader, Presence, Reader } from '../types.js'
 import { accountsOf } from './accounts.js'
 import { Agents } from './agents.js'
+import { watchDesk } from './desk.js'
 import { isFileName, Kept, KEPT_DAYS } from './kept.js'
 import { openOthers } from './others.js'
 import { harnessAgents, type HarnessAgents } from './own/harness.js'
@@ -20,7 +21,7 @@ import { openOutside } from './own/outside.js'
 import { openOwn, type OwnOptions, type OwnParts } from './own/own.js'
 import { openStates, STATES_PACE, type StatesOptions, type StatesPace } from './own/states.js'
 import { openStores } from './own/stores.js'
-import { openPresence, type Seen } from './presence.js'
+import { AT_DESK_MS, openPresence, type Seen } from './presence.js'
 import { leftAlone, remainsIn, watchRoster, watchStopped } from './roster.js'
 import { search } from './search.js'
 
@@ -42,6 +43,8 @@ export interface ReaderDeps extends Pick<OwnOptions, 'stores'>, Pick<StatesOptio
   now(): number
   pace?: StatesPace
   parts?: OwnParts
+  /** The keyboard and mouse of the computer with the Pro. */
+  desk?: typeof watchDesk
 }
 
 function realDeps(): ReaderDeps {
@@ -59,6 +62,7 @@ function realDeps(): ReaderDeps {
     others: openOthers,
     now: Date.now,
     pace: STATES_PACE,
+    desk: watchDesk,
   }
 }
 
@@ -70,10 +74,11 @@ export async function createReader({ folder, log, past, forgotten, wrote, readsA
   const { machineId, dataDir } = deps.where, { now } = deps, kept = new Kept(folder), stateFile = join(folder, 'state.json')
   const before = readState(stateFile, 'cache', jsonObject), saved: Saved = before.state === 'ok' ? before.value : {}
   const followers = new Set<(change: ChiefChange) => void>(), watchers = new Set<(presence: Presence) => void>()
+  const atDesk = new Set<() => void>()
   const tell = <T>(told: ReadonlySet<(news: T) => void>, news: T): void => {
     for (const one of [...told]) try { one(news) } catch (error) { log(`[chief] listen: a change was not taken · ${errorKind(error)}`) }
   }
-  const person = openPresence((presence) => { moved(true); tell(watchers, presence) }, saved.person, now)
+  const person = openPresence((presence) => { moved(true); tell(watchers, presence) }, saved.person, now, () => tell(atDesk, undefined))
   let isClosed = false, saving: NodeJS.Timeout | undefined, saveAt = Infinity, written = '', isMet = false
 
   const changed = (change: ChiefChange): void => {
@@ -106,6 +111,13 @@ export async function createReader({ folder, log, past, forgotten, wrote, readsA
     saveAt = at
     saving = setTimeout(save, at - ms)
   }
+  const unwatch = isAlone ? undefined : deps.desk?.({
+    touched(at) {
+      person.touched(at)
+      if (now() - at < AT_DESK_MS) wrote(Math.trunc(at))
+    },
+    untold: person.untold, log,
+  })
 
   // Those in other apps stand in a file of the devices' process, which has none before the person was told that they are read.
   const outside = openOutside({ folder, harness: deps.source, log })
@@ -120,7 +132,7 @@ export async function createReader({ folder, log, past, forgotten, wrote, readsA
     wrote()
   })
   const states = outside.states(openStates({
-    open: deps.open, own, roster: deps.roster, remains: deps.remains, leftAlone: deps.leftAlone, gone: deps.gone, starterOf: deps.starterOf, ownFolder: folder, log, now, ...(deps.pace && { pace: deps.pace }),
+    open: deps.open, own, roster: deps.roster, remains: deps.remains, leftAlone: deps.leftAlone, gone: deps.gone, stood: (id) => here.get(id)?.state, starterOf: deps.starterOf, ownFolder: folder, log, now, ...(deps.pace && { pace: deps.pace }),
   }), own)
   states.follow((news) => {
     if ('row' in news) here.row(news.row)
@@ -133,6 +145,8 @@ export async function createReader({ folder, log, past, forgotten, wrote, readsA
   const met = states.met().then(() => { if (isClosed) return; isMet = true; here.met() })
   await Promise.race([met, new Promise<void>((done) => { late = setTimeout(done, FIRST_READ_MS) })])
   clearTimeout(late)
+  // A peer's committed rows can be present without a change on this computer.
+  person.wrote(wroteAt())
   save()
 
   return {
@@ -154,8 +168,10 @@ export async function createReader({ folder, log, past, forgotten, wrote, readsA
     past,
     presence: person.now,
     followPresence(told) { watchers.add(told); return () => { watchers.delete(told) } },
+    followDesk(touched) { atDesk.add(touched); return () => { atDesk.delete(touched) } },
     line(line) {
       if ('words' in line) others?.line(line)
+      else if ('deskAt' in line) person.touched(line.deskAt)
       else if ('locked' in line) person.locked(line.locked)
       // `speaking` tells of the microphone, which opens by itself after whatever Chief says: no sign of them.
       else if ('seen' in line || 'touch' in line || 'perhaps' in line || ('heard' in line && line.heard.text)) person.seen()
@@ -163,6 +179,7 @@ export async function createReader({ folder, log, past, forgotten, wrote, readsA
     async close() {
       if (isClosed) return
       save()
+      unwatch?.()
       person.close()
       isClosed = true
       unfollow?.()
@@ -174,6 +191,7 @@ export async function createReader({ folder, log, past, forgotten, wrote, readsA
       outside.close()
       followers.clear()
       watchers.clear()
+      atDesk.clear()
     },
   }
 }

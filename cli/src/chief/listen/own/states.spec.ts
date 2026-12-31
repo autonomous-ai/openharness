@@ -482,6 +482,80 @@ describe('a question that stands as the daemon starts again', () => {
   })
 })
 
+describe('an agent at work as the daemon starts again', () => {
+  /** What the daemon says of it, by the run it is in: at rest too, until it has read its conversation. */
+  const listed = (agent: FakeAgent, state: string, epoch: string): void => { agent.row.activity = { state, epoch } }
+  const again = async (state = 'working'): Promise<FakeAgent> => {
+    const agent = computer.agent('shed')
+    listed(agent, state, 'run-1')
+    await start()
+    listed(agent, 'idle', 'run-2')
+    computer.drop()
+    await pass(2_000)
+    return agent
+  }
+
+  it('is not told as at rest, and goes on', async () => {
+    const agent = await again()
+    expect(told(agent)).toEqual(['working'])
+    listed(agent, 'unknown', 'run-2')
+    await pass(MINUTE)
+    expect(told(agent)).toEqual(['working'])
+    end(agent)
+    await pass(2_000)
+    expect(told(agent)).toEqual(['working', 'idle'])
+  })
+  it('is at rest at once where its turn ends meanwhile', async () => {
+    const agent = await again()
+    end(agent)
+    await pass(2_000)
+    expect(told(agent)).toEqual(['working', 'idle'])
+  })
+  it('is at rest 30 s after where it says so still, by one list', async () => {
+    const agent = await again(), before = lists()
+    await pass(25_000)
+    expect(told(agent)).toEqual(['working'])
+    await pass(5_000)
+    expect([told(agent), lists()]).toEqual([['working', 'idle'], before + 1])
+  })
+  it('keeps the question it stands at', async () => {
+    const agent = computer.agent('shed')
+    listed(agent, 'unknown', 'run-1')
+    own.standing.set(agent.id, { id: 'q1', asked: { words: 'Which colour?', options: [], text: 'Which colour?' } })
+    await start()
+    listed(agent, 'idle', 'run-2')
+    computer.drop()
+    await pass(2_000)
+    expect(told(agent)).toEqual(['asking'])
+  })
+  it('is at rest at once where only the line fell, or its turn failed', async () => {
+    const [shed, door] = [computer.agent('shed'), computer.agent('door')]
+    for (const one of [shed, door]) listed(one, 'working', 'run-1')
+    await start()
+    listed(shed, 'idle', 'run-1')
+    listed(door, 'idle', 'run-1')
+    computer.drop()
+    await pass(2_000)
+    expect([told(shed), told(door)]).toEqual([['working', 'idle'], ['working', 'idle']])
+    listed(shed, 'working', 'run-1')
+    registry.changed()
+    await pass(2_000)
+    listed(shed, 'idle', 'run-2')
+    shed.row.lastTurn = 'failed'
+    computer.drop()
+    await pass(2_000)
+    expect(told(shed).at(-1)).toBe('failed')
+  })
+  it('is met as it stood before Listen started, and one that was at rest as at rest', async () => {
+    const [shed, door] = [computer.agent('shed'), computer.agent('door')]
+    for (const one of [shed, door]) listed(one, 'idle', 'run-1')
+    await start({ stood: (agent) => (agent === shed.id ? 'working' : 'idle') })
+    expect([told(shed), told(door)]).toEqual([['working'], ['idle']])
+    await pass(30_500)
+    expect([told(shed), told(door)]).toEqual([['working', 'idle'], ['idle']])
+  })
+})
+
 describe('a question that is queued while its agent works', () => {
   it('stands until it is closed, whatever its turn does', async () => {
     const agent = computer.agent('shed', { engine: 'codex', activity: { state: 'working' } })

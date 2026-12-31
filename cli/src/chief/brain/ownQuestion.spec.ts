@@ -58,6 +58,21 @@ describe('what they ask of a question that waits', () => {
     // It is no answer: the question is as open as it was.
     expect(decisions.get(d.id)?.how).toBeUndefined()
   })
+  // What is right, nicer or worth it is theirs to weigh: its agent has no answer to that, and Chief talks on with them (2026-12-31).
+  it.each(['Would whole numbers even look right?', 'Is that really the better way?', 'Does it feel too busy?', 'Is it worth the wait?', 'Which one is nicer?', 'Would you do it?', 'Is that a good idea?', 'Như vậy nhìn có ổn không?', 'Cái nào đẹp hơn?', 'Có đáng không?', 'Làm vậy có kỳ không?'])('one of taste goes to nobody, and nobody offers it: "%s"', async (heard) => {
+    const d = await put(TEST, ['Yes', 'No'])
+    says = `It would be quieter, I think.<offer to="Falcon">${heard}</offer>`
+    const said = await say(heard)
+    expect([said, sent()]).toEqual([expect.not.stringMatching(/asking|Để hỏi|Should I ask|Hỏi Falcon/), []])
+    expect(said).toContain('quieter')
+    expect(decisions.get(d.id)?.how).toBeUndefined()
+  })
+  it.each(['How many look at it in a day?', 'Which one is faster?', 'Is the better one built yet?', 'Is it good to go already?', 'Cái nào chạy nhanh hơn?'])('and one for a fact still goes: "%s"', async (heard) => {
+    await put(TEST, ['Yes', 'No'])
+    says = `Falcon hasn't said.<offer to="Falcon">${heard}</offer>`
+    await say(heard)
+    expect(sent()).toHaveLength(1)
+  })
   it('and asked twice it goes once', async () => {
     await put(TEST, ['Yes', 'No'])
     says = '<offer to="Falcon">How long does the long test take?</offer>'

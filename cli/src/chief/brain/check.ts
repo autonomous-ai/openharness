@@ -73,7 +73,7 @@ export const SPOKEN_CHARS = 180
 const OPEN_LIMIT = 49
 /** How far back of the message its facts may come from. */
 const FACT_MESSAGES = 60
-const FACTS = 8
+export const FACTS = 8
 const FACT_CHARS = 240
 /** Two agents that ask the same thing do it within a working day. */
 const SAME_MS = 12 * 60 * 60_000
@@ -222,6 +222,8 @@ export async function checkOpen(input: OpenInput, world: World): Promise<Opened 
   const from = await waiting(world, input)
   if (!from.ok) return from
   const { agent, message } = from
+  // What was said since is as good a source, as far as it was read: a true fact went, as it stood in the message behind (2026-12-31).
+  const since = (input.read ?? 0) > message.n ? await world.reader.read(agent.id, { after: message.n, before: input.read! + 1, limit: FACT_MESSAGES }) : []
   const also: NonNullable<Decision['also']> = []
   const near = [...from.near]
   const names = [from.name]
@@ -262,7 +264,7 @@ export async function checkOpen(input: OpenInput, world: World): Promise<Opened 
   const spoken = asSaid(line(input.spoken, 1000))
   const bad = unspeakable(spoken)
   if (bad) return no(bad, 'words')
-  const unknown = invented(spoken, [...near.map((m) => `${m.text} ${stamp(m.at)}`), agent.question?.text ?? '', ...(agent.question?.options ?? []), ...names])
+  const unknown = invented(spoken, [...[...near, ...since].map((m) => `${m.text} ${stamp(m.at)}`), agent.question?.text ?? '', ...(agent.question?.options ?? []), ...names])
   if (unknown) return no(`spoken says ${unknown}, which is in none of ${names.join(' and ')}'s messages.`, 'words')
 
   // The answer goes to each, so each is named. What cannot be taken back is asked for one agent at a time.
@@ -307,7 +309,7 @@ export async function checkOpen(input: OpenInput, world: World): Promise<Opened 
   const isPlan = message.from === 'agent' && (plan(message.text) || deadline(message) !== undefined)
   const facts: string[] = []
   for (const fact of (Array.isArray(input.facts) ? input.facts : []).map((f) => line(f, FACT_CHARS))) {
-    if (facts.length < FACTS && fact && near.some((m) => factHolds(fact, m)) && !facts.some((f) => alike(f, fact) >= ALIKE)) facts.push(fact)
+    if (facts.length < FACTS && fact && [...near, ...since].some((m) => factHolds(fact, m)) && !facts.some((f) => alike(f, fact) >= ALIKE)) facts.push(fact)
   }
   return { ok: true, replaces, decision: { kind: input.kind as DecisionKind, agent: agent.id, message: message.n, saw: sawOf(message, agent.conversation), ...(also.length ? { also, ...(!unspeakable(question) && { alone: question }) } : {}), question, options, facts, spoken, tone: toneOf({ need: 'choice', kind: input.kind as DecisionKind, tone: line(input.tone, 20) }), topic, ...(isPlan && { isPlan: true as const }), ...(due && { due }), pick, ...yesAndNo(input, spoken, options), why: reasonOf([why], 'pick', tongueOf(spoken)), because: reasonOf([line(input.because, 400)], world.between ? 'between' : 'choice', tongueOf(spoken)) } }
 }

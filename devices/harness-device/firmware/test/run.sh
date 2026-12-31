@@ -254,8 +254,10 @@ snd=(-std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g -fsanitize="${SANIT
 pro="$here/../../../harness-pro/firmware/main"
 chief=("${snd[@]}" -include "$here/../main/chief/chief_build.h" -I "$here/../main/chief" -I "$pro" -I "$pro/board" -I "$pro/sys")
 cc "${snd[@]}" -I "$here/../main" -I "$here/../main/board" -I "$here/../main/chief" -c -o "$out/chief_sound_today.o" "$here/chief_sound_today.c"
-cc "${chief[@]}" -o "$out/test_chief_sound" "$here/test_chief_sound.c" "$here/../main/chief/chief_sound.c" "$out"/chief_sound_today.o "$out"/chief_sound/{beep_tone,speech_power}.o
+cc "${chief[@]}" -o "$out/test_chief_sound" "$here/test_chief_sound.c" "$here/../main/chief/chief_sound.c" "$here/../main/chief/small_speaker.c" "$out"/chief_sound_today.o "$out"/chief_sound/{beep_tone,speech_power}.o
 "$out/test_chief_sound"
+cc "${snd[@]}" -I "$here/../main/chief" -o "$out/test_small_speaker" "$here/test_small_speaker.c" "$here/../main/chief/small_speaker.c" -lm
+"$out/test_small_speaker"
 python3 "$here/test_audio_notify.py"
 python3 "$here/test_audio_init.py"
 python3 "$here/test_audio_stream.py"

@@ -5869,7 +5869,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       },
       send: (words) => chiefSend(words),
       wrote: (to) => chiefSharing.wrote(to),
-      wordsWritten: () => chiefSharing.wordsWritten(),
+      wordsWritten: (deskAt) => chiefSharing.wordsWritten(deskAt),
       readsApps: () => chiefSharing.readsApps(),
       model: (out) => chief.isOut('model', out),
       take: (id, forThem) => chiefSharing.take(id, forThem),

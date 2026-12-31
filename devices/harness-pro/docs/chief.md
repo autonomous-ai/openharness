@@ -78,7 +78,10 @@ that is whole: until then the door gives on none of it, and tells the talk only 
 4. Chief reads the person's own agents only: never another account's in a shared tab, and never its own three minds. What a
    guest invited with Can control typed into their agent while it held control is that agent's news, never the person's word:
    it answers no decision and nothing is learnt from it. So is what nobody can tell they typed themselves, and the decision stays
-   open. A teammate's message (`harness send`) is an agent's word.
+   open. A teammate's message (`harness send`) is an agent's word. What Harness types itself, as to go on after an account is switched, is a
+   program's, and so is the Esc of that switch.
+   An agent that was at work as Harness starts again is at work until an event ends its turn, or for 30 s: a daemon that has only started lists
+   each as at rest until it has read its conversation, and Chief told the person of work that went on as finished.
 5. Keys and tokens are taken out of every text before it is stored or sent to the model, and once more where a request leaves, whoever makes
    it. A text is shortened after that, or loses the word it was cut in: half a key is no shape that a mask knows. `cli/src/chief/keysLeave.spec.ts`
    sends every form of one down each way out, and is red for a way out that it does not name.
@@ -116,8 +119,11 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    a call, or another Chief; they want no word ("hold on"); it was for somebody else in the room. What answers them only says that it has nothing for them.
    Said straight to Chief it is dropped only where the judge is sure that it is somebody else's (`AGAINST` in `brain/talk.ts`): into its question, or as a question, an order or a request within 10 s of its last word. Except where
    something says that it is somebody else's: a voice clearly quieter than those that talk with Chief, another person's name, a sign of the room in the words, or
-   somebody else heard before in this talk by a voice not known to be as near. With no judge in time, or one that is not sure, they hear what was offered, or one short question back, once in a row.
+   somebody else heard before in this talk by a voice not known to be as near. With no judge in time, or one that is not sure, they hear one short question back, once in a row.
    So two people who talk to each other hear at most that. This loosens hearing and reading only: what an order takes before it goes is as it was.
+   While something of theirs is talked over, nothing of another agent's stands on the end of an answer (`isDone` in `brain/talk/says.ts`): what Chief came for
+   comes once an order of theirs went, or they take note of what they heard, or thank for it; and where they fall silent instead, in a talk of its own, ten minutes after
+   Chief last began one at the earliest. What is urgent, or a warning, comes behind the first answer. "And the other one?" is then of what was spoken of (`isOfAnswer` in `brain/talk/byList.ts`).
 14. What only leads up to a sentence or ends it ("um, okay so, …", "…, please", `brain/lead.ts`) is taken off once, before anything
    reads it. Right after a question "okay" is a yes, and stays. The agent, the model and the record have what was said whole.
    Which words those are stands in one place, by kind (`brain/words.ts`). "Em" is taken off as "Chief" is: "không em." is a no, and
@@ -152,8 +158,8 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    without something, and what a machine here prints, cuts or plays go at once (`prompts/lasting.md`); said with "delete" or "xoá" a part does so only in the agent's
    own draft. A start without a check, a backup or a review is none of these: that is something that protects. So does what has something protect less than before,
    a check, a sign-in, a firewall, a backup, a limit, a lock, a review, also for one night only: no list of words tells it, the talk's model is asked just that beside
-   the other question (`brain/effect.ts`, `prompts/guard.md`), and where it is not sure, is late or says nothing it is read back too. Where a word names such a thing ("delete", "đăng") the model is
-   asked whether it stays in a draft of the agent's own (`prompts/draft.md`): only where it is sure of that does it go at once. An agent that writes that it cannot see
+   the other question (`brain/effect.ts`, `prompts/guard.md`), and where it is not sure, is late or says nothing it is read back too. Where a word names such a thing ("delete", "đăng") it is read back,
+   and no model takes that back; a line or a sentence that its agent "just wrote" is a part, and none of these. An agent that writes that it cannot see
    what it asks is told of as that: "Docs can't see what it is saying yes to. Say yes anyway?" Chief reads the whole of it back, with whom it goes to,
    "Should I ask Docs to publish the guide, but without the video?", and just that goes at a plain yes (`brain/second.ts`). It is one sentence that can be followed by ear: an option that says all of it is said alone, what
    they only said again is left out, and what they told beside their yes comes as theirs ("…, and say: they only take up space?"). Where a "Go on?"
@@ -265,7 +271,8 @@ said; one more puts it to rest.
   and what is not half as loud is somebody else. The words end it too, where somebody beside them is as loud
   (`chief.heard`), and none for 4 s after one is an end, should their stream hang.
 - How long they are waited for as they stop, their words tell, and no clock. As they pause the model that holds the talk is asked whether they are through, and for as long as it
-  says no it is asked again at 1.5, 3, 5, 8 and 12 s of silence, each time told how long (`brain/pause.ts`, `through.ts`, measured by `brain/testing/throughScore.ts`). Who
+  says no it is asked again at 1.5, 3, 5, 8 and 12 s of silence, each time told how long (`brain/pause.ts`, `through.ts`, measured by `brain/testing/throughScore.ts`). It is told what Chief said last, and the question that still waits for their answer with
+  its options where Chief has gone on to something else since: "The other one." is all of it then, and had read as the half of something for 12 s. Who
   looks for a word is not cut off. Who only tells something ("The menu is too long.": each sentence whole, nothing asked, ordered or answered) has more to say: they are waited for as in the
   middle until five seconds, and then Chief takes it. Where the look at three seconds is sure of that (0.95), the one at five is not asked for, and Chief thinks about it from there on
   where it is the first behind a tap and answers no question of his (`toldAt`, `brain/talk/early.ts`): both came only behind the five seconds, 1 to 2 s more. What is whole and wants something is over 1.95 s after their last sound, and later the more they have said: 35 ms for each word beyond the
@@ -300,7 +307,7 @@ agent to agent to see what waits, is what it is there for (owner, 2026-12-29). `
 - At a pause in what they do (part 13a): not while they work, but as they send a prompt to any agent, touch a Pro or come back,
   or after a minute in which they did nothing Chief sees, which counts only while they are here (unlocked, a sign of them in the
   last ten minutes). Two minutes at most after the first that waits, and what comes up later does not move that: who gave no
-  sign for ten minutes may sit at other work. Where the computer is locked, or nothing was seen of them for an hour, it waits
+  sign for ten minutes may sit at other work. Where the computer is locked, or there was no sign of them in the last minute, it waits
   for their coming back. That they type is not known: a minute with no prompt is taken for a pause. What is urgent, leave to
   run a command, a time they said and the first words go as before, and take the rest with them. What came up
   meanwhile is in the same opening. Of several questions, a near deadline comes first. Otherwise Chief starts with
@@ -323,15 +330,16 @@ agent to agent to see what waits, is what it is there for (owner, 2026-12-29). `
 - The examples in `prompts/talk.md` hold no news: {what stands in marks} is taken from what the talk was given (`shapes.spec.ts`). An agent that
   has written nothing yet is given as that, in its line and where a search by its name finds nothing.
 - “Remind me ten minutes before the deadline” gets the clock time back straight away. When the time comes,
-  Chief asks aloud even at an idle, unlocked desk. Quiet, a lock, a live talk or a missing Pro still holds it back.
+  Chief asks aloud also where nothing was touched for a minute, as they may sit there and read. At an empty desk it waits for
+  their first touch (below). Quiet, a lock, a live talk or a missing Pro still holds it back.
   The decision keeps the time after the row returns, so Chief can say what it promised. An answer ends the reminder.
 - A plan that would break an instruction can need attention even without a question. Chief checks the person's
   recent messages to that agent, their rules and their decisions for it, including any later permission. A row
   from a plan names the subject as planned, with its time if known. The clock alone never changes it to done.
   Ordinary plans
   go on the page. A conflict comes once at the next good moment, at least fifteen minutes ahead when there is
-  time. An idle, unlocked desk can still hear it. If the computer is locked, the Pro is quiet or absent, or a
-  talk is on, Chief waits until it can speak and checks that there is still time.
+  time. Who sits at the desk and touches nothing can still hear it. If the desk is empty, the computer locked, the Pro quiet or
+  absent, or a talk is on, Chief waits until it can speak and checks that there is still time.
   For an ordinary plan Chief states the conflict once. “Docs is about to merge, and you said not to.”
   It offers to tell the agent to wait only for a plan to delete, pay, publish or write outside, give access,
   or turn off a protection or backup. The same check as for an order reads the agent’s plan. A yes to the offer
@@ -364,9 +372,9 @@ agent to agent to see what waits, is what it is there for (owner, 2026-12-29). `
 - As they come back after ten minutes away: two seconds later, with what is new and with what nobody had answered. At once it met the
   finger that had brought them back, and a Pro takes nothing that Chief begins with under one. What a Pro does not take is tried again after
   three seconds, then six, and so on up to a minute.
-- To whoever did something at any of their computers within the hour. After ten minutes without a word to an agent they were
-  "away", so whoever sat at their desk with other work was never called. What is said to an empty room is not lost. What waits
-  for a pause, though, waits for their next sign then (above).
+- A touch of a keyboard, mouse or Pro on any of their computers, or a prompt they wrote to an agent, counts for one minute.
+  The Pro can be on the Studio while they work on the MacBook. What a program wrote does not count. Chief holds what waits
+  for their next sign, and a return still means ten minutes away. A lock on the Pro's computer keeps it quiet.
 - Never while they speak, record or are in a talk, nor within 60 s of one; never quiet, asleep or with the computer locked; nor into
   an image that goes over to the Pro. As it is plugged in that goes first, and Chief begins once it is over. An image that comes
   later waits for the end of a talk.
@@ -580,7 +588,7 @@ Chief to devices:
 |---|---|
 | `{"type":"chiefList","rows":[{"id":"d142-k3f","topic":"Phone prices","agent":"button edge","engine":"claude","since":1798000000,"urgent":"by 18:00","options":["Take them","Ask for less"],"pick":"Take them"}],"mode":"advice"}` | DECISIONS as it is now, whole, the most pressing first, 49 at most. `since`: when it opened, in seconds since 1970. `options`: their own words, without a yes or no before them, 8 of 100 letters at most, so that they are [heard right](#heard-right); the Pro gets none. `pick`: the one Chief would take. `mode`: what stands. The Pro shows both. |
 | `{"type":"chiefSay","id":7,"text":"…","answers":"<voice>","about":"d142-k3f","ends":true,"more":true}` | Whole sentences, spoken from the first on. The microphone opens after it, unless it `ends` the talk. `about`: the decision it is about, whose row is lit. With `more` the clip goes on: the next `chiefSay` under the same `id` adds to it, and the last, without `more`, may have no text; its `ends` is the one that counts. A clip that is over (cut, refused, failed) takes what was still to come with it: 409. 200 taken, and one `said` line tells what came of it all; 409 no Pro, asleep or already speaking. No `answers`: Chief begins a talk, 409 while quiet, where they were not last or while one is on at another computer, or goes on in one. With it, 409 once the person said something newer. One that comes while the Pro hears a voice, theirs or the room's, waits for the end of that recording: it is said then where no word of it shows, and is over where one does. `id` from 1 to 2147483647. `quiet`, a time: they told Chief to be quiet until then, or, with one that has passed, that this is over; once the clip is said, it is so at every computer of theirs. |
-| `{"type":"chiefMakes","text":"…"}` | Chief may say that in a moment: its voice is made meanwhile, and a `chiefSay` that begins with the very same words, in Chief's own voice, plays from what is there (`cli/src/cable/chiefAhead.ts`). One text at a time: other words, spoken or to be made, stop it. Without `text` it is thrown away, as it is after 10 s, or once the talk is over. The Pro is told nothing of it. |
+| `{"type":"chiefMakes","text":"…"}` | Chief may say that in a moment: its voice is made meanwhile, and a `chiefSay` that begins with the very same words, in Chief's own voice, plays from what is there (`cli/src/cable/chiefAhead.ts`), and what comes behind them is asked for at once. It is made while the microphone still waits for more of theirs, of what code or the model will say to it (`brain/talk/early.ts`): 0.3 s, and more than a second now and then, that nobody waits for behind the shut microphone. Some of it is never said: it is thrown away where they go on, and nothing that only they may hear is made before it is known that they, and not somebody else in the room, said yes to it. One text at a time: other words, spoken or to be made, stop it. Without `text` it is thrown away, as it is after 10 s, or once the talk is over. The Pro is told nothing of it. |
 | `{"type":"chiefThrough","id":"<voice>","chance":0.04}` | How likely it is, from 0 to 1, that they were through with what that `perhaps` told: by that the microphone waits for the rest. Told again as their silence grows, and of none but the last `perhaps` does it count. Who only tells something counts as through from five seconds on. Untold, it is over after 2.55 s, on a line after 3.5 s. |
 | `{"type":"chiefEnd","renews":true,"answers":"<voice>"}` | Nothing is said to what was heard, and Chief listens on. `renews` when it was for Chief: 20 s anew. Without it, for what was only a sound, or for somebody else, what is left of them. `answers`: the `heard` it ends. A word that was made out late may be ended while the light thinks about what they said after it: then nothing is told to the Pro. Left out, it ends whatever the light thinks about. |
 | `{"type":"chiefEnd","over":true}` | Another app took the computer's microphone: the talk that is on is over on every Pro (`chief.over`), what is said in it cut, and one `over` line, `lost`, tells it. With no talk on, nothing. |
@@ -622,11 +630,12 @@ Chief to devices:
   (`sharing/controlHistory.ts`), and that computer's Listen reads it there before a word is written. What was typed while a
   guest held control, within 2 s of control changing hands, or where that can't be read or the time is unknown, is marked as
   words that answer nothing (`program`): that agent's news, never an answer, an order or something learnt.
-- **Presence** (no model, `listen/presence.ts`). They are there for ten minutes after the last thing they did: wrote to an
-  agent on any of their computers, spoke to Chief, touched a Pro, unlocked this computer; and not while it is locked. Back
-  is there again after ten minutes with none of that at any of their computers: who unlocks this one and was at another all
-  along was never away. Then Listen says what is new since they went: what opened, what ended
-  without them, and what an agent finished that they had asked it for themselves. Nothing is asked for and nothing looked at.
+- **Presence** (no model, `listen/presence.ts`). A prompt to an agent, a touch of a keyboard, mouse or Pro, or speech to Chief
+  on any of their computers counts. Unlocking this computer counts too. After ten minutes with none of that they are away.
+  On return, Listen says what opened, what ended without them and what an agent finished that they had asked it for.
+  On a Mac with Chief running, one `osascript` reads the system's time since the last keyboard or mouse touch (`listen/desk.ts`).
+  The other computers with a Pro get the time with the exchange of words (`shared/words.ts`). No key or mouse position is read.
+  Listen alone runs no keyboard watcher. On it, on Windows and Linux, or when the watcher ends, a prompt still counts.
 - **Accounts** (no model). The person's Claude Code and Codex accounts, as `harness accounts` tells of them: how much of the
   session and the week is used on each, when that resets, and which are at their limit. Read from each computer at the
   start, every 5 minutes, and once an agent stops at a limit. An account several computers are signed in to is one.
@@ -635,7 +644,8 @@ Chief to devices:
   it already, and what it needs them for: a choice, their hands (a code, a login, a tap), something it did that they forbade,
   the same thing that fails again and again by the agent's own words, a loss that is still there, or, at a second look, work that nothing will start again.
   One that names none of these brings nothing, and "they forbade it" counts only with words the person said. With it come the
-  words to say, the reasons, and the facts they would ask for next. A look under way is taken anew when somebody writes to the
+  words to say, the reasons, and the facts they would ask for next. A reason is held to the language of the question it is for, once, and a fact to every message the looks were
+  shown, those behind the one that asks too: code's own sentence stands only where no look gave a reason that can be said. A look under way is taken anew when somebody writes to the
   agent, with those words in it.
 - **How many looks.** Two that agree settle it. Three are asked at once for an agent the person wrote to in the last two hours
   or that asks on its screen, and the third is stopped once two agree; two for any other, and a third where they differ. At a
@@ -705,6 +715,10 @@ Chief to devices:
   it says is held to the messages, and no answer counts as nothing found. What is found after a decision opened takes it back,
   joined or settled, unless the person is hearing it. Of two that open in the same seconds the later one is checked against
   the earlier.
+- **Right before it opens** the newest messages are read once more (`theirs` in `brain/think.ts`): a look and its check take up to a minute, and by then they may have answered it
+  at another agent, or its agent may have taken it back. What the agent wrote since the looks read it is asked of as for one that is open (`tookBack`), with no model where its words are plain;
+  what was said elsewhere since the check began is checked the same way, a "yes, go ahead" together with the question of the agent it was said to. Where nothing was said, nothing is asked. It waits as
+  long for this as for the check, and opens then: asked once too often is better than never. **Right before it is said** what was said elsewhere since is held against it too (`elsewhere`).
 - **Two agents, one question** (`brain/too.ts` isOne, `brain/bring.ts` join). Asked once only where both agents wrote the
   very same, with one question in it, all that the looks made of it stands in that, and what was said from the person's last
   word up to it is the very same too: "Shall I put it there?" is of one thing here and of another there. No list of the words
@@ -909,7 +923,8 @@ Chief to devices:
 - **What goes is what the question said**, to a crowd too, and not what they had said around it. Whom an order is for is said once, though
   their words say it as well (`partOf` in `brain/speech.ts`). "Đừng kèm" is in "mà không kèm": what they held back is asked for once.
 - **What wants nothing sent is no order that did not go** (`leavesAsIs`). "Nothing. Let's leave it there.", "No thanks. I'll read the draft
-  before I decide." get "Noted.", and a question of an agent waits on. "Cancel it" in an offer of Chief's own goes at their yes only to the agent
+  before I decide." get "Noted.", and a question of an agent waits on. So does "No." to Chief's own "Which one did you mean?": code ends it there,
+  no model reads it, and nobody is asked to say their "No." again. A no to what was read back hears "Nothing sent.". "Cancel it" in an offer of Chief's own goes at their yes only to the agent
   that knows what "it" is: the one that waits for an answer, or that has just got something of theirs. "Yes, ask Numbers." is a yes to
   "Shall I ask Numbers?".
 - **"I settled that already"** (`brain/letgo.ts`) closes a question at once, and its agent is told that it is settled, where "we do not
@@ -971,7 +986,7 @@ Chief to devices:
   themselves, with a question mark, and nothing that has anything done. The same question goes to the same agent once in an hour: after that "I've asked it, and it has not
   answered yet." Whom to ask the model tells, or that it was asked for that very thing. Where code has a guess, that agent is named in the question or shares two words with it;
   by one word alone it is offered: "Where do swallows go in winter?" is none for the winter catalogue. So is a question about what an agent asks them, "Start it tonight?"
-  "How long does it take?": its own agent is asked, and the decision stays open. "Why not turn it off?" has something done, and is offered. Who only thinks aloud ("or was it
+  "How long does it take?": its own agent is asked, and the decision stays open. What looks right, is nicer or worth it (`asksTaste`) is theirs to weigh: it goes to nobody, and Chief talks on. "Why not turn it off?" has something done, and is offered. Who only thinks aloud ("or was it
   the other one.") hears nothing (`thinksAloud`, `brain/heard.ts`), and a plain no to what would be added goes at once (`isNotAdded`, `brain/lasting.ts`). The answer comes by itself. The "có" of "Có bản sao không?" is no yes (`asksIfAny`, `brain/heard.ts`);
   that of "Có, sao không" is one.
 - **"Is it ready?" with nobody named** (`brain/whose.ts`): whose work that is code decides, and no model picks one. It is of the agent that was just spoken
@@ -985,6 +1000,10 @@ Chief to devices:
   To a question that asks to drop something, "Ừ, bỏ đi.", "Yes, forget it." and "Drop it." are the yes and never its end (`yesToDrop`), and are read back like any other yes where it cannot be taken back. What is no answer sends nothing, and is answered as if nothing had been asked. Sure of nothing, Chief asks once, short
   ("Do it, yes?"), and does what is likeliest then. No rule of words weighs it again: on 2026-12-31 an idea got six yeses and never went, as each time another rule asked back. Before
   something is deleted, paid or published it is asked once more, in one short question, and never a third time.
+- **How long they have, and when Chief asks again, are two times** (`brain/deadline.ts`). `due` is the agent's own: Chief moves it for nobody. `until` is Chief's own reminder, and is never past `due`, whoever puts it off
+  (`decisions.close`): "Remind me at four." to what is needed by half past two gets "4 pm would be too late. Florist needs your answer by 2:30 pm. I'll remind you at 2:22 pm." A question puts nothing off: "How long do I have to decide?", "Why does it have to be
+  now?" and "Còn bao lâu để chọn?" are answered, whatever the small reader or the model takes them for (`asksOnly`); "Can we do this later?" and "How long have I got? Ask me later." do put it off. Code says how long they have and until
+  when: "About 24 minutes. Florist needs your answer by 2:30 pm.", or that the agent gave no deadline. "Who moved the deadline?" gets what is so of both times, and blames nobody. The model is told both times, each by whose it is.
 - **What goes on a yes to an idea is what they heard** (`ideaText` in `brain/initiative.ts`): the idea as Chief put it, what was said of it since, and what they said to it, word for word. The
   order that Chief had in mind stays in the record, and is not sent.
 - **Whom an order is for is the model's alone to tell** (`brain/saidWhom.ts`), as they call an agent whatever they like. Code holds the border. "It" is one agent, however many the model
@@ -999,6 +1018,12 @@ Chief to devices:
   asked, by itself, whether they left open which one they mean: with the agent that was picked, what was said last by and to it, and the names of others. Then they hear "Who should I tell
   to stop?", or of anything but a stop "Who should I tell?", once, and the order goes to the one they name. It is not asked where they mean all of them, stand on that agent's question, or answer "Which one?".
 - **An offer for one agent, and they say more of them** ("tell both", "kêu tụi nó …"): that is no yes to it but an order of its own (`isForMore` in `brain/saidWhom.ts`), and the offer is off.
+- **Nothing goes that they do not want told now** (`brain/settled.ts`). What they choose is one thing, and whether its agent is to hear it now another: "Circles, but keep that between us." chooses, "I'm
+  leaning towards circles." does not yet. The small judge is asked for one word beside what else is asked, of every answer that says more than an option or a yes, of what they say to an offer or an idea of
+  Chief's, and of every order, at the one door that all of them leave by (`give` and `tell` in `brain/deliver.ts`). `hold`: nothing goes, no question is put that a yes would send, Chief says "I won't tell
+  Shop yet.", and the question stays open. `later`, an order for another time or on a word of theirs: "Tell Shop now?", as Chief cannot keep a time. `open`: the talk goes on. No surer than that, or no word
+  in time: "Send circles to Shop?". That the thing itself is to wait ("Not yet, finish the text first.") is the answer, and goes, where the reader of answers takes it for time that they want themselves too. Of 94 made-up sentences that must not go none went, and of 99 others 97 did
+  (`testing/settledScore.ts`).
 - **Every message for an agent is read before it goes** (`brain/fits.ts`): whether it is what they want that agent to get now. The model that holds the talk is asked for one word, with the last
   eight lines of the talk and what went to whom then: it is so, says more than they did, is against it, is an order from before, or says nothing to do. It goes where that is likely enough (`LEAST`).
   What stands word for word in the order that they give now is none from before, whatever the word. Else nothing goes, and the model hears why; with no word in 2 s it is read back to them ("Three minds"). Of a word that only code can count, a number that nobody said, no model is asked: it does not go. What they
@@ -1047,7 +1072,8 @@ Chief to devices:
 - **For whom the words are** (`brain/toWhom.ts`, `isForUs` in `brain/talk.ts`). The model that holds the talk is asked of all that is heard, for one word, "chief" or "room", and how sure
   it is of it: 0.4 s. Code alone decides it of nothing but what another Chief says word for word, how loud Chief is to be (`setsLoudness`), and a stop right behind an order: an agent may be called as a thing in the kitchen is, and Chief had answered into two people's talk
   about that, three times in a row (2026-12-31). The model is told what was said last, what their agents are called, the forty that they wrote to last, what others said in the last minute, and
-  that they have just touched the Pro, unless that touch was to stop Chief. A second question goes beside a slow first one. To its odds, which count for 3 at most, are added: 3 where they say again what
+  that they have just touched the Pro, unless that touch was to stop Chief, and, where it is so, that nobody else was heard since the talk began: people ask Chief about dinner too, and nobody is there whom they could
+  ask else. Words that call Chief by its name are for Chief whatever the model says, but where another Chief stands; what they would send is asked first. A second question goes beside a slow first one. To its odds, which count for 3 at most, are added: 3 where they say again what
   had got silence; 2 for the first words after such a touch, with nobody else heard since and not from far away; how loud the voice was against how loud theirs mostly is (`loud` of
   the exchanges that surely were theirs at this desk; a number and no sound), from their first sentence on and in full from the fifth; and what else was heard within ten minutes, so that at
   home most is for Chief, and in a full office little. Under 0.5 it is the room's: no answer, and no 20 s anew. Until it has answered nothing is said, no "Let me look that up." either.
@@ -1055,6 +1081,8 @@ Chief to devices:
   A yes or an order from much farther away than theirs mostly come from is said back before it sends anything, as soon as anybody else
   was heard within those ten minutes, and in a full office so is the first of somebody whose voice is not known yet. From there the
   yes to that has to say what it is to ("Yes, open it.", "Yes, Shop."), or to come louder: two sentences in a row from the next desk were one order.
+  For the yes to what was read back since it cannot be taken back, "from farther away" begins nearer: 4 dB under how loud theirs mostly are (`FAR_FOR_GOOD`). Their own plain yes,
+  as loud as always, goes in a full room too; one from below that has to say it out, "Yes, delete it.", and anything else from there hears the same question again.
   A bare yes or no is to whoever asked last: after a question of somebody else ("Lunch?" "Yes.") it is said back first too, however
   near the voice, and one that names what it is to ("Yes, open it.") goes at once. Chief never says the room back to it. A hum may be
   anybody's: it is a yes to "Got a minute?" alone, and what else
@@ -1600,7 +1628,7 @@ one line no fence or indent is left to find it by, and a cut inside a long block
 These run on Talk's model too. `line-says` gets the one message of an agent that is said on LIVE, its first 1,500 letters and its last 2,500, masked
 and with no code, and what the person had said to it; `line-whom` a note for an agent that nobody ended, or a softer word in their pause on the light, what they had said before and what was said to them last; `through` what
 they have said since they began, and what Chief said last; `lasting` the order or answer about to go, with the question it answers; `guard` the same, with the end of the
-message it was asked in, masked, and `draft` too, where a word names what cannot be taken back; `orders` the names of the agents and what was just heard; `order-for` the name of one of them and what was just heard; `near-name`, and `near-name-english` for a sentence in English, what was just heard, as written and with the name in it that a word of it sounds like; `picks` an order, which agent Chief asked it was for and what they said to that; `claims` what they said, and one sentence that Chief wants to say to it; `quiet-over`, while Chief is quiet, how they asked for that and what they say now, 400 letters of each; `done` what they had asked an agent for, its first 1,200 letters, and the last 3,000 that it wrote last; `fits` the last eight lines of the talk with what went to whom, what they said, and the message about to go to an agent; `which` the same lines, what they said, the agent that was picked with what was said last by and to it, and the names of others; `needed` an order about to go, with all
+message it was asked in, masked; `orders` the names of the agents and what was just heard; `order-for` the name of one of them and what was just heard; `near-name`, and `near-name-english` for a sentence in English, what was just heard, as written and with the name in it that a word of it sounds like; `picks` an order, which agent Chief asked it was for and what they said to that; `claims` what they said, and one sentence that Chief wants to say to it; `quiet-over`, while Chief is quiet, how they asked for that and what they say now, 400 letters of each; `done` what they had asked an agent for, its first 1,200 letters, and the last 3,000 that it wrote last; `settled` the last eight lines of the talk and what went to whom, what they said, and the question of the agent with its options or the message about to go to it; `fits` the last eight lines of the talk with what went to whom, what they said, and the message about to go to an agent; `which` the same lines, what they said, the agent that was picked with what was said last by and to it, and the names of others; `needed` an order about to go, with all
 that they said in that breath. What is not for the agent, by that one word, is left out of the quote beneath the order; in doubt, or with no word in time, all of it stays.
 
 **Who reads their words** (`brain/helpers.ts`, held to every prompt and session by `brain/helpers.spec.ts`). On Harness's own model:
@@ -1608,7 +1636,7 @@ that they said in that breath. What is not for the agent, by that one word, is l
 `think-still`, `think-say`, `think-about`, `think-comes`, `topic`, `in-theirs`, `in-theirs-same`, `think-unlike`, `think-passing`, `think-borne` (one word each), `think-nears`,
 `think-ends`, `think-pick`, `think-why`, `think-proposes`, `ideas-check`, `report`, `asked-for`, `past-ask`, `past-which`; for the model of their
 own calls `past-who`, `past-settles`, `past-so` and `think-undo` (one word each, [decision-model.md](decision-model.md)) and `past-own`. On a model of others
-where Harness chose it: `talk` and `ideas`, as above, `whom`, `done`, `through`, `lasting`, `guard`, `draft`, `orders`, `order-for`, `near-name`, `near-name-english`, `picks`, `claims`, `fits`, `needed` and `quiet-over` (one word each), `reads`, `line-whom` (one word: whose a note of [LIVE](live-talk.md) was that nobody ended, or a softer word on the light) and `line-says`, which says an agent's message there. `own`: the model of their own calls, on our GPU servers. `hearing` and `speaking`: the
+where Harness chose it: `talk` and `ideas`, as above, `whom`, `done`, `through`, `lasting`, `guard`, `orders`, `order-for`, `near-name`, `near-name-english`, `picks`, `claims`, `fits`, `settled`, `needed` and `quiet-over` (one word each), `reads`, `line-whom` (one word: whose a note of [LIVE](live-talk.md) was that nobody ended, or a softer word on the light) and `line-says`, which says an agent's message there. `own`: the model of their own calls, on our GPU servers. `hearing` and `speaking`: the
 transcriber and the voice, through the Harness server.
 
 **What leaves the computer, where it goes, how long it is kept**
@@ -1690,7 +1718,7 @@ format, the model's name there, and its key (`shared/ownModel.ts`).
   So are the talk's own: whether an order can be taken back (`lasting`), whether they are through with what they say (`through`: that,
   and Chief's last sentence), whose a note on LIVE was that nobody ended (`line-whom`), whether
   they would think that something went by what Chief says, where nothing did (`claims`), whether a message is what they want that agent to get now
-  (`fits`: the last eight lines of the talk and what went then, as well), whether the quiet they asked for is over with what they say (`quiet-over`), whether an order for an agent is in what they just said (`orders`), or one for that agent beside the one that got its own (`order-for`), whether they call somebody in the room by name (`called`), whether they state that what they were asked is done or not needed, or take their answer back (`gone`), whether they pick the agent they name to "Which one?" (`picks`), and whether an agent has to know what they said beside its order (`needed`). What nobody can read there is read back, or not said, or not sent.
+  (`fits`: the last eight lines of the talk and what went then, as well), whether they want that agent told now (`settled`: the same), whether the quiet they asked for is over with what they say (`quiet-over`), whether an order for an agent is in what they just said (`orders`), or one for that agent beside the one that got its own (`order-for`), whether they call somebody in the room by name (`called`), whether they state that what they were asked is done or not needed, or take their answer back (`gone`), whether they pick the agent they name to "Which one?" (`picks`), and whether an agent has to know what they said beside its order (`needed`). What nobody can read there is read back, or not said, or not sent.
 - **What needs the model's odds, and theirs gives none:** whether words were for Chief (`whom`). With a model of theirs for the talk nobody is asked, and code's own rules tell. What
   their words are to a question (`reads`) it is asked too: the one word it writes counts.
 - **What stays on ours whatever is chosen:** whether what Auto would answer is a small thing (`think-undo`: the question and the message that asks it, whole).
@@ -1721,13 +1749,18 @@ has it until a release.
   code holds what is there, one word to three, against each name: how each part begins, its vowel, and how it ends. Where one is near, the talk's model sees the sentence as written and with the name in it, and says which was said
   (`near-name`, one word): "Đọc xong chưa?" is no question about Docs. English has a question of its own (`near-name-english`): there a first name that many have is somebody they know ("Ask Nina if she got it", with an agent called Linen), and in Vietnamese it is mostly an agent's. It has to be surer of one syllable than of two or three, and in Vietnamese surer than in English, where fewer words of its own sound like a name where one stands ("sharp" of Shop, "ducks" of Docs). Then that one is asked for in a word, "Docs?", or two, "Docs hay Shop?", and what they had said is kept: a
   yes, or the name they mean, has it said again with that name, and all that is asked before an order goes is asked then. A no ("No.", "No, Mia.", "Not Menu.") has what they had said go on as they said it, to what stood before
-  them then, and a word is asked about once in a talk. Nothing goes and nothing is answered by the sound alone; with no word from the model in time, nobody is asked for.
+  them then, and a word is asked about once in a talk. Nothing goes and nothing is answered by the sound alone; with no word from the model in time, none of them is asked for.
+  Where the whole of it is one order to a written name that nobody has ("Tell George to water the pots."), and none of theirs is surely meant, code asks "Who should I tell?", and no model guesses: "Garden." alone sends their own words
+  there, and a no ends it. It is not asked where an agent waits for an answer, as "Ask Mia about it." is one, nor for "Tell Mia that the soup is hot", nor twice for one name in a talk.
   Where somebody is told something by a name that sounds so much like one of theirs that code would take it for that ("Tell Gordon to", with a Garden), no model is asked: "Garden?" comes at once. An order had gone there unasked
   (2026-12-31). A name is right as it is written, by a word of it, and with its words run together or an "s" behind it. And whoever picks the agent, `tell` sends nothing to one that they named by ear alone, nor to one they said no to.
   Where what it is to do cannot be taken back, both are one question, "Should I ask Shop to take down the old banner?", and a yes to that is the read-back. A sentence that holds more than that one order has the name asked for first. Six times each on made-up sentences (`testing/nearScore.ts`): in English 58 of 67 names were asked for, none of nine first names that sound like an agent's, and no word of its own; in Vietnamese 59 of 70 names, and of the ordinary words one in six hundred times. 0.6 s in the
   middle, and only for a sentence with such a word. A rarer name of a person that sounds like an agent's is asked for too, and so is mostly a thing they mean to have ("Have cartons by the door"), which few say to Chief.
   Where the model asks by itself whether that one is meant ("Nobody here is called Gordon, do you mean Garden?"), in whatever words, what they had said is kept with that question as well, and their yes takes it along: they had a second
   question to the same order (2026-12-31). A yes to "Garden or Shop?" says neither: what would go is said back first.
+- **The stream is open before the microphone is** (`cli/src/cable/voiceAhead.ts`): one is opened as the Pro has all that Chief says, as they are listened to on with nothing said, and as a Pro is plugged in. One that nobody speaks into is let go after 13 s, or as the talk ends.
+  A connection that is not open within a second hangs, as it takes half of one: another is tried beside it, and in its place a new one each two seconds, for six in all; the first to open gets all of the sound so far, and the others are closed. Where they are through and none is open,
+  the clip goes as a whole at once (`voiceStream.ts`; it had waited, and Chief spoke after 6.5 s instead of 2.7, 2026-12-31). The log's line has `tries=` where there was more than one.
 - **On the stream** (`/api/voice-stream-ws`): with words to name the computer opens it with `terms=1`, and any other stream is as it
   was. Then `{"type":"terms","terms":["Phone prices","desk plants"]}`, once, before any sound, and only when the server's `ready` says
   `"terms":true`: one from before them ends the stream on a frame it does not know.
@@ -1836,7 +1869,7 @@ that wrote the line, 0 where it had not read it; `saw` is the same message for e
 `order` is there only on an idea of Chief's own (`kind` `idea`): what `agent` is asked to do on a yes.
 
 `how` is `said` (to Chief), `typed` (to the agent), `later` or `moved_on`. One put off comes back at `until`, two hours on
-unless they said when. `also` names the other agents that wait on the same answer, `[{"agent":"<id>","message":88}]`: the
+unless they said when, and always before `due`. `also` names the other agents that wait on the same answer, `[{"agent":"<id>","message":88}]`: the
 person is asked once, and the answer goes to each. `screen` is the question open on the agent's screen it is about, and
 once that is gone the decision is too. `yes` and `no`: the option a bare yes or no to `spoken` takes, left out when that names
 two ways. `still`: nothing said until then answers it. `brought`: which text of the looks opened it, or `think` where none did.

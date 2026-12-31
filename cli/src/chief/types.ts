@@ -104,6 +104,8 @@ export interface Presence {
   since: string
   /** When they last did any of that, ISO; empty for never. */
   lastWord: string
+  /** The last touch or prompt on any of their computers, ISO, where a keyboard or mouse is watched. */
+  deskAt?: string
   /** They came back, after ten minutes away or more: when they had gone, ISO, as they last did something at any computer of
    *  theirs or locked this one. */
   wentAt?: string
@@ -168,6 +170,8 @@ export interface Reader {
   presence(): Presence
   /** Told as they go and as they come, with `wentAt` where they were away. */
   followPresence(changed: (presence: Presence) => void): () => void
+  /** Told as something at the desk is touched after a minute without. */
+  followDesk?(touched: () => void): () => void
   /** Each line of the devices' stream, for what it says of the person (main.ts). */
   line(line: ChiefLine): void
   close(): Promise<void>
@@ -178,7 +182,7 @@ export type Log = (line: string) => void
 /** listen/reader.ts: `openReader`. [folder] is Chief's own for this account, and [past] the devices', which read it on each computer. [forgotten]: when the
  *  person last had everything forgotten. [wrote]: words of this computer's agents were written, for their other computers. [isAlone]: this
  *  computer's agents alone are read, as nobody here would hear of another's. Resolves once this computer's agents are read. */
-export type OpenReader = (options: { folder: string; log: Log; past?: Reader['past']; forgotten: () => string | undefined; wrote: () => void; readsApps?: () => void; isAlone?: true }) => Promise<Reader>
+export type OpenReader = (options: { folder: string; log: Log; past?: Reader['past']; forgotten: () => string | undefined; wrote: (deskAt?: number) => void; readsApps?: () => void; isAlone?: true }) => Promise<Reader>
 
 /** A line of the devices' stream `chief`. */
 export type ChiefLine =
@@ -248,6 +252,8 @@ export type ChiefLine =
   | { shared: true }
   /** Words of the agents on that computer were written here (listen/others.ts). [tookBack]: the numbers of lines that are not the person's after all. */
   | { words: string; tookBack?: number[]; agents?: string[] }
+  /** A peer's keyboard or mouse was touched, by this computer's clock in milliseconds. */
+  | { deskAt: number }
   /** This decision is being answered on another computer. */
   | { taken: string }
   /** A talk is on at another computer, or no more: for as long, looks give way here too. */

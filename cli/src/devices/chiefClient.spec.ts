@@ -244,6 +244,16 @@ describe('what Chief sends', () => {
     expect(told).toEqual([{ type: 'chiefReadsApps' }])
   })
 
+  it('hands on the time of a desk touch separately from a burst of words', () => {
+    const { client, told, lines, opens } = byHand()
+    const deskAt = Date.now()
+    client.openChief((line) => lines.push(line))
+    client.wroteWords(deskAt)
+    expect(told).toEqual([{ type: 'chiefWords', deskAt }])
+    opens[0]!.say({ deskAt }, { deskAt: 'invalid' }, { deskAt: -1 })
+    expect(lines).toEqual([{ deskAt }])
+  })
+
   it('says that words were written once for all of a burst, and again for the next', async () => {
     vi.useFakeTimers()
     const { client, told } = byHand()

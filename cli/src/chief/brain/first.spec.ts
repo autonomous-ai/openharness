@@ -795,6 +795,28 @@ describe('how fast it is, whose voice it has, and what is new on the Pro', () =>
     expect(await say(words)).toBe(said)
     expect([asked, devices.sends]).toEqual([[], []])
   })
+  it('but not of what is answered otherwise with a question before them', async () => {
+    await puts('The poster is done. Hang it up?')
+    const from = devices.made.length
+    talk.line({ perhaps: { id: 'p', text: 'Test.' } }); await pass(50)
+    expect(devices.made.slice(from)).not.toContain('Loud and clear.')
+  })
+  it('its voice is thrown away where they go on, and none is made while it is quiet', async () => {
+    talk.line({ touch: 'talk' }); await pass(50)
+    talk.line({ perhaps: { id: 'p', text: all[0]![0] } }); await pass(50)
+    talk.line({ perhaps: { id: 'q', text: `${all[0]![0]} I mean the big blue lamp in the hall` } }); await pass(50)
+    expect(devices.made.slice(devices.made.indexOf(all[0]![1]) + 1)).toContain('')
+    talk.line({ pro: true, quiet: true }); await pass(50)
+    const from = devices.made.length
+    talk.line({ perhaps: { id: 'r', text: all[0]![0] } }); await pass(50)
+    expect(devices.made.slice(from).filter(Boolean)).toEqual([])
+  })
+  it('its voice is made as they pause, and nothing is heard of it', async () => {
+    talk.line({ touch: 'talk' }); await pass(50)
+    talk.line({ perhaps: { id: 'p', text: all[0]![0] } }); await pass(50)
+    expect([devices.made.at(-1), devices.pieces]).toEqual([all[0]![1], []])
+    expect(await say(all[0]![0])).toBe(all[0]![1])
+  })
   it.each(all)('"%s", with a question before them: it is answered, and a yes to that answers nothing', async (words, said) => {
     const d = await puts('The poster is done. Hang it up?')
     expect(await say(words)).toBe(said)

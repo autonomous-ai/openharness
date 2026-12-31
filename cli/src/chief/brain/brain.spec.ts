@@ -284,7 +284,7 @@ describe('the small questions of a talk', () => {
     const asked: Array<{ url: string; model: string; what: string }> = []
     vi.stubGlobal('fetch', async (url: string, { body }: { body: string }) => {
       const { model: name, messages } = JSON.parse(body) as { model: string; messages: Array<{ content: string }> }, text = messages.at(-1)!.content
-      asked.push({ url: String(url), model: name, what: text.includes('Heard now: ') ? 'whom' : text.includes('own, later, over, else') ? 'reads' : 'else' })
+      asked.push({ url: String(url), model: name, what: text.includes('Heard now: ') ? 'whom' : text.includes('own, later, over, else') ? 'reads' : /to be told that now\?$/.test(text) ? 'settled' : 'else' })
       return new Response(JSON.stringify({ choices: [{ logprobs: { content: [{ top_logprobs: [{ token: 'chief', logprob: -0.01 }] }] } }] }))
     })
     brain = await openBrain({ book: new Book(at), reader, devices, model: { ...model, minds: { word: { baseUrl: 'http://127.0.0.1:2', model: 'words' } } }, log: () => {} })
@@ -294,7 +294,7 @@ describe('the small questions of a talk', () => {
     brain.line({ touch: 'next', decision: 'd1-bbb' })
     await pass(500)
     for (const [i, text] of ['the painters would want to see it first', 'that will be a cold one then', 'maybe it was the other door after all'].entries()) { brain.line({ heard: { id: `v${i}`, text } }); await pass(3_000) }
-    expect(new Set(asked.map(({ what }) => what))).toEqual(new Set(['whom', 'reads']))
+    expect(new Set(asked.map(({ what }) => what))).toEqual(new Set(['whom', 'reads', 'settled']))
     expect(asked.filter(({ url, model: name }) => !url.startsWith('http://127.0.0.1:2/') || name !== 'words')).toEqual([])
   })
   // For a minute or two nobody answered them, and orders were not sent (2026-12-31).

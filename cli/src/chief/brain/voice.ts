@@ -94,7 +94,7 @@ export function openVoice({ devices, trace, feelings }: { devices: Devices; trac
       const { clip } = one, its = one
       const give = async (): Promise<boolean> => {
         // They are two requests: a clip that came first would have its voice made twice.
-        if (ahead?.text === felt.text) await ahead.isAsked
+        if (ahead?.text && `${felt.text} `.startsWith(`${ahead.text} `)) await ahead.isAsked
         if (clip.isOver) return false
         const took = await devices.say({ id: clip.id, text: felt.text, ...(its.answers !== undefined && { answers: its.answers }), ...(decision && { about: decision }), ...(ends && { ends }), ...(more && { more }), ...(quiet !== undefined && { quiet }) })
         if (took) return true

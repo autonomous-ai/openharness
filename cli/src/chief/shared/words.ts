@@ -37,6 +37,7 @@ import { errorKind } from '../../lib/log.js'
 import { atomicWriteFile, atomicWriteFileAsync, jsonObject, probeState, requireState } from '../../lib/secureState.js'
 import { MESSAGE_MAX } from '../listen/history.js'
 import { isFileName, Kept, KEPT_BYTES, KEPT_DAYS, shared, type KeptLine, type Mark, type Newest } from '../listen/kept.js'
+import { AT_DESK_MS } from '../listen/presence.js'
 import { redact } from '../listen/redact.js'
 import { BACK_MOST } from '../listen/theirs.js'
 import type { ChiefAgent, ChiefMessage, ChiefState } from '../types.js'
@@ -189,6 +190,8 @@ interface Said {
   t: string
   /** When a Pro was last at each computer (proTime.ts). */
   pro: ProNews
+  /** The last keyboard or mouse touch here, in milliseconds by the same clock as [t]. */
+  deskAt?: number
   /** What was said until then is forgotten: the person's last word on it that this side knows of (book.ts `Forgot`). */
   forgotten?: string
   /** The last agent deleted at the other that this side was told of. */
@@ -207,11 +210,12 @@ interface Said {
 
 /** Null for what this version does not know. */
 function saidIn(value: unknown): Said | null {
-  const { v, t, pro, forgotten, told, have, words, states, purges, pack } = object(value), at = timeIn(t), until = timeIn(forgotten)
+  const { v, t, pro, forgotten, told, have, words, states, purges, pack, deskAt } = object(value), at = timeIn(t), until = timeIn(forgotten)
   if (v !== 1 || at === null) return null
   const has = object(have), { run, from, to, newest } = object(words), { on, rev, from: since, more } = object(states)
   return {
     v, t: at, pro: object(pro) as ProNews, ...(until !== null && { forgotten: until }), told: isCount(told) ? told : 0,
+    ...(isCount(deskAt) && deskAt > 0 && deskAt <= Date.parse(at) && { deskAt }),
     ...(isCount(has.n) && { have: { ...(isRun(has.run) && { run: has.run }), n: has.n, ...(isStamp(has.on) && isCount(has.rev) && { on: has.on, rev: has.rev }) } }),
     ...(isRun(run) && isCount(from) && isCount(to) && isCount(newest) && from < to && newest <= NUMBER_MOST && { words: { run, from, to, newest } }),
     ...(isStamp(on) && isCount(rev) && { states: { on, rev, ...(isCount(since) && { from: since }), ...(more === true && { more }) } }),
@@ -241,6 +245,7 @@ interface Had {
 interface Store {
   folder: string
   self: string
+  deskAt?: number
   kept: Kept
   had: Map<string, Had>
   purged: Purge[]
@@ -288,6 +293,8 @@ interface Page extends Pick<Said, 'words' | 'states' | 'purges' | 'pack'> { base
 
 interface Peer {
   id: string
+  /** By the peer's clock, so a second copy of the same touch cannot make it recent again. */
+  deskAt?: number
   /** It has answered or asked since this process started. */
   isHeard: boolean
   /** The last agent deleted here that it was told of; nothing before it was heard. */
@@ -346,6 +353,7 @@ export interface WordsDeps {
   /** Another computer's words came in, or all that is new of how its agents stand. [tookBack]: the numbers of lines that were
    *  here as the person's and are not. */
   changed(machine: string, tookBack?: number[], agents?: string[]): void
+  desk?(at: number): void
   /** A Pro is at one of the computers within 7 days, or no longer is: Chief listens here, or ends. */
   turned(isOn: boolean, alone: boolean): void
   apps?(isOn: boolean): void
@@ -415,8 +423,16 @@ export class Words {
     if (!this.isStopped && this.pro.readsApps()) this.exchangeAll(true)
   }
 
-  /** Listen wrote `words` of this computer's agents, or one of these stands otherwise. Words of the same moment go with a state. */
-  wrote(what: 'words' | 'states'): void {
+  /** A touch needs no page of words. Otherwise, words of the same moment go with a state. */
+  wrote(what: 'words' | 'states', deskAt?: number): void {
+    if (deskAt !== undefined) {
+      const store = this.open, now = this.now(), ago = now - deskAt
+      if (this.isStopped || !store || store.folder !== this.deps.folder() || ago < 0 || ago >= AT_DESK_MS) return
+      if (store.deskAt !== undefined && deskAt <= store.deskAt && store.deskAt <= now) return
+      store.deskAt = deskAt
+      this.exchangeAll(true, ({ id }) => this.pro.isAt(id))
+      return
+    }
     if (what === 'states') this.give()
     else if (this.pro.isOn() && !this.isStopped) this.soon ??= setTimeout(() => { this.soon = undefined; this.give() }, GATHER_MS)
   }
@@ -888,8 +904,10 @@ export class Words {
 
   private say(peer: Peer, store: Store, page: Page | null): Said {
     const { run, n, purged } = store.had.get(peer.id) ?? { n: 0, purged: 0 }, { base: _, ...given } = page ?? { base: '' }
+    const now = this.now(), { deskAt } = store
     return {
-      v: 1, t: iso(this.now()), pro: this.pro.said(), ...(store.carried && { forgotten: store.carried.mark }), told: purged,
+      v: 1, t: iso(now), pro: this.pro.said(), ...(store.carried && { forgotten: store.carried.mark }), told: purged,
+      ...(deskAt !== undefined && deskAt <= now && now - deskAt < AT_DESK_MS && this.pro.isAt(peer.id) && { deskAt }),
       ...(this.wants() && { have: { ...(run !== undefined && { run }), n, ...(peer.on !== undefined && { on: peer.on, rev: peer.rev }) } }), ...given,
     }
   }
@@ -903,6 +921,11 @@ export class Words {
       peer.isHeard = true
       peer.isOld = false
       if (this.pro.hear(said.pro, said.t)) this.exchangeAll(true, (other) => other !== peer)
+      if (said.deskAt !== undefined && said.deskAt > (peer.deskAt ?? 0) && this.wants()) {
+        peer.deskAt = said.deskAt
+        const ago = Date.parse(said.t) - said.deskAt
+        if (ago < AT_DESK_MS) this.deps.desk?.(this.now() - ago)
+      }
       peer.told = said.told
       peer.has = said.have
       if (peer.left && said.have?.run === peer.left.run && said.have.n > peer.left.from) {

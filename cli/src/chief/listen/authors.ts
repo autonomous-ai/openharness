@@ -30,7 +30,7 @@ const AGENT = [
   /\n\nMy answer to "[^]{1,2000}", given for me by Chief\.\s*$/,
 ]
 /** A program's: an engine's notices and hooks, what Harness types for a button the person pressed (Change agent, the dial's
- *  Clarify and its two questions, an account that stays), and what it tells an agent itself (of its browser, of the
+ *  Clarify and its two questions, an account that is switched or stays), and what it tells an agent itself (of its browser, of the
  *  orchestrator's other agents). */
 const PROGRAM = [
   /^<(?:task-notification|system-reminder|hook_prompt|codex_delegation|subagent_notification|environment_context|user_instructions|artifact-content-authored-by-others)\b/,
@@ -39,6 +39,10 @@ const PROGRAM = [
   /^Context handoff: you are taking over this project from /,
   /^Your dial notice below did not give me enough to decide\. /,
   /^Still on [^\n]{1,200}: [^\n]{1,200}\. Go on\.$/,
+  // An account that was switched (accounts/switcher.ts): go on, and what became of its commands.
+  /^Continue where you left off\. Use the same models as before, subagents too\.(?: |$)/,
+  /^The switch stopped your background commands: /,
+  /^Your background commands may have stopped with the switch; /,
   /^Status update: list this tab's open tasks, /,
   /^What needs me right now\? List only what waits on me /,
   /^Your browser is ready: run `/,

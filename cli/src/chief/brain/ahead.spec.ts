@@ -197,6 +197,29 @@ it('asks ahead of four orders in one breath, and of no more', async () => {
   expect([await going, asked.length, went().length]).toEqual([true, 4, 1])
 })
 
+it('what another agent is to delete makes nothing of this order', async () => {
+  const both = 'Tell Site to use euros, and tell Docs to delete the old photos.', named: Array<boolean | undefined> = []
+  lasts = async (going) => { named.push(going.isNamed); return going.isNamed === true }
+  paused(both, [EUROS])(true)
+  expect([await call(EUROS), named, went().length]).toEqual([true, [undefined], 1])
+})
+
+it('nor what another agent is to turn off, with no word of a grave kind in it', async () => {
+  const both = 'Tell Docs to turn off the nightly backup and tell Site to use euros.', chosen: string[] = []
+  lasts = async (going) => { chosen.push(going.chosen); return /turn off/.test(going.chosen) }
+  paused(both, [EUROS])(true)
+  expect([await call(EUROS), went().length]).toEqual([true, 1])
+  expect(chosen.join()).not.toMatch(/backup/)
+})
+
+it('knows what they named where the order says it in other words', async () => {
+  let isNamed: boolean | undefined
+  lasts = async (going) => { isNamed = going.isNamed; return isNamed === true }
+  const OUT = order('Site', 'Take the drafts out at six.', 'Tell Site to delete the drafts at six.')
+  paused(OUT.words, [OUT])(true)
+  expect([await call(OUT), isNamed, went()]).toEqual([false, true, []])
+})
+
 it('asks ahead of an order with a grave word too, once, and goes or is read back by that', async () => {
   const named: Array<boolean | undefined> = []
   for (const [what, isGrave] of [['the sentence you just put in your draft', false], ['all the old photos', true]] as const) {
@@ -209,7 +232,7 @@ it('asks ahead of an order with a grave word too, once, and goes or is read back
     expect(await going).toBe(!isGrave)
     expect(asked).toHaveLength(1)
   }
-  expect(named).toEqual([true, true])
+  expect(named).toEqual([undefined, true])
   expect(went()).toHaveLength(1)
   expect(readBack).toEqual(['Delete all the old photos.'])
 })

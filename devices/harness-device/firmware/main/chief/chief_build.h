@@ -30,6 +30,7 @@
 
 // ---- sound ---------------------------------------------------------------------------------------------------
 #define AUDIO_LENT 1          // the speaker and the microphone are today's driver's (chief_codecs.h)
+#define SPEECH_MOST 90        // 1.5 dB under the codec's full scale, 15 dB over the Pro's (chief_sound.c)
 
 // ---- names ---------------------------------------------------------------------------------------------------
 // The two firmwares grew from one, and these are in both. The Chief copy's have a prefix. test_chief_names.py holds the list to what is so.

@@ -50,7 +50,8 @@ beforeEach(async () => {
   })
 })
 afterEach(async () => { vi.useRealTimers(); await talk.close(); decisions.stop() })
-const beta = (agent = 'site'): Decision => decisions.add({
+const beta = (agent = 'site', topic?: string): Decision => decisions.add({
+  ...(topic !== undefined && { topic }),
   kind: 'design', agent, message: 1, question: 'Open the beta tonight?', options: ['Yes, open it', 'Keep it closed'], facts: ['All 31 checks pass.'], spoken: 'The beta is ready. Open it tonight?', pick: 1, why: 'x', yes: 0, no: 1,
 })
 
@@ -66,6 +67,20 @@ it('what they had said is read once, with what was said before it, and told for 
   asked[0]!.is(0.04)
   await settle()
   expect(devices.read).toEqual([['v1', 0.04]])
+})
+
+it.each([undefined, 'Summer beta'])('and what waits for their answer, once Chief has said something else than that question (its topic: %s)', async (topic) => {
+  const d = beta(reader.add('Shop').id, topic)
+  talk.line({ touch: 'next', decision: d.id })
+  await devices.says()
+  talk.line({ perhaps: { id: 'v1', text: 'The first one.' } })
+  expect(asked.at(-1)!.talk.open).toBeUndefined()
+  reply = 'It has all of its checks.'
+  const from = devices.clips.length
+  talk.line({ heard: { id: 'v2', text: 'Why is it ready?' } })
+  await devices.until(() => devices.clips.length > from)
+  talk.line({ perhaps: { id: 'v3', text: 'The other one.' } })
+  expect(asked.at(-1)!.talk.open).toEqual({ question: d.spoken, options: d.options })
 })
 
 it('the talk so far goes with it, the words that were answered and what answered them', async () => {

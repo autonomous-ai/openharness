@@ -839,9 +839,15 @@ describe('Chief begins a talk', () => {
     expect(said.filter(({ ids }) => ids.length === 1).length).toBe(2)
   })
 
-  it('to somebody who did something at a computer of theirs within the hour, whatever else they do since', () => {
+  it('uses the same minute for the last prompt where nobody can tell when a keyboard was touched', () => {
     const at = Date.now(), ago = (ms: number) => ({ there: false, lastWord: new Date(at - ms).toISOString() })
-    expect([ago(11 * MINUTE), ago(59 * MINUTE), ago(61 * MINUTE), { there: false, lastWord: '' }, { there: true, lastWord: '' }].map((one) => isNear(one, at))).toEqual([true, true, false, false, true])
+    expect([ago(59_000), ago(MINUTE), ago(11 * MINUTE), { there: false, lastWord: '' }].map((one) => isNear(one, at))).toEqual([true, false, false, false])
+    expect(isNear({ ...ago(2 * MINUTE), there: true }, at)).toBe(false)
+  })
+
+  it('to somebody at the desk alone, where that is known: its keyboard, its mouse or a Pro was touched in the last minute', () => {
+    const now = Date.now(), touched = (ms: number, there: boolean) => ({ there, lastWord: new Date(now - ms).toISOString(), deskAt: new Date(now - ms).toISOString() })
+    expect([touched(59_000, true), touched(59_000, false), touched(MINUTE, true)].map((one) => isNear(one, now))).toEqual([true, true, false])
   })
 })
 

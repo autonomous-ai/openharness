@@ -7,6 +7,7 @@ import type { Modes } from '../../decide/mode.js'
 import type { ChiefMessage, Decision, Devices, Log, NewSince, Reader, Trace } from '../../types.js'
 import type { Brief, Exchange, Stands } from '../brief.js'
 import type { Theirs } from '../toldChief.js'
+import type { Second } from '../second.js'
 import type { Decisions } from '../decisions.js'
 import { isRefusedOut, LOOKS, looksNoMore, type Again, type Delivery, type Turn } from '../deliver.js'
 import type { Feelings } from '../feeling.js'
@@ -128,6 +129,8 @@ export interface Answering extends Turn {
   refused?: Stands['offer']
   /** They are being asked what a second reader was not sure of. */
   asking?: Promise<void>
+  /** What waits of all that the model ordered in one message: the first is asked about. */
+  seconds?: { of: Turn['calls']; all: Array<Pick<Second, 'agents' | 'words'>> }
   /** These words are for Chief, as far as code can tell: an answer, an order, or about what it follows. */
   isOurs: boolean
   /** The words themselves make sure of that: they name Chief, an agent or what waits, or answer what was just asked. Else the model is asked. */
@@ -189,6 +192,8 @@ export interface Answering extends Turn {
   odds?: Promise<number | undefined>
   /** What the model was asked for it before all else was known. */
   early?: AskedEarly
+  /** What code will most likely say to it: its voice is made since their pause, and none of the model's in its place. */
+  likely?: string
   /** The language of the talk before it. */
   tongueWas?: Tongue
   /** The first they say after a tap: for Chief, whatever they are about. */

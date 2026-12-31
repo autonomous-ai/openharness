@@ -25,10 +25,16 @@ beforeEach(async () => {
 afterEach(async () => { await talk.close(); decisions.stop() })
 
 /** Chief's last word is out, and so long after it they have said this. */
-const say = async (text: string, after = 2_000, isOut = true): Promise<string> => {
+const say = async (text: string, after = 2_000, isOut = true, isPaused = false): Promise<string> => {
   const from = devices.clips.length, ends = devices.ends, last = devices.clips.at(-1)
   if (isOut && last) talk.line({ said: { id: last.id!, ok: true } })
   clock += after
+  if (isPaused) {
+    const from = devices.readies.length
+    talk.line({ perhaps: { id: `t${voices + 1}`, text, loud: -20 } })
+    await devices.until(() => devices.readies.length > from)
+    for (let n = 0; n < 20; n++) await new Promise((done) => setImmediate(done))
+  }
   talk.line({ heard: { id: `t${++voices}`, text, loud: -20 } })
   await devices.until(() => devices.clips.length > from || devices.ends > ends)
   while (talk.turn()) await new Promise((done) => setImmediate(done))

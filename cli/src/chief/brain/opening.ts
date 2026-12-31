@@ -10,6 +10,7 @@
  */
 import { beforeNo, doubts, hadEnough, isHum, isNo, isQuestion, isYes, letsItBe, ordersIt, plain, saysNot, type Tongue } from './heard.js'
 import { COUNTS, SAID } from './speech.js'
+import { AT_DESK_MS } from '../listen/presence.js'
 import { timeIn } from './when.js'
 import { stamp } from './page.js'
 import { inWords, isMany, type Waits, topicIn } from './picking.js'
@@ -43,9 +44,6 @@ const MIC_AGAIN_MS = 60_000
 /** The computer is unlocked, or the Pro awake, a moment before it is known that they came back, and from what. And who comes back with a touch
  *  has the finger still on the Pro, which takes nothing then. */
 export const BACK_MS = 2_000
-/** Who did something at one of their computers within this may hear Chief. After ten minutes they were "away", and whoever sat at
- *  their desk with other work was never called (2026-12-29). Said to an empty room it is lost for nothing: it comes again. */
-const NEAR_MS = 60 * 60_000
 /** A minute in which they did nothing Chief can see is a pause, where they are here (part 13a). That they type is not known. */
 export const PAUSE_MS = 60_000
 /** Longer than this after the first that waits Chief waits for no pause, whatever came up after it. */
@@ -66,6 +64,8 @@ export interface Around {
   locked: boolean
   /** They may hear it, as far as anyone can tell (isNear). */
   there: boolean
+  /** Nothing at the desk was touched for ten minutes: it is empty. */
+  isGone?: boolean
   /** Here now: this computer is unlocked and they did something in the last ten minutes (Presence.there). */
   isHere: boolean
   /** When they last did something Chief sees: a prompt to an agent, a touch of a Pro, a word to Chief, an unlock. 0 for never. */
@@ -94,7 +94,10 @@ export interface Raised {
 /** What was begun before, on any of their computers. */
 export interface Begun { raised: ReadonlyMap<string, Raised>; /** When Chief last began, and how often it has. */ at: number; times: number; /** They want none before this. */ until: number; /** Nor before this, which their wish for quiet set: over as it is opened again. */ hush: number; /** When they tapped the last talk shut, 0 where it ended otherwise. */ shutAt: number }
 
-export const isNear = ({ there, lastWord }: Pick<Presence, 'there' | 'lastWord'>, now: number): boolean => there || now - Date.parse(lastWord) < NEAR_MS
+export const isNear = ({ there, lastWord, deskAt }: Pick<Presence, 'there' | 'lastWord' | 'deskAt'>, now: number): boolean => {
+  const at = deskAt ?? lastWord
+  return at ? now - Date.parse(at) < AT_DESK_MS : there
+}
 /** How long what Chief has begun with so often is let be. */
 export const restMs = (times: number): number => Math.min(MOST_MS, BUSY_MS * 2 ** Math.max(0, times - 1))
 
@@ -218,12 +221,12 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
     return was ? was.due : came.get(id)! + GATHER_MS
   }
   const hold = (ids: string[]): Hold | undefined => {
-    const { pro, quiet, locked, there, isHere, isTalking, onLive, endedAt, notYet } = around(), before = begun(), at = now()
+    const { pro, quiet, locked, there, isGone, isTalking, onLive, endedAt, notYet } = around(), before = begun(), at = now()
     if (!pro) return { why: 'no Pro is there' }
     if (quiet) return { why: 'the Pro is set quiet' }
     if (locked) return { why: 'the computer is locked' }
-    // A warning has its own clock. An idle, unlocked desk can still hear it, as it can a reminder.
-    if (!there && !ids.some((id) => promised(id) || isWarning(id))) return { why: 'they are away' }
+    // A warning has its own clock. Who sits there and touches nothing can still hear it, as they can a reminder; at an empty desk it waits for them as well.
+    if (!there && (isGone || !ids.some((id) => promised(id) || isWarning(id)))) return { why: 'they are away' }
     if (isTalking) return { why: 'they are talking' }
     if (onLive) return { why: 'they are at LIVE', until: at + BACK_MS }
     if (notYet !== undefined) return { why: 'they have never spoken with Chief: it says who it is first, and what it found once it has read their agents', until: notYet }
