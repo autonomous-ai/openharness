@@ -540,7 +540,7 @@ export function openSays(talk: Talking): Says {
     if (turn.clip && !(turn.isGot && turn.underway && turn.clip.text === turn.held)) return
     if (turn.isWriting && !turn.underway && !isLast) return void turn.release.push(clearing(setTimeout(() => hold(turn, true), WRITING_MS)))
     turn.isGot = undefined
-    if (turn.underway) return early(turn, SAID.underway[talk.tongue], 'it is on its way to the agent: they are told that')
+    if (turn.underway && !turn.judged?.size) return early(turn, SAID.underway[talk.tongue], 'it is on its way to the agent: they are told that')
     const ways = MOMENTS[talk.tongue][turn.acting || turn.maybe ? 'told' : 'asked']
     early(turn, ways[talk.moments++ % ways.length]!, 'nothing to say yet: they hear that it takes a moment, and the answer comes in the same clip')
   }
@@ -586,7 +586,7 @@ export function openSays(talk: Talking): Says {
     at(talk.limits.known, async () => { if (turn.hush !== undefined && !turn.underway) { await finish(turn, ''); turn.abort.abort() } })
     at(talk.limits.looks, () => { turn.isLate = true })
     at(talk.limits.known, async () => {
-      if (turn.acting || turn.maybe || turn.words || turn.underway || turn.sent.length) return
+      if (turn.acting || turn.maybe || turn.words || turn.underway || turn.judged?.size || turn.sent.length) return
       const own = talk.wasAtIt(turn) && !turn.hasFound ? undefined : await talk.known(turn)
       // A question it looked for all that time, and found nothing: that is the answer. So is what code knows of whom they ask about.
       if (own === undefined && (!talk.wasAtIt(turn) || turn.hasFound)) return
@@ -595,7 +595,12 @@ export function openSays(talk: Talking): Says {
       await finish(turn, said.text, { offer: said.offer })
       turn.over.abort()
     })
-    at(talk.limits.answer, () => (turn.underway ? outlast(turn) : turn.over.abort()))
+    at(talk.limits.answer, async () => {
+      // It goes, or is asked back, a moment later: they had heard that it did not go, or that it was on its way.
+      if (turn.judged?.size) await Promise.race([Promise.all(turn.judged), new Promise<void>((done) => turn.release.push(clearing(setTimeout(done, talk.limits.judged))))])
+      if (turn.spoken || turn.signal.aborted) return
+      await (turn.underway && !turn.judged?.size ? outlast(turn) : turn.over.abort())
+    })
   }
 
   /** What is before them, or what they went on from just now. */

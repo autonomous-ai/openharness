@@ -456,6 +456,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       turn.code.push('no answer came, and they may not have spoken to Chief: nothing is said')
       return await talk.listenOn()
     }
+    // What is still being judged does not go behind what they hear now.
+    turn.over.abort()
     // It looked all that time and found nothing: that is the answer. An order that was not carried out is told as that.
     // That it is their own model is said once; after it, as any model that does not answer.
     const isTheirsDown = talk.isTheirs === true && !talk.toldTheirs

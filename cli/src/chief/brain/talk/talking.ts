@@ -53,10 +53,12 @@ export interface Limits {
   looks: number
   /** The answer is over. An order that is still on its way then is told of once it is there. */
   answer: number
+  /** What is being judged then is waited for that long, whether it goes or not. */
+  judged: number
   /** A few words of the model's that code has its own for. */
   quick: number
 }
-export const LIMITS: Limits = { word: 4_000, known: 10_000, looks: 8_000, answer: 25_000, quick: 2_500 }
+export const LIMITS: Limits = { word: 4_000, known: 10_000, looks: 8_000, answer: 25_000, judged: 5_000, quick: 2_500 }
 /** What every ask of the model ends in: nothing else of what it writes is spoken. */
 export const inSay = (tongue: Tongue): string => `in ${tongue === 'vi' ? 'Vietnamese' : 'English'}, as <say>[feeling] …</say>.`
 /** What it writes begins with what they hear, or with a tool. Its thoughts are stopped, and it is told [what] to write instead. */
