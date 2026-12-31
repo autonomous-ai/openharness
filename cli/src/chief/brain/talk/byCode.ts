@@ -416,6 +416,12 @@ export function openByCode(talk: Talking): ByCode {
     if (putsOwn(stands) || stands.opens || stands.cameFor || stands.tells || stands.near || stands.later || talk.past.at(-1)?.sent?.some(({ ok }) => ok)) return undefined
     return !isAt(turn, d) || isAside(turn, d) ? is : undefined
   }
+  /** A yes to [d] behind something else, and what it takes cannot be taken back: it is read back as their yes to it, so the next one sends it and no third is needed. */
+  const readBackOf = (turn: Answering, d: Decision, takes: ReturnType<typeof understood>): (() => Promise<void>) | undefined => {
+    if (typeof takes !== 'object' || !takes.sure || lastingIn(d, takes.option, talk.namesIn(turn.heard)) === undefined) return undefined
+    const { option } = takes, words = d.options[option]!
+    return () => talk.askSecond(turn, { key: keyOf([d.agent], words, d.id), agents: [d.agent], words, decision: d.id, option })
+  }
   /** The question closes, whether or not its agent could be told: they want nothing of it any more. */
   const letGo = async (turn: Answering, id: string): Promise<void> => {
     const told = await talk.delivery.letGo(turn, id)
@@ -1152,8 +1158,8 @@ export function openByCode(talk: Talking): ByCode {
       if (small && !(odds !== undefined && odds < 0 && talk.weighs(turn, odds) < 0)) {
         // It sends nothing by itself: they may have meant what they just heard.
         if (small === 'yes') {
-          // What cannot be taken back is read back as their yes to it: the next one sends it, and no third is needed.
-          if (lasts(takes)) return did('a yes behind something small they had asked, and that cannot be taken back: it is read back', () => talk.askSecond(turn, { key: keyOf([asked!.agent], asked!.options[takes]!, asked!.id), agents: [asked!.agent], words: asked!.options[takes]!, decision: asked!.id, option: takes }))
+          const readsBack = readBackOf(turn, asked!, means)
+          if (readsBack) return did('a yes behind something small they had asked, and that cannot be taken back: it is read back', readsBack)
           return did('a yes behind something small they had asked: the question before them is put again', () => talk.askWhether(turn, asked!, true))
         }
         if (noIs !== undefined) {
@@ -1913,6 +1919,8 @@ export function openByCode(talk: Talking): ByCode {
       // Behind "I'm asking Shop." a yes is to the question they had asked about, or to nothing: it is asked back. "Okay" only takes note.
       const toIts = /^(?:yes|yeah|yep|sure|có|ừ)(?: |$)/u.test(plain(heard)) && talk.past.at(-1)?.sent?.some(({ ok, went }) => ok && went?.endsWith('?')) === true
       if (isNote && !toIts && (!at || (isBeside && !saysYes))) return did('they take note of what Chief said last: that is no answer to what it had asked before', () => talk.leave(turn, { as: 'heard' }))
+      const readsBack = rises ? undefined : readBackOf(turn, asked, goesAhead(asked, heard) ?? understood({ ...asked, advice: undefined }, heard))
+      if (readsBack) return did('a yes behind something else, and what it takes cannot be taken back: it is read back', readsBack)
       return did('it may be to what Chief had asked before something else came in between: they are asked, by name', () => talk.askWhether(turn, asked, true))
     }
     // "Say that once more?" "Okay.": they are about to say it. It is to nothing that was asked before, also not once that came again: "Sure."

@@ -585,6 +585,14 @@ describe('a yes or a no alone behind something small they had asked is never met
     await then('Yes.')
     expect(wentNow()).toEqual([expect.stringMatching(/^Delete the 40 old drafts/)])
   })
+  it.each((['Do it.', 'Go ahead.', 'Yes, do it.', 'Yes please.', 'Ừ, làm đi.'] as const).flatMap((yes) => [[yes, 'I had noodles for lunch.', 'Good choice.'], [yes, 'What is Lamp doing?', 'Lamp is working on the guide.']] as const))('nor does it take three with "%s" behind "%s"', async (yes, words, answer) => {
+    await asked({ question: 'Delete the 40 old drafts?', spoken: 'There are 40 old drafts, and no copy of them. Delete them?', options: ['Delete the 40 old drafts.', 'Keep them.'], topic: 'Old drafts' })
+    says = [answer]
+    await say(words)
+    expect([await then(yes), wentNow()]).toEqual([expect.stringMatching(/Otter.* delete the 40 old drafts(?:, đúng không)?\?$/i), []])
+    await then('Yes.')
+    expect(wentNow()).toEqual([expect.stringMatching(/^Delete the 40 old drafts/)])
+  })
   it('with nothing open that stands before them, "Ừ." and "Yes." get nothing', async () => {
     says = ['Just past eight in the morning.']
     await say('What time is it?')
