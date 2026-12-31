@@ -38,6 +38,9 @@ export type AgainEnd = 'answered' | 'failed' | 'timed out' | 'aborted'
  *  its voice and floor, and its gain in dB. */
 export interface RecordingLevel { peak: number; rms: number; clip: number; heard: boolean; speech: boolean; loud: number; spoken: number; voice: number; floor: number; gain: number }
 
+/** [isOther]: as `VoiceRecording.isOther` has it. */
+export interface VoiceSoFar { text: string; behindMs: number; listenedMs: number; isFinal: boolean; unsure: string[]; isOther?: boolean }
+
 /** One recording on its way to text, as the cable session drives it: in segments (VoiceSegments) or streamed as it is
  *  spoken (VoiceStream, #5666). */
 export interface VoiceRecording {
@@ -60,7 +63,12 @@ export interface VoiceRecording {
   unsure(): string[]
   /** The words known while it is still spoken: how far into the audio they reach, how much of it so far they do not, and whether none
    *  of them can change any more. Undefined where they are known at its end alone. */
-  soFar?(): { text: string; behindMs: number; listenedMs: number; isFinal: boolean; unsure: string[] } | undefined
+  soFar?(): VoiceSoFar | undefined
+  /** The words are now those of another listener in it than at first, who had them in another language: where one stood in the first one's says nothing of these. */
+  readonly isOther?: boolean
+  /** They stopped for a moment, and they go on after it: what it has missed may be asked for ahead of the end. */
+  paused?(): void
+  wentOn?(): void
   /** They speak now, about as loud as up to [wordMs], where their last word was, whatever of it is known yet. */
   speaks?(wordMs: number): boolean
   /** Somebody as near as they are was heard from [fromMs] to [toMs], or to its end. */

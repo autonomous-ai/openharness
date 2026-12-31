@@ -27,7 +27,8 @@ import { dialHeard, type DialHeard } from './dialHeard.js'
 import { DialLog } from './dialLog.js'
 import { DialPlainText, HEAD_BYTES, headOnce, plainHead } from './dialPlainText.js'
 import { VoiceSegments, realTimer, type RecordingLevel, type SegmentTranscriber, type TranscribeOptions, type Transcription, type VoiceRecording } from './voiceSegments.js'
-import { VoiceAhead } from './voiceAhead.js'
+import { VoiceAhead, type AheadRecording } from './voiceAhead.js'
+import { VoiceEars } from './voiceEars.js'
 import { loudnessOf } from './voiceGain.js'
 import { AFTER_WORDS_MS, isTooFew, isTooMany, lettersOf } from './voiceLevel.js'
 import { NO_WORD_MS, VoiceStream, type VoiceStreamDial } from './voiceStream.js'
@@ -1432,6 +1433,7 @@ export class CableSession {
   private pauses(by: 'pause' | 'over', is: boolean): void {
     const turn = this.voice
     if (!turn?.chief) return
+    if (by === 'pause') is ? this.voiceSegments?.paused?.() : this.voiceSegments?.wentOn?.()
     if (!is) { if (turn.pause?.by === by) turn.pause = undefined }
     else if (by === 'pause' || !turn.pause) turn.pause = { by, fromMs: turn.bytes / 2 / turn.rate * 1_000 - HUSH_MS }
   }
@@ -1443,11 +1445,18 @@ export class CableSession {
       transcribe: (pcm, signal, options) => this.host.transcribe(pcm, rate, lang, signal, terms.length > 0 ? { ...options, terms } : options) }
   }
 
-  /** One that listens while they speak, where the backend has it. */
-  private streamTo(to: string | undefined, lang: string, rate: number, isTalk = to === CHIEF): VoiceStream | undefined {
-    const dial = this.host.voiceStreamDial?.(lang, rate)
-    return dial && new VoiceStream({ ...this.recordingTo(to, lang, rate, isTalk), dial, timer: realTimer, againByMs: VOICE_RETRY_BY_MS,
-      ...(isTalk && { more: () => this.chief?.listened() }), log: (line) => this.log(line) })
+  /** One that listens while they speak, where the backend has it. In a talk with Chief on a Vietnamese dial, two (voiceEars.ts). */
+  private streamTo(to: string | undefined, lang: string, rate: number, isTalk = to === CHIEF): AheadRecording | undefined {
+    const log = (line: string) => this.log(line)
+    const more = () => this.chief?.listened()
+    const streamIn = (language: string, isOther = false) => {
+      const dial = this.host.voiceStreamDial?.(language, rate)
+      return dial && new VoiceStream({ ...this.recordingTo(to, language, rate, isTalk), dial, timer: realTimer, againByMs: VOICE_RETRY_BY_MS,
+        // Nothing is sent once more for the second of two: the first does that.
+        ...(isOther && { transcribe: async () => ({ transcript: '', fallback: false }) }), ...(isTalk && { more }), log })
+    }
+    const own = streamIn(lang), other = own && to === CHIEF && lang === 'vi' ? streamIn('en', true) : undefined
+    return own && other ? new VoiceEars({ own, other, terms: this.host.voiceTerms?.(to) ?? [], timer: realTimer, more, log }) : own
   }
 
   /** The next recording to Chief has its stream open before its microphone is. */
@@ -3960,7 +3969,7 @@ export class CableSession {
       if (!current()) return sent
       const level = segments?.level(), loud = level && loudnessOf(level.loud)
       if (note?.to !== undefined) chief?.noteSaid(note.talk, words, { ms, loud, spokenMs: level?.spoken ?? 0, isHeard: level?.heard ?? false })
-      else chief?.heard(theirs?.(words) ?? words, ms, note?.known, unsure, note?.isLate, loud, note?.talk, tooMany)
+      else chief?.heard(theirs?.(words, !!segments?.isOther) ?? words, ms, note?.known, unsure, note?.isLate, loud, note?.talk, tooMany)
       return sent
     }
     const isOver = () => reply({ t: 'voice.transcript', agentId: '', text: '', routeId: '' })
