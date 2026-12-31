@@ -27,7 +27,7 @@ import { asksIfAny, asksThem, isYesAnew, sendsOff, thinksAloud, afterYes, EN_JUS
 import { asksElsewhere, sharesByChance } from '../heard.js'
 import { handedSaid, handsTo } from '../hands.js'
 import { asksForIdea, asksWhose, dropsForNow, giveSaid, givesTo, IDEA_SAID, ideaLater, ideaView, likesIdea, saysOfIdea, saysToIdea, seasonIn, waitBehind, wantsIdea } from '../initiative.js'
-import { saysInstead } from '../instead.js'
+import { refuses, saysInstead } from '../instead.js'
 import { isNotAdded, lastingIn, lastingOf, lastingOfIdea } from '../lasting.js'
 import { agrees_, agreesTo, leaving, letsGo, saysDone } from '../letgo.js'
 import { asksLimits, limitsSaid } from '../limits.js'
@@ -2236,7 +2236,10 @@ export function openByCode(talk: Talking): ByCode {
       // Its own voice, back from the room: nobody else says it in these very words.
       const isOwnVoice = !turn.put && !turn.saidTwice && turn.before !== '' && asked.advice !== undefined && plain(heard).endsWith(plain(asked.advice.said)) && plain(talk.recent()?.full ?? '').endsWith(plain(heard))
       const theirs_ = isOwnVoice ? { option: asked.advice!.option, sure: false } : isToAdvice && (handsOver(heard) || leavesIt(heard)) ? { option: asked.advice!.option, sure: handsOver(heard) && !asked.advice!.isCut && !isGrave(asked) } : undefined
-      const choice = turn.question && isYesOrNo(answer_) ? undefined : theirs_ ?? (turn.put || turn.question ? undefined : goesAhead(asked, heard)) ?? understood(asked, answer_, turn.put, turn.before, turn.isBack) ?? endsBy(asked, heard, talk.namesIn(heard)) ?? choiceOf(asked, answer_)
+      // "Không, anh trả rồi." had been asked back as "trả đi": a no with its reason is never the yes.
+      const isNoTo = (one: number): boolean => one === asked.yes && refuses(heard, `${asked.question} ${asked.spoken} ${asked.options.join(' ')}`, asked.options[one]!)
+      const read_ = turn.question && isYesOrNo(answer_) ? undefined : theirs_ ?? (turn.put || turn.question ? undefined : goesAhead(asked, heard)) ?? understood(asked, answer_, turn.put, turn.before, turn.isBack) ?? endsBy(asked, heard, talk.namesIn(heard)) ?? choiceOf(asked, answer_)
+      const choice = typeof read_ === 'object' && isNoTo(read_.option) ? undefined : read_
       // Something else came in between, and they name nothing of it: "why not" and "not tonight" may be about that.
       if (turn.isFar && (typeof choice === 'object' || isTheirAnswer(turn, asked)) && !asked.options.some((one) => plain(bareOption(one)) === plain(bareOption(heard))) && !namesThing(heard, `${asked.question} ${asked.options.join(' ')} ${asked.topic ?? ''}`)) {
         if (isTwice(asked.agent, heard)) return false

@@ -11,13 +11,15 @@ import type { Answering } from './talk/talking.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 let picks: number | undefined, does: ((turn: Answering) => Promise<unknown>) | undefined, reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, clock: number, voices: number
+let isStrict = false
 beforeEach(async () => {
+  isStrict = false
   clock = Date.now(); voices = 0; does = picks = undefined
   const now = (): number => clock, book = new Book(folder(), now); reader = new FakeReader(now); devices = new FakeDevices()
   reader.add('Lamp')
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {}, now })
-  // As the real judge does it: it goes by what would be done, and "No, 60." alone says nothing of that, and a no is none of it.
-  delivery = openDelivery({ reader, decisions, devices, lasts: async ({ chosen, isLeft }) => !isLeft && /delete|pay it|send it|turn it off|xoá|trả đi/i.test(chosen), picks: async () => undefined })
+  // As the real judge does it: it goes by what would be done, and "No, 60." alone says nothing of that, and a no is none of it. A strict one goes by what was asked.
+  delivery = openDelivery({ reader, decisions, devices, lasts: async ({ d, chosen, isLeft }) => !isLeft && /delete|\bpay\b|send it|turn (?:it|off)|xoá|xóa|trả (?:đi|hóa)|gửi/i.test(`${isStrict ? d?.spoken : ''} ${chosen}`), picks: async () => undefined })
   const modes = openMode(book); modes.set('advice')
   // The model does nothing before they are through, and one that was dropped is heard no more.
   const ask = async (_: string, { signal, onCalls }: { signal?: AbortSignal; onCalls?: (calls: Calls) => void } = {}): Promise<{ text: string; tokens: number }> => {
@@ -84,4 +86,35 @@ it.each([[PAY, 'No, tomorrow.', 'Yes.'], [POST, 'No, to the regulars.', 'Yes.'],
   expect(went()).toEqual([])
   picks = undefined; await say(yes)
   expect([went(), decisions.get(id)!.how]).toEqual([[heard], 'said'])
+})
+const PAY_: [string, string[]] = ['Pay the printer bill of 80 euros?', ['Yes, pay it', 'No, not yet']], TRẢ_: [string, string[]] = ['Trả hóa đơn in 80 euro nhé?', ['Có, trả đi', 'Không, chưa']]
+const XÓA: [string, string[]] = ['Xóa 40 ảnh cũ nhé?', ['Có, xóa đi', 'Không, giữ lại']], GỬI: [string, string[]] = ['Gửi thực đơn cho mọi khách nhé?', ['Có, gửi đi', 'Không, chưa']]
+it.each(each([
+  [DELETE, ['No, I still need them.', 'No, I like them.', 'No, I want to look at them first.', 'No, we use them every day.', 'No, my wife wants them.', 'No, they are for the album.', 'No, those are the good ones.', 'No thanks, I like having them around.', "No, I don't know who that is."]],
+  [PAY_, ['No, that is too much.', 'No, the bill is wrong.', 'No, I need to check it.', 'No, the printer is broken.', 'No, I have to ask Dana.', 'No, we never ordered that.', 'No, I cancelled that subscription.', 'No, the company pays for that.', "No, I'll call them first."]],
+  [POST, ["No, don't send anything.", 'No, the prices are wrong.', "No, it isn't finished.", 'No, I want to read it again.']],
+  [XÓA, ['Không, anh còn cần.', 'Không, ảnh đẹp mà.', 'Không, có ngày cần.', 'Không, cái đó của vợ anh.', 'Không, ảnh cưới của anh đấy.', 'Đừng, ảnh đẹp lắm.']], [TRẢ_, ['Không, anh trả rồi.', 'Khoan, đừng trả.', 'Không, hóa đơn sai rồi.', 'Không, trả hôm qua rồi.', 'Không, anh có đặt cái đó đâu.', 'Không, cái này lừa đảo đấy.', 'Không, công ty trả khoản đó.', 'Không, đắt quá.']],
+  [GỬI, ['Không, giá sai rồi.', 'Không, đừng gửi.']]
+]))('a no with its reason is a no: "%s" to "%s" goes at once', async (heard, spoken, options, _, takes) => {
+  isStrict = true
+  const id = await reads(spoken, options); does = (turn) => takes(turn, id, options[1]!)
+  const said = await say(heard)
+  expect(said).not.toMatch(/\?/)
+  expect(went()).toEqual([expect.stringMatching(/^(?:No|Không|Khoan|Đừng)/)])
+})
+it.each(each([[TRẢ_, ['Không, chia hai lần.', 'Không, đầu tháng ba.', 'Không, trả một nửa trước.']], [XÓA, ['Không, ảnh ở Huế.', 'Không, mấy tấm trùng.']], [GỬI, ['Không, thực đơn mùa đông.', 'Không, bản ngắn.', 'Không, dán lên cửa.']], [PAY_, ['No, next payday.', 'No, use the other card.', 'No, use my Visa.']]]))('"%s" to "%s" is another thing, and is read back', async (heard, spoken, options, _, takes) => {
+  const id = await reads(spoken, options); does = (turn) => takes(turn, id, options[1]!)
+  expect(await say(heard)).toMatch(/\?$/)
+  expect(went()).toEqual([])
+})
+it.each(each([[POST, ['No, let me think.', 'No, let me read it again.', 'No, hold on a second.']], [XÓA, ['Không, để anh xem lại.']], [TRẢ_, ['Không, để anh xem lại đã.', 'Không, để tính sau.']], [GỬI, ['Không, để anh đọc lại.']]]))('"%s" to "%s" is a no for now: nothing goes, nothing is asked, and it stays open', async (heard, spoken, options, _, takes) => {
+  isStrict = true
+  const id = await reads(spoken, options); does = (turn) => takes(turn, id, options[1]!)
+  expect(await say(heard)).toMatch(/Lamp[^?]*$/)
+  expect([went(), decisions.get(id)!.how]).toEqual([[], undefined])
+})
+it.each(each([[PAY_, ['No, I want you to pay it.', 'No, just pay it.', 'No, wait, pay it.', 'No, go ahead.', 'No worries, go for it.', 'No, pay.', "No, I haven't paid it yet, please do."]], [DELETE, ['No, delete them all.', 'No, I mean delete them.', "No, I'm done with them.", 'No problem, wipe them.']], [POST, ['No, do send it.', "No, it's fine, send it.", 'No, all good, go.', 'No, looks great, go for it.', "No, I'm happy with it, send it out."]], [TRẢ_, ['Không, trả đi.', 'Không, em trả luôn đi.', 'Không, thanh toán luôn đi.']]]))('"%s" to "%s" wants it: it never goes as a no, nor without being read back', async (heard, spoken, options, _, takes) => {
+  const id = await reads(spoken, options); does = (turn) => takes(turn, id, options[1]!)
+  await say(heard)
+  expect(went().filter((one) => one !== options[1])).toEqual([])
 })
