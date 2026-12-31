@@ -460,6 +460,39 @@ describe('they had one question read, and it is not the one that Chief came for'
     expect(await say('What exactly did you tell Site?')).not.toMatch(OTHERS)
     expect(await say('Okay, thanks.')).toMatch(ASKS)
   })
+  it.each(['No, squares.', 'Squares.'])('a "No" that begins their answer is none to what Chief came for: "%s"', async (words) => {
+    await both(); await say("Read me Site's question.")
+    decides = 'Squares, room for longer names'
+    const heard = await say(words)
+    expect(devices.sends).toHaveLength(1)
+    expect(heard).not.toMatch(OTHERS)
+    expect(await say('Okay, thanks.')).toMatch(ASKS)
+  })
+  it.each(['The guest pass.', 'Site first.', 'Okay, read me Site\'s question.', 'Được rồi, đọc câu hỏi của Site đi.'])('in whatever words they pick it: "%s"', async (words) => {
+    await both()
+    expect(await say(words)).toMatch(/circles or squares\?/)
+    expect(await settle()).not.toMatch(OTHERS)
+    expect(await say('Okay, thanks.')).toMatch(ASKS)
+  })
+  it('of two that Chief came for "Next." brings the one, and the other is not lost', async () => {
+    const [, garden] = its.agents(), roses = 'The rose bed is bare: red roses or white ones?'
+    its.write(garden!, 'agent', roses)
+    decisions.add({ kind: 'design', agent: garden!.id, message: 1, question: roses, options: ['Red roses', 'White roses'], facts: [], spoken: roses, pick: 0, why: 'x', topic: 'rose bed' })
+    its.write(bakery, 'agent', QUESTION)
+    decisions.add({ kind: 'design', agent: bakery.id, message: 1, question: QUESTION, options: ['A fish', 'A crab'], facts: [], spoken: QUESTION, pick: 0, why: 'x', yes: 0, topic: 'market sign' })
+    talk.changed(); await pass(25_000)
+    expect(devices.clips.at(-1)?.text).toMatch(/Two things/)
+    const [site] = its.agents(), question = 'The guest pass is ready: circles or squares?'
+    its.write(site!, 'agent', question)
+    decisions.add({ kind: 'design', agent: site!.id, message: 1, question, options: ['Circles, friendlier', 'Squares, room for longer names'], facts: [], spoken: question, pick: 0, why: 'x', topic: 'guest pass' })
+    talk.changed()
+    await say("Read me Site's question."); await settle()
+    const heard = [await say('Next.')]
+    heard.push(await say(/roses/.test(heard[0]!) ? 'Red roses.' : 'A fish.'), await say('Okay, thanks.'))
+    expect(heard[0]).toMatch(/\?$/)
+    expect(heard.join(' ')).toMatch(/red roses or white ones\?/)
+    expect(heard.join(' ')).toMatch(ASKS)
+  })
   it('nor where they had asked something else before', async () => {
     await both()
     expect(await say(...TURNS[0])).not.toMatch(OTHERS)
