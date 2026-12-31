@@ -39,6 +39,9 @@ const HANGING_MOST = 2
 const READ_MS = 5_000
 /** A hook tells of a prompt this long after it was written, at most. */
 const LATE_MS = 2_000
+/** So long is one that Harness took over still told of, for Listen to read until when a person had it: the file is written at most
+ *  every quarter of a second. */
+const LAST_MS = 5_000
 /** How long after it was listed a Codex may be told where it is, for all that was typed there to be of that one; and how long nobody may
  *  have looked at a terminal that a person can leave, for them to have been there all the time. */
 const FOUND_MS = 10_000, UNSEEN_MS = 3 * 60_000
@@ -174,6 +177,8 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
     if (clarifiedAt) clarifies.set(row.id, clarifiedAt)
   }
 
+  /** Those that Harness took over, as they are told of for the last time. */
+  const last = new Map<string, { row: OutsideRow; ends: NodeJS.Timeout }>()
   const drop = (id: string): void => { held.delete(id); clarifies.delete(id) }
   const due = (one: Held): void => { one.dueAt = Date.now(); one.wait = AGAIN_MS }
   const isGone = ({ pid, gone }: Held): boolean => pid === undefined && gone !== undefined
@@ -283,7 +288,7 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
       }
       for (const [id, one] of held) {
         const key = keyOf(one.row.engine, one.row.conversation)
-        if (own.has(key)) drop(id)
+        if (own.has(key)) takenOver(id, one, now)
         else if (!listed.has(key)) missing(id, one, pids, now)
       }
       lookedAt = now
@@ -296,6 +301,16 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
     }
     tell()
     askNext()
+  }
+
+  /** Harness has [one] now. That they had left it is seen only at a look, and what was typed since the last one may be a script's. */
+  function takenOver(id: string, one: Held, now: number): void {
+    const row = one.isPersons && one.canLeave ? rowOf(one, now) : null
+    if (row) {
+      clearTimeout(last.get(id)?.ends)
+      last.set(id, { row: { ...row, state: 'stopped', since: iso(now), question: undefined, hasTerminal: false, until: iso(endOf(one)) }, ends: setTimeout(() => { last.delete(id); tell() }, LAST_MS) })
+    }
+    drop(id)
   }
 
   /** Null: it is not told of, or not yet. */
@@ -320,7 +335,7 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
       for (const { one, row } of told.filter((each) => !kept.has(each))) if (!one.isListed) drop(row.id)
       told = told.filter((each) => kept.has(each))
     }
-    keeper.tell(told.map(({ row }) => row))
+    keeper.tell([...[...last].flatMap(([id, { row }]) => (held.has(id) ? [] : [row])), ...told.map(({ row }) => row)])
   }
 
   function askNext(): void {
@@ -566,6 +581,7 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
       clearTimeout(asking)
       clearTimeout(holding)
       clearTimeout(forgetting)
+      for (const { ends } of last.values()) clearTimeout(ends)
       await keeper.close()
     },
   }

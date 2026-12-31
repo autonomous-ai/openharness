@@ -31,7 +31,7 @@ const isRead = ({ path, store }: OutsideRow): boolean => path !== undefined || s
 const talkKey = (engine: string, session: string): string => `${engine}\n${session}`
 const outsiderOf = (row: OutsideRow): Outsider => {
   const { id, engine, conversation, from, until, awaySince, state, since } = row
-  return { agent: id, engine, session: conversation, from, until, awaySince, ...(from !== undefined && state === 'stopped' && { over: since }), ...(!isRead(row) && { isShut: true }) }
+  return { agent: id, engine, session: conversation, from, until, awaySince, ...(state !== 'stopped' ? { runs: true } : from !== undefined && { over: since }), ...(!isRead(row) && { isShut: true }) }
 }
 const conversationOf = ({ id, engine, conversation, path, store }: OutsideRow): Conversation => ({ agent: id, engine, session: conversation, ...(path !== undefined && { path }), ...(store !== undefined && { store }) })
 

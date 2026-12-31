@@ -39,8 +39,8 @@ async function conversationOf(row: Row): Promise<Conversation[]> {
 }
 
 /** Not one of a year that no order by letters holds for. */
-const heldIn = ({ engine, sessionId, boundAt }: Row): Held[] => (string(sessionId)
-  ? [{ engine: string(engine), session: string(sessionId), ...(typeof boundAt === 'number' && boundAt >= 0 && boundAt < 253_402_300_800_000 && { bound: new Date(boundAt).toISOString() }) }] : [])
+const heldIn = ({ agentId, engine, sessionId, boundAt }: Row): Held[] => (string(sessionId)
+  ? [{ agent: string(agentId), engine: string(engine), session: string(sessionId), ...(typeof boundAt === 'number' && boundAt >= 0 && boundAt < 253_402_300_800_000 && { bound: new Date(boundAt).toISOString() }) }] : [])
 
 /** [dataDir]: the daemon's. */
 export function harnessAgents(dataDir: string): HarnessAgents {

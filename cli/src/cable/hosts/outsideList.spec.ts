@@ -461,13 +461,13 @@ describe('whether a person is at it, where only its process tells', () => {
 
     it('Harness takes it: until when they were last seen there is told once more, and then it is gone', async () => {
       world.before.set(1, shows(STARTED))
-      const list = await begun(), seen = Date.now()
+      const list = await begun(), seen = Date.now(), { from: began } = of(1)!
       await soon(30_000)
       own = [{ engine: 'pi', sessionId: 'talk-1' }]
       list.changed()
       await soon(1_000)
       const [last] = rows()
-      expect(last).toMatchObject({ conversation: 'talk-1', state: 'stopped', hasTerminal: false, from: from(1) })
+      expect(last).toMatchObject({ conversation: 'talk-1', state: 'stopped', hasTerminal: false, from: began })
       expect(Date.parse(last.until!)).toBeLessThanOrEqual(seen)
       // However often the list is told meanwhile.
       list.changed()
