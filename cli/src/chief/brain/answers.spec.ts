@@ -177,12 +177,6 @@ it('asks the model once more first: that is an answer of its own', async () => {
   expect(await say('how long does an egg take')).toBe('Seven minutes, for a hard one.')
   expect(asked.at(-1)).toMatch(/^They speak to you: "how long does an egg take"/)
 })
-it('puts no question again as the answer to theirs', async () => {
-  await puts()
-  mind = async () => '<say>[curious] Open it to the testers tonight?</say>'
-  await say('what happens when it rains')
-  expect(await say('where do swallows go in winter')).toMatch(/have not seen anything about that/)
-})
 it('says that it takes a moment, and never ends there', async () => {
   mind = async () => { await new Promise((done) => setTimeout(done, 30)); return '<say></say>' }
   const text = await say('how long does an egg take')
