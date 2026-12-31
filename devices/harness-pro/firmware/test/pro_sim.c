@@ -77,6 +77,7 @@ static struct { uint8_t *frame[256]; size_t len[256]; int n; } g_tx;
 static bool g_drawn;   // pro_app_take_scene drew since the last answer
 static ht_scene_t g_scene;   // the last scene drawn: what `screen` and `png` read
 static uint32_t g_scene_ms;   // when that was
+static bool g_scene_slides;   // … and whether Live's keys were on their way to other places in it
 
 // ---- the hello task: a thread under a strict handoff ---------------------------------------------------------
 
@@ -267,7 +268,7 @@ void cable_link_counters(uint32_t *corrupt, uint32_t *discarded)
 // ---- the recorder (pro_recorder.h): its sender's messages in its order, at once; the capture is `pcm` ----------
 
 static struct {
-    bool active, recording, aborted, quiet;
+    bool active, recording, aborted, quiet, timed;
     voice_activity_t activity;
     bool speaking;
     // The capture task's try at the mic: at the render pass after the start, as on the device it comes after pro_app
@@ -286,7 +287,7 @@ static void rec_sent(void)
 {
     g_send_at = INT64_MAX;
     g_rec.phase = g_rec.aborted ? UPLOAD_CLOSED : UPLOAD_ENDED;
-    if (!g_rec.aborted) pro_cable_voice_end(g_rec.upload, pro_rec_voice());
+    if (!g_rec.aborted) pro_cable_voice_end(g_rec.upload, pro_rec_voice(), !g_rec.to[0] ? NULL : g_rec.timed ? "time" : "tap");
     else if (!g_rec.quiet) pro_cable_voice_abort(g_rec.upload, "capture or cable interrupted");
     g_rec.active = false;
 }
@@ -314,18 +315,7 @@ bool pro_rec_start(const char *agent, const char *lang, const char *upload, cons
     }
     return true;
 }
-// The next one begins with the next sample. That none is lost between the two is the real recorder's to test.
-bool pro_rec_next(const char *upload)
-{
-    if (!g_rec.recording || g_rec.aborted) return false;
-    pro_cable_voice_end(g_rec.upload, pro_rec_voice());
-    snprintf(g_rec.upload, sizeof g_rec.upload, "%s", upload);
-    voice_activity_start(&g_rec.activity, g_rec.activity.room);
-    g_rec.speaking = false;
-    pro_cable_voice_begin(g_rec.agent, "", AUDIO_SAMPLE_RATE, upload, NULL, g_rec.to);
-    return true;
-}
-bool pro_rec_turns(void) { return false; }
+void pro_rec_timed(void) { g_rec.timed = true; }
 void pro_rec_stop(void)
 {
     if (g_rec.active) rec_finish();
@@ -518,6 +508,7 @@ uint32_t pro_frame_present(const ht_scene_t *prev, const ht_scene_t *next, uint3
     (void)prev;
     g_scene = *next;
     g_scene_ms = (uint32_t)g_now_ms;
+    g_scene_slides = pro_app_test_pod()->nav.slides_at != 0;
     g_drawn = true;
     if (pushed_px) *pushed_px = 1;
     return 0;
@@ -806,7 +797,7 @@ static void put_screen(void)
     put_keys(u);
     fputs(",\"app\":", g_out);   // the one chosen in the line over Live
     put_str(u->nav.app, sizeof u->nav.app);
-    fprintf(g_out, ",\"beeps\":%u,\"lit\":", g_beeps);
+    fprintf(g_out, ",\"beeps\":%u,\"slides\":%s,\"lit\":", g_beeps, g_scene_slides ? "true" : "false");
     put_str(m->decisions.lit, sizeof m->decisions.lit);
     fputs(",\"rows\":[", g_out);
     for (int i = 0; i < m->decisions.rows; i++) {

@@ -653,6 +653,7 @@ export const SAID = {
   changed: { en: '[calm] One of them has changed since. I sent nothing, and will ask you again.', vi: '[calm] Có một agent vừa đổi rồi. Chief chưa gửi gì, và sẽ hỏi lại.' },
   isNew: { en: '[cheerful] The new version is on.', vi: '[cheerful] Bản mới chạy rồi.' },
   isReady: { en: 'Ready when you are.', vi: 'Sẵn sàng nhé.' },
+  whichOne: { en: '[curious] Which one should I tell?', vi: '[curious] Nhắn cho ai đây?' },
   whom: { en: '[curious] Who should I tell, and what should I say?', vi: '[curious] Nhắn cho ai, và nhắn gì?' },
   closed: { en: '[concerned] That agent is closed now. Nothing was sent.', vi: '[concerned] Agent đó đã đóng rồi. Chưa gửi gì cả.' },
   missing: { en: '[concerned] I need Claude Code on this computer to answer.', vi: '[concerned] Máy này cần có Claude Code thì mới trả lời được.' },

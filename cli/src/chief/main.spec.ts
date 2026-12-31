@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { chiefFolder } from './folder.js'
-import { liveOrder, LOOK_MS, runChief, type ChiefParts } from './main.js'
+import { LOOK_MS, runChief, type ChiefParts } from './main.js'
 import { holding } from './shared/book.js'
 import type { ChiefAgent, ChiefChange, ChiefLine, ModelAccess } from './types.js'
 
@@ -27,8 +27,7 @@ describe('Chief, joined', () => {
       return { line: (line) => { happened.push(`heard ${JSON.stringify(line)}`) }, close: async () => { happened.push('brain closed') } }
     },
     openChief: (line) => { happened.push('stream'); hear = line; return { close: () => { happened.push('stream closed') } } },
-    devices: { news: async () => {}, list: async () => {}, say: async () => true, makes: async () => {}, through: async () => {}, ready: async () => {}, room: async () => {}, aside: async () => {}, end: async () => {}, over: async () => {}, volume: async () => 10, send: async () => ({ ok: true }), drop: async () => false, take: async () => true, wrote: () => {}, model: () => {} },
-    keys: async () => {},
+    devices: { news: async () => {}, keys: async () => {}, list: async () => {}, say: async () => true, makes: async () => {}, through: async () => {}, ready: async () => {}, room: async () => {}, aside: async () => {}, end: async () => {}, over: async () => {}, volume: async () => 10, send: async () => ({ ok: true }), drop: async () => false, take: async () => true, wrote: () => {}, model: () => {} },
     past: async () => null,
     ...given,
   })
@@ -100,25 +99,6 @@ describe('Chief, joined', () => {
     const run = runChief({ ...opened, openReader: async (options) => { there = readdirSync(at); return opened.openReader(options) } }, over.signal, () => {})
     await settle()
     expect(there.filter((name) => !name.endsWith('.lock')).sort()).toEqual(['book.json', 'running.json'])
-    over.abort()
-    await run
-  })
-
-  it('tells the Pro its order once, and again only when the person writes to another agent', async () => {
-    const agent = (id: string, personAt: string, state: ChiefAgent['state'] = 'idle') => ({ id, personAt, state }) as ChiefAgent
-    expect(liveOrder([agent('never', ''), agent('gone', '2026-12-29T09:00:00Z', 'gone')])).toEqual([])
-    let agents = [agent('a', '2026-12-29T01:00:00Z'), agent('b', '2026-12-29T02:00:00Z')]
-    let changed: (change: ChiefChange) => void = () => {}
-    const told: string[][] = []
-    const opened = parts()
-    const run = runChief({ ...opened, keys: async (ids) => { told.push(ids) },
-      openReader: async (options) => ({ ...await opened.openReader(options), agents: () => agents, follow: (tell) => { changed = tell; return () => { changed = () => {} } } }),
-    }, over.signal, () => {})
-    await settle()
-    changed({} as ChiefChange)
-    agents = [agent('a', '2026-12-29T03:00:00Z'), agents[1]!]
-    changed({} as ChiefChange)
-    expect(told).toEqual([['b', 'a'], ['a', 'b']])
     over.abort()
     await run
   })

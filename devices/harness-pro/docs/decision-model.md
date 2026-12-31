@@ -49,7 +49,7 @@ All of these, else it is brought as in Advice. Code holds them, right before the
 Never while they talk with Chief, and only by the computer that thinks (`decide/auto.ts`). In the seconds that one is weighed it waits for nobody, so the
 light does not go on for what Chief takes. One whose agent does not take it is theirs, and is not sent again by itself.
 
-It goes to an agent in Harness that rests with an empty box, or not at all: held for later it came right behind what the person had typed there themselves.
+It goes to an agent in Harness that rests with an empty box, or not at all: held for later it came right behind what the person had typed there themselves. Their own words on the way to it count as said, though its screen still reads at rest.
 Where it does not go, the decision is brought to them.
 
 The agent gets the option in full, whose answer it is and who gave it: "Topics. My answer to "Topics, or dates?", given for me by Chief." So no reader of
