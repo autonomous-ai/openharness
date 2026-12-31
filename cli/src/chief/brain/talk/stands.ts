@@ -145,10 +145,10 @@ export function openStandsOn(talk: Talking): StandsOn {
   }
   // Lists and briefings use the same topic. Only an explicit read can use the original words.
   const row = (d: Decision): Waits => {
-    const agent = talk.nameOf(d.agent)
+    const agent = talk.nameOf(d.agent), own = talk.asWritten(d)
     const topic = talk.covered(d) ? (talk.tongue === 'vi' ? `câu hỏi của ${agent}` : `${agent}'s question`) : d.topic ?? `${agent}'s question`
-    const said = talk.covered(d) ? undefined : talk.topics.of(d, talk.tongue)
-    return { id: d.id, topic, ...(said !== undefined && { said }), agent, question: d.question, options: d.options }
+    const said = talk.covered(d) ? undefined : talk.topics.of(own, talk.tongue)
+    return { id: d.id, topic, ...(said !== undefined && { said }), ...(own.question !== d.question && { wrote: own.question }), agent, question: d.question, options: d.options }
   }
   /** What an agent waits for, in the order of the list, as they call it. An idea of Chief's is none of it, and is not counted. */
   const waits = (): Waits[] => talk.decisions.open().filter((d) => !isIdea(d)).map(row)
