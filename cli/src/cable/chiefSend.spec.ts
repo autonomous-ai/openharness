@@ -234,7 +234,7 @@ describe('to a computer whose Harness knows nothing of Chief', () => {
   const far = { ...TO, machine: 'm2' }
   const plainly = (over: Partial<ChiefSendDeps> = {}) => { vi.useFakeTimers(); return setup({ ask: async () => { throw new Error('BAD_REQUEST') }, ...over }) }
   const became = async (sent: Promise<Sent>): Promise<Sent> => { await vi.advanceTimersByTimeAsync(20_000); return sent }
-  it.each(['BAD_REQUEST', 'UNSUPPORTED'])('they go as a dial\'s do (%s), once, and are there as they stand in its conversation', async (code) => {
+  it.each(['BAD_REQUEST', 'UNSUPPORTED', 'NOT_ALLOWED'])('they go as a dial\'s do (%s), once, and are there as they stand in its conversation', async (code) => {
     let n = 0
     const { deps, send } = plainly({ ask: async () => { throw new Error(code) }, look: vi.fn(async () => ({ state: n ? 'working' as const : 'rests' as const, asked: n++ > 2 ? [{ ask: 'Open it to\neveryone.' }] : [] })) })
     expect(await became(send(far))).toEqual({ ok: true, held: false })

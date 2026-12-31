@@ -132,9 +132,8 @@ export function createChiefSend(deps: ChiefSendDeps): (words: ChiefWords, waited
         code = (error as Error).message
       }
       if (code === NOT_LINKED) return no(`${name} is not linked to this computer.`)
-      // It has no way to take a send: its Harness knows nothing of Chief.
-      if (code === 'BAD_REQUEST' || code === 'UNSUPPORTED') return 'plain'
-      if (code === 'NOT_ALLOWED') return no(REASONS.refused)
+      // It has no way to take a send, as its Harness knows nothing of Chief, or takes no notice from here; a dial's words it takes all the same.
+      if (code === 'BAD_REQUEST' || code === 'UNSUPPORTED' || code === 'NOT_ALLOWED') return 'plain'
       // It starts.
       if (code !== 'NOT_READY' || until - Date.now() <= AGAIN_MS) return { ...no(`${name} cannot be reached now.`), isAway: true }
       await pause(AGAIN_MS)
