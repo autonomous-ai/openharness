@@ -197,6 +197,10 @@ describe('Listen on the devices side', () => {
       expect(sharing.isWaiting()).toBe(false)
     } finally { sharing.stop(); vi.useRealTimers() }
   })
+  it('says that it is not ready, and not that it knows no words, while its list of the account is not read', async () => {
+    const { sharing } = setup({ listen: vi.fn() }, [row('here', { local: true })], 'local')
+    try { expect(await sharing.heard('b', { words: news() })).toEqual({ error: 'NOT_READY' }) } finally { sharing.stop() }
+  })
   it('starts alone when a peer has a Pro, then starts with the brain when one comes here', async () => {
     const listen = vi.fn()
     const { sharing, asked } = setup({ listen })

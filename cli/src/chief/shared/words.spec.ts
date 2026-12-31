@@ -923,12 +923,29 @@ describe('a break', () => {
     expect(sent.filter(({ from }) => from === 'laptop')).toEqual([])
   })
 
-  it('is none for one with an old Harness: it is asked again when it is next back, and named as old', async () => {
+  // Both were installed in one minute: neither heard the other again, and nothing said so (2026-12-31).
+  it('is there with one that could not answer yet as it began, without its coming back', async () => {
+    const [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
+    laptop.write('agent-a', ['one'])
+    laptop.isOld = true
+    await desk.plug()
+    expect(desk.words.machines()).toEqual([{ id: 'laptop', isOn: true, isHeard: false, isOld: true }])
+    laptop.isOld = false
+    await pass(MINUTE, 1_000)
+    expect(desk.words.machines()).toEqual([{ id: 'laptop', isOn: true, isHeard: true, isOld: false }])
+    expect(desk.texts('laptop')).toEqual(['one'])
+    expect(laptop.turns).toEqual([true])
+  })
+
+  it('is asked less and less often of one with an old Harness, at once when it is next back, and that one is named as old', async () => {
     const [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
     laptop.isOld = true
     await desk.plug()
-    await pass(3 * 60 * MINUTE)
-    expect(sent).toHaveLength(1)
+    await pass(3 * 60 * MINUTE, MINUTE)
+    const before = sent.length
+    expect(before).toBeLessThan(20)
+    await pass(24 * 60 * MINUTE, 10 * MINUTE)
+    expect(sent.length - before).toBeLessThanOrEqual(25)
     expect(desk.words.machines()).toEqual([{ id: 'laptop', isOn: true, isHeard: false, isOld: true }])
     expect(desk.lines).toEqual(['[chief] words: a computer has a Harness too old for them'])
     laptop.isOld = false

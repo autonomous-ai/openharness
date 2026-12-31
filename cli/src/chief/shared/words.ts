@@ -820,10 +820,10 @@ export class Words {
   /** Whether the others' words are wanted here. */
   private wants(): boolean { return this.pro.isAt(this.deps.self()) }
 
-  private exchangeAll(isAsked: boolean, which: (peer: Peer) => boolean = () => true): void {
+  private exchangeAll(isAsked: boolean, which: (peer: Peer) => boolean = () => true, withOld = false): void {
     for (const { id, isOn } of this.deps.computers() ?? []) {
       const peer = this.peer(id)
-      if (isOn && !peer.isOld && which(peer)) this.exchange(peer, isAsked)
+      if (isOn && (withOld || !peer.isOld) && which(peer)) this.exchange(peer, isAsked)
     }
   }
 
@@ -838,8 +838,9 @@ export class Words {
   private askAgain(peer: Peer): void {
     clearTimeout(peer.retry)
     if (this.isStopped) return
-    // One that is off is heard of when it is back.
-    peer.retry = setTimeout(() => { this.exchangeAll(true, (one) => one === peer) }, Math.min(RETRY_MS * 2 ** (peer.failures - 1), RETRY_MOST_MS))
+    // One that is off is heard of when it is back. One taken for old may only have been starting: its answer is the same then.
+    const most = peer.isOld ? AGAIN_MS : RETRY_MOST_MS
+    peer.retry = setTimeout(() => { this.exchangeAll(true, (one) => one === peer, true) }, Math.min(RETRY_MS * 2 ** (peer.failures - 1), most))
   }
 
   /** Until neither has more for the other. One at a time with each: what comes up meanwhile goes in the next. */
@@ -876,10 +877,13 @@ export class Words {
         if (isPast()) return
         // The lane's own error says what it was in its message, as a code.
         const code = /^[A-Z][A-Z0-9_]{1,39}$/.exec((error as Error).message)?.[0], failed = code ? coded(code) : error
+        const wasOld = peer.isOld
         peer.isOld = code === 'UNSUPPORTED' || code === 'BAD_REQUEST'
-        if (peer.isOld) this.deps.reach?.(peer.id)
-        if (!peer.failures++) this.deps.log(peer.isOld ? '[chief] words: a computer has a Harness too old for them' : `[chief] words: an exchange with a computer failed (${errorKind(failed)})`)
-        if (!peer.isOld) this.askAgain(peer)
+        if (peer.isOld !== wasOld) this.deps.reach?.(peer.id)
+        if (peer.isOld && !wasOld) this.deps.log('[chief] words: a computer has a Harness too old for them')
+        else if (!peer.failures) this.deps.log(`[chief] words: an exchange with a computer failed (${errorKind(failed)})`)
+        peer.failures++
+        this.askAgain(peer)
       } finally {
         if (attempt === peer.attempt) peer.exchanging = null
       }
@@ -897,6 +901,7 @@ export class Words {
   /** Takes what the other gave to [store], and tells whether this computer has more of it now. */
   private async hear(peer: Peer, said: Said, store: Store): Promise<boolean> {
     const first = !peer.isHeard || peer.isOld
+    if (peer.isOld || (peer.failures && !peer.isHeard)) this.deps.log('[chief] words: a computer is heard again')
     const tookBack: number[] = []
     const { isMore, isNews, written } = await this.alone(async () => {
       if (this.isOver(store)) throw coded('CHANGED')
