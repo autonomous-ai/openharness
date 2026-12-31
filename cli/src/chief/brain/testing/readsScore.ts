@@ -15,19 +15,19 @@ async function main(): Promise<void> {
   let n = 0, right = 0, none = 0
   /** An option that went though they meant something else, and one that they meant and that is asked back. */
   const wrong: string[] = [], held: string[] = [], ownWrong: string[] = [], ownHeld: string[] = [], took: number[] = []
-  const all = READS_CASES.flatMap(({ d, before = d.spoken, said }) => said.map(([heard, is]) => ({ d, before, heard, is }))), readings = new Map<(typeof all)[number], Awaited<ReturnType<typeof readsAs>>>(), left = [...all]
+  const all = READS_CASES.flatMap(({ d, since = [], said }) => said.map(([heard, is]) => ({ d, since, heard, right: [is].flat() }))), readings = new Map<(typeof all)[number], Awaited<ReturnType<typeof readsAs>>>(), left = [...all]
   await Promise.all(Array.from({ length: AT_ONCE }, async () => {
     for (let one = left.shift(); one; one = left.shift()) {
-      const since = Date.now(), { d, before, heard } = one
-      readings.set(one, await readsAs({ d, before, heard }, access, new AbortController().signal))
+      const since = Date.now(), { d, since: said, heard } = one
+      readings.set(one, await readsAs({ d, since: said, heard }, access, new AbortController().signal))
       took.push(Date.now() - since)
     }
   }))
   for (const one of all) {
-    const { d, heard, is } = one, reading = readings.get(one)
+    const { d, heard, right: all_ } = one, reading = readings.get(one)
     n++
     if (!reading) { none++; continue }
-    const got = mostly(reading), line = `"${heard}" is ${typeof is === 'number' ? `"${d.options[is]}"` : is}, read as ${readingSaid(reading, d.options)}`
+    const got = mostly(reading), is = all_.find((way) => way === got) ?? all_[0]!, line = `"${heard}" is ${typeof is === 'number' ? `"${d.options[is]}"` : is}, read as ${readingSaid(reading, d.options)}`
     if (got === is) right++
     if (values.all || got !== is) console.log(`${got === is ? 'right' : 'WRONG'}  ${line}`)
     d.options.forEach((_, at) => { if (isSame(reading, at) !== (is === at)) (is === at ? held : wrong).push(line) })

@@ -148,7 +148,7 @@ describe('what may protect less', () => {
   it("a limit on an idea of Chief's own is looked at with it", async () => {
     lasts = async () => true
     await ask('Shall I have Docs tidy the import script?', { kind: 'idea', order: 'Tidy the import script.' } as Partial<Decision>)
-    await say('Yes, but without the review.'); expect([sent(), asked[0]!.chosen]).toEqual([[], expect.stringMatching(/^Tidy the import script\W.*without the review/)])
+    await say('Yes, but without the review.'); expect([sent(), asked[0]!.chosen]).toEqual([[], expect.stringMatching(/^Shall I have Docs tidy the import script\?.*without the review/)])
   })
   it('a yes with a limit to what its agent cannot see is read back with it', async () => {
     lasts = async () => 'blind'
@@ -201,20 +201,21 @@ it('what a word names is said whole to an agent that cannot see it', async () =>
   await ask('Delete the old photos?'); expect(await say('Yes.')).toMatch(/can't see.*delete the old photos/i); expect(sent()).toEqual([])
 })
 
-it('what an idea holds unheard is read back with all of it, whatever the model takes it for', async () => {
+it('what an idea has in mind beside what they heard does not go, and is not asked about', async () => {
   lasts = async () => false
   const d = await ask('Shall I have Docs tidy up its draft?', { kind: 'idea', order: 'Delete the draft and the old guide.' })
-  expect(await say('Yes.')).toMatch(/delete the draft and the old guide/i); expect(sent()).toEqual([]); expect(d.kind).toBe('idea')
+  expect(await say('Yes.')).toMatch(/^Sent/); expect(devices.sends.map(({ text }) => /old guide/.test(text))).toEqual([false]); expect(d.kind).toBe('idea')
 })
 
 it.each([['Đổi nền nhé?', 'Đổi nền trong'], ['Đăng tin nhé?', 'Đăng tin tức']])('a word that changes it is no small word: %s, %s', (asks, option) => {
   expect(isTold({ kind: 'ship', options: [option, 'Không'], yes: 0, no: 1 }, { option: 0, sure: true }, asks)).toBe(false)
 })
 
-it('what is too long to be heard whole is not read back in part', async () => {
+it('what is too long to be heard whole is asked in one short sentence with the act in it, and goes at the next yes', async () => {
   lasts = async () => true
   await ask('Shall I go on?', { options: [`Wipe ${'the lamps and the candles and the chairs and '.repeat(4)}the live server, all of it at once`, 'No'] })
-  await say('Yes.'); await say('Yes.'); expect(sent()).toEqual([])
+  const back = await say('Yes.'); expect([back.length < 130, back, sent()]).toEqual([true, expect.stringMatching(/^Should I ask Docs to wipe the lamps.*\?$/), []])
+  await say('Yes.'); expect(sent()).toHaveLength(1)
 })
 
 describe('it is not asked', () => {

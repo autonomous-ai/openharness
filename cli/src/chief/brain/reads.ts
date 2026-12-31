@@ -10,8 +10,8 @@ import type { Decision } from '../types.js'
 import { prompt } from './prompts.js'
 import { chancesOf, type LookAccess } from './reason.js'
 
-/** What was put to them, what Chief said last, and what they said to it. */
-export interface Heard { d: Pick<Decision, 'question' | 'options' | 'spoken'>; before: string; heard: string; /** What Chief said behind it that it would do. */ advice?: string }
+/** What was put to them, what was said since that, and what they say to it now. */
+export interface Heard { d: Pick<Decision, 'question' | 'options' | 'spoken'>; since: ReadonlyArray<{ who: 'Chief' | 'They'; words: string }>; heard: string; /** What Chief said behind it that it would do. */ advice?: string }
 /** Beside the options, by their place: something of their own that they want done with it; time for it; not needed any more; none of these.
  *  What was to something else of Chief's had a word of its own, and most that was read wrong was that one (measured on the real model). */
 const WAYS = ['own', 'later', 'over', 'else'] as const
@@ -19,14 +19,16 @@ export type Way = (typeof WAYS)[number]
 /** How likely each is, of all that it could be, 0 to 1. */
 export interface Reading { options: number[]; ways: Record<Way, number> }
 
-/** They wait for no longer than this: then what goes is what one reader says, as before. */
+/** So many lines of the talk since the question was put. */
+const MOST_SINCE = 6
+/** They wait for no longer than this, twice. */
 const READS_MS = 2_000
-export async function readsAs({ d, before, heard, advice }: Heard, access: LookAccess, signal: AbortSignal): Promise<Reading | undefined> {
-  // One of theirs gives no odds of each: code's own rules tell.
-  if (access.isTheirs) return undefined
+export async function readsAs({ d, since, heard, advice }: Heard, access: LookAccess, signal: AbortSignal): Promise<Reading | undefined> {
+  // The talk first, to its last words, and the ways behind it: a small "okay" is to what Chief said last ("So no chairs?" "Yes." is the no).
+  const line = (who: string, words: string): string => `${who}: "${words}"`
   const text = [
-    `The question: ${d.question}`, `The ways to answer it:\n${d.options.map((one, i) => `${i + 1}: ${one}`).join('\n')}`, `They heard it as: "${d.spoken}"${advice ? ` Chief added what it would do: "${advice}" A yes alone is to that.` : ''}`,
-    ...(before && !before.includes(d.spoken) ? [`Chief said last: "${before}"`] : []), `They said: "${heard}"`,
+    line('Chief', [d.spoken, advice].filter(Boolean).join(' ')), ...since.slice(-MOST_SINCE).map(({ who, words }) => line(who, words)), line('They', heard), '',
+    `The question: ${d.question}`, ...d.options.map((one, i) => `${i + 1}: ${one}`), WAYS.join(', '),
   ].join('\n')
   const words = [...d.options.map((_, i) => String(i + 1)), ...WAYS]
   const chances = await chancesOf({ system: prompt('reads'), text: redact(text), access, words, timeoutMs: READS_MS, signal }).catch(() => undefined)
