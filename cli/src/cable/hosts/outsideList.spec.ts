@@ -841,6 +841,157 @@ describe('whether a person is at it, where only its process tells', () => {
     expect(of(1)!.from).toBeDefined()
   })
 
+  /** Codex runs them all in one process, which lives on as a window of it goes. Measured with 0.180.0 (2027-01-01): it lets go of a
+   *  conversation a minute after the last window that shows it, and has it at once as one is opened with it again, with no word typed. */
+  describe('the window of a Codex is closed, and the process that runs it lives on', () => {
+    const DAEMON = 50, ids = [1, 2, 3].map((n) => observedAgentId('codex', `talk-${n}`)), its = (n: number): string => ids[n - 1]
+    const codex = (n: number, over: Partial<HostAgent> = {}): HostAgent => agent(n, { engine: 'codex', callerPid: DAEMON, ...over })
+    const states = (): Array<OutsideRow['state'] | undefined> => ids.slice(0, listed.length).map((id) => rows().find((one) => one.id === id)?.state)
+    const look = async (list: OutsideList): Promise<void> => { list.changed(); await soon() }
+    /** They write to it: its turn, and what is running in its folder then. */
+    const writes = async (list: OutsideList, n: number, windows: number[]): Promise<void> => {
+      const set = (state: HostAgent['state']): void => { listed = [...listed.filter(({ sessionId }) => sessionId !== `talk-${n}`), codex(n, { state })].sort((a, b) => (a.id < b.id ? -1 : 1)) }
+      set('working')
+      world.served.set(its(n), windows)
+      await look(list)
+      set('idle')
+      await look(list)
+    }
+    const closes = (window: number): void => { world.gone.add(window) }
+    const scan = async (list: OutsideList, ...open: number[]): Promise<void> => { await soon(MINUTE); list.scanned(new Set(open.map((n) => `talk-${n}`))); await soon() }
+    beforeEach(() => {
+      world.ask = async (one) => { asked.push(one); return { told: { folder: 'garden', path: '/homes/rollout.jsonl' } } }
+      processes = [SHELL, runs(DAEMON, 'codex app-server --listen unix:///made --managed-daemon', { ppid: 1, tty: null }), ...[1, 2, 3].map((n) => runs(n, 'codex'))]
+    })
+
+    it('it is over with it, at the next look, and a new one in that folder is another', async () => {
+      const list = await begun()
+      await writes(list, 1, [1])
+      expect(states()).toEqual(['idle'])
+      closes(1)
+      await look(list)
+      expect(states()).toEqual(['stopped'])
+      // As its next look at who runs there has it (observed.ts), the new window stands beside it, with no word in it yet.
+      world.served.set(its(1), [2])
+      await look(list)
+      expect(states()).toEqual(['stopped'])
+      await writes(list, 2, [2])
+      expect(states()).toEqual(['stopped', 'idle'])
+      await scan(list, 2)
+      await scan(list, 2)
+      expect(states()).toEqual(['stopped', 'idle'])
+    })
+
+    it('closed in the middle of its turn: over too, whatever its process still does', async () => {
+      const list = await begun()
+      listed = [codex(1, { state: 'working' })]
+      world.served.set(its(1), [1])
+      await look(list)
+      closes(1)
+      await look(list)
+      expect(states()).toEqual(['stopped'])
+    })
+
+    it('two side by side: the one whose window goes, and not the other', async () => {
+      for (const [gone, left] of [[1, ['stopped', 'idle']], [2, ['idle', 'stopped']]] as const) {
+        world.gone.clear(); world.served.clear(); listed = []
+        const list = await begun()
+        await writes(list, 1, [1])
+        await writes(list, 2, [1, 2])
+        closes(gone)
+        await look(list)
+        expect(states()).toEqual(left)
+        await list.close()
+        rmSync(join(folder, 'outside.json'), { force: true })
+      }
+    })
+
+    it('another is begun in the same window: the one before is over', async () => {
+      const list = await begun()
+      await writes(list, 1, [1])
+      await writes(list, 2, [1])
+      expect(states()).toEqual(['stopped', 'idle'])
+      // And back to the first one there.
+      await writes(list, 1, [1])
+      expect(states()).toEqual(['idle', 'stopped'])
+    })
+
+    it('which of two windows had it is not known: the one they wrote to last, until its process lets go of one', async () => {
+      const list = await begun()
+      await writes(list, 1, [1, 2])
+      await writes(list, 2, [1, 2])
+      await scan(list, 1, 2)
+      expect(states()).toEqual(['idle', 'idle'])
+      closes(2)
+      await look(list)
+      expect(states()).toEqual(['stopped', 'idle'])
+      // It was the other one.
+      await scan(list, 1)
+      await scan(list, 1)
+      expect(states()).toEqual(['idle', 'stopped'])
+      await scan(list, 1)
+      expect(states()).toEqual(['idle', 'stopped'])
+    })
+
+    it('a third is begun in one of two windows: the one that they wrote to longest ago is over', async () => {
+      const list = await begun()
+      await writes(list, 1, [1])
+      await writes(list, 2, [1, 2])
+      await soon(MINUTE)
+      await writes(list, 1, [1])
+      await writes(list, 3, [1, 2])
+      expect(states()).toEqual(['idle', 'stopped', 'idle'])
+    })
+
+    it('one whose windows are not known goes by that alone, and only where its file was seen to be held', async () => {
+      const list = await begun()
+      await writes(list, 1, [])
+      await writes(list, 2, [])
+      for (let n = 0; n < 3; n++) await scan(list, 2)
+      expect(states()).toEqual(['idle', 'idle'])
+      for (let n = 0; n < 2; n++) await scan(list)
+      expect(states()).toEqual(['idle', 'stopped'])
+    })
+
+    it('opened again: there with their next word, and with none once its process has it again', async () => {
+      const list = await begun()
+      await writes(list, 1, [1])
+      closes(1)
+      await look(list)
+      await writes(list, 1, [2])
+      expect(states()).toEqual(['idle'])
+      closes(2)
+      await scan(list)
+      expect(states()).toEqual(['stopped'])
+      world.served.set(its(1), [3])
+      await scan(list, 1)
+      expect(states()).toEqual(['idle'])
+    })
+
+    it('opened again at once, with no word: its process never let go of it, and it is there after two looks', async () => {
+      const list = await begun()
+      await writes(list, 1, [1])
+      closes(1)
+      await look(list)
+      world.served.set(its(1), [])
+      await scan(list, 1)
+      expect(states()).toEqual(['stopped'])
+      await scan(list, 1)
+      expect(states()).toEqual(['idle'])
+    })
+
+    it('it is told of for a day, as any that ended, and not anew after that', async () => {
+      const list = await begun()
+      await writes(list, 1, [1])
+      closes(1)
+      await look(list)
+      await soon(DAY + MINUTE)
+      await look(list)
+      await look(list)
+      expect(states()).toEqual([undefined])
+    })
+  })
+
   describe('a Codex that its daemon runs, which has no terminal', () => {
     const DAEMON = 50, LATE = 2_000, id = observedAgentId('codex', 'talk-1'), there: Before = { from: 0, came: 0, canLeave: false, isInFront: true }
     const codex = (over: Partial<HostAgent> = {}): HostAgent => agent(1, { engine: 'codex', callerPid: DAEMON, ...over })
