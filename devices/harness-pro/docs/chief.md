@@ -642,11 +642,10 @@ Chief to devices:
 - **Accounts** (no model). The person's Claude Code and Codex accounts, as `harness accounts` tells of them: how much of the
   session and the week is used on each, when that resets, and which are at their limit. Read from each computer at the
   start, every 5 minutes, and once an agent stops at a limit. An account several computers are signed in to is one.
-- **Look.** The model reasons about one message of one agent the moment that finishes, asks, fails or goes in circles (which counts
-  only with the agent's own words that the same thing failed again: one that waits is not stuck), and at
+- **Look.** The model reasons about one message of one agent the moment that finishes, asks or fails, and at
   each message in which it asks something while it works on. Each look says what is left open, whether the person has answered
   it already, and what it needs them for: a choice, their hands (a code, a login, a tap), something it did that they forbade,
-  the same failing call again and again, a loss that is still there, or, at a second look, work that nothing will start again.
+  the same thing that fails again and again by the agent's own words, a loss that is still there, or, at a second look, work that nothing will start again.
   One that names none of these brings nothing, and "they forbade it" counts only with words the person said. With it come the
   words to say, the reasons, and the facts they would ask for next. A look under way is taken anew when somebody writes to the
   agent, with those words in it.
@@ -668,8 +667,8 @@ Chief to devices:
 - **Looks are kept over a restart** (`brain/lookBook.ts`), about a message by its time and words. While nobody wrote to its
   agent since, what they made of it holds, and none is taken again: Chief knows in seconds what waits. Those of an earlier
   prompt count until new ones have landed. What they opened, and still waits, is read anew then: where none of three would
-  bring it any more it is taken back, so that what was mended in the prompt does not go on asking. Not what a second look, one at
-  circles or Think itself had brought, as no look at its message saw that before either; not what they put off, hear just now or
+  bring it any more it is taken back, so that what was mended in the prompt does not go on asking. Not what a second look
+  or Think itself had brought, as no look at its message saw that before either; not what they put off, hear just now or
   have on the agent's screen. A second look may bring again what was taken back.
 - **A choice with a deadline.** “In ten minutes I take A unless you say no” gets a look and goes on the page as it arrives,
   even while the agent works. The ten minutes run from the agent’s message. “At 5 pm” means five on that day in the computer’s

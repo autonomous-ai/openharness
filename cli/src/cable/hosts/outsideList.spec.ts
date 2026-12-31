@@ -341,6 +341,8 @@ describe('whether a person is at it, where only its process tells', () => {
   })
 
   it('at rest until a process has it: its words from when it was last written to', async () => {
+    // One that rested for a day is not listed.
+    vi.setSystemTime(STARTED + DAY / 2)
     world.ask = async () => ({ told: { folder: 'garden', store: '/homes/talk.db' } })
     const last = STARTED - MINUTE
     listed = [pi(1, { resting: true, callerPid: undefined, lastActivityAt: last })]

@@ -65,7 +65,7 @@ export function openBetter({ reader, decisions, ask, recall, own, proposes, pick
     const isFirst = first !== undefined && d.spoken.startsWith(`${first} `), bare = isFirst ? { ...d, spoken: d.spoken.slice(first.length + 1) } : d
     const why = stiff(bare.spoken, held)
     if (!why) return
-    const near = (await reader.read(d.agent, { before: d.message + 1, limit: NEAR })).filter((m) => m.from !== 'tool')
+    const near = await reader.read(d.agent, { before: d.message + 1, limit: NEAR })
     const text = sayText({ decision: bare, why, asked: near.at(-1)?.n === d.message ? shown(near.at(-1)!, SAID_CHARS) : undefined, tongue: heard.tongue })
     const step = trace({ kind: 'check', title: `Saying ${d.id} better`, agent: d.agent, decision: d.id, ...(cause && { from: [cause] }), in: text, prompt: SAY_PROMPT, code: [`It could be said better: ${why}.`] })
     const began = Date.now()
@@ -91,7 +91,7 @@ export function openBetter({ reader, decisions, ask, recall, own, proposes, pick
 
   /** What it is about is asked for twice at most; with neither good, the model says it when they ask. */
   const tellAbout = async (d: Decision, cause: string | undefined, { tongue = tongueOf(d.spoken) }: AsHeard): Promise<void> => {
-    const near = (await reader.read(d.agent, { before: d.message + 1, limit: NEAR })).filter((m) => m.from !== 'tool')
+    const near = await reader.read(d.agent, { before: d.message + 1, limit: NEAR })
     const text = aboutText(d, near, tongue), known = [...near.map((m) => `${m.text} ${stamp(m.at)}`), d.question, ...d.options, ...d.facts, d.spoken]
     const step = trace({ kind: 'check', title: `Writing down what ${d.id} is about`, agent: d.agent, decision: d.id, ...(cause && { from: [cause] }), in: text, prompt: ABOUT_PROMPT, code: ['It is for when they ask what that is, or what it is for.'] })
     const began = Date.now(), code: string[] = [], runs: NonNullable<Step['runs']> = []

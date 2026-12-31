@@ -13,10 +13,9 @@ export interface ChiefMessage {
   at: string
   /**
    * `person`: the person's own words, typed or spoken. `agent`: this agent's. `other`: another agent's words to it, or a
-   * program's, never the person's. `tool`: a call it made, in one line; never the result. `harness`: a notice, such as
-   * a limit reached.
+   * program's, never the person's. `harness`: a notice, such as a limit reached. What an agent ran is no message.
    */
-  from: 'person' | 'agent' | 'other' | 'tool' | 'harness'
+  from: 'person' | 'agent' | 'other' | 'harness'
   /** Keys and tokens already taken out. */
   text: string
   /** It was longer than a message may be here: this is its start and its end. */
@@ -452,8 +451,8 @@ export interface Decision {
   final?: true
   /** What recalling picked, where their own model's pick took its place: which of the two is right more often is told by it (training/score.py). */
   recalled?: number
-  /** Which text of the looks brought it (brain/look.ts): another one reads it anew at a start, as it does a 'circle', one that went in
-   *  circles. 'think' for what Think opened itself, 'again' for what a second look brought, 'them' for what they put off and want asked again, 'idea' for one of Chief's own: those are not read anew.
+  /** Which text of the looks brought it (brain/look.ts): another one reads it anew at a start.
+   *  'think' for what Think opened itself, 'again' for what a second look brought, 'them' for what they put off and want asked again, 'idea' for one of Chief's own: those are not read anew.
    *  'back': read anew it was not theirs, and it was taken back; another look may bring it again. */
   brought?: string
   /** How many of their own past calls were beside the question when [pick] was made (decide/recall.ts). None: the look's pick. */

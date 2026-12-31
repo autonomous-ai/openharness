@@ -658,7 +658,7 @@ describe('what another computer gives', () => {
 
   it('leaves old command lines out of a replay and never takes one from a peer', async () => {
     const [desk, laptop] = await pair()
-    laptop.write('docs', ['command details'], { from: 'tool' })
+    laptop.write('docs', ['command details'], { from: 'tool' as 'agent' })
     laptop.say('docs', 'all done')
     await pass(GATHER_MS)
     expect(desk.texts('laptop')).toEqual(['all done'])

@@ -18,7 +18,7 @@ import { ompMessagesToEvents } from '../../../engines/omp/normalizer.js'
 import { piMessagesToEvents } from '../../../engines/pi/normalizer.js'
 import { epochMs } from '../../../lib/sessionSearch/externals/support.js'
 import { copilotOwnLine, museOwnStream } from '../../../lib/transcriptReader.js'
-import { lettingGo, saidIn, type Said, type Standing } from '../history.js'
+import { isWord, lettingGo, saidIn, type Said, type Standing, type Word } from '../history.js'
 import { scheduledIn } from './whose.js'
 
 /** The most that is kept for the calls still open. The samples have 3 at once at most; one that never gets its result (an
@@ -122,7 +122,7 @@ export class Lines {
   get since(): number | undefined { return this.kept[0]?.at }
 
   /** What [line], which starts at [at], says: no line for a command, only `hasCalled`. */
-  read(line: string, at: number): Said[] {
+  read(line: string, at: number): Word[] {
     this.hasCalled = false
     this.scheduled = []
     if ((this.engine === 'muse' && !museOwnStream(line, this.session)) || (this.engine === 'copilot' && !copilotOwnLine(line)) || (this.engine === 'claude' && isSidechain(line))) return []
@@ -136,7 +136,7 @@ export class Lines {
     this.hasCalled = said.some(({ from }) => from === 'tool')
     this.scheduled = scheduledIn(said)
     this.isAnothers = this.engine === 'codex' && this.kept.some(({ sets }) => sets === 'turn')
-    return said.filter(({ from }) => from !== 'tool')
+    return said.filter(isWord)
   }
 
   private readAll(lines: readonly KeptLine[]): Read {

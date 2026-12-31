@@ -265,7 +265,7 @@ const itsLine = (text: string, most: number): string => outward(text, { most, as
 
 /** What came after the page: a model of others reads no code, and a few sentences of a message (outward.ts); in its room, as each part. */
 function sinceText({ news, unread }: Since, nameOf: (id: string) => string): string {
-  const who = (m: ChiefMessage, agent: ChiefAgent): string => (m.from === 'person' ? 'they wrote to it' : m.from === 'agent' ? nameOf(agent.id) : m.from === 'tool' ? `${nameOf(agent.id)} ran` : 'another agent or a program')
+  const who = (m: ChiefMessage, agent: ChiefAgent): string => (m.from === 'person' ? 'they wrote to it' : m.from === 'agent' ? nameOf(agent.id) : 'another agent or a program')
   const entries = news.map(({ agent, messages }): [string, string] => [nameOf(agent.id), [`${nameOf(agent.id)}: ${agent.state} since ${stamp(agent.at)}`,
     ...messages.map((m) => `  ${stamp(m.at)} ${who(m, agent)}: "${outward(m.text, { most: SINCE_LETTERS, asks: m.from === 'agent' && asksIn(m.text), flat: true })}"`)].join('\n')])
   const shown = within(ROOM.since, entries, () => ''), left = [...entries.slice(shown.length - (shown.length < entries.length ? 1 : 0)).map(([name]) => name), ...unread]

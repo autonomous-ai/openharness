@@ -536,13 +536,11 @@ async function fill(id) {
   keepKeys(element, () => { element.querySelector('.whole')?.remove(); element.querySelector('.row').after(h('.whole', h('div'), answer.error ? h('div', h('p.soft', answer.error)) : [h('div', wentIn(steps)), h('div', wasThought(steps)), h('div', wasDone(answer.event, steps, answer.decision))])); return element })
 }
 
-/** Each message of an agent's turn: what the person and it wrote, and the tools it used in one line that opens. */
+/** Each message of an agent's turn: what the person and it wrote. A step from before may have what it ran too, which is no message. */
 function turns(text, key) {
   const all = text.split(/^(?=#\d+ [\w ]+: )/m).filter((one) => one.trim()).map((one) => /^#\d+ ([\w ]+): ([^]*)$/.exec(one) ?? [one, '', one])
   if (!all.some(([, who]) => who)) return whole(text, key)
-  const tools = all.filter(([, who]) => who === 'tool')
-  return h('div', all.filter(([, who]) => who !== 'tool').map(([, who, words], i) => h('.said-by', who === 'person' && h('b', 'You: '), whole(words.trim(), `${key} ${i}`))),
-    tools.length > 0 && fold(`${key} tools`, `Used ${count(tools.length, 'tool')}`, tools.map(([, , words]) => h('p.raw', words.trim()))))
+  return h('div', all.filter(([, who]) => who !== 'tool').map(([, who, words], i) => h('.said-by', who === 'person' && h('b', 'You: '), whole(words.trim(), `${key} ${i}`))))
 }
 
 /** Its own words first, then all the model was given with them. */

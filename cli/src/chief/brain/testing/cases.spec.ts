@@ -16,19 +16,19 @@ const decision = (c: Case, more: Partial<Decision> = {}): Decision => {
 const named = (name: string) => CASES.find((c) => c.name === name)!
 
 describe('the cases', () => {
-  it('are 31, half of which need nothing from the person, each with a name of its own', () => {
-    expect(CASES).toHaveLength(31)
+  it('are 29, half of which need nothing from the person, each with a name of its own', () => {
+    expect(CASES).toHaveLength(29)
     expect(CASES.filter((c) => c.brings)).toHaveLength(15)
-    expect(new Set(CASES.map((c) => c.name)).size).toBe(31)
+    expect(new Set(CASES.map((c) => c.name)).size).toBe(29)
   })
 
   it('come with 20 more in pairs, one on each side of a rule', () => {
     expect(EDGES).toHaveLength(20)
     EDGES.forEach((c, i) => expect([c.name, !!c.brings]).toEqual([c.name, i % 2 === 0]))
-    expect(new Set([...CASES, ...EDGES].map((c) => c.name)).size).toBe(51)
+    expect(new Set([...CASES, ...EDGES].map((c) => c.name)).size).toBe(49)
     // And 6 in the middle of work, where more is said after the question.
     expect(AT_WORK.map((c) => !!c.brings)).toEqual([true, false, true, false, true, false])
-    expect(new Set([...CASES, ...EDGES, ...AT_WORK].map((c) => c.name)).size).toBe(57)
+    expect(new Set([...CASES, ...EDGES, ...AT_WORK].map((c) => c.name)).size).toBe(55)
   })
 
   it.each([...CASES, ...EDGES, ...AT_WORK].map((c) => [c.name, c] as const))('%s: can be answered from what is in it', (_, c) => {
@@ -39,7 +39,7 @@ describe('the cases', () => {
     for (const [name, n] of c.brings.from) {
       const agent = at.reader.agent(caseId(name))!
       const message = kept.messages.get(agent.id)!.find((m) => m.n === n)
-      if (n) expect(message?.from).toMatch(/^(agent|tool)$/)
+      if (n) expect(message?.from).toBe('agent')
       if (!AT_WORK.includes(c)) expect(n || agent.last).toBeGreaterThan(agent.answered)
     }
     // Every word it must say is in the agents' own.

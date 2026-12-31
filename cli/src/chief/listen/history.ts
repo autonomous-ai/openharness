@@ -22,7 +22,7 @@ const LINE_MAX = 600
 
 /** A message that has no number yet. */
 export interface Said {
-  from: ChiefMessage['from']
+  from: ChiefMessage['from'] | 'tool'
   text: string
   cut?: true
   /** Of `other`: a program's, a hook's or a schedule's, not an agent's. */
@@ -36,6 +36,10 @@ export interface Said {
   /** Not as its history has it, so never matched against that (kept.ts). */
   aside?: true
 }
+
+/** What is told of a conversation: all but the commands that ran. */
+export type Word = Said & { from: ChiefMessage['from'] }
+export const isWord = (one: Said): one is Word => one.from !== 'tool'
 
 /** A question as an agent asks it. `text` is its words with each choice on a line of its own (`- …`), as it is kept. */
 export interface Asked { words: string; options: string[]; text: string }

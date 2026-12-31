@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Watcher } from '../../../watcher/watcher.js'
-import type { Said } from '../history.js'
+import type { Word } from '../history.js'
 import { Kept, parseLine, type KeptLine } from '../kept.js'
 import { Files } from './files.js'
 import { openOwn, type Added, type Conversation, type Own, type OwnNews, type OwnParts, type Source } from './own.js'
@@ -886,7 +886,7 @@ describe('a store', () => {
   })
 
   const at = new Date(NOW).toISOString(), one: Conversation = { agent: 'agent-a', engine: 'opencode', session: 'talk-1', store: '/w/store.db' }
-  const say = (text: string): Said => ({ from: 'agent', text })
+  const say = (text: string): Word => ({ from: 'agent', text })
 
   it('is read on from the last row that is whole, and one that broke off is finished', async () => {
     const by = stores(), source = agents([one]), first = start(source, { by: by.open })

@@ -5,7 +5,7 @@ import type { HmMessage } from '../../../engines/hermes/normalizer.js'
 import { object, str } from '../../../engines/opencode/normalizer.js'
 import { utf8Bytes } from '../../../lib/sqlitePage.js'
 import type { SqliteRow } from '../../../lib/sqliteRead.js'
-import { saidIn, type Said } from '../history.js'
+import { isWord, saidIn, type Said } from '../history.js'
 import { ask, FIRST_MS, iso, isCount, leftOut, notOf, pages, parsed, textOf, type Changed, type LeftOut, type Rows, type StoreReader } from './storeAsk.js'
 import type { Place, StoreConversation } from './types.js'
 import { scheduledIn } from './whose.js'
@@ -83,7 +83,7 @@ export function rowsReader<R>(now: () => number, since: Since<R>, eventsOf: (row
     for (const { row, place, time, isNew } of came) {
       const said = feed(row, place)
       if (!isNew || !said.length) continue
-      const words = said.filter(({ from }) => from !== 'tool'), scheduled = scheduledIn(said), oldest = kept.find((other) => other.place.w === place.w)
+      const words = said.filter(isWord), scheduled = scheduledIn(said), oldest = kept.find((other) => other.place.w === place.w)
       rows.push({ said: words, at: iso(time, now()), place: { c: JSON.stringify({ ...place, ...(oldest ? { from: oldest.place.at - 1 } : {}) }) },
         ...(words.length < said.length ? { hasCalled: true } : {}), ...(scheduled.length ? { scheduled } : {}), ...(isMarked(row) ? { isMarked: true } : {}) })
     }
