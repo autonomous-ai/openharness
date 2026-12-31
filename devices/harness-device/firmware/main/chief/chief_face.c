@@ -3,6 +3,9 @@
 #include <stdatomic.h>
 
 #include "app/pro_app.h"
+#include "app/pro_voice.h"
+#include "audio/audio_capture.h"
+#include "audio/pro_recorder.h"
 #include "pro_app_api.h"
 #include "cable/pro_cable.h"
 #include "chief_panel.h"
@@ -108,6 +111,9 @@ void chief_face_begin(void *room)
     pro_app_begin(s_face->rooms, renderer());
     if (!pro_cable_begin(s_face->rooms + app_room())) WARN("no memory for a lock: he cannot hear");
     pod_cell_bake_into(s_face->arena);
+    // Their stacks are inside the chip, where the light then takes the largest block there is.
+    if (!audio_take()) WARN("no memory for the speaker's task: he is not heard");
+    if (!pro_rec_init()) WARN("no memory for the recorder: he hears nobody");
     begin_making();
 }
 
@@ -116,7 +122,12 @@ void chief_face_end(void)
     pro_cable_end();
     pro_app_end();
 }
-bool chief_face_ended(void) { return pro_app_end(); }
+bool chief_face_ended(void)
+{
+    if (!pro_app_end()) return false;
+    audio_let_go();
+    return true;
+}
 
 void chief_face_link(bool up) { if (up != linked()) pro_app_link(up, NULL); }
 
@@ -132,9 +143,20 @@ void chief_face_button(uint32_t now_ms) { (void)now_ms; pro_app_dial_button(); }
 void chief_face_button_held(void) { pro_app_dial_button_held(); }
 bool chief_face_talking(void) { return pro_app_talking(); }
 
+bool chief_face_busy(void) { return pro_voice_open() || audio_speaking(); }
+
+// Whether the glass is lit is the dial's to say. pro_app has its own word for it, which follows.
+uint32_t chief_face_dark(void)
+{
+    if (!pro_app_asleep()) (void)pro_app_sleep(PRO_SLEEP_LOCKED);
+    pro_app_tick();
+    return pro_app_next_wake_ms();
+}
+
 bool chief_face_take(uint32_t now_ms, bool whole)
 {
     (void)now_ms;
+    if (pro_app_asleep()) pro_app_wake(PRO_WAKE_UNLOCK);
     const int there = made();   // asked before the picture is drawn: what comes meanwhile is in the next
     if (there != s_face->seen || (whole && !s_face->drawn)) redraw();
     s_face->seen = there;

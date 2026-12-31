@@ -53,6 +53,25 @@ describe('Chief stops by itself after seven days with no Pro on this computer', 
     expect(rested).toBe(1)
   })
 
+  // It starts his process before he has come up there, so before it counts as a Pro here.
+  it('for a round dial that asked for him, from its last hello, where no Pro ever was', async () => {
+    week.asked()
+    await vi.advanceTimersByTimeAsync(3 * DAY)
+    expect(rested).toBe(0)
+    week.asked()
+    await vi.advanceTimersByTimeAsync(WEEK_MS - HOUR)
+    expect(rested).toBe(0)
+    await vi.advanceTimersByTimeAsync(HOUR)
+    expect(rested).toBe(1)
+  })
+
+  it('that asks while a Pro is here changes nothing for it', async () => {
+    came()
+    week.asked()
+    await vi.advanceTimersByTimeAsync(9 * DAY)
+    expect(rested).toBe(0)
+  })
+
   // A Mac's timers stand still while it sleeps: the wall clock is what counts.
   it('across a sleep, within an hour of waking', async () => {
     came()

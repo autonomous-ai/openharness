@@ -11,7 +11,6 @@
 
 #include "board/board_i2c.h"
 #include "board/power.h"
-#include "board_pins.h"
 #include "sys/config_store.h"
 #include "sys/last_words.h"
 #include "task_stacks.h"
@@ -29,20 +28,33 @@
 #include "freertos/task.h"
 #include "hal/i2s_ll.h"
 
+#ifdef AUDIO_LENT
+#include "chief_codecs.h"
+#else
+#include "board_pins.h"
+#endif
+
 static const char *TAG = "audio_cap";
 
 enum { DMA_FRAMES = 160, DMA_DESCRIPTORS = 12 };   // 120 ms at 16 kHz
 
-static i2s_chan_handle_t s_rx, s_tx;
-static const audio_codec_data_if_t *s_data_if;
-static const audio_codec_ctrl_if_t *s_ctrl_if;
-static const audio_codec_if_t *s_es7210;
+static i2s_chan_handle_t s_rx;
 static esp_codec_dev_handle_t s_mic;
 static atomic_bool s_open;   // the mic stream; read by the beep task
-static const audio_codec_ctrl_if_t *s_spk_ctrl;
-static const audio_codec_if_t *s_es8311;
 static esp_codec_dev_handle_t s_spk;
 static TaskHandle_t s_beep_task;
+#ifdef AUDIO_LENT
+static audio_codecs_t s_lent;
+static atomic_bool s_wanted, s_here;
+#define s_rx_overruns (*s_lent.overruns)
+#define BSP_PA_IO s_lent.amplifier
+uint32_t audio_capture_overruns(void) { return atomic_load(&s_here) ? atomic_load(&s_rx_overruns) : 0; }
+bool audio_capture_init(void) { return atomic_load(&s_here); }
+#else
+static i2s_chan_handle_t s_tx;
+static const audio_codec_data_if_t *s_data_if;
+static const audio_codec_ctrl_if_t *s_ctrl_if, *s_spk_ctrl;
+static const audio_codec_if_t *s_es7210, *s_es8311;
 static atomic_uint s_rx_overruns;
 
 uint32_t audio_capture_overruns(void) { return atomic_load(&s_rx_overruns); }
@@ -53,6 +65,7 @@ static bool rx_overrun(i2s_chan_handle_t channel, i2s_event_data_t *event, void 
     if (atomic_load_explicit(&s_open, memory_order_relaxed)) atomic_fetch_add_explicit(&s_rx_overruns, 1, memory_order_relaxed);   // else nobody listens
     return false;
 }
+#endif
 
 // Each codec is opened once and stays open. Opening and closing one stops and sets the I2S clocks, and in that very millisecond the
 // USB block lost packets of the computer's frames, or did not answer at all, which resets the Pro (#4851; 2026-12-29: three of three
@@ -79,6 +92,7 @@ static bool codec_on(esp_codec_dev_handle_t dev, bool *on)
     return *on;
 }
 
+#ifndef AUDIO_LENT
 // How esp_codec_dev puts each of them to sleep (es8311_suspend, es7210_stop), and the register that tells whether it was on: written straight
 // to the chips, as at a start nobody has them open.
 static const uint8_t ES8311_SLEEP[][2] = {{0x32, 0x00}, {0x17, 0x00}, {0x0E, 0xFF}, {0x12, 0x02}, {0x14, 0x00}, {0x0D, 0xFA}, {0x15, 0x00}, {0x02, 0x10},
@@ -193,6 +207,7 @@ bool audio_capture_init(void)
     ESP_LOGI(TAG, "mic (ES7210) ready");
     return true;
 }
+#endif
 
 // ES8311 speaker path for the notification beep (beep_tone.c) and Chief's words, written 20 ms at a time. It shares the I2S and the I2C
 // bus with the microphone.
@@ -210,7 +225,7 @@ bool audio_capture_init(void)
 #define FADE_SAMPLES (AUDIO_SAMPLE_RATE / 100)       // 10 ms
 #define RISE_SAMPLES (AUDIO_SAMPLE_RATE * 3 / 10)    // on a weak port he comes up to his volume over 300 ms
 static atomic_uint s_speech_volume = SPEECH_MOST;
-void audio_speech_volume(unsigned percent) { atomic_store(&s_speech_volume, percent); }
+void audio_speech_volume(unsigned percent) { atomic_store(&s_speech_volume, percent * SPEECH_MOST / 60); }   // the computer's loudest is 60
 static int16_t s_tone[TONE_BLOCK_SAMPLES];
 
 // ---- what the port gives (speech_power.h) ----
@@ -266,11 +281,12 @@ static void supply_rests(void)
 static const int16_t *s_clip;
 static atomic_uint s_have, s_speech_level;   // the clip's samples so far
 static atomic_bool s_waits;                  // … and it waits for more
-static atomic_bool s_speaking, s_whole, s_silenced, s_played;
+static atomic_bool s_speaking, s_whole, s_silenced, s_played, s_unheard;
 unsigned audio_speech_level(void) { return atomic_load(&s_speech_level); }
 bool audio_speech_waits(void) { return atomic_load(&s_waits); }
 bool audio_speaking(void) { return atomic_load(&s_speaking); }
 bool audio_played(void) { return !audio_speaking() && atomic_load(&s_played); }
+bool audio_unheard(void) { return !audio_speaking() && atomic_load(&s_unheard); }
 void audio_silence(void) { atomic_store(&s_silenced, true); }
 
 // Only the cable reader offers a clip and adds to it. The end of the last write releases the shared PSRAM buffer.
@@ -279,6 +295,7 @@ bool audio_speak(const int16_t *samples, uint32_t count, bool whole)
     if (!s_beep_task || s_open || !samples || !count || audio_speaking() || audio_beep_active()) return false;
     s_clip = samples;
     atomic_store(&s_played, false);
+    atomic_store(&s_unheard, true);
     atomic_store(&s_silenced, false);
     audio_speak_more(count, whole);
     atomic_store(&s_speaking, true);
@@ -316,7 +333,11 @@ static void sound_heard(sound_t *sound, unsigned have)
 #define VBUS_FALL_MV 250
 #define VSYS_FALL_MV 150
 #define NEW_LOW_MV 25
-typedef struct { unsigned vbus_first, vsys_first, vbus_mv, vsys_mv, limited, reads; bool limited_first, lost; } supply_low_t;
+// The chip measures each of the two once a second (every new low of 16 clips lay on one second's grid, 31 December) and gives the same value until then: whether a step down
+// helped is seen in the one after it. That it holds the current back it says as it is.
+#define SUPPLY_MEASURED_MS 1200
+#define SUPPLY_HELD_MS 200
+typedef struct { unsigned vbus_first, vsys_first, vbus_mv, vsys_mv, limited, reads; bool limited_first, lost, held; } supply_low_t;
 // True when it falls: under where it stood before the amplifier drew, or the chip begins to hold the input current back.
 static bool supply_falls(supply_low_t *low, unsigned ms)
 {
@@ -335,7 +356,8 @@ static bool supply_falls(supply_low_t *low, unsigned ms)
     if (vsys < low->vsys_mv) low->vsys_mv = vsys;
     low->limited += limited;
     if (news) ESP_LOGI(TAG, "chief supply ms=%u vbus_mv=%u vsys_mv=%u limited=%d", ms, vbus, vsys, limited);
-    return (limited && !low->limited_first) || vbus + VBUS_FALL_MV < low->vbus_first || vsys + VSYS_FALL_MV < low->vsys_first;
+    low->held = limited && !low->limited_first;
+    return low->held || vbus + VBUS_FALL_MV < low->vbus_first || vsys + VSYS_FALL_MV < low->vsys_first;
 }
 
 // The codec at this volume, then the amplifier on. False: the codec is not open and there is nothing to turn off; `ok` false: it
@@ -418,7 +440,7 @@ static unsigned mic_level(const mic_t *mic) { return mic->n ? (unsigned)(mic->su
 static bool play_words(void)
 {
     const unsigned told = atomic_load(&s_speech_volume), wanted = told < SPEECH_MOST ? told : SPEECH_MOST;
-    unsigned volume = wanted, mv = atomic_load(&s_rest_mv), falling = 0, dry_ms = 0;
+    unsigned volume = wanted, mv = atomic_load(&s_rest_mv), dry_ms = 0;
     supply_low_t low = {0};
     (void)supply_falls(&low, 0);   // where it stands before the amplifier draws
     if (!low.lost && (!mv || low.vbus_first < mv)) mv = low.vbus_first;
@@ -446,6 +468,7 @@ static bool play_words(void)
     last_words_phase(LW_VOICE, crumb);
     const int64_t on_us = esp_timer_get_time();
     size_t offset = 0, faded = 0;   // the sound comes in over 10 ms, at the start and after each time it ran dry
+    int64_t fell_us = -1;   // the last step down in a fall that goes on (-1: it does not fall)
     int64_t dry_us = -1;   // since when it has been dry (-1: it is not)
     bool all = false;
     while (ok && !words_cut()) {
@@ -481,12 +504,14 @@ static bool play_words(void)
         atomic_store(&s_speech_level, level < tail ? tail : level > 100 ? 100 : level);
         if (!(ok = speaker_write(count))) break;
         offset += count;
+        atomic_store(&s_unheard, false);
         mic_hears(&mic);
-        // The words give way before the supply does. The codec's volume acts at once, on what is queued too. Once more where it falls on 200 ms later,
-        // as the chip has measured anew, and with no volume left the clip ends.
+        // The words give way before the supply does. The codec's volume acts at once, on what is queued too. Once more where it is still
+        // as low once the chip has measured anew, and with no volume left the clip ends.
         if (!supply_falls(&low, (unsigned)((now_us - on_us) / 1000))) {
-            falling = 0;
-        } else if (falling++ % 10 == 0) {
+            fell_us = -1;
+        } else if (fell_us < 0 || now_us - fell_us >= (low.held ? SUPPLY_HELD_MS : SUPPLY_MEASURED_MS) * 1000LL) {
+            fell_us = now_us;
             volume = speech_power_falls(&s_power, volume, mv);
             turned = true;
             if (!volume) {
@@ -533,15 +558,89 @@ static void play_beep(void)
     atomic_store(&s_beep_active, false);
 }
 
+static void supply_starts(void)
+{
+    const esp_reset_reason_t why = esp_reset_reason();
+    s_awake_us = esp_timer_get_time();
+    if (speech_power_starts(&s_power, config_load_speech(), why == ESP_RST_POWERON || why == ESP_RST_BROWNOUT)) {
+        atomic_store(&s_took_power, true);
+        ESP_LOGW(TAG, "the power went as chief spoke, at %u mV: no louder than %u there", s_power.mv, s_power.most);
+    }
+    config_save_speech(speech_power_kept(&s_power));
+}
+
+static void codecs_open(void)
+{
+    if (!codec_on(s_spk, &s_spk_on)) ESP_LOGW(TAG, "speaker (ES8311) does not open yet");
+#ifdef AUDIO_LENT
+    (void)gpio_set_level(BSP_PA_IO, 0);   // today's codec raised it
+#endif
+    if (!codec_on(s_mic, &s_mic_on)) ESP_LOGW(TAG, "mic (ES7210) does not open yet");
+}
+
+#ifdef AUDIO_LENT
+static bool codecs_here(void)   // the speaker's task alone: takes them, or gives them back
+{
+    static bool started, none;
+    const bool wanted = atomic_load(&s_wanted), here = atomic_load(&s_here);
+    if (wanted == here || none) return here;
+    if (wanted) {
+        if (!audio_codecs_lend(&s_lent)) {
+            none = true;
+            ESP_LOGW(TAG, "chief has no speaker and no microphone");
+            return false;
+        }
+        s_rx = s_lent.rx;
+        s_mic = s_lent.mic;
+        s_spk = s_lent.spk;
+        if (!started) supply_starts();
+        started = true;
+        codecs_open();
+    } else {
+        atomic_store(&s_ready, false);
+        atomic_store(&s_here, false);
+        if (s_mic_on) (void)esp_codec_dev_close(s_mic);
+        if (s_spk_on) (void)esp_codec_dev_close(s_spk);
+        s_mic_on = s_spk_on = false;
+        s_rests = 0;
+        audio_codecs_back();
+    }
+    atomic_store(&s_here, wanted);
+    ESP_LOGI(TAG, "chief %s the speaker and the microphone", wanted ? "has" : "gave back");
+    return wanted;
+}
+#endif
+
 static void beep_task(void *arg)
 {
     (void)arg;
     for (;;) {
-        if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(audio_speech_ready() ? 1000 : 100))) play_beep();
+        const bool told = ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(audio_speech_ready() ? 1000 : 100));
+#ifdef AUDIO_LENT
+        if (!codecs_here()) continue;
+#endif
+        if (told) play_beep();
         else supply_rests();
     }
 }
 
+#ifdef AUDIO_LENT
+bool audio_take(void)
+{
+    atomic_store(&s_wanted, true);
+    if (!s_beep_task && xTaskCreate(beep_task, "chief_sound", STACK_BEEP, NULL, 5, &s_beep_task) != pdPASS) {
+        s_beep_task = NULL;
+        return false;
+    }
+    xTaskNotifyGive(s_beep_task);
+    return true;
+}
+
+void audio_let_go(void)
+{
+    if (atomic_exchange(&s_wanted, false) && s_beep_task) xTaskNotifyGive(s_beep_task);
+}
+#else
 static void speaker_init_failed(const char *why)
 {
     if (s_spk) { esp_codec_dev_delete(s_spk); s_spk = NULL; }
@@ -573,22 +672,16 @@ void audio_beep_init(void)
     esp_codec_dev_cfg_t dev_cfg = { .dev_type = ESP_CODEC_DEV_TYPE_OUT, .codec_if = s_es8311, .data_if = s_data_if };
     s_spk = esp_codec_dev_new(&dev_cfg);
     if (!s_spk) { speaker_init_failed("device allocation"); return; }
-    const esp_reset_reason_t why = esp_reset_reason();
-    s_awake_us = esp_timer_get_time();
-    if (speech_power_starts(&s_power, config_load_speech(), why == ESP_RST_POWERON || why == ESP_RST_BROWNOUT)) {
-        atomic_store(&s_took_power, true);
-        ESP_LOGW(TAG, "the power went as chief spoke, at %u mV: no louder than %u there", s_power.mv, s_power.most);
-    }
-    config_save_speech(speech_power_kept(&s_power));
+    supply_starts();
     if (xTaskCreate(beep_task, "beep", STACK_BEEP, NULL, 5, &s_beep_task) != pdPASS) {
         s_beep_task = NULL;
         speaker_init_failed("task allocation");
         return;
     }
-    if (!codec_on(s_spk, &s_spk_on)) ESP_LOGW(TAG, "speaker (ES8311) does not open yet");
-    if (!codec_on(s_mic, &s_mic_on)) ESP_LOGW(TAG, "mic (ES7210) does not open yet");
+    codecs_open();
     ESP_LOGI(TAG, "speaker (ES8311) ready");
 }
+#endif
 
 void audio_beep(void)
 {
@@ -602,7 +695,7 @@ void audio_beep(void)
 
 bool audio_capture_start(void)
 {
-    if (!s_mic && !audio_capture_init()) return false;
+    if (!audio_capture_init()) return false;
     if (s_open) return true;
     if (!codec_on(s_mic, &s_mic_on)) { ESP_LOGE(TAG, "codec open"); return false; }
     // The microphone runs all the time, and what it heard while nobody listened is not the recording's: at most the 120 ms that the

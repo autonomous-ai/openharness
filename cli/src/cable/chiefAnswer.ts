@@ -147,6 +147,13 @@ export class ChiefAnswers {
     return running
   }
 
+  /** One that was held, and that surely was not typed: as if it came now. What it answers is looked at once more. */
+  again(send: Send): Promise<Became> {
+    this.kept = this.kept.filter(({ id }) => id !== send.id)
+    this.running.delete(send.id)
+    return this.take(send)
+  }
+
   /** One that never came is over with that: it may still be on its way here, and the person hears now that it was not sent. */
   private became(id: string): Promise<Became> {
     const known = this.known(id)

@@ -12,8 +12,8 @@ import tempfile
 main = Path(__file__).resolve().parent / '../main'
 json_dir = Path(os.environ['IDF_PATH']) / 'components/json/cJSON'
 source = (main / 'cable_client.c').read_text()
-match = re.search(r'^static void on_frame\([^;]*?\)\n\{.*?^\}', source, re.M | re.S)
-assert match
+parts = [re.search(rf'^static [^\n;]*\b{name}\([^;]*?\)\n\{{.*?^\}}', source, re.M | re.S) for name in ['str_of', 'frame_for', 'on_frame']]
+assert all(parts)
 code = r'''
 #include "cJSON.h"
 #include "cable_json_guard.h"
@@ -47,13 +47,17 @@ static void deallocate(void *p) {
 static int64_t esp_timer_get_time(void) { return clock_us; }
 static void fw_update_slice(const uint8_t *p,size_t n) { (void)p; (void)n; fw_slices++; }
 static void handle_pet_slice(const uint8_t *p,size_t n) { (void)p; (void)n; pet_slices++; }
+static bool s_chief;   // Chief's end of the cable is test_chief_wire.c's
+static void pro_cable_on_frame(uint8_t version, uint8_t type, const uint8_t *payload, size_t len, void *ctx) { (void)version; (void)type; (void)payload; (void)len; (void)ctx; }
+static void pro_cable_passes(const cJSON *root) { (void)root; }
+enum { FOR_DIAL = 1, FOR_CHIEF = 2 };
 static void handle_message(const cJSON *root) {
     assert(cJSON_IsObject(root)); handled++;
     const cJSON *v = cJSON_GetObjectItemCaseSensitive(root,"n");
     if (v) last_number = v->valueint;
 }
 '''
-code += match.group(0)
+code += '\n'.join(part.group(0) for part in parts)
 code += r'''
 static void send_text(const char *s,bool accepted) {
     unsigned before = handled;

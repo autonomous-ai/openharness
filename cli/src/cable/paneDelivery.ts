@@ -56,6 +56,8 @@ export function paneAgent(agents: Pick<CoreApi['agents'], 'byAgent'>, agentId: s
  *  follows, then once `started` (their turn), `queued` (into a running turn, its follow-up), `refused` (never sent: untyped, or
  *  typed and their Enter withheld) or `unknown` (nobody can tell). */
 export type WordsFate = 'typed' | 'started' | 'queued' | 'refused' | 'unknown'
+/** Told each of these, with the core's own reason. */
+type Fated = (fate: WordsFate, reason?: string) => void
 
 /** What a press became, as its log line says it. */
 type End = 'reached' | 'queued' | 'refused' | 'unknown'
@@ -129,7 +131,7 @@ export class PaneDelivery {
   private readonly presses = new Map<string, Press>()
   /** Each press's words still followed for the counts, by delivery id, oldest first: past the press's own answer, which
    *  `delivered` gives. */
-  private readonly followed = new Map<string, { fate: (fate: WordsFate) => void; cancel: () => void }>()
+  private readonly followed = new Map<string, { fate: Fated; cancel: () => void }>()
   private readonly unhear: () => void
   /** Ends `settle`'s wait, told as the last press is answered. */
   private settled: (() => void) | undefined
@@ -160,15 +162,16 @@ export class PaneDelivery {
    *  the core's own reason: Chief's sentences are its own. [isNow]: Chief's own words, in Auto. They go only while it rests
    *  with an empty box, and are taken back where the core holds them for a draft or a turn that began meanwhile: they came
    *  right behind what the person had typed there themselves. Nor while other words are on their way to it, which its screen
-   *  shows only once they are typed: the person's own answer, sent from a window a moment before. */
-  async deliver(agentId: string, text: string, state: StateOf, isNow = false): Promise<{ end: End; reason?: string }> {
+   *  shows only once they are typed: the person's own answer, sent from a window a moment before. [fate]: what the core makes of
+   *  them, past this answer too: words it held it may refuse minutes later (chiefWaits.ts). */
+  async deliver(agentId: string, text: string, state: StateOf, isNow = false, fate?: Fated): Promise<{ end: End; reason?: string }> {
     if (isNow) {
       const is = await state().catch(() => undefined)
       if (is?.state !== 'rests' || is.coming) return { end: 'refused', reason: 'not_resting' }
     }
     return new Promise((resolve, reject) => {
       try {
-        this.press(agentId, text, { state, ...(isNow && { isNow: 'now' as const }) }, (end, reason) => resolve({ end, reason }))
+        this.press(agentId, text, { state, ...(isNow && { isNow: 'now' as const }) }, (end, reason) => resolve({ end, reason }), fate)
       } catch (error) {
         reject(error)
       }
@@ -190,7 +193,7 @@ export class PaneDelivery {
   }
 
   /** One delivery of [text] under a new id, [answer] told once what became of it. A deliver that throws is the caller's. */
-  private press(agentId: string, text: string, { told = false, state, isNow }: Partial<Pick<Press, 'told' | 'state' | 'isNow'>>, answer: Press['answer'], fate?: (fate: WordsFate) => void): void {
+  private press(agentId: string, text: string, { told = false, state, isNow }: Partial<Pick<Press, 'told' | 'state' | 'isNow'>>, answer: Press['answer'], fate?: Fated): void {
     // `dial:`, never `team:` or `program:`: the core treats those as Agent Messages' and acknowledged input's.
     const id = `dial:${this.deps.uuid()}`
     const press: Press = { answer, told, state, isNow, timers: [] }
@@ -209,7 +212,7 @@ export class PaneDelivery {
   }
 
   /** At most PANE_TOLD_MAX, each for PANE_TOLD_MS: one the core never answers, as one a core that went held, ends unknown. */
-  private follow(id: string, fate: (fate: WordsFate) => void): void {
+  private follow(id: string, fate: Fated): void {
     this.followed.set(id, { fate, cancel: this.deps.after(PANE_TOLD_MS, () => this.fated(id, 'unknown')) })
     if (this.followed.size > PANE_TOLD_MAX) this.fated(this.followed.keys().next().value!, 'unknown')
   }
@@ -219,11 +222,11 @@ export class PaneDelivery {
     this.followed.delete(id)
   }
 
-  /** Tells the counts [said] of those words; any but `typed` is the last of them. */
-  private fated(id: string, said: WordsFate): void {
+  /** Tells whoever counts or follows those words [said] of them; any but `typed` is the last. */
+  private fated(id: string, said: WordsFate, reason?: string): void {
     const words = this.followed.get(id)
     if (said !== 'typed') this.unfollow(id)
-    words?.fate(said)
+    words?.fate(said, reason)
   }
 
   /** The devices stop, on `harness stop` beside the core, which says what became of each press before it goes (#6058): over
@@ -257,7 +260,7 @@ export class PaneDelivery {
 
   private heard(event: TurnDelivery): void {
     if (event.state !== 'queued') this.fated(event.deliveryId, event.state === 'delivered' ? 'typed' : event.state === 'rejected' ? 'refused'
-      : event.state === 'unknown' && event.reason === TYPED_MID_TURN ? 'queued' : event.state)
+      : event.state === 'unknown' && event.reason === TYPED_MID_TURN ? 'queued' : event.state, event.reason)
     const press = this.presses.get(event.deliveryId)
     if (!press) return
     if (event.state === 'queued') {

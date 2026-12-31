@@ -9,19 +9,27 @@ uint64_t speech_power_kept(const speech_power_t *p)
 
 static unsigned lower(unsigned volume) { return volume > LOWER ? LOWER : volume > SPEECH_LEAST ? SPEECH_LEAST : 0; }
 
-static void learns(speech_power_t *p, unsigned volume, unsigned mv)   // it did not bear this one
+// A good port bears the least there is, whatever became of a clip there: at none nothing would be played, so nothing could show that he may speak again.
+static unsigned least(unsigned mv) { return mv < SUPPLY_GOOD_MV ? 0 : SPEECH_LEAST; }
+
+static void learns(speech_power_t *p, unsigned most, unsigned mv)   // it bears no more than this
 {
-    p->most = (uint8_t)lower(volume);
+    p->most = (uint8_t)most;
     p->mv = (uint16_t)mv;
     p->whole = p->proven = 0;
-    if (p->lost < 3) p->lost++;
 }
 
 bool speech_power_starts(speech_power_t *p, uint64_t kept, bool power_lost)
 {
     *p = (speech_power_t){.tries = (uint8_t)kept, .most = (uint8_t)(kept >> 8), .lost = (uint8_t)(kept >> 16), .tries_mv = (uint16_t)(kept >> 24), .mv = (uint16_t)(kept >> 40)};
     const bool took = p->tries && power_lost;
-    if (took) learns(p, p->tries, p->tries_mv);
+    if (took) {
+        const unsigned most = lower(p->tries);
+        learns(p, most ? most : least(p->tries_mv), p->tries_mv);
+        if (p->lost < 3) p->lost++;
+    }
+    // Up to 0.1.6446 a clip that was stopped on a good port, the Pro alive, left "not a word" in the flash, and Chief mute for good (31 December).
+    if (!p->most && p->mv >= SUPPLY_GOOD_MV) p->mv = p->lost = 0;
     p->tries = 0;
     return took;
 }
@@ -30,7 +38,7 @@ unsigned speech_power_volume(const speech_power_t *p, unsigned told, unsigned mv
 {
     const unsigned less = mv < SUPPLY_GOOD_MV ? (SUPPLY_GOOD_MV - mv) / 8 : 0;   // at 4.60 V ten of them, 5 dB: a third of the draw
     unsigned most = less < SPEECH_MOST - SPEECH_LEAST ? SPEECH_MOST - less : SPEECH_LEAST;
-    if (p->mv && mv < (unsigned)p->mv + BETTER_MV && p->most < most) most = p->most;
+    if (p->mv && mv < (unsigned)p->mv + BETTER_MV && p->most < most) most = p->most > least(mv) ? p->most : least(mv);
     return told < most ? told : most;
 }
 
@@ -59,6 +67,7 @@ bool speech_power_over(speech_power_t *p, unsigned mv, bool whole)
 
 unsigned speech_power_falls(speech_power_t *p, unsigned volume, unsigned mv)
 {
-    learns(p, volume, mv);
-    return p->most;
+    const unsigned next = lower(volume);
+    learns(p, next ? next : SPEECH_LEAST, mv);   // the Pro lives: that one took no power, and the next clip may try the least
+    return next;
 }

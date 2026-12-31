@@ -159,6 +159,7 @@ function deskOf(over: Partial<Pick<ChiefDeskDeps, 'voice'>> = {}) {
     voice: vi.fn(async (): Promise<VoiceAccess | null> => voiceOf()),
     start: vi.fn(() => ({ stop: stopped })),
     connected: vi.fn(),
+    asked: vi.fn(),
     left: vi.fn(),
     wakeDisplay: vi.fn(),
     face: { isSignedIn: vi.fn(() => true), isShown: vi.fn(() => true), came: vi.fn(), refused: vi.fn() },

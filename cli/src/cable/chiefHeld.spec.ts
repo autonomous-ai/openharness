@@ -16,7 +16,7 @@ const WORDS = 'Yes, open it.\nBut not to Europe.'
 type Prompt = { ask: string; at?: number }
 function setup(over: Partial<ChiefHeldDeps> = {}) {
   /** What the agent does, and everything it was ever asked. */
-  const agent = { state: 'working' as Seen['state'], asked: [] as Prompt[] | undefined, isPart: false, isOff: false }
+  const agent = { state: 'working' as Seen['state'], asked: [] as Prompt[] | undefined, isPart: false, isOff: false, isComing: false }
   const chief = { isThere: true }
   const told: ChiefLine[] = [], logged: string[] = []
   const sent: string[] = [], send = vi.fn<ChiefHeldDeps['send']>(async ({ text }) => { sent.push(text); return { ok: true, held: false } })
@@ -24,7 +24,7 @@ function setup(over: Partial<ChiefHeldDeps> = {}) {
     send,
     file: join(mkdtempSync(join(tmpdir(), 'chief-held-')), 'chief-held.json'), here: () => 'm1',
     look: vi.fn(async (_machine: string, _agentId: string, since: number) => agent.isOff ? undefined
-      : { state: agent.state, ...(agent.asked && { asked: agent.asked.filter(({ at }) => at === undefined || at >= since) }), ...(agent.isPart && { isPart: true as const }) }),
+      : { state: agent.state, ...(agent.asked && { asked: agent.asked.filter(({ at }) => at === undefined || at >= since) }), ...(agent.isPart && { isPart: true as const }), ...(agent.isComing && { coming: true as const }) }),
     tell: (line) => { if (chief.isThere) told.push(line); return chief.isThere }, log: (line) => { logged.push(line) }, ...over,
   }
   let held = new ChiefHeld(deps)
@@ -57,6 +57,24 @@ describe('words an agent did not have yet', () => {
     expect(told).toHaveLength(1)
     expect(logged).toEqual(['[chief] held · taken after 65s'])
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('are not lost while they wait there: neither by its rest nor by what else it was asked; one that is gone is', async () => {
+    const { agent, asks, follow, told } = setup()
+    const id = follow()
+    Object.assign(agent, { state: 'rests', isComing: true })
+    for (const other of ['One', 'Two', 'Three', 'Four']) asks(other)
+    await pass(10 * 60_000)
+    expect(told).toEqual([])
+    // Half a minute from when they wait no more.
+    agent.isComing = false
+    agent.asked = []
+    await pass(29_000)
+    expect(told).toEqual([])
+    agent.isComing = true
+    agent.state = 'gone'
+    await pass(30_000)
+    expect(told).toEqual([{ sent: { id, agentId: 'a1', ok: false, reason: LOST.gone } }])
   })
 
   it('that it was asked before too are not taken by that: "Yes." is said again and again', async () => {

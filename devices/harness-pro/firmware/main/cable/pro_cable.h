@@ -18,6 +18,9 @@ void pro_cable_start(void);
 size_t pro_cable_room_size(void);
 bool pro_cable_begin(void *room);
 void pro_cable_end(void);
+// A frame that the dial answers itself (its hello, ping, settings, image and pets), on the same task: only counted, for the numbers and the silence.
+struct cJSON;
+void pro_cable_passes(const struct cJSON *root);
 #endif
 
 // ---- sends Pod uses ----

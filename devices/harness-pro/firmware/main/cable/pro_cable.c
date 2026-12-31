@@ -1300,6 +1300,8 @@ static void handle_clock(const cJSON *p)
 static void handle_chief(const char *t, const cJSON *p)
 {
     double n;
+    // A Harness says one of these after its first welcome alone, also where it began anew and the session here never ended: nothing was said to that one yet.
+    if (!strcmp(t, "chief.over") || !strcmp(t, "chief.gone")) { s_supply_told = SPEECH_MOST; s_supply_at_us = 0; }
     const char *line = str_of(p, "to"), *to = line ? line : "";   // whose line of Live it belongs to
     if (!strcmp(t, "chief.ready")) {
         pro_app_chief_ready(flag(p, "lines"), flag(p, "overs"));
@@ -1535,6 +1537,15 @@ static void replug_tick(int64_t now)
     if (wait < (int64_t)REPLUG_MAX_MS * 1000 / 2) wait *= 2; else wait = (int64_t)REPLUG_MAX_MS * 1000;
     cable_link_replug();
 }
+
+#ifdef PRO_CABLE_ROOM
+void pro_cable_passes(const cJSON *root)
+{
+    if (!s_both) return;
+    s_last_rx_us = esp_timer_get_time();
+    track_seq(root, false);
+}
+#endif
 
 void pro_cable_tick(void *ctx)
 {

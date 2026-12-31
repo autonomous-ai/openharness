@@ -36,7 +36,7 @@ code = r'''
 #define READ_WAIT_MS 100
 #define FRAME_IDLE_US INT64_C(15000000)
 #define SILENCE_MS 15000
-#define READER_STACK 6144
+#define READER_STACK 8192
 #define USJ_TX_BUF 2048
 #define USJ_RX_BUF 32768
 #define CABLE_FRAME_VERSION 1
@@ -84,6 +84,8 @@ static ui_link_hint_t s_link_hint, hint_shown;
 static unsigned hint_calls, disconnects, aborts, framing_offs, pet_forgets;
 static bool usb_serial_jtag_is_connected(void) { return usb_host; }
 static void ui_set_link_hint(ui_link_hint_t hint) { hint_calls++; hint_shown = hint; }
+static bool s_chief;
+static void pro_cable_tick(void *ctx) { (void)ctx; }
 static void ui_chief_unlinked(void) {}
 static bool no_chief;   // there is no memory for his face
 static bool ui_chief_may_name(bool session) { return !(session && no_chief); }

@@ -33,6 +33,9 @@ enum { POD_TILE_SENT_MS = 1800, POD_TILE_SEEN_MS = 1000 };   // a note's tile sh
 
 typedef struct {
     pod_model_t model;
+#ifdef PRO_APP_ROOM
+    ht_scene_t pet_scan;   // pod_pet_scan_into
+#endif
     pod_nav_t nav;
     pod_out_frame_t frame;       // the hits of the last rendered scene
     // Live's tiles as they stood before the last frame, and before they last changed places by themselves (`seen`, at `ms`).
