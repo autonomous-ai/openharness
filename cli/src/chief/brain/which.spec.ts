@@ -122,11 +122,11 @@ describe('in a talk', () => {
     expect(await say(order)).not.toMatch(/Who should I tell|Nhắn cho ai/u)
     expect([went(), picked]).toEqual([['Shop: How long does it take?'], []])
   })
-  it.each(['Which of the two is further along?', 'Can the first one go on by itself?', 'Do either of them need anything?', 'Is the other one done?'])('"%s": the model hears whom the talk was about, in order', async (words) => {
+  it.each(['Which of the two is further along?', 'Can the first one go on by itself?', 'Do either of them need anything?', 'Is the other one done?', 'Ask the first one whether it can go on by itself.'])('"%s": the model hears whom the talk was about, in order', async (words) => {
     let told = ''
     mind = async () => '<say>Shop has the list.</say>'; await say('How is Shop?')
     mind = async () => '<say>Docs has two pages.</say>'; await say('And Docs?')
-    mind = async (text) => { told = text; return '<say>Shop is.</say>' }
+    mind = async (text) => { told ||= text; return '<say>Shop is.</say>' }
     await say(words)
     expect(told).toContain('in the order they came up: Shop, Docs.')
   })
@@ -136,6 +136,13 @@ describe('in a talk', () => {
     decisions.add({ kind: 'ship', agent: d.id, message: reader.agent(d.id)!.last, question: 'Paper bags or cloth bags for the bread?', topic: 'Bread bags', spoken: 'Should the bread come in paper bags or in cloth bags?', options: ['Paper bags', 'Cloth bags'], facts: [], pick: 0, why: '', isPrivate: false } as Parameters<Decisions['add']>[0])
     mind = async () => '<say>The bread bags, paper or cloth: Shop waits for that.</say>'
     expect(await say(words)).toMatch(/bread bags/)
+  })
+  it('"Ask them how long it takes.": the model hears that this is the one just spoken of', async () => {
+    let told = ''
+    mind = async () => '<say>Shop has the list.</say>'; await say('How is Shop?')
+    mind = async (text) => { told ||= text; return '<say>Okay.</say>' }
+    await say('Ask them how long it takes.')
+    expect(told).toContain('"It" and "them" are Shop')
   })
   it('and for one that it was not, the model is still asked', async () => {
     mind = async () => '<say>Shop has the list.</say>'

@@ -742,6 +742,14 @@ export function openByCode(talk: Talking): ByCode {
     turn.read = { of: heard, is, ...(isSure && { isSure }) }
     if (own) {
       const says = is === 0 ? 'yes' : is === 1 || is === 'over' ? 'no' : undefined
+      // "No, keep them after all.", to "should I ask Docs to delete them?", is the other option, and takes nothing away.
+      const instead = asked && turn.second?.key.startsWith(`${asked.id}|`) && !turn.stands.offer && !isIdea(asked) && !isUnsure(all_) && !isYesOrNo(heard) && /^(?:no|nope|nah|actually|wait|oh|không|thôi|à)(?= )/u.test(plain(heard)) ? understood(asked, afterYes(heard).replace(/[\s,]+(?:after all|instead|rather|then|please)[\s.!]*$/iu, '').replace(/^actually[\s,]+/iu, '')) : undefined
+      if (typeof instead === 'object' && instead.sure && !hasAll(turn.before, bareOption(asked!.options[instead.option]!)) && lastingIn(asked!, instead.option, talk.namesIn(heard)) === undefined) {
+        const given = await talk.delivery.choose(turn, instead.option)
+        if (turn.asking) { await turn.asking; return true }
+        if (given.ok) return sentThen(turn, 'another option than the one read back: that goes', rest, did)
+        if (given.over) return isOver(given.over)
+      }
       // What was read back to them cannot be taken back: only a sure yes sends it, and they are not asked a third time.
       if (turn.second && !isSure && !namesAnother(talk, heard, own.agents) && (is === 0 || is === 'own' || (!says && isUnsure(all_) && !isQuestion(heard) && !asksLater(heard)))) {
         // A limit, or another order, is another thing: that is read back, as any is.
