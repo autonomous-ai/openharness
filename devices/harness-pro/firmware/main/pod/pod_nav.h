@@ -15,6 +15,7 @@ typedef struct {
     char app[CABLE_APP_ID_MAX];   // the app whose agents the grid shows, "" everyone
     int live_y, app_y;            // how far everyone's grid is scrolled, and that of the app
     int apps_x;                   // and the line of the apps over it
+    uint32_t slides_at;           // when Live's keys last changed places by themselves, 0 never: they glide there for POD_SLIDE_MS
     int away, apps_away;          // how far from there the grid and that line are drawn: they glide to their place, or are pulled past their end
 } pod_nav_t;
 
@@ -27,6 +28,7 @@ int pod_line(const pod_model_t *, uint8_t rows[POD_APPS_MAX]);
 int pod_members(const pod_nav_t *, const pod_model_t *, const pod_agent_t **out);
 
 // Live's keys, three by three: where the first row begins, under the names, and how far it is from one to the next.
+enum { POD_SLIDE_MS = 300 };
 enum { POD_LIVE_TOP = 78, POD_LIVE_COLS = 3, POD_LIVE_STEP = 210 };
 static inline int pod_live_max(int count)
 {

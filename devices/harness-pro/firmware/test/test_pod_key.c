@@ -58,7 +58,7 @@ static void a_key_keeps_to_its_place(void)
     static const uint8_t DOWN[] = {0, 5, 11}, GREEN[] = {0, 1, 128, 254, 255};
     for (int depth = POD_KEY_UP; depth <= POD_KEY_DOWN; depth++) for (int g = 0; g < 5; g++) for (int lamp = 0; lamp < POD_KEY_LAMPS; lamp += 5) {
         begin();
-        CHECK(pod_key(&S, X, Y, depth, GREEN[g], lamp) == DOWN[depth] && S.count == 3);
+        CHECK(pod_key(&S, X, Y, depth, GREEN[g], lamp, false) == DOWN[depth] && S.count == 3);
         const pod_key_t k = pod_key_read(&S, X, Y);
         CHECK(k.depth == (pod_key_depth_t)depth && k.green == GREEN[g] && (!GREEN[g] || k.lamp == (depth ? POD_KEY_LAMPS - 1 : lamp)) && !k.figure && !k.light);
         CHECK(!pod_key_read(&S, X + POD_KEY_W, Y).green && !pod_key_read(&S, X, Y - POD_KEY_H).depth);
@@ -82,7 +82,7 @@ static void a_lamp_and_its_steps(void)
     double was = 0;
     for (int lamp = 0; lamp < POD_KEY_LAMPS; lamp++) {
         begin();
-        (void)pod_key(&S, X, Y, POD_KEY_UP, 255, lamp);
+        (void)pod_key(&S, X, Y, POD_KEY_UP, 255, lamp, false);
         paint(one);
         const double is = light_in(one, in_green);
         CHECK(is > was + (lamp ? 1 : 40) && is < was + (lamp ? 16 : 200) && is > 2 * light_in(one, in_red) && is > 1.5 * light_in(one, in_blue));
@@ -92,7 +92,7 @@ static void a_lamp_and_its_steps(void)
     double before = light_in(plate, in_green);
     for (int green = 0; green <= 255; green += 51) {
         begin();
-        (void)pod_key(&S, X, Y, POD_KEY_UP, green, POD_KEY_LAMPS - 1);
+        (void)pod_key(&S, X, Y, POD_KEY_UP, green, POD_KEY_LAMPS - 1, false);
         paint(one);
         CHECK(green ? light_in(one, in_green) > before + 10 : light_in(one, in_green) == before);
         before = light_in(one, in_green);
@@ -102,7 +102,7 @@ static void a_lamp_and_its_steps(void)
 static void key_with(const char *engine, bool works, bool green, unsigned lamp, unsigned much, uint32_t now, uint16_t *out)
 {
     begin();
-    (void)pod_key(&S, X, Y, POD_KEY_UP, green ? 255 : 0, lamp);
+    (void)pod_key(&S, X, Y, POD_KEY_UP, green ? 255 : 0, lamp, false);
     pod_key_figure(&S, CX, CY, engine, works, green ? 255 : 0, much, now);
     paint(out);
 }
@@ -177,7 +177,7 @@ static void a_figure_as_the_green_goes(void)
 {
     for (int e = 0; e < 6; e++) for (unsigned green = 0; green <= 255; green++) {
         begin();
-        (void)pod_key(&S, X, Y, POD_KEY_UP, green, POD_KEY_LAMPS - 1);
+        (void)pod_key(&S, X, Y, POD_KEY_UP, green, POD_KEY_LAMPS - 1, false);
         pod_key_figure(&S, CX, CY, ENGINES[e], false, green, 255, 2000);
         paint(green % 2 ? two : one);
         for (int y = CY - 88; green && y < CY + 20; y++) for (int x = CX - 95; x < CX + 95; x++) CHECK(far(one[y * G + x], two[y * G + x]) <= 17);
@@ -198,7 +198,7 @@ static void a_part_of_a_figure(void)
             was = sum;
         }
         begin();
-        (void)pod_key(&S, X, Y, POD_KEY_UP, green ? 255 : 0, 0);
+        (void)pod_key(&S, X, Y, POD_KEY_UP, green ? 255 : 0, 0, false);
         paint(two);
         key_with("muse", false, green, 0, 1, 2000, one);   // a 255th of it is next to nothing: the grain of the glass stays as it is
         for (int i = 0; i < G * G; i++) CHECK(far(one[i], two[i]) <= 17);
@@ -244,7 +244,7 @@ static void any_part_is_as_the_whole(void)
     for (int n = 0; n < 200; n++) {
         const int much = rand() % 3 ? 255 : rand() % 256;
         begin();
-        const int down = pod_key(&S, X, Y, rand() % 3, rand() % 3 ? 255 : rand() % 256, rand() % POD_KEY_LAMPS);
+        const int down = pod_key(&S, X, Y, rand() % 3, rand() % 3 ? 255 : rand() % 256, rand() % POD_KEY_LAMPS, false);
         pod_key_figure(&S, CX, CY + down, ENGINES[rand() % 6], rand() % 2, (unsigned)(rand() % 256), much, (uint32_t)rand());
         paint(one);
         const ht_rect_t r = {(int16_t)(X - 20 + rand() % 200), (int16_t)(Y - 20 + rand() % 200), (int16_t)(1 + rand() % 90), (int16_t)(1 + rand() % 40)};

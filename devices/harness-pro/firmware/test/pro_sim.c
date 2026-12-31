@@ -77,6 +77,7 @@ static struct { uint8_t *frame[256]; size_t len[256]; int n; } g_tx;
 static bool g_drawn;   // pro_app_take_scene drew since the last answer
 static ht_scene_t g_scene;   // the last scene drawn: what `screen` and `png` read
 static uint32_t g_scene_ms;   // when that was
+static bool g_scene_slides;   // … and whether Live's keys were on their way to other places in it
 
 // ---- the hello task: a thread under a strict handoff ---------------------------------------------------------
 
@@ -507,6 +508,7 @@ uint32_t pro_frame_present(const ht_scene_t *prev, const ht_scene_t *next, uint3
     (void)prev;
     g_scene = *next;
     g_scene_ms = (uint32_t)g_now_ms;
+    g_scene_slides = pro_app_test_pod()->nav.slides_at != 0;
     g_drawn = true;
     if (pushed_px) *pushed_px = 1;
     return 0;
@@ -795,7 +797,7 @@ static void put_screen(void)
     put_keys(u);
     fputs(",\"app\":", g_out);   // the one chosen in the line over Live
     put_str(u->nav.app, sizeof u->nav.app);
-    fprintf(g_out, ",\"beeps\":%u,\"lit\":", g_beeps);
+    fprintf(g_out, ",\"beeps\":%u,\"slides\":%s,\"lit\":", g_beeps, g_scene_slides ? "true" : "false");
     put_str(m->decisions.lit, sizeof m->decisions.lit);
     fputs(",\"rows\":[", g_out);
     for (int i = 0; i < m->decisions.rows; i++) {
