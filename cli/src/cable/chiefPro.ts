@@ -1217,6 +1217,7 @@ export class ChiefPro {
   listensOn(): void {
     this.lightThinks = this.isUnknown = false
     this.listens = performance.now() + LISTEN_MS
+    this.port.listens()
     void this.port.send({ t: 'chief.end' })
   }
 
@@ -1441,6 +1442,7 @@ export class ChiefPro {
       this.talk.freshAt = Math.max(this.talk.freshAt, this.saidAt)
       this.talk.loud = this.saidLoud ?? this.talk.loud
     }
+    if (this.mayOpen && this.talk) this.port.listens()
     void this.port.send({ t: 'chief.end', ...(renews && { renews }) })
   }
 

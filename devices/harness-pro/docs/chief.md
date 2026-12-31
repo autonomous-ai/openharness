@@ -1764,6 +1764,9 @@ has it until a release.
   middle, and only for a sentence with such a word. A rarer name of a person that sounds like an agent's is asked for too, and so is mostly a thing they mean to have ("Have cartons by the door"), which few say to Chief.
   Where the model asks by itself whether that one is meant ("Nobody here is called Gordon, do you mean Garden?"), in whatever words, what they had said is kept with that question as well, and their yes takes it along: they had a second
   question to the same order (2026-12-31). A yes to "Garden or Shop?" says neither: what would go is said back first.
+- **The stream is open before the microphone is** (`cli/src/cable/voiceAhead.ts`): one is opened as the Pro has all that Chief says, as they are listened to on with nothing said, and as a Pro is plugged in. One that nobody speaks into is let go after 13 s, or as the talk ends.
+  A connection that is not open within a second hangs, as it takes half of one: another is tried beside it, and in its place a new one each two seconds, for six in all; the first to open gets all of the sound so far, and the others are closed. Where they are through and none is open,
+  the clip goes as a whole at once (`voiceStream.ts`; it had waited, and Chief spoke after 6.5 s instead of 2.7, 2026-12-31). The log's line has `tries=` where there was more than one.
 - **On the stream** (`/api/voice-stream-ws`): with words to name the computer opens it with `terms=1`, and any other stream is as it
   was. Then `{"type":"terms","terms":["Phone prices","desk plants"]}`, once, before any sound, and only when the server's `ready` says
   `"terms":true`: one from before them ends the stream on a frame it does not know.
