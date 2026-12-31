@@ -1,0 +1,95 @@
+/** An order that names nobody goes to nobody (which.ts). Made-up words only. */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Book } from '../shared/book.js'
+import { openDecisions, type Decisions } from './decisions.js'
+import { openDelivery, type Delivery } from './deliver.js'
+import { openNotes } from './notes.js'
+import { openTalk, type Talk } from './talk.js'
+import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { isOpenWhich, type Picked } from './which.js'
+
+describe('the question to the model', () => {
+  const model = { baseUrl: 'http://127.0.0.1:1', model: 'm', key: async () => 'k' }
+  let given: string[], open: number, status: number
+  beforeEach(() => {
+    [given, open, status] = [[], 0.9, 200]
+    vi.stubGlobal('fetch', async (_: string, { body }: { body: string }) => {
+      given.push(JSON.parse(body).messages[1].content)
+      return new Response(JSON.stringify({ choices: [{ logprobs: { content: [{ token: '', top_logprobs: [{ token: 'open', logprob: Math.log(open) }, { token: 'shown', logprob: Math.log(1 - open) }] }] } }] }), { status })
+    })
+  })
+  afterEach(() => { vi.unstubAllGlobals() })
+  const ask = (more: Partial<Picked> = {}) => isOpenWhich({ past: [{ heard: 'What time is it?', said: '[calm] Ten.' }], said: 'Tell them to stop.', to: 'Cleaner', wrote: 'Sort the\nshelves.', told: 'x'.repeat(300), others: Array.from({ length: 20 }, (_, i) => `Agent ${i}`), ...more }, model, new AbortController().signal)
+
+  it('tells the talk, what they say, the agent picked with what was said last, and the names of fourteen others', async () => {
+    await ask()
+    expect(given[0]).toBe(['They said: "What time is it?"', 'Chief said: "Ten."', 'They say now: "Tell them to stop."', `Picked: Cleaner. They wrote to it last: "Sort the shelves.". It said last: "${'x'.repeat(200)}…"`, `Others: ${Array.from({ length: 14 }, (_, i) => `Agent ${i}`).join(', ')}`].join('\n'))
+    await ask({ wrote: undefined, told: undefined })
+    expect(given[1]).toContain('\nPicked: Cleaner\nOthers: ')
+  })
+  it('is open from 0.8 on, and not with no word in time', async () => {
+    expect(await ask()).toBe(true)
+    open = 0.79
+    expect(await ask()).toBe(false)
+    ;[open, status] = [0.99, 500]
+    expect(await ask()).toBe(false)
+  })
+})
+
+describe('in a talk', () => {
+  let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, voices: number, picked: Picked[], isOpen: boolean
+  let mind: () => Promise<string>
+  beforeEach(async () => {
+    const book = new Book(folder())
+    ;[reader, devices, voices, picked, isOpen] = [new FakeReader(), new FakeDevices(), 0, [], true]
+    mind = async () => '<say></say>'
+    for (const name of ['Cleaner', 'Docs', 'Shop']) reader.add(name)
+    reader.write(reader.agents()[0]!, 'person', 'Sort the shelves.')
+    reader.write(reader.agents()[0]!, 'agent', 'Half of them are sorted.')
+    decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
+    delivery = openDelivery({ reader, decisions, devices, isOpen: async (one) => { picked.push(one); return isOpen } })
+    talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: async () => ({ text: await mind(), tokens: 1 }), close: async () => {} }, log: () => {} })
+    talk.line({ touch: 'talk' })
+  })
+  afterEach(async () => { await talk.close(); decisions.stop() })
+  const say = async (text: string): Promise<string> => {
+    const from = devices.clips.length
+    talk.line({ heard: { id: `v${++voices}`, text } })
+    await devices.until(() => devices.clips.length > from)
+    while (talk.turn()) await new Promise((done) => setImmediate(done))
+    return devices.clips.slice(from).map((clip) => clip.text).join(' ')
+  }
+  const tells = (agents: string[], message = 'Stop.') => async (): Promise<string> => { await delivery.tell(talk.turn(), { agents, message, words: talk.turn()!.heard }); return '<say></say>' }
+  const went = (): string[] => devices.sends.map(({ agentId, text }) => `${reader.agent(agentId)!.name}: ${text.split('\n')[0]}`)
+
+  it('one that names nobody goes to nobody: they are asked which one, once, and it goes to that', async () => {
+    mind = tells(['Cleaner'])
+    expect(await say('Tell it to stop.')).toBe('Which one should I tell?')
+    expect(went()).toEqual([])
+    expect(picked).toEqual([{ past: [], said: 'Tell it to stop.', to: 'Cleaner', wrote: 'Sort the shelves.', told: 'Half of them are sorted.', others: ['Docs', 'Shop'] }])
+    mind = tells(['Shop'])
+    expect(await say('Shop.')).toMatch(/^Sent to Shop!|Shop/)
+    expect(went()).toEqual(['Shop: Stop.'])
+    expect(picked).toHaveLength(1)
+  })
+  it('where something shows whom they mean it goes at once', async () => {
+    isOpen = false; mind = tells(['Cleaner'])
+    expect(await say('Tell it to stop.')).toContain('Cleaner')
+    expect(went()).toEqual(['Cleaner: Stop.'])
+  })
+  it('"them", with nobody just spoken of, needs no model to say so; with one just spoken of it is that one', async () => {
+    isOpen = false; mind = tells(['Cleaner'])
+    expect(await say('Tell them to stop.')).toBe('Which one should I tell?')
+    expect([went(), picked]).toEqual([[], []])
+    mind = tells(['Shop'])
+    await say('Shop.')
+    mind = tells(['Shop'], 'Start again.')
+    await say('Tell them to start again.')
+    expect(went()).toEqual(['Shop: Stop.', 'Shop: Start again.'])
+  })
+  it('and of all of them nobody is asked which', async () => {
+    mind = tells(['everyone'])
+    await say('Tell all of them to stop.')
+    expect(picked).toEqual([])
+  })
+})

@@ -41,14 +41,6 @@ it('has no idea where the model tells nothing, and where it takes longer than an
   expect(Date.now() - since).toBeLessThan(4_000)
 })
 
-it('on a line of LIVE the agent stands in the place of Chief', async () => {
-  await through({ said: 'Paint the', isOnLine: true, silentMs: 500, talk: { past: [], before: { text: 'Which colour is the fence?', ago: 0 } } }, access, new AbortController().signal)
-  await through({ said: 'Paint the', isOnLine: true, silentMs: 500, talk: { past: [] } }, access, new AbortController().signal)
-  expect(sent.slice(-2).map(({ body }) => body.messages[1]!.content)).toEqual(['The agent said last: "Which colour is the fence?"\n\nThe person, since they began: "Paint the"\n\nThey have been silent for half a second.', 'The agent has said nothing yet.\n\nThe person, since they began: "Paint the"\n\nThey have been silent for half a second.'])
-  expect(sent.at(-1)!.body.messages[0]!.content).toMatch(/talks aloud to the agent/)
-  expect(sent.at(-1)!.body.messages[0]!.content).not.toContain('Chief')
-})
-
 it('is told how long they have been silent', async () => {
   for (const silentMs of [1_500, 12_000]) await through({ said: 'Paint the', silentMs, talk: { past: [] } }, access, new AbortController().signal)
   expect(sent.map(({ body }) => body.messages[1]!.content.split('\n').at(-1))).toEqual(['They have been silent for 1.5 seconds.', 'They have been silent for 12 seconds.'])

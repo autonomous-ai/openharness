@@ -176,6 +176,12 @@ export function openByModel(talk: Talking): ByModel {
         const besides = message.trimEnd().endsWith('?') ? undefined : asksWith()
         void talk.finish(turn, agents.length === 1 ? tellSaid(talk.nameOf(agents[0]), message, talk.tongue) : crowdSaid(agents.length, message, talk.tongue), { ...(agents.length === 1 ? { offer: { agent: agents[0], words: message, ...(besides && { besides }) } } : { crowd: { agents, message, words } }), heardBySession: true })
       }
+      turn.onWhich = () => {
+        if (turn.spoken) return
+        code.push('they left it open which agent they mean: nothing is sent, and they are asked which one')
+        // Their order stands until they say: the name alone finishes it.
+        void talk.finish(turn, SAID.whichOne[talk.tongue], { heardBySession: true })
+      }
       turn.onCrowd = (order) => {
         if (turn.spoken) return
         code.push(`that is for ${order.agents.length} agents at once: they are asked first, with how many`)

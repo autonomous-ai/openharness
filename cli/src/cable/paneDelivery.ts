@@ -61,7 +61,7 @@ export type WordsFate = 'typed' | 'started' | 'queued' | 'refused' | 'unknown'
 type End = 'reached' | 'queued' | 'refused' | 'unknown'
 export type PaneEnd = End
 /** What that agent does now, as its own screen shows it. Undefined while it cannot be read. */
-type StateOf = () => Promise<Seen['state'] | undefined>
+type StateOf = () => Promise<Pick<Seen, 'state' | 'coming'> | undefined>
 
 interface Press {
   /** What it became, once. */
@@ -159,9 +159,13 @@ export class PaneDelivery {
    *  that hangs has too; and held unless by its [state] it rests, as Chief says "it gets them when it finishes" by it. With
    *  the core's own reason: Chief's sentences are its own. [isNow]: Chief's own words, in Auto. They go only while it rests
    *  with an empty box, and are taken back where the core holds them for a draft or a turn that began meanwhile: they came
-   *  right behind what the person had typed there themselves. */
+   *  right behind what the person had typed there themselves. Nor while other words are on their way to it, which its screen
+   *  shows only once they are typed: the person's own answer, sent from a window a moment before. */
   async deliver(agentId: string, text: string, state: StateOf, isNow = false): Promise<{ end: End; reason?: string }> {
-    if (isNow && await state().catch(() => undefined) !== 'rests') return { end: 'refused', reason: 'not_resting' }
+    if (isNow) {
+      const is = await state().catch(() => undefined)
+      if (is?.state !== 'rests' || is.coming) return { end: 'refused', reason: 'not_resting' }
+    }
     return new Promise((resolve, reject) => {
       try {
         this.press(agentId, text, { state, ...(isNow && { isNow: 'now' as const }) }, (end, reason) => resolve({ end, reason }))
@@ -277,7 +281,9 @@ export class PaneDelivery {
   private held(id: string, press: Press, before?: Seen['state']): void {
     press.timers.push(this.deps.after(PANE_QUEUED_MS, () => {
       if (!press.state) return this.end(id, press, 'queued')
-      void press.state().catch(() => undefined).then((state) => {
+      // What is on its way by now is these words themselves, so that is not asked.
+      void press.state().catch(() => undefined).then((is) => {
+        const state = is?.state
         // Heard of meanwhile.
         if (this.presses.get(id) !== press || press.timers.length === 1) return
         if (state === 'rests' || (state === 'draft' && before !== 'draft')) this.held(id, press, state)
@@ -290,8 +296,8 @@ export class PaneDelivery {
 
   /** Its agent rested as it went. Where it does no more, the core holds it for that. */
   private takeBack(id: string, press: Press): void {
-    void press.state!().catch(() => undefined).then((state) => {
-      if (this.presses.get(id) === press && state !== 'rests') this.cancel(id, press)
+    void press.state!().catch(() => undefined).then((is) => {
+      if (this.presses.get(id) === press && is?.state !== 'rests') this.cancel(id, press)
     })
   }
 
