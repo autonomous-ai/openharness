@@ -2,7 +2,7 @@
 E=/Users/Shared/elsewhere
 # The form's own row, left to right: 1 the agent, 2 the computer, 3 the folder.
 pill() {
-  screencapture -x "$work/now.png"; "$L" words "$work/now.png" 2>/dev/null >"$work/words"
+  screencapture -x -R 0,0,1024,768 "$work/now.png"; "$L" words "$work/now.png" 2>/dev/null >"$work/words"
   local y; y="$(grep -F 'Claude Code' "$work/words" | head -1 | cut -d' ' -f2)"; [ -n "$y" ] || { echo "note  no form"; return 1; }
   read -r x y _ <<<"$(awk -v y="$y" '$2>y-12 && $2<y+12' "$work/words" | sort -n | sed -n "$1p")"; "$L" click "$x" "$y"; sleep 1.5
 }
@@ -10,6 +10,7 @@ key() { for k in "$@"; do "$L" key "$k"; sleep 1; done; }
 no() { ! has "$1"; say $? "$2"; }
 echo "=== Windows, by mouse"
 pill 2; see computers; want Book "the Mac is offered"; want Windows "the Windows computer is offered"
+has Windows || { echo "note  the wrong button, nothing more to learn"; exit 1; }
 tap Windows last; pill 3; tap "Open Folder"; sleep 1; see win-home; want "On Windows" "the picker is the Windows computer's"; want 'Users.user' "it opens in the home there"
 tap Up; tap Up; see win-c; want "Program Files" "Up to the top of C:"
 tap Up; see win-drives; want 'C:' "Up from C: opens the drives"; want 'E:' "all of them"; no "Program Files" "nothing of C: left"

@@ -6,13 +6,12 @@ address="${1:?}"; version="${2:?}"; out="${3:?}"; mkdir -p "$out"; bad=0; n=0; w
 say() { if [ "$1" = 0 ]; then echo "ok    $2"; else echo "BAD   $2"; bad=1; fi; }
 swiftc -O -o "$work/look" .github/try/look.swift || exit 1
 L="$work/look"
-[ "${GITHUB_ACTIONS:-}" = true ] && { "$L" mode 1024 768; sleep 3; }
-see() { n=$((n+1)); shot="$out/$(printf %02d $n)-$1.png"; screencapture -x "$shot"; "$L" words "$shot" 2>/dev/null >"$work/words"; echo "--- $(basename "$shot")"; cut -d' ' -f3- "$work/words" | tr '\n' '|' | cut -c1-1200; echo; }
+see() { n=$((n+1)); shot="$out/$(printf %02d $n)-$1.png"; screencapture -x -R 0,0,1024,768 "$shot"; "$L" words "$shot" 2>/dev/null >"$work/words"; echo "--- $(basename "$shot")"; cut -d' ' -f3- "$work/words" | tr '\n' '|' | cut -c1-1200; echo; }
 has() { grep -qi -- "$1" "$work/words"; }
 want() { has "$1"; say $? "$2"; }
 # The word's own line first, a line that holds it after that; [2] counts from 1, or last.
 tap() {
-  screencapture -x "$work/now.png"; "$L" words "$work/now.png" 2>/dev/null >"$work/words"
+  screencapture -x -R 0,0,1024,768 "$work/now.png"; "$L" words "$work/now.png" 2>/dev/null >"$work/words"
   local all; all="$(awk -v w="$1" '{t=$0; sub(/^[0-9-]+ [0-9-]+ /,"",t); if (tolower(t)==tolower(w)) print}' "$work/words")"
   [ -n "$all" ] || all="$(grep -iF -- "$1" "$work/words")"
   [ -n "$all" ] || { echo "note  no \"$1\" to click"; return 1; }
@@ -42,6 +41,7 @@ env.pop('FLUTTER_TEST', None)
 subprocess.Popen(['/Applications/Tim.app/Contents/MacOS/Harness'], env=env, stdout=open(sys.argv[1] + '/app.log', 'a'), stderr=subprocess.STDOUT, start_new_session=True)
 PY
 sleep 12; osascript -e 'tell application "System Events" to set frontmost of (first process whose bundle identifier is "ai.autonomous.harness") to true'
+osascript -e 'tell application "System Events" to tell (first process whose bundle identifier is "ai.autonomous.harness")' -e 'set position of window 1 to {0, 25}' -e 'set size of window 1 to {1024, 710}' -e 'get size of window 1' -e 'end tell'
 sleep 5
 }
 begin; see start
