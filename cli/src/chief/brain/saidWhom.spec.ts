@@ -159,6 +159,16 @@ describe('an agent that they name to "Which one?"', () => {
     for (const heard of ['Ribbon.', 'Ribbon', 'cho Ribbon']) { devices.sends.length = 0; expect(await to(heard, 'Ribbon', three)).toMatchObject({ ok: true }); expect(went()).toEqual(['Ribbon']) }
     expect(judged.filter(({ heard }) => /^Ribbon\.?$/.test(heard))).toEqual([])
   })
+  it.each(['The Ribbon.', 'the ribbon', 'The Ribbon one, please.', 'Ribbon, please.', 'cho Ribbon đi', 'Ribbon nhé.', 'thì Ribbon'])('nor of the name with an article or a word of politeness: "%s" goes though nobody could say', async (heard) => {
+    picks = async () => undefined
+    expect(await to(heard, 'Ribbon', three)).toMatchObject({ ok: true })
+    expect([went(), back, judged]).toEqual([['Ribbon'], [], []])
+  })
+  it.each(['Not the Ribbon.', 'The Ribbon is busy.', 'đừng Ribbon', "The Ribbon can't, please."])('"%s" is more than that: it is asked, and nothing goes where it says no', async (heard) => {
+    picks = async () => false
+    expect(await to(heard, 'Ribbon', three)).toMatchObject({ ok: false })
+    expect(went()).toEqual([])
+  })
   it('and it goes where they say why it is the one', async () => { expect(await to('Ribbon has time.', 'Ribbon', three)).toMatchObject({ ok: true }); expect(went()).toEqual(['Ribbon']) })
   it('where nobody could say it is read back', async () => {
     picks = async () => undefined

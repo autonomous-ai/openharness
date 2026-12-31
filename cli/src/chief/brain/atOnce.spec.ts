@@ -103,6 +103,25 @@ describe('an answer with something of their own', () => {
   })
 })
 
+describe('an order, once they were asked for whom it is', () => {
+  const order = 'Tell the one with the lamps to use the short title.'
+  const tells = (words: string): void => { model = async () => { const turn = talk.turn(); if (turn) await delivery.tell(turn, { agents: ['Shop'], message: 'Use the short title.', words }) } }
+  const asked = async (): Promise<void> => {
+    delivery = openDelivery({ reader, decisions, devices, lasts: async () => false, picks: async () => undefined }); reply = 'Shop, or Docs?'
+    expect(await say(order)).toBe('Shop, or Docs?'); reply = ''
+  }
+  it('goes at the name alone, and is not said back', async () => {
+    await asked(); tells('The shop.')
+    expect([await say('The shop.'), sent()]).toEqual([expect.not.stringMatching(/\?/), [expect.stringMatching(/^Use the short title/)]])
+  })
+  it.each(['Yes.', 'Yes, Shop.', 'Yes, tell it.'])('where it is said back all the same, "%s" sends it', async (yes) => {
+    await asked(); tells('Shop has the lamps, I think.')
+    expect([await say('Shop has the lamps, I think.'), sent()]).toEqual([expect.stringMatching(/use the short title\?$/i), []])
+    model = undefined; await say(yes)
+    expect(sent()).toEqual([expect.stringMatching(/^Use the short title/)])
+  })
+})
+
 describe('thinking aloud', () => {
   it.each(['else', 'later'] as const)('the model makes a guess of it, and the second reader takes it for none (%s): no guess is asked, and no yes sends one', async (way) => {
     await ask('Keep the old shelf plan for the attic?', 'Keep the old shelf plan for the attic.', "Don't keep the old shelf plan for the attic.")

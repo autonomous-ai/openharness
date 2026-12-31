@@ -63,10 +63,12 @@ export function notWhom(agents: ChiefAgent[], { heard, earlier, to, isAll, who, 
 /** Those that they say it is not for: "all but Site". */
 export const leftOut = (agents: ChiefAgent[], heard: string): string[] => namesIn(agents, heard).not
 
+/** What stands with a name and says no more than it: "The kitchen, please.", "cho Bếp đi". */
+const WITH_NAME: ReadonlySet<string> = new Set(['the', 'one', 'please', 'cho', 'thì', 'đi', 'nhé', 'nha', 'ạ'])
 /** Of those that [heard] names in answer to "Which one?": whom it rules out, whom it may, and who of those that [asked] named is left. [picks]: asked only where more is said than the name. */
 export async function pickedIn(agents: ChiefAgent[], heard: string, asked: string, picks: (agent: string) => Promise<boolean | undefined>): Promise<{ named: string[]; out: string[]; unsure: string[]; left: string[] }> {
   const { named, not } = namesIn(agents, heard), its = new Set(mentioned(agents, heard, () => true).filter(({ agent }) => named.includes(agent.id)).flatMap(({ agent, heard: word }) => plain(`${word} ${agent.name}`).split(' ')))
-  const said = await Promise.all(named.map(async (id) => ({ id, is: plain(heard).split(' ').every((word) => its.has(word)) || await picks(id) })))
+  const said = await Promise.all(named.map(async (id) => ({ id, is: plain(heard).split(' ').every((word) => its.has(word) || WITH_NAME.has(word)) || await picks(id) })))
   const out = [...not, ...said.flatMap(({ id, is }) => (is === false ? [id] : []))]
   return { named: named.filter((id) => !out.includes(id)), out, unsure: said.flatMap(({ id, is }) => (is === undefined ? [id] : [])), left: [...new Set(mentioned(agents, asked).filter(({ score }) => score >= NAMED).sort((a, b) => placeOf(plain(asked), plain(a.heard)) - placeOf(plain(asked), plain(b.heard))).map(({ agent }) => agent.id))].filter((id) => !out.includes(id)) }
 }

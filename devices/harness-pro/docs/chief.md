@@ -971,7 +971,7 @@ Chief to devices:
   tools, and of what it says then only what does not sound as if it went is heard (`claims.ts`). Where nobody could say, an agent's name in their words is taken for an order.
   What they only tell of an agent ("Lamp says the total is wrong") is met with nothing that sounds as if that one was at it now.
   What the model would send of words that this reader finds no order in, or could not say of, is read back first: "Mực says the total is wrong" tells of Mực.
-- **A name to "Which one?" is the one they pick, or one they rule out** (`brain/picks.ts`). The name alone picks it. Where they say more, a one-word question tells: "Docs is busy" rules Docs
+- **A name to "Which one?" is the one they pick, or one they rule out** (`brain/picks.ts`). The name alone picks it, also as "The kitchen, please.". Where they say more, a one-word question tells: "Docs is busy" rules Docs
   out, and Docs gets nothing. Of two it is the other then, of more they are asked among the rest, and where nobody could say, the one they named is read back. The order they
   answer to stays open also where only the model found it to be one, and a name alone is never half a sentence there.
 - **A question beside an order** ("How many tests are red? And tell Lamp to go on.") is answered once the order went, also where the model looked it up in the same breath. Where nobody
