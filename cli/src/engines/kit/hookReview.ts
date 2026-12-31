@@ -93,9 +93,9 @@ export function reviewRecords(record: HookReviewRecord, settingsFiles: string | 
 /**
  * The settings file of [home], as the engine may key it: by the home's real folder, and, for the engine's default home where
  * a link leads to it, by that home as spelled too. Which one a run of the engine uses hangs on its own environment, so both
- * are kept. The default home is told by its path. Installed by its real one, it is looked up only where the config already
- * holds records under its spelling, so no other home's install opens it; another home may share that config, and then the
- * records are not this home's. Never on Windows, where the installer refuses a link on the way.
+ * are kept. The default home is told by its path. Installed by its real one, it is looked up, and only where the config
+ * already holds records under its spelling: another home may share or copy that config, and then they are not its own.
+ * Never on Windows, where the installer refuses a link on the way.
  */
 export function reviewedAs(record: HookReviewRecord, home: string, config: { directory: string; content: string | null },
   settingsFile: string, platform: NodeJS.Platform): string[] {
