@@ -52,6 +52,29 @@ const there = async (write: (book: Book) => void, on: string | Book = 'bbbbbbbb'
   await pass(0)
 }
 
+it.each([[], [{ history: false }]])('somebody new has their old sessions read and what they decided learned from, by itself: settings %j', async (...settings) => {
+  await brain.close()
+  const book = new Book(at), past = vi.fn(async () => { await new Promise((done) => setTimeout(done, 5_000)); return { answers: [], more: false } }), sent: Array<{ method?: string; calls: number }> = []
+  // A line of a switch that there is no more says nothing.
+  for (const one of settings) book.write('settings', one)
+  for (let n = 0; n < 120; n++) {
+    const t = new Date(START - (n + 1) * 60 * 60_000).toISOString()
+    book.write('decisions', { id: `d${n}`, t, called: t, kind: 'design', agent: site.id, machine: 'm1', message: n + 1, question: `Topics or dates, on page ${n}?`, options: ['Topics', 'Dates'], facts: [], spoken: 'Topics or dates?', pick: 0, why: '', call: 1, words: 'Dates', how: 'typed', by: 'm' })
+  }
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (!url.includes('/own/')) return Response.json({ content: [] })
+    sent.push({ method: init?.method, calls: init?.body ? (JSON.parse(String(init.body)) as { calls: unknown[] }).calls.length : 0 })
+    return Response.json({ ready: false, learning: init?.method === 'PUT' })
+  })
+  try {
+    brain = await openBrain({ book: new Book(at), reader: Object.assign(reader, { past }), devices, model: { ...model, own: () => ({ url: 'http://127.0.0.1:1/own' }) }, log: () => {} })
+    brain.line({ thinks: true })
+    for (let n = 0; n < 300 && !sent.some(({ method }) => method === 'PUT'); n++) await pass(1_000)
+    expect(past).toHaveBeenCalled()
+    expect(sent.find(({ method }) => method === 'PUT')).toEqual({ method: 'PUT', calls: 120 })
+  } finally { vi.unstubAllGlobals() }
+})
+
 describe('who thinks', () => {
   it('is said by the devices: it opens that session then, and closes it when another computer\'s Chief thinks', async () => {
     expect(sessions).toEqual(['talk'])
