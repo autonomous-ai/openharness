@@ -10,7 +10,7 @@
  */
 import { redact } from '../listen/redact.js'
 import { prompt } from './prompts.js'
-import { oddsOf, type LookAccess } from './reason.js'
+import { oddsOf, twice, type LookAccess } from './reason.js'
 
 /** What they said, and what Chief is about to say to it, sentence by sentence. */
 export interface Claimed { said: string; sentences: readonly string[] }
@@ -21,12 +21,13 @@ const CLAIMS_MS = 2_500
 export const CLAIMS_FROM = 0
 
 /** The log of the odds that [sentence] has them think so. Rejects where nobody could say. Asked for the other word, as what cannot be read counts against that (reason.ts). */
-export const claimOdds = async (said: string, sentence: string, access: LookAccess, signal: AbortSignal): Promise<number> => -await oddsOf({
-  system: prompt('claims'), text: redact(`They said: "${said}"\nChief wants to say: "${sentence}"`), access, of: 'open', against: 'sent', timeoutMs: CLAIMS_MS, signal,
+export const claimOdds = async (said: string, sentence: string, access: LookAccess, signal: AbortSignal, timeoutMs = CLAIMS_MS): Promise<number> => -await oddsOf({
+  system: prompt('claims'), text: redact(`They said: "${said}"\nChief wants to say: "${sentence}"`), access, of: 'open', against: 'sent', timeoutMs, signal,
 })
 
 /** Those [sentences] that have nobody think that something went, in their order. None where nobody could say. */
 export async function unclaimed({ said, sentences }: Claimed, access: LookAccess, signal: AbortSignal): Promise<string[]> {
-  const sent = await Promise.all(sentences.map((one) => claimOdds(said, one, access, signal).catch(() => CLAIMS_FROM)))
-  return sentences.filter((_, i) => sent[i]! < CLAIMS_FROM)
+  // A late one threw away an answer that was so, and they heard "I have no answer to that." (2026-12-31): it is asked for once more.
+  const sent = await Promise.all(sentences.map((one) => twice((timeoutMs, until) => claimOdds(said, one, access, until, timeoutMs), access, signal, CLAIMS_MS)))
+  return sentences.filter((_, i) => (sent[i] ?? CLAIMS_FROM) < CLAIMS_FROM)
 }
