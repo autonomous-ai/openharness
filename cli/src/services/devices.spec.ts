@@ -39560,8 +39560,7 @@ describe('what finds the agents outside Harness, while Chief listens here (servi
     expect(all.setup, 'no hook or skill of a dial\'s').toEqual([])
     expect(existsSync(MUSE_SETTINGS), 'no hook in Muse').toBe(false)
     expect(logs.filter((line) => /focus|remind|dialogs|muse hooks/.test(line))).toEqual([])
-    // Of what is found, a dial's list has the terminals' alone: the scan's agents stay on it as a dial goes, too.
-    expect(await all.dials()).toEqual(['terminal'])
+    expect(await all.dials(), 'nothing of it on a dial\'s list').toEqual([])
   })
 
   it('nor is a lane held, or a status said', async () => {
@@ -39654,11 +39653,8 @@ describe('what finds the agents outside Harness, while Chief listens here (servi
     expect(without.dial.questions).toBe(1)
     expect(without.dial.told.filter((one) => /turnStarted/.test(one)).length).toBeGreaterThan(1)
     expect(listening.dial).toEqual(without.dial)
-    // The one the scan found before the dial came is the one more, until it comes: an earlier dial's stays on the list too.
-    const [before, ...rest] = without.lists
     expect(without.lists[1].map(({ name }) => name)).toEqual(expect.arrayContaining(['Named by the app', 'Tidy up']))
-    expect(listening.lists[0].filter(({ name }) => name !== 'terminal')).toEqual(before)
-    expect(listening.lists.slice(1)).toEqual(rest)
+    expect(listening.lists).toEqual(without.lists)
     expect(listening.before).toEqual([WATCHES, 0])
     expect(listening.after).toEqual([WATCHES, 0])
     // Those a hook told of in cmux and in Orca's chat are the observed source's.
@@ -39769,7 +39765,13 @@ describe('what finds the agents outside Harness, while Chief listens here (servi
     rmSync(OPENCODE, { recursive: true })
     rmSync(dirname(OPENCODE), { recursive: true })
     rmSync(CTERM, { recursive: true })
-    const all = await computer()
+    const all = await computer({
+      opencode: {
+        ...opencode, registration: () => existsSync(OPENCODE) ? { stamp: 's1' } : { fault: 'no_service' }, find: async () => ({ stamp: 's1' }) as never,
+        request: async (_method, path) => ({ ok: true, json: { data: path === '/api/session/active' ? {} : [], cursor: {} } }),
+        events: (onEvent) => { queueMicrotask(() => onEvent({ type: 'server.connected', data: {} })); return { close: () => {} } },
+      },
+    })
     Object.assign(all.has, { chatGpt: false, cmux: false })
     await all.turned(true)
     await settle()
@@ -39899,6 +39901,219 @@ describe('what finds the agents outside Harness, while Chief listens here (servi
     await settle()
     expect(outsideLists.open).toHaveBeenCalledTimes(1)
     expect([all.starts(), readers.scans]).toEqual([[], 0])
+  })
+
+  /** A Codex no hook told of, in a terminal: its turn under way as the scan finds it. */
+  const FOUND = 'cx-found', FOUND_ID = observedAgentId('codex', FOUND), ROLLOUT = '/codex/sessions/r-found.jsonl'
+  const inItsTurn = (): void => {
+    readers.failures.clear()
+    readers.known.set(FOUND, 'terminal')
+    readers.owners.set(FOUND, { engine: 'codex', pid: 4999, tty: '/dev/ttys099' })
+    readers.rows.set(FOUND, { cwd: '/work/made', transcriptPath: ROLLOUT })
+    readers.working.set(FOUND, true)
+  }
+  /** Chief's own copies of it. */
+  const chiefsFound = () => outsideLists.open.mock.lastCall![0].entries().filter(({ agent }) => agent.id === FOUND_ID).map(({ agent }) => agent.ended ? 'ended' : agent.state)
+
+  it.each<[string, (port: DevicesPort) => void, string[]]>([
+    ['works on', () => {}, ['working']],
+    ['ends its turn', () => { readers.working.set(FOUND, false) }, ['done']],
+    ['ends its turn on its usage limit', () => {
+      readers.working.set(FOUND, false)
+      readers.failures.set(ROLLOUT, 'You\'ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/codex/settings/usage to purchase more credits or try again at 3:00 PM.')
+    }, ['error']],
+    ['asks', (port) => port.observed({ engine: 'codex', sessionId: FOUND, event: 'asked', tool: 'Bash', summary: 'npm test', cwd: '/work/made' }), ['needs-you']],
+    ['ends', (port) => port.observed(hook('session-end', { sessionId: FOUND, callerPid: 4999 })), ['ended']],
+    ['has a hook that tells of it', (port) => {
+      port.observed(hook('turn-start', { sessionId: FOUND, callerPid: 4999, cwd: '/work/made', transcriptPath: ROLLOUT }))
+      port.observed({ engine: 'codex', sessionId: FOUND, event: 'asked', tool: 'Bash', summary: 'npm test', cwd: '/work/made' })
+    }, ['needs-you']],
+  ])('an agent only the scan found is Chief\'s alone, and a dial that comes finds it as it would have without Chief: one that %s', async (_, act, states) => {
+    const run = async (isListening: boolean) => {
+      inItsTurn()
+      logs.length = 0
+      const all = await computer()
+      if (isListening) await all.turned(true)
+      await settle()
+      const chiefs = isListening ? [chiefsFound()] : []
+      act(all.port)
+      await vi.advanceTimersByTimeAsync(9_000)
+      if (isListening) chiefs.push(chiefsFound())
+      const at = async () => ({
+        agents: (await (seen.dial as unknown as DaemonCableHost).listAgentSnapshot()).agents.filter(({ id }) => id === FOUND_ID),
+        rows: all.rows().map(({ kind, agentId, text }) => ({ kind, text, ...(agentId === FOUND_ID && { agentId }) })).sort((a, b) => a.text.localeCompare(b.text)),
+        told: seen.cable.calls.filter((call) => JSON.stringify(call).includes(FOUND_ID)).map(([name]) => name),
+        quota: logs.filter((line) => /quota/.test(line)),
+      })
+      const alone = await at()
+      void all.plug()
+      await settle()
+      const plugged = await at()
+      if (isListening) expect(chiefsFound(), 'once on Chief\'s list').toHaveLength(1)
+      // What it does from here is the dial's too.
+      readers.working.set(FOUND, false)
+      await vi.advanceTimersByTimeAsync(20_000)
+      const later = await at()
+      await all.port.stop()
+      return { chiefs, dial: { alone, plugged, later } }
+    }
+    const without = await run(false), listening = await run(true)
+    expect(listening.dial).toEqual(without.dial)
+    expect(listening.chiefs).toEqual([['working'], states])
+  })
+
+  it('a question of one that only the scan found is another than the first one after a hook told of it', async () => {
+    inItsTurn()
+    const all = await computer()
+    await all.turned(true)
+    await settle()
+    const ask = (summary: string) => {
+      all.port.observed({ engine: 'codex', sessionId: FOUND, event: 'asked', tool: 'Bash', summary, cwd: '/work/made' })
+      return outsideLists.open.mock.lastCall![0].observed.waitsFor(FOUND_ID)
+    }
+    const first = ask('npm test')
+    all.port.observed(hook('turn-start', { sessionId: FOUND, callerPid: 4999 }))
+    const next = ask('npm run build')
+    expect([first?.kind, next?.kind]).toEqual(['leave', 'leave'])
+    expect(next!.nth).not.toBe(first!.nth)
+  })
+
+  it('what the scan found for Chief goes as Chief stops, one that lands after it too, and is found anew', async () => {
+    inItsTurn()
+    const all = await computer()
+    let land = (): void => {}
+    readers.ownersHeld = new Promise((resolve) => { land = resolve })
+    await all.turned(true)
+    await settle()
+    await all.turned(false)
+    land()
+    await settle()
+    expect(chiefsFound()).toEqual([])
+    readers.working.set(FOUND, false)
+    await all.turned(true)
+    await settle()
+    expect(chiefsFound()).toEqual(['idle'])
+    await all.turned(false)
+    expect(chiefsFound()).toEqual([])
+  })
+
+  it.each(['herdr', 'opencode'])('words a dial left waiting for a busy agent of %s end as it goes, though the source goes on', async (id) => {
+    const run = async (isListening: boolean) => {
+      const typed: string[] = []
+      let isBusy = true, tell = (): void => {}
+      logs.length = 0
+      const all = await computer({
+        herdr: {
+          ...herdr, socketStamp: () => '1:1', prompt: (async (_pane: string, _kind: string, text: string) => { typed.push(text); return { outcome: 'sent' } }) as never,
+          request: async () => ({ ok: true, result: { type: 'agent_list', agents: [{ pane_id: 'w1:p1', agent: 'claude', agent_status: isBusy ? 'working' : 'idle', cwd: '/work/herdr', agent_session: { kind: 'id', agent: 'claude', value: 'in-herdr' } }] } }),
+          subscribe: (entries, to) => {
+            if (id === 'herdr' && entries[0].type !== 'pane.focused') tell = () => to.event('pane.agent_status_changed', { pane_id: 'w1:p1', agent: 'claude', agent_status: 'idle' })
+            queueMicrotask(() => to.started())
+            return { close: () => {} }
+          },
+        },
+        opencode: {
+          ...opencode, registration: () => ({ stamp: 's1' }), find: async () => ({ stamp: 's1' }) as never, prompt: (async (_session: string, text: string) => { typed.push(text); return 'sent' }) as never,
+          request: async (_method, path) => ({ ok: true, json: { data: path.startsWith('/api/session?')
+            ? [{ id: 'ses_a1', projectID: 'p', cost: 0, title: 'Fix it', location: { directory: '/work/opencode' }, time: { created: Date.now(), updated: Date.now() } }]
+            : path === '/api/session/active' ? (isBusy ? { ses_a1: {} } : {}) : [], cursor: {} } }),
+          events: (onEvent) => {
+            if (id === 'opencode') tell = () => onEvent({ type: 'session.idle', data: { sessionID: 'ses_a1' } } as never)
+            queueMicrotask(() => onEvent({ type: 'server.connected', data: {} }))
+            return { close: () => {} }
+          },
+        },
+      })
+      if (isListening) await all.turned(true)
+      void all.plug()
+      await settle()
+      const { id: agentId } = (await (seen.dial as unknown as DaemonCableHost).listAgentSnapshot()).agents.find(({ host }) => host === id)!
+      const said = await (seen.dial as unknown as DaemonCableHost).sendTurn(agentId, 'made up words')
+      await settle()
+      all.pull()
+      await settle()
+      const holds = logs.filter((line) => /outside hold/.test(line)).map((line) => line.replace(/[0-9a-f-]{36}/g, 'id'))
+      isBusy = false
+      tell()
+      await vi.advanceTimersByTimeAsync(10_000)
+      await all.port.stop()
+      return { said, holds, typed }
+    }
+    const without = await run(false)
+    expect(without).toEqual({ said: { ok: true, queued: true }, typed: [],
+      holds: ['[cable] cable: outside hold · held id · 13 chars · queued', '[cable] cable: outside hold · dropped id · 13 chars · gone'] })
+    expect(await run(true)).toEqual(without)
+  })
+
+  it.each([['waits for its next try', 20_000], ['gave up', 10 * 60_000]])('a dial that comes gets the agents of a source that %s while Chief alone had it read', async (_, ms) => {
+    const run = async (isListening: boolean) => {
+      let isDown = true
+      const close = { close: () => {} }
+      const all = await computer({
+        herdr: {
+          ...herdr, socketStamp: () => '1:1',
+          request: async () => ({ ok: true, result: { type: 'agent_list', agents: [{ pane_id: 'w1:p1', agent: 'claude', agent_status: 'idle', cwd: '/work/herdr', agent_session: { kind: 'id', agent: 'claude', value: 'in-herdr' } }] } }),
+          subscribe: (_entries, to) => { queueMicrotask(() => { if (isDown) to.closed('timeout'); else to.started() }); return close },
+        },
+        hc: {
+          ...hc, socketStamp: () => '1:1',
+          subscribe: (to) => { queueMicrotask(() => { if (isDown) to.closed('timeout'); else to.snapshot([{ address: 't7', live: true, space: true, tab: 'tbaaaa', status: 'working', kind: 'claude', cwd: '/work/hc' }]) }); return close },
+        },
+        opencode: {
+          ...opencode, registration: () => ({ stamp: 's1' }), find: async () => ({ stamp: 's1' }) as never,
+          request: async (_method, path) => isDown ? { ok: false, fault: 'timeout' } as never : { ok: true, json: { data: path.startsWith('/api/session?')
+            ? [{ id: 'ses_a1', projectID: 'p', cost: 0, title: 'Fix it', location: { directory: '/work/opencode' }, time: { created: Date.now() - 9_000, updated: Date.now() - 6_000 } }]
+            : path === '/api/session/active' ? {} : [], cursor: {} } },
+          events: (onEvent) => { queueMicrotask(() => onEvent({ type: 'server.connected', data: {} })); return close },
+        },
+      })
+      if (isListening) await all.turned(true)
+      await vi.advanceTimersByTimeAsync(ms)
+      isDown = false
+      void all.plug()
+      await settle()
+      const now = (await all.agents()).map(({ name }) => name)
+      await all.port.stop()
+      return now
+    }
+    const without = await run(false)
+    expect(without).toEqual(expect.arrayContaining(['Fix it', 'hc', 'herdr']))
+    expect(await run(true)).toEqual(without)
+  })
+
+  it.each(['the scan', 'herdr', 'herdr-app', 'cmux', 'opencode', 'the ChatGPT app\'s look'])('a dial\'s greeting waits for no first read of Chief\'s that never ends: %s', async (which) => {
+    let hangs = true
+    /** The first read of it alone never answers. */
+    const once = async <T>(name: string, read: () => T): Promise<T> => {
+      if (which === name && hangs) { hangs = false; await new Promise(() => {}) }
+      return read()
+    }
+    const all = await computer({
+      herdr: { ...herdr, socketStamp: () => '1:1', subscribe: (_entries, to) => { queueMicrotask(() => to.started()); return { close: () => {} } },
+        request: () => once('herdr', () => ({ ok: true, result: { type: 'agent_list', agents: [{ pane_id: 'w1:p1', agent: 'claude', agent_status: 'idle', cwd: '/work/herdr', agent_session: { kind: 'id', agent: 'claude', value: 'in-herdr' } }] } })) },
+      hc: { ...hc, socketStamp: () => '1:1',
+        subscribe: (to) => { void once('herdr-app', () => to.snapshot([{ address: 't7', live: true, space: true, tab: 'tbaaaa', status: 'working', kind: 'claude', cwd: '/work/hc' }])); return { close: () => {} } } },
+      cmux: { ...noCmux, binary: () => CMUX_APP_BINARY,
+        sessions: () => once('cmux', () => ({ ok: true as const, sessions: [{ word: 'claude', kind: 'claude' as const, surface: '9F8E7D6C-0000-4000-8000-00000000000B', workspace: '5A1B2C3D-0000-4000-8000-00000000000A',
+          pid: process.pid, lifecycle: 'idle' as const, updatedAt: 1, sessionId: 'in-cmux', cwd: '/work/cmux' }] })) },
+      opencode: { ...opencode, registration: () => ({ stamp: 's1' }), find: () => once('opencode', () => ({ stamp: 's1' }) as never),
+        request: async (_method, path) => ({ ok: true, json: { data: path.startsWith('/api/session?')
+          ? [{ id: 'ses_a1', projectID: 'p', cost: 0, title: 'Fix it', location: { directory: '/work/opencode' }, time: { created: Date.now() - 9_000, updated: Date.now() - 6_000 } }]
+          : path === '/api/session/active' ? {} : [], cursor: {} } }),
+        events: (onEvent) => { queueMicrotask(() => onEvent({ type: 'server.connected', data: {} })); return { close: () => {} } } },
+      bundleId: () => once('the ChatGPT app\'s look', () => 'com.openai.codex'),
+    })
+    if (which === 'the scan') readers.ownersHeld = new Promise(() => {})
+    await all.turned(true)
+    await settle()
+    readers.ownersHeld = undefined
+    let hasGreeting = false
+    void all.plug().then(() => { hasGreeting = true })
+    await settle()
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(hasGreeting).toBe(true)
+    // Its agents are on the dial's list, each source's.
+    expect((await all.agents()).map(({ name }) => name)).toEqual(expect.arrayContaining(['Fix it', 'Thread', 'cmux', 'hc', 'herdr', 'terminal']))
   })
 
   it('with neither nothing runs', async () => {
