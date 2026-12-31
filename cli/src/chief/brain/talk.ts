@@ -11,7 +11,8 @@
  *
  * Each step is written down for whoever watches (steps.ts), and nothing waits for that.
  */
-import { actOf, isOther, meantBy, nearIn, toStranger, withName } from './nearName.js'
+import { inOrderOf } from './saidWhom.js'
+import { actOf, isOther, meantBy, nearIn, ofTalk, toStranger, withName } from './nearName.js'
 import { openTopics } from './topics.js'
 import { asksMode } from '../decide/mode.js'
 import { errorKind } from '../../lib/log.js'
@@ -892,6 +893,11 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     if (meant !== undefined) {
       heard = withName(last!.near!, talk.nameOf(meant))
       whole = unsure = last = undefined
+    }
+    const its = meant === undefined && !last?.near ? ofTalk(talk.reader.agents(), whole ?? heard, { spoken: inOrderOf(talk.reader.agents(), { before: last?.text ?? '', talk: saidHere() }), said: [...saidHere().flatMap((one) => [one.heard, one.said]), last?.text ?? ''].join(' ') }) : undefined
+    if (its) {
+      heard = withName(its, talk.nameOf(its.agents[0]!))
+      unsure = unsure?.filter((one) => plain(one) !== plain(its.word)); whole = undefined
     }
     // "No", to "Menu?", is to nothing else: it had gone to the agent whose question was before them, and what they had said was lost (2026-12-31).
     const notThem = isNoName ? last!.near!.agents : undefined

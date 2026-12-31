@@ -6,7 +6,7 @@
  */
 import { redact } from '../listen/redact.js'
 import type { ChiefAgent } from '../types.js'
-import { isNo, isYes, isYesOrNo, plain, shares } from './heard.js'
+import { asksToHear, isNo, isOrder, isQuestion, isYes, isYesOrNo, plain, shares } from './heard.js'
 import { isItsName, mentioned, NAMED, namesOf, SURE } from './names.js'
 import { prompt } from './prompts.js'
 import { chancesOf, type LookAccess } from './reason.js'
@@ -84,7 +84,7 @@ const ENGLISH = [
   // Not "send the list to Mia and Jo": who stands in an order is whom the agent shall write to.
   ...at(`^(?:[Aa]nd |[Ss]o )?(?:[Ww]hat about|[Hh]ow about|[Aa]ny(?:thing| [a-z]+)? from) `, LAST),
   ...at(START, `(?:['’]s|s) (?:questions?|messages?|answers?|news|work|report)${END}`),
-  ...at(`${START}(?:[Ww]hat|[Hh]ow|[Ww]hen|[Ww]hy|[Ww]here) (?:is|was|did|does|do|has) `, ` ${DOES}`), ...at(`^(?:(?:[Aa]nd|[Ss]o|[Oo]kay|[Cc]hief),? )?(?:[Ii]s|[Ww]as|[Dd]id|[Dd]oes|[Hh]as) `, ` ${DOES}`),
+  ...at(`${START}(?:[Ww]hat|[Hh]ow|[Ww]hen|[Ww]hy|[Ww]here)(?: (?:is|was|did|does|do|has)|['’]s) `, ` ${DOES}`), ...at(`^(?:(?:[Aa]nd|[Ss]o|[Oo]kay|[Cc]hief),? )?(?:[Ii]s|[Ww]as|[Dd]id|[Dd]oes|[Hh]as) `, ` ${DOES}`),
 ]
 const NHO = at(`${START}(?:[Nn]hờ|[Bb]ảo|[Nn]hắn|[Nn]hắc|[Hh]ỏi|[Kk]êu|[Dd]ặn)(?: cho| với)? `, ',? ')
 const VIETNAMESE = [
@@ -113,6 +113,22 @@ function toldBySound(agents: ChiefAgent[], heard: string): Near | undefined {
   for (const word of stands) {
     const all = its.filter((one) => one.heard === plain(word)).map(({ agent }) => agent.id), before = ` ${plain(heard.slice(0, heard.indexOf(word)))} `, of = right.find((one) => before.includes(one))
     if (all.length && all.length < 3 && !(of && !/ (?:and|then|also|or|và|rồi|còn|hay) /u.test(before.slice(before.lastIndexOf(of) + of.length - 1)))) return { heard, word, agents: all, parts: 1, isTold: true }
+  }
+  return undefined
+}
+/** A word written as a name whose last part alone sounds like it: "Mishap" for "me Shop". */
+const AS_A_NAME = /(?<![\p{L}\p{M}\p{N}])\p{Lu}\p{Ll}{4,}(?=[\s,.?!'’]|$)/gu, TAIL = 0.85
+/** In a talk about [spoken] a question with a name that sounds like one of them is about that one: nobody is asked "Shop?" for "What did you just tell Shaw?", as nothing goes to anybody by it. Not where [said], the talk, has that word itself. */
+export function ofTalk(agents: ChiefAgent[], heard: string, { spoken, said }: { spoken: readonly string[]; said: string }): Near | undefined {
+  if (!spoken.length || isOrder(heard) || !(isQuestion(heard) || asksToHear(heard))) return undefined
+  const its = nearIn(agents, heard), near = its ?? (mentioned(agents, heard, () => true).some(({ score }) => score >= SURE) ? undefined : byTail(agents.filter(({ id }) => spoken.includes(id)), heard))
+  return near?.agents.length === 1 && spoken.includes(near.agents[0]!) && actOf(near) === undefined && !` ${plain(said)} `.includes(` ${plain(near.word)} `) ? near : undefined
+}
+function byTail(agents: ChiefAgent[], heard: string): Near | undefined {
+  const names = namesOf(agents)
+  for (const [word] of heard.matchAll(AS_A_NAME)) {
+    const tail = word.replace(/^[^aeiouy]*[aeiouy]+/iu, ''), its = isEveryday(word.toLowerCase()) ? [] : agents.filter(({ id }) => heardAs(tail, names.get(id)!.say) >= TAIL)
+    if (its.length === 1) return { heard, word, agents: [its[0]!.id], parts: 1 }
   }
   return undefined
 }

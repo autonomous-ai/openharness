@@ -233,7 +233,7 @@ function backSaid(who: string, { d, option, heard: all }: Whole, tongue: Tongue)
   const isIt = act !== undefined && (hasAll(act, said) || (/^\S+ (?:it|them|this|that|these|nó)$/iu.test(said) && plain(said).split(' ')[0] === plain(act).split(' ')[0]))
   // It says all of the question and more: "go on with step three, which wipes the old list" is read back alone, never behind "go on with step three".
   const inSaid = new Set(content(said)), asked = content(act ?? d?.question.split(/(?<=[.!?])\s+/u).at(-1) ?? ''), isWhole = asked.length > 0 && !isIt && !isYesOrNo(said) && inSaid.size > 1 && asked.every((word) => inSaid.has(word))
-  const own = (lastingOf(said) || isWhole) && !isIt ? said : undefined, more = d ? unsaidIn(beside(heard, `${act ?? ''} ${said}`), [act ?? '', said]) : '', isMoreIt = more !== '' && lastingOf(more) !== undefined && !JOINS.test(more) && !isBareAct(more) && !OF_ALL.test(more)
+  const own = (lastingOf(said) || isWhole) && !isIt ? said : undefined, unsaid = d ? unsaidIn(beside(heard, `${act ?? ''} ${said}`), [act ?? '', said]) : '', more = said && onlyPoints(unsaid, said) ? '' : unsaid, isMoreIt = more !== '' && lastingOf(more) !== undefined && !JOINS.test(more) && !isBareAct(more) && !OF_ALL.test(more)
   if (d && !act && !own && !isMoreIt) return answers(option === undefined || (more && isYesOrNo(said)) ? inside(heard) : [said, more].filter(Boolean).join(', '))
   // The other way of two: "on Monday", of "publish it tonight, or on Monday?", and "the long title" to "Use the short title?".
   if (d && act && said && !own && !isYesOrNo(said) && !hasAll(act, said) && (hasAll(d.question, said) || (d.yes !== undefined && option !== d.yes))) return answers([said, more].filter(Boolean).join(', '))
@@ -255,6 +255,9 @@ function backSaid(who: string, { d, option, heard: all }: Whole, tongue: Tongue)
   if (isBare && before.length + whole.length >= ROOM) return whole
   return before ? `${before} ${whole}` : own && act && !IT.test(act) ? `${act.replace(/^\p{Ll}/u, (one) => one.toUpperCase())}: ${first}` : about ? `About ${about}: ${first}` : whole
 }
+/** "Give that one away.", for "Give them away", says nothing beside it: "should I tell Library: give them away, give that one away?" */
+const onlyPoints = (words: string, option: string): boolean => plain(words).replace(/ after all$/, '').split(' ').every((word) => POINTS.has(word) || plain(option).split(' ').includes(word))
+const POINTS = new Set('it them that this those these one ones then please đó này kia cái nó nhé nha đi'.split(' '))
 /** [blind] cannot see what they ask, and say so: what a yes would do nobody knows, and they are told just that. [goes]: what goes to [who]; without it [back], all of it as ever, and that alone where both are
  *  too long. */
 export const blindSaid = (blind: string, who: string, goes: string | undefined, back: string, tongue: Tongue): string => {
