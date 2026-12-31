@@ -5,6 +5,8 @@
  * in the middle one by 3 s and one by 8; of 40 that only tell none, one by 3 s and all by 5. Read in 0.35 s, 0.62 at nine in ten.
  * With 32 more as the transcriber writes who speaks fast (wrong words, small letters, no comma), later that day: of 131 whole ones 125, 125, 127, and 128 by 5 s; three were asked for a rest that there was not. With such
  * examples in the prompt 124, 126, 130, and all by 5 s; of 101 in the middle two by 3 s, both of which can be whole ("Để anh nghĩ đã.").
+ * With 73 more of one word ("next", "louder", "huh", "gì"): eleven of them had been waited for up to 12 s and were then asked for their rest. With such words in the prompt, held to be through after 0.5, 1.5, 3 and 5 s:
+ * of 204 whole ones 195, 196, 202 and all, where it had been 164, 170, 192 and 193; of 101 in the middle one or two by 3 s, as before.
  * The bar: at 3 s all but three of the whole ones, at most two in the middle and at most two that only tell; at 5 s all of these, and at 8 s at most four in the middle.
  */
 import { parseArgs } from 'node:util'
