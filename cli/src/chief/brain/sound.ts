@@ -4,13 +4,14 @@
  * question. All the rest is in its facts, for when they ask.
  */
 import { TONES, type Decision, type Tone } from '../types.js'
-import { buildersWords, content, isOtherPart, languageOf, plain, tongueOf, wrongTongue, type Tongue } from './heard.js'
+import { buildersWords, content, isOtherPart, languageOf, plain, RESTS, tongueOf, wrongTongue, type Tongue } from './heard.js'
 import type { Answer } from './look.js'
 import { jsonIn } from './reason.js'
+import { startsDoing } from './speech.js'
 import { AFTER_A_THING, BEFORE_A_THING, DOES_VI } from './words.js'
 
 /** Vietnamese writes each syllable as a word. */
-const MOST = { en: { letters: 110, words: 20, asks: 8, topic: 4 }, vi: { letters: 110, words: 28, asks: 12, topic: 6 } }
+const MOST = { en: { letters: 110, words: 20, asks: 8, both: 14, topic: 4 }, vi: { letters: 110, words: 28, asks: 12, both: 20, topic: 6 } }
 /** What a row of DECISIONS holds in the size it is read at. */
 const TOPIC_LETTERS = 30
 
@@ -69,6 +70,51 @@ export function namesTwoWays(spoken: string): boolean {
 
 /** Why a bare yes or no is no answer, or undefined when it is one, or there are more ways than two. */
 export const needsWays = (spoken: string, options: string[]): string | undefined => (options.length === 2 && namesTwoWays(spoken) ? 'it names two ways, so no yes answers it' : undefined)
+
+/** An option without its yes or no, and without what is only told of it: "No, pear pies, which keep longer". */
+const headOf = (option: string): string => option.replace(/^(?:yes|no|có|không|ừ|vâng|dạ|thôi)\s*[,:–-]\s*(?=\S)/iu, '').split(/\s*[:;,(–—]\s*/)[0]!.replace(/[.!?…]+$/, '')
+/** Such an option is a no, or less of the same, and no way of its own. */
+const IS_NO = /^(?:yes|no|có|không|nothing|none|neither|never|both|as|decline|reject|refuse|deny|discard|cancel|drop|cả hai|vẫn|cứ|từ chối|tạm|hủy|huỷ)(?= |$)|(?:^| )(?:just|only|else|chỉ|not yet|current|hiện tại|khác)(?= |$)/u
+/** It says when, and not what. "On the hill" is a place. */
+const WHEN = /^(?:after|before|until|when|while|once|during|next|later|now|today|tonight|tomorrow|soon|early|the (?:day|week|month|year) after|lúc|khi|sau|trước|rồi|ngay|hôm|mai|đợi|xong|sáng|trưa|chiều|tối|thứ|tháng|tuần)(?= |$)|^(?:(?:on|in|at|by|over|vào) )?(?:(?:the|this|that|next|another) )?(?:\d{1,2} ?(?:am|pm|giờ|h)|(?:mon|tues|wednes|thurs|fri|satur|sun)day|morning|noon|afternoon|evening|night|midnight|day|time|week|weekend|month|year|spring|summer|autumn|winter|january|february|march|april|may|june|july|august|september|october|november|december|sáng|trưa|chiều|tối|thứ|tháng|tuần)(?= |$)/u
+/** "We are done", "too early", "the label stays": why not, and no way. */
+const IS_SAID = /(?:^| )(?:is|are|was|were|be|should|would|will|can|must|has|have|had|stays?|looks?|needs?|we|i|they|he|she|là|đã|sẽ|đang|nên|phải|cần)(?= |$)|^(?:too|fine|good|enough|still|maybe|better|quá|đủ|ổn|thế)(?= |$)/u
+/** What sets each of two [options] apart, where they are two of a kind: "plum pies" and "pear pies", "use the drawing" and "use the photo". Of "put it up tonight" and any other thing to do,
+ *  or to leave, or to do later, a no says enough: undefined. */
+export function twoOfAKind(options: string[]): string[][] | undefined {
+  const heads = options.map(headOf), each = heads.map(plain)
+  if (each.length !== 2 || each.some((one) => !one || RESTS.test(one) || IS_NO.test(one) || IS_SAID.test(one))) return undefined
+  const words = each.map((one) => one.split(' ')), does = heads.map((head) => startsDoing(head, tongueOf(head)))
+  if (does[0] !== does[1] || (does[0] && words[0]![0] !== words[1]![0])) return undefined
+  // By where the two part: "it up | tonight", "it up | after the sale".
+  const from = words[0]!.findIndex((word, n) => word !== words[1]![n]), rest = words.map((all) => all.slice(from < 0 ? all.length : from).join(' '))
+  if (rest.some((one) => !one || WHEN.test(one))) return undefined
+  // "On the left" and "on the right" are told apart by words that mean little elsewhere.
+  const said = each.map(content), own = said.map((all, n) => { const its = all.filter((word) => !said[1 - n]!.includes(word)); return its.length ? its : rest[n]!.split(' ').filter((word) => word.length > 2 && !words[1 - n]!.includes(word)) })
+  return own.every((all) => all.length) ? own : undefined
+}
+/** Its question names one of two such ways, and a no to it would not say the other: "Go plum?" */
+export function namesOneOfTwo(spoken: string, options: string[]): boolean {
+  const asks = questionOf(spoken), own = asks && !namesTwoWays(spoken) ? twoOfAKind(options) : undefined, known = own && new Set([...content(asks), ...plain(asks).split(' ')])
+  return own !== undefined && own.filter((words) => words.some((word) => known!.has(word))).length === 1
+}
+
+const TAIL = { en: /(?:,? because|, (?:which|since)) .*$/iu, vi: /(?:,? vì|, (?:do|cái này|loại này)) .*$/iu }
+/** [d] as Chief's advice behind its question has it, without what they have just heard in that: "Go plum? I'd say pear pies, which keep longer: pear keeps longer." said its reason
+ *  three times (2026-12-31). What they have not heard stays: "white, which costs forty euros more". */
+export function unheard<D extends Pick<Decision, 'spoken' | 'options' | 'pick' | 'why'>>(d: D): D {
+  // Each word but the smallest, as a "not" or a "more" is what is new in it.
+  const isIn = (text: string, all: string): boolean => {
+    const known = plain(all).split(' '), its = plain(text).split(' ').filter((word) => word && !SMALLEST.test(word)), isVi = tongueOf(text) === 'vi'
+    return its.length > 0 && its.every((word) => known.some((one) => one === word || (!isVi && word.length > 3 && one.length > 3 && one.slice(0, 4) === word.slice(0, 4))))
+  }
+  // The reason itself says it as well, where it is short enough to be said (decide/advice.ts).
+  const says = d.why.length <= 45 && wordsOf(d.why).length <= 6 ? `${d.spoken} ${d.why}` : d.spoken
+  const short = d.options.map((option) => option.replace(TAIL[tongueOf(option)], (tail) => (isIn(tail.replace(/^,? \p{L}+/u, ''), says) ? '' : tail)))
+  const options = new Set(short.map((one) => one.toLowerCase())).size === short.length ? short : d.options
+  return { ...d, options, why: isIn(d.why, `${d.spoken} ${options[d.pick] ?? ''}`) ? '' : d.why }
+}
+const SMALLEST = /^(?:a|an|the|it|its|is|are|to|for|of|in|on|at|with|and|that|this|there|they|là|thì|cho|của|nó|được)$/u
 
 const SMALL = 'one two three four five six seven eight nine'.split(' ')
 const TEENS = 'ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ')
@@ -171,11 +217,13 @@ export function stiff(spoken: string, { options = [], theirs = '', tongue, topic
   const figures = (text: string) => (text.match(DIGITS) ?? []).length + amounts(text).length
   if (spoken.length > most.letters) return `it is ${spoken.length} letters long, ${most.letters} at most`
   if (count > most.words) return `it is ${count} words long, ${most.words} at most`
-  if (asks > most.asks) return `its question has ${asks} words, ${most.asks} at most`
+  const room = namesTwoWays(spoken) ? most.both : most.asks
+  if (asks > room) return `its question has ${asks} words, ${room} at most`
   if (options.filter((o) => figures(o) > 0).length < 2 && sentences(spoken).some((one) => figures(one) > 1)) return 'two figures are in one sentence'
   if (TESTS.test(spoken)) return 'it tells of tests'
   const ways = waysOf(questionOf(spoken), options)
   if (ways > 1 && ways < options.length && !options.some((o) => /^(?:yes|no|có|không)(?=\s*[,.:;–-]|$)/iu.test(o))) return `it names ${ways} of ${options.length} ways: name all of them, or ask which and name none`
+  if (namesOneOfTwo(spoken, options)) return 'it names one of two ways, and a no does not say the other: name both, with an "or" between them'
   if (asksToLeave(spoken)) return 'a yes to it would leave things as they are: ask whether to do it'
   const [built] = [spoken, spoken.toLowerCase()].flatMap((text) => buildersWords(text, theirs))
   // The last of all: who hears this has no other fault in it.

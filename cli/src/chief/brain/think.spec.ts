@@ -547,7 +547,7 @@ describe('what two of three looks would bring', () => {
         if (isAnswered) it.answer(5, 'nine', 0)
         it.busy.delete('d1')
         await vi.advanceTimersByTimeAsync(2_000)
-        expect([it.made.length, it.made[1]?.spoken, it.made[0]!.also?.length ?? 0]).toEqual(isAnswered ? [2, 'pay asks the same: nine dollars a month too?', 0] : [2, theirs.spoken, 0])
+        expect([it.made.length, it.made[1]?.spoken, it.made[0]!.also?.length ?? 0]).toEqual(isAnswered ? [2, 'pay asks the same: nine dollars a month too?', 0] : [2, 'The plan says nine dollars a month. The old site says twelve. Is the monthly price nine or twelve dollars?', 0])
         await think!.close()
         vi.useRealTimers()
       }
