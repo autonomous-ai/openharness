@@ -42,7 +42,49 @@ const ITS: Array<[Lasting, RegExp, RegExp]> = [
 /** Nobody outside sees it there. */
 const STAGING = '(?:staging|(?:test|dev|local|trial) (?:server|site|machine|phone|copy|shop)|localhost|sandbox|preview|draft (?:page|site)|(?:laptop|machine|computer) only)'
 const DRAFT_VI = '(?:lên|vào|ở) (?:(?:trang|bản|chỗ|máy) )?(?:nháp|thử)'
-const TRIAL = new RegExp(`(?:^| )(?:${DRAFT_VI}|trên máy \\S+ thôi)(?= |$)|(?:^| )(?:(?:to|on|in|into|at|for) )(?:the |our |a |my )?${STAGING}(?= |$)|^${STAGING}$`, 'u'), REAL = /(?:^| )(?:production|prod|live|customers|(?:is|are) on|(?:and|then)(?: then)? (?:(?:to|on|onto|in) (?!(?:\S+ ){0,2}?(?:draft|test|staging|preview|sandbox|local))\S+|(?:the|our|my) (?!(?:\S+ )?(?:draft|test|staging|preview|sandbox|local))(?:\S+ )?(?:one|shop|store|site|page|web ?site|blog|app)|youtube|linkedin|twitter|facebook|instagram|tiktok|reddit)|(?:rồi|và)(?: (?:đăng|đưa|cả|sang|qua|ra|lên|vào))* (?:trang|bản|web|chỗ) (?!nháp|thử)\S+|cho khách|công khai|lên(?! (?:(?:trang|bản|chỗ|máy) )?(?:nháp|thử)(?: |$)))(?= |$)/u
+const TRIAL = new RegExp(`(?:^| )(?:${DRAFT_VI}|trên máy \\S+ thôi)(?= |$)|(?:^| )(?:(?:to|on|in|into|at|for) )(?:the |our |a |my )?${STAGING}(?= |$)|^${STAGING}$`, 'u')
+/** What may stand behind a trial place, or behind a part that does no harm either: when, how, for whom to look, what is not to be, and a job that is weighed by itself. Whatever is not known here is read
+ *  back once: a list of the second places, "and then the main page", "xong đăng trang chính", never ended (2026-12-31). */
+const HARMLESS = [
+  // "First", "now, please", "tonight at nine", "on my laptop only", "thôi nha".
+  /^(?:(?:first|only|just|alone|now|again|instead|too|also|as well|for now|for a start|for the moment|right away|straight away|today|tonight|tomorrow|this (?:morning|afternoon|evening|week)|next week|soon|please|thanks|thank you|ok|okay|yes|right|(?:at|by|until|before|around) (?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|noon|midnight|lunch|dinner)(?: (?:\d+|thirty|fifteen|am|pm|o clock))*|(?:in|for) (?:an?|half an|\S+) (?:minutes?|hours?|days?)|on (?:my|our|your) (?:laptop|machine|computer|phone)|trước|thôi|đi|nhé|nha|nhá|ạ|giúp|giùm|dùm|luôn|ngay|đã|lại|thử|xem sao|xem thử|coi thử|coi sao|cái|bây giờ|giờ|hôm nay|tối nay|chiều nay|sáng nay|mai|ngày mai|cho chắc|với|nữa|lúc \d+ giờ|trên máy (?:anh|chị|em|mình|tôi|tui))(?: |$))+$/u,
+  // "Not the real one", "chưa đăng trang chính".
+  /^(?:not|no|nothing|never|don t|do not|without|chưa|đừng|không|khoan|chứ (?:không|chưa|đừng))(?= |$)(?! (?:just|only|chỉ|những))/u,
+  // "Once the tests pass", and no word more: "if it looks good the main page" goes on.
+  /^(?:if|when|once|as soon as|nếu|khi|khi nào) (?:it|that|they|all|everything|the (?:tests?|checks?|build)|nó|các bài thử|bài thử|thử)(?: (?:is|are|has|have|s|looks?|works?|pass(?:es|ed)?|all|done|finished|ready|good|fine|ok|okay|green|right|xong|đạt|ổn|chạy|được|rồi|hết))+$/u,
+  // "So I can see it", "to try it", "cho anh xem", "để anh coi thử".
+  /^(?:so(?: that)? |for |để |để cho |cho )(?:i|we|me|us|the team|anh|chị|em|mình|tôi|tui|cô|chú)(?: (?:can|could|may|to|look|see|test|try|check|read|review|have a look|take a look|at|it|them|that|first|now|there|on|my|phone|xem|coi|đọc|kiểm|kiểm tra|duyệt|thử|dùng|biết|trước|cái|đã|lại|với|nhé|nha|đi|sao))*$/u,
+  // "With the new title": what is on it, not where it goes.
+  /^with (?:the|a|an|my|our) (?:\S+ )?(?:titles?|texts?|words?|names?|photos?|pictures?|images?|colou?rs?|prices?|menu|logo|button|frame|header|font)$/u,
+  /^to (?:see|try|test|check|review|look at)(?: (?:it|them|that|how|if|looks?|works?|first|there))*$/u,
+  // A job of its own: one that cannot be taken back is caught where it is weighed itself.
+  /^(?:(?:i ll|i will|i want to|i d like to|we ll|we will|let me|let us|let s|you|can you|could you|anh|chị|em|mình|để anh|để chị|để em) )?(?:tell|ask|show(?: me| us|$)|get back to me|go on with|move on to the (?:tests?|next)|use the|remove|let me|let us|send me|give me|get me|ping me|call me|say|report|test|try|check|run|look|see|wait|stop|fix|open the|read|review|compare|measure|make sure|make (?:it|them|the \S+(?: \S+)?) (?:\S+er|red|blue|green|black|white|yellow|pink|grey|gray|round|bold)|change|rename|remind me|take a|start|write|add|build|clean|keep|leave|work|continue|finish|báo|nhắn|nói|bảo|gửi (?:anh|chị|em|mình|tôi|tui|cho (?:anh|chị|em|mình|tôi|tui))|chụp|kiểm|thử|chạy|xem|coi|đọc|chờ|đợi|dừng|sửa|đổi|chỉnh|thêm|viết|làm tiếp|mở trang (?:nháp|thử)|test)(?= |$)(?!.* (?:everywhere|live)(?: |$))/u,
+  // "And the tests" of "run the checks and the tests", another trial place, and "deploy it there".
+  /^(?:(?:the|all|all the|các|mấy) )?(?:tests?|checks?|build|bài thử)$/u, new RegExp(`^(?:(?:đăng|đưa|cả|sang|qua|ra|lên|vào|to|on|in|into|at|for|the|our|a|my|publish|deploy|put|push|it|them|nó) )*(?:${STAGING}|(?:(?:trang|bản|chỗ|máy) )?(?:nháp|thử))$`, 'u'), /^(?:\S+ ){1,4}there$/u,
+]
+/** Between two parts, and what may be left standing before one. */
+const BETWEEN = / (?:and|then|but|or|plus|also|as well as|along with|together with|after that|afterwards|rồi|và|xong|nhưng|với|cùng|sau đó|còn|hoặc|hay)(?= )/u, JOINED = /^(?:(?:and|then|but|or|plus|also|as well as|along with|together with|after that|afterwards|later|next|rồi|và|xong|nhưng|với|cùng|cùng với|sau đó|còn|hoặc|hay) )+/u
+/** Another sentence that goes on with the place: "Then the main page.", "The main page too." */
+const GOES_ON = /^(?:and|then|also|plus|after that|afterwards|later|next|rồi|và|xong|sau đó|còn)(?= )|(?: too| also| as well| next| cũng vậy| nữa)$/u
+/** It goes to a trial place, and to no other: only then is it no publishing. */
+function isOnTrial(words: string, names: string[]): boolean {
+  let has = false
+  const all = words.split(/[.;:!?…]+(?:\s+|$)/u).filter((one) => plain(one))
+  for (const [n, one] of all.entries()) {
+    const said = one.split(/,(?=\s|$)|\s[-–—]\s/u).map(plain).filter(Boolean), whole = said.join(' , '), goes = /(?:^| )(?:publish|post|deploy|release|ship|push|launch|upload|share|send|put|set|get|take|bring|make|roll|đăng|đưa|đẩy|công bố|phát hành)(?= )/u.exec(whole)
+    // "Try it on staging, and deploy it there": the place may stand before it.
+    const behind = goes ? goes.index + goes[0].length : 0, from = TRIAL.test(whole.slice(behind)) ? behind : 0, at = TRIAL.exec(whole.slice(from))
+    if (!at) continue
+    has = true
+    // "Publish it on the real page plus on staging."
+    if (from && / (?:to|on|onto|lên|production|prod|live|customers|công khai)(?= )/u.test(whole.slice(from, from + at.index))) return false
+    const rest = [whole.slice(from + at.index + at[0].length)]
+    for (const more of all.slice(n + 1)) { if (!GOES_ON.test(plain(more))) break; rest.push(more.split(/,(?=\s|$)/u).map(plain).join(' , ')) }
+    const parts = rest.flatMap((some) => some.split(' , ')).flatMap((some) => ` ${some.trim()}`.split(new RegExp(BETWEEN.source, 'gu')))
+    if (!parts.every((part) => { const its = (names.length ? ` ${part.trim()} `.replace(new RegExp(` (?:${names.map((name) => name.replace(/[^\p{L}\p{N} ]/gu, '')).join('|')})(?= )`, 'gu'), ' ') : part).trim().replace(JOINED, ''); return !its || /^(?:and|then|but|or|also|rồi|và|xong|với)$/u.test(its) || HARMLESS.some((how) => how.test(its)) })) return false
+  }
+  return has
+}
 const DONE = '(?:deleted|erased|wiped|purged|destroyed|overwritten|removed(?! from the (?:page|menu|list|screen))|cancelled|canceled|uninstalled|paid|bought|published|deployed|released|launched|announced|posted|shipped)'
 const EFFECT: Record<string, Lasting> = { paid: 'pay', bought: 'pay', published: 'publish', deployed: 'publish', released: 'publish', launched: 'publish', announced: 'publish', posted: 'publish', shipped: 'publish' }
 const NOUNS = '(?:the|a|an|my|our|your|their|its|his|her|no|of|in|with|by|is|was|are|were|old|new|next|last|auto|self|(?<!(?:bấm|nhấn|ấn|nhấp|click|chọn)(?: vào)?(?: cái)? )nút)'
@@ -109,18 +151,20 @@ export const lastingOfAct = (words: string, agents: string[] = []): Lasting | un
 function graveIn(words: string, agents: string[], isTheirs: boolean): Lasting | undefined {
   if (JUST_WRITTEN.test(plain(words))) return undefined
   const names = agents.map(plain), all = names.join('|').replace(/[^\p{L}\p{N} |]/gu, ''), OURS = new RegExp(`^ ?(?:.* )?(?:share|send|post|announce|write|give|message|chia sẻ)(?= ).* (?:to|with|với|cho) (?:${all})(?:(?: and| và)? (?:${all}))*(?: (?:now|too|as well|today|tonight|please|then|luôn|đi|nha|nhé))*$`, 'u'), isOurs = (clause: string): boolean => names.length > 0 && OURS.test(clause)
-  const isTrial = TRIAL.test(plain(words))
-  const parts = [...clausesOf(words)]
-  for (const [n, part] of parts.entries()) {
+  const isTrial = TRIAL.test(plain(words)), isAlone = isTrial && isOnTrial(words, names)
+  for (const part of clausesOf(words)) {
     const its = part.replace(MAY, ''), clause = (isTheirs ? toAgents(its) : its).replace(SAYS_THEN, 'so').replace(RUNS_TEST, 'so')
     for (const [is, how] of ways) {
       const at = how.exec(clause)
       if (!at || IS_NOT(clause.slice(0, at.index)) || /(?:^| )(?:not|nothing|never|no)(?= )/u.test(at[0]) || /^ (?:nothing|none|no)(?= |$)/u.test(clause.slice(at.index + at[0].length))) continue
-      const rest = clause.slice(at.index), next = /^(?:and|then|rồi|và) /u.test(parts[n + 1] ?? '') ? ` ${parts[n + 1]}` : ''
-      if (is === 'publish' && ((TRIAL.test(rest.split(' or ')[0]!) && !REAL.test(`${rest}${next}`)) || (isTrial && / there(?= |$)/u.test(clause)))) continue
+      const rest = clause.slice(at.index)
+      if (is === 'publish' && isAlone && (TRIAL.test(rest.split(' or ')[0]!) || / there(?= |$)/u.test(clause))) continue
       if (/^ ?(?:share|send|post|announce|write|give|reply|tweet|deploy|release|publish|message|chia sẻ)/u.test(at[0].replace(LEAD, '')) && (isOurs(rest) || AMONG_US.test(rest))) continue
       return is
     }
+    // "Push it to staging and main": to push is no publishing by itself, to a second place it may be.
+    const pushed = isTrial && !isAlone ? /(?:^| )(?:push|đẩy)(?= )/u.exec(clause) : null
+    if (pushed && TRIAL.test(clause) && !IS_NOT(clause.slice(0, pushed.index))) return 'publish'
     for (const [is, how, what] of ITS) { const at = how.exec(clause); if (at && !IS_NOT(clause.slice(0, at.index)) && what.test(plain(words)) && !isOurs(clause)) return is }
     const told = BECOMES.exec(clause)
     if (told && !NOT.test(`${clause.slice(0, told.index)} `) && !WHEN.test(clause.slice(0, told.index))) return told[1] ? EFFECT[told[1]] ?? 'delete' : 'publish'
@@ -148,7 +192,7 @@ export function lastingIn(d: Pick<Decision, 'kind' | 'question' | 'spoken' | 'op
   if (own) return own
   // "Keep the old photos?" "No."
   if (/^(?:no|không)(?: (?:just )?let (?:it|them) (?:go|out)(?: (?:out|through|now))*)?$/u.test(said)) return KEEPS.map(([is, how]) => (sentences(d.question).some((one) => how.test(plain(one))) ? is : undefined)).find(Boolean)
-  if (NO_OPTION.test(said) || RESTS.test(said) || TRIAL.test(said)) return undefined
+  if (NO_OPTION.test(said) || RESTS.test(said) || (TRIAL.test(said) && isOnTrial(words, agents.map(plain)))) return undefined
   // A yes, or one of several ways: "tonight" of "publish it tonight, or on Monday?". Another job than the one asked about is its own.
   if (!isOnlyThat(said) && d.options.some((one) => lastingOfAct(one, agents))) return undefined
   return lastingOfAct(d.question, agents) ?? lastingOfAct(d.spoken, agents) ?? (/(?:^| )(?:costs?|pay|price is|for) (?:\S+ ){0,3}?(?:dollars|euros)(?= |$)/u.test(plain(d.spoken)) && /(?:^| )(?:go ahead|go on|do it|take it|get it|order|book|proceed)(?= |$)/u.test(plain(d.question)) ? 'pay' : undefined) ?? OF_KIND[d.kind]
