@@ -71,6 +71,8 @@ const BEGUN_MS = 300
 const FARTHER_DB = 6
 /** Of a note in which somebody spoke for so long and no word was made out they hear so. */
 const SPOKE_MS = 1_500
+/** The Pro holds ten minutes of one: past this it is that which ended it. */
+const FULL_MS = 590_000
 /** So many notes wait for Chief's process, where it starts again: a person records none that fast. */
 const NOTES_MOST = 20
 /** So often a Pro that hears nobody is told to go on listening: it shuts its microphone about half a second after the last time. One that hears somebody does so after
@@ -170,11 +172,16 @@ export interface ChiefDeskDeps {
   /** Whether Chief is to be quiet, the same at every computer of the person's (chief/shared/share.ts): "be quiet" writes it. A computer that started or woke begins nothing either until it has heard the others
    *  (`mayBegin`): one may have been set quiet meanwhile. */
   quiet: { isQuiet(): boolean; told(until: string): void }
+  /** What Harness had not told Chief as it ended, for the one that starts next. Taken once. */
+  notes: { keep(notes: readonly Noted[]): void; take(): Noted[] }
   /** Lights this computer's display. It stays locked. */
   wakeDisplay(): void
   /** They touched a Pro while Chief is out: whether its voice is back is looked into at once. Resolves once that is known. */
   look(): Promise<void>
 }
+
+/** What they said to [note.to], by the clock on the wall. */
+export interface Noted { note: { id: string; text: string; to: string; loud?: number; isLeft?: true }; endedAt: number }
 
 /** Every Pro with Chief on this computer, and what Chief last showed on them. */
 export class ChiefDesk {
@@ -244,6 +251,7 @@ export class ChiefDesk {
     this.stopped = true
     // Harness ends on purpose: each Pro is told at once, or a tap opens its microphone for nobody until it finds out by itself.
     for (const pro of [...this.pros]) { pro.gone(false); pro.close() }
+    if (this.notes.length) this.deps.notes.keep(this.notes)
     this.process?.stop()
     this.process = undefined
   }
@@ -345,17 +353,17 @@ export class ChiefDesk {
   }
 
   /** The notes that were over while Chief's process was not there: they wait for it, each with when it ended. */
-  private readonly notes: Array<{ note: { id: string; text: string; to: string; loud?: number }; endedAt: number }> = []
-  /** What they said to an agent. */
-  noted(note: ChiefDesk['notes'][number]['note'], endedAt: number): void {
-    if (this.tell({ heard: { ...note, ms: Math.round(performance.now() - endedAt) } })) return
+  private readonly notes: Noted[] = []
+  /** What they said to an agent, and when they had. Where Harness ends in that moment the next one takes it to that agent. */
+  noted(note: Noted['note'], endedAt: number): void {
+    if (!this.stopped && this.tell({ heard: { ...note, ms: Math.max(0, Date.now() - endedAt) } })) return
     this.notes.push({ note, endedAt })
     if (this.notes.length > NOTES_MOST) this.notes.shift()
   }
 
   /** Chief's process is there, for the first time or again: the light may be touched. */
   came(): void {
-    for (const { note, endedAt } of this.notes.splice(0)) this.noted(note, endedAt)
+    for (const { note, endedAt } of [...this.deps.notes.take(), ...this.notes.splice(0)]) this.noted(note, endedAt)
     if (this.outSince !== undefined) this.tell({ out: this.outSince })
     else for (const pro of this.pros) { pro.awaits(); void pro.ready() }
   }
@@ -433,7 +441,7 @@ export class ChiefDesk {
 
   /** Another app took the computer's microphone: the talk that is on is over, in the middle of a word. What they say now is for that app. */
   ends(): void {
-    for (const pro of this.pros) pro.leaves('lost')
+    for (const pro of this.pros) { pro.leaves('lost'); pro.breaks() }
   }
 
   /** They asked for another loudness of [pro], here or at another computer, and it is kept. */
@@ -488,8 +496,8 @@ interface Clip {
 /** Words [from] to [to] of a recording. [isTheirs]: once that is known. [timer]: Chief was asked. */
 interface Aside { n: number; from: number; to: number; at: number; listenedMs: number; askedAt?: number; timer?: NodeJS.Timeout; isTheirs?: boolean; /** It came before they had begun, and is theirs where nobody tells. */ isBefore?: true }
 
-/** A note for an agent, from their press on its key. [letters]: so many are made out of it, [lookedMs]: so far into it. [isTheirs]: one of its words was as near as theirs. */
-interface Note { to: string; letters: number; lookedMs: number; isTheirs?: true; isByTime?: boolean }
+/** A note for an agent, from their press on its key. [letters]: so many are made out of it, [lookedMs]: so far into it. */
+interface Note { to: string; at: number; letters: number; lookedMs: number; /** So many of its words reach to the last of theirs. */ theirs?: number; isByTime?: boolean; /** It broke off. */ isCut?: true }
 interface Talk { /** Their twenty seconds run from here: the touch it began with, their last word that was for it, the end of the last clip. */ freshAt: number; began: 'they' | 'Chief'; at: number; turns: number;
   /** How loud they were in their last turn that was for it. */ loud?: number; still?: NodeJS.Timeout; about?: string; isLed?: true; /** Its microphone was open. */ hasRecorded?: true }
 
@@ -771,6 +779,7 @@ export class ChiefPro {
 
   /** Its port closed, or it is no Pro with Chief any more. */
   close(): void {
+    this.dropped()
     // Not while its microphone is still to open again: the talk was not taken up yet, and a Pro that goes at each start would be at it for good.
     if (this.talk && this.clip?.own?.isAside !== false) this.desk.cutOff = { mac: this.port.mac, at: performance.now() }
     this.speaks(false)
@@ -793,16 +802,23 @@ export class ChiefPro {
   /** They pressed the key of [to], and record a note for it (docs/live-talk.md). Whatever they were at is over with that. */
   private records(to: string): void {
     this.over('tap')
-    this.note = { to, letters: 0, lookedMs: 0 }
+    this.note = { to, at: performance.now(), letters: 0, lookedMs: 0 }
     this.port.focus(to)
     this.desk.tell({ touch: 'talk', to })
+  }
+
+  /** Another app took the computer's microphone: what they say from here on is for that one, and the Pro ends the note as one that nobody ended. */
+  breaks(): void {
+    if (!this.note || this.note.isCut) return
+    this.note.isCut = true
+    void this.port.send({ t: 'chief.over' })
   }
 
   /** There may be more words of a note. Nothing that is read of them ends it: the Pro is told of each that is as near as theirs, as their twenty seconds begin anew by it. */
   private notes(note: Note, { text, listenedMs }: { text: string; listenedMs: number }): void {
     const letters = lettersOf(text)
     if (letters > note.letters && this.port.isNear(note.lookedMs - BEGUN_MS) && !this.isFar(this.port.loud())) {
-      note.isTheirs = true
+      note.theirs = wordsOf(text).length
       void this.port.send({ t: 'chief.heard' })
     }
     note.letters = Math.max(note.letters, letters)
@@ -841,8 +857,9 @@ export class ChiefPro {
   /** The recording is over. [hasVoice]: whether the Pro's own ear heard a voice in it, where it says so. [isByTime]: a note that nobody ended. */
   recorded(hasVoice?: boolean, isByTime = false): void {
     if (this.note) {
-      this.note.isByTime = isByTime
+      Object.assign(this.note, { isByTime, ...(isByTime && performance.now() - this.note.at >= FULL_MS && { isCut: true }) })
       this.note = undefined
+      this.desk.tell({ recorded: true })
       if (!this.hasCable) this.port.over()
       return
     }
@@ -863,9 +880,12 @@ export class ChiefPro {
     if (this.clip?.waits) this.clip.go()
   }
 
-  /** What it recorded was taken back, or lost. */
-  dropped(): void {
+  /** What it recorded was taken back, or lost. [isTheirs]: they threw it away. Of a note that broke off otherwise goes what was made out until then. */
+  dropped(isTheirs = false): void {
+    const { note } = this, text = note && !isTheirs ? this.port.words()?.text : undefined
     this.note = undefined
+    if (note) this.desk.tell({ recorded: true })
+    if (note && text) this.noteSaid(Object.assign(note, { isByTime: true, isCut: true }), text, { ms: 0, loud: this.port.loud(), spokenMs: 0, isHeard: true })
     this.paused = undefined
     this.drops()
     this.speaks(false)
@@ -1164,14 +1184,17 @@ export class ChiefPro {
     if ((!text && !tooMany) || !told || this.desk.outSince !== undefined) this.end()
   }
 
-  /** What a note for an agent says, [ms] after its end, [note] as `current` was then: '' where nothing was made out of it. [spokenMs]: so long somebody spoke in it. One that nobody ended goes where
-   *  a word of it was as near as theirs; one that they ended goes always. */
+  /** What a note for an agent says, [ms] after its end, [note] as `current` was then: '' where nothing was made out of it. [spokenMs]: so long somebody spoke in it. One that nobody ended goes as
+   *  far as a word of it was as near as theirs; one that they ended goes always, and whole. */
   noteSaid(note: object | null, text: string, { ms, loud, spokenMs, isHeard }: { ms: number; loud?: number; spokenMs: number; isHeard: boolean }): void {
-    const { to, isByTime, isTheirs } = note as Note, isFar = this.isFar(loud)
-    if (text ? isByTime && !isTheirs && isFar : isFar || !isHeard || spokenMs < SPOKE_MS) return
+    const { to, isByTime, theirs, isCut } = note as Note, isFar = this.isFar(loud)
+    if (text ? isByTime && theirs === undefined && isFar : isFar || !isHeard || spokenMs < SPOKE_MS) return
+    // What the room said since, while nobody ended it, is none of theirs.
+    if (isByTime && theirs !== undefined) text = wordsOf(text).slice(0, theirs).join(' ')
     if (!isByTime && text) this.loud = loud ?? this.loud
     this.desk.talked(to)
-    this.desk.noted({ id: randomUUID(), text, to, ...loudness(loud) }, performance.now() - ms)
+    // Its agent sees that the end is missing.
+    this.desk.noted({ id: randomUUID(), text: isCut && text ? `${text.replace(/[\s.…]+$/u, '')}…` : text, to, ...loudness(loud), ...(isByTime && { isLeft: true as const }) }, Date.now() - ms)
   }
 
   private unwants(): void {

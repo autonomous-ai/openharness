@@ -183,7 +183,7 @@ static void synced(pod_ui_t *u)
 {
     pod_nav_sync(&u->nav, &u->model);
     const struct pod_chief *c = &u->model.chief;
-    if (on_line(c) && u->nav.screen == POD_LIVE && !pod_has_tile(&u->model, c->line)) pod_ui_talk_over(u, NULL);   // gone, or a plain terminal by now
+    if (on_line(c) && u->nav.screen == POD_LIVE && !pod_has_tile(&u->model, c->line)) pod_ui_key_over(u, "tap");   // gone, or a plain terminal by now: the note goes, and the computer knows what becomes of it
     // The tile of an open note is gone, and its agent with it: nothing would show the microphone, and nothing end it.
     if (!c->recording || !c->direct[0] || c->sending || shown(u, c->direct)) return;
     const pod_agent_t *a = pod_model_find(&u->model, c->direct);

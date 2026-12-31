@@ -201,7 +201,7 @@ export type ChiefLine =
    *  rests on one is asked back, not sent. [loud]: how loud the voice in the recording was, in dB of full scale, to a tenth: who sits
    *  at the Pro is louder than the room, most of the time. [tooMany]: the recognizer gave too many words for the speech.
    *  The words are discarded. Only the request to repeat may follow. */
-  | { heard: { id: string; text: string; ms?: number; unsure?: string[]; loud?: number; /** A note for that agent, and not to Chief (docs/live-talk.md). Without words nothing of it was made out, though somebody spoke. */ to?: string; tooMany?: true } }
+  | { heard: { id: string; text: string; ms?: number; unsure?: string[]; loud?: number; /** A note for that agent, and not to Chief (docs/live-talk.md). Without words nothing of it was made out, though somebody spoke. */ to?: string; /** Nobody ended that note: whether it was for that agent is asked. */ isLeft?: true; tooMany?: true } }
   /** `talk`: a light was tapped. They lead and the microphone is open, so Chief says nothing. `stop`: Chief was cut off, and
    *  listens. `shut`: they tapped as they spoke, which sends what they have said: before the `heard` of it, or after that where a pause
    *  had ended it a moment before. */
@@ -212,8 +212,12 @@ export type ChiefLine =
   | { touch: 'talk' | 'next'; to: string }
   /** The screen they went to, and the one it is on as the stream opens. */
   | { screen: 'light' | 'live' | 'decisions' }
+  /** That note is over, whatever comes of it. */
+  | { recorded: true }
   /** A note from LIVE that an agent took, of a Pro with an older image. */
   | { note: { to: string; text: string } }
+  /** An agent of another app, which nobody reads, ended the turn that a note or an order of theirs began: with [text], or on a failure. */
+  | { outside: { agent: string; name: string; at: string; text: string; failed?: true } }
   /** They tapped the mode on a Pro: the one they went to. */
   | { mode: Mode }
   /** 2.5 s after `talk`, and nobody spoke: what waits first is brought, without `answers`. */

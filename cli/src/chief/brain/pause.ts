@@ -5,7 +5,7 @@
  */
 import type { Devices } from '../types.js'
 import { isHum, isNoise, plain } from './heard.js'
-import { type HeardThere, isTheirAside } from './line/whose.js'
+import { type HeardThere, isTheirs } from './line/whose.js'
 import { withoutMachines } from './room.js'
 import type { Overheard } from './toWhom.js'
 
@@ -80,7 +80,7 @@ export function openPause(read: (asked: Paused, signal: AbortSignal) => Promise<
       if (words && isBefore && (isHum(words) || isNoise(words))) return
       if (!words || isHum(words) || isNoise(words)) return void devices.aside(id, n, false)
       whose({ heard: words, [isBefore ? 'ahead' : 'behind']: its.said, before: [], ...(its.before !== undefined && { last: its.before }) }, its.stop.signal).then((odds) => {
-        if (odds !== undefined && now === its) void devices.aside(id, n, isTheirAside(odds))
+        if (odds !== undefined && now === its) void devices.aside(id, n, isTheirs(odds))
       }, () => { /* the devices know what to do where nobody tells */ })
     },
     isHalf: (said) => early !== undefined && early.chance < EVEN && plain(early.said) === plain(said),

@@ -66,7 +66,7 @@ bool pro_rec_start(const char *agent, const char *lang, const char *upload, cons
     snprintf(REC.reply, sizeof REC.reply, "%s", reply ? reply : "");
     return true;
 }
-bool pro_rec_next(const char *upload) { (void)upload; return false; }   // a line of the Pro's Live: Talk has none
+void pro_rec_timed(void) {}
 void pro_rec_stop(void) { CHECK(depth == 0); REC.stops++; REC.recording = false; }
 void pro_rec_abort(bool quiet)
 {

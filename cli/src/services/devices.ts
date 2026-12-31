@@ -36,6 +36,7 @@ import { OpenQuestions } from '../cable/chiefQuestion.js'
 import { LEVEL_MAX } from '../cable/chiefVolume.js'
 import { CHIEF_HELD_FILE, ChiefHeld, endOf } from '../cable/chiefHeld.js'
 import { CHIEF_VOICE_FOLDER, KeptVoice } from '../cable/chiefKept.js'
+import { CHIEF_NOTES_FILE, chiefNotes } from '../cable/chiefNotes.js'
 import { VoiceWatch } from '../cable/chiefVoice.js'
 import { STANDBY } from '../chief/standby.js'
 import { createChiefSend, REASONS } from '../cable/chiefSend.js'
@@ -1925,6 +1926,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   })
   const chief: ChiefDesk = new ChiefDesk({
     lines: chiefLines,
+    notes: chiefNotes(join(core.dataDir, CHIEF_NOTES_FILE)),
     voice: async () => keptVoice.voice,
     start: () => {
       if (deps.chief) return deps.chief.start(log)
@@ -2020,12 +2022,24 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     now: Date.now,
     log,
   }))
+  /** The agents of other apps that work on what they said through Chief: no other end of a turn is told to him. */
+  const chiefTold = new Set<string>()
+  const outsideEnded = ({ agent }: HostEntry, text: string, isFailed = false): void => {
+    if (chiefTold.has(agent.id)) chiefLines.tell({ outside: { agent: agent.id, name: agent.name, at: new Date().toISOString(), text, ...(isFailed && { failed: true }) } })
+  }
   const chiefWords = createChiefWords({
     // Words its app holds are told of as a dial's are, to Chief.
-    outside: (agentId, text, ended, rests) => !cableHost.runsOutside(agentId) ? undefined : rests ? { ok: false, message: REASONS.busy } : cableHost.sendTurn(agentId, text, undefined, { device: 'chief', say: (line) => {
-      const end = endOf(line)
-      if (end) ended(end)
-    } }),
+    outside: (agentId, text, ended, rests) => !cableHost.runsOutside(agentId) ? undefined : rests ? { ok: false, message: REASONS.busy } : (async () => {
+      const sent = await cableHost.sendTurn(agentId, text, undefined, { device: 'chief', say: (line) => {
+        const end = endOf(line)
+        if (!end) return
+        if (end.ok) chiefTold.add(agentId)
+        ended(end)
+      } })
+      // What it answers is told once it has them: the turn that ends before that is another's.
+      if (sent.ok && !sent.queued) chiefTold.add(agentId)
+      return sent
+    })(),
     ended: (id, end) => chiefHeld.ended(id, end),
     // As the dial's plain words to a pane (`paneSend`), but answered once it is known what became of them.
     pane: (agentId, text, rests) => {
@@ -4150,6 +4164,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       if (ids.has(id)) continue
       told.delete(id)
       prompted.delete(id)
+      chiefTold.delete(id)
       rung((rings) => rings.left(id))
       endNotice(id)
       // Gone as a deleted agent is: its failure's row on the round dial's drawer has nothing left to open, and its quota
@@ -4171,6 +4186,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         // turn's (this turn's was not found) is not said again.
         if (agent.state === 'done' && agent.lastAnswer && agent.lastAnswer !== was.answer) {
           was.answer = agent.lastAnswer
+          outsideEnded(entry, agent.lastAnswer)
           // Cut as a Harness agent's turn is: markdown gone from the headline and the text under it.
           const cut = deriveAnswerCard(agent.lastAnswer)
           if (cut) tellOf(agent.id, { ...card, kind: 'summary', ...cut })
@@ -4180,6 +4196,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       // Its listed state left error with no turn start (an unchanged one went on above): the failed turn it rang is over.
       if (was?.state === 'error' && !busy(entry)) rung((rings) => rings.errorLeft(agent.id))
       told.set(agent.id, { state: agent.state, line, answer: agent.lastAnswer })
+      if (agent.state === 'done' && agent.lastAnswer && agent.lastAnswer !== was?.answer) outsideEnded(entry, agent.lastAnswer)
+      else if (agent.state === 'error') outsideEnded(entry, (entry.source === observed ? observed.failureOf(agent.id) : undefined) ?? '', true)
       if (!was && entry.source === opencode) {
         const held: DialEvent[] = []
         fresh.set(agent.id, held)
@@ -6272,6 +6290,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
           // oldest first.
           prompted.delete(hooked)
           if (byPerson) prompted.set(hooked, monotonic())
+          // They typed to it there: they are at it, and see what it answers.
+          if (source === 'person') chiefTold.delete(hooked)
           if (prompted.size > PROMPTED_MAX) prompted.delete(prompted.keys().next().value as string)
           // After the source took the event, so the wait this prompt ended is marked before its clear is decided.
           rung((rings) => rings.turnStarted(hooked, byPerson || source === 'clarify'))

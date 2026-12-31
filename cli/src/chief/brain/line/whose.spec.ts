@@ -1,7 +1,7 @@
-/** Whose words an open line of LIVE has heard: what the model is asked, and what comes of its answer. */
+/** Whose words a microphone heard where no press tells it: what the model is asked, and what comes of its answer. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LINE_WHOM_CASES } from '../testing/lineWhomCases.js'
-import { isForAgent, whose } from './whose.js'
+import { isTheirs, whose } from './whose.js'
 
 const access = { baseUrl: 'http://127.0.0.1:1', model: 'm', key: async () => 'k' }, signal = new AbortController().signal
 let sent: Array<{ messages: Array<{ content: string }> }>, chances: Record<string, number>
@@ -28,11 +28,7 @@ it('hands on no key that was said or shown there', async () => {
   await whose({ heard: `the key is shop_${'a1b2c3d4'.repeat(4)}`, before: [] }, access, signal)
   expect(JSON.stringify(sent)).not.toContain('a1b2c3d4a1b2c3d4')
 })
-describe('they go', () => {
-  it.each([['Paint the gate.', 4, 1.2, true], ['Paint the gate.', undefined, 0, true], ['The small one.', -1.5, 0, true], ['Coming for lunch?', -4, 1.2, false], ['The small one.', -1.5, -3, false], ['Yes.', 4, 1.2, true], ['Yes.', undefined, 0, true], ['Yes.', 6, -0.5, true], ['Yes.', 6, -1.5, false], ['Không.', 6, -2, false]])('"%s" at %s and a voice of %s: %s', (words, odds, near, is) => {
-    expect(isForAgent(words, odds, near)).toBe(is)
-  })
-})
+it('they are theirs from as likely as not on', () => { expect([2, 0, -0.1].map(isTheirs)).toEqual([true, true, false]) })
 it('its cases for the real model have both, in both languages, and none twice', () => {
   const [theirs, room] = (['theirs', 'room'] as const).map((of) => LINE_WHOM_CASES.flatMap((one) => one[of]))
   expect([theirs!.length, room!.length].every((n) => n >= 40)).toBe(true)

@@ -161,6 +161,7 @@ function deskOf(over: Partial<Pick<ChiefDeskDeps, 'voice'>> = {}) {
     connected: vi.fn(),
     left: vi.fn(),
     wakeDisplay: vi.fn(),
+    notes: { keep: vi.fn<ChiefDeskDeps['notes']['keep']>(), take: vi.fn<ChiefDeskDeps['notes']['take']>(() => []) },
     look: vi.fn(async () => {}),
     soon: vi.fn(),
     here: vi.fn<() => void>(),
@@ -619,7 +620,7 @@ describe('voice notes', () => {
     desk.sent(undefined)
     await pass(30_000)
     expect(pro.frames).toEqual([{ t: 'chief.keys', ids: ['site'] }])
-    expect(lines).toHaveLength(2)
+    expect(lines).toHaveLength(3)
   })
   it('one goes to the agent it was recorded for, whatever is pressed meanwhile', () => {
     const { lines, pro } = lineOf(), first = records(pro)
@@ -673,11 +674,57 @@ describe('voice notes', () => {
     // It says how long ago that was: what its agent asks since is not answered by it.
     expect(heardOf(lines)).toEqual([{ id: expect.any(String), text: 'Make it blue.', ms: 4_300, to: 'site' }])
   })
+  it('one that nobody ended goes as far as their last word, and not on with what the room said since', () => {
+    const { lines, pro } = lineOf(), note = records(pro)
+    says(pro, 'Count the pages, please.', 3)
+    pro.isNear = false
+    says(pro, 'Count the pages, please. Grandma bakes on Sundays.', 9)
+    ends(pro, note, 'Count the pages, please. Grandma bakes on Sundays.', { isByTime: true })
+    expect(heardOf(lines).map(({ text }) => text)).toEqual(['Count the pages, please.'])
+  })
+  // What is not the person's own doing never costs them a word (2026-12-31).
+  describe('one that breaks off goes as far as it was made out, and its agent sees that the end is missing', () => {
+    const texts = (lines: ChiefLine[]) => heardOf(lines).map(({ text }) => text)
+    it('as another app takes the microphone: the Pro ends it, as one that nobody ended', async () => {
+      const { desk, lines, pro } = lineOf(), note = records(pro)
+      says(pro, 'Count the pages.', 3)
+      pro.frames.length = 0
+      desk.ends(); desk.ends()
+      expect(pro.frames).toEqual([{ t: 'chief.over' }])
+      ends(pro, note, 'Count the pages.', { isByTime: true })
+      expect(texts(lines)).toEqual(['Count the pages…'])
+    })
+    it('as the cable is pulled', () => {
+      const { lines, pro } = lineOf()
+      records(pro); says(pro, 'Count the', 3)
+      pro.pro.close()
+      expect(texts(lines)).toEqual(['Count the…'])
+    })
+    it('as it is full, after ten minutes', async () => {
+      const { lines, pro } = lineOf(), note = records(pro)
+      await pass(600_000)
+      says(pro, 'Count the pages and', 600)
+      ends(pro, note, 'Count the pages and', { isByTime: true })
+      expect(texts(lines)).toEqual(['Count the pages and…'])
+    })
+    it('as Harness ends: the one that starts next tells Chief of it', async () => {
+      const { desk, deps, lines, pro } = lineOf()
+      records(pro); says(pro, 'Count the', 3)
+      desk.stop()
+      expect(texts(lines)).toEqual([])
+      const [[kept]] = vi.mocked(deps.notes.keep).mock.calls
+      expect(kept).toEqual([{ note: { id: expect.any(String), text: 'Count the…', to: 'site', isLeft: true }, endedAt: expect.any(Number) }])
+      const next = lineOf()
+      vi.mocked(next.deps.notes.take).mockReturnValueOnce([...kept!])
+      next.desk.came()
+      expect(texts(next.lines)).toEqual(['Count the…'])
+    })
+  })
   it('one that they throw away is none, and the cable is free again', () => {
     const { lines, pro } = lineOf()
-    records(pro)
+    records(pro); says(pro, 'Count the', 3)
     const { overs } = pro
-    pro.pro.dropped()
+    pro.pro.dropped(true)
     expect([heardOf(lines), pro.pro.hasCable, pro.pro.current]).toEqual([[], false, null])
     expect(overs).toBe(0)
   })

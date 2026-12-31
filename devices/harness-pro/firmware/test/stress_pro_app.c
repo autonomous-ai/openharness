@@ -157,16 +157,7 @@ bool pro_rec_start(const char *agent, const char *lang, const char *upload, cons
     atomic_store(&g_rec_active, true);
     return true;
 }
-bool pro_rec_next(const char *upload)
-{
-    CHECK(t_depth == 0);
-    if (!atomic_load(&g_recording) || atomic_load(&g_rec_stop)) return false;
-    pthread_mutex_lock(&g_rec_lock);
-    snprintf(g_upload, sizeof g_upload, "%s", upload);
-    pthread_mutex_unlock(&g_rec_lock);
-    return true;
-}
-bool pro_rec_turns(void) { return false; }
+void pro_rec_timed(void) {}
 void pro_rec_stop(void) { atomic_fetch_add(&g_replies, 1); atomic_store(&g_rec_stop, true); }
 void pro_rec_abort(bool quiet) { (void)quiet; atomic_store(&g_rec_stop, true); }
 void pro_rec_cancel(const char *upload) { (void)upload; CHECK(t_depth == 0); atomic_store(&g_rec_stop, true); }
