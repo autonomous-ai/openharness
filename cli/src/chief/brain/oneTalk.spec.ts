@@ -1907,14 +1907,13 @@ describe('Chief begins', () => {
 
     it.each([
       ['chose', 'Shop chose A.'],
-      ['unknown', "The deadline was Friday. I don't know if Shop has decided."],
     ] as const)('keeps Friday’s %s outcome for a question on Monday, once', async (outcome, words) => {
       await prepare(outcome)
       expect(devices.clips).toHaveLength(0)
       expect(await say('What waits?')).toContain(words)
       expect(last()).not.toContain('In ten minutes')
       expect(await say('What waits?')).not.toContain(words)
-      if (outcome === 'chose') expect(decisions.open()).toEqual([])
+      expect(decisions.open()).toEqual([])
     })
 
     it('asks on Monday when Shop stopped with its question and wrote nothing else', async () => {
@@ -1927,14 +1926,12 @@ describe('Chief begins', () => {
       expect(last()).not.toContain('In ten minutes')
     })
 
-    it('keeps an unknown outcome on the list after saying it once', async () => {
+    // "The deadline was Thursday. I don't know if Shop has decided." had stood in the place of the question itself, and of a right answer of the model's (2027-01-01).
+    it('one whose outcome nobody told stays on the list, and is put to them as it was asked', async () => {
       const d = await prepare('unknown')
       expect(devices.clips).toHaveLength(0)
-      expect(await say('What waits?')).toContain("I don't know if Shop has decided.")
+      for (let i = 0; i < 2; i++) expect(await say('What waits?')).toBe('Shop asks: A or B?')
       expect(decisions.open().map((one) => one.id)).toEqual([d.id])
-      const again = await say('What waits?')
-      expect(again).toMatch(/Shop colours/i)
-      expect(again).not.toMatch(/deadline|I don't know|In ten minutes/i)
     })
 
     it('asks only when Shop still waits, and says how long it has waited', async () => {
@@ -1948,7 +1945,6 @@ describe('Chief begins', () => {
     it.each([
       ['chose', 'Shop đã chọn A.'],
       ['waiting', 'Shop vẫn chờ câu trả lời từ thứ Sáu. Chọn A hay B?'],
-      ['unknown', 'Hạn chót là hôm thứ Sáu. Chưa rõ Shop đã quyết định hay chưa.'],
     ] as const)('uses the same evidence for %s in Vietnamese', async (outcome, words) => {
       await prepare(outcome, false, true)
       if (outcome !== 'waiting') {
@@ -1961,12 +1957,11 @@ describe('Chief begins', () => {
     it('recognises a night’s sleep without a restart', async () => {
       await prepare('unknown', true)
       expect(devices.clips).toHaveLength(0)
-      expect(await say('What waits?')).toContain("The deadline was last night. I don't know if Shop has decided.")
-      expect(last()).not.toContain('In ten minutes')
+      expect(await say('What waits?')).toBe('Shop asks: A or B?')
     })
 
     it.each([false, true])('greets them before giving the news by name on their return, Vietnamese %s', async viWords => {
-      await prepare('unknown', false, viWords)
+      await prepare('chose', false, viWords)
       talk.line({ locked: true })
       waits(viWords ? 'Giá mới' : 'New prices')
       talk.line({ locked: false })
@@ -1975,7 +1970,7 @@ describe('Chief begins', () => {
       await pass(5_000)
       expect(last()).toMatch(viWords ? /^Về rồi à! .*Shop.*Rảnh không\?$/ : /^Welcome back\. .*Shop.*Got a minute\?$/)
       expect(last().match(/Shop/gu)).toHaveLength(1)
-      expect(last()).toContain(viWords ? 'thứ Sáu' : 'Friday')
+      expect(last()).toContain(viWords ? 'Shop đã chọn A' : 'Shop chose A')
     })
   })
 

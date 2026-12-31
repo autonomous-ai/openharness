@@ -467,9 +467,8 @@ export function openSays(talk: Talking): Says {
   }
   /** A decision in its own words, for the voice with its feeling, and that its agent does not stand still where it does not. */
   const words = (d: Decision, isTapped = false, isRead = false): string => {
-    const late = talk.late.say(d)
-    // Whoever asks to hear the question gets it, past its deadline too: as it was asked, for Chief's own words of it may promise what has passed.
-    if (late) return isRead && !isIdea(d) && !isUntold(d) ? withName(d, withChoices(d)) : late
+    // Past its deadline it is the question as it was asked, for Chief's own words of it may promise what has passed.
+    if (talk.late.expired(d)) return (isRead ? undefined : talk.late.say(d)) ?? (isIdea(d) ? withChoices(d) : withName(d, withChoices(d)))
     // A yes to one that two ask goes to both, so both are named, whatever they tapped.
     if (isTapped && !d.also?.length) { const asks = tappedSaid(d.spoken, d.topic, d.options[d.yes ?? 0]); return d.tone ? `[${d.tone}] ${asks}` : asks }
     const all = sentences(d.spoken), works = !isIdea(d) && talk.reader.agent(d.agent)?.state === 'working' ? SAID.worksOn[tongueOf(d.spoken)] : ''

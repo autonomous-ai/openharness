@@ -316,3 +316,18 @@ it.each(['yes', 'okay'])('a bare yes behind that answer sends nothing: at most t
   if (then === 'yes') await devices.until(() => devices.clips.at(-1)!.text === d.spoken)
   expect(devices.sends).toEqual([])
 })
+// "What is Shop still waiting for?" was answered rightly and whole, and they heard "The deadline was Thursday. I don't know if Shop has decided." (2027-01-01).
+it.each([[true, 'one that is not on the list yet'], [false, 'its only one']])('what an agent waits for is heard as the model tells it, past a deadline as well: %s', async (isTwo) => {
+  const d = waits('Otter', 'The badge is drawn. Heron or badger? I take the heron on Thursday.', { options: ['Heron', 'Badger'], topic: 'Badge', due: new Date(Date.now() - 30 * 60 * 60_000).toISOString() })
+  const answer = isTwo ? 'Heron or badger for the badge, and linen or wool for the coat.' : 'Your pick for the badge: heron or badger.'
+  says = [answer]
+  expect(await say('What is Otter still waiting for?')).toBe(answer)
+  expect([devices.sends, decisions.get(d.id)!.how]).toEqual([[], undefined])
+})
+it.each(['What waits?', 'Read me the question.', 'Got anything for me?'])('nor does code say that it knows nothing of a question that is open: "%s"', async (heard) => {
+  waits('Otter', 'The badge is drawn. Heron or badger? I take the heron on Thursday.', { question: 'Heron or badger for the badge?', options: ['Heron', 'Badger'], topic: 'Badge', due: new Date(Date.now() - 30 * 60 * 60_000).toISOString() })
+  says = ['']
+  const text = await say(heard)
+  expect(text).not.toMatch(/deadline|I don't know|Thursday/)
+  expect(text).toContain('Heron or badger for the badge?')
+})

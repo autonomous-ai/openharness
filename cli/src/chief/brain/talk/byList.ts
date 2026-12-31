@@ -123,11 +123,6 @@ export function openByList(talk: Talking): ByList {
         const text = late.map((one) => one.text).join(' ')
         return did('they ask what became of the deadlines', () => talk.finish(turn, text, { tells: true, told: late.map((one) => one.id) }))
       }
-      if (all.length === 1 && talk.late.unknown(all[0].id)) {
-        const topic = all[0].topic
-        const text = talk.tongue === 'vi' ? `Vẫn còn ${topic} trong danh sách.` : `${topic} is still on the list.`
-        return did('the outcome is still unknown, so the choice remains on the list', () => talk.finish(turn, text, { tells: true }))
-      }
       if (all.length > 1) return did('they ask what waits: how many, and which matter most', () => talk.finish(turn, whatWaits(all, talk.tongue), { picks: all.slice(0, 3).map(({ id }) => id), told: talk.toldFirst('found') }))
       turn.spoken = true
       return did('they ask what waits: the one there is, or that there is none', () => talk.bring(talk.decisions.open(), nothingSaid(talk.behind(), talk.tongue), { answers: turn.id, from: turn.step, told: talk.toldFirst('found'), isAsked: true }))

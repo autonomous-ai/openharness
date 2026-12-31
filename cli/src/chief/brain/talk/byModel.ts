@@ -134,6 +134,8 @@ const STILL_WANTED = new Set(content('want wanted need needed still again now ma
 /** They ask about [d] itself, and of nothing beside it that only has a word in common with it. */
 /** They ask what they are to choose from, or what it was that they were asked: that is the question once more. */
 const ASKS_IT = new RegExp(['(?:^| )which (?:two|three|ones)$', '(?:^| )what (?:(?:am i|are we) (?:\\S+ )?(?:choosing|picking|deciding|asked)|(?:is|was) there to (?:choose|pick|decide)|(?:is|was) (?:that|it) (?:about|you)|(?:is|was|were|are) (?:the|my|our)(?: \\S+){0,2} (?:question|choices?|options?))(?= |$)', '(?:^| )(?:chọn|câu hỏi)(?: \\S+){0,3} (?:gì|nào)(?= |$)'].join('|'), 'u')
+/** Between two ways to go. */
+const EITHER = /\b(?:or|hay|hoặc)\b/giu
 /** What it asks to know what they mean. "Which one, the fish or the crab?" is the question itself. */
 const asksOwn = (one: string): boolean => asksMeaning(one) && (!namesTwoWays(one) || /\bmean\b|(?:^|[^\p{L}])ý (?:là|bạn|anh|chị|em)(?=$|[^\p{L}])/iu.test(one))
 const asksOfQuestion = (heard: string, d: Decision): boolean => { const its = new Set(content(`${d.question} ${d.topic ?? ''} ${d.options.join(' ')}`)), said = content(heard); return isQuestion(heard) && said.length > 0 && said.every((word) => its.has(word)) }
@@ -937,6 +939,14 @@ export function openByModel(talk: Talking): ByModel {
       // "What is it about?" behind "Got a minute?" is of that. "How is Garden doing?" is not.
       const isTheirs = d !== undefined && !isChat && ((opens !== undefined && !content(heard).length) || !(isQuestion(heard) || isForChief(heard)) || asksToHear(heard) || bringsUp(heard, d) || shares(heard, talk.nameOf(d.agent)) || mentioned(talk.reader.agents(), heard).some(({ agent, score }) => agent.id === d.agent && score >= NAMED))
       const without = (of: Decision): string => sentences(reply.text).filter((one) => !one.endsWith('?') && !nearTo([of], one, 2).length).join(' ')
+      // They asked what an agent wants of them, and were told, choices and all: that is their answer, also where it knows of one that is not on the list yet. It had been cut to what code knew.
+      const answered = sentences(`${turn.words} ${reply.text}`).filter((one) => !one.endsWith('?')).join(' ')
+      if (d && isTheirs && isQuestion(heard) && answered && namesTwoWays(answered) && await talk.still(d.id, STILL_MS)) {
+        const isOne = isAllTold(d, answered, talk.nameOf(d.agent)) && answered.match(EITHER)?.length === 1
+        code.push('it told them what they can choose from: that is their answer')
+        if (isOne) talk.table = { id: d.id, at: talk.now() }
+        return await talk.finish(turn, reply.text, { heardBySession: true, isModels: true, ...(isOne ? { asks: d.id } : { several: [d.id] }) })
+      }
       if (d && isTheirs && await talk.still(d.id, STILL_MS)) {
         code.push(`its answer came near "${d.topic ?? d.question}", which nobody had put to them: that is put in its own words, by code`)
         const own = few(without(d), FEW, turn.words), told = new Set(content(`${turn.words} ${own}`)), its = content(sentences(d.spoken).filter((one) => !one.endsWith('?')).join(' '))
