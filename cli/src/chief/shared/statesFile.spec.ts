@@ -138,19 +138,19 @@ it('stands for a minute after Listen ended or the computer started, and then non
   expect(purged).toEqual(['agent-b', 'agent-b', 'agent-b'])
 }, 30_000)
 
-it('is heard as soon as there is one, and nothing runs until then', async () => {
+it('is heard as soon as there is one, and nothing runs until then but a look now and then', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   try {
     const file = devices()
     await vi.advanceTimersByTimeAsync(70_000)
-    expect(vi.getTimerCount()).toBe(0)
+    expect(vi.getTimerCount()).toBe(1)
     // Another file there is none of its own: one that watches as it does has heard of that.
     let hasHeard = false
     const other = watch(folder, (_, name) => { hasHeard ||= name === 'other.json' })
     for (let i = 0; i < 500 && !hasHeard; i++) { writeFileSync(join(folder, 'other.json'), `${i}`); await sleep(10) }
     other.close()
-    expect([hasHeard, vi.getTimerCount()]).toEqual([true, 0])
-    for (let i = 0; i < 500 && !vi.getTimerCount(); i++) {
+    expect([hasHeard, vi.getTimerCount()]).toEqual([true, 1])
+    for (let i = 0; i < 500 && vi.getTimerCount() === 1; i++) {
       writeFileSync(`${path()}.tmp`, JSON.stringify({ rows: [row('agent-a')], purged: ['agent-b'] }))
       renameSync(`${path()}.tmp`, path())
       await sleep(10)

@@ -24,7 +24,7 @@ import { quoted } from '../brain/describe.js'
 import { prompt } from '../brain/prompts.js'
 import { chancesOf, jsonIn, reason, untilFree, type LookAccess } from '../brain/reason.js'
 import { proposes } from './proposes.js'
-import { clip, laid, letterOf } from './recall.js'
+import { clip, flat, laid, letterOf } from './recall.js'
 
 /** Which way of reading this is. Raise it when one went wrong: at the next start of Chief all that an older one brought in is taken back, on every
  *  computer of theirs, and it is done anew (past.ts). */
@@ -42,8 +42,6 @@ const OWN_TOKENS = 200
 /** Why there is no decision in it, for the count alone. */
 export type None = 'not theirs' | 'nothing of an agent before it' | 'settles nothing' | 'leaves nothing to decide' | 'takes none of the options' | 'not sure what it takes'
 
-/** Text without what does not tell two of them apart. */
-export const flat = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
 /** The same answer has the same id on each computer that finds it, and when it is looked at again. A form may ask several things at once. */
 export const pastId = ({ agent, at, form }: Pick<PastAnswer, 'agent' | 'at' | 'form'>, pass = PASS): string => `p${pass}-${createHash('sha256').update([agent, at, form?.question].join(' ')).digest('hex').slice(0, 10)}`
 /** One that an older pass brought in, by its id. What somebody put into the log by hand has none like it, and stays. */

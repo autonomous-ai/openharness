@@ -18,7 +18,7 @@ import { chiefFolder } from '../src/chief/folder.js'
 import { Book } from '../src/chief/shared/book.js'
 import { StoryMind } from './harness/chiefMind.js'
 import { ChiefTrainer } from './harness/chiefTrainer.js'
-import { answered, goesOn, NEITHER, past, pickOf, range, reads, Shelf, uuid, wood, type Line } from './harness/chiefShelves.js'
+import { answered, asked, goesOn, NEITHER, past, pickOf, range, reads, Shelf, uuid, wood, type Line } from './harness/chiefShelves.js'
 import { ChiefWorld, REAL_CLAUDE } from './harness/chiefWorld.js'
 import { sourcesCli, until, type IsolatedDaemon } from './harness/daemon.js'
 
@@ -227,6 +227,50 @@ describe.skipIf(!REAL_CLAUDE)('Their own model builds itself', () => {
       expect(world.pro.heard).toEqual([])
     } finally { trainer.close(); await world.close() }
   }, 240_000)
+
+  it('and from what they type to an agent since Chief is there, though Chief never opened that: it is the last they decided at the next question, and is in the night', async () => {
+    const world = await ChiefWorld.start({ clock: true, mode: 'advice' }), story = new StoryMind(), { machineId, window } = world.desk
+    // Three minutes and a half before it begins, once the six are over that they work on after they typed it.
+    const night = new Date()
+    night.setHours(3, 0, 0, 0)
+    night.setTime(night.getTime() + momentOf(chiefFolder(machineId, world.daemon.dataDir)!) - 210_000 - 6 * MINUTE)
+    if (night.getTime() < Date.now()) night.setDate(night.getDate() + 1)
+    const ahead = night.getTime() - Date.now(), now = (): number => Date.now() + ahead, trainer = new ChiefTrainer(true, now)
+    onTestFailed(() => { console.log(`---- nights ${trainer.nights.length}, decided ${JSON.stringify(world.decisions().slice(-3))}\n${world.log.split('\n').filter((line) => /\[chief\]/.test(line)).slice(-20).join('\n')}`) })
+    try {
+      reads(world, story, [])
+      world.backend.decides = trainer
+      trainer.nightMs = 1_000
+      trainer.picks = () => ({ option: 'Pine', sure: 0.8 })
+      world.later(ahead)
+      onRecord(world.daemon, machineId, 130, now())
+      trainer.knows({ at: new Date(now() - 23 * 60 * MINUTE).toISOString(), calls: 105, newest: new Date(now() - 25.5 * 60 * MINUTE).toISOString() })
+      const site = await world.agent('site')
+      await world.plug()
+      world.pro.setQuiet(true)
+      await until('Chief to think', () => /the Chief of this computer thinks/.test(world.log) || null, 90_000, 100)
+      // No look brings it, and they answer at the keyboard.
+      await world.says(site, asked(201))
+      await window.turn(site, answered(201))
+      await sleep(8_000)
+      expect([past(world).length, world.decisions().length], 'read at once, or opened').toEqual([130, 130])
+      // Six minutes later. Chief's timer does not see the clock jump, and its next start does.
+      world.later(6 * MINUTE)
+      const [pid] = world.chiefPids().chief
+      process.kill(pid!, 'SIGKILL')
+      const typed = await until('what they typed to be kept', () => past(world).find(({ words }) => words === answered(201)) ?? null, 90_000, 100)
+      expect(typed).toMatchObject({ how: 'typed', call: 1, question: 'Which wood for shelf 201?', agent: site })
+      expect(typed.message).toBeGreaterThan(0)
+      expect(past(world)).toHaveLength(131)
+      expect(await pickOf(world, story, site, 1_001)).toEqual({ by: 'own', pick: 1 })
+      for (const text of trainer.asked.at(-1)!.texts) expect(text.split('What they decided last, the newest last:')[1]).toMatch(/- Which wood for shelf 201\? Proposed: Oak\. They took: Pine\. "Pine for shelf 201\."\n\nWhat they are asked now:/)
+      await until('the night', () => trainer.nights.length || null, 240_000, 100)
+      expect(trainer.nights[0]!.calls.filter(({ words }) => words === answered(201))).toHaveLength(1)
+      expect(world.log).toContain('[chief] past: 1 answers of today looked at, 1 kept')
+      expect(world.log, 'their words in the log').not.toMatch(/for shelf \d/)
+      expect(world.pro.heard).toEqual([])
+    } finally { trainer.close(); await world.close() }
+  }, 480_000)
 
   it('goes on once its server is there again; until then what they chose before picks, and nobody hears of any of it', async () => {
     const world = await ChiefWorld.start({ mode: 'advice' }), story = new StoryMind(), trainer = new ChiefTrainer(), { machineId } = world.desk

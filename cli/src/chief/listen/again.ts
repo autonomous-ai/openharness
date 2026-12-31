@@ -20,14 +20,14 @@ const MOMENT_MS = 5_000
 const LOOKED_THROUGH = 600
 const NUMBERS = /[\w.,:;/+%$€#@-]*\d[\w.,:;/+%$€#@-]*(?: [\w.,:;/+%$€#@-]*\d[\w.,:;/+%$€#@-]*)*/g
 /** What Chief gives an agent for them (brain/deliver.ts): the same answer to the same question, as often as they give it. */
-const ALOUD = /\n\n(?:(?:That is my answer to|My answer to|What I said aloud to Chief:|That is Chief's idea, and I said yes to it:) "|This is for you, [^\n]+\. I said it aloud to Chief\.)|^I said yes to this idea of Chief's: "/
+export const GIVEN_BY_CHIEF = /\n\n(?:(?:That is my answer to|My answer to|What I said aloud to Chief:|That is Chief's idea, and I said yes to it:) "|This is for you, [^\n]+\. I said it aloud to Chief\.)|^I said yes to this idea of Chief's: "/
 
 const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim()
 
 /** What a prompt is known by when it comes again: how it begins, but for its numbers, as a script has others each time.
  *  Nothing for one that is too short to tell by, or that is theirs beyond doubt. */
 export function beginningOf(text: string): string {
-  if (ALOUD.test(text)) return ''
+  if (GIVEN_BY_CHIEF.test(text)) return ''
   const beginning = oneLine(text.slice(0, LOOKED_THROUGH)).replace(NUMBERS, '#').slice(0, LONG).trim()
   return beginning.length < SHORT ? '' : beginning
 }
