@@ -40,7 +40,7 @@ import type { Calls } from './session.js'
 import { type Needs, shownOf } from './needed.js'
 import type { Picks } from './picks.js'
 import { untraced } from './steps.js'
-import { isAskedAnew, onItsScreen } from './still.js'
+import { asks, asksSame, isAskedAnew, onItsScreen, writtenSince } from './still.js'
 import { wantsTime } from './time.js'
 
 export interface Sent {
@@ -340,6 +340,9 @@ const no = (why: string): Delivered => ({ ok: false, why })
 /** What puts something to them where it would have gone. */
 const WHICH_ONE = (now: string): string => `"${now}" does not say which agent they mean, and nothing before it does. Nothing was sent: they are asked which one.`
 const WHICH_OPEN = (heard: string): string => `"${heard}" says a place or a yes, and that agent has more than one question open. Nothing was sent: they are asked which.`
+/** How an agent says that it waits for what it has asked. */
+const WAITS_FOR_IT = 'wait waits waiting still need needs pick answer choice call decision reply word hear tell let know want ready go ahead continue once chờ đợi cần câu trả lời chọn quyết định ý kiến cho biết'
+const wordsOfOne = (d: Decision): string => `${d.topic ?? ''} ${d.question} ${d.spoken} ${d.options.join(' ')}`
 const ASKS: ReadonlySet<string | symbol> = new Set<keyof Turn>(['onUnread', 'onEither', 'onUnclear', 'onAsked', 'onSecond', 'onBroke', 'onUnheard', 'onOther', 'onShaky', 'onEnding', 'onCrowd', 'onWhich', 'onWhichOpen', 'onHeld'])
 /** Whom that is about, by what it was told: a decision, an order, or the agents. */
 const aboutWhom = (told: unknown[]): string[] => told.flatMap((one) => {
@@ -882,7 +885,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
         // Its own line may name what stood there as it came, which was another: then what it asked is told alone, and not found there.
         const screen = question ? { id: question.id, words: askedDigest(question.text, question.options) } : side === d && d.screen ? { words: d.shows ?? '' } : undefined
         const isOther = !question && await isAskedAnew(reader, reader.agent(agent), message)
-        const about = { ...await aboutOf(reader, reader.agent(agent), { ...(saw && { saw }), ...(screen && { screen }), until: heardAt ?? turn.from }), ...(isOther && { isOther }), ...(isThere && { option: gives }) }
+        const about = { ...await aboutOf(reader, reader.agent(agent), { ...(saw && { saw }), ...(screen && { screen }), until: await knownUntil(d, side, heardAt ?? turn.from) }), ...(isOther && { isOther }), ...(isThere && { option: gives }) }
         return send(turn, agent, same?.find((one) => one.agent === agent)?.text ?? answerText(own, gives, picked === null ? heard : said, isNamed ? undefined : advice?.said ?? turn.offeredAt, picked === null && isRead(turn) ? turn.sinceAsked?.(d) : undefined), { decision: d.id, about })
       }))
       const reason = why ? theirWords(turn.heard, why) : undefined
@@ -897,6 +900,16 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     } finally { release() }
   }))
 
+  /** Until when Chief knows of what stands there. What was written after they had heard the question counts as well, once it was read and the question found to wait still
+   *  (waits.ts), and nothing in it asks for something else: "Got it, I wait for your pick." had their answer refused as to another question. */
+  const knownUntil = async (d: Decision, side: { agent: string; message: number }, heardAt: number | undefined): Promise<number | undefined> => {
+    const still = Date.parse(decisions.get(d.id)?.still ?? '')
+    if (heardAt === undefined || !(still > heardAt) || !side.message) return heardAt
+    const since = (await writtenSince(reader, side.agent, side.message)).filter(({ from, at }) => from === 'agent' && Date.parse(at) > heardAt && Date.parse(at) <= still)
+    // "I wait for your pick on the tickets." asks for this very one. Any other question of its own, or a word that is not of this one, is another.
+    const isOfIt = (text: string): boolean => !asks(text) || asksSame(d.question, text) || (!text.includes('?') && text.split(/[,;:–—]\s+|\s+(?:and|but|so|và|nhưng)\s+/u).every((part) => !asks(part) || within(part, `${wordsOfOne(d)} ${WAITS_FOR_IT}`)))
+    return since.every(({ text }) => sentences(text).every(isOfIt)) ? still : heardAt
+  }
   /** What its agent has written of it. */
   const near = async (d: Decision): Promise<string> => (await reader.read(d.agent, { before: d.message + 1, limit: 6 })).map((message) => message.text.slice(0, 2_000)).join(' ')
 

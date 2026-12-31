@@ -1554,6 +1554,8 @@ An answer goes to the question it was given to, or nowhere. It never goes into a
 - **What it is held to** (`about`, `chief/shared/saw.ts`): the agent's conversation as it asked, the question by its words, one on a screen
   by its id and what stood there, and the newest messages Chief had read as it put the question to them: what comes between that and their
   answer they have not heard. Words are told by a digest. An order is to no question and has none.
+  What the agent wrote after that ("Got it, I wait for your pick.") counts as read once it was looked at and the question found to wait still
+  (`Decision.still`), where nothing in it asks for something else: their answer goes then, and is not refused as to a question that changed.
 - **Where it is held to it:** on the agent's own computer, right before a key is typed (`cable/chiefAnswer.ts`), with its agents, its
   conversation and its screen read again there. That computer needs no Pro, no dial and no open window: its devices process starts as the
   first one comes.
