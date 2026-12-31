@@ -11,7 +11,7 @@
  *
  * Each step is written down for whoever watches (steps.ts), and nothing waits for that.
  */
-import { actOf, isOther, meantBy, nearIn, withName } from './nearName.js'
+import { actOf, isOther, meantBy, nearIn, toStranger, withName } from './nearName.js'
 import { openTopics } from './topics.js'
 import { asksMode } from '../decide/mode.js'
 import { errorKind } from '../../lib/log.js'
@@ -29,7 +29,7 @@ import { newCode } from './offerMark.js'
 import { isBareYes, type Again, type Turn } from './deliver.js'
 import { openFeelings } from './feeling.js'
 import { handsTo } from './hands.js'
-import { afterYes, asksAgain, asksAPerson, asksBackground, asksDecided, asksIfSo, asksPicture, asksStatus, asksView, asksWhatFor, asksWhy, beginsNo, breaksOff, content, doubts, hadEnough, isAnswer, isBegun, isForChief, isHum, isNo, isNoise, isNote, isOrder, isQuestion, isYes, isYesOrNo, letsItBe, namesThing, onlyAnswers, optionOf, ordersIt, plain, readsAsAnswer, saysBye, shares, shortOf, type Tongue, tongueOf, usualTongue, wantsMore, wantsQuiet } from './heard.js'
+import { saysStop, afterYes, asksAgain, asksAPerson, asksBackground, asksDecided, asksIfSo, asksPicture, asksStatus, asksView, asksWhatFor, asksWhy, beginsNo, breaksOff, content, doubts, hadEnough, isAnswer, isBegun, isForChief, isHum, isNo, isNoise, isNote, isOrder, isQuestion, isYes, isYesOrNo, letsItBe, namesThing, onlyAnswers, optionOf, ordersIt, plain, readsAsAnswer, saysBye, shares, shortOf, type Tongue, tongueOf, usualTongue, wantsMore, wantsQuiet } from './heard.js'
 import { bareWords, callsChief, callsEm } from './lead.js'
 import { agrees_, letsGo } from './letgo.js'
 import { EXACT, handles, mentioned, NAMED, named, namedIn, yourComputer } from './names.js'
@@ -734,17 +734,27 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     all.set(key, reading)
     return reading
   }
+  /** An order to a name that nobody has, and that is near to none of theirs for sure: whom it is for is asked, and the name alone finishes it. Where an agent waits for an answer, "Ask Mia about it." is one. */
+  const asksWhom = async (turn: Answering): Promise<boolean> => {
+    const near = turn.forRoom || turn.asked ? undefined : toStranger(talk.reader.agents(), turn.heard), { talking } = talk
+    if (!near || !talking || talking.maybeNames?.includes(plain(near.word))) return false
+    talking.maybeNames = [...talking.maybeNames ?? [], plain(near.word)].slice(-MOST_MAYBE)
+    turn.code.push('an order to a name that nobody has: they are asked whom to tell, and what they said is kept')
+    await talk.finish(turn, SAID[saysStop(actOf(near)!) ? 'whichStops' : 'whichOne'][talk.tongue], { near })
+    return true
+  }
   /** They told or asked somebody whose name nobody has, and that sounds like one of theirs: that one is asked for in a word, before anybody looks for an answer. */
   const asksNear = async (turn: Answering): Promise<boolean> => {
     const near = turn.forRoom ? undefined : nearIn(talk.reader.agents(), turn.heard)
-    if (!near) return false
+    if (!near) return await asksWhom(turn)
     // Once in a talk for each word: said again it is what they said.
     const { talking } = talk, word = plain(near.word)
     if (!talking || talking.maybeNames?.includes(word)) return false
     // "Đọc xong chưa?" is no question about Docs. Where nobody could say in time, nobody is asked for.
     const act = near.agents.length === 1 ? actOf(near) : undefined
     const [is, isWeighty] = await Promise.all([near.isTold ?? talk.isMisheard?.({ ...near, names: near.agents.map(talk.nameOf) }, turn.signal), act !== undefined && talk.delivery.lasts?.({ chosen: act }, turn.signal).catch(() => undefined)])
-    if (!is || turn.signal.aborted) return false
+    if (turn.signal.aborted) return false
+    if (!is) return await asksWhom(turn)
     talking.maybeNames = [...talking.maybeNames ?? [], word].slice(-MOST_MAYBE)
     // What cannot be taken back is read back anyway: with the name in it that is one question, and a yes is to both.
     if (act !== undefined && isWeighty === true) {
