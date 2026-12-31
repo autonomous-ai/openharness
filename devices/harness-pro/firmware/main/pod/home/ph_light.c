@@ -8,6 +8,9 @@
 #include "pod/pod_mem.h"
 #include "pro_canvas.h"
 
+#ifdef PH_LIGHT_OWN   // a board whose chip is too small for this painting has a file with its own, which takes in this one (harness-device, ui/light/round_light.c): the light itself is the same
+#include PH_LIGHT_OWN
+#else
 enum { LARGE=400, KEY=288, NIGHT=0x03060B };   // KEY: the one on a key of Live, which shows it at half that
 enum { THEMES = PH_OFF + 1, STATES = PH_LIGHT_SPEAK + 1 };
 // A texture row runs from 0.5 to 1.5 radii. Each word of the polar map stores an angle in its high byte, of 256 in this half of
@@ -21,6 +24,8 @@ static EXT_RAM_BSS_ATTR span_t full_spans[LARGE], small_spans[KEY];
 static EXT_RAM_BSS_ATTR uint32_t spun[512*256];
 static EXT_RAM_BSS_ATTR uint16_t frame[LARGE*LARGE];
 static EXT_RAM_BSS_ATTR uint32_t strands[THEMES][256*256];
+static void keep(int theme, int i, int j, uint32_t rgb) { strands[theme][i*256+j]=rgb; }
+#endif
 enum { GROUND=0x000408 };   // NIGHT as the glass shows it: with the grain on it, it stays even
 static const float TAU = 6.283185307f;
 enum { TO_REST_MS = 450, UNSEEN_MS = 500 };
@@ -69,9 +74,13 @@ static void light(ht_scene_t *s, int x, int y, unsigned on_key, int theme, uint3
     ring->open=open;
     const unsigned revision = (now&0x7ffff) | ((unsigned)motion<<19) | ((unsigned)theme<<21) | ((unsigned)energy<<24);
     ring->revision=revision;
+#ifdef PH_LIGHT_OWN
+    show(s,x,y,side,on_key,revision);
+#else
     const ht_pro_bitmap_t image = { frame, NULL, side, side, revision, NULL };
     if (on_key) pod_key_light(s,x,y,&image,on_key);
     else ht_pro_image(s,x-side/2,y-side/2,&image);
+#endif
 }
 
 void ph_light(ht_scene_t *s, uint32_t now, ph_motion_t motion, int energy, int open)
@@ -182,7 +191,7 @@ static void bake(int theme)
         for (int j=0; j<256; j++) {
             float c[3];
             for (int k=0; k<3; k++) c[k]=.25f*row[j ? j-1 : 0][k]+.5f*row[j][k]+.25f*row[j<255 ? j+1 : 255][k];
-            strands[theme][i*256+j]=channel(c[0],248)<<16 | channel(4+c[1],252)<<8 | channel(8+c[2],248);
+            keep(theme,i,j,channel(c[0],248)<<16 | channel(4+c[1],252)<<8 | channel(8+c[2],248));
         }
     }
     ready[theme]=true;
@@ -258,6 +267,9 @@ static void shape(const ring_t *ring, const float *much)
     }
 }
 
+#ifdef PH_LIGHT_OWN
+static void paint(ring_t *);
+#else
 // A texture's row laid out from `shift` on, as far as the picture goes.
 enum { STRANDS_END = 216 };
 static inline int starts(int shift) { return shift<0 ? 1 : shift+1; }
@@ -350,6 +362,8 @@ static void paint(ring_t *ring)
         }
     }
 }
+
+#endif
 
 // Called outside the model lock.
 void ph_light_paint(void)
