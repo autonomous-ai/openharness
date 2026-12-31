@@ -312,7 +312,7 @@ it('to "until when?" it is an answer, and what an option says itself is that opt
 
 describe('an order for many', () => {
   it('that can be undone goes to each of them at once, and they hear to whom', async () => {
-    for (const [words, back, message] of [['tell everyone to stop until tomorrow', /^Sent to .* and 6 others!$/, 'Stop until tomorrow.'], ['bảo tất cả dừng đến mai', /^Site, Docs và 6 agent khác nhận được/, 'Dừng đến mai.']] as const) {
+    for (const [words, back, message] of [['tell everyone to stop until tomorrow', /^Told Site, Docs and 6 others: stop until tomorrow\.$/, 'Stop until tomorrow.'], ['bảo tất cả dừng đến mai', /^Đã nhắn Site, Docs và 6 agent khác: dừng đến mai\.$/, 'Dừng đến mai.']] as const) {
       const before = devices.sends.length
       tries = async () => { await delivery.tell(talk.turn(), { agents: ['everyone'], message, words }) }
       expect(await say(words)).toMatch(back)
@@ -483,7 +483,7 @@ describe('words that went without the person (the review, 2026-12-29)', () => {
   it('an option word for word is the answer, also where it could be for Chief: "Not now"', async () => {
     decisions.add({ kind: 'design', agent: docs.id, message: reader.write(docs, 'agent', 'Record the video now?').n, question: 'Record the video now?', options: ['Record it', 'Not now', 'Skip it'], facts: [], spoken: 'Record the video now?', pick: 0, why: 'x' })
     await tap()
-    expect(await say('not now')).toMatch(/^(?:Sent to [^!]+!|Done, it is with [^.]+\.|It is with [^.]+ now\.|[^.?!]+, sent to [^.]+\.)$/)
+    expect(await say('not now')).toMatch(/^(?:Sent to [^!]+!|(?:Told|Asked) [^:]+: [^.]+\.|Done, it is with [^.]+\.|It is with [^.]+ now\.|[^.?!]+, sent to [^.]+\.)$/)
     expect(firsts()).toEqual(['Docs: Not now'])
     expect(decisions.all()[0].how).toBe('said')
   })
@@ -514,9 +514,9 @@ describe('words that went without the person (the review, 2026-12-29)', () => {
 
   it('an order goes in their own words, and what they ask beside it is answered', async () => {
     claims = 'The price page is live since ten.'
-    expect(await say('tell Mail to hold the letters')).toMatch(/^(?:Sent to Mail!|Done, it is with Mail\.|It is with Mail now\.)$/)
+    expect(await say('tell Mail to hold the letters')).toMatch(/^(?:Sent to Mail!|Told Mail: [^.]+\.|Done, it is with Mail\.|It is with Mail now\.)$/)
     expect(firsts()).toEqual(['Mail: Hold the letters.'])
-    expect(await say('tell Pumps to wait until tomorrow, and is the price page live')).toMatch(/^(?:Sent to Pumps!|Done, it is with Pumps\.|It is with Pumps now\.) The price page is live since ten\.$/)
+    expect(await say('tell Pumps to wait until tomorrow, and is the price page live')).toMatch(/^(?:Sent to Pumps!|Told Pumps: [^.]+\.|Done, it is with Pumps\.|It is with Pumps now\.) The price page is live since ten\.$/)
     expect(firsts().at(-1)).toBe('Pumps: Wait until tomorrow.')
     expect(devices.sends).toHaveLength(2)
     // Whether it has it, and did it, is what was sent and what it wrote since: no model is asked.
@@ -566,7 +566,7 @@ describe('words that went without the person (the review, 2026-12-29)', () => {
   it('after "Sent to Pumps!" nothing more is said, unless they asked something too', async () => {
     tries = async () => { await delivery.tell(talk.turn(), { agents: ['Pumps'], message: 'Wait until tomorrow.', words: 'wait until tomorrow' }) }
     claims = 'Pumps has it and will wait until tomorrow.'
-    expect(await say('tell Pumps to wait until tomorrow')).toMatch(/^(?:Sent to Pumps!|Done, it is with Pumps\.|It is with Pumps now\.)$/)
+    expect(await say('tell Pumps to wait until tomorrow')).toMatch(/^(?:Sent to Pumps!|Told Pumps: [^.]+\.|Done, it is with Pumps\.|It is with Pumps now\.)$/)
     claims = 'The prices are live since ten.'
     expect(await say('tell Pumps to wait until tomorrow, and are the prices live')).toMatch(/The prices are live since ten\.$/)
   })
@@ -591,7 +591,7 @@ describe('a word that the recognizer itself doubts', () => {
     const e = beta()
     await tap()
     expect(await doubt('only for the US', 'US')).toBe('Shall I tell Site: only for the US?')
-    expect(await say('yes')).toMatch(/^(?:Sent|Done|They have|[^.?!]+, sent to )/)
+    expect(await say('yes')).toMatch(/^(?:Sent|Told|Done|They have|[^.?!]+, sent to )/)
     expect(decisions.get(e.id)!.how).toBe('said')
     expect(devices.sends.at(-1)!.text).toMatch(/^only for the US\n/)
     expect(await doubt('tell Docs to wait until tomorrow', 'wait')).toBe('Shall I tell Docs: wait until tomorrow?')

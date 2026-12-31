@@ -205,7 +205,7 @@ describe('what they ordered and nobody did', () => {
     expect(await say('what are the critical issues at Bakery right now?')).toBe('Bakery has not done this yet: talk to Mia about the prices. Shall I tell it again?')
     expect(sends()).toHaveLength(how === 'is not taken' ? 1 : 0)
     ;[lasts, devices.taking] = [async () => false, async () => ({ ok: true })]
-    expect(await say('yes')).toMatch(/Sent|Done|It is with/)
+    expect(await say('yes')).toMatch(/Sent|Told|Done|It is with/)
   })
   it('and is told as it is where nobody had ordered it, or the agent is at it', () => {
     const order = { agent: 'b', who: 'Bakery', words: 'talk to Mia about the prices', isAtWork: false }

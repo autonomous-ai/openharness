@@ -112,7 +112,7 @@ describe('what Listen reads after Chief sent a message', () => {
 describe('in a place with people what they say is the answer', () => {
   it.each(['Ask me tomorrow at nine.', 'Later.', 'Let me think about it.'])('an order goes, though the question before it was put off: "%s"', async (words) => {
     await people(); await ask('Print the menu?', { options: ['Yes, print it', 'No, wait'] }); await say(words)
-    expect(await say('Tell Docs to use the short title.')).toBe('Sent to Docs!')
+    expect(await say('Tell Docs to use the short title.')).toBe('Told Docs: use the short title.')
     expect(sent()).toEqual(['Use the short title.'])
   })
   it.each(['Then let it wait.', 'No, then let it wait.'])('and an answer that says more than its option: "%s"', async (words) => {

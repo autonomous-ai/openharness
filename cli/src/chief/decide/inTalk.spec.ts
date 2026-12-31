@@ -12,7 +12,7 @@ import { openMode, type Modes } from './mode.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, modes: Modes, site: ChiefAgent, docs: ChiefAgent, dir: string, voices = 0
 let asked: string[], delivery: Delivery, mind: (text: string, options: AskOptions) => string | Promise<string>
-const WENT = /^(?:Sent to \w+!|Done, it is with \w+\.|It is with \w+ now\.)$/
+const WENT = /^(?:Sent to \w+!|Told \w+: [^.]+\.|Done, it is with \w+\.|It is with \w+ now\.)$/
 const session: Session = {
   ask: async (text, options = {}) => {
     asked.push(text)

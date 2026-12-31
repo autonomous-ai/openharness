@@ -132,6 +132,8 @@ export function themIn(agents: ChiefAgent[], { heard, before, talk }: Pick<Picke
   const said = plain(heard), isOne = !TOLD_BOTH.test(said) && justOf(agents, { heard, before, talk }) !== undefined, spoken = !isOne && (TOLD_THEM.test(said) || TOLD_BOTH.test(said)) ? spokenOf(agents, { heard, before, talk, to: [], isAll: false }, 2) : []
   return spoken.length > 1 ? spoken : []
 }
+/** "The other one", "both", "everybody": whom that is the talk knows, and no name beside it (whomTheyMean, isToAll). "Them" may be one. */
+export const saysMany = (heard: string): boolean => { const said = plain(heard); return OTHER_ONE.test(heard) || /(?:^| )(?:everyone|everybody|every agent|all of (?:them|you)|the others|the rest|tất cả|mọi (?:người|agent|đứa)|mấy (?:đứa|con|agent)|hai đứa|cả hai)(?= |$)/u.test(said) || [TOLD_BOTH, TOLD_ALL, TOLD_PLACE, ALL_OF].some((one) => one.test(said)) }
 /** One whom they speak of beside those who got something, and who got nothing. [agent]: where it is known who that is. [heard]: their words, with its name in them. */
 export interface Missed { agent?: string; name: string; heard: string; /** What they called it, where that was no name: "the other one". */ as?: string }
 /** "The other one", as somebody who is told. "The other page" is a thing. */
@@ -313,6 +315,7 @@ export function whomTheyMean(agents: ChiefAgent[], { heard, earlier, before = ''
   const spoken = running(spokenOf(agents, { ...picked, to: [], isAll: false }, 2))
   return spoken.length < 2 ? none : { agents: inOrderOf(agents, picked).filter((id) => spoken.includes(id)), n: 2 }
 }
+const OTHERS = /(?:^| )(?:the others|the rest|(?:mấy|những) (?:đứa|con|agent) (?:kia|khác|còn lại))(?= |$)/u
 /** Whether it may go to all whom the model picked. "ask": only they can say whether all of these shall have it. Else those whom they do mean, and none where that is not known. */
 export function isToAll(agents: ChiefAgent[], picked: Picked): true | 'ask' | string[] {
   const { heard, earlier, to, isAll, who, before = '', talk = [], also = [], sent = [] } = picked, text = [earlier, heard].filter(Boolean).join(' '), its = plain(who ?? '')
@@ -320,7 +323,9 @@ export function isToAll(agents: ChiefAgent[], picked: Picked): true | 'ask' | st
   const asked = earlier !== undefined && isYes(heard) && isYesOrNo(heard) ? namesIn(agents, questionsIn(before)).named : []
   if (asked.length) return [...to, ...also].every((id) => asked.includes(id)) ? true : asked
   if (namesIn(agents, text).named.length) {
-    const named = new Set(mentioned(agents, text, () => true).map(({ agent }) => agent.id))
+    const named = new Set(mentioned(agents, text, () => true).map(({ agent }) => agent.id)), runs = agents.filter(({ state }) => state !== 'gone' && state !== 'stopped').map(({ id }) => id)
+    // "Tell the others to wait for Shop.": all but Shop.
+    if (OTHERS.test(plain(text)) && !to.some((id) => named.has(id)) && to.length === runs.filter((id) => !named.has(id)).length) return true
     return to.length < 3 || to.every((id) => named.has(id)) ? true : 'ask'
   }
   const theirs = [heard, ...(earlier ? [earlier] : [])].map(plain), all = [...theirs, ...(before.trimEnd().endsWith('?') ? [plain(before)] : [])], ids = [...new Set([...to, ...also])], isMany = isAll || ids.length > 1

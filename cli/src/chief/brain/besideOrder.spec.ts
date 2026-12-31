@@ -56,7 +56,7 @@ it.each([
 it('is answered also where the model looks something up with the same breath, and then says nothing', async () => {
   tells = { agents: ['Otter'], message: 'Hide the sign.', words: 'Otter should hide the sign' }; unseen = 'Nobody has said when the fair is yet.'
   calls = { all: [{ name: 'tell', input: {} }, { name: 'search', input: {} }], whole: Promise.resolve(), begun: 0 }
-  expect(await say('When is the fair? And Otter should hide the sign.')).toMatch(/Sent to Otter!.*fair/)
+  expect(await say('When is the fair? And Otter should hide the sign.')).toMatch(/Told Otter: hide the sign\..*fair/)
 })
 
 // What stood between the two, or copied words that took in the question, left it unseen: they heard "Sent to Otter!" and nothing of what they had asked.

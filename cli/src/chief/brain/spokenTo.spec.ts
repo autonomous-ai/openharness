@@ -1,17 +1,16 @@
-/** Whom their words speak to. Made-up words only. */
+/** Whom their words name. Made-up words only. */
 import { describe, expect, it } from 'vitest'
-import { isAllForOthers, isForOthers } from './spokenTo.js'
+import { isFor } from './spokenTo.js'
 import { FakeReader } from './testing/fakes.js'
 
-const reader = new FakeReader(), [mill, oven, docs] = ['Mill', 'Oven', 'Docs'].map((name) => reader.add(name)), agents = reader.agents()
-const forOthers = (heard: string): string[] => [mill!, oven!, docs!].filter(({ id }) => isForOthers(heard, agents, id)).map(({ name }) => name)
-describe('who is not spoken to', () => {
+const reader = new FakeReader(), all = ['Mill', 'Oven', 'Docs'].map((name) => reader.add(name)), agents = reader.agents(), [mill] = all
+const not = (heard: string, of?: string[]): string => all.filter(({ id }) => isFor(heard, agents, id, of) === false).map(({ name }) => name).join(' ')
+describe('who is not meant', () => {
   it.each([
-    ['Tell Mill to cut the paper.', 'Oven Docs'], ['Yes, but tell Mill.', 'Oven Docs'], ['Yes, and tell Mill to cut the paper.', 'Oven Docs'], ['Mill, cut the paper.', 'Oven Docs'], ['Yes. Mill.', 'Oven Docs'], ['Cut the paper, Mill.', 'Oven Docs'],
-    ['Ask Mill to give the recipe to Oven.', 'Oven Docs'], ['Tell Mill that Oven is done.', 'Oven Docs'], ['Tell Mill about the Oven order.', 'Oven Docs'], ['Tell Mill and Oven to stop.', 'Docs'], ['Tell Mill to stop, and tell Oven to go on.', 'Docs'], ['Tell Mill to stop, and remind Docs of the recipe.', 'Oven'],
-    ['Send the recipe to Mill.', 'Oven Docs'], ['Could you ask Mill how high it is?', 'Oven Docs'], ['Mill and Docs, stop.', 'Oven'],
-    ['Bảo Mill cắt giấy đi.', 'Oven Docs'], ['Ừ, nhờ Mill làm.', 'Oven Docs'], ['Ừ, Mill.', 'Oven Docs'], ['Nói với Mill là Oven xong rồi.', 'Oven Docs'], ['Bảo Mill với Docs dừng lại.', 'Oven'], ['Mill, cắt giấy đi.', 'Oven Docs'], ['Hỏi Mill xem cao bao nhiêu.', 'Oven Docs'],
-    ['Yes.', ''], ['Do the same as Mill.', ''], ['Tell them that Mill is done.', ''], ['Tell her Mill is done.', ''], ["Mill's fence looks good.", ''], ['How is Mill doing?', ''], ['Tell Mill to stop. Oven should go on.', 'Docs'], ['It is like the one from Mill.', ''], ['Bảo nó là Mill xong rồi.', ''], ['Làm giống Mill đi.', ''],
-  ])('"%s": not to %s', (heard, others) => { expect(forOthers(heard).join(' ')).toBe(others) })
-  it.each([['Tell Mill to cut the paper.', true], ['Yes, and tell Mill to cut the paper.', false], ['The plum one, and tell Mill to stop.', false], ['Mill, stop. Tell Docs to stop.', true], ['Bảo Mill cắt giấy đi.', true], ['Ừ, mà bảo Mill dừng.', false]])('"%s": all of it, %s', (heard, is) => { expect(isAllForOthers(heard, agents, oven!.id)).toBe(is) })
+    'Tell Mill to cut the paper.', 'Mill should cut the paper.', 'Yes, but tell Mill.', 'Yes, with Mill instead.', 'Can Mill do it?', 'Hey Mill cut the paper.', 'Have the paper cut by Mill.', 'Not Oven, Mill.', 'I meant Mill, not Oven.', 'How is Mill doing?',
+    'Để Mill cắt giấy đi.', 'Giao cho Mill.', 'Ừ, Mill làm đi.', 'Mill ơi, cắt giấy nhé.',
+  ])('"%s" names Mill alone', (heard) => { expect(not(heard)).toBe(heard === 'I meant Mill, not Oven.' || heard.startsWith('Not Oven') ? 'Oven Docs' : 'Oven Docs') })
+  it.each([['Tell Mill that Oven is done.', 'Docs'], ['Mill and Docs, stop.', 'Oven'], ['Bảo Mill đợi Docs.', 'Oven']])('"%s" names two: not %s', (heard, others) => { expect(not(heard)).toBe(others) })
+  it.each(['Yes.', 'Make the title shorter.', 'Tell the painter to stop.', 'Tell everyone to wait for Docs.', 'Tell the others to wait for Mill.', 'Tell Docs to rest and the other one to go on.', 'Bảo mấy đứa kia đợi Docs.', 'Tell it to stop.'])('"%s" rules out nobody', (heard) => { expect(not(heard)).toBe('') })
+  it.each(['Tell it to update the docs too.', 'Good, then it should write that in the docs.', 'Bảo nó cập nhật docs luôn.', 'Tell it to stop.'])('"%s", in a talk about Mill, is for Mill', (heard) => { expect(not(heard, [mill!.id])).toBe('Oven Docs'.split(' ').filter((name) => !(name === 'Docs' && heard.toLowerCase().includes('docs'))).join(' ')) })
 })

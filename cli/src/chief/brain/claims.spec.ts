@@ -150,7 +150,7 @@ describe('an order that nothing was sent of', () => {
   it('and who is asked for the order and says it once more has it sent', async () => {
     says = ['Blue it is.']
     await say('tell Docs to make the title blue')
-    expect(await say('tell Docs to make the title blue')).toBe('Sent to Docs!')
+    expect(await say('tell Docs to make the title blue')).toBe('Told Docs: make the title blue.')
     expect(devices.sends).toHaveLength(1)
   })
 })

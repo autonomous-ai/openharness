@@ -149,7 +149,7 @@ it.each(['Yes, and tell Shelf to use the short title.', 'Yes. Tell Shelf to use 
 })
 
 it.each([
-  ['tell Van to wait until Monday, and is the shelf up', /^(?:Sent|Done|It is with).*Van.*The shelf is up since this morning/], ['tell Van to wait until Monday, and did the plumber call', /^(?:Sent|Done|It is with).*Van.*(?:Nobody has said|not seen anything)/],
+  ['tell Van to wait until Monday, and is the shelf up', /^(?:Sent|Told|Done|It is with).*Van.*The shelf is up since this morning/], ['tell Van to wait until Monday, and did the plumber call', /^(?:Sent|Told|Done|It is with).*Van.*(?:Nobody has said|not seen anything)/],
 ])('a question beside an order is answered by code where the model says nothing to it: "%s"', async (words, said) => {
   reader.write(reader.agents().find((one) => one.name === 'Shelf')!, 'agent', 'The shelf is up since this morning.')
   talk.line({ touch: 'talk' })

@@ -147,7 +147,7 @@ describe('what Chief came for is not lost behind an order of theirs', () => {
     devices.taking = ({ agentId }) => (agentId === site!.id ? Promise.resolve({ ok: true }) : new Promise((done) => { landed = done }))
     tells = MESSAGE; tellsNext = 'Water the roses.'
     talk.line({ heard: { id: randomUUID(), text: `${ORDER} And tell Garden to water the roses.` } }); await pass(32_000)
-    landed({ ok: true }); await pass(5_000)
+    landed({ ok: true }); await pass(8_000)
     const heard = devices.clips.map((one) => one.text).slice(1).join(' '), kept: string[] = []
     new Book(dir).news('talk', (line) => { const { said, sent } = line as unknown as { said: string; sent?: unknown }; if (sent) kept.push(said) })
     expect(kept).toEqual([heard])

@@ -1258,9 +1258,9 @@ export function openByCode(talk: Talking): ByCode {
         return did('one agent has a different plan: ask once about their words', () => talk.finish(turn, plan.text, { offer: plan.offer }))
       }
     }
-    // They were asked about these very words, and say them again: that is what they mean, whoever else reads it. But somebody else says "No, wait." too.
+    // They were asked about these very words, and say them again: that is what they mean, whoever else reads it. A question said again is no yes. But somebody else says "No, wait." too.
     const before = talk.past.at(-1)
-    if (before?.heard && questionsIn(turn.before) && plain(before.heard) === plain(heard) && !isYesOrNo(heard) && !turn.isWhose && !isGarbled && asksWhether(heard) === undefined) {
+    if (before?.heard && questionsIn(turn.before) && plain(before.heard) === plain(heard) && !isYesOrNo(heard) && !isQuestion(heard) && !turn.isWhose && !isGarbled && asksWhether(heard) === undefined) {
       turn.saidTwice = true
       turn.stands = { ...turn.stands, later: undefined }
     }
@@ -1965,6 +1965,8 @@ export function openByCode(talk: Talking): ByCode {
       if (typeof choice === 'object') {
         const option = asked.options[choice.option]
         const wasBack = turn.put !== undefined && turn.put.how !== 'view' && turn.put.option === choice.option
+        // "No, Shop.", to what was said back of it, is a no to that, and no "No" for its agent.
+        if ((turn.second || (turn.put && turn.put.how !== 'view')) && !wasBack && isNo(saidTo(talk.reader.agents(), heard).rest)) return did('that is a no to what was said back: nothing goes', () => talk.finish(turn, SAID.unsaid[talk.tongue], { asks: asked.id }))
         const isAdvice = !turn.put && asked.advice?.option === choice.option
         const knows = wasBack || lastingIn(asked, choice.option, ours) !== undefined || isTold(asked, choice, `${asked.spoken} ${turn.before} ${isAdvice ? asked.advice!.said : ''} ${heard}`)
         turn.code.push(`that is the option "${option}" of what they were just asked${turn.put?.option === choice.option ? turn.put.how === 'view' ? ': it was Chief\'s own view' : ': it was just said back to them' : isAdvice ? ', and what Chief had said that it would do' : ''}`)

@@ -66,7 +66,7 @@ const early_ = async ([question, yes, no, early, topic, waiting]: readonly strin
 }
 
 // "Ừ, Thông.", to what it costs read back whole, sent nothing, and Chief began again with "Thông có câu hỏi" (2026-12-31).
-it.each([['Ừ, Shop.', 1, VI], ['Không, Shop.', 0, VI], ['Ừ.', 1, VI], ['Yes, Shop.', 1, EN], ['No, Shop.', 0, EN], ['Yes.', 1, EN]] as const)('answered before it was read out, it is read back whole, and "%s" to that sends it %d times', async (words, times, its) => {
+it.each([['Ừ, Shop.', 1, VI], ['Không, Shop.', 0, VI], ['Ừ.', 1, VI], ['Yes, Shop.', 1, EN], ['No, Shop.', 0, EN], ['Yes.', 1, EN], ['No.', 0, EN], ['Không.', 0, VI]] as const)('answered before it was read out, it is read back whole, and "%s" to that sends it %d times', async (words, times, its) => {
   const [, yes] = its
   await early_(its)
   expect(sent()).toEqual([])

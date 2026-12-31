@@ -194,7 +194,7 @@ describe('an answer', () => {
     const d = await ask('Publish the guide?')
     expect(await say('Yes.')).toBe('Should I ask Docs to publish the guide?')
     expect([sent(), decisions.get(d.id)!.how]).toEqual([[], undefined])
-    expect(await say('Yes.')).toMatch(/^Sent/)
+    expect(await say('Yes.')).toMatch(/^(?:Sent|Told)/)
     expect([sent(), decisions.get(d.id)!.call]).toEqual([['Yes\n\nThat is my answer to "Publish the guide?"'], 0])
   })
   it.each(['No.', 'Wait.', 'Not yet.', 'Never mind.', 'Hmm.', 'What does it say?', 'Is it tested?', 'Bless you.'])('and "%s" to what was read back sends no yes', async (words) => {
@@ -213,7 +213,7 @@ describe('an answer', () => {
     const whole = await say(words)
     expect(whole).toMatch(/should I ask Docs to .+\?$/i)
     expect(sent()).toEqual([])
-    expect(await say('Yes.')).toMatch(/[Ss]ent|on its way/)
+    expect(await say('Yes.')).toMatch(/[Ss]ent|Told|on its way/)
     expect(sent().map((one) => one.split('\n')[0])).toEqual([goes])
     expect(decisions.get(d.id)!.how).toBe('said')
   })
@@ -439,7 +439,7 @@ describe('what has gone when all of it is said', () => {
     expect(sent()).toHaveLength(1)
     expect(devices.abouts[0]!.read).not.toContain(digest('I found the originals. Delete those as well?'))
   })
-  it('and so is a yes to "do you mean no?"', async () => { expect(await played(['Yes.', 'Nope.', 'Yes.'], 'Delete the old photos?')).toEqual(['No']) })
+  it('a no to what was read back sends nothing, and a yes behind it has the question once more', async () => { expect(await played(['Yes.', 'Nope.', 'Yes.'], 'Delete the old photos?')).toEqual([]) })
   it('"No, keep them" is the other answer', async () => { expect((await played(['Yes.', 'No, keep them.'], 'Delete the old photos?', { options: ['Delete them', 'Keep them'] })).join()).not.toMatch(/delete/i) })
   it('two acts beside each other are read back as one, and go at one yes', async () => {
     await ask('Publish the guide?')
@@ -710,7 +710,7 @@ describe('what comes of it', () => {
     const d = await ask('Publish the guide?', { comes })
     expect(await say('Yes.')).toBe(`${WHOLE} Anyone can read it then.`)
     expect([sent(), decisions.get(d.id)!.how]).toEqual([[], undefined])
-    expect(await say('Yes.')).toMatch(/^Sent/)
+    expect(await say('Yes.')).toMatch(/^(?:Sent|Told)/)
     expect([sent().length, decisions.get(d.id)!.call]).toEqual([1, 0])
   })
   it('ở tiếng Việt cũng vậy', async () => {

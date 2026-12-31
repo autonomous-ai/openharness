@@ -236,7 +236,7 @@ describe('Chief asks only whom they mean, and they say yes', () => {
     [SO, 'Do you mean both Garden and Kitchen, or only one of the two?', SAME, 'Yes.'],
   ])('however it was worded: "%s", "%s"', async (heard, question, message, yes) => {
     const said = await onlyAsks(heard, question, message, yes)
-    expect([got().sort(), /^(?:Sent to|Told|Gửi cho) (?:Garden|Kitchen) (?:and|và) (?:Garden|Kitchen)/u.test(said)], said).toEqual([['Garden', 'Kitchen'], true])
+    expect([got().sort(), /^(?:Sent to|Told|Gửi cho|Đã nhắn) (?:Garden|Kitchen) (?:and|và) (?:Garden|Kitchen)/u.test(said)], said).toEqual([['Garden', 'Kitchen'], true])
   })
   it.each([[SO, 'Should Garden and Kitchen recolour the front page instead?', SAME], [VAY, 'Garden với Kitchen xoá trang cũ luôn nhé?', Y_VAY], [VAY, 'Không phải Garden với Kitchen hả?', Y_VAY], [SO, 'Should I stop Garden and Kitchen?', SAME], [SO, 'So I tell Garden and Kitchen to delete the old page?', SAME], [SO, 'Leave Garden and Kitchen out of it?', SAME], [SO, 'Garden and Kitchen, on Monday?', SAME], [VAY, 'Dừng Garden với Kitchen hả?', Y_VAY]])('and nothing goes by a yes to another act, or to a not: "%s", "%s"', async (heard, question, message) => {
     await onlyAsks(heard, question, message, tongued(heard))

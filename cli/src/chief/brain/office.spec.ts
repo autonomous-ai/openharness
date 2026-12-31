@@ -121,7 +121,7 @@ it('a call beside the Pro, in another language than they talk to Chief in, is no
   expect(devices.sends).toEqual([])
   // It is still before them, and what they say to Chief itself is heard as before.
   odds = 3
-  expect(await say('yes, paste it')).toBe('Sent to Van!')
+  expect(await say('yes, paste it')).toMatch(/^Told Van: [^.]+\.$/)
 })
 
 it('a long turn of theirs in the other language, with nothing asked before it, is the model\'s to tell too: it is not thrown away by code', async () => {
@@ -154,7 +154,7 @@ it('and where the model says nothing to it, it was a call: so is each "right" of
   expect([asked.length, devices.clips.length, devices.sends]).toEqual([from + 1, clips, []])
   // The talk is in its own language still.
   odds = 3
-  expect(await say('yes, paste it')).toBe('Sent to Van!')
+  expect(await say('yes, paste it')).toMatch(/^Told Van: [^.]+\.$/)
 })
 
 it.each([['marks nothing', async (): Promise<string> => 'It is a call.'], ['takes it for an answer, and says nothing then', async (heard: string): Promise<string> => { await decide("I'll paste it to the painters", heard); return '<say></say>' }], ['takes it for an order, and says nothing then', async (heard: string): Promise<string> => { await delivery.tell(talk.turn(), { agents: ['Shelf'], message: heard, words: heard }); return '<say></say>' }]] as const)('nor does code speak for a model that %s: it was a call', async (_, does) => {
@@ -193,7 +193,7 @@ it('a yes before a full stop is the yes to what was said back, and what comes af
   decisions.close(note.id, 'later', {}, 'x')
   talk.line({ over: 'silence' }); talk.line({ touch: 'talk' })
   expect(await say('Tell Shelf to stop', ['stop'])).toMatch(/Shelf: stop\?$/)
-  expect(await say('Yes. You know what?')).toBe('Sent to Shelf!')
+  expect(await say('Yes. You know what?')).toBe('Told Shelf: stop.')
   expect(devices.sends).toMatchObject([{ text: expect.stringMatching(/^Stop\./) }])
   // What is something by itself is done as well.
   expect(await say('Tell Van to stop', ['stop'])).toMatch(/Van: stop\?$/)
@@ -235,7 +235,7 @@ describe('a bare yes or no answers a question only where that was the last thing
     expect(await say('okay')).toMatch(/Paste them a note about it\?$/)
     expect(devices.sends).toEqual([])
     await say('how many are they')
-    expect(await say('yes')).toMatch(/^(?:Sent|Done|They have)/)
+    expect(await say('yes')).toMatch(/^(?:Sent|Told|Done|They have)/)
     expect(devices.sends).toMatchObject([{ agentId: van.id, text: expect.stringMatching(/^I'll paste it to the painters\n/) }])
   })
   it('and with no question before them "okay" and "great" say that they heard it: no model is asked, and nothing is said', async () => {

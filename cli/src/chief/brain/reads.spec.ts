@@ -124,7 +124,7 @@ describe('in a talk', () => {
   })
   it.each(['yes', 'No.', 'Yes, print it', 'wait with it', 'okay'])('a plain answer goes also where the reader gives no word: "%s"', async (words) => {
     reads = async () => undefined
-    expect(await say(words)).toMatch(/[Ss]ent|Done|have it/)
+    expect(await say(words)).toMatch(/[Ss]ent|Told|Done|have it/)
     expect(sends()).toHaveLength(1)
   })
   it('and with no word from the second reader it is as before', async () => {

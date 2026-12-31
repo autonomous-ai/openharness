@@ -137,7 +137,7 @@ describe('an answer that went is said, with what and to whom', () => {
   it('an order is said as before', async () => {
     expect(await say('tell Attic to print the poster', 7)).toMatch(TO_ATTIC)
   })
-  const TO_ATTIC = /^(?:Sent to Attic!|Done, it is with Attic\.|It is with Attic now\.)$/
+  const TO_ATTIC = /^(?:Sent to Attic!|Told Attic: [^.]+\.|Done, it is with Attic\.|It is with Attic now\.)$/
 })
 
 describe('the first words after a touch', () => {

@@ -78,7 +78,7 @@ describe('to a question that waits', () => {
   })
   // "Yes, in five minutes." got "I'm here when you're ready.", and nobody heard the yes (chief-check, 2026-12-30).
   it.each(['yes, in five minutes', 'yeah, in ten minutes', 'sure, in an hour', 'yes, but in half an hour', 'yes, tonight'])('"%s" is a yes, and when: it goes with all they said', async (words) => {
-    expect(await say(words)).toMatch(/^Sent/)
+    expect(await say(words)).toMatch(/^(?:Sent|Told)/)
     expect(sends()).toEqual([words])
   })
   // To "Open the shop tonight?" another day may have been a yes to somebody else in the room: in doubt it is said back (chief-brain.md, open 3).
