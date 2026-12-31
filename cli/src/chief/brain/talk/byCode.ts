@@ -194,6 +194,8 @@ const LET_GO = /^(?:(?:oh|actually|please|wait|ok|okay|thôi|à) )*(?:(?:cancel|
 const SURELY_GONE = 0.99, HARDLY = 0.1
 
 const GIVES_LEAVE = /^(?:go (?:on|ahead)|carry on|continue|proceed|start)(?: (?:now|then|with (?:it|that)))?$/u
+/** Nothing but yes or no, which is to whatever was said last. */
+const ONLY_YES_OR_NO = /^(?:(?:yes|yeah|yep|yup|yea|sure|no|nope|nah|có|ừ|ừm|vâng|dạ|không)(?: |$))+$/u
 export function openByCode(talk: Talking): ByCode {
   /** Whether the judge (orders.ts) says that what they said is an order, in time. */
   const isPlainOrder = async (turn: Answering): Promise<boolean> => await inTime(talk.hasOrder(turn)) === true
@@ -1744,6 +1746,8 @@ export function openByCode(talk: Talking): ByCode {
       if (isNote && !toIts && (!at || (isBeside && !saysYes))) return did('they take note of what Chief said last: that is no answer to what it had asked before', () => talk.leave(turn, { as: 'heard' }))
       return did('it may be to what Chief had asked before something else came in between: they are asked, by name', () => talk.askWhether(turn, asked, true))
     }
+    // "Is it tested?" "Two checks fail." "Yes.": they took note of that, or want it all the same, and the question was not read again behind that answer. It is now. "Do it." is their answer.
+    if (asked && !turn.question && ONLY_YES_OR_NO.test(plain(heard)) && turn.before !== '' && !turn.before.includes('?') && at !== undefined && isQuestion(talk.past.at(-1)?.heard ?? '')) return did('a bare yes or no to what they were told of it: the question is put again, so that it is to that', () => talk.askWhether(turn, asked, true))
     // "Say that once more?" "Okay.": they are about to say it. It is to nothing that was asked before, also not once that came again: "Sure."
     // brought the question back, and the "Okay." to that was a release nobody wanted (reviewPuts.spec.ts, the walk).
     if (isAgain && (isYesOrNo(heard) || agrees_(heard) || isNote)) {

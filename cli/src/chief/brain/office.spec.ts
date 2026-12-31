@@ -184,11 +184,12 @@ it.each(['the painters, hm, right', 'the painters, okay, yeah?', 'the painters, 
   expect(await say(words)).toMatch(/^(?:|I couldn't make that out\. Once more\?|Chưa nghe ra câu đó\. Nói lại giúp nhé\?)$/)
 })
 
-it('nor where they ask about it: that is answered, and their next yes is still to the question', async () => {
+it('nor where they ask about it: that is answered, and it is put again to a bare yes', async () => {
   mind = () => '<say>[curious] They come at nine. Paste them a note about it?</say>'
   for (const words of ['when do the painters come', 'and who are they', 'what would the note say']) await say(words)
   mind = () => '<say>[curious] That the gate is stuck. Paste them a note about it?</say>'
   expect(await say('what is the note about')).toBe('That the gate is stuck.')
+  expect(await say('Yes.')).toMatch(/Paste them a note about it\?$/)
   expect(devices.sends).toEqual([])
   await say('Yes.')
   expect(devices.sends).toHaveLength(1)
@@ -245,12 +246,14 @@ describe('a bare yes or no answers a question only where that was the last thing
     await say('yes, do it')
     expect(devices.sends).toMatchObject([{ agentId: van.id, text: expect.stringMatching(/^I'll paste it to the painters\n/) }])
   })
-  it('also where that answer shares no word with it; an "okay" may be to either, and is asked', async () => {
+  it('also where that answer shares no word with it; an "okay" or a bare "yes" may be to either, and is asked', async () => {
     mind = () => '<say>[calm] Four of them.</say>'
     await say('how many are they')
     expect(await say('okay')).toMatch(/Paste them a note about it\?$/)
     expect(devices.sends).toEqual([])
     await say('how many are they')
+    expect(await say('yes')).toMatch(/Paste them a note about it\?$/)
+    expect(devices.sends).toEqual([])
     expect(await say('yes')).toMatch(/^(?:Sent|Told|Done|They have)/)
     expect(devices.sends).toMatchObject([{ agentId: van.id, text: expect.stringMatching(/^I'll paste it to the painters\n/) }])
   })
