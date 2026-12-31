@@ -70,6 +70,8 @@ function world(now: number): World {
       agents: () => [...agents.values()],
       accounts: () => [],
       presence: () => ({ there: true, since: new Date(0).toISOString() }) as ReturnType<Reader['presence']>, followPresence: () => () => {}, line: () => {},
+      // The keyboard is known, and at rest since a minute ago.
+      followHands: (did) => { did({ touched: now - MINUTE, worked: now - MINUTE, keys: 0, mouse: 0 }); return () => {} },
       agent: (id) => agents.get(id),
       runs: async () => 0,
       read: async (id, { before = Infinity, after = 0, limit = 50, by } = {}) => {
