@@ -210,6 +210,8 @@ describe('what Chief asks back is what their yes is to', () => {
     [BILLS, 'Yes, ask Shop.', 'Shop builds and tests, so did you mean Docs should pay them?', 'Pay the two open bills.'],
     [BILLS, 'Yes, ask Shop.', 'Did you mean Docs should pay them?', 'Pay the two open bills.'],
     [BILLS, 'Yes, ask Shop.', "That's not for Shop. Do you mean Docs should pay the bills?", 'Pay the two open bills.'],
+    [BILLS, 'Yes, ask Shop.', 'Shop builds and tests, not bills — did you mean Docs, who asked about paying them?', 'Pay the two open bills.'],
+    [BILLS, 'Yes, ask Shop.', 'Did you mean Docs?', 'Pay the two open bills.'],
     [DOUBLES, 'Yes, tell Shop.', "That's Docs's question, not Shop's — delete the forty doubles?", 'Delete the forty doubles.'],
     [DOUBLES, 'Yes, tell Shop.', "That's Docs's question, not Shop's, delete the forty doubles?", 'Delete the forty doubles.'],
     [DOUBLES, 'Yes, tell Shop.', 'It is Docs that asks: should it delete them?', 'Delete the forty doubles.'],
@@ -243,7 +245,7 @@ describe('what Chief asks back is what their yes is to', () => {
     for (let n = 0; n < 2 && !sent().length; n++) await say('Yes.')
     expect(sent()).toEqual([expect.stringMatching(goes)])
   })
-  it.each(['Did you mean Shop should pay them?', "That's a question of Docs, not Shop's, or is it?", 'Shop has no hand in the bills, and Docs has: what now, wait?'])('"%s": no yes to it sends any of it, to anybody', async (asks) => {
+  it.each(['Did you mean Docs, and something else for Shop?', 'Did you mean Shop should pay them?', "That's a question of Docs, not Shop's, or is it?", 'Shop has no hand in the bills, and Docs has: what now, wait?'])('"%s": no yes to it sends any of it, to anybody', async (asks) => {
     await ask(...BILLS); reply = asks
     await say('Yes, ask Shop.'); reply = 'I see.'
     await say('Yes.')

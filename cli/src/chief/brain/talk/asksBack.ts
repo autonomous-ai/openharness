@@ -261,7 +261,9 @@ export function openAsksBack(talk: Talking): AsksBack {
     const isOwn = sentences(question).length === 1 && !hasAll(turn.before, question) && !hasAll(d.spoken, question) && !isItsQuestion(d, question) && !putIn(d, question) && !offersToAsk(question) && takesYes(question) && shares(question, `${turn.heard} ${wordsOf(d)}`)
     // What Chief says beside it is no message, and "did you mean Walnut should pay them?" is the question that waits: Walnut had got that whole sentence (2027-01-01).
     const names = [d.agent, ...talk.reader.agents().map(({ id }) => id).filter((id) => id !== d.agent)].map(talk.nameOf), its = sentences(question).length === 1 && !asksEither(question) ? askedIn(question, names, d.options.map(beginsWith), talk.tongue) : undefined
-    const isToOther = its?.to !== undefined && its.to !== names[0], option = isLimited || !its || isToOther ? undefined : meantOf(d, its.act)
+    // "Did you mean Walnut, who asked?", behind a yes for somebody else: that yes is to what Walnut asks.
+    const isWho = its !== undefined && isRemark(its.act, names.slice(0, 1)) && !isRemark(its.act, names.slice(1)) && plain(its.act).startsWith(plain(names[0]!)) && isYes(yesOrNoIn(turn.heard) ?? '')
+    const isToOther = its?.to !== undefined && its.to !== names[0], option = isLimited || !its || isToOther ? undefined : meantOf(d, its.act) ?? (isWho ? d.yes : undefined)
     if (option !== undefined) {
       turn.code.push(`it asks in its own words whether they mean "${d.options[option]}": that is said back by its name`)
       return sayBack(turn, d, { option, sure: false }, true)
