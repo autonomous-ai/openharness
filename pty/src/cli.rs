@@ -15,7 +15,7 @@ const PIPE_NAME_TRIES: usize = 3;
 /// tmux's default `history-limit`.
 const DEFAULT_HISTORY_LIMIT: usize = 2000;
 
-const USAGE: &str = "usage: harness-pty serve --home <dir> [--history-limit N] | version | ps --json [--ancestors <pid>] | files --json <pid>… | read-file --max <bytes> -- <path> | type --pid <n> --start <marker> --exe <name.exe> --id <id> (--record <session.jsonl> --length <bytes> --written w:<FILETIME> | --fresh) --within <ms>";
+const USAGE: &str = "usage: harness-pty serve --home <dir> [--history-limit N] | version | ps --json [--ancestors <pid>] | files --json <pid>… | read-file --max <bytes> -- <path> | type --pid <n> --start <marker> --exe <name.exe> --id <id> --record <session.jsonl> --length <bytes> --written w:<FILETIME> --within <ms>";
 
 /// The version this host reports. A release stamps it with the CLI's version (`HARNESS_PTY_VERSION`, set by
 /// windows.yml's release mode) instead of editing Cargo.toml, which would put the lockfile out of date for
@@ -75,8 +75,11 @@ pub enum Command {
         /// The program's file name as `ps --json` gave it.
         exe: String,
         id: String,
-        /// How the caller knows it rests: Muse's session.jsonl as it judged the turn over, or its welcome alone.
-        rest: crate::typing::Rest,
+        /// The session's record (Muse's session.jsonl) the caller judged the turn over in, its length then and its
+        /// last write (a FILETIME).
+        record: String,
+        length: u64,
+        written: u64,
         /// The caller's whole time for the call, in ms: the answer comes before it.
         within: u64,
     },
@@ -193,7 +196,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         },
         // Its errors never echo an argument.
         Some("type") => {
-            const USE: &str = "type takes --pid <n> --start <marker> --exe <name.exe> --id <id> (--record <session.jsonl> --length <bytes> --written w:<FILETIME> | --fresh) --within <ms>, the words on stdin";
+            const USE: &str = "type takes --pid <n> --start <marker> --exe <name.exe> --id <id> --record <session.jsonl> --length <bytes> --written w:<FILETIME> --within <ms>, the words on stdin";
             let flags = [
                 "--pid",
                 "--start",
@@ -204,12 +207,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
                 "--written",
                 "--within",
             ];
-            let mut given: Vec<&str> = args.collect();
-            // A Muse never prompted has no record: `--fresh` stands for its three flags, read as one empty record.
-            let fresh = given.len() == 11 && given[8] == "--fresh";
-            if fresh {
-                given.splice(8..9, ["--record", "", "--length", "", "--written", ""]);
-            }
+            let given: Vec<&str> = args.collect();
             if given.len() != flags.len() * 2
                 || flags
                     .iter()
@@ -249,30 +247,21 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             });
             // The caller's whole time for the call, start to answer: it ends the helper a moment after.
             let within = number(7).filter(|ms| (2_000..=60_000).contains(ms));
-            let rest = if fresh {
-                Some(crate::typing::Rest::Welcome)
-            } else {
-                match (number(5), written) {
-                    (Some(length), Some(written)) if muses => Some(crate::typing::Rest::Record {
-                        record: record.into(),
-                        length,
-                        written,
-                    }),
-                    _ => None,
-                }
-            };
-            match (rest, within) {
-                (Some(rest), Some(within))
+            match (number(5), written, within) {
+                (Some(length), Some(written), Some(within))
                     if marker(value(1), 64)
                         && marker(value(3), 128)
-                        && program_file_name(value(2)) =>
+                        && program_file_name(value(2))
+                        && muses =>
                 {
                     Ok(Command::Type {
                         pid,
                         start: value(1).into(),
                         exe: value(2).into(),
                         id: value(3).into(),
-                        rest,
+                        record: record.into(),
+                        length,
+                        written,
                         within,
                     })
                 }
@@ -355,9 +344,11 @@ pub fn main() {
             start,
             exe,
             id,
-            rest,
+            record,
+            length,
+            written,
             within,
-        }) => type_words(pid, &start, &exe, &id, &rest, within),
+        }) => type_words(pid, &start, &exe, &id, &record, length, written, within),
         Ok(Command::PeerAccount {
             peer_port,
             own_port,
@@ -392,7 +383,17 @@ pub fn main() {
 
 /// `type`: one JSON line, `{"typed":true}` or `{"typed":false,"why":…}` (typing.rs), on Windows; elsewhere exit 3,
 /// where agents run in Harness's own terminals.
-fn type_words(pid: u32, start: &str, exe: &str, id: &str, rest: &crate::typing::Rest, within: u64) {
+#[allow(clippy::too_many_arguments)]
+fn type_words(
+    pid: u32,
+    start: &str,
+    exe: &str,
+    id: &str,
+    record: &str,
+    length: u64,
+    written: u64,
+    within: u64,
+) {
     #[cfg(windows)]
     {
         use std::io::Read;
@@ -460,15 +461,17 @@ fn type_words(pid: u32, start: &str, exe: &str, id: &str, rest: &crate::typing::
             eprintln!("type: the words must be UTF-8, at most {MOST_BYTES} bytes");
             std::process::exit(2);
         };
-        let result =
-            words.and_then(|words| type_message(pid, start, exe, id, rest, &words, &typed, until));
+        let result = words.and_then(|words| {
+            let record = (std::path::Path::new(record), length, written);
+            type_message(pid, start, exe, id, record, &words, &typed, until)
+        });
         if !answered.swap(true, Ordering::SeqCst) {
             say(answer(result));
         }
     }
     #[cfg(not(windows))]
     {
-        let _ = (pid, start, exe, id, rest, within);
+        let _ = (pid, start, exe, id, record, length, written, within);
         println!("{{\"unsupported\":true}}");
         std::process::exit(3);
     }
@@ -745,7 +748,6 @@ fn publish_and_serve<L: crate::transport::Listener>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::typing::Rest;
 
     fn args(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| s.to_string()).collect()
@@ -797,12 +799,9 @@ mod tests {
                 start: "w:133500000000000000".into(),
                 exe: "muse-bin-1.5.5-R11585.1.exe".into(),
                 id: "m-01".into(),
-                rest: Rest::Record {
-                    record: r"C:\Users\a\.local\share\muse\sessions\2026\12\30\s1\session.jsonl"
-                        .into(),
-                    length: 4096,
-                    written: 134_116_000_000_000_000,
-                },
+                record: r"C:\Users\a\.local\share\muse\sessions\2026\12\30\s1\session.jsonl".into(),
+                length: 4096,
+                written: 134_116_000_000_000_000,
                 within: 20_000,
             })
         );
@@ -842,51 +841,6 @@ mod tests {
         let mut more = given.to_vec();
         more.push("hello");
         assert!(parse(&args(&more)).is_err());
-    }
-
-    #[test]
-    fn parses_type_into_a_muse_never_prompted() {
-        // No record yet: `--fresh` in its place, and the welcome alone tells it rests.
-        let given = [
-            "type",
-            "--pid",
-            "42",
-            "--start",
-            "w:133500000000000000",
-            "--exe",
-            "muse-bin-1.5.5-R11585.1.exe",
-            "--id",
-            "m-01",
-            "--fresh",
-            "--within",
-            "20000",
-        ];
-        assert_eq!(
-            parse(&args(&given)),
-            Ok(Command::Type {
-                pid: 42,
-                start: "w:133500000000000000".into(),
-                exe: "muse-bin-1.5.5-R11585.1.exe".into(),
-                id: "m-01".into(),
-                rest: Rest::Welcome,
-                within: 20_000,
-            })
-        );
-        for (at, bad) in [
-            (9, "--record"),
-            (9, "--fresher"),
-            (10, "--length"),
-            (11, "1999"),
-            (2, "0"),
-        ] {
-            let mut wrong = given.to_vec();
-            wrong[at] = bad;
-            assert!(parse(&args(&wrong)).is_err(), "{at} {bad:?}");
-        }
-        let mut both = given.to_vec();
-        both.splice(10..10, ["--record", r"C:\x\session.jsonl"]);
-        assert!(parse(&args(&both)).is_err());
-        assert!(parse(&args(&given[..11])).is_err());
     }
 
     #[test]

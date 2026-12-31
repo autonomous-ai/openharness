@@ -36,8 +36,7 @@ pub enum Refused {
     /// The console refused the keys, or took fewer than were written: something may have gone, so the message
     /// counts as typed and is not typed again.
     Failed,
-    /// The words went in, and then the box held more than them: the person typed at that very moment. No
-    /// Enter took them.
+    /// The words went in, and then the box held more than them: the person typed at that very moment. No Enter.
     Mixed,
     /// A turn is under way: the agent works, and what is typed now would wait in its box.
     Working,
@@ -192,10 +191,6 @@ const FEW: usize = 4;
 const IN_LINE: Duration = Duration::from_millis(100);
 /// How long a key that says nothing, a space or Backspace, is given to show.
 const FIRST: Duration = Duration::from_secs(1);
-/// How old the last look at the box may be as a key goes, and how often it is looked at again: something may come up in
-/// Muse meanwhile that takes the key, and its record need not tell.
-const FRESH: Duration = Duration::from_millis(200);
-const LAST_LOOKS: usize = 3;
 /// Kept at the end for after Enter: the box empties or a turn begins.
 const AFTER_ENTER: Duration = Duration::from_secs(2);
 /// The least time Muse takes to show a letter typed (about 6 ms on GitHub's Windows runners; twice that for a slow
@@ -207,8 +202,6 @@ pub trait Console {
     /// What its input box holds now, read off the screen: empty where it is empty; Unread where that cannot be told,
     /// Working where a turn is under way.
     fn input(&mut self) -> Result<String, Refused>;
-    /// The words in its input box, whatever stands around it, a turn under way too: None where that cannot be told.
-    fn held(&mut self) -> Option<String>;
     /// Writes the characters, no Enter. False where the console refused them or took fewer.
     fn write(&mut self, words: &str) -> bool;
     /// Enter.
@@ -217,8 +210,8 @@ pub trait Console {
     fn back(&mut self, times: usize) -> bool;
     /// Whether its input box holds one space and nothing more, at rest as [Console::input] asks it.
     fn spaced(&mut self) -> bool;
-    /// How many letters written to it have not been read yet.
-    fn waiting(&mut self) -> usize;
+    /// Whether keys written to it have not been read yet.
+    fn waiting(&mut self) -> bool;
     /// Whether the process it was opened for still runs, still in that console with its rights: one handle, held
     /// from the first check to the last.
     fn alive(&mut self) -> bool;
@@ -230,46 +223,6 @@ pub trait Console {
     fn record_still(&mut self) -> Result<(), Refused>;
 }
 
-/// How fast Muse reads the letters written, by its console's queue: the time in which some waited, over those it read.
-#[derive(Default)]
-struct Speed {
-    waiting: usize,
-    since: Option<Instant>,
-    read: f64,
-    took: f64,
-}
-
-impl Speed {
-    fn wrote(&mut self, letters: usize, now: Instant) {
-        if self.waiting == 0 {
-            self.since = Some(now);
-        }
-        self.waiting += letters;
-    }
-
-    fn asked(&mut self, waiting: usize, now: Instant) {
-        if self.waiting > 0
-            && waiting < self.waiting
-            && let Some(since) = self.since.replace(now)
-        {
-            // What came last counts the most.
-            self.read = self.read / 2.0 + (self.waiting - waiting) as f64;
-            self.took = self.took / 2.0 + (now - since).as_secs_f64();
-            self.waiting = waiting;
-        }
-    }
-
-    /// How many letters it reads within [time]; FEW before any was read.
-    fn within(&self, time: Duration) -> usize {
-        if self.read == 0.0 {
-            return FEW;
-        }
-        (time.as_secs_f64() * self.read / self.took.max(1e-6)).ceil() as usize
-    }
-}
-
-/// How often the box is looked at while letters are on their way.
-const LOOK_AGAIN: Duration = Duration::from_millis(10);
 /// How often the box is read again while the agent draws the words.
 const REDRAW: Duration = Duration::from_millis(25);
 /// How long after the last key the agent is left before its box is looked at and Enter given: Muse 1.5.5 takes an
@@ -299,15 +252,13 @@ pub fn type_into(
     // Taken first, so that no disk work comes between the last look and the keys. Refused below, it is given back.
     let claimed = claim()?;
     console.fits(words)?;
-    // Both the screen and the record must say the turn is over, the record read right before the keys.
-    let empty = |console: &mut dyn Console| match console.input() {
-        Ok(box_) if box_.trim().is_empty() => Ok(false),
-        Ok(_) => Err(Refused::Busy),
+    let spaced = match console.input() {
+        Ok(box_) if box_.trim().is_empty() => false,
+        Ok(_) => return Err(Refused::Busy),
         // Ours, of a try that a turn cut short.
-        Err(Refused::Unread) if console.spaced() => Ok(true),
-        Err(why) => Err(why),
+        Err(Refused::Unread) if console.spaced() => true,
+        Err(why) => return Err(why),
     };
-    let spaced = just_looked(console, None, empty)?;
     let now = Instant::now();
     if now >= until {
         return Err(Refused::Unread);
@@ -316,6 +267,8 @@ pub fn type_into(
     if FIRST + LETTER.saturating_mul(letters) + SETTLE + AFTER_ENTER > until - now {
         return Err(Refused::Long);
     }
+    // Both the screen and the record must say the turn is over, the record read right before the keys.
+    still(console)?;
     // A space goes first, which Muse leaves out as it sends: seen in the box, Muse reads now, and no letter has to wait
     // behind it.
     if spaced {
@@ -323,9 +276,6 @@ pub fn type_into(
         shows(console, until, |console| {
             console.input() == Ok(String::new())
         })?;
-        if just_looked(console, None, empty)? {
-            return Err(Refused::Late);
-        }
     }
     if !console.write(" ") {
         return Err(Refused::Late);
@@ -337,6 +287,7 @@ pub fn type_into(
         }
         return Err(why);
     }
+    still(console)?;
     let kept = claimed.keep()?;
     // Once keys went and before Enter, a refusal is told as it is only while Muse still runs. Muse has ended: gone, and
     // no Enter.
@@ -344,127 +295,90 @@ pub fn type_into(
         if console.alive() { why } else { Refused::Gone }
     };
     // The agent draws the words over a while, the longer the more; the person may type at that very moment. As long
-    // as more of ours shows than before it is waited for, up to the time kept for after Enter. No more of them than Muse
-    // reads within IN_LINE ever wait to be read, nor twice as many to be shown; as it reads some, the next go, so that a
-    // slow Muse is never kept waiting for them.
+    // as more of ours shows than before it is waited for, up to the time kept for after Enter. They go in pieces, each
+    // once the last shows whole and Muse and its record still hold, and no longer than Muse reads within IN_LINE.
     let shown_by = until.checked_sub(AFTER_ENTER).unwrap_or(until);
     let ours: Vec<char> = words.chars().filter(|c| !c.is_whitespace()).collect();
     let letters: Vec<char> = words.chars().collect();
     let mut most = 0;
     let mut sent = 0;
     let mut gone = 0;
-    // More at once only after all before them showed.
-    let mut most_at_once = FEW;
-    let mut speed = Speed::default();
-    let mut grew = Instant::now();
-    // When the last look began, where it saw the box with [most] in it. After one that did not, nothing goes.
-    let mut seen_at = None;
-    loop {
-        let before = (gone, most);
-        let many = speed.within(IN_LINE).clamp(1, most_at_once);
-        let room = many
-            .saturating_sub(console.waiting())
-            .min((many * 2).saturating_sub(sent - most));
-        if gone < letters.len() && room > 0 && (gone == 0 || seen_at.is_some()) {
-            let last = seen_at.take().map(|at| (at, ()));
-            let holds = just_looked(console, last, |console| {
-                if gone == 0 && console.spaced() {
-                    return Ok(());
-                }
-                match console.input()? {
-                    box_ if gone == 0 && box_.trim().is_empty() => Err(Refused::Late),
-                    _ if gone == 0 => Err(Refused::Busy),
-                    box_ => match shown_of(&box_, &ours) {
-                        Some(part) if part >= most => Ok(()),
-                        Some(_) => Err(Refused::Part),
-                        None => Err(Refused::Mixed),
-                    },
-                }
+    let mut many = FEW;
+    while gone < letters.len() {
+        if gone > 0
+            && let Err(why) = still(console)
+        {
+            return Err(if why == Refused::Gone {
+                why
+            } else {
+                ended(console, Refused::Part)
             });
-            match holds {
-                Ok(()) => {}
-                Err(why) if gone == 0 => {
-                    kept.give_back();
-                    return Err(why);
-                }
-                Err(Refused::Gone) => return Err(Refused::Gone),
-                Err(Refused::Mixed) => return Err(ended(console, Refused::Mixed)),
-                Err(_) => return Err(ended(console, Refused::Part)),
-            }
-            if most == sent {
-                grew = Instant::now();
-            }
-            let piece: String = letters[gone..].iter().take(room).collect();
-            if !console.write(&piece) {
-                let why = if most > 0 {
-                    Refused::Part
-                } else {
-                    Refused::Failed
-                };
-                return Err(ended(console, why));
-            }
-            let count = piece.chars().count();
-            gone += count;
-            sent += piece.chars().filter(|c| !c.is_whitespace()).count();
-            speed.wrote(count, Instant::now());
         }
-        speed.asked(console.waiting(), Instant::now());
-        let at = Instant::now();
-        seen_at = None;
-        if let Ok(box_) = console.input() {
-            match shown_of(&box_, &ours) {
-                Some(part) if part >= most => {
-                    if part > most {
-                        (most, grew) = (part, at);
+        let piece: String = letters[gone..].iter().take(many).collect();
+        let count = piece.chars().count();
+        if !console.write(&piece) {
+            let why = if most > 0 {
+                Refused::Part
+            } else {
+                Refused::Failed
+            };
+            return Err(ended(console, why));
+        }
+        gone += count;
+        sent += piece.chars().filter(|c| !c.is_whitespace()).count();
+        let went = Instant::now();
+        let mut read = None;
+        let mut grew = went;
+        loop {
+            if read.is_none() && !console.waiting() {
+                read = Some(went.elapsed());
+            }
+            let seen = console.input();
+            if let Ok(box_) = &seen {
+                match shown_of(box_, &ours) {
+                    Some(part) if part >= sent => {
+                        most = part;
+                        break;
                     }
-                    seen_at = Some(at);
+                    Some(part) if part > most => (most, grew) = (part, Instant::now()),
+                    Some(_) => {}
+                    None => return Err(ended(console, Refused::Mixed)),
                 }
-                Some(_) => {}
-                None => return Err(ended(console, Refused::Mixed)),
             }
+            let now = Instant::now();
+            if now >= grew + STALL || now + REDRAW >= shown_by {
+                if most == 0 {
+                    return Err(ended(console, Refused::Failed));
+                }
+                // With the space before them.
+                if taken_back(console, gone + 1, &ours, until) {
+                    kept.give_back();
+                    return Err(Refused::Late);
+                }
+                return Err(ended(console, Refused::Part));
+            }
+            std::thread::sleep(REDRAW);
         }
-        if most >= sent {
-            if gone == letters.len() {
-                break;
-            }
-            most_at_once = PIECE.min(many * 4);
-            // Else the next letters are held by a box not seen, or by keys of another's in the queue.
-            if (gone, most) != before {
-                continue;
-            }
-        }
-        let now = Instant::now();
-        if now >= grew + STALL || now + REDRAW >= shown_by {
-            if gone == 0 {
-                kept.give_back();
-                return Err(ended(console, Refused::Late));
-            }
-            if most == 0 {
-                return Err(ended(console, Refused::Failed));
-            }
-            // With the space before them.
-            if taken_back(console, gone + 1, &ours, until) {
-                kept.give_back();
-                return Err(Refused::Late);
-            }
-            return Err(ended(console, Refused::Part));
-        }
-        std::thread::sleep(LOOK_AGAIN);
+        let read = read.unwrap_or_else(|| went.elapsed()).as_millis().max(1);
+        let fits = count as u128 * IN_LINE.as_millis() / read;
+        many = usize::try_from(fits)
+            .unwrap_or(PIECE)
+            .clamp(1, PIECE.min(many * 4));
     }
     kept.whole();
     // Muse 1.5.5 takes an Enter within about 100 ms of the letters before it as a line break.
     std::thread::sleep(SETTLE);
-    let whole = just_looked(console, None, |console| match console.input() {
-        Ok(box_) if same_words(&box_, words) => Ok(()),
-        Ok(box_) if shown_of(&box_, &ours).is_none() => Err(Refused::Mixed),
-        _ => Err(Refused::Left),
-    });
-    match whole {
-        Ok(()) => {}
-        Err(Refused::Gone) => return Err(Refused::Gone),
-        Err(Refused::Mixed) => return Err(ended(console, Refused::Mixed)),
-        // A prompt queued meanwhile starts a turn, or it answers too slowly: the words stay in the box, unsent.
-        Err(_) => return Err(ended(console, Refused::Left)),
+    match console.input() {
+        Ok(box_) if same_words(&box_, words) => {}
+        Ok(box_) if shown_of(&box_, &ours).is_none() => return Err(ended(console, Refused::Mixed)),
+        _ => return Err(ended(console, Refused::Left)),
+    }
+    // A prompt queued meanwhile starts a turn: the words stay in the box, unsent.
+    if console.record_still().is_err() {
+        return Err(ended(console, Refused::Left));
+    }
+    if !console.alive() {
+        return Err(Refused::Gone);
     }
     if Instant::now() >= shown_by {
         return Err(ended(console, Refused::Left));
@@ -473,48 +387,24 @@ pub fn type_into(
     if !console.enter() {
         return Err(ended(console, Refused::Left));
     }
-    // Sent, the box empties or a turn begins. Our words still standing there, in a turn too, were not sent; anything else
-    // cannot be told, and they may have gone.
+    // Sent, the box empties or a turn begins. Our words still standing there were not sent; anything else cannot be
+    // told, and they may have gone.
     let until = until.min(Instant::now() + AFTER_ENTER);
     loop {
         let seen = console.input();
-        if matches!(&seen, Ok(box_) if box_.trim().is_empty()) {
-            return Ok(());
-        }
-        let held = console.held();
-        let there = held.as_ref().map(|box_| begins_with(box_, words));
-        if seen == Err(Refused::Working) && there == Some(false) {
-            return Ok(());
+        match &seen {
+            Ok(box_) if box_.trim().is_empty() => return Ok(()),
+            Err(Refused::Working) => return Ok(()),
+            _ => {}
         }
         if Instant::now() + REDRAW >= until {
-            return Err(match held {
-                Some(box_) if same_words(&box_, words) => Refused::Left,
-                Some(_) if there == Some(true) => Refused::Mixed,
+            return Err(match &seen {
+                Ok(box_) if same_words(box_, words) => Refused::Left,
                 _ => Refused::Unconfirmed,
             });
         }
         std::thread::sleep(REDRAW);
     }
-}
-
-/// What [look] finds on the screen, or what the [last] look found, with the record and the process [still] right after
-/// it: looked at again where that look is older than FRESH by then, and Late where it always is.
-fn just_looked<T>(
-    console: &mut dyn Console,
-    mut last: Option<(Instant, T)>,
-    look: impl Fn(&mut dyn Console) -> Result<T, Refused>,
-) -> Result<T, Refused> {
-    for _ in 0..LAST_LOOKS {
-        let (at, found) = match last.take() {
-            Some(last) => last,
-            None => (Instant::now(), look(console)?),
-        };
-        still(console)?;
-        if at.elapsed() <= FRESH {
-            return Ok(found);
-        }
-    }
-    Err(Refused::Late)
 }
 
 /// Whether its record says the turn is still over and its process runs, the process asked last, nearest the key.
@@ -557,14 +447,12 @@ fn shows(
 /// Takes the [many] letters written back out of the box, and sees it empty: only where it surely is Muse's, at rest, with
 /// nothing but [ours] in it and every key read.
 fn taken_back(console: &mut dyn Console, many: usize, ours: &[char], until: Instant) -> bool {
-    let holds_ours = |console: &mut dyn Console| match console.input()? {
-        box_ if shown_of(&box_, ours).is_some() => Ok(()),
-        _ => Err(Refused::Mixed),
+    let holds_ours = |console: &mut dyn Console| {
+        console
+            .input()
+            .is_ok_and(|box_| shown_of(&box_, ours).is_some())
     };
-    if console.waiting() > 0
-        || just_looked(console, None, holds_ours).is_err()
-        || !console.back(many)
-    {
+    if console.waiting() || !holds_ours(console) || still(console).is_err() || !console.back(many) {
         return false;
     }
     let by = until.min(Instant::now() + FIRST);
@@ -597,15 +485,6 @@ fn same_words(box_: &str, words: &str) -> bool {
         .eq(words.chars().filter(|c| !c.is_whitespace()))
 }
 
-/// Whether the box holds all of [words], and more behind them or not, spaces out as in [same_words].
-fn begins_with(box_: &str, words: &str) -> bool {
-    let mut held = box_.chars().filter(|c| !c.is_whitespace());
-    words
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .all(|c| held.next() == Some(c))
-}
-
 /// What a console shows: its rows, a character a cell, and its cursor.
 pub struct Shown {
     /// The window's width in cells.
@@ -618,7 +497,7 @@ pub struct Shown {
 
 /// A rule of Muse's box: a row of '─' across the screen, on Windows the upper one with words between its dashes.
 fn is_rule(row: &str) -> bool {
-    // The upper rule may carry words: "── Voice input (Alt+V to start) ───…".
+    // On Windows the upper rule carries words: "── Voice input (Alt+V to start) ───…".
     let dashes = row.chars().filter(|&c| c == '─').count();
     row.starts_with("──")
         && row.ends_with("──")
@@ -634,7 +513,7 @@ fn is_plain_rule(row: &str) -> bool {
     row.chars().count() >= 20 && row.chars().all(|c| c == '─')
 }
 
-/// The upper rule of Muse's box: dashes alone, or with the words it is known to carry.
+/// The upper rule of Muse's box: dashes alone, or on Windows with the words it is known to carry.
 fn is_upper_rule(row: &str) -> bool {
     is_plain_rule(row)
         || UPPER_WORDS.iter().any(|words| {
@@ -643,14 +522,11 @@ fn is_upper_rule(row: &str) -> bool {
         })
 }
 
-/// The words Muse 1.5.5 is seen to write into its box's upper rule: the voice key on Windows and on macOS, and "ctrl+o
-/// to expand" once tool output in the conversation is folded (alone on Linux).
-const UPPER_WORDS: [&str; 5] = [
+/// The words Muse 1.5.5 is seen to write into its box's upper rule: the voice key on Windows, and "ctrl+o to expand"
+/// once tool output in the conversation is folded (alone on Linux).
+const UPPER_WORDS: [&str; 3] = [
     "── Voice input (Alt+V to start) ",
     "── Voice input (Alt+V to start) · ctrl+o to expand ",
-    "── Voice input (⌥ + v to start) ",
-    // Not seen yet: as on Windows.
-    "── Voice input (⌥ + v to start) · ctrl+o to expand ",
     "── ctrl+o to expand ",
 ];
 
@@ -685,33 +561,6 @@ const STATUS_ENDS: [&str; 5] = [
     "Ask me",
     "YOLO",
 ];
-
-/// How many rows Muse's list of its sub-agents takes from the top of [under], the rows under its box: 0 where it is not
-/// that list whole. It stands there while they run, and after they ended until the next prompt typed. Its first row says
-/// `main` alone beside a draft, and other words once one is picked or looked into: keys do other things there. Behind the
-/// branch stands Muse's sign for it, on Windows ◊, · and ♦ for ◇, ◈ and ◆. A sub-agent's own words are the model's and may
-/// say anything.
-fn agents_in(under: &[&str]) -> usize {
-    let agent = |row: &&str, branch: &str| {
-        row.strip_prefix(branch).is_some_and(|rest| {
-            ["◇ ", "◈ ", "◆ ", "◊ ", "· ", "♦ "]
-                .iter()
-                .any(|sign| rest.starts_with(sign))
-        })
-    };
-    if !under
-        .first()
-        .is_some_and(|row| ["main", "main · ↓ to select"].contains(row))
-    {
-        return 0;
-    }
-    let more = under[1..].iter().take_while(|row| agent(row, "├ ")).count();
-    if under.get(1 + more).is_some_and(|row| agent(row, "└ ")) {
-        more + 2
-    } else {
-        0
-    }
-}
 
 /// A row offering a numbered choice behind a pointer, as Muse's questions do: "⟩ 1. Allow", "> 1  Yes, run it". A
 /// numbered list in an answer has none.
@@ -888,8 +737,7 @@ fn cells_of(c: char) -> Option<usize> {
 }
 
 /// Whether Muse's box on [shown] can hold [words] whole and still be read: the box wraps them at words, a row of
-/// (width - 2) cells each, and with its rules, the sub-agents under it, its status line and two rows spare it must stay
-/// inside the window.
+/// (width - 2) cells each, and with its rules, its status line and two rows spare it must stay inside the window.
 pub fn room_for(shown: &Shown, words: &str) -> Result<(), Refused> {
     let width = shown.columns.saturating_sub(2).max(1);
     let mut rows = 1;
@@ -927,13 +775,7 @@ pub fn room_for(shown: &Shown, words: &str) -> Result<(), Refused> {
         }
         used = width;
     }
-    let under: Vec<&str> = shown
-        .rows
-        .iter()
-        .skip(shown.cursor.0 + 2)
-        .map(|r| r.trim_end())
-        .collect();
-    if rows + 3 + 2 + agents_in(&under) <= shown.rows.len() {
+    if rows + 3 + 2 <= shown.rows.len() {
         Ok(())
     } else {
         Err(Refused::Long)
@@ -941,64 +783,13 @@ pub fn room_for(shown: &Shown, words: &str) -> Result<(), Refused> {
 }
 
 /// What stands in Muse Code's input box (as 1.5.5 draws it), read off [shown]. The box is the live one only where the
-/// cursor is shown on its last row, between two rules, with nothing but its status line under the lower, or that under
-/// the sub-agents it lists: a box drawn by an agent's own words, a question or permission (which hide the cursor), a
-/// menu or list under the box, an editor or a shell are no box, Unread. A turn under way is Working; Muse's own check
-/// after a turn, which a message skips, is none. An empty box is told by the cursor standing right after "❯ " with
-/// nothing after it, or with one of [HINTS] after it; other grey words there are a draft or a hint not known, which the
-/// letters cannot tell apart, so Unread.
+/// cursor is shown on its last row, between two rules, with nothing but its status line under the lower: a box drawn by an
+/// agent's own words, a question or permission (which hide the cursor), a menu or list under the box, an editor or
+/// a shell are no box, Unread. A turn under way is Working; Muse's own check after a turn, which a message skips, is
+/// none. An empty box is told by the cursor standing right after "❯ " with nothing after it, or with one of [HINTS]
+/// after it; other grey words there are a draft or a hint not known, which the letters cannot tell apart, so Unread.
 pub fn muse_box(shown: &Shown) -> Result<String, Refused> {
-    read_box(shown, ready_above)
-}
-
-/// How the caller knows the agent rests: its session's record as it judged the turn over (the path, its length and its
-/// last write as a FILETIME), or, for a Muse never prompted, which has none, its welcome alone above the box.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Rest {
-    Record {
-        record: PathBuf,
-        length: u64,
-        written: u64,
-    },
-    Welcome,
-}
-
-/// What stands in the box of a Muse never prompted, read off [shown] as [muse_box] reads it: with no record yet to say it
-/// rests, only its welcome may stand above the box, as our screens showed it on Windows.
-pub fn fresh_muse_box(shown: &Shown) -> Result<String, Refused> {
-    read_box(shown, welcome_above)
-}
-
-/// What Muse's welcome says under its name the first time it finds another agent's skills, whole, as our screen showed it.
-const WELCOME_SKILLS: &str = "  Including your 1 Codex personal skill — manage with /settings.";
-
-/// Whether the rows above the box are Muse's welcome alone: its name and version on one row, WELCOME_SKILLS under it or
-/// not, the rest empty.
-fn welcome_above(rows: &[&str]) -> Result<(), Refused> {
-    let mut shown = rows.iter().filter(|row| !row.trim().is_empty());
-    let welcome = shown
-        .next()
-        .and_then(|row| row.strip_prefix("  Muse Code "))
-        .is_some_and(|version| {
-            !version.is_empty() && version.chars().all(|c| c.is_ascii_digit() || c == '.')
-        });
-    let rest: Vec<&str> = shown.copied().collect();
-    if welcome && (rest.is_empty() || rest == [WELCOME_SKILLS]) {
-        Ok(())
-    } else {
-        Err(Refused::Working)
-    }
-}
-
-/// The words in the box the cursor is in, whatever stands above it and under it: None where it is in none.
-pub fn box_holds(shown: &Shown) -> Option<String> {
-    let rows: Vec<&str> = shown.rows.iter().map(|r| r.trim_end()).collect();
-    box_at(shown, &rows).ok().map(|(_, text)| text)
-}
-
-/// Where the box's upper rule is on [rows], and the words between it and the lower.
-fn box_at(shown: &Shown, rows: &[&str]) -> Result<(usize, String), Refused> {
-    let row = shown.cursor.0;
+    let (row, col) = shown.cursor;
     if !shown.cursor_shown
         || row >= shown.rows.len()
         || shown.columns < LEAST_COLUMNS
@@ -1006,6 +797,7 @@ fn box_at(shown: &Shown, rows: &[&str]) -> Result<(usize, String), Refused> {
     {
         return Err(Refused::Unread);
     }
+    let rows: Vec<&str> = shown.rows.iter().map(|r| r.trim_end()).collect();
     // Only the box Muse draws when it waits: its own rules, its typed rows, its status row; anything else on them,
     // a question or a list among them, is not known to be that box.
     let upper = (0..=row)
@@ -1024,29 +816,20 @@ fn box_at(shown: &Shown, rows: &[&str]) -> Result<(usize, String), Refused> {
     if lower >= rows.len() || !is_plain_rule(rows[lower]) {
         return Err(Refused::Unread);
     }
-    let mut text: String = rows[first].chars().skip(2).collect();
-    for r in &rows[first + 1..lower] {
-        text.push_str(r.strip_prefix("  ").unwrap_or(r));
-    }
-    Ok((upper, text))
-}
-
-fn read_box(shown: &Shown, above: fn(&[&str]) -> Result<(), Refused>) -> Result<String, Refused> {
-    let (row, col) = shown.cursor;
-    let rows: Vec<&str> = shown.rows.iter().map(|r| r.trim_end()).collect();
-    let (upper, text) = box_at(shown, &rows)?;
-    let (first, lower) = (upper + 1, row + 1);
-    let under = &rows[lower + 1..];
-    let under: Vec<&&str> = under[agents_in(under)..]
+    let under: Vec<&&str> = rows[lower + 1..]
         .iter()
         .filter(|r| !r.trim().is_empty())
         .collect();
-    above(&rows[..upper])?;
+    ready_above(&rows[..upper])?;
     if under.len() != 1
         || !is_status_row(under[0])
         || free_at_right(under[0], shown.columns) < VIM_ROOM
     {
         return Err(Refused::Unread);
+    }
+    let mut text: String = rows[first].chars().skip(2).collect();
+    for r in &rows[first + 1..lower] {
+        text.push_str(r.strip_prefix("  ").unwrap_or(r));
     }
     // Grey words with the cursor before them: Muse's own hint in an empty box where they are the hint it is known to
     // show; else a draft, or a hint not known, which the letters cannot tell apart. Had a person typed those very
@@ -1066,20 +849,17 @@ fn read_box(shown: &Shown, above: fn(&[&str]) -> Result<(), Refused>) -> Result<
 
 /// Whether the box on [shown] holds one space and nothing more: its cursor stands one cell further than in an empty one,
 /// and no letter, a hint's neither, stands there.
-pub fn one_space(shown: &Shown, above: fn(&[&str]) -> Result<(), Refused>) -> bool {
+pub fn one_space(shown: &Shown) -> bool {
     let (row, col) = shown.cursor;
     let blank = |r: &String| r.chars().skip(2).all(char::is_whitespace);
     col == 3
         && shown.rows.get(row).is_some_and(blank)
-        && read_box(
-            &Shown {
-                columns: shown.columns,
-                rows: shown.rows.clone(),
-                cursor: (row, 2),
-                cursor_shown: shown.cursor_shown,
-            },
-            above,
-        ) == Ok(String::new())
+        && muse_box(&Shown {
+            columns: shown.columns,
+            rows: shown.rows.clone(),
+            cursor: (row, 2),
+            cursor_shown: shown.cursor_shown,
+        }) == Ok(String::new())
 }
 
 /// The messages typed, one empty file each, named by a hash of the message's id, so that one that comes twice,
@@ -1316,8 +1096,8 @@ mod windows {
     };
 
     use super::{
-        Console, Refused, Rest, Seen, Shown, Typed, box_holds, fresh_muse_box, muse_box, one_space,
-        ready_above, record_unchanged, room_for, same_process, type_into, welcome_above,
+        Console, Refused, Seen, Shown, Typed, muse_box, one_space, record_unchanged, room_for,
+        same_process, type_into,
     };
 
     /// The most processes one console's list is read for: a longer one is refused, never read in part.
@@ -1374,7 +1154,7 @@ mod windows {
         start: &str,
         exe: &str,
         id: &str,
-        rest: &Rest,
+        (record, length, written): (&Path, u64, u64),
         words: &str,
         typed: &Typed,
         until: Instant,
@@ -1409,7 +1189,9 @@ mod windows {
             console,
             process: handle,
             window,
-            rest,
+            record,
+            length,
+            written,
         };
         type_into(&mut agent, words, || typed.claim(id), until)
     }
@@ -1574,8 +1356,10 @@ mod windows {
         process: HANDLE,
         /// The console's window when it was held.
         window: String,
-        /// How the caller knows it rests.
-        rest: &'a Rest,
+        /// The session's record, and its length and last write when the caller judged the turn over.
+        record: &'a Path,
+        length: u64,
+        written: u64,
     }
 
     impl Agent<'_> {
@@ -1697,18 +1481,7 @@ mod windows {
             if self.reads_lines() {
                 return Err(Refused::Unread);
             }
-            let shown = self.shown().ok_or(Refused::Unread)?;
-            match self.rest {
-                Rest::Record { .. } => muse_box(&shown),
-                Rest::Welcome => fresh_muse_box(&shown),
-            }
-        }
-
-        fn held(&mut self) -> Option<String> {
-            if self.reads_lines() {
-                return None;
-            }
-            box_holds(&self.shown()?)
+            muse_box(&self.shown().ok_or(Refused::Unread)?)
         }
 
         fn write(&mut self, words: &str) -> bool {
@@ -1724,18 +1497,14 @@ mod windows {
         }
 
         fn spaced(&mut self) -> bool {
-            let above = match self.rest {
-                Rest::Record { .. } => ready_above,
-                Rest::Welcome => welcome_above,
-            };
-            !self.reads_lines() && self.shown().is_some_and(|shown| one_space(&shown, above))
+            !self.reads_lines() && self.shown().is_some_and(|shown| one_space(&shown))
         }
 
-        fn waiting(&mut self) -> usize {
+        fn waiting(&mut self) -> bool {
             let mut keys = 0u32;
-            unsafe { GetNumberOfConsoleInputEvents(self.input_handle(), &mut keys) };
-            // Each letter goes down and up.
-            keys.div_ceil(2) as usize
+            unsafe {
+                GetNumberOfConsoleInputEvents(self.input_handle(), &mut keys) != 0 && keys > 0
+            }
         }
 
         fn alive(&mut self) -> bool {
@@ -1750,20 +1519,16 @@ mod windows {
             room_for(&shown, words)
         }
 
-        /// With no record, the welcome read at each look holds its place: a prompt of the person's shows above the box.
         fn record_still(&mut self) -> Result<(), Refused> {
-            let Rest::Record {
-                record,
-                length,
-                written,
-            } = self.rest
-            else {
-                return Ok(());
-            };
-            if !on_this_computer(record) {
+            if !on_this_computer(self.record) {
                 return Err(Refused::Unread);
             }
-            record_unchanged(record, *length, *written, std::time::SystemTime::now())
+            record_unchanged(
+                self.record,
+                self.length,
+                self.written,
+                std::time::SystemTime::now(),
+            )
         }
     }
 }
@@ -1889,8 +1654,6 @@ mod tests {
         /// What the box shows after Enter: emptied where None (Muse takes an Enter too soon after the words as a
         /// line break, and the words stay).
         after_enter: Option<Result<String, Refused>>,
-        /// What stands in the box while a turn runs after Enter, look by look (the last one from then on).
-        held_after: Vec<Option<String>>,
         /// What was done, in order: looks, keys, Enter.
         done: Vec<&'static str>,
         /// Whether the screen can show [words] back.
@@ -1924,36 +1687,13 @@ mod tests {
         single_shows: Option<Duration>,
         /// What its box answers once a space went: something else came up at that very moment.
         else_on_space: Option<Refused>,
-        /// How long it takes to read a letter, one after the other, and to draw it after that.
+        /// How long it takes to read a letter.
         reads: Duration,
-        draws: Duration,
-        /// When each letter written is read; and the most that ever stood unread as more were written.
-        read_at: Vec<Instant>,
-        most_waiting: usize,
-        /// How many times more came only after all before them were read.
-        ran_dry: usize,
         /// How many Backspaces came after the words, and what they leave in the box, if anything.
         backs: usize,
         back_leaves: Option<&'static str>,
-        /// The answers that Muse runs that take [stall], counted from 0.
-        stalls: std::ops::Range<usize>,
-        stall: Duration,
-        asked_alive: usize,
-        /// The looks after the words, counted from 0, at which its box cannot be read: a question over it, or half drawn.
-        hides: std::ops::Range<usize>,
-        hidden: bool,
-        /// After how many of our writes another's keys stand in its queue, and stay.
-        theirs_after: usize,
-        /// When it was last looked at, and how old that look was as each key went.
-        looked_at: Option<Instant>,
-        ages: Vec<(&'static str, Duration)>,
     }
     impl Screen {
-        fn key(&mut self, what: &'static str) {
-            self.done.push(what);
-            let age = self.looked_at.map_or(Duration::MAX, |at| at.elapsed());
-            self.ages.push((what, age));
-        }
         fn settle(&mut self) {
             if let (Some(at), Some(shows)) = (self.single_at, self.single_shows)
                 && at.elapsed() >= shows
@@ -1971,7 +1711,6 @@ mod tests {
     impl Console for Screen {
         fn input(&mut self) -> Result<String, Refused> {
             self.done.push("look");
-            self.looked_at = Some(Instant::now());
             self.settle();
             if let (Some(why), true) = (self.else_on_space, self.single_at.is_some()) {
                 return Err(why);
@@ -1981,12 +1720,7 @@ mod tests {
                 return Err(Refused::Unread);
             }
             if self.wrote_at.is_some() {
-                self.hidden = self.hides.contains(&self.looked_after.len());
                 self.looked_after.push(Instant::now());
-                assert!(self.looked_after.len() < 5_000, "looks without end");
-            }
-            if self.hidden {
-                return Err(Refused::Unread);
             }
             if let (true, Some(after)) = (self.entered, &self.after_enter) {
                 return after.clone();
@@ -2001,11 +1735,11 @@ mod tests {
             } else {
                 drawn.saturating_sub(shown)
             };
-            let drawn = |at: &&Instant| **at + self.draws <= Instant::now();
-            let undrawn = self.read_at.len() - self.read_at.iter().filter(drawn).count();
-            let more = more
-                .min(most)
-                .min(self.coming.len().saturating_sub(undrawn));
+            let more = if self.waiting() {
+                0
+            } else {
+                more.min(most).min(self.coming.len())
+            };
             if let Some(box_) = &mut self.box_ {
                 box_.extend(self.coming.drain(..more));
                 if self.coming.is_empty() && self.wrote_at.is_some() && self.whole_at.is_none() {
@@ -2021,16 +1755,6 @@ mod tests {
             }
             self.box_.clone().ok_or(Refused::Unread)
         }
-        fn held(&mut self) -> Option<String> {
-            match &self.after_enter {
-                Some(Ok(box_)) => Some(box_.clone()),
-                Some(Err(Refused::Working)) if self.held_after.len() > 1 => {
-                    self.held_after.remove(0)
-                }
-                Some(Err(Refused::Working)) => self.held_after[0].clone(),
-                _ => None,
-            }
-        }
         fn back(&mut self, times: usize) -> bool {
             self.done.push("back");
             if self.wrote_at.is_some() {
@@ -2045,50 +1769,35 @@ mod tests {
             true
         }
         fn spaced(&mut self) -> bool {
-            self.looked_at = Some(Instant::now());
             self.settle();
             self.spaces == 1 && self.else_on_space.is_none() && self.box_.as_deref() == Some("")
         }
-        fn waiting(&mut self) -> usize {
-            let now = Instant::now();
-            let theirs = if self.written.len() >= self.theirs_after {
-                PIECE
-            } else {
-                0
-            };
-            theirs + self.read_at.iter().filter(|at| **at > now).count()
+        fn waiting(&mut self) -> bool {
+            let letters = self.written.last().map_or(0, |w| w.chars().count());
+            self.wrote_at
+                .is_some_and(|at| at.elapsed() < self.reads * letters as u32)
         }
         fn write(&mut self, words: &str) -> bool {
             if words == " " && self.wrote_at.is_none() {
-                self.key("space");
+                self.done.push("space");
                 self.single.push(true);
                 self.single_at = Some(Instant::now());
                 return true;
             }
-            self.key("keys");
-            assert!(!self.hidden, "a key went after a look that saw no box");
+            self.done.push("keys");
             std::thread::sleep(self.slow_keys);
             self.wrote_at = Some(Instant::now());
             self.drawn_before = self.box_.as_ref().map_or(0, |b| b.chars().count());
             self.whole_at = None;
-            if !self.written.is_empty() && self.waiting() == 0 {
-                self.ran_dry += 1;
-            }
             self.written.push(words.into());
-            self.coming
-                .extend(words.chars().chain(self.typed_beside.unwrap_or("").chars()));
-            for _ in words.chars() {
-                let from = self
-                    .read_at
-                    .last()
-                    .map_or(Instant::now(), |last| (*last).max(Instant::now()));
-                self.read_at.push(from + self.reads);
-            }
-            self.most_waiting = self.most_waiting.max(self.waiting());
+            self.coming = words
+                .chars()
+                .chain(self.typed_beside.unwrap_or("").chars())
+                .collect();
             self.takes
         }
         fn enter(&mut self) -> bool {
-            self.key("enter");
+            self.done.push("enter");
             if !self.enter_takes {
                 return false;
             }
@@ -2102,10 +1811,6 @@ mod tests {
         }
         fn alive(&mut self) -> bool {
             self.done.push("alive");
-            if self.stalls.contains(&self.asked_alive) {
-                std::thread::sleep(self.stall);
-            }
-            self.asked_alive += 1;
             self.lives = self.lives.saturating_sub(1);
             self.lives > 0
         }
@@ -2132,7 +1837,6 @@ mod tests {
             wrote_at: None,
             looked_after: vec![],
             after_enter: None,
-            held_after: vec![Some(String::new())],
             done: vec![],
             fits: Ok(()),
             record: vec![Ok(())],
@@ -2153,20 +1857,8 @@ mod tests {
             single_shows: Some(Duration::ZERO),
             else_on_space: None,
             reads: Duration::ZERO,
-            draws: Duration::ZERO,
-            read_at: vec![],
-            most_waiting: 0,
-            ran_dry: 0,
             backs: 0,
             back_leaves: None,
-            stalls: 0..0,
-            stall: Duration::from_millis(900),
-            asked_alive: 0,
-            hides: 0..0,
-            hidden: false,
-            theirs_after: usize::MAX,
-            looked_at: None,
-            ages: vec![],
         }
     }
     fn place() -> (Typed, PathBuf) {
@@ -2233,54 +1925,6 @@ mod tests {
         );
         assert!(it.entered);
         assert_eq!(typed.claim("m1").err(), Some(Refused::Again));
-        fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn a_turn_after_enter_with_our_words_still_in_the_box_is_not_sent() {
-        let (typed, dir) = place();
-        // As recorded: another's turn, and the words in the box under it.
-        let running = muse("windows-draft-while-running");
-        let words = "a draft during the turn";
-        assert_eq!(muse_box(&running), Err(Refused::Working));
-        assert_eq!(box_holds(&running).as_deref(), Some(words));
-        assert_eq!(
-            box_holds(&muse("windows-turn-running")).as_deref(),
-            Some("")
-        );
-        assert_eq!(box_holds(&muse("windows-sandbox-question")), None);
-        let held = |all: &[Option<&str>]| all.iter().map(|one| one.map(str::to_string)).collect();
-        for (id, after, answer) in [
-            ("whole", held(&[Some(words)]), Err(Refused::Left)),
-            (
-                "wrapped",
-                held(&[Some("a draft during  the turn")]),
-                Err(Refused::Left),
-            ),
-            (
-                "with more",
-                held(&[Some("a draft during the turn, and more")]),
-                Err(Refused::Mixed),
-            ),
-            ("untold", held(&[None]), Err(Refused::Unconfirmed)),
-            // Drawn only then: the turn shows before the box empties.
-            (
-                "gone later",
-                held(&[Some(words), None, Some(words), Some("")]),
-                Ok(()),
-            ),
-            // The person's own next words, typed since.
-            ("others", held(&[Some("something else")]), Ok(())),
-        ] {
-            let mut it = Screen {
-                after_enter: Some(Err(Refused::Working)),
-                held_after: after,
-                ..screen(Some(""))
-            };
-            let result = type_into(&mut it, words, || typed.claim(id), soon());
-            assert_eq!(result, answer, "{id}");
-            assert_eq!(typed.claim(id).err(), Some(Refused::Again), "{id}");
-        }
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -2494,8 +2138,7 @@ mod tests {
         // Ended by the standstill, long before the time kept for the whole runs out.
         assert!(!it.entered && began.elapsed() < Duration::from_secs(10));
         // Each letter written and the space before them; nothing is left, and the message may come again.
-        let written = it.written.concat().chars().count();
-        assert!(written > 10 && it.backs == written + 1);
+        assert_eq!(it.backs, words.chars().count() + 1);
         assert!(typed.claim("m1").is_ok());
         // Not at rest any more, or not emptied by it: said so, and never typed again.
         let mut turn = Screen {
@@ -2506,12 +2149,12 @@ mod tests {
             back_leaves: Some("ru"),
             ..stops()
         };
-        for (it, backs, id) in [(&mut turn, false, "m2"), (&mut stays, true, "m3")] {
+        for (it, backs, id) in [(&mut turn, 0, "m2"), (&mut stays, 18, "m3")] {
             assert_eq!(
                 type_into(it, words, || typed.claim(id), soon()),
                 Err(Refused::Part)
             );
-            assert!((it.backs > 0) == backs && !it.entered);
+            assert!(it.backs == backs && !it.entered);
             assert_eq!(typed.claim(id).err(), Some(Refused::Again));
         }
         fs::remove_dir_all(&dir).unwrap();
@@ -2617,57 +2260,6 @@ mod tests {
             Err(Refused::Part)
         );
         assert!(moved.written.len() == 1 && !moved.entered);
-        fs::remove_dir_all(&dir).unwrap();
-    }
-
-    // Something may come up in Muse between a look and a key, and no record need tell of it.
-    #[test]
-    fn no_key_goes_on_a_look_that_grew_old_while_muse_was_asked_after() {
-        // Muse asked after before the space, each piece and Enter: slow once, it is looked at again and all goes.
-        let words = vec!["abcdefghi"; 3].join(" ");
-        let (typed, dir) = place();
-        let mut quick = screen(Some(""));
-        let result = type_into(&mut quick, &words, || typed.claim("quick"), soon());
-        assert_eq!(result, Ok(()));
-        assert!(quick.written.len() > 1 && quick.asked_alive == quick.written.len() + 2);
-        std::thread::scope(|all| {
-            for slow in 0..quick.asked_alive {
-                // As each helper: a watch of its own.
-                let (typed, words) = (Typed::new(&dir), &words);
-                all.spawn(move || {
-                    let mut it = Screen {
-                        stalls: slow..slow + 1,
-                        ..screen(Some(""))
-                    };
-                    let id = slow.to_string();
-                    let result = type_into(&mut it, words, || typed.claim(&id), soon());
-                    assert_eq!(result, Ok(()), "{slow}");
-                    assert_eq!(it.written.concat(), *words, "{slow}");
-                    let old = it.ages.iter().find(|(_, age)| *age >= it.stall);
-                    assert_eq!(old, None, "{slow}");
-                });
-            }
-            // Slow from then on: nothing more goes. Before the first letter the message may come again.
-            for (from, written, why) in [
-                (0, 0, Refused::Late),
-                (1, 0, Refused::Late),
-                (2, 1, Refused::Part),
-                (quick.asked_alive - 1, quick.written.len(), Refused::Left),
-            ] {
-                let (typed, words) = (Typed::new(&dir), &words);
-                all.spawn(move || {
-                    let mut it = Screen {
-                        stalls: from..usize::MAX,
-                        ..screen(Some(""))
-                    };
-                    let id = format!("from {from}");
-                    let result = type_into(&mut it, words, || typed.claim(&id), soon());
-                    assert_eq!(result, Err(why), "{from}");
-                    assert_eq!((it.written.len(), it.entered), (written, false), "{from}");
-                    assert_eq!(typed.claim(&id).is_ok(), why == Refused::Late, "{from}");
-                });
-            }
-        });
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -2781,112 +2373,6 @@ mod tests {
     }
 
     #[test]
-    fn muses_speed_is_told_by_what_it_reads_while_some_wait() {
-        let from = Instant::now();
-        let at = |ms: u64| from + Duration::from_millis(ms);
-        // Nothing read yet.
-        assert_eq!(Speed::default().within(IN_LINE), FEW);
-        // One letter each 36 ms, the next written as it goes: three in a tenth of a second, however long it goes on.
-        let mut slow = Speed::default();
-        slow.wrote(3, at(0));
-        for letter in 1..50 {
-            slow.asked(2, at(36 * letter));
-            assert_eq!(slow.within(IN_LINE), 3, "{letter}");
-            slow.wrote(1, at(36 * letter));
-        }
-        // The time with nothing to read is not Muse's: a second later, four letters in 4 ms.
-        let mut fast = Speed::default();
-        fast.wrote(1, at(0));
-        fast.asked(0, at(1));
-        fast.wrote(4, at(1_001));
-        fast.asked(0, at(1_005));
-        assert!(fast.within(IN_LINE) >= PIECE);
-        // Quick, then slow: soon few again.
-        fast.wrote(3, at(1_005));
-        for letter in 1..6 {
-            fast.asked(2, at(1_005 + 36 * letter));
-            fast.wrote(1, at(1_005 + 36 * letter));
-        }
-        assert!(fast.within(IN_LINE) <= 4);
-    }
-
-    #[test]
-    fn the_next_letters_go_while_a_slow_muse_still_reads() {
-        let (typed, dir) = place();
-        // 36 ms a letter, each drawn 30 ms later, as measured.
-        let mut it = Screen {
-            reads: Duration::from_millis(36),
-            draws: Duration::from_millis(30),
-            ..screen(Some(""))
-        };
-        let words = "y".repeat(60);
-        assert_eq!(
-            type_into(&mut it, &words, || typed.claim("m1"), soon()),
-            Ok(())
-        );
-        // More goes while some still wait: before, never. Counted, not timed, as a busy computer stretches each pause.
-        assert!(
-            it.ran_dry * 3 <= it.written.len() * 2,
-            "{} of {}",
-            it.ran_dry,
-            it.written.len()
-        );
-        // And no more on their way than it reads in a tenth of a second, the first four aside.
-        assert!(it.most_waiting <= FEW, "{}", it.most_waiting);
-        fs::remove_dir_all(&dir).unwrap();
-    }
-
-    // A question may have come up: what a look before it saw counts no more.
-    #[test]
-    fn no_letter_goes_after_a_look_that_saw_no_box_until_one_sees_it_again() {
-        let (_, dir) = place();
-        std::thread::scope(|all| {
-            for look in 0..20 {
-                for stays in [false, true] {
-                    let typed = Typed::new(&dir);
-                    all.spawn(move || {
-                        let mut it = Screen {
-                            reads: Duration::from_millis(36),
-                            draws: Duration::from_millis(30),
-                            hides: look..if stays { usize::MAX } else { look + 1 },
-                            ..screen(Some(""))
-                        };
-                        let id = format!("{look} {stays}");
-                        let result =
-                            type_into(&mut it, &"y".repeat(40), || typed.claim(&id), soon());
-                        let wanted = match it.box_.as_deref() {
-                            _ if !stays => Ok(()),
-                            // None of ours was ever seen.
-                            Some("") => Err(Refused::Failed),
-                            _ => Err(Refused::Part),
-                        };
-                        assert_eq!((result, it.entered), (wanted, !stays), "{id}");
-                    });
-                }
-            }
-        });
-        fs::remove_dir_all(&dir).unwrap();
-    }
-
-    // The person's own keys, which Muse does not read: waited for as long as for ours, and not in one breath.
-    #[test]
-    fn anothers_keys_that_stay_in_the_queue_end_it() {
-        let (typed, dir) = place();
-        for (after, why) in [(0, Refused::Late), (1, Refused::Part)] {
-            let mut it = Screen {
-                theirs_after: after,
-                ..screen(Some(""))
-            };
-            let id = format!("m{after}");
-            let result = type_into(&mut it, "run the tests", || typed.claim(&id), soon());
-            assert_eq!((result, it.written.len()), (Err(why), after));
-            // With nothing of ours there the message may come again.
-            assert_eq!(typed.claim(&id).is_ok(), after == 0);
-        }
-        fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
     fn a_muse_killed_while_the_words_go_in_is_gone_not_left() {
         let (typed, dir) = place();
         // The box stops filling as Muse ends.
@@ -2994,14 +2480,12 @@ mod tests {
         let (typed, dir) = place();
         // Keys slow to go in: the time kept for after Enter has begun by the time the words stand whole.
         let mut it = Screen {
-            slow_keys: Duration::from_millis(1_200),
+            slow_keys: Duration::from_millis(750),
             ..screen(Some(""))
         };
-        // Taken before the clock starts: the disk of a busy computer is none of it.
-        let claimed = typed.claim("m1");
-        let until = Instant::now() + AFTER_ENTER + SETTLE + FIRST + Duration::from_millis(800);
+        let until = Instant::now() + AFTER_ENTER + SETTLE + FIRST + Duration::from_millis(400);
         assert_eq!(
-            type_into(&mut it, "run the tests", || claimed, until),
+            type_into(&mut it, "run the tests", || typed.claim("m1"), until),
             Err(Refused::Left)
         );
         assert!(!it.written.is_empty() && !it.entered);
@@ -3182,97 +2666,59 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A screen Muse Code 1.5.5 drew, with made-up words, and what a reader of its box must answer
-    /// (tests/muse-screens). The CLI's reader, for macOS and Linux, is asked the same files.
-    #[derive(serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Recorded {
-        columns: usize,
-        rows: Vec<String>,
-        cursor: Cursor,
-        #[serde(rename = "box")]
-        in_box: Answer,
-        /// The answer for a Muse never prompted, where it is asked.
-        fresh: Option<Answer>,
-        #[serde(default)]
-        changed: Vec<Changed>,
-    }
-
-    /// The screen with some of it changed, and the answers then.
-    #[derive(serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Changed {
-        why: String,
-        #[serde(default)]
-        rows: std::collections::BTreeMap<usize, String>,
-        columns: Option<usize>,
-        cursor: Option<Cursor>,
-        #[serde(rename = "box")]
-        in_box: Option<Answer>,
-        fresh: Option<Answer>,
-    }
-
-    #[derive(Clone, Copy, serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Cursor {
-        row: usize,
-        column: usize,
-        shown: bool,
-    }
-
-    #[derive(serde::Deserialize)]
-    #[serde(rename_all = "lowercase")]
-    enum Answer {
-        Text(String),
-        Refused(String),
-    }
-
-    impl Answer {
-        fn wanted(&self) -> Result<String, Refused> {
-            match self {
-                Answer::Text(text) => Ok(text.clone()),
-                Answer::Refused(why) if why == "working" => Err(Refused::Working),
-                Answer::Refused(why) if why == "unread" => Err(Refused::Unread),
-                Answer::Refused(why) => panic!("no such answer: {why}"),
-            }
-        }
-    }
-
-    fn screens() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/muse-screens")
-    }
-
-    fn recorded(file: &Path) -> Recorded {
-        serde_json::from_slice(&fs::read(file).unwrap())
-            .unwrap_or_else(|error| panic!("{}: {error}", file.display()))
-    }
-
-    fn shown(rows: Vec<String>, columns: usize, cursor: Cursor) -> Shown {
+    /// A screen Muse Code 1.5.5 drew, 100 by 30, with made-up words (tests/muse-screens).
+    fn muse(name: &str) -> Shown {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/muse-screens");
+        let rows = fs::read_to_string(dir.join(format!("{name}.txt")))
+            .unwrap()
+            .lines()
+            .map(str::to_string)
+            .collect();
+        let cursor = fs::read_to_string(dir.join(format!("{name}.cursor"))).unwrap();
+        let parts: Vec<&str> = cursor.split_whitespace().collect();
+        let columns = parts
+            .iter()
+            .find_map(|part| part.strip_prefix("cols="))
+            .map_or(100, |cols| cols.parse().unwrap());
         Shown {
             columns,
             rows,
-            cursor: (cursor.row, cursor.column),
-            cursor_shown: cursor.shown,
+            cursor: (parts[0].parse().unwrap(), parts[1].parse().unwrap()),
+            cursor_shown: parts[2] == "flag=1",
         }
     }
 
-    fn muse(name: &str) -> Shown {
-        let screen = recorded(&screens().join(format!("{name}.json")));
-        shown(screen.rows, screen.columns, screen.cursor)
+    /// [name]'s screen with the rows above its box from the last sign row on put in place of [block].
+    fn with_last_block(name: &str, block: &[&str]) -> Shown {
+        let mut shown = muse(name);
+        let upper = (0..=shown.cursor.0)
+            .rev()
+            .find(|&r| is_rule(&shown.rows[r]))
+            .unwrap();
+        let from = (0..upper)
+            .rev()
+            .find(|&r| shown.rows[r].starts_with(|c: char| !c.is_whitespace()))
+            .unwrap();
+        let block: Vec<String> = block
+            .iter()
+            .map(|r| r.to_string())
+            .chain([String::new()])
+            .collect();
+        let moved = block.len() as isize - (upper - from) as isize;
+        shown.rows.splice(from..upper, block);
+        shown.cursor.0 = (shown.cursor.0 as isize + moved) as usize;
+        shown.rows.truncate(30);
+        shown
     }
 
     #[test]
     fn one_space_is_told_by_the_cursor_in_a_box_at_rest_with_nothing_else_in_it() {
         let at = |name: &str, on: usize| {
-            let it = recorded(&screens().join(format!("{name}.json")));
-            let cursor = Cursor {
-                column: it.cursor.column + on,
-                ..it.cursor
-            };
-            shown(it.rows, it.columns, cursor)
+            let mut shown = muse(name);
+            shown.cursor.1 += on;
+            one_space(&shown)
         };
-        assert!(one_space(&at("windows-idle-empty", 1), ready_above));
-        assert!(one_space(&at("windows-fresh", 1), welcome_above));
+        assert!(at("windows-idle-empty", 1));
         // None, two, a hint still there, a draft, a turn, a question.
         for (name, on) in [
             ("windows-idle-empty", 0),
@@ -3282,61 +2728,409 @@ mod tests {
             ("windows-turn-running", 1),
             ("windows-sandbox-question", 3),
         ] {
-            assert!(!one_space(&at(name, on), ready_above), "{name} {on}");
+            assert!(!at(name, on), "{name} {on}");
         }
     }
 
     #[test]
-    fn every_recorded_screen_is_answered_as_its_file_says() {
-        let mut asked = 0;
-        for file in fs::read_dir(screens()).unwrap() {
-            let file = file.unwrap().path();
-            let name = file.file_stem().unwrap().to_string_lossy().into_owned();
-            let screen = recorded(&file);
-            let mut ask = |shown: &Shown, plain: Option<&Answer>, fresh: Option<&Answer>, why| {
-                if let Some(answer) = plain {
-                    assert_eq!(muse_box(shown), answer.wanted(), "{name}: {why}");
-                    asked += 1;
-                }
-                if let Some(answer) = fresh {
-                    assert_eq!(
-                        fresh_muse_box(shown),
-                        answer.wanted(),
-                        "{name}, fresh: {why}"
-                    );
-                    asked += 1;
-                }
-            };
-            let whole = shown(screen.rows.clone(), screen.columns, screen.cursor);
-            ask(
-                &whole,
-                Some(&screen.in_box),
-                screen.fresh.as_ref(),
-                "as recorded",
+    fn a_turn_is_seen_whatever_its_row_looks_like() {
+        for block in [
+            &["◇ Calling tools (21s · esc to interrupt)"][..],
+            &["◆ Calling tools (3s · esc to", "  interrupt)"],
+            &["◆ Ran tests — running (3s)"],
+            &["◆ Thinking (esc to"],
+            // Muse's own check after a turn, and an agent's words made to look like its end.
+            &[
+                "◆ Double checking (13s · esc to interrupt)",
+                "└ Checking that the task is finished · send a message to skip",
+            ],
+            &[
+                "◆ Calling tools (3s · esc to interrupt)",
+                "└ echo send a message to skip",
+            ],
+            &[
+                "◆ Request user input Colour",
+                "  Enter to select · ↑/↓ to move",
+            ],
+            // The person's prompt with no answer yet: a turn is about to begin.
+            &["❯ tidy the notes"],
+            // A status wrapped onto an indented row, or under an answer.
+            &["◆ Working on it (3s ·", "  esc to interrupt)"],
+            &[
+                "◆ The notes are tidy.",
+                "  Enter to select · Esc to interrupt",
+            ],
+            &["◆ Working (12s"],
+            &["◆ Running npm test"],
+            // Any row of Muse's in the turn, not the last alone.
+            &["◆ Compacting the conversation", "◆ The notes are tidy."],
+            &["◆ Reconnecting, attempt 2", "◆ The notes are tidy."],
+            &["◆ Queued input · ↑ to edit", "◆ The notes are tidy."],
+            &["◆ Reading files…", "◆ The notes are tidy."],
+            // A turn's status above a later prompt.
+            &[
+                "◆ Working (3s · esc to interrupt)",
+                "❯ more words",
+                "◆ echo: more words",
+            ],
+            // A sign of Muse's this reader does not know.
+            &["● Compacting"],
+            &["└ done"],
+        ] {
+            assert!(
+                muse_box(&with_last_block("idle-after-turn", block)).is_err(),
+                "{block:?}"
             );
-            for changed in &screen.changed {
-                assert!(
-                    changed.in_box.is_some() || changed.fresh.is_some(),
-                    "{name}: a change with no answer: {}",
-                    changed.why
-                );
-                let mut rows = screen.rows.clone();
-                for (&at, row) in &changed.rows {
-                    rows[at] = row.clone();
-                }
-                ask(
-                    &shown(
-                        rows,
-                        changed.columns.unwrap_or(screen.columns),
-                        changed.cursor.unwrap_or(screen.cursor),
-                    ),
-                    changed.in_box.as_ref(),
-                    changed.fresh.as_ref(),
-                    &changed.why,
-                );
-            }
         }
-        assert!(asked > 125, "{asked}");
+        // The session's record tells the turn is over; the screen then needs no more than no sign of one.
+        for block in [
+            &["◆ The notes are tidy."][..],
+            &["◆ Tests passed (12s)"],
+            &["◆ It took 1h 2m"],
+        ] {
+            assert_eq!(
+                muse_box(&with_last_block("idle-after-turn", block)),
+                Ok(String::new()),
+                "{block:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_the_rows_of_the_last_turn_are_read_for_its_signs() {
+        // An earlier turn's rows above the person's last prompt do not keep the box from being used.
+        let shown = with_last_block(
+            "idle-after-turn",
+            &[
+                "◇ Calling tools",
+                "◆ Running the tests…",
+                "❯ tidy the notes",
+                "◆ The notes are tidy.",
+            ],
+        );
+        assert_eq!(muse_box(&shown), Ok(String::new()));
+        // A long answer: its first row and the prompt above it are out of view.
+        let mut shown = muse("idle-after-turn");
+        let upper = (0..=shown.cursor.0)
+            .rev()
+            .find(|&r| is_rule(&shown.rows[r]))
+            .unwrap();
+        for row in &mut shown.rows[..upper] {
+            *row = "  a row of a long answer".into();
+        }
+        assert_eq!(muse_box(&shown), Ok(String::new()));
+    }
+
+    #[test]
+    fn a_window_too_small_to_show_the_turn_surely_is_not_read() {
+        let mut narrow = muse("idle-after-turn");
+        narrow.columns = 59;
+        assert_eq!(muse_box(&narrow), Err(Refused::Unread));
+        let mut short = muse("idle-after-turn");
+        let cut = short.cursor.0 + 3 - 14;
+        short.rows.drain(..cut);
+        short.rows.truncate(14);
+        short.cursor.0 -= cut;
+        assert_eq!(muse_box(&short), Err(Refused::Unread));
+    }
+
+    #[test]
+    fn muses_box_is_read_where_it_is_live() {
+        assert_eq!(muse_box(&muse("idle-empty")), Ok(String::new()));
+        assert_eq!(muse_box(&muse("draft")), Ok("please tidy the notes".into()));
+        assert_eq!(muse_box(&muse("idle-after-turn")), Ok(String::new()));
+    }
+
+    #[test]
+    fn muses_own_check_after_a_turn_is_a_turn_still() {
+        // Its record says the turn ended (Stop came 6 s and more before), and the screen still says it works: the
+        // two must agree, so nothing is typed.
+        assert_eq!(muse_box(&muse("idle-after-answer")), Err(Refused::Working));
+    }
+
+    #[test]
+    fn muses_box_on_windows_is_read_as_windows_draws_it() {
+        // '>' for its mark, '♦' for its answers, and words in the upper rule.
+        assert_eq!(muse_box(&muse("windows-idle-empty")), Ok(String::new()));
+        assert_eq!(
+            muse_box(&muse("windows-draft-idle")),
+            Ok("a draft during the turna draft not sent".into())
+        );
+        // A draft with words at the status row's right ("Press Ctrl-C to clear"): not the known box.
+        assert_eq!(muse_box(&muse("windows-after-esc")), Err(Refused::Unread));
+        for name in [
+            "windows-turn-running",
+            "windows-queued-input",
+            "windows-draft-while-running",
+            "windows-after-bang",
+        ] {
+            assert_eq!(muse_box(&muse(name)), Err(Refused::Working), "{name}");
+        }
+        // Its own questions show '> 1 …' rows, with the cursor hidden and no box.
+        for name in ["windows-trust-question", "windows-sandbox-question"] {
+            assert_eq!(muse_box(&muse(name)), Err(Refused::Unread), "{name}");
+        }
+        // Muse's own hint in the empty box, the cursor before it: after /clear, and after a long turn.
+        assert_eq!(muse_box(&muse("windows-after-clear")), Ok(String::new()));
+        assert_eq!(
+            muse_box(&muse("windows-hint-after-turn")),
+            Ok(String::new())
+        );
+        // Other words with the cursor before them, a hint not known or a draft: not told apart, nothing typed.
+        let mut other = muse("windows-hint-after-turn");
+        other.rows[19] = "> Type # to search the notes".into();
+        assert_eq!(muse_box(&other), Err(Refused::Unread));
+        // At the least width the upper rule's words take as much as its dashes.
+        let mut narrow = muse("windows-idle-empty");
+        narrow.columns = 60;
+        let words = "── Voice input (Alt+V to start) ";
+        let upper = narrow
+            .rows
+            .iter()
+            .position(|row| row.starts_with(words))
+            .unwrap();
+        narrow.rows[upper] = format!("{words}{}", "─".repeat(60 - words.chars().count()));
+        assert_eq!(muse_box(&narrow), Ok(String::new()));
+    }
+
+    #[test]
+    fn only_the_known_empty_box_is_ready() {
+        let idle = || muse("windows-idle-empty");
+        let with = |at: usize, row: &str| {
+            let mut shown = idle();
+            shown.rows[at] = row.into();
+            muse_box(&shown)
+        };
+        let dashes = |count: usize| "─".repeat(count);
+        assert_eq!(muse_box(&idle()), Ok(String::new()));
+        // The upper rule: dashes alone, or Muse's own words; the lower: dashes alone.
+        assert_eq!(
+            with(
+                6,
+                &format!("{}{}", "── Approve this command? (y/n) ", dashes(88))
+            ),
+            Err(Refused::Unread)
+        );
+        assert_eq!(with(6, &dashes(120)), Ok(String::new()));
+        // Once tool output in the conversation is folded, Muse adds "ctrl+o to expand" to the upper rule.
+        assert_eq!(muse_box(&muse("windows-folded-output")), Ok(String::new()));
+        // Real work on Linux, with Linux's form of that rule: commands run and failed, files written and read, an
+        // answer with code and a table.
+        for name in ["linux-work-sh-4", "linux-work-files-4", "linux-work-says-2"] {
+            assert_eq!(muse_box(&muse(name)), Ok(String::new()), "{name}");
+        }
+        // A finished command's row is not work, whatever its description says.
+        for (mark, done) in [("◆", "✓"), ("◆", "✗"), ("♦", "×")] {
+            let row = format!("{mark} Ran command · Running the tests… · {done} · 2.4s · ctrl+o");
+            assert_eq!(with(4, &row), Ok(String::new()), "{row}");
+        }
+        // Windows' tick.
+        assert_eq!(
+            with(4, "♦ Ran command · Running a list · √ · 0.5s · ctrl+o"),
+            Ok(String::new())
+        );
+        assert_eq!(with(4, "♦ Running the tests… · ✓"), Err(Refused::Working));
+        // A turn interrupted by Esc, with its question unanswered; and an answer's numbered plan under it.
+        assert_eq!(muse_box(&muse("windows-interrupted")), Ok(String::new()));
+        assert_eq!(muse_box(&muse("windows-plan-list")), Ok(String::new()));
+        assert_eq!(
+            with(
+                6,
+                &format!(
+                    "{}{}",
+                    "── Voice input (Alt+V to start) · ctrl+o to expand ",
+                    dashes(69)
+                )
+            ),
+            Ok(String::new())
+        );
+        assert_eq!(
+            with(
+                6,
+                &format!(
+                    "{}{}",
+                    "── Voice input (Alt+V to start) · ctrl+o to allow ",
+                    dashes(70)
+                )
+            ),
+            Err(Refused::Unread)
+        );
+        assert_eq!(
+            with(8, &format!("{}{}", "── Press y to allow ", dashes(100))),
+            Err(Refused::Unread)
+        );
+        // Under the box: the status row alone, with nothing at its right.
+        assert_eq!(
+            with(9, "  Press y to allow, n to deny"),
+            Err(Refused::Unread)
+        );
+        // Its known last parts alone.
+        assert_eq!(with(9, "  Allow · Deny"), Err(Refused::Unread));
+        assert_eq!(
+            with(9, "  Enter to select · Tab to move"),
+            Err(Refused::Unread)
+        );
+        assert_eq!(
+            with(9, "  Enter to send · Auto-review"),
+            Err(Refused::Unread)
+        );
+        assert_eq!(
+            with(9, "  stand-in · high · D:\\w · Launch overrides"),
+            Ok(String::new())
+        );
+        // In vim mode Muse writes "Vim NORMAL" at the row's right, and drops it where fewer than 6 cells are free:
+        // a row with fewer than 8 free cells at its right is not known to be out of vim's normal mode.
+        let filled = |free: usize, wide: bool| {
+            let start = "  echo · D:\\";
+            let end = " · Auto-review";
+            let used = start.chars().count() + end.chars().count();
+            let folder = if wide {
+                "漢".repeat((120 - free - used) / 2)
+            } else {
+                "w".repeat(120 - free - used)
+            };
+            with(9, &format!("{start}{folder}{end}"))
+        };
+        for free in [0, 5, 7] {
+            assert_eq!(filled(free, false), Err(Refused::Unread), "{free}");
+        }
+        assert_eq!(filled(8, false), Ok(String::new()));
+        // Cells, not letters: a wide letter takes two.
+        assert_eq!(filled(6, true), Err(Refused::Unread));
+        assert_eq!(filled(8, true), Ok(String::new()));
+        assert_eq!(
+            with(9, "  echo · D:\\w · Auto-review   Vim NORMAL"),
+            Err(Refused::Unread)
+        );
+        assert_eq!(
+            with(9, "  echo · D:\\w · Auto-review Vim:N"),
+            Err(Refused::Unread)
+        );
+        // Each approval mode Muse 1.5.5 shows there ('Unrestricted' shows as 'YOLO'), and no other.
+        for mode in ["Read only", "Ask me", "YOLO"] {
+            assert_eq!(
+                with(9, &format!("  echo · D:\\w · {mode}")),
+                Ok(String::new()),
+                "{mode}"
+            );
+        }
+        assert_eq!(
+            with(9, "  echo · D:\\w · Unrestricted"),
+            Err(Refused::Unread)
+        );
+        assert_eq!(
+            with(
+                9,
+                &format!(
+                    "  echo · D:\\a\\_temp\\ck\\work · Auto-review{}steering the running turn",
+                    " ".repeat(40)
+                )
+            ),
+            Err(Refused::Unread)
+        );
+        // Above it, in the turn: a numbered choice, or a hint naming Enter or Esc in any case.
+        let mut choice = idle();
+        choice.rows[3] = "♦ Run this command?".into();
+        choice.rows[4] = "  > 1  Yes, run it".into();
+        choice.rows[5] = "    2  No".into();
+        assert_eq!(muse_box(&choice), Err(Refused::Unread));
+        // Muse's own permission and question, as captured, above a box: their choices stand behind '⟩'.
+        let mut permission = idle();
+        permission.rows[3] = "⟩ 1. Allow this stage once (y)".into();
+        permission.rows[4] = "  2. Always allow in this workspace: rm ... (p)".into();
+        permission.rows[5] = "  3. Abort the entire command".into();
+        assert_eq!(muse_box(&permission), Err(Refused::Unread));
+        let mut question = idle();
+        question.rows[3] = "♦ Which colour?".into();
+        question.rows[4] = "  ⟩ 1. Blue                          calm".into();
+        question.rows[5] = "    2. Green                         fresh".into();
+        assert_eq!(muse_box(&question), Err(Refused::Unread));
+        // A numbered list in an answer, or a row that begins with a number, is no choice.
+        let mut list = idle();
+        list.rows[3] = "♦ echo: the plan".into();
+        list.rows[4] = "  1. Open the file".into();
+        list.rows[5] = "  3 files changed, 12 tests passed".into();
+        assert_eq!(muse_box(&list), Ok(String::new()));
+        assert_eq!(with(4, "  Esc to cancel"), Err(Refused::Unread));
+        assert_eq!(
+            with(4, "  Use Up/Down or 1/2, then ENTER."),
+            Err(Refused::Unread)
+        );
+        // Words that only hold those letters are no hint.
+        assert_eq!(
+            with(4, "  └ the escalator was described in the center"),
+            Ok(String::new())
+        );
+    }
+
+    #[test]
+    fn cannot_tell_is_never_an_empty_box() {
+        // A turn under way, empty box or a draft in it.
+        assert_eq!(muse_box(&muse("turn-under-way")), Err(Refused::Working));
+        assert_eq!(
+            muse_box(&muse("turn-under-way-draft")),
+            Err(Refused::Working)
+        );
+        // A question, a permission, the trust question and the theme choice hide the cursor.
+        for name in ["question", "permission", "trust", "theme"] {
+            assert_eq!(muse_box(&muse(name)), Err(Refused::Unread), "{name}");
+        }
+        // A menu or a file list under the box; Muse's own shell line; an editor; the shell after Muse ended.
+        for name in [
+            "slash-menu",
+            "at-list",
+            "bang-draft",
+            "editor",
+            "shell-after",
+        ] {
+            assert_eq!(muse_box(&muse(name)), Err(Refused::Unread), "{name}");
+        }
+        // Muse's known hint after a shell command, the cursor before it.
+        assert_eq!(muse_box(&muse("shell-command-done")), Ok(String::new()));
+        // A draft of two lines is a draft.
+        assert!(muse_box(&muse("draft-two-lines")).is_ok_and(|text| !text.is_empty()));
+        // Its rows wrapped under the first are indented; one that is not is not the box's.
+        let mut unindented = muse("draft-two-lines");
+        unindented.rows[26] = "first line".into();
+        assert_eq!(muse_box(&unindented), Err(Refused::Unread));
+    }
+
+    #[test]
+    fn an_empty_box_with_its_cursor_hidden_is_not_read_as_empty() {
+        // With a question open Muse hides the cursor; the box under it still looks empty.
+        let mut shown = muse("idle-empty");
+        shown.cursor_shown = false;
+        assert_eq!(muse_box(&shown), Err(Refused::Unread));
+    }
+
+    #[test]
+    fn more_than_the_status_line_under_the_box_is_no_box() {
+        let mut shown = muse("idle-empty");
+        shown.rows.push("  some other program's words".into());
+        assert_eq!(muse_box(&shown), Err(Refused::Unread));
+    }
+
+    #[test]
+    fn a_box_drawn_by_an_agents_words_is_no_box() {
+        let mut shown = muse("idle-empty");
+        // The agent wrote an empty box into its answer; the live one is lower, with the cursor in it.
+        let rule = "─".repeat(100);
+        shown.rows = vec![String::new(); 12];
+        shown.rows.extend([
+            rule.clone(),
+            "❯".into(),
+            rule.clone(),
+            String::new(),
+            "◆ done".into(),
+            rule.clone(),
+            "❯ half".into(),
+            rule,
+            "  echo · /tmp/p2 · Auto-review".into(),
+        ]);
+        shown.cursor = (13, 2);
+        assert_eq!(muse_box(&shown), Err(Refused::Unread));
+        shown.cursor = (18, 6);
+        assert_eq!(muse_box(&shown), Ok("half".into()));
     }
 
     #[test]
@@ -3360,10 +3154,6 @@ mod tests {
         let words = |count: usize| vec!["abcdefghijkl"; count].join(" ");
         assert!(fits(&small, &words(40)));
         assert!(long(&small, &words(41)));
-        // The rows of two sub-agents and the one above them take from it: 44 rows of 120 leave 36 of 118.
-        let agents = muse("subagents-two-running");
-        assert!(fits(&agents, &"a".repeat(36 * 118)));
-        assert!(long(&agents, &"a".repeat(36 * 118 + 1)));
         // A wide letter never splits over a row's end: 61 columns hold 29 of them a row, not 29 and a half.
         let mut odd = muse("idle-after-turn");
         odd.columns = 61;
