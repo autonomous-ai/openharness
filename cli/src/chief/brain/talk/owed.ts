@@ -1,7 +1,7 @@
-/** What Chief asked an agent for them, and has the answer to (report.ts): said by itself between two turns of a talk. With none on, Chief begins one with it (opening.ts). */
+/** What came of what they asked for, an order or a question (report.ts): said by itself at the next pause of a talk. With none on, Chief begins one with it (opening.ts). */
 import { errorKind } from '../../../lib/log.js'
 import { finishOf } from '../../listen/presence.js'
-import { handles } from '../names.js'
+import { tellable } from '../names.js'
 import { reportSaid, type Report } from '../report.js'
 import type { Talking } from './talking.js'
 
@@ -15,8 +15,10 @@ export interface OwedAnswers {
 }
 
 export function openOwed(talk: Talking): OwedAnswers {
-  const owedNow = (): Report[] => talk.reports.rows().filter((row) => row.isOwed && talk.isNews(row.id))
-  const owedSaid = (rows: Report[]): string => reportSaid(rows, handles(talk.reader.agents()), talk.tongue)
+  /** Of an agent that is closed by now it is told once, and not again as they come back. */
+  const isClosed = (id: string): boolean => { const state = talk.reader.agent(id)?.state; return state === undefined || state === 'stopped' || state === 'gone' }
+  const owedNow = (): Report[] => talk.reports.rows().filter(({ id, agent }) => talk.isNews(id) && !(talk.begun.raised.has(id) && isClosed(agent)))
+  const owedSaid = (rows: Report[]): string => reportSaid(rows, tellable(talk.reader.agents()), talk.tongue)
   let isAtIt = false
   const tells = async (rows: Report[]): Promise<void> => {
     const text = owedSaid(rows)

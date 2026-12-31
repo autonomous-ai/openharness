@@ -450,17 +450,18 @@ terminal to see.
   runs: there the end of its turn is the end (`still.ts` `isQuiet`). Never of a failed turn or a question of
   the agent's own, which are decisions, nor where it says that more is to come, nor of "stop" and "wait". What they typed
   themselves they are looking at: that stays for "Welcome back". A newer order to the same agent takes its place.
-- **What Chief asked an agent for them is owed to them** (`brain/talk/owed.ts`): the answer is said by itself as soon as it is there, "Falcon says: It has 40 pages.",
-  between two turns of a talk while nobody speaks, and else in one of its own, before all other news and with none of the waits below. A question of Chief's that stands is
-  answered first; quiet, a talk they tapped shut and an empty desk hold it back as they do anything. An order that went to that agent since takes nothing from it, for an
+- **What came of something they asked for is owed to them** (`brain/talk/owed.ts`), an order as well as a question that Chief asked an agent for them, and is no cutting in: it is said by
+  itself, "Falcon says: It has 40 pages.", at the next pause of a talk, and else in one of its own as soon as their hands rest. Neither the minute after a talk nor the ten minutes after
+  one that Chief began, a no or a talk they tapped shut hold it back, nor does it wait for a better moment. A question of Chief's that stands is answered first; quiet, a "not now" and an
+  empty desk hold it back as they do anything, and people who talk near the Pro for a minute at most. Of an agent that is closed by now it is told once. After it comes what needs them, then other news, and last of all, once, "I read your agents in other
+  apps now, too." An order that went to that agent since takes nothing from an answer, for an
   hour. A short answer is said as it stands, a longer one in the model's one sentence. "What did Falcon say?" gives it, and what they heard is not told again.
 - **A fact of an agent's matter that nobody has told** ("When did Falcon last change the prices?", "How many pages does it have?") is asked of that agent at once, in their
   own words (`brain/untold.ts`): also where the model had nothing to say, offers to ask in other words, or only says that it was not told, and that is being said already. How an agent stands is still told from what Chief knows. A question for a number
   changes nothing, so the letters named in it have nobody asked whether it may go.
-- It begins a talk under the rules above, together with what opened meanwhile: "Shelf is done: the new photo is up. And the
-  logo needs you. Got a minute?" It asks for nothing, so it is told once, and once more as they come back where nobody had
-  said a word; after a day it is no news, and so is what they have just heard as they asked about that agent. Several are
-  one: "Two are done. Shelf: … Porch: …". "Good" is met with silence.
+- As they come back it comes with what opened meanwhile: "Welcome back. Shelf is done: the new photo is up. And the logo needs you. Got a minute?" It asks for nothing, so it is told once, and once more as they come back where nobody had
+  said a word; after a day it is no news, and so is what they have just heard as they asked about that agent. Of several
+  the newest is said, and how many more: "Shelf is done: the new photo is up. And two more." An agent whose name would only count it ("number 6 of old Shelf") goes without one: "Done: the new photo is up." "Good" is met with silence.
 - As they come back, in the first ten minutes, they are told once whose work was done meanwhile, of what they had typed themselves,
   and then what waits: "Welcome back. Docs is done. Shop has a question about phone prices. Want to hear it?" / "Về rồi à! Docs làm
   xong rồi. Shop hỏi về giá điện thoại. Nghe luôn không?" Two are named, from three on it is "Three tasks are done.", and "which

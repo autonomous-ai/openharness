@@ -326,19 +326,16 @@ describe('it follows from the talk and the agents alone', () => {
 })
 
 describe('several', () => {
-  it('are said with how many, and by what came of each while that fits', () => {
-    const names = new Map(['Shelf', 'Porch', 'Kettle', 'Brush', 'Ember'].map((name) => [name, name]))
-    const say = (all: Array<[string, News['how'], string]>, tongue: 'en' | 'vi' = 'en'): string => reportSaid(all.map(([agent, how, what]) => ({ agent, news: { how, what } })), names, tongue)
+  const names = new Map(['Shelf', 'Porch', 'Kettle'].map((name) => [name, name]))
+  const say = (all: Array<[string, News['how'], string]>, tongue: 'en' | 'vi' = 'en'): string => reportSaid(all.map(([agent, how, what]) => ({ agent, news: { how, what } })), names, tongue)
+  it('are the newest in words, and the rest as a number', () => {
     expect(say([['Shelf', 'done', 'the new photo is up']])).toBe('Shelf is done: the new photo is up.')
-    expect(say([['Shelf', 'done', 'the new photo is up'], ['Porch', 'done', 'all six letters are out']])).toBe('Two are done. Shelf: the new photo is up. Porch: all six letters are out.')
-    expect(say([['Shelf', 'done', 'hình mới đã lên'], ['Porch', 'done', 'danh sách sạch rồi']], 'vi')).toBe('Hai việc xong rồi. Shelf: hình mới đã lên. Porch: danh sách sạch rồi.')
-    // Where one is not done, or nobody can tell, each says how it ended.
-    expect(say([['Shelf', 'done', 'the new photo is up'], ['Porch', 'says', 'All six letters are out']])).toBe('Shelf is done: the new photo is up. Porch says: All six letters are out.')
-    expect(say([['Shelf', 'done', 'the new photo is up'], ['Porch', 'cannot', 'none of the sizes fits']])).toBe('Shelf is done: the new photo is up. Porch could not do it: none of the sizes fits.')
-    const all = ['Shelf', 'Porch', 'Kettle', 'Brush', 'Ember'].map((name): [string, News['how'], string] => [name, 'done', 'the new photo is up on every page of it'])
-    expect(say(all)).toBe('Five are done. Shelf: the new photo is up on every page of it. Porch: the new photo is up on every page of it. Kettle: the new photo is up on every page of it. And two more.')
-    const long = `the new photo is up on every page, and ${'so '.repeat(20)}on`
-    expect(say(all.slice(0, 4).map(([name, how]) => [name, how, long]))).toBe(`Four are done. Shelf: ${long}. And three more.`)
+    expect(say([['Shelf', 'done', 'the new photo is up'], ['Porch', 'done', 'all six letters are out']])).toBe('Porch is done: all six letters are out. And one more.')
+    expect(say([['Porch', 'done', 'all six letters are out'], ['Kettle', 'says', 'It has 40 pages'], ['Shelf', 'cannot', 'none of the sizes fits']])).toBe('Shelf could not do it: none of the sizes fits. And two more.')
+    expect(say([['Porch', 'done', 'danh sách sạch rồi'], ['Kettle', 'done', 'thư đã gửi'], ['Shelf', 'done', 'hình mới đã lên']], 'vi')).toBe('Shelf xong rồi: hình mới đã lên. Và hai việc nữa.')
+  })
+  it.each([['done', 'Done: the new photo is up.', 'Xong rồi: the new photo is up.'], ['part', 'Partly done: the new photo is up.', 'Xong một phần: the new photo is up.'], ['cannot', 'It could not be done: the new photo is up.', 'Không làm được: the new photo is up.'], ['says', 'The new photo is up.', 'The new photo is up.']] as const)('of one with no name that can be said, the thing alone: %s', (how, en, vi) => {
+    expect([say([['Gone', how, 'the new photo is up']]), say([['Gone', how, 'the new photo is up']], 'vi')]).toEqual([en, vi])
   })
 })
 

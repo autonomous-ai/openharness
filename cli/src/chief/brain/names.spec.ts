@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ChiefAgent } from '../types.js'
-import { findAgent, handles, mentioned, NAMED, named, namesOf, shorten, SURE, yourComputer } from './names.js'
+import { findAgent, handles, mentioned, NAMED, named, namesOf, shorten, SURE, tellable, yourComputer } from './names.js'
 
 let count = 0
 const agent = (name: string, more: Partial<ChiefAgent> = {}): ChiefAgent => ({
@@ -52,6 +52,12 @@ describe('the name of an agent', () => {
     const three = [agent('Desk'), agent('Desk', { state: 'stopped' }), agent('Desk', { machineName: 'Mac 2' })]
     expect(said(...three)).toEqual(['Desk on Mac 1', 'Desk on Mac 2', 'the old Desk'])
     expect(findAgent(three, 'desk')).toMatchObject({ ok: false, why: '2 agents fit that name: say which, Desk on Mac 1 or Desk on Mac 2.' })
+  })
+
+  it('is none to tell somebody by where it only counts those that are closed', () => {
+    const closed = Array.from({ length: 7 }, () => agent('Site', { state: 'stopped' }))
+    expect([...tellable([agent('Site'), ...closed]).values()]).toEqual(['Site', 'the old Site', 'the other old Site'])
+    expect([...tellable([agent('The third shelf')]).values()]).toEqual(['The third shelf'])
   })
 
   it('is each agent\'s own, and the same each time', () => {

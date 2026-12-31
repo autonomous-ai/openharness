@@ -873,6 +873,18 @@ describe('that it reads the agents of other apps', () => {
     await pass(30 * HOUR)
     expect(said()).toEqual([text])
   })
+  it('last of all: after what came of an order of theirs, and after what needs them', async () => {
+    await talk.close()
+    const docs = agents[1]!, at = new Date(Date.now() - 10 * 60_000).toISOString()
+    new Book(dir).write('talk', { t: at, heard: 'tell Docs to fix the title', said: 'Told Docs: fix the title.', sent: [{ agent: docs.id, ok: true, text: 'fix the title' }] })
+    reader.write(docs, 'person', 'fix the title', { state: 'working' })
+    reader.write(docs, 'agent', 'The title reads Winter glaze now.', { state: 'idle' })
+    reader.readsOutside = true
+    await start()
+    waits('Daisy Bakery')
+    for (let i = 0; i < 4; i++) { await pass(4 * 60_000); if (said().length > i) { await heardAll(); await over() } }
+    expect(said()).toEqual(['Docs says: The title reads Winter glaze now.', expect.stringMatching(/daisy bakery.* Got a minute\?$/i), APPS])
+  })
   it('is asked nothing with it: a yes sends nothing', async () => {
     await had()
     await pass(30_000)

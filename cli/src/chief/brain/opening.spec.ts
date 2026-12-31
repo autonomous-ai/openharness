@@ -9,14 +9,14 @@ let deadlines: Map<string, number>, moment: Moment
 /** The agent they are talking with now (part 5). */
 let talkingWith: string | undefined
 let isStill: (id: string) => Promise<boolean>, ideas: Set<string>
-let urgent: Set<string>, news: Set<string>, leaves: Set<string>, moving: Set<string>, said: Array<{ ids: string[]; back?: Back }>, held: string[], isTaken: boolean, opening: Opening
+let owed: Set<string>, urgent: Set<string>, news: Set<string>, leaves: Set<string>, moving: Set<string>, said: Array<{ ids: string[]; back?: Back }>, held: string[], isTaken: boolean, opening: Opening
 /** Whether another app has the computer's microphone, as each look finds it; how many looks there were. */
 let micHeld: () => Promise<boolean>, looks: number
 const waits = (): Waits[] => open.map((id) => ({ id, topic: topics[id] ?? id, agent: id }))
 const MINUTE = 60_000, HOUR = 60 * MINUTE
 const start = (now = Date.now): Opening => opening = openOpening({
   now,
-  waits, deadline: (id) => deadlines.get(id), isUrgent: (id) => urgent.has(id), isNews: (id) => news.has(id), isLeave: (id) => leaves.has(id), isStill: (id) => isStill(id), isIdea: (id) => ideas.has(id), isWith: (id) => id === talkingWith, around: () => around, begun: () => begun, moment,
+  waits, deadline: (id) => deadlines.get(id), isUrgent: (id) => urgent.has(id), isNews: (id) => news.has(id), isLeave: (id) => leaves.has(id), isStill: (id) => isStill(id), isIdea: (id) => ideas.has(id), isOwed: (id) => owed.has(id), isWith: (id) => id === talkingWith, around: () => around, begun: () => begun, moment,
   begin: async (ids, back) => {
     if (!isTaken) return undefined
     said.push({ ids, ...(back && { back }) })
@@ -49,6 +49,7 @@ beforeEach(() => {
   talkingWith = undefined
   urgent = new Set()
   news = new Set()
+  owed = new Set()
   leaves = new Set()
   moving = new Set()
   ideas = new Set()
@@ -423,7 +424,52 @@ describe('Chief begins a talk', () => {
     expect([said, looks]).toEqual([[{ ids: ['a'] }], 1])
   })
 
-  it('with what came of an order of theirs, under the same rules: gathered with what else came up, and not twice in ten minutes', async () => {
+  describe('with what came of something they asked for', () => {
+    const comes = (id = 'n'): void => { news.add(id); owed.add(id); opens(id) }
+    it.each([
+      ['a talk that ended a moment ago', () => { around = { ...around, endedAt: Date.now() - 1_000 } }],
+      ['one that they tapped shut', () => { around = { ...around, endedAt: Date.now() - 1_000 }; begun.shutAt = around.endedAt }],
+      ['a talk that Chief began a minute ago', () => { begun = { ...begun, at: Date.now() - MINUTE, times: 1 } }],
+      ['a no of a minute ago', () => { begun.noAt = Date.now() - MINUTE }],
+    ])('at once, also after %s', async (_, was) => {
+      was()
+      comes()
+      await pass(1_000)
+      expect(said).toEqual([{ ids: ['n'] }])
+    })
+    it('as their hands rest, whatever moment that is, and not while they type', async () => {
+      const types = (ms: number): void => moment.hands({ touched: Date.now() - ms, worked: Date.now() - ms, keys: 1, mouse: 0 })
+      for (let i = 0; i < 60; i++) { types(0); await pass(1_000) }
+      comes()
+      for (let i = 0; i < 20; i++) { types(0); opening.moved(); await pass(1_000) }
+      expect(said).toEqual([])
+      await pass(6_000)
+      expect(said).toEqual([{ ids: ['n'] }])
+    })
+    it('not into what people say to each other: until they are through, a minute at most', async () => {
+      moment.voices(true)
+      comes()
+      await pass(50_000)
+      expect(said).toEqual([])
+      await pass(11_000)
+      expect(said).toEqual([{ ids: ['n'] }])
+    })
+    it('by itself and before all else', async () => {
+      news.add('m'); opens('m'); opens('a')
+      await pass(5_000)
+      comes()
+      await pass(1_000)
+      expect(said).toEqual([{ ids: ['n'] }])
+    })
+    it.each([['they asked for quiet', () => { around.quiet = true }], ['nobody is there', () => { around.there = false; around.isGone = true }], ['they said not now', () => { begun.until = Date.now() + HOUR }]])('and not where %s', async (_, was) => {
+      was()
+      comes()
+      await pass(5 * MINUTE)
+      expect(said).toEqual([])
+    })
+  })
+
+  it('with other news, under the same rules: gathered with what else came up, and not twice in ten minutes', async () => {
     news = new Set(['n', 'm'])
     opens('n')
     await pass(12_000)

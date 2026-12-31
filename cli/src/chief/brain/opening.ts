@@ -5,8 +5,8 @@
  * left it open, else after ten minutes, then twenty, forty and so on, and once as they come back after ten minutes away when nobody had answered. What is not urgent
  * waits for a break in what they do, or their coming back (moment.ts). The devices have the last word: of the Chiefs on their computers one is let through, and one that is not has said nothing.
  *
- * What came of an order of theirs (report.ts) begins one too, under the same rules and together with what else came up. It is
- * news and asks for nothing: it is told once, and once more as they come back where nobody had answered.
+ * What came of something they asked for (report.ts) is owed to them, and no cutting in: it begins one by itself as soon as their hands rest and nobody speaks, before all else. It
+ * asks for nothing: it is told once, and once more as they come back where nobody had answered.
  */
 import { beforeNo, doubts, hadEnough, has, isHum, isNo, isQuestion, isYes, letsItBe, ordersIt, plain, saysNot, type Tongue } from './heard.js'
 import { COUNTS, SAID } from './speech.js'
@@ -150,7 +150,7 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
   isWith?: (id: string) => boolean
   /** What became of a piece of news, or an idea, that was told already. */
   toldOf?: (id: string) => Raised | undefined
-  /** It is the answer to what they had Chief ask: said as soon as it is there, by itself and before all other news. */
+  /** It is what came of an order or a question of theirs: said as their hands rest, by itself and before all else. */
   isOwed?: (id: string) => boolean
   /** It is what somebody new hears first of all: others are not waited for. */
   isFirst?: (id: string) => boolean
@@ -265,7 +265,7 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
     if (at < before.noAt + APART_MS && !presses) return { why: 'they wanted none less than ten minutes ago', until: before.noAt + APART_MS }
     const shutUntil = before.shutAt + SHUT_MS
     if (at < shutUntil && !ids.some((id) => {
-      if (promised(id)) return true
+      if (promised(id) || isOwed(id)) return true
       const end = deadline(id)
       return end === undefined ? returned !== undefined || isUrgent(id) || raised(id)?.isTheirs || (isBack(id) && !raised(id)) : end <= shutUntil
     })) return { why: 'they tapped the last talk shut', until: shutUntil }
@@ -279,19 +279,21 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
   }
   /** Since when each of these waits, or was last brought, and how often for nothing. As they come back all of it waits since then. */
   const waitings = (ids: string[], at: number): Waiting[] => {
-    const all = ids.map((id) => { const was = raised(id); return { since: returned ? returnedAt : was?.at ?? came.get(id) ?? at, tries: (was?.times ?? 0) - (was?.heard ?? 0) } })
+    // Of what they asked for only their hands are waited for: it needs no better moment than that.
+    const all = ids.map((id) => { const was = raised(id); return isOwed(id) ? { since: 0, tries: 0 } : { since: returned ? returnedAt : was?.at ?? came.get(id) ?? at, tries: (was?.times ?? 0) - (was?.heard ?? 0) } })
     return all.length ? all : [{ since: returned ? returnedAt : at, tries: 0 }]
   }
   /** One look has one clock, [at]: asked by one that went on since, a moment that is there was none yet by a millisecond, each time anew.
-   *  What Chief says by itself waits for a moment at which they would take it. What is urgent, their own time, what they had it ask and the first words go at once, and take the rest with them.
+   *  What Chief says by itself waits for a moment at which they would take it. What is urgent, their own time and the first words go at once, and take the rest with them; what they asked for as their hands rest.
    *  Undefined: it is one now. */
   const notYet = (ids: string[], at: number): (Next & { isSet?: true }) | undefined => {
     // Said once at once, what is urgent waits as all else does: unanswered, it came every ten minutes whatever they did.
     const isAtOnce = (id: string): boolean => isFirst(id) || isOwed(id) || raised(id)?.isTheirs === true || (pressing(id) && (!raised(id) || promised(id) || warning(id) <= at))
     if (ids.some(isAtOnce)) {
-      const setAt = (id: string): number | undefined => (isUrgent(id) || isWarning(id) || warning(id) <= at ? undefined : promised(id) ? reminder(id) : raised(id)?.isTheirs ? raised(id)!.due : undefined)
-      const its = ids.filter(isAtOnce).map(setAt), until = its.includes(undefined) ? 0 : Math.min(...(its as number[])) + VOICES_MS
-      return at < until && moment.isVoices() ? { at: until, why: 'it is the time that was set, and people talk near the Pro: it waits until they are through, a minute at most', isSet: true } : undefined
+      const setAt = (id: string): number | undefined => (isUrgent(id) || isWarning(id) || warning(id) <= at ? undefined : promised(id) ? reminder(id) : raised(id)?.isTheirs ? raised(id)!.due : isOwed(id) ? came.get(id) : undefined)
+      const first = ids.filter(isAtOnce), its = first.map(setAt), until = its.includes(undefined) ? 0 : Math.min(...(its as number[])) + VOICES_MS, areOwed = first.every(isOwed)
+      if (at < until && moment.isVoices()) return { at: until, why: `it is ${areOwed ? 'what they asked for' : 'the time that was set'}, and people talk near the Pro: it waits until they are through, a minute at most`, isSet: true }
+      if (!areOwed) return undefined
     }
     const next = moment.next(waitings(ids, at), around().didAt, at)
     return next.at > at ? next : undefined
