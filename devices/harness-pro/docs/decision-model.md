@@ -23,7 +23,7 @@ begins with Advice; who has come to trust it goes to Auto.
   there yet, the question goes without. "Why?" has the reason, as today.
 - Where the advice is the question's "no", it is said as what is done ("I'd keep it."), and as the answer goes they hear which one went ("Keeping it.").
 - What may be to either is said back, and nothing goes: a "no" where Chief would not do it either, "do it" where it would not, "yes, but only for the
-  team", and a bare yes to what cannot be taken back where the question itself would have had the other. "You decide", "me too" and "good call" are
+  team", and a bare yes to what cannot be taken back where the question itself would have had the other, whichever of the two that is ("Delete them? I'd keep them."). "You decide", "me too" and "good call" are
   yeses to the advice (`understood` in `brain/heard.ts`, `decide/yesTo.ts`).
 - It counts where they heard it, and as long as the question stands, also at another computer. Cut off before it, their yes is to the question alone.
 - Their own words stand over it and go as they are. The agent is told what Chief had said, so that "until Friday" can be read.
