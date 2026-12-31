@@ -1,4 +1,4 @@
-// Which of the dial's two faces is on the glass, and whose a touch is: today's, or Chief's, which a computer that has him asks for in its welcome.
+// Which of the dial's two faces is on the glass, and whose a touch or a press of the button is: today's, or Chief's, which a computer that has him asks for in its welcome.
 // Pure C11, under the display lock. ui_habitat.c acts on what this says.
 #pragma once
 #include <stdbool.h>
@@ -11,6 +11,7 @@ typedef struct {
     void *room;        // his face's memory. It outlives `chief` until the render task has let go of what it draws
     bool down;         // a finger is on the glass,
     ht_face_t began;   // on this face; nobody's once another one came under it
+    ht_face_t pressed; // the face that the side button went down on, nobody's once it is up
 } ht_faces_t;
 
 // A welcome: whether it names Chief, and whether a session begins with it. `take` is asked for the memory, once a session where there is none: his
@@ -24,3 +25,8 @@ ht_face_t ht_faces_shown(const ht_faces_t *, bool update);
 ht_face_t ht_faces_touch(ht_faces_t *, bool update, bool down);
 // The driver dropped the contact and swallows its lift: the next sample begins a new one.
 void ht_faces_touch_cancel(ht_faces_t *);
+// The side button. Whose a press is; and whose its release: the same face's, or nobody's where another one came meanwhile.
+ht_face_t ht_faces_press(ht_faces_t *, bool update);
+ht_face_t ht_faces_release(ht_faces_t *, bool update);
+// It is held, and Chief's face, which is there still, has the press: also under an update, as a talk may be open there.
+bool ht_faces_held(const ht_faces_t *);

@@ -194,13 +194,13 @@ int main(void)
     habitat_chief_let_go(); assert(faces.room);
 
     // The next computer has none: today's face, drawn anew, and the memory is free.
-    changes = 0; ui_chief_welcome(false, true);
+    changes = 0; news = 1; ui_chief_welcome(false, true);
     assert(!habitat_chief_shown() && !glass.chief && changes == 1 && news == 2 && faces.room);
     habitat_chief_let_go(); assert(!faces.room);
     tap(233, 233); assert(touches == 2 && !locks);
     // And he once more: all that is his is there already.
     ui_chief_welcome(true, true); assert(!chief_face_test_later && draw(true) > dark);
-    puts("chief switch: no Chief, no memory, he comes, an update, he goes, the cable goes, today's face again PASS");
+    puts("chief switch: no Chief, no memory, he comes, an update, the side button, he goes, the cable goes, today's face again PASS");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='harness-chief-switch-') as folder:

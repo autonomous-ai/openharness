@@ -34,3 +34,11 @@ ht_face_t ht_faces_touch(ht_faces_t *f, bool update, bool down)
     return f->began;
 }
 void ht_faces_touch_cancel(ht_faces_t *f) { f->down = false; }
+ht_face_t ht_faces_press(ht_faces_t *f, bool update) { return f->pressed = ht_faces_shown(f, update); }
+ht_face_t ht_faces_release(ht_faces_t *f, bool update)
+{
+    const ht_face_t on = f->pressed;
+    f->pressed = HT_FACE_NOBODY;
+    return on == ht_faces_shown(f, update) ? on : HT_FACE_NOBODY;
+}
+bool ht_faces_held(const ht_faces_t *f) { return f->chief && f->pressed == HT_FACE_CHIEF; }

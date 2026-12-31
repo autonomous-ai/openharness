@@ -5714,4 +5714,35 @@ void ui_boot_released(void)
     }
     display_unlock();
 }
-
+bool ui_button_quick(void)
+{
+    display_lock();
+    const bool quick = habitat_chief_shown();
+    display_unlock();
+    return quick;
+}
+void ui_button_pressed(bool woke)
+{
+    display_lock();
+    if (ht_faces_press(&faces, s.view == OTA) == HT_FACE_CHIEF) {
+        s.last_touch = ms();
+        glass_unlocked = 0;
+        glass_news();
+        if (!woke) chief_face_button(ms());
+        habitat_render_notify();
+    } else
+        ui_boot_pressed(woke);
+    display_unlock();
+}
+void ui_button_released(void)
+{
+    display_lock();
+    if (ht_faces_release(&faces, s.view == OTA) == HT_FACE_TODAY) ui_boot_released();
+    display_unlock();
+}
+void ui_button_held(void)
+{
+    display_lock();
+    if (ht_faces_held(&faces)) chief_face_button_held();
+    display_unlock();
+}

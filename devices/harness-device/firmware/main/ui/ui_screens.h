@@ -324,7 +324,15 @@ bool ui_question_show(const char *project_id, const char *agent_name, const char
 void ui_question_close(const char *project_id, const char *request_id);
 
 
-// Physical BOOT button pressed. Routes to "back" (cancel voice / dismiss the question) while a
+// The side button (ptt.c), for the face that is on the glass: Chief's, or today's below. `woke`: the press lit the glass, which is all it does on
+// Chief's face. Held: before the glass turns dark. Safe from any task.
+void ui_button_pressed(bool woke);
+void ui_button_released(void);
+void ui_button_held(void);
+// A press is worth an interrupt: on Chief's face they talk as it comes.
+bool ui_button_quick(void);
+
+// Today's face: physical BOOT button pressed. Routes to "back" (cancel voice / dismiss the question) while a
 // question is on screen, otherwise offers to stop the Lead at work on this computer. `woke`: the press woke the glass, and
 // does nothing to a needs page or a message over one. Safe from any task.
 void ui_boot_pressed(bool woke);

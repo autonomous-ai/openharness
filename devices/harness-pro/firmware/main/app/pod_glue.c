@@ -610,6 +610,11 @@ void pod_ui_begin(pod_ui_t *u, uint32_t now_ms)
 // said is answered.
 enum { LIGHT_SAID_MS = 1000 };
 
+static pod_light_t light_now(const struct pod_chief *c)
+{
+    return hears_chief(c) ? POD_LIGHT_LISTENS : c->thinking || c->listen_at ? POD_LIGHT_THINKS : c->speaking ? POD_LIGHT_SPEAKS : POD_LIGHT_RESTS;
+}
+
 // A press on Chief's light, however long. It means what they saw as the finger came down.
 static void light_tap(pod_ui_t *u, uint32_t now)
 {
@@ -985,8 +990,7 @@ static void touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bool *c
     if (down && !u->down) {
         u->down = true;
         u->down_ms = now_ms;
-        u->down_light = hears_chief(c) ? POD_LIGHT_LISTENS : c->thinking || c->listen_at ? POD_LIGHT_THINKS :
-                        c->speaking ? POD_LIGHT_SPEAKS : POD_LIGHT_RESTS;
+        u->down_light = light_now(c);
         pod_ui_touched(u, now_ms);
         u->dragging = u->hit_valid = false;
         u->cancelled = u->came_ms && now_ms - u->came_ms < POD_SAW_MS;   // it was meant for the screen that went
@@ -1102,6 +1106,32 @@ void pod_ui_back(pod_ui_t *u, uint32_t now_ms)
     } else if (u->nav.screen != POD_LIGHT) show(u, POD_LIGHT);
     else if (c->talk) pod_ui_talk_over(u, "tap");
 }
+
+void pod_ui_button(pod_ui_t *u, uint32_t now)
+{
+    struct pod_chief *c = &u->model.chief;
+    if (u->ota) return;
+    pod_ui_touched(u, now);
+    contact_drop(u);
+    u->dirty = true;
+    if (c->recording && c->direct[0]) {
+        put(u, POD_FX_VOICE_ABORT, c->direct, "");
+        pod_ui_note_over(u, false, now);
+    }
+    const bool here = u->nav.screen == POD_LIGHT, twice = here && u->tap_ms && now - u->tap_ms < POD_TWICE_MS;
+    u->tap_ms = now ? now : 1;
+    u->tap_id[0] = 0;
+    if (twice) return;
+    show(u, POD_LIGHT);   // from Live a line is over by that
+    if (!c->ready) { no(u, "", now); return; }   // and no talk waits for him: they may have left when he comes
+    if (here || c->talk) {
+        u->down_ms = now;
+        u->down_light = light_now(c);
+        light_tap(u, now);
+    } else begin_talk(u, "", now);
+}
+
+void pod_ui_button_held(pod_ui_t *u) { if (u->model.chief.talk) pod_ui_talk_over(u, "tap"); }
 
 // ---- voice and clock ----------------------------------------------------------------------------------------
 

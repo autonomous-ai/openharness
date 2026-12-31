@@ -16,6 +16,9 @@ void chief_face_link(bool up);
 // True: something on the glass changes by it.
 bool chief_face_touch(bool down, int x, int y, uint32_t now_ms);
 void chief_face_touch_cancel(void);
+// The side button, on a glass that is lit: a press, as it comes, talks to Chief; held until the glass turns dark, it sends nothing.
+void chief_face_button(uint32_t now_ms);
+void chief_face_button_held(void);
 // The next picture, where one is due or the glass wants the whole. False: there is none.
 bool chief_face_take(uint32_t now_ms, bool whole);
 uint32_t chief_face_wake_ms(uint32_t now_ms);

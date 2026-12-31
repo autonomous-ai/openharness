@@ -187,7 +187,7 @@ class Button(Glass):
             if x0:
                 self.assertNotEqual(d.stroke(x0, MIDDLE, x1, MIDDLE)['screen'], 'chief')
             d('wait 1000')
-            self.assertEqual(said(d('press')), tells + self.TALK)   # not at the release
+            self.assertEqual([a for a in said(d('press')) if a[2] != 'seen'], tells + self.TALK)   # not at the release
             self.assertEqual(d.now['screen'], 'listen')
             d('wait 200')
             self.assertEqual((said(d('release')), d.now['screen']), ([], 'listen'))
@@ -201,7 +201,9 @@ class Button(Glass):
         d('hears 80')
         d('wait 1000')
         self.assertEqual(said(d('press')), [('chief', 'tap', 'last'), ('voice.end', '@chief', '')])
-        d('release')
+        d = self.dial()
+        d.tap()
+        d('said')
         d('speaks 60')
         d('wait 1000')
         self.assertEqual(said(d('press')), [('chief', '', 'stop')])

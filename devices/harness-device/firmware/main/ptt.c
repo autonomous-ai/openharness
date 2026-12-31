@@ -13,9 +13,11 @@
 
 static const char *TAG = "ptt";
 #define POLL_MS      100               // key poll cadence (latency only — the PMIC key event latches; BOOT is level-read)
+#define BOUNCE_MS    30                // a contact that changed is not looked at again for so long
 
 // Two keys, two dials (board.h):
-//   • BOOT (GPIO0, both dials): a tap interrupts the running turn — fires on the press edge, so it is as
+//   • BOOT (GPIO0, both dials). On Chief's face a press talks to him as it comes (ui_button_quick): an interrupt ends the
+//     wait for the next poll. Held, it drops that recording and turns the glass off as below. On today's face: a tap interrupts the running turn — fires on the press edge, so it is as
 //     quick as it ever was. Held ≥ BOOT_LONG_PRESS_MS it also toggles the screen on/off — the same
 //     gesture on both dials, so there is one thing to teach and one path to maintain. A needs page waits
 //     for the release, so that a hold sets no card aside.
@@ -24,6 +26,13 @@ static const char *TAG = "ptt";
 //     never reaches us.
 // Voice is gesture-driven (touch_habitat.c); neither key touches it.
 #define BOOT_LONG_PRESS_MS 800
+
+static void button_irq(void *task)
+{
+    BaseType_t wake = pdFALSE;
+    vTaskNotifyGiveFromISR(task, &wake);
+    if (wake) portYIELD_FROM_ISR();
+}
 
 static void screen_toggle(const char *why)
 {
@@ -41,8 +50,13 @@ static void ptt_task(void *arg)
         .pin_bit_mask = 1ULL << BSP_BOOT_BUTTON,
         .mode = GPIO_MODE_INPUT,
         .pull_up_en = GPIO_PULLUP_ENABLE,
+        .intr_type = GPIO_INTR_ANYEDGE,
     };
     gpio_config(&bcfg);
+    const esp_err_t service = gpio_install_isr_service(0);   // the touch may have installed it
+    if ((service != ESP_OK && service != ESP_ERR_INVALID_STATE)
+        || gpio_isr_handler_add(BSP_BOOT_BUTTON, button_irq, xTaskGetCurrentTaskHandle()) != ESP_OK)
+        ESP_LOGW(TAG, "no interrupt for BOOT: a press waits for the poll");
     int boot_prev = 1;       // released (active-low: 1 = up, 0 = pressed)
     int64_t press_start_us = 0;
     bool long_fired = false;
@@ -55,20 +69,24 @@ static void ptt_task(void *arg)
         if (boot_prev == 1 && boot_now == 0) {                 // fresh press
             bool woke = display_is_asleep();
             if (woke) { display_lock(); display_wake(); display_unlock(); }
-            ESP_LOGI(TAG, "BOOT press → back / stop turn");
-            ui_boot_pressed(woke);
+            ESP_LOGI(TAG, "BOOT press");
+            ui_button_pressed(woke);
             press_start_us = esp_timer_get_time();
             long_fired = false;
         } else if (boot_now == 0 && !long_fired
                    && esp_timer_get_time() - press_start_us >= (int64_t)BOOT_LONG_PRESS_MS * 1000) {
             long_fired = true;                                 // once per press
+            ui_button_held();
             screen_toggle("BOOT hold");
         } else if (boot_prev == 0 && boot_now == 1 && !long_fired) {
-            ui_boot_released();
+            ui_button_released();
         }
+        const bool changed = boot_now != boot_prev;
         boot_prev = boot_now;
 
-        vTaskDelay(pdMS_TO_TICKS(POLL_MS));
+        if (!ui_button_quick()) vTaskDelay(pdMS_TO_TICKS(POLL_MS));
+        else if (changed) vTaskDelay(pdMS_TO_TICKS(BOUNCE_MS));
+        else ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(POLL_MS));
     }
 }
 
