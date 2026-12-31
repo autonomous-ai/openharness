@@ -208,6 +208,39 @@ it('is kept while the model\'s day is used up, asked of nobody, and answered as 
   expect(said().filter((text) => text.endsWith('You asked: why did the demo take so long? Two pages are live.'))).toHaveLength(1)
 })
 
+it('is kept where the model was out as they asked, and is back before the program is there', async () => {
+  await pass(30_000)
+  over()
+  out = true
+  talk.model(true)
+  await say(ASKS)
+  over()
+  out = false
+  talk.model(false)
+  await pass(60_000)
+  expect(asked).toEqual([])
+  ready()
+  await pass(5 * 60_000)
+  expect(questions()).toEqual([ASKS])
+  expect(said().at(-1)).toBe('You asked: why did the demo take so long? Two pages are live.')
+})
+
+it('still waits where they asked it again, and then another, while the model was out', async () => {
+  await say(ASKS)
+  over()
+  out = true
+  talk.model(true)
+  ready()
+  for (const words of [ASKS, 'What did the team learn about the test?']) { await say(words); over() }
+  await pass(60_000)
+  expect(asked).toEqual([])
+  out = false
+  talk.model(false)
+  await pass(5 * 60_000)
+  expect(questions().toSorted()).toEqual(['What did the team learn about the test?', ASKS])
+  expect(said().filter((text) => text.endsWith('You asked: why did the demo take so long? Two pages are live.'))).toHaveLength(1)
+})
+
 it('names no few minutes to who asks while three wrong packages rest it for a day', async () => {
   await pass(30_000)
   state = 'resting'

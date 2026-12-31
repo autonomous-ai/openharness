@@ -446,8 +446,8 @@ describe('Chief’s own engine', () => {
   // What the registry gives stays what it is: fetched every ten minutes it was 20 GB a day.
   it('rests for a day after three packages that were not the pinned one', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    let kind = 'integrity'
-    const install = vi.fn(async () => { throw Object.assign(new Error('wrong'), { kind }) })
+    let kind = 'integrity', during: string | undefined
+    const install = vi.fn(async () => { during = engine.status(); throw Object.assign(new Error('wrong'), { kind }) })
     const engine = openEngine({ folder, log: () => {}, install })
     try {
       engine.start()
@@ -459,7 +459,8 @@ describe('Chief’s own engine', () => {
       expect(install).toHaveBeenCalledTimes(3)
       kind = 'network'
       await vi.advanceTimersByTimeAsync(1)
-      expect(install).toHaveBeenCalledTimes(4)
+      // It is tried again: no word of tomorrow while that goes on.
+      expect([install.mock.calls.length, during]).toEqual([4, 'preparing'])
       await vi.advanceTimersByTimeAsync(30_000)
       expect(install).toHaveBeenCalledTimes(5)
     } finally { await engine.close() }
