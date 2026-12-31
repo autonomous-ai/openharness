@@ -65,6 +65,8 @@ class FakePro {
   nearFromMs = 0
   /** How loud that is in it so far. */
   loud: number | undefined
+  /** Somebody speaks in it, by the sound alone. */
+  hasSpeech = true
   /** The agents whose pane came up. */
   readonly focused: string[] = []
   readonly port: ChiefPort = {
@@ -73,6 +75,7 @@ class FakePro {
     speaks: () => this.isLoud,
     isNear: (_from: number, to = Infinity) => (to < this.nearFromMs ? false : this.isNear),
     loud: () => this.loud,
+    hasSpeech: () => this.hasSpeech,
     focus: (agentId) => { this.focused.push(agentId) },
     asleep: false,
     listens: () => { this.opens++ },
@@ -157,7 +160,7 @@ function deskOf(over: Partial<Pick<ChiefDeskDeps, 'voice'>> = {}) {
   const deps = {
     lines: { isOpen: () => heard.open, pro: (state: { pro: boolean; quiet: boolean }) => { states.push(state) }, tell: (line: ChiefLine) => { if (heard.open) lines.push(line); return heard.open } },
     voice: vi.fn(async (): Promise<VoiceAccess | null> => voiceOf()),
-    start: vi.fn(() => ({ stop: stopped })),
+    start: vi.fn<ChiefDeskDeps['start']>(() => ({ stop: stopped })),
     connected: vi.fn(),
     asked: vi.fn(),
     left: vi.fn(),
@@ -328,6 +331,19 @@ describe('a Pro that says hello', () => {
     expect(deps.connected).toHaveBeenCalledTimes(2)
   })
 
+  it('starts Listen alone for a remote Pro and upgrades it when a local Pro arrives', () => {
+    const { desk, deps, plug, stopped } = deskOf()
+    const mode = vi.fn()
+    deps.start.mockReturnValue({ stop: stopped, mode })
+    desk.run(true)
+    expect(deps.start).toHaveBeenCalledWith(true)
+    plug()
+    expect(mode).toHaveBeenCalledWith(false)
+    expect(deps.start).toHaveBeenCalledOnce()
+    expect(stopped).not.toHaveBeenCalled()
+    desk.stop()
+  })
+
   it('rests after its week with no Pro: Chief\'s process stops, never while a Pro is here, and the next Pro starts it', () => {
     const { desk, deps, plug, stopped } = deskOf()
     const one = plug()
@@ -474,6 +490,14 @@ describe('what Chief shows', () => {
     const items = pro.sentOf('chief.list')[0]!.items as ChiefRow[]
     expect(items).toEqual([{ id: 'd1', topic: 'Giá của cái ghế ở châu Âu và ở…', agent: expect.stringMatching(/^by 18:00 · a+…$/), engine: 'claude', since: 1_798_000_000, urgent: true }, { id: 'd2', topic: 'Phone prices', agent: 'by 9:00 tomorrow · desk plants', urgent: true }])
     for (const text of Object.values(items[0]!)) expect(Buffer.byteLength(String(text))).toBeLessThanOrEqual(48)
+  })
+
+  it('the icon of a row goes with it, covered or not', async () => {
+    const { desk, plug } = deskOf()
+    const pro = plug()
+    desk.list([{ id: 'd1', topic: 'Old photos', agent: 'desk plants', icon: 'care' }, { id: 'd2', topic: 'Shop page', agent: 'desk plants', icon: 'ship', cover: 'Private' }, { id: 'd3', topic: 'Phone prices', agent: 'desk plants' }])
+    await settled()
+    expect((pro.sentOf('chief.list')[0]!.items as ChiefRow[]).map((row) => row.icon)).toEqual(['care', 'ship', undefined])
   })
 
   it('what Chief would take is on its row, and the mode on each frame, with nothing open too', async () => {
@@ -2652,6 +2676,32 @@ describe('others are heard farther off', () => {
     expect(perhapsIn(lines).at(-1)!.text).toBe('And tell her that it can wait.')
   })
 
+  // Two streams hear them, each in one language: where a word stood in the one says nothing of the other (voiceEars.ts).
+  it('what is made out in the other language takes the place of all of it, and no word is cut out by where one stood before', async () => {
+    const all = deskOf(), { desk, lines } = all, pro = all.plug()
+    const says = (text: string, listenedMs: number, isOther: boolean) => { pro.words = { text, behindMs: 200, listenedMs, isFinal: true, unsure: [], isOther }; pro.pro.listened() }
+    pro.control('talk')
+    pro.talks = 'chief'
+    pro.pro.begun()
+    says('He plays the old trombone', 1_800, true)
+    pro.nearFromMs = 2_200
+    says('He plays the old trombone. Get a whole band there', 3_500, true)
+    await pass(450)
+    pro.control('pause')
+    const first = perhapsIn(lines).at(-1)!
+    expect(asidesIn(lines).at(-1)).toMatchObject({ id: first.id, isBefore: true })
+    // Nor where the end alone is in the other language.
+    desk.through(first.id, { aside: { n: asidesIn(lines).at(-1)!.n, isTheirs: false } })
+    expect([false, true].map((isOther) => pro.pro.theirs(true)('M\u1ed9t hai ba b\u1ed1n n\u0103m s\u00e1u', isOther))).toEqual(['M\u1ed9t hai ba b\u1ed1n n\u0103m s\u00e1u', 's\u00e1u'])
+    // Fewer letters than those, and new all the same.
+    says('G\u1eedi b\u1ea3ng gi\u00e1 cho kh\u00e1ch', 3_600, false)
+    const second = perhapsIn(lines).at(-1)!
+    expect([second.text, second.id === first.id]).toEqual(['G\u1eedi b\u1ea3ng gi\u00e1 cho kh\u00e1ch', false])
+    await pass(750)
+    desk.through(first.id, { chance: 1, ready: true })
+    expect(pro.pro.theirs(true)(pro.words!.text)).toBe('G\u1eedi b\u1ea3ng gi\u00e1 cho kh\u00e1ch')
+  })
+
   // "Cousin plays the trombone. The red boat is painted": a colleague's words stood before theirs, in each turn (2026-12-30).
   const begins = async () => {
     const all = deskOf(), pro = all.plug(), says = (text: string, listenedMs: number) => { pro.words = { text, behindMs: 200, listenedMs, isFinal: true, unsure: [] }; pro.pro.listened() }
@@ -2711,6 +2761,16 @@ describe('a recording in which nobody comes near', () => {
     const perhaps = () => all.lines.flatMap((line) => 'perhaps' in line ? [line.perhaps] : []).at(-1)
     return { ...all, pro, says, perhaps }
   }
+  it.each([[true, undefined], [false, true]])('and Chief is told where words were made out though nobody speaks in it by its sound (%s)', async (hasSpeech, speechless) => {
+    const { lines, pro, says, perhaps } = await behind()
+    pro.hasSpeech = hasSpeech
+    says('He plays the trombone every night.', 1_800, -33)
+    expect(perhaps()?.speechless).toBe(speechless)
+    pro.pro.recorded(true)
+    pro.talks = undefined
+    pro.pro.heard('He plays the trombone every night.', 100, undefined, [], false, -33, undefined, false, hasSpeech)
+    expect(lines.flatMap((line) => 'heard' in line ? [line.heard.speechless] : []).at(-1)).toBe(speechless)
+  })
   it('is the room\'s: the Pro is told of no word, and it is not held open', async () => {
     const { desk, pro, says, perhaps } = await behind()
     says('He plays the trombone', 900, -33)

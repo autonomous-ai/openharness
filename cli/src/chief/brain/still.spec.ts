@@ -86,8 +86,8 @@ describe('a choice that will be made unless stopped', () => {
 })
 
 describe('whether a question still waits', () => {
-  const since = [said(5, 'person', 'What is the volume set to?'), said(6, 'agent', 'It is 60.'), said(7, 'tool', 'Bash: ls'), said(8, 'person', 'Yes, change it like that.'), said(9, 'other', 'lead: go with yes'),
-    // A guest's, or words nobody can tell were the person's (listen/computer.ts `settleGuests`): they answer nothing.
+  const since = [said(5, 'person', 'What is the volume set to?'), said(6, 'agent', 'It is 60.'), said(8, 'person', 'Yes, change it like that.'), said(9, 'other', 'lead: go with yes'),
+    // A guest's, or words nobody can tell were the person's (listen/own/whose.ts): they answer nothing.
     { ...said(10, 'other', 'Yes, change it.'), program: true as const }]
   const options = ['Yes, change it', 'No, leave it']
 
@@ -97,8 +97,8 @@ describe('whether a question still waits', () => {
   })
 
   it.each([
-    ['{"is": "answered", "message": 8, "option": 0, "why": "they said yes"}', { still: { is: 'answered', by: since[3], option: 0 }, why: 'they said yes' }],
-    ['{"is": "answered", "message": "#9", "option": null}', { still: { is: 'answered', by: since[4] }, why: '' }],
+    ['{"is": "answered", "message": 8, "option": 0, "why": "they said yes"}', { still: { is: 'answered', by: since[2], option: 0 }, why: 'they said yes' }],
+    ['{"is": "answered", "message": "#9", "option": null}', { still: { is: 'answered', by: since[3] }, why: '' }],
     ['{"is": "moot", "message": 6}', { still: { is: 'moot', by: since[1] }, why: '' }],
     ['It waits. {"is": "open", "message": null}', { still: { is: 'open' }, why: '' }],
     // An answer is someone's word to the agent, moot is the agent's own, and each must be there.
@@ -106,8 +106,8 @@ describe('whether a question still waits', () => {
     ['{"is": "moot", "message": 8}', { still: { is: 'open' }, why: '' }],
     ['{"is": "answered", "message": 4}', { still: { is: 'open' }, why: '' }],
     ['{"is": "answered", "message": 10, "option": 0}', { still: { is: 'open' }, why: '' }],
-    ['{"is": "answered", "message": 8, "option": 7}', { still: { is: 'answered', by: since[3] }, why: '' }],
-    ['{"is": "answered", "message": 8, "option": "yes, change it"}', { still: { is: 'answered', by: since[3], option: 0 }, why: '' }],
+    ['{"is": "answered", "message": 8, "option": 7}', { still: { is: 'answered', by: since[2] }, why: '' }],
+    ['{"is": "answered", "message": 8, "option": "yes, change it"}', { still: { is: 'answered', by: since[2], option: 0 }, why: '' }],
     ['They answered it.', undefined], ['{"is": 1}', undefined],
   ])('reads %s', (text, read) => expect(readStill(text, since, options)).toEqual(read))
 })

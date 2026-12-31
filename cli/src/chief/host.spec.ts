@@ -15,6 +15,20 @@ describe('the process Chief runs in', () => {
   beforeEach(() => { vi.useFakeTimers(); children = []; lines = [] })
   afterEach(() => { vi.useRealTimers() })
 
+  it('changes from Listen alone to Chief after the first process has exited', () => {
+    const launch = vi.fn((_alone: boolean) => start())
+    const chief = startChiefProcess({ log: () => {}, start: launch, alone: true })
+    expect(launch).toHaveBeenCalledWith(true)
+    chief.mode(false)
+    expect(children[0]!.stdin.end).toHaveBeenCalledOnce()
+    expect(children).toHaveLength(1)
+    children[0]!.emit('exit', 0, null)
+    expect(launch.mock.calls).toEqual([[true], [false]])
+    chief.mode(false)
+    expect(children).toHaveLength(2)
+    chief.stop()
+  })
+
   it('starts one, and another when it ends, each wait twice the last and never over a minute', () => {
     host()
     expect(children).toHaveLength(1)

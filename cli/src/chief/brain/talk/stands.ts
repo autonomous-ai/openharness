@@ -1,6 +1,6 @@
 /** What the talk stands on: what was said, on every computer of theirs, what their next words are to, and what comes next. */
 import { errorKind } from '../../../lib/log.js'
-import { asHeard, type Advised } from '../../decide/advice.js'
+import { asHeard, heedful, type Advised } from '../../decide/advice.js'
 import { redact } from '../../listen/redact.js'
 import type { Decision } from '../../types.js'
 import type { Exchange } from '../brief.js'
@@ -29,6 +29,8 @@ export interface StandsOn {
   lay(d: Decision): void
   keep(exchange: Exchange, heardBySession: boolean): void
   heed(one: Exchange): void
+  /** It, as it stands in that list. */
+  row(d: Decision): Waits
   /** What waits, in the order of the list, as they call it. */
   waits(): Waits[]
   /** Chief's own ideas that are open, for whoever speaks of one. */
@@ -128,8 +130,8 @@ export function openStandsOn(talk: Talking): StandsOn {
   const onTable = (): Advised | undefined => {
     const d = talk.table && talk.now() - talk.table.at < TABLE_MS ? talk.decisions.get(talk.table.id) : undefined
     if (!d || !isOpen(d) || (d.how === 'later' && talk.table?.kept === undefined)) return undefined
-    const { asks, advice } = recent() ?? {}
-    return advice && asks === d.id && d.options[advice.option] !== undefined ? { ...d, advice } : d
+    const { asks, advice } = recent() ?? {}, its = heedful(d)
+    return advice && asks === d.id && d.options[advice.option] !== undefined ? { ...its, advice } : its
   }
   const recent = (): Before | undefined => (talk.before && talk.now() - talk.before.at < TABLE_MS ? talk.before : undefined)
   /** They have heard this one: a "yes" is about it. */
@@ -143,9 +145,10 @@ export function openStandsOn(talk: Talking): StandsOn {
   }
   // Lists and briefings use the same topic. Only an explicit read can use the original words.
   const row = (d: Decision): Waits => {
-    const agent = talk.nameOf(d.agent)
+    const agent = talk.nameOf(d.agent), own = talk.asWritten(d)
     const topic = talk.covered(d) ? (talk.tongue === 'vi' ? `câu hỏi của ${agent}` : `${agent}'s question`) : d.topic ?? `${agent}'s question`
-    return { id: d.id, topic, agent, question: d.question, options: d.options }
+    const said = talk.covered(d) ? undefined : talk.topics.of(own, talk.tongue)
+    return { id: d.id, topic, ...(said !== undefined && { said }), ...(own.question !== d.question && { wrote: own.question }), agent, question: d.question, options: d.options }
   }
   /** What an agent waits for, in the order of the list, as they call it. An idea of Chief's is none of it, and is not counted. */
   const waits = (): Waits[] => talk.decisions.open().filter((d) => !isIdea(d)).map(row)
@@ -180,5 +183,5 @@ export function openStandsOn(talk: Talking): StandsOn {
   /** Those of these that still wait, in this order. */
   const openOf = (ids: string[]): Decision[] => { const open = talk.decisions.open(); return ids.flatMap((id) => open.filter((d) => d.id === id)) }
 
-  return { readOn, onTable, forget, breaks, openOf, nextUp, lay, keep, heed, waits, ideaRows, nextIdea, toldOf, recent }
+  return { readOn, onTable, forget, breaks, openOf, nextUp, lay, keep, heed, row, waits, ideaRows, nextIdea, toldOf, recent }
 }

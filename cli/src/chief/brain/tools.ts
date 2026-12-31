@@ -5,7 +5,7 @@
  *
  * One JSON answer to each POST, as MCP's Streamable HTTP transport allows: nothing is pushed, so there is no stream.
  */
-import { asksIn, OTHERS_LETTERS, outward, RAN_LETTERS } from './outward.js'
+import { asksIn, OTHERS_LETTERS, outward } from './outward.js'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -77,12 +77,11 @@ const short = (words: string, most: number): string => {
 
 /** One message as either session reads it: its number, when, who wrote it. */
 export function messageLine(message: ChiefMessage, agent: string, isOthers = false): string {
-  const who = { person: 'THE PERSON', agent, other: 'another agent or a program', tool: `${agent} ran`, harness: 'notice' }[message.from]
+  const who = { person: 'THE PERSON', agent, other: 'another agent or a program', harness: 'notice' }[message.from]
   // As a look reads it (describe.ts): no order to Chief in it, and no line of it can pass for another message.
   const said = message.from === 'person' ? message.text : withoutOrders(message.text)
   // A model of others reads no code, and a few sentences of a message, the question of one that asks whole (outward.ts).
-  // What an agent ran is said by its first words: that it ran the tests, not the script it gave them.
-  const shown = !isOthers ? short(said, MESSAGE_LETTERS) : outward(said, message.from === 'tool' ? { most: RAN_LETTERS, flat: true } : { asks: message.from === 'agent' && asksIn(said) })
+  const shown = !isOthers ? short(said, MESSAGE_LETTERS) : outward(said, { asks: message.from === 'agent' && asksIn(said) })
   return `#${message.n} ${stamp(message.at)} ${who}: ${shown.replace(/\r\n?|[\n\u2028\u2029]/g, '\n  | ')}`
 }
 

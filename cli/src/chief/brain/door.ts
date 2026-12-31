@@ -18,6 +18,7 @@ import { pipeline } from 'node:stream/promises'
 import { errorKind } from '../../lib/log.js'
 import { redact } from '../listen/redact.js'
 import type { Log, ModelAccess } from '../types.js'
+import { BESIDE_MS, openAway } from './away.js'
 import { sawLine, type LookAccess } from './reason.js'
 import type { Heard } from '../shared/ownModel.js'
 import { strays, wholeSoFar } from './speech.js'
@@ -42,8 +43,6 @@ const MASKED = 4_000
 
 /** The first piece of an answer is there after one second or two, and each next one of its first sentence at once. */
 const LATE_MS = 5_000
-/** One that did not answer is asked again after this: until then no turn waits for it. */
-const REST_MS = 60_000
 
 /**
  * An answer that has begun, whole. Their service takes a request at once and then holds it open, a comment now and then, until it has its turn: the
@@ -84,10 +83,9 @@ async function begun(answer: Response, goesOn: () => void, writes?: () => void):
 
 /** [isPlain]: whether what is asked now is to be answered with no tool. [writes]: its answer is being written, though none of it is given on yet.
  *  [instead]: who answers where the model at [baseUrl] does not. [heard]: told how each call to it went (the person's own model, part 9). */
-export async function openDoor({ baseUrl, instead, isPlain, writes, heard, log, now = Date.now, lateMs = LATE_MS }: { baseUrl: string; instead?: { baseUrl: string; model: string }; isPlain: () => boolean; heard?: (how: Heard) => void; writes?: () => void; log: Log; now?: () => number; lateMs?: number }): Promise<Door> {
+export async function openDoor({ baseUrl, instead, isPlain, writes, heard, log, now = Date.now, lateMs = LATE_MS, besideMs = BESIDE_MS }: { baseUrl: string; instead?: { baseUrl: string; model: string }; isPlain: () => boolean; heard?: (how: Heard) => void; writes?: () => void; log: Log; now?: () => number; lateMs?: number; besideMs?: number }): Promise<Door> {
   const pass = randomBytes(32).toString('base64url'), right = digest(pass)
-  /** Since when it does not answer. */
-  let downAt = -Infinity
+  const away = openAway({ now })
   const masked = new Map<string, string>()
   const mask = (text: string): string => {
     const known = masked.get(text) ?? redact(text)
@@ -116,26 +114,53 @@ export async function openDoor({ baseUrl, instead, isPlain, writes, heard, log, 
       body = Buffer.from(JSON.stringify({ ...asked, ...(isPlain() && /^\/v1\/messages(?:\?|$)/.test(request.url!) && { tool_choice: { type: 'none' } }) }))
     }
     const ask = (base: string, sent: Buffer, signal: AbortSignal): Promise<Response> => fetch(`${base}${request.url}`, { method: request.method, headers: passed(Object.entries(request.headers)), signal, redirect: 'error', ...(sent.length && { body: sent }) })
-    const other = instead && body.length ? () => ask(instead.baseUrl, Buffer.from(JSON.stringify({ ...JSON.parse(body.toString('utf8')), model: instead.model })), over.signal) : undefined
+    const other = instead && body.length ? (signal: AbortSignal) => ask(instead.baseUrl, Buffer.from(JSON.stringify({ ...JSON.parse(body.toString('utf8')), model: instead.model })), signal) : undefined
     const first = async (): Promise<Response> => {
       if (!other) return ask(baseUrl, body, over.signal)
-      if (now() - downAt < REST_MS) return other()
-      const late = new AbortController(), timer = setTimeout(() => late.abort(), lateMs)
-      let why: string
-      try {
-        const its = await ask(baseUrl, body, AbortSignal.any([over.signal, late.signal]))
-        // 400: the request itself is wrong, and as wrong for the other one.
-        if (its.status === 400) return its
-        if (its.ok) return await begun(its, () => timer.refresh(), writes)
-        why = String(its.status)
-        void its.body?.cancel()
-      } catch (error) {
-        if (over.signal.aborted) throw error
-        why = late.signal.aborted ? 'no word in time' : errorKind(error)
-      } finally { clearTimeout(timer) }
-      downAt = now()
-      log(`door: the model of the talk does not answer (${why}): ours does for a minute`)
-      return other()
+      if (away.is()) return other(over.signal)
+      const nth = away.asked(), late = new AbortController(), timer = setTimeout(() => late.abort(), lateMs), needless = new AbortController()
+      let theirs: Response | undefined, beside: Promise<Response> | undefined, soon: NodeJS.Timeout | undefined, isOver = false, hasWords = false
+      // Nothing of what fails there is told: that one may still answer.
+      const ours = new Promise<Response>((done) => {
+        soon = setTimeout(() => {
+          beside = other(AbortSignal.any([over.signal, needless.signal])).then(async (its) => {
+            if (its.ok) return await begun(its, () => {}, writes)
+            void its.body?.cancel()
+            throw new Error(String(its.status))
+          })
+          beside.then(done, () => {})
+        }, besideMs)
+      })
+      const asks = async (): Promise<Response> => {
+        let why: string
+        try {
+          const its = await ask(baseUrl, body, AbortSignal.any([over.signal, late.signal]))
+          // 400: the request itself is wrong, and as wrong for the other one.
+          if (its.status === 400) return theirs = its
+          if (its.ok) return theirs = await begun(its, () => { hasWords = true; clearTimeout(soon); timer.refresh() }, writes)
+          why = String(its.status)
+          void its.body?.cancel()
+        } catch (error) {
+          if (over.signal.aborted || isOver) throw error
+          why = late.signal.aborted ? 'no word in time' : errorKind(error)
+        } finally { clearTimeout(timer); clearTimeout(soon) }
+        away.failed()
+        log(`door: the model of the talk does not answer (${why}): ours does for a minute`)
+        return beside ? beside.catch(() => other(over.signal)) : other(over.signal)
+      }
+      const answer = await Promise.race([asks(), ours])
+      isOver = true
+      // The other one is stopped.
+      if (answer === theirs) { away.answered(); needless.abort() }
+      else {
+        late.abort()
+        if (!away.is()) {
+          if (hasWords) away.answered()
+          const isAway = !hasWords && away.silent(nth)
+          log(`door: the model of the talk was slow to its first word: ours was sooner${isAway ? ', and answers for a minute' : ''}`)
+        }
+      }
+      return answer
     }
     let answer: Response
     try {

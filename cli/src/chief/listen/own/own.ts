@@ -11,7 +11,7 @@ import { errorKind } from '../../../lib/log.js'
 import { atomicWriteJson, jsonObject, pauseSync, requireState } from '../../../lib/secureState.js'
 import { isOutsideId } from '../../shared/outsideFile.js'
 import type { ChiefMessage, Log } from '../../types.js'
-import type { Said, Standing } from '../history.js'
+import type { Standing, Word } from '../history.js'
 import { isFileName, Kept, KEPT_BYTES, shared, type KeptLine, type Mark, type Reached } from '../kept.js'
 import { BACK_MAX, Files, type FileNews, type FilePlace, type FilesDeps } from './files.js'
 import { agentWords, BACK_MOST, messageIn, PRESSED, programWords, PROGRAMS } from '../theirs.js'
@@ -191,7 +191,7 @@ const afterMs = (ms: number, act: () => void): (() => void) => {
 /** What a message is known by. Another's words may have been taken for the person's: both have one author here. */
 const wordsKey = (from: string, text: string): string => createHash('sha256').update(`${from === 'other' ? 'person' : from}\n${text}`).digest('base64')
 /** The same of one as it is read, by each way it may be kept (theirs.ts). */
-const keysOf = ({ from, text }: Said): string[] => (from === 'person' || from === 'other' ? [...new Set([text, programWords(text), agentWords(text)])] : [text]).map((words) => wordsKey(from, words))
+const keysOf = ({ from, text }: Word): string[] => (from === 'person' || from === 'other' ? [...new Set([text, programWords(text), agentWords(text)])] : [text]).map((words) => wordsKey(from, words))
 /** Not the engine's name nor the conversation's id: a search goes through the whole line (kept.ts `Reached`). */
 const talkOf = ({ engine, session }: Pick<Conversation, 'engine' | 'session'>): string => createHash('sha256').update(`${engine}\n${session}`).digest('hex').slice(0, 16)
 /** Whether its lines tell no time, ever. Of another engine's, one that tells none is of the time of the one before it:
@@ -311,11 +311,11 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
       if (line.p) written.set(key, [...written.get(key) ?? [], line.at])
       else (one.unplaced ??= new Map<string, number>()).set(key, (one.unplaced.get(key) ?? 0) + 1)
       return false
-    }, '', Infinity, since, true)
+    }, '', Infinity, since)
   }
 
   /** [marked]: whether its engine marks a prompt as no person's. */
-  const wait = (one: Reading, { from, text, cut, program, update, prompt, answers }: Said, at: string, p: Reached, hasTime: boolean, marked: () => boolean): void => {
+  const wait = (one: Reading, { from, text, cut, program, update, prompt, answers }: Word, at: string, p: Reached, hasTime: boolean, marked: () => boolean): void => {
     one.waiting.push({
       // In this order: a search takes a line's time and author from its start, and `update` from its end (search.ts).
       line: { at, from, text, ...(cut ? { cut } : {}), ...(program ? { program } : {}), p, ...(update ? { update } : {}) }, hasTime,
@@ -335,7 +335,7 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
     saved.n = 0
   }
   /** Keeps since when a question stands in [one], as of what was said [at]: [said] may have answered it. */
-  const keepQuestion = (one: Reading, said: readonly Said[], at: string, standing: Standing | undefined): void => {
+  const keepQuestion = (one: Reading, said: readonly Word[], at: string, standing: Standing | undefined): void => {
     if (standing?.asked) one.asked ??= Date.parse(at)
     else if (said.some(({ answers, prompt }) => answers || prompt !== undefined)) one.asked = undefined
   }
@@ -663,7 +663,7 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
     // agent had the conversation then.
     for (const agent of agentsOf(one)) {
       const newest = kept.find(machine, agent, () => true)
-      if (newest) for (const answer of kept.findAll(machine, agent, ({ q }) => q !== undefined, '', Infinity, new Date(Date.parse(newest.at) - 2 * PRESSED_MS).toISOString(), true)) (now() - Date.parse(answer.at) < PRESSED_MS ? lookLater : lookAt)(agent, answer)
+      if (newest) for (const answer of kept.findAll(machine, agent, ({ q }) => q !== undefined, '', Infinity, new Date(Date.parse(newest.at) - 2 * PRESSED_MS).toISOString())) (now() - Date.parse(answer.at) < PRESSED_MS ? lookLater : lookAt)(agent, answer)
     }
     // It could not be put right: this begins once it is.
     if (byKey.get(one.key) !== one) return

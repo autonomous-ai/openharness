@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { countSaid, inWords, laterSaid, moreWaits, offSaid, pick, restSaid, wantsTopic, whatWaits, whichTopicSaid, type Before, type Waits } from './picking.js'
+import { countSaid, inWords, laterSaid, moreWaits, offSaid, pick, restSaid, topicIn, wantsTopic, whatWaits, whichTopicSaid, type Before, type Waits } from './picking.js'
 
 /** A Tuesday, noon. */
 const NOW = new Date(2026, 11, 29, 12, 0).getTime()
@@ -216,6 +216,21 @@ describe('what is said', () => {
   it('is which of two', () => {
     expect([whichTopicSaid(['Button edge', 'Button voice'], 'en'), whichTopicSaid(['Viền nút', 'Giọng nút'], 'vi')]).toEqual(['The button edge, or the button voice?', 'Viền nút, hay Giọng nút?'])
     expect(whichTopicSaid(['Shop prices', 'Button prices', 'Phone prices', 'Old prices'], 'en')).toBe('Four fit that: shop prices, button prices and phone prices among them. Which one?')
+  })
+  it('has a topic in the language that is spoken, or whose question it is', () => {
+    const row = (topic: string, question: string, more: Partial<Waits> = {}): Waits => ({ id: 'd1', topic, agent: 'Shop', question, ...more })
+    for (const [topic, question] of [['Giá điện thoại', 'Đổi giá điện thoại?'], ['Sắp lại kệ sách', 'Sắp lại kệ sách nhé?'], ['Giá beta', 'Đổi giá beta?'], ['Giá', 'Đổi giá không?'], ['Xem trang web', 'Cho khách xem trang web nhé?'], ['Đơn hàng cho iPhone 17 Pro', 'Đóng đơn hàng không?']] as const) {
+      expect(topicIn(row(topic, question), 'en'), topic).toBe("Shop's question")
+      expect(topicIn(row(topic, question, { isTold: true }), 'en'), topic).toBe("Shop's news")
+      expect(topicIn(row(topic, question), 'vi'), topic).toBe(topic)
+    }
+    for (const [topic, question] of [['Phone prices', 'Shall I change the phone prices?'], ['Lease for Hương', 'Shall I send the lease to Hương?'], ["Hương's pay", 'Shall I send it?'], ['Café menu', 'Shall I print the menu?'], ["Nhãn's question", 'Which one is it?']] as const) expect(topicIn(row(topic, question), 'en'), topic).toBe(topic)
+    expect(topicIn(row('Phone prices', 'Shall I change the phone prices?'), 'vi')).toBe("Shop's question")
+    // Many a word of theirs has no mark, and is said in both.
+    expect([topicIn(row('Beta', 'Mở beta tối nay?'), 'vi'), topicIn(row('Beta', 'Open it?'), 'vi'), topicIn({ id: 'd1', topic: 'Phone prices', agent: 'Shop' }, 'vi')]).toEqual(['Beta', 'Beta', 'Phone prices'])
+    const all = [row('Giá điện thoại', 'Đổi giá điện thoại?'), row('Button edge', 'Which edge does it get?', { agent: 'Site' }), row('Kệ sách', 'Sắp lại kệ sách nhé?')]
+    expect([whatWaits(all, 'en'), whatWaits(all, 'vi')]).toEqual(["Three: Shop's questions and the button edge. Which one first?", 'Có ba việc: Giá điện thoại, câu hỏi của Site và Kệ sách. Cái nào trước?'])
+    expect(inWords("Shop's news", 'vi')).toBe('tin của Shop')
   })
   it('has each topic as it stands in a sentence, and each number as a word', () => {
     const said = { 'Phone prices': 'phone prices', 'Mac 5': 'Mac 5', "Site's question": "Site's question", 'The menu': 'the menu', 'US prices': 'US prices', 'Button edge': 'the button edge', Beta: 'the beta', 'New status': 'the new status', 'Broken glass': 'the broken glass', 'Red lens': 'the red lens', 'Risk analysis': 'the risk analysis',

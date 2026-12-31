@@ -8,13 +8,14 @@
  */
 import { LATER_MS } from './decisions.js'
 import { isIdea } from './check.js'
-import { askedBehindYes, asksBackground, asksDecided, asksElse, asksOptions, asksPicture, asksStatus, content, doubts, isNo, isPlainYes, misheard, plain, shortOf, understood, tongueOf, type Tongue } from './heard.js'
+import { askedBehindYes, asksBackground, asksDecided, asksElse, asksOptions, asksPicture, asksStatus, content, doubts, isNo, isPlainYes, misheard, plain, shortOf, understood, tongueOf, type Tongue, isOtherTopic } from './heard.js'
 import { mentioned, NAMED as NAMES_ONE, soundsNear } from './names.js'
+import { eachOnce } from './speech.js'
 import { thenSaid, timeIn, whenSaid } from './when.js'
 import type { ChiefAgent, Decision } from '../types.js'
 
 /** One that waits, as DECISIONS has it, in its order. */
-export interface Waits { id: string; topic: string; agent: string; question?: string; options?: string[]; /** Its agent only told something, and asked nothing: that it is theirs to decide Chief found. */ isTold?: true }
+export interface Waits { id: string; topic: string; /** The same in the language they talk to Chief in, where its own is another (topics.ts). */ said?: string; /** The question as its agent wrote it, which tells the language of the topic, where [question] is in theirs (inTheirs.ts). */ wrote?: string; agent: string; question?: string; options?: string[]; /** Its agent only told something, and asked nothing: that it is theirs to decide Chief found. */ isTold?: true }
 export interface Before {
   /** Those that were just named to them (`whatWaits`): a plain yes takes them, and "the first one" is the first of these. */
   offered?: string[]
@@ -168,7 +169,7 @@ class Names {
   private readonly known = new Map<string, Array<{ by: number; isAsked: boolean }>>()
 
   constructor(rows: readonly Waits[]) {
-    this.all = rows.map((row) => ({ row, topic: words(row.topic).filter((word) => !SMALL.has(word)), agent: words(row.agent), about: words(`${row.question ?? ''} ${(row.options ?? []).join(' ')}`).filter((word) => word.length > 3 && content(word).length > 0).map(stem) }))
+    this.all = rows.map((row) => ({ row, topic: words(row.topic).filter((word) => !SMALL.has(word)), agent: words(row.agent), about: words(`${row.said ?? ''} ${row.question ?? ''} ${(row.options ?? []).join(' ')}`).filter((word) => word.length > 3 && content(word).length > 0).map(stem) }))
   }
 
   private of(word: string): Array<{ by: number; isAsked: boolean }> {
@@ -437,22 +438,27 @@ export const isMany = (topic: string): boolean => { const head = topic.split(/ (
 export function inWords(topic: string, tongue: Tongue): string {
   // As it is said: "shorter-answers" is two words, and "UTF-8" is one.
   const said = topic.replace(/(?<=\p{Ll})-(?=\p{Ll})/gu, ' ')
-  if (tongue === 'vi') return said.replace(/^(.+)['’]s question$/u, 'câu hỏi của $1')
+  if (tongue === 'vi') return said.replace(/^(.+)['’]s question$/u, 'câu hỏi của $1').replace(/^(.+)['’]s news$/u, 'tin của $1')
   if (/['’]s /.test(said) || /\d$/.test(said)) return said
   const inside = said.replace(/^\p{Lu}(?=\p{Ll}|\s)/u, (first) => first.toLowerCase())
   return NO_THE.test(said) || isMany(said) ? inside : `the ${inside}`
 }
 
+/** The topic of [row] where that is in the language that is spoken, and else whose question it is: no sentence of theirs is in two languages (2026-12-31). */
+export const topicIn = ({ topic, said, agent, question, wrote = question, isTold }: Waits, tongue: Tongue): string => (!isOtherTopic(topic, wrote, tongue) ? topic : said !== undefined && !isOtherTopic(said, undefined, tongue) ? said : `${agent}'s ${isTold ? 'news' : 'question'}`)
+/** Of each of [rows], as it stands in a sentence. */
+export const topicsSaid = (rows: readonly Waits[], tongue: Tongue): string[] => rows.map((row) => inWords(topicIn(row, tongue), tongue))
+
 /** "Twenty. The phone prices, the button edge and Mac 5 matter most. Which ones?" Up to three are all named. */
 export function whatWaits(rows: readonly Waits[], tongue: Tongue): string {
-  const names = list(rows.slice(0, NAMED).map(({ topic }) => inWords(topic, tongue)), tongue === 'vi' ? 'và' : 'and'), n = countSaid(rows.length, tongue)
+  const names = list(eachOnce(topicsSaid(rows.slice(0, NAMED), tongue)), tongue === 'vi' ? 'và' : 'and'), n = countSaid(rows.length, tongue)
   if (tongue === 'vi') return rows.length <= NAMED ? `Có ${n} việc: ${names}. Cái nào trước?` : `Có ${n} việc. Gấp nhất là ${names}. Cái nào trước?`
   return rows.length <= NAMED ? `${upper(n)}: ${names}. Which one first?` : `${upper(n)}. ${upper(names)} matter most. Which ones?`
 }
 
 /** "Three more: the opening speech, the menu layout and the garden image." */
 export function moreWaits(rows: readonly Waits[], tongue: Tongue): string {
-  const names = list(rows.slice(0, NAMED).map(({ topic }) => inWords(topic, tongue)), tongue === 'vi' ? 'và' : 'and'), n = countSaid(rows.length, tongue)
+  const names = list(eachOnce(topicsSaid(rows.slice(0, NAMED), tongue)), tongue === 'vi' ? 'và' : 'and'), n = countSaid(rows.length, tongue)
   if (tongue === 'vi') return rows.length <= NAMED ? `Còn ${n} việc: ${names}.` : `Còn ${n} việc. Gấp nhất là ${names}.`
   return rows.length <= NAMED ? `${upper(n)} more: ${names}.` : `${upper(n)} more. ${upper(names)} matter most.`
 }
@@ -493,8 +499,8 @@ export function restSaid(n: number, until: number, now: number, tongue: Tongue):
 }
 /** By name up to three, else with how many. */
 function theseSaid(ids: readonly string[], rows: readonly Waits[], tongue: Tongue): string {
-  const names = rows.filter(({ id }) => ids.includes(id)).map(({ topic }) => inWords(topic, tongue))
-  return names.length <= NAMED ? list(names, tongue === 'vi' ? 'và' : 'and') : tongue === 'vi' ? `cả ${countSaid(names.length, 'vi')} việc` : `all ${countSaid(names.length, 'en')}`
+  const names = topicsSaid(rows.filter(({ id }) => ids.includes(id)), tongue)
+  return names.length <= NAMED ? list(eachOnce(names), tongue === 'vi' ? 'và' : 'and') : tongue === 'vi' ? `cả ${countSaid(names.length, 'vi')} việc` : `all ${countSaid(names.length, 'en')}`
 }
 /** The same of those they spoke of as all. */
 export function laterSaid(later: readonly string[], until: number, rows: readonly Waits[], now: number, tongue: Tongue): string {

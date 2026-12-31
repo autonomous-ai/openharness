@@ -119,10 +119,9 @@ it('two agents, one question, and one has its answer while it is looked at: a ye
   await say('yes')
   expect(devices.sends).toEqual([])
 })
-it('two agents, one question: a note of a program, a step of its work, or the very same once more refuses no yes', async () => {
+it('two agents, one question: a note of a program, or the very same once more refuses no yes', async () => {
   both()
   Object.assign(reader.write(docs, 'other', 'Build 12 is done.'), { program: true })
-  reader.write(docs, 'tool', 'Bash: ls')
   reader.write(docs, 'agent', 'Shall I run the cleanup?')
   await tap(); await say('yes')
   expect(devices.sends.map((s) => s.agentId).sort()).toEqual([site.id, docs.id].sort())

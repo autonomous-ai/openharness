@@ -3,7 +3,7 @@ import type { HistoryEvent } from '../../../agentClient/model.js'
 import { OC_V2_TURN_TYPES, object, ocMessageFromV2, str, type OcMessage, type OcPart } from '../../../engines/opencode/normalizer.js'
 import { utf8Bytes, type PageColumn } from '../../../lib/sqlitePage.js'
 import type { SqliteParam, SqliteRow } from '../../../lib/sqliteRead.js'
-import { saidIn, type Said } from '../history.js'
+import { isWord, saidIn, type Said } from '../history.js'
 import { ask, FIRST_MS, iso, isCount, jsonOf, leftOut, notOf, pages, parsed, type Changed, type LeftOut, type Rows, type StoreReader, type Waiting } from './storeAsk.js'
 import type { Place, StoreConversation } from './types.js'
 import { scheduledIn } from './whose.js'
@@ -112,7 +112,7 @@ export function messagesReader(one: StoreConversation, now: () => number, left: 
   let after: MessagePlace = messagePlace(one.place) ?? { tc: now() - FIRST_MS, id: '0' }
   /** By message, what was told of the ones after the place. */
   const told = new Map(Object.entries(after.d ?? {}).map(([id, marks]) => [id, new Set(marks)]))
-  const saidOf = (messages: OcMessage[]): Said[] => saidIn(eventsOf(messages), now(), false, true).said
+  const saidOf = (messages: OcMessage[]): Said[] => saidIn(eventsOf(messages), now()).said
 
   /** What the last read found after the place it ends at. */
   let marks = ''
@@ -174,12 +174,12 @@ export function messagesReader(one: StoreConversation, now: () => number, left: 
       for (const [at, { mark, said, time }] of news.entries()) {
         told.set(message.id, done.add(mark))
         if (at === news.length - 1) passes()
-        const words = said.filter(({ from }) => from !== 'tool'), scheduled = scheduledIn(said)
+        const words = said.filter(isWord), scheduled = scheduledIn(said)
         if (said.length) rows.push({ said: words, at: iso(Number(time) || message.timeCreated, now()), place: place(), ...(words.length < said.length ? { hasCalled: true } : {}), ...(scheduled.length ? { scheduled } : {}) })
       }
       passes()
     }
-    const { standing } = saidIn(eventsOf(open.filter(({ role }) => role === 'assistant').map((message) => ({ ...message, parts: message.parts.filter((part) => !isPending(part)) }))), now(), false, true)
+    const { standing } = saidIn(eventsOf(open.filter(({ role }) => role === 'assistant').map((message) => ({ ...message, parts: message.parts.filter((part) => !isPending(part)) }))), now())
     const isAfter = ({ tc, id, seq }: SqliteRow): boolean => Number(tc) > after.tc || (Number(tc) === after.tc && (after.seq === undefined ? String(id) > after.id : Number(seq) > after.seq))
     marks = marksOf(found.filter(isAfter))
     return { rows, ...(standing ? { standing } : {}), ...(again ? { again } : {}) }

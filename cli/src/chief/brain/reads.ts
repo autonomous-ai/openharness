@@ -31,7 +31,7 @@ export async function readsAs({ d, since, heard, advice }: Heard, access: LookAc
     `The question: ${d.question}`, ...d.options.map((one, i) => `${i + 1}: ${one}`), WAYS.join(', '),
   ].join('\n')
   const words = [...d.options.map((_, i) => String(i + 1)), ...WAYS]
-  const chances = await chancesOf({ system: prompt('reads'), text: redact(text), access, words, timeoutMs: READS_MS, signal }).catch(() => undefined)
+  const chances = await chancesOf({ system: prompt('reads'), text: redact(text), access, words, timeoutMs: READS_MS, signal, isToSend: true }).catch(() => undefined)
   if (!chances) return undefined
   const from = d.options.length
   return { options: chances.slice(0, from), ways: Object.fromEntries(WAYS.map((way, i) => [way, chances[from + i]!])) as Record<Way, number> }

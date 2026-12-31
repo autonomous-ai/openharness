@@ -12,7 +12,7 @@ import type { ChiefAgent } from '../types.js'
 import { content } from './heard.js'
 import type { MaybeOrder } from './orders.js'
 import type { LookAccess } from './reason.js'
-import { oddsOf } from './reason.js'
+import { oddsOf, twice } from './reason.js'
 import { prompt } from './prompts.js'
 import { questionsIn } from './speech.js'
 
@@ -29,6 +29,8 @@ export interface Overheard {
   agents?: readonly string[]
   /** They touched the device to talk, and nothing was said since. Only code knows of it. */
   isTouched?: true
+  /** Others are about: where no word comes in time there is silence, so it has longer ([WHOM_MANY_MS]). The model is not told. */
+  isMany?: true
 }
 
 const CALLED = 40
@@ -36,15 +38,17 @@ const CALLED = 40
 export const calledOf = (agents: ReadonlyArray<Pick<ChiefAgent, 'name' | 'personAt' | 'state'>>): string[] =>
   [...new Set(agents.filter(({ state }) => state !== 'gone').sort((a, b) => b.personAt.localeCompare(a.personAt)).map(({ name }) => name))].slice(0, CALLED)
 
-/** Nobody waits longer for a word: they get an answer then, or none, as code thinks. */
+/** At home nobody waits longer for a word: they get an answer then, as code thinks. */
 const WHOM_MS = 2_500
+/** With others about no word is silence, and on a computer under load 39 of 1,507 had none by then (2026-12-31). */
+const WHOM_MANY_MS = 5_000
 const PAST = 2
 
 /** Only beside what others said: told always, it made the judge a worse one where nobody else speaks (whomScore.ts, 2026-12-30). */
 const TWO_TALKS = "So two talks go on side by side: theirs, and the one with Chief. Tell by the meaning which of the two the words heard now go on with. What speaks of the same thing as Chief's last words is for Chief, however lively the room is."
 const TOUCHED = 'They touched the device a moment ago to talk with Chief, and these are the first words since.'
 /** From these odds on it is for Chief: this model says "room" a little too soon. */
-const EVEN = -0.5
+const EVEN = -1
 /** The log of the odds that it was for Chief, from [EVEN] on: over 0, it more likely was. Undefined: the model told nothing. */
 export async function toWhom(asked: Overheard, access: LookAccess, signal: AbortSignal): Promise<number | undefined> {
   // One of theirs gives no odds, and a bare "room" would have them get silence: code's own rules tell.
@@ -55,7 +59,8 @@ export async function toWhom(asked: Overheard, access: LookAccess, signal: Abort
   const others = asked.room?.length ? `\nOther people in the room said in the last minute:\n${asked.room.map((one) => `Somebody: ${one}`).join('\n')}\n${TWO_TALKS}` : ''
   const called = asked.agents?.length ? `Their agents: ${asked.agents.join(', ')}.\n` : ''
   const text = [called, lines.length ? `Before:\n${lines.join('\n')}` : '', last, asked.isTouched ? TOUCHED : '', others, `\nHeard now: "${heard}"`].filter(Boolean).join('\n')
-  return await oddsOf({ system: prompt('whom'), text: redact(text), access, of: 'chief', against: 'room', timeoutMs: WHOM_MS, signal }).then((odds) => odds - EVEN, () => undefined)
+  const odds = await twice((timeoutMs, until) => oddsOf({ system: prompt('whom'), text: redact(text), access, of: 'chief', against: 'room', timeoutMs, signal: until }), access, signal, asked.isMany ? WHOM_MANY_MS : WHOM_MS)
+  return odds === undefined ? undefined : odds - EVEN
 }
 
 /**
@@ -84,7 +89,7 @@ const ROOM_MS = 10 * 60_000
 /** And that another Chief stands in it for a working day, as desks stay where they are. */
 const DESKS_MS = 8 * 60 * 60_000
 /** And that others work there for a week, over a long weekend too: their first two sentences of a day were taken for the person's, and what they agreed on among
- *  themselves went (2026-12-30). A yes that needs the agent's name (byName.ts) and what is private (private.ts) both go by this. */
+ *  themselves went (2026-12-30). What is private (private.ts) goes by this. */
 const MANY_MS = 7 * 24 * 60 * 60_000
 /** What others said lately, as the judge is told it. */
 const TOLD_MS = 60_000, TOLD = 4
@@ -97,8 +102,6 @@ export interface Room {
   said(): string[]
   /** Somebody else has spoken since [at]. */
   saidSince(at: number): boolean
-  /** Somebody else has spoken in the last ten minutes, in a room of many. */
-  isLively(): boolean
   /** Others work here, too: heard twice within a working day, in the last seven days. One sentence may be the person's own, taken wrongly, and "Good." or "Thanks." is
    *  theirs to Chief: alone in their room nothing changes for them. */
   isOfMany(): boolean
@@ -143,7 +146,6 @@ export function openRoom(now: () => number): Room {
     wasOfMany(at) { manyBefore = Math.max(manyBefore, at); manyAt = Math.max(manyAt, at) },
     said: () => isOfMany() ? within(TOLD_MS).slice(-TOLD).map(({ words }) => words) : [],
     saidSince: (since) => said.some(({ at }) => at > since),
-    isLively: () => isOfMany() && within(ROOM_MS).length > 0,
     isOfMany,
     forget() { theirs.pop() },
     lean: () => Math.max(LEAST, Math.min(hasChief() ? 0 : QUIET, QUIET - EACH * lately().reduce((sum, { of }) => sum + of, 0))),
@@ -152,8 +154,7 @@ export function openRoom(now: () => number): Room {
   }
 }
 
-/** From this much of the judge's odds on, words where others are about are the person's to Chief. With others heard lately, at their usual loudness, it takes 55 of 81 of theirs,
- *  2 of 53 of others' and 2 of 52 of another Chief's (whomCases.ts, 2026-12-31); by the model before 39 of 79 of theirs. */
+/** From this much of the judge's odds on nobody doubts that they are for Chief: what stops a sending goes at once. */
 export const SURELY = 2
 /** And from this much on Chief may ask back what they mean. */
 export const LIKELY = 1
@@ -167,9 +168,14 @@ const PER_DB = 0.3
 /** Their voice is known by so many sentences. By fewer it says less: the first may have been a loud "Hello?". Nothing at all until then let
  *  a yes from the next table through in the first talk of whoever is new. */
 const KNOWN = 5
+/** Of 56 recordings in an office those said to Chief lay within 2.4 dB of each other, and the room's in which nobody speaks by the sound 9 and more below them. A soft "Yes."
+ *  has no speech in it either, by the sound, but is 6 below, or 8 (2026-12-31). */
+const FAR_BELOW = 9
+export const isFarBelow = (loud: number | undefined, theirs: readonly number[]): boolean => loud !== undefined && theirs.length > 0 && loud <= usualOf(theirs) - FAR_BELOW
+const usualOf = (theirs: readonly number[]): number => [...theirs].sort((a, b) => a - b)[Math.floor(theirs.length * MOSTLY)]!
 /** For Chief, or against it, by how loud it was against how loud they mostly are. Both in dB of full scale. */
 export function nearer(loud: number | undefined, theirs: readonly number[]): number {
   if (loud === undefined || !theirs.length) return 0
-  const usual = [...theirs].sort((a, b) => a - b)[Math.floor(theirs.length * MOSTLY)]!, n = Math.min(KNOWN, theirs.length)
+  const usual = usualOf(theirs), n = Math.min(KNOWN, theirs.length)
   return Math.max(-3, Math.min(3, n / (n + 1) * (KNOWN + 1) / KNOWN * PER_DB * (loud - usual + FURTHER)))
 }

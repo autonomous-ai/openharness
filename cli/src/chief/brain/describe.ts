@@ -11,8 +11,6 @@ const LAST_CHARS = 12_000
 const TOLD_CHARS = 2_500
 const TEXT_CHARS = 1_200
 const ASKED_CHARS = 160
-const CALL_CHARS = 160
-const CALLS_SHOWN = 4
 
 /** At most this many: English is 4 letters to a token, code and other languages fewer. */
 export const tokens = (text: string): number => Math.ceil(Buffer.byteLength(text) / 3)
@@ -36,11 +34,10 @@ export function withoutOrders(text: string): string {
     return at < 0 ? part : [...lines.slice(0, at), LEFT_OUT].join('\n')
   }).join('')
 }
-const WHO = { person: 'THE PERSON', agent: 'the agent', other: 'another agent or a program', tool: 'call', harness: 'Harness' } as const
+const WHO = { person: 'THE PERSON', agent: 'the agent', other: 'another agent or a program', harness: 'Harness' } as const
 
 export function shown(m: ChiefMessage, limit: number): string {
-  const head = `#${m.n} · ${stamp(m.at)} · ${WHO[m.from]}`
-  return m.from === 'tool' ? `${head}: ${flat(m.text, CALL_CHARS)}` : `${head}:\n${quoted(ends(m.from === 'person' ? m.text : withoutOrders(m.text), limit))}`
+  return `#${m.n} · ${stamp(m.at)} · ${WHO[m.from]}:\n${quoted(ends(m.from === 'person' ? m.text : withoutOrders(m.text), limit))}`
 }
 
 const STATE = {
@@ -64,11 +61,11 @@ function heardFrom(all: ChiefMessage[], judge: number | undefined, personAt: str
 }
 
 /**
- * One agent. [told]: what it was asked before [news] began, oldest first. [asked]: what the person asked it for in the last day, before that. [circle]: the call it makes again and again.
+ * One agent. [told]: what it was asked before [news] began, oldest first. [asked]: what the person asked it for in the last day, before that.
  * [waits]: the decisions already open for it. [judge]: the number of the message a look is about.
  */
-export function describe(agent: ChiefAgent, name: string, { news, told, asked = [], circle, waits = [], judge, now, included, oldestFirst }: {
-  news: ChiefMessage[]; told: ChiefMessage[]; asked?: ChiefMessage[]; circle?: { times: number; call: string }; waits?: Decision[]; judge?: number; now: number
+export function describe(agent: ChiefAgent, name: string, { news, told, asked = [], waits = [], judge, now, included, oldestFirst }: {
+  news: ChiefMessage[]; told: ChiefMessage[]; asked?: ChiefMessage[]; waits?: Decision[]; judge?: number; now: number
   included?: Set<number>; oldestFirst?: boolean
 }): string {
   const folder = agent.folder.split(/[\\/]/).filter(Boolean).at(-1) ?? 'none'
@@ -77,16 +74,13 @@ export function describe(agent: ChiefAgent, name: string, { news, told, asked = 
   const others = heardFrom([...told, ...news], judge, agent.personAt, now)
   if (others) head.push(others)
   for (const d of waits) head.push(`The person was already brought ${d.id} for it: ${d.question} If what is new settles that, ${d.id} is over.`)
-  if (circle) head.push(`It made the same call ${circle.times} times of late, as one that waits does too: ${flat(circle.call, CALL_CHARS)}`)
   if (judge !== undefined) head.push(`The message to judge is #${judge}.`)
   if (asked.length) head.push('What the person asked it for in the last day:', ...asked.map((m) => `| ${stamp(m.at)}: ${flat(m.text, ASKED_CHARS)}`))
   if (told.length) head.push('What it was asked before:', ...told.map((m, i) => shown(m, i === told.length - 1 ? TOLD_CHARS : TEXT_CHARS)))
 
-  // Its last words first, or those to judge, then what was said to it, then back from the end while there is room; of its
-  // calls only the last few.
-  const last = oldestFirst ? news.find((m) => m.from !== 'tool')
-    : news.find((m) => m.n === judge && m.from !== 'tool') ?? news.findLast((m) => (m.from === 'agent' && !m.update) || m.from === 'harness') ?? news.findLast((m) => m.from === 'agent')
-  const calls = new Set(news.filter((m) => m.from === 'tool').slice(-CALLS_SHOWN))
+  // Its last words first, or those to judge, then what was said to it, then back from the end while there is room.
+  const last = oldestFirst ? news[0]
+    : news.find((m) => m.n === judge) ?? news.findLast((m) => (m.from === 'agent' && !m.update) || m.from === 'harness') ?? news.findLast((m) => m.from === 'agent')
   const fits = new Map<ChiefMessage, string>()
   if (last) fits.set(last, shown(last, LAST_CHARS))
   let room = AGENT_TOKENS - tokens([...head, ...fits.values()].join('\n'))
@@ -94,7 +88,7 @@ export function describe(agent: ChiefAgent, name: string, { news, told, asked = 
   const rest = news.filter((m) => !isTheirs(m))
   for (const m of [...news.filter(isTheirs).reverse(), ...(oldestFirst ? rest : rest.reverse())]) {
     if (room < LEAST_TOKENS) break
-    if (m === last || (m.from === 'tool' && !calls.has(m))) continue
+    if (m === last) continue
     const part = shown(m, isTheirs(m) ? TOLD_CHARS : TEXT_CHARS)
     if (tokens(part) > room) continue
     room -= tokens(part)

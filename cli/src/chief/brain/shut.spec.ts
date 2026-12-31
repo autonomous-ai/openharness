@@ -115,9 +115,9 @@ describe('in a full office', () => {
     odds = -5
     for (const words of ['they sat there for an hour', 'the soup was too hot', 'she took the train']) { const { ends } = devices; hears(words); await devices.until(() => devices.ends > ends) }
   })
-  it('it is theirs where that is in doubt', async () => {
+  it('it is theirs where the judge has it for Chief', async () => {
     const clips = devices.clips.length
-    odds = -0.4
+    odds = 2
     sends('no no, the small one')
     await answered(clips)
     expect(last()).toEqual({ text: 'I see.' })

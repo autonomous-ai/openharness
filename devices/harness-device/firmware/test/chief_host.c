@@ -163,8 +163,8 @@ void config_save_brightness(uint8_t level) { (void)level; }
 bool config_load_muted(void) { return true; }
 bool config_save_muted(bool muted) { (void)muted; return true; }
 void config_load_voicelang(char *out, size_t cap) { if (cap) out[0] = 0; }
-bool audio_capture_start(void) { return chief_host_mic; }
-bool audio_capture_init(void) { return chief_host_mic; }
+bool audio_capture_start(void) { return chief_host_mic && chief_host_lent; }
+bool audio_capture_init(void) { return chief_host_mic && chief_host_lent; }
 int audio_capture_read(uint8_t *buf, int len) { memset(buf, 0, (size_t)len); pass(NULL); return len; }
 void audio_capture_stop(void) {}
 uint32_t audio_capture_overruns(void) { return 0; }
@@ -172,7 +172,8 @@ uint32_t audio_capture_overruns(void) { return 0; }
 // The speaker.
 void audio_beep(void) {}
 bool audio_beep_active(void) { return false; }
-bool audio_take(void) { return chief_host_lent = true; }
+bool audio_prepare(void) { return true; }
+void audio_take(void) { chief_host_lent = true; }
 void audio_let_go(void) { chief_host_lent = false; }
 bool audio_speak(const int16_t *samples, uint32_t count, bool whole)
 {
@@ -188,6 +189,7 @@ bool audio_speech_ready(void) { return chief_host_speaker; }
 bool audio_supply(unsigned *mv, unsigned *volume, bool *took_power) { (void)mv; (void)volume; (void)took_power; return false; }
 bool audio_speaking(void) { return chief_host_speaks; }
 bool audio_played(void) { return chief_host_played; }
+bool audio_unheard(void) { return false; }
 bool audio_speech_waits(void) { return false; }
 unsigned audio_speech_level(void) { return 0; }
 void audio_silence(void) {}

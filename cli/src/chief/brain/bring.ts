@@ -51,8 +51,6 @@ export interface Seen {
   brought?: string
   /** It has stood so for half an hour, and was looked at again. */
   again?: boolean
-  /** It is at work and goes in circles: nothing else gets on meanwhile. */
-  circles?: boolean
   /** The newest message the looks were shown: what was said to the agent until then is no answer. */
   upTo?: ChiefMessage
   /** The newest up to which they were shown all of it. */
@@ -198,7 +196,7 @@ export function repeats(before: string, later: string): boolean {
 
 /**
  * The decision an agent asks for again although the person answered it: it did not read the answer, or was cut off. It did
- * nothing since, for one that worked on asks about something new, also in the same words.
+ * nothing since, for one that worked on asks about something new, also in the same words: that it did tell its words in passing.
  */
 async function answeredBefore({ agent, message }: Seen, { reader, decisions, now }: Desk): Promise<Decision | undefined> {
   const at = (d: Decision) => (d.agent === agent.id ? d.message : d.also?.find((a) => a.agent === agent.id)?.message)
@@ -207,7 +205,7 @@ async function answeredBefore({ agent, message }: Seen, { reader, decisions, now
   if (!last || now() - Date.parse(last.called ?? last.t) > ANSWERED_MS) return undefined
   const since = await reader.read(agent.id, { after: at(last)! - 1, before: message + 1, limit: 100 })
   const [asked, asks] = [since.find((m) => m.n === at(last)), since.find((m) => m.n === message)]
-  return asked && asks && !since.some((m) => m.from === 'tool') && repeats(asked.text, asks.text) ? last : undefined
+  return asked && asks && !since.some((m) => m.update && m.n < message) && repeats(asked.text, asks.text) ? last : undefined
 }
 
 const lines = new WeakMap<Decisions, Promise<unknown>>()
@@ -256,7 +254,7 @@ async function openIt(seen: Seen, desk: Desk): Promise<Brought> {
           decisions.close(id, 'moved_on')
           code.push(`It takes the place of ${id}, which ${name} asked before.`)
         }
-        if (now_?.state === 'working' && !seen.circles) {
+        if (now_?.state === 'working') {
           checked.decision.facts = [...checked.decision.facts.slice(0, 7), WORKS_ON]
           code.push(`${name} works on meanwhile, and they are told so.`)
         }
@@ -315,7 +313,7 @@ const UNSHOWN = /\[(?:image|a picture|pasted|file)\b/i
 async function saidUpTo(reader: Desk['reader'], agent: string, n: number): Promise<string | undefined> {
   const all = await reader.read(agent, { before: n + 1, limit: BEFORE })
   if (all[0]?.n !== 1) return undefined
-  const said = all.filter((m) => m.from !== 'tool' && m.from !== 'harness')
+  const said = all.filter((m) => m.from !== 'harness')
   return said.some((m) => m.cut || UNSHOWN.test(m.text)) ? undefined : JSON.stringify(said.map((m) => [m.from, m.text.trim()]))
 }
 

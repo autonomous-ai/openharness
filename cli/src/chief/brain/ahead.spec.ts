@@ -4,21 +4,23 @@ import { Book } from '../shared/book.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery, type Turn } from './deliver.js'
 import type { Going } from './effect.js'
+import type { Fit, Written } from './fits.js'
 import type { LeftOver } from './needed.js'
 import { openNotes } from './notes.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 import { openTools, type ToolServer } from './tools.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, tools: ToolServer, turn: Turn
+let weighed: Written[], open: string[], fits: (written: Written) => Promise<Fit | undefined>, isOpen: () => Promise<boolean>
 let asked: string[], left: string[], lasts: (going: Going) => Promise<boolean | undefined>, needs: (over: LeftOver) => Promise<number>, readBack: string[]
 
 beforeEach(async () => {
   const book = new Book(folder()), log = (): void => {}
   reader = new FakeReader(); devices = new FakeDevices(); asked = []; left = []; readBack = []
-  lasts = async () => false; needs = async () => -9
+  lasts = async () => false; needs = async () => -9; weighed = []; open = []; fits = async () => 'so'; isOpen = async () => false
   for (const name of ['Site', 'Docs']) reader.add(name)
   decisions = await openDecisions({ book, reader, model: 'm', log })
-  delivery = openDelivery({ reader, decisions, devices, lasts: (going) => { asked.push(going.chosen); return lasts(going) }, needs: (over) => { left.push(over.left); return needs(over) } })
+  delivery = openDelivery({ reader, decisions, devices, lasts: (going) => { asked.push(going.chosen); return lasts(going) }, needs: (over) => { left.push(over.left); return needs(over) }, fits: (written) => { weighed.push(written); return fits(written) }, isOpen: ({ to }) => { open.push(to); return isOpen() } })
   tools = await openTools({ reader, decisions, notes: await openNotes({ book, log }), talk: { delivery, turn: () => turn }, log, now: () => Date.now() })
 })
 afterEach(async () => { decisions.stop(); await tools.close() })
@@ -50,6 +52,42 @@ it('asks both as the model calls the order, sends nothing by them, and asks neit
   expect(await going).toBe(true)
   expect([asked, left]).toEqual([[WHOLE], ['Nina, could you pass that cup?']])
   expect(went()).toEqual(['Site: Use euros.\n\nWhat I said aloud to Chief: "Tell Site to use euros."'])
+})
+
+it('asks as early whether it is what they want, and whether it is open whom they mean: each once, and it goes or not by that', async () => {
+  for (const [says, isWhich, goes] of [['so', false, true], ['against', false, false], ['so', true, false]] as const) {
+    fits = async () => says; isOpen = async () => isWhich; weighed = []; open = []; devices.sends.length = 0
+    const heard = `Tell Site to use ${says} ${isWhich} euros.`, its = order('Site', `Use ${says} ${isWhich} euros.`, heard), over = paused(heard, [its]), going = call(its)
+    await until(() => weighed.length === 1 && open.length === 1)
+    expect([weighed, open, went()]).toEqual([[{ past: [], said: heard, to: 'Site', message: its.message }], ['Site'], []])
+    over(true)
+    expect([await going, went().length, weighed.length, open.length]).toEqual([goes, goes ? 1 : 0, 1, 1])
+  }
+})
+
+it('what is not what they want is not held up by whom it is for', async () => {
+  fits = async () => 'against'; isOpen = () => new Promise(() => {})
+  const over = paused(HEARD, [EUROS]), going = call(EUROS)
+  await until(() => open.length === 1)
+  over(true)
+  expect([await going, went()]).toEqual([false, []])
+})
+
+it('counts for that very question alone, and is read back where nobody could say in time: they wait no longer for it', async () => {
+  // Chief said something meanwhile.
+  const over = paused(HEARD, [EUROS]), going = call(EUROS)
+  await until(() => weighed.length === 1)
+  turn.before = 'Site is done with the draft.'
+  over(true)
+  expect([await going, weighed.map(({ past }) => past.length)]).toEqual([true, [0, 1]])
+  for (const fails of [async () => undefined, async () => { throw new Error('gone') }]) {
+    weighed = []; fits = fails; devices.sends.length = 0
+    const again = paused(HEARD, [EUROS]), goes = call(EUROS)
+    await until(() => weighed.length === 1)
+    fits = async () => 'so'; readBack.length = 0
+    again(true)
+    expect([await goes, weighed.length, went().length, readBack]).toEqual([false, 1, 0, ['Use euros.']])
+  }
 })
 
 it('sends nothing where they went on, and asks anew of the same words said again', async () => {

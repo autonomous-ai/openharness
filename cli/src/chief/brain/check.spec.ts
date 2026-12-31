@@ -28,7 +28,7 @@ function world(agents: Array<ReturnType<typeof agent>>, decisions: Decision[] = 
 
 const shop = () => agent('shop', [
   ['person', 'Build the new checkout. Tell me before it goes live.'],
-  ['tool', 'Bash: npm test'],
+  ['agent', 'I run the tests.'],
   ['agent', 'The checkout is ready: 212 tests pass. The weekend sale starts Friday. Put it live tonight or after the sale?'],
 ])
 const input = (more: Partial<OpenInput> = {}): OpenInput => ({
@@ -54,12 +54,12 @@ describe('opening a decision', () => {
     expect(await why(checkOpen(input({ message: 1 }), world([shop()])))).toContain('was written to shop')
     const answered = agent('shop', [['agent', 'Live tonight?'], ['person', 'Yes'], ['agent', 'Done.']])
     expect(await why(checkOpen(input({ message: 1 }), world([answered])))).toContain('has had an answer since')
-    expect(await why(checkOpen(input(), world([agent('shop', [['person', 'a'], ['tool', 'b'], ['agent', 'c']], { state: 'stopped' })])))).toContain('closed')
+    expect(await why(checkOpen(input(), world([agent('shop', [['person', 'a'], ['agent', 'b'], ['agent', 'c']], { state: 'stopped' })])))).toContain('closed')
   })
 
   it('keeps what it is called, its own among those that wait, how it is said, and a time today that a message names', async () => {
     const of = async (more: Partial<OpenInput>, decisions: Decision[] = [], text = 'The checkout is ready: 212 tests pass. The weekend sale starts Friday. It has to go live before 17:00 or tomorrow.') => {
-      const done = await checkOpen(input({ facts: [], ...more }), world([agent('shop', [['person', 'Build it'], ['tool', 'x'], ['agent', text]])], decisions))
+      const done = await checkOpen(input({ facts: [], ...more }), world([agent('shop', [['person', 'Build it'], ['agent', 'x'], ['agent', text]])], decisions))
       if (!done.ok) throw new Error(done.why)
       const { topic, tone, due } = done.decision
       return { topic, tone, due }
@@ -83,7 +83,7 @@ describe('opening a decision', () => {
     ['We last checked it at 17:00.', '17:00'],
     ['Đã kiểm tra lúc 17:00.', '17:00'],
   ])('a time mentioned without a deadline in "%s" is no deadline', async (text, due) => {
-    const source = agent('shop', [['person', 'Build it'], ['tool', 'x'], ['agent', text]])
+    const source = agent('shop', [['person', 'Build it'], ['agent', 'x'], ['agent', text]])
     const done = await checkOpen(input({ facts: [], due, spoken: 'Put it live?' }), world([source]))
     expect(done.ok).toBe(true)
     if (done.ok) expect(done.decision.due).toBeUndefined()
@@ -202,7 +202,7 @@ describe('closing a decision', () => {
   ] as const)('retires a breach only on its own reversal: %s', async (text, ok) => {
     const did = 'I switched the gift cards on.'
     const report = decision({ options: [], question: did, spoken: did, warning: { did, against: 'Keep the gift cards off.' } })
-    const shop = agent('shop', [['person', 'Keep the gift cards off.'], ['tool', 'Check'], ['agent', did], ['agent', text]])
+    const shop = agent('shop', [['person', 'Keep the gift cards off.'], ['agent', 'I look at it.'], ['agent', did], ['agent', text]])
     const result = await checkClose({ id: report.id, agent: 'shop', message: 4 }, world([shop], [report]))
     expect(result.ok).toBe(ok)
     if (result.ok) expect(result.how).toBe('moved_on')

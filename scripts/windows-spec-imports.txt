@@ -103,6 +103,7 @@ cli/src/lib/engineRuns.ts
 cli/src/lib/engineSignIn.ts
 cli/src/lib/fileLock.ts
 cli/src/lib/folderCheck.ts
+cli/src/lib/fsBrowse.ts
 cli/src/lib/guestAccounts.ts
 cli/src/lib/guestRunner.ts
 cli/src/lib/handoffAuthority.ts

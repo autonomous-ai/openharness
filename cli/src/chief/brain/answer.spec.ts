@@ -52,6 +52,17 @@ const put = async (d: Decision): Promise<void> => { const from = devices.clips.l
 /** It ends with no question of Chief's behind it. */
 const isDone = (said: string): boolean => !/\?/.test(said)
 
+it('whether a question answers what stands before them is read at their pause, once, before code does anything', async () => {
+  await put(asks())
+  const before = asked.length
+  talk.line({ perhaps: { id: 'v9', text: 'Do you hear me?' } })
+  await devices.until(() => asked.length > before)
+  talk.line({ heard: { id: 'v9', text: 'Do you hear me?', ms: 300 } })
+  const from = devices.clips.length
+  await devices.until(() => devices.clips.length > from)
+  expect(asked.slice(before).map(({ heard }) => heard)).toEqual(['Do you hear me?'])
+})
+
 describe('a yes goes once, at the first', () => {
   /** Between each of them, and before the first, a question of theirs or none. */
   const WAYS = Array.from({ length: 6 }, (_, n) => [n + 1, [0, 1, 2, 3].map((from) => YES.slice(0, n + 1).flatMap((yes, i) => ((i + from) % 2 ? [yes] : [ASKS[(i + from) % 3]!, yes])))] as const)
@@ -230,6 +241,26 @@ describe('what else they say to it', () => {
     await say('Yes.')
     expect(went()).toEqual([expect.stringContaining('Chief said: "One key, yours, for both doors?"')])
   })
+  it.each([['Garden starts at eight, I mean nine.', '"nine" counts'], ['Tell Garden to use tabs. Actually, spaces.', '"spaces" counts'], ['Garden takes the header, I mean the footer.', '"the footer" counts'], ['Garden, use tabs. Actually, spaces.', '"spaces" counts'], ['Garden starts at nine.', undefined], ['Garden started at eight, I mean nine.', undefined], ['Garden said it starts at eight, I mean nine.', undefined], ['Garden says eight, I mean nine.', undefined], ['Garden đã bắt đầu lúc tám giờ, ý anh là chín giờ.', undefined], ['Garden does the tests on Monday, actually Tuesday.', '"Tuesday" counts']])('the model is told what counts where they change their mind: "%s"', async (words, told) => {
+    let heard = ''
+    mind = async (text) => { heard += text; return '<say>[calm] Noted.</say>' }
+    await say(words)
+    expect(heard).toContain(words)
+    if (told) expect(heard).toContain(told)
+    else expect(heard).not.toContain('counts, in place of')
+  })
+  // "Có, nhưng ghi thuế ở dòng riêng." went as the option alone, and the "but" stood only in what they had said aloud (2026-12-31).
+  it.each<[string[], string, number | Way, string]>([
+    [['Show the price with tax in the table.', 'No'], 'Yes, but put the tax on its own line.', 0, 'Kitchen: Show the price with tax in the table, but put the tax on its own line'],
+    [['Yes', 'No'], 'Yes, but put the tax on its own line.', 0, 'Kitchen: Yes, but put the tax on its own line'],
+    [['Show the price with tax in the table.', 'No'], 'Sure, only not on the phone.', 0, 'Kitchen: Show the price with tax in the table, only not on the phone'],
+    [['Hiện giá kèm thuế trong bảng.', 'Không'], 'Có, nhưng ghi thuế ở dòng riêng.', 0, 'Kitchen: Hiện giá kèm thuế trong bảng, nhưng ghi thuế ở dòng riêng'],
+    [['Show the price with tax in the table.', 'No'], 'Yes, show it.', 0, 'Kitchen: Show the price with tax in the table.'],
+  ])('a yes with a "but" carries it: %j "%s", read as %s', async (options, words, is, goes) => {
+    await put(asks('Show the price with tax in the table?', options)); table[words] = is
+    await say(words)
+    expect(went().map((one) => one.split('\n')[0])).toEqual([goes])
+  })
   it('later puts it off, and that it is over closes it and its agent hears that', async () => {
     const one = asks()
     await put(one)
@@ -301,6 +332,16 @@ describe('what else they say to it', () => {
     table['Ừ.'] = 0
     await say(next)
     expect(went()).toEqual([expect.stringMatching(/^Kitchen: Yes/)])
+  })
+  it.each([[OFF[0]!, 'Khoan đã.', 'Ừ.'], [OFF[0]!, 'Để mai đi.', 'Ừ.'], [OFF[5]!, 'Hold on.', 'Yes.'], [OFF[5]!, 'Not now, tomorrow.', 'Yes.']] as const)('a wait to what was read back sends nothing, and no yes to what Chief says to that does: %s "%s"', async ([question, words], wait, yes) => {
+    const d = asks(question, ['Yes', 'No'])
+    lasts = () => true
+    await put(d)
+    table[words] = 'over'; gone[words] = 'gone'; table[wait] = 'later'; table[yes] = 0
+    mind = async () => { await delivery.tell(talk.turn()!, { agents: [kitchen.id], message: wait, words: wait, isSure: true } as never); return '<say>[calm] Passed on.</say>' }
+    expect(await say(words)).toMatch(/\?/)
+    await say(wait); await say(yes)
+    expect([went(), decisions.get(d.id)!.how]).toEqual([[], 'later'])
   })
   it.each([0, 'over'] as const)('a yes at its head to any other question does not end it: it is asked once, read as %s', async (is) => {
     const d = asks()

@@ -102,10 +102,10 @@ describe('where others are about', () => {
 
 describe('at home', () => {
   beforeEach(touches)
-  it.each(ALL)('"%s" in %s is so at once, and nobody is asked whose it was', async (words, was, to, tongue) => {
+  it.each(ALL)('"%s" in %s is so at once, though no verdict comes', async (words, was, to, tongue) => {
     modes.set(was)
     odds = undefined
-    expect([await say(words), modes.get(), judged]).toEqual([said(to, tongue), to, []])
+    expect([await say(words), modes.get()]).toEqual([said(to, tongue), to])
   })
   it('from across the room, with no verdict, it says nothing and makes no change', async () => {
     odds = undefined

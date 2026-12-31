@@ -3,7 +3,7 @@
  * behind each question and on its row, and what a bare yes and a bare no are in each. What counts is what they have heard: a yes is to that, whatever the mode
  * or the pick is by then. One mode for the person, on every computer and Pro of theirs. Everybody and everything here is made up.
  *
- * A model of their own picks (harness/chiefTrainer.ts), never sure enough to decide alone: that has stories of its own. The world of chief.e2e.ts.
+ * A model of their own picks (harness/chiefTrainer.ts), and no agent proposes anything, so in Auto too all of it is theirs: what Chief takes has stories of its own. The world of chief.e2e.ts.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFailed, onTestFinished } from 'vitest'
 import { SAYS_SENT, StoryMind } from './harness/chiefMind.js'

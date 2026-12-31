@@ -41,7 +41,8 @@ import { CHIEF_NOTES_FILE, chiefNotes } from '../cable/chiefNotes.js'
 import { VoiceWatch } from '../cable/chiefVoice.js'
 import { chiefFolder } from '../chief/folder.js'
 import { STANDBY } from '../chief/standby.js'
-import { createChiefSend, REASONS } from '../cable/chiefSend.js'
+import { createChiefSend, knowsNothing, REASONS } from '../cable/chiefSend.js'
+import { ChiefWaits, seenWith } from '../cable/chiefWaits.js'
 import { createChiefWords } from '../cable/chiefWords.js'
 import type { ChiefAnswers } from '../cable/chiefAnswer.js'
 import { createChiefSharing } from './devicesChief.js'
@@ -173,8 +174,6 @@ import { WindowVisit } from '../cable/windowVisit.js'
 import { MachineListCache } from '../device/machineList.js'
 import { SYSTEM_BOOT_SOURCES } from '../lib/bootId.js'
 import { accountDialHosts, linkedIn, linkedMachines, type AccountMachine } from '../lib/accountDial.js'
-import { writtenLately } from '../lib/writtenLately.js'
-import { ChiefWeek } from './chiefWeek.js'
 import { MachinePeerStore } from '../lib/e2ee/machinePeers.js'
 import { readLinkedPaths } from '../lib/claudeHomes.js'
 import { readLinkedCodexHomes } from '../lib/codexHomes.js'
@@ -281,7 +280,7 @@ export interface DevicesDeps {
   /** For this service's tests: Chief's process, its voice, and the line to another computer (chief/host.ts, chief/model.ts,
    *  agentClient/daemon.ts by default). [listens] is given what is to be told whether Chief listens: nobody tells it yet, so it
    *  never does. */
-  chief?: { start(log: (line: string) => void): { stop(): void }; voice(): Promise<VoiceAccess | null>; standby?: readonly string[]; line?: ChiefLineDeps['open']
+  chief?: { start(log: (line: string) => void, alone?: boolean): { stop(): void; mode?(alone: boolean): void }; voice(): Promise<VoiceAccess | null>; standby?: readonly string[]; line?: ChiefLineDeps['open']
     listens?(turned: (isOn: boolean) => Promise<void>): void }
   /** For this service's tests: the transcriber of a dial's speech, handed to the dial's host in place of the backend's. */
   transcribe?: CableHostWiring['transcribe']
@@ -389,6 +388,8 @@ const ORCA_IDENTITY = 'identity:'
 /** A turn's start or end in an Orca terminal reads Orca's tabs again for their titles when the last read was asked at
  *  least this long ago: a bound on Orca's CLI runs for a busy fleet. */
 const ORCA_TITLES_MS = 30_000
+/** So long another computer has to say whether words of Chief's wait there. */
+const CHIEF_WAITS_MS = 10_000
 /** A new agent in an Orca terminal reads Orca's tabs once more this long after it came, in one read with the agents that
  *  come while it waits: Claude Code titles its tab only once it has the prompt, and the read its coming asked held back
  *  its first turn's, so a Pro showed an agent working its first, minutes-long turn as "Claude Code" (2026-12-07, Diego's
@@ -910,7 +911,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  the dial is counted as allowed or denied. At most RINGS_KEPT. */
   const permissionsOpen = new Map<string, string>()
   /** What each agent has open on its screen, here and on the other computers, for Chief's answer to it. */
-  const openQuestions = new OpenQuestions((agentId) => chiefHeld.closed(agentId))
+  const openQuestions = new OpenQuestions((agentId) => { chiefHeld.closed(agentId); chiefWaits.closed(agentId) })
   const permissionNoted = (agentId: string, requestId: string, permission: boolean): void => {
     permissionsOpen.delete(agentId)
     if (permission) permissionsOpen.set(agentId, requestId)
@@ -1985,7 +1986,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const keptVoice = new KeptVoice({
     folder: join(core.dataDir, CHIEF_VOICE_FOLDER), log, voice: () => voiceWatch.access(),
     voiceId: async () => (await import('../chief/model.js')).VOICE_ID,
-    texts: async () => deps.chief?.standby ?? STANDBY[chief.lang === 'vi' ? 'vi' : 'en'],
+    // Whichever they speak next is answered in: "I'm seeing to it." was made anew for 1.5 s on a Pro set to Vietnamese (2026-12-31).
+    texts: async () => deps.chief?.standby ?? (chief.lang === 'vi' ? [...STANDBY.vi, ...STANDBY.en] : [...STANDBY.en, ...STANDBY.vi]),
   })
   const chief: ChiefDesk = new ChiefDesk({
     lines: chiefLines,
@@ -1993,28 +1995,29 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // By the name of his folder, a hash.
     face: chiefFace(join(core.dataDir, CHIEF_FACE_FILE), () => { const folder = chiefFolder(core.machine.id(), core.dataDir); return folder && basename(folder) }),
     voice: async () => keptVoice.voice,
-    start: () => {
-      if (deps.chief) return deps.chief.start(log)
+    start: (alone) => {
+      if (deps.chief) return deps.chief.start(log, alone)
       const running = (async () => {
         if (deps.faults?.has('chief.process')) throw new Error('injected fault: chief.process')
-        return (await import('../chief/host.js')).startChiefProcess({ log })
+        return (await import('../chief/host.js')).startChiefProcess({ log, alone })
       })()
       running.catch((error: unknown) => log(`[chief] not started · ${errorKind(error)}`))
-      return { stop: () => { void running.then((process) => process.stop(), () => {}) } }
+      return {
+        mode: (next) => { void running.then((process) => process.mode(next), () => {}) },
+        stop: () => { void running.then((process) => process.stop(), () => {}) },
+      }
     },
     connected: () => part.call('chief', () => {
-      chiefWeek.came()
       chiefSharing.proCame()
       void voiceWatch.look()
       keptVoice.greeted()
       void keptVoice.prepare()
     }),
-    asked: () => chiefWeek.asked(),
+    asked: () => { chiefSharing.proCame(); if (!chief.hasPro) chiefSharing.proWent() },
     left: () => part.call('chief', () => {
       chiefSharing.proWent()
       // Its week counts from now: a Pro plugged in for days was here all that time.
       keptVoice.greeted()
-      chiefWeek.left()
     }),
     here: () => part.call('chief', () => chiefSharing.acted()),
     talking: (is) => part.call('chief', () => chiefSharing.talks(is)),
@@ -2028,11 +2031,16 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // What Chief remembers, on every computer of the person's.
   const chiefSharing = createChiefSharing({
     dataDir: core.dataDir, self: () => core.machine.id(), machines, linked, log,
+    listen: (isOn, alone) => part.call('chief', () => {
+      if (isOn) chief.run(alone)
+      else chief.rest()
+      holdLane()
+    }),
     ask: (machineId, payload, timeoutMs) => laneAsks(fleet)(machineId, 'notice_post', payload, timeoutMs),
     tell: (line) => chiefLines.tell(line),
     without: (body) => chief.without(body),
     forgot: (until) => {
-      part.call('chief', () => chiefHeld.forget(Date.parse(until)))
+      part.call('chief', () => { chiefHeld.forget(Date.parse(until)); chiefWaits.forget(Date.parse(until)) })
       void chiefAnswers().then((answers) => answers.forget(Date.parse(until)), () => {})
     },
     changed: () => part.call('dial', () => holdLane()),
@@ -2052,22 +2060,28 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   })
   // One no list places is asked of this computer, which knows its own stopped ones, and that there is none.
   const machineOf = (agentId: string): string => fleet?.machineOf(agentId) || core.machine.id()
+  // What the core of this computer refused after it had held it is typed as soon as it can be.
+  const chiefWaits = new ChiefWaits({
+    look: (agentId) => chiefLine.look(core.machine.id(), agentId, Date.now()),
+    again: async (send) => (await chiefAnswers()).again(send),
+    log,
+  })
+  /** Whether words wait so on that computer. One that knows nothing of it has none. */
+  const chiefWaitsAt = async (machineId: string, agentId: string): Promise<boolean | undefined> => {
+    if (machineId === core.machine.id()) return chiefWaits.has(agentId)
+    try {
+      const { waits, error } = await laneAsks(fleet)(machineId, 'notice_post', { chief: { waits: agentId } }, CHIEF_WAITS_MS)
+      return typeof waits === 'boolean' ? waits : knowsNothing(error) ? false : undefined
+    } catch (error) {
+      return knowsNothing((error as Error).message) ? false : undefined
+    }
+  }
+  const chiefSeen = seenWith((machine, agentId, since) => chiefLine.look(machine, agentId, since), chiefWaitsAt)
   // What an agent did not have yet is followed to its end, over a restart too.
   const chiefHeld = new ChiefHeld({
     file: join(core.dataDir, CHIEF_HELD_FILE), here: () => core.machine.id(),
-    look: (machine, agentId, since) => chiefLine.look(machine, agentId, since), tell: (line) => chiefLines.tell(line), log,
-    send: (words, id) => { chiefSending++; return chiefSend(words, id).finally(() => { chiefSending-- }) },
-  })
-  /** Chief rests after seven days with no Pro here, once no sending of its is under way (chiefWeek.ts). */
-  let chiefSending = 0
-  const chiefWeek = new ChiefWeek({
-    lastPro: () => statSync(join(core.dataDir, CHIEF_VOICE_FOLDER), { throwIfNoEntry: false })?.mtimeMs ?? 0,
-    hasPro: () => chief.hasPro,
-    isBusy: () => chiefSending > 0,
-    rest: () => part.call('chief', () => {
-      log('[chief] rests: no Pro here for seven days')
-      chief.rest()
-    }),
+    look: chiefSeen, tell: (line) => chiefLines.tell(line), log,
+    send: (words, id) => chiefSend(words, id),
   })
   // Words for an agent of this computer, from Chief here or on another of the person's: its code is read at the first of them.
   let answering: Promise<ChiefAnswers> | undefined
@@ -2108,15 +2122,16 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     })(),
     ended: (id, end) => chiefHeld.ended(id, end),
     // As the dial's plain words to a pane (`paneSend`), but answered once it is known what became of them.
-    pane: (agentId, text, rests) => {
+    pane: (agentId, text, rests, fate) => {
       const own = paneAgent(core.agents, agentId)
       // By its screen: the core's `activity` answers this process nothing (services/processCoreApi.ts), and one at rest was called busy.
-      return own && paneDelivery.deliver(agentId, text, () => chiefLine.look(core.machine.id(), agentId, Date.now()), rests).then((became) => {
+      return own && paneDelivery.deliver(agentId, text, () => chiefSeen(core.machine.id(), agentId, Date.now()), rests, fate).then((became) => {
         if (became.end === 'reached') part.call('notices', () => notices.prompted({ agentId, keys: noticeKeys(own) }, 'dial'))
         return became
       })
     },
     elsewhere: (agentId, text) => chiefLine.say(agentId, text),
+    waits: chiefWaits,
   })
   const chiefSend = createChiefSend({
     here: () => core.machine.id(),
@@ -3472,8 +3487,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     needsChanged()
     part.call('chief', () => {
       chiefSharing.resume()
-      // Harness started again with the Pro unplugged: what the agents ask in the night is known in the morning.
-      if (writtenLately(join(core.dataDir, CHIEF_VOICE_FOLDER))) { chief.run(); chiefWeek.started() }
     })
   })
   /** This computer's machine id, which another computer checks against its sealed session's. */
@@ -5822,8 +5835,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         part.call('chief', () => { now = chief.volume(level) })
         return now
       },
-      send: (words) => { chiefSending++; return chiefSend(words).finally(() => { chiefSending-- }) },
+      send: (words) => chiefSend(words),
       wrote: (to) => chiefSharing.wrote(to),
+      wordsWritten: () => chiefSharing.wordsWritten(),
       model: (out) => chief.isOut('model', out),
       take: (id, forThem) => chiefSharing.take(id, forThem),
       past: (machine, ask) => chiefSharing.past(machine, ask),
@@ -6619,9 +6633,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       // Its process ends with the devices, which it cannot do anything without.
       part.call('chief', () => {
         chiefSharing.stop()
-        chiefWeek.close()
         chief.stop()
         chiefHeld.stop()
+        chiefWaits.stop()
         chiefLine.stop()
         voiceWatch.stop()
       })
@@ -6721,7 +6735,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       answered: (_from, answer) => 'pick' in answer || ROW_CARD_ID.test(answer.id)
         ? answerRow(rowPresses, replySends, answer) : answerNotice(notices, replySends, answer),
       chief: async (from, payload) => {
-        const { ready, send, became } = (payload ?? {}) as { ready?: unknown; send?: unknown; became?: unknown }
+        const { ready, send, became, waits } = (payload ?? {}) as { ready?: unknown; send?: unknown; became?: unknown; waits?: unknown }
+        if (typeof waits === 'string') return { waits: chiefWaits.has(waits) }
         return ready !== undefined || send !== undefined || became !== undefined ? (await chiefAnswers()).heard({ ready, send, became }) : chiefSharing.heard(from, payload)
       },
       viewed: refresh,

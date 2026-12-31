@@ -9,8 +9,8 @@ Writes main/pod/engine_logos.{c,h}: per engine and size an RGB565 array in nativ
 ht_pro_image wants) and an alpha8 array. `light` per engine: the alpha-weighted mean luminance of its art is
 above LIGHT_LUMA, so the logo would vanish on white glass and sits on the dark chip / cover instead.
 
-SIZES are the only sizes drawn (keep in step with pod_pet.c / home/ph_decisions.c / home/ph_overview.c / home/ph_toast.c; test_pod_assets.c checks):
-  34   a card of DECISIONS, before its agent's name (home/ph_decisions.c), with rounded corners; Claude's is its mark without the square
+SIZES are the only sizes drawn (keep in step with pod_pet.c / home/ph_overview.c / home/ph_toast.c; test_pod_assets.c checks):
+  34   the round dial's DECISIONS, before the agent's name, with rounded corners; Claude's is its mark without the square. Only in a build whose POD_LOGO_MAX is 34
   44   Pets: the notice toast and the Home card's notices rows (home/ph_toast.c, ph_overview.c), and the faded fallback of a card's logo
   72   every pet-less cover (omitted for engines with a pet: parsed from ht_pets in main/pod/pets.c), centred and never scaled further
 """
@@ -33,6 +33,10 @@ CARD_ART = {"claude": repo / "desktop" / "assets" / "model-icons" / "claude.png"
 PETS = re.findall(r'\{"(\w+)",\d+,\d+,', re.search(r"ht_pets\[\] = \{.*", (dest / "pets.c").read_text()).group(0))
 assert PETS, "no pets found in pets.c"
 PETS.append("codex")   # its pet is pod_codex_pet (pets_codex.c)
+
+
+def built(s: int) -> str:
+    return f"#if POD_LOGO_MAX {'==' if s == CARD else '>='} {s}"
 
 
 def square(im: Image.Image) -> Image.Image:
@@ -81,7 +85,7 @@ def main() -> None:
             r = art.resize((s, s), Image.LANCZOS)
             if s == CARD:
                 rounded(r)
-            c.append(f"#if POD_LOGO_MAX >= {s}")
+            c.append(built(s))
             c.append(f"static const uint16_t l_{e}_{s}_px[{s * s}] = {{{','.join(map(str, rgb565(r)))}}};")
             c.append(f"static const uint8_t l_{e}_{s}_a[{s * s}] = {{{','.join(map(str, r.getchannel('A').tobytes()))}}};")
             c.append("#endif")
@@ -89,7 +93,7 @@ def main() -> None:
         c.append(f"static const pod_logo_t l_{e}[POD_LOGO_NSIZES] = {{")   # a size without a logo is all zero
         for s in SIZES:
             if not (s == COVER and e in PETS):
-                c += [f"#if POD_LOGO_MAX >= {s}", f"    {{{s}, l_{e}_{s}_px, l_{e}_{s}_a}},", "#endif"]
+                c += [built(s), f"    {{{s}, l_{e}_{s}_px, l_{e}_{s}_a}},", "#endif"]
         c.append("};")
         table.append(f'    {{"{e}", {"true" if e in light else "false"}, l_{e}}},')
     c += ['', f'const uint16_t pod_logo_sizes[POD_LOGO_NSIZES] = {{{", ".join(map(str, SIZES))}}};', '',

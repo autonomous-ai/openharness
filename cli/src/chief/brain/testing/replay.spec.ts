@@ -53,7 +53,7 @@ describe('kept events', () => {
 
   it('end a turn where someone spoke next, or nothing came for a while', () => {
     const at = (minutes: number) => new Date(minutes * 60_000).toISOString()
-    const said = [{ n: 1, at: at(0), from: 'agent', text: 'a' }, { n: 2, at: at(1), from: 'tool', text: 'b' }, { n: 3, at: at(2), from: 'agent', text: 'c' }, { n: 4, at: at(30), from: 'agent', text: 'd' }, { n: 5, at: at(31), from: 'person', text: 'e' }] as Parameters<typeof endsTurn>[0]
+    const said = [{ n: 1, at: at(0), from: 'agent', text: 'a' }, { n: 2, at: at(1), from: 'agent', text: 'b' }, { n: 3, at: at(2), from: 'agent', text: 'c' }, { n: 4, at: at(30), from: 'agent', text: 'd' }, { n: 5, at: at(31), from: 'person', text: 'e' }] as Parameters<typeof endsTurn>[0]
     expect(said.map((_, i) => endsTurn(said, i))).toEqual([false, false, true, true, false])
   })
 })

@@ -75,6 +75,8 @@ export class FakeReader implements Reader {
   readonly said = new Map<string, ChiefMessage[]>()
   readsOutside = false
   away: string[] = []
+  /** Those of a Harness from before computers told each other what their agents say. */
+  old: string[] = []
   private readonly followers = new Set<(change: ChiefChange) => void>()
 
   constructor(private readonly now: () => number = Date.now) {}
@@ -114,7 +116,6 @@ export class FakeReader implements Reader {
   followPresence(told: Parameters<Reader['followPresence']>[0]): () => void { this.watchers.add(told); return () => { this.watchers.delete(told) } }
   goes(is: ReturnType<Reader['presence']>): void { this.is = is; for (const told of this.watchers) told(is) }
   line(): void {}
-  waitsOn(): void {}
   used: ChiefAccount[] = []
   accounts(): ChiefAccount[] { return this.used }
   agents(): ChiefAgent[] { return [...this.list.values()] }
@@ -133,8 +134,8 @@ export class FakeReader implements Reader {
     this.followers.add(changed)
     return () => { this.followers.delete(changed) }
   }
-  machines(): Array<{ id: string; name: string; reachable: boolean }> {
-    return [...new Set(this.agents().map((agent) => agent.machineName))].map((name) => ({ id: name, name, reachable: !this.away.includes(name) }))
+  machines(): ReturnType<Reader['machines']> {
+    return [...new Set([...this.agents().map((agent) => agent.machineName), ...this.old])].map((name) => ({ id: name, name, reachable: !this.away.includes(name) && !this.old.includes(name), ...(this.old.includes(name) && { isOld: true as const }) }))
   }
   async close(): Promise<void> { this.followers.clear() }
 }

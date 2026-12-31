@@ -30,7 +30,6 @@
 
 // ---- sound ---------------------------------------------------------------------------------------------------
 #define AUDIO_LENT 1          // the speaker and the microphone are today's driver's (chief_codecs.h)
-#define SPEECH_MOST 45        // 7.5 dB under the Pro's loudest: this dial cannot see its port weaken (chief_sound.c)
 
 // ---- names ---------------------------------------------------------------------------------------------------
 // The two firmwares grew from one, and these are in both. The Chief copy's have a prefix. test_chief_names.py holds the list to what is so.

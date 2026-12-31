@@ -13,7 +13,7 @@ const at = (s: number): string => new Date(NOW + s * 1000).toISOString()
 /** The whole file as the history reader has it, without a line for a command. */
 function whole(engine: string, lines: string[], session = 's'): { said: Said[]; standing?: unknown } {
   const own = lines.filter((line) => (engine === 'muse' ? museOwnStream(line, session) : engine === 'copilot' ? copilotOwnLine(line) : engine !== 'claude' || (JSON.parse(line) as { isSidechain?: boolean } | null)?.isSidechain !== true))
-  const { said, standing } = saidIn(historyOf(engine)!(own) as HistoryEvent[], NOW, engine === 'claude', true)
+  const { said, standing } = saidIn(historyOf(engine)!(own) as HistoryEvent[], NOW, engine === 'claude')
   return { said: said.filter(({ from }) => from !== 'tool'), standing }
 }
 function read(engine: string, lines: string[], session = 's'): { said: Said[]; standing?: unknown; reader: Lines } {
@@ -241,4 +241,12 @@ describe('the lines kept for the calls still open', () => {
     reader.read(open(9, OPEN_BYTES), 9)
     expect(reader.since).toBeUndefined()
   })
+})
+
+it('reads a cloud agent\'s words as its service writes them, with their time', () => {
+  const lines = new Lines('cloud', () => NOW, 'cloud_a'), line = (from: string, text: unknown): string => JSON.stringify({ id: 'm1', from, text, at: '2026-12-30T09:00:00.000Z' })
+  expect(lines.read(line('person', 'Paint the shed.'), 0)).toMatchObject([{ from: 'person', text: 'Paint the shed.' }])
+  expect(lines.read(line('agent', 'It is blue now.'), 90)).toMatchObject([{ from: 'agent', text: 'It is blue now.' }])
+  expect([lines.read(line('agent', 7), 180), lines.read('null', 270), lines.read('{"from":', 280)]).toEqual([[], [], []])
+  expect(timeOf('cloud', line('agent', 'It is blue now.'))).toBe(Date.parse('2026-12-30T09:00:00.000Z'))
 })

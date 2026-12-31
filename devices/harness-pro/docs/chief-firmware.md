@@ -60,6 +60,9 @@ stories in `cli/e2e` run in real time and slow down with the Mac. Two `golden.sh
    the firmware resets at once; an image in its first minute is taken back and offered again, three times an hour at most. **Main's driver most
    likely has the cure** (`usj_fifo.h`, #5191): the old one read the block's data register before every byte it *sent*, too. At full load on one Pro it
    died after 1.1 s, at the same instruction as our resets (`0x480075a0`); the new one lost no byte in 5 minutes. With Chief it has not run yet.
+   The read before each byte sent also explains lost frames: it can take a byte out of a packet that waits, and the frame fails its CRC. A Pro on
+   0.1.6452 (the old driver) had 24 to 31 `link_corrupt` and 26 to 34 `seq_gaps` in 20 minutes, and each was asked for anew. `ring_drop` 0 beside
+   that says the bytes went below the driver, so neither a slow reader nor a full buffer lost them; a bad cable would have to be ruled out by another one.
    *See it:* count `usj.reset`, and `seq_gaps` in the `alive` line; `scripts/usj_flood.py` provokes it on a board. The computer waits 300 ms before an
    image's first bytes (`FW_DRAWS_MS`, `cli/src/cable/cableSession.ts`): keep that.
 3. **Mended at the computer: they said something, the light thought for up to a minute, and nothing came.** One frame from the Pro was lost, the

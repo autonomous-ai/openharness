@@ -7,12 +7,11 @@
 import { errorKind } from '../../../lib/log.js'
 import { engineName } from '../../../messages/model.js'
 import { openOutsideFile, type OutsideRow } from '../../shared/outsideFile.js'
-import { rowIn, type AgentRow } from '../../shared/words.js'
+import { LEAVE, rowIn, WAITS, type AgentRow } from '../../shared/words.js'
 import type { Log } from '../../types.js'
-import { LEAVE } from '../computer.js'
 import type { HarnessAgents } from './harness.js'
 import type { Conversation, Outsider, Own, Source, Stands } from './own.js'
-import { STATES_PACE, waitFor, WAITS, type States, type StatesNews } from './states.js'
+import { STATES_PACE, waitFor, type States, type StatesNews } from './states.js'
 
 /** Those whose hooks tell of each turn on every system. Another may be at work and nobody says so: it is read at each growth. */
 const TELLS: ReadonlySet<string> = new Set(['claude', 'codex'])

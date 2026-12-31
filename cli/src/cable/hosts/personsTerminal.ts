@@ -3,8 +3,8 @@
  * computer, or by a multiplexer that is shown in one of those. A script can make a terminal of its own, by `expect` or in a tmux nobody
  * looks at, and type there as a person would, whatever the engine writes of it. What isn't known here is no person's.
  */
-import { homedir } from 'node:os'
 import { basename } from 'node:path'
+import { accountHome } from '../../lib/accountHome.js'
 import { argvTokens, commandOf } from '../../lib/processTable.js'
 import { processTtys } from '../../lib/sessionSearch/externals/support.js'
 import type { RunningProcess } from '../../lib/sessionSearch/externals/types.js'
@@ -111,9 +111,9 @@ export async function inPersonsTerminal(pids: readonly number[], listed: Table, 
 
   async function isTerminals(maker: RunningProcess): Promise<boolean> {
     const name = commandOf(maker)
-    if (ptyHostOf(name) || APPS_HOSTS.has(basename(name)) || isItermServer(name, homedir()) || LOGIN.test(name) || REMOTE_EDITOR.test(maker.args)) return true
+    if (ptyHostOf(name) || APPS_HOSTS.has(basename(name)) || isItermServer(name, accountHome()) || LOGIN.test(name) || REMOTE_EDITOR.test(maker.args)) return true
     if (platform !== 'darwin') return LINUX_TERMINALS.has(basename(name)) || frontAppId(basename(name)) !== FRONT_NONE
-    const bundle = bundleOf(name, appRoots(homedir()))
+    const bundle = bundleOf(name, appRoots(accountHome()))
     const id = bundle && await once(bundle, () => bundleId(bundle).catch(() => undefined))
     return !!id && (frontAppId(id) !== FRONT_NONE || bundleProduct(id) !== 'unlisted' || MAC_TERMINALS.has(id))
   }

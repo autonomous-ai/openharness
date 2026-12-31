@@ -1,11 +1,12 @@
-/** Harness's own agents of this computer, and where each one's conversation is, by the registry's file alone: nothing is asked
- *  of the daemon. An agent that a guest of this computer started is another person's, and is left out. */
+/** Harness's own agents of this computer, and where each one's conversation is, by the registry's file and the cloud service's alone:
+ *  nothing is asked of the daemon. An agent that a guest of this computer started is another person's, and is left out. */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { env } from '../../../config/env.js'
 import { hermesDbPath } from '../../../engines/hermes/contract.js'
 import { STORE_ENGINES } from '../../../engines/otherEngines.js'
 import { watchReplaced } from '../../../lib/replacedFile.js'
+import { isFileName } from '../kept.js'
 import type { Conversation, Held, Source } from './own.js'
 
 /** The registry is written at every hook of every agent: it is read again once so long at most (listen/roster.ts). */
@@ -44,8 +45,8 @@ const heldIn = ({ agentId, engine, sessionId, boundAt }: Row): Held[] => (string
 
 /** [dataDir]: the daemon's. */
 export function harnessAgents(dataDir: string): HarnessAgents {
-  const path = join(dataDir, 'registry.json')
-  let known: Row[] = []
+  const path = join(dataDir, 'registry.json'), cloud = join(dataDir, 'cloud'), cloudPath = join(cloud, 'harnesses.json')
+  let known: Row[] = [], knownClouds: Conversation[] = []
   /** The rows as they are; those of the last time while the file cannot be read, or every agent would be left. */
   const rows = (): Row[] => {
     try {
@@ -54,13 +55,23 @@ export function harnessAgents(dataDir: string): HarnessAgents {
     } catch { /* none yet, or not whole */ }
     return known
   }
+  /** The cloud agents, each with what its service writes of it (cloud/service.ts). */
+  const clouds = (): Conversation[] => {
+    try {
+      const { harnesses } = JSON.parse(readFileSync(cloudPath, 'utf8')) as { harnesses: Array<{ harness?: Row } | null> }
+      knownClouds = harnesses.map((one) => string(one?.harness?.agentId)).filter(isFileName).map((agent) => ({ agent, engine: 'cloud', session: agent, path: join(cloud, `${agent}.jsonl`) }))
+    } catch { /* none, or not whole */ }
+    return knownClouds
+  }
   return {
-    list: async () => (await Promise.all(rows().map(conversationOf))).flat(),
+    list: async () => [...(await Promise.all(rows().map(conversationOf))).flat(), ...clouds()],
     held: () => rows().flatMap(heldIn),
     follow(changed) {
-      const now = (): string => JSON.stringify(rows().map((row) => [row.agentId, row.engine, row.sessionId, row.transcriptPath, row.guest, row.hermesHome, row.openclawStateDir, row.boundAt]))
+      const now = (): string => JSON.stringify([clouds(), rows().map((row) => [row.agentId, row.engine, row.sessionId, row.transcriptPath, row.guest, row.hermesHome, row.openclawStateDir, row.boundAt])])
       let seen = now()
-      return watchReplaced(path, AGAIN_MS, () => { const is = now(); if (is !== seen) { seen = is; changed() } })
+      const look = (): void => { const is = now(); if (is !== seen) { seen = is; changed() } }
+      const stops = [path, cloudPath].map((one) => watchReplaced(one, AGAIN_MS, look))
+      return () => { for (const stop of stops) stop() }
     },
   }
 }

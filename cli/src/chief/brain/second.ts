@@ -2,16 +2,16 @@
  * What cannot be taken back (lasting.ts) goes at a second, fresh yes: to the whole of it, read back with whom it goes to. A change begins that again.
  */
 import type { Decision } from '../types.js'
-import { afterYes, content, isNo, isQuestion, isYes, isYesOrNo, plain, saysNot, saysWhen, stopsShort, type Tongue } from './heard.js'
+import { afterYes, content, isNo, isQuestion, isYes, isYesOrNo, plain, saysNot, saysWhen, stopsShort, type Tongue, isLedByAnswer } from './heard.js'
 import { lastingOf } from './lasting.js'
 import { otherThing } from './otherThing.js'
 import { namesTwoWays, startOf } from './sound.js'
-import { bareOption, INSIDE, MOST_LETTERS, ORDERS, sentences, SAID, sendingSaid, startsDoing, partOf } from './speech.js'
+import { bareOption, INSIDE, MOST_LETTERS, MOST_WHOLE, ORDERS, sayable, sentences, SAID, sendingSaid, startsDoing, partOf } from './speech.js'
 
 /** What waits for that yes. [key]: just this, to just these. */
 export interface Second { key: string; agents: string[]; /** In their words, or Chief's own order. */ words: string; decision?: string; option?: number; /** Whom they gave an idea to. */ to?: string; /** Those of [agents] that say themselves that they cannot see what the yes is to. [isAll]: nothing else has to be said of it. */ blind?: { who: string[]; isAll: boolean }; }
 /** What was read back to them, with whom it goes to. [at]: when they had heard the question it answers. */
-export interface ReadBack { key: string; agents: string[]; at?: number; /** What comes of it, said behind the question (comes.ts): what they answer is the question. */ comes?: string }
+export interface ReadBack { key: string; agents: string[]; at?: number; /** What comes of it, said behind the question (comes.ts): what they answer is the question. */ comes?: string; /** Of more whom it was read back for some have it, and these wait still. Chief asked nothing with that. */ isRest?: true }
 export interface Whole { d?: Pick<Decision, 'question' | 'spoken' | 'options' | 'yes'>; option?: number; heard: string }
 
 const LEADS = /^(?:(?:so|and|then|now|please|vậy|thế),? )*(?:(?:shall|should|may|can|do|must) (?:i|we)|(?:do you )?want me to|(?:do|would) you (?:want|like) (?:me |us )?to|is it (?:ok|okay|all right|alright|fine) (?:if (?:i|we)|to)|(?:em|mình|tôi)(?: (?:có|nên|sẽ|muốn))*)(?= )\s*/iu
@@ -123,9 +123,11 @@ export function saysWhole(heard: string, before: string, who: string): boolean {
 }
 /** [was], and with it what they said beside their yes, as one. */
 export const withLimit = (was: string, limit: string): string => `${was.replace(/[.!…]+$/u, '')}${/^(?:and|và) /iu.test(limit) ? ' ' : ', '}${limit}`
+/** [words] without the yes or the no before them. In "no more steps" and "không thêm nữa" that is no answer: without it they say the contrary. */
+export const behindAnswer = (words: string): string => (isLedByAnswer(words) ? afterYes(words) : words)
 /** What they say beside their yes. */
 function beside(heard: string, known: string): string {
-  const all = heard.trim().replace(/[.!?…]+$/, ''), rest = isYesOrNo(all) ? '' : inside(afterYes(all).replace(/^[\s,.;–-]+/u, ''))
+  const all = heard.trim().replace(/[.!?…]+$/, ''), rest = isYesOrNo(all) ? '' : inside(behindAnswer(all).replace(/^[\s,.;–-]+/u, ''))
   return rest && !hasAll(known, rest) ? rest : ''
 }
 /** [more] without what says again what is read back anyway, "run it again" and "mua đi", or says nothing: "by it". Word for word: "from May" and "now" are
@@ -142,6 +144,8 @@ function unsaidIn(more: string, known: string[]): string {
 const OF_ALL = /^\S+ (?:(?:it|them|this|that)(?: all)?|all of (?:it|them)|hết|sạch) \S/iu
 const JOINS = /^(?:and|but|then|so|và|nhưng|rồi) /iu
 const IT = /(?<=^| )(?:it|them|they|these|that|this|nó|chúng|họ|cái đó|cái này)(?=[ ,]|$)/iu
+/** Whether they hear all of it, and no first part alone. */
+export const isHeardWhole = (text: string): boolean => text.length <= MOST_WHOLE && sayable(text, MOST_WHOLE) === sayable(text)
 export const namesSaid = (names: string[], tongue: Tongue): string => (names.length > 1 ? `${names.slice(0, -1).join(', ')} ${tongue === 'vi' ? 'và' : 'and'} ${names.at(-1)}` : names[0]!)
 /** A complete instruction with a boundary of its own replaces the proposed action. */
 function instruction(heard: string): string | undefined {

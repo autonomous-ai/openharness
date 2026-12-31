@@ -1434,7 +1434,7 @@ describe('Chief at the devices', () => {
     const { port, requests } = start({ core, listen: listener.listen, faults: over.faults, peers: { get: (machineId) => ({ machineId, pub: 'pub', label: machineId, linkedAt: 1 }) }, ...(!over.faults && { chief: { start: began, voice: over.voice ?? (async () => null), standby: 'standby' in over ? over.standby : [], ...(over.line && { line: over.line }) } }) })
     const [{ handlers }] = listener.given
     const desk = seen.host.chief!, frames: Array<Record<string, unknown>> = [], lines: unknown[] = []
-    const pro = desk.connect({ mac: 'pro-1', focus: () => {}, send: async (frame) => { frames.push(frame); return true }, sound: async () => {}, talking: () => undefined, words: () => undefined, speaks: () => false, isNear: () => true, loud: () => undefined, asleep: false, listens: () => {}, over: () => {}, lang: () => over.lang ?? 'en', log: () => {} })
+    const pro = desk.connect({ mac: 'pro-1', focus: () => {}, send: async (frame) => { frames.push(frame); return true }, sound: async () => {}, talking: () => undefined, words: () => undefined, speaks: () => false, isNear: () => true, loud: () => undefined, hasSpeech: () => true, asleep: false, listens: () => {}, over: () => {}, lang: () => over.lang ?? 'en', log: () => {} })
     const ended = new AbortController()
     const open = () => {
       let run = (): void => {}
@@ -1478,6 +1478,17 @@ describe('Chief at the devices', () => {
     expect(stopped).toHaveBeenCalledOnce()
   })
 
+  it('starts Listen alone from the account clock with no Pro on this computer', async () => {
+    const began = vi.fn(() => ({ stop: vi.fn() }))
+    let first = (): void => {}
+    start({ listen: fakeListener().listen, onFirstView: (run) => { first = run }, chief: { start: began, voice: async () => null, line: daemon(), standby: [] } })
+    const folder = chiefFolder('machine-1', dataDir)!
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(join(folder, 'pro.json'), JSON.stringify({ laptop: new Date().toISOString() }))
+    first()
+    await eventually(() => expect(began).toHaveBeenCalledWith(expect.any(Function), true))
+  })
+
   // Harness started again in the evening with the Pro unplugged: nobody read the agents in the night.
   it.each([['within seven days', 6, 1], ['longer ago', 8, 0], ['never', undefined, 0]] as const)('its process runs with no Pro there where one greeted %s', async (_when, days, starts) => {
     const kept = join(dataDir, 'chief-voice'), began = vi.fn(() => ({ stop: vi.fn() }))
@@ -1490,9 +1501,10 @@ describe('Chief at the devices', () => {
     start({ listen: fakeListener().listen, onFirstView: (run) => { first = run }, chief: { start: began, voice: async () => null, line: daemon(), standby: [] } })
     expect(began).not.toHaveBeenCalled()
     first()
+    if (starts) await eventually(() => expect(began).toHaveBeenCalledOnce())
     expect(began).toHaveBeenCalledTimes(starts)
     // A Pro starts no second one, and says that it is here.
-    seen.host.chief!.connect({ mac: 'pro-1', focus: () => {}, send: async () => true, sound: async () => {}, talking: () => undefined, words: () => undefined, speaks: () => false, isNear: () => true, loud: () => undefined, asleep: false, listens: () => {}, over: () => {}, lang: () => 'en', log: () => {} })
+    seen.host.chief!.connect({ mac: 'pro-1', focus: () => {}, send: async () => true, sound: async () => {}, talking: () => undefined, words: () => undefined, speaks: () => false, isNear: () => true, loud: () => undefined, hasSpeech: () => true, asleep: false, listens: () => {}, over: () => {}, lang: () => 'en', log: () => {} })
     expect(began).toHaveBeenCalledOnce()
     await eventually(() => expect(Date.now() - statSync(kept).mtimeMs).toBeLessThan(60_000))
   })
@@ -1586,6 +1598,35 @@ describe('Chief at the devices', () => {
     await vi.advanceTimersByTimeAsync(5_000)
     expect(lines.at(-1)).toEqual({ sent: { id: answer.id, agentId: 'a1', ok: true } })
     await port.stop()
+  })
+
+  it('words that the core refuses behind a draft are typed once that is gone, and are not called lost meanwhile, here or by another computer', async () => {
+    vi.useFakeTimers()
+    const screen = { activity: 'draft' }
+    const { became, core, lines, open, requests, tell } = begin({ line: daemon([], { agent_close: screen }) }), sents = () => lines.filter((line) => 'sent' in (line as object))
+    vi.mocked(core.account.machines).mockResolvedValue({ status: 200, body: { success: true, data: { machines: ['machine-1', 'm2'].map((machineId) => ({ machineId, computerId: machineId, name: machineId, status: 'running' })) } } })
+    await seen.fleet!.deps.machines.refresh()
+    const from: Asker = { local: false, owner: true, accountOwner: true, connection: 'remote', machine: { machineId: 'm2', label: null } }
+    const waits = () => requests.notice_post({ chief: { waits: 'a1' } }, from, never)
+    open()
+    const sent = tell('chiefSend', { agentId: 'a1', text: 'Open it.' })
+    await vi.advanceTimersByTimeAsync(0)
+    became('queued')
+    await vi.advanceTimersByTimeAsync(6_000)
+    expect(await sent).toMatchObject({ ok: true, held: true })
+    expect(await waits()).toEqual({ waits: false })
+    await vi.advanceTimersByTimeAsync(174_000)
+    became('rejected', 'draft_open')
+    expect(await waits()).toEqual({ waits: true })
+    await vi.advanceTimersByTimeAsync(4 * 60_000)
+    expect(core.turns.deliver).toHaveBeenCalledOnce()
+    screen.activity = 'idle'
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(vi.mocked(core.turns.deliver).mock.calls.map(([, text]) => text)).toEqual(['Open it.', 'Open it.'])
+    became('delivered')
+    became('started')
+    await vi.advanceTimersByTimeAsync(0)
+    expect([await waits(), sents()]).toEqual([{ waits: false }, []])
   })
 
   // Only where its conversation was read back to before they were sent is it known that they never came, and may the brain send them again (talk/lost.ts).
@@ -1730,10 +1771,10 @@ describe('Chief at the devices', () => {
     expect(await taken).toBe(NOT_NOW)
   })
 
-  it.each(['en', 'vi'] as const)('makes every sentence of Chief\'s own list, in the language of the Pro: %s', async (lang) => {
+  it.each(['en', 'vi'] as const)('makes every sentence of Chief\'s own list, those in the language of the Pro first, as they may speak the other: %s', async (lang) => {
     const asked: string[] = []
     begin({ lang, standby: undefined, voice: async () => ({ async *speak(text) { asked.push(text); yield Buffer.alloc(320) } }) })
-    const all = STANDBY[lang]
+    const all = [...STANDBY[lang], ...STANDBY[lang === 'vi' ? 'en' : 'vi']]
     await eventually(() => expect(logs).toContain(`[chief] kept sentences · ${all.length} of ${all.length}`))
     // The one for a voice that is away first.
     expect([asked, asked[0]]).toEqual([all, OUT[lang]])
@@ -1753,10 +1794,10 @@ describe('Chief at the devices', () => {
 
   it('is started from its own files, and asks this computer the way every tool of it does', async () => {
     const stop = vi.fn()
-    vi.mocked(startChiefProcess).mockResolvedValue({ stop } as never)
+    vi.mocked(startChiefProcess).mockReturnValue({ stop, mode: vi.fn() })
     vi.mocked(openDaemon).mockRejectedValue(new Error('no way there'))
     const { port, tell } = begin({ faults: [] })
-    await eventually(() => expect(startChiefProcess).toHaveBeenCalledWith({ log: expect.any(Function) }))
+    await eventually(() => expect(startChiefProcess).toHaveBeenCalledWith({ log: expect.any(Function), alone: false }))
     expect(await tell('chiefSend', { agentId: 'a9', text: 'Hello?' })).toMatchObject({ ok: false })
     expect(openDaemon).toHaveBeenCalledWith(expect.objectContaining({ dataDir }), 'machine-1', undefined, undefined)
     await port.stop()

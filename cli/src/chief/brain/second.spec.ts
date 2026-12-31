@@ -71,6 +71,27 @@ describe('what is read back is one sentence', () => {
     ['Giỏ hàng xong rồi. Đặt là trừ tiền ngay. Đặt nhé?', 'Đặt đơn, tức là trừ tiền trong thẻ.', 'ừ đặt đi em', 'Bảo Docs đặt đơn, tức là trừ tiền trong thẻ, đúng không?'],
     ['Máy gần đầy. Tôi muốn xóa các ảnh cũ, xóa rồi là không lấy lại được. Xóa nhé?', 'Xóa các ảnh cũ.', 'Ừ.', 'Bảo Docs xóa các ảnh cũ, đúng không?'],
   ])('in the option\'s own words, where they say all of it: "%s", "%s", "%s"', (question, option, heard, whole) => { expect(back(question, option, heard)).toBe(whole) })
+  // "Không thêm nữa" was read back as "thêm nữa": the "không" was taken for a no before it, and the yes to that was to its contrary (2026-12-31).
+  it.each([
+    ['Tối muốn thêm một bước xem lại. Thêm nhé?', 'Không thêm bước xem lại.', 'Không thêm nữa, nhiều bước quá rồi.', /không thêm nữa, nhiều bước quá rồi/],
+    ['Đổi màu nút nhé?', 'Không đổi màu nút.', 'Không đổi gì hết, để vậy đẹp hơn.', /không đổi gì hết/],
+    ['Add one more step?', 'Leave the steps as they are.', 'No more steps, it is long enough.', /no more steps, it is long enough/],
+    ['Send the cards today?', 'Wait with the cards.', 'No cards until Monday.', /no cards until Monday/],
+    ['Shall I add a banner?', 'Do not add a banner.', 'No banner, we have three.', /no banner, we have three/],
+  ])('a no that belongs to the words behind it stays with them: "%s", "%s", "%s"', (question, option, heard, whole) => { expect(back(question, option, heard)).toMatch(whole) })
+  it.each([['Docs muốn thêm bước xem lại trước khi khách đặt hàng. Thêm nhé?', 'Không thêm bước xem lại.', 'Không thêm nữa, nhiều bước quá rồi.'], ['Add one more step for the guests?', 'Leave the steps as they are.', 'No more steps, it is long enough.']])('and goes with it, at the first yes to that: "%s"', async (question, no, heard) => {
+    await talk.close()
+    const isVi = /Thêm/.test(question), its = openDelivery({ reader, decisions, devices, lasts: async () => true })
+    talk = openTalk({ book: new Book(folder()), reader, decisions, notes: await openNotes({ book: new Book(folder()), log: () => {} }), delivery: its, devices, session: { ask: obeys(() => talk, its, () => reader.agents(), async () => { if (talk.turn()!.heard === heard) talk.turn()!.onSecond?.({ key: `${d.id}|${no}`, agents: [d.agent], words: heard, decision: d.id, option: 1 }); return { text: '<say>Okay.</say>', tokens: 1 } }), close: async () => {} }, log: () => {},
+      reads: async (one) => (one.heard === heard ? { options: [0, 0], ways: { own: 0, later: 0, over: 0, else: 1 } } : undefined) })
+    talk.line({ pro: true, quiet: false }); talk.line({ locked: false })
+    const d = await ask(question, { kind: 'design', options: [isVi ? 'Thêm bước xem lại trước khi khách đặt hàng.' : 'Add one more step.', no] })
+    const turned = isVi ? /(?<!không )thêm nữa/iu : /(?<!no )more steps/iu
+    expect(await say(heard)).not.toMatch(turned)
+    await say(isVi ? 'Ừ.' : 'Yes.')
+    expect(sent()).toHaveLength(1)
+    expect(sent()[0]).not.toMatch(turned)
+  })
   it('with the agent\'s own sentence behind the name, where the option says no more than a yes', () => {
     expect(back('Step two is done. Step three wipes the old list and makes a new one. Go on?', 'Yes', 'Yes, go on.')).toBe('Docs: step three wipes the old list and makes a new one. Go on?')
     expect(back('Tôi muốn xóa các ảnh cũ, xóa rồi là không lấy lại được. Được không?', 'Có', 'Ừ.')).toBe('Docs: tôi muốn xóa các ảnh cũ, xóa rồi là không lấy lại được. Được không?')

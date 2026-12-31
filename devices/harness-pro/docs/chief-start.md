@@ -32,7 +32,7 @@ where you need it. It is the contract: a change of behavior changes it in the sa
 | Listen | `cli/src/chief/listen/` | reads every agent on every computer, takes keys out, asks no model |
 | Think | `cli/src/chief/brain/think.ts`, `look.ts`, `check.ts`, `waits.ts` | keeps the notes, on our own Qwen4. Three looks at a message, two have to agree before it is brought |
 | Talk | `cli/src/chief/brain/talk.ts`, `brief.ts`, `heard.ts`, `deliver.ts`, `door.ts` | the only one that speaks to the person. DeepSeek, with Qwen4 in its place where it is down |
-| Ideas | `cli/src/chief/brain/ideas.ts`, `initiative.ts` | thinks up something new every two hours, from the notes alone |
+| Ideas | `cli/src/chief/brain/ideas.ts`, `initiative.ts` | thinks up something new once a day, and when they ask, from the notes alone |
 | Live | `cli/src/chief/brain/line/`, `cli/src/chief/voices.ts` | a desk phone: each agent a line, each with a voice of its own, no model between them and the person ([live-talk.md](live-talk.md)) |
 | When it speaks up | `cli/src/chief/brain/opening.ts` | what is worth it, when, and when never |
 | What the model is told | `cli/src/chief/brain/prompts/` | plain text, one file each |

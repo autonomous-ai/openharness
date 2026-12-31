@@ -225,7 +225,7 @@ bool audio_capture_init(void)
 #define FADE_SAMPLES (AUDIO_SAMPLE_RATE / 100)       // 10 ms
 #define RISE_SAMPLES (AUDIO_SAMPLE_RATE * 3 / 10)    // on a weak port he comes up to his volume over 300 ms
 static atomic_uint s_speech_volume = SPEECH_MOST;
-void audio_speech_volume(unsigned percent) { atomic_store(&s_speech_volume, percent * SPEECH_MOST / 60); }   // the computer's loudest is 60
+void audio_speech_volume(unsigned percent) { atomic_store(&s_speech_volume, percent); }
 static int16_t s_tone[TONE_BLOCK_SAMPLES];
 
 // ---- what the port gives (speech_power.h) ----
@@ -540,6 +540,7 @@ static bool play_words(void)
 
 // Set from before the speaker opens until after it closes, on every path (#5474).
 static atomic_bool s_beep_active;
+static atomic_bool s_chimes;   // a chime was asked for: the task is woken for other things too
 
 bool audio_beep_active(void) { return atomic_load(&s_beep_active); }
 
@@ -619,21 +620,25 @@ static void beep_task(void *arg)
 #ifdef AUDIO_LENT
         if (!codecs_here()) continue;
 #endif
-        if (told) play_beep();
-        else supply_rests();
+        const bool chimes = atomic_exchange(&s_chimes, false);
+        if (!told) supply_rests();
+        else if (chimes || audio_speaking()) play_beep();
     }
 }
 
 #ifdef AUDIO_LENT
-bool audio_take(void)
+bool audio_prepare(void)
 {
-    atomic_store(&s_wanted, true);
     if (!s_beep_task && xTaskCreate(beep_task, "chief_sound", STACK_BEEP, NULL, 5, &s_beep_task) != pdPASS) {
         s_beep_task = NULL;
         return false;
     }
-    xTaskNotifyGive(s_beep_task);
     return true;
+}
+
+void audio_take(void)
+{
+    if (!atomic_exchange(&s_wanted, true) && s_beep_task) xTaskNotifyGive(s_beep_task);
 }
 
 void audio_let_go(void)
@@ -690,6 +695,7 @@ void audio_beep(void)
     const uint32_t now = (uint32_t)(esp_timer_get_time() / 1000);
     uint32_t was = atomic_load(&last);
     if (!s_beep_task || s_open || audio_speaking() || (was && now - was < 1000) || !atomic_compare_exchange_strong(&last, &was, now ? now : 1)) return;
+    atomic_store(&s_chimes, true);
     xTaskNotifyGive(s_beep_task);
 }
 

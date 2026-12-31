@@ -5,7 +5,8 @@ import { basename, dirname, isAbsolute, join, normalize } from 'node:path'
 import { promisify } from 'node:util'
 import { plausibleBranchName } from './agentNames.js'
 import { placeholderBranch, worktreeFolderName } from './branchNames.js'
-import { checkFolder, checkFolderAgain } from './folderCheck.js'
+import { checkFolder } from './folderCheck.js'
+import { folderFirst } from './folderFirst.js'
 import { withinRoots } from './pathContainment.js'
 import { ownProcessGroup } from './windows/noWindow.js'
 import { systemProgram } from './windows/powershell.js'
@@ -40,7 +41,19 @@ export function gitEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 }
 // core.fsmonitor names a program git runs on status/diff; a repository's own config must not choose
 // one for the daemon (same guard as projectPreview.ts).
-const gitArgs = (path: string, args: string[]) => ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-C', path, ...args]
+// Git only reads repositories by their own folder.
+const gitArgs = (path: string, args: string[]) => ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'safe.bareRepository=explicit', '-C', path, ...args]
+
+/** The settings the repository at [path] has of its own, by name in lower case, with what they include; not the person's.
+ *  Undefined where they can't be read. */
+export async function ownSettings(path: string): Promise<string[] | undefined> {
+  const said = await git(path, ['config', '--show-scope', '--name-only', '--null', '--list']).catch(() => undefined)
+  const parts = said?.split('\0')
+  return parts?.flatMap((name, i) => i % 2 && ['local', 'worktree'].includes(parts[i - 1]!) ? [name.toLowerCase()] : [])
+}
+/** A setting that chooses the way to a remote: by a program, or through a computer that could read a sign-in. Of a remote's
+ *  own, all but what a clone writes, and GitHub's gh. */
+const CHOOSES_WAY = /^(?:core\.(?:sshcommand|askpass|gitproxy)|(?:credential|http|protocol)\..*|remote\..*\.(?!(?:url|pushurl|fetch|push|tagopt|prune|mirror|promisor|partialclonefilter|gh-resolved)$)[^.]*)$/s
 
 /** `git worktree list --porcelain`, main checkout first. A bare repository has no files and a
  *  prunable entry lost its folder, so neither is somewhere to work. */
@@ -134,23 +147,25 @@ async function refreshBranches(path: string): Promise<Map<string, string[] | nul
 /**
  * Reads a repository's shape for the New Harness form. `knownRoots` widens the browsable home with
  * the workspaces agents are already running in; leaving it out still fences to the home folder, so a
- * caller can never accidentally ask this to run git anywhere on the machine.
+ * caller can never accidentally ask this to run git anywhere on the machine. [anywhere] lifts the fence: the account's
+ * owner asks, who may choose any folder. Only a repository of their own is refreshed by a way its settings choose.
  *
  * `path` is resolved before anything runs: git would follow a symlink out of the allowed folders
  * whatever the name said, so the containment is measured on the real path and git is pointed at it.
  */
-export async function readGitProject(requested: string, options: { refresh?: boolean; knownRoots?: string[] } = {}) {
+export async function readGitProject(requested: string, options: { refresh?: boolean; knownRoots?: string[]; anywhere?: boolean } = {}) {
   if (!validProjectPath(requested)) return { error: 'INVALID_PATH' }
   // A person's request, asked with a call before any other on the folder: on Windows the projects service runs in the
   // core's process, where a call on a share whose computer does not answer holds a pool thread for 43 s
   // (lib/folderCheck.ts). Git could not be asked there.
-  if (await checkFolderAgain(requested) === 'not-answering') return { error: 'GIT_UNAVAILABLE' }
+  if (await folderFirst(requested, options.anywhere === true) === 'not-answering') return { error: 'GIT_UNAVAILABLE' }
   let path: string
   // A folder that is gone reads as "not a Git project", which is what running git in it used to
   // report (exit 128) — a deleted folder is not a malformed request.
   try { path = await realpath(requested) } catch { return { isGit: false, branches: [] } }
   // Same word and same roots as projectPreview's fence, so the two read alike.
-  if (!(await withinRoots(path, [accountHome(), ...(options.knownRoots ?? [])], checkFolder))) return { error: 'FORBIDDEN' }
+  const isOutside = !(await withinRoots(path, [accountHome(), ...(options.knownRoots ?? [])], checkFolder))
+  if (isOutside && !options.anywhere) return { error: 'FORBIDDEN' }
   // A folder with no `.git` in it or above it is not a Git project, and saying so needs no git. On a
   // Mac without the Command Line Tools, `/usr/bin/git` is Apple's installer stub: it exits 1 (not
   // git's 128), so every new harness in an existing folder failed with "Could not check Git" on a
@@ -164,7 +179,8 @@ export async function readGitProject(requested: string, options: { refresh?: boo
     return !failure.killed && failure.code === 128 ? { isGit: false, branches: [] } : { error: 'GIT_UNAVAILABLE' }
   }
   try {
-    const discovered = options.refresh ? await refreshBranches(path).catch(() => null) : undefined
+    const mayAsk = options.refresh && ((options.anywhere && !isOutside) || (await ownSettings(path))?.some((key) => CHOOSES_WAY.test(key)) === false)
+    const discovered = options.refresh ? mayAsk ? await refreshBranches(path).catch(() => null) : null : undefined
     const [branch, refs, trees, originHead, marked] = await Promise.all([
       git(path, ['symbolic-ref', '--quiet', 'HEAD']).then(ref => ref.replace(/^refs\/heads\//, '')).catch(() => null),
       git(path, ['for-each-ref', '--format=%(refname)%09%(refname:short)%09%(symref)', 'refs/heads', 'refs/remotes']),

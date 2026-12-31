@@ -70,7 +70,8 @@ describe.skipIf(!REAL_CLAUDE)('The model of the talk is not ours', () => {
     const next = await ask()
     expect(next.heard).toBe(`Ours says ${next.n}.`)
     expect(next.ms, 'until the next').toBeLessThan(ELSE_MS)
-    expect(world.relay.elsewhereAsked, 'asked again within the minute').toBe(tried)
+    // One that gave no word at all is asked once more beside ours, and rests only when it is silent twice in a row.
+    expect(world.relay.elsewhereAsked, 'asked again within the minute').toBe(tried + (how === 'hangs' || how === 'is silent' ? 1 : 0))
     world.relay.elsewhere = undefined
     world.pro.hangUp()
     await aMinute()
@@ -113,7 +114,10 @@ describe.skipIf(!REAL_CLAUDE)('The model of the talk is not ours', () => {
   it('they stop it while it is waited for: nothing is said to that, and the other is not taken for gone', async () => {
     failure()
     const { pro } = world
+    // Ours, asked beside it after a second and a half, is not there either as they stop it.
     world.relay.elsewhere = 'hangs'
+    world.relay.pace = { firstMs: 3_000, lettersMs: 0 }
+    onTestFinished(() => { world.relay.pace = { firstMs: 0, lettersMs: 0 } })
     pro.touch()
     await until('it to listen', () => pro.isListening || null, 10_000, 20)
     const since = pro.heard.length
@@ -123,6 +127,7 @@ describe.skipIf(!REAL_CLAUDE)('The model of the talk is not ours', () => {
     await sleep(6_000)
     expect(pro.heard.slice(since).map(({ text }) => text), 'said to what they stopped').toEqual([])
     world.relay.elsewhere = undefined
+    world.relay.pace = { firstMs: 0, lettersMs: 0 }
     const { heard, n } = await ask()
     expect(heard).toBe(`Theirs says ${n}.`)
   }, 60_000)

@@ -5,9 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OPENCLAW_STATES } from '../../../engines/openclaw/contract.js'
-import type { AgentRow } from '../../shared/words.js'
+import { LEAVE, type AgentRow } from '../../shared/words.js'
 import { observedAgentId } from '../../../cable/hosts/observed.js'
-import { LEAVE } from '../computer.js'
 import { FakeComputer, type FakeAgent } from '../testing/fakeHarness.js'
 import { openOwn, type Added, type Own, type OwnNews, type OwnStanding, type Stands } from './own.js'
 import { openStates, type States, type StatesNews, type StatesOptions } from './states.js'
@@ -74,6 +73,8 @@ async function start(more: Partial<StatesOptions> = {}): Promise<void> {
 }
 const row = (agent: FakeAgent): AgentRow | undefined => states!.rows().find(({ id }) => id === agent.id)
 const lists = (): number => computer.asked('agents_list').length
+/** All that was asked of the daemon but the accounts, which have their own pace. */
+const asks = (): number => computer.requests.filter(({ type }) => type !== 'accounts_list').length
 /** What the agent's row says is another, and that is pushed as the daemon pushes it. */
 const stand = (agent: FakeAgent, state: string): void => { agent.row.activity = { state }; computer.push(agent, 'agent_activity', { state }) }
 const end = (agent: FakeAgent, more: Record<string, unknown> = {}): void => { Object.assign(agent.row, { activity: { state: 'idle' } }, more); computer.push(agent, 'turn_ended', { state: 'idle' }) }
@@ -93,7 +94,7 @@ describe('a row', () => {
     const key = ['sk-', 'ant-api03-', 'Zq7Lm2Xv9Rt4Bn6Wk1Pc8Yd3Hf5Gj0Sa'].join('')
     const first = computer.agent('shed'), agent = computer.agent('door', { name: `Door ${key}`, project: { cwd: '/made-up/garden/trees/oak', root: '/made-up/garden', worktree: true }, parentAgentId: first.id, startedBy: 'agent' })
     await start()
-    expect(row(first)).toEqual({ id: first.id, name: 'shed', engine: 'Claude Code', folder: 'shed', state: 'idle', at: new Date(NOW - HOUR).toISOString(), conversation: first.sessionId })
+    expect(row(first)).toEqual({ id: first.id, name: 'shed', engine: 'Claude Code', engineId: 'claude', folder: 'shed', state: 'idle', at: new Date(NOW - HOUR).toISOString(), conversation: first.sessionId })
     expect(row(agent)).toMatchObject({ folder: 'garden', startedBy: 'shed' })
     expect(JSON.stringify(states!.rows())).not.toContain(key)
     await pass(MINUTE)
@@ -1182,10 +1183,11 @@ it('at rest nothing is asked, read or told', async () => {
   for (let i = 0; i < 10; i++) computer.agent(`a${i}`)
   await start()
   await pass(10_000)
-  const before = [computer.requests.length, news.length, own.reads.length]
+  const before = [asks(), news.length, own.reads.length]
   await pass(10 * MINUTE)
-  expect([computer.requests.length, news.length, own.reads.length]).toEqual(before)
-  expect(vi.getTimerCount()).toBe(0)
+  expect([asks(), news.length, own.reads.length]).toEqual(before)
+  // The next look at the accounts, once in five minutes.
+  expect(vi.getTimerCount()).toBe(1)
   expect(logged).toEqual(['[chief] listen: this computer\'s agents are told of as they change'])
 })
 
@@ -1481,9 +1483,9 @@ describe('whose agents', () => {
     computer.held.push(agent)
     computer.push(agent, 'agent_deleted')
     await pass(2 * MINUTE)
-    const before = computer.requests.length
+    const before = asks()
     await pass(10 * MINUTE)
-    expect([row(agent)!.state, own.forgot, computer.requests.length]).toEqual(['stopped', [], before])
+    expect([row(agent)!.state, own.forgot, asks()]).toEqual(['stopped', [], before])
     computer.held = []
     registry.changed()
     await pass(500)
@@ -1695,4 +1697,39 @@ it('has an agent\'s last words written before it is told done, and no command of
     rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
     vi.useFakeTimers()
   }
+})
+
+describe('the accounts here', () => {
+  const used = (week: number): Record<string, unknown> => ({ labels: true, engines: [{ engine: 'claude', accounts: [{ label: 'Work', state: 'ready', week: { usedPercent: week }, readAt: NOW }] }] })
+  const weeks = (): number[] => states!.accounts().flatMap(({ limits }) => limits.map((one) => one.used))
+  const asked = (): number => computer.asked('accounts_list').length
+
+  it('are read as the line opens and every five minutes, and told of as they are others', async () => {
+    computer.accounts = used(40)
+    await start()
+    expect(states!.accounts()).toEqual([{ name: 'Work', engine: 'Claude Code', limits: [{ window: 'week', used: 40, at: new Date(NOW).toISOString() }] }])
+    expect(news).toEqual([{ accounts: true }])
+    await pass(5 * MINUTE)
+    expect([asked(), news.length]).toEqual([2, 1])
+    computer.accounts = used(41)
+    await pass(5 * MINUTE)
+    expect([weeks(), news.length]).toEqual([[41], 2])
+    // They could not be read: what was said last has its time.
+    computer.accounts = {}
+    await pass(5 * MINUTE)
+    expect([weeks(), news.length]).toEqual([[41], 2])
+  })
+
+  it('and once an agent stops at a limit or fails', async () => {
+    const [shed, door] = [computer.agent('shed'), computer.agent('door')]
+    await start()
+    const before = asked()
+    stand(shed, 'working')
+    end(shed, { lastTurn: 'failed' })
+    await pass(5_000)
+    expect(asked()).toBe(before + 1)
+    own.tell(door.id, { messages: [{ n: 1, at: new Date(NOW).toISOString(), from: 'harness', text: "You've hit your session limit · resets 11:30am" }] })
+    await pass(5_000)
+    expect(asked()).toBe(before + 2)
+  })
 })

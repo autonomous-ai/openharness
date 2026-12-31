@@ -97,7 +97,7 @@ function hear(samples: Int16Array, terms: string[], { apiKey, lang, url, chunkMs
       for (let at = 0; at < pcm.length; at += bytes) { live.send(pcm.subarray(at, at + bytes)); await sleep(chunkMs) }
       live.finalize()
     }
-    const live = openDeepgramLive({ apiKey, lang, sr: RATE, url }, {
+    const live = openDeepgramLive({ apiKey, lang, sr: RATE, url, terms: true }, {
       open: () => void speak(), result: () => {}, done: ({ text, unsure = [] }) => resolve({ text, unsure }),
       failed: (code, detail) => resolve({ text: '', unsure: [], failure: `${code} (${detail})` }),
     })
@@ -110,7 +110,7 @@ export async function measure(folder: string, options: Options, print: (line: st
     const own = join(folder, name)
     return readFileSync(existsSync(own) ? own : fileURLToPath(new URL(`./heardRight/${name}`, import.meta.url)), 'utf8').split('\n').map((line) => line.trim())
   }
-  const sentences = linesOf('sentences.txt'), terms = checkedTerms(linesOf('terms.txt'))
+  const sentences = linesOf('sentences.txt'), terms = checkedTerms(linesOf('terms.txt')) ?? []
   const recordings = readdirSync(folder).filter((name) => /\.wav$/i.test(name)).sort().flatMap((name) => {
     const samples = samplesOf(readFileSync(join(folder, name)))
     if (!samples) print(`${name} is no 16 kHz mono WAV of 16 bits: left out.`)

@@ -1133,7 +1133,6 @@ describe('a decision', () => {
 
   it('is explained when they do not know what it is about, and is not said again word for word', async () => {
     reader.write(site, 'person', 'Get the robot course ready for the summer school.')
-    reader.write(site, 'tool', 'Bash: open course.md')
     open(site, 'Primer first, or skip it?', { kind: 'design', spoken: 'ROS keeps theory at the back. Put a one-screen primer before the first command, or skip it?', options: ['Primer up front', 'Skip the primer'], facts: ['New students ask what a node is.'] })
     await tap()
     const said = ['ROS keeps the theory at the back. Put a one-screen primer before the first command, or skip it?', 'Site is writing the robot course for your summer school. New students get lost at the first command. Explain the basics on one screen first?']
@@ -1460,7 +1459,7 @@ describe('the questions a chief of staff is asked', () => {
     expect(await say('what needs me?')).toMatchObject({ text: beta.spoken })
     open(docs, 'Drop the video?', { topic: 'Old video' })
     expect((await say('what do you need from me')).text).toBe("Two: Site's question and the old video. Which one first?")
-    expect((await say('the video')).text).toBe('The work is ready. Drop the video?')
+    expect((await say('the video')).text).toBe('Docs asks: The work is ready. Drop the video?')
     expect(await say('yes')).toMatchObject({ text: expect.stringMatching(WENT) })
     expect(asked).toEqual([])
   })
@@ -1595,6 +1594,79 @@ it('a yes to a view of its own that is not the one it was given is asked back, a
   expect(devices.sends).toEqual([])
   expect((await say('yes')).text).toMatch(WENT)
   expect(devices.sends.map((one) => one.text)).toEqual([expect.stringMatching(/^No, leave it off\n/)])
+})
+
+describe('what is gone for good is not advised (2026-12-31)', () => {
+  const list = (more: Partial<Decision> = {}): Decision => open(site, 'Danh sách năm kia không ai dùng, không có bản sao. Xóa nhé?', { kind: 'delete', options: ['Có', 'Không'], spoken: 'Danh sách năm kia không ai dùng, không có bản sao. Xóa nhé?', facts: [], pick: 0, why: '', ...more })
+  const before = async (d: Decision): Promise<void> => { talk.line({ touch: 'next', decision: d.id }); await devices.says() }
+  it('with no copy its view is to keep it, with that as the reason, and a "do that" deletes nothing', async () => {
+    await before(list())
+    mind = () => '<say>[calm] Chief thì không xóa, vì không có bản sao nào.</say>'
+    hear('Tùy.'); await answered()
+    expect(asked.at(-1)).toContain('your own view is "Không": Không có bản sao, xóa là mất luôn.')
+    expect(asked.at(-1)).not.toContain('your own view is "Có"')
+    hear('Làm vậy đi.'); await answered()
+    expect(devices.sends.map(({ text }) => text).join()).not.toMatch(/^(?:Có|Xóa)/)
+  })
+  it('and one that has a copy is advised as it was picked', async () => {
+    const said = 'Danh sách năm kia đã có bản sao trên ổ ngoài. Xóa nhé?'
+    await before(list({ question: said, spoken: said }))
+    mind = () => '<say>[calm] Chief thì xóa.</say>'
+    hear('Tùy.'); await answered()
+    expect(asked.at(-1)).toContain('your own view is "Có"')
+  })
+})
+
+describe('one question and one agent at a time, and the words that went (round of 2026-12-31)', () => {
+  const SIGN = 'Cake counter: should the sign be blue?'
+  const sign = () => open(site, 'Should the cake counter have a blue sign?', { kind: 'design', topic: 'Cake counter', options: ['Make the sign blue', 'Keep it as it is'], spoken: SIGN, pick: 0, yes: 0, no: 1 })
+  const all = (): string => devices.clips.map(({ text }) => text).join(' ')
+  /** What the model writes, its first sentence there a moment before the rest. */
+  const writes = (first: string, rest = '') => async (_: string, { onText }: AskOptions): Promise<string> => { onText?.(`<say>${first} `, false); await settle(); return [first, rest].filter(Boolean).join(' ') }
+
+  it.each(["Read me Site's question.", 'What does Site need from me?'])('a question that they ask for is read once, in its own words, and with no advice: "%s"', async (words) => {
+    const d = sign()
+    mind = writes('Site asks whether the cake counter should have a blue sign.')
+    hear(words); await answered()
+    expect(all()).toBe(SIGN)
+    // It is before them: a yes is to it.
+    hear('Yes.'); await answered()
+    expect(devices.clips.at(-1)!.text).toMatch(wentTo('Site'))
+    expect(decisions.get(d.id)).toMatchObject({ how: 'said' })
+  })
+  it('and where the name was heard wrong they hear whose it is, once', async () => {
+    sign()
+    mind = writes('Site asks whether the cake counter should have a blue sign.')
+    hear("Read me Sidey's question."); await answered()
+    expect(all()).toBe(`Site asks: ${SIGN}`)
+  })
+
+  it('what another agent asks comes with that agent first, behind what they have just answered', async () => {
+    open(docs, 'Print the guide?', { topic: 'Guide', yes: 0, no: 1 }); sign()
+    await say('What is waiting?')
+    const from = devices.clips.length
+    hear('All of them.'); await answered()
+    hear('yes'); await answered()
+    const [first, then] = devices.clips.slice(from).map(({ text }) => text), who = first!.includes('Cake') ? ['Site', 'Docs'] : ['Docs', 'Site']
+    expect(then).toMatch(new RegExp(`(?:Sent to ${who[0]}!|with ${who[0]}(?: now)?\\.) ${who[1]} asks: .*\\?`))
+  })
+
+  it.each(['What did you just tell Site?', 'What did you Just chào share.', 'What did you just tell shy?'])('what was just sent is told in its own words, also where the name was heard wrong: "%s"', async (words) => {
+    mind = async () => { await delivery.tell(talk.turn(), { agents: ['Site'], message: 'Draft a two-word sign.', words: 'Tell Site to draft a two-word sign.' }); return '-' }
+    await say('Tell Site to draft a two-word sign.')
+    mind = () => 'Nothing new yet: the greeting only tells what is done.'
+    expect((await say(words)).text).toBe('I told Site to draft a two-word sign.')
+  })
+  it.each(['Site nhận được lời nhắn gì rồi?', 'Rõp nhận được lời nhắn gì rồi?', 'Vừa nhắn gì cho Sốt vậy?'])('and in Vietnamese: "%s"', async (words) => {
+    mind = async () => { await delivery.tell(talk.turn(), { agents: ['Site'], message: 'Viết một câu giới thiệu.', words: 'Nhờ Site viết một câu giới thiệu.' }); return '-' }
+    await say('Nhờ Site viết một câu giới thiệu.')
+    mind = () => 'Chưa có gì mới.'
+    expect((await say(words)).text).toBe('Đã nhắn Site, "Viết một câu giới thiệu".')
+  })
+  it('where nothing was sent, what they ask is the model\'s to answer', async () => {
+    mind = () => 'I looked at the page.'
+    expect((await say('What did you just look at there?')).text).toBe('I looked at the page.')
+  })
 })
 
 describe('the clock of a turn: a few words by four seconds, and the answer in the same clip until twenty-five', () => {
@@ -1987,6 +2059,13 @@ describe('it begins to speak with its first sentence', () => {
       mind = () => 'All done.'
       expect((await say('What is happening on Mac 1?')).text).toBe("I can't reach Mac 1 now.")
     })
+    it('names a computer whose Harness is too old to tell it anything', async () => {
+      reader.old.push('Laptop')
+      mind = () => 'All done.'
+      expect((await say('What is happening on Laptop?')).text).toBe("I can't hear Laptop until its Harness is updated.")
+      reader.away.push('Mac 1')
+      expect((await say('What is happening on Mac 1 and Laptop?')).text).toBe("I can't reach Mac 1 now. I can't hear Laptop until its Harness is updated.")
+    })
     it('does not report an empty week as finished work', async () => {
       mind = () => 'All done.'
       expect((await say('What happened last week?')).text).toBe("I have no record of last week.")
@@ -2149,6 +2228,9 @@ describe('it begins to speak with its first sentence', () => {
     reader.away = ['Mac 1']
     expect((await say('is anything broken?')).text).toBe(`${here} I can't reach Mac 1 now.`)
     reader.away = []
+    reader.old = ['Laptop']
+    expect((await say('is anything broken?')).text).toBe(`${here} I can't hear Laptop until its Harness is updated.`)
+    reader.old = []
     // What came after the page is for the model, with those messages beside the page: their own words to an agent too.
     reader.write(site, 'person', 'Hold the export until Monday.')
     mind = () => '<say>[calm] The model said it.</say>'

@@ -40,6 +40,19 @@ export function wrongTongue(answer: string, tongue: Tongue): boolean {
   return tongue === 'en' ? words.length >= 2 && theirs / words.length > 0.4 : words.length >= 4 && theirs === 0
 }
 
+/** English words that are written with a mark, and make no topic Vietnamese. */
+const LOANS = /^(?:caf[ée]s?|r[ée]sum[ée]s?|fianc[ée]e?s?|d[ée]cor|entr[ée]es?|clich[ée]s?|saut[ée]|pur[ée]e|expos[ée]|cr[èe]me|br[ûu]l[ée]e|souffl[ée]|à)$/iu
+/** Whether a topic of a few words is in the other language than [tongue]. One word tells it, but no name in it: "Lease for Hương". [question]: what it is the topic of, which tells it where
+ *  no word of the topic does ("Xem trang web"). */
+export function isOtherTopic(topic: string, question: string | undefined, tongue: Tongue): boolean {
+  const all = wordsOf(topic), isMarked = all.some((word) => VIETNAMESE.test(word.normalize('NFC')))
+  if (tongue === 'vi') return !isMarked && all.length > 1 && question !== undefined && wordsOf(question).length > 3 && tongueOf(question, 'vi') === 'en'
+  return all.some(saysVietnamese) || (!isMarked && all.length > 1 && !/['’]s /u.test(topic) && question !== undefined && wordsOf(question).some(saysVietnamese))
+}
+const wordsOf = (text: string): string[] => text.split(/\s+/u).filter((word) => /\p{L}/u.test(word))
+/** A name says nothing of it: one that begins large, but for the first word of all. */
+const saysVietnamese = (word: string, at: number): boolean => VIETNAMESE.test(word.normalize('NFC')) && !LOANS.test(plain(word)) && !/['’]s$/u.test(word) && (at === 0 || !/^[^\p{L}]*\p{Lu}/u.test(word))
+
 const SOUNDS = set('uh um uhm umm hmm hm hmmm mm mmm ah oh er erm eh huh ờ à ơ ừm hừm ờm')
 const FILLER = set('chief hey hi ok okay oke um uh uhm er hmm hm ah oh so well please thanks yeah then now just nhé nha ạ ơi đi à ừm ờ dạ này thì')
 /** The words of [text] that say something, in order. */
@@ -97,6 +110,12 @@ const HAVE_THEY = new RegExp(`${HAVE}(?:we|they|you|i)(?= )`, 'u'), HAVE_DONE = 
 const HAVE_COME = new RegExp(`${HAVE}(?!(?:them|him|her|it) )(?:[\\p{L}\\p{N}]+ ){1,5}(?:passed|arrived|answered|gone|come|failed|finished|stopped|started|called|replied)$|${HAVE}.* (?:yet|already)$`, 'u')
 /** "Have the tests passed?", "have Docs run yet": they ask how it stands, and it begins as "have Docs stop" does. Whoever asked that heard "That is not sent yet." */
 const asksIfDone = (text: string): boolean => { const said = plain(text); return HAVE_THEY.test(said) || HAVE_COME.test(said) || (/\?\s*$/.test(text) && HAVE_DONE.test(said)) }
+/** "phần đó đọc mất mấy giây": the word that asks stands in the middle, and nobody wrote a question mark. Behind "chỉ" it tells, and so it may with a full stop. */
+export const asksHowMuch = (text: string): boolean => !/[.!…]\s*$/.test(text) && /(?:^| )(?<!(?:chỉ|không|chẳng|chưa|cũng|đâu có) )(?:mất|hết|tốn|cần) (?:mấy|bao nhiêu|bao lâu)(?= |$)(?!.* (?:cũng|đâu)(?: |$))/u.test(plain(text))
+/** They think aloud, and ask nobody: "that saved us a lot last time, or was it the other one.", "một cái ở đâu ta.", "I wonder if Harbor should have waited." With a question mark
+ *  it is a question, and "I wonder if the page is up." is one without. */
+const MUSES = /(?!^) or was (?:it|that) the other(?: one)?$|^(?:(?:hm+|so|well|oh|ah) )*i wonder (?:if|whether) (?:\S+ ){1,4}(?:should|shouldn t)(?: not)? have (?:\p{L}{2,}(?:ed|en)|been|gone|done|kept|left|sent|put|told|made|run|shut|built|cut|let|said|held|bought|paid)(?: \S+){0,5}$/u, MUSES_VI = /, [^,]* (?:đâu|gì|nào) ta\.$/iu
+export const thinksAloud = (text: string): boolean => /[.…]\s*$/.test(text) && !(ASKS.test(plain(text)) || SAID_NO.test(plain(text)) || /^(?:not|no|yes|không|có|ừ) /u.test(plain(text))) && (MUSES.test(plain(text)) || MUSES_VI.test(text.trim().normalize('NFC')))
 /** They ask something. "Can you open it" is one too: it gets an answer, or a question back, before anything is sent. */
 export function isQuestion(text: string): boolean {
   if (/\?\s*$/.test(text)) return true
@@ -686,6 +705,12 @@ const TELLS = /^(?:(?:can|could|would|will) you |go |let s |i want you to |i nee
 /** And one that is to be passed on, whoever it is for: "tell them to go". "Get the door" is said to whoever is near. */
 export const passesOn = (text: string): boolean => isOrder(text) && TELLS.test(meant(text).join(' '))
 const SHOULD = /(?:^| )(?:should|must|shall|(?:need|needs|has|have|had better) to|can (?:go|start|stop|continue|proceed)|(?:cần|phải|nên|cứ|hãy|được phép))(?= )/u
+/** What an agent said, as they tell it: "Site said the total is wrong" was met with "I didn't send that" (2026-12-31). "Site nói với Docs …" may be an order. */
+const HAS_SAID = /^(?:(?:just|also|now|has|had|vừa|mới|đã|cũng|có|lại|đang|cứ) )*(?:said|says|told|tells|thinks|thought|claims|wrote|(?:nói|kể|than|khoe|nghĩ|báo|bảo) (?:là|rằng)|(?:nói|than|khoe|nghĩ)(?! (?:với|cho|giúp|lại|chuyện|nhỏ)))(?= )/u
+export const reportsOf = (words: string, names: string[]): boolean => {
+  const said = plain(words)
+  return names.some((name) => plain(name) !== '' && said.startsWith(`${plain(name)} `) && HAS_SAID.test(said.slice(plain(name).length + 1)))
+}
 /** A wish can be about the work without saying who should do it. It is reason to ask, not permission to send. */
 export function wishesForWork(words: string): boolean {
   const said = plain(words)
@@ -890,6 +915,8 @@ export function saidOf(words: string, names: string[]): string {
 const AS_ONE = '(?:one|thing|question|decision|page|part|agent)', OF = '(?:for|on|about|with|as for|về|cho|còn|với)', A_THE = '(?:the|my|that|cái|con|vụ|bên|việc)'
 const IT_FIRST = new RegExp(`^\\s*(?:(?:and|ok|okay|so|then|now)[,\\s]+)*(${OF}\\s+)?((?:${A_THE}\\s+)?[^,:;.!?]{1,40}?)(?:(\\s+${AS_ONE})\\s*[,:;–-]?|\\s*[,:;–-])\\s+(\\S.*)$`, 'iu')
 const IT_LAST = new RegExp(`^(.*\\S)[,\\s]+(?:for|cho)\\s+((?:${A_THE}\\s+)?[^,:;.!?]{1,40}?)(\\s+${AS_ONE})?\\s*[.!]*$`, 'iu')
+/** "Shop is the one with the signs." tells of it, and is nothing that they want. */
+const TELLS_OF_IT = /^(?:@|it|that|this|he|she|they|these|those|we|i|there|nó|đó|đây|họ) (?:s|is|isn t|was|wasn t|are|re|were|has|had|have|did|does|made|makes|always|never|là|đã|đang|vẫn|từng|có|lúc nào cũng|luôn)(?= |$)/u
 /** What stands between a verb and its thing. */
 const ITS_THING = /^(?:the|that|this|those|these|my|your|his|her|our|their|cái|con|chiếc|mấy)$/u
 /** The verb at [at] is for a thing that nobody had asked about: "hold that door", right after "Send it now, or hold it?", went to the agent
@@ -921,7 +948,9 @@ export function saidOfIt(words: string, { topic, agent, asks }: { topic: string;
     if (!own.length || !own.every((word) => names.has(word) || topics.has(word)) || !/\p{L}/u.test(rest)) return undefined
     return { words: rest.trim(), isIt: isOne || isAbout(rest, asks) }
   }
-  const first = IT_FIRST.exec(said), last = IT_LAST.exec(said)
+  const first = IT_FIRST.exec(said), last = IT_LAST.exec(said), name = plain(agent), tells = (part: string): boolean => { const its = plain(part); return TELLS_OF_IT.test(name && its.startsWith(`${name} `) ? `@${its.slice(name.length)}` : its) }
+  // "It is the docs one, use topics" says what they want behind that, and "Shop is the one with the signs" nothing.
+  if (last ? tells(last[1]!) : plain(said).startsWith(`${name} `) && tells(said)) return undefined
   const isOne = (thing: string | undefined): boolean => thing !== undefined && !/agent/i.test(thing)
   return (first && of(first[2]!, isOne(first[3]), first[4]!)) ?? (last && of(last[2]!, isOne(last[3]), last[1]!)) ?? undefined
 }
@@ -1053,6 +1082,13 @@ const SENT = new RegExp(`^(?:so |and |ok |okay )*(?:${[
   '(?:is|was) (?:it|that|this|my (?:answer|message|decision)) (?:sent|delivered|there|through|out)(?: yet| already)?', 'sent(?: it| that)?(?: yet| already)?',
   '(?:(?:nó|em|chief) )?(?:(?:đã|có) )?(?:gửi|báo|nhắn|chuyển|nói)(?: (?:nó|cho nó|đi|được|rồi))* (?:chưa|không)', '(?:(?:nó|bên đó) )?(?:(?:đã|có) )?(?:nhận|tới|đến)(?: (?:được|nơi|rồi))* (?:chưa|không)',
 ].join('|')})$`, 'u')
+const AS_WRITTEN = new RegExp(`^(?:(?:ok|okay|so|and|yes|please|now|can you|could you|then|rồi|vậy|ừ) )*(?:${[
+  '(?:(?:read|say|tell|give) )(?:(?:me|us) )?(?:(?:it|that|this|the question|its question|their question) )?(?:to me |for me )?(?:exactly |just )?(?:as (?:it (?:is|was) |they |it |he |she |\\p{L}+ )?(?:written|wrote it|wrote that)|word for word|in (?:its|their|the) (?:own|original|exact) (?:words|language)|(?:in )?the original(?: (?:words|question|text))?|(?:its|their|the) (?:own|exact|original) words|what (?:it|they|he|she) wrote(?: word for word| exactly)?)',
+  'what (?:exactly )?(?:did|does|do) (?:it|they|he|she|\\p{L}+) (?:write|say|ask) (?:exactly|word for word)', 'what exactly did (?:it|they|he|she|\\p{L}+) write', "what (?:are|were|is|was) (?:its|their|the) (?:exact|own|original) words", 'word for word',
+  '(?:đọc|nói)(?: (?:lại|cho|giúp|\\p{L}+)){0,3} (?:nguyên văn|bản gốc|câu gốc|đúng như \\p{L}+ viết|y như \\p{L}+ viết)', '(?:nguyên văn|bản gốc|câu gốc)(?: (?:là gì|thế nào|viết gì|ra sao))?',
+].join('|')})(?: (?:please|now|again|đi|nhé|nha|giúp|với|xem|nào))*$`, 'u')
+/** They ask for the question as its agent wrote it, and not as Chief says it. */
+export const asksAsWritten = (text: string): boolean => AS_WRITTEN.test(plain(text))
 /** They ask whether their own last word arrived. [names]: how agents were named in it, as it was heard ("did sight get it"). */
 export function asksSent(text: string, names: string[]): { of?: string } | undefined {
   const said = plain(text)
@@ -1068,8 +1104,11 @@ const WHAT_TOLD = new RegExp(`^(?:so |and |ok |okay )*(?:${[
   '(?:(?:em|chief|mình) )?(?:(?:đã|vừa|mới) )*(?:gửi|báo|nhắn|chuyển|nói|bảo|dặn)(?: (?:là|những))? gì (?:với|cho|tới|đến) nó(?: (?:rồi|vậy|thế|đấy|đó|nhỉ|hả))*',
   '(?:(?:em|chief|mình) )?(?:(?:đã|vừa|mới) )*(?:gửi|báo|nhắn|nói với|bảo|dặn)(?: cho)? nó (?:(?:làm|những|là) )?gì (?:rồi|vậy|thế|đấy|đó|nhỉ|hả)(?: (?:rồi|vậy|thế|đấy|đó|nhỉ|hả))*',
 ].join('|')})$`, 'u')
+const TO_HEAR = /^(?:(?:ok|okay|so|and|yes|please|can you|could you) )*(?:(?:read|tell|give) (?:me|us)(?: out)? (?:\p{L}+ ){1,4}(?:question|questions)|read (?:out )?(?:\p{L}+ ){1,4}(?:question|questions)(?: (?:to|for) me)?|what (?:does|do|is|are) (?:\p{L}+ ){1,3}(?:need|want|ask|asking|waiting for)(?: (?:from|of|for) me| me)?)(?: (?:please|again|now))*$|^(?:đọc|nói)(?: (?:cho|giúp) \p{L}+)? câu hỏi (?:của )?(?:\p{L}+ ?){1,3}$|^(?:\p{L}+ ){1,3}(?:đang )?(?:hỏi|cần)(?: \p{L}+)? gì(?: (?:vậy|thế|đấy|đó|nhỉ|hả))*$/u
+/** They ask for the question of an agent itself: it is read to them, and what Chief would do is said once they ask that. */
+export const asksToHear = (text: string): boolean => TO_HEAR.test(plain(text))
 /** They ask what an agent was told, or was asked by them. [names] as for `asksSent`. */
-export function asksTold(text: string, names: string[]): { of?: string } | undefined {
+export function asksTold(text: string, names: string[]): { of?: string; isHalfHeard?: true } | undefined {
   const said = plain(text)
   if (WHAT_TOLD.test(said)) return {}
   for (const name of names) {
@@ -1077,8 +1116,14 @@ export function asksTold(text: string, names: string[]): { of?: string } | undef
     if (its.trim() && WHAT_TOLD.test(` ${said} `.replace(its, ' it ').trim())) return { of: name }
     if (its.trim() && WHAT_TOLD.test(` ${said} `.replace(its, ' nó ').trim())) return { of: name }
   }
-  return undefined
+  // "What did you just chào share", "Rõp nhận được lời nhắn gì": the name was heard wrong, and it is of what went last. With a name that is one, of that.
+  if (!EN_JUST.test(said) && !VI_GOT.test(said)) return undefined
+  const of = names.find((name) => plain(name) !== '' && ` ${said} `.includes(` ${plain(name)} `))
+  return { ...(of !== undefined && { of }), isHalfHeard: true }
 }
+/** What was just sent, with a verb or a name that nobody may know. What Chief did beside sending is none of it. */
+export const EN_JUST = /^(?:so |and |ok |okay )*what (?:exactly )?did you just (?!(?:say|hear|do|mean|call|read|look|see|find|learn|think|decide|pick|choose|change|play|set|show|open|get|want|ask me|tell me|told me)(?: |$))\p{L}+(?: \p{L}+){1,3}$/u
+const VI_GOT = /^(?:\p{L}+ ){1,3}(?:(?:đã|vừa|mới) )*nhận (?:được )?(?:lời nhắn|tin nhắn|lời|tin) (?:gì|nào)(?: (?:rồi|chưa|vậy|thế|đấy|đó|nhỉ|hả))*$|^(?:(?:chief|mình) )?(?:(?:vừa|mới) )+(?:nhắn|gửi|báo|chuyển|bảo|dặn) (?:gì cho \p{L}+(?: \p{L}+)?|(?:cho )?\p{L}+ (?:những )?gì)(?: (?:rồi|vậy|thế|đấy|đó|nhỉ|hả))*$/u
 const STATUS = [
   /(?:^| )(?:update|status|progress|news|latest|report|summary|overview|rundown) (?:on|of|about|for|with|from) \p{L}/u, /^(?:so |and )?how(?: s| is| are) (?!you)\p{L}.*$/u, /^(?:so |and )?where (?:are|do) we (?:at |stand |be )?(?:with|on) /u,
   /(?:^| )what(?: s| is) (?:new|the latest|happening|going on|the status|the state) (?:with|on|in|of) \p{L}/u, /^how far (?:is|are|along|did) /u, /\p{L} (?:tới|đến) đâu(?: rồi)?$/u, /\p{L} (?:sao|thế nào|ra sao) rồi$/u, /(?:^| )(?:tình hình|tiến độ|cập nhật)(?: về)? \p{L}/u, /\p{L} có gì mới(?: không)?$/u,

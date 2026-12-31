@@ -282,6 +282,21 @@ describe('the small questions of a talk', () => {
     expect(new Set(asked.map(({ what }) => what))).toEqual(new Set(['whom', 'reads']))
     expect(asked.filter(({ url, model: name }) => !url.startsWith('http://127.0.0.1:2/') || name !== 'words')).toEqual([])
   })
+  // For a minute or two nobody answered them, and orders were not sent (2026-12-31).
+  it("where the talk's own model says nothing to them, Chief's is asked the same", async () => {
+    await brain.close()
+    const asked: Array<{ url: string; model: string }> = []
+    vi.stubGlobal('fetch', async (url: string, { body, signal }: { body: string; signal: AbortSignal }) => {
+      asked.push({ url: String(url), model: (JSON.parse(body) as { model: string }).model })
+      if (url.startsWith('http://127.0.0.1:2/')) return await new Promise((_, failed) => { signal.addEventListener('abort', () => failed(signal.reason)) })
+      return new Response(JSON.stringify({ choices: [{ logprobs: { content: [{ top_logprobs: [{ token: 'chief', logprob: -0.01 }] }] } }] }))
+    })
+    brain = await openBrain({ book: new Book(at), reader, devices, model: { ...model, minds: { word: { baseUrl: 'http://127.0.0.1:2', model: 'words' } } }, log: () => {} })
+    brain.line({ pro: true, quiet: false })
+    brain.line({ heard: { id: 'v1', text: 'the painters would want to see it first' } })
+    await pass(3_000)
+    expect(new Set(asked.map(({ url, model: name }) => `${url} ${name}`))).toEqual(new Set(['http://127.0.0.1:2/v1/chat/completions words', `${model.baseUrl}/v1/chat/completions ${model.model}`]))
+  })
   // Whom words were for needs its odds, which a model of theirs has none of: that is asked of nobody.
   it('on a model of theirs for the talk they are asked of that one, and none of Chief\'s', async () => {
     await brain.close()
@@ -301,17 +316,31 @@ describe('the small questions of a talk', () => {
 })
 
 describe('in Auto', () => {
-  const page = () => ({ id: 'd1-bbb', t: new Date(START).toISOString(), kind: 'design', agent: site.id, machine: 'm1', message: 7, saw: sawOf(reader.write(site, 'agent', 'Topics or dates?')), question: 'Topics or dates?', options: ['Topics', 'Dates'], facts: [], spoken: 'Topics, or dates?', pick: 0, why: '', by: 'own', sure: 0.95, enough: true, proposed: 0 })
-  /** The model's one word on whether it is a small thing (decide/final.ts). */
-  let word: string
+  const page = () => ({ id: 'd1-bbb', t: new Date(START).toISOString(), kind: 'design', agent: site.id, machine: 'm1', message: 7, saw: sawOf(reader.write(site, 'agent', 'Topics or dates?')), question: 'Topics or dates?', options: ['Topics', 'Dates'], facts: [], spoken: 'Topics, or dates?', pick: 0, why: '', by: 'own', sure: 0.55, proposed: 0 })
+  /** The model's one word on whether it is a small thing (decide/final.ts), whether it can be taken back, and whether something protects less after it (effect.ts). None: no answer. */
+  let word: string, effect: string | undefined, guard: string | undefined
   beforeEach(() => {
-    word = 'free'
+    ;[word, effect, guard] = ['free', 'undo', 'plain']
     vi.stubGlobal('fetch', async (_: string, { body }: { body: string }) => {
-      if (!body.includes('Write one word: free or ask.')) throw new Error('unreachable')
-      return new Response(JSON.stringify({ choices: [{ logprobs: { content: [{ top_logprobs: [{ token: word, logprob: -0.01 }] }] } }] }))
+      const [is, other] = body.includes('Write one word: free or ask.') ? [word, 'none'] : body.includes('Write one word: never or undo.') ? [effect, effect === 'undo' ? 'never' : 'undo'] : body.includes('Write one word: loosens, blind or plain.') ? [guard, 'none'] : []
+      if (!is) throw new Error('unreachable')
+      return new Response(JSON.stringify({ choices: [{ logprobs: { content: [{ top_logprobs: [{ token: is, logprob: -0.001 }, { token: other, logprob: -9 }] }] } }] }))
     })
   })
   afterEach(() => vi.unstubAllGlobals())
+  // A bare yes of their own to such a thing is read back to them first (deliver.ts): with no yes at all it never goes.
+  it.each<[string, () => void]>([
+    ['cannot be taken back', () => { effect = 'never' }], ['leaves something protected less', () => { guard = 'loosens' }], ['its agent cannot see itself', () => { guard = 'blind' }],
+    ['nobody could say in time whether it can be taken back', () => { effect = undefined }], ['nobody could say in time whether something protects less', () => { guard = undefined }],
+  ])('what would be read back to them at a yes of their own waits for them, small or not: %s', async (_, is) => {
+    is()
+    brain.line({ thinks: true })
+    await pass(0)
+    brain.line({ mode: 'auto' })
+    await there((book) => { book.write('decisions', page()) })
+    await pass(40_000)
+    expect([devices.sends, devices.lights.at(-1)]).toEqual([[], 1])
+  })
   it('what the model does not call a small thing waits for them, and is on the light', async () => {
     word = 'ask'
     brain.line({ thinks: true })

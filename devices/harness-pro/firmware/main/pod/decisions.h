@@ -19,12 +19,17 @@ enum { DEC_SEEN_MS = 250 };        // a finger that comes down was sent on its w
 enum { DEC_REST_MS = 8000 };       // untouched this long, and no talk on: the list is ranked anew
 enum { DEC_MODE_MS = 3000 };       // the mode they tapped stands so long against a list that was on its way with the old one
 
+// What a decision is, as the shape before its words says: a question, an idea of Chief's, something ready to go out, something to be careful with.
+// ASK is for a row that names none, or one that this firmware does not know.
+typedef enum { DEC_ICON_ASK, DEC_ICON_IDEA, DEC_ICON_SHIP, DEC_ICON_CARE } dec_icon_t;
+
 typedef struct {
     char id[DEC_ID_MAX], topic[DEC_TEXT_MAX], agent[DEC_TEXT_MAX];
-    char engine[12];           // its agent's, as pod_agent has it; "" not known
+    char engine[12];           // its agent's, as pod_agent has it; "" not known. The round dial draws its logo
     char pick[DEC_PICK_MAX];   // what their own model would choose, in the option's words; "" none yet, or not to be shown
     uint32_t since;       // when it opened, in seconds since 1970; 0 not known
     bool urgent;          // an agent stands still on it, and its time is within the next 24 hours or was up to an hour ago
+    dec_icon_t icon;
 } decision_t;
 
 // What Chief does with them (docs/decision-model.md): gives its advice, decides what it is sure of, or only asks. NONE: the computer told

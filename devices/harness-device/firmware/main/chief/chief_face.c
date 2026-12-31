@@ -47,7 +47,7 @@ static void make(void *arg)
     round_light_make();
     if (!pod_key_ready()) pod_key_unpack();   // else they may be on the glass: it was the light that had no memory the last time
 #ifdef ESP_PLATFORM
-    ESP_LOGI("chief", "his light is %s, LIVE's keys are %s, stack_free=%u", round_light_ready() ? round_light_fast() ? "there" : "there, but slow: no block inside the chip" : "missing",
+    ESP_LOGI("chief", "his light is %s, inside the chip %d of %d pieces, LIVE's keys are %s, stack_free=%u", round_light_ready() ? "there" : "missing", round_light_inside(), LIGHT_PIECES,
              pod_key_ready() ? "there" : "missing: no PSRAM for them", (unsigned)uxTaskGetStackHighWaterMark(NULL));
 #endif
     atomic_store(&s_making, false);
@@ -111,8 +111,8 @@ void chief_face_begin(void *room)
     pro_app_begin(s_face->rooms, renderer());
     if (!pro_cable_begin(s_face->rooms + app_room())) WARN("no memory for a lock: he cannot hear");
     pod_cell_bake_into(s_face->arena);
-    // Their stacks are inside the chip, where the light then takes the largest block there is.
-    if (!audio_take()) WARN("no memory for the speaker's task: he is not heard");
+    // Their stacks are inside the chip, and the light then takes 68 KB of what is left there.
+    if (!audio_prepare()) WARN("no memory for the speaker's task: he is not heard");
     if (!pro_rec_init()) WARN("no memory for the recorder: he hears nobody");
     begin_making();
 }
@@ -121,6 +121,13 @@ void chief_face_end(void)
 {
     pro_cable_end();
     pro_app_end();
+}
+// The codecs stop and set the clocks as they open, and the USB port loses packets in that very moment, or no longer answers (#4851). So he has them once
+// the first lists are in, a second or so after his face. A tap until then finds no microphone, and its talk is over within a second.
+void chief_face_tick(void *ctx)
+{
+    pro_cable_tick(ctx);
+    if (pro_cable_settled()) audio_take();
 }
 bool chief_face_ended(void)
 {

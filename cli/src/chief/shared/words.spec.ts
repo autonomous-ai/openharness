@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Kept, type KeptLine } from '../listen/kept.js'
 import type { ChiefMessage } from '../types.js'
 import { AGAIN_MS, BEHIND_BYTES, FILES_MOST, GATHER_MS, PACK_BYTES, RETRY_MOST_MS, RETRY_MS, ROWS_MOST, Words, type AgentRow, type WordsDeps } from './words.js'
+import { KEYS } from '../listen/testing/keys.js'
 
 /** Every look at the disk by its name; and the files that another program holds, as a scanner on Windows does. */
 const looks = vi.hoisted((): string[] => [])
@@ -50,6 +51,7 @@ class Computer {
   readonly tookBack: number[][] = []
   readonly turns: boolean[] = []
   rows: AgentRow[] = []
+  accounts: import('../listen/accounts.js').AccountThere[] = []
   words: Words
   /** When the person last had everything forgotten, as Chief's notes know it. */
   forgotten: string | undefined
@@ -73,6 +75,7 @@ class Computer {
       computers: () => net.filter((other) => other !== this).map(({ id, isOn }) => ({ id, isOn })),
       ask: (to, payload) => ask(this, net.find(({ id }) => id === to)!, payload),
       forgotten: () => this.forgotten,
+      accounts: () => this.accounts,
       states: () => this.rows, changed: (machine, tookBack) => { this.changes.push(machine); if (tookBack) this.tookBack.push(tookBack) }, turned: (isOn) => { this.turns.push(isOn) },
       log: (line) => { this.lines.push(line) }, now: this.now,
     })
@@ -235,6 +238,21 @@ describe('words', () => {
     }
     expect(Math.max(...sent.map(({ bytes }) => bytes))).toBeLessThan(500)
     expect(desk.texts('laptop')).toEqual(['one'])
+  })
+
+  it('hold no half of a key where a name or a question is cut', async () => {
+    const [desk, laptop] = await pair(), [, key] = KEYS.find(([name]) => name === 'Notion')!, half = key.slice(8, 20)
+    // Each moves the cut by some letters of the key.
+    laptop.stand(...Array.from({ length: 9 }, (_, by) => {
+      const text = `${'.'.repeat(by * 5)} ${`${key} `.repeat(500)}`
+      return row(`agent-${by}`, { name: text, startedBy: text, question: { id: `q${by}`, text, options: [text] } })
+    }))
+    await pass(GATHER_MS)
+    expect(sent.length).toBeGreaterThan(0)
+    const told = JSON.stringify([...sent.map(({ said }) => body(said)), desk.words.states('laptop')])
+    expect(desk.words.states('laptop')).toHaveLength(9)
+    expect(told).toContain('[secret]')
+    expect(told).not.toContain(half)
   })
 
   it('go to nobody where no Pro was, and no request is made among computers that never had one', async () => {
@@ -652,6 +670,39 @@ describe('what another computer gives', () => {
     // One made for before that overlaps it.
     await heard(desk, 'laptop', { words: { run: 'run-x', from: 2, to: 9, newest: 9 }, pack: packed({ words: { 'agent-a': [message(6), message(8)] } }) })
     expect(desk.has('laptop')).toEqual({ 'agent-a': [message(6), message(8)] })
+  })
+
+  it('leaves old command lines out of a replay and never takes one from a peer', async () => {
+    const [desk, laptop] = await pair()
+    laptop.write('docs', ['command details'], { from: 'tool' as 'agent' })
+    laptop.say('docs', 'all done')
+    await pass(GATHER_MS)
+    expect(desk.texts('laptop')).toEqual(['all done'])
+    expect(JSON.stringify(sent.flatMap((one) => [body(one.said), body(one.answer)]))).not.toContain('command details')
+    await heard(desk, 'outside', { words: { run: 'run-1', from: 0, to: 2, newest: 2 }, pack: packed({ words: { docs: [message(1, { from: 'tool' }), message(2)] } }) })
+    expect(desk.texts('outside')).toEqual(['text 2'])
+  })
+
+  it('keeps a permission question but never sends the command or the options of an old screen', async () => {
+    const [desk, laptop] = await pair()
+    const question = { id: 'p1', text: 'old command details', options: ['old command option'], isLeave: true as const }
+    laptop.stand(row('docs', { state: 'asking', question }))
+    await quiet()
+    expect(desk.words.states('laptop')[0]?.question).toEqual({ id: 'p1', text: 'It waits for leave to run a command.', options: [], isLeave: true })
+    expect(JSON.stringify(sent.flatMap((one) => [body(one.said), body(one.answer)]))).not.toContain('old command')
+  })
+
+  it('sends account changes alone, and clears them, only to a computer with a Pro', async () => {
+    const [desk, laptop] = await pair()
+    laptop.accounts = [{ name: 'Work', engine: 'Codex', limits: [{ window: 'week', used: 40, at: new Date(NOW).toISOString() }] }]
+    laptop.words.wrote('states')
+    await quiet()
+    expect(desk.words.accounts('laptop')).toEqual(laptop.accounts)
+    expect(laptop.words.accounts('desk')).toEqual([])
+    laptop.accounts = []
+    laptop.words.wrote('states')
+    await quiet()
+    expect(desk.words.accounts('laptop')).toEqual([])
   })
 
   it('is masked again: the other may run an older mask', async () => {

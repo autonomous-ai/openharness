@@ -13,10 +13,9 @@ export interface ChiefMessage {
   at: string
   /**
    * `person`: the person's own words, typed or spoken. `agent`: this agent's. `other`: another agent's words to it, or a
-   * program's, never the person's. `tool`: a call it made, in one line; never the result. `harness`: a notice, such as
-   * a limit reached.
+   * program's, never the person's. `harness`: a notice, such as a limit reached. What an agent ran is no message.
    */
-  from: 'person' | 'agent' | 'other' | 'tool' | 'harness'
+  from: 'person' | 'agent' | 'other' | 'harness'
   /** Keys and tokens already taken out. */
   text: string
   /** It was longer than a message may be here: this is its start and its end. */
@@ -26,8 +25,7 @@ export interface ChiefMessage {
   /** Of `agent`: read off its screen, before its history had it or because that never does. The same question may follow from there. */
   onScreen?: true
   /** Of `other`: words that answer nothing and are learnt from by nobody, as the agent still waits: a program's, a hook's or a
-   *  schedule's, and what a guest typed while it held control, or what nobody can tell the person typed (listen/computer.ts
-   *  `settleGuests`). */
+   *  schedule's, and what a guest typed while it held control, or what nobody can tell the person typed (listen/own/whose.ts). */
   program?: true
 }
 
@@ -155,7 +153,8 @@ export interface Reader {
   runs(id: string): Promise<number | null>
   /** Told of a change once what it holds is on disk. */
   follow(changed: (change: ChiefChange) => void): () => void
-  machines(): Array<{ id: string; name: string; reachable: boolean }>
+  /** `isOld`: its Harness is from before computers told each other what their agents say, so nothing is known of those there. */
+  machines(): Array<{ id: string; name: string; reachable: boolean; isOld?: true }>
   /** The person's accounts, as last read: at the start, every five minutes, and once an agent stops at a limit. None before
    *  the first computer has answered. */
   accounts(): ChiefAccount[]
@@ -167,17 +166,15 @@ export interface Reader {
   followPresence(changed: (presence: Presence) => void): () => void
   /** Each line of the devices' stream, for what it says of the person (main.ts). */
   line(line: ChiefLine): void
-  /** Which agents a decision waits on, as the brain keeps them: what the person typed there is checked for a guest's
-   *  (listen/computer.ts `settleGuests`). Until it is told, every agent counts. */
-  waitsOn(has: (agentId: string) => boolean): void
   close(): Promise<void>
 }
 
 export type Log = (line: string) => void
 
-/** listen/reader.ts: `openReader`. [folder] is Chief's own for this account, and [past] the devices', which read it on each computer. Resolves once this
- *  computer's agents are read. */
-export type OpenReader = (options: { folder: string; log: Log; past?: Reader['past'] }) => Promise<Reader>
+/** listen/reader.ts: `openReader`. [folder] is Chief's own for this account, and [past] the devices', which read it on each computer. [forgotten]: when the
+ *  person last had everything forgotten. [wrote]: words of this computer's agents were written, for their other computers. [isAlone]: this
+ *  computer's agents alone are read, as nobody here would hear of another's. Resolves once this computer's agents are read. */
+export type OpenReader = (options: { folder: string; log: Log; past?: Reader['past']; forgotten: () => string | undefined; wrote: () => void; isAlone?: true }) => Promise<Reader>
 
 /** A line of the devices' stream `chief`. */
 export type ChiefLine =
@@ -198,14 +195,15 @@ export type ChiefLine =
    *  are done. Nothing is sent, decided or kept on it. A `heard` under the same id: it was all, and what was begun stands.
    *  `speaking` again, or a `heard` under another id: it was not, and what was begun is dropped. [unsure], [loud]: as in `heard`,
    *  whose own hold. */
-  | { perhaps: { id: string; text: string; /** How long they had been silent by then. */ silentMs?: number; /** Their twenty seconds are over, and this voice alone holds the talk; or nobody as near as they are has said it. Whether it is the room's is asked now (`room`). */ late?: true; unsure?: string[]; loud?: number } }
+  | { perhaps: { id: string; text: string; /** How long they had been silent by then. */ silentMs?: number; /** Their twenty seconds are over, and this voice alone holds the talk; or nobody as near as they are has said it. Whether it is the room's is asked now (`room`). */ late?: true; unsure?: string[]; loud?: number; /** As in `heard`. */ speechless?: true } }
   /** Behind what `perhaps` [id] told somebody farther off is heard to say [text], or they do themselves, more softly: is it the same person going on? (`Devices.aside`) */
   | { aside: { id: string; n: number; text: string; /** It was heard before that, and not behind it: as they had not begun, or began softly. */ isBefore?: true } }
   /** [ms]: from the end of their words to the words read. [unsure]: words of [text] that the recognizer itself doubts. What
    *  rests on one is asked back, not sent. [loud]: how loud the voice in the recording was, in dB of full scale, to a tenth: who sits
    *  at the Pro is louder than the room, most of the time. [tooMany]: the recognizer gave too many words for the speech.
-   *  The words are discarded. Only the request to repeat may follow. */
-  | { heard: { id: string; text: string; ms?: number; unsure?: string[]; loud?: number; /** A note for that agent, and not to Chief (docs/live-talk.md). Without words nothing of it was made out, though somebody spoke. */ to?: string; /** Nobody ended that note: whether it was for that agent is asked. */ isLeft?: true; tooMany?: true } }
+   *  The words are discarded. Only the request to repeat may follow. [speechless]: words were made out, and nobody speaks in it by its sound
+   *  alone: far off, or in a very low voice. */
+  | { heard: { id: string; text: string; ms?: number; unsure?: string[]; loud?: number; /** A note for that agent, and not to Chief (docs/live-talk.md). Without words nothing of it was made out, though somebody spoke. */ to?: string; /** Nobody ended that note: whether it was for that agent is asked. */ isLeft?: true; tooMany?: true; speechless?: true } }
   /** `talk`: a light was tapped. They lead and the microphone is open, so Chief says nothing. `stop`: Chief was cut off, and
    *  listens. `shut`: they tapped as they spoke, which sends what they have said: before the `heard` of it, or after that where a pause
    *  had ended it a moment before. */
@@ -244,6 +242,8 @@ export type ChiefLine =
   | { plugged: boolean }
   /** Another computer's lines were written in Chief's files. */
   | { shared: true }
+  /** Words of the agents on that computer were written here (listen/others.ts). [tookBack]: the numbers of lines that are not the person's after all. */
+  | { words: string; tookBack?: number[] }
   /** This decision is being answered on another computer. */
   | { taken: string }
   /** A talk is on at another computer, or no more: for as long, looks give way here too. */
@@ -275,12 +275,17 @@ export interface ChiefClip {
   quiet?: string
 }
 
+/** An idea of Chief's own; something that goes out to others; something to be careful with. */
+export const ROW_ICONS = ['idea', 'ship', 'care'] as const
+export type RowIcon = (typeof ROW_ICONS)[number]
+
 /** A row of DECISIONS. [topic]: two to four words. It is cut to what a row holds. [since]: when it opened, in seconds since 1970:
  *  the row says how long ago that is. [urgent]: the time that makes it so, as the row says it: "by 18:00". [options]: their own words, without a yes or
  *  no before them, so that the person is heard right when they say one: no Pro shows them. [pick]: the one that Chief would take, in the option's own words, 40
  *  letters at most: the very one that it says in `advice` (decide/advice.ts). Left out in `ask`, and while there is none yet.
- *  [cover]: what stands there in place of the topic while others may see it, until they tap it. */
-export interface ChiefRow { id: string; topic: string; agent: string; engine?: string; since?: number; urgent?: string; options?: string[]; pick?: string; cover?: string }
+ *  [cover]: what stands there in place of the topic while others may see it, until they tap it. [icon]: what kind of decision it is, before a word
+ *  of it is read; none is a question. */
+export interface ChiefRow { id: string; topic: string; agent: string; icon?: RowIcon; engine?: string; since?: number; urgent?: string; options?: string[]; pick?: string; cover?: string }
 
 /** What Chief tells of words behind which they paused, each part as it is known: how likely it is, from 0 to 1, that they are through, again as their silence grows; that it has
  *  what comes next, and that they were a plain answer to its question; that they were for somebody else in the room, where that was asked (`late`). */
@@ -441,15 +446,14 @@ export interface Decision {
   by: string
   /** How sure their own model was of [pick], 0 to 1: only where that one picked. */
   sure?: number
-  /** It was as sure as of those that it had nine in ten right of, on calls it had never seen (training/score.py `alone`): as far as that goes, Chief may
-   *  take it alone (decide/auto.ts). By the model that picked: the one of the next night changes nothing here. */
-  enough?: true
+  /** Whoever picked finds it likeliest that they take none of [options]: Chief never takes it alone (decide/auto.ts). */
+  other?: true
   /** The model says that it cannot simply be taken back (decide/final.ts), so Chief never takes it alone. Asked only of what it may take by all else. */
   final?: true
   /** What recalling picked, where their own model's pick took its place: which of the two is right more often is told by it (training/score.py). */
   recalled?: number
-  /** Which text of the looks brought it (brain/look.ts): another one reads it anew at a start, as it does a 'circle', one that went in
-   *  circles. 'think' for what Think opened itself, 'again' for what a second look brought, 'them' for what they put off and want asked again, 'idea' for one of Chief's own: those are not read anew.
+  /** Which text of the looks brought it (brain/look.ts): another one reads it anew at a start.
+   *  'think' for what Think opened itself, 'again' for what a second look brought, 'them' for what they put off and want asked again, 'idea' for one of Chief's own, 'asked' for one that they had asked it for: those are not read anew.
    *  'back': read anew it was not theirs, and it was taken back; another look may bring it again. */
   brought?: string
   /** How many of their own past calls were beside the question when [pick] was made (decide/recall.ts). None: the look's pick. */

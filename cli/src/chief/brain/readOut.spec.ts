@@ -53,8 +53,8 @@ describe.each(['en', 'vi'] as const)('in the talk (%s)', (tongue) => {
   afterEach(async () => { await talk.close(); decisions.stop(); vi.useRealTimers() })
   const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
   const comes = (): Decision => decisions.add({ kind: 'design', agent: shop.id, message: 1, question: ASKS[tongue], options: tongue === 'vi' ? ['Tám giờ', 'Chín giờ'] : ['Eight', 'Nine'], facts: [], spoken: ASKS[tongue], pick: 0, why: 'x', yes: 0, topic: tongue === 'vi' ? 'giờ trên biển chợ' : 'market sign time', isPrivate: false })
-  /** "Quick one on the market sign time. Got a minute?" */
-  const opens = async (): Promise<void> => { comes(); talk.changed(); await pass(25_000); expect(devices.clips.at(-1)?.text).toMatch(tongue === 'vi' ? /giờ trên biển chợ/ : /market sign time/) }
+  /** "Quick one on the market sign time. Got a minute?" They have not spoken yet, so it is in English: a topic that is not is left out. */
+  const opens = async (): Promise<void> => { comes(); talk.changed(); await pass(25_000); expect(devices.clips.at(-1)?.text).toMatch(tongue === 'vi' ? /^(?:\[\w+\] )?Shop has a question for you\. / : /market sign time/) }
   const say = async (text: string): Promise<string> => { const from = devices.clips.length; talk.line({ heard: { id: randomUUID(), text } }); await pass(6_000); return devices.clips.slice(from).map((one) => one.text).join(' ') }
   const kept = (): Array<{ heard: string; said: string }> => readFileSync(join(dir, 'talk.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line) as { heard: string; said: string })
 
@@ -95,6 +95,21 @@ describe.each(['en', 'vi'] as const)('in the talk (%s)', (tongue) => {
   })
   it.each((tongue === 'vi' ? ['Ừ, cái vụ sơn phết gì đó.', 'Có, mà hơi rối nha.'] : ['Yes, something with the paint I think.', 'Well, it is a bit of a mess.']).flatMap((words) => [4, 0.5, undefined].map((of) => [words, of] as const)))('"%s", and the model has no word for it (the judge: %s): they are asked back', async (words, of) => {
     await opens(); gives = '<say></say>'; odds = of
+    expect(await say(words)).not.toBe('')
+    expect(devices.sends).toEqual([])
+  })
+  it.each(tongue === 'vi' ? ['Shop là bên lo mấy cái biển.', 'Shop là một trong mấy bên làm biển.', 'Đó là một chỗ có cái biển.', 'Shop lúc nào cũng mở tám giờ.', 'Tuần trước Shop làm cái biển rồi.', 'Cái biển rớt lúc chín giờ.', 'Hôm thứ Hai làm cái biển đó rồi.']
+    : ['Shop is the one with the signs.', 'Shop was the one with the market sign.', "Shop's the one for signs.", 'That is the one with the sign.', 'It was one of those with the sign.', 'They are the ones for the signs.', 'Shop had one for the sign.', 'Shop always opens at eight.', 'The sign fell down at nine.', 'Shop paints the signs on Saturday.', 'We made that sign on Monday.'])('"%s" only tells something: it is no answer to a question they have not heard, and that is read out', async (words) => {
+    await opens(); gives = '<say></say>'; isOrder = undefined
+    expect(await say(words)).toContain(ASKS[tongue])
+    expect(devices.sends).toEqual([])
+  })
+  it.each(tongue === 'vi' ? [] : ['Eight for the market sign.', 'The sign one, use nine.', 'Yes, eight for the sign.', 'Market sign time: eight.'])('"%s" says what they want of what it named, and goes', async (words) => {
+    await opens(); await say(words)
+    expect(devices.sends).toHaveLength(1)
+  })
+  it.each(tongue === 'vi' ? ['Shop là bên lo mấy cái biển.', 'Shop là chỗ có cái biển.'] : ['Shop is the one with the signs.', "Shop's the one for signs.", 'Shop had one for the sign.'])('"%s" is no answer either where they have heard it', async (words) => {
+    await opens(); await say(tongue === 'vi' ? 'Ừ.' : 'Yes.'); gives = '<say></say>'; isOrder = undefined
     expect(await say(words)).not.toBe('')
     expect(devices.sends).toEqual([])
   })

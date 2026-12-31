@@ -202,6 +202,12 @@ describe('in the talk', () => {
     await say(heard)
     expect(devices.sends.map((one) => one.text.split('\n')[0])).toEqual([message])
   })
+  // Nobody could say in time that an order was in it: the question went alone, and of the order they heard nothing.
+  it.each([['fails', async () => undefined], ['is slow', () => new Promise<undefined>(() => {})]])('nor where the word for it %s', async (_, none) => {
+    verdict = none; says = [`</say><offer code="CODE" to="Otter">Phông đó tên gì?</offer><say>`]; tells = { agents: ['Otter'], message: 'Dùng lại phông cũ.' }
+    await say('Cho Otter dùng lại phông cũ. Phông đó tên gì nhỉ?')
+    expect(devices.sends.map((one) => one.text.split('\n')[0])).toEqual(['Dùng lại phông cũ.'])
+  })
   // Code had its own answer to the question, and none of them heard that the order was lost: "Chưa nhắn gì cho Otter và Ribbon." (2026-12-31).
   it.each([
     ...[', còn Ribbon có gì mới không?', '. Còn Ribbon xong chưa?', '. Có gì mới không?', '. Ribbon nhận chưa?', ', được không?', ' được không?', ', còn ai đang chờ không?'].flatMap((asks) => ['Kêu', 'Bảo'].map((tell) => [`${tell} Otter dùng hình nhỏ${asks}`, 'Dùng hình nhỏ.'])),
@@ -300,6 +306,12 @@ describe('in the talk', () => {
     verdict = async () => false; asks = 1; says = ['']; tells = { agents: ['Otter'], message: heard }
     await say(heard)
     expect(devices.sends).toHaveLength(1)
+  })
+  it.each([['Otter starts at eight, I mean nine.', 'So Otter starts at nine.'], ['Otter starts at eight, I mean nine.', 'Otter starts at nine.'], ['Otter uses two titles, no, three.', 'Then Otter uses three titles.'],
+    ['Otter bắt đầu lúc tám giờ, ý anh là chín giờ.', 'Vậy Otter bắt đầu lúc chín giờ.'], ['Otter dùng hai tựa, à không, ba tựa.', 'Vậy là Otter dùng ba tựa.']])('"%s" is an order, and "%s" with nothing sent sounds as if it was done: they hear that it did not go', async (heard, gives) => {
+    says = [gives]
+    expect(await say(heard)).toMatch(/^(?:I didn't send|Chưa gửi)/)
+    expect(devices.sends).toEqual([])
   })
   // "I didn't send that. Could you say the whole message again?" was the answer to it, and nobody had wanted anything sent (2026-12-31).
   it.each(['Otter says the count is off.', 'Otter nói tổng bị sai.'])('and nothing is said to be unsent where only a claim is left: "%s"', async (heard) => {

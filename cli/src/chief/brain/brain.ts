@@ -8,8 +8,10 @@ import { Book } from '../shared/book.js'
 import type { ChiefList, OpenBrain, Trace } from '../types.js'
 import { isIdea, isOpen } from './check.js'
 import { openDecisions } from './decisions.js'
+import { openInTheirs, writeTheirs } from './inTheirs.js'
 import { fitOf } from './fits.js'
 import { isMisheard } from './nearName.js'
+import { topicElse } from './topics.js'
 import { isOpenWhich } from './which.js'
 import { openDelivery } from './deliver.js'
 import { IDEAS_THINKS, openIdeas, type IdeaMind } from './ideas.js'
@@ -30,6 +32,7 @@ import { prompt } from './prompts.js'
 import { pickBeside } from '../decide/recall.js'
 import { openOwn } from '../decide/own.js'
 import { proposes } from '../decide/proposes.js'
+import { openAway } from './away.js'
 import { holdLooks, isCutOff, LookFailed, reason, takesKey, untilFree, whenAsked } from './reason.js'
 import { REPORT_TOKENS, SENTENCE_MS } from './report.js'
 import { ASKED_TOKENS, READS_MS } from './askedFor.js'
@@ -90,9 +93,6 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
       if (now.pick !== before?.pick || now.by !== before.by || now.beside !== before.beside) { show(); auto?.look(now.id) }
     },
   })
-  // What a guest may have typed is asked of Share only where a decision waits (listen/computer.ts `settleGuests`). An idea of
-  // Chief's own waits on nobody's words.
-  reader.waitsOn((agent) => decisions.all().some((d) => isOpen(d) && !isIdea(d) && (d.agent === agent || !!d.also?.some((side) => side.agent === agent))))
   const notes = await openNotes({ book, log }), modes = openMode(book)
   let talk: Talk | undefined
   /** What is sent and kept in a talk is part of it. */
@@ -102,9 +102,10 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   const isTheirs = (mind: Mind): boolean => model.minds?.[mind]?.isTheirs === true
   const accessFor = (mind: Mind) => accessOf(model, mind, heardOf(mind))
   /** What the talk asks for one word: whom words were for, whether they are through, what they answer, whether what Chief says is so, whether a message is what they want an agent to get, what cannot be taken back. On a model of theirs it is that one. */
-  const word = model.minds?.word ? { ...model, ...model.minds.word } : accessFor('talk')
+  const word = model.minds?.word ? { ...model, ...model.minds.word, instead: { baseUrl: model.baseUrl, model: model.model, away: openAway({ gone: () => log('reason: the model of the small questions does not answer: ours does for a minute') }) } } : accessFor('talk')
   const lasts = lastsBy(word, () => reader.agents().map(({ name }) => name))
-  const delivery = openDelivery({ reader, decisions, devices, trace: inTalk, lasts, fits: (written, signal) => fitOf(written, word, signal), isOpen: (picked, signal) => isOpenWhich(picked, word, signal), needs: needsBy(word, log), picks: picksBy(word) })
+  const theirs = openInTheirs(decisions, { ask: (of, tongue, signal) => writeTheirs(of, tongue, accessFor('think'), signal), tongue: () => talk?.tongue() ?? 'en', isCovered: (d) => !talk || talk.covered(d) })
+  const delivery = openDelivery({ reader, decisions: theirs.decisions, asWritten: theirs.asWritten, devices, trace: inTalk, lasts, fits: (written, signal) => fitOf(written, word, signal), isOpen: (picked, signal) => isOpenWhich(picked, word, signal), needs: needsBy(word, log), picks: picksBy(word) })
   let think: { think: Think; session: Session; past: Past; trainer?: Trainer; ideas: IdeaMind } | undefined
   /** When they last asked for an idea and there was none, on whichever computer: for the Chief that thinks after this one, too. */
   let wished: number | undefined
@@ -157,6 +158,8 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
           recall: (d, all, signal) => pickBeside(d, [...decisions.past(), ...all], accessFor('think'), { signal }),
           own: model.decide && openOwn(model.decide),
           proposes: (asked, signal) => proposes(asked, model, signal),
+          // Also where the pick stayed what it was: what is brought to them, or taken, waited for it.
+          picked: (id) => { decisions.weighed(); auto?.look(id) },
           tongues: () => talk?.tongues() ?? [],
           toldChief: openToldChief({ book, folder }),
           reached(until) {
@@ -178,7 +181,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   const alone = setTimeout(() => thinks(true), ALONE_MS)
 
   talk = openTalk({
-    book, reader, decisions, notes, delivery, devices, session, log, trace, modes, about: last,
+    book, reader, decisions: theirs.decisions, notes, delivery, devices, session, log, trace, modes, about: last,
     // No agent asked for an idea of Chief's own, so nothing that is said to one answers it: it is held against what was written by itself (ideas.ts).
     still: (id, ms) => { const d = decisions.get(id); return (d && isIdea(d) ? undefined : think?.think.stillWaits(id, ms)) ?? Promise.resolve(true) },
     ideas: {
@@ -212,6 +215,8 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     orders: (asked, signal) => isOrdered(asked, word, signal),
     called: (asked, signal) => isCalled(asked, word, signal),
     isMisheard: (asked, signal) => isMisheard(asked, word, signal),
+    asWritten: theirs.asWritten,
+    topicElse: (asked, signal) => topicElse(asked, accessFor('think'), signal),
     tryNow: () => { void reach.tryNow() },
     isMicHeld: () => isMicHeld(),
     watchMic: (told) => watchMic(told, { log }),
@@ -252,8 +257,14 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   auto = openAuto({
     reader, decisions, devices, modes, log, trace,
     isHere: () => isMine === true && think !== undefined, isTalking: () => talk!.talking() !== undefined || given !== undefined || line!.isBusy(),
+    picking: (id) => think?.think.isPicking(id),
     still: (id, ms) => think?.think.stillWaits(id, ms) ?? Promise.resolve(false),
-    small: async (d) => isSmall(d, (await reader.read(d.agent, { before: d.message + 1, limit: 1 })).find(({ n }) => n === d.message), model, new AbortController().signal),
+    small: async (d) => {
+      const said = (await reader.read(d.agent, { before: d.message + 1, limit: 1 })).find(({ n }) => n === d.message), until = new AbortController().signal
+      // What a yes of their own would first be read back for (deliver.ts) never goes with none.
+      const [is, isGrave] = await Promise.all([isSmall(d, said, model, until), lasts({ d, chosen: d.options[d.pick]!, ...(said && { wrote: said.text }) }, until)])
+      return is && isGrave === false
+    },
   })
   const unfollow = decisions.follow(() => { show(); talk!.changed(); line!.look() }), unfollowMode = modes.follow(() => { show(); auto!.look() })
   // What was put off waits on a timer, and none counts the time that this Mac slept.
@@ -287,6 +298,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
       untold()
       reach.close()
       await Promise.all([auto!.close(), line!.close()])
+      theirs.close()
       decisions.stop()
       await Promise.all([talk!.close(), turning, session.close()])
       clearTimeout(telling)

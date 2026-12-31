@@ -16,11 +16,11 @@ import { pipeline } from 'node:stream/promises'
 import { setImmediate as others } from 'node:timers/promises'
 import { createGzip } from 'node:zlib'
 import { errorKind } from '../../lib/log.js'
+import { redact } from '../listen/redact.js'
 import type { Book } from '../shared/book.js'
 import { parsed } from '../shared/book.js'
 import type { DecideAccess, Decision, Log, Trace } from '../types.js'
 import type { Decisions } from '../brain/decisions.js'
-import { cannotBeUndone } from './final.js'
 import type { Past } from './past.js'
 import { known } from './recall.js'
 
@@ -43,8 +43,8 @@ const ASK_MS = 60_000
 /** Under what its server takes, as text and packed: 64 MB there, and 8 MB on the way. It is against a Chief that is broken, and no choice of what counts: one
  *  person's 2,592 decisions are 4.3 MB, and 0.8 packed (2026-12-30). In letters of three bytes they pack to half, which would be refused every night. */
 const MOST_BYTES = 63_000_000, MOST_PACKED = 7_900_000
-/** So many lines of them at once, which take 3 ms. */
-const STEP = 200
+/** So many lines of them at once, which take 4 ms, the mask with them. */
+const STEP = 50
 /** What it learns from, and nothing else of a decision leaves for it (training/dataset.py). */
 const SENT = ['id', 'w', 't', 'kind', 'question', 'options', 'facts', 'spoken', 'proposed', 'pick', 'beside', 'recalled', 'imported', 'read', 'call', 'words', 'reason', 'how', 'called', 'afterView'] as const
 
@@ -91,7 +91,8 @@ export async function packed(file: string, calls: readonly Decision[], about: { 
     const end = file.indexOf('\n', from), line = parsed(file.slice(from, end < 0 ? file.length : end))
     from = end < 0 ? file.length : end + 1
     if (!line) continue
-    const text = JSON.stringify({ ...Object.fromEntries(SENT.flatMap((field) => (line[field] === undefined ? [] : [[field, line[field]]]))), final: cannotBeUndone(line as unknown as Decision) })
+    // As it stands in the file, where a Chief of before may have kept it with an older mask.
+    const text = JSON.stringify(Object.fromEntries(SENT.flatMap((field) => (line[field] === undefined ? [] : [[field, line[field]]]))), (name, value: unknown) => (typeof value === 'string' && name !== 'id' ? redact(value) : value))
     const its = by.get(line.id)
     if (its) its.push(text)
     else by.set(line.id, [text])

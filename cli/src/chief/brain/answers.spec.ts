@@ -214,9 +214,9 @@ it('nor does it speak into the talk of two others right after a question of its 
   expect(await say('Did you see the match last night?')).toBe('')
   odds = -4
   expect(await say('Did you hear about the new bakery?')).toBe('')
-  // An agent may be called as a thing is: the judge is asked, and where there is none it is the agent.
+  // An agent may be called as a thing is.
   expect(await say('did you put it on the shelf')).toBe('')
-  odds = undefined
+  odds = 4
   expect(await say('why is Shelf so slow today')).toMatch(/Shelf/)
   expect(await say('Chief, what do you think of the weather')).not.toBe('')
 })

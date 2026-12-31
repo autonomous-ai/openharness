@@ -20,7 +20,7 @@ describe('Chief, joined', () => {
     modelAccess: async () => model,
     openReader: async () => {
       happened.push('reader')
-      return { agents: () => [], agent: () => undefined, runs: async () => null, read: async () => [], search: async () => [], follow: () => () => {}, machines: () => [], accounts: () => [], presence: () => ({ there: false, since: '', lastWord: '' }), followPresence: () => () => {}, line: (line) => { happened.push(`read ${JSON.stringify(line)}`) }, waitsOn: () => {}, close: async () => { happened.push('reader closed') } }
+      return { agents: () => [], agent: () => undefined, runs: async () => null, read: async () => [], search: async () => [], follow: () => () => {}, machines: () => [], accounts: () => [], presence: () => ({ there: false, since: '', lastWord: '' }), followPresence: () => () => {}, line: (line) => { happened.push(`read ${JSON.stringify(line)}`) }, close: async () => { happened.push('reader closed') } }
     },
     openBrain: async () => {
       happened.push('brain')
@@ -29,6 +29,7 @@ describe('Chief, joined', () => {
     openChief: (line) => { happened.push('stream'); hear = line; return { close: () => { happened.push('stream closed') } } },
     devices: { news: async () => {}, keys: async () => {}, list: async () => {}, say: async () => true, makes: async () => {}, through: async () => {}, ready: async () => {}, room: async () => {}, aside: async () => {}, end: async () => {}, over: async () => {}, volume: async () => 10, send: async () => ({ ok: true }), drop: async () => false, take: async () => true, wrote: () => {}, model: () => {} },
     past: async () => null,
+    wroteWords: () => { happened.push('words') },
     takesKey: async () => 'took',
     isRefused: () => false,
     ...given,
@@ -66,6 +67,34 @@ describe('Chief, joined', () => {
     access = model
     await vi.advanceTimersByTimeAsync(LOOK_MS)
     expect(happened).toEqual(['reader', 'brain', 'stream'])
+    over.abort()
+    await run
+  })
+
+  it('only listens where no Pro is: no model is asked, and nothing thinks or speaks', async () => {
+    let folder = join(root, 'chief', 'a'), given: Parameters<ChiefParts['openReader']>[0] | undefined
+    const opened = parts(), none = async (): Promise<never> => { throw new Error('is not asked') }
+    const run = runChief({ ...opened, folder: () => folder, isAlone: true, modelAccess: none, takesKey: none, openReader: async (options) => { given = options; return opened.openReader(options) } }, over.signal, () => {})
+    await vi.advanceTimersByTimeAsync(LOOK_MS * 3)
+    expect(happened).toEqual(['reader'])
+    expect([given!.isAlone, given!.past]).toEqual([true, undefined])
+    given!.wrote()
+    expect(happened).toEqual(['reader', 'words'])
+    // Another account's agents are another Chief's.
+    folder = join(root, 'chief', 'b')
+    await vi.advanceTimersByTimeAsync(LOOK_MS)
+    await run
+    expect(happened).toEqual(['reader', 'words', 'reader closed'])
+  })
+
+  it('tells what reads when all was last forgotten, also once that is while it runs', async () => {
+    const at = join(root, 'chief', 'a')
+    mkdirSync(at, { recursive: true, mode: 0o700 })
+    writeFileSync(join(at, 'book.json'), JSON.stringify({ me: 'aaaaaaaa', forgot: { w: '2026-12-29T03:00:00.000Z', have: { decisions: {}, talk: {}, rules: {} } } }))
+    let forgotten: (() => string | undefined) | undefined
+    const opened = parts(), run = runChief({ ...opened, openReader: async (options) => { forgotten = options.forgotten; return opened.openReader(options) } }, over.signal, () => {})
+    await settle()
+    expect(forgotten!()).toBe('2026-12-29T03:00:00.000Z')
     over.abort()
     await run
   })
