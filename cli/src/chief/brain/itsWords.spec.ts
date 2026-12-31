@@ -792,18 +792,24 @@ describe('a yes or a no alone behind something small they had asked is never met
       await then('Yes.')
       expect(wentNow().filter((one) => !/May/.test(one))).toEqual([])
     })
-    it.each([['Keep the last one.', /keep the last one\?$/], ["Keep Dana's.", /keep Dana's\?$/], ['Not the last one.', /not the last one\?$/], ['Save the last one.', /save the last one\?$/]])('"%s" behind the whole that was read back is no "Keep them."', async (words, back) => {
+    it.each([['Keep the last one.', /keep the last one\?$/], ["Keep Dana's.", /keep Dana's\?$/], ['Not the last one.', /not the last one\?$/], ['Save the last one.', /save the last one\?$/], ['No, keep the last one.', /keep the last one\?$/], ['I want to keep the last one.', /keep the last one\?$/]])('"%s" behind the whole that was read back is no "Keep them."', async (words, back) => {
       await asked(DRAFTS)
       expect(await then('Yes.')).toMatch(/40 old drafts\?$/)
       expect([await then(words), wentNow()]).toEqual([expect.stringMatching(back), []])
       await then('Yes.')
       expect(wentNow()).toEqual([expect.stringMatching(/^Delete the 40 old drafts, /)])
     })
-    it('and "Keep them." is', async () => {
-      await asked(DRAFTS)
-      await then('Yes.')
-      await then('Keep them.')
-      expect(wentNow()).toEqual([expect.stringMatching(/^Keep them/)])
+    it.each(['Keep them.', 'Keep the drafts.', 'Keep the old drafts.', 'Keep all of them.', 'No, keep the drafts.', 'Not yet.', 'Not now.', 'Leave it.', 'Leave the drafts.', 'Not the drafts.'])('and "%s" never becomes a part of the delete, with a limit or without', async (words) => {
+      for (const first of ['Yes.', 'Yes, but only the ones from May.']) {
+        await asked({ ...DRAFTS, topic: `Old drafts ${first}` })
+        await then(first)
+        says = ['All right.']
+        expect(await then(words)).not.toMatch(/^Should I ask \w+ to delete.*(?:keep|not|leave)/i)
+        expect(wentNow().filter((one) => /^(?:Delete|Yes)/.test(one))).toEqual([])
+        await talk.close()
+        decisions.stop()
+        await begin()
+      }
     })
     it('a limit that Chief took for the other option is still one', async () => {
       const d = decisions.get((await asked(DRAFTS), decisions.open()[0]!.id))!

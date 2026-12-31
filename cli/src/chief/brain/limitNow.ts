@@ -25,6 +25,9 @@ const STAYS = /^(?:(?:maybe|but|and) )*(?:should|shouldn['’]?t|can|can['’]?t
 const KEEPS = /^(?:\p{L}+ ){1,3}(?:wants?|needs?|has|have|would like) to (?=(?:keep|save|skip|leave|spare) )/iu
 /** "Can we keep Dana's?", "Can we only take the ones from May?": what they ask for is how it is to be. */
 const POLITE = /^(?:(?:please|and|but) )*(?:can|could|shall|should|may|can['’]?t|couldn['’]?t|shouldn['’]?t) (?:we|you|i) (?:please )?(?=(?:keep|skip|spare|leave|only|just) )/iu
+/** "Keep the old drafts.", where the old drafts are all that was asked about, is the other option in their own words, and "not yet" puts it off: put to a delete it had gone with it (2027-01-01). */
+const LATER = /^not (?:yet|now|today|tonight|really|sure|so|at all|again|any ?more|that|this|it)(?= |$)/u, ALL_OF_IT = new Set('keep keeping leave save spare skip not except without don t do delete remove touch also apart from besides anything but the a an my our your those these them they it that this all both every everything of ones one please then there alone as is are now for giữ lại chừa trừ đừng không xoá xóa hết tất cả cả mấy những các cái này đó đi nhé nha ạ'.split(' '))
+const isAllOfIt = (own: string, of: string): boolean => { const its = new Set(plain(of).split(' ')), said = plain(own); return LATER.test(said) || said.split(' ').every((word) => ALL_OF_IT.has(word) || its.has(word)) }
 type Kind = 'when' | 'sum' | 'which' | 'act'
 const PICKS = /(?:^| )(?:ones?|first|last|half|all|everything|newest|oldest|latest|biggest|smallest|cái|dòng|tấm|bản)(?= |$)/iu
 /** May by itself is when. The ones from May are which of them, on whatever day. "Hide the prices" is something to do, and nothing takes its place. */
@@ -71,6 +74,7 @@ export function limitNow(was: string, heard: string, of: string, isBack = false)
   if (rest && saysWhen(head)) return undefined
   // "Mấy tấm mờ thôi." asks nothing: "mấy" is also how many.
   if (!own || / too (?:late|early|soon|much|many|long)$/iu.test(own) || (isQuestion(heard) && !stays && !isAsked && !/ thôi$/iu.test(own))) return undefined
+  if (BESIDE.test(own) && isAllOfIt(own, of)) return undefined
   // "June.", by itself, is one only where a month stood.
   const parts = rest ? rest.replace(/^(?:but|nhưng) /iu, '').split(/, (?:but |nhưng )?/iu) : [], isOf = narrows(heard, of, isBack) || (rest !== '' && wantsAll(heard))
   if (!isOf && !(isBack && (parts.length ? parts : [head]).some((part) => swapped(part, own, isMore) !== undefined))) return undefined
