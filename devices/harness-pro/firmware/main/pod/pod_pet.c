@@ -434,6 +434,7 @@ static void draw(ht_scene_t *s, int x, int y, int side, const char *engine, pod_
     unsigned zmax = zoom8 > 8 && zoom8 <= 24 ? zoom8 : 8u;   // 9..24 grow the square and draw at that zoom (fit_zoom)
     if (zmax > 8) { int grown = side * (int)zmax / 8; x -= (grown - side) / 2; y -= (grown - side) / 2; side = grown; }   // the zoomed square, same centre
     const ht_pet_t *pet = pod_pet_for(engine);
+    if (!pet && POD_LOGO_MAX < POD_LOGO_COVER) return;
     if (!pet) {   // the logo, big, on a pale box; a light mark (Cursor's) on a dark one, else it would vanish
         const pod_mark_t *m = pod_mark(engine);
         int size = m ? pod_logo_cover_size(side) : imax(POD_DEFAULT_MARK_SIDE, side * 55 / 100);   // the default mark scales (it is drawn, not a bitmap)

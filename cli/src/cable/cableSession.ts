@@ -31,7 +31,7 @@ import { VoiceAhead } from './voiceAhead.js'
 import { loudnessOf } from './voiceGain.js'
 import { AFTER_WORDS_MS, isTooFew, isTooMany, lettersOf } from './voiceLevel.js'
 import { NO_WORD_MS, VoiceStream, type VoiceStreamDial } from './voiceStream.js'
-import { FirmwareTransfer, isP4Board, otaKeyFor } from './fwPush.js'
+import { FirmwareTransfer, isP4Board, isRoundDial, otaKeyFor } from './fwPush.js'
 import { PACK_VERSION } from './pets/pack.js'
 import { planPetSync } from './pets/sync.js'
 import { MAX_PACKS, type PetStore } from './pets/store.js'
@@ -213,6 +213,8 @@ function lostRange(value: unknown): [number, number] | undefined {
  * arrive a tick after the first.
  */
 const APP_FOCUS_SETTLE_MS = 750
+/** What a dial says that shows Chief as this computer speaks of it (devices/harness-pro/docs/chief.md). */
+const CHIEF_V5 = 'v5'
 /** The first round firmware in which a move made by code is not reported. */
 const FIRST_QUIET_FW = '0.0.59'
 
@@ -1193,8 +1195,11 @@ export class CableSession {
   private playerLibraryAt = 0
   private swarmsTrimmedKey = ''
   /** `hello.board` is a P4 board: every JSON frame to it carries a `seq` (a USB loss on its path is silent, and a hole in
-   *  the count is how it notices). Per session: each welcome restarts it at 0. A round dial's frames stay as they were. */
+   *  the count is how it notices). Per session: each welcome restarts it at 0. A round dial's frames stay as they were,
+   *  but for one that shows Chief (roundChief). */
   private seqOn = false
+  /** A round dial whose hello says `chief: 'v5'`, on a computer that has Chief: it is told all a Pro is (see hello). */
+  private roundChief = false
   private seq = 0
   /** `hello.clock` is `v1` (every dial's; not a round dial's of #6330 up to #6433): it is sent the computer's time at the greeting, every CLOCK_EVERY_MS, and when the
    *  offset changes. When it was last sent, by Date.now(), and the offset it carried. */
@@ -1264,7 +1269,7 @@ export class CableSession {
   private resetCapabilities(): void {
     this.swarmMembers = this.longRecap = this.stepsActivity = this.statsTurn = this.playerCapable = this.appFilter = this.everyApp = false
     this.questionTier = this.questionLong = this.appCards = this.needs = this.picks = this.ages = this.rows20 = this.clockOn = this.wakeOn = this.glassOn = false
-    this.asksOn = false
+    this.asksOn = this.roundChief = false
     this.endChief()
     this.clockAt = -Infinity
     this.seqOn = false
@@ -2162,25 +2167,29 @@ export class CableSession {
           return
         }
         // Named before the welcome, which advertises the library only to a device that asked for it.
-        this.swarmMembers = str('swarms') === 'members-v1'
-        this.longRecap = str('recap') === 'long-v1'
-        this.stepsActivity = str('activity') === 'steps-v1'
-        this.statsTurn = str('stats') === 'turn-v1'
-        this.playerCapable = str('player') === 'library-v1'
-        this.appFilter = str('appFilter') === 'v1'
-        this.everyApp = str('appFilter') === 'all'
-        this.questionTier = str('questionTier') === 'v1'
+        // A round dial that shows Chief runs the Pro's own screens on a computer that has Chief, and is told all a Pro is.
+        // On any other it is the round dial of today, so its hello names what that one does.
+        this.roundChief = this.host.chief !== undefined && str('chief') === CHIEF_V5 && isRoundDial(str('hw'), str('board'))
+        const names = (key: string, value: string): boolean => this.roundChief || str(key) === value
+        this.swarmMembers = names('swarms', 'members-v1')
+        this.longRecap = names('recap', 'long-v1')
+        this.stepsActivity = names('activity', 'steps-v1')
+        this.statsTurn = names('stats', 'turn-v1')
+        this.playerCapable = names('player', 'library-v1')
+        this.appFilter = !this.roundChief && str('appFilter') === 'v1'
+        this.everyApp = names('appFilter', 'all')
+        this.questionTier = names('questionTier', 'v1')
         this.questionLong = str('questionLong') === 'v1'
-        this.appCards = str('appCards') === 'v1'
+        this.appCards = names('appCards', 'v1')
         this.needs = str('needs') === NEEDS_V1 && this.host.needRows !== undefined
-        this.picks = this.needs && str('needsPick') === 'v1' && this.host.needsPick !== undefined
-        this.ages = this.needs && str('needsAge') === 'v1'
-        this.rows20 = this.needs && str('needsRows') === 'v1'
+        this.picks = this.needs && names('needsPick', 'v1') && this.host.needsPick !== undefined
+        this.ages = this.needs && names('needsAge', 'v1')
+        this.rows20 = this.needs && names('needsRows', 'v1')
         this.clockOn = str('clock') === 'v1' && this.host.localClock !== undefined
         this.wakeOn = str('wake') === 'v1'
         // Only with `wake`: a glass put to sleep on a lock must be woken on the unlock, or it stays dark.
         this.glassOn = str('glass') === 'v1' && this.wakeOn
-        this.seqOn = isP4Board(str('board'))
+        this.seqOn = this.roundChief || isP4Board(str('board'))
         this.seq = 0
         this.sentSeqs.clear()
         const mac = str('mac') ?? ''
@@ -2207,9 +2216,9 @@ export class CableSession {
             'voice.draft',
             'agents.refresh',
             ...(this.playerCapable && this.host.playerLibrary ? ['player.library'] : []),
-            // Only a P4 board numbers its frames and asks for `resync`, and only a Pro offers its held pet's Status and
-            // Needs me when told `ask`, so one on an older daemon never sends an ask nobody reads (#5643). A round dial's
-            // list stays as it was, and the Max reads `ask` as nothing.
+            // Only a P4 board, or a round dial that shows Chief, numbers its frames and asks for `resync`, and only a Pro
+            // offers its held pet's Status and Needs me when told `ask`, so one on an older daemon never sends an ask nobody
+            // reads (#5643). Any other round dial's list stays as it was, and the Max reads `ask` as nothing.
             ...(this.seqOn ? ['resync', 'ask'] : []),
             ...(this.host.form ? ['form'] : []),
             ...(this.host.selectPassage ? ['selection'] : []),
@@ -2226,6 +2235,8 @@ export class CableSession {
             // its ✕ sets the row aside.
             ...(this.needs ? ['needs', 'needsText'] : []),
             ...(this.needs && this.host.needsIgnore ? ['needsIgnore'] : []),
+            // A round dial turns to Chief's screens only when told. A Pro has no others, and hears of Chief by `chief.ready`.
+            ...(this.roundChief ? ['chief'] : []),
             // The desktop will carry this device's preferences. A device that does not see this keeps
             // its own settings screens and never reports.
             'settings',
@@ -3163,10 +3174,10 @@ export class CableSession {
     }
   }
 
-  /** A Pro that says `chief: v5` on a computer that has Chief is told so after each welcome; one that greets anew starts
-   *  from nothing. Never awaited: the greeting's own order must not wait on it. */
+  /** A Pro or a round dial that says `chief: v5` on a computer that has Chief is told so after each welcome; one that
+   *  greets anew starts from nothing. Never awaited: the greeting's own order must not wait on it. */
   private greetChief(msg: Message, keepalive: boolean): void {
-    const desk = msg.board === 'pro' && msg.chief === 'v5' ? this.host.chief : undefined
+    const desk = this.roundChief || (msg.board === 'pro' && msg.chief === CHIEF_V5) ? this.host.chief : undefined
     if (!desk || !keepalive) this.endChief()
     if (!desk) return
     this.chief ??= desk.connect({
