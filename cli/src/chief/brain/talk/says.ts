@@ -22,7 +22,7 @@ import { enoughUntil, putOffBefore } from '../opening.js'
 import { toldTo, whomTold } from '../other.js'
 import { asksChief, hushSaid, unsentSaid } from '../quiet.js'
 import { asksWhatWaits, leftSaid, thoseSaid } from '../picking.js'
-import { nearTo } from '../near.js'
+import { bringsUp, nearTo } from '../near.js'
 import { findAgent, handles, mentioned, NAMED, namedIn } from '../names.js'
 import { asksToLeave, tappedSaid, unheard } from '../sound.js'
 import { hasAll } from '../second.js'
@@ -52,8 +52,17 @@ const LEANS = /(?:^| )(?:it|its|them|they|their|those|these|that one|this one|th
 /** So long after the last word of a clip the Pro has said that it is over, or never will. */
 const HEARD_MS = 3_000
 
-/** An agent wants something of them. */
-const NEEDS = /(?:^| )(?:needs?|wants?|waits?|waiting|asks?|asked|asking|cần|chờ|đợi|hỏi)(?= |$)/u
+/** Something is wanted of them. */
+const WISHES = 'needs?|wants?|waits?|waiting|asks?|asked|asking|questions?|cần|muốn|chờ|đợi|hỏi|câu hỏi', ASKED_FOR = new RegExp(`(?:^| )(?:${WISHES}|open|pending|your|pick|choose|choice|decide|decision|answer|chọn|quyết)(?= |$)`, 'u')
+/** What stands right behind the name of who wants it. In "Garden asked Bakery for the size" that is not Bakery. */
+const ITS_WISH = new RegExp(`^(?:(?:is|s|has|a|one|still|also|now|just|really|vẫn|còn|đang|cũng|có|một) )*(?:${WISHES})(?= |$)`, 'u'), OF_YOU = /(?:^| )(?:you|your|anh|chị|bạn)(?= |$)/u
+/** It is of what was said right before it. */
+const GOES_ON = /^(?:(?:and|but|so|và|nhưng) )?(?:it|its|that|this|they|nó|họ|cái (?:đó|này))(?= |$)/u
+/** Asked before a matter of its own, and never of what they had asked about. */
+const A_MINUTE = /(?:^| )(?:(?:got|have) a (?:minute|moment)|có (?:một |ít )?phút|rảnh không)(?= |$)/u
+/** Where a second thing is told in the same sentence. */
+const JOINED = /[,;–—]\s+(?:and|but|while|và|còn|nhưng|mà)\s+/u
+const NOT_THEIRS = 'what it added of another agent is not said: they had not asked about that, and it comes in its own time'
 /** The same question goes to the same agent once in so long, and to so many at once. */
 const ASKED_MS = 60 * 60_000, MOST_ASKED = 3
 /** What went, as an exchange keeps it. [isFact]: a fact that they had told Chief, whose words are kept with it. */
@@ -95,6 +104,8 @@ export interface Says {
   /** Who got something of [turn], or gets it now. */
   gotOf(turn: Answering): string[]
   exchange(turn: Answering, said: string): Exchange
+  /** [said] without what the model adds behind an answer of what another agent asks, and they had not asked about: it waits, and comes in its own time (oneThing.spec.ts). [isOffer]: what it asks them is Chief's own offer. [isAll]: also where nothing is left then. */
+  withoutOthers(turn: Answering, said: string, more?: { asks?: string; isOffer?: boolean; isAll?: true }): string
   /** Nothing was said yet: a few words by code, and the answer goes on in the same clip. No microphone opens in between. */
   hold(turn: Answering, isLast?: boolean): void
   /** The clock of [turn], until it is answered. */
@@ -537,27 +548,38 @@ export function openSays(talk: Talking): Says {
     talk.broken = talk.broken.filter(({ agent }) => !named.has(agent.id))
     return all.filter((one) => !talk.finished.includes(one)).map(({ agent, said }) => finishOf(agent.id, said.at))
   }
-  /** What the model adds behind an answer of what another agent asks, and they had not asked about: it waits, and comes in its own time (oneThing.spec.ts). */
-  const withoutOthers = (turn: Answering, said: string, asks?: string): string => {
+  const withoutOthers: Says['withoutOthers'] = (turn, said, { asks, isOffer, isAll } = {}) => {
     const words = turn.whole ?? turn.heard, agents = talk.reader.agents(), begun = saidIn(turn), all = sentences(said)
-    if (all.length + (begun ? 1 : 0) < 2 || sentences(words).some((one) => asksPicture(one) || asksWhatWaits(one) || asksWhatFirst(one) || asksOfAll(one))) return said
-    // Behind "Got a minute? It's about the market sign." they have not turned to it yet.
-    const before = turn.stands.opens ? '' : turn.before, theirs = new Set([...namedIn(agents, `${words} ${before} ${begun || all[0]!}`).map(({ id }) => id), ...turn.sent.map(({ agent }) => agent), ...(turn.asked ? [turn.asked.agent] : [])])
-    const others = talk.decisions.open().filter((d) => !isIdea(d) && d.warning === undefined && d.id !== asks && !theirs.has(d.agent) && !shares(words, `${d.topic ?? ''} ${d.question} ${d.options.join(' ')}`) && !nearTo([d], before, 2).length)
-    let isOff = false
-    const kept = all.filter((one, i) => {
-      if (!i && !begun) return true
-      // What it asks behind that is of it as well: "Bakery has a question. Want to hear it?"
-      const isOf = others.some((d) => nearTo([d], one, 2).length > 0 || ((one.endsWith('?') || NEEDS.test(plain(one))) && namedIn(agents, one).some(({ id }) => id === d.agent))) || (isOff && one.endsWith('?'))
-      isOff ||= isOf
-      return !isOf
+    if (!all.length || sentences(words).some((one) => asksPicture(one) || asksWhatWaits(one) || asksWhatFirst(one) || asksOfAll(one))) return said
+    // As it was heard: "How is Bakary doing?"
+    const named = mentioned(agents, words).filter(({ score }) => score >= NAMED).map(({ agent }) => agent.id)
+    // Behind "Got a minute? It's about the market sign." they have not turned to it yet, and with "And how is Garden doing?" they went on from it.
+    const before = turn.stands.opens || named.length ? '' : turn.before, theirs = new Set([...named, ...namedIn(agents, `${before} ${begun || (isAll ? '' : all[0]!.split(JOINED)[0]!)}`).map(({ id }) => id), ...turn.sent.map(({ agent }) => agent), ...(turn.asked ? [turn.asked.agent] : [])])
+    const others = talk.decisions.open().filter((d) => (isAll || (!isIdea(d) && d.warning === undefined)) && d.id !== asks && !theirs.has(d.agent) && !bringsUp(words, d) && !nearTo([d], before, 2).length)
+    const isOf = (one: string): boolean => !offersToAsk(one) && others.some((d) => {
+      const its = plain(one), [, behind = ''] = ` ${its} `.split(` ${plain(talk.nameOf(d.agent))} `)
+      // That it waits for another agent, or for what they ask about, belongs to the answer.
+      if (ITS_WISH.test(behind) && !shares(words, one) && (OF_YOU.test(its) || !namedIn(agents, one).some(({ id }) => id !== d.agent))) return true
+      // Two words of a question are soon in a sentence about something else.
+      return (one.endsWith('?') && A_MINUTE.test(its)) || ((one.endsWith('?') || ASKED_FOR.test(its)) && nearTo([d], one, 2).length > 0) || nearTo([{ ...d, topic: undefined }], one, 3).length > 0
     })
-    if (isOff) turn.code.push('what it added of another agent is not said: they had not asked about that, and it comes in its own time')
-    return isOff ? kept.join(' ') : said
+    let isOff = false
+    const kept = all.flatMap((one, i) => {
+      if (isOffer && one.endsWith('?')) return [one]
+      // What stands right behind that is of it as well: "Bakery has a question. Want to hear it?"
+      const isIts = isOf(one) || (isOff && !namedIn(agents, one).length && !offersToAsk(one) && (one.endsWith('?') || GOES_ON.test(plain(one)))), [head] = one.split(JOINED)
+      isOff = isIts && (i > 0 || begun !== '' || isAll === true)
+      // "The fourth comes at noon, and Bakery needs your pick."
+      if (isIts && head !== one && isOf(one) && !isOf(head!)) return [`${head}.`]
+      return isOff ? [] : [one]
+    }).join(' ')
+    if (kept === all.join(' ')) return said
+    if (!turn.code.includes(NOT_THEIRS)) turn.code.push(NOT_THEIRS)
+    return kept
   }
   const finish = async (turn: Answering, said_: string, { heardBySession = false, isModels = false, mark, view, goesOn, told: gone = [], isTold = false, ends, busy, quiet, knows, ...stands }: { /** Whom it offers to ask had been asked for that very thing. */ knows?: true; heardBySession?: boolean; isModels?: boolean; mark?: Marked; view?: boolean; goesOn?: true; told?: string[]; isTold?: boolean; ends?: true; /** They want no talk of Chief's own before this. */ busy?: number; quiet?: number } & Stands = {}): Promise<void> => {
     if (turn.spoken || turn.signal.aborted) return
-    if (isModels && !mark) said_ = withoutOthers(turn, said_, stands.asks)
+    if (isModels) said_ = withoutOthers(turn, said_, { asks: stands.asks, isOffer: mark !== undefined })
     // "Then put it up in the kitchen.", to a colleague, right after a question of Chief's: "What should I tell Shop?" (2026-12-31)
     if (turn.vague && !turn.sent.length && ![stands.leaves, stands.later, stands.again].some((one) => one !== undefined) && (!isQuestion(turn.heard) || (isModels && withoutQuestions(said_) === said_))
       && (said_.includes('?') || [notSentSaid(turn.whole ?? turn.heard, talk.tongue), SAID.cannot[talk.tongue]].includes(said_))) {
@@ -914,5 +936,5 @@ export function openSays(talk: Talking): Says {
     await bring([...mine, ...open.slice(at + 1).filter((d) => !mine.includes(d))], at >= 0 ? [SAID.noMore[talk.tongue], behindSaid(left, talk.tongue)].filter(Boolean).join(' ') : nothingSaid(left, talk.tongue), { answers: turn.id, from: turn.step })
   }
 
-  return { speak, openClip, keepsMissed, finish, asPut, bring, next, outcome, missed, hadQuestion, begin, isClosed, ordersLeft, toGo, wordsFor, gotOf, exchange, hold, watch, cutOff, failed }
+  return { speak, openClip, keepsMissed, finish, asPut, bring, next, outcome, missed, hadQuestion, begin, isClosed, ordersLeft, toGo, wordsFor, gotOf, exchange, withoutOthers, hold, watch, cutOff, failed }
 }

@@ -261,4 +261,87 @@ describe('nothing of another agent stands behind an answer, whoever would put it
     await comes()
     expect(await say('Where is the map now?', '[calm] The map is done. Bakery is still waiting for you, by noon.')).not.toMatch(NONE)
   })
+
+  /** It stands in the list alone, and nothing was begun of it. */
+  const waits = async (question = QUESTION, options = ['A fish', 'A crab'], topic = 'market sign'): Promise<void> => {
+    decisions.add({ kind: 'design', agent: bakery.id, message: its.write(bakery, 'agent', question).n, question, options, facts: [], spoken: question, pick: 0, why: 'x', yes: 0, topic })
+    talk.line({ touch: 'talk' }); await pass(50)
+  }
+  const PICKS = 'Bakery needs your pick for the market sign.'
+  it.each([
+    ['two words of its question say nothing of it', 'How is Garden doing?', 'Garden drew it twice.', 'The map is ready and shows three rivers.'],
+    ['another agent waits for it, and not they', 'Why is the map late?', 'It is not finished yet.', 'Garden is waiting for Bakery.'],
+    ['it was asked, and asks nothing', 'What did Garden do about the paint?', 'It ran out of paint.', 'It asked Bakery for more.'],
+    ['it wants what they ask about', 'Where is the map now?', 'It is still at the desk.', 'Bakery is waiting for the map as well.'],
+    ['Chief offers to ask it', 'Where is the blue paint?', 'Nobody has told me that.', 'Should I ask Bakery?', /Bakery/],
+    ['Chief asks whether that is the one', 'Where is the blue paint?', 'There is some at two of them.', 'Do you mean the paint of Bakery?'],
+    ['where that is, by the words of a matter', 'How is Garden doing?', 'The map is done.', 'It is at the market sign now.'],
+    ['and a matter stands behind it', 'How is Garden doing?', 'The map is ready and shows three rivers.', `The fourth comes at noon. ${PICKS}`, /comes at noon\.$/],
+  ] as Array<[string, string, string, string, RegExp?]>)('what belongs to the answer stays: %s', async (_, words, first, second, said?: RegExp) => {
+    for (const written of [false, true]) {
+      isWritten = written
+      if (!written) await waits()
+      const heard = await say(words, `[calm] ${first} ${second}`)
+      expect(heard).toContain(first)
+      expect(heard).toMatch(said ?? second)
+    }
+  })
+  it('they name it, and the name was heard wrong', async () => {
+    await waits()
+    expect(await say('How is Bakary doing?', `[calm] Its stall opens at noon. ${PICKS}`)).toMatch(/market sign/)
+  })
+  it('nor is half of what it asks told, and all of it taken for told', async () => {
+    await waits(); await waits('The oven light is broken: should it be fixed today or on Friday?', ['Today', 'On Friday'], 'oven light')
+    const heard = await say('What does Bakary want?', '[calm] The market sign: a fish or a crab. And the oven light: today or on Friday?')
+    expect(heard).toMatch(/crab/)
+    expect(heard).toMatch(/oven light/)
+  })
+  it.each(['Is that all?', 'How are my agents doing?', 'What about the rest?', 'Is there anything to do?', 'Any questions for me?', 'Mấy đứa kia sao rồi?'])('nor what waits, to who asks of all of them: "%s"', async (words) => {
+    await waits()
+    expect(await say(words, `[calm] Garden is done. ${PICKS}`)).toMatch(/market sign/)
+  })
+  it.each([
+    ['one word of its question is in theirs', 'Is the map ready?', PICKS],
+    ['a day is one of its ways', 'How is Garden doing today?', PICKS],
+    ['the shop is what is open', 'When does the shop open?', 'Bakery is still waiting for you.'],
+    ['it has a question', 'How is Garden doing?', 'Bakery has a question. Want to hear it?'],
+    ['Chief asks for a minute first', 'How is Garden doing?', `Got a minute? ${PICKS}`],
+    ['more of it stands behind', 'How is Garden doing?', `${PICKS} It wants to know by noon.`],
+    ['it stands in the same sentence', 'How is Garden doing?', `The fourth comes at noon, and ${PICKS}`],
+  ])('nothing of it is left: %s', async (_, words, more) => {
+    await waits(QUESTION, ['A fish today', 'A crab']); isWritten = true
+    for (const written of [false, true]) {
+      isWritten = written
+      const heard = await say(words, `[calm] The map has three rivers by now. ${more}`)
+      expect(heard).toContain('three rivers by now.')
+      expect(heard).not.toMatch(/fish|crab|Bakery|market sign|minute\?|hear it|by noon/i)
+      if (more.startsWith('The fourth')) expect(heard).toContain('The fourth comes at noon.')
+    }
+  })
+  it('nor in the only sentence there is', async () => {
+    await waits()
+    const heard = await say('How is Garden doing?', `[calm] The map has three rivers by now, and ${PICKS}`)
+    expect(heard).toBe('The map has three rivers by now.')
+  })
+  it('they had spoken of it, and went on to another', async () => {
+    await waits()
+    await say('How is Bakery doing?', '[calm] Bakery opens its stall at noon.')
+    expect(await say('And how is Garden doing?', `[calm] The map has three rivers by now. ${PICKS}`)).not.toMatch(NONE)
+  })
+  it('nor beside an offer of Chief to tell another', async () => {
+    await waits(); offers = 'Put the new prices on the home page.'
+    const heard = await say('The home page has the old prices.', `[calm] Those are from May. ${PICKS} Should I tell Site to put the new prices on the home page?`)
+    expect(heard).toContain('home page?')
+    expect(heard).not.toMatch(NONE)
+  })
+  it('nor in Vietnamese, and what belongs to the answer stays there too', async () => {
+    await waits('Biển hiệu cho chợ xong rồi: vẽ con cá hay con cua?', ['Con cá', 'Con cua'], 'biển hiệu')
+    for (const more of ['Bakery đang chờ chọn biển hiệu.', 'Bakery có một câu hỏi. Nghe luôn không?', 'Con sông thứ tư trưa nay có, còn Bakery cần chọn biển hiệu.']) {
+      const heard = await say('Garden sao rồi?', `[calm] Bản đồ có ba con sông rồi. ${more}`)
+      expect(heard).toContain('ba con sông rồi.')
+      expect(heard).not.toMatch(/Bakery|biển hiệu|Nghe luôn/)
+      if (more.startsWith('Con sông')) expect(heard).toContain('trưa nay có.')
+    }
+    expect(await say('Sao bản đồ trễ vậy?', '[calm] Bản đồ chưa xong. Garden đang chờ Bakery.')).toContain('Garden đang chờ Bakery.')
+  })
 })

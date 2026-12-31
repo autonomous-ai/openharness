@@ -130,7 +130,8 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    after Chief last began one at the earliest, or a minute after this one where it is urgent. An order that did not go is asked about first. What has a time, and was not heard by the end of the talk however that ended, comes again within the hour, and at its last useful moment at the latest (`isUnput` in `brain/opening.ts`).
    That holds for an answer said as the model wrote it, with nothing left to add at its end; for "How fast do you answer?" behind "Got a minute?", which is not asked again; and for "Nothing sent.", behind which
    what they had been asked comes again only where nothing else was spoken of since. And for the model: a sentence it adds of what another agent wants, which they had not asked about, is dropped as it is said
-   (`withoutOthers` in `brain/talk/says.ts`), unless they ask of everybody, or of whatever is open.
+   (`withoutOthers` in `brain/talk/says.ts`), unless they ask of everybody, or of whatever is open. What stands behind such a sentence goes with it ("Want to hear it?"), and of "It comes at noon, and Bakery needs your pick." the first half stays. That
+   an agent waits for another one, or that Chief offers to ask it, is no such sentence.
    Only that an agent goes against their own word comes behind the first answer. "And the other one?" is then of what was spoken of (`isOfAnswer` in `brain/talk/byList.ts`).
    What is being talked of is known in one place (`matterOf` in `brain/matter.ts`): whose it is, and which question of theirs, with a card or without one, from their words and what
    they were answered, and never from what Chief put in by itself. "That deadline", "it" and "the other one" are read from there. While a matter is talked of, which agent they mean is asked only of an order (`asksOnlyWhom` in `brain/speech.ts`).
