@@ -19,8 +19,9 @@
 #define HELLO_BURST_MS     250     // after a host arrival, with no session: every wake of the hello task
 #define HELLO_BURST_FOR_MS 3000    // ... for this long after the arrival (inclusive)
 
-typedef struct { bool sent, host, burst; int64_t last_us, arrived_us; } hello_pace_t;   // zeroed = boot
+typedef struct { bool sent, host, burst; unsigned says; int64_t last_us, arrived_us; } hello_pace_t;   // zeroed = boot
 
 // Whether a hello is due now; when it is, the call counts it as sent. host is the USB host as read now,
-// session whether a daemon has welcomed the dial.
-bool hello_pace_due(hello_pace_t *p, int64_t now_us, bool host, bool session);
+// session whether a daemon has welcomed the dial. says is what the hello would say that can change while the cable stays
+// (ui_chief_may_name, ui_custom_pets): a change is said at once, and once.
+bool hello_pace_due(hello_pace_t *p, int64_t now_us, bool host, bool session, unsigned says);

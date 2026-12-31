@@ -388,6 +388,29 @@ static void snapshot_per_frame(void)
     check(g_live == 0, "snapshot_per_frame leaves nothing allocated");
 }
 
+// Chief comes: all of it is free at once, the picture's own packs and a half-received one too, as no picture is being painted. The mapping stays.
+static void clear_frees_at_once(void)
+{
+    uint8_t b[4096];
+    memcpy(b, vec, vec_len);
+    send_pack(ID, b, vec_len, NULL);
+    pet_store_map(ID, NULL, NULL, 0);
+    pet_store_release_frame();
+    send_pack(ID, b, vec_len, NULL);              // a newer copy, which no picture has seen; the live one is retired
+    check(pet_store_offer("00000000000000aa", 100, 1), "a third is on its way");
+    pet_store_clear();
+    char ids[4][17];
+    check(g_live == 0 && pet_store_held(ids, 4) == 0 && !pet_store_lookup("claude"), "nothing is held, and nothing is drawn");
+    pet_store_clear();
+    pet_store_release_frame();
+    check(g_live == 0 && !pet_store_lookup("claude"), "nothing is freed twice");
+    send_pack(ID, b, vec_len, NULL);              // the computer sends a mapping once a cable, and it still holds
+    pet_store_release_frame();
+    check(pet_store_lookup("claude") != NULL, "sent again, it is drawn as before");
+    reset_store();
+    check(g_live == 0, "clear_frees_at_once leaves nothing allocated");
+}
+
 // L1: frames and scenes outside the 480 px glass are refused.
 static void geometry_limits(void)
 {
@@ -502,6 +525,7 @@ int main(int argc, char **argv)
     drop_frees_after_release();
     bounds();
     snapshot_per_frame();
+    clear_frees_at_once();
     geometry_limits();
     printf("test_pet_store: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

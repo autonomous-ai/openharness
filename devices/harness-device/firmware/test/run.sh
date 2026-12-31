@@ -197,8 +197,12 @@ cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bou
    -o "$out/test_glass" "$here/test_glass.c" "$here/../main/ui/habitat/glass.c"
 "$out/test_glass"
 
+cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}" -I "$here/../main/ui/habitat" -o "$out/test_chief_times" "$here/test_chief_times.c"
+"$out/test_chief_times"
+python3 "$here/test_ram_telemetry_tasks.py"
+
 cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}" \
-   -o "$out/test_faces" "$here/test_faces.c" "$here/../main/ui/habitat/faces.c"
+   -o "$out/test_faces" "$here/test_faces.c" "$here/../main/ui/habitat/faces.c" "$here/../main/hello_pace.c"
 "$out/test_faces"
 
 # Chief on this dial (main/chief): the Pro's own files at this glass, driven by touch and a clock of their own.

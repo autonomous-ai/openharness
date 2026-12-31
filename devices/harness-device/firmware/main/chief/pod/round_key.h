@@ -31,8 +31,10 @@ static void plate_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
             const uint32_t more = GRAIN[place(x, y)] * 4096u + 2048;
             four[x] = (uint16_t)((c[0] * 31 + more) >> 16 << 11 | (c[1] * 63 + more) >> 16 << 5 | (c[2] * 31 + more) >> 16);
         }
-        uint16_t *d = out + (y - clip.y) * clip.w - clip.x;
-        for (int x = p.x0; x < p.x1; x++) d[x] = four[x & 3];
+        uint16_t *d = out + (y - clip.y) * clip.w + p.x0 - clip.x;
+        const int n = p.x1 - p.x0;
+        for (int i = 0; i < 4 && i < n; i++) d[i] = four[(p.x0 + i) & 3];
+        for (int have = 4; have < n; have *= 2) memcpy(d + have, d, (size_t)(have < n - have ? have : n - have) * sizeof *d);   // the whole glass point by point took 10 ms
     }
 }
 static const pod_own_t PLATE = {plate_raster};
@@ -61,9 +63,13 @@ static void shadow_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
     for (int y = p.y0; y < p.y1; y++) {
         const uint8_t *keeps = s_art.shade + (y - r->y) * LIVE_SHADE_W - r->x;
         uint16_t *d = out + (y - clip.y) * clip.w - clip.x;
-        for (int x = p.x0; x < p.x1; x++) {
+        int from, to;
+        row_of(y - r->y, &from, &to);
+        from += r->x + LIVE_SHADE_LEFT;   // the key is drawn over what lies between these two
+        to += r->x + LIVE_SHADE_LEFT;
+        for (int part = 0; part < 2; part++) for (int x = part && to > p.x0 ? to : p.x0, end = !part && from < p.x1 ? from : p.x1; x < end; x++) {
             const unsigned much = keeps[x], c = d[x], more = GRAIN[place(x, y)] * 16u + 8;
-            if (!much || much == 255) continue;   // the key is drawn over it, and nothing falls there
+            if (much == 255) continue;   // nothing falls there
             d[x] = (uint16_t)(((c >> 11) * much + more) >> 8 << 11 | ((c >> 5 & 63) * much + more) >> 8 << 5 | ((c & 31) * much + more) >> 8);
         }
     }

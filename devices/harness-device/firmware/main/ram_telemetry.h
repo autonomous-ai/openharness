@@ -10,6 +10,9 @@ void ram_telemetry_init(void);
 // high-water data. Safe at any point of boot.
 void ram_telemetry_checkpoint(const char *tag);
 
+// The stack high-water marks of the long-lived tasks that there are now.
+void ram_telemetry_stacks(void);
+
 // Periodic checkpoint. Every tenth call also records the known long-lived task
 // stack high-water marks.
 void ram_telemetry_periodic(const char *tag);
