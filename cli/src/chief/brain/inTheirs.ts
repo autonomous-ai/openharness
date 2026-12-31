@@ -64,17 +64,17 @@ export interface InTheirs {
   asWritten(d: Decision): Decision
   close(): void
 }
-export function openInTheirs(decisions: Decisions, { ask, tongue, isCovered }: { ask: (of: Said, tongue: Tongue, signal: AbortSignal) => Promise<Said | undefined>; tongue: () => Tongue; /** Nobody says it aloud now: it is not asked for. */ isCovered: (d: Decision) => boolean }): InTheirs {
+export function openInTheirs(decisions: Decisions, { ask, tongue }: { ask: (of: Said, tongue: Tongue, signal: AbortSignal) => Promise<Said | undefined>; /** None before there is a talk: nothing is asked for until then. */ tongue: () => Tongue | undefined }): InTheirs {
   const all = new Map<string, { said?: Said; tries: number; isAsked: boolean }>(), over = new AbortController()
   /** Put to them in its own words, and theirs came later: what they answer is what they heard, until that talk is over. */
   const heard = new Set<string>()
   const of = (d: Decision): Decision => {
     if (heard.has(d.id) || isIdea(d) || d.warning || d.isAtKeyboard) return d
     const to = tongue()
-    if (![d.spoken, d.options.join(' ')].some((words) => wrongTongue(words, to))) return d
+    if (!to || ![d.spoken, d.options.join(' ')].some((words) => wrongTongue(words, to))) return d
     const key = [to, ...linesOf(d)].join('\n'), one = all.get(key) ?? { tries: 0, isAsked: false }
     if (one.said) return { ...d, question: one.said.spoken, ...one.said }
-    if (isOpen(d) && !one.isAsked && one.tries < TRIES && !over.signal.aborted && !isCovered(d)) {
+    if (isOpen(d) && !one.isAsked && one.tries < TRIES && !over.signal.aborted) {
       one.isAsked = true; one.tries++
       all.set(key, one)
       if (all.size > MOST_KEPT) all.delete(all.keys().next().value!)

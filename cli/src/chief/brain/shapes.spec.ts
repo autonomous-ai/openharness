@@ -3,10 +3,11 @@
 import { expect, it } from 'vitest'
 import { Book } from '../shared/book.js'
 import { openBrief } from './brief.js'
+import { openDecisions } from './decisions.js'
 import { openNotes } from './notes.js'
 import { prompt } from './prompts.js'
 import { openTools } from './tools.js'
-import { FakeReader, folder, ordinaryDesk } from './testing/fakes.js'
+import { FakeReader, folder } from './testing/fakes.js'
 
 const talk = prompt('talk'), examples = talk.slice(talk.indexOf('# Examples'))
 /** What is said to a joke, a sigh or a rule of theirs, and what only asks or says that nobody knows: none of it tells how the work stands. */
@@ -24,7 +25,7 @@ it('and what the marks are is said before the first of them', () => {
 // Its state alone, "idle", was told as news: "Harbor says it's finished."
 it('an agent that has written nothing is given as that, until it writes', async () => {
   const book = new Book(folder()), reader = new FakeReader(), log = (): void => {}, harbor = reader.add('Harbor')
-  const decisions = await ordinaryDesk({ book, reader, model: 'm', log }), brief = openBrief({ reader, decisions, notes: await openNotes({ book, log }), log, now: Date.now })
+  const decisions = await openDecisions({ book, reader, model: 'm', log }), brief = openBrief({ reader, decisions, notes: await openNotes({ book, log }), log, now: Date.now })
   expect(brief.line(reader.agent(harbor.id)!)).toMatch(/has written nothing yet/)
   const picture = (): string => brief.compose({ heard: "What's going on?", before: '' } as never, { past: [], unheard: [], tongue: 'en', behind: { agents: 0, starting: false } }).text
   expect(picture()).toContain('No agent has finished or failed since.')
@@ -36,7 +37,7 @@ it('an agent that has written nothing is given as that, until it writes', async 
 it('nor is it told as unknown where a search by its name finds nothing', async () => {
   const book = new Book(folder()), reader = new FakeReader(), log = (): void => {}
   reader.add('Harbor'); reader.write(reader.add('Docs'), 'agent', 'The guide is done.')
-  const decisions = await ordinaryDesk({ book, reader, model: 'm', log }), tools = await openTools({ reader, decisions, notes: await openNotes({ book, log }), log })
+  const decisions = await openDecisions({ book, reader, model: 'm', log }), tools = await openTools({ reader, decisions, notes: await openNotes({ book, log }), log })
   const { url, token } = tools.access('talk')
   const search = async (words: string): Promise<string> => await (await fetch(url, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'search', arguments: { words } } }) })).text()
   expect(await search('Harbor')).toMatch(/Harbor is one of their agents, and has written nothing yet/)

@@ -38,7 +38,7 @@ const say = async (text: string): Promise<string> => {
   return devices.clips.slice(from).map((clip) => clip.text.replace(/^\[\w+\] /, '')).join(' ')
 }
 const ask = async (spoken: string, yes: string, no = 'No'): Promise<Decision> => {
-  const d = decisions.add({ kind: 'ship', agent: docs.id, message: reader.write(docs, 'agent', spoken).n, question: spoken, options: [yes, no], facts: [], spoken, pick: 0, why: '', isPrivate: false, yes: 0, no: 1 })
+  const d = decisions.add({ kind: 'ship', agent: docs.id, message: reader.write(docs, 'agent', spoken).n, question: spoken, options: [yes, no], facts: [], spoken, pick: 0, why: '', yes: 0, no: 1 })
   const from = devices.clips.length
   talk.line({ touch: 'next', decision: d.id }); await devices.until(() => devices.clips.length > from)
   return d
@@ -126,7 +126,8 @@ describe('thinking aloud', () => {
   it.each(['else', 'later'] as const)('the model makes a guess of it, and the reader takes it for none (%s): no guess is asked, and no yes sends one', async (way) => {
     await ask('Keep the old shelf plan for the attic?', 'Keep the old shelf plan for the attic.', "Don't keep the old shelf plan for the attic.")
     takes = way; reply = 'Sounds like a no, then. Shall I tell Docs to drop the old shelf plan?'
-    expect(await say('The attic. Who even goes up to the attic.')).not.toMatch(/\?/)
+    // That it was not made out may be said (silence.ts), and no guess of it.
+    expect(await say('The attic. Who even goes up to the attic.')).not.toMatch(/shelf plan|Docs/)
     takes = undefined; reply = 'I see.'
     await say('Hm, the attic.')
     expect(sent()).toEqual([])

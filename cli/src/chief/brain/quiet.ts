@@ -2,7 +2,7 @@
  * They want Chief quiet for a time, or somebody is there who is not to hear what it tells: "Please stay quiet for the next hour. I have a client
  * here." got a payment read out, as the model answered (2026-12-30). Code knows it, before anything else is made of their words: the talk ends,
  * and nothing is said but what became of an answer in the same breath, and for how long. What code does not know the model tells by its tool
- * (`quiet`, tools.ts). While it is quiet, who taps and asks is answered that alone, and what is private is not said aloud.
+ * (`quiet`, tools.ts). While it is quiet, who taps and asks is answered that alone.
  */
 import { plain, type Tongue } from './heard.js'
 import { whenIn } from './opening.js'
@@ -117,7 +117,7 @@ export function quietWish(heard: string, now: number, before = ''): QuietWish | 
   return { until: untilWhen([...its].map(({ text }) => text).join('. '), now), rest, ...(isThere && { isThere }) }
 }
 
-/** "Quiet for an hour.": nothing that anybody there may not hear. */
+/** "Quiet for an hour.": that it is, and how long. */
 export function hushSaid(until: number, now: number, tongue: Tongue): string {
   const minutes = Math.max(1, Math.round((until - now) / MINUTE)), hours = Math.round(minutes / 60), isVi = tongue === 'vi'
   if (minutes < 50) return isVi ? `Im lặng trong ${minutes} phút.` : `Quiet for ${minutes === 1 ? 'a minute' : `${minutes} minutes`}.`
@@ -138,28 +138,3 @@ export const asksChief = (words: string): boolean => ASKS_CHIEF.test(plain(words
 /** What they said beside it was an answer or an order, and none of it, or not all, is done: to send it, or to take one back, Chief would have had to
  * ask first. */
 export const unsentSaid = (isRest: boolean, tongue: Tongue): string => (tongue === 'vi' ? (isRest ? 'Phần còn lại chưa làm.' : 'Việc đó chưa làm.') : isRest ? "The rest isn't done yet." : "That isn't done yet.")
-/** What nobody beside them is to hear: money above all, and pay, contracts, keys, health, the law, who comes and who goes. Too much counts for it
- * rather than too little: it stands on the screen all the same. */
-const PRIVATE = new RegExp([
-  // A sum may stand without its coin: "4,500", but "2026" is a year.
-  '(?<![\\p{L}\\p{N}.,])\\p{N}{1,3}(?:[.,]\\p{N}{3})+(?![\\p{L}\\p{N}])', '(?<![\\p{L}\\p{N}.,])(?!(?:19|20)\\p{N}{2}(?!\\p{N}))\\p{N}{4,}(?![\\p{L}\\p{N}])',
-  '[$€£¥₫]', '\\p{N}[\\p{N}.,]*(?:k|m)?\\s?(?:usd|eur|gbp|vnd|vnđ|đ|dollars?|euros?|pounds?|bucks|cents?|đô(?: la)?|triệu|nghìn|ngàn|tỷ|tỉ|đồng)(?!\\p{L})',
-  '(?<!\\p{L})(?:dollars?|euros?|money|cash|pay(?:s|ing|ment|ments|roll|slip|check)?|paid|unpaid|repay\\p{L}*|charg(?:e|es|ed|ing)|bill(?:s|ed|ing)?|invoic\\p{L}*|refund\\p{L}*|receipts?|costs?|pric(?:e|es|ed|ing)|fees?|salar\\p{L}*|wages?|bonus\\p{L}*|budget\\p{L}*|revenue|profits?|loss(?:es)?|debts?|loans?|owe[sd]?|owing|tax(?:es)?|banks?|credit|account number|card number|spend\\p{L}*|spent|discount\\p{L}*|margins?|quote[sd]?|contracts?|lawyers?|legal|lawsuits?|sued?|suing|passwords?|passcodes?|(?:your|the|a) pin(?! on| in)|pin (?:code|number)|secrets?|confidential|private|(?:api|access|secret) (?:keys?|tokens?)|hundred|thousand|million|billion|visa|mastercard|paypal|hospital|surgery|health|doctors?|medical|diagnos\\p{L}*|sick|pregnan\\p{L}*|fir(?:e|ed|ing) (?:him|her|them|\\p{Lu})|laid off|layoffs?|resign\\p{L}*|divorc\\p{L}*|leav(?:es|ing) the (?:company|team|firm)|quits?|quitting|hir(?:e|ed|ing)|(?:buy|sell|bought|sold)(?:ing)? the (?:company|firm|business)|acquisition|merger|complain\\p{L}*)(?!\\p{L})',
-  '(?<!\\p{L})(?:tiền|thanh toán|trả góp|trừ tiền|hoá đơn|hóa đơn|hoàn tiền|chi phí|giá|phí|lương|thưởng|ngân sách|doanh thu|lợi nhuận|lãi|lỗ|nợ|vay|thuế|ngân hàng|thẻ (?:tín dụng|ngân hàng|visa|ghi nợ)|trăm|nghìn|ngàn|triệu|tỷ|chuyển khoản|bệnh viện|hợp đồng|luật sư|kiện|mật khẩu|bí mật|riêng tư|sức khoẻ|sức khỏe|bác sĩ|bệnh|sa thải|đuổi việc|nghỉ việc|ly hôn|khiếu nại|phàn nàn)(?!\\p{L})',
-].join('|'), 'giu')
-/** [names]: of agents and of what waits, which stand on the Pro. [theirs]: what they said aloud themselves a moment ago, where it is
- * put back to them. */
-export function isPrivate(text: string, names: string[] = [], theirs = ''): boolean {
-  let left = text
-  // The longest first: without "Site", "Site price" is not found any more, and its "price" is left.
-  for (const name of names.toSorted((a, b) => b.length - a.length)) if (name.trim() && !/\p{N}/u.test(name)) left = left.replace(new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'giu'), ' … ')
-  const known = ` ${plain(theirs)} `
-  return [...left.matchAll(PRIVATE)].some(([one]) => !plain(one) || !known.includes(` ${plain(one)} `))
-}
-/** Chief's own count of what waits, as its sentences begin: "Eighteen wait for you", "Three more:", "Còn ba việc" (picking.ts,
- * speech.ts). A bare "Eighteen." may be what something costs. */
-const COUNT = /(?<=^|[.!?\]] )(?:(?:[\p{L}-]+|\p{N}{1,3}) (?:(?:things? )?(?:still )?waits?(?= so far| for you|[,.:])|more(?=[:.]| (?:is|are) waiting))|[\p{L}-]+(?=\. [^.!?]* matter most\.|: [^.!?]*\. Which one first\?)|(?:mới có|vẫn có|có|còn) (?:\p{L}+(?: \p{L}+){0,2}|\p{N}{1,3}) việc(?!\p{L}))/giu
-/** A number in it, in figures or in words, that may be a sum. */
-export const hasNumber = (text: string): boolean => /\p{N}|(?<!\p{L})(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\p{L}+teen|(?:twen|thir|for|fif|six|seven|eigh|nine)ty|mười|mươi|(?:hai|ba|bốn|năm|sáu|bảy|tám|chín) (?:mốt|hai|ba|bốn|tư|lăm|sáu|bảy|tám|chín))(?!\p{L})/iu.test(text.replace(COUNT, ''))
-/** Said in its place. */
-export const notAloud = (tongue: Tongue): string => tongue === 'vi' ? 'Trong lúc im lặng, Chief sẽ giữ kín chuyện đó.' : "I'll keep that private while I'm quiet."

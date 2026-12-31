@@ -14,7 +14,6 @@ import { amounts, asDigits, asSaid, dueToday, namesTwoWays, ownTopic, questionOf
 
 /** What the model gives `open_decision`. */
 export interface OpenInput {
-  isPrivate?: boolean
   agent: string
   message: number
   kind: string
@@ -310,7 +309,7 @@ export async function checkOpen(input: OpenInput, world: World): Promise<Opened 
   for (const fact of (Array.isArray(input.facts) ? input.facts : []).map((f) => line(f, FACT_CHARS))) {
     if (facts.length < FACTS && fact && near.some((m) => factHolds(fact, m)) && !facts.some((f) => alike(f, fact) >= ALIKE)) facts.push(fact)
   }
-  return { ok: true, replaces, decision: { kind: input.kind as DecisionKind, agent: agent.id, message: message.n, saw: sawOf(message, agent.conversation), ...(also.length ? { also, ...(!unspeakable(question) && { alone: question }) } : {}), question, options, facts, spoken, ...(typeof input.isPrivate === 'boolean' && { isPrivate: input.isPrivate }), tone: toneOf({ need: 'choice', kind: input.kind as DecisionKind, tone: line(input.tone, 20) }), topic, ...(isPlan && { isPlan: true as const }), ...(due && { due }), pick, ...yesAndNo(input, spoken, options), why: reasonOf([why], 'pick', tongueOf(spoken)), because: reasonOf([line(input.because, 400)], world.between ? 'between' : 'choice', tongueOf(spoken)) } }
+  return { ok: true, replaces, decision: { kind: input.kind as DecisionKind, agent: agent.id, message: message.n, saw: sawOf(message, agent.conversation), ...(also.length ? { also, ...(!unspeakable(question) && { alone: question }) } : {}), question, options, facts, spoken, tone: toneOf({ need: 'choice', kind: input.kind as DecisionKind, tone: line(input.tone, 20) }), topic, ...(isPlan && { isPlan: true as const }), ...(due && { due }), pick, ...yesAndNo(input, spoken, options), why: reasonOf([why], 'pick', tongueOf(spoken)), because: reasonOf([line(input.because, 400)], world.between ? 'between' : 'choice', tongueOf(spoken)) } }
 }
 
 function reversed(d: Decision, text: string): boolean {

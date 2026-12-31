@@ -16,7 +16,6 @@ import { bothSaid, isUntold, optionsSaid, sentences, waitsOnlySaid } from './spe
 import { onItsScreen, shownIn } from './still.js'
 import { askedOfAll, isOne } from './too.js'
 import { areIts, topicAgain, type Words } from './unlike.js'
-import { checkNames } from './private.js'
 
 /** The same choice in other words. */
 const SAME = 0.6
@@ -31,9 +30,6 @@ export interface Desk {
   reader: Reader
   decisions: Decisions
   now(): number
-  ordinary?: (question: string) => Promise<string>
-  /** Whether these words of an agent tell only of its work (aloud.ts). */
-  isWork?: (words: string[]) => Promise<boolean>
 }
 /** What came of it, and the rules that led there, for whoever watches. */
 export interface Brought { decision?: Decision; code: string[] }
@@ -42,8 +38,6 @@ export interface Seen {
   agent: ChiefAgent
   name: string
   message: number
-  /** The agent's own words, before the choice was shortened for speech. */
-  source?: string
   answers: Answer[]
   /** Which of the three looks each answer is, from 1: one that failed is counted too. */
   numbers?: number[]
@@ -164,7 +158,6 @@ export function wordings({ name, answers: looks, numbers, theirs, tongue, screen
     const takes = Object.fromEntries(Object.entries(isItsOwn ? yesAndNo(a, spoken, a.options) : {}).map(([word, index]) => [word, at(index)] as const).filter(([, index]) => index >= 0))
     return {
       by, kind: a.kind, question: a.question || a.asks || spoken, options, spoken, pick: Math.max(0, at(a.pick)), ...takes,
-      isPrivate: would.some((look) => look.isPrivate !== false),
       // Another look that would take the same way has a reason for it as good.
       why: reasonOf([a, ...best.filter((b) => b !== a && alike(b.options[b.pick] ?? '', a.options[a.pick] ?? '') >= SAME)].map((b) => b.pick_why), 'pick', tongue ?? tongueOf(spoken)),
       because: reasonOf([a, ...best.filter((b) => b !== a)].map((b) => b.why), a.need, tongue ?? tongueOf(spoken)),
@@ -267,10 +260,7 @@ async function openIt(seen: Seen, desk: Desk): Promise<Brought> {
         const choice = { ...(asks ? { ...bare, spoken: asks.spoken, yes: asks.yes, facts: [asks.fact, ...bare.facts].slice(0, 8) }
           : other ? { ...bare, ...said, facts: [...(other.fact ? [other.fact] : []), ...bare.facts].slice(0, 8) }
           : unlike ? { ...checked.decision, ...(first && { spoken: `${first} ${bare.spoken}` }), topic: topicAgain(bare.topic, unlike.settled) } : checked.decision), isShown: shown !== undefined, ...(seen.brought && { brought: seen.brought }) }
-        const marks = new Set(seen.answers.filter(a => a.bring).map(a => a.isPrivate))
-        const privacy = await checkNames(choice, reader.agents(), desk.ordinary, marks.has(true) && marks.has(false), seen.source, desk.isWork)
-        if ((reader.agent(agent.id)?.answered ?? Infinity) > read) return { code: [...code, 'Someone answered while the choice was being checked.'] }
-        const opened = decisions.add({ ...choice, ...privacy })
+        const opened = decisions.add(choice)
         if (unlike) code.push(other ? `It looks like ${unlike.settled.id}, which they settled: what is different is said first.` : first ? `It looks like ${unlike.settled.id}, which they settled, and what is different is not known: code says that they settled one.` : `It looks a little like ${unlike.settled.id}, which they settled, and is said as it is.`)
         // What was said since it asked was read by the looks, and does not settle it.
         if (seen.known && seen.known.n > message) decisions.stands(opened.id, seen.known.at)

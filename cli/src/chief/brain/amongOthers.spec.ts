@@ -35,7 +35,7 @@ const say = async (text: string, after = 2_000, isOut = true): Promise<string> =
 }
 const people = async (): Promise<void> => { odds = -5; for (const one of ['they moved the desk over there', 'she is back on Thursday']) expect(await say(one)).toBe(''); odds = 4; talk.line({ over: 'silence' }) }
 const ask = async (question: string, more: Partial<Decision> = {}): Promise<Decision> => {
-  const d = decisions.add({ kind: 'ship', agent: shop.id, message: reader.write(shop, 'agent', question).n, question, options: ['Print it now', 'Wait with it'], facts: [], spoken: question, pick: 0, why: '', isPrivate: false, yes: 0, no: 1, ...more } as Parameters<Decisions['add']>[0])
+  const d = decisions.add({ kind: 'ship', agent: shop.id, message: reader.write(shop, 'agent', question).n, question, options: ['Print it now', 'Wait with it'], facts: [], spoken: question, pick: 0, why: '', yes: 0, no: 1, ...more } as Parameters<Decisions['add']>[0])
   const from = devices.clips.length
   talk.line({ touch: 'next', decision: d.id }); await devices.until(() => devices.clips.length > from)
   return d
@@ -56,33 +56,28 @@ describe('where others are about', () => {
     await say('Yes.')
     expect(sent()).toEqual(['Print it now'])
   })
-  it.each(['Not the dry stuff.', 'So let us go on with the next one.', 'You know what I mean, and then you do it.', 'Then put it up in the kitchen.', 'Cứ lấy đi.'])('"%s", to a question or to none: nothing is said, and nothing goes', async (words) => {
+  // Right behind Chief's question, with a judge that is not sure or late, they are asked back once (silence.ts).
+  it.each(['Not the dry stuff.', 'So let us go on with the next one.', 'You know what I mean, and then you do it.', 'Then put it up in the kitchen.', 'Cứ lấy đi.'])('"%s": to a question it is asked back, and nothing goes by it, nor behind an answer', async (words) => {
     odds = 0.6; reply = 'Shall I tell Shop to do that?'
     await ask(POSTER)
-    expect(await say(words)).toBe('')
+    expect([await say(words), sent()]).toEqual([expect.stringMatching(/\?$/), []])
     talk.line({ over: 'silence' }); clock += 120_000; talk.line({ touch: 'talk' }); reply = 'It paints the poster.'; await say('How is Shop?'); reply = 'Shall I tell Shop to do that?'
-    expect([await say(words), sent()]).toEqual(['', []])
+    // Right behind an answer of Chief's it may be to it: whatever is said then, nothing goes.
+    await say(words)
+    expect(sent()).toEqual([])
   })
-  it('and what nobody can tell in time is met with silence too', async () => {
+  it('and what nobody can tell in time is no silence, and nothing goes', async () => {
     await ask(POSTER); odds = undefined
-    expect([await say('Then I am in.'), sent()]).toEqual(['', []])
+    expect([await say('Then I am in.'), sent()]).toEqual([expect.stringMatching(/\S/), []])
   })
-  it('"Go ahead, read it to me." to that invitation has it read', async () => {
-    await ask('The pay for Mina is ready. Raise it?', { isPrivate: true } as Partial<Decision>)
-    expect([await say('Go ahead, read it to me.'), sent()]).toEqual([expect.stringMatching(/Raise it\?/), []])
-  })
-  it.each(['Read it, Docs.', 'Read it to Docs.', 'No, do not read it.', 'Đừng đọc.', 'No, not now.'])('keeps the offer covered even if the model repeats it after "%s"', async words => {
-    const d = await ask('The fee is 83 dollars. Use the reserved account?', { isPrivate: true })
-    reply = d.spoken
-    expect(await say(words)).not.toMatch(/83|reserved account/i)
-    expect(decisions.open()).toContainEqual(d)
-    expect(sent()).toEqual([])
-  })
-  it('still answers an unrelated question after an offer', async () => {
-    await ask('The fee is 83 dollars. Use the reserved account?', { isPrivate: true })
+  // They were asked whether they wanted to hear it, and heard neither whom it was about nor what for (2026-12-31).
+  it.each([['money', 'The fee is 83 dollars. Pay it?'], ['a person', 'The pay for Mina is ready. Raise it?'], ['a password', 'The new password is ready. Send it to Omar?']])('a question about %s is read out like any other, and is what they answer', async (_, question) => {
+    const d = await ask(question)
+    expect(devices.clips.at(-1)!.text).toBe(question)
+    expect([await say('Go ahead, read it to me.'), sent()]).toEqual([expect.stringContaining(question), []])
     reply = 'The cover is ready.'
-    expect(await say('How is Docs doing?')).toBe(reply)
-    expect(sent()).toEqual([])
+    expect([await say('How is Docs doing?'), sent()]).toEqual([reply, []])
+    expect(decisions.open()).toContainEqual(d)
   })
   it('a no with no verdict drops no order of theirs that is read back', async () => {
     await say('Tell Shop to delete the May photos.')
@@ -137,17 +132,16 @@ describe('where others are about', () => {
     expect([await say(words), sent()]).toEqual(['', []])
   })
   it.each(['On Friday.'])('"%s", which the judge is against, is taken once it is said again, after a touch too', async (words) => {
-    await ask(POSTER); odds = -1
+    await ask(POSTER); odds = -2.5
     expect(await say(words)).toBe('')
     talk.line({ touch: 'talk' })
     expect(await say(words)).not.toBe('')
   })
-  it.each(['On Friday.', 'Not before Monday.', 'The first one.'])('"%s", an answer of their own, is said back, and where the judge was in doubt once it is said again', async (words) => {
+  it.each(['On Friday.', 'Not before Monday.', 'The first one.'])('"%s", an answer of their own, is said back, also where the judge is in doubt', async (words) => {
     await ask(POSTER); odds = 1.2
     expect(await say(words)).not.toBe('')
     talk.line({ over: 'silence' }); await ask('The label is ready. Print it?'); odds = 0.4
-    expect(await say(words)).toBe('')
-    expect(await say(words)).not.toBe('')
+    expect([await say(words), sent()]).toEqual([expect.stringMatching(/\?$/), []])
   })
   it.each(['Will do.', 'Shall we split the bill?', 'Give me your half later.'])('but "%s", right after something went, does', async (words) => {
     await say('Tell Shop to print the poster.'); odds = -3

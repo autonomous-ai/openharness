@@ -42,7 +42,7 @@ const CHAT = ['they moved the desk over there', 'she is back on Thursday']
 const over = (ms = 0, how: 'silence' | 'end' = 'end'): void => { talk.line({ over: how }); clock += ms }
 const tap = (): void => talk.line({ touch: 'talk' })
 const ask = async (question: string, more: Partial<Decision> = {}): Promise<Decision> => {
-  const d = decisions.add({ kind: 'ship', agent: docs.id, message: reader.write(docs, 'agent', question).n, question, options: ['Yes', 'No'], facts: [], spoken: question, pick: 0, why: '', isPrivate: false, yes: 0, no: 1, ...more })
+  const d = decisions.add({ kind: 'ship', agent: docs.id, message: reader.write(docs, 'agent', question).n, question, options: ['Yes', 'No'], facts: [], spoken: question, pick: 0, why: '', yes: 0, no: 1, ...more })
   const from = devices.clips.length
   talk.line({ touch: 'next', decision: d.id }); await devices.until(() => devices.clips.length > from)
   return d
@@ -142,12 +142,13 @@ describe('what cannot be taken back is read back, and goes at the yes to just th
     await say('Yes.')
     expect([sent(), open_()]).toEqual([[], [d.id]])
   })
-  it('what was not read back aloud, as it is quiet, goes at no yes', async () => {
+  it('while it is quiet it is read back all the same, the sum too, and goes at the yes to that', async () => {
     await people(); const d = await ask('Publish the offer?', { options: ['Yes, publish it and pay the 4,500 dollars', 'No'] })
     talk.line({ pro: true, quiet: true })
     talk.line({ touch: 'next', decision: d.id }); await new Promise((done) => setTimeout(done, 20)); while (talk.turn()) await new Promise((done) => setImmediate(done))
-    await say('Yes.'); await say('Yes.')
-    expect([sent(), open_()]).toEqual([[], [d.id]])
+    expect([await say('Yes.'), sent()]).toEqual([expect.stringMatching(/4,500 dollars.*\?$/), []])
+    await say('Yes.')
+    expect([sent(), open_()]).toEqual([['Yes, publish it and pay the 4,500 dollars'], []])
   })
 })
 
@@ -170,7 +171,7 @@ describe('"Can you hear me?" while something waits for their yes', () => {
   })
 })
 
-describe('what is not for aloud, where it is quiet and others are about', () => {
+describe('while it is quiet and others are about', () => {
   beforeEach(async () => { talk.line({ pro: true, quiet: true }); await people(); tap() })
   it.each([
     ['The page still has the old price.', 'Should I tell Docs, ‘the page still has the old price’?', 'Yes, Docs.'], ['Trang sách còn giá cũ.', 'Bảo Docs trang sách còn giá cũ nhé?', 'Ừ, Docs.'],
@@ -181,19 +182,14 @@ describe('what is not for aloud, where it is quiet and others are about', () => 
     await named(yes)
     expect(sent()).toEqual([words])
   })
-  it('and what they did not say is not: a yes to it sends nothing', async () => {
-    await ask('Pay the 900 dollars to Anna?', { isPrivate: true })
-    await say('Yes.'); await say('she is back on Thursday')
-    expect(devices.sends).toEqual([])
-  })
-  it.each(['Đọc đi, Docs.', 'Read it, Docs.', 'Yes, Docs.'])('reads it on "%s" even in quiet, without answering it', async words => {
-    await ask('Pay the 900 dollars to Anna?', { isPrivate: true })
+  it.each(['Đọc đi.', 'Read it to me.', 'Read me the question of Docs.'])('a question that they picked is read out, and once more on "%s", which answers nothing', async words => {
+    await ask('Pay the 900 dollars to Anna?')
+    expect(devices.clips.at(-1)!.text).toBe('Pay the 900 dollars to Anna?')
     expect(await say(words)).toContain('900 dollars to Anna')
     expect(devices.sends).toEqual([])
   })
-  it('and once they wanted it read out, it goes as anything does: read back, and then their yes', async () => {
-    await ask('Pay the 900 dollars to Anna?', { isPrivate: true })
-    expect(await say('Read it to me, Docs.')).toBe('Pay the 900 dollars to Anna?')
+  it('it goes as anything does: read back, and then their yes', async () => {
+    await ask('Pay the 900 dollars to Anna?')
     expect(await say('Yes.')).toMatch(/900 dollars to Anna/)
     expect(devices.sends).toEqual([])
     await named('Yes.')

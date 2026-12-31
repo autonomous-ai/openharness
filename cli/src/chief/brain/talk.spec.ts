@@ -147,7 +147,8 @@ describe('a fact told to Chief alone', () => {
     const next = (await ask(words)) ?? ''
     expect([same, next].filter((said) => said.includes('?'))).toEqual([])
     await ask('Yes')
-    expect(devices.sends).toEqual([])
+    // What they asked themselves may be asked of the agent. The fact goes nowhere.
+    expect(devices.sends.filter(({ text }) => !text.startsWith(words))).toEqual([])
   })
 
   it.each([
@@ -2566,12 +2567,8 @@ describe('a yes that is hummed', () => {
     const d = open(site, 'Drop the label?', label)
     await tap()
     mind = async () => ((await delivery.decide(talk.turn(), { decision: d.id, words: 'Purple monkey dishwasher', clear: true })).ok ? '-' : 'They said something I could not follow.')
-    // Nobody can follow that: it was for somebody else, and what they were asked is not put to them again for it.
-    const ends = devices.ends
-    hear('Purple monkey dishwasher')
-    await devices.until(() => devices.ends > ends)
-    while (talk.turn()) await new Promise((done) => setImmediate(done))
-    expect(devices.missed).toBe(1)
+    // Nobody can follow that. Right into Chief's question it is asked back in a few words (silence.ts), and what they were asked is not put to them again for it.
+    expect((await say('Purple monkey dishwasher')).text).toBe("I couldn't make that out. Once more?")
     // Its own doubt is enough, whatever words they share with the question.
     await tap()
     mind = async () => ((await delivery.decide(talk.turn(), { decision: d.id, words: 'the label of the neighbours', clear: false })).ok ? '-' : 'Hm.')

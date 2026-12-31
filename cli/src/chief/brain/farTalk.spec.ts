@@ -39,7 +39,7 @@ const say = async (text: string, isFar?: true, loud = isFar ? -36 : -25): Promis
 }
 const puts = async (): Promise<void> => {
   const agent = reader.agents().find((one) => one.name === 'Falcon')!
-  const one = decisions.add({ isPrivate: false,
+  const one = decisions.add({
     kind: 'other', agent: agent.id, message: reader.write(agent, 'agent', 'The long test is ready. Should I start it?').n, question: 'Start the long test?', options: ['Yes, start it', 'No, wait'],
     facts: [], spoken: 'The long test is ready. Start it tonight?', pick: 0, why: 'It is green.', topic: 'Start the long test', yes: 0, no: 1,
   })

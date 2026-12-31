@@ -129,8 +129,6 @@ export interface StretchAsked {
   /** Those that wait for them. */
   open: Decision[]
   nameOf(agent: string): string
-  /** Somebody else may hear what that one is about. */
-  isCovered(d: Decision): boolean
   /** What it is called in English; undefined where it has no such name. */
   topicOf(d: Decision): string | undefined
   /** What Chief said lately, the newest last. */
@@ -211,11 +209,11 @@ function wasTold(thing: Thing, before: readonly Before[], projects: readonly str
 }
 
 /** All that falls in it and they have not heard, each once: what needs them first, then what is done, then what is stuck, then what goes on; the newest first. */
-export function gathered({ stretch: { from, to = Infinity }, page, left, open, nameOf, isCovered, topicOf, before, now }: StretchAsked): Thing[] {
+export function gathered({ stretch: { from, to = Infinity }, page, left, open, nameOf, topicOf, before, now }: StretchAsked): Thing[] {
   const isIn = (at: number): boolean => at >= minuteOf(from) && at < to, sections = sectionsOf(page, now)
   const needs = open.filter((d) => isIn(Date.parse(d.t))).map((d): Thing => {
-    const who = nameOf(d.agent), isHidden = isCovered(d), topic = isHidden ? undefined : topicOf(d)
-    return { is: 'needs them', project: who, text: isHidden ? 'it waits for their answer' : d.question, at: Date.parse(d.t), line: topic === undefined ? `${who} waits for you.` : `${who} asks about ${inWords(topic, 'en')} and waits for you.`, decision: d.id }
+    const who = nameOf(d.agent), topic = topicOf(d)
+    return { is: 'needs them', project: who, text: d.question, at: Date.parse(d.t), line: topic === undefined ? `${who} waits for you.` : `${who} asks about ${inWords(topic, 'en')} and waits for you.`, decision: d.id }
   })
   const onPage = sections.flatMap((section) => section.lines.map((line): Thing => {
     const text = bare(line), is = hasFailed(text) ? 'stuck' : waitsForThem(text) ? 'needs them' : isAllDone(text) ? 'done' : 'under way'

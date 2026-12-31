@@ -128,8 +128,6 @@ export interface Stands {
   redo?: { id: string; option?: number; /** Without an option of its own, what they want in their words. */ words?: string }
   /** It read the whole of what cannot be taken back, and just that goes with their yes (second.ts). */
   second?: ReadBack
-  /** What is private and was only offered aloud, by the ids of the decisions and reports: a yes hears it. */
-  reads?: string[]
   /** The report they were just asked about. It has no order to approve. */
   replyTo?: string
   /** The agent it offers to ask or tell, and their words for that. [decision]: that they answer. */

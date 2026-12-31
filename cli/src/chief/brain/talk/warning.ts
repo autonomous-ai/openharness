@@ -69,7 +69,7 @@ export function warningSaid(d: Decision, name: string, tongue: Tongue, ask = fal
   return words + (vi ? ` Nhắn ${name} chờ nhé?` : ` Should I tell ${name} to wait?`)
 }
 
-/** The question and the offer must agree, including when a private plan is read aloud. Judge the agent's plan alone:
+/** The question and the offer must agree. Judge the agent's plan alone:
  * what they had forbidden, or a word invented by the look, cannot make a different act weighty. */
 export async function warningOf(d: Decision, name: string, tongue: Tongue, lasts: Lasts | undefined, signal: AbortSignal): Promise<{ text: string; stands: Stands }> {
   const { did, plan } = d.warning!

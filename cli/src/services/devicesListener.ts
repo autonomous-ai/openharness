@@ -1267,8 +1267,7 @@ const isRowText = (text: unknown, max = CHIEF_ROW_TEXT_MAX): text is string => t
 /** Seconds since 1970, as a Pro holds them. */
 const isSecond = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value > 0 && value < 2 ** 32
 const isChiefRow = (row: unknown): row is ChiefRow => {
-  const { id, topic, agent, since, urgent, options, pick, cover } = (row ?? {}) as Record<string, unknown>
-  if (cover !== undefined && !isRowText(cover)) return false
+  const { id, topic, agent, since, urgent, options, pick } = (row ?? {}) as Record<string, unknown>
   return isDecisionId(id) && isRowText(topic) && isRowText(agent) && (since === undefined || isSecond(since)) && (urgent === undefined || isRowText(urgent))
     && (options === undefined || (Array.isArray(options) && options.length <= CHIEF_OPTIONS_MAX && options.every((one) => isRowText(one, CHIEF_OPTION_MAX))))
     && (pick === undefined || isRowText(pick, CHIEF_OPTION_MAX))
@@ -1293,7 +1292,7 @@ export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefNews
       perSecond,
       handle: ({ rows, mode }) => {
         if (!Array.isArray(rows) || rows.length > CHIEF_ROWS_MAX || !rows.every(isChiefRow) || (mode !== undefined && !MODES.includes(mode as Mode))) return REFUSED
-        chief.list(rows.map(({ id, topic, agent, icon, engine, since, urgent, options, pick, cover }) => ({ id, topic, agent, ...(isIcon(icon) && { icon }), ...(isEngineId(engine) && { engine }), ...(since && { since }), ...(urgent && { urgent }), ...(options && { options }), ...(pick && { pick }), ...(cover && { cover }) })), mode as Mode | undefined)
+        chief.list(rows.map(({ id, topic, agent, icon, engine, since, urgent, options, pick }) => ({ id, topic, agent, ...(isIcon(icon) && { icon }), ...(isEngineId(engine) && { engine }), ...(since && { since }), ...(urgent && { urgent }), ...(options && { options }), ...(pick && { pick }) })), mode as Mode | undefined)
       },
     },
     chiefSay: {

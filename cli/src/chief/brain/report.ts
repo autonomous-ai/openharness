@@ -49,7 +49,7 @@ export type Line = Pick<Exchange, 't' | 'heard' | 'sent' | 'landed'>
 /** How it ended, and what came of it, as it stands after that. Whether something is done only the model says: code knows that a turn
  *  is over, and has the agent's own sentence for it, `says`, which is true whatever stands there. It once said "is done" to "I did
  *  not touch the photo" (chief-review). */
-export interface News { how: 'done' | 'part' | 'cannot' | 'says'; what: string; isPrivate?: boolean }
+export interface News { how: 'done' | 'part' | 'cannot' | 'says'; what: string }
 export const HOW: Record<News['how'], Record<Tongue, string>> = {
   done: { en: 'is done', vi: 'xong rồi' }, part: { en: 'is partly done', vi: 'xong một phần' }, cannot: { en: 'could not do it', vi: 'không làm được' },
   says: { en: 'says', vi: 'báo' },
@@ -126,7 +126,7 @@ export function readReport(written: string, { order, words, all: every = words, 
   // In another language than the agent's no program can hold them side by side.
   if (!wrongTongue(words, tongue) && !factHolds(what, { text: source, at: new Date(0).toISOString() })) return no('the agent has not said that')
   if (how === 'done' && LEFT.test(words) && !NOT.test(what)) return no('it hides that something was left undone')
-  return { how, what, ...(typeof found.isPrivate === 'boolean' && { isPrivate: found.isPrivate }) }
+  return { how, what }
 }
 
 /** The first of the agent's words that is about what they asked for and that a person can listen to. */
@@ -196,7 +196,7 @@ export function openReports({ reader, waits, reason, log, now = Date.now, trace,
   now?: () => number
   trace?: Trace
   /** There is one more. */
-  changed: (news: News, source: string, signal: AbortSignal) => void
+  changed: () => void
 }): Reports {
   /** By agent, oldest first. */
   const orders = new Map<string, Order[]>()
@@ -254,7 +254,7 @@ export function openReports({ reader, waits, reason, log, now = Date.now, trace,
     if (!news) return isLater && ++mine.tries < TRIES ? again(LOOK_MS) : undefined
     // "Yes" is no order: what it stood for is.
     mine.row = { id: order.id, agent: id, order: isBare(order.heard) ? given : order.heard, news, since: last.at, ...(step && { step }) }
-    changed(news, words.slice(-WORDS_LETTERS), signal)
+    changed()
   }
 
   const run = (id: string, mine: Known): Promise<void> => look(id, mine).then(() => { if (!mine.row && !mine.isWaiting) mine.isOver = true }, (error) => {

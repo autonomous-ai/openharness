@@ -328,9 +328,7 @@ export function openAsksBack(talk: Talking): AsksBack {
       return await talk.finish(turn, text, { offer, heardBySession: true })
     }
     if (turn.isAside) {
-      turn.code.push('they say nothing of what was asked, so it is not put to them again')
-      turn.spoken = true
-      return await talk.listenOn()
+      return await talk.leave(turn, { as: 'room', why: 'they say nothing of what was asked, so it is not put to them again' })
     }
     if (!doubts(heard) && !isQuestion(heard)) return await askOptions(turn, asked)
     const fact = asked.facts.find((one) => tongueOf(one, talk.tongue) === talk.tongue && one.length <= FACT_LETTERS)

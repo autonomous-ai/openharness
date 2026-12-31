@@ -42,7 +42,7 @@ beforeEach(async () => {
     close: async () => {},
   }
   talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, whom: async () => odds })
-  note = decisions.add({ isPrivate: false,
+  note = decisions.add({
     kind: 'other', agent: van.id, message: reader.write(van, 'agent', 'The gate is stuck, and the painters come at nine. I can paste them a note. Should I?').n, question: 'Paste the painters a note about the gate?', options: ["I'll paste it to the painters", 'No, leave it'],
     facts: ['They come at nine'], spoken: 'The gate is stuck, and the painters come at nine. Paste them a note about it?', pick: 0, why: 'They would stand outside.', topic: 'Gate note', yes: 0, no: 1,
   })
@@ -180,7 +180,8 @@ it.each(['the painters, hm, right', 'the painters, okay, yeah?', 'the painters, 
   expect(await say('and who are they')).toBe('They come at nine.')
   mind = () => '<say>[curious] The question is still whether to paste the painters a note.</say>'
   odds = -6
-  expect(await say(words)).toBe('')
+  // Right behind Chief's words it may be asked back once (silence.ts), and never with the question.
+  expect(await say(words)).toMatch(/^(?:|I couldn't make that out\. Once more\?|Chưa nghe ra câu đó\. Nói lại giúp nhé\?)$/)
 })
 
 it('says no sentence twice in one clip, whoever wrote it', async () => {
