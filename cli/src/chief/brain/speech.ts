@@ -259,6 +259,11 @@ export function toldSaid(all: Went[], tongue: Tongue, isAsk = false): string {
     }
   }).join(' ')
 }
+/** [told] went a while ago: it is said with when that was. [none]: they ask what was just told, and in this talk nothing was, to [who]. */
+export function toldThen(told: string, when: string, none: { who?: string } | undefined, tongue: Tongue): string {
+  if (tongue === 'vi') return none ? `Trong cuộc này chưa nhắn gì${none.who ? ` cho ${none.who}` : ''}. Lần trước là ${when}: ${told}` : `Lần đó là ${when}: ${told}`
+  return none ? `Nothing${none.who ? ` to ${none.who}` : ''} in this talk. The last was ${when}: ${told}` : `That was ${when}: ${told}`
+}
 /** They ask what was told, and the last that they wanted sent never went. */
 export const neverWentSaid = (who: string | undefined, tongue: Tongue): string => tongue === 'vi' ? `Lời đó chưa gửi được${who ? ` cho ${who}` : ''}. Nói lại là gửi ngay.` : `That did not go${who ? ` to ${who}` : ''}. Say it again, and I will send it.`
 /** Whether [said] told them that what they wanted sent did not go. */
