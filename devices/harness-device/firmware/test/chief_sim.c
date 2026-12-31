@@ -15,6 +15,8 @@
 #include "app/pod_glue.h"
 #include "chief_panel.h"
 #include "pod/home/ph.h"
+#include "pod/pod_key.h"
+#include "pod/round_light.h"
 
 enum { EPOCH = 1800000000 };   // the computer's time as the dial starts
 static pod_ui_t ui;
@@ -181,6 +183,9 @@ int main(void)
 {
     static char line[16384];
     pod_ui_init(&ui);
+    if (!round_light_take()) fail("no memory for the light");
+    round_light_make();
+    pod_key_unpack();
     pod_model_wall(&ui.model, EPOCH, now);
     draw();
     while (fgets(line, sizeof line, stdin)) {

@@ -4,9 +4,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "pod/home/ph.h"
 #include "pod/live_art.h"
 #include "pod/pod_draw.h"
 #include "pod/pod_key.h"
+#include "pod/round_light.h"
 #include "pro_canvas.h"
 
 enum { G = HT_WIDTH, X = 158, Y = 158, CX = X + POD_KEY_W / 2, CY = Y + POD_KEY_H / 2, FACE = 71, RIM = 75 };
@@ -97,6 +99,26 @@ int main(void)
             CHECK(k.figure && !strcmp(k.figure, e + 1 < sizeof ENGINES / sizeof *ENGINES ? ENGINES[e] : ""));
             CHECK(k.works == works);
         }
+    }
+
+    // The ring shines in its glass, inside the face, by as much of it as there is, and stronger while they talk.
+    CHECK(round_light_take());
+    round_light_make();
+    long was = 0;
+    for (int n = 0; n < 4; n++) {
+        const unsigned much = n < 2 ? 100 : 255;
+        begin();
+        pod_key(&S, X, Y, POD_KEY_UP, 0, 0);
+        const int count = S.count;
+        ph_line_light(&S, CX, Y + POD_KEY_FACE - 2, much, 9000 + 4000 * n, PH_LIGHT_LISTEN, n & 1 ? 80 : 0);
+        CHECK(S.count == count + 1 && pod_key_read(&S, X, Y).light == much);
+        ph_light_paint();
+        paint(one);
+        for (int i = 0; i < G * G; i++) if (one[i] != black[i]) CHECK(within(i, FACE - 1) && bright(one[i]) >= bright(black[i]) - 1);
+        CHECK(sum(one) > sum(black) + 1000 && (!(n & 1) || sum(one) > was));
+        was = sum(one);
+        for (int y = 0; y < G; y += 24) ht_raster(&S, (ht_rect_t){0, y, G, G - y < 24 ? G - y : 24}, two + y * G);
+        CHECK(!memcmp(one, two, sizeof one));
     }
 
     // In strips it is the same picture.

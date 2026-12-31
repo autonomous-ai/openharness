@@ -25,7 +25,6 @@ set(PRO_SRCS
     pod/home/ph_chief.c
     pod/home/ph_decisions.c
     pod/home/ph_ink.c
-    pod/home/ph_light.c
 )
 list(TRANSFORM PRO_SRCS PREPEND "${PRO_MAIN}/")
 file(GLOB CHIEF_SRCS "${CMAKE_CURRENT_LIST_DIR}/*.c" "${CMAKE_CURRENT_LIST_DIR}/pod/*.c")
