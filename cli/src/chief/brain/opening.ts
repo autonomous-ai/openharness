@@ -44,6 +44,9 @@ const MIC_AGAIN_MS = 60_000
 /** The computer is unlocked, or the Pro awake, a moment before it is known that they came back, and from what. And who comes back with a touch
  *  has the finger still on the Pro, which takes nothing then. */
 export const BACK_MS = 2_000
+/** Where nobody can tell when the keyboard was touched, who did something at one of their computers within this may hear Chief. After ten minutes they were "away", and
+ *  whoever sat at their desk with other work was never called (2026-12-29). Said to an empty room it is lost for nothing: it comes again. */
+const NEAR_MS = 60 * 60_000
 /** A minute in which they did nothing Chief can see is a pause, where they are here (part 13a). That they type is not known. */
 export const PAUSE_MS = 60_000
 /** Longer than this after the first that waits Chief waits for no pause, whatever came up after it. */
@@ -94,10 +97,7 @@ export interface Raised {
 /** What was begun before, on any of their computers. */
 export interface Begun { raised: ReadonlyMap<string, Raised>; /** When Chief last began, and how often it has. */ at: number; times: number; /** They want none before this. */ until: number; /** Nor before this, which their wish for quiet set: over as it is opened again. */ hush: number; /** When they tapped the last talk shut, 0 where it ended otherwise. */ shutAt: number }
 
-export const isNear = ({ there, lastWord, deskAt }: Pick<Presence, 'there' | 'lastWord' | 'deskAt'>, now: number): boolean => {
-  const at = deskAt ?? lastWord
-  return at ? now - Date.parse(at) < AT_DESK_MS : there
-}
+export const isNear = ({ there, lastWord, deskAt }: Pick<Presence, 'there' | 'lastWord' | 'deskAt'>, now: number): boolean => (deskAt !== undefined ? now - Date.parse(deskAt) < AT_DESK_MS : there || now - Date.parse(lastWord) < NEAR_MS)
 /** How long what Chief has begun with so often is let be. */
 export const restMs = (times: number): number => Math.min(MOST_MS, BUSY_MS * 2 ** Math.max(0, times - 1))
 

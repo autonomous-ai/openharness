@@ -121,22 +121,21 @@ describe('whether the person is there', () => {
     }
     beforeEach(() => { begin({ there: false, since: START - 60 * MINUTE, seenAt: START - 60 * MINUTE, deskAt: START - 60 * MINUTE }) })
 
-    it('counts a fresh prompt even at another computer, and uses its time rather than its arrival', () => {
+    it('and not by what they write to an agent, which comes from anywhere', () => {
       person.touched(START)
       expect(told).toEqual([{ there: true, since: at(0), lastWord: at(-60), deskAt: at(0), wentAt: at(-60) }])
       pass(8)
       person.wrote(Date.now())
-      expect(touches).toEqual([Date.now()])
       pass(2)
-      expect(person.now()).toMatchObject({ there: true, lastWord: at(8), deskAt: at(8) })
+      expect(told.at(-1)).toEqual({ there: false, since: at(0), lastWord: at(8), deskAt: at(0) })
       pass(20)
-      person.wrote(START + 9 * MINUTE)
+      person.wrote(Date.now())
       expect(told).toHaveLength(2)
-      expect(person.now()).toEqual({ there: false, since: at(9), lastWord: at(9), deskAt: at(9) })
-      expect(touches).toEqual([START + 8 * MINUTE])
+      expect(person.now()).toEqual({ there: false, since: at(0), lastWord: at(30), deskAt: at(0) })
+      // Back since they left the desk, not since the phone.
       pass(5)
       person.touched(Date.now())
-      expect(told.at(-1)).toEqual({ there: true, since: at(35), lastWord: at(9), deskAt: at(35), wentAt: at(9) })
+      expect(told.at(-1)).toEqual({ there: true, since: at(35), lastWord: at(30), deskAt: at(35), wentAt: at(0) })
     })
 
     it('a touch of the Pro and an unlock are signs as well', () => {

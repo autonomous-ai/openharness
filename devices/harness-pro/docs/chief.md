@@ -634,12 +634,13 @@ Chief to devices:
   (`sharing/controlHistory.ts`), and that computer's Listen reads it there before a word is written. What was typed while a
   guest held control, within 2 s of control changing hands, or where that can't be read or the time is unknown, is marked as
   words that answer nothing (`program`): that agent's news, never an answer, an order or something learnt.
-- **Presence** (no model, `listen/presence.ts`). A prompt to an agent, a touch of a keyboard, mouse or Pro, or speech to Chief
-  on any of their computers counts. Unlocking this computer counts too. After ten minutes with none of that they are away.
-  On return, Listen says what opened, what ended without them and what an agent finished that they had asked it for.
-  On a Mac with Chief running, one `osascript` reads the system's time since the last keyboard or mouse touch (`listen/desk.ts`).
-  The other computers with a Pro get the time with the exchange of words (`shared/words.ts`). No key or mouse position is read.
-  Listen alone runs no keyboard watcher. On it, on Windows and Linux, or when the watcher ends, a prompt still counts.
+- **Presence** (no model, `listen/presence.ts`). They are there for ten minutes after the last thing they did at the desk: touched this computer's
+  keyboard or mouse (`listen/desk.ts`), touched a Pro, spoke to Chief, unlocked this computer; and not while it is locked. Back is there again after ten
+  minutes with none of that. Then Listen says what is new since they went: what opened, what ended
+  without them, and what an agent finished that they had asked it for themselves.
+  When the keyboard and the mouse were last touched the system itself counts, and one small program tells it as they are touched (`osascript`, on a Mac: no
+  permission, 24 MB, 0.1 % of a core, and silent while nobody is there). What was typed is never looked at, and no time of it is kept but the last. On Windows and
+  Linux, and where that program ends, what they write to an agent on any of their computers counts in its place.
 - **Accounts** (no model). The person's Claude Code and Codex accounts, as `harness accounts` tells of them: how much of the
   session and the week is used on each, when that resets, and which are at their limit. Read from each computer at the
   start, every 5 minutes, and once an agent stops at a limit. An account several computers are signed in to is one.

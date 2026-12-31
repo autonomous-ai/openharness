@@ -20,7 +20,7 @@ import { harnessAgents } from './own/harness.js'
 import { openOwn, type OwnOptions, type OwnParts } from './own/own.js'
 import { openStates, STATES_PACE, type StatesOptions, type StatesPace } from './own/states.js'
 import { openStores } from './own/stores.js'
-import { AT_DESK_MS, openPresence, type Seen } from './presence.js'
+import { openPresence, type Seen } from './presence.js'
 import { leftAlone, remainsIn, watchRoster, watchStopped } from './roster.js'
 import { search } from './search.js'
 
@@ -109,13 +109,7 @@ export async function createReader({ folder, log, past, forgotten, wrote, isAlon
     saveAt = at
     saving = setTimeout(save, at - ms)
   }
-  const unwatch = isAlone ? undefined : deps.desk?.({
-    touched(at) {
-      person.touched(at)
-      if (now() - at < AT_DESK_MS) wrote(Math.trunc(at))
-    },
-    untold: person.untold, log,
-  })
+  const unwatch = isAlone ? undefined : deps.desk?.({ touched: person.touched, untold: person.untold, log })
 
   // What each of them says is told once it is kept, so its file and what is known of it here are of one moment.
   const own = openOwn({ folder, data: dataDir, machine: machineId, source: deps.source, stores: deps.stores, log, now, forgotten }, deps.parts)
@@ -141,8 +135,6 @@ export async function createReader({ folder, log, past, forgotten, wrote, isAlon
   const met = states.met().then(() => { if (isClosed) return; isMet = true; here.met() })
   await Promise.race([met, new Promise<void>((done) => { late = setTimeout(done, FIRST_READ_MS) })])
   clearTimeout(late)
-  // A peer's committed rows can be present without a change on this computer.
-  person.wrote(wroteAt())
   save()
 
   return {
@@ -165,7 +157,6 @@ export async function createReader({ folder, log, past, forgotten, wrote, isAlon
     followDesk(touched) { atDesk.add(touched); return () => { atDesk.delete(touched) } },
     line(line) {
       if ('words' in line) others?.line(line)
-      else if ('deskAt' in line) person.touched(line.deskAt)
       else if ('locked' in line) person.locked(line.locked)
       // `speaking` tells of the microphone, which opens by itself after whatever Chief says: no sign of them.
       else if ('seen' in line || 'touch' in line || 'perhaps' in line || ('heard' in line && line.heard.text)) person.seen()

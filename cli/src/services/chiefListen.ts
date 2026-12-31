@@ -56,7 +56,6 @@ export function openChiefListen(deps: Deps) {
     states: () => states?.rows() ?? [],
     accounts: () => states?.accounts() ?? [],
     changed: publish, reach: publish,
-    desk: (deskAt) => { deps.tell({ deskAt }) },
     turned: (isOn, alone) => {
       states?.close()
       states = undefined

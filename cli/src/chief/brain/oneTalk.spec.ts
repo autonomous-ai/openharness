@@ -2687,9 +2687,6 @@ describe('Chief reports back', () => {
     talk.line({ over: 'silence' })
     const heard = devices.clips.length
     await pass(3 * 60_000)
-    expect(devices.clips.slice(heard)).toEqual([])
-    reader.touches()
-    await pass(2_100)
     expect(devices.clips.slice(heard).map((clip) => clip.text)).toEqual(['Docs is done. Site has stopped. Site says: I did not touch the launch photo. Docs says: The title reads Winter glaze now.'])
   })
 
