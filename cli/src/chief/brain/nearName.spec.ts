@@ -115,9 +115,10 @@ describe('an order for a name that is none here, and sounds like one', () => {
     it.each([
       ['Nói T5 viết câu ngắn thôi.', 'T5', 'Note'], ['Get T5 done for today.', 'T5', 'Docs'], ['Nhắn M5 là xong rồi.', 'M5 dock', 'Nhãn', 'Radio'],
       ['Nhắn lại Sóng là xong rồi.', 'Sóng', 'Lab'], ['Hỏi xem Sóng làm tới đâu.', 'Sóng', 'Zoom'], ['Hỏi thử Sóng xem sao.', 'Sóng', 'Thu'], ['Nhắn bé Sóng là xong rồi.', 'Sóng', 'Bee'], ['Get back to Wave about it.', 'Wave', 'Bag'],
+      ['Nhắn lại bạn Sóng là xong rồi.', 'Sóng', 'Lab'], ['Hỏi lại xem Sóng xong chưa.', 'Sóng', 'Lab'], ['Hỏi thử xem Sóng làm tới đâu.', 'Sóng', 'Zoom', 'Thu'],
     ])('nor is a word before it, or one with a digit: "%s"', async (heard, ...names) => { expect(nearIn(await team(...names), heard)).toBeUndefined() })
     // Where no name is behind it, it can be one that was misheard.
-    it.each([['Bảo thằng viết ngắn thôi.', 'Thắng', 'thằng'], ['Nhờ cái in lại tờ giá.', 'Kai', 'cái'], ['Bảo bé viết ngắn thôi.', 'Bay', 'bé']])('"%s" may be %s', async (heard, name, word) => {
+    it.each([['Bảo thằng viết ngắn thôi.', 'Thắng', 'thằng'], ['Nhờ cái in lại tờ giá.', 'Kai', 'cái'], ['Bảo bé viết ngắn thôi.', 'Bay', 'bé'], ['Tell back to wait.', 'Bag', 'back']])('"%s" may be %s', async (heard, name, word) => {
       const some = await team(name, 'Sóng')
       expect(nearIn(some, heard)).toMatchObject({ word, agents: [some[0]!.id] })
     })
