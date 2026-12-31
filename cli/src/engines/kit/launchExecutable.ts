@@ -103,7 +103,7 @@ async function captureEnvironment(argvTo: (write: string) => string[]): Promise<
     } catch (error) { why = errorKind(error) }
     if (existsSync(directory)) {
       const { error } = await runShell(['/bin/sh', '-c', 'exec "$@" >/dev/null 2>&1', 'harness-launch-environment',
-        ...argvTo(`try{require('fs').writeFileSync(${JSON.stringify(file)},answer,{mode:0o600})}catch{process.exit(${NOT_WRITTEN})}`)])
+        ...argvTo(`try{require('fs').writeFileSync(${JSON.stringify(file)},answer,{mode:0o600})}catch{process.exitCode=${NOT_WRITTEN}}`)])
       if (error?.code !== NOT_WRITTEN) return error ? null : environmentIn(readFileSync(file, 'utf8'))
     }
     console.warn("[launch] the shell's answer could not be written to Harness's data folder, so it is read from the shell's output:", why)
