@@ -1617,7 +1617,7 @@ describe('what Chief may say in a moment', () => {
 
   it('leaves alone what an agent says in its own voice, and is not said in that', async () => {
     const { asked, desk, lines, pro, stopped } = byHand()
-    pro.control('talk', { to: 'site' })
+    pro.control('next', { to: 'site' })
     desk.makes('Yes, it is.')
     await settled()
     desk.say(clip({ text: 'Yes, it is.', to: 'site', voice: 'v1' }))
