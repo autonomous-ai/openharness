@@ -190,6 +190,7 @@ const LET_GO = /^(?:(?:oh|actually|please|wait|ok|okay|thôi|à) )*(?:(?:cancel|
 /** An option was read out of it: from the first on it is none all the same, and up to the second it is that. Between them they are asked. */
 const SURELY_GONE = 0.99, HARDLY = 0.1
 
+const GIVES_LEAVE = /^(?:go (?:on|ahead)|carry on|continue|proceed|start)(?: (?:now|then|with (?:it|that)))?$/u
 export function openByCode(talk: Talking): ByCode {
   /** Whether the judge (orders.ts) says that what they said is an order, in time. */
   const isPlainOrder = async (turn: Answering): Promise<boolean> => await inTime(talk.hasOrder(turn)) === true
@@ -2040,8 +2041,8 @@ export function openByCode(talk: Talking): ByCode {
         return did('they ask what they can choose from', () => talk.finish(turn, text, { asks: of.id }))
       }
     }
-    // "The Bakery one could ask Mia": nobody was told to, and it is what they would like.
-    const could = couldDo(heard, talk.reader.agents())
+    // "Mill can go on." gives it leave, and is told to it. "The Bakery one could ask Mia": nobody was told to, and it is what they would like.
+    const could_ = couldDo(heard, talk.reader.agents()), could = could_ && GIVES_LEAVE.test(plain(could_.words)) ? undefined : could_
     // "Harbor can update the packages, except the database one." is an order, and goes as one.
     const isPlain = could && !shaky && await isPlainOrder(turn)
     if (turn.signal.aborted) return true

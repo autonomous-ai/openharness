@@ -246,7 +246,7 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
     if (agent.state === 'gone') return 'moved_on'
     if (isIdea(d)) return 'waits'
     if (!message) return 'unseen'
-    if (id !== d.agent || d.screen === undefined || isSame(agent, message, d)) return agent.answered > message && !d.isAtKeyboard ? 'said' : 'waits'
+    if (id !== d.agent || d.screen === undefined || isSame(agent, message, d)) return agent.answered <= message ? 'waits' : !d.isAtKeyboard ? 'said' : d.screen === undefined ? 'left' : 'waits'
     // It was asked on a screen that another computer sees better: known to be gone once the agent went on.
     return !d.screen && Date.parse(agent.at) <= Date.parse(d.t) ? 'unseen' : 'left'
   }

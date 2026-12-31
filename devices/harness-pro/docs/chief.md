@@ -115,6 +115,9 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    question stands before them; a yes alone to that hears once that it takes the whole of it (`SAID.whole`), and "Okay." is about to say
    it. What is for the room gets silence.
    An order behind a word to somebody who wants them just now ("Greta, one second. Tell Pixel to make the button round.") is read without that word (`orderBehind` in `brain/room.ts`).
+   A voice 9 dB or more under the one Chief had talked with in the last 30 seconds, since the last touch, is the room's whatever its words are taken for, but where it names Chief or an
+   agent, steers Chief, begins with a yes or a no, or says the same once more. Behind another Chief's words an order to an agent of theirs that stands whole is as sure as the
+   recognizer is of it; anything else that is left there is doubted, and the step says why (`doubtedBeside` in `brain/room.ts`).
    One word right behind Chief's last, not much softer than theirs are, is theirs whatever the judge makes of it, with others about too: "Why?" is
    made out as "Wow." or "Mom.". They are asked for it once more, once, and nothing goes by it. An answer ends there: a question they
    heard within the last ten minutes is not read whole again behind it, by the model or by code, and stands before them all the same.
@@ -1616,7 +1619,8 @@ An answer goes to the question it was given to, or nowhere. It never goes into a
   are none of this: they are for all of those. A name in a limit ("yes, when Shop is done") or in a question behind it is not whom it is for. A no, or
   "never mind", sends no order, and a question that is asked again is no yes.
 - **To what Chief asked last:** a bare yes, or a no, answers a question only while the talk is about that: Chief's last word was the question, or what was
-  said since is of its agent. Behind anything else nothing goes and the question is put once more; the yes to that goes. What Chief had offered is over with
+  said since is of its agent. Where Chief has just asked something else, "Another one?", a yes is to that, whatever stands behind it ("yes, read it"), and
+  praise behind a plain answer is no yes. Behind anything else nothing goes and the question is put once more; the yes to that goes. What Chief had offered is over with
   the next other thing that is said, also where Chief says nothing to it. "Hm" and "let me think" leave it standing.
 - **What is said behind it** (`wentSaid` in `brain/speech.ts`): whom, and what: "Told Shop: use navy." At most eight words of it, sixteen in Vietnamese, where a
   word is written in two, and of a longer one that there is more. So a wrong one is heard, and can be taken back.
@@ -1631,7 +1635,12 @@ An answer goes to the question it was given to, or nowhere. It never goes into a
   nothing, and it is asked again; the yes to that goes only where the message that asked, or that very question, still stands. What was read
   back ("Shall I delete the old photos?") is held to the question as they first heard it.
 - **In another app** (iTerm): an agent that waits for the person there takes nothing from Chief, no answer and no order, as its
-  question cannot be read or answered from here: *"Docs in iTerm needs you. Open it to answer."*
+  question cannot be read or answered from here: *"Docs in iTerm needs you. Open it to answer."* An order for it: *"Nothing sent."* before
+  that, and nobody asks whether to send it again. One that is at rest or at work there gets what they say like any other.
+  Where no way leads there (its app takes no typed words), or nobody tells that it is at rest, Chief says so at once and asks nothing:
+  *"Nothing sent. I can't reach Docs in iTerm, so tell it there."* Words are never typed on a guess: a dialog open there would take them
+  as its answer. An app that sees for itself that its agent rests, as herdr does, is tried first. Where another agent got the same order,
+  it is *"Not sent to Docs."* in place of *"Nothing sent."*
 - **Not known:** each send has an id, noted on disk before the first key. An answer that is lost on the way is asked for again by that id,
   40 s in all, and typed no second time. What nobody knows then is said so (*"I can't tell whether Shop got your answer."*), and its question
   stays with them until its agent goes on; said once more, it goes when its agent has rested half a minute without it. With no room to note

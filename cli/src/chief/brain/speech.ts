@@ -325,7 +325,7 @@ export function outcomeSaid(told: Told[], tongue: Tongue, way = 0, isBrought = f
   const not = told.filter((one) => !one.ok && !one.unknown && !one.resting && !one.over), lost = names(told.filter((one) => one.unknown)), off = names(told.filter((one) => one.resting))
   // The person's answer went nowhere, as its question was not open any more where its agent is (cable/chiefAnswer.ts).
   const over = told.filter((one) => one.over), isAnswer = told.some((one) => one.unknown && one.decision !== undefined)
-  const failed = names(not), blocked = failed.length === 1 ? blockedSaid(failed[0]!, not[0]!.reason, tongue) : undefined
+  const failed = names(not), blocked = failed.length === 1 ? blockedSaid(failed[0]!, not[0]!.reason, tongue, took.length + held.length + waits.length > 0) : undefined
   const out: string[] = []
   if (tongue === 'vi') {
     const nhom = (all: string[]) => some(all, 'và', (n) => `${n} agent khác`)
@@ -554,12 +554,17 @@ export function stillSaid(who: string, words: string, tongue: Tongue): string {
 /** Of two orders in one breath that both need their yes, one is asked about, and the other is not dropped without a word. */
 export const laterSaid = (who: string, tongue: Tongue, isSame = false): string => (tongue === 'vi' ? `Việc ${isSame ? 'kia ' : ''}của ${who} chưa gửi, lát nói lại giúp nhé.` : isSame ? `The other thing for ${who} did not go yet, so tell me that one again after this.` : `Nothing went to ${who} yet, so tell me that one again after this.`)
 /** Leave to run a command, which nothing said can give: who asks for it and on which computer (as said after "On your", names.ts `yourComputer`; none for
- *  one it no longer knows), one after the other, and nothing asked, nor the command (part 8). */
-export function leaveSaid(asks: ReadonlyArray<{ who: string[]; machine?: string }>, tongue: Tongue): string {
-  const vi = tongue === 'vi', all = asks.map(({ who, machine }) => ({ names: [...new Set(who)], machine }))
+ *  one it no longer knows), one after the other, and nothing asked, nor the command (part 8). Then those outside Harness, by their [app]: whatever
+ *  one asks there is answered there. */
+export function leaveSaid(asks: ReadonlyArray<{ who: string[]; machine?: string; app?: string }>, tongue: Tongue): string {
+  const vi = tongue === 'vi', every = asks.map(({ who, ...its }) => ({ names: [...new Set(who)], ...its }))
+  const all = every.filter(({ app }) => app === undefined), apps = every.filter(({ app }) => app !== undefined), isOne = apps.flatMap(({ names }) => names).length === 1
+  const inApps = list(apps.map(({ names, app }) => `${list(names, vi ? 'và' : 'and')} ${vi ? 'trong' : 'in'} ${app}`), vi ? 'và' : 'and')
+  const there = !apps.length ? [] : [vi ? `${inApps} ${isOne ? '' : 'đều '}đang chờ trả lời. Mở lên để trả lời nhé.` : `${inApps} ${isOne ? 'needs' : 'need'} you. Open ${isOne ? 'it' : 'them'} to answer.`]
+  if (!all.length) return there.join(' ')
   const each = all.map(({ names, machine }) => vi ? `${list(names, 'và')} ${names.length > 1 ? 'đều ' : ''}cần quyền chạy ${names.length > 1 ? '' : 'một '}lệnh${machine ? ` trên ${machine}` : ''}.`
     : `${list(names, 'and')} ${names.length > 1 ? 'each need' : 'needs'} permission to run a command${machine ? ` on your ${machine}` : ''}.`)
-  return [...each, vi ? 'Không thể duyệt bằng giọng nói.' : `I can't approve ${all.flatMap(({ names }) => names).length > 1 ? 'those' : 'it'} by voice.`].join(' ')
+  return [...each, vi ? 'Không thể duyệt bằng giọng nói.' : `I can't approve ${all.flatMap(({ names }) => names).length > 1 ? 'those' : 'it'} by voice.`, ...there].join(' ')
 }
 /** What else waits, with the last one before them. [question]: that one's. */
 export const onlyThisSaid = (question: string, tongue: Tongue): string => tongue === 'vi' ? `[cheerful] Hết rồi, chỉ còn việc này: ${question.replace(INSIDE, (first) => first.toLowerCase())}` : `[cheerful] Nothing else. Only this one: ${question.replace(INSIDE, (first) => first.toLowerCase())}`
@@ -843,6 +848,7 @@ export const SAID = {
   elsewhere: { en: '[calm] You have answered that at your other computer.', vi: '[calm] Cái này đã trả lời ở máy kia rồi.' },
   changed: { en: '[calm] One of them has changed since. I sent nothing, and will ask you again.', vi: '[calm] Có một agent vừa đổi rồi. Chief chưa gửi gì, và sẽ hỏi lại.' },
   isNew: { en: '[cheerful] The new version is on.', vi: '[cheerful] Bản mới chạy rồi.' },
+  readsApps: { en: '[cheerful] I read your agents in other apps now, too.', vi: '[cheerful] Giờ Chief đọc cả agent trong các ứng dụng khác nữa.' },
   isReady: { en: 'Ready when you are.', vi: 'Sẵn sàng nhé.' },
   whichOne: { en: '[curious] Who should I tell?', vi: '[curious] Nhắn cho ai đây?' },
   whichStops: { en: '[curious] Who should I tell to stop?', vi: '[curious] Nhắn ai dừng lại đây?' },

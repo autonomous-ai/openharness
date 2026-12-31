@@ -12,6 +12,7 @@ import type { ChiefAgent, Decision } from '../../types.js'
 import type { Exchange, Stands } from '../brief.js'
 import { limitsIt } from '../behindIt.js'
 import { shorter } from '../bring.js'
+import { isInApp } from '../../blocked.js'
 import { onItsScreen } from '../still.js'
 import { leavesUntold } from '../untold.js'
 import { isIdea, isOpen, unsayable, unspeakable } from '../check.js'
@@ -419,7 +420,7 @@ export function openSays(talk: Talking): Says {
   /** The decision that still waits for what [one] did not take: with others that did, it is one of its own now. */
   const waitingOf = (one: Sent): string => talk.decisions.open().find((d) => d.id !== one.decision && d.agent === one.agent && d.sent?.some((sent) => sent.agent === one.agent && !sent.ok))?.id ?? one.decision!
   /** What of [turn] did not reach its agent, to be sent again as it is. */
-  const missed = (turn: Answering): Again[] => turn.sent.flatMap((one) => (turn.currentFact || one.ok || one.unknown || one.resting || one.over || !one.text ? [] : [{ agent: one.agent, text: one.text, ...(one.mayAgain && { mayAgain: true as const }), ...(one.decision && { decision: waitingOf(one) }) }]))
+  const missed = (turn: Answering): Again[] => turn.sent.flatMap((one) => (turn.currentFact || one.ok || one.unknown || one.resting || one.over || !one.text || isInApp(one.reason) ? [] : [{ agent: one.agent, text: one.text, ...(one.mayAgain && { mayAgain: true as const }), ...(one.decision && { decision: waitingOf(one) }) }]))
   const withName = (d: Decision, text: string): string => {
     const [, feeling = '', its = text] = /^(\[\w+\] )?([^]*)$/u.exec(text) ?? [], who = talk.nameOf(d.agent)
     return `${feeling}${tongueOf(d.spoken) === 'vi' ? `${who} hỏi:` : `${who} asks:`} ${its}`

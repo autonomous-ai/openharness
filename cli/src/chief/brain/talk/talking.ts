@@ -480,6 +480,8 @@ export interface Turns {
   /** Nothing says that it was somebody else, or that it was heard wrong: not from far, no word in doubt, and nobody else has spoken since Chief did. */
   isOwnVoice(turn: Answering): boolean
   /** What is being talked of as they say this: whose, and which question that is open for it (matter.ts). "That deadline", "it" and "the other one" are of this, and never of what is on the table. */
+  /** The last short question that the model wrote for one of theirs: none of its words need be in that. */
+  askedShort?: { of: string; said: string }
   matterOf(turn: Pick<Answering, 'heard' | 'whole'>): Matter | undefined
   /** How a second reader reads their words to that question: once for each. */
   readingOf(turn: Answering, q: Heard['d'] & { id: string }): Promise<Reading | undefined>

@@ -30,6 +30,7 @@ describe('Chief, joined', () => {
     devices: { news: async () => {}, keys: async () => {}, list: async () => {}, say: async () => true, makes: async () => {}, through: async () => {}, ready: async () => {}, room: async () => {}, aside: async () => {}, end: async () => {}, over: async () => {}, volume: async () => 10, send: async () => ({ ok: true }), drop: async () => false, take: async () => true, wrote: () => {}, model: () => {} },
     past: async () => null,
     wroteWords: () => { happened.push('words') },
+    readsApps: () => { happened.push('apps') },
     takesKey: async () => 'took',
     isRefused: () => false,
     ...given,
@@ -79,12 +80,13 @@ describe('Chief, joined', () => {
     expect(happened).toEqual(['reader'])
     expect([given!.isAlone, given!.past]).toEqual([true, undefined])
     given!.wrote()
-    expect(happened).toEqual(['reader', 'words'])
+    given!.readsApps!()
+    expect(happened).toEqual(['reader', 'words', 'apps'])
     // Another account's agents are another Chief's.
     folder = join(root, 'chief', 'b')
     await vi.advanceTimersByTimeAsync(LOOK_MS)
     await run
-    expect(happened).toEqual(['reader', 'words', 'reader closed'])
+    expect(happened).toEqual(['reader', 'words', 'apps', 'reader closed'])
   })
 
   it('tells what reads when all was last forgotten, also once that is while it runs', async () => {

@@ -36,7 +36,7 @@ import { namesOther, theirPart, whomTold, answeredLately } from './other.js'
 import { placeFor } from './readOut.js'
 import { drops } from './words.js'
 import { isFor } from './spokenTo.js'
-import { answeredBy, hasNameOf, isAnothers, isAskedIn, saidTo } from './whichOpen.js'
+import { answeredBy, hasNameOf, isAnothers, isAskedIn, isBareTo, saidTo } from './whichOpen.js'
 import { askedOf, bareOption, isUntold, offersToAsk, questionsIn, saidIt, sentences, takesYes } from './speech.js'
 import type { Calls } from './session.js'
 import { type Needs, shownOf } from './needed.js'
@@ -262,6 +262,8 @@ export interface Turn {
   whichFor?: (agents: string[]) => Decision | Decision[] | undefined
   /** Whose matter is being talked of (matter.ts). */
   matter?: () => string[] | undefined
+  /** The short question that Chief had last put for one of theirs. */
+  askedShort?: { of: string; said: string }
   /** They were asked which, and it is this one. */
   isOf?: string
   /** Told of those: nothing is sent, and they are asked which. */
@@ -822,7 +824,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       turn.onWhichOpen?.([...decisions.open().filter((one) => said.named.includes(one.agent) && !isIdea(one) && !isUntold(one)), d])
       return no(NAMES_ANOTHER(turn.heard, d.id))
     }
-    if (turn.isOf !== d.id && !turn.isOffered && turn.put?.of !== d.id && !turn.second && !turn.isBack && !isIdea(d) && isYesOrNo(said.rest) && turn.before && !advisedTo(turn, d) && !isAskedIn(d, turn.before, turn.matter?.(), turn.talk?.at(-1)?.heard)) {
+    if (turn.isOf !== d.id && !turn.isOffered && turn.put?.of !== d.id && !turn.second && !turn.isBack && !isIdea(d) && isBareTo(d, said.rest) && turn.before && !advisedTo(turn, d) && !(turn.askedShort?.of === d.id && plain(turn.before).endsWith(plain(turn.askedShort.said))) && !isAskedIn(d, turn.before, turn.matter?.(), turn.talk?.at(-1)?.heard)) {
       turn.onWhichOpen?.([d])
       return no(NAMES_ANOTHER(turn.heard, d.id))
     }

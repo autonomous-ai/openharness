@@ -1,5 +1,7 @@
 /** The first words somebody hears who has never spoken with Chief. They had been "Got a minute? Three things, the phone prices first.": from nobody
  *  they knew, twenty seconds after the first of thirty agents was read, and with a number that was wrong a minute later. */
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { VOICE_ID } from '../model.js'
 import { Book } from '../shared/book.js'
@@ -840,5 +842,157 @@ describe('how fast it is, whose voice it has, and what is new on the Pro', () =>
   ])('and "%s" is none of these', async (words) => {
     talk.line({ touch: 'talk' }); await pass(50)
     expect([FAST, FAST_VI, VOICE, VOICE_VI, NEW, NEW_VI]).not.toContain(await say(words))
+  })
+})
+
+// Conversations of other apps are read once the person was told so, and not a word of them before.
+describe('that it reads the agents of other apps', () => {
+  const APPS = 'I read your agents in other apps now, too.', APPS_VI = 'Giờ Chief đọc cả agent trong các ứng dụng khác nữa.', HOUR = 60 * 60_000
+  const said = (): string[] => devices.clips.map(({ text }) => text)
+  const heardAll = async (): Promise<void> => { talk.line({ said: { id: devices.clips.at(-1)!.id, ok: true } }); await pass(100) }
+  const over = async (ms = 0): Promise<void> => { talk.line({ over: 'silence' }); await pass(ms) }
+  const again = async (): Promise<void> => { await talk.close(); reader.isReadingOutside = false; await start() }
+  /** They have talked with Chief before, in [heard]'s language, when it read none. */
+  const had = async (heard = 'how is it going'): Promise<void> => {
+    await talk.close()
+    new Book(dir).write('talk', { t: new Date(Date.now() - HOUR).toISOString(), heard, said: 'Fine.' })
+    reader.readsOutside = true
+    await start()
+  }
+  it.each([['how is it going', APPS], ['mọi việc tới đâu rồi', APPS_VI]])('is told who has Chief already, once for good, and read from then on: %s', async (heard, text) => {
+    await had(heard)
+    await pass(30_000)
+    expect([said(), reader.isReadingOutside]).toEqual([[text], false])
+    expect(devices.clips[0]).not.toHaveProperty('answers')
+    await heardAll()
+    expect(reader.isReadingOutside).toBe(true)
+    await over(30 * HOUR)
+    await again()
+    expect(reader.isReadingOutside).toBe(true)
+    await pass(30 * HOUR)
+    expect(said()).toEqual([text])
+  })
+  it('is asked nothing with it: a yes sends nothing', async () => {
+    await had()
+    await pass(30_000)
+    await heardAll()
+    await say('yes')
+    expect([said().length, devices.sends]).toEqual([1, []])
+  })
+  it('is told after an older version said who it is, as that had no other apps in it', async () => {
+    await pass(25_000)
+    await heardAll()
+    await say('hello')
+    await over()
+    reader.readsOutside = true
+    await again()
+    expect(reader.isReadingOutside).toBe(false)
+    await pass(2 * 60_000)
+    expect(last()).toBe(APPS)
+    await heardAll()
+    expect(reader.isReadingOutside).toBe(true)
+  })
+  it('comes after that a new version is on, each by itself', async () => {
+    await had()
+    talk.isNew('0.1.6-dev.aaa', () => {})
+    await pass(30_000)
+    await heardAll()
+    expect(reader.isReadingOutside).toBe(false)
+    await over(HOUR)
+    expect(said()).toEqual(['The new version is on. Ready when you are.', APPS])
+  })
+  it.each(['by itself', 'on a tap', 'on a greeting', 'while it reads'])('is in the first words of who is new, %s, and read once those were heard', async (how) => {
+    await talk.close()
+    reader.readsOutside = true
+    if (how === 'while it reads') behind = { agents: 30, starting: false }
+    await start()
+    if (how === 'on a tap') { talk.line({ touch: 'talk' }); talk.line({ nothing: true }) }
+    else if (how === 'on a greeting') { talk.line({ touch: 'talk' }); await say('hello') }
+    await pass(25_000)
+    expect(said()[0]).toContain('in Harness and in other apps.')
+    expect(reader.isReadingOutside).toBe(false)
+    talk.line({ said: { id: devices.clips[0]!.id, ok: true } })
+    expect(reader.isReadingOutside).toBe(true)
+    behind = DONE
+    await over(30 * HOUR)
+    expect(said().join(' ')).not.toContain(APPS)
+  })
+  const breaks = async (): Promise<void> => {
+    const { id } = devices.clips.at(-1)!
+    talk.line({ said: { id, ok: false } })
+    talk.line({ failed: { id, isSilent: true } })
+    talk.line({ over: 'lost' })
+    await pass(100)
+  }
+  it('is said again where the voice went under it, and none is read before', async () => {
+    await had()
+    await pass(30_000)
+    await breaks()
+    await pass(5 * 60_000)
+    expect([said(), reader.isReadingOutside]).toEqual([[APPS, APPS], false])
+    await heardAll()
+    expect(reader.isReadingOutside).toBe(true)
+  })
+  it('is still to be told after a start in between, the next day that they are there', async () => {
+    await had()
+    await pass(30_000)
+    await breaks()
+    await again()
+    expect(reader.isReadingOutside).toBe(false)
+    await pass(24 * HOUR)
+    reader.write(agents[0]!, 'person', 'and now the header')
+    await pass(HOUR)
+    expect([said(), reader.isReadingOutside]).toEqual([[APPS, APPS], false])
+  })
+  it('is said again on their return where the room was empty', async () => {
+    await had()
+    reader.is = { ...reader.is, there: false, lastWord: new Date(Date.now() - 20 * 60_000).toISOString() }
+    await pass(30_000)
+    await heardAll()
+    await over(20 * 60_000)
+    expect([said(), reader.isReadingOutside]).toEqual([[APPS], false])
+    const now = new Date().toISOString()
+    reader.goes({ there: true, since: now, lastWord: now, wentAt: new Date(Date.now() - HOUR).toISOString() })
+    await pass(60_000)
+    await heardAll()
+    expect([said().filter((one) => one.includes(APPS)).length, reader.isReadingOutside]).toEqual([2, true])
+  })
+  it.each(['locked', 'quiet', 'away'])('waits while it is %s, and none is read', async (why) => {
+    await had()
+    if (why === 'locked') talk.line({ locked: true })
+    else if (why === 'quiet') talk.line({ pro: true, quiet: true })
+    else reader.is = { ...reader.is, there: false, lastWord: '' }
+    await pass(5 * HOUR)
+    expect([said(), reader.isReadingOutside]).toEqual([[], false])
+  })
+  it('is known for longer than a line of the talk is kept', async () => {
+    await had()
+    await pass(30_000)
+    await heardAll()
+    await over()
+    for (let i = 0; i < 3; i++) {
+      await pass(20 * 24 * HOUR)
+      new Book(dir).prune()
+      await again()
+      expect(reader.isReadingOutside).toBe(true)
+    }
+    // Who has said nothing for a month hears again who it is.
+    expect(said().filter((one) => one === APPS)).toHaveLength(1)
+  })
+  it('is known here once they were told at another computer', async () => {
+    await had()
+    new Book(dir).write('talk', { t: new Date().toISOString(), heard: '', said: '', again: true, told: ['apps'] })
+    talk.shared()
+    expect(reader.isReadingOutside).toBe(true)
+    await pass(HOUR)
+    expect(said()).toEqual([])
+  })
+  it('is never spoken of where Listen reads none', async () => {
+    await had()
+    reader.readsOutside = false
+    await again()
+    await pass(30 * HOUR)
+    expect([said(), reader.isReadingOutside]).toEqual([[], false])
+    expect(readFileSync(join(dir, 'talk.jsonl'), 'utf8').trim().split('\n')).toHaveLength(1)
   })
 })

@@ -85,6 +85,21 @@ describe('what they answered in old sessions', () => {
 describe('Listen on the devices side', () => {
   const at = (): string => new Date().toISOString()
   const news = () => ({ v: 1, t: at(), told: 0, pro: { b: at() }, have: { n: 0 } })
+  it('accepts the outside notice only from a linked peer and only as an explicit mark', async () => {
+    const apps = vi.fn(), listen = vi.fn(), { sharing } = setup({ apps, listen })
+    try {
+      const words = { ...news(), pro: { b: at(), '.apps': true } }
+      expect(await sharing.heard('theirs', { words })).toEqual({ error: 'BAD_REQUEST' })
+      await sharing.heard('b', { words: { ...words, pro: { b: at(), '.apps': 'true' } } })
+      expect(listen).toHaveBeenCalledWith(true, true)
+      expect(apps).not.toHaveBeenCalled()
+      await sharing.heard('b', { words })
+      await sharing.heard('b', { words })
+      expect(apps.mock.calls).toEqual([[true]])
+    } finally { sharing.stop() }
+    await vi.waitFor(() => expect(apps.mock.calls).toEqual([[true], [false]]))
+  })
+
   const roster = () => ({
     ...news(), words: { run: 'r1', from: 0, to: 1, newest: 1 }, states: { on: '0123456789abcdef', rev: 1 },
     pack: gzipSync(JSON.stringify({

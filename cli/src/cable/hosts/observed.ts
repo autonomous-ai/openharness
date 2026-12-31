@@ -102,6 +102,8 @@ export const OUTER_FRESH_WAIT_MS = 700
 
 /** Voice at a Claude Code session no route reaches, while Harness's plugin is not on in the session's own home. It fits
  *  the Pro dial's 600 px line, which cuts a longer one. */
+/** Those whose hooks tell that a turn is over (engines/<name>/contract.ts). Claude Code's, Codex's and Muse Code's idle is known (idleKnown). */
+const TELLS_END: ReadonlySet<string> = new Set(['cursor', 'agy', 'commandcode', 'copilot', 'devin'])
 export const CLAUDE_PLUGIN_OFF = 'For voice, run: harness device claude enable'
 /** The same with the plugin on: the session's mod does not poll, as in a session started before the plugin was. */
 export const CLAUDE_RESTART = 'Restart Claude Code for voice.'
@@ -814,6 +816,16 @@ export class ObservedSource implements HostSource {
     const actions = this.deps.actions
     if (!e || !actions || !this.live(e) || this.routed(e, actions)) return undefined
     return this.howToReach(e, actions)
+  }
+
+  /** HostSource.way. A Claude Code's mod is waited for as a card's press waits (routeSoon). Words are typed blind only at a prompt: a dialog
+   *  that nobody told of would take their Enter as its answer. */
+  async way(agent: HostAgent): Promise<'none' | 'unsure' | undefined> {
+    const e = this.entries.get(agent.id), actions = this.deps.actions
+    if (!e || !actions || !this.live(e) || e.agent.state === 'needs-you') return undefined
+    if (!this.routed(e, actions) && !await this.routeSoon(agent)) return 'none'
+    if (this.modReady(e, actions) || this.queueHome(e, actions, 'plain') !== undefined || this.idleKnown(e)) return undefined
+    return e.agent.state === 'working' && TELLS_END.has(e.agent.engine) ? undefined : 'unsure'
   }
 
   /** voiceRefusal's sentence, whatever routes there are: an adapter's, else Claude Code's, from Harness's plugin's [state] in

@@ -83,6 +83,7 @@ interface Kept {
 
 export class CmuxSource implements HostSource {
   readonly id = 'cmux'
+  readonly tellsRest = true
   private readonly listeners = new Set<() => void>()
   /** Every listable agent, by its surface in lower case (cmux prints upper case, a hook or a link may hold lower), in
    *  the order each was first listed. */

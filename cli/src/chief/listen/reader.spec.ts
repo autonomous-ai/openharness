@@ -4,6 +4,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rena
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { keepOutside, type OutsideRow } from '../shared/outsideFile.js'
 import type { ChiefAgent, ChiefChange, Presence, Reader } from '../types.js'
 import type { AccountThere } from './accounts.js'
 import { Kept } from './kept.js'
@@ -15,6 +16,7 @@ import { createReader, type ReaderDeps } from './reader.js'
 import { leftAlone, remainsIn, watchRoster, watchStopped } from './roster.js'
 import { FakeComputer, type FakeAgent } from './testing/fakeHarness.js'
 import { KEYS } from './testing/keys.js'
+import { outsideId, outsideRow, putOutside } from './testing/outsideRows.js'
 
 let work: string, folder: string, data: string, here: FakeComputer, reader: Reader | null, changes: ChiefChange[], logs: string[], wrote: number, forgotten: string | undefined
 let guests: Set<string>
@@ -400,4 +402,54 @@ it('tells another agent\'s message as its sender and how it begins, a schedule\'
   expect(schedule!.text).toMatch(/^Look at the shed\. Say what is new there\./)
   expect(schedule!.text.length).toBeLessThan(210)
   expect(reader!.agent(shed.id)).toMatchObject({ person, personAt })
+})
+
+describe('an agent in another app', () => {
+  const file = (): string => join(work, 'talk-1.jsonl')
+  const outside = (more: Partial<OutsideRow> = {}): void => putOutside(folder, outsideRow(1, { conversation: 'talk-1', path: file(), ...more }))
+  const say = (ask: string, answer: string): void => {
+    const app = new FakeComputer('app'), one = app.agent('elsewhere')
+    app.now = here.now
+    app.turn(one, ask, answer)
+    writeFileSync(file(), one.lines.map((line) => `${line}\n`).join(''))
+  }
+
+  it('is known with its app and its words, and that they are told of it goes to who has the list', async () => {
+    const apps = vi.fn()
+    say('Paint the fence.', 'It is green now.')
+    outside({ state: 'idle' })
+    await open({ readsApps: apps })
+    expect(reader!.readsOutside).toBe(true)
+    await until(() => expect(reader!.agents()).toMatchObject([{ id: outsideId(1), name: 'shed', app: 'iTerm', state: 'idle' }]))
+    await until(async () => expect((await kept(outsideId(1))).at(-1)).toBe('agent: It is green now.'))
+    expect(apps).not.toHaveBeenCalled()
+    reader!.readOutside!()
+    expect(apps).toHaveBeenCalledOnce()
+    outside({ app: 'Ghostty', state: 'working' })
+    await until(() => expect(reader!.agent(outsideId(1))).toMatchObject({ app: 'Ghostty', state: 'working' }))
+  })
+
+  it('has no key of any form in a file, in what it tells or in what it gives, wherever in its agent it stood', async () => {
+    const app = new FakeComputer('app'), keeper = keepOutside({ folder, log: (line) => { logs.push(line) } })
+    app.now = here.now
+    keeper.tell(KEYS.map(([, key], i) => {
+      const one = app.agent(`elsewhere-${i}`), path = join(work, `talk-${i}.jsonl`)
+      app.turn(one, `Use ${key} for the fence.`, `I used KEY=${key} there.`)
+      app.call(one, 'AskUserQuestion', { questions: [{ question: `Is ${key} the one?`, options: [{ label: `Take ${key}` }, { label: 'No' }] }] })
+      writeFileSync(path, one.lines.map((line) => `${line}\n`).join(''))
+      return outsideRow(i + 1, { conversation: `talk-${i}`, path, name: `Use ${key}`, folder: key.includes('/') ? 'fence' : `fence ${key}`, state: 'asking', question: { id: `q${i}`, kind: 'question' } })
+    }))
+    await keeper.close()
+    await open()
+    for (const i of KEYS.keys()) {
+      await until(() => expect(reader!.agent(outsideId(i + 1))?.question).toMatchObject({ text: expect.stringContaining('the one?'), options: [expect.stringContaining('Take'), 'No'] }))
+      await until(async () => expect((await kept(outsideId(i + 1))).length).toBeGreaterThanOrEqual(2))
+    }
+    const given = [reader!.agents(), await Promise.all([...KEYS.keys()].map((i) => reader!.read(outsideId(i + 1)))), await reader!.search('the one'), changes]
+    await reader!.close()
+    const files = (readdirSync(folder, { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile()).map((entry) => readFileSync(join(entry.parentPath, entry.name), 'utf8'))
+    const out = [JSON.stringify(given), ...files, ...logs].join('\n')
+    expect(out).toContain('[secret]')
+    expect(KEYS.filter(([, key]) => out.includes(key.slice(-12))).map(([name]) => name)).toEqual([])
+  })
 })

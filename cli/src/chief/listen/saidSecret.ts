@@ -51,7 +51,7 @@ const PLAIN = new Set([...STATES, ...words(`a an the this that these those it it
   gì một bắt cần của để do đúng sai đủ quá rất không chưa đã đang sẽ được bị như cái chuỗi mật bí riêng tạm mặc cũ mới xong cùng thứ tự duy ai sao thế nào vậy đây đó này
   có ít nhiều điều phần chỗ nơi bản số chữ trống yếu mạnh ngắn dài an khác giống dùng lấy và hoặc hay nhưng thì mà nên vì với từ ở trong ngoài trên dưới rồi nhé nha nhe ạ ơi
   cho đi luôn nó mình bạn em anh chị tôi tao mày là làm bằng lại nữa hết hiện màu kiểu dạng
-  gi mot bat can cua de dung sai du qua rat khong chua da dang se duoc bi nhu cai rieng cu moi xong ai sao nao vay day roi nhe o trong ngoai tren duoi`)])
+  hỏng kẹt lỗi gi mot bat can cua de dung sai du qua rat khong chua da dang se duoc bi nhu cai rieng cu moi xong ai sao nao vay roi nhe o trong ngoai tren duoi`)])
 /** With what one signs in, by name. */
 const PROVIDERS = words(`google apple github gitlab bitbucket microsoft azure okta slack facebook twitter discord linkedin amazon aws autonomous claude codex openai anthropic sso saml oauth oidc
   ldap email mail phone sms password passwords passkey passkeys username token tokens key keys face touch id fingerprint 2fa mfa otp totp pin magic link links qr code codes cookie cookies credentials`)
@@ -69,7 +69,9 @@ const VI_PLACES = String.raw`nhân viên|cổng|báo động|cửa|khoá|khóa|k
 /** [list] without its marks too, as many type it. */
 const bare = (list: string): string => list.normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/g, 'd').replace(/Đ/g, 'D')
 const VI = `${VI_PLACES}|${bare(VI_PLACES)}`
-const CODES = new RegExp(String.raw`(?<![\p{L}\d_./-])(?:((?:${PLACES})\s(?:code|key|combination)|(?:mã|ma)\s(?:${VI}))|((?:${ACCESS})\scode)|((?:backup|recovery|seed|secret|security|safe|magic|access|unlock|emergency|mnemonic)\s(?:phrase|words?)|security\sanswer|answer\sto\s(?:the|your|my|a)\ssecurity\squestion|(?:cụm từ|cum tu|từ|tu|câu|cau|chuỗi|chuoi)\s(?:khôi phục|khoi phuc|dự phòng|du phong|bí mật|bi mat))|(code|combination|combo|secret|token|wi-?fi|hotspot|mã)|(key|khoá|khóa)|(pass|pwd?|mk))(?![\p{L}\d_]|[-./(=]\S)`, 'giu')
+const CODES = new RegExp(String.raw`(?<![\p{L}\d_./-])(?:((?:${PLACES})\s(?:code|key|combination)|(?:mã|ma)\s(?:${VI})|(?:khoá|khóa)\s(?:cửa|cổng|két|tủ|nhà|kho|số|xe|phòng))|((?:${ACCESS})\scode)|((?:backup|recovery|seed|secret|security|safe|magic|access|unlock|emergency|mnemonic)\s(?:phrase|words?)|security\sanswer|answer\sto\s(?:the|your|my|a)\ssecurity\squestion|(?:cụm từ|cum tu|từ|tu|câu|cau|chuỗi|chuoi)\s(?:khôi phục|khoi phuc|dự phòng|du phong|bí mật|bi mat))|(code|combination|combo|secret|token|wi-?fi|hotspot|mã)|(key|khoá|khóa)|(pass|pwd?|mk))(?![\p{L}\d_]|[-./(=]\S)`, 'giu')
+/** "The bike lock opens with 3 8 0 5.", "Office door: 7741#": digits beside what they open, with no name of their own. */
+const OPENED = /(?<![\p{L}\d_-])(?:lock|padlock|door|gate|safe|vault|alarm|locker|garage|cửa|cổng|két|tủ|khoá|khóa|báo động)(?:\s(?:opens?|unlocks?|mở)\s(?:with|by|bằng)|:)\s(\d(?:[\s-]?\d){2,11})(?=[.,;!?#*)]|\s(?:to|for|and|on|at|và|để|nhé|nha)\s|\s*$)/gimu
 /** Codes and keys of which none opens anything: by the word before, and in Vietnamese by the one behind. */
 const HARMLESS = words(`color colour dress status error exit return response http country area zip postal post language locale source region currency bar qr product item sample example morse machine byte
   native legacy generated vs visual claude codex open test client server exception reason hex ascii unicode char character airport ticker sku style layout license-plate tax hs
@@ -164,6 +166,7 @@ const sentenceTo = (text: string, at: number): string => /(?:^|[.!?](?=\s)|\n)([
 function near(text: string, at: number, name: string, kind: 'any' | 'code' | 'short'): Array<[number, number]> {
   const found: Array<[number, number]> = [], end = at + name.length, before = sentenceTo(text, at)
   if (VI_THINGS.test(before)) return found
+  const isInCode = /[{}()=;<>"'`]/.test(before.replace(/(?<=\p{L})['’]s(?=\s)/gu, ''))
   // In code and in what a machine wrote something else stands beside the name: its own patterns know those (redact.ts).
   const isSaid = /^(?:['’]s\s|[*_"”’)]{0,3}[,.;:!?]?(?:\s|$))/.test(text.slice(end, end + 8))
   const after = isSaid ? tokensIn(sentenceFrom(text, end), end).filter(({ core }) => core) : [], first = after[0], isMany = /s$/i.test(name)
@@ -190,9 +193,15 @@ function near(text: string, at: number, name: string, kind: 'any' | 'code' | 'sh
     const its = valueAt(after, listed, kind)
     if (its) found.push(its)
   } else if (kind === 'any' && first && !found.length && isListing && !listed && /^[\p{L}-]+$/u.test(first.core) && !/\p{Ll}\p{Lu}/u.test(first.core) && !/pass|secret|token|key|cred/i.test(first.core)
-    && !/^\s?[?(=[]/.test(text.slice(first.end, first.end + 2)) && !isPlain(first) && !/[{}()=;<>"'`]/.test(before) && (/^\p{Lu}/u.test(name) || /\s$/.test(before))) {
+    && !/^\s?[?(=[]/.test(text.slice(first.end, first.end + 2)) && !isPlain(first) && !isInCode && (/^\p{Lu}/u.test(name) || /\s$/.test(before))) {
     const its = valueAt(after, 0, kind)
     if (its) found.push(its)
+  }
+  // "PIN: 2580", "The PIN for the door: 2580".
+  if (kind === 'code' && !found.length && !isInCode) {
+    const its = /^(?:\s(?:mới|cũ|code|now)|\s(?:for|of|to|on|của|cho|vào)(?:\s[\p{L}-]{1,12}){1,4})?\s?:(?=\s)/iu.exec(text.slice(end, end + 60)), from = its ? end + its[0].length : 0
+    const all = its ? tokensIn(text.slice(from, from + 60).split('\n', 1)[0]!, from).filter(({ core }) => core) : [], to = codeEnd(all, 0, true)
+    if (to >= 0 && !/^,\s*$|^\s?[}\]]/.test(text.slice(all[to]!.to, all[to]!.to + 3))) found.push([all[0]!.from, all[to]!.to])
   }
   // "Is the password sunflower?", "with user guest and password sunflower", "PIN 2580".
   // "pass" is a word of its own ("a pass 5 s apart"): beside it only letters with digits are one.
@@ -248,6 +257,14 @@ function isKeyLike({ core }: Token, kind: Opens): boolean {
   return joins > 1 || isMixed && (joins > 0 && core.length >= 6 || kind !== 'key' && core.length >= 4 && !/^\d+\p{L}{1,2}$/u.test(core))
 }
 
+/** Whose "pass" is a password. */
+const OWNED = /(?:wi-?fi|router|network|email|mail|account|admin|server|login|bank|user)\s$/i
+/** Of "the pass is …", which tests have too: only one that no word looks like. */
+function passAt(all: Token[], i: number): [number, number] | null {
+  const one = all[i]!, isMixed = /^(?=.*\p{L})(?=.*[\d!@#$%^&*+?])[\p{L}\d!@#$%^&*+?-]{6,}$/u.test(one.core)
+  return isKeyLike(one, 'key') || isMixed && !CODE.test(one.core) && !JOINED.test(one.core) ? [one.from, one.to] : null
+}
+
 /** The value of a code that begins at [i]. */
 function codeAt(all: Token[], i: number, kind: Opens): [number, number] | null {
   const one = all[i]
@@ -289,12 +306,13 @@ function opens(text: string, at: number, name: string, kind: Opens): Array<[numb
   if (first && isNext && !(isVi && loose && VI_HARMLESS.has(first.low))) for (let i = 0; i < Math.min(after.length - 1, 9); i++) {
     const { low, ends } = after[i]!, isListed = ends && (isVi || i > 0) && text.slice(after[i]!.to, after[i]!.end) === ':'
     const isSet = /^(?:to|from|sang|từ|thành|thanh)$/.test(low) && SETTING.test(`${before} ${text.slice(end, after[i]!.start)}`)
-    if (IS.has(low) || isSet || isListed) {
-      let value = i + 1
+    const isBegun = kind === 'phrase' && /^(?:starts?|begins?)$/.test(low) && after[i + 1]!.low === 'with' && i + 2 < after.length
+    if (IS.has(low) || isSet || isListed || isBegun) {
+      let value = i + (isBegun ? 2 : 1)
       while (value < after.length - 1 && FILLERS.has(after[value]!.low) && !after[value]!.ends) value++
       if (after[value]!.low === 'to' && value < after.length - 1) value++
       // "The pass is green" is said of tests.
-      const its = codeAt(after, value, isShort && /^pass$/i.test(name) && !/^l[àa]$/.test(low) && !/wi-?fi\s$/i.test(before) ? 'key' : kind)
+      const its = isShort && /^pass$/i.test(name) && !/^l[àa]$/.test(low) && !OWNED.test(before) ? passAt(after, value) : codeAt(after, value, kind)
       if (its) found.push(its)
       if (/^(?:from|từ)$/.test(low)) continue
       break
@@ -328,6 +346,7 @@ export function maskSaid(text: string, mask: string): string {
   for (const { 0: name, 1: any, 2: code, index } of text.matchAll(NAMES)) found.push(...near(text, index, name, any ? 'any' : code ? 'code' : 'short'))
   for (const { 0: name, 1: place, 2: access, 3: phrase, 4: code, 5: key, index } of text.matchAll(CODES)) found.push(...opens(text, index, name, place ? 'place' : access ? 'access' : phrase ? 'phrase' : code ? 'code' : key ? 'key' : 'short'))
   for (const { 0: said, index } of text.matchAll(LOGIN)) { const its = signedIn(text, index + said.length, said); if (its) found.push(its) }
+  for (const its of text.matchAll(OPENED)) if (!/[{}="`[\]]/.test(sentenceTo(text, its.index))) found.push([its.index + its[0].length - its[1]!.length, its.index + its[0].length])
   if (!found.length) return text
   let out = '', at = 0
   for (const [from, to] of found.sort((a, b) => a[0] - b[0])) {

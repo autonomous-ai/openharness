@@ -7,7 +7,7 @@ import { gunzipSync, gzipSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Kept, type KeptLine } from '../listen/kept.js'
 import type { ChiefMessage } from '../types.js'
-import { AGAIN_MS, BEHIND_BYTES, FILES_MOST, GATHER_MS, PACK_BYTES, RETRY_MOST_MS, RETRY_MS, ROWS_MOST, Words, type AgentRow, type WordsDeps } from './words.js'
+import { AGAIN_MS, BEHIND_BYTES, FILES_MOST, GATHER_MS, LEAVE, PACK_BYTES, RETRY_MOST_MS, RETRY_MS, ROWS_MOST, rowIn, Words, type AgentRow, type WordsDeps } from './words.js'
 import { KEYS } from '../listen/testing/keys.js'
 
 /** Every look at the disk by its name; and the files that another program holds, as a scanner on Windows does. */
@@ -50,6 +50,7 @@ class Computer {
   /** The numbers of the lines its followers were told were not the person's. */
   readonly tookBack: number[][] = []
   readonly turns: boolean[] = []
+  readonly apps: boolean[] = []
   rows: AgentRow[] = []
   accounts: import('../listen/accounts.js').AccountThere[] = []
   words: Words
@@ -76,6 +77,7 @@ class Computer {
       ask: (to, payload) => ask(this, net.find(({ id }) => id === to)!, payload),
       forgotten: () => this.forgotten,
       accounts: () => this.accounts,
+      apps: (isOn) => { this.apps.push(isOn) },
       states: () => this.rows, changed: (machine, tookBack) => { this.changes.push(machine); if (tookBack) this.tookBack.push(tookBack) }, turned: (isOn) => { this.turns.push(isOn) },
       log: (line) => { this.lines.push(line) }, now: this.now,
     })
@@ -683,6 +685,12 @@ describe('what another computer gives', () => {
     expect(desk.texts('outside')).toEqual(['text 2'])
   })
 
+  it('has the words of what one in another app asks, with no key, as nothing said can answer it', () => {
+    const asks = { id: 'p1', text: `Is it ${KEYS[0]![1]}?`, options: ['Red'], isLeave: true as const }
+    expect(rowIn(row('agent-a', { state: 'asking', app: 'iTerm', question: asks }), Infinity)?.question).toEqual({ id: 'p1', text: 'Is it [secret]?', options: ['Red'], isLeave: true })
+    expect(rowIn(row('agent-a', { state: 'asking', question: asks }), Infinity)?.question).toEqual({ id: 'p1', text: LEAVE, options: [], isLeave: true })
+  })
+
   it('keeps a permission question but never sends the command or the options of an old screen', async () => {
     const [desk, laptop] = await pair()
     const question = { id: 'p1', text: 'old command details', options: ['old command option'], isLeave: true as const }
@@ -818,6 +826,22 @@ describe('how the agents stand', () => {
     laptop.stand(row('agent-a', { state: 'asking', question, conversation: '0f3c-11' }), row('agent-b', { conversation: '/SECRET/talk' }), row('agent-c', { question: { ...question, isLeave: 'yes' } } as object))
     await quiet()
     expect(desk.words.states('laptop')).toEqual([row('agent-a', { state: 'asking', question, conversation: '0f3c-11' }), row('agent-b'), row('agent-c', { question: { id: 'p1', text: question.text, options: [] } })])
+  })
+
+  it('says which app an agent outside Harness is in, by its name: no path, no key and no longer than one, on giving and on taking', async () => {
+    const [desk, laptop] = await pair(), key = ['sk-', 'ant-api03-', 'Zq7Lm2Xv9Rt4Bn6Wk1Pc8Yd3Hf5Gj0Sa'].join('')
+    const apps = [row('agent-a', { app: 'VS Code' }), row('agent-b', { app: '/SECRET/iTerm' }), row('agent-c', { app: 7 } as object), row('agent-d', { app: '' }), row('agent-e', { app: `x ${key}` }), row('agent-f', { app: 'n'.repeat(900) })]
+    laptop.stand(...apps)
+    await quiet()
+    expect(JSON.stringify(sent.map(({ said }) => body(said)))).not.toMatch(new RegExp(`SECRET|${key}`))
+    // One that sends it as it is.
+    await desk.words.heard('mini', { v: 1, t: new Date(NOW).toISOString(), pro: {}, told: 0, states: { on: '0123456789abcdef', rev: 1 }, pack: gzipSync(JSON.stringify({ states: apps })).toString('base64') })
+    for (const machine of ['laptop', 'mini']) {
+      const rows = desk.words.states(machine)
+      expect(rows.slice(0, 4)).toEqual([row('agent-a', { app: 'VS Code' }), row('agent-b'), row('agent-c'), row('agent-d')])
+      expect(rows[4]!.app).toMatch(/^x /)
+      expect([rows[4]!.app!.includes(key), rows[5]!.app!.length]).toEqual([false, 200])
+    }
   })
 
   it('leaves its computer with no path, and with nothing the others do not know', async () => {
@@ -1025,6 +1049,58 @@ describe('what is forgotten', () => {
     await pass(DAY + AGAIN_MS)
     expect(desk.texts('laptop')).toEqual(['a2', 'a3'])
     expect(desk.texts('desk')).toEqual(['mine'])
+  })
+})
+
+describe('hearing agents in other apps', () => {
+  it('waits for the first telling, reaches a computer with no Pro once, and stops when Listen ends', async () => {
+    const [desk, laptop] = await pair()
+    expect([desk.apps, laptop.apps]).toEqual([[], []])
+    laptop.words.readsApps()
+    await quiet()
+    expect(laptop.apps).toEqual([])
+    desk.words.readsApps()
+    desk.words.readsApps()
+    await quiet()
+    expect([desk.apps, laptop.apps]).toEqual([[true], [true]])
+    laptop.restart()
+    await quiet()
+    expect(laptop.apps).toEqual([true, false, true])
+    await pass(7 * DAY + MINUTE)
+    expect([desk.apps, laptop.apps]).toEqual([[true, false], [true, false, true, false]])
+    await desk.plug()
+    expect([desk.apps.at(-1), laptop.apps.at(-1)]).toEqual([true, true])
+  })
+
+  it('does not carry the telling into another account or accept a late call from the former one', async () => {
+    const desk = await new Computer('desk').plug()
+    desk.words.readsApps()
+    expect(desk.apps).toEqual([true])
+    desk.folder = join(root, 'another')
+    mkdirSync(desk.folder, { mode: 0o700 })
+    desk.words.listed()
+    desk.words.readsApps()
+    await desk.plug()
+    expect(desk.apps).toEqual([true, false])
+    desk.words.readsApps()
+    expect(desk.apps).toEqual([true, false, true])
+    desk.isSignedIn = false
+    desk.words.listed()
+    expect(desk.apps).toEqual([true, false, true, false])
+  })
+
+  it('tells a computer that was away on its next exchange, and keeps the telling when words are forgotten', async () => {
+    const [desk, laptop] = await pair()
+    laptop.isOn = false
+    desk.words.readsApps()
+    await quiet()
+    expect(laptop.apps).toEqual([])
+    await desk.forget()
+    desk.restart()
+    laptop.isOn = true
+    desk.words.back(laptop.id)
+    await quiet()
+    expect(laptop.apps).toEqual([true])
   })
 })
 
