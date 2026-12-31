@@ -24,9 +24,10 @@ import { othersNamed } from '../other.js'
 import { SessionFailed, type Run } from '../session.js'
 import { limitsIt } from '../second.js'
 import { questionOf } from '../sound.js'
-import { aloud, asksMeaning, askSaid, bareOption, bothSaid, countSaid, crowdSaid, FEW, few, heardSaid, inTongue, isAnswerAlone, isBareNoted, MORE, MOST_LETTERS, notPlain, offersToAsk, once, optionsSaid, plainest, promisesReminder, questionsIn, SAID, sayable, saysAgain, saysUnseen, sentences, takesYes, tellSaid, tellsNothingNew, wholeSoFar, withoutAnswer } from '../speech.js'
+import { aloud, asksMeaning, askSaid, bareOption, bothSaid, countSaid, crowdSaid, FEW, few, heardSaid, inTongue, isAnswerAlone, isBareNoted, MORE, MOST_LETTERS, notPlain, offersToAsk, once, optionsSaid, plainest, promisesReminder, questionsIn, SAID, sayable, saysAgain, saysUnseen, sentences, takesYes, tellSaid, tellsNothingNew, wholeSoFar, withoutAnswer, whatSaid } from '../speech.js'
 import { speaksOfIt } from '../could.js'
 import { inTime, ORDER_WAIT_MS } from '../orders.js'
+import type { Missed } from '../saidWhom.js'
 import { undoneIn, undoneSaid } from '../undone.js'
 import { loudness } from '../volume.js'
 import type { Unheard } from './early.js'
@@ -118,9 +119,16 @@ export function openByModel(talk: Talking): ByModel {
     }
     /** Whether what stands beside an order that went is for somebody in the room: "Otter, wait, and Felix, the door please." */
     let besideWho: Promise<boolean | undefined> | undefined
+    /** Those who got nothing beside one that did, and for whom an order is in their words: another reader (orders.ts) is asked of each by itself while the model goes on. */
+    let wantsMissed: Promise<Missed[]> | undefined
+    const findMissed = async (missed: Missed[]): Promise<Missed[]> => {
+      const are = await Promise.all(missed.map(({ name, heard: words }) => talk.orders?.({ agents: [name], heard: words, isBeside: true }, signal).catch(() => undefined)))
+      return missed.filter((_, n) => are[n])
+    }
     onceTheirs(() => {
       // Said as soon as it is known, when that was all they said: what the model would add is only that it was sent.
-      turn.onSent = (words) => {
+      turn.onSent = (words, missed = []) => {
+        turn.missed = missed
         // What an agent did against their word is answered by what they have it do now.
         const report = turn.stands.replyTo ? talk.decisions.get(turn.stands.replyTo) : undefined
         if (report && isBreach(report) && turn.sent.some((one) => one.ok && one.agent === report.agent)) talk.decisions.close(report.id, 'typed', { words: heard })
@@ -132,8 +140,9 @@ export function openByModel(talk: Talking): ByModel {
         // "Yes, and tell Shelf to wait": what became of all of it is said as the last of it is done.
         if ((turn.calls && turn.calls.begun < turn.calls.all.length) || turn.judged?.size) return
         code.push('what became of it is said at once')
+        if (missed.length && !turn.left) wantsMissed = findMissed(missed)
         // What the model would add is only that it was sent.
-        if (!turn.left && !ordersIt(other, mentioned(talk.reader.agents(), other).map((one) => one.heard))) return void talk.finish(turn, '', { heardBySession: true })
+        if (!turn.left && !missed.length && !ordersIt(other, mentioned(talk.reader.agents(), other).map((one) => one.heard))) return void talk.finish(turn, '', { heardBySession: true })
         const became = talk.outcome(turn)
         turn.told = turn.sent.length
         talk.begin(turn, became)
@@ -625,7 +634,17 @@ export function openByModel(talk: Talking): ByModel {
     }
     // "Sent to Pumps! Pumps has it and will wait until tomorrow." After the first of that they know.
     if (turn.sent.length && !turn.left && !turn.spoken) reply.text = questionsIn(reply.text)
-    if (turn.sent.length && !turn.spoken && reply.text && await inTime(besideWho)) {
+    let isMissed = false
+    // What stands there of the other may be the question to Chief.
+    if (turn.missed?.length && !turn.left && turn.sent.length && !turn.spoken && !questionsIn(reply.text)) {
+      const out = (await (wantsMissed ??= findMissed(turn.missed))).filter(({ agent }) => !turn.sent.some((one) => one.agent === agent))
+      isMissed = out.length > 0
+      if (isMissed) {
+        code.push('one of those they gave an order got nothing: they are asked for that')
+        reply.text = out[0]!.agent === undefined ? SAID.whom[talk.tongue] : whatSaid(out.map(({ name }) => name).join(talk.tongue === 'vi' ? ' và ' : ' and '), talk.tongue)
+      }
+    }
+    if (turn.sent.length && !turn.spoken && reply.text && !isMissed && await inTime(besideWho)) {
       code.push('what stood beside the order was for somebody in the room: nothing is said to that')
       reply.text = ''
     }

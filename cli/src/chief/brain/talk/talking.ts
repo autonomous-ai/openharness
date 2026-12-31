@@ -41,6 +41,7 @@ import type { HeardThere } from '../line/whose.js'
 import type { Paused, Chances } from '../pause.js'
 import type { Answers } from './answer.js'
 import type { Overheard } from '../toWhom.js'
+import type { Missed } from '../saidWhom.js'
 
 /** The clock of a turn, in ms from the end of their words. What measures whether an answer is right gives it more (talkScore.ts). */
 export interface Limits {
@@ -211,6 +212,8 @@ export interface Answering extends Turn {
   isAgain?: boolean
   /** A question that came with an order, and stands to be answered. */
   left?: string
+  /** Whom they spoke of beside those who got something, and who got nothing. */
+  missed?: Missed[]
   /** Another reader found an order in these words, which alone do not show it (orders.ts). */
   isFound?: true
   /** What that reader makes of these words: it is asked once. */

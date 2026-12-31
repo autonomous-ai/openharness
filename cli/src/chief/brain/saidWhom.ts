@@ -89,6 +89,23 @@ function spokenOf(agents: ChiefAgent[], { earlier, before = '', talk = [] }: Pic
   }
   return [...all]
 }
+/** One whom they speak of beside those who got something, and who got nothing. [agent]: where it is known who that is. [heard]: their words, with its name in them. */
+export interface Missed { agent?: string; name: string; heard: string; /** What they called it, where that was no name: "the other one". */ as?: string }
+/** "The other one", as somebody who is told. "The other page" is a thing. */
+const OTHER_ONE = /(?<![\p{L}\p{N}])(?:the other (?:one|agent)|the other(?= (?:to|should|can|must|may|has to|needs to)(?![\p{L}\p{N}]))|(?:đứa|con|agent|bên) (?:kia|còn lại))(?![\p{L}\p{N}])/iu
+/** Whom they speak of in [heard], by a name or as "the other one", beside [got], where [message] is not what speaks of them. Whether they want something of it is not known by that. */
+export function missedIn(agents: ChiefAgent[], picked: Pick<Picked, 'heard' | 'before' | 'talk'>, message: string, got: ReadonlySet<string>): Missed[] {
+  const { heard } = picked, names = handles(agents), isSaid = (words: string): boolean => placeOf(plain(message), plain(words)) >= 0, all = mentioned(agents, heard).filter(({ score }) => score >= NAMED)
+  const named = all.filter(({ agent, heard: word }) => !got.has(agent.id) && !plain(message).includes(plain(word))).map(({ agent }): Missed => ({ agent: agent.id, name: names.get(agent.id) ?? agent.name, heard }))
+  const other = OTHER_ONE.exec(heard)?.[0]
+  if (named.length || other === undefined || isSaid(other) || !all.some(({ agent }) => got.has(agent.id))) return named
+  // The other of two that they just spoke of. Of three nobody is guessed.
+  const spoken = spokenOf(agents, { ...picked, to: [], isAll: false }, 2), rest = spoken.filter((id) => !got.has(id)), its = spoken.length === 2 && rest.length === 1 ? agents.find(({ id }) => id === rest[0]) : undefined
+  if (!rest.length && spoken.length > 1) return []
+  if (!its) return [{ name: other, heard }]
+  const name = names.get(its.id) ?? its.name
+  return isSaid(name) ? [] : [{ agent: its.id, name, as: other, heard: heard.replace(OTHER_ONE, () => name) }]
+}
 /** Whether it may go to all whom the model picked. "ask": only they can say whether all of these shall have it. Else those whom they do mean, and none where that is not known. */
 export function isToAll(agents: ChiefAgent[], picked: Picked): true | 'ask' | string[] {
   const { heard, earlier, to, isAll, who, before = '', talk = [], also = [], sent = [] } = picked, text = [earlier, heard].filter(Boolean).join(' '), its = plain(who ?? '')
