@@ -48,6 +48,22 @@ void ph_agent_light(pod_out_frame_t *f, const pod_model_t *m, int x, int y, unsi
     ph_line_light(f->scene, x, y, on_key, now, mode, energy(f, mode));
 }
 
+uint32_t ph_pet_sends_ms(const char *engine)
+{
+    uint32_t step;
+    const uint32_t steps = pod_pet_steps(engine, POD_SCENE_SEND, &step);
+    return steps * step;
+}
+
+ph_pet_t ph_live_pet(const pod_model_t *m, const pod_agent_t *a, uint32_t now)
+{
+    const struct pod_chief *c = &m->chief;
+    if (!m->linked || !pod_pet_for(a->engine)) return PH_PET_NONE;
+    if (pod_talks_on(m, a->id)) return c->speaking ? PH_PET_NONE : PH_PET_LISTENS;
+    const int32_t age = (int32_t)(now - c->sends_at);
+    return !strcmp(a->id, c->sends) && !pod_is_awaited(m, a->id) && !pod_is_green(m, a) && age > -1000 && age < (int32_t)ph_pet_sends_ms(a->engine) ? PH_PET_SENDS : PH_PET_NONE;
+}
+
 void ph_chief(pod_out_frame_t *f, const pod_model_t *m, uint32_t now)
 {
     const struct pod_chief *c = &m->chief;

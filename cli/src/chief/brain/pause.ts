@@ -5,13 +5,12 @@
  */
 import type { Devices } from '../types.js'
 import { isHum, isNoise, plain } from './heard.js'
-import { type HeardThere, isTheirAside } from './line/whose.js'
+import { type HeardThere, isTheirs } from './line/whose.js'
 import { withoutMachines } from './room.js'
 import type { Overheard } from './toWhom.js'
 
-/** What they have said until then, and what was before it in the talk. [silentMs]: for so long nobody has said more. [isOnLine]: they say it to one of their agents, on its line of
- *  LIVE, and not to Chief. */
-export interface Paused { said: string; silentMs: number; talk: Pick<Overheard, 'past' | 'before'>; isOnLine?: true }
+/** What they have said until then, and what was before it in the talk. [silentMs]: for so long nobody has said more. */
+export interface Paused { said: string; silentMs: number; talk: Pick<Overheard, 'past' | 'before'> }
 
 /** How likely it is that they are through, and that they only tell something, with more to come. The rest is that they stopped in the middle. */
 export interface Chances { through: number; telling: number }
@@ -23,6 +22,8 @@ export interface Pause {
   aside(aside: { id: string; n: number; text: string; isBefore?: true }): void
   /** They said more, or that was it: what is read of it is of no use any more. */
   over(): void
+  /** They tapped to send: that was all of it, and nobody is asked any more. */
+  sent(): void
   /** What they said last was more likely the half of something than all of it, as it read after up to five seconds: at the first look one whole sentence in ten
    *  reads as half, and after twelve seconds the model lets go of "Tell the cook to" too, which is half a sentence all the same. What only tells something is whole. */
   isHalf(said: string): boolean
@@ -63,6 +64,7 @@ export function openPause(read: (asked: Paused, signal: AbortSignal) => Promise<
   }
   return {
     over,
+    sent() { over(); early = undefined },
     at(id, asked, silentMs = TOLD_MS) {
       if (now?.said === asked.said) {
         now.id = id
@@ -81,7 +83,7 @@ export function openPause(read: (asked: Paused, signal: AbortSignal) => Promise<
       if (words && isBefore && (isHum(words) || isNoise(words))) return
       if (!words || isHum(words) || isNoise(words)) return void devices.aside(id, n, false)
       whose({ heard: words, [isBefore ? 'ahead' : 'behind']: its.said, before: [], ...(its.before !== undefined && { last: its.before }) }, its.stop.signal).then((odds) => {
-        if (odds !== undefined && now === its) void devices.aside(id, n, isTheirAside(odds))
+        if (odds !== undefined && now === its) void devices.aside(id, n, isTheirs(odds))
       }, () => { /* the devices know what to do where nobody tells */ })
     },
     isHalf: (said) => early !== undefined && early.chance < EVEN && plain(early.said) === plain(said),

@@ -9,6 +9,7 @@ import type { ChiefList, OpenBrain, Trace } from '../types.js'
 import { isIdea, isOpen } from './check.js'
 import { openDecisions } from './decisions.js'
 import { fitOf } from './fits.js'
+import { isOpenWhich } from './which.js'
 import { openDelivery } from './deliver.js'
 import { IDEAS_THINKS, openIdeas, type IdeaMind } from './ideas.js'
 import { VOICES } from '../voices.js'
@@ -28,7 +29,7 @@ import { prompt } from './prompts.js'
 import { pickBeside } from '../decide/recall.js'
 import { openOwn } from '../decide/own.js'
 import { proposes } from '../decide/proposes.js'
-import { holdLooks, LookFailed, reason, untilFree, whenAsked } from './reason.js'
+import { holdLooks, LookFailed, reason, takesKey, untilFree, whenAsked } from './reason.js'
 import { REPORT_TOKENS, SENTENCE_MS } from './report.js'
 import { ASKED_TOKENS, READS_MS } from './askedFor.js'
 import { bareOption } from './speech.js'
@@ -59,7 +60,6 @@ const WROTE_MS = 100
 /** What makes one more pressing than another is time and what its agent does: the list is looked at again after this. */
 const LIST_MS = 30_000
 /** One word is there by then, or this try gave nothing. */
-const PROBE_MS = 10_000
 /** The devices say within ten seconds whether this Chief is the one that thinks. With no word from them it is. */
 const ALONE_MS = 30_000
 
@@ -100,14 +100,13 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   const accessFor = (mind: Mind) => accessOf(model, mind, heardOf(mind))
   /** What the talk asks for one word: whom words were for, whether they are through, what they answer, whether what Chief says is so, whether a message is what they want an agent to get, what cannot be taken back. On a model of theirs it is that one. */
   const word = model.minds?.word ? { ...model, ...model.minds.word } : accessFor('talk')
-  const delivery = openDelivery({ reader, decisions, devices, trace: inTalk, lasts: lastsBy(word), fits: (written, signal) => fitOf(written, word, signal), needs: needsBy(word, log), picks: picksBy(word) })
+  const delivery = openDelivery({ reader, decisions, devices, trace: inTalk, lasts: lastsBy(word), fits: (written, signal) => fitOf(written, word, signal), isOpen: (picked, signal) => isOpenWhich(picked, word, signal), needs: needsBy(word, log), picks: picksBy(word) })
   let think: { think: Think; session: Session; past: Past; trainer?: Trainer; ideas: IdeaMind } | undefined
   /** When they last asked for an idea and there was none, on whichever computer: for the Chief that thinks after this one, too. */
   let wished: number | undefined
   const reach = openReach({
     log, trace, changed: (isOut) => talk?.model(isOut),
-    probe: () => reason({ system: 'Answer in one word.', text: 'Are you there?', access: model, thinking: 0, maxTokens: 8, timeoutMs: PROBE_MS, theirs: true })
-      .then(() => 'took' as const, (error: unknown) => error instanceof LookFailed && error.kind === 'refused' ? 'refused' as const : 'none' as const),
+    probe: () => takesKey(model),
   })
   // A test build says by itself that it runs, once: as soon as it can think. The owner had no other way to know (2026-12-29).
   const saidIn = join(folder, 'version')
@@ -210,13 +209,12 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     onLive: () => line?.isBusy() === true,
     heardThere: (agent, message) => line?.hasHeard(agent, message) === true,
   })
-  // LIVE is no part of the talk: they are on the line with an agent themselves. It reads the files for itself, and what it writes is told of as Chief's own is.
+  // LIVE is no part of the talk: they speak with their agents themselves. It reads the files for itself, and what it writes is told of as Chief's own is.
   const lines = new Book(folder)
   lines.wrote = () => book.wrote?.()
   line = openLine({
     book: lines, reader, decisions, devices, access: door.model, voices: VOICES.map(({ id }) => id), log, trace,
-    tongue: () => talk!.tongues().at(-1) ?? 'en', isTalking: () => talk!.talking() !== undefined, watchMic: (told) => watchMic(told, { log }), wrote: () => talk!.shared(),
-    through: (asked, signal) => through(asked, word, signal), whose: (asked, signal) => whose(asked, word, signal),
+    tongue: () => talk!.tongues().at(-1) ?? 'en', isTalking: () => talk!.talking() !== undefined, whose: (asked, signal) => whose(asked, word, signal), watchMic: (told) => watchMic(told, { log }), wrote: () => talk!.shared(),
   })
   talk.meets()
   let shown: string | undefined, picking: NodeJS.Timeout | undefined

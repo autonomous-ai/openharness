@@ -7,7 +7,7 @@
 //   waiting                                   the computer is locked and its screen is asked to wake
 //   decisions[:off][:none|:1|:3|:6|:49][:long|:viet][:calm][:lit][:green][:down|:drag|:end][:advice|:auto|:ask][:pick]   the list, 20 rows if not said, one row slid to by
 //                                             a finger
-//   live[:note|:sending][:needs][:hundred][:app][:alone][:empty][:news][:finger][:names][:still][:offline][:marks]   every agent; :news, one has something new; :finger, on
+//   live[:note|:sending][:needs][:hundred][:app][:alone][:empty][:news][:finger][:names][:still][:offline][:marks][:slides[:all]]   every agent; :slides, one of them comes up, :all, each goes elsewhere; :news, one has something new; :finger, on
 //                                             a key
 //   live…:line[:listen[:low|:loud]|:think|:waits|:speak]   they are on the line with one: they talk, their words are on their way, it is to say what is new, it speaks
 //   ota:<pct>|ota:restart                     the update
@@ -231,6 +231,12 @@ static bool build(const char *screen, uint32_t *now, bool relative)
             snprintf(M.agents[i].engine, sizeof M.agents[i].engine, "%s", STILL[i].engine);
             pod_model_turn(&M, M.agents[i].id, STILL[i].works ? "started" : "done", NULL, 0, T0);
         }
+        if (has(screen, ":slides")) {   // halfway to other places: the first nine come from the end, all others go down for them
+            const pod_agent_t *all[POD_AGENTS_MAX];
+            const int n = pod_members(&N, &M, all);
+            for (int i = 0; i < n; i++) M.agents[all[i] - M.agents].live_was = (uint8_t)(has(screen, ":all") ? n - i : i ? i : 8);
+            N.slides_at = *now - POD_SLIDE_MS * 2 / 5;
+        }
         if (has(screen, ":offline")) pod_model_link(&M, false);
         static const char *const MARKS[] = {"cursor", "opencode", "grok", "amp", "pi", "devin", "nobody-knows-it", "fo", "copilot"};
         for (int i = 0; has(screen, ":marks") && i < 9; i++) snprintf(M.agents[i].engine, sizeof M.agents[i].engine, "%s", MARKS[i]);
@@ -378,7 +384,7 @@ int main(int argc, char **argv)
             clock_gettime(CLOCK_MONOTONIC, &a);
             ht_scene_clear(&S, ht_rgb(0xffffffu));
             if (!strncmp(screen, "ota:", 4)) ph_view_ota(&F, "0.1.1", "0.1.2", atoi(screen + 4), false);
-            else ph_render(&F, &N, &M, now + (uint32_t)rep * POD_PH_ANIM_MS);
+            else ph_render(&F, &N, &M, now + (uint32_t)rep * (N.slides_at ? 1 : POD_PH_ANIM_MS));   // keys that glide: never past the end of it
             ph_light_paint();
             for (int y = 0; y < 720; y += 24) { ht_rect_t st = {0, (int16_t)y, 720, 24}; ht_raster(&S, st, px); }
             clock_gettime(CLOCK_MONOTONIC, &b);

@@ -11,6 +11,14 @@
 
 // Start the cable_link reader task and the hello task. Idempotent. Without a daemon the Pro just shows "Not connected".
 void pro_cable_start(void);
+#ifdef PRO_CABLE_ROOM
+// On the round dial instead: `room` is pro_cable_room_size() bytes, zero, which the caller holds until pro_cable_end or the next begin. False: no
+// memory for a lock. The end drops the session and lets go of the room at once. Both on the one task that looks into it: the reader, which also
+// calls pro_cable_on_frame and pro_cable_tick, and those do nothing while there is no room.
+size_t pro_cable_room_size(void);
+bool pro_cable_begin(void *room);
+void pro_cable_end(void);
+#endif
 
 // ---- sends Pod uses ----
 // A person's action (open, clarify, ignore, a menu's Send, app pick) returns false too when the link stayed too busy
@@ -49,7 +57,7 @@ bool pro_cable_request_library(int offset, uint32_t request);
 bool pro_cable_voice_begin(const char *agent_id, const char *lang, int sample_rate, const char *upload_id,
                            const char *reply_id, const char *to);
 bool pro_cable_voice_pcm(const uint8_t *pcm, size_t len);
-bool pro_cable_voice_end(const char *upload_id, bool heard);   // heard: a voice was in it (pro_rec_voice)
+bool pro_cable_voice_end(const char *upload_id, bool heard, const char *by);   // heard: a voice was in it (pro_rec_voice). by: a voice note alone, what ended it
 bool pro_cable_voice_abort(const char *upload_id, const char *why);   // why may be NULL
 bool pro_cable_voice_cancel(const char *upload_id);                   // voice.abort why:"discarded" (link-side cleanup)
 

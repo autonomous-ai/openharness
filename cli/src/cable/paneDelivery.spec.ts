@@ -6,6 +6,7 @@ import type { TerminalActionResult } from '../lib/terminalTypes.js'
 import { readInlineScreen } from '../testing/inlineScreen.js'
 import { inlineSubmission } from '../testing/inlineSubmission.js'
 import type { SendOutcome } from './cableSession.js'
+import type { Seen } from './chiefHeld.js'
 import { PANE_QUEUED_MS, PANE_TAKEN_MS, PANE_TOLD_MAX, PANE_TOLD_MS, PANE_WAIT_MS, PaneDelivery, paneAgent, SETTLE_WITHIN_MS } from './paneDelivery.js'
 import type { DeviceTell } from './outsideHolds.js'
 import { toastText, type ToastLine } from './toastLine.js'
@@ -786,9 +787,12 @@ describe('paneAgent', () => {
 
 // Chief says "Sent" and lights the Pro green by it: an engine that hung had words typed into it, and never took them.
 describe('deliver, for Chief', () => {
-  const began = (state: Parameters<PaneDelivery['deliver']>[2] = async () => 'working') => {
+  type Does = () => Promise<Seen['state'] | undefined>
+  /** Its screen as Chief's line reads it: [does], and nothing on its way to it. */
+  const seen = (does: Does) => async (): Promise<Seen | undefined> => { const state = await does(); return state && { state } }
+  const began = (state: Does = async () => 'working') => {
     const r = rig()
-    const became = r.pane.deliver('h', 'Ship it.', state)
+    const became = r.pane.deliver('h', 'Ship it.', seen(state))
     return { r, became, id: r.id(1) }
   }
 
@@ -806,12 +810,31 @@ describe('deliver, for Chief', () => {
 
   // The person began to type their answer as Chief came to give one: theirs went first, and Chief's came right behind it.
   describe('that may not wait', () => {
-    const now = (state: Parameters<PaneDelivery['deliver']>[2]) => { const r = rig(); return { r, became: r.pane.deliver('h', 'Ship it.', state, true) } }
+    const nowBy = (look: Parameters<PaneDelivery['deliver']>[2]) => { const r = rig(); return { r, became: r.pane.deliver('h', 'Ship it.', look, true) } }
+    const now = (state: Does) => nowBy(seen(state))
 
     it.each(['working', 'draft', 'waits', 'stopped', undefined] as const)('is not even handed over while its screen says %s', async (is) => {
       const { r, became } = now(async () => is)
       expect(await became).toStrictEqual({ end: 'refused', reason: 'not_resting' })
       expect(r.delivered).toStrictEqual([])
+    })
+    // They had sent "Cold, please." from a window: its screen still read at rest, and Chief's own answer was typed behind it.
+    it('nor to one that rests while words are on their way to it', async () => {
+      const { r, became } = nowBy(async () => ({ state: 'rests', coming: true }))
+      expect(await became).toStrictEqual({ end: 'refused', reason: 'not_resting' })
+      expect(r.delivered).toStrictEqual([])
+    })
+    it('and is not taken back for what is on its way once it was handed over: that is itself', async () => {
+      let coming = false
+      const { r, became } = nowBy(async () => ({ state: 'rests', ...(coming && { coming: true }) }))
+      await vi.waitFor(() => expect(r.delivered).toHaveLength(1))
+      coming = true
+      r.queue(r.id(1))
+      r.to(PANE_QUEUED_MS)
+      expect(await answered(became)).toBe(PENDING)
+      expect(r.cancels).toStrictEqual([])
+      r.tell(r.id(1), 'started')
+      expect(await became).toMatchObject({ end: 'reached' })
     })
     it('nor while nobody can say', async () => {
       const { r, became } = now(async () => { throw new Error('gone') })
@@ -891,7 +914,7 @@ describe('deliver, for Chief', () => {
 
   // As Harness had started again, an agent in the middle of its turn read as neither: Chief waited 40 s, and said that it did
   // not know whether the words had arrived.
-  it.each<[string, Parameters<PaneDelivery['deliver']>[2]]>([
+  it.each<[string, Does]>([
     ['it waits for an answer', async () => 'waits'], ['its screen cannot be read', async () => undefined], ['it cannot be asked', async () => { throw new Error('no link') }],
   ])('is held at once where %s: only an agent known to rest is waited on', async (_name, state) => {
     const { r, became, id } = began(state)
@@ -926,7 +949,7 @@ describe('deliver, for Chief', () => {
   it('a deliver that throws is the caller\'s', async () => {
     const r = rig()
     r.onDeliver = () => { throw new Error('no link') }
-    await expect(r.pane.deliver('h', 'Ship it.', async () => 'working')).rejects.toThrow('no link')
+    await expect(r.pane.deliver('h', 'Ship it.', seen(async () => 'working'))).rejects.toThrow('no link')
     expect(r.timers.size).toBe(0)
   })
 })

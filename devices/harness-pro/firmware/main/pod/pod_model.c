@@ -1152,7 +1152,22 @@ int pod_home_keys(const pod_model_t *m)
     return n;
 }
 
-// Take a snapshot on entry or a new prompt. Agent activity alone never shuffles the keys.
+void pod_chief_was(struct pod_chief *c, unsigned level)
+{
+    enum { MOST = sizeof c->louds.at / sizeof c->louds.at[0] };
+    if (!level) return;
+    if (c->louds.count == MOST) memmove(c->louds.at, c->louds.at + 1, (MOST - 1) * sizeof c->louds.at[0]);
+    else c->louds.count++;
+    c->louds.at[c->louds.count - 1] = level;
+    unsigned sorted[MOST];
+    for (int i = 0; i < c->louds.count; i++) {
+        int k = i;
+        for (; k && sorted[k - 1] > c->louds.at[i]; k--) sorted[k] = sorted[k - 1];
+        sorted[k] = c->louds.at[i];
+    }
+    c->theirs = sorted[c->louds.count * 7 / 10];
+}
+
 bool pod_on_line(const pod_model_t *m, const char *id) { return m->chief.talk && m->chief.line[0] && !strcmp(m->chief.line, id); }
 
 bool pod_has_tile(const pod_model_t *m, const char *id)
@@ -1199,53 +1214,27 @@ bool pod_is_green(const pod_model_t *m, const pod_agent_t *a)
     return m->chief.ready && m->chief.lines ? pod_has_news(m, a->id) : pod_home_request(m, a) || pod_model_eff(m, a) == POD_ASKING;
 }
 
+// Who has something new stands first, as the computer has them, then whom they had to do with last, and then all others as they came. Who only works or only asks stands nowhere special.
 void pod_live_arrange(pod_model_t *m)
 {
     unsigned pos = 0;
-    for (int i = 0; i < m->agent_count; i++) m->agents[i].live_order = 0;
-    for (int k = 0; k < POD_FAMILIAR_MAX && m->familiar[k][0]; k++) {
-        for (int i = 0; i < m->agent_count; i++) {
-            pod_agent_t *a = &m->agents[i];
-            if (!strcmp(a->id, m->familiar[k]) && !a->live_order && pod_home_key(m, a))
-                a->live_order = ++pos;
-        }
-    }
-    // Unranked agents with a decision come next, then running work, then the rest of the roster.
-    for (int group = 0; group < 3; group++) {
-        for (int i = 0; i < m->agent_count; i++) {
-            pod_agent_t *a = &m->agents[i];
-            if (a->live_order || !pod_home_key(m, a)) continue;
-            const pod_state_t state = pod_model_eff(m, a);
-            if (group == 0 && state != POD_ASKING && !pod_home_request(m, a)) continue;
-            if (group == 1 && state != POD_WORKING) continue;
-            a->live_order = ++pos;
-        }
-    }
-    if (!m->chief.lines) return;
-    // Where a tile is a line nothing moves while they are on Live, so what is for them stands in front from here on: what is new, the newest first, then who asks.
-    uint8_t was[POD_AGENTS_MAX];
-    const unsigned all = pos;
-    pos = 0;
     for (int i = 0; i < m->agent_count; i++) {
-        was[i] = m->agents[i].live_order;
-        m->agents[i].live_question = false;
+        m->agents[i].live_order = 0;
+        if (m->chief.lines) m->agents[i].live_question = false;
     }
-    for (int k = 0; k < m->news_count; k++) {
-        for (int i = 0; i < m->agent_count; i++) {
-            if (!was[i] || strcmp(m->agents[i].id, m->news[k])) continue;
-            m->agents[i].live_order = ++pos;
-            was[i] = 0;
-        }
-    }
-    for (int asks = 1; asks >= 0; asks--) {
-        for (unsigned at = 1; at <= all; at++) {
+    for (int list = m->chief.lines ? 0 : 1; list < 2; list++) {
+        for (int k = 0; k < (list ? POD_FAMILIAR_MAX : m->news_count); k++) {
+            const char *id = list ? m->familiar[k] : m->news[k];
+            if (!id[0]) break;
             for (int i = 0; i < m->agent_count; i++) {
-                const pod_agent_t *a = &m->agents[i];
-                if (was[i] != at || (pod_model_eff(m, a) == POD_ASKING || pod_home_request(m, a)) != asks) continue;
-                m->agents[i].live_order = ++pos;
-                was[i] = 0;
+                pod_agent_t *a = &m->agents[i];
+                if (!strcmp(a->id, id) && !a->live_order && pod_home_key(m, a)) a->live_order = (uint8_t)++pos;
             }
         }
+    }
+    for (int i = 0; i < m->agent_count; i++) {
+        pod_agent_t *a = &m->agents[i];
+        if (!a->live_order && pod_home_key(m, a)) a->live_order = (uint8_t)++pos;
     }
 }
 

@@ -24,8 +24,27 @@
 #define POD_PETS_DIAL 1       // the pets are today's dial's own (ui/habitat/pets.c): a second set would not fit
 #define POD_KEY_ROUND 1       // LIVE's keys: discs (pod_key.h), from this dial's own pod/live_art.h and pod/round_key.h
 
+// ---- memory --------------------------------------------------------------------------------------------------
+#define PRO_APP_ROOM 1        // the tables of pro_app.c and pro_cable.c are in the memory of Chief's face (chief_face.c): a dial without him has none
+#define PRO_CABLE_ROOM 1
+
 // ---- names ---------------------------------------------------------------------------------------------------
 // The two firmwares grew from one, and these are in both. The Chief copy's have a prefix. test_chief_names.py holds the list to what is so.
+#define cable_features_parse chief_cable_features_parse
+#define cable_json_guard chief_cable_json_guard
+#define cable_link_set_log_framing chief_cable_link_set_log_framing   // from here to last_words_report: chief_port.c says why
+#define config_save_voicelang chief_config_save_voicelang
+#define fw_update_abort chief_fw_update_abort
+#define fw_update_offer chief_fw_update_offer
+#define fw_update_tick chief_fw_update_tick
+#define last_words_report chief_last_words_report
+#define voice_buffer_consume chief_voice_buffer_consume
+#define voice_buffer_init chief_voice_buffer_init
+#define voice_buffer_peek chief_voice_buffer_peek
+#define voice_buffer_used chief_voice_buffer_used
+#define voice_buffer_write chief_voice_buffer_write
+#define voice_gate_feed chief_voice_gate_feed
+#define voice_level_feed chief_voice_level_feed
 #define ht_cell_at chief_ht_cell_at
 #define ht_damage chief_ht_damage
 #define ht_display_text chief_ht_display_text

@@ -41,7 +41,7 @@ int main(void)
     // A key: its disc covers what lies there, and around it there is no more than its shadow.
     begin();
     const int before = S.count;
-    CHECK(pod_key(&S, X, Y, POD_KEY_UP, 0, 0) == 0);
+    CHECK(pod_key(&S, X, Y, POD_KEY_UP, 0, 0, false) == 0);
     const int runs = S.count - before;
     paint(black);
     for (int i = 0; i < G * G; i++) {
@@ -52,7 +52,7 @@ int main(void)
     }
     CHECK(bright(black[(Y + POD_KEY_H + 3) * G + CX]) < bright(plate[(Y + POD_KEY_H + 3) * G + CX]));
     ht_scene_clear(&S, 0xFFFF);
-    pod_key(&S, X, Y, POD_KEY_UP, 0, 0);
+    pod_key(&S, X, Y, POD_KEY_UP, 0, 0, false);
     paint(one);
     for (int i = 0; i < G * G; i++) if (within(i, RIM - 2)) CHECK(one[i] == black[i]);
 
@@ -60,9 +60,9 @@ int main(void)
     static const int AROUND[][2] = {{151, 0}, {-151, 0}, {131, 76}, {-131, 76}, {0, 151}};
     for (int n = 0; n < 5; n++) {
         ht_scene_clear(&S, 0xFFFF);
-        pod_key(&S, X, Y, POD_KEY_UP, 255, POD_KEY_LAMPS - 1);
+        pod_key(&S, X, Y, POD_KEY_UP, 255, POD_KEY_LAMPS - 1, false);
         paint(one);
-        pod_key(&S, X + AROUND[n][0], Y + AROUND[n][1], POD_KEY_DOWN, 255, 0);
+        pod_key(&S, X + AROUND[n][0], Y + AROUND[n][1], POD_KEY_DOWN, 255, 0, false);
         paint(two);
         for (int i = 0; i < G * G; i++) if (within(i, FACE)) CHECK(one[i] == two[i]);
     }
@@ -71,7 +71,7 @@ int main(void)
     long least = 0;
     for (int depth = POD_KEY_UP; depth <= POD_KEY_DOWN; depth++) for (int green = 0; green <= 255; green += 85) for (int lamp = 0; lamp < POD_KEY_LAMPS; lamp++) {
         begin();
-        pod_key(&S, X, Y, (pod_key_depth_t)depth, (unsigned)green, (unsigned)lamp);
+        pod_key(&S, X, Y, (pod_key_depth_t)depth, (unsigned)green, (unsigned)lamp, false);
         CHECK(S.count == before + runs);
         paint(one);
         int changed = 0;
@@ -86,7 +86,7 @@ int main(void)
     // Each figure stands within the face, at every moment, on black and on green.
     for (int green = 0; green <= 255; green += 255) for (size_t e = 0; e < sizeof ENGINES / sizeof *ENGINES; e++) for (int works = 0; works < 2; works++) {
         begin();
-        pod_key(&S, X, Y, POD_KEY_UP, (unsigned)green, 0);
+        pod_key(&S, X, Y, POD_KEY_UP, (unsigned)green, 0, false);
         paint(one);
         const int runs_before = S.count;
         for (uint32_t now = 0; now < (works ? 6000u : 1u); now += 125) {
@@ -111,7 +111,7 @@ int main(void)
         CHECK(steps);
         for (uint32_t n = 0; n < (sends ? steps : steps > 40 ? steps : 40); n++) {
             begin();
-            pod_key(&S, X, Y, POD_KEY_UP, 0, 0);
+            pod_key(&S, X, Y, POD_KEY_UP, 0, 0, false);
             const int count = S.count;
             round_pet(&S, CX, Y + POD_KEY_FACE - 2, pet, !sends, 90000 + n * step, n * step);
             CHECK(S.count == count + 10);
@@ -129,7 +129,7 @@ int main(void)
     for (int n = 0; n < 4; n++) {
         const unsigned much = n < 2 ? 100 : 255;
         begin();
-        pod_key(&S, X, Y, POD_KEY_UP, 0, 0);
+        pod_key(&S, X, Y, POD_KEY_UP, 0, 0, false);
         const int count = S.count;
         ph_line_light(&S, CX, Y + POD_KEY_FACE - 2, much, 9000 + 4000 * n, PH_LIGHT_LISTEN, n & 1 ? 80 : 0);
         CHECK(S.count == count + 1 && pod_key_read(&S, X, Y).light == much);
@@ -144,7 +144,7 @@ int main(void)
 
     // In strips it is the same picture.
     begin();
-    pod_key(&S, X, Y, POD_KEY_UP, 200, 3);
+    pod_key(&S, X, Y, POD_KEY_UP, 200, 3, false);
     pod_key_figure(&S, CX, Y + POD_KEY_FACE, "claude", true, 200, 255, 500);
     paint(one);
     for (int y = 0; y < G; y += 24) ht_raster(&S, (ht_rect_t){0, y, G, G - y < 24 ? G - y : 24}, two + y * G);
