@@ -116,7 +116,7 @@ export class ChiefRelay {
    *  want that agent to get now (brain/fits.ts). It asks the one of every sentence and the other of every message, and without an answer neither goes: so every story
    *  has both. */
   claims: (sentence: string, said: string) => boolean = (sentence) => /^(?:sent|done|on it|i(?:['’]ve| have)? (?:told|asked|sent|passed)|i['’]ll (?:tell|ask|let)|đã (?:gửi|nhắn|hỏi|báo))(?!\p{L})/iu.test(sentence)
-  fits: (message: string, said: string) => 'so' | 'more' | 'against' | 'before' | 'empty' = () => 'so'
+  fits: (message: string, said: string, /** The names of whom it goes to. */ to: string) => 'so' | 'more' | 'against' | 'before' | 'empty' = () => 'so'
   /** How likely it is that they were through with what they had said until a pause (brain/through.ts), and how long that takes to tell. Unset: they were. */
   throughs: (said: string, /** Seconds. */ silent: number) => number | { through: number; telling: number } | { status: number } = () => 1
   throughMs = 0
@@ -274,7 +274,7 @@ export class ChiefRelay {
     const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }
     const [, said = '', what, text = ''] = /They sa(?:id|y now): "([^"]*)"\n(Chief wants to say|Message to [^:\n]*): "([^]*)"\s*$/.exec(messages.at(-1)!.content) ?? []
     if (what === 'Chief wants to say') this.word(['sent', 'open'], this.claims(text, said) ? 0.98 : 0.02, res)
-    else this.words({ so: 0.01, more: 0.01, against: 0.01, before: 0.01, empty: 0.01, [this.fits(text, said)]: 0.96 }, res)
+    else this.words({ so: 0.01, more: 0.01, against: 0.01, before: 0.01, empty: 0.01, [this.fits(text, said, what!.replace('Message to ', ''))]: 0.96 }, res)
   }
   private weigh(body: string, res: ServerResponse): void {
     const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }, is = this.lasts(/(?:It is told|The agent is told to do this): "([^]*)"\s*$/.exec(messages.at(-1)!.content)?.[1] ?? '')
