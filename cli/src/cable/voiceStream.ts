@@ -1,6 +1,6 @@
 import { WebSocket, type RawData } from 'ws'
 
-import { DeviceLine } from './deviceLine.js'
+import { VoiceLimit } from './deviceLine.js'
 import { FrameLevels, voiceOf } from './voiceGain.js'
 import { AFTER_WORDS_MS, isTooFew, VoiceLevel } from './voiceLevel.js'
 import { raisesAny, recordingRate, VoiceSegments, type AgainEnd, type RecordingLevel, type SegmentCounts, type SegmentTimer,
@@ -137,9 +137,10 @@ export class VoiceStream implements VoiceRecording {
   /** Whether the backend takes them: none has said so before it is ready. */
   private takesTerms: boolean | undefined
   private readonly more?: () => void
+  private readonly opened?: (limit?: VoiceLimit) => void
   private batch?: VoiceSegments
   /** The spent day's words, said at the end. */
-  private refusal?: DeviceLine
+  private refusal?: VoiceLimit
   private finishing = false
   private waiting?: { resolve(text: string): void; reject(error: unknown): void }
   private settled = false
@@ -176,6 +177,7 @@ export class VoiceStream implements VoiceRecording {
     timer: SegmentTimer; /** From voice.end, how long a second ask may run until. */ againByMs: number;
     /** As VoiceSegments has it, for what a takeover hands it. */ short?: boolean;
     /** Told as `soFar` may have more. */ more?: () => void;
+    /** Told that the backend listens, or that the day of voice is used up: where it knows that as it opens, before anybody has spoken. */ opened?: (limit?: VoiceLimit) => void;
     /** The words the turn is likely to hold (voiceTerms.ts). */ terms?: readonly string[]; now?: () => number; log(line: string): void }) {
     this.rate = recordingRate(options.rate)
     this.lang = options.lang
@@ -187,6 +189,7 @@ export class VoiceStream implements VoiceRecording {
     this.againByMs = options.againByMs
     this.short = options.short === true
     this.more = options.more
+    this.opened = options.opened
     this.terms = options.terms ?? []
     this.now = options.now ?? (() => performance.now())
     this.log = options.log
@@ -291,12 +294,13 @@ export class VoiceStream implements VoiceRecording {
     })
   }
 
-  /** The dial says that they stopped for a moment. What the stream missed by then is asked for at once. [isKnown]: asked by when it would be sure of them: whether somebody else is. */
+  /** The dial says that they stopped for a moment. Where the stream has no word by then, or far too few for the sound, all is asked for at once, and nowhere else: it is
+   *  charged to their day once more. Of 490 so asked 31 were used, 30 of them with no word and one with too few (2026-12-31). [isKnown]: asked by when it would be sure of them: whether somebody else is. */
   paused(isKnown?: () => boolean): void {
     if (this.sure !== undefined || this.aheads >= AHEAD_MOST || this.finishing || this.phase !== 'live' || this.ahead()) return
     this.sure = this.timer.set(() => {
       this.sure = undefined
-      if (this.phase !== 'live' || !this.isFit() || isKnown?.() || this.isSure()) return
+      if (this.phase !== 'live' || !this.isFit() || isKnown?.() || this.hasEnough()) return
       this.aheads++
       this.aheadAt = this.now()
       const ask = this.ask()
@@ -304,6 +308,12 @@ export class VoiceStream implements VoiceRecording {
         if (this.asked === ask) this.aheadMs = this.now() - this.aheadAt
       })
     }, SURE_MS + this.farMs())
+  }
+
+  /** It has told of words, sure of them or not, that can take as long to say as was spoken. */
+  private hasEnough(): boolean {
+    const text = this.soFar()?.text ?? ''
+    return text !== '' && !isTooFew(text, this.spokenFrom(0))
   }
 
   /** The stream is sure of words, and they can be all of what was said. */
@@ -462,7 +472,7 @@ export class VoiceStream implements VoiceRecording {
   }
 
   private frame(data: RawData): void {
-    let frame: { type?: unknown; text?: unknown; final?: unknown; end?: unknown; code?: unknown; partial?: unknown; terms?: unknown; unsure?: unknown }
+    let frame: { type?: unknown; text?: unknown; final?: unknown; end?: unknown; code?: unknown; partial?: unknown; terms?: unknown; unsure?: unknown; resetAt?: unknown }
     try {
       frame = JSON.parse(data.toString()) as typeof frame
     } catch {
@@ -490,7 +500,7 @@ export class VoiceStream implements VoiceRecording {
       const code = typeof frame.code === 'string' && STREAM_CODES.has(frame.code) ? frame.code : 'unknown'
       // A spent day only: today's path would be refused the same way, so the turn ends in the daily limit's words.
       // A quota the backend could not read is the batch route's to read again.
-      if (code === 'DAILY_VOICE_LIMIT_REACHED') return this.refuse(new DeviceLine('voice_limit'), code)
+      if (code === 'DAILY_VOICE_LIMIT_REACHED') return this.refuse(new VoiceLimit(frame.resetAt), code)
       return this.takeOver(code)
     }
   }
@@ -501,6 +511,7 @@ export class VoiceStream implements VoiceRecording {
     this.takesTerms = takesTerms
     this.clearOpening()
     this.liveAt = this.now()
+    this.opened?.()
     // How long its sound waited for it: one that was open before had none yet.
     this.openMs = this.firstChunkAt === undefined ? 0 : this.liveAt - this.firstChunkAt
     this.ws?.once('pong', () => { this.tripMs = this.now() - this.liveAt })
@@ -608,7 +619,7 @@ export class VoiceStream implements VoiceRecording {
     return again.text
   }
 
-  private refuse(line: DeviceLine, kind: string): void {
+  private refuse(line: VoiceLimit, kind: string): void {
     if (this.phase === 'done' || this.phase === 'gone' || this.aborted) return
     this.phase = 'gone'
     this.refusal = line
@@ -617,6 +628,7 @@ export class VoiceStream implements VoiceRecording {
     this.leave()
     this.clearFinal()
     this.queue = []
+    this.opened?.(line)
     if (this.finishing) this.fail(line)
   }
 

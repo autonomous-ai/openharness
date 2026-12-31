@@ -1120,6 +1120,11 @@ Chief to devices:
   sentence with the hour, and of an order in the same breath that it is not sent. Nothing is asked before that hour but one plain
   word at a touch, once a minute at most: an allowance may be raised meanwhile, and Chief is back at once. That word has room for a whole turn, as
   the server refuses only what is more than is left of the day; for the same reason a small answer in between does not end it.
+- **Without anybody who listens** (`notHeard` in `cli/src/cable/chiefPro.ts`). Their day of listening may be used up, which the backend says with the hour at which it is new, or the transcriber
+  is out of reach or fails. They hear why, in one sentence behind what is being said, and the talk is over: "I've run out of listening time for today. It's back at 7 in the morning." or "I can't hear
+  you right now. Ask me again in a minute." Until that hour no microphone opens behind anything, each touch is told so at once, and opens a stream beside it: once one listens again the next touch is a
+  talk. What Chief has for them it says all the same. On 2026-12-31 it had been still, the microphone had opened again, and the talk was over 15 s later. A noise that was not made out is
+  still nobody's.
 - <a id="its-own-program"></a>**Its own program** (`engine.ts`, `enginePackage.ts`). Chief runs on a Claude Code of its own, never the person's. It comes from npm
   the first time a Pro is on this computer, or on another while this one thinks, by a fixed address, and runs only where the archive's sha512 and the program's sha256 are
   the ones in the code. A fetch that moves is never cut, however slow; one that is goes on where it stopped, after 5 s, then ever later,
@@ -1861,6 +1866,9 @@ Someone with no key file has the model and the voice through their Harness sign-
   say by themselves, in both languages and first in the one they have, as they may speak the other) are made once with each voice, one after another, as a Pro comes and as soon as the voice is seen to work, and kept as
   sound on this computer. A piece of a clip that is just one of them is said from there, at once, and so it is when the service
   works.
+- **A voice slow to its first sound** (`sooner` in `cli/src/cable/chiefVoice.ts`) is asked a second time after 1 s, beside the first. The one that begins sooner is heard, and the other is
+  stopped; one that fails meanwhile is no failure while the other may still come. On 2026-12-31 58 clips of 59 had their sound within 0.8 s, and one after 3.2 s. Its letters count twice in the
+  day's speech. Not beside another clip: the service speaks four at once for one person.
 
 **What a model of others is given** (`brain/outward.ts`). Talk and Ideas, where Harness chose DeepSeek for them, are given no code: every
 fenced block, and every indented one whose lines read as code (an indented list or quote stays), is "[code left out]"; of what an agent
@@ -2029,7 +2037,8 @@ has it until a release.
   at a pause where that one is sure of nothing Chief may think about them ahead, and nothing is done on them before the end. Of
   102 texts made of Vietnamese clips all stay, and of 42 of English ones 40 go to the English stream (2026-12-31). It costs the
   day's voice twice. A note to an agent has one stream, and so has a dial set to any other language.
-- **The fallback transcriber is asked at the pause**, 0.2 s after the Pro told of it, where no stream is sure of enough by then: the
+- **The fallback transcriber is asked at the pause**, 0.2 s after the Pro told of it, where no stream has a word by then, or far too few for the sound: it
+  counts against their day of listening as the stream does, and of 490 recordings that were sent so in a day it was of use to 31, each of them such a one (2026-12-31). The
   microphone waits anyway, and the words are there as it shuts, not 1.6 to 2.2 s later. They count only where nothing at all is
   heard behind them. Once for a pause, twice for a recording at most. Where the stream made out some of it and then does not end, they are
   taken 0.7 s after the end of the recording: a stream that ends does so within 0.34 s, and one that did not was waited for for 2.5 s and the clip

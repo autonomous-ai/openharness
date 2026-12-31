@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { AWAY, inPlaceOf, STANDBY } from './standby.js'
-import { usedUntil, usedUpSaid, usedUpTexts } from './usedUp.js'
+import { listenedOutSaid, usedUntil, usedUpSaid, usedUpTexts } from './usedUp.js'
 
 const DAY = 86_400_000, NOW = Date.UTC(2026, 11, 31, 10, 34), MIDNIGHT = Date.UTC(2027, 0, 1)
 const zone = process.env.TZ
@@ -21,6 +21,7 @@ describe('the day\'s allowance is used up', () => {
       expect(usedUpSaid('en', { until: MIDNIGHT + off })).toBe(`[sorry] I've used up my limit for today. I can answer again at ${en}.`)
       expect(usedUpSaid('vi', { until: MIDNIGHT + off, isUnsent: true })).toBe(`[sorry] Chưa gửi được. [concerned] Hôm nay Chief dùng hết hạn mức rồi. Tới ${vi} mới trả lời tiếp được.`)
     }
+    expect([listenedOutSaid('en', MIDNIGHT), listenedOutSaid('vi', MIDNIGHT)]).toEqual([`[sorry] I've run out of listening time for today. It's back at ${en}.`, `[sorry] Hôm nay hết giờ nghe rồi. Tới ${vi} mới nghe lại được.`])
     expect(usedUpTexts('en', NOW)).toContain(usedUpSaid('en', { until: MIDNIGHT }))
   })
 
@@ -31,5 +32,6 @@ describe('the day\'s allowance is used up', () => {
       expect(inPlaceOf(text)).toBe(AWAY[isUnsent ? 'unsentAway' : 'away'][tongue])
     }
     expect(inPlaceOf(AWAY.away.en)).toBeUndefined()
+    for (const tongue of ['en', 'vi'] as const) for (const until of [undefined, Math.ceil(Date.now() / DAY) * DAY, NOW + 3_600_000]) expect(STANDBY[tongue]).toContain(listenedOutSaid(tongue, until))
   })
 })

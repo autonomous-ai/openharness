@@ -8,8 +8,8 @@
  */
 import { randomInt, randomUUID } from 'node:crypto'
 import { isSame, moreIn } from '../chief/shared/toldAgain.js'
-import { OUT } from '../chief/standby.js'
-import { usedUpSaid } from '../chief/usedUp.js'
+import { AWAY, OUT } from '../chief/standby.js'
+import { listenedOutSaid, usedUpSaid } from '../chief/usedUp.js'
 import { MODES, type ChiefClip, type ChiefLine, type ChiefRead, type ChiefRow, type Mode, type ProState, type VoiceAccess } from '../chief/types.js'
 import { errorKind } from '../lib/log.js'
 import { Ahead } from './chiefAhead.js'
@@ -116,6 +116,8 @@ const ownId = (): number => randomInt(1, 0x7fffffff)
 /** They touch a Pro whose Chief is out: it may be back by then, and they may touch it again and again. */
 const LOOK_MS = 1_000
 const OUT_AGAIN_MS = 60_000
+/** For so long the day of listening is taken to be used up where nobody said until when. */
+const DEAF_MS = 10 * 60_000
 /** The most decisions a Pro holds, and how many go in a frame, which takes 8 KB. */
 const ROWS_MAX = 49
 const ROWS_A_FRAME = 12
@@ -458,6 +460,19 @@ export class ChiefDesk {
     return untils.length > 0 ? usedUpSaid(tongue, { until: Math.max(...untils) }) : OUT[tongue]
   }
 
+  /** Their day of listening is used up, [until] then: no microphone opens for Chief, and what it has to say it says all the same. */
+  private deaf: { until?: number; endsAt: number } | undefined
+  /** They were told so. */
+  isDeafTold = false
+  deafens(until?: number): void {
+    if (!this.isDeaf) this.isDeafTold = false
+    this.deaf = { endsAt: until ?? Date.now() + DEAF_MS, ...(until !== undefined && { until }) }
+  }
+  /** Somebody listens again: it is another day, or their plan is. */
+  hears(): void { this.deaf = undefined }
+  get isDeaf(): boolean { return this.deaf !== undefined && Date.now() < this.deaf.endsAt }
+  deafSaid(tongue: 'en' | 'vi'): string { return listenedOutSaid(tongue, this.deaf?.until) }
+
   /** They touched a Pro meanwhile: they wish to know. Whether it is out still, as far as a second tells: Chief's process looks after
    *  its model itself. */
   async looks(): Promise<boolean> {
@@ -557,7 +572,7 @@ interface Clip {
   after?(): void
   /** The devices' own, and Chief is told of no such clip. `isAside`: that Chief is out, said to a touch, which begins no talk and is
    *  said while Chief is quiet too. Else one with no sound in it, whose end opens the microphone again. */
-  own?: { isAside: boolean }
+  own?: { isAside: boolean; /** Also over a microphone that is open, where nobody has spoken into it yet. */ isOver?: true; /** Why they are not heard. */ isWhy?: true }
   /** It is not said before `go`: the Pro heard a voice as it came, which may be the room's, and what that said is not known yet. */
   waits?: true
   /** So long it waits for the first word of the Pro on it. */
@@ -597,6 +612,8 @@ export class ChiefPro {
   private touchedAt = -Infinity
   /** Its light is out, as it was told. */
   private isGone = false
+  /** What they said is not heard, and why: they are told once nothing else is said. */
+  private owes: 'limit' | 'away' | undefined
   private outSaidAt = -Infinity
   /** The Pro's light thinks: since a recording to Chief was over, or they touched a row. It takes nothing but an answer then, and none at
    *  any other time. */
@@ -764,6 +781,29 @@ export class ChiefPro {
     return says
   }
 
+  /** What they say is not made out, as their day of listening is used up, [until] then, or as nobody who could is in reach: they hear why, and the talk is over. On
+   *  2026-12-31 it had only been still, with its microphone open. [isAhead]: it shows as the stream opens: what they have begun to say is let go on to its end. */
+  notHeard(why: 'limit' | 'away', { until, isAhead = false }: { until?: number; isAhead?: boolean } = {}): void {
+    if (why === 'limit') this.desk.deafens(until)
+    // They hear it now.
+    if (this.clip?.own?.isWhy || (isAhead && !this.talk)) return
+    this.owes = why
+    if (isAhead) this.tellsWhy()
+  }
+
+  /** That, unless something is said or thought about still: it comes behind it. Whether it is said now. */
+  tellsWhy(): boolean {
+    const { owes, lightThinks } = this, talking = this.port.talking(), isOver = talking === 'chief' && !this.port.hasSpeech() && !this.port.words()?.text
+    if (!owes || this.clip || this.thinking?.note !== undefined || (talking !== undefined && !isOver) || this.desk.outSince !== undefined) return false
+    this.port.log(`chief: not heard · ${owes}`)
+    this.over('lost')
+    // The Pro was told of none of it: the clip ends the talk there.
+    this.lightThinks = lightThinks
+    const tongue = this.port.lang() === 'vi' ? 'vi' : 'en', says = this.say({ id: ownId(), text: owes === 'limit' ? this.desk.deafSaid(tongue) : AWAY.deaf[tongue], ends: true }, { isAside: true, isWhy: true, ...(isOver && { isOver }) })
+    if (says && owes === 'limit') this.desk.isDeafTold = true
+    return says
+  }
+
   get lang(): string { return this.port.lang() }
   get its(): string { return digestOf(this.port.mac) }
   get volume(): number { return this.desk.deps.volumes.of(this.its) }
@@ -846,6 +886,7 @@ export class ChiefPro {
     this.settle()
     this.unwants()
     this.isUnknown = false
+    this.owes = undefined
     this.listens = 0
     const { talk } = this
     if (!talk) return
@@ -947,8 +988,9 @@ export class ChiefPro {
     if (to !== undefined) return this.records(to)
     this.note = undefined
     // With its word before it, but for one that was lost.
-    if (!this.talk) this.touched({ t: 'chief.control', op: 'talk' })
-    this.goes('they').hasRecorded = true
+    if (!this.talk && !this.clip?.own?.isWhy) this.touched({ t: 'chief.control', op: 'talk' })
+    // A touch opens the microphone too, and was answered with why nobody listens: that is no talk.
+    if (!this.clip?.own?.isWhy) this.goes('they').hasRecorded = true
     this.recording++
     this.isByItself = false
     this.wordAtMs = 0
@@ -1010,6 +1052,7 @@ export class ChiefPro {
     this.drops()
     this.speaks(false)
     this.unheard()
+    this.tellsWhy()
   }
 
   /** There may be more words of the note under way. The Pro is told each time there are, as its own ear misses a low voice and
@@ -1346,6 +1389,8 @@ export class ChiefPro {
     const isBeside = !text && this.clip !== undefined
     if (isBeside) this.clip!.go()
     else this.cut(true)
+    // These were made out, whatever became of those before them.
+    if (text && this.owes === 'away') this.owes = undefined
     // Words end it by themselves.
     if (text) this.speaking = false
     else this.speaks(false)
@@ -1430,6 +1475,13 @@ export class ChiefPro {
         // They lead, whatever was before it.
         this.over('lost')
         this.goes('they')
+        if (this.desk.isDeaf) {
+          this.owes = 'limit'
+          this.tellsWhy()
+          // Whether somebody listens again shows as this one opens.
+          this.port.listens()
+          return
+        }
         this.desk.tell({ touch: op })
         return
       case 'next':
@@ -1549,6 +1601,12 @@ export class ChiefPro {
     if (!this.thinking || (answers !== undefined && answers !== this.thinking.note)) return
     // They would be listened to anew, and hear nothing to it.
     if (this.isMute) return this.leaves('lost')
+    if (this.desk.isDeaf) this.owes = 'limit'
+    if (this.owes) {
+      clearTimeout(this.thinking.timer)
+      this.thinking = undefined
+      if (this.tellsWhy()) return
+    }
     this.settle()
     this.listens = performance.now() + LISTEN_MS
     if (renews && this.talk) {
@@ -1582,6 +1640,7 @@ export class ChiefPro {
         if (!own) this.desk.tell({ said: { id: clip.id, ok } })
         else if (own.isAside && this.desk.outSince !== undefined && !this.isGone) this.leavesLight()
         mine.after?.()
+        this.tellsWhy()
         if (!this.hasCable) this.port.over()
       } }
     this.clip = mine
@@ -1601,7 +1660,9 @@ export class ChiefPro {
   add({ text, ends, more }: ChiefClip): boolean {
     const { clip } = this
     if (!clip || clip.isWhole) return false
-    clip.ends = ends === true
+    clip.ends = ends === true || this.desk.isDeaf
+    // They would answer it, and nobody would hear.
+    if (clip.ends && ends !== true && !more && !this.desk.isDeafTold) this.owes = 'limit'
     clip.isWhole = !more
     clip.add(text, !more)
     return true
@@ -1617,7 +1678,7 @@ export class ChiefPro {
     const talking = this.port.talking()
     // In a talk it goes on before the person has begun: the Pro knows whether they have, and refuses it then. While they record
     // a note to an agent it takes it, for after the note. It begins none while quiet.
-    return this.talk ? talking !== 'chief' || performance.now() < this.listens : (!this.desk.deps.quiet.isQuiet() || own?.isAside === true) && !talking
+    return this.talk ? talking !== 'chief' || performance.now() < this.listens : (!this.desk.deps.quiet.isQuiet() || own?.isAside === true) && (!talking || own?.isOver === true)
   }
 
   /** Nobody is to hear the clip any more. [isUntold]: the Pro does not know that. With half of a clip it would wait for the rest, for 25

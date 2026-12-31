@@ -642,15 +642,16 @@ describe('VoiceStream: a note to Chief that no word came of', () => {
       expect(calls).toHaveLength(2)
     })
 
-    it('is asked where the stream is sure of the first words, and has missed what was said behind them', async () => {
+    // Of 490 recordings of a day 429 were asked for so though the stream had words, and not one was used: each counted against the person's day of listening (2026-12-31).
+    it.each([['has not closed them yet', 'What does it need?', false, 1], ['was sure of them, and more was said since that it has not told yet', 'What does it need from all of us today?', true, 2]])('is not asked where the stream has words enough and %s', async (_name, text, isFinal, times) => {
       const all = await setup({ short: true }), p = await all.peer()
       p.ready()
-      all.push(Buffer.concat([SAID, SAID]))
-      p.partial('What does it need from all of us today?', true, 0, SAID.length / SECOND)
+      all.push(Buffer.concat(Array.from({ length: times }, () => SAID)))
+      p.partial(text, isFinal, 0, SAID.length / SECOND)
       await all.heard(1)
       all.stream.paused()
       all.fire(SURE_MS)
-      expect(all.calls).toHaveLength(1)
+      expect(all.calls).toEqual([])
     })
 
     it('is asked of a stream that is far away only once that can be sure', async () => {
