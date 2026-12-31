@@ -29,6 +29,8 @@ export interface StandsOn {
   lay(d: Decision): void
   keep(exchange: Exchange, heardBySession: boolean): void
   heed(one: Exchange): void
+  /** It, as it stands in that list. */
+  row(d: Decision): Waits
   /** What waits, in the order of the list, as they call it. */
   waits(): Waits[]
   /** Chief's own ideas that are open, for whoever speaks of one. */
@@ -145,7 +147,8 @@ export function openStandsOn(talk: Talking): StandsOn {
   const row = (d: Decision): Waits => {
     const agent = talk.nameOf(d.agent)
     const topic = talk.covered(d) ? (talk.tongue === 'vi' ? `câu hỏi của ${agent}` : `${agent}'s question`) : d.topic ?? `${agent}'s question`
-    return { id: d.id, topic, agent, question: d.question, options: d.options }
+    const said = talk.covered(d) ? undefined : talk.topics.of(d, talk.tongue)
+    return { id: d.id, topic, ...(said !== undefined && { said }), agent, question: d.question, options: d.options }
   }
   /** What an agent waits for, in the order of the list, as they call it. An idea of Chief's is none of it, and is not counted. */
   const waits = (): Waits[] => talk.decisions.open().filter((d) => !isIdea(d)).map(row)
@@ -180,5 +183,5 @@ export function openStandsOn(talk: Talking): StandsOn {
   /** Those of these that still wait, in this order. */
   const openOf = (ids: string[]): Decision[] => { const open = talk.decisions.open(); return ids.flatMap((id) => open.filter((d) => d.id === id)) }
 
-  return { readOn, onTable, forget, breaks, openOf, nextUp, lay, keep, heed, waits, ideaRows, nextIdea, toldOf, recent }
+  return { readOn, onTable, forget, breaks, openOf, nextUp, lay, keep, heed, row, waits, ideaRows, nextIdea, toldOf, recent }
 }

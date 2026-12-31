@@ -1,5 +1,6 @@
 /** What the parts of a talk share: a turn as it is answered, what changes as the talk goes on, and each other. */
 import type { MaybeName } from '../nearName.js'
+import type { OtherTopic, Topics } from '../topics.js'
 import type { Book } from '../../shared/book.js'
 import type { Advised } from '../../decide/advice.js'
 import type { Modes } from '../../decide/mode.js'
@@ -283,6 +284,8 @@ export interface TalkOptions {
   orders?: (asked: MaybeOrder, signal: AbortSignal) => Promise<boolean | undefined>
   /** Whether what stands where a name does is an agent's, misheard, or a word of its own (nearName.ts). Left out, nobody could say. */
   isMisheard?: (asked: MaybeName, signal: AbortSignal) => Promise<boolean | undefined>
+  /** What a question is called in the language they talk in, where its own is another (topics.ts). Left out, nobody could say. */
+  topicElse?: (asked: OtherTopic, signal: AbortSignal) => Promise<string | undefined>
   /** Whether they call somebody in the room by name, and say it to that one (toWhom.ts). Left out, nobody could say. */
   called?: (asked: MaybeOrder, signal: AbortSignal) => Promise<boolean | undefined>
   /** How Chief goes about what waits for them (decide/mode.ts). Left out, with the question alone. */
@@ -323,6 +326,7 @@ export interface TalkOptions {
 export interface Given extends Required<Omit<TalkOptions, 'trace'>> {
   /** [trace], before each step is made part of the talk it is in. */
   write: Trace
+  topics: Topics
 }
 
 /** What changes as a talk goes on. */

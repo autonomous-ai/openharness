@@ -4,7 +4,7 @@ import { isIdea } from '../check.js'
 import { asksAgain, asksElse, asksMore, isNo, letsItBe, shares } from '../heard.js'
 import { mentioned } from '../names.js'
 import { asksWhatSaid, asksWhichOnes, BUSY_MS, busyUntil, isBusy, isWait, opensIt, wantsIt, whenIn, whoseSaid } from '../opening.js'
-import { laterSaid, moreWaits, offSaid, pick, restSaid, whatWaits, whichTopicSaid } from '../picking.js'
+import { laterSaid, moreWaits, offSaid, pick, restSaid, topicIn, whatWaits, whichTopicSaid } from '../picking.js'
 import { hasMoney } from '../private.js'
 import { isPrivate } from '../quiet.js'
 import { ownReport } from '../report.js'
@@ -108,7 +108,7 @@ export function openByList(talk: Talking): ByList {
       return did('they ask what waits: the one there is, or that there is none', () => talk.bring(talk.decisions.open(), nothingSaid(talk.behind(), talk.tongue), { answers: turn.id, from: turn.step, told: talk.toldFirst('found'), isAsked: true }))
     }
     if ('next' in got) { turn.spoken = true; return did('they ask for the next one', () => talk.next(turn)) }
-    if ('which' in got) return did('their words fit more than one: they are asked which', () => talk.finish(turn, whichTopicSaid(all.filter(({ id }) => got.which.includes(id)).map(({ topic }) => topic), talk.tongue), { picks: got.which, asks: asked?.id }))
+    if ('which' in got) return did('their words fit more than one: they are asked which', () => talk.finish(turn, whichTopicSaid(all.filter(({ id }) => got.which.includes(id)).map((row, _, some) => (new Set(some.map((one) => topicIn(one, talk.tongue))).size === some.length ? topicIn(row, talk.tongue) : row.topic)), talk.tongue), { picks: got.which, asks: asked?.id }))
     if ('skip' in got) {
       const others = picks?.filter((id) => !got.skip.includes(id)) ?? []
       if (others.length) return go(others, `they want the others that were named: ${some(others.length)}`)
