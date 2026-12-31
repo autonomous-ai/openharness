@@ -1,10 +1,10 @@
 // The agents outside Harness that Chief is told of (outsideList.ts): the real hooks' source and the real file, over processes, verdicts
 // and terminals that are made up. Every id, name and word is made up.
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, statSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { OutsideRow } from '../../chief/shared/outsideFile.js'
+import { OUTSIDE_FILE, type OutsideRow } from '../../chief/shared/outsideFile.js'
 import type { ObservedAsked, ObservedHookEvent } from '../../core/observedHook.js'
 import type { OutsideAgent, Verdict } from './conversation.js'
 import { observedAgentId, ObservedSource, type ObservedDeps } from './observed.js'
@@ -454,6 +454,8 @@ describe('whether a person is at it, where only its process tells', () => {
         const first = open()
         await soon(MINUTE)
         await first.close()
+        // The disk's clock is not this one's.
+        utimesSync(join(folder, OUTSIDE_FILE), new Date(), new Date())
         await soon(MINUTE)
         world.before.set(1, null)
         await begun()
