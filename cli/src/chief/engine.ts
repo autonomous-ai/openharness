@@ -2,8 +2,8 @@
 import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { createReadStream, createWriteStream, existsSync } from 'node:fs'
-import { chmod, lstat, rename, rm, statfs } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { chmod, lstat, readdir, rename, rm, statfs } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { promisify } from 'node:util'
 import { withFileLock } from '../lib/fileLock.js'
@@ -137,7 +137,9 @@ async function unpack(tar: string, archive: string, file: string, pkg: EnginePac
         yield chunk
       }
     }, out, { signal: until })
-    if (!await ended || !await verified(file, pkg, until)) throw new InstallFailed('integrity')
+    // The archive is the pinned one by now: a tar that fails says something of this computer, and is tried again.
+    if (!await ended) throw new InstallFailed('unavailable')
+    if (!await verified(file, pkg, until)) throw new InstallFailed('integrity')
   } finally {
     until.removeEventListener('abort', abort)
     if (child.exitCode === null && child.signalCode === null) child.kill()
@@ -231,7 +233,7 @@ export function openEngine({ folder, log, package: pinned, install }: {
   let release!: () => void, isAbsent!: () => void
   const ready = new Promise<void>((done) => { release = done }), absent = new Promise<void>((done) => { isAbsent = done })
   let pending: Promise<void> | undefined, timer: NodeJS.Timeout | undefined, tries = 0, wrong = 0
-  let previous: string | undefined, retiring: Promise<void> | undefined, held: NodeJS.Timeout | undefined, taken = false
+  let previous: string | undefined, retiring: Promise<void> | undefined, held: NodeJS.Timeout | undefined, taken = false, isAlone = false
   let users = 0
   const fetchOne = async (signal: AbortSignal): Promise<string> => {
     const pkg = pinned ?? await localPackage()
@@ -244,17 +246,22 @@ export function openEngine({ folder, log, package: pinned, install }: {
     } })
   }
   // Chief holds the account folder for its lifetime. A new session must have taken the new
-  // file and all children using the earlier one must have exited before it can be removed.
+  // file and all children using the earlier one must have exited before it can be removed. With it
+  // goes every other one: who skipped a release has one that no pin names.
+  const removeOthers = async (): Promise<void> => {
+    const root = join(folder, 'engine'), own = basename(dirname(file!))
+    for (const one of await readdir(root, { withFileTypes: true })) {
+      if (one.isDirectory() && !one.name.startsWith('.') && one.name !== own) await rm(join(root, one.name), { recursive: true, force: true, maxRetries: 3, retryDelay: 50 })
+    }
+  }
   const retire = () => {
-    if (!previous || !taken || retiring || users || stop.signal.aborted) return
+    if (isAlone || !taken || retiring || users || stop.signal.aborted) return
     clearTimeout(held)
-    retiring = rm(dirname(previous), { recursive: true, force: true, maxRetries: 3, retryDelay: 50 })
-      .then(() => { previous = undefined }, (error: unknown) => {
-        if (!held) log(`[chief] earlier engine could not be removed yet, tried again each minute · ${errorKind(error)}`)
-        held = setTimeout(retire, HELD_MS)
-        held.unref()
-      })
-      .finally(() => { retiring = undefined })
+    retiring = removeOthers().then(() => { isAlone = true }, (error: unknown) => {
+      if (!held) log(`[chief] earlier engine could not be removed yet, tried again each minute · ${errorKind(error)}`)
+      held = setTimeout(retire, HELD_MS)
+      held.unref()
+    }).finally(() => { retiring = undefined })
   }
   const start = (): void => {
     if (pending || timer || state === 'ready' || stop.signal.aborted) return
