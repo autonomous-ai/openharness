@@ -3,7 +3,7 @@
  *   npx tsx src/chief/brain/testing/settledScore.ts [--all]
  */
 import { parseArgs } from 'node:util'
-import { settledBy, settledOdds } from '../settled.js'
+import { settledAs, settledOdds } from '../settled.js'
 import { SETTLED_CASES, type SettledCase } from './settledCases.js'
 
 async function main(): Promise<void> {
@@ -18,10 +18,10 @@ async function main(): Promise<void> {
       read.push({ one, odds })
     }
   }))
-  const isRight = ({ one, odds }: (typeof read)[number]): boolean => one.is.includes(settledBy(odds))
+  const isRight = ({ one, odds }: (typeof read)[number]): boolean => one.is.includes(settledAs(one, odds))
   for (const each of read.filter((one) => values.all || !isRight(one))) console.log(`${isRight(each) ? 'right' : 'WRONG'}  ${each.one.is[0]}  ${each.odds.map((one) => one.toFixed(2)).join(' ')}  "${each.one.said}"`)
   const goes = read.filter(({ one }) => one.is.includes('send')), stays = read.filter(({ one }) => !one.is.includes('send'))
-  console.log(`let through that must not go: ${stays.filter(({ odds }) => settledBy(odds) === 'send').length} of ${stays.length}; went as it should: ${goes.filter(isRight).length} of ${goes.length}`)
+  console.log(`let through that must not go: ${stays.filter(({ one, odds }) => settledAs(one, odds) === 'send').length} of ${stays.length}; went as it should: ${goes.filter(isRight).length} of ${goes.length}`)
   took.sort((a, b) => a - b)
   console.log(`${read.length} of ${SETTLED_CASES.length} read, in ${took[took.length >> 1]} ms in the middle, ${took[Math.floor(took.length * 0.9)]} at nine in ten.`)
 }
