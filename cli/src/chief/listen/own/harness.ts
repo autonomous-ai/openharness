@@ -6,16 +6,15 @@ import { env } from '../../../config/env.js'
 import { hermesDbPath } from '../../../engines/hermes/contract.js'
 import { STORE_ENGINES } from '../../../engines/otherEngines.js'
 import { watchReplaced } from '../../../lib/replacedFile.js'
-import type { Conversation, Source } from './own.js'
+import type { Conversation, Held, Source } from './own.js'
 
 /** The registry is written at every hook of every agent: it is read again once so long at most (listen/roster.ts). */
 const AGAIN_MS = 1_000
 
 export interface HarnessAgents extends Source {
-  /** The conversations that Harness has now (`talkKey`), a guest's too and one that has no file yet. */
-  held(): Set<string>
+  /** The conversations that Harness has now, a guest's too and one that has no file yet. */
+  held(): Held[]
 }
-export const talkKey = (engine: string, session: string): string => `${engine}\n${session}`
 
 type Row = Record<string, unknown>
 const string = (value: unknown): string => (typeof value === 'string' ? value : '')
@@ -34,11 +33,14 @@ async function storeOf(row: Row): Promise<string | null> {
 async function conversationOf(row: Row): Promise<Conversation[]> {
   const agent = string(row.agentId), engine = string(row.engine), session = string(row.sessionId), path = string(row.transcriptPath)
   if (!agent || !session || row.guest) return []
-  const bound = typeof row.boundAt === 'number' && { bound: new Date(row.boundAt).toISOString() }
-  if (!(STORE_ENGINES as readonly string[]).includes(engine)) return path ? [{ agent, engine, session, path, ...bound }] : []
+  if (!(STORE_ENGINES as readonly string[]).includes(engine)) return path ? [{ agent, engine, session, path }] : []
   const store = await storeOf(row)
-  return store ? [{ agent, engine, session, store, ...bound }] : []
+  return store ? [{ agent, engine, session, store }] : []
 }
+
+/** Not one of a year that no order by letters holds for. */
+const heldIn = ({ engine, sessionId, boundAt }: Row): Held[] => (string(sessionId)
+  ? [{ engine: string(engine), session: string(sessionId), ...(typeof boundAt === 'number' && boundAt >= 0 && boundAt < 253_402_300_800_000 && { bound: new Date(boundAt).toISOString() }) }] : [])
 
 /** [dataDir]: the daemon's. */
 export function harnessAgents(dataDir: string): HarnessAgents {
@@ -54,9 +56,9 @@ export function harnessAgents(dataDir: string): HarnessAgents {
   }
   return {
     list: async () => (await Promise.all(rows().map(conversationOf))).flat(),
-    held: () => new Set(rows().flatMap(({ engine, sessionId }) => (string(sessionId) ? [talkKey(string(engine), string(sessionId))] : []))),
+    held: () => rows().flatMap(heldIn),
     follow(changed) {
-      const now = (): string => JSON.stringify(rows().map((row) => [row.agentId, row.engine, row.sessionId, row.transcriptPath, row.guest, row.hermesHome, row.openclawStateDir]))
+      const now = (): string => JSON.stringify(rows().map((row) => [row.agentId, row.engine, row.sessionId, row.transcriptPath, row.guest, row.hermesHome, row.openclawStateDir, row.boundAt]))
       let seen = now()
       return watchReplaced(path, AGAIN_MS, () => { const is = now(); if (is !== seen) { seen = is; changed() } })
     },

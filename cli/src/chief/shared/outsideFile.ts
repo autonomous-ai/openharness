@@ -56,6 +56,9 @@ export interface OutsideRow {
    *  agent says is its own all the same. */
   from?: string
   until?: string
+  /** Since when the person was away before `from`, ISO, where they had it before that too: what was typed between the two is nobody's
+   *  that is known. Of the last time alone. */
+  awaySince?: string
   /** The process that a person has or had before them, by a digest: after another start of the devices it is known again. */
   process?: string
   /** When the dial last sent it a Clarify, ISO: the prompt at that time is not the person's. */
@@ -87,16 +90,16 @@ function questionIn(value: unknown): OutsideRow['question'] {
 
 /** [value] with what a row may hold and nothing else, as it is written and as it is read. Null where any of it is wrong. */
 function rowIn(value: unknown): OutsideRow | null {
-  const { id, engine, conversation, path, store, name, folder, app, state, since, question, hasTerminal, from, until, process: run, clarifiedAt } = (value ?? {}) as Record<string, unknown>
-  const ours = oneOf(PROCESS_ENGINES, engine), stands = oneOf(STATES, state), at = timeIn(since), asked = questionIn(question), begun = timeIn(from), left = timeIn(until), clarified = timeIn(clarifiedAt)
+  const { id, engine, conversation, path, store, name, folder, app, state, since, question, hasTerminal, from, until, awaySince, process: run, clarifiedAt } = (value ?? {}) as Record<string, unknown>
+  const ours = oneOf(PROCESS_ENGINES, engine), stands = oneOf(STATES, state), at = timeIn(since), asked = questionIn(question), begun = timeIn(from), left = timeIn(until), away = timeIn(awaySince), clarified = timeIn(clarifiedAt)
   if (typeof id !== 'string' || !ID.test(id) || !ours || typeof conversation !== 'string' || !PLAIN.test(conversation)) return null
   if (typeof name !== 'string' || typeof folder !== 'string' || typeof app !== 'string' || !stands || !at || typeof hasTerminal !== 'boolean') return null
   if ((path !== undefined && !isPlace(path)) || (store !== undefined && !isPlace(store)) || (path !== undefined && store !== undefined)) return null
-  if ((question !== undefined && !asked) || (from !== undefined && !begun) || (until !== undefined && !left) || (run !== undefined && !(typeof run === 'string' && DIGEST.test(run))) || (clarifiedAt !== undefined && !clarified)) return null
+  if ((question !== undefined && !asked) || (from !== undefined && !begun) || (until !== undefined && !left) || (awaySince !== undefined && !away) || (run !== undefined && !(typeof run === 'string' && DIGEST.test(run))) || (clarifiedAt !== undefined && !clarified)) return null
   return {
     id, engine: ours, conversation, ...(path !== undefined && { path }), ...(store !== undefined && { store }),
     name: nameIn(name), folder: nameIn(folder.split(/[\\/]/).filter(Boolean).at(-1) ?? ''), app: nameIn(app),
-    state: stands, since: at, ...(asked && { question: asked }), hasTerminal, ...(begun && { from: begun }), ...(left && { until: left }), ...(run !== undefined && { process: run as string }), ...(clarified && { clarifiedAt: clarified }),
+    state: stands, since: at, ...(asked && { question: asked }), hasTerminal, ...(begun && { from: begun }), ...(left && { until: left }), ...(away && { awaySince: away }), ...(run !== undefined && { process: run as string }), ...(clarified && { clarifiedAt: clarified }),
   }
 }
 
@@ -186,8 +189,8 @@ export function keepOutside({ folder, log }: { folder: string; log: Log }): Outs
   return { tell(next) { at = Date.now(); tell(next) }, async close() { isOver = true; stop?.(); clearTimeout(timer); await running; await write() } }
 }
 
-/** [rows]: null until there was a list, whatever is in it. */
-export interface OutsideFile { rows(): OutsideRow[] | null; close(): void }
+/** [rows]: null until there was a list, whatever is in it. [look] reads it now: that it is another is seen a moment later. */
+export interface OutsideFile { rows(): OutsideRow[] | null; look(): void; close(): void }
 
 /** Listen's half. [changed]: the rows are others. */
 export function openOutsideFile({ folder, changed }: { folder: string; changed(): void }): OutsideFile {
@@ -208,5 +211,5 @@ export function openOutsideFile({ folder, changed }: { folder: string; changed()
   }
   const stop = watchReplaced(path, SOON_MS, look)
   look()
-  return { rows: () => rows, close() { stop(); clearTimeout(missing) } }
+  return { rows: () => rows, look, close() { stop(); clearTimeout(missing) } }
 }

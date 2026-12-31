@@ -508,6 +508,36 @@ describe('what was typed outside is no person\'s for Harness having it by now', 
     await until(() => expect(said('agent-h')).toEqual(['agent: One wall.', ...theirs]))
   })
 
+  it('of one in an app its marks alone tell on in Harness, also while since when Harness has it isn\'t known', async () => {
+    writeFileSync(path(), typed('mine', FROM + 1))
+    put(outsideRow(1, { path: path(), hasTerminal: false }))
+    start()
+    await until(() => expect(said()).toHaveLength(1))
+    inHarness({ ...HARNESS, path: path() })
+    write(typed('mine too', NOW))
+    // Whoever has it as that is read.
+    await until(() => expect([...said(), ...said('agent-h')]).toEqual(['person: mine', 'person: mine too']))
+  })
+
+  it('of one that Harness has as Listen first starts, its times outside count too', async () => {
+    writeFileSync(path(), typed('nobody\'s', FROM - 1) + typed('mine', FROM + 1) + typed('mine too', NOW))
+    had = [hasIt()]
+    put(inTerminal({ until: iso(UNTIL) }))
+    start()
+    await until(() => expect(said('agent-h')).toEqual(['program: nobody\'s', 'person: mine', 'person: mine too']))
+  })
+
+  it.each<[string, () => void, string]>([
+    ['Harness has it by now', () => { put(inTerminal({ until: iso(UNTIL) })); inHarness(hasIt()) }, 'agent-h'], ['they are back there', () => put(inTerminal({ from: iso(NOW - MINUTE), awaySince: iso(UNTIL) })), X],
+  ])('that they were away is known before those words are read, and %s: each is whose it is', async (_, change, who) => {
+    writeFileSync(path(), typed('mine', FROM + 1))
+    put(inTerminal())
+    start()
+    await until(() => expect(said()).toHaveLength(1))
+    await restart(() => { write(typed('mine too', UNTIL), typed('the script\'s', UNTIL + 1), typed('mine again', NOW)); change() })
+    await until(() => expect(said(who).slice(-3)).toEqual(['person: mine too', 'program: the script\'s', 'person: mine again']))
+  })
+
   it('and what they typed there themselves is theirs', async () => {
     writeFileSync(path(), typed('mine', FROM + 1))
     put(inTerminal())

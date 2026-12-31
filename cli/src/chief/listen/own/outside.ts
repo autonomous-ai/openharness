@@ -10,10 +10,9 @@ import { openOutsideFile, type OutsideRow } from '../../shared/outsideFile.js'
 import { rowIn, type AgentRow } from '../../shared/words.js'
 import type { Log } from '../../types.js'
 import { LEAVE } from '../computer.js'
-import { talkKey, type HarnessAgents } from './harness.js'
-import type { Conversation, Own, Source, Stands } from './own.js'
+import type { HarnessAgents } from './harness.js'
+import type { Conversation, Outsider, Own, Source, Stands } from './own.js'
 import { STATES_PACE, waitFor, WAITS, type States, type StatesNews } from './states.js'
-import type { Typed } from './whose.js'
 
 /** Those whose hooks tell of each turn on every system. Another may be at work and nobody says so: it is read at each growth. */
 const TELLS: ReadonlySet<string> = new Set(['claude', 'codex'])
@@ -29,12 +28,10 @@ export interface Outside {
 /** By its state its engine was seen to have, as far as anybody tells. */
 const howOf = ({ engine, state }: OutsideRow): Stands => (state === 'working' ? 'work' : state === 'stopped' || TELLS.has(engine) ? 'rest' : 'untold')
 const isRead = ({ path, store }: OutsideRow): boolean => path !== undefined || store !== undefined
-/** Null for one in an app: there its engine's marks alone tell. */
-function typedIn(row: OutsideRow): Typed | null {
-  const { from, until, state, since } = row
-  if (!isRead(row)) return { from: '', isShut: true }
-  if (from === undefined && until === undefined) return null
-  return { from: from ?? until!, ...(until !== undefined && { until }), ...(state === 'stopped' && { over: since }) }
+const talkKey = (engine: string, session: string): string => `${engine}\n${session}`
+const outsiderOf = (row: OutsideRow): Outsider => {
+  const { id, engine, conversation, from, until, awaySince, state, since } = row
+  return { agent: id, engine, session: conversation, from, until, awaySince, ...(from !== undefined && state === 'stopped' && { over: since }), ...(!isRead(row) && { isShut: true }) }
 }
 const conversationOf = ({ id, engine, conversation, path, store }: OutsideRow): Conversation => ({ agent: id, engine, session: conversation, ...(path !== undefined && { path }), ...(store !== undefined && { store }) })
 
@@ -44,7 +41,7 @@ interface Followed {
   told?: AgentRow
   /** The last that its conversation asked, with the words. */
   question?: AgentRow['question']
-  /** The leave it asks that is with its words. */
+  /** Since when it asks the leave that is with its words. */
   asked?: string
   /** Its words could not take that: it is given again with its next. */
   isRefused: boolean
@@ -59,22 +56,28 @@ export function openOutside({ folder, harness, log }: { folder: string; harness:
   const sayOnce = (line: string): void => { if (!said.has(line)) { said.add(line); log(line) } }
   const changed = (): void => { for (const tell of [...followers]) tell() }
   const follow = (tell: () => void): (() => void) => { followers.add(tell); return () => { followers.delete(tell) } }
-  const file = openOutsideFile({ folder, changed }), unfollow = harness.follow(changed)
+  const file = openOutsideFile({ folder, changed }), unfollow = harness.follow(() => {
+    // Who has it now may be there already, and is told of a moment later.
+    file.look()
+    changed()
+  })
   /** Those whose conversation Harness doesn't have: the devices' process may not have seen yet that it does. */
   const rows = (): OutsideRow[] => {
-    const all = file.rows() ?? [], held = all.length ? harness.held() : undefined
-    return all.filter(({ engine, conversation }) => !held!.has(talkKey(engine, conversation)))
+    const all = file.rows() ?? [], held = new Set(all.length ? harness.held().map(({ engine, session }) => talkKey(engine, session)) : [])
+    return all.filter(({ engine, conversation }) => !held.has(talkKey(engine, conversation)))
   }
 
   const source: Source = {
     list: async () => [...await harness.list(), ...rows().map(conversationOf)],
     follow,
-    typed(agent) { const row = file.rows()?.find(({ id }) => id === agent); return row && typedIn(row) },
+    outsiders: () => (file.rows() ?? []).map(outsiderOf),
+    held: () => harness.held(),
   }
 
   function states(harnessStates: States, own: Parameters<Outside['states']>[1]): States {
     const all = new Map<string, Followed>(), told = new Set<(news: StatesNews) => void>(), waiting: Array<() => void> = []
-    let isClosed = false, last = new Map<string, AgentRow>()
+    /** The rows of those outside as they were last told, and which of Harness's are not told of for them. */
+    let isClosed = false, last = new Map<string, AgentRow>(), hidden = new Set<string>()
     const tell = (news: StatesNews): void => {
       for (const one of [...told]) try { one(news) } catch (error) { log(`[chief] listen: a state was not taken · ${errorKind(error)}`) }
     }
@@ -96,16 +99,16 @@ export function openOutside({ folder, harness, log }: { folder: string; harness:
       return rowIn({ id, name: name || id.slice(0, 8), engine: engineName(engine), folder, app, state, question: questionOf(one), at: since, conversation }, Infinity)
     }
 
+    const outside = (): AgentRow[] => [...all.values()].flatMap((one) => one.told ?? [])
     /** One that stopped in Harness goes on outside: there it is told of. */
-    const now = (): AgentRow[] => {
-      const outside = [...all.values()].flatMap((one) => one.told ?? []), keyOf = (row: AgentRow): string => talkKey(row.engine, row.conversation ?? ''), there = new Set(outside.map(keyOf))
-      return [...harnessStates.rows().filter((row) => row.state !== 'stopped' || !there.has(keyOf(row))), ...outside]
-    }
-    /** Tells each row that is another than was told, and of each that is there no more. */
+    const isHidden = (row: AgentRow): boolean => row.state === 'stopped' && outside().some(({ engine, conversation }) => engine === row.engine && conversation === row.conversation)
+    /** Tells each row outside that is another than was told, and of each that is there no more; of Harness's what that changes. */
     const show = (): void => {
-      const before = last
-      last = new Map(now().map((row) => [row.id, row]))
-      for (const [id, row] of before) if (!last.has(id)) tell({ row: { ...row, state: 'gone', question: undefined } })
+      const before = last, wasHidden = hidden, its = harnessStates.rows()
+      last = new Map(outside().map((row) => [row.id, row]))
+      hidden = new Set(its.filter(isHidden).map(({ id }) => id))
+      for (const row of [...before.values(), ...its]) if (before.has(row.id) ? !last.has(row.id) : hidden.has(row.id) && !wasHidden.has(row.id)) tell({ row: { ...row, state: 'gone', question: undefined } })
+      for (const row of its) if (wasHidden.has(row.id) && !hidden.has(row.id)) tell({ row })
       for (const [id, row] of last) if (before.get(id) !== row) tell({ row })
     }
     const showOne = (one: Followed): void => {
@@ -134,8 +137,9 @@ export function openOutside({ folder, harness, log }: { folder: string; harness:
     const addLeave = (one: Followed): void => {
       const { id, state, since, question } = one.row
       one.isRefused = false
-      if (isClosed || all.get(id) !== one || state !== 'asking' || question?.kind !== 'leave' || question.id === one.asked || !isRead(one.row)) return
-      if (own.add(id, [{ at: since, from: 'agent', text: LEAVE, about: question.id }])) one.asked = question.id
+      if (isClosed || all.get(id) !== one || state !== 'asking' || question?.kind !== 'leave' || since === one.asked || !isRead(one.row)) return
+      // Known by since when it stands: its id is another after each start of the devices' process.
+      if (own.add(id, [{ at: since, from: 'agent', text: LEAVE, about: since }])) one.asked = since
       else one.isRefused = true
     }
 
@@ -162,16 +166,15 @@ export function openOutside({ folder, harness, log }: { folder: string; harness:
         else showOne(one)
       }),
       harnessStates.follow((news) => {
-        if ('row' in news) { show(); return }
-        last.delete(news.purged)
+        if ('row' in news && isHidden(news.row)) { show(); return }
+        hidden.delete('row' in news ? news.row.id : news.purged)
         tell(news)
       }),
     ]
-    last = new Map(harnessStates.rows().map((row) => [row.id, row]))
     look()
 
     return {
-      rows: now,
+      rows: () => [...harnessStates.rows().filter((row) => !isHidden(row)), ...outside()],
       met: async () => { await Promise.all([harnessStates.met(), new Promise<void>((done) => { waiting.push(done); meet() })]) },
       follow(one) { told.add(one); return () => { told.delete(one) } },
       runs: async (agent) => (all.has(agent) ? null : harnessStates.runs(agent)),
