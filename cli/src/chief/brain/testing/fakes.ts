@@ -157,6 +157,9 @@ export class FakeDevices implements Devices {
   /** The green tiles of LIVE, each time they were sent. */
   readonly green: string[][] = []
   async news(ids: readonly string[]): Promise<void> { this.green.push([...ids]); this.wake() }
+  /** How the keys of LIVE stand, each time it was told. */
+  readonly orders: string[][] = []
+  async keys(ids: readonly string[]): Promise<void> { this.orders.push([...ids]) }
   level: number | undefined = 8
   /** How loud each clip was. */
   readonly loud: Array<number | undefined> = []

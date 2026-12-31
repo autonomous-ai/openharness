@@ -40,8 +40,6 @@ export interface ChiefClient extends Devices {
   /** Hands on each line of the stream until `close`, and opens it again when it ends. While it is not open there is no Pro:
    *  its end is told as the clips on their way, not played, and `{"pro":false}`. */
   openChief(onLine: (line: ChiefLine) => void): { close(): void }
-  /** Live's order: the agents the person wrote to, the last first, KEYS_MAX at most. */
-  keys(ids: readonly string[]): Promise<void>
   past: NonNullable<Reader['past']>
 }
 
@@ -59,8 +57,8 @@ function lineOf(text: string): ChiefLine | null {
   const { pro, quiet, seen, opened, locked, speaking, perhaps, aside, heard, speaks, touch, decision, mode, to, screen, note, nothing, over, sent, said, thinks, from, plugged, shared, taken, talks, out, back } = value
   if (typeof pro === 'boolean' && typeof quiet === 'boolean') return { pro, quiet }
   if (typeof speaking === 'boolean') return { speaking }
-  if (object(perhaps) && typeof perhaps.id === 'string' && typeof perhaps.text === 'string') return { perhaps: { id: perhaps.id, text: perhaps.text, ...(typeof perhaps.silentMs === 'number' && { silentMs: perhaps.silentMs }), ...(perhaps.late === true && { late: true }), ...doubted(perhaps), ...loudness(perhaps), ...(typeof perhaps.to === 'string' && { to: perhaps.to }) } }
-  if (object(aside) && typeof aside.id === 'string' && typeof aside.n === 'number' && typeof aside.text === 'string') return { aside: { id: aside.id, n: aside.n, text: aside.text, ...(typeof aside.to === 'string' && { to: aside.to }), ...(aside.isBefore === true && { isBefore: true }) } }
+  if (object(perhaps) && typeof perhaps.id === 'string' && typeof perhaps.text === 'string') return { perhaps: { id: perhaps.id, text: perhaps.text, ...(typeof perhaps.silentMs === 'number' && { silentMs: perhaps.silentMs }), ...(perhaps.late === true && { late: true }), ...doubted(perhaps), ...loudness(perhaps) } }
+  if (object(aside) && typeof aside.id === 'string' && typeof aside.n === 'number' && typeof aside.text === 'string') return { aside: { id: aside.id, n: aside.n, text: aside.text, ...(aside.isBefore === true && { isBefore: true }) } }
   if (object(heard) && typeof heard.id === 'string' && typeof heard.text === 'string') return { heard: { id: heard.id, text: heard.text, ...(typeof heard.ms === 'number' && { ms: heard.ms }), ...doubted(heard), ...loudness(heard), ...(typeof heard.to === 'string' && { to: heard.to }), ...(heard.text === '' && heard.tooMany === true && { tooMany: true as const }) } }
   if (object(speaks) && typeof speaks.id === 'number' && typeof speaks.voice === 'number' && typeof speaks.began === 'number') return { speaks: { id: speaks.id, voice: speaks.voice, began: speaks.began } }
   if (seen === true) return { seen }

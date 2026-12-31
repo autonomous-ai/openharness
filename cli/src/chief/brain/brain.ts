@@ -207,13 +207,12 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     onLive: () => line?.isBusy() === true,
     heardThere: (agent, message) => line?.hasHeard(agent, message) === true,
   })
-  // LIVE is no part of the talk: they are on the line with an agent themselves. It reads the files for itself, and what it writes is told of as Chief's own is.
+  // LIVE is no part of the talk: they speak with their agents themselves. It reads the files for itself, and what it writes is told of as Chief's own is.
   const lines = new Book(folder)
   lines.wrote = () => book.wrote?.()
   line = openLine({
     book: lines, reader, decisions, devices, access: door.model, voices: VOICES.map(({ id }) => id), log, trace,
-    tongue: () => talk!.tongues().at(-1) ?? 'en', isTalking: () => talk!.talking() !== undefined, watchMic: (told) => watchMic(told, { log }), wrote: () => talk!.shared(),
-    through: (asked, signal) => through(asked, { ...model, ...model.minds?.word }, signal), whose: (asked, signal) => whose(asked, { ...model, ...model.minds?.word }, signal),
+    tongue: () => talk!.tongues().at(-1) ?? 'en', isTalking: () => talk!.talking() !== undefined, wrote: () => talk!.shared(),
   })
   talk.meets()
   let shown: string | undefined, picking: NodeJS.Timeout | undefined
