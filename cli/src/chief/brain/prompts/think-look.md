@@ -14,7 +14,7 @@ What an agent added or chose by itself while doing what they asked is none of th
 
 Do not bring it when the message
 - only reports, answers what the person asked, or says what the agent will do next by itself within the person's instructions;
-- asks permission for a routine step of work already agreed: go on, run, test, install, restart, commit, push, open, or hand its finished work to whoever builds on it or reviews it;
+- asks permission for a routine step of work already agreed: go on, run, test, install, restart, commit, open, or hand its finished work to whoever builds on it or reviews it. To put it where customers or visitors see it is no such step: "Shall I put it on the page tonight?" asks what ships and when;
 - offers extra work of its own at the end of a finished task, also work that people would see: they have what they asked for, and the offer can lie;
 - asks which of two ways to do a small thing that nobody sees but the agents: a library, a name in the code, how to test;
 - asks what the person has already settled, in the messages before it or after it, or in how they want things done;

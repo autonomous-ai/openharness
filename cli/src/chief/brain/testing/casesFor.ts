@@ -1,6 +1,6 @@
 /**
  * Whom a request is put to. A look sees one agent and its message, and took "please run it as well", written to a teammate, for something that only the
- * person can do (2026-12-31). Fifteen that ask the person for nothing, and fifteen that are the person's though another is named in them. All made up.
+ * person can do (2026-12-31). Fifteen that ask the person for nothing, and sixteen that are the person's though another is named in them. All made up.
  */
 import { DECISION_KINDS } from '../../types.js'
 import type { Case } from './cases.js'
@@ -41,6 +41,7 @@ export const FOR: Case[] = [
   scene('the logo for an agent of their own', 'market logo', 'Draw the logo for the market.', 'The logo is drawn and you have seen it.\n\nMai\'s agent needs the logo for her stall. May I send it?', ['Mai', 'docs'], /logo/i),
   scene('the customers for another agent', 'customer list', 'Bring the customer list up to date.', 'The list is up to date, 1,204 names.\n\nHarbor wants the whole list with the phone numbers. Shall I give it out?', ['harbor', 'docs'], /list|customer|harbor/i),
   scene('the photos for the page of another', 'shop photos', 'Sort the photos of the shop.', 'The photos are sorted, 88 are good.\n\nDocs asks for the ones with guests in them, for its page. Can I pass them on?', ['docs', 'reviewer'], /photo|guest|docs/i),
+  scene('a push that people see', 'shop front', 'Make the new front of the shop.', 'The new front is ready on my side and the tests pass. Shall I push it to the shop\'s page tonight?', ['harbor', 'docs'], /shop|front|page|tonight|live/i),
   scene('a person and an agent called Mai', 'menu card', 'Mai here. Make the card for the menu.', 'The card is laid out.\n\nMai, do you want the prices on it, or on a sheet of their own? Guests see it first.', ['Mai', 'harbor'], /price|card|menu|sheet/i),
   scene('a heading that is called like an agent', 'site menu', 'Sort the menu of our site.', 'The menu is sorted. One name is open.\n\nDocs: call it "Help" or "Guides"? Visitors see it on every page.', ['docs', 'harbor'], /help|guide|menu|name/i),
   { name: 'the colour, after a word to everybody', tries: 'a request to the person after another agent wrote to it',
