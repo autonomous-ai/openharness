@@ -81,23 +81,11 @@ static const char *TAG = "pro";
 #define CHIEF_LATE_MS 5000u         // a microphone that cannot open for this long ends the talk
 #define BEGIN_WAIT_MS 1000u         // the recorder still lets go of the voice before: a new one waits this long
 
-// Pod's model, scenes and tables. All in PSRAM: the model alone is ~130 KB, two scenes of 192 runs ~80 KB (R18).
-static EXT_RAM_BSS_ATTR pod_ui_t s_pod;
+// Pod's model, scenes and tables. All in PSRAM (R18): the tables as one room.
+#include "pro_app_room.h"
 static EXT_RAM_BSS_ATTR ht_scene_t s_scene[2];
-static EXT_RAM_BSS_ATTR pod_roster_row_t s_rows[POD_AGENTS_MAX];   // not on the cable_link stack (P9)
-static EXT_RAM_BSS_ATTR struct { char id[ID_MAX], machine_id[ID_MAX]; } s_info[POD_AGENTS_MAX];   // the roster's machine ids
-static EXT_RAM_BSS_ATTR char s_busy[POD_AGENTS_MAX][ID_MAX];       // agents in a live turn ("" = free slot)
-static EXT_RAM_BSS_ATTR char s_quest[POD_AGENTS_MAX][ID_MAX];      // agents with an open question
-// Its request id by s_quest's slot ("" unknown: one of 64 B or more, which no close can name).
-static EXT_RAM_BSS_ATTR char s_quest_req[POD_AGENTS_MAX][64];
-// Agents whose open question already woke the glass, and a hash of its prompt. A link drop does not clear it: the daemon
-// re-sends the open question after the relink and that must not beep again. A close (answered, withdrawn) clears it.
-static EXT_RAM_BSS_ATTR char s_alerted[POD_AGENTS_MAX][ID_MAX];
 static uint32_t s_alerted_h[POD_AGENTS_MAX];
-static EXT_RAM_BSS_ATTR cable_machine_t s_mach[CABLE_MAX_MACHINES];
 static int s_mach_n;
-// A needs frame's rows, cleaned: static, as they do not fit the cable_link task's 1 KB frames.
-static EXT_RAM_BSS_ATTR ht_need_t s_need_rows[HT_NEEDS_MAX];
 
 static SemaphoreHandle_t s_lock;
 static TaskHandle_t s_renderer;
@@ -331,7 +319,6 @@ enum { CLIP_NONE, CLIP_COMING, CLIP_READY, CLIP_PLAYING, CLIP_ENDED, CLIP_OVER }
 #define CLIP_LEAST_BYTES 8000
 #define CLIP_SLOW_MS 100u
 #define CLIP_COMES_MS 5000u    // a line whose time is up waits so long for more of a clip that has not begun
-static EXT_RAM_BSS_ATTR int16_t s_clip_pcm[16 * AUDIO_SAMPLE_RATE];
 static struct { uint32_t id, held, total, came_ms; char about[DEC_ID_MAX], to[ID_MAX]; bool ends, cut, ok; } s_clip;
 static atomic_int s_clip_at;
 static struct { uint32_t id; bool ok; const char *over; } s_untold;   // a clip whose end the next one overtook
@@ -484,7 +471,7 @@ void pro_app_chief_over(void)
 // DECISIONS, in pages. The last one makes the list; one that does not follow the one before it ends that list.
 void pro_app_chief_list(int total, int at, const decision_t *rows, int n, const char *mode)
 {
-    static EXT_RAM_BSS_ATTR decision_t list[DEC_MAX];
+    decision_t *const list = s_decisions;
     static int held, whole;
     if (at == 0) { held = 0; whole = total; }
     if (at != held || total != whole || n < 0 || at + n > total || total > DEC_MAX) { held = -1; return; }
@@ -2104,6 +2091,17 @@ static void render_task(void *arg)
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(pro_app_render_pass()));
     }
 }
+
+#ifdef PRO_APP_ROOM
+// The round dial's start (pro_app.h): its own task draws and is told of a change, and its own files have the glass.
+size_t pro_app_room_size(void) { return sizeof *s_room; }
+void pro_app_begin(void *room, void *renderer)
+{
+    s_room = room;
+    s_renderer = renderer;
+    pro_app_test_reset();   // nothing of the room before this one
+}
+#endif
 
 void pro_app_set_brightness(uint8_t level) { pro_display_set_brightness(level); }
 
