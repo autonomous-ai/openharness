@@ -818,6 +818,20 @@ export const saysUntold = (text: string, names: string[]): boolean => {
   const said = '(?:said|say|told|tell|mentioned|mention|written|given)', noi = '(?:nói|báo|viết|kể|cho biết|ghi|nhắc)'
   return new RegExp(`^(?:(?:but|so|and|well|mà|thì|à) )*(?:(?:nobody|no one|none of them) (?:has |have )?(?:yet )?${said}|(?:${who}) (?:(?:has|have) (?:not|never)|hasn t|haven t|did not|didn t|does not|doesn t)(?: (?:yet|really|actually))? ${said}|(?:(?:${ai}) (?:vẫn |cũng )?)?chưa (?:có )?(?:ai |thấy ai )?${noi})(?= |$)(?! (?:anything|a word|much|more|gì)(?:$| (?:yet|new|more|else|since|to you|today|cả|thêm|mới|hết|nữa)))`, 'u').test(plain(text))
 }
+/** What is so already of an agent: what it has, had or did. "Moves", "goes ahead" and "drops" may be from now on, because of them. */
+const STATE = /^(?:(?:already|still|also|just|only) )*(?:has|had|uses|shows|reads|lists|wrote|made|put|built|\p{L}{2,}ed) \S/u
+/** Word from here to an agent, or what it does because of it. */
+const CONVEYS = /(?:^| )(?:i|me|my|we|us|you|your|told|asked|informed|notified|pinged|reminded|briefed|contacted|confirmed|received|agreed|updated|heard|knows?|aware|messages?|words?|notes?|noted|orders?|answers?|requests?|instructions?|corrections?|updates?|changes?|go ahead|green light|all clear|okay|passed|sent|been|given|everything|on (?:its|the) way|(?:has|had) (?:it|that|them|this)|picked|start(?:s|ed)?|stop(?:s|ped)?|wait(?:s|ed)?|rest(?:s|ed)?|paused?|will|ll|gonna|going|from (?:now|here|today)|right away)(?= |$)|(?: now| today| next| then)$/u
+/** They ask what Chief did or whether word reached somebody, or would have it done: "Can Kite move it?" is an order. */
+const OF_SENDING = /(?:^| )(?:you|your|i|my|told|tell|asked|sent|send|messages?|words?|orders?|answer|hear|heard|knows?|chief|up to date|able)(?= |$)|^(?:(?:so|and|but|well|okay|ok|hey|then) )*(?:can|could|will|would|should|may|might|shall)(?= )/u
+/** "Docs already has the new time.", to "Did Docs get the new time?": how [who], whom they ask about, stands. Nothing in it is of word that went there. In English alone, and only what is plain:
+ *  anything else is read (claims.ts). */
+export const tellsItsState = (heard: string, text: string, who: string): boolean => {
+  const said = ` ${plain(heard)} `, name = plain(who), one = plain(text)
+  if (!name || !isQuestion(heard) || !said.includes(` ${name} `) || OF_SENDING.test(said.replaceAll(` ${name} `, ' ').trim())) return false
+  const at = one.startsWith(`${name} `) ? one.slice(name.length + 1) : ''
+  return STATE.test(at) && content(at).length > 0 && !CONVEYS.test(at)
+}
 const UNTOLD_EN = /(?:said|say|told|tell|mentioned|mention)(?: (?:yet|you|us|me|anyone))? ((?:what|which|who|whose|when|where|why|how|whether|if) [^,;:–—.!]+)/iu, UNTOLD_VI = /(?:nói|báo|kể|cho biết) (?!(?:gì|rõ|ra)(?= |[.,;]|$))([^,;:–—.!]+)/iu
 /** What it is that nobody has told: "what it is called", of "Nobody has said what it is called, Shop would know." */
 export const untoldWhat = (text: string, tongue: Tongue): string => (tongue === 'vi' ? UNTOLD_VI : UNTOLD_EN).exec(text)?.[1]?.replace(/ yet$/iu, '').trim() ?? ''

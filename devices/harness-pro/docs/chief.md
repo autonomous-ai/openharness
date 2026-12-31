@@ -404,8 +404,9 @@ agent to agent to see what waits, is what it is there for (owner, 2026-12-29). `
   A bare yes, an okay or silence sends nothing. A promise or a clock passing is no proof of the act.
 - If a deadline passed while Chief was off or the computer slept, Chief reads what came after it. Only a question the
   agent still needs answered can begin a talk. Chief checks again before asking and says how long it has waited where
-  that is known. If the agent says it chose A, Chief says so once. If the outcome is unclear, Chief says that once.
-  Both come with other news on return or when asked. Chief never repeats the expired promise as though the time were ahead.
+  that is known. If the agent says it chose A, Chief says so once,
+  with other news on return or when asked. If nobody has said what came of it, the question is still open, and is put to them as it was asked: no sentence of a deadline stands in its place, nor in the
+  place of what the model answers. Chief never repeats the expired promise as though the time were ahead.
 - It begins with who asks and about what, and then asks for the moment: "Garden has a question about the cover colour. Got a minute?" Of several it says how many, and the first of them: "Two things need your attention.
   First, Garden asks about the cover colour." A yes to that has it read, though it ends in no question, and no word to it is nobody answering, as to any other. What has no topic in the language they speak is "a question" alone.
 - Again, for as long as an ordinary question waits: one they took up and left open an hour after it was last put to them, then two, four and so on up to a day; one that was only announced, and got
