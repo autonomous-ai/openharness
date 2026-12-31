@@ -50,6 +50,7 @@ import { untraced } from './steps.js'
 import { openVoice } from './voice.js'
 import { wantsTime } from './time.js'
 import { calledOf, nearer, openRoom, SURELY, type Overheard } from './toWhom.js'
+import { setsLoudness } from './volume.js'
 import { loudness } from './volume.js'
 import { speaksOfIt } from './could.js'
 import { mostly, readingSaid, type Reading } from './reads.js'
@@ -132,6 +133,8 @@ const STOPS = /^(?:(?:oh|please|actually|sorry|wait|ok|okay|ê|à|ơ|thật ra|x
 const CALLS = /^(?:hey|hi|hello|ok|okay|and|ê|này|nè|alo) /
 /** So many words that were asked about as a name are kept for a talk. */
 const MOST_MAYBE = 20
+/** Another Chief beside this one has answered what this one said by then. */
+const BESIDE_MS = 30_000
 /** What another Chief says beside this one, word for word: in an office with more Pros than one it is the room's, whatever was asked. */
 const ANOTHER_CHIEF = { acting: false, maybe: false, isOurs: false, isSure: false, forRoom: 'another Chief beside this one', isCall: true, isChiefs: true } as const
 /** As the recognizer wrote it: "Nothing needs you right now." has the words of a question, and is none. */
@@ -591,6 +594,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const isOthers = (odds: number | undefined): Answering['isOthers'] => (!isMany ? undefined : voice <= FAR || (odds ?? 0) < 0 ? 'other' : odds === undefined || odds < SURELY || voice <= FARTHER ? 'unsure' : undefined)
     // Without the judge its loudness alone tells.
     turn.isOthers = isOthers(SURELY)
+    const last = talk.past.at(-1), justSaid = last && talk.now() - Date.parse(last.t) < BESIDE_MS ? last.said : ''
+    if (!turn.isChiefs && setsLoudness(turn.heard, justSaid)) { turn.forRoom = turn.isDoubt = undefined; return true }
     // "Chief?" is all of it: nothing was taken off.
     const isForIt = callsChief(turn.heard, turn.whole) || /^(?:\S+ )?chief$/.test(plain(turn.heard)), isNamed = turn.isNamed === true || isForIt
     const isAsked = hasAsked(turn.before, turn.stands), isAfterSent = (saidHere().at(-1)?.sent?.length ?? 0) > 0, isToSent = isAfterSent && STOPS.test(plain(turn.heard))
