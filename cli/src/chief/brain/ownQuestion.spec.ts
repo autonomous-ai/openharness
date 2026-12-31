@@ -59,9 +59,9 @@ describe('what they ask of a question that waits', () => {
     expect(decisions.get(d.id)?.how).toBeUndefined()
   })
   // What is right, nicer or worth it is theirs to weigh: its agent has no answer to that, and Chief talks on with them (2026-12-31).
-  it.each(['Would whole numbers even look right?', 'Is that really the better way?', 'Does it feel too busy?', 'Is it worth the wait?', 'Which one is nicer?', 'Would you do it?', 'Is that a good idea?', 'Như vậy nhìn có ổn không?', 'Cái nào đẹp hơn?', 'Có đáng không?', 'Làm vậy có kỳ không?'])('one of taste goes to nobody, and nobody offers it: "%s"', async (heard) => {
+  it.each(['Would whole numbers even look right?', 'Is that really the better way?', 'Does it feel too busy?', 'Is it worth the wait?', 'Which one is nicer?', 'Would you do it?', 'Is that a good idea?', 'Như vậy nhìn có ổn không?', 'Cái nào đẹp hơn?', 'Có đáng không?', 'Làm vậy có kỳ không?'].flatMap((one) => ['<offer to="Falcon">…</offer>', ' Should I ask Falcon?'].map((mark) => [one, mark] as const)))('one of taste goes to nobody, and nobody offers it: "%s" "%s"', async (heard, mark) => {
     const d = await put(TEST, ['Yes', 'No'])
-    says = `It would be quieter, I think.<offer to="Falcon">${heard}</offer>`
+    says = `It would be quieter, I think.${mark.replace('…', heard)}`
     const said = await say(heard)
     expect([said, sent()]).toEqual([expect.not.stringMatching(/asking|Để hỏi|Should I ask|Hỏi Falcon/), []])
     expect(said).toContain('quieter')
