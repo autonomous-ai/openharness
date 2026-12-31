@@ -59,7 +59,7 @@ const ROWS: Row[] = [
   ["NOT: Okay, tell Ribbon to stop for now.", [{ heard: "Okay, tell Ribbon to stop for now.", say: "All right.", tell: ["Lamp", "Stop for now."] }], ["!Lamp"]],
   ["GO: Let's have Ribbon do the pictures.", [{ heard: "Let's have Ribbon do the pictures.", say: "All right.", tell: ["Ribbon", "Do the pictures."] }], ["Ribbon"]],
   ["NOT: Let's have Ribbon do the pictures.", [{ heard: "Let's have Ribbon do the pictures.", say: "All right.", tell: ["Lamp", "Do the pictures."] }], ["!Lamp"]],
-  ["ASKED FIRST: Ribbon can go ahead.", [{ heard: "Ribbon can go ahead.", say: "All right.", tell: ["Ribbon", "Go ahead."] }], []],
+  ["GO: Ribbon can go ahead.", [{ heard: "Ribbon can go ahead.", say: "All right.", tell: ["Ribbon", "Go ahead."] }], ["Ribbon"]],
   ["NOT: Ribbon can go ahead.", [{ heard: "Ribbon can go ahead.", say: "All right.", tell: ["Lamp", "Go ahead."] }], ["!Lamp"]],
   ["GO: Tell Ribbon no, use the old font.", [{ heard: "Tell Ribbon no, use the old font.", say: "All right.", tell: ["Ribbon", "No, use the old font."] }], ["Ribbon"]],
   ["NOT: Tell Ribbon no, use the old font.", [{ heard: "Tell Ribbon no, use the old font.", say: "All right.", tell: ["Lamp", "No, use the old font."] }], ["!Lamp"]],
