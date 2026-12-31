@@ -62,6 +62,29 @@ describe('what they point at is what Chief said last, beside an old choice and o
     expect(asks.at(-1)).toMatch(/With this they mean "White orchid close-up", of d3-/)
     expect([devices.sends, decisions.get(card.id)?.how]).toEqual([[], undefined])
   })
+  // Chief had just said itself which it would take, and asked back which of the two they meant (2026-12-31).
+  it.each([
+    ["I'd say white orchid close-up.", 'Why that one?', 'White orchid close-up'], ["I'd go with the orchid.", 'Why that one?', 'White orchid close-up'], ['I would pick the wide garden view.', 'Why this one?', 'Wide garden view'],
+    ['I recommend the wide garden view.', 'So why that one?', 'Wide garden view'], ['My pick is the wide garden view.', 'Why that one?', 'Wide garden view'],
+    ["I'd say white orchid close-up.", 'And the other one?', 'Wide garden view'], ["I'd say white orchid close-up.", 'What about the other one?', 'Wide garden view'],
+  ])('the one is the one it has just put forward: "%s" "%s"', async (pick, words, is) => {
+    await scene()
+    await say('What does garden need from me?', `${CARD} ${pick}`)
+    expect(await say(words, '[calm] It is easy to see from far.')).toBe('It is easy to see from far.')
+    expect(asks.at(-1)).toMatch(new RegExp(`With this they mean "${is}", of d3-`))
+    expect(devices.sends).toEqual([])
+  })
+  it.each([['Chief chọn ảnh cận hoa lan.', 'Sao lại cái đó?', 'Ảnh cận hoa lan'], ['Nên dùng ảnh toàn khu vườn.', 'Sao cái đó?', 'Ảnh toàn khu vườn']])('and in Vietnamese: "%s" "%s"', async (pick, words, is) => {
+    await scene('vi')
+    await say('Garden cần gì ở mình?', `[calm] Garden cần chọn ảnh cho bưu thiếp: ảnh cận hoa lan hay ảnh toàn khu vườn. ${pick}`)
+    await say(words, '[calm] Nhìn từ xa vẫn rõ.')
+    expect(asks.at(-1)).toMatch(new RegExp(`With this they mean "${is}", of d3-`))
+  })
+  it.each(["I'd not pick the wide garden view.", 'Garden would say the white orchid close-up.', "I'd say either works."])('but what puts neither forward leaves it open: "%s"', async (one) => {
+    await scene()
+    await say('What does garden need from me?', `${CARD} ${one}`)
+    expect(await say('Why that one?')).toMatch(/^Do you mean the white orchid close-up, or the wide garden view\?$/)
+  })
   it('of the one it has just spoken of the other is known, and nothing is asked', async () => {
     await scene()
     await say('What does garden need from me?', CARD)

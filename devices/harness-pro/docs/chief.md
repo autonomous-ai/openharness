@@ -145,6 +145,7 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    that were just named it asks which is meant, by their names, and what they name then is only what they meant: they hear of it, and nothing is chosen. "Why?" behind an order that
    went is why that went, and no reason is said twice.
    Behind an answer that compares the two, the other one is the other of that at which they pointed last.
+   Where Chief has just said itself which it would take ("I'd say the close-up"), that one is the one.
    To a question that has not said what there is to choose ("Which tea should it have?") they hear of each option. Only behind one question after
    another is the other one the next of those.
 14. What only leads up to a sentence or ends it ("um, okay so, …", "…, please", `brain/lead.ts`) is taken off once, before anything
