@@ -297,6 +297,17 @@ describe('who only tells something', () => {
     talk.line({ heard: { id: 'v1', text: 'The menu is too long.' } })
     expect(await devices.says()).toMatchObject({ text: 'It is live.' })
   })
+  // "How would that look?" and a tap at once gave "How would that look… what?" (2026-12-31).
+  it.each([['with no talk on', [{ touch: 'shut' }]], ['in one, with the microphone told of behind it', [{ touch: 'talk' }, { touch: 'shut' }, { speaking: true }]]] as const)('and whoever taps to send has said all of it, however their words read until then: %s', async (_, lines) => {
+    if (lines.length > 1) talk.line(lines[0]!)
+    later = 2_000
+    talk.line({ perhaps: { id: 'v1', text: 'How would that look?', silentMs: 500 } })
+    asked.at(-1)!.is(0.1, 0.05)
+    await settle()
+    for (const line of lines.slice(-2).filter((one) => !('touch' in one && one.touch === 'talk'))) talk.line(line)
+    talk.line({ heard: { id: 'v1', text: 'How would that look?' } })
+    expect(await devices.says()).toMatchObject({ text: 'It is live.' })
+  })
   it('and says after three and a half seconds what they want is heard as one, with nothing said in between', async () => {
     await tells()
     await at(3_000)
