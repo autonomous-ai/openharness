@@ -375,7 +375,8 @@ describe('and at once', () => {
     waits('Phone prices')
     await pass(2 * 60_000)
     expect(texts()).toEqual([HELLO])
-    await pass(60_000)
+    // It looks once in three seconds whether all is read.
+    await pass(63_000)
     expect(texts()).toEqual([HELLO, 'One thing needs you so far.'])
   })
   it('not before that talk is over: never both halves in one breath', async () => {

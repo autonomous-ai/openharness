@@ -457,6 +457,32 @@ describe('though this Mac slept in between', () => {
   })
 })
 
+// Told only when it was asked: what waits where Chief can't answer it counted as news, which wait ten minutes behind the last talk Chief began (2026-12-31).
+describe('an agent that waits for them at its own screen is told of by itself', () => {
+  const over = (): void => { const clip = devices.clips.at(-1); if (clip) brain.line({ said: { id: clip.id, ok: true } }); brain.line({ over: 'silence' }) }
+  const asking = (id: string) => ({ state: 'asking' as const, question: { id, text: 'It waits for leave to run a command.', options: [], isLeave: true as const } })
+  it.each([['in another app', 'iTerm', /Docs in iTerm needs you/], ['in Harness', undefined, /Docs/]] as const)('%s, also where Chief had just begun a talk of something else', async (_, app, its) => {
+    brain.line({ pro: true, quiet: false }); brain.line({ locked: false }); brain.line({ screen: 'light' })
+    const docs = reader.add('Docs', app && { app }), of = (from: number): string[] => devices.clips.slice(from).map(({ text }) => text)
+    await pass(5 * 60_000); over(); await pass(11 * 60_000); over()
+    const before = devices.clips.length
+    reader.write(site, 'agent', 'I lay the tables now.', asking('p1'))
+    for (let i = 0; i < 18 && devices.clips.length === before; i++) await pass(10_000)
+    expect(of(before).join(' ')).toMatch(/Site|One thing needs you/)
+    over()
+    // They answer that one, and the next waits.
+    reader.change(site, { state: 'working', question: undefined })
+    const then = devices.clips.length
+    reader.write(docs, 'agent', 'I bind the guide now.', asking('p2'))
+    await pass(4 * 60_000)
+    expect(of(then).join(' ')).toMatch(its)
+    over()
+    const told = devices.clips.length
+    await pass(3 * 60 * 60_000)
+    expect(of(told).join(' ')).not.toMatch(/Docs/)
+  })
+})
+
 describe('LIVE, where they talk with an agent themselves', () => {
   it('the line has it, in a voice of its own, and Chief begins nothing meanwhile', async () => {
     brain.line({ pro: true, quiet: false }); brain.line({ locked: false }); brain.line({ screen: 'live' })

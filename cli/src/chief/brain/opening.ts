@@ -271,8 +271,10 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
     })) return { why: 'they tapped the last talk shut', until: shutUntil }
     // Nobody took up the last one, and it waits still: they are at something else, and are not asked anew with each that comes. Every 90 s
     // for half an hour it had been twenty times "Got a minute?".
-    const isLetBe = waits().some(({ id }) => { const was = raised(id); return !isNews(id) && was?.isMissed === true && was.at >= before.at })
-    if (at < before.at + APART_MS && !isPressing && !ids.some((id) => !isNews(id) && !raised(id) && !isLetBe)) return { why: 'Chief began a talk less than ten minutes ago', until: before.at + APART_MS }
+    // One that waits at its own screen waits as any other: that it is told once, as news are, makes it none (2026-12-31).
+    const isWaiting = (id: string): boolean => !isNews(id) || isLeave(id)
+    const isLetBe = waits().some(({ id }) => { const was = raised(id); return isWaiting(id) && was?.isMissed === true && was.at >= before.at })
+    if (at < before.at + APART_MS && !isPressing && !ids.some((id) => isWaiting(id) && !raised(id) && !isLetBe)) return { why: 'Chief began a talk less than ten minutes ago', until: before.at + APART_MS }
     return undefined
   }
   /** Since when each of these waits, or was last brought, and how often for nothing. As they come back all of it waits since then. */
@@ -366,7 +368,8 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
     const no = hold(ids, at)
     if (no) {
       for (const id of ids) held(id, no.why)
-      return wait((no.until ?? Infinity) - at)
+      // What comes due before that may pass what holds these.
+      return no.until === undefined ? wait(Infinity) : waitFor({ at: no.until, why: no.why }, at)
     }
     // That another app frees the microphone is a moment, and only a look tells.
     const next = wasMicHeld ? undefined : notYet(ids, at)
