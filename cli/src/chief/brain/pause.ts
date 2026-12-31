@@ -9,9 +9,8 @@ import { type HeardThere, isTheirAside } from './line/whose.js'
 import { withoutMachines } from './room.js'
 import type { Overheard } from './toWhom.js'
 
-/** What they have said until then, and what was before it in the talk. [silentMs]: for so long nobody has said more. [isOnLine]: they say it to one of their agents, on its line of
- *  LIVE, and not to Chief. */
-export interface Paused { said: string; silentMs: number; talk: Pick<Overheard, 'past' | 'before'>; isOnLine?: true }
+/** What they have said until then, and what was before it in the talk. [silentMs]: for so long nobody has said more. */
+export interface Paused { said: string; silentMs: number; talk: Pick<Overheard, 'past' | 'before'> }
 
 /** How likely it is that they are through, and that they only tell something, with more to come. The rest is that they stopped in the middle. */
 export interface Chances { through: number; telling: number }

@@ -1,5 +1,5 @@
 /**
- * What an agent says on its line of LIVE (devices/harness-pro/docs/live-talk.md): a message of its in one to three short sentences for the ear. A short and plain
+ * What an agent says as they press its green key on LIVE (devices/harness-pro/docs/live-talk.md): a message of its in one to three short sentences for the ear. A short and plain
  * one is said as it stands. Of any other the talk's model writes a version, as the message comes, so that a press is answered at once.
  */
 import type { ChiefAgent, Over } from '../../types.js'
@@ -59,12 +59,10 @@ export async function saysOf({ text, asked, failure, tongue, isSoon }: { text: s
 }
 
 /** What it says of itself, by code. */
-export const OWN: Record<'working' | 'waits' | 'offline' | 'resting' | 'outside' | 'permission' | 'keyboard' | 'screen' | 'failed' | 'prompt' | 'full' | 'unknown' | 'nothing' | Over, Record<Tongue, string>> = {
-  working: { en: "I'm still at it.", vi: 'Vẫn đang làm.' },
+export const OWN: Record<'waits' | 'offline' | 'unheard' | 'permission' | 'keyboard' | 'screen' | 'failed' | 'prompt' | 'full' | 'unknown' | Over, Record<Tongue, string>> = {
   waits: { en: 'That waits until my prompt is free.', vi: 'Lời đó chờ ô nhập trống rồi mới vào.' },
   offline: { en: "That did not reach me. I'm offline.", vi: 'Lời đó chưa tới. Đang tắt rồi.' },
-  resting: { en: "I'm offline right now.", vi: 'Đang tắt rồi.' },
-  outside: { en: "I'm in another app, and I answer there.", vi: 'Đang ở app khác, trả lời ở bên đó nhé.' },
+  unheard: { en: "I didn't get that. Say it once more?", vi: 'Chưa nghe ra. Nói lại giúp nhé?' },
   permission: { en: 'I need your permission first. That waits at the computer.', vi: 'Cần cho phép trước đã, ngay trên máy.' },
   keyboard: { en: 'What I ask on my screen is answered at the computer.', vi: 'Câu hỏi trên màn hình thì trả lời ngay trên máy nhé.' },
   failed: { en: 'I stopped on a failure.', vi: 'Bị lỗi nên dừng lại rồi.' },
@@ -72,7 +70,6 @@ export const OWN: Record<'working' | 'waits' | 'offline' | 'resting' | 'outside'
   prompt: { en: 'That did not reach me. Words already wait in my prompt.', vi: 'Lời đó chưa tới. Ô nhập đang có chữ sẵn.' },
   full: { en: 'That did not reach me. Say it once more?', vi: 'Lời đó chưa tới. Nói lại giúp nhé?' },
   unknown: { en: 'I cannot tell whether that reached me. Ask me in a moment.', vi: 'Không rõ lời đó tới chưa. Lát nữa hỏi lại giúp nhé.' },
-  nothing: { en: "I'm here. Nothing new.", vi: 'Vẫn ở đây. Chưa có gì mới.' },
   changed: { en: 'That did not reach me. I ask something else now.', vi: 'Lời đó chưa tới. Đang hỏi chuyện khác rồi.' },
   closed: { en: 'That did not reach me. I wait for that answer no more.', vi: 'Lời đó chưa tới. Câu đó không còn chờ trả lời nữa.' },
   answered: { en: 'I have an answer to that already.', vi: 'Câu đó có trả lời rồi.' },

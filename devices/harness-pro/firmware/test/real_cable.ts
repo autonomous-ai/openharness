@@ -503,7 +503,7 @@ export class World {
   get computer(): { talks: boolean; thinks: boolean; clip?: { own?: { isAside?: true } } } | undefined { return (this.session as unknown as { chief?: World['computer'] } | undefined)?.chief }
   /** Both ends hold the same talk, the same microphone and the same light. A thing may take a moment to cross; more than its limit is a fault. */
   private agree(): void {
-    const { computer } = this, { talk, mic, light, dark, note } = this.screen
+    const { computer } = this, { talk, mic, light, dark, note, line } = this.screen
     const isOpen = !!(this.session as unknown as { voice?: object | null } | undefined)?.voice
     const holds = (what: string, is: boolean, most: number): void => {
       if (!is || !this.isUp || !this.isThere || !this.isPlugged || !computer || dark || this.isLocked) { this.since.delete(what); return }
@@ -513,12 +513,12 @@ export class World {
       // What was damaged may have been the one word of it: then the longer limits of both ends hold.
       if (ms > (this.t - this.hurtAt < 100_000 ? 95_000 : most)) throw new Broken(`${what} for ${ms} ms, since ${(from / 1000).toFixed(2)}`)
     }
-    // The one sentence that a touch gets while he is out is no talk to the computer.
-    holds('a talk on the Pro alone', talk && !note && !computer?.talks && !computer?.clip?.own?.isAside, 2_000)
+    // The one sentence that a touch gets while he is out is no talk to the computer, and neither is a note or its clip (`line`).
+    holds('a talk on the Pro alone', talk && !note && !line && !computer?.talks && !computer?.clip?.own?.isAside, 2_000)
     holds('a talk on the computer alone', !talk && computer?.talks === true, 2_000)
     holds('a microphone open on the Pro alone', mic && !isOpen, 1_500)
     holds('a microphone open on the computer alone', !mic && isOpen, 1_500)
     holds('a light that thinks of nothing', light === 'thinks' && !computer?.thinks && !computer?.clip && !isOpen && !this.busy, 4_000)
-    holds('a clip that the Pro knows nothing of', computer?.clip !== undefined && !talk, 6_000)
+    holds('a clip that the Pro knows nothing of', computer?.clip !== undefined && !talk && !line, 6_000)
   }
 }
