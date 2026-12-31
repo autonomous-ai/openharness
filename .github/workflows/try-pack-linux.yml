@@ -1,0 +1,26 @@
+name: A package on Linux
+# A try of one branch; it never goes to main.
+on:
+  push:
+    branches: ['try/pack-linux']
+permissions:
+  contents: read
+jobs:
+  pack:
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['node:24', 'node:24-alpine']
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.22.3
+          cache: npm
+          cache-dependency-path: cli/package-lock.json
+      - run: cd cli && npm ci --no-audit --no-fund
+      - run: bash .github/try/pack.sh "${{ matrix.image }}"
