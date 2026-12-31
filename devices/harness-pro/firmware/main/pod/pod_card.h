@@ -18,6 +18,7 @@ typedef enum {
     POD_A_MODE,         // what Chief does with the decisions: on from the hit's arg, a dec_mode_t
     POD_A_FOLLOW,       // the hit's id: an agent's tile
     POD_A_PICK_APP,     // the line over Live: the hit's id the app, "" for everyone
+    POD_A_APPS,         // the round dial, the app in the middle of Live: the others to pick from
     // The Max's card (pod_card_act).
     POD_A_TALK,         // its Reply, sent
     POD_A_NEED_ASIDE,   // its cross: sets the page aside
@@ -28,7 +29,7 @@ typedef enum {
     POD_A_NEED_SEND,    // the menu row's Send: needs.pick of the choice picked
 } pod_action_t;
 
-typedef enum { POD_FX_NONE, POD_FX_VOICE_BEGIN, POD_FX_VOICE_NEXT, POD_FX_VOICE_END, POD_FX_VOICE_ABORT, POD_FX_AGENT_OPEN,
+typedef enum { POD_FX_NONE, POD_FX_VOICE_BEGIN, POD_FX_VOICE_END, POD_FX_VOICE_ABORT, POD_FX_AGENT_OPEN,
                POD_FX_CHIEF,     // chief.control: row holds the op, agent the decision or by what a talk is over
                POD_FX_LINE,      // the same of a line of Live: agent holds whom it is with
                POD_FX_APP_PICK,  // app.pick: agent holds the app id

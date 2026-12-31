@@ -11,9 +11,17 @@
 #include "pod/pod_pet.h"
 #include "pro_canvas.h"
 
-static EXT_RAM_BSS_ATTR live_art_t s_art;
 enum { TILE = LIVE_TILE_W * LIVE_TILE_H, DIMMED = POD_KEY_LAMPS - 1 };
+#ifdef POD_KEY_ROUND   // a dial whose computer has no Chief pays nothing for it
+static struct unpacked { live_art_t art; uint16_t lamp[DIMMED * TILE]; } *s_unpacked;
+#define s_art (s_unpacked->art)
+#define s_lamp (s_unpacked->lamp)
+static void *key_take(size_t bytes);   // round_key.h
+#else
+static EXT_RAM_BSS_ATTR live_art_t s_art;
+static EXT_RAM_BSS_ATTR uint16_t s_black[TILE];   // a black key at rest, as it stands in the plate: for one that is on its way to another place
 static EXT_RAM_BSS_ATTR uint16_t s_lamp[DIMMED * TILE];   // a green key at rest, a tile for each step of its lamp but the last, which is s_art.lit
+#endif
 static atomic_bool s_ready;
 
 // ---- light --------------------------------------------------------------------------------------------------
@@ -36,6 +44,9 @@ static inline uint32_t part(uint32_t v, unsigned of255) { return v * of255 * 257
 
 void pod_key_unpack(void)
 {
+#ifdef POD_KEY_ROUND
+    if (!s_unpacked && !(s_unpacked = key_take(sizeof *s_unpacked))) return;
+#endif
     if (!pod_inflate((uint8_t *)&s_art, sizeof s_art, live_art, sizeof live_art)) return;   // it is ours, and a test unpacks it
     for (int n = 0; n < DIMMED; n++) {
         const int32_t lamp = 5243 + 27525 * n / DIMMED;   // of 32768. Its least is .16: at any moment one glance finds the green ones
@@ -47,6 +58,10 @@ void pod_key_unpack(void)
 #undef MIXED
         }
     }
+#ifndef POD_KEY_ROUND
+    enum { FIRST_X = 12 + (POD_KEY_W - LIVE_TILE_W) / 2, FIRST_Y = 78 + (POD_KEY_W - LIVE_TILE_W) / 2 };   // of the first key in the plate
+    for (int y = 0; y < LIVE_TILE_H; y++) memcpy(&s_black[y * LIVE_TILE_W], &s_art.plate[(size_t)(FIRST_Y + y) * HT_WIDTH + FIRST_X], LIVE_TILE_W * sizeof s_black[0]);
+#endif
     atomic_store(&s_ready, true);
 }
 
@@ -54,24 +69,66 @@ bool pod_key_ready(void) { return atomic_load(&s_ready); }
 
 void pod_key_nothing(ht_scene_t *s) { pod_own(s, 0, 0, 0, 0, NULL); }
 
+#ifdef POD_KEY_ROUND
+#include "pod/round_key.h"
+#else
 static void picture(ht_scene_t *s, int x, int y, int w, int h, const uint16_t *px, unsigned much)
 {
     if (much) ht_pro_image_faded(s, x, y, &(ht_pro_bitmap_t){.pixels = px, .width = (uint16_t)w, .height = (uint16_t)h}, much);
     else pod_key_nothing(s);
 }
 
+static inline uint16_t between(uint16_t over, uint16_t under, unsigned much)   // much, of 255, of the one
+{
+    const uint32_t a = (over | (uint32_t)over << 16) & 0x07E0F81F, b = (under | (uint32_t)under << 16) & 0x07E0F81F, k = (much + 4) >> 3, m = (b + ((a - b) * k >> 5)) & 0x07E0F81F;
+    return (uint16_t)(m | m >> 16);
+}
+// A key that is on its way to another place: its own shape, without the corners of the plate that a tile has around it.
+static void moving_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
+{
+    enum { ROUND = 48, RIM = 2 };
+    const unsigned much = r->radius ? r->radius : 255;
+    for (int y = clip.y > r->y ? clip.y : r->y; y < clip.y + clip.h && y < r->y + r->pro_height; y++) {
+        const int down = y - r->y, up = LIVE_TILE_H - 1 - down, from = (down < up ? down : up) - RIM;
+        if (from < 0) continue;
+        int in = RIM;
+        if (from < ROUND) while (in < RIM + ROUND && (ROUND - from) * (ROUND - from) + (RIM + ROUND - in) * (RIM + ROUND - in) > ROUND * ROUND) in++;
+        const int x0 = clip.x > r->x + in ? clip.x : r->x + in, x1 = clip.x + clip.w < r->x + LIVE_TILE_W - in ? clip.x + clip.w : r->x + LIVE_TILE_W - in;
+        if (x0 >= x1) continue;
+        uint16_t *d = out + (y - clip.y) * clip.w - clip.x;
+        const uint16_t *px = r->bitmap.pixels + down * LIVE_TILE_W - r->x;
+        if (much == 255) memcpy(d + x0, px + x0, (size_t)(x1 - x0) * sizeof *d);
+        else for (int x = x0; x < x1; x++) d[x] = between(px[x], d[x], much);
+    }
+}
+static const pod_own_t MOVING = {moving_raster};
+static void moving(ht_scene_t *s, int x, int y, const uint16_t *px, unsigned much)
+{
+    ht_run_t *r = much ? pod_own(s, x, y, LIVE_TILE_W, LIVE_TILE_H, &MOVING) : NULL;
+    if (!much) pod_key_nothing(s);
+    if (!r) return;
+    r->bitmap.pixels = px;
+    r->radius = (uint8_t)(much < 255 ? much : 0);
+}
+
 void pod_key_plate(ht_scene_t *s, int y, int h, int from) { picture(s, 0, y, HT_WIDTH, h, s_art.plate + (size_t)from * HT_WIDTH, h > 0 ? 255 : 0); }
 
-int pod_key(ht_scene_t *s, int x, int y, pod_key_depth_t depth, unsigned green, unsigned lamp)
+int pod_key(ht_scene_t *s, int x, int y, pod_key_depth_t depth, unsigned green, unsigned lamp, bool moves)
 {
     enum { RIM = (POD_KEY_W - LIVE_TILE_W) / 2 };
     static const uint8_t DOWN[] = {[POD_KEY_UP] = 0, [POD_KEY_HALF] = 5, [POD_KEY_DOWN] = 11};
-    const uint16_t *black = depth == POD_KEY_DOWN ? s_art.down : s_art.half;
+    const uint16_t *black = depth == POD_KEY_DOWN ? s_art.down : depth == POD_KEY_HALF ? s_art.half : s_black;
     const uint16_t *lit = depth == POD_KEY_DOWN ? s_art.lit_down : depth == POD_KEY_HALF ? s_art.lit_half : lamp < DIMMED ? s_lamp + lamp * TILE : s_art.lit;   // under a finger its lamp is full
+    if (moves) {
+        moving(s, x + RIM, y + RIM, black, green < 255 ? 255 : 0);
+        moving(s, x + RIM, y + RIM, lit, green);
+        return DOWN[depth];
+    }
     picture(s, x + RIM, y + RIM, LIVE_TILE_W, LIVE_TILE_H, black, depth != POD_KEY_UP && green < 255 ? 255 : 0);
     picture(s, x + RIM, y + RIM, LIVE_TILE_W, LIVE_TILE_H, lit, green);
     return DOWN[depth];
 }
+#endif
 
 // ---- the plate's edge ---------------------------------------------------------------------------------------
 
@@ -139,14 +196,18 @@ static const int8_t NOD[8] = {-4, -3, 0, 2, 3, 2, 0, -3};
 
 // The glass lies over it and keeps its gloss: a figure adds its light. Under green glass it stands before the lamp, and hides that. `face`: where the tile of its key is.
 typedef struct { int16_t x, y; } corner_t;
+#ifndef POD_KEY_ROUND   // row y of it, and from where to where there is something
+static const uint32_t *figure_row(const ht_run_t *r, int y, int *from, int *to) { *from = 0; *to = r->w; return (const uint32_t *)(const void *)r->bitmap.pixels + y * r->w; }
+#endif
 static void figure_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
 {
     corner_t face;
     memcpy(&face, r->text, sizeof face);
     const unsigned much = r->radius ? r->radius : 255;
-    const int x0 = clip.x > r->x ? clip.x : r->x, x1 = clip.x + clip.w < r->x + r->w ? clip.x + clip.w : r->x + r->w;
     for (int y = clip.y > r->y ? clip.y : r->y; y < clip.y + clip.h && y < r->y + r->pro_height; y++) {
-        const uint32_t *points = (const uint32_t *)(const void *)r->bitmap.pixels + (y - r->y) * r->w;
+        int from, to;
+        const uint32_t *points = figure_row(r, y - r->y, &from, &to);
+        const int x0 = clip.x > r->x + from ? clip.x : r->x + from, x1 = clip.x + clip.w < r->x + to ? clip.x + clip.w : r->x + to;
         const uint16_t *unlit = r->fg ? s_art.out + (y - face.y) * LIVE_TILE_W - face.x : NULL;
         uint16_t *d = out + (y - clip.y) * clip.w - clip.x;
         for (int x = x0; x < x1; x++) {
@@ -185,13 +246,16 @@ void pod_key_figure(ht_scene_t *s, int cx, int cy, const char *engine, bool work
 
 // ---- the ring -----------------------------------------------------------------------------------------------
 
+#ifndef POD_KEY_ROUND
+static const uint16_t *light_rows(const ht_run_t *r, int y, int from, int to) { (void)from; (void)to; return r->bitmap.pixels + 2 * y * r->bitmap.width; }
+#endif
 // Each point is the light of four in the picture, so that threads finer than a point stay whole.
 static void light_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
 {
     const unsigned much = r->radius ? r->radius : 255;
     const int x0 = clip.x > r->x ? clip.x : r->x, x1 = clip.x + clip.w < r->x + r->w ? clip.x + clip.w : r->x + r->w;
     for (int y = clip.y > r->y ? clip.y : r->y; y < clip.y + clip.h && y < r->y + r->pro_height; y++) {
-        const uint16_t *up = r->bitmap.pixels + 2 * (y - r->y) * r->bitmap.width, *low = up + r->bitmap.width;
+        const uint16_t *up = light_rows(r, y - r->y, x0 - r->x, x1 - r->x), *low = up + r->bitmap.width;
         uint16_t *d = out + (y - clip.y) * clip.w - clip.x;
         for (int x = x0; x < x1; x++) {
             const uint16_t four[4] = {up[2 * (x - r->x)], up[2 * (x - r->x) + 1], low[2 * (x - r->x)], low[2 * (x - r->x) + 1]};

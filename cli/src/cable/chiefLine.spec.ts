@@ -16,7 +16,7 @@ interface Row { turn: number; at: number | null; ask: string; answer: string }
 
 /** The other computer, each of its answers [trip] ms away: an agent whose screen shows [screen], and what it was asked. */
 function there(over: { agents?: Array<Record<string, unknown>>; stopped?: Array<Record<string, unknown>>; screen?: string; answers?: Answers; trip?: number } = {}) {
-  const state = { agents: over.agents ?? [AGENT], stopped: over.stopped ?? [], screen: over.screen ?? 'idle', closed: 0,
+  const state = { agents: over.agents ?? [AGENT], stopped: over.stopped ?? [], screen: over.screen ?? 'idle', isComing: false, closed: 0,
     rows: [] as Row[], isIndexed: true, ahead: 0 }
   const asked: string[] = []
   const answers: Answers = {
@@ -25,7 +25,7 @@ function there(over: { agents?: Array<Record<string, unknown>>; stopped?: Array<
     agent_close: ({ agentId, mode, sessionId, createdAt }) => {
       expect(mode).toBe('inspect')
       const agent = state.agents.find(({ id }) => id === agentId)
-      return agent && sessionId === (agent.sessionId ?? '') && createdAt === agent.createdAt ? { activity: state.screen } : { error: 'AGENT_CHANGED' }
+      return agent && sessionId === (agent.sessionId ?? '') && createdAt === agent.createdAt ? { activity: state.screen, ...(state.isComing && { inputUnderWay: true }) } : { error: 'AGENT_CHANGED' }
     },
     session_tail: ({ sessionId, maxChars, beforeTurn }) => {
       expect(sessionId).toBe('s1')
@@ -159,6 +159,15 @@ describe('a look at an agent on another computer', () => {
       state.screen = screen!
       expect((await line.look('m2', 'a1', since))!.state).toBe(is)
     }
+  })
+
+  it('says that words are on their way to it, which its screen does not show yet', async () => {
+    const { open, state } = there()
+    const { line } = lineTo(open)
+    state.isComing = true
+    expect(await line.look('m2', 'a1', Date.now())).toEqual({ state: 'rests', coming: true, asked: [] })
+    state.isComing = false
+    expect(await line.look('m2', 'a1', Date.now())).toEqual({ state: 'rests', asked: [] })
   })
 
   it('reads back to the time the words were sent, a page at a time, and no further than it may', async () => {

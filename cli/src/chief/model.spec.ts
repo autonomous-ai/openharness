@@ -16,7 +16,7 @@ import { errorKind } from '../lib/log.js'
 import { asking } from './brain/look.js'
 import { readsAs } from './brain/reads.js'
 import { toWhom } from './brain/toWhom.js'
-import { addressTag, keyHelper, modelAccess, NoKey, printModelKey, VoiceFailed, voiceAccess, type AccessToken } from './model.js'
+import { addressTag, keyHelper, modelAccess, NoKey, printModelKey, VoiceFailed, voiceAccess, type AccessToken, isModelRefused } from './model.js'
 import type { OwnModels } from './shared/ownModel.js'
 import { VOICES } from './voices.js'
 
@@ -120,6 +120,7 @@ describe('with a key file', () => {
   ])('says how the file must be when it has %s, and does not use the sign-in in its place', async (_what, write) => {
     write()
     expect(await modelAccess(log)).toBeNull()
+    expect(isModelRefused()).toBe(true)
     expect(await voiceAccess(log, async () => 'access-1')).toBeNull()
     const why = '~/.config/harness/pro-relay.key must be {"key":"…","url":"https://…"}, yours alone (chmod 600)'
     expect(lines).toEqual([`[chief] no model: ${why}`, `[chief] no voice: ${why}`])
@@ -327,6 +328,8 @@ describe('with the sign-in', () => {
     expect(await modelAccess(log)).toBeNull()
     expect(await modelAccess(log)).toBeNull()
     expect(lines).toEqual([`[chief] no model: ${why}`])
+    // A no, where waiting does not help, and never a server that is away or fails: by it a round dial keeps its own face (cable/chiefFace.ts).
+    expect(isModelRefused()).toBe([SIGN_IN, 'this Harness server has no Chief yet', 'Chief is not set up on this Harness server'].includes(why))
     expect(await printed()).toEqual({ code: 1, out: '', err: `No key for Chief's model: ${why}\n` })
   })
 

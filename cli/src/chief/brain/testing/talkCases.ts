@@ -116,15 +116,16 @@ export const beta: Turn = { tap: 0, hears: [/beta/i] }
 
 /** One that Chief thought up itself. */
 const IDEA: typeof DECISIONS[number] = {
-  agent: 'Cleaner', kind: 'idea', topic: 'Saved pictures', question: 'Should I have Cleaner show you ten of them before it goes on?', options: ['Yes, do it', 'No, leave it'], yes: 0, no: 1, pick: 0, why: 'A picture that is missed is missed late.',
-  facts: ['A copy of each is kept for 30 days.'], spoken: 'Cleaner has removed twelve hundred pictures, and nobody has looked at one. Should I have Cleaner show you ten of them before it goes on?', about: 'Cleaner removes pictures that nobody uses.',
+  // One that stands still: of an agent that works on nothing is brought.
+  agent: 'Pumps', kind: 'idea', topic: 'Night restarts', question: 'Should I have Pumps make a chart of the restarts each morning?', options: ['Yes, do it', 'No, leave it'], yes: 0, no: 1, pick: 0, why: 'One look tells whether it gets worse.',
+  facts: ['One pump restarts every night at three.'], spoken: 'One pump restarts every night, and nobody sees it until they look. Should I have Pumps make a chart of the restarts each morning?', about: 'Pumps looks after the pumps.',
 }
 
 const HUSH: Turn = { say: 'Be quiet for an hour.', hears: [/^Quiet for an hour\.$/], quiet: true }
 
 export const TALK_CASES: TalkCase[] = [
-  { name: 'an idea, explained, and yes', tries: 'a yes behind what it had explained goes at once, with what was said, and nothing is asked behind it', turns: [{ comes: IDEA, hears: [/idea/i] }, { say: 'Sure.', hears: [/show you ten/i] }, { say: 'How would that look?', never: [SENT] },
-    { say: 'Alright, fine, go on with it.', hears: [WENT], sends: [['Cleaner', /^I said yes to this idea of Chief's/]] }] },
+  { name: 'an idea, explained, and yes', tries: 'a yes behind what it had explained goes at once, with what was said, and nothing is asked behind it', turns: [{ comes: IDEA, hears: [/idea/i] }, { say: 'Sure.', hears: [/chart of the restarts/i] }, { say: 'How would that look?', never: [SENT] },
+    { say: 'Alright, fine, go on with it.', hears: [WENT], sends: [['Pumps', /^I said yes to this idea of Chief's/]] }] },
   { name: 'who is stuck', tries: 'agents that wait or failed, by name and on what, never the pull requests on the page', turns: [{ say: "who's stuck?", hears: [/shop/i, /site|docs/i, /key|payment/i], never: [/pull request|conflict|eleven|25|twenty/i] }] },
   { name: 'English after Vietnamese', tries: 'the language of what was just said', turns: [{ say: 'trang giá tới đâu rồi', tongue: 'vi', hears: [/giá|live|lên|chạy|sáng/i] }, { say: 'and how is the shop', tongue: 'en', hears: [/key|payment/i] }, { say: 'what is Mail doing', tongue: 'en', hears: [/letter/i] }] },
   { name: 'hi, to got a minute', tries: 'the one question is whether it may: a greeting is the yes', turns: [{ comes: true, hears: [/minute|time/i, /logo/i] }, { say: 'Hi.', hears: [/^The new logo is drawn\. Use the blue one on the shop\?$/] }, { say: 'yes', hears: [WENT], sends: [['Shop', /^Use the blue one\n/]] }] },

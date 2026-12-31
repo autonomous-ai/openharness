@@ -25,6 +25,8 @@ enum {
     CABLE_FEATURE_NEEDS = 1u << 9,
     // The daemon answers `needs.text` with a card's whole text. Without it the page shows the row's line.
     CABLE_FEATURE_NEEDS_TEXT = 1u << 10,
+    // The computer has Chief: his face takes the glass (ui/habitat/faces.h). Without it the dial has today's.
+    CABLE_FEATURE_CHIEF = 1u << 11,
 };
 
 // Optional welcome field. Older daemons omit it and retain the core voice,

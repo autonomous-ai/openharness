@@ -6,7 +6,7 @@ import { isSaw } from '../../shared/saw.js'
 import type { ChiefAgent, ChiefChange, ChiefMessage, Decision, Reader, Saw } from '../../types.js'
 import { isIdea, isOpen } from '../check.js'
 import { plain } from '../heard.js'
-import { saysNothingYet, wantsLeave } from './says.js'
+import { OWN, saysNothingYet, wantsLeave } from './says.js'
 
 /** What is older is no news. */
 const NEWS_MS = 4 * 60 * 60_000
@@ -48,6 +48,10 @@ export interface NewsOf {
   /** Their words did not reach it, and it could not say so: [text] is that. Without it that is over. */
   lost(agent: string, text?: string): void
   hasHeard(agent: string, message: Told): boolean
+  /** An agent of another app, which the reader does not know, ended a turn of theirs with [text], or on a failure. */
+  apart(agent: string, its: { name: string; at: string; text: string; failed?: true }): void
+  /** What such a one is called. */
+  nameOf(agent: string): string | undefined
   /** The first that [agent] wrote after their words of LIVE that says something: it is for them, in the middle of a turn as well. */
   answers(agent: string, message: ChiefMessage): void
   change(change: ChiefChange): void
@@ -59,6 +63,8 @@ export function openNews({ reader, decisions, now }: { reader: Pick<Reader, 'age
   /** Whom they called, and what they said to it since they last typed to it, and when that was. [stands]: the last of it is in its conversation. Of whom of those they know
    *  that it waits for their leave. */
   const calls = new Map<string, { words: string[]; at: string; typedAt: string | undefined; stands?: true }>(), knowsLeave = new Set<string>(), latest = new Map<string, ChiefMessage>(), notices = new Map<string, ChiefMessage>(), upTo = new Map<string, Heard>(), theirs = new Map<string, ChiefMessage>(), undelivered = new Map<string, New>(), screens = new Map<string, { asks?: string; at: string }>()
+  /** What agents of other apps ended with last. */
+  const others = new Map<string, { name: string; at: string; text: string; failed?: true; n: number }>()
   /** What a person wrote last in each. */
   const persons = new Map<string, ChiefMessage>()
   const put = (id: string, message: ChiefMessage): void => { if (message.from === 'harness') notices.set(id, message); if (message.from === 'person') persons.set(id, message); if (message.from === 'agent' && message.text.trim() && message.n > (latest.get(id)?.n ?? 0)) latest.set(id, message) }
@@ -109,7 +115,11 @@ export function openNews({ reader, decisions, now }: { reader: Pick<Reader, 'age
   const of = (id: string, waits = waiting()): New | undefined => {
     const own = undelivered.get(id), agent = reader.agent(id)
     if (own) return own
-    if (!agent || agent.state === 'gone') return undefined
+    if (!agent) {
+      const its = others.get(id)
+      return its && isFresh(its.at) && !hasHeard(id, its) && (its.failed || !saysNothingYet(its.text)) ? { agent: id, at: its.at, text: its.text, n: its.n, of: 'message', ...(its.failed && { failure: '' }) } : undefined
+    }
+    if (agent.state === 'gone') return undefined
     if (isTold(agent)) return onScreen(agent)
     const newest = latest.get(id), notice = notices.get(id)
     // It failed in what they had it do: that is news, whatever it wrote before.
@@ -133,8 +143,8 @@ export function openNews({ reader, decisions, now }: { reader: Pick<Reader, 'age
   return {
     of: (id) => of(id),
     asks: (id) => { const agent = reader.agent(id); return agent !== undefined && isTold(agent) && onScreen(agent) !== undefined },
-    // One of another app is no agent that the reader knows, and has something for them where it has their words.
-    green: () => { const waits = waiting(); return [...new Set([...undelivered.keys(), ...reader.agents().map(({ id }) => id)])].flatMap((id) => of(id, waits) ?? []).sort((a, b) => Number(b.asks ?? false) - Number(a.asks ?? false) || (a.at > b.at ? -1 : 1)).slice(0, MOST).map(({ agent }) => agent) },
+    // One of another app is no agent that the reader knows.
+    green: () => { const waits = waiting(); return [...new Set([...undelivered.keys(), ...others.keys(), ...reader.agents().map(({ id }) => id)])].flatMap((id) => of(id, waits) ?? []).sort((a, b) => Number(b.asks ?? false) - Number(a.asks ?? false) || (a.at > b.at ? -1 : 1)).slice(0, MOST).map(({ agent }) => agent) },
     called(id, words, at) {
       const was = calls.get(id), last = persons.get(id)
       if (at <= (was?.at ?? '')) return
@@ -148,8 +158,10 @@ export function openNews({ reader, decisions, now }: { reader: Pick<Reader, 'age
     last: (id) => latest.get(id),
     heard(id, { of: what, ...until }) {
       const agent = reader.agent(id), its = theirs.get(id)
-      if (what === 'own') { if (undelivered.get(id)?.at === until.at) undelivered.delete(id); return }
-      if (agent?.state === 'asking' && !isForVoice(agent)) knowsLeave.add(id)
+      const own = undelivered.get(id)
+      // Words that did not reach it as it waits for their leave: with that they know both.
+      if (agent?.state === 'asking' && !isForVoice(agent) && (what !== 'own' || Object.values(OWN.permission).includes(own?.text ?? ''))) knowsLeave.add(id)
+      if (what === 'own') { if (own?.at === until.at) undelivered.delete(id); return }
       const was = upTo.get(id)
       if (until.at > (was?.at ?? '') || (was && isBehind({ text: '', ...until }, was))) upTo.set(id, until)
       if ((undelivered.get(id)?.at ?? '') <= until.at) undelivered.delete(id)
@@ -157,6 +169,8 @@ export function openNews({ reader, decisions, now }: { reader: Pick<Reader, 'age
     },
     lost(id, text) { if (text === undefined) undelivered.delete(id); else undelivered.set(id, { agent: id, at: new Date(now()).toISOString(), text, n: reader.agent(id)?.last ?? 0, of: 'own' }) },
     hasHeard,
+    apart(id, its) { others.set(id, { ...its, n: (others.get(id)?.n ?? 0) + 1 }) },
+    nameOf: (id) => others.get(id)?.name,
     answers(id, message) { theirs.set(id, message) },
     change({ agent, messages, older }) {
       if (older) return

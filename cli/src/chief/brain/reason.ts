@@ -76,6 +76,12 @@ export function whenAsked(told: (took: boolean) => void): () => void {
 }
 
 /** One call. Rejects with LookFailed. */
+const PROBE_MS = 10_000
+/** Whether the model takes our key: one call of a plain word. 'none': nobody knows, it was not reached. */
+export const takesKey = (access: Reasoned['access']): Promise<'took' | 'refused' | 'none'> =>
+  reason({ system: 'Answer in one word.', text: 'Are you there?', access, thinking: 0, maxTokens: 8, timeoutMs: PROBE_MS, theirs: true })
+    .then(() => 'took' as const, (error: unknown) => error instanceof LookFailed && error.kind === 'refused' ? 'refused' as const : 'none' as const)
+
 export function reason(asked: Reasoned): Promise<Reasoning> {
   return new Promise((resolve, reject) => {
     if (asked.signal?.aborted) return reject(new LookFailed('cancelled'))

@@ -896,7 +896,7 @@ static void test_session_machines_library_voice(void)
     CHECK(pro_cable_request_library(0, 77) && nowait_sent == 1 && strstr(sent[nsent - 1], "player.library.get"));
     voice_sent = 0;
     CHECK(pro_cable_voice_begin("a", NULL, 16000, "up1", NULL, NULL) && pro_cable_voice_pcm((const uint8_t *)"ab", 2) &&
-          pro_cable_voice_end("up1", true) && pro_cable_voice_abort("up1", "short") && pro_cable_voice_cancel("up1"));
+          pro_cable_voice_end("up1", true, NULL) && pro_cable_voice_abort("up1", "short") && pro_cable_voice_cancel("up1"));
     CHECK(voice_sent == 5);   // all on the voice sender's own path, never the queue: no PCM frame overtakes its voice.begin
 
     // the link goes quiet for SILENCE_MS: the session ends, and everything the daemon said is withdrawn
@@ -3160,8 +3160,8 @@ static void hello_names_chief(void)
     cJSON *hello = a_hello();
     const cJSON *chief_v = cJSON_GetObjectItemCaseSensitive(hello, "chief");
     CHECK(PRO ? cJSON_IsString(chief_v) && !strcmp(chief_v->valuestring, "v5") : !chief_v);
-    const cJSON *lines = cJSON_GetObjectItemCaseSensitive(hello, "lines");   // a tile of Live is a line to its agent (live-talk.md)
-    CHECK(PRO ? cJSON_IsString(lines) && !strcmp(lines->valuestring, "v3") : !lines);
+    const cJSON *lines = cJSON_GetObjectItemCaseSensitive(hello, "lines");   // a key of Live records a voice note, or plays one (live-talk.md)
+    CHECK(PRO ? cJSON_IsString(lines) && !strcmp(lines->valuestring, "v4") : !lines);
     CHECK(!cJSON_GetObjectItemCaseSensitive(hello, "played"));
     cJSON_Delete(hello);
     end_session();
@@ -3459,9 +3459,40 @@ static void a_new_session_forgets_chief(void)
     CHECK(chief_drops == 2 && chief_restarts == restarts);
 }
 
+#ifdef PRO_CABLE_ROOM
+// The next room is a start: the session of the one before is over, and so is all it held.
+static void a_room_again_is_a_start(void *was)
+{
+    feed("{\"t\":\"welcome\",\"machine\":{\"id\":\"m1\",\"name\":\"Mac\"}}");
+    assert(pro_cable_connected());
+    void *next = calloc(1, pro_cable_room_size());
+    assert(next);
+    pro_cable_begin(next);
+    assert(!pro_cable_connected() && !pro_cable_library_supported());
+    free(was);
+    feed("{\"t\":\"welcome\",\"machine\":{\"id\":\"m1\",\"name\":\"Mac\"}}");
+    assert(pro_cable_connected());
+    // He goes: the session with him, and a frame or a tick that comes after it finds nothing to look into.
+    pro_cable_end();
+    assert(!pro_cable_connected() && !pro_cable_library_supported());
+    memset(next, 0xa5, pro_cable_room_size());
+    free(next);
+    feed("{\"t\":\"welcome\",\"machine\":{\"id\":\"m1\",\"name\":\"Mac\"}}");
+    pro_cable_tick(NULL);
+    pro_cable_end();
+    assert(!pro_cable_connected());
+    pro_cable_begin(calloc(1, pro_cable_room_size()));
+}
+#endif
+
 int main(void)
 {
-    pro_cable_start();   // the lock and the machine table; no tasks run on the host
+#ifdef PRO_CABLE_ROOM
+    void *room = calloc(1, pro_cable_room_size());
+    pro_cable_begin(room);
+    a_room_again_is_a_start(room);
+#endif
+    pro_cable_start();   // the lock and the machine table; no tasks run on the host. The round dial never calls it: here, for the hello's tests
     pro_cable_test_no_session();
     pro_cable_test_turn_activity();
     pro_cable_test_old_daemon();

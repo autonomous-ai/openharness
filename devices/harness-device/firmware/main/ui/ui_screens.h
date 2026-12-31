@@ -45,6 +45,10 @@ void ui_enter_boot_loading(void);
 void ui_land_after_reload(void);
 // Global commander connection indicator (shown on every tile's header).
 void ui_set_connected(bool connected);
+// Every welcome: whether this computer has Chief, whose face then takes the glass, and whether a session begins with it, and whether
+// it is another computer than the last one (`moved`), of which his face then keeps nothing. And the end of the session: his face stays, with nobody there.
+void ui_chief_welcome(bool chief, bool fresh, bool moved);
+void ui_chief_unlinked(void);
 // The glass follows the computer's lock (#6433, glass.h): a session began, the daemon's `wake` and `sleep`, and its
 // `clock` (checked by the caller) for the resting screen.
 void ui_glass_session(void);

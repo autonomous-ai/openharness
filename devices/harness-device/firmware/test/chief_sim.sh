@@ -12,10 +12,21 @@ mkdir -p "$out/chief"
 # The bundled font, never the host's: letters are the same on every host.
 python3 "$pro/scripts/gen_fonts.py" --font "$pro/fonts/LiberationSans-Regular.ttf" --out "$out/pro_fonts.c" >/dev/null
 p="$pro/main"
-flags=(-std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}" -fno-sanitize-recover=all
-       -include "$chief/chief_build.h" -I"$chief" -I"$p/display" -I"$p")
-for src in "$p"/pod/{pod_model,pod_nav,decisions,pod_apps,pod_time,pod_shared,needs,pod_draw,pod_pet,pets,pets_ask,pets_codex,engine_logos}.c \
-           "$p"/pod/home/{ph_chief,ph_light,ph_ink}.c "$p"/display/{terminal,pro_canvas}.c "$p/app/pod_glue.c" "$out/pro_fonts.c" "$chief"/*.c "$@"; do
+host="$here/../../../harness-pro/firmware/test/host_esp"
+cjson="${IDF_PATH:-$HOME/esp/esp-idf-5.5.4}/components/json/cJSON"
+[[ -f "$cjson/cJSON.c" ]] || { echo "chief_sim.sh: cJSON not found at $cjson (set IDF_PATH to an ESP-IDF checkout that has components/json)" >&2; exit 1; }
+flags=(-std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}" -fno-sanitize-recover=all -ffunction-sections -fdata-sections
+       -include "$chief/chief_build.h" -I"$chief" -I"$p/display" -I"$p" -I"$p/app" -I"$p/cable" -I"$p/pod" -I"$p/board" -I"$p/sys" -I"$host" -I"$cjson")
+for src in "$p"/pod/{pod_model,pod_nav,pod_wake,decisions,pod_apps,pod_time,pod_shared,needs,pod_draw,pod_pet,pod_key,pod_inflate,engine_logos}.c \
+           "$p"/pod/home/{ph_chief,ph_decisions,ph_ink}.c "$p"/display/{terminal,pro_canvas}.c "$p"/app/{pod_glue,pro_app}.c "$p"/audio/{pro_recorder,pro_voice,voice_buffer}.c \
+           "$p"/cable/{cable_features,cable_json_guard,pro_cable}.c "$out/pro_fonts.c" "$chief"/*.c "$chief"/pod/*.c "$@"; do
     cc "${flags[@]}" -c -o "$out/chief/$(basename "$src" .c).o" "$src"
 done
-cc "${flags[@]}" -o "$out/chief_sim" "$here/chief_sim.c" "$out"/chief/*.o -lm
+# What is today's own firmware's or the board's under it.
+cc "${flags[@]}" -c -o "$out/chief_host.o" "$here/chief_host.c"
+cc -std=c11 -w -O1 -g -c -o "$out/chief_cjson.o" "$cjson/cJSON.c"
+# Its pets are today's dial's, built as they are there.
+cc -std=c11 -Wall -Wextra -Werror -O1 -g -I"$here/../main" -c -o "$out/pets.o" "$here/../main/ui/habitat/pets.c"
+# As the board's linker, this one drops what nothing asks for: test_chief_sim.py reads from it which fonts and logos the dial has.
+[[ $(uname) == Darwin ]] && drop=-Wl,-dead_strip || drop=-Wl,--gc-sections
+cc "${flags[@]}" "$drop" -o "$out/chief_sim" "$here/chief_sim.c" "$out"/chief/*.o "$out"/chief_{host,cjson}.o "$out/pets.o" -lm
