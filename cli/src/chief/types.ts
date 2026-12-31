@@ -272,7 +272,8 @@ export interface ChiefClip {
 }
 
 /** An idea of Chief's own; something that goes out to others; something to be careful with. */
-export type RowIcon = 'idea' | 'ship' | 'care'
+export const ROW_ICONS = ['idea', 'ship', 'care'] as const
+export type RowIcon = (typeof ROW_ICONS)[number]
 
 /** A row of DECISIONS. [topic]: two to four words. It is cut to what a row holds. [since]: when it opened, in seconds since 1970:
  *  the row says how long ago that is. [urgent]: the time that makes it so, as the row says it: "by 18:00". [options]: their own words, without a yes or
