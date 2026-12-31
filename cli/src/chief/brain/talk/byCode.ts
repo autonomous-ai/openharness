@@ -17,7 +17,7 @@ import { asBehind, behindOf, forOther, turnsRound } from '../behindIt.js'
 import { isBreach, isIdea, isOpen } from '../check.js'
 import { choiceOf, goesAhead } from '../choice.js'
 import { LATER_MS } from '../decisions.js'
-import { amends, isOnlyLimit, changesIt, isSureYes, isUnsure, type Again } from '../deliver.js'
+import { isBareYes, amends, isOnlyLimit, changesIt, isSureYes, isUnsure, type Again } from '../deliver.js'
 import { endingIn, endsBy, endsUnasked } from '../ending.js'
 import { freshFor, type Fresh, unknownStates } from '../fresh.js'
 import { everything, project, projectAsked, troubles } from '../going.js'
@@ -35,7 +35,7 @@ import { nearTo } from '../near.js'
 import { afterPutOff, asksWhatSaid, asksOfItself, asksWhatsNew, busyUntil, enoughUntil, greetSaid, hasNoTime, isAtIt, isBackAgain, isGreeting, isOfItsVoice, isOfTheTalk, isWait, leadsWithYes, ofItselfSaid, quietSaid, setsTime, saysItself, wantsIt, whenIn, type OfItself } from '../opening.js'
 import { couldDo } from '../could.js'
 import { inTime } from '../orders.js'
-import { answersThem, justOf, isForMore, saysAllDo } from '../saidWhom.js'
+import { answersThem, justOf, isForMore, saidYesToWhom, saysAllDo } from '../saidWhom.js'
 import { CHANGE_MS, namesOther, othersNamed, yesOrNoIn, whomTold, answeredLately } from '../other.js'
 import { asksWhatWaits, inWords, leftSaid, moreWaits, offSaid, stillOpenSaid, stuckSaid, topicIn, wantsTopic } from '../picking.js'
 import { asksOfWork, asksWhether, openAskedFor, standsSaid } from '../askedFor.js'
@@ -118,6 +118,8 @@ const AFTER_NO = /^\s*(?:no|nope|nah|không|thôi)\s*[,.!–-]\s*(?=\S)/iu
 /** "Don't tell Docs.", with its name left out, and nothing that is kept from it: "… about the party" is not of what went. */
 /** "But don't tell Shop yet." */
 const NOT_YET = /(?:^| )(?:yet|now|just now|chưa|vội|bây giờ)(?= |$)/u
+/** "Send that to both Garden and Kitchen, or only one of them?": a yes is to both. */
+const OR_ONE = /,? (?:or|hay|hoặc) (?:just|only|chỉ) (?:one|một)[^?]*\?/iu
 const TELLS_NONE = /^(?:(?:no|oh|wait|actually|please|không|khoan|thôi) )*(?:don t|do not|never|đừng)(?: (?:tell|send|ask|say|bảo|nhắn|gửi|nói))?(?: (?:it|that|this|to|cho|với|nữa|nhé|nha|please|anyone|anybody|ai))*$/u
 export interface ByCode {
   /** What of Chief's last words they point at (thatOne.ts). */
@@ -1776,6 +1778,17 @@ export function openByCode(talk: Talking): ByCode {
     }
     // Not later: "no, wait with it" had been sent for that no.
     if (later && asked && (isNo(heard) || (AFTER_NO.test(heard) && !content(heard.replace(AFTER_NO, '')).length))) return did('they do not want it put off: it is put to them again', () => talk.finish(turn, questionsIn(asked.spoken) || asked.spoken, { asks: asked.id }))
+    // "The other one is Shop, right?" "Yes.": what was asked is known, and it goes also where no model answers (2026-12-31).
+    const isStood = [turn.second, turn.put, offer, crowd, quote, later, stands.again, stands.leaves, stands.opens, stands.whose, stands.near?.agents.length ? undefined : stands.near].some((one) => one !== undefined)
+    const toWhom = !isStood && turn.earlier !== undefined && isBareYes(heard) && takesYes(asksIt.replace(OR_ONE, '?')) ? saidYesToWhom(talk.reader.agents(), turn.earlier, asksIt) : undefined
+    if (toWhom) {
+      const { agents, message } = toWhom, was = { earlier: turn.earlier, isOffered: turn.isOffered }
+      Object.assign(turn, { earlier: message, isOffered: true })
+      const given = await talk.delivery.tell(turn, { agents, isById: true, message, words: heard, ...(agents.length > 1 && { isSure: true as const }) })
+      if (given.ok) return sentThen(turn, 'they said yes to whom it is for: it goes there', undefined, did)
+      if (turn.asking) return await asks()
+      Object.assign(turn, was)
+    }
     if (crowd && agrees_(heard)) {
       const { agents, message } = crowd
       // What the question said goes, and not what they had said around it.
