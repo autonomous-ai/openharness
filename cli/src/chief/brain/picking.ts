@@ -15,7 +15,7 @@ import { thenSaid, timeIn, whenSaid } from './when.js'
 import type { ChiefAgent, Decision } from '../types.js'
 
 /** One that waits, as DECISIONS has it, in its order. */
-export interface Waits { id: string; topic: string; /** The same in the language they talk to Chief in, where its own is another (topics.ts). */ said?: string; agent: string; question?: string; options?: string[]; /** Its agent only told something, and asked nothing: that it is theirs to decide Chief found. */ isTold?: true }
+export interface Waits { id: string; topic: string; /** The same in the language they talk to Chief in, where its own is another (topics.ts). */ said?: string; /** The question as its agent wrote it, which tells the language of the topic, where [question] is in theirs (inTheirs.ts). */ wrote?: string; agent: string; question?: string; options?: string[]; /** Its agent only told something, and asked nothing: that it is theirs to decide Chief found. */ isTold?: true }
 export interface Before {
   /** Those that were just named to them (`whatWaits`): a plain yes takes them, and "the first one" is the first of these. */
   offered?: string[]
@@ -445,7 +445,7 @@ export function inWords(topic: string, tongue: Tongue): string {
 }
 
 /** The topic of [row] where that is in the language that is spoken, and else whose question it is: no sentence of theirs is in two languages (2026-12-31). */
-export const topicIn = ({ topic, said, agent, question, isTold }: Waits, tongue: Tongue): string => (!isOtherTopic(topic, question, tongue) ? topic : said !== undefined && !isOtherTopic(said, undefined, tongue) ? said : `${agent}'s ${isTold ? 'news' : 'question'}`)
+export const topicIn = ({ topic, said, agent, question, wrote = question, isTold }: Waits, tongue: Tongue): string => (!isOtherTopic(topic, wrote, tongue) ? topic : said !== undefined && !isOtherTopic(said, undefined, tongue) ? said : `${agent}'s ${isTold ? 'news' : 'question'}`)
 /** Of each of [rows], as it stands in a sentence. */
 export const topicsSaid = (rows: readonly Waits[], tongue: Tongue): string[] => rows.map((row) => inWords(topicIn(row, tongue), tongue))
 

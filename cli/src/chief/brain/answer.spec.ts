@@ -241,6 +241,14 @@ describe('what else they say to it', () => {
     await say('Yes.')
     expect(went()).toEqual([expect.stringContaining('Chief said: "One key, yours, for both doors?"')])
   })
+  it.each([['Garden starts at eight, I mean nine.', '"nine" counts'], ['Tell Garden to use tabs. Actually, spaces.', '"spaces" counts'], ['Garden takes the header, I mean the footer.', '"the footer" counts'], ['Garden, use tabs. Actually, spaces.', '"spaces" counts'], ['Garden starts at nine.', undefined], ['Garden started at eight, I mean nine.', undefined], ['Garden said it starts at eight, I mean nine.', undefined], ['Garden says eight, I mean nine.', undefined], ['Garden đã bắt đầu lúc tám giờ, ý anh là chín giờ.', undefined], ['Garden does the tests on Monday, actually Tuesday.', '"Tuesday" counts']])('the model is told what counts where they change their mind: "%s"', async (words, told) => {
+    let heard = ''
+    mind = async (text) => { heard += text; return '<say>[calm] Noted.</say>' }
+    await say(words)
+    expect(heard).toContain(words)
+    if (told) expect(heard).toContain(told)
+    else expect(heard).not.toContain('counts, in place of')
+  })
   // "Có, nhưng ghi thuế ở dòng riêng." went as the option alone, and the "but" stood only in what they had said aloud (2026-12-31).
   it.each<[string[], string, number | Way, string]>([
     [['Show the price with tax in the table.', 'No'], 'Yes, but put the tax on its own line.', 0, 'Kitchen: Show the price with tax in the table, but put the tax on its own line'],
