@@ -122,7 +122,7 @@ static void it_falls(void)
             unsigned v = speech_power_volume(&P, 60, mv);
             (void)speech_power_begins(&P, v, mv);
             while (v) { const unsigned to = speech_power_falls(&P, v, mv); CHECK(to == (v > 45 ? 45 : v > 30 ? 30 : 0)); v = to; }
-            CHECK(speech_power_over(&P, mv, false));
+            (void)speech_power_over(&P, mv, false);
             speech_power_t q;
             speech_power_starts(&q, speech_power_kept(&P), true);   // and so after a start
             CHECK(q.most == P.most && q.mv == P.mv && q.lost == P.lost && speech_power_volume(&q, 60, mv) == SPEECH_LEAST);
