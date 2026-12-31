@@ -902,7 +902,8 @@ describe('a payment is read back with its sum, and to whom it goes where that wa
   // 260 letters are 17 seconds of voice.
   const LONG = 'The account at the bank by the station has 2,400 dollars in it today, after the wages, the power, the water and the phone went out of it this morning.'
   it.each([
-    ['only what is of the same thing', `The rent is 900 dollars. ${LONG} Pay it?`, 'Pay the rent', 'The rent is 900 dollars. Should I ask Lamp to pay the rent?'],
+    // Of two sums the one that fits may be the wrong one: "your savings stand at 5,100 dollars" was said, and not the price.
+    ['none of two, where both are too long', `The rent is 900 dollars. ${LONG} Pay it?`, 'Pay the rent', 'Should I ask Lamp to pay the rent?'],
     ['the money alone, and not all that was told', `The printer wrote twice this week and is waiting for an answer from us by Friday noon. The bill is 80 dollars. The cards look good and are on the shelf by the door. Pay it?`, 'Pay it', 'The bill is 80 dollars. Should I ask Lamp to pay it?'],
     ['the same for a yes', `The printer wrote twice this week and is waiting for an answer from us by Friday noon. The bill is 80 dollars. The cards look good and are on the shelf by the door. Settle it?`, 'Yes', 'The bill is 80 dollars. Should I ask Lamp to settle it?'],
     ['the question alone', `${LONG} Pay the printer?`, 'Pay the printer', 'Should I ask Lamp to pay the printer?'],

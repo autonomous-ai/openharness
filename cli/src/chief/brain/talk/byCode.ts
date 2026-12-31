@@ -1178,11 +1178,10 @@ export function openByCode(talk: Talking): ByCode {
       }
       // "Pay them?" of Walnut's, "Yes, ask Harbor.": that went round in circles (2027-01-01). Harbor is to do it, and they hear just that. Where the question speaks of Harbor itself it is the answer.
       const wants = asked && !isIdea(asked) && !turn.second && !turn.put && !putsOwn(turn.stands) && !turn.forRoom && !turn.isWhose && !isShaky(heard, turn.unsure) && asked.yes !== undefined && isAt(turn, asked) === 'said' ? bareOption(asked.options[asked.yes]!) : ''
-      const other = wants && givenTo(turn.whole ?? heard, wants, talk.reader.agents())
+      const words = wants && insteadOf(asked!, asked!.yes!, talk.nameOf(asked!.agent), tongueOf(asked!.spoken)), order = sentences(words).at(-1) ?? '', other = wants && givenTo(turn.whole ?? heard, order, talk.reader.agents())
       // "I'll write it myself." and "Let Walnut open it." are for the one that asks.
-      const isForAnother = other && other !== asked!.agent && !OF_ITSELF.test(plain(wants)) && !namedIn(talk.reader.agents(), wants).length && !namedIn(talk.reader.agents(), `${asked!.spoken} ${asked!.question} ${asked!.options.join(' ')}`).some(({ id }) => id === other)
-      if (isForAnother && content(wants).length > 1) {
-        const words = insteadOf(asked!, asked!.yes!)
+      const isForAnother = other && other !== asked!.agent && !OF_ITSELF.test(plain(order)) && !namedIn(talk.reader.agents(), order).length && !namedIn(talk.reader.agents(), `${asked!.spoken} ${asked!.question} ${asked!.options.join(' ')}`).some(({ id }) => id === other)
+      if (isForAnother && content(words).length > 1) {
         return did('they want it done by another one than the one that asks: that is read back for the one they named', () => talk.askSecond(turn, { key: keyOf([other], words), agents: [other], words, instead: asked!.id }))
       }
       // "Yes, ask them.", and Chief had offered it in words of its own, or not at all: "ask them" went to Docs as the answer (2026-12-31).

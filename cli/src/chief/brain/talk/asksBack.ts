@@ -338,8 +338,8 @@ export function openAsksBack(talk: Talking): AsksBack {
     return { text, stands: all }
   }
   const matterOf_ = (d: Decision): string => `${d.question} ${d.spoken} ${d.options.join(' ')}`
-  /** To [d]'s own agent. What was read back for another, and went there, had come again at the next yes, and gone twice (2027-01-01). */
-  const isToIts = (stands: NonNullable<Exchange['stands']>, d: Decision): boolean => { const to = stands.second?.agents ?? (stands.offer ? [stands.offer.agent] : stands.crowd?.agents); return to === undefined || to.includes(d.agent) || d.also?.some(({ agent }) => to.includes(agent)) === true }
+  /** To [d]'s own agent, or for one that is to do it instead, and has not got it: [d] is over once it has. What was read back for another, and went there, had come again at the next yes, and gone twice (2027-01-01). */
+  const isToIts = (stands: NonNullable<Exchange['stands']>, d: Decision): boolean => { if (stands.offer?.instead === d.id) return true; const to = stands.second?.agents ?? (stands.offer ? [stands.offer.agent] : stands.crowd?.agents); return to === undefined || to.includes(d.agent) || d.also?.some(({ agent }) => to.includes(agent)) === true }
   const isReadBack = ({ stands }: Exchange, d: Decision): boolean => stands !== undefined && isToIts(stands, d) && ((stands.asks === d.id || stands.put?.of === d.id || stands.offer?.decision === d.id) && (stands.second ?? stands.offer ?? stands.crowd) !== undefined || (stands.put?.of === d.id && stands.put.how !== 'view'))
   /** Where [d] was first put to them: what they said before that is none of it, and neither is what it was put behind. An order for another agent, minutes before, had counted as a limit (2027-01-01). */
   const askedAt = (d: Decision): number => {
@@ -429,7 +429,9 @@ export function openAsksBack(talk: Talking): AsksBack {
       return talk.finish(turn, held.said, { ...held.stands, heardBySession: true })
     })
   }
-  const askSecond: AsksBack['askSecond'] = (turn, second) => {
+  const askSecond: AsksBack['askSecond'] = (turn, second_) => {
+    // "Yes, but only 40.": it is still done instead of the one that asked.
+    const { offer } = turn.stands, second = second_.decision === undefined && offer?.instead && second_.agents.length === 1 && second_.agents[0] === offer.agent ? { instead: offer.instead, ...second_ } : second_
     const act = second.agents.reduce((left, id) => partOf(left, talk.nameOf(id)), second.words)
     if (second.decision === undefined && isUnnamed(act) && lastingOf(act) !== undefined) {
       turn.code.push('what cannot be taken back has no name yet: they are asked what it is, and nothing goes')
