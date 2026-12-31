@@ -1887,10 +1887,11 @@ describe('a voice or a model that is out', () => {
     expect(all.desk.outSaid(lang)).toBe(OUT[lang])
   })
 
-  it('a touch meanwhile begins nothing: it is a wish to know, looked into and told at once', async () => {
+  it.each([['its voice', false], ['its model as well', true]])('a touch meanwhile begins nothing: it is a wish to know, looked into and told at once (%s)', async (_what, isModel) => {
     const { desk, deps, lines, plug } = deskOf()
     const pro = plug()
     desk.isOut('voice', true)
+    if (isModel) desk.isOut('model', true)
     await settled()
     lines.length = 0
     for (const op of ['talk', 'next', 'seen', 'stop']) pro.control(op)

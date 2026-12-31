@@ -31,6 +31,8 @@ export class VoiceWatch {
   /** The day's allowance is used up until then: nothing is asked for, but at a touch, as it may be raised meanwhile. */
   private until = 0
   private lookedAt = -Infinity
+  /** What it is tried by. A used-up day still has room for one word where a sentence is refused, so then it is what was refused. */
+  private trial = PLAIN
   private tries = 0
   private next: NodeJS.Timeout | undefined
   private looking: Promise<void> | undefined
@@ -57,7 +59,7 @@ export class VoiceWatch {
     } catch (error) {
       // Cut off by them: that says nothing of the voice. One that stops in the middle is ended with an error of ours.
       if (signal.aborted && (signal.reason as Error | undefined)?.name === 'AbortError') throw error
-      const speaks = this.isUsedUp(error) ? Promise.resolve(this.goes(errorKind(error))) : this.speaks().then((does) => {
+      const speaks = this.isUsedUp(error, text) ? Promise.resolve(this.goes(errorKind(error))) : this.speaks().then((does) => {
         if (!does) this.goes(errorKind(error))
         return does
       })
@@ -67,24 +69,29 @@ export class VoiceWatch {
     yield* voice.speak(text, signal, its)
   }
 
-  /** Whether one plain word is spoken now. */
+  /** Whether one plain word is spoken now, or what was refused as the day was used up. */
   private async speaks(): Promise<boolean> {
     try {
       const voice = await this.deps.voice()
       if (!voice) return false
-      for await (const _ of voice.speak(PLAIN, AbortSignal.timeout(TRY_WAIT_MS))) { /* It speaks. */ }
+      for await (const _ of voice.speak(this.trial, AbortSignal.timeout(TRY_WAIT_MS))) { /* It speaks. */ }
       return true
     } catch (error) {
-      this.isUsedUp(error)
+      this.isUsedUp(error, this.trial)
       return false
     }
   }
 
-  private isUsedUp(error: unknown): boolean {
-    this.until = (error instanceof VoiceFailed && error.until) || 0
-    // It was away, or used up before: why it is out is another now.
-    if (this.until && this.outAt !== undefined) this.deps.changed(true, this.until)
-    return this.until > 0
+  private isUsedUp(error: unknown, text: string): boolean {
+    const until = (error instanceof VoiceFailed && error.until) || 0, isNews = this.outAt !== undefined && until !== this.until
+    this.until = until
+    this.trial = until ? text : PLAIN
+    // Out for another reason than before: that is told, and tried as that asks for.
+    if (isNews) {
+      this.deps.changed(true, until || undefined)
+      this.wait()
+    }
+    return until > 0
   }
 
   private goes(why: string): false {
@@ -102,6 +109,7 @@ export class VoiceWatch {
     this.deps.log(`[chief] voice back · out for ${Math.round((performance.now() - this.outAt) / 1_000)}s`)
     this.outAt = undefined
     this.until = 0
+    this.trial = PLAIN
     clearTimeout(this.next)
     this.deps.changed(false)
   }

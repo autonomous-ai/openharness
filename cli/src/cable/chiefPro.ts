@@ -445,7 +445,8 @@ export class ChiefDesk {
   async looks(): Promise<boolean> {
     this.tell({ seen: true })
     const second = new Promise<void>((done) => { setTimeout(done, LOOK_MS).unref() })
-    await (this.outs.has('model') ? second : Promise.race([this.deps.look(), second]))
+    const voice = this.deps.look()
+    await (this.outs.has('model') ? second : Promise.race([voice, second]))
     return this.outSince !== undefined
   }
 
