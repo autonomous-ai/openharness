@@ -4238,10 +4238,11 @@ void habitat_face_touch(bool down, int x, int y, uint32_t now)
         break;
     }
 }
-void ui_chief_welcome(bool chief, bool fresh)
+bool ui_chief_welcome(bool chief, bool fresh)
 {
     display_lock();
-    switch (ht_faces_welcome(&faces, chief, fresh, chief_room)) {
+    const ht_faces_turn_t turn = ht_faces_welcome(&faces, chief, fresh, chief_room);
+    switch (turn) {
     case HT_FACES_TO_CHIEF:
         // Nothing on his face shows a microphone that today's opened.
         if (s.voice_open || audio_client_active()) dispatch((action_t){.kind = A_VOICE_ABORT});
@@ -4265,8 +4266,18 @@ void ui_chief_welcome(bool chief, bool fresh)
     case HT_FACES_STAY:
         if (faces.chief) chief_face_link(true);   // the cable is back
         break;
+    case HT_FACES_ANEW:
+        break;
     }
     display_unlock();
+    return turn == HT_FACES_ANEW;
+}
+bool ui_chief_may_name(bool session)
+{
+    display_lock();
+    const bool may = ht_faces_may_name(&faces, session);
+    display_unlock();
+    return may;
 }
 void ui_chief_unlinked(void)
 {

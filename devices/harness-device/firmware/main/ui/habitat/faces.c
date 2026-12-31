@@ -4,6 +4,12 @@
 
 ht_faces_turn_t ht_faces_welcome(ht_faces_t *f, bool chief, bool fresh, void *(*take)(void))
 {
+    if (f->no_room && !fresh) {   // there is no Chief here now, also where a welcome still names him: one to a greeting from before
+        const bool anew = f->said && !chief;
+        if (anew) f->said = false;
+        return anew ? HT_FACES_ANEW : HT_FACES_STAY;
+    }
+    f->no_room = false;
     const bool same = chief == (fresh ? f->chief : f->said);
     f->said = chief;
     if (same) return HT_FACES_STAY;
@@ -13,10 +19,12 @@ ht_faces_turn_t ht_faces_welcome(ht_faces_t *f, bool chief, bool fresh, void *(*
         return HT_FACES_TO_TODAY;
     }
     if (!f->room) f->room = take();
-    if (!f->room) return HT_FACES_NO_ROOM;
+    f->no_room = !f->room;
+    if (f->no_room) return HT_FACES_NO_ROOM;
     f->chief = true;
     return HT_FACES_TO_CHIEF;
 }
+bool ht_faces_may_name(const ht_faces_t *f, bool session) { return !(session && f->no_room); }
 void *ht_faces_let_go(ht_faces_t *f)
 {
     if (f->chief) return NULL;
