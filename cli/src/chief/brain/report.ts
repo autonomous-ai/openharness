@@ -16,7 +16,7 @@ import { handles } from './names.js'
 import { countSaid } from './picking.js'
 import { prompt } from './prompts.js'
 import { jsonIn, LookFailed, type Reason } from './reason.js'
-import { MOST_LETTERS, notPlain, sayable, sentences, withoutHoles } from './speech.js'
+import { notPlain, sayable, sentences, withoutHoles } from './speech.js'
 import { untraced } from './steps.js'
 import { asks, isQuiet } from './still.js'
 
@@ -59,6 +59,11 @@ export const HOW: Record<News['how'], Record<Tongue, string>> = {
   says: { en: 'says', vi: 'báo' },
 }
 
+/** Of an agent whose name says nothing to them: the thing alone. */
+const NAMELESS: Record<News['how'], Record<Tongue, string>> = {
+  done: { en: 'Done: ', vi: 'Xong rồi: ' }, part: { en: 'Partly done: ', vi: 'Xong một phần: ' }, cannot: { en: 'It could not be done: ', vi: 'Không làm được: ' }, says: { en: '', vi: '' },
+}
+
 export interface Report {
   /** The same on every computer and after a restart: the line of the talk that tells it keeps this. */
   id: string
@@ -71,8 +76,6 @@ export interface Report {
   step?: string
   /** When it was done, ISO. */
   since: string
-  /** It answers what Chief asked that agent for them: it is said as soon as it is there, whatever that agent was told since. */
-  isOwed?: true
 }
 
 export interface Reports {
@@ -186,14 +189,11 @@ export async function writeReport({ who, heard, given, since, tongue, others = [
   } finally { clearTimeout(late) }
 }
 
-/** All that is told at once: what came of each, as many as fit into one breath. */
-export function reportSaid(rows: ReadonlyArray<Pick<Report, 'agent' | 'news'>>, names: ReadonlyMap<string, string>, tongue: Tongue, most = MOST_LETTERS): string {
-  const isVi = tongue === 'vi', n = rows.length, areDone = rows.every(({ news: { how } }) => how === 'done')
-  // "Two are done. Shelf: … Porch: …", where that is so of each.
-  const isShort = n > 1 && areDone, head = isShort ? `${countSaid(n, tongue).replace(/^./u, (first) => first.toUpperCase())} ${isVi ? 'việc xong rồi' : 'are done'}. ` : ''
-  const each = rows.map(({ agent, news: { how, what } }) => { const who = names.get(agent) ?? (isVi ? 'Một agent' : 'An agent'); return isShort ? `${who}: ${inside(what)}.` : `${who} ${HOW[how][tongue]}: ${what}.` })
-  const say = (some: number): string => `${head}${each.slice(0, some).join(' ')}${some < n ? isVi ? ` Và ${countSaid(n - some, 'vi')} việc nữa.` : ` And ${countSaid(n - some, 'en')} more.` : ''}`
-  return [3, 2].filter((some) => some <= n).map(say).find((text) => text.length <= most) ?? say(1)
+/** What came of the newest of [rows], in words, and of how many more something came. [names]: those that a person can be told by. */
+export function reportSaid(rows: ReadonlyArray<Pick<Report, 'agent' | 'news'>>, names: ReadonlyMap<string, string>, tongue: Tongue): string {
+  const { agent, news: { how, what } } = rows.at(-1)!, who = names.get(agent), more = countSaid(rows.length - 1, tongue)
+  const said = who === undefined ? `${NAMELESS[how][tongue]}${how === 'says' ? what.replace(/^./u, (first) => first.toUpperCase()) : what}.` : `${who} ${HOW[how][tongue]}: ${what}.`
+  return rows.length > 1 ? `${said} ${tongue === 'vi' ? `Và ${more} việc nữa` : `And ${more} more`}.` : said
 }
 
 /** Words of theirs that went to an agent. */
@@ -271,7 +271,7 @@ export function openReports({ reader, waits, reason, log, now = Date.now, trace,
       return
     }
     // It was asked something, and says it: nothing was to be done.
-    mine.row = { id: order.id, agent, order: order.heard, news: { how: 'says', what: news.what }, since: last.at, isOwed: true, ...(step && { step }) }
+    mine.row = { id: order.id, agent, order: order.heard, news: { how: 'says', what: news.what }, since: last.at, ...(step && { step }) }
     changed()
   }
   const answered = (mine: Owed): void => { void lookFor(mine).catch((error) => log(`report: an answer could not be looked at: ${errorKind(error)}`)) }

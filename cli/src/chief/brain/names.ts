@@ -163,6 +163,9 @@ export function namesOf(agents: ChiefAgent[]): Map<string, Name> {
 
 /** What each agent is called, by id. */
 export const handles = (agents: ChiefAgent[]): Map<string, string> => new Map([...namesOf(agents)].map(([id, name]) => [id, name.say]))
+const COUNTED = /^(?:number \d+ of|the (?:third|fourth|fifth)) /
+/** Those of [handles] that a person can be told by: "number 6 of old Shop" says to nobody which. */
+export const tellable = (agents: ChiefAgent[]): Map<string, string> => new Map([...namesOf(agents)].filter(([, { say, full }]) => !COUNTED.test(say) || COUNTED.test(full)).map(([id, { say }]) => [id, say]))
 
 function distance(a: string, b: string): number {
   let row = Array.from({ length: b.length + 1 }, (_, i) => i)

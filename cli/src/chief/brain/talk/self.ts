@@ -57,7 +57,7 @@ const REST_MS = 10 * 60_000
 const WRITES_TO = 12
 
 /** One thing it has to say of itself. */
-export interface Own { id: string; text: string; stands: Stands; ids: string[]; /** Nobody has ever said a word to Chief: whatever it begins with, it says who it is. */ isFirst?: true; /** Told once they have it. */ done?: () => void }
+export interface Own { id: string; text: string; stands: Stands; ids: string[]; /** Nobody has ever said a word to Chief: whatever it begins with, it says who it is. */ isFirst?: true; /** It is told after all that they were not told yet. */ isLast?: true; /** Told once they have it. */ done?: () => void }
 
 export interface Self {
   /** While the private program is starting, only questions can wait for an answer. */
@@ -330,7 +330,7 @@ export function openSelf(talk: Talking): Self {
       }
       // With what waits in the same breath: by itself "Ready when you are" led nowhere, and the decisions came ten minutes later.
       const isOn = SAID.isNew[talk.tongue]
-      if (!version && owesApps()) return { id: `${APPS}:${talk.iso(talk.now()).slice(0, 10)}`, text: SAID.readsApps[talk.tongue], stands: { tells: true }, ids: [] }
+      if (!version && owesApps()) return { id: `${APPS}:${talk.iso(talk.now()).slice(0, 10)}`, text: SAID.readsApps[talk.tongue], stands: { tells: true }, ids: [], isLast: true }
       return version && { id: version.id, text: ids.length ? newsAndSaid(isOn, rows, { tongue: talk.tongue }) : `${isOn} ${SAID.isReady[talk.tongue]}`, stands: ids.length ? { opens: ids } : { tells: true }, ids, done: version.done }
     },
     ownTold(id) {
