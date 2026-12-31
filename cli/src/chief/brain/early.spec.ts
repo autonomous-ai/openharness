@@ -202,12 +202,12 @@ it.each(['Chief, who are you?', 'Chief, what can you do?', 'Chief, are you alway
   for (const pauses of [false, true]) {
     devices.clips.length = 0
     talk.line({ touch: 'talk' })
-    if (pauses) talk.line({ perhaps: { id: `p${words}`, text: words } })
+    if (pauses) talk.line({ perhaps: { id: `p${words}${pauses}`, text: words } })
     await settle()
     if (asked.length) write('I am a model, and I make this up.')
     await settle()
     expect(devices.clips).toEqual([])
-    talk.line({ heard: { id: `p${words}`, text: words, ms: 300 } })
+    talk.line({ heard: { id: `p${words}${pauses}`, text: words, ms: 300 } })
     await settle()
     expect(devices.clips).toHaveLength(1)
     expect(devices.clips[0]!.text).not.toMatch(/make this up/)
