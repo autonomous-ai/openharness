@@ -1,7 +1,7 @@
 // Chief on the round dial, for the host: the Pro's own files as chief_build.h has them, with a finger, a computer and a clock that a test moves.
 // One command a line on stdin, and for each one line of JSON on stdout: what the dial shows, and what it asked of the app meanwhile.
 //   link 0|1                  chief 0|1 (he is there, and the computer knows lines)
-//   agents <id>:<engine>:<app> ...       apps <id>:<name, _ for a space>:<count> ...       front <id>, the app in front on the computer       news <id> ...
+//   agents <id>:<engine>:<app>[:<name, _ for a space>] ...       turn <id> <kind> ...       apps <id>:<name, _ for a space>:<count> ...       front <id>, the app in front on the computer       news <id> ...
 //   decisions <mode> [<id>|<topic>|<agent>|<engine>|<pick>|<0 or 1, urgent>[|<minutes since it opened>];...]       green <id>
 //   down|move|up <x> <y>      button      wait <ms>
 //   hears <0..100>  said      how loud they are at the open microphone; and they pause: what they said goes to him
@@ -13,8 +13,10 @@
 #include <string.h>
 
 #include "app/pod_glue.h"
+#include "chief_live.h"
 #include "chief_panel.h"
 #include "pod/home/ph.h"
+#include "pod/pod_key.h"
 
 enum { EPOCH = 1800000000 };   // the computer's time as the dial starts
 static pod_ui_t ui;
@@ -66,8 +68,9 @@ static void agents(char *rest)
     pod_roster_row_t rows[POD_AGENTS_MAX];
     int n = 0;
     for (char *row; n < POD_AGENTS_MAX && *(row = field(&rest, " "));) {
-        const char *id = field(&row, ":"), *engine = field(&row, ":");
-        rows[n++] = (pod_roster_row_t){.id = id, .name = id, .engine = engine, .machine = "Mac", .host = row};
+        const char *id = field(&row, ":"), *engine = field(&row, ":"), *app = field(&row, ":"), *name = field(&row, ":");
+        for (char *p = row = (char *)name; (p = strchr(p, '_'));) *p = ' ';
+        rows[n++] = (pod_roster_row_t){.id = id, .name = *name ? name : id, .engine = engine, .machine = "Mac", .host = app};
     }
     pod_ui_roster(&ui, rows, n);
 }
@@ -157,6 +160,21 @@ static void words(void)   // every line of words on the glass, and its ink
     }
 }
 
+static void keys(void)   // of LIVE, on the page that is at rest
+{
+    const pod_agent_t *list[POD_AGENTS_MAX];
+    const int n = pod_members(&ui.nav, &ui.model, list), page = (ui.nav.app[0] ? ui.nav.app_y : ui.nav.live_y) / POD_LIVE_STEP, first = page * POD_LIVE_COLS;
+    const int of = n - first < POD_LIVE_COLS ? n - first : POD_LIVE_COLS;
+    printf("],\"keys\":[");
+    for (int i = 0; ui.nav.screen == POD_LIVE && !ui.nav.picking && i < of; i++) {
+        int x, y;
+        chief_live_place(of, n > POD_LIVE_COLS, i, &x, &y);
+        const pod_key_t k = pod_key_read(&scenes[shown], x - POD_KEY_W / 2, y - POD_KEY_H / 2);
+        printf("%s{\"id\":\"%s\",\"x\":%d,\"y\":%d,\"depth\":%d,\"green\":%d,\"lamp\":%d,\"figure\":\"%s\",\"much\":%d,\"works\":%d,\"light\":%d}", i ? "," : "", list[first + i]->id, x, y,
+               k.depth, k.green, k.lamp, k.figure ? k.figure : "", k.much, k.works, k.light);
+    }
+}
+
 static void tell(void)
 {
     static const char *const FX[] = {[POD_FX_VOICE_BEGIN] = "voice.begin", [POD_FX_VOICE_NEXT] = "voice.next", [POD_FX_VOICE_END] = "voice.end",
@@ -169,6 +187,7 @@ static void tell(void)
         printf("%s{\"action\":%d,\"id\":\"%s\",\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d}", i ? "," : "", h->action, h->id, h->x, h->y, h->w, h->h);
     }
     words();
+    keys();
     printf("],\"asked\":[");
     pod_out_t out[8];
     const int n = pod_ui_take_outs(&ui, out, 8);
@@ -182,6 +201,7 @@ int main(void)
     static char line[16384];
     pod_ui_init(&ui);
     pod_model_wall(&ui.model, EPOCH, now);
+    pod_key_unpack();
     draw();
     while (fgets(line, sizeof line, stdin)) {
         line[strcspn(line, "\n")] = 0;
@@ -204,6 +224,10 @@ int main(void)
         else if (!strcmp(what, "front")) {
             snprintf(computer.front, sizeof computer.front, "%s", field(&rest, " "));
             pod_ui_apps(&ui, computer.rows, computer.n, computer.front, now);
+        }
+        else if (!strcmp(what, "turn")) {
+            const char *id = field(&rest, " ");
+            pod_ui_turn(&ui, id, field(&rest, " "), "", 0, now);
         }
         else if (!strcmp(what, "decisions")) decisions(rest);
         else if (!strcmp(what, "green")) decisions_green(&ui.model.decisions, field(&rest, " "), now);
