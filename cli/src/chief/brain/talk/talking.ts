@@ -200,6 +200,8 @@ export interface Answering extends Turn {
   left?: string
   /** Another reader found an order in these words, which alone do not show it (orders.ts). */
   isFound?: true
+  /** [maybe] is only what that reader made of them, or could not say: what the model was asked by is the same. */
+  isMaybeRead?: true
   /** They answered what they were asked, or gave an order; or it looks as if they gave one. */
   acting: boolean
   maybe: boolean

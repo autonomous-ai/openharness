@@ -6,7 +6,7 @@ import { asksIn, OTHERS_LETTERS, outward } from '../outward.js'
 import type { Decision } from '../../types.js'
 import { EVERYDAY, EXCHANGES, LATELY_MS, oneLine, took, type Since, type Stands, type Talked } from '../brief.js'
 import { alike, isBreach, isIdea } from '../check.js'
-import { answersIt, asksForIt, asksBackground, asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, asksWhatFor, asksWhy, content, doubts, echoes, isAnswer, isForChief, isNote, isOrder, isQuestion, isYesOrNo, leavesIt, ordersIt, passesOn, plain, type Put, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, turnsAway, viewOf, wantsAnswer, wantsMore, wishesForWork, within, wrongTongue, afterYes, isYes, optionOf } from '../heard.js'
+import { answersIt, asksForIt, asksBackground, asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, asksWhatFor, asksWhy, content, doubts, echoes, hasMoreParts, isAnswer, isForChief, isNote, isOrder, isQuestion, isYesOrNo, leavesIt, ordersIt, passesOn, plain, type Put, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, turnsAway, viewOf, wantsAnswer, wantsMore, wishesForWork, within, wrongTongue, afterYes, isYes, optionOf } from '../heard.js'
 import { callsChief, asSaid } from '../lead.js'
 import { mentioned, NAMED } from '../names.js'
 import { asksPast, dated, followsPast, missingTime, namesPast } from '../back.js'
@@ -188,14 +188,16 @@ export function openByModel(talk: Talking): ByModel {
     const isNamed = mentioned(talk.reader.agents(), heard).some(({ score }) => score >= NAMED)
     // None of their words shows an order, and there may be one all the same: "Otter, no more emojis." Another reader (orders.ts) is asked while the model answers, and waited for
     // where that called no tool and is about to state something, and where its tool would send: "Got it, no more emojis." was heard of an order that nobody got.
+    // A question behind an order asks nothing of the order: "Otter paints the gate first, and has Ribbon anything new?" went nowhere, and they heard that Otter was at it (2026-12-31).
     // Only its mark makes a question sure: "ai" is "who" and "everybody", and "tất cả" is "tell me all" and "all of you".
-    let isRead = !talk.orders || acting || maybe || turn.mayBeCall === true || isYesOrNo(heard) || heard.trimEnd().endsWith('?') || isForChief(heard) || (!isNamed && (asksStatus(heard) || asksPicture(heard) || asksBackground(heard))), verdict: boolean | undefined
+    const endsAsking = heard.trimEnd().endsWith('?'), hasBoth = endsAsking && isNamed && hasMoreParts(heard)
+    let isRead = !talk.orders || acting || maybe || turn.mayBeCall === true || isYesOrNo(heard) || (endsAsking && !hasBoth) || isForChief(heard) || (!isNamed && (asksStatus(heard) || asksPicture(heard) || asksBackground(heard))), verdict: boolean | undefined
     const takeFor = (is: boolean | undefined): void => {
       if (isRead) return
       [isRead, verdict] = [true, is]
-      // Nobody could say: an agent's name in it is enough to ask the model once more, and nothing sounds as if it was done.
-      if (!(is ?? isNamed)) return
-      maybe = strict = isOwnWish = turn.maybe = true
+      // Nobody could say: an agent's name in it is enough to ask the model once more, and nothing sounds as if it was done. With a question mark it stays the question it was.
+      if (!(is ?? (isNamed && !endsAsking))) return
+      maybe = strict = isOwnWish = turn.maybe = turn.isMaybeRead = true
       isFact = false
       if (is) turn.isFound = true
       code.push(is ? 'an order for an agent is in it: what sounds as if it was done is not said, unless a tool did it' : 'nobody could say whether an order is in it, and it names an agent: what sounds as if it was done is not said')
@@ -423,7 +425,7 @@ export function openByModel(talk: Talking): ByModel {
     if (turn.isPlain) {
       turn.isPlain = false
       // "Sent. Site opens it now." to "is it really ready?": there was no tool to send with, so nothing of that is so. It is asked once more, and what is so stays.
-      if (reply.isDone && !did() && !turn.isRefused) {
+      if (reply.isDone && !did() && !turn.isRefused && !maybe) {
         if (turn.spoken || turn.words) reply = { ...reply, claimed: false, text: turn.words ?? '' }
         else {
           code.push('they only asked something, and it says that something was sent or done: nothing of that is said, and it is asked once more')
@@ -515,6 +517,8 @@ export function openByModel(talk: Talking): ByModel {
       }
       // Nothing but a question is said to an answer or an order that nothing was done with.
       if (acting || maybe) reply.text = onlyQuestions(reply.text)
+      // They ordered and asked in one breath, and it only asked back about the question: "Shall I ask Walnut?" was all they heard of an order to Beacon.
+      if ((acting || maybe) && hasBoth) reply.text = ''
       // They spoke of one that waits, and nothing went: no sentence that states anything is said. They are asked whether it goes.
       const one = maybe && !reply.text ? talk.saidOfOne(heard, asked) : undefined
       if (one && !talk.isTwice(turn, one.d.agent, one.words)) {
@@ -534,6 +538,8 @@ export function openByModel(talk: Talking): ByModel {
           if ((acting || maybe) && isMeant) {
             reply.text = (await withoutSent(reply.text)).text
           }
+          // Of an order they would never hear that it did not go, behind the answer to their question.
+          if (verdict && hasBoth && !reply.text.trimEnd().endsWith('?')) reply.text = ''
           if (!reply.text) code.push('still nothing was done, so they are told that')
           // What is neither an order nor an answer, and names no agent, is something that Chief cannot do. Where the model said that it had passed something on, they are
           // asked who is to hear what.
