@@ -3013,10 +3013,10 @@ describe('what waits', () => {
     await pass(50)
     // The tap said the question alone: what stood before it comes first (chief-brain.md, open 2).
     expect(await say('tell me more')).toBe('The beta is ready. Open it tonight?')
-    expect(await say('tell me more')).toBe('It is the first version of your site that others can use. Open it tonight?')
+    expect(await say('tell me more')).toBe('It is the first version of your site that others can use.')
     expect(asked).toEqual([])
     mind = () => '<say>[calm] Prices in euros were not tested. It can be closed again within a minute.</say>'
-    expect(await say('more details please')).toBe('Prices in euros were not tested. It can be closed again within a minute. Open it tonight?')
+    expect(await say('more details please')).toBe('Prices in euros were not tested. It can be closed again within a minute.')
     expect(asked[0]).toContain(`They want to know more of ${beta.id} before they choose.`)
     expect(await say('yes')).toMatch(WENT)
     expect(devices.sends[0].text).toMatch(/^Yes, do it\n/)
@@ -3284,9 +3284,12 @@ describe('after a line that broke, a bare yes or no answers nothing by itself', 
     talk.line({ touch: 'next', decision: d.id }); await pass(50)
     back()
     mind = () => '<say>[calm] It looks cleaner. Make it thin?</say>'
-    expect(await say(words)).toMatch(/\?$/)
+    // What they ask of it is answered, and the question, which they have heard, is put again to the first word that may be a yes.
+    const heard = await say(words)
+    expect(heard).toMatch(words === 'Why is that?' ? /cleaner\.$/ : /\?$/)
     expect(devices.sends).toEqual([])
     await say('Do it.')
+    if (!heard.endsWith('?')) { expect(devices.sends).toEqual([]); expect(last()).toMatch(/Make it thin\?$/) }
     if (!devices.sends.length) await say('Yes.')
     expect(devices.sends).toMatchObject([{ agentId: d.agent }])
   })

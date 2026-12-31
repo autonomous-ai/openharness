@@ -2275,10 +2275,10 @@ describe('it begins to speak with its first sentence', () => {
     })
   })
 
-  it('what they ask before their yes is answered, and the question they have heard is not read again: their next yes is to it', async () => {
+  it('puts the question again behind what they asked before their yes, or wanted more of', async () => {
     const beta = open(site, 'Open the beta to the testers tonight?', { options: ['Yes, open it', 'Keep it closed'], spoken: 'The beta is ready. Open it to the testers tonight?', yes: 0, no: 1 })
     // After a tap that said the question alone, "more" is first the words it left out.
-    for (const [words, said] of [['Yes, but is it tested?', 'All 31 checks pass.'], ['tell me more', beta.spoken]]) {
+    for (const [words, said] of [['Yes, but is it tested?', 'All 31 checks pass. Open it to the testers tonight?'], ['tell me more', beta.spoken]]) {
       await tap()
       mind = () => 'All 31 checks pass.'
       expect((await say(words)).text, words).toBe(said)
