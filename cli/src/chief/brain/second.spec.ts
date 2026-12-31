@@ -530,9 +530,9 @@ describe('a no to what is before them is a no', () => {
     await ask('Keep the old garden pages?', { kind: 'delete', options: ['Yes, keep them', 'No, delete them'] })
     expect([await say("No, don't keep them."), sent()]).toEqual([expect.stringMatching(/\?$/), []])
   })
-  it('"No, not today." never stands behind the order', async () => {
+  it('"No, not today." goes as they said it, and never stands behind the order', async () => {
     await ask('Delete the old garden pages?', { kind: 'delete' })
-    expect([await say('No, not today.'), sent()]).toEqual([expect.stringMatching(/^To "Delete the old garden pages\?" should I tell Docs: no, not today\?$/), []])
+    expect([await say('No, not today.'), sent()]).toEqual(['Told Docs: no, not today.', [expect.stringMatching(/^No, not today\.\n\nThat is my answer to/)]])
   })
   it.each(["No, don't.", "Don't delete them.", 'No, never.'])('to an order read back, "%s" lets go of it', async (words) => {
     await say('Tell Docs to delete the old photos.'); await say(words); await say('Yes.')
