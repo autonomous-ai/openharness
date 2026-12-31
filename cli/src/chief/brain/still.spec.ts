@@ -42,6 +42,8 @@ describe('a choice that will be made unless stopped', () => {
     ["I'll put it live at 5:48 p.m. today unless you say no.", 17, 48],
     ["I'll put it live by 5:30 unless you say no.", 17, 30],
     ["Unless you say no, I'll put it live at 5:48 P.M.", 17, 48],
+    ["I'll put it live at 5:48 pm unless I hear otherwise.", 17, 48], ["I'll put it live at 5:48 pm if I hear nothing.", 17, 48], ["If you don't answer by 5:48 pm, I'll put it live.", 17, 48],
+    ['Em sẽ lấy A lúc 5 giờ 48 chiều trừ khi anh nói khác.', 17, 48], ['Tôi chọn A 5 giờ chiều nếu anh không nói gì.', 17, 0], ["I'll merge the 3 pm build at 5 pm unless you say no.", 17, 0], ["I'll send the Friday report at 5 pm unless you say no.", 17, 0], ["I'll put it live on Tuesday at 5 pm unless you say no.", 17, 0], ["If I don't hear from you by 5 pm, I'll go with the small one.", 17, 0], ['Đến 14:30 anh chưa trả lời thì em lấy A.', 14, 30],
   ] as const)('uses the next local time for %s', (text, hour, minute) => {
     const message = { ...said(3, 'agent', text), at: new Date(2026, 11, 29, 10, 58).toISOString() }
     expect(deadline(message)).toBe(new Date(2026, 11, 29, hour, minute).getTime())
@@ -57,7 +59,7 @@ describe('a choice that will be made unless stopped', () => {
 
   it.each([
     'I will take A unless you object.',
-    "If you don't object, I'll merge.",
+    "If you don't object, I'll merge.", "I'll put it live tomorrow at 5:48 pm unless you say no.", "I'll put it live on Friday at 5 pm unless you say no.", "I'll put it live at 5 pm on Monday unless you say no.", 'Em sẽ lấy A lúc 5 giờ kém 10 chiều trừ khi anh nói khác.', 'Em sẽ lấy A lúc 12 giờ đêm trừ khi anh nói khác.',
     'The build takes ten minutes. I take A unless you object.',
     'I take A in ten or twenty minutes unless you object.',
     'I take A in a few minutes unless you say no.',
@@ -70,7 +72,7 @@ describe('a choice that will be made unless stopped', () => {
     "I'll take A in ten minutes unless the tests fail.",
     '> In ten minutes I take A unless you say no.',
     'The log says "In ten minutes I take A unless you say no".',
-    'I waited ten minutes unless you said no.',
+    'I waited ten minutes unless you said no.', "Done. The form is up. If you don't answer a field, I use the old value.", "Done. I'll show the login page if you don't answer the prompt in 5 minutes.", 'Fixed. I use the cache if I do not hear back from the server.', "Fixed. I'll close the line if I hear nothing within 30 seconds.", 'Xong rồi. Em dùng ảnh cũ nếu bạn không trả lời câu hỏi trong trang.', 'Em sẽ chạy lại lúc 5 giờ chiều nếu máy chưa xong.', 'Em làm xong trang giá. Em dùng bản cũ vì máy chủ không trả lời.', 'Em sẽ gọi lại lúc 5 giờ chiều nếu khách không trả lời.', 'The page is done. I will leave the rest unless you want something else.', 'I use a retry if there is no answer in 30 seconds.', "I won't send it at 5 pm unless you say so.", "I'll run it at 5:48 pm if the other one doesn't answer.",
     'I waited ten minutes unless you object.',
     'I took A in ten minutes unless you tell me not to.',
   ])('does not treat past, quoted or unrelated words as a choice in %s', (text) => {

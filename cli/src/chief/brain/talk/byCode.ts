@@ -48,7 +48,7 @@ import { otherThing, thingChosen, twoSaid } from '../otherThing.js'
 import { withChange } from '../withChange.js'
 import { yesWords } from '../ownOffer.js'
 import { goesOf, hasAll, insteadSaid, isHalfLimit, isWrongOne, isOnlyNo, NO_LIMIT, keyOf, limitOf, limitsIt, limitToIdea, namesSaid, repeatsLimit, saysWhole, withLimit, otherAct, yesFirst, yesInItsWords, yesWithMore } from '../second.js'
-import { asksDeadline, asksOnly, asksWho, deadlineSaid, tooLateSaid } from '../deadline.js'
+import { asksDeadline, asksOnly, asksWho, deadlineSaid, namesDue, spokeOfTime, tooLateSaid } from '../deadline.js'
 import { againAt, dueSaid, offersToKeep, wantsTime } from '../time.js'
 import { questionOf } from '../sound.js'
 import { asksChief, quietWish, takesBack } from '../quiet.js'
@@ -833,12 +833,13 @@ export function openByCode(talk: Talking): ByCode {
   }
   /** How long they have for it, by its agent's own time: of what is before them, of the one agent they name, or of what was just put off. */
   const ofDeadline = (turn: Answering): { d: Decision; said: string } | undefined => {
-    const { heard } = turn, of = asksDeadline(heard) ?? (asksWho(heard, turn.before) ? 'who' : undefined), now = talk.now()
+    const { heard } = turn, isShort = asksWho(heard), of = asksDeadline(heard) ?? (isShort ? 'who' : undefined), now = talk.now()
     if (of === undefined) return undefined
     const all = talk.decisions.all().filter((d) => isOpen(d) && !isIdea(d)), named = [...new Set(mentioned(talk.reader.agents(), heard).filter(({ score }) => score >= NAMED).map(({ agent }) => agent.id))]
     const lately = all.filter((d) => d.how === 'later' && now - Date.parse(d.called ?? d.t) < TABLE_MS), its = named.length ? all.filter((d) => [d.agent, ...(d.also ?? []).map(({ agent }) => agent)].some((id) => named.includes(id))) : undefined
     const asked = turn.asked && !isIdea(turn.asked) ? turn.asked : undefined, d = its ? (its.find((one) => one.id === asked?.id) ?? (its.length === 1 ? its[0] : undefined)) : asked ?? lately.at(-1)
-    return d && { d, said: deadlineSaid(of, d, talk.nameOf(d.agent), now, talk.tongue) }
+    if (!d || (isShort && !spokeOfTime(turn.before) && !namesDue(d, talk.nameOf(d.agent), now, talk.tongue, turn.before))) return undefined
+    return { d, said: deadlineSaid(of, d, talk.nameOf(d.agent), now, talk.tongue, turn.before) }
   }
   /** What needs no model. True once the turn is answered. */
   /** The order of theirs in this talk that they ask the reason of. */

@@ -10,7 +10,7 @@ import { lastingIn } from './lasting.js'
 import { findAgent, handles } from './names.js'
 import { stamp } from './page.js'
 import { deadline, plan } from './still.js'
-import { amounts, asDigits, asSaid, dueToday, lastTimesIn, namesTwoWays, ownTopic, questionOf, reasonOf, toneOf, topicFor, withoutDots, withoutTimes } from './sound.js'
+import { amounts, asDigits, asSaid, clocksIn, dueToday, lastTimesIn, namesTwoWays, ownTopic, questionOf, reasonOf, toneOf, topicFor, withoutDots, withoutTimes } from './sound.js'
 
 /** What the model gives `open_decision`. */
 export interface OpenInput {
@@ -168,11 +168,13 @@ const OF_DEADLINE = /^(?:deadline|due|hạn(?: chót| cuối)?|[^?]*(?:needed|ne
  */
 function timeToAnswer(message: ChiefMessage, near: ChiefMessage[], facts: string[], now: number): string | undefined {
   const timesOf = (m: ChiefMessage): string[] => (m.from !== 'agent' ? [] : linesOf(m.text).filter((line) => /\d/.test(line)).flatMap((line) => { const all = lastTimesIn(line); return all.length && FOR_ANSWER.test(plain(line)) ? (all.length > 1 ? [...all, ''] : all) : [] }).map((time) => { const due = time && dueToday(time, m.at, now); return due && Date.parse(due) > Date.parse(m.at) ? due : '' }))
-  const own = new Set(timesOf(message)), known = new Set(facts.flatMap((fact) => lastTimesIn(fact).flatMap((time) => dueToday(time, message.at, now) ?? [])))
+  const own = new Set(timesOf(message)), timesIn = (all: string[]): string[] => all.flatMap((time) => dueToday(time, message.at, now) ?? []), known = new Set(facts.flatMap((fact) => timesIn(lastTimesIn(fact))))
+  // "I'll choose ginger at 8:18 unless you say otherwise.", and two seconds later "Ginger is the default at 8:18.": the second alone was looked at, and nobody knew of a deadline (2026-12-31).
+  const answered = near.findLastIndex((m) => m.from === 'person'), byItself = new Set(near.slice(answered + 1).flatMap((m) => { const at = deadline(m); return at === undefined || at <= Date.parse(m.at) ? [] : new Date(at).toISOString() })), told = new Set(facts.flatMap((fact) => timesIn(clocksIn(fact))))
   const named = new Set((own.size ? [message] : near).flatMap(timesOf).filter((time) => known.has(time)))
   // Its sentence says it in a way that code does not know, and whoever read it wrote down that it is the time.
   const toldAs = new Set(facts.filter((fact) => OF_DEADLINE.test(fact)).flatMap((fact) => lastTimesIn(fact)).map((time) => dueToday(time, message.at, now) ?? '').filter((time) => time === '' || Date.parse(time) > Date.parse(message.at)))
-  const all = named.size ? named : own.size ? own : toldAs
+  const all = named.size ? named : own.size ? own : toldAs.size ? toldAs : new Set([...byItself].filter((time) => told.has(time)))
   return all.size === 1 ? [...all][0] || undefined : undefined
 }
 

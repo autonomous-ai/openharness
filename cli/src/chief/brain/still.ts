@@ -9,7 +9,7 @@ import { quoted, shown } from './describe.js'
 import { content, plain } from './heard.js'
 import { stamp } from './page.js'
 import { jsonIn } from './reason.js'
-import { asDigits, dueToday, withoutDots } from './sound.js'
+import { asDigits, clocksIn, dueToday, withoutDots } from './sound.js'
 
 const THEIRS_CHARS = 2_000
 const ITS_CHARS = 700
@@ -111,9 +111,10 @@ export function givenToAnother(d: Decision, text: string, all: readonly Decision
 
 const REQUEST = /\b(?:let me know|your call|up to you|(?:please|could you|can you) (?:confirm|decide|choose|pick|tell|send|say|approve|check|answer)|tell me (?:which|whether|if|when|what|how)|wait(?:ing)? (?:for|on) you(?:r)?|needs? you(?:r)?)\b/i
 const words = (text: string) => text.replace(/```[^]*?(?:```|$)/g, ' ').replace(/`[^`\n]*`/g, ' ').replace(/https?:\/\/\S+/g, ' ')
-const CONDITION = /\b(?:unless (?:you (?:say no|say otherwise|object|stop me|tell me not to)|I hear from you)|if (?:you don['’]t object|I don['’]t hear back))\b/i
+/** Only what waits on the person's own word: a server or a customer that does not answer is no question of theirs. */
+const CONDITION = /\b(?:unless (?:you (?:say no|say otherwise|object|stop me|tell me (?:not to|otherwise))|I hear (?:from you|otherwise))|if (?:you (?:don['’]t|do not) (?:object|(?:answer|reply)(?= by| before|[,.;!]|$))|I (?:don['’]t|do not) hear (?:back(?! from (?!you\b))|from you)|I hear nothing(?=(?: from you)?(?: by| before|[,.;!]|$))))(?![\p{L}\p{N}])/iu
 const ACTION = /\bI(?:['’]ll| will| (?:plan to|take|choose|pick|go with|merge|use|put|send|ship))\b/i
-const VI_CHOICE = /tôi (?:sẽ )?(?:chọn|lấy|dùng|gộp|làm) .+ nếu (?:anh|chị|bạn|em) không (?:nói gì|phản đối|trả lời|lên tiếng)/iu
+const VI_CHOICE = /(?<!\p{L})(?:(?:tôi|em|mình) (?:sẽ )?(?:chọn|lấy|dùng|gộp|làm) .{1,200} (?:nếu (?:anh|chị|bạn|em) (?:không|chưa) (?:nói gì|phản đối|trả lời(?= trước| trong|[,.;!]|$)|lên tiếng)|trừ khi (?:anh|chị|bạn|em) (?:nói|bảo|chọn) khác)|(?:anh|chị|bạn) (?:không|chưa) (?:nói gì|phản đối|trả lời|lên tiếng) thì (?:tôi|em|mình) (?:sẽ )?(?:chọn|lấy|dùng|gộp|làm) )/iu
 const STOP = /^you have (.+?) to stop me\b/i
 
 function* sentences(text: string): Generator<string> {
@@ -126,7 +127,7 @@ function* sentences(text: string): Generator<string> {
 
 /** A choice and its condition belong together. Only a direct invitation to stop it can follow in a separate sentence. */
 function choice(text: string): string | undefined {
-  if (!CONDITION.test(text) && !/to stop me|nếu/i.test(text)) return undefined
+  if (!CONDITION.test(text) && !/to stop me|nếu|trừ khi| thì /i.test(text)) return undefined
   let action = false
   for (const said of sentences(text)) {
     if (VI_CHOICE.test(said) || (ACTION.test(said) && CONDITION.test(said))) return said
@@ -154,7 +155,13 @@ export function plan(text: string): string | undefined {
 
 /** An agent's own time for a choice it will make unless stopped. Count from its words, even on a later look. */
 export function deadline(message: ChiefMessage): number | undefined {
-  return namedTime(message, choice(words(message.text)))
+  const said = choice(words(message.text)), clocks = said && VI_CHOICE.test(said) ? clocksIn(said) : []
+  // "Tomorrow at 5 pm" is no time of today, and "5 giờ chiều" is a clock, no five hours.
+  const [, first, second] = /(?<!\p{L})(\p{L}+day)(?: (?:at|by|before))? \d|\d(?: ?[ap]m)?(?: on)? (\p{L}+day)(?!\p{L})/iu.exec(said ?? '') ?? [], day = (first ?? second)?.toLowerCase()
+  if (!said || message.from !== 'agent' || (day && day !== 'today' && day !== new Date(message.at).toLocaleDateString('en-GB', { weekday: 'long' }).toLowerCase()) || /giờ kém|\btomorrow(?: (?:at|by|before))? \d|\d(?: ?[ap]m)? tomorrow\b|\d (?:giờ )?đêm(?!\p{L})/iu.test(said)) return undefined
+  if (!clocks.length) return namedTime(message, said)
+  const at = clocks.length === 1 ? dueToday(clocks[0]!, message.at, Date.parse(message.at)) : undefined
+  return at === undefined ? undefined : Date.parse(at)
 }
 
 export function namedTime(message: ChiefMessage, sentence: string | undefined): number | undefined {
@@ -175,6 +182,28 @@ export function namedTime(message: ChiefMessage, sentence: string | undefined): 
     : count === 'half an' ? 0.5 : /^an?$/.test(count!) ? 1 : Number(asDigits(count!))
   const at = start + n * (unit?.startsWith('hour') || viUnit === 'giờ' ? 3_600_000 : 60_000)
   return n > 0 && Number.isFinite(new Date(at).getTime()) ? at : undefined
+}
+
+/** What [said] tells that its agent, [name], does by itself unless the person speaks: "take the roses". Undefined where it promises nothing of the kind: that somebody else
+ *  does it, or waits for another. '' where it does, in words that are not to be said again as they are. */
+export function promised(said: string, name: string): string | undefined {
+  const text = withoutDots(said.normalize('NFC')).replace(/["“”*_`]/gu, '').trim(), sentence = text.split(/(?<=[.!?;])\s+/u).find((one) => OWN_CONDITION.test(one))?.replace(/[.!?;\s]+$/u, '')
+  if (!sentence) return undefined
+  const all = sentence.replace(OWN_CONDITION, ' ').replace(CLOCK, ' ').replace(/\s*,\s*/gu, ' ').replace(/\s+/gu, ' ').trim()
+  const its = all.toLowerCase().startsWith(`${name.toLowerCase()} `) ? all.slice(name.length + 1) : undefined, own = its ?? /^(?:(?:I|we|it|tôi|em|mình)(?=[ '’]))(.+)$/iu.exec(all)?.[1]?.trim()
+  const [, does] = /^(?:(?:['’]ll|will|(?:['’]m|am|is|are) going to|sẽ|thì(?: (?:em|tôi|mình))?(?: sẽ)?) )(.+)$/iu.exec(own ?? '') ?? [], vi = /^(?:thì )?((?:lấy|chọn|dùng) .+)$/iu.exec(own ?? all)?.[1]
+  const plainly = does ?? vi ?? (its === undefined ? own && /^(?:take|choose|pick|use|go with) .+$/iu.exec(own)?.[0] : /^(?:takes?|chooses?|picks?|uses?|goes with) .+$/iu.exec(its)?.[0]?.replace(/^(\p{L}+?)(?:es(?= with)|(?<!s)s)(?= )/u, '$1'))
+  return plainly === undefined ? (own === undefined ? undefined : '') : SAYABLE(plainly) ? plainly : ''
+}
+/** The words of a choice with nothing in them that means another in Chief's mouth, no time or day, and no thing to wait for. */
+const SAYABLE = (words: string): boolean => words.length <= 60 && !/(?<!\p{L})(?:i|me|my|we|us|our|you|your|it|tôi|em|mình|anh|chị|bạn|wait|never|that|chờ|đợi|until|after|between|sharp|sau|khoảng|kém|today|tonight|tomorrow|\p{L}+day|nay|mai|thứ|at|by|before|lúc|đến|tới|trước)(?!\p{L})|\d(?::|\s?(?:[ap]m|h|giờ)(?!\p{L}))|[:;?]/iu.test(words)
+const CLOCK = /(?:(?<!\p{L})(?:today|tonight|tomorrow) )?(?:(?<!\p{L})(?:at|by|around|before|lúc|đến|tới|trước|vào) )?(?<![\p{L}\d.:])\d{1,2}(?::\d{2}(?: ?[ap]m)?| ?[ap]m| ?(?:giờ|h)(?: ?\d{2}(?!\d)| rưỡi)?)(?: (?:sáng|trưa|chiều|tối))?(?: (?:today|tonight|tomorrow|hôm nay|nay|mai))?(?!\p{L})/giu
+const OWN_CONDITION = /,?\s*(?<!\p{L})(?:unless (?:you (?:say no|say otherwise|object|stop (?:me|it)|(?:tell|choose|pick)[^,.;]*)|told otherwise|(?:I|we|it) hears? (?:from you|otherwise))|if (?:you (?:don['’]t|do not) (?:object|answer|reply)|(?:I|we|it) (?:(?:don['’]t|do not|doesn['’]t|does not) hear (?:back|from you)|hears? nothing)|nobody answers)|(?:nếu )?(?:anh |chị |bạn |ai |không ai |chưa ai )?(?:không |chưa )?(?:nói gì|phản đối|trả lời|lên tiếng)(?= thì |$)|(?:nếu|trừ khi) (?:anh|chị|bạn|em) (?:(?:không|chưa) (?:nói gì|phản đối|trả lời|lên tiếng)|(?:nói|bảo|chọn) khác))(?!\p{L}),?/iu
+/** What stands as the default: "roses" of "Roses are the default at 2:30 pm". */
+export function defaultIn(said: string): string | undefined {
+  const all = withoutDots(said.normalize('NFC')).replace(CLOCK, ' ').replace(/[.!\s]+$/u, '').replace(/\s+/gu, ' ').trim()
+  const [, first, second] = /^(?:the |its |my )?(?:default|mặc định) (?:is|are|là) (.+)$|^(.+?) (?:is|are|là)(?: the| its| my)? (?:default|mặc định)$/iu.exec(all) ?? [], thing = (first ?? second)?.replace(/^\p{Lu}(?=\p{Ll})/u, (letter) => letter.toLowerCase())
+  return thing && thing.split(' ').length <= 5 && !/^(?:to|for|not|không) /u.test(thing) && SAYABLE(thing) ? thing : undefined
 }
 
 /** Whether an agent's message may ask the person for something. Code's guess, and a wide one: a look says whether it does. */
