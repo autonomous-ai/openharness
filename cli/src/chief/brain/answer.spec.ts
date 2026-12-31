@@ -136,6 +136,22 @@ describe('what else they say to it', () => {
     expect(isDone(await say('Ten of them, on the thick paper.'))).toBe(true)
     expect(went()).toEqual([expect.stringMatching(/^Kitchen: Ten of them, on the thick paper\./)])
   })
+  it('a small word is to what Chief said last, and goes with it', async () => {
+    mind = async () => '<say>[curious] So no print tomorrow, then?</say>'
+    const one = asks()
+    await put(one)
+    await say(ASKS[0]!)
+    table['Yes.'] = 1
+    expect(isDone(await say('Yes.'))).toBe(true)
+    expect(went()).toEqual([expect.stringMatching(/^Kitchen: No, wait with it/)])
+    devices.sends.length = 0
+    mind = async () => '<say>[curious] One key, yours, for both doors?</say>'
+    await put(asks('The doors need keys. One key each?', ['Yes, one each', 'No, wait']))
+    await say(ASKS[1]!)
+    table['Yes.'] = 'own'
+    await say('Yes.')
+    expect(went()).toEqual([expect.stringContaining('Chief said: "One key, yours, for both doors?"')])
+  })
   it('later puts it off, and that it is over closes it and its agent hears that', async () => {
     const one = asks()
     await put(one)

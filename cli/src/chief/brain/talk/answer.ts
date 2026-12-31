@@ -4,8 +4,8 @@
  */
 import type { Exchange } from '../brief.js'
 import { isOpen } from '../check.js'
-import { asksMore, breaksOff, isNo, isQuestion, isYesOrNo, optionOf, plain, takenBack } from '../heard.js'
-import { bareOption, isUntold, questionsIn, sentences } from '../speech.js'
+import { asksMore, breaksOff, isQuestion, plain, takenBack } from '../heard.js'
+import { isUntold, questionsIn, sentences } from '../speech.js'
 import { mentioned, NAMED } from '../names.js'
 import { theirPart, whomTold } from '../other.js'
 import { isSame, mostly, type Heard, type Reading, type Way } from '../reads.js'
@@ -60,17 +60,13 @@ export function openAnswers(talk: Talking): Answers {
     return asksMore(then) || q.options.length === 0 ? undefined : { first: [first, ...more.slice(0, at)].join(' '), then }
   }
   const isToRead: Answers['isToRead'] = (turn, { q, own }) => {
-    const { heard, put } = turn, asker = own?.agents[0] ?? turn.asked!.agent, before = plain(turn.before)
+    const { heard } = turn, asker = own?.agents[0] ?? turn.asked!.agent
     // They broke off, or took it back in the same breath: there is no answer to read. With an order for another agent in the same sentence the model has both.
     if (breaksOff(heard, [...q.options]) !== undefined || takenBack(heard, turn.asked, turn.before) || theirPart(heard, talk.reader.agents(), asker) !== heard) return false
-    // A plain yes, no or option to that very question waits for nobody.
-    const isIts = own !== undefined || put?.how === 'back' || before === '' || [questionsIn(q.spoken) || q.spoken, q.question].some((one) => before.includes(plain(one)))
-    return !(isYesOrNo(heard) && isIts) && (own !== undefined || (optionOf(q.options, heard) === undefined && !q.options.some((one) => plain(bareOption(one)) === plain(heard))))
+    return true
   }
   const said: Answers['said'] = async (turn, it) => {
-    const { q, own } = it, { put, heard } = turn
-    // "Do it. Now.": a yes in two sentences is one, and nothing of it is left over.
-    if (own && isYesOrNo(heard) && /[.!?…]\s/u.test(heard)) return { is: isNo(heard) ? 1 : 0 }
+    const { q } = it, { put } = turn
     if (!isToRead(turn, it)) return undefined
     const reading = await talk.readingOf(turn, q)
     if (!reading || turn.signal.aborted) return undefined

@@ -82,15 +82,6 @@ describe('a question of Chief\'s own, answered in words code does not know', () 
     await say('where did I put my glasses')
     expect([sent(), asked.length]).toEqual([[], 1])
   })
-  it('a plain yes, a plain no and an order of their own wait for no reader', async () => {
-    await say('tell Docs to send the letter to all guests')
-    read = []
-    await say('tell Shop to wait')
-    await say('tell Docs to send the letter to all guests')
-    await say('Yes.')
-    expect(read.filter(({ heard }) => heard === 'Yes.')).toEqual([])
-    expect(sent()).toEqual(['Shop: Wait.', 'Docs: Send the letter to all guests.'])
-  })
 })
 describe('what needs the whole of it is asked whole at once', () => {
   const PAGE = { question: 'Publish the price page tonight?', options: ['Yes, put it up', 'No, wait'] }, WHOLE = 'Should I ask Docs to publish the price page tonight, put it up?'

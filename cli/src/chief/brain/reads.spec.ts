@@ -29,9 +29,9 @@ describe('the question to the model', () => {
   it('tells the question, its ways by number and what they said, and what Chief said since', async () => {
     says = [{ token: '1', logprob: -0.1 }]
     await ask()
-    expect(sent[0]!.messages[1]!.content).toBe('The question: Print the new menu tomorrow?\nThe ways to answer it:\n1: Yes, print it\n2: No, wait with it\nThey heard it as: "The new menu is done. Print it tomorrow?"\nThey say now: "sounds good, go for it"')
-    await ask({ since: [{ who: 'They', words: 'Print the thing' }, { who: 'Chief', words: "I couldn't make that out. Once more?" }] })
-    expect(sent[1]!.messages[1]!.content).toContain('\nWhat was said since:\nThey: "Print the thing"\nChief: "I couldn\'t make that out. Once more?"\nThey say now:')
+    expect(sent[0]!.messages[1]!.content).toBe('Chief: "The new menu is done. Print it tomorrow?"\nThey: "sounds good, go for it"\n\nThe question: Print the new menu tomorrow?\n1: Yes, print it\n2: No, wait with it\nown, later, over, else')
+    await ask({ since: [{ who: 'They', words: 'Print the thing' }, { who: 'Chief', words: "I couldn't make that out. Once more?" }], advice: "I'd print it." })
+    expect(sent[1]!.messages[1]!.content).toMatch(/^Chief: "The new menu is done\. Print it tomorrow\? I'd print it\."\nThey: "Print the thing"\nChief: "I couldn't make that out\. Once more\?"\nThey: "sounds good, go for it"\n\nThe question/)
   })
   it('gives how likely each is of all that it could be', async () => {
     says = [{ token: '1', logprob: Math.log(0.5) }, { token: ' own', logprob: Math.log(0.25) }, { token: 'else', logprob: Math.log(0.05) }, { token: 'The', logprob: Math.log(0.2) }]
@@ -116,8 +116,8 @@ describe('in a talk', () => {
     expect(await say(words)).toContain('Garden')
     expect(devices.sends.map(({ agentId, text }) => `${reader.agent(agentId)!.name}: ${text.split('\n')[0]}`)).toEqual([expect.stringMatching(/^Garden: I said yes to this idea of Chief's: /)])
   })
-  it.each(['yes', 'No.', 'Yes, print it', 'wait with it', 'okay'])('a plain answer waits for nobody: "%s"', async (words) => {
-    reads = () => new Promise(() => {})
+  it.each(['yes', 'No.', 'Yes, print it', 'wait with it', 'okay'])('a plain answer goes also where the reader gives no word: "%s"', async (words) => {
+    reads = async () => undefined
     expect(await say(words)).toMatch(/Sent|Done|have it/)
     expect(sends()).toHaveLength(1)
   })

@@ -162,11 +162,11 @@ export function saysToIdea(words: string, d: Pick<Decision, 'no'>, put?: Put): R
 
 /** What an idea's agent reads: what they heard of it, and what they said to it, word for word. Nothing stands in it that they did not hear, so nothing has to be read back, and what
  *  they want otherwise is in it by itself. [since]: what was said between the two. */
-export function ideaText(d: Pick<Decision, 'spoken'>, since: ReadonlyArray<{ heard: string; said: string }>, heard: string): string {
-  const bare = (said: string): string => said.replace(/\[\w+\]\s*/gu, '')
-  const lines = since.filter((one) => one.heard || one.said).slice(-MOST_SINCE).map((one) => [one.heard && `I ${isQuestion(one.heard) ? 'asked' : 'said'}: "${one.heard}"`, one.said && `Chief said: "${bare(one.said)}"`].filter(Boolean).join(' '))
-  return [`I said yes to this idea of Chief's: "${bare(d.spoken)}"`, ...lines, `I said: "${heard.trim() || 'Yes.'}"`].join('\n')
-}
+export const ideaText = (d: Pick<Decision, 'spoken'>, since: ReadonlyArray<{ heard: string; said: string }>, heard: string): string =>
+  [`I said yes to this idea of Chief's: "${d.spoken.replace(/\[\w+\]\s*/gu, '')}"`, sinceSaid(since, MOST_SINCE), `I said: "${heard.trim() || 'Yes.'}"`].filter(Boolean).join('\n')
+/** What the two said since, an exchange a line, the last [most] of them. */
+export const sinceSaid = (since: ReadonlyArray<{ heard: string; said: string }>, most: number): string => since.filter((one) => one.heard || one.said).slice(-most)
+  .map((one) => [one.heard && `I ${isQuestion(one.heard) ? 'asked' : 'said'}: "${one.heard}"`, one.said && `Chief said: "${one.said.replace(/\[\w+\]\s*/gu, '')}"`].filter(Boolean).join(' ')).join('\n')
 /** So many exchanges about an idea its agent is told, the newest. */
 const MOST_SINCE = 4
 
