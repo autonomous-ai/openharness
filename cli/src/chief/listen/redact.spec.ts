@@ -1,6 +1,6 @@
 /** Every secret here is fake, and joined as the test runs, so no line of source holds one for a scanner to flag. */
 import { describe, expect, it } from 'vitest'
-import { redact } from './redact.js'
+import { redact, redactEnd, redactStart } from './redact.js'
 import { fake, HEX, KEYS, MIXED } from './testing/keys.js'
 
 describe('a key by its own shape', () => {
@@ -109,4 +109,16 @@ it.each([['one long word', 'a'.repeat(300_000)], ['a name again and again', 'pas
   const started = performance.now()
   redact(text)
   expect(performance.now() - started).toBeLessThan(1_500)
+})
+
+describe('the first or the last letters of a text', () => {
+  it('lose the word that they are cut in, as it may be half a key', () => {
+    const [, key] = KEYS[0]!, text = `one ${key} two`
+    expect([redactStart(text, 20), redactEnd(text, 20)]).toEqual(['one ', ' two'])
+    expect([redactStart(text, 1_000), redactEnd(text, 1_000)]).toEqual(['one [secret] two', 'one [secret] two'])
+  })
+  it('stay as they are where they are written with no space between words', () => {
+    const text = '把购物车做完'.repeat(100)
+    expect([redactStart(text, 60), redactEnd(text, 60)]).toEqual([text.slice(0, 60), text.slice(-60)])
+  })
 })

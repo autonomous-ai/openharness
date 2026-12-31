@@ -17,7 +17,7 @@ const SURE = 2
 
 export const picksBy = (access: LookAccess): Picks => async ({ order, asked, heard, name }, signal) => {
   const odds = await oddsOf({
-    system: prompt('picks'), text: redact(`The order: "${order}"\nChief asked: "${asked}"\nThey said: "${heard}"\nThe agent is ${name}.`), access, of: 'yes', against: 'no', timeoutMs: PICKS_MS, signal,
+    system: prompt('picks'), text: redact(`The order: "${order}"\nChief asked: "${asked}"\nThey said: "${heard}"\nThe agent is ${name}.`), access, of: 'yes', against: 'no', timeoutMs: PICKS_MS, signal, isToSend: true,
   }).catch(() => undefined)
   return odds === undefined || Math.abs(odds) < SURE ? undefined : odds > 0
 }

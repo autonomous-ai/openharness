@@ -3,17 +3,17 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-enum { LIVE_ART_BYTES = 3191588, LIVE_ART_PACKED = 462727, LIVE_FIGURES = 16, LIVE_STEPS = 96 };
+enum { LIVE_ART_BYTES = 3804932, LIVE_ART_PACKED = 573212, LIVE_FIGURES = 16, LIVE_STEPS = 96 };
 extern const uint8_t live_art[LIVE_ART_PACKED];   // DEFLATE: live_art_t, whole
-enum { LIVE_TILE_W = 222, LIVE_TILE_H = 200 };
-typedef uint16_t live_tile_t[LIVE_TILE_W * LIVE_TILE_H];   // a key without its outermost 5 points
+enum { LIVE_TILE_W = 232, LIVE_TILE_H = 210 };
+typedef uint16_t live_tile_t[LIVE_TILE_W * LIVE_TILE_H];   // a key and the plate around it: its whole place
 typedef struct {
-    uint16_t plate[720 * 720];      // with nine black keys, at rest
-    live_tile_t half, down;         // black
+    uint16_t plate[720 * 720];      // with nine ivory keys, at rest
+    live_tile_t half, down, ring;   // ivory. ring: down, and light around its foot
     live_tile_t lit_half, lit_down; // green, its lamp full
-    live_tile_t out, lit;           // green, at rest: its lamp out, and full
-    // The figures, 0xAABBGGRR: the light that comes through the glass, and how much of the lamp behind it it hides. The lowest bit of that: a dark edge, which hides half of it.
-    uint32_t points[405497];
+    live_tile_t out, lit;           // green, at rest: its lamp low, and full
+    // The figures, 0xAABBGGRR: their light, and how much of the cap they hide. Where there is no light it is their shadow.
+    uint32_t points[521513];
 } live_art_t;
 _Static_assert(sizeof(live_art_t) == LIVE_ART_BYTES, "live_art_t");
 
@@ -26,3 +26,4 @@ extern const uint8_t live_loop[LIVE_STEPS];   // of a figure at work, from .loop
 // What is seen as the light that it is, 0 .. 65535, and back. A point of the glass by its place in the grain (y & 3) * 4 + (x & 3), which so stays as it was where nothing is added.
 extern const uint16_t live_light[256], live_light5[16][32], live_light6[16][64], live_seen[4096];
 extern const uint16_t live_glow[3][64];       // the ring's picture without its night: red, green, blue
+extern const uint8_t live_edge[LIVE_TILE_H];   // from the side of a tile to its key, by its rows

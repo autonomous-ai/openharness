@@ -13,6 +13,7 @@
  */
 import type { Decision } from '../types.js'
 import { prompt } from '../brain/prompts.js'
+import { redact } from '../listen/redact.js'
 import { chancesOf, LookFailed, reason, type LookAccess } from '../brain/reason.js'
 
 const NEAREST = 16
@@ -56,8 +57,9 @@ export const letterOf = (option: number): string => String.fromCharCode(65 + opt
 export const laid = (options: readonly string[]): string => options.map((option, place) => `${letterOf(place)}. ${option}`).join('\n')
 const answeredAt = (d: Decision): number => Date.parse(d.called ?? d.t)
 
+/** Masked before it is cut: half a key is no shape that a mask knows. */
 export function clip(text: string | undefined, length: number): string {
-  const plain = (text ?? '').split(/\s+/).filter(Boolean).join(' ')
+  const plain = redact(text ?? '').split(/\s+/).filter(Boolean).join(' ')
   const letters = Array.from(plain)
   return letters.length <= length ? plain : `${letters.slice(0, length - 1).join('')}…`
 }

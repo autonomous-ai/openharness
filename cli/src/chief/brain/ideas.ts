@@ -3,14 +3,14 @@
  * nobody asked for: what has slipped through, and what is new and worth beginning. The owner had missed that, and
  * decided on three minds that share one set of notes (2026-12-30).
  *
- * It is a Claude Code of its own, on a smarter model (model.ts), and is there for one round of thought alone, every two hours while they are about.
+ * It is a Claude Code of its own, on a smarter model (model.ts), and is there for one round of thought alone, once a day as they are about, and whenever they ask.
  * That model is paid for by the word and is not on our own servers. So it is given Think's notes, not the conversations, with every key masked, and
  * looks up only what it wants to be sure of. Chief's own model, given all there was on a real morning, thought of 16 things, and each was long
  * answered or in somebody's hands. It thinks first and looks after: told to do both at once it looked up 45 things and thought of nothing new.
  *
  * Each is then held against what was written of it in the last days, three times, by Chief's own model, which costs nothing: only what all three
  * call true and in nobody's hands is kept. The best is opened as a decision with an [order] (types.ts): on a yes its agent gets that, on a no nobody
- * hears anything. One waits at a time, and the more often they say no, the longer until the next.
+ * hears anything. One waits at a time, and one a day comes by itself: that is the most, and a day with nothing worth it is silent.
  */
 import { asksIn, outward } from './outward.js'
 import { join } from 'node:path'
@@ -32,12 +32,13 @@ import { freshPage, stamp } from './page.js'
 import { failureOf, jsonIn } from './reason.js'
 import { SessionFailed, type Run, type Session } from './session.js'
 import { asSaid, COMPUTERS, IN, ownTopic, questionOf, topicFor } from './sound.js'
+import { dayOf } from './toldChief.js'
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR
 /** It looks so often whether it is time. */
 const TICK_MS = 5 * MINUTE
-/** So often it thinks over all there is, and opens the next one. After each no in a row it waits twice as long, up to a day. */
-const EVERY_MS = 2 * HOUR
+/** Before this hour nothing comes by itself, though they are still at work: the day's round is for the morning. */
+const MORNING = 5
 /** Where they ask for an idea and none is ready it thinks at once, but not again so soon after the last time: then as soon as that is over. */
 const ASKED_MS = 15 * MINUTE
 /** Nobody is there to hear it: thought up in the night it would be over in the morning. So long they wait for one that they asked for, too. */
@@ -73,7 +74,7 @@ const WAYS: Record<Tongue, [string, string]> = { en: ['Yes, do it', 'No, leave i
 export interface Idea { kind: Kind; agent: string; seen: string; quotes: string[]; order: string; topic: string; spoken: string; because?: string; about?: string; isPrivate?: boolean }
 /** Held against all that was written at [at]: how it stands. No [is]: the model gave no word, and it is asked again. [step]: the round it came of. */
 interface Good extends Idea { is?: string; at: string; step?: string }
-interface Kept { /** When it last thought all over. */ at: string; /** That round gave nothing yet: it is on, or was cut off; or it had no answer, and is asked again after half an hour. */ none?: 'begun' | 'failed'; /** The best first. */ ready: Good[]; dropped: Array<{ said: string; why: string; at: string }> }
+interface Kept { /** When it last thought all over. */ at: string; /** When it last did so by itself, once a day. */ day?: string; /** That round gave nothing yet: it is on, or was cut off; or it had no answer, and is asked again after half an hour. */ none?: 'begun' | 'failed'; /** The best first. */ ready: Good[]; dropped: Array<{ said: string; why: string; at: string }> }
 
 /** Asked to do it: "Delete the old ones", "and buy a second", "at 50 pause it". That something was paid, or is clear, asks for nothing. */
 const told = (verbs: string): RegExp => new RegExp(`(?:^|[.;:,!?]\\s+|\\b(?:and|then|to|also|please|or)\\s+|\\b(?:at|above|past|over|after)\\s+\\$?\\d\\S*\\s+)(?:${verbs})(?![\\p{L}])`, 'iu')
@@ -167,15 +168,20 @@ export function openIdeas({ folder, reader, decisions, notes, open: openMind, lo
   /** They asked for one, and since then none was opened, and no round held to its end. */
   const isAsked = (): boolean => wished !== undefined && now() - wished < AWAKE_MS && wished > Math.max(last(), kept.none ? 0 : Date.parse(kept.at) || 0)
   /** From when on the next round may be. */
-  const begins = (): number => (Date.parse(kept.at) || 0) + (kept.none === 'failed' ? AGAIN_MS : isAsked() ? ASKED_MS : EVERY_MS)
+  const begins = (): number => (Date.parse(kept.at) || 0) + (kept.none === 'failed' ? AGAIN_MS : ASKED_MS)
+  const isToday = (t: string | undefined): boolean => t !== undefined && dayOf(Date.parse(t)) === dayOf(now())
+  /** One came by itself today, from whichever computer thought then. */
+  const hadOne = (): boolean => decisions.ideas().some((d) => d.brought !== 'asked' && isToday(d.t))
   const waits = (): Decision | undefined => decisions.ideas().find(isOpen)
   const save = (): void => {
     kept.dropped = kept.dropped.filter(({ at }) => now() - Date.parse(at) < 7 * DAY).slice(-DROPPED)
     try { atomicWriteJson(file, kept, 'cache', { mode: 0o600 }) } catch (error) { log(`[chief] ideas: they could not be kept (${errorKind(error)})`) }
   }
-  /** How long until the next, by how often they said no to the last ones. */
-  const rest = (): number => Math.min(DAY, EVERY_MS * 2 ** decisions.ideas().reduce((no, d) => (d.how !== 'said' ? no : d.call === 1 ? no + 1 : 0), 0))
-  const isAwake = (): boolean => { const { there, lastWord } = reader.presence(); return there || now() - Date.parse(lastWord) < AWAKE_MS }
+  /** They are about on this day, on this computer's clock: who went to bed late is not, in the morning. */
+  const isAbout = (): boolean => {
+    const { there, lastWord } = reader.presence(), at = Date.parse(lastWord), morning = new Date(now()).setHours(MORNING, 0, 0, 0)
+    return now() >= morning && (there || (at >= morning && now() - at < AWAKE_MS))
+  }
   const runs = (agent: ChiefAgent): boolean => agent.state !== 'gone' && agent.state !== 'stopped'
 
   /** What Think has made of it all, and what the person wrote themselves: all that this mind is told. */
@@ -256,15 +262,17 @@ export function openIdeas({ folder, reader, decisions, notes, open: openMind, lo
     save()
   }
 
-  /** One round: a mind of its own thinks over the notes, looks up what it wants to be sure of, and writes down the best. */
-  const over = async (): Promise<void> => {
+  /** One round: a mind of its own thinks over the notes, looks up what it wants to be sure of, and writes down the best. One that they [asked] for is not the day's. */
+  const over = async (asked: boolean): Promise<void> => {
     const names = handles(reader.agents()), all = await told(names), began = now()
     if (signal.aborted) return
     kept.at = new Date(began).toISOString()
     kept.none = 'begun'
+    if (tokens(all) < LEAST_TOKENS) return
+    const { day } = kept
+    if (!asked) kept.day = kept.at
     // Before the round, not after it: one that a restart cuts off was paid for, and is not begun again.
     save()
-    if (tokens(all) < LEAST_TOKENS) return
     const agents = new Map(reader.agents().filter(runs).map((agent) => [plain(names.get(agent.id) ?? agent.name), agent])), runsOf: Run[] = []
     const step = trace({ kind: 'think', title: 'Ideas: thinking for itself', in: all, prompt: 'ideas', code: ['Nobody asked: it looks for what has slipped through, and for what is new.'] }), mind = openMind()
     let read: ReturnType<typeof readIdeas>
@@ -278,12 +286,12 @@ export function openIdeas({ folder, reader, decisions, notes, open: openMind, lo
       looks(0)
       await say(`${all}\n\nStep one: think freely, from these notes alone, and write down ten ideas as plain lines.`)
       looks(LOOKS)
-      let asked = `Step two: make sure of the best, and write them down as the JSON object.${tongue() === 'en' ? '' : ` They speak ${IN[tongue()]} with you: topic, spoken, because and about are in ${IN[tongue()]}.`}`
+      let next = `Step two: make sure of the best, and write them down as the JSON object.${tongue() === 'en' ? '' : ` They speak ${IN[tongue()]} with you: topic, spoken, because and about are in ${IN[tongue()]}.`}`
       // Once more where it cannot be read, or where one of them cannot be brought as it is: a good one is not lost for a word.
       for (let left = 2; left; left--) {
-        read = readIdeas(await say(asked), { agents, known: all, tongue: tongue(), now: now() }) ?? read
+        read = readIdeas(await say(next), { agents, known: all, tongue: tongue(), now: now() }) ?? read
         if (read && !read.bad.length) break
-        asked = `${read ? `These cannot be brought as they are:\n${read.bad.map((why) => `- ${why}`).join('\n')}\nMend them, or leave them out, and write` : 'Write down the best of it now:'} the whole JSON object${read ? ' once more' : ''}, and nothing else.`
+        next = `${read ? `These cannot be brought as they are:\n${read.bad.map((why) => `- ${why}`).join('\n')}\nMend them, or leave them out, and write` : 'Write down the best of it now:'} the whole JSON object${read ? ' once more' : ''}, and nothing else.`
       }
     } catch (error) {
       if (signal.aborted) return
@@ -296,8 +304,8 @@ export function openIdeas({ folder, reader, decisions, notes, open: openMind, lo
       id: step, title: read ? `Ideas: ${ideas.length ? ideas.map(({ topic }) => topic).join(', ') : 'nothing to bring'}` : 'Ideas: no answer', ms: now() - began, runs: runsOf,
       code: [read ? `${ideas.length} to be held against all that was written of them.` : 'It is asked again in half an hour.', ...bad.map((why) => `Not one to bring, ${why}.`)],
     })
-    // With no answer it is asked again before the two hours are over.
-    if (!read) kept.none = 'failed'
+    // With no answer it is asked again, and the day's round is still to come.
+    if (!read) Object.assign(kept, { none: 'failed', day })
     if (ideas.length) {
       kept.ready = [...ideas.map((idea) => ({ ...idea, at: kept.at, step })), ...before]
       save()
@@ -306,17 +314,17 @@ export function openIdeas({ folder, reader, decisions, notes, open: openMind, lo
     if (!signal.aborted) log(`[chief] ideas: ${ideas.length} thought of in ${Math.round((now() - began) / 1000)} s, ${kept.ready.filter(({ is }) => is !== undefined).length} worth bringing`)
   }
 
-  /** The best that is ready is opened: from now on it waits for them as anything else does, behind what an agent waits for. */
-  const open = (): Decision | undefined => {
+  /** The best that is ready is opened: from now on it waits for them as anything else does, behind what an agent waits for. One that they [asked] for is not the day's. */
+  const open = (asked: boolean): Decision | undefined => {
     const idea = kept.ready.find(({ is }) => is !== undefined)
     if (!idea) return undefined
     kept.ready = kept.ready.filter((one) => one !== idea)
     save()
     const agent = reader.agent(idea.agent)
-    if (!agent || !runs(agent)) return open()
+    if (!agent || !runs(agent)) return open(asked)
     const names = handles(reader.agents()), taken = decisions.open().map((d) => topicFor(d, names.get(d.agent) ?? '')), [yes, no] = WAYS[wrongTongue(idea.spoken, 'en') ? 'vi' : 'en'], question = questionOf(idea.spoken)
     const d = decisions.add({
-      kind: 'idea', agent: idea.agent, message: 0, question, options: [yes, no], yes: 0, no: 1, pick: 0, why: idea.because ?? '', spoken: idea.spoken, order: idea.order, tone: TONE[idea.kind], brought: 'idea',
+      kind: 'idea', agent: idea.agent, message: 0, question, options: [yes, no], yes: 0, no: 1, pick: 0, why: idea.because ?? '', spoken: idea.spoken, order: idea.order, tone: TONE[idea.kind], brought: asked ? 'asked' : 'idea',
       ...(idea.isPrivate !== undefined && { isPrivate: idea.isPrivate }),
       topic: ownTopic([idea.topic], { question, spoken: idea.spoken }, taken, agent.name), facts: [`What did you see? ${flat(idea.seen, 300)}`, ...(idea.is ? [`How does it stand now? ${idea.is}`] : [])],
       ...(idea.because && { because: idea.because }), ...(idea.about && { about: idea.about }),
@@ -342,23 +350,23 @@ export function openIdeas({ folder, reader, decisions, notes, open: openMind, lo
     // Each round is paid for, and without a Pro there is nobody to tell it to.
     if (!isPlugged()) return
     const asked = isAsked(), isUnjudged = kept.ready.some(({ is }) => is === undefined)
-    if (!asked && !isAwake()) return
+    if (!asked && !isAbout()) return
     // What was paid for comes before another round: the one that is ready, and those that only have to be held against what was written.
-    if (asked && open()) return
+    if (asked && open(asked)) return
     if (asked && isUnjudged && now() >= begins()) {
       await sift(kept.ready)
-      if (signal.aborted || open()) return
+      if (signal.aborted || open(asked)) return
     }
-    const isDue = asked || now() - last() >= rest()
-    if (isDue && now() >= begins()) {
+    const isDue = asked || !hadOne()
+    if (isDue && (asked || !isToday(kept.day)) && now() >= begins()) {
       isThinking = true
-      try { await over() } finally { isThinking = false }
+      try { await over(asked) } finally { isThinking = false }
       // Whoever asked while it thought has had this round.
       if (kept.none === 'begun' && !signal.aborted) { kept.at = new Date(now()).toISOString(); delete kept.none; save() }
     }
     // They may ask for one at any time: those that are ready are kept true.
     else if (kept.ready.some(({ at }) => now() - Date.parse(at) >= AGAIN_MS)) await sift(kept.ready)
-    if (isDue && !signal.aborted) open()
+    if (isDue && !signal.aborted) open(asked)
   }
   /** Where they wait for one, it looks at the very time that it may think. */
   const arm = (): void => {
@@ -382,7 +390,7 @@ export function openIdeas({ folder, reader, decisions, notes, open: openMind, lo
   return {
     look,
     next: async () => {
-      const one = waits() ?? open()
+      const one = waits() ?? open(true)
       if (!one) wish(now())
       return one
     },

@@ -140,9 +140,9 @@ describe('in a talk', () => {
     reads = async () => reading(0, 0.95)
     const said = await say(words)
     if (/\?$/.test(said)) { expect(sends()).toEqual([]); return }
-    // Put off, or with the agent: then their words are in it, whole.
+    // Put off, or with the agent: then their words are in it, whole. A "yes" with a "but" has what they said yes to between the two.
     if (decisions.get(menu.id)!.how === 'later') return
     expect(devices.sends).toHaveLength(1)
-    expect(devices.sends[0]!.text.toLowerCase()).toContain(words.toLowerCase())
+    expect(devices.sends[0]!.text.toLowerCase()).toMatch(/^yes,? but /.test(words) ? new RegExp(`^yes, print it, ${words.replace(/^yes,? /, '')}`) : new RegExp(words, 'i'))
   })
 })

@@ -27,6 +27,7 @@ import type { ByList } from './byList.js'
 import type { ByCode } from './byCode.js'
 import type { ByModel } from './byModel.js'
 import type { Standing } from './standing.js'
+import type { Stretches } from './stretches.js'
 import type { AskedEarly, Early } from './early.js'
 import type { Lost } from './lost.js'
 import type { Self } from './self.js'
@@ -169,6 +170,8 @@ export interface Answering extends Turn {
   isHome?: true
   /** How loud their voice was, in dB of full scale. */
   loud?: number
+  /** Words were made out of a recording in which nobody speaks by its sound alone. */
+  isSpeechless?: true
   /** Why these words are for somebody else in the room: nothing is said to them, and no model is asked. */
   forRoom?: string
   /** That is a doubt alone: nothing says whom they are for. */
@@ -284,6 +287,8 @@ export interface TalkOptions {
   orders?: (asked: MaybeOrder, signal: AbortSignal) => Promise<boolean | undefined>
   /** Whether what stands where a name does is an agent's, misheard, or a word of its own (nearName.ts). Left out, nobody could say. */
   isMisheard?: (asked: MaybeName, signal: AbortSignal) => Promise<boolean | undefined>
+  /** A decision as its agent wrote it, where [decisions] has it in the language they talk in (inTheirs.ts). */
+  asWritten?: (d: Decision) => Decision
   /** What a question is called in the language they talk in, where its own is another (topics.ts). Left out, nobody could say. */
   topicElse?: (asked: OtherTopic, signal: AbortSignal) => Promise<string | undefined>
   /** Whether they call somebody in the room by name, and say it to that one (toWhom.ts). Left out, nobody could say. */
@@ -493,4 +498,4 @@ export interface Turns {
 }
 
 /** One talk: what its parts share, and how each reaches the others. */
-export interface Talking extends Given, State, Turns, StandsOn, Answers, Says, AsksBack, ByList, ByCode, Standing, ByModel, Early, Lost, Self, Tooks {}
+export interface Talking extends Given, State, Turns, StandsOn, Answers, Says, AsksBack, ByList, ByCode, Standing, ByModel, Early, Lost, Self, Tooks, Stretches {}

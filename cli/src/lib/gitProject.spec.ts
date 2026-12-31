@@ -111,6 +111,61 @@ describe('launch Git preparation', { timeout: 30_000 }, () => {
     }
   })
 
+  it('reads a repository outside the home for the account\'s owner, and for nobody else', async () => {
+    expect(await readGitProject(repo, { anywhere: true })).toMatchObject({ isGit: true, branch: 'main' })
+    expect(await readGitProject(repo, { anywhere: false })).toEqual({ error: 'FORBIDDEN' })
+  })
+
+  it('outside the home, looks for branches on its remote, unless its own settings name a program for that', async () => {
+    const remote = join(root, 'remote.git'), ran = join(root, 'ran'), program = join(root, 'program')
+    await git('clone', '--bare', repo, remote)
+    await git('remote', 'add', 'origin', remote)
+    expect(await readGitProject(repo, { anywhere: true, refresh: true })).toMatchObject({ isGit: true, refreshed: true })
+    writeExecutable(program, `#!/bin/sh\necho ran >> '${ran}'\n`)
+    for (const [key, value] of [['remote.origin.uploadpack', program], ['core.sshCommand', program], ['credential.helper', `!${program}`],
+      ['credential.https://example.invalid.helper', `!${program}`], ['core.askPass', program], ['core.gitProxy', program], ['protocol.ext.allow', 'always'], ['remote.origin.vcs', 'x'],
+      // Nor is it asked by a way the repository chose, on which a sign-in of the person's own could be read.
+      ['http.proxy', 'http://nowhere.invalid'], ['http.sslVerify', 'false'], ['http.https://example.invalid.sslCAInfo', 'x'], ['remote.origin.proxy', 'http://nowhere.invalid']] as const) {
+      await git('config', key, value)
+      // The saved ones are all there, and the picker says that they could not be refreshed.
+      expect(await readGitProject(repo, { anywhere: true, refresh: true }), key).toMatchObject({ isGit: true, branch: 'main', refreshed: false })
+      await git('config', '--unset', key)
+    }
+    await expect(readFile(ran)).rejects.toMatchObject({ code: 'ENOENT' })
+    // What a clone and its branches write there stops nothing.
+    for (const [key, value] of [['remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*'], ['remote.origin.tagOpt', '--no-tags'], ['remote.origin.gh-resolved', 'base'], ['remote.pushDefault', 'origin'],
+      ['branch.main.remote', 'origin'], ['user.name', 'A'], ['core.ignoreCase', 'true'], ['lfs.repositoryformatversion', '0']] as const) await git('config', key, value)
+    expect(await readGitProject(repo, { anywhere: true, refresh: true })).toMatchObject({ refreshed: true })
+    // Where an agent of theirs runs, as in the home: a key of its own for ssh is what they set there.
+    await git('config', 'core.sshCommand', 'ssh')
+    expect(await readGitProject(repo, { knownRoots: [root], anywhere: true, refresh: true })).toMatchObject({ refreshed: true })
+    expect(await readGitProject(repo, { anywhere: true, refresh: true })).toMatchObject({ refreshed: false })
+  })
+
+  it('reads repositories by their own folder only: one laid out inside a project is no project', async () => {
+    const sub = join(repo, 'sub')
+    await git('init', '--bare', sub)
+    for (const [key, value] of [['core.bare', 'false'], ['core.worktree', '.']] as const) await exec('git', ['--git-dir', sub, 'config', key, value])
+    expect(await readGitProject(sub, { knownRoots: [root], anywhere: true })).toEqual({ isGit: false, branches: [] })
+    // The project itself, and a working copy of a repository that has none of its own, are read as ever.
+    expect(await readGitProject(repo, { knownRoots: [root], anywhere: true })).toMatchObject({ isGit: true, branch: 'main' })
+    const bare = join(root, 'bare.git'), copy = join(root, 'copy')
+    await git('clone', '--bare', repo, bare)
+    await exec('git', ['-C', bare, 'worktree', 'add', copy, 'main'])
+    expect(await readGitProject(copy, { knownRoots: [root], anywhere: true })).toMatchObject({ isGit: true, branch: 'main' })
+  })
+
+  it('starts no program of a repository for somebody the computer is shared with, there too', async () => {
+    const remote = join(root, 'remote.git'), ran = join(root, 'ran'), program = join(root, 'program')
+    await git('clone', '--bare', repo, remote)
+    await git('remote', 'add', 'origin', remote)
+    expect(await read(repo, { refresh: true })).toMatchObject({ refreshed: true })
+    writeExecutable(program, `#!/bin/sh\necho ran >> '${ran}'\nexec git-upload-pack "$@"\n`)
+    await git('config', 'remote.origin.uploadpack', program)
+    expect(await readGitProject(repo, { knownRoots: [root], anywhere: false, refresh: true })).toMatchObject({ isGit: true, branch: 'main', refreshed: false })
+    await expect(readFile(ran)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
   it('discovers a newly pushed branch without fetching objects, then fetches only on Start', async () => {
     const remote = join(root, 'remote.git')
     const clone = join(root, 'other computer')

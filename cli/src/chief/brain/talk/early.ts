@@ -73,7 +73,8 @@ export function openEarly(talk: Talking): Early {
   /** They want something, and only the model can tell what comes of it. What code answers it answers all the same: this spares the model most of that. */
   const asksModel = (heard: string, asked: Decision | undefined, { acting, maybe, isOurs, forRoom, mayBeCall }: Pick<Answering, 'acting' | 'maybe' | 'isOurs' | 'forRoom' | 'mayBeCall'>, onlyTells = false): boolean => {
     if ((forRoom && !onlyTells) || mayBeCall || talk.isOut() || !(onlyTells || acting || maybe || isOurs || wantsAnswer(heard, asked !== undefined)) || stopsShort(heard) || isYesOrNo(heard) || isHum(heard) || isNoise(heard)) return false
-    const names = talk.reader.agents(), named = mentioned(names, heard)
+    const names = talk.reader.agents(), named = mentioned(names, heard), stretch = talk.stretchOf(heard)
+    if (stretch) return talk.isStretchFresh(stretch, talk.freshOf(heard))
     if (shortOf(heard) || saysBye(heard) || hadEnough(heard) || saysThanks(heard) || talk.whatDecided(heard) || asksElse(heard) || asksLimits(heard) || asksDone(heard, names, []) || asksReady(heard) || asksOfWork(heard, names) !== undefined) return false
     if (asksSent(heard, named.map((one) => one.heard)) || loudness(heard, asked, named.length > 0) || pick(heard, talk.waits(), { asked, queue: talk.queue }, talk.now())) return false
     if (isGreeting(heard) || asksOfItself(heard) || asksWhatsNew(heard, asked !== undefined, talk.past.at(-1)?.said ?? '')) return false

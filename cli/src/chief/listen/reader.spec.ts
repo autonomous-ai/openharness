@@ -322,9 +322,7 @@ it('has no key of any form in a file, in what it tells or in what it gives, wher
   expect(files.length).toBeGreaterThan(3)
   const out = [JSON.stringify(given), ...files, ...logs].join('\n')
   expect(out).toContain('[secret]')
-  // What stands before the second dot of SendGrid's is its name.
-  const left = out.replaceAll(/SG\.[\w-]{22}\.\[secret\]/g, '')
-  expect(KEYS.filter(([, key]) => left.includes(key.slice(-12))).map(([name]) => name)).toEqual([])
+  expect(KEYS.filter(([, key]) => out.includes(key.slice(-12))).map(([name]) => name)).toEqual([])
 })
 
 it('tells another agent\'s message as its sender and how it begins, a schedule\'s prompt as one line, and neither as the person\'s', async () => {

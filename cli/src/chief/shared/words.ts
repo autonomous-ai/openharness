@@ -144,7 +144,7 @@ const isConversation = (value: unknown): value is string => typeof value === 'st
 export function rowIn(value: unknown, now: number): AgentRow | null {
   const { id, name, engine, engineId, folder, state, question, startedBy, at, background, conversation } = object(value), time = timeIn(at, now)
   if (typeof id !== 'string' || !isFileName(id) || !STATES.has(state) || time === null) return null
-  const text = (one: unknown, most = NAME_MOST): string => (typeof one === 'string' ? cutText(redact(cutText(one, most * 2)), most) : '')
+  const text = (one: unknown, most = NAME_MOST): string => (typeof one === 'string' ? cutText(redact(one), most) : '')
   const asked = object(question), { count, waits } = object(background)
   return {
     id, name: text(name), engine: text(engine), ...(typeof engineId === 'string' && /^[a-z0-9-]{1,40}$/.test(engineId) && { engineId }),

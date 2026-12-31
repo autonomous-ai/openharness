@@ -66,6 +66,7 @@ class Day:
         self.places, self.changed_places, self.busy = [], 0, ""   # the keys on the glass, and since when; and whose does something
         self.finger, self.touched = False, 0           # a finger is on the glass, and when it last came or went
         self.wants, self.sends = {}, ("", 0)           # what each key of Live should be, and since when
+        self.half = {}                                 # the keys on their way up, and when each was first seen so
         self.slid = 0             # when Live's keys were last on their way to other places
         self.asked_for = None     # the green key that they pressed last, until its clip is over
         self.looks, self.talked, self.swiped = 0, False, 0   # looks at the glass; a talk was on at the last one; when they last went to another screen
@@ -194,10 +195,10 @@ class Day:
         wants = {k: "the light" if k in on else "lit" if k in lit else "green" if k in s["news"] else "black" for k in keys}
         told = self.chief and self.welcomed and self.lines and not self.going   # else green is who asks
         self.wants = {k: self.wants[k] if self.wants.get(k, ("", 0, 0))[::2] == (w, told) else (w, self.shown, told) for k, w in wants.items()}
+        self.half = {k: self.half.get(k, self.shown) for k, b in keys.items() if b["is"] == "half"}
+        self.rule(all(self.shown - at < 100 for at in self.half.values()) or self.finger, f"a key stays half down: {self.half}, now {self.shown}")
         for k, b in keys.items():
             self.rule(not (b["light"] and b["green"]), f"the key of {k} is green, and has the light")
-            self.rule(b["is"] == "up" or self.finger or self.shown - self.touched < 300, f"the key of {k} stays {b['is']}")
-            self.rule(b["is"] != "down" or self.finger or self.shown - self.touched < 230, f"the key of {k} is held, and by no finger")
             want, since, _ = self.wants[k]
             if self.shown - since < 400:   # on its way there
                 continue
@@ -207,6 +208,10 @@ class Day:
                 self.sends = (k, self.shown)
             elif self.sends[0] == k and self.shown - self.sends[1] < 250:   # figure and name come back
                 may.append((0, False, ""))
+            stays = k in on | lit or b["pet"] == "sends"   # something is on it, and it is down for as long
+            if not (self.finger or self.shown - self.touched < 300 or self.sends[0] == k and self.shown - self.sends[1] < 250):
+                self.rule(b["is"] == "half" or (b["is"] != "up") == stays, f"the key of {k} is {b['is']}, and should be {'down' if stays else 'up'}")
+            self.rule(not stays or (b["is"] == "ring") == (b["pet"] == "listens"), f"the key of {k} is {b['is']}, and its pet {b['pet']}")
             self.rule(shows in may, f"the key of {k} should be {want}, and has {b}")
             self.rule(not told or b["green"] == (255 if want in ("lit", "green") else 0), f"the key of {k} should be {want}, and new is {s['news']}: {b}")
             self.rule(want != "lit" or b["lamp"] == 15, "the one they wait for is not lit")
