@@ -256,6 +256,28 @@ describe('nothing of another agent stands behind an answer, whoever would put it
     await say('A crab.')
     expect(devices.sends).toMatchObject([{ text: expect.stringMatching(/crab/i) }])
   })
+  it.each(['Sorry, which two?', 'What was that about the sign?', 'What was it you wanted to know?', 'What am I choosing between?', 'What is there to choose?', 'Chọn giữa gì với gì?'])('they ask what there is to choose: it is read again: "%s"', async (words) => {
+    await comes()
+    await say('Yes.')
+    expect(await say(words, '[calm] It is about the sign for the market. A fish or a crab?')).toMatch(/fish or a crab\?/)
+  })
+  it.each([
+    ['A fish or a crab? The crab needs two days more.', 'The crab needs two days more.'], ['A fish or a crab? The fish is my pick.', ''], ['A fish or a crab? My pick would be the fish.', ''],
+    ['A fish or a crab? Or should it show a fish and a crab on two boards?', 'Or should it show a fish and a crab on two boards?'], ['Do you mean the fish or the crab?', 'Do you mean the fish or the crab?'],
+    ['Which one, the fish or the crab?', ''], ['So which should it be, the fish or the crab?', ''],
+  ])('of what stands behind the answer the question goes, and what Chief would take, and nothing else: "%s"', async (more, stays) => {
+    await comes()
+    await say('Yes.')
+    expect(await say('How long does the fish take to dry?', `[calm] The paint dries in a day. ${more}`)).toBe(['The paint dries in a day.', stays].filter(Boolean).join(' '))
+  })
+  it('what they ask of something else goes to the agent of the question only with their yes', async () => {
+    its.write(bakery, 'agent', `The door of the stall does not open well. ${QUESTION}`)
+    decisions.add({ kind: 'design', agent: bakery.id, message: 1, question: QUESTION, options: ['A fish', 'A crab'], facts: [], spoken: QUESTION, pick: 0, why: 'x', yes: 0, topic: 'market sign' })
+    talk.changed(); await pass(25_000)
+    await say('Yes.')
+    await say('When does the fair open?', '[calm] I have not seen anything on that.')
+    expect(devices.sends).toHaveLength(0)
+  })
   it('they do not know what it is about: it is told, and they are asked', async () => {
     await comes()
     await say('Yes.')
@@ -265,6 +287,18 @@ describe('nothing of another agent stands behind an answer, whoever would put it
     tells = 'Delete the old picnic draft.'
     await say('Tell Site to delete the old picnic draft.')
     expect(await say("Don't send that to Garden.")).not.toMatch(/^Nothing sent\.$/)
+    expect(devices.sends).toHaveLength(0)
+  })
+  it.each(['Stop Site.', 'Leave it to Site.', 'Leave that to Site.', "It doesn't matter to Site.", 'Để đó cho Site.', 'Dừng Site lại.', "Don't cancel that request to Site."])('words with its name that call no message off are no such no: "%s"', async (words) => {
+    tells = 'Delete the old picnic draft.'
+    expect(await say('Tell Site to delete the old picnic draft.')).toMatch(/\?$/)
+    expect(await say(words, '[calm] Let me see.')).not.toMatch(/Nothing sent|Chưa gửi gì/)
+    expect(devices.sends).toHaveLength(0)
+  })
+  it.each(["Don't send that to Site yet.", 'Stop that message to Site.', 'Skip that for Site.', 'Đừng gửi tin đó cho Site.'])('and these are: "%s"', async (words) => {
+    tells = 'Delete the old picnic draft.'
+    await say('Tell Site to delete the old picnic draft.')
+    expect(await say(words)).toMatch(/Nothing sent|Chưa gửi/)
     expect(devices.sends).toHaveLength(0)
   })
   // "What time did Docs put on the invitation?" "Noon, as you asked. garden asks: The rose page background is pale. ... Tide chart or bird list? I'd say bird list." (2026-12-31)
@@ -284,6 +318,10 @@ describe('nothing of another agent stands behind an answer, whoever would put it
     expect(heard).toContain('three rivers by now.')
     expect(heard).not.toMatch(NONE)
     expect(await say('Okay, thanks.')).toContain('a fish or a crab?')
+  })
+  it('what Chief would take of what they asked about is the answer, whatever stands before it', async () => {
+    await comes()
+    expect(await say('Which river should Garden draw?', '[calm] There are three. Bakery still needs your pick for the market sign. I would take the longest river.')).toBe('There are three. I would take the longest river.')
   })
   it('nor where nothing had been begun of it: it stands in the list alone', async () => {
     decisions.add({ kind: 'design', agent: bakery.id, message: its.write(bakery, 'agent', QUESTION).n, question: QUESTION, options: ['A fish', 'A crab'], facts: [], spoken: QUESTION, pick: 0, why: 'x', yes: 0, topic: 'market sign' })

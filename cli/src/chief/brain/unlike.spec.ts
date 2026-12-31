@@ -51,6 +51,12 @@ it('tells of what they settled only where that changes this one', () => {
   const vi = { ...back, question: 'Sơn cửa sau màu xanh?', options: ['Ừ, xanh', 'Không'], spoken: 'Cửa sau còn trống. Sơn xanh nhé?' }
   for (const spoken of ['Cửa trước đã chốt màu xanh. Còn đây là cửa sau. Xanh luôn nhé?', 'Đã chọn xanh cho cửa trước. Còn đây là cửa sau. Xanh luôn nhé?']) expect(readUnlike(JSON.stringify({ ...good, topic: 'Màu cửa sau', spoken }), vi, door, '', 'vi'), spoken).toEqual({ bad: expect.stringMatching(/changes nothing/) })
 })
+it('what was said or given for this very one is no word of what they settled', () => {
+  for (const spoken of ['The paint you took is for the back door. Green as well?', 'You said the back door is bare. Green as well?']) expect(read({ ...good, spoken }), spoken).toMatchObject({ same: false, spoken })
+  const vi = { ...back, question: 'Sơn cửa sau màu xanh?', options: ['Ừ, xanh', 'Không'], spoken: 'Cửa sau còn trống. Sơn xanh nhé?' }, front = { ...door, question: 'Sơn cửa trước màu xanh?', options: ['Ừ, xanh', 'Không'], spoken: 'Cửa trước còn trống. Sơn xanh nhé?', topic: 'Cửa trước' }
+  expect(readUnlike(JSON.stringify({ ...good, topic: 'Màu cửa sau', spoken: 'Thợ đã đưa sơn cho cửa sau. Xanh luôn nhé?' }), vi, front, '', 'vi')).toMatchObject({ same: false })
+  expect(readUnlike(JSON.stringify({ ...good, topic: 'Màu cửa sau', spoken: 'Đã chọn xanh cho cửa trước. Còn đây là cửa sau. Xanh luôn nhé?' }), vi, front, '', 'vi')).toEqual({ bad: expect.stringMatching(/changes nothing/) })
+})
 it('keeps a choice of two a choice: a yes to one of them says nothing of the other', () => {
   const badge = { question: 'Harbour badge: heron or gull?', options: ['Heron', 'Gull'], spoken: 'Harbour badge: heron or gull?', topic: 'Harbour badge bird', facts: [] }
   const say = (spoken: string) => readUnlike(JSON.stringify({ ...good, spoken, topic: 'Harbour badge', yes: 0, no: 1 }), badge, door, '', 'en')
