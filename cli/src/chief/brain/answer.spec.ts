@@ -7,6 +7,7 @@ import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import type { Heard, Reading, Way } from './reads.js'
 import { openTalk, type Talk } from './talk.js'
+import { openAnswers } from './talk/answer.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, kitchen: ChiefAgent, garden: ChiefAgent, voices: number, asked: Heard[], lasts: (chosen: string) => boolean
@@ -105,6 +106,12 @@ describe('what an agent reads of an idea', () => {
     table['Okay, do it, but only on the new ones.'] = 'own'
     expect(isDone(await say('Okay, do it, but only on the new ones.'))).toBe(true)
     expect(went()).toEqual([[`Kitchen: I said yes to this idea of Chief's: "${SPOKEN}"`, `I asked: "${ASKS[0]}" Chief said: "An owner says it aloud, and the oven plays the tune. Should I have Kitchen add it?"`, 'I said: "Okay, do it, but only on the new ones."'].join('\n')])
+  })
+  it('and not twice what Chief put to them, where it had asked for a minute first', () => {
+    const at = (n: number): string => new Date(n).toISOString()
+    const past = [{ t: at(1), heard: '', said: 'Got a minute? I have an idea.', began: ['d1'], stands: { opens: ['d1'] } }, { t: at(2), heard: 'Sure.', said: `[curious] ${SPOKEN}`, stands: { asks: 'd1' } }, { t: at(3), heard: 'How so?', said: 'They say it aloud.', stands: { asks: 'd1' } }]
+    const { since } = openAnswers({ past, talking: { at: 0 } } as never)
+    expect(since({ talk: past } as never, { id: 'd1', question: 'x', options: [], spoken: SPOKEN })).toEqual([{ heard: 'How so?', said: 'They say it aloud.' }])
   })
   it('and another agent has it where they give it to that one', async () => {
     await put(idea())

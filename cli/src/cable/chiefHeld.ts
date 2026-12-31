@@ -42,6 +42,8 @@ const LINES = 50
 /** What an agent's computer shows of it: `gone` when it has no such agent, `stopped` when it does not run. */
 export interface Seen {
   state: 'working' | 'waits' | 'draft' | 'rests' | 'stopped' | 'gone'
+  /** Words are on their way to it, or typed there and not taken yet: its screen may still read at rest. */
+  coming?: true
   /** Every prompt in its conversation since the words were sent, by this computer's clock; `at` is missing where its engine
    *  writes no times. None where its computer cannot say. */
   asked?: ReadonlyArray<{ ask: string; at?: number }>
@@ -116,10 +118,13 @@ const digested = (words: string): Pick<Held, 'words' | 'size'> => { const text =
 
 /** Whether [ask], a prompt as the search index keeps it, holds those words from the start of a line on: words sent one after
  *  the other, or left in its box and typed on, are one prompt there. */
-function holds({ words, size }: Held, ask: string): boolean {
+function holds({ words, size }: Pick<Held, 'words' | 'size'>, ask: string): boolean {
   const lines = ask.split('\n')
   return lines.slice(0, LINES).some((_line, i) => digestOf(flatWords(lines.slice(i).join('\n')).slice(0, size)) === words)
 }
+
+/** Whether [ask], as `Seen` has it, holds [words]. */
+export const isAsked = (words: string, ask: string): boolean => holds(digested(words), ask)
 
 const isHeld = (one: unknown): one is Held => {
   const { id, agentId, machine, words, size, at, said } = (one ?? {}) as Record<string, unknown>

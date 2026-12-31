@@ -37,6 +37,7 @@ idf_component_register(
     SRCS ${CHIEF_SRCS} ${PRO_SRCS}
     INCLUDE_DIRS "."
     PRIV_INCLUDE_DIRS "${PRO_MAIN}/display" "${PRO_MAIN}"
+    PRIV_REQUIRES app_update esp_app_format esp_codec_dev esp_driver_usb_serial_jtag esp_timer json
 )
 # format-truncation: as the Pro and main have it.
 target_compile_options(${COMPONENT_LIB} PRIVATE -include "${CMAKE_CURRENT_LIST_DIR}/chief_build.h" -Wno-format-truncation)

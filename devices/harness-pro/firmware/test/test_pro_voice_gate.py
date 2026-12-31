@@ -152,7 +152,7 @@ void (*pro_test_in_start)(void);
 static struct {
     bool tick_inside;   // the render task ticks while the recorder is starting (the stream is already live)
     bool init_ok, refuse, active, recording, mic_tried, speaking, finalising;
-    bool abort, quiet, ended;   // what the sender decides on, and whether its voice.end went
+    bool abort, quiet, ended, timed;   // what the sender decides on, and whether its voice.end went
     int starts, stops, aborts, aborts_quiet;
     char agent[ID_MAX], to[ID_MAX], lang[CFG_VLANG_MAX], upload[24], reply[16];
 } REC;
@@ -162,7 +162,7 @@ bool pro_rec_start(const char *agent, const char *lang, const char *upload, cons
     if (REC.refuse || REC.active) return false;
     REC.starts++;
     REC.active = REC.recording = true;
-    REC.mic_tried = REC.speaking = REC.abort = REC.quiet = REC.ended = false;
+    REC.mic_tried = REC.speaking = REC.abort = REC.quiet = REC.ended = REC.timed = false;
     snprintf(REC.agent, sizeof REC.agent, "%s", agent);
     snprintf(REC.to, sizeof REC.to, "%s", to ? to : "");
     snprintf(REC.reply, sizeof REC.reply, "%s", reply ? reply : "");
@@ -173,16 +173,7 @@ bool pro_rec_start(const char *agent, const char *lang, const char *upload, cons
     if (pro_test_in_start) pro_test_in_start();
     return true;
 }
-bool pro_rec_next(const char *upload) {
-    CHECK(LOCK_DEPTH == 0);
-    if (!REC.recording || REC.abort || REC.refuse) return false;
-    on_wire("end", REC.upload);
-    snprintf(REC.upload, sizeof REC.upload, "%s", upload);
-    on_wire("begin", upload);
-    REC.speaking = false;
-    return true;
-}
-bool pro_rec_turns(void) { return false; }
+void pro_rec_timed(void) { CHECK(LOCK_DEPTH == 0); REC.timed = true; }
 void pro_rec_stop(void) { CHECK(LOCK_DEPTH == 0); REC.stops++; REC.recording = false; }   // the sender then finalises
 void pro_rec_abort(bool quiet) {
     CHECK(LOCK_DEPTH == 0);
@@ -861,8 +852,9 @@ static void chief_after_note(void) {
 }
 
 // The side button can land before pro_voice_begin claims the mic, or after the recorder has started.
-// On Live each tile is a line: what they were saying to one goes whole, however long the recorder still needs for it, and the next one's begins after that.
-static void next_line_loses_nothing(void) {
+// On Live a press on another key sends the note of the one before whole, however long the recorder still needs for it, and the next one's begins after that. Nothing comes back for a
+// note: its voice is over once it is sent, and nobody waits for a word on it.
+static void next_note_loses_nothing(void) {
     situation();
     pro_app_chief_ready(true, false);
     live();
@@ -889,7 +881,35 @@ static void next_line_loses_nothing(void) {
     now += 100;
     pro_app_tick();
     snprintf(wire, sizeof wire, "begin %s;end %s;begin %s;", first, first, REC.upload);
-    CHECK(!strcmp(CAB.wire, wire) && pod_ui_talking(&U) && pro_voice_open());
+    CHECK(!strcmp(CAB.wire, wire) && pod_ui_talking(&U) && pro_voice_open() && !REC.timed);
+    now += 800;
+    tap(POD_A_FOLLOW, 1);
+    CHECK(REC.stops == 2 && pro_voice_open() && !pod_ui_talking(&U));
+    sender_done();
+    now += 33;
+    pro_app_tick();
+    CHECK(!pro_voice_open());
+    now += 70000;
+    pro_app_tick();
+    render();
+    CHECK(!U.notice_on && !CAB.cancels);
+}
+// Its ten minutes are full: it is sent as a press sends it, by the clock, and the key rests.
+static void a_full_note_goes(void) {
+    situation();
+    pro_app_chief_ready(true, false);
+    live();
+    tap(POD_A_FOLLOW, 0);
+    mic_opens();
+    REC.speaking = true;
+    for (int i = 0; i < 599; i++) { now += 1000; pro_app_chief_heard(false, false); pro_app_tick(); }
+    CHECK(pod_ui_talking(&U) && !REC.stops);
+    now += 1100;
+    pro_app_tick();
+    CHECK(REC.stops == 1 && REC.timed && !REC.aborts && !pod_ui_talking(&U) && !U.model.chief.talk);
+    sender_done();
+    pro_app_tick();
+    CHECK(!pro_voice_open() && REC.starts == 1 && !U.notice_on);
 }
 static void back_at_start(void) {
     CHECK(LOCK_DEPTH == 0 && pod_ui_talking(&U));
@@ -962,7 +982,7 @@ int main(int argc, char **argv) {
         {"late_result_after_turn_start", late_result_after_turn_start},
         {"chief_after_note", chief_after_note}, {"chief_update_gate", chief_update_gate},
         {"chief_interrupted_start", chief_interrupted_start}, {"capped_note_changes_host", capped_note_changes_host},
-        {"button_during_start", button_during_start}, {"next_line_loses_nothing", next_line_loses_nothing},
+        {"button_during_start", button_during_start}, {"next_note_loses_nothing", next_note_loses_nothing}, {"a_full_note_goes", a_full_note_goes},
     };
     CHECK(argc <= 2);
     int ran = 0;

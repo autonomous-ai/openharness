@@ -846,6 +846,23 @@ describe('what they asked for aloud they take back aloud', () => {
     await pass(2 * 60_000)
     expect(devices.clips.some(({ about }) => about === d.id)).toBe(true)
   })
+  // "She has gone, we can go on." got silence, as the judge took it for somebody else's (2026-12-31).
+  it('words that end it are for Chief, whatever the judge makes of them, and it is not asked', async () => {
+    let odds = -5, asks = 0
+    await talk.close()
+    whom = async () => { asks++; return odds }
+    await start(); talk.line({ touch: 'talk' }); await pass(50)
+    // Others are about, so the judge has a word in each.
+    for (const one of ['they moved the desk over there', 'she is back on Thursday']) await say(one)
+    odds = 6
+    await quiet()
+    mind = say_('Mail has two letters left.')
+    talk.line({ touch: 'talk' }); await say('What is Mail doing?')
+    isOver = async () => true; mind = say_('Good, back with you.')
+    ;[odds, asks] = [-5, 0]
+    expect(await say('She has gone, we can go on.')).toContain('Good, back with you.')
+    expect(asks).toBe(0)
+  })
   it('what they ask with it is answered whole', async () => {
     const d = await quiet()
     isOver = async () => true

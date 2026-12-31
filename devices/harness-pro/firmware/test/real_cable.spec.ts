@@ -264,7 +264,7 @@ flow('he is to be quiet: he begins nothing, a tap works, and he may begin again 
   await until(world, SPEAKS, 1_500, 'not quiet any more')
 })
 
-for (const what of ['his goodbye', 'what he says']) flow(`${what} is cut by the line to an agent: what they say there is for that one alone, and no talk is left`, async (world) => {
+for (const what of ['his goodbye', 'what he says']) flow(`${what} is cut by a note to an agent: what they say there is for that one alone, and no talk is left`, async (world) => {
   say(world, 1, 'A sentence of some length which they cut in its middle.', what === 'his goodbye' ? { ends: true } : {})
   await until(world, SPEAKS, 2_800, 'he speaks')
   world.swipe(true); await world.run(500)
@@ -516,8 +516,10 @@ function chance(world: World): void {
   let id = 1_000, asked = 0
   // It reads their pauses well or badly, soon or late, and now and then not at all.
   world.reads = () => { world.readMs = world.int(100, 2_500); return world.is(0.1) ? undefined : world.r() }
-  const says = (more: { answers?: string; about?: string; to?: string }): void => {
-    const mine = ++id, isGoodbye = !more.to && world.is(0.2)
+  /** What the green keys say, by its clip. */
+  const clips = new Map<number, string>()
+  const says = (more: { answers?: string; about?: string }): void => {
+    const mine = ++id, isGoodbye = world.is(0.2)
     let left = world.is(0.35) ? world.int(1, 3) : 0
     const piece = (): void => {
       const isLast = left-- === 0, text = `${Array.from({ length: world.int(2, 14) }, () => 'word').join(' ')}.`
@@ -526,7 +528,7 @@ function chance(world: World): void {
     }
     piece()
   }
-  const answers = (more: { answers?: string; about?: string; to?: string }): void => {
+  const answers = (more: { answers?: string; about?: string }): void => {
     const mine = ++asked
     if (world.is(0.03)) return   // never
     world.works(world.is(0.15) ? world.int(3_000, 9_000) : world.int(150, 2_500), () => {
@@ -535,13 +537,20 @@ function chance(world: World): void {
     })
   }
   world.hears = (line) => {
-    if ('heard' in line && line.heard.to) {   // the agent has it, and answers on its line, or has something for them later. With the line over it is refused
-      const { id: answered, text, to } = line.heard
-      world.works(world.int(100, 1_500), () => { if (text) world.desk.sent(`s${++id}`, to); world.desk.end(text !== '', answered) })
-      if (world.is(0.7)) world.later(world.int(2_000, 30_000), () => { if (world.is(0.6)) says({ to }); green = [...green.filter((one) => one !== to), to]; world.desk.news(green) })
+    if ('heard' in line && line.heard.to) {   // the agent has it, and mostly something for them later
+      const { to } = line.heard
+      world.works(world.int(100, 1_500), () => world.desk.sent(`s${++id}`))
+      if (world.is(0.7)) world.later(world.int(2_000, 30_000), () => { green = [...green.filter((one) => one !== to), to]; world.desk.news(green) })
+    } else if ('said' in line && clips.has(line.said.id)) {   // they have heard it, or it is green still
+      const to = clips.get(line.said.id)!
+      if (line.said.ok) green = green.filter((one) => one !== to)
+      world.desk.news(green)
     } else if ('heard' in line) answers({ answers: line.heard.id })
     else if ('perhaps' in line && world.is(0.6)) answers({ answers: line.perhaps.id })
-    else if ('touch' in line && 'to' in line) { green = green.filter((one) => one !== line.to); if (line.touch === 'next') says({ to: line.to }); world.desk.news(green) }
+    else if ('touch' in line && 'to' in line) {
+      const { to } = line
+      if (line.touch === 'next') world.works(world.int(50, 1_500), () => { const mine = ++id; clips.set(mine, to); if (!world.say(mine, `${'word '.repeat(world.int(2, 14))}now.`, { to, ends: true })) clips.delete(mine) })
+    }
     else if ('touch' in line && line.touch === 'next' && 'decision' in line) answers({ about: line.decision })
     else if ('nothing' in line) { if (world.rows.length) answers({ about: world.rows[0]!.id }); else world.later(100, () => world.desk.end()) }
   }
@@ -550,7 +559,7 @@ function chance(world: World): void {
 let begin = (): void => {}
 let green: string[] = []
 
-/** On every other day they are on Live for most of it, and go from line to line. */
+/** On every other day they are on Live for most of it, and go from key to key. */
 const AT_DESK = SEED % 2 === 1
 
 /** What they do next, and what happens to them. */
@@ -616,13 +625,13 @@ it(`a day by chance, seed ${SEED}`, () => played(SEED, { isLossy: SEED % 3 === 0
     for (const end = world.t + world.int(120_000, 200_000); world.t < end;) await world.run(next(world))
     await rests(world)
   }
-  // Whose words went where: what was said to the light is no agent's, and what was said on a line is no one else's.
-  const saidTo = (to?: string): string[] => all(world, (line) => 'heard' in line ? (line.heard.to === to ? line.heard.text : undefined) : 'perhaps' in line && line.perhaps.to === to ? line.perhaps.text : undefined).join(' ').replaceAll('.', '').split(' ')
+  // Whose words went where: what was said to the light is no agent's, and a note is nobody's but that agent's.
+  const saidTo = (to?: string): string[] => all(world, (line) => 'heard' in line ? (line.heard.to === to ? line.heard.text : undefined) : 'perhaps' in line && to === undefined ? line.perhaps.text : undefined).join(' ').replaceAll('.', '').split(' ')
   const at = new Map([undefined, 'a1', 'a2', 'a3'].map((to) => [to ?? 'Chief', saidTo(to)]))
   for (const [n, whose] of world.into.entries()) {
     const word = world.words[n]!, got = [...at].filter(([, words]) => words.includes(word)).map(([who]) => who)
     if (whose !== undefined && at.has(whose) && got.some((who) => who !== whose)) throw new Broken(`${word} was said to ${whose}, and ${got.join()} has it`)
   }
-  console.log(`seed ${SEED}: ${JSON.stringify(world.counts)}, ${heard(world).filter(({ to }) => !to).length} notes to Chief, ${heard(world).filter(({ to }) => to).length} on lines; apart at most: ${[...world.apart].map(([what, [ms]]) => `${what} ${ms} ms`).join(', ') || 'never'}`)
+  console.log(`seed ${SEED}: ${JSON.stringify(world.counts)}, ${heard(world).filter(({ to }) => !to).length} notes to Chief, ${heard(world).filter(({ to }) => to).length} notes to agents; apart at most: ${[...world.apart].map(([what, [ms]]) => `${what} ${ms} ms`).join(', ') || 'never'}`)
   expect(heard(world).length).toBeGreaterThan(0)
 }))

@@ -896,7 +896,7 @@ static void test_session_machines_library_voice(void)
     CHECK(pro_cable_request_library(0, 77) && nowait_sent == 1 && strstr(sent[nsent - 1], "player.library.get"));
     voice_sent = 0;
     CHECK(pro_cable_voice_begin("a", NULL, 16000, "up1", NULL, NULL) && pro_cable_voice_pcm((const uint8_t *)"ab", 2) &&
-          pro_cable_voice_end("up1", true) && pro_cable_voice_abort("up1", "short") && pro_cable_voice_cancel("up1"));
+          pro_cable_voice_end("up1", true, NULL) && pro_cable_voice_abort("up1", "short") && pro_cable_voice_cancel("up1"));
     CHECK(voice_sent == 5);   // all on the voice sender's own path, never the queue: no PCM frame overtakes its voice.begin
 
     // the link goes quiet for SILENCE_MS: the session ends, and everything the daemon said is withdrawn
@@ -3160,8 +3160,8 @@ static void hello_names_chief(void)
     cJSON *hello = a_hello();
     const cJSON *chief_v = cJSON_GetObjectItemCaseSensitive(hello, "chief");
     CHECK(PRO ? cJSON_IsString(chief_v) && !strcmp(chief_v->valuestring, "v5") : !chief_v);
-    const cJSON *lines = cJSON_GetObjectItemCaseSensitive(hello, "lines");   // a tile of Live is a line to its agent (live-talk.md)
-    CHECK(PRO ? cJSON_IsString(lines) && !strcmp(lines->valuestring, "v3") : !lines);
+    const cJSON *lines = cJSON_GetObjectItemCaseSensitive(hello, "lines");   // a key of Live records a voice note, or plays one (live-talk.md)
+    CHECK(PRO ? cJSON_IsString(lines) && !strcmp(lines->valuestring, "v4") : !lines);
     CHECK(!cJSON_GetObjectItemCaseSensitive(hello, "played"));
     cJSON_Delete(hello);
     end_session();

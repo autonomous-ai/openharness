@@ -26,9 +26,9 @@ void pod_key_plate(ht_scene_t *s, int y, int h, int from);
 void pod_key_shade(ht_scene_t *s, int y, bool below, unsigned much);
 // The light of a green key that is out of sight under that edge. x: the left of its place. One run.
 void pod_key_glow(ht_scene_t *s, int x, int y, bool below, unsigned much);
-// What the place at (x, y) shows that the plate does not: a key that is pressed, or `green`, 0 .. 255 of it. Two runs. Returns how many px its face is down.
+// What the place at (x, y) shows that the plate does not: a key that is pressed, or `green`, 0 .. 255 of it, or one that `moves` over the plate to another place. Two runs. Returns how many px its face is down.
 // POD_KEY_ROUND: the key itself, black ones too, with its shadow, which falls on keys below it that were drawn before: the upper ones first.
-int pod_key(ht_scene_t *s, int x, int y, pod_key_depth_t depth, unsigned green, unsigned lamp);
+int pod_key(ht_scene_t *s, int x, int y, pod_key_depth_t depth, unsigned green, unsigned lamp, bool moves);
 // The figure of an engine around the middle of a face. It moves while its agent works, and stands still else: that is all a key says of it. An engine without one has its mark, which nods
 // as it works; the last of them is for engines that nobody knows. green: how much of that, 0 .. 255, its key shows. much: 0 .. 255 of the figure. One run.
 void pod_key_figure(ht_scene_t *s, int cx, int cy, const char *engine, bool works, unsigned green, unsigned much, uint32_t now_ms);

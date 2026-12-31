@@ -57,7 +57,7 @@ bool pro_cable_request_library(int offset, uint32_t request);
 bool pro_cable_voice_begin(const char *agent_id, const char *lang, int sample_rate, const char *upload_id,
                            const char *reply_id, const char *to);
 bool pro_cable_voice_pcm(const uint8_t *pcm, size_t len);
-bool pro_cable_voice_end(const char *upload_id, bool heard);   // heard: a voice was in it (pro_rec_voice)
+bool pro_cable_voice_end(const char *upload_id, bool heard, const char *by);   // heard: a voice was in it (pro_rec_voice). by: a voice note alone, what ended it
 bool pro_cable_voice_abort(const char *upload_id, const char *why);   // why may be NULL
 bool pro_cable_voice_cancel(const char *upload_id);                   // voice.abort why:"discarded" (link-side cleanup)
 
