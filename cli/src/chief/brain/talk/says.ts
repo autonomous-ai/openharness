@@ -247,8 +247,9 @@ export function openSays(talk: Talking): Says {
     turn.taken ??= taken
     // The Pro did not take the first of it: nothing of it was said.
     void taken.then((ok) => { if (!ok && talk.before?.step === clip.step) talk.before = was })
-    const stood = asks(saidIn(turn)) ? undefined : turn.asked?.advice
-    talk.before = { text: saidIn(turn), at: talk.now(), step: turn.clip.step, asks: turn.asked?.id, ...(stood && { advice: stood }), ...stands, was }
+    // They may speak into it, and the rest of it is never said: what Chief came for waits all the same.
+    const stood = asks(saidIn(turn)) ? undefined : turn.asked?.advice, came = turn.stands.opens ?? turn.stands.cameFor
+    talk.before = { text: saidIn(turn), at: talk.now(), step: turn.clip.step, asks: turn.asked?.id, ...(stood && { advice: stood }), ...(came && { cameFor: came }), ...stands, was }
   }
   /** What of its answer is in the clip. */
   const saidIn = (turn: Answering): string => (turn.clip?.text ?? '').slice(turn.held?.length ?? 0).trim()
@@ -500,8 +501,8 @@ export function openSays(talk: Talking): Says {
     const came = for_ && !stands.opens && !ends && !busy ? talk.openOf(for_) : [], cameFor = came.map((d) => d.id)
     // Not while Chief asks something else first. Nor is what they asked for cut for its sake: it comes after their next word.
     // Nor on the end of an answer, or of an order: they are at something, and may go on with it, however urgent this is. It comes once they decided what they were asked, take note of what
-    // they heard, or thank for it. Only that an agent goes against their own word cannot wait for that.
-    const isDone = isDecided || came[0]?.warning !== undefined || (!turn.sent.some((one) => one.ok) && (said_ === '' || isBareNoted(talk.feelings.words(said_)) || saysThanks(turn.whole ?? turn.heard)))
+    // they heard, or thank for it. An order that did not go is asked about first. Only that an agent goes against their own word cannot wait for that.
+    const isDone = isDecided || came[0]?.warning !== undefined || (!turn.sent.length && (said_ === '' || isBareNoted(talk.feelings.words(said_)) || saysThanks(turn.whole ?? turn.heard)))
     const isTurn = came.length > 0 && isDone && !said_.includes('?') && [saidIn(turn), became, said_, came[0]!.spoken].join(' ').length <= MOST_LETTERS
     if (isTurn) talk.queue = [...talk.queue, ...cameFor.filter((id) => !talk.queue.includes(id))]
     else if (came.length) stands.cameFor = cameFor
@@ -606,6 +607,11 @@ export function openSays(talk: Talking): Says {
     early(turn, ways[talk.moments++ % ways.length]!, 'nothing to say yet: they hear that it takes a moment, and the answer comes in the same clip')
   }
   const clearing = (timer: NodeJS.Timeout) => (): void => clearTimeout(timer)
+  /** What Chief came for, and they have not heard since [turn] began. */
+  const stillFor = ({ stands, since }: Answering): string[] | undefined => {
+    const all = talk.openOf(stands.opens ?? stands.cameFor ?? []).map(({ id }) => id).filter((id) => (talk.begun.raised.get(id)?.at ?? 0) < since)
+    return all.length ? all : undefined
+  }
   /**
    * An agent can take forty seconds to take their word. They hear that it goes, and what came of it once that is known: they
    * were asked to say it again, it landed a moment later, and the agent had it twice (chiefFailures.e2e.ts).
@@ -617,8 +623,8 @@ export function openSays(talk: Talking): Says {
     else if (!isShutSince(turn)) await speak({ text: turn.clip ? '' : SAID.underway[talk.tongue], answers: turn.id, keeps: talk.before, from: [turn.step] }, turn.clip)
     await Promise.allSettled(turn.done.values())
     turn.over.abort()
-    const isShut = isShutSince(turn), again = missed(turn), became = [outcome(turn), again.length ? SAID.again[talk.tongue] : ''].filter(Boolean).join(' '), its = standsOf({ again: again.length && !isShut ? again : undefined })
-    talk.keep({ ...exchange(turn, talk.feelings.words([turn.held ?? SAID.underway[talk.tongue], became].filter(Boolean).join(' '))), stands: its }, !turn.signal.aborted)
+    const isShut = isShutSince(turn), again = missed(turn), became = [outcome(turn), again.length ? SAID.again[talk.tongue] : ''].filter(Boolean).join(' '), its = standsOf({ again: again.length && !isShut ? again : undefined, cameFor: stillFor(turn) })
+    talk.keep({ ...exchange(turn, talk.feelings.words([turn.clip?.text ?? SAID.underway[talk.tongue], became].filter(Boolean).join(' '))), stands: its }, !turn.signal.aborted)
     // It is quiet by now: that it got there is seen on the screen, and what did not is asked once Chief may speak.
     if (isShut) keepsMissed(turn)
     else if (became && !turn.signal.aborted && !talk.closed) await speak({ text: became, ...its, from: [turn.step] })

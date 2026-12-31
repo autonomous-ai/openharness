@@ -96,7 +96,10 @@ export function openStandsOn(talk: Talking): StandsOn {
     if (one.began) {
       for (const id of one.told ?? []) talk.raise(id, at)
       talk.opened = one.began
-      for (const id of talk.opened) talk.raise(id, at, true)
+      for (const id of talk.opened) {
+        talk.raise(id, at, true)
+        if (one.stands?.opens?.includes(id)) talk.begun.raised.set(id, { ...talk.begun.raised.get(id)!, isUnput: true })
+      }
       talk.begun.at = Math.max(talk.begun.at, at)
       talk.begun.times++
       return
