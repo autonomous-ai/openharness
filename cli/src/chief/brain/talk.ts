@@ -520,7 +520,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     return turn.whom ??= talk.whom({ heard: turn.whole ?? turn.heard, ...saidBefore(), ...(others.length && { room: others }), agents: calledOf(talk.reader.agents()), ...(turn.isAfterTouch && { isTouched: true as const }) }, turn.signal)
   }
   talk.oddsOf = (turn) => turn.odds ??= talk.whomOf(turn)
-  const pause = openPause(talk.through, talk.devices, talk.aside)
+  const pause = openPause(talk.through, talk.devices, talk.aside, (id) => talk.toldAt(id))
   /** Half a sentence belongs to the question and the talk that it was said in: "yes, but" to one, and "until six" to the next, was "yes, but until six". */
   const saidTo = (): string => `${talk.talking?.step} ${talk.before?.step}`
   const begunHere = (): Talking['short'] => (talk.short && talk.now() - talk.short.at < JOIN_MS && talk.short.to === saidTo() ? talk.short : undefined)

@@ -55,6 +55,8 @@ export interface Early {
   /** They paused, and [heard] may be all they say. [whole]: as they said it, where something only led up to it or ended it (lead.ts). [isLate]: only these words
    *  hold the talk open: whether they are the room's is told. */
   guessAt(id: string, heard: string, more?: { whole?: string; loud?: number; isLate?: boolean }): void
+  /** What was guessed at pause [id] only tells something, and nothing more came for a while: as the first behind a tap it is thought about too. */
+  toldAt(id: string): void
   /** Whether [heard] is what they had said at their pause. */
   isGuessed(id: string, heard: string): boolean
   /** It was all they said. */
@@ -69,8 +71,8 @@ const askedOf = ({ heard, whole, before, question, earlier, wish, means, put, st
 
 export function openEarly(talk: Talking): Early {
   /** They want something, and only the model can tell what comes of it. What code answers it answers all the same: this spares the model most of that. */
-  const asksModel = (heard: string, asked: Decision | undefined, { acting, maybe, isOurs, forRoom, mayBeCall }: Pick<Answering, 'acting' | 'maybe' | 'isOurs' | 'forRoom' | 'mayBeCall'>): boolean => {
-    if (forRoom || mayBeCall || talk.isOut() || !(acting || maybe || isOurs || wantsAnswer(heard, asked !== undefined)) || stopsShort(heard) || isYesOrNo(heard) || isHum(heard) || isNoise(heard)) return false
+  const asksModel = (heard: string, asked: Decision | undefined, { acting, maybe, isOurs, forRoom, mayBeCall }: Pick<Answering, 'acting' | 'maybe' | 'isOurs' | 'forRoom' | 'mayBeCall'>, onlyTells = false): boolean => {
+    if ((forRoom && !onlyTells) || mayBeCall || talk.isOut() || !(onlyTells || acting || maybe || isOurs || wantsAnswer(heard, asked !== undefined)) || stopsShort(heard) || isYesOrNo(heard) || isHum(heard) || isNoise(heard)) return false
     const names = talk.reader.agents(), named = mentioned(names, heard)
     if (shortOf(heard) || saysBye(heard) || hadEnough(heard) || saysThanks(heard) || talk.whatDecided(heard) || asksElse(heard) || asksLimits(heard) || asksDone(heard, names, []) || asksReady(heard) || asksOfWork(heard, names) !== undefined) return false
     if (asksSent(heard, named.map((one) => one.heard)) || loudness(heard, asked, named.length > 0) || pick(heard, talk.waits(), { asked, queue: talk.queue }, talk.now())) return false
@@ -95,9 +97,9 @@ export function openEarly(talk: Talking): Early {
     if (turn.personIn?.of !== of) turn.personIn = { of, says: Promise.all([talk.called({ agents: names, heard: words }, turn.signal), part === undefined ? talk.whomOf(turn) : talk.whom({ heard: words, past: [], agents: names }, turn.signal)]).then(([called, odds]) => isForPerson(called, odds)).catch(() => undefined) }
     return turn.personIn.says
   }
-  const askEarly = (turn: Answering, comes = (): void => {}): AskedEarly | undefined => {
+  const askEarly = (turn: Answering, comes = (): void => {}, onlyTells = false): AskedEarly | undefined => {
     // Beside the question whose words they are only a question is asked: what else they want has been thought about since their pause.
-    if ((!turn.isGuess && (turn.isSure || turn.acting || turn.maybe || !wantsAnswer(turn.heard, turn.asked !== undefined))) || !asksModel(turn.heard, turn.asked, turn)) return undefined
+    if ((!turn.isGuess && (turn.isSure || turn.acting || turn.maybe || !wantsAnswer(turn.heard, turn.asked !== undefined))) || !asksModel(turn.heard, turn.asked, turn, onlyTells)) return undefined
     // First, as the other has to look for what was written of what they ask.
     if (!turn.isSure) void talk.oddsOf(turn)
     const stop = new AbortController(), said = asSaid(turn), was = askedOf(turn), at = talk.onTable()?.id
@@ -163,6 +165,13 @@ export function openEarly(talk: Talking): Early {
     turn.early = askEarly(turn, comes)
     if (!turn.early) comes()
   }
+  const toldAt: Early['toldAt'] = (id) => {
+    const turn = talk.guess?.turn
+    // The first behind a tap is for Chief, be it on the weather. Later in a talk, or with a question of Chief's open, such words may be for the room.
+    if (!turn || turn.id !== id || !turn.isFresh || turn.before.endsWith('?') || turn.early || (talk.current && talk.current !== turn)) return
+    void hasOrder(turn)
+    turn.early = askEarly(turn, undefined, true)
+  }
   const isGuessed = (id: string, heard: string): boolean => talk.guess?.turn.id === id && plain(talk.guess.turn.heard) === plain(heard)
   const stand: Early['stand'] = (heard, { ms, unsure, loud, whole }) => {
     const { turn } = talk.guess!
@@ -183,5 +192,5 @@ export function openEarly(talk: Talking): Early {
     talk.turnOver()
   }
 
-  return { hasOrder, forPerson, askEarly, guessAt, isGuessed, stand, drop }
+  return { hasOrder, forPerson, askEarly, guessAt, toldAt, isGuessed, stand, drop }
 }

@@ -36,10 +36,13 @@ export const SILENCES = [500, 1_500, 3_000, 5_000, 8_000, 12_000] as const
 const EARLY_MS = 5_000
 /** So long whoever only tells something is waited for as in the middle, and then they are through: what they want comes behind it, or it was all. */
 const TELLS_MS = 5_000
+/** So long silent behind what surely only tells something, they will hardly go on: Chief thinks about it from then on, and the look at five seconds would say the same.
+ *  At three seconds this held for 36 of 40 that only tell, and for none of 104 that stopped in the middle (2026-12-31). */
+const TOLD = { ms: 3_000, sure: 0.95 }
 /** A pause is told so long after their last sound. */
 const TOLD_MS = 450
 
-export function openPause(read: (asked: Paused, signal: AbortSignal) => Promise<Chances | undefined>, devices: Pick<Devices, 'through' | 'aside'>, whose: (asked: HeardThere, signal: AbortSignal) => Promise<number | undefined> = async () => undefined): Pause {
+export function openPause(read: (asked: Paused, signal: AbortSignal) => Promise<Chances | undefined>, devices: Pick<Devices, 'through' | 'aside'>, whose: (asked: HeardThere, signal: AbortSignal) => Promise<number | undefined> = async () => undefined, /** What [id] told surely only tells something, and nothing came behind it. */ onlyTells: (id: string) => void = () => {}): Pause {
   let now: { said: string; before: string | undefined; id: string; stop: AbortController; since: number; next?: NodeJS.Timeout; /** What the longest silence read until now says. */ last?: { at: number; chance: number } } | undefined
   /** How their words read at the longest silence of up to five seconds. At half a second one whole sentence in ten reads as half, and from ten on the model lets go of
    *  everything, as its prompt says: what it read until then tells which it was. */
@@ -58,8 +61,11 @@ export function openPause(read: (asked: Paused, signal: AbortSignal) => Promise<
       const whole = is.through + is.telling, chance = SILENCES[n]! < TELLS_MS ? is.through : whole
       its.last = { at: n, chance }
       if (SILENCES[n]! <= EARLY_MS && (early?.said !== its.said || n >= early.at)) early = { said: its.said, at: n, chance: whole }
-      if (chance >= EVEN) clearTimeout(its.next)
+      const isTold = chance < EVEN && SILENCES[n] === TOLD.ms && whole >= TOLD.sure, left = its.since + TELLS_MS - performance.now()
+      if (chance >= EVEN || (isTold && left > 0)) clearTimeout(its.next)
+      if (isTold && left > 0) its.next = setTimeout(() => { its.last = { at: n + 1, chance: whole }; void devices.through(its.id, whole) }, left).unref()
       void devices.through(its.id, chance)
+      if (isTold) onlyTells(its.id)
     }, () => { /* the next one comes at its time */ })
   }
   return {
