@@ -99,7 +99,8 @@ it.skipIf(!REAL_CLAUDE || !process.env.CHIEF_OLD_BUILD)('what waited as the upda
     await world.plug()
     await pro.light(3, 60_000)
     for (const [thing, words, is] of all) {
-      const row = pro.rows.find(({ topic }) => topic === thing)!, before = world.allGiven(ids.get(thing)!).length
+      // By its agent: the build before gave them names of its own.
+      const row = pro.rows.find(({ agent }) => agent === thing.toLowerCase())!, before = world.allGiven(ids.get(thing)!).length
       let since = pro.heard.length
       pro.pick(row.id)
       expect((await pro.says(since)).text).toContain('Paint it today?')
