@@ -116,6 +116,11 @@ const JOINS = /\?[\s\p{P}]+(?:(?:oh|ok|okay|and|also|then|but|plus|so|well|one m
 
 /** That it will be done, in front of a promise. */
 const AGREES = /^(?:\[\w+\] )?(?:will do|got it|sure|okay|ok|of course|done|no problem|rõ rồi|được rồi|dạ|vâng|ừ)(?![\p{L}])/iu
+/** [one] without that word, or nothing where only what they said themselves comes behind it: "Will do, nine it is." */
+const behindAgreeing = (one: string, heard: string): string => {
+  const rest = one.replace(AGREES, '').replace(/^[\s,.:!-]+/u, ''), theirs = content(heard)
+  return rest === one ? one : content(rest).some((word) => !theirs.includes(word)) ? rest.charAt(0).toUpperCase() + rest.slice(1) : ''
+}
 /** What is said of a thing they had wanted, and names nothing else. */
 const STILL_WANTED = new Set(content('want wanted need needed still again now matter worth follow'))
 /** They ask about [d] itself, and of nothing beside it that only has a word in common with it. */
@@ -813,8 +818,8 @@ export function openByModel(talk: Talking): ByModel {
     }
     // Where not all of it is heard, what is plain comes first.
     if (isOwners && !turn.spoken && !turn.words && reply.text) {
-      const isPlain = (one: string): boolean => !notPlain(one, heard), all = sentences(reply.text)
-      if (all.some(isPlain) && !sentences(few(reply.text, FEW)).some(isPlain)) reply.text = [...all.filter(isPlain), ...all.filter((one) => !isPlain(one))].join(' ')
+      const isPlain = (one: string): boolean => !notPlain(one, heard), told = (text: string): string[] => sentences(text).filter((one) => !one.endsWith('?')), all = told(reply.text)
+      if (all.some(isPlain) && !told(few(reply.text, FEW)).some(isPlain)) reply.text = [...all.filter(isPlain), ...all.filter((one) => !isPlain(one)), questionsIn(reply.text)].filter(Boolean).join(' ')
     }
     // What was not begun is asked for again when it cannot be said as it is: it is too long, or there is no plain sentence in it. What was is over, but for what comes after it.
     const why = turn.spoken || turn.words || !reply.text ? undefined : isOwners && sentences(reply.text).every((one) => notPlain(one, heard)) ? notPlain(reply.text, heard) : undefined
@@ -1011,7 +1016,7 @@ export function openByModel(talk: Talking): ByModel {
       code.push('it promised a reminder, and there is no clock for that')
       // Only the promise goes, where there is one, with a "will do" before it. Its question stays last.
       const kept = sentences(whole).filter((one) => !promisesReminder(one, ofReminding)), isPromised = kept.length < sentences(whole).length
-      const rest = isPromised ? few(kept.filter((one) => !one.endsWith('?') && !isBareNoted(one) && !AGREES.test(one)).join(' '), FEW) : ''
+      const rest = isPromised ? few(kept.filter((one) => !one.endsWith('?') && !isBareNoted(one)).map((one) => behindAgreeing(one, heard)).filter(Boolean).join(' '), FEW) : ''
       reply.text = [rest, SAID.noReminders[talk.tongue], isPromised ? questionsIn(kept.join(' ')) : ''].filter(Boolean).join(' ')
     }
     // "Noted." to who asked for something is taken for done, whoever wrote it.

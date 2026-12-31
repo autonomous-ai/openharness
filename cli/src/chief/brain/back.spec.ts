@@ -121,7 +121,12 @@ describe('what is said of it', () => {
   it('is said without a day where nothing tells its day, and it speaks of the past', () => {
     for (const one of ['The poster was printed in blue.', 'Mia sent the parcel twice.']) expect(said(one)).toBe(one)
     // As it is told of now, or with a day that nothing bears out, it is not.
-    for (const one of ['The poster is blue.', 'The poster was printed on 9 November.', 'The poster has been blue since then.', 'Mia and Omar need the key.', 'The boxes will be shipped next week.', 'On Monday the poster was printed.', 'The poster was printed two weeks ago.', 'Cards never went live.', 'Hàng rào chưa sơn xong.', 'Hàng rào mai là xong.', 'Tuần trước đã sơn hàng rào.']) expect(said(one)).toBeUndefined()
+    for (const one of ['The poster is blue.', 'The poster was printed on 9 November.', 'The poster has been blue since then.', 'Mia and Omar need the key.', 'The boxes will be shipped next week.', 'On Monday the poster was printed.', 'The poster was printed two weeks ago.', 'Cards never went live.', 'Hàng rào chưa sơn xong.', 'Hàng rào mai là xong.', 'Tuần trước đã sơn hàng rào.', 'The poster was printed this morning.', 'The poster was printed at noon.', 'The poster was printed a few days before.', 'Tờ rơi đã in cuối tháng.', 'Two rolls left.', 'The roses stay in the shed.']) expect(said(one)).toBeUndefined()
+  })
+  it('and not behind a day that is not its own', () => {
+    expect(said('Cards went live in test. Mia sent the parcel.')).toBe('On 12 November: Cards went live in test.')
+    expect(said('Mia sent the parcel.', { said: 'On 12 November cards went live.' })).toBeUndefined()
+    expect(said('Mia sent the parcel. Cards went live in test.')).toBe('Mia sent the parcel. On 12 November: Cards went live in test.')
   })
   it('is nothing where nobody can tell of when it is', () => {
     expect(said('All is well there.')).toBeUndefined()

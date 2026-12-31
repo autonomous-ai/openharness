@@ -48,7 +48,7 @@ export function missingTime(heard: string, tongue: Tongue): string | undefined {
   return `I have no record of ${period}.`
 }
 
-const NONE = /^(?:(?:i|we) (?:have|know|found) (?:no (?:records?|notes?|news|word|entry|entries)|nothing (?:from|about|of|on))|there (?:s|is|are) no (?:records?|notes?|news|entry|entries)|(?:không|chưa) (?:có|thấy) (?:ghi|tin))(?= |$)/u, GOES_ON = /(?:^| )(?:but|though|although|however|except|nhưng|tuy|còn)(?= )/u
+const NONE = /^(?:(?:i|we) (?:have|know|found) (?:no (?:records?|notes?|news|word|entry|entries)|nothing (?:from|about|of|on))|there (?:s|is|are) no (?:records?|notes?|news|entry|entries)|(?:không|chưa) (?:có|thấy) (?:ghi|tin))(?= |$)/u, GOES_ON = /(?:^| )(?:but|though|although|however|except|so(?! far)|and(?! no )|which|nhưng|tuy|còn|nên|vậy|và)(?= )/u
 /** [text] says itself that nothing is known of it, and no more: "I have no notes from last month." That nothing happened then is more than anybody knows. */
 export const tellsOfNone = (text: string): boolean => (NONE.test(plain(text)) || saysUnseen(text)) && !GOES_ON.test(plain(text))
 
@@ -148,10 +148,10 @@ function statements(text: string): string[] {
   return all
 }
 
-const WAS = /(?:^| )(?:was|were|did|had|went|came|got|made|sent|took|put|set|built|wrote|said|told|began|broke|chose|found|left|lost|paid|ran|sold|bought|shut|cut|won|(?!need)\p{L}{2,}ed|đã)(?= |$)/u
+const WAS = /(?:^| )(?:was|were|did|had|went|came|got|made|sent|took|put|set|built|wrote|said|told|began|broke|chose|found|lost|paid|ran|sold|bought|shut|cut|won|(?!(?:need|shed|seed|feed|speed|indeed|hundred)(?: |$))\p{L}{2,}ed|đã)(?= |$)/u
 const IS = /(?:^| )(?:is|are|am|has|have|does|do|s|re|ve|will|ll|would|can|could|should|must|may|might|needs?|chưa|sắp|gần|sẽ|mai|cần|phải)(?= |$)/u
 /** A time that it names, in words that tell no day by themselves. */
-const NAMES_THEN = /(?:^| )(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|yesterday|ago|(?:last|this|next|that) (?:week|month|year|night|time)|(?:in|since|until|by) (?:january|february|march|april|may|june|july|august|september|october|november|december)|hôm qua|(?:tuần|tháng|năm|hôm|thứ|chủ) (?:trước|qua|này|sau|nhật|hai|ba|tư|năm|sáu|bảy)|hồi)(?= |$)/u
+const NAMES_THEN = /(?:^| )(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|yesterday|ago|(?:last|this|next|that) (?:week|month|year|night|time)|(?:in|since|until|by) (?:january|february|march|april|may|june|july|august|september|october|november|december)|(?:this|that|the|at) (?:morning|afternoon|evening|noon|midnight|spring|summer|autumn|winter)|(?:days?|weeks?|months?|years?) (?:before|later|earlier)|hôm qua|(?:sáng|trưa|chiều|tối) (?:nay|đó)|(?:đầu|giữa|cuối) (?:tuần|tháng|năm)|(?:tuần|tháng|năm|hôm|thứ|chủ) (?:trước|qua|này|sau|nhật|hai|ba|tư|năm|sáu|bảy)|hồi)(?= |$)/u
 /** It is told as something that was, with no time to it, and not as how things are or will be. */
 const tellsOfThen = (said: string): boolean => WAS.test(said) && !IS.test(said) && !IS_NOW.test(said) && !NAMES_THEN.test(said)
 
@@ -180,8 +180,8 @@ export function dated(text: string, { found, page, sources = [], now, tongue, sa
     if (nowScore > (best?.score ?? 0)) { day = undefined; return [one] }
     if (!best) {
       if (one.endsWith('?') && isQuestion(one) && !IS_NOW.test(own.said)) return [one]
-      // What speaks of the same as a record, and does not agree with it, is no news of its own.
-      return !dates.length && (followUp || (tellsOfThen(own.said) && !found.some((left) => shares(rest, `${left.project} ${left.text}`)))) ? [one] : []
+      // Behind another's day it would be heard as of that day. What speaks of the same as a record, and does not agree with it, is no news of its own.
+      return !dates.length && (followUp || (day === undefined && tellsOfThen(own.said) && !found.some((left) => shares(rest, `${left.project} ${left.text}`)))) ? [one] : []
     }
     const backThen = words('back then', 'at the time', 'lúc đó', 'hồi đó').test(own.said)
     if ((!backThen && IS_NOW.test(own.said)) || words('since', 'kể từ').test(own.said)) return []

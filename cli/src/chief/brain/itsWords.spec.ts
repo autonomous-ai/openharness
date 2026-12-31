@@ -213,16 +213,24 @@ it.each([
   ['did we release anything last month', 'There was no release last month.', 'I have no record of last month.'],
   ['what happened last month', 'I have no notes from last month, but the shop moved to a new server.', 'I have no record of last month.'],
   ['tuần trước có gì hỏng không', 'Không có gì hỏng tuần trước.', 'Không có ghi chép tuần trước.'],
+  ['did anything break last week', 'I have no notes of anything breaking last week, so it was a quiet one.', 'I have no record of last week.'],
+  ['did anything break last week', 'I have no notes from last week, and nothing broke.', 'I have no record of last week.'],
+  ['tuần trước có gì hỏng không', 'Không có ghi chép nào, nên chắc không có gì hỏng.', 'Không có ghi chép tuần trước.'],
 ])('but that nothing happened then is more than anybody knows: "%s"', async (heard, answer, none) => {
   says = [answer]
   expect(await say(heard)).toBe(none)
 })
 it.each([
   ['Give me an update on the price page that we are doing', 'The refactor of the parser is merged to main. CI is red on two specs. The new prices are on the page now.', 'The new prices are on the page now.'],
+  ['how is Falcon doing', 'Three specs fail on the branch. You can use the new menu since noon. Want it on the phone too?', 'You can use the new menu since noon. Want it on the phone too?'],
 ])('where there is no room for all of it what is plain comes first: "%s"', async (heard, answer, plain) => {
   says = [answer]
   expect(await say(heard)).toContain(plain)
   expect(asks).toBe(1)
+})
+it('and the answer behind that word is heard', async () => {
+  says = ["Got it, the gate is half painted. I'll wake you then."]
+  expect(await say('how far is the gate, and wake me for it at nine')).toBe("The gate is half painted. I can't set reminders yet.")
 })
 it('nor does a word that it will be done stand before that it cannot be', async () => {
   says = ["Will do, nine it is. The gate is half painted. I'll wake you then."]
