@@ -61,6 +61,28 @@ def fits(x, y, w, h):
     assert x >= -DISC // 2 and x + w <= DISC // 2 and MIDDLE + y >= 4 and MIDDLE + y + h + 3 <= DISC, (x, y, w, h)
 
 
+def trimmed(w, h, points):
+    """A figure's picture without the empty points at both ends of its rows, a third of them all: a word for each row (from | to << 8 | where it lies << 16, in words), then the rows."""
+    head, rows = bytearray(), bytearray()
+    for y in range(h):
+        row = points[4 * w * y:4 * w * (y + 1)]
+        there = [x for x in range(w) if any(row[4 * x:4 * x + 4])] or [0]
+        first, to = there[0], there[-1] + 1
+        head += (first | to << 8 | (h + len(rows) // 4) << 16).to_bytes(4, 'little')
+        rows += row[4 * first:4 * to]
+    return bytes(head + rows)
+
+
+def whole(w, h, picture):
+    """And back."""
+    out = bytearray(4 * w * h)
+    for y in range(h):
+        word = int.from_bytes(picture[4 * y:4 * y + 4], 'little')
+        first, to, at = word & 255, word >> 8 & 255, word >> 16
+        out[4 * (w * y + first):4 * (w * y + to)] = picture[4 * at:4 * (at + to - first)]
+    return bytes(out)
+
+
 STRUCT = f'''enum {{ LIVE_TILE_W = {DISC}, LIVE_TILE_H = {DISC}, LIVE_SHADE_W = {SHADE_W}, LIVE_SHADE_H = {SHADE_H}, LIVE_SHADE_LEFT = {SHADE_LEFT} }};
 typedef uint16_t live_tile_t[LIVE_TILE_W * LIVE_TILE_H];   // a round key and the dark ring around it. Its corners are not drawn
 typedef struct {{

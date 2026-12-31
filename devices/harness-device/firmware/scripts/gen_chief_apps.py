@@ -62,7 +62,7 @@ def render():
     c += ['', 'static const struct { const char *id; ht_cell_frame_t icon; } apps[] = {']
     for app in art:
         name = app.replace('-', '_')
-        c.append(f'    {{"{app}", {{{SIZE}, {SIZE}, 1, {name}_palette, {name}_cells, {name}_row_at, NULL, NULL}}}},')
+        c.append(f'    {{"{app}", {{{SIZE}, {SIZE}, 1, {name}_palette, {name}_cells, {name}_row_at}}}},')
     c += ['};', '', 'const ht_cell_frame_t *chief_app_icon(const char *id)', '{',
           '    enum { COUNT = sizeof apps / sizeof apps[0] };', '    size_t i = 0;',
           '    while (i < COUNT - 1 && strcmp(apps[i].id, id)) i++;', '    return &apps[i].icon;   // the last is the terminal\'s, for one that has none', '}', '']

@@ -14,8 +14,10 @@ python3 "$pro/scripts/gen_fonts.py" --font "$pro/fonts/LiberationSans-Regular.tt
 p="$pro/main"
 flags=(-std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}" -fno-sanitize-recover=all
        -include "$chief/chief_build.h" -I"$chief" -I"$p/display" -I"$p")
-for src in "$p"/pod/{pod_model,pod_nav,decisions,pod_apps,pod_time,pod_shared,needs,pod_draw,pod_pet,pod_key,pod_inflate,pets,pets_ask,pets_codex,engine_logos}.c \
-           "$p"/pod/home/{ph_chief,ph_decisions,ph_overview,ph_light,ph_ink}.c "$p"/display/{terminal,pro_canvas}.c "$p/app/pod_glue.c" "$out/pro_fonts.c" "$chief"/*.c "$chief"/pod/*.c "$@"; do
+for src in "$p"/pod/{pod_model,pod_nav,decisions,pod_apps,pod_time,pod_shared,needs,pod_draw,pod_pet,pod_key,pod_inflate,engine_logos}.c \
+           "$p"/pod/home/{ph_chief,ph_decisions,ph_overview,ph_ink}.c "$p"/display/{terminal,pro_canvas}.c "$p/app/pod_glue.c" "$out/pro_fonts.c" "$chief"/*.c "$chief"/pod/*.c "$@"; do
     cc "${flags[@]}" -c -o "$out/chief/$(basename "$src" .c).o" "$src"
 done
-cc "${flags[@]}" -o "$out/chief_sim" "$here/chief_sim.c" "$out"/chief/*.o -lm
+# Its pets are today's dial's, built as they are there.
+cc -std=c11 -Wall -Wextra -Werror -O1 -g -I"$here/../main" -c -o "$out/pets.o" "$here/../main/ui/habitat/pets.c"
+cc "${flags[@]}" -o "$out/chief_sim" "$here/chief_sim.c" "$out"/chief/*.o "$out/pets.o" -lm

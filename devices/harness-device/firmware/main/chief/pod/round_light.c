@@ -1,12 +1,12 @@
 // Chief's light on the round dial. What it is, its colours, its movement and its times, is the Pro's own file, taken in whole below. Its last step alone is another one:
 // the light of half a ring lies in the chip's own memory, spoke by spoke, and each point of a strip is looked up there as the strip is drawn. There is no picture in between.
-#include "ui/light/round_light.h"
+#include "pod/round_light.h"
 
 #include <stdatomic.h>
 #include <stdlib.h>
 
 #include "pod/home/ph.h"
-#define PH_LIGHT_OWN "ui/light/round_light_own.h"
+#define PH_LIGHT_OWN "pod/round_light_own.h"
 #include "pod/home/ph_light.c"
 
 #ifdef ESP_PLATFORM
@@ -24,8 +24,8 @@ static void breathe(void) {}
 
 enum { HALF = SPOKES / 2, SPUN = (HALF + 1) * ALONG + 1 };   // half a ring with the spoke that the other half begins with, and a last point that is only read
 static uint32_t *spun;
-static uint16_t *map;                       // LARGE x LARGE, as map_ring() makes it
-static span_t *spans;
+typedef struct { uint16_t map[LARGE * LARGE], key_map[KEY * KEY]; span_t spans[LARGE], key_spans[KEY]; } maps_t;   // as map_ring() makes them
+static maps_t *maps;
 static bool fast;
 static atomic_bool ready;
 
@@ -33,17 +33,16 @@ bool round_light_take(void)
 {
     if (spun) return true;
     strands = take(sizeof *strands * THEMES * SPOKES * ALONG, false);
-    map = take(sizeof *map * LARGE * LARGE, false);
-    spans = take(sizeof *spans * LARGE, false);
+    maps = take(sizeof *maps, false);
     uint32_t *block = take(sizeof *block * SPUN, true);
     fast = block != NULL;
     if (!block) block = take(sizeof *block * SPUN, false);
-    if (!strands || !map || !spans || !block) {
-        free(strands); free(map); free(spans); free(block);
-        strands = NULL; map = NULL; spans = NULL;
+    if (!strands || !maps || !block) {
+        free(strands); free(maps); free(block);
+        strands = NULL; maps = NULL;
         return false;
     }
-    memset(spans, 0, sizeof *spans * LARGE);
+    memset(maps, 0, sizeof *maps);
     spun = block;
     return true;
 }
@@ -54,7 +53,9 @@ void round_light_make(void)
 {
     if (!spun || round_light_ready()) return;
     for (int theme = 0; theme < THEMES; theme++) { bake(theme); breathe(); }
-    map_ring(map, spans, LARGE);
+    map_ring(maps->map, maps->spans, LARGE);
+    breathe();
+    map_ring(maps->key_map, maps->key_spans, KEY);
     atomic_store(&ready, true);
 }
 
@@ -75,7 +76,7 @@ static void paint(ring_t *ring)
 {
     if (!ring->pending || !round_light_ready()) return;
     ring->pending = false;
-    if (ring->painted_side && ring->revision == ring->painted) return;
+    if (ring->side == ring->painted_side && ring->revision == ring->painted) return;
     moves(ring);
     ring->painted = ring->revision;
     ring->painted_side = ring->side;
@@ -141,46 +142,43 @@ static void spin(int half)
 
 // ---- its strips ---------------------------------------------------------------------------------------------
 
-round_light_box_t round_light_box(void) { return (round_light_box_t){(int16_t)(place.x - LARGE / 2), (int16_t)(place.y - LARGE / 2), LARGE, LARGE}; }
-unsigned round_light_picture(void) { return the_ring.painted; }
-
 static inline uint32_t mean(uint32_t a, uint32_t b) { return (a & b) + (((a ^ b) & 0xFEFEFE) >> 1); }
+static int within(int v, int low, int high) { return v < low ? low : v > high ? high : v; }
 
-// Points from..to of the light's row y, whose point 0 is out[0]. A point is one of the light's, or the mean of the two or four that it lies between.
-static void points(uint16_t *out, int y, int from, int to, bool swap)
+// Points from..to of row y, whose point 0 is out[0]: a point is one of the light's, or the mean of the two or four that it lies between. Where the light is not, nothing is
+// drawn. much: of 256. The strips of a picture from the top down cost least.
+static void points(uint16_t *out, int side, int y, int from, int to, unsigned much)
 {
     // To the glass's 5, 6 and 5 bits, with the Pro's fine grain of 4 x 4 in place of the steps that the glow would show.
 #define G(n) ((n) / 2 * 0x10001 + (n) / 4 * 0x100)
     static const uint32_t GRAIN[4][4] = {{G(0), G(8), G(2), G(10)}, {G(12), G(4), G(14), G(6)}, {G(3), G(11), G(1), G(9)}, {G(15), G(7), G(13), G(5)}};
 #undef G
-    const uint16_t *at = map + y * LARGE;
+    const int half = y < side / 2;
+    if (now_on.half != half) spin(half);
+    const uint16_t *at = (side == LARGE ? maps->map : maps->key_map) + y * side;
+    const span_t s = (side == LARGE ? maps->spans : maps->key_spans)[y];
     const uint32_t *grain = GRAIN[y & 3];
-    for (int x = from; x < to; x++) {
+    for (int part = 0; part < 2; part++) for (int x = within(part ? s.on : s.from, from, to), end = within(part ? s.to : s.hole, from, to); x < end; x++) {
         const unsigned a = at[x];
         const uint32_t *p = spun + (a >> 9) * ALONG + (a >> 1 & 127);
         uint32_t v = a & 1 ? mean(p[0], p[1]) : p[0];
         if (a & 256) v = mean(v, a & 1 ? mean(p[ALONG], p[ALONG + 1]) : p[ALONG]);
+        if (much < 256) v = mix(v, GROUND, much);
         v += grain[x & 3];
-        const uint16_t rgb = (uint16_t)((v >> 8 & 0xF800) | (v >> 5 & 0x7E0) | (v >> 3 & 0x1F));
-        out[x] = swap ? (uint16_t)(rgb << 8 | rgb >> 8) : rgb;
+        out[x] = (uint16_t)((v >> 8 & 0xF800) | (v >> 5 & 0x7E0) | (v >> 3 & 0x1F));
     }
 }
 
-static int within(int v, int low, int high) { return v < low ? low : v > high ? high : v; }
-
-void round_light_raster(round_light_box_t clip, uint16_t *out, bool swap)
+static void ring_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
 {
-    const uint16_t night = ht_rgb(NIGHT), dark = swap ? (uint16_t)(night << 8 | night >> 8) : night;
-    const round_light_box_t box = round_light_box();
-    for (int row = 0; row < clip.h; row++, out += clip.w) {
-        for (int x = 0; x < clip.w; x++) out[x] = dark;
-        const int y = clip.y + row - box.y;
-        if (y < 0 || y >= LARGE || !round_light_ready() || !the_ring.painted) continue;
-        const int half = y < LARGE / 2;
-        if (now_on.half != half) spin(half);
-        const int low = within(clip.x - box.x, 0, LARGE), high = within(clip.x + clip.w - box.x, 0, LARGE);
-        const span_t s = spans[y];
-        points(out - (clip.x - box.x), y, within(s.from, low, high), within(s.hole, low, high), swap);
-        points(out - (clip.x - box.x), y, within(s.on, low, high), within(s.to, low, high), swap);
-    }
+    const int from = within(clip.x - r->x, 0, LARGE), to = within(clip.x + clip.w - r->x, 0, LARGE);
+    for (int y = within(clip.y - r->y, 0, LARGE), end = within(clip.y + clip.h - r->y, 0, LARGE); y < end; y++)
+        points(out + (r->y + y - clip.y) * clip.w + r->x - clip.x, LARGE, y, from, to, r->radius ? r->radius + 1u : 256);
+}
+
+void round_light_key_row(uint16_t *out, int y, int from, int to)
+{
+    const uint16_t night = ht_rgb(NIGHT);
+    for (int x = from; x < to; x++) out[x] = night;
+    points(out, KEY, y, from, to, 256);
 }

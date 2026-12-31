@@ -45,9 +45,9 @@ static const uint8_t *cell_row(const uint8_t *cells, const uint16_t *row_at, int
 static const uint8_t *frame_row(const ht_cell_frame_t *f, int sy, uint8_t *buf)
 {
     const uint8_t *row = cell_row(f->cells, f->row_at, f->cols, sy, buf);
-    if (!f->patch) return row;
+    const uint8_t *p = ht_cell_patch(f, sy);
+    if (!p) return row;
     if (row != buf) memcpy(buf, row, (size_t)f->cols);   // a plain grid's own row: patched in buf, never in the grid
-    const uint8_t *p = f->patch + f->patch_at[sy];
     for (int x = 0; x < f->cols;) {
         int skip = *p++, n = *p++;
         x += skip;
@@ -368,7 +368,7 @@ static const bake_t *bake_of(const ht_run_t *r)
     const ht_cell_frame_t *f = r->bitmap.asset;
     for (unsigned i = 0; i < s_nbake; i++) {
         const bake_t *b = &s_bake[i];
-        if (b->f == f && b->cells == f->cells && b->patch == f->patch && b->palette == f->palette && b->z == r->radius && b->s16 == r->text[1] && b->ground == r->fg &&
+        if (b->f == f && b->cells == f->cells && b->patch == ht_cell_patch(f, 0) && b->palette == f->palette && b->z == r->radius && b->s16 == r->text[1] && b->ground == r->fg &&
             b->cols == f->cols && b->rows == f->rows && b->w == r->w && b->h == r->pro_height) return b;
     }
     size_t px = (size_t)r->w * (size_t)r->pro_height;
@@ -383,7 +383,7 @@ static const bake_t *bake_of(const ht_run_t *r)
     for (size_t i = 0; i < px; i++) dst[i] = r->fg;
     cell_raster_core(&plain, (ht_rect_t){0, 0, r->w, r->pro_height}, dst);
     bake_t *b = &s_bake[s_nbake++];
-    *b = (bake_t){f, f->cells, f->patch, f->palette, r->fg, (uint16_t)r->w, (uint16_t)r->pro_height, f->cols, f->rows, r->radius, r->text[1], s_arena_used};
+    *b = (bake_t){f, f->cells, ht_cell_patch(f, 0), f->palette, r->fg, (uint16_t)r->w, (uint16_t)r->pro_height, f->cols, f->rows, r->radius, r->text[1], s_arena_used};
     s_arena_used += (uint32_t)px;
     s_bakes_made++;
     return b;
