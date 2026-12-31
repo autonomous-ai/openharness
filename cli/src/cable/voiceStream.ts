@@ -114,6 +114,8 @@ export class VoiceStream implements VoiceRecording {
   private doubted: string[] = []
   private tentativeDoubted: string[] = []
   private readonly terms: readonly string[]
+  /** Whether the backend takes them: none has said so before it is ready. */
+  private takesTerms: boolean | undefined
   private readonly more?: () => void
   private batch?: VoiceSegments
   /** The spent day's words, said at the end. */
@@ -382,6 +384,7 @@ export class VoiceStream implements VoiceRecording {
   /** [takesTerms]: a backend from before them ends the stream on a frame it does not know. */
   private ready(takesTerms: boolean): void {
     this.phase = 'live'
+    this.takesTerms = takesTerms
     this.clearOpening()
     this.liveAt = this.now()
     // How long its sound waited for it: one that was open before had none yet.
@@ -552,7 +555,8 @@ export class VoiceStream implements VoiceRecording {
     this.reported = true
     const ms = (value: number | undefined) => value === undefined ? '-' : String(Math.round(value))
     const lags = [...this.lags].sort((a, b) => a - b)
-    this.log(`cable: voice stream ${this.terms.length ? `terms=${this.terms.length} ` : ''}open=${ms(this.openMs)} trip=${ms(this.tripMs)} first=${ms(this.firstMs)} ` +
+    const taken = this.takesTerms === undefined ? '-' : this.takesTerms ? 'yes' : 'no'
+    this.log(`cable: voice stream ${this.terms.length ? `terms=${this.terms.length} taken=${taken} ` : ''}open=${ms(this.openMs)} trip=${ms(this.tripMs)} first=${ms(this.firstMs)} ` +
       `lag=${ms(lags[Math.floor(lags.length / 2)])} partials=${this.partials} ` +
       `final=${ms(this.finalMs)} end=${this.end ?? 'error'} kind=${this.kind}`)
   }
