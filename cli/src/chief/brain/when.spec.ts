@@ -39,6 +39,9 @@ describe('a time in their words', () => {
     // Twelve at night is midnight, and "nine in the morning" is no nine in the evening, once that is over.
     expect(['tonight at 12', 'tonight at half past twelve', '12 giờ đêm', '1 giờ sáng', 'at 12:30 am', '9 giờ sáng'].map((words) => new Date(timeIn(words, night)!).toString())).toEqual([day(1, 0), day(1, 0, 30), day(1, 0), day(1, 1), day(1, 0, 30), day(1, 9)].map((time) => new Date(time).toString()))
     expect(timeIn('today at nine', night)).toBeUndefined()
+    expect(['tomorrow night at one', 'tối mai lúc 1 giờ', 'at 4 this evening', '4 giờ tối'].map((words) => new Date(timeIn(words, NOW)!).toString())).toEqual([day(2, 1), day(2, 1), day(0, 16), day(0, 16)].map((time) => new Date(time).toString()))
+    // What is counted, and how long an agent may take, is no time to come back.
+    expect(['it is about 24 files', 'at 24 percent', 'do it within an hour', 'finish it within two days'].map((words) => timeIn(words, NOW))).toEqual([undefined, undefined, undefined, undefined])
     expect(['tomorrow night at 12', '11 giờ trưa mai', 'tonight at 12'].map((words) => timeIn(words, NOW))).toEqual([day(2, 0), day(1, 11), day(1, 0)])
     expect(timeIn('at nine', night)).toBe(day(1, 9))
   })
