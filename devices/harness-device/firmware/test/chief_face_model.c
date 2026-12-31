@@ -3,7 +3,6 @@
 
 #include "app/pro_app.h"
 #include "app/pro_voice.h"
-#include "pod/pod_draw.h"
 #include "pro_app_api.h"
 
 extern bool chief_host_mic;
@@ -19,13 +18,23 @@ bool model_there(void) { return pro_app_test_pod()->model.chief.ready; }
 bool model_tapped(void) { return pro_app_test_pod()->model.chief.ended_at == pro_app_test_pod()->model.clock_ms && pro_app_test_pod()->model.clock_ms; }
 void model_talk(bool on) { pro_app_test_pod()->model.chief.talk = on; }   // so it is told of one
 void model_mic(void) { chief_host_mic = true; (void)pro_voice_init(); }
-void model_agent(void)
+// Two apps on the computer with an agent each, a01 and b01, and which is in front.
+void model_front(const char *app)
 {
-    pro_app_apps(&(cable_app_t){.id = "vscode", .name = "VS Code", .count = 1}, 1, "vscode");
-    pro_app_agents(&(pro_agent_row_t){.id = "a01", .name = "site", .engine = "claude", .host = "vscode"}, 1, false, true);
+    const cable_app_t apps[] = {{.id = "vscode", .name = "VS Code", .count = 1}, {.id = "codex", .name = "ChatGPT", .count = 1}};
+    const pro_agent_row_t agents[] = {{.id = "a01", .name = "site", .engine = "claude", .host = "vscode"}, {.id = "b01", .name = "shop", .engine = "codex", .host = "codex"}};
+    pro_app_apps(apps, 2, app);
+    pro_app_agents(agents, 2, false, true);
 }
-// Where chief_live_keys.c will have the agent's key: until it draws them, what a finger hits of one is laid here, for the next touch.
-void model_key(int x, int y) { pod_hit_add_id(&pro_app_test_pod()->frame, x - 40, y - 40, 80, 80, POD_A_FOLLOW, 0, "a01"); }
+const char *model_app(void) { return pro_app_test_pod()->nav.app; }
+bool model_live(void) { return pro_app_test_pod()->nav.screen == POD_LIVE; }
+bool model_key(const char *id, int *x, int *y)   // where the agent's key is on the glass
+{
+    const pod_out_frame_t *f = &pro_app_test_pod()->frame;
+    for (int i = 0; i < f->hit_count; i++)
+        if (f->hits[i].action == POD_A_FOLLOW && !strcmp(f->hits[i].id, id)) { *x = f->hits[i].x + f->hits[i].w / 2; *y = f->hits[i].y + f->hits[i].h / 2; return true; }
+    return false;
+}
 // What the computer was sent of the microphone since the last time, once the recorder's tasks have done what they were told: a letter each, of a
 // voice.begin, a voice.end and a voice.abort.
 const char *model_sent(void)
