@@ -118,7 +118,11 @@ export function createChiefSharing(deps: ChiefSharingDeps): ChiefSharing {
     proCame: () => run((share) => { share.proCame(); words?.proCame() }),
     proWent: () => there((share) => { share.proWent(); words?.proWent() }),
     wordsWritten: () => there(() => words?.wrote('words')),
-    chiefCame: () => run((share) => share.chiefCame()),
+    chiefCame: () => run((share) => {
+      share.chiefCame()
+      // A peer may have answered after Listen read others.json but before its stream opened.
+      for (const { id } of words?.machines() ?? []) deps.tell({ words: id })
+    }),
     chiefWent: () => there((share) => share.chiefWent()),
     wrote: (to) => run((share) => share.wrote(to)),
     volumeOf: (pro) => share?.volumeOf(pro),

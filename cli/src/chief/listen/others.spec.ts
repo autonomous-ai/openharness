@@ -73,6 +73,38 @@ it('recounts a correction, tells which number was taken back and drops a deleted
   others.close()
 })
 
+it('does not replay words already on disk when the first rows arrive just after the stream opens', () => {
+  kept.take(peer.id, 'docs', [{ ...person, n: 5 }, { ...answer, n: 9 }])
+  save([{ ...peer, rows: [] }])
+  const others = open(), seen = vi.fn()
+  others.follow(seen)
+  kept.take(peer.id, 'docs', [{ ...person, n: 12 }])
+  save([peer])
+  others.line({ words: peer.id })
+  expect(seen.mock.calls.flatMap(([change]) => change.messages)).toEqual([{ ...person, n: 12 }])
+  others.close()
+})
+
+it('does not announce a turn again when the remote reader stops and restores its rows', () => {
+  kept.take(peer.id, 'docs', [{ ...person, n: 5 }, { ...answer, n: 9 }])
+  save([peer])
+  const others = open(), seen = vi.fn()
+  others.follow(seen)
+  const refresh = (rows: OtherComputer['rows']) => {
+    save([{ ...peer, rows }])
+    others.line({ words: peer.id })
+  }
+  refresh([])
+  refresh(peer.rows)
+  expect(seen.mock.calls.flatMap(([change]) => change.messages)).toEqual([])
+  expect(others.agents()[0]?.last).toBe(9)
+  refresh([])
+  kept.take(peer.id, 'docs', [{ ...person, n: 10 }, { ...answer, n: 12 }])
+  refresh(peer.rows)
+  expect(seen.mock.calls.flatMap(([change]) => change.messages.map((message: { n: number }) => message.n))).toEqual([10, 12])
+  others.close()
+})
+
 it('tells of a changed roster without inventing an agent message', () => {
   const moved = vi.fn(), others = open(vi.fn(), moved)
   keepOthers(folder, [{ ...peer, rows: [{ ...peer.rows[0]!, background: { count: 3 } }] }], 'Desk')

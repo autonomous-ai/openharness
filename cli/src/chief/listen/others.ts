@@ -2,6 +2,7 @@
  *  The stream says which files to look at. A duplicate line or a restart repeats no words. */
 import { errorKind } from '../../lib/log.js'
 import { openOthersFile, type OtherComputer } from '../shared/othersFile.js'
+import { FILES_MOST } from '../shared/words.js'
 import type { ChiefAgent, ChiefChange, ChiefLine, Log, Reader } from '../types.js'
 import type { AccountThere } from './accounts.js'
 import { Agents } from './agents.js'
@@ -26,6 +27,8 @@ export function openOthers({ folder, log, tookBack, moved }: {
 }): Others {
   const file = openOthersFile({ folder, log }), kept = new Kept(folder)
   const followers = new Set<(change: ChiefChange) => void>(), byMachine = new Map<string, Agents>()
+  // A peer can briefly have no rows during a restart. Its files still hold the last words we delivered.
+  const missing = new Map<string, Map<string, number>>()
   let peers: OtherComputer[] = [], name: string | undefined, closed = false
   const changed = (change: ChiefChange): void => { for (const tell of followers) tell(change) }
 
@@ -37,6 +40,7 @@ export function openOthers({ folder, log, tookBack, moved }: {
     const present = new Set(peers.filter((peer) => !peer.isOld).map(({ id }) => id))
     for (const [id, agents] of byMachine) if (!present.has(id)) {
       byMachine.delete(id)
+      missing.delete(id)
       for (const agent of agents.list()) agents.gone(agent.id)
     }
     for (const peer of peers) {
@@ -46,15 +50,28 @@ export function openOthers({ folder, log, tookBack, moved }: {
       if (!agents) byMachine.set(id, agents = new Agents({ id, name: peer.name }, { kept, changed, tookBack }))
       agents.rename(peer.name)
       const ids = new Set(rows.map((row) => row.id))
-      for (const agent of agents.list()) if (!ids.has(agent.id)) agents.gone(agent.id)
+      let gone = missing.get(id)
+      for (const agent of agents.list()) if (!ids.has(agent.id)) {
+        if (!gone) missing.set(id, gone = new Map())
+        gone.set(agent.id, agent.last)
+        if (gone.size > FILES_MOST) gone.delete(gone.keys().next().value!)
+        agents.gone(agent.id)
+      }
       // A row may arrive after the words. Only the changed computer needs its files checked.
-      const tops = news?.words === id ? kept.newest(id, (_, error) => log(`[chief] listen: a peer's words could not be read · ${errorKind(error)}`)) : undefined
+      const tops = !news || news.words === id ? kept.newest(id, (_, error) => log(`[chief] listen: a peer's words could not be read · ${errorKind(error)}`)) : undefined
+      // On opening, a peer's rows can still be on their way. Its committed history is already known.
+      if (!news && tops?.size) {
+        gone = new Map([...tops].slice(-FILES_MOST).map(([agent, { n }]) => [agent, n]))
+        missing.set(id, gone)
+      }
       for (const row of rows) {
         const agent = agents.get(row.id), last = tops?.get(row.id)?.n
-        if (last !== undefined && last > (agent?.last ?? 0)) {
-          const messages = kept.read(id, row.id, { after: agent?.last ?? 0, limit: 16_384 })
+        const after = agent?.last ?? gone?.get(row.id) ?? 0
+        if (last !== undefined && last > after) {
+          const messages = kept.read(id, row.id, { after, limit: 16_384 })
           agents.words(row.id, messages, news?.tookBack)
         }
+        gone?.delete(row.id)
         agents.row(row)
       }
     }
