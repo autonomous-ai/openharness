@@ -160,6 +160,8 @@ export interface Turn {
   done: Map<string, Promise<Delivered>>
   /** How many of those are still on their way. */
   underway?: number
+  /** When the newest of them was called, or judged and sent. */
+  wentAt?: number
   /** The same recording was answered already, when it was made out otherwise. What that sent has gone, and these words put it right. [rest]: what they
    *  have behind the first, where they begin with that. */
   corrects?: { first: Turn; rest?: string; /** That takes it back. */ isOff?: true }
@@ -714,7 +716,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     let isJudged = (): void => {}
     const one = new Promise<void>((done) => { isJudged = done }), all = turn && (turn.judged ??= new Map())
     all?.set(one, its)
-    try { return await run(() => { all?.delete(one); isJudged() }) } finally { all?.delete(one); isJudged() }
+    try { return await run(() => { all?.delete(one); if (turn) turn.wentAt = Date.now(); isJudged() }) } finally { all?.delete(one); isJudged() }
   }
   /** It was still being judged as they heard that it had not gone: it went behind that, and once more as they said it again (2026-12-31). */
   const TOO_LATE = 'Their time was up, and they heard that this was not sent. Nothing was sent.'
@@ -723,6 +725,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     if (before) return before
     if (turn.over?.signal.aborted) return Promise.resolve(no(TOO_LATE))
     turn.underway = (turn.underway ?? 0) + 1
+    turn.wentAt = Date.now()
     const running = run().finally(() => { turn.underway!-- })
     turn.done.set(key, running)
     return running

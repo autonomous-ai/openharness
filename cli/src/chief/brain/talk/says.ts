@@ -126,8 +126,10 @@ const A_SECOND = 15
 /** Nobody says these aloud. */
 const A_PATH = /\S*(?:https?:|[\\/]\w|\w_\w)\S*/gu
 
-/** Of the time a clip stays open with nothing to say: so long the microphone is theirs behind it. A sentence of 2.5 s that they begin at once is known by its pause then. */
-const MAY_BEGIN = 3 / 4
+/** Of the time a clip stays open with nothing to say: so long the microphone is theirs behind it, whatever is there to be told. Who has begun by then is heard by the Pro, which takes no clip. */
+const MAY_BEGIN = 1 / 4
+/** What comes of an order that has gone for less than this is told in the same clip: it had come 0.9 s after the microphone opened. */
+const YOUNG_MS = 4_000
 
 export function openSays(talk: Talking): Says {
   /** What Chief had said before the clip of this step. */
@@ -294,19 +296,22 @@ export function openSays(talk: Talking): Says {
   }
   /** The microphone is shut as long as a clip is open. Orders may take half a minute, one behind the other: they had sat before a light that did nothing, and what was
    *  through by then was not told either (2026-12-31). */
-  const staysOpen = (turn: Answering, letters = turn.clip!.text.length): void => {
+  const staysOpen = (turn: Answering, letters = turn.clip!.text.length, more?: number): void => {
     const clip = turn.clip!, { text } = clip
     turn.release.push(clearing(setTimeout(() => {
       if (turn.clip !== clip || clip.text !== text || turn.hush !== undefined || turn.spoken || turn.signal.aborted) return
       // No order goes yet, and one may a moment later.
       if (!(turn.underway || turn.judged?.size || turn.sent.length)) return staysOpen(turn, 0)
+      // Once: one behind the other they might go on for half a minute.
+      const young = turn.underway && more === undefined ? YOUNG_MS - (Date.now() - (turn.wentAt ?? 0)) : 0
+      if (young > 0) return staysOpen(turn, 0, young)
       // What did not get there is asked about with all the rest.
       const told = turn.sent.slice(turn.told), isThrough = told.length > 0 && told.every((one) => one.ok && !one.asks)
       if (!begin(turn, isThrough ? outcome(turn) : '', {}, true)) return
       if (isThrough) turn.told = turn.sent.length
       void opens(turn)
       turn.code.push('the rest is not there yet: this clip is over, and what comes of the rest is said by itself')
-    }, talk.limits.still + letters / A_SECOND * 1_000)))
+    }, more ?? talk.limits.still + letters / A_SECOND * 1_000)))
   }
   /** Its clip has its last piece, or is over, and the turn goes on. */
   const isClosed = ({ clip }: Answering): boolean => clip !== undefined && (clip.isWhole || clip.isOver)
