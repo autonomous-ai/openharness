@@ -128,6 +128,8 @@ export const SESSION_GONE = 'E2EE_SESSION_GONE'
 export const NOT_LINKED = 'NOT_LINKED'
 /** What a request fails with when the lane's socket is not open, nor opened within its time. */
 export const NOT_CONNECTED = 'NOT_CONNECTED'
+/** A failure that says itself in words, with the code that a log line may name (lib/log.ts errorKind). */
+const coded = (message: string, code: 'REQUEST_TIMEOUT' | 'HELLO_TIMEOUT' | 'LANE_CLOSED'): Error => Object.assign(new Error(message), { code })
 
 /** A turn, stop or answer that did not reach its machine, for the dial to say so (deviceFleet.ts). */
 export interface Undelivered { machineId: string; type: string; agentId?: string; requestId?: string }
@@ -403,9 +405,9 @@ export class DeviceLink {
       // Unanswered (or answered only with welcomes that do not verify — see onWelcome): the session that
       // never came up is let go here and at the gateway, with whatever was held for it.
       const timer = setTimeout(() => {
-        if (this.sessions.get(machineId) === session) { this.failCrypto(machineId, new Error('the machine did not answer the E2EE hello')); return }
+        if (this.sessions.get(machineId) === session) { this.failCrypto(machineId, coded('the machine did not answer the E2EE hello', 'HELLO_TIMEOUT')); return }
         this.cryptoWaiters.delete(machineId)
-        reject(new Error('the machine did not answer the E2EE hello'))
+        reject(coded('the machine did not answer the E2EE hello', 'HELLO_TIMEOUT'))
       }, this.opts.handshakeTimeoutMs ?? RPC_TIMEOUT_MS)
       this.cryptoWaiters.set(machineId, { resolve, reject, timer })
       // The gateway starts the session and words the hello. It goes in clear AND tagged: the backend routes
@@ -701,7 +703,7 @@ export class DeviceLink {
       const timedOut = (afterMs: number): void => {
         this.pending.delete(requestId)
         this.opts.log(`device: ${type} timed out after ${afterMs} ms`)
-        reject(new Error(`${type} timed out`))
+        reject(coded(`${type} timed out`, 'REQUEST_TIMEOUT'))
       }
       const quiet = (): void => {
         const since = this.heardAt.get(target)
@@ -1057,15 +1059,15 @@ export class DeviceLink {
     // The machines this lane was told about go with it (a revoked dial, a sign-out).
     this.linkedCache.clear()
     if (this.reconnectTimer) { clearTimeout(this.reconnectTimer); this.reconnectTimer = null }
-    for (const [, p] of this.pending) { clearTimeout(p.timer); p.reject(new Error(why)) }
+    for (const [, p] of this.pending) { clearTimeout(p.timer); p.reject(coded(why, 'LANE_CLOSED')) }
     this.pending.clear()
-    this.settleSelect(new Error(why))
+    this.settleSelect(coded(why, 'LANE_CLOSED'))
     // EVERY session, not just the attached machine's. The socket is what carried all of them; a session
     // left in the map after it dies would encrypt the first frame of the next connection with a key the
     // far end has already forgotten, and that frame is dropped in silence at the other end.
     const gone = [...this.sessions.keys()]
     for (const machineId of [...this.cryptoWaiters.keys(), ...this.sessions.keys()]) {
-      this.failCrypto(machineId, new Error(why))
+      this.failCrypto(machineId, coded(why, 'LANE_CLOSED'))
     }
     this.heardAt.clear()
     this.drop(null, why)

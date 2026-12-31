@@ -68,7 +68,7 @@ import { openByCode } from './talk/byCode.js'
 import { openByModel } from './talk/byModel.js'
 import { openStanding } from './talk/standing.js'
 import { openEarly } from './talk/early.js'
-import { FIRST, HELLO, openSelf, REST } from './talk/self.js'
+import { FIRST, HELLO, isWaited, openSelf, REST, SETUP } from './talk/self.js'
 import { openTooks } from './talk/tooks.js'
 import { openStretches } from './talk/stretches.js'
 import { openLost } from './talk/lost.js'
@@ -460,8 +460,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     if (turn.spoken) return
     if (turn.hush !== undefined) return await talk.finish(turn, '')
     const isActing = turn.acting || turn.maybe, isMissing = error.kind === 'missing'
-    const own = turn.sent.length || turn.words || isActing || isMissing ? undefined : await talk.known(turn)
-    talk.trace({ kind: 'fault', title: { timeout: 'The model did not answer in time', model: 'The model answered with an error', refused: 'The model server refused us', crashed: 'Claude Code ended in the middle, twice', missing: 'Claude Code is not on this computer' }[error.kind], from: [turn.step], code: turn.sent.length ? ['what was sent is told, and nothing else'] : [] })
+    const own = turn.sent.length || turn.words || isActing ? undefined : await talk.known(turn)
+    talk.trace({ kind: 'fault', title: { timeout: 'The model did not answer in time', model: 'The model answered with an error', refused: 'The model server refused us', crashed: 'The session ended in the middle, twice', missing: 'Chief is still getting ready' }[error.kind], from: [turn.step], code: turn.sent.length ? ['what was sent is told, and nothing else'] : [] })
     // One text may be refused, where all else is answered: that has failed as any other. A refusal of their own model says nothing of ours.
     // Where its day is used up Claude Code ends with an error of the model's: another look, or an own answer by code, would only say less.
     if (error.kind === 'model' && talk.isTheirs !== true && await talk.checkOut()) return await talk.toldOut(turn)
@@ -482,7 +482,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     // It looked all that time and found nothing: that is the answer. An order that was not carried out is told as that.
     // That it is their own model is said once; after it, as any model that does not answer.
     const isTheirsDown = talk.isTheirs === true && !talk.toldTheirs
-    const said = turn.sent.length || turn.words ? '' : own ?? (isActing && !isMissing ? talk.notSent(turn, talk.isCutOff()) : (isMissing ? SAID.missing : talk.isCutOff() && !isTheirsDown ? SAID.offline : error.kind === 'timeout' && talk.hasLooked(turn) ? SAID.which : isTheirsDown ? SAID.theirsDown : SAID.down)[talk.tongue])
+    if (isMissing && !turn.sent.length && !turn.words && !own) return await talk.preparing(turn, error.setup, !!isActing || isOrder(turn.heard))
+    const said = turn.sent.length || turn.words ? '' : own ?? (isActing ? talk.notSent(turn, talk.isCutOff()) : (talk.isCutOff() && !isTheirsDown ? SAID.offline : error.kind === 'timeout' && talk.hasLooked(turn) ? SAID.which : isTheirsDown ? SAID.theirsDown : SAID.down)[talk.tongue])
     if (said === SAID.theirsDown[talk.tongue]) talk.toldTheirs = true
     // What was sent is told, whatever became of the rest. Where the answer had begun, it ends there.
     await talk.finish(turn, said)
@@ -1447,7 +1448,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       talk.late.check()
       return [...talk.late.questions(), ...talk.lostRows(), ...[talk.own()].flatMap((one) => one ? [{ id: one.id, topic: '', agent: '' }] : []), ...news().map(({ id, agent }) => ({ id, topic: nameOf(agent), agent: nameOf(agent) })), ...talk.waits().filter(({ id }) => !talk.isGoingAgain(id)), ...(talk.waits().length ? [] : talk.ideaRows())]
     },
-    now: talk.now, isIdea: isAnIdea, isStill, isWith, toldOf: talk.toldOf, isNews: (id) => isLate(id) || isAnIdea(id) || isLeave(id) || id === talk.own()?.id || talk.reports.rows().some((one) => one.id === id), isLeave, isFirst: (id) => [FIRST, HELLO, REST].includes(id) || (isLate(id) && talk.late.breach(id)), isBack: (id) => talk.decisions.get(id)?.brought === 'them', isUrgent: (id) => { if (isLate(id) || id === talk.own()?.id) return true; const d = talk.decisions.get(id); return talk.lost.has(id) || (d !== undefined && talk.isUrgent(d)) },
+    now: talk.now, isIdea: isAnIdea, isStill, isWith, toldOf: talk.toldOf, isNews: (id) => isLate(id) || isAnIdea(id) || isLeave(id) || id === talk.own()?.id || talk.reports.rows().some((one) => one.id === id), isLeave, isFirst: (id) => [FIRST, HELLO, REST, SETUP].includes(id) || isWaited(id) || (isLate(id) && talk.late.breach(id)), isBack: (id) => talk.decisions.get(id)?.brought === 'them', isUrgent: (id) => { if (isLate(id) || id === talk.own()?.id) return true; const d = talk.decisions.get(id); return talk.lost.has(id) || (d !== undefined && talk.isUrgent(d)) },
     around: () => ({ pro: talk.pro?.pro === true, quiet: talk.isQuiet(), locked: talk.isLocked, there: isNear(talk.reader.presence(), talk.now()), ...hereNow(), isTalking: talk.talking !== undefined || talk.speaking !== undefined || talk.current !== undefined, onLive: talk.onLive(),
       // They heard the introduction and are waiting for the count.
       endedAt: talk.isFaded && talk.owesRest() ? 0 : talk.endedAt, notYet: talk.notYet() }),
@@ -1847,6 +1848,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     fresh: tellAnew,
     async close() {
       talk.closed = true
+      talk.letBe()
       pause.over()
       cut()
       letGo()

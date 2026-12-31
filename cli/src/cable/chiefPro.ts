@@ -242,6 +242,7 @@ export class ChiefDesk {
     this.pros.add(pro)
     this.run()
     this.changed()
+    if (!pro.isAwake || this.outSince !== undefined) this.tell({ localPro: true })
     this.deps.connected()
     return pro
   }
@@ -410,6 +411,8 @@ export class ChiefDesk {
 
   /** Chief's process is there, for the first time or again: the light may be touched. */
   came(): void {
+    // The stream brings the awake state itself. A sleeping Pro may have arrived before the stream was open.
+    if (this.hasPro && (this.outSince !== undefined || ![...this.pros].some((pro) => pro.isAwake))) this.tell({ localPro: true })
     for (const { note, endedAt } of [...this.deps.notes.take(), ...this.notes.splice(0)]) this.noted(note, endedAt)
     if (this.outSince !== undefined) this.tell({ out: this.outSince })
     else for (const pro of this.pros) { pro.awaits(); void pro.ready() }

@@ -18,6 +18,7 @@ import { dirname, join, resolve } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
 import { resolveBinaryOnPath } from '../src/lib/binaryOnPath.js'
 import { ChiefPro } from './harness/chiefPro.js'
+import { giveProgram } from './harness/chiefProgram.js'
 import { KEY } from './harness/chiefRelay.js'
 import { LocalClient } from './harness/client.js'
 import { CLI_ROOT, until, type IsolatedDaemon } from './harness/daemon.js'
@@ -105,6 +106,7 @@ describe.skipIf(process.platform !== 'darwin')('a tester installs Chief, and goe
     writeFileSync(join(daemon.binDir, 'sleep'), '#!/bin/sh\n[ "$1" = 75 ] && exec /bin/sleep 3\nexec /bin/sleep "$@"\n', { mode: 0o755 })
     mkdirSync(join(home, '.config', 'harness'), { recursive: true, mode: 0o700 })
     writeFileSync(join(home, '.config', 'harness', 'pro-relay.key'), JSON.stringify({ key: KEY, url: 'https://127.0.0.1:9' }), { mode: 0o600 })
+    await giveProgram(daemon, MACHINE.machineId)
     mkdirSync(cliDir())
     for (const file of ['cli.js', 'notify.mjs']) copyFileSync(join(release(), file), join(cliDir(), file))
     writeFileSync(join(cliDir(), 'package.json'), '{"type":"module"}\n')

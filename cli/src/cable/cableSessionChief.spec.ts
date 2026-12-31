@@ -1864,7 +1864,8 @@ describe('a clip through the session', () => {
     // Taken, and then never heard, it counted as said.
     expect(desk.say({ id: 42, text: 'The beta is ready.' })).toBe(false)
     await settle()
-    expect([lines, port.sound, port.of('chief.say')]).toEqual([[], [], []])
+    // Chief knows that one is plugged in, and fetches its own program meanwhile: that is not over the cable.
+    expect([lines, port.sound, port.of('chief.say')]).toEqual([[{ localPro: true }], [], []])
   })
 })
 
