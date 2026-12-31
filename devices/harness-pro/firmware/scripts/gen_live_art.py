@@ -3,8 +3,8 @@
 
     python3 scripts/gen_live_art.py [--round] [--check]
 
-The keys and their plate are assets/live/*.png, path-traced on 2026-12-30: 5, 6 and 5 bits a colour with the
-grain that pod_key.c puts on what it mixes, so they must stay as they are. The figures are cut from the firmware's own
+The keys and their plate are assets/live/*.png, ivory keycaps, and green light round their foot for news, traced on 2026-12-31: 5, 6 and
+5 bits a colour with the grain that pod_key.c puts on what it mixes, so they must stay as they are. The figures are cut from the firmware's own
 pets by scripts/live_figures.c: a change of a pet changes them too. An engine without a pet has its logo
 (.github/assets/engines), all of them on one and the same rounded square. All of it is one DEFLATE stream (pod_inflate).
 --round makes the round dial's (harness-device, main/chief/pod/live_art.{c,h}): the same figures, smaller, and the keys of round_keys.py.
@@ -19,7 +19,7 @@ import tempfile
 import zlib
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 import round_keys
 
@@ -27,8 +27,10 @@ root = Path(__file__).resolve().parents[1]
 ROUND_DIAL = '--round' in sys.argv
 OUT = root.parents[1] / 'harness-device/firmware/main/chief/pod/live_art' if ROUND_DIAL else root / 'main/pod/live_art'
 SIZE = 116 / 144 if ROUND_DIAL else 1   # of a figure, beside the Pro's
-TILES = ('black-half', 'black-down', 'green-lit-half', 'green-lit-down', 'green', 'green-lit')
-RIM = 5                       # a key's picture is laid without its outermost points: the plate goes on there
+TILES = ('half', 'down', 'ring-down', 'green-half', 'green-down', 'green-low', 'green')
+OUTLINE = ((0, 50), (3, 42), (6, 38), (12, 32), (18, 26), (24, 24), (30, 21), (36, 18), (42, 16), (48, 13), (54, 11), (60, 9), (80, 8), (120, 7), (195, 7), (198, 9), (201, 11), (204, 14), (207, 19), (210, 26))   # from the side of its place to a key, by its rows
+SHADOW = (5, 3, .5)           # of a figure on its cap: how far down, how soft, and how much of the light it takes
+SHINES = .9                   # of a figure's light, in live_figures.c, which is for glass: a cap has none before it
 GRAIN = (0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5)   # pod_key.c's
 NIGHT = (.02, .03, .05)       # what the ring's own picture has where no light is
 
@@ -42,9 +44,8 @@ def srgb(v):
     return 12.92 * v if v <= .0031308 else 1.055 * v ** (1 / 2.4) - .055
 
 
-def picture(name, rim=0):
+def picture(name):
     im = Image.open(root / f'assets/live/{name}.png').convert('RGB')
-    im = im.crop((rim, rim, im.width - rim, im.height - rim))
     px = im.tobytes()
     out = bytearray()
     for i in range(0, len(px), 3):
@@ -145,18 +146,41 @@ def marks():
     return out
 
 
+def stands(x, y, w, h, points):
+    """A figure on a cap: all of its light, and its shadow, which is black and lets some of the cap through."""
+    down, soft, much = SHADOW
+    side, up, low = 2 * soft, max(2 * soft - down, 0), 2 * soft + down
+    W, H = w + 2 * side, h + up + low
+    cover = bytearray(W * H)
+    for j in range(h):
+        for i in range(w):
+            cover[(j + up) * W + i + side] = points[4 * (j * w + i) + 3] & 254
+    shade = Image.new('L', (W, H))
+    shade.paste(Image.frombytes('L', (W, H), bytes(cover)), (0, down))
+    shade = shade.filter(ImageFilter.GaussianBlur(soft)).tobytes()
+    out = bytearray()
+    for j in range(H):
+        for i in range(W):
+            at, k = 4 * ((j - up) * w + i - side), cover[j * W + i] / 254
+            colour = points[at:at + 3] if up <= j < up + h and side <= i < side + w else (0, 0, 0)
+            out += bytes(min(round(255 * srgb(lin(c / 255) / SHINES)), 255) for c in colour)
+            shadow = max(shade[j * W + i] / 254 - .06, 0) / .94   # its last breath is not seen, and costs as much as all of it
+            out.append(round(127 * (k + (1 - k) * much * shadow)) * 2)
+    return x - side, y - up, W, H, bytes(out)
+
+
 def table(kind, name, values, wide=16):
     rows = [','.join(map(str, values[i:i + wide])) for i in range(0, len(values), wide)]
     return f'const {kind} {name} = {{\n' + ',\n'.join(rows) + '};\n'
 
 
-STRUCT = f'''enum {{ LIVE_TILE_W = 222, LIVE_TILE_H = 200 }};
-typedef uint16_t live_tile_t[LIVE_TILE_W * LIVE_TILE_H];   // a key without its outermost {RIM} points
-typedef struct {{
-    uint16_t plate[720 * 720];      // with nine black keys, at rest
-    live_tile_t half, down;         // black
+STRUCT = '''enum { LIVE_TILE_W = 232, LIVE_TILE_H = 210 };
+typedef uint16_t live_tile_t[LIVE_TILE_W * LIVE_TILE_H];   // a key and the plate around it: its whole place
+typedef struct {
+    uint16_t plate[720 * 720];      // with nine ivory keys, at rest
+    live_tile_t half, down, ring;   // ivory. ring: down, and light around its foot
     live_tile_t lit_half, lit_down; // green, its lamp full
-    live_tile_t out, lit;           // green, at rest: its lamp out, and full
+    live_tile_t out, lit;           // green, at rest: its lamp low, and full
 '''
 
 
@@ -167,8 +191,8 @@ def keys():
     (w, h), art = picture('plate')
     assert (w, h) == (720, 720)
     for name in TILES:
-        tile, px = picture(name, RIM)
-        assert tile == (222, 200)
+        tile, px = picture(name)
+        assert tile == (232, 210)
         art += px
     return art, STRUCT
 
@@ -186,6 +210,8 @@ def generate():
             if ROUND_DIAL:
                 round_keys.fits(x, y, fw, fh)
                 points = round_keys.trimmed(fw, fh, points)
+            else:
+                x, y, fw, fh, points = stands(x, y, fw, fh, points)
             pictures.append(f'{{{x},{y},{fw},{fh},{len(words) // 4}}}')
             words += points
         if works:
@@ -198,7 +224,11 @@ def generate():
     packed = pack.compress(art + bytes(words)) + pack.flush()
     s16 = lambda v: round(65535 * v)
     grains = [(g + .5) / 16 for g in GRAIN]
+    points_said = ('the light that comes through the glass, and how much of the lamp behind it it hides. The lowest bit of that: a dark edge, which hides half of it.' if ROUND_DIAL
+                   else 'their light, and how much of the cap they hide. Where there is no light it is their shadow.')
     rows_said = ' A picture has a word for each of its rows first: from | to << 8 | where that lies << 16.' if ROUND_DIAL else ''
+    edge = [round(3 + next(a[1] + (b[1] - a[1]) * (y - a[0]) / (b[0] - a[0]) for a, b in zip(OUTLINE, OUTLINE[1:]) if y < b[0])) for y in range(210)]
+    edge_said = '' if ROUND_DIAL else 'extern const uint8_t live_edge[LIVE_TILE_H];   // from the side of a tile to its key, by its rows\n'
     header = f'''#pragma once
 // Generated by scripts/gen_live_art.py. Do not edit.
 #include <stdbool.h>
@@ -206,7 +236,7 @@ def generate():
 
 enum {{ LIVE_ART_BYTES = {size}, LIVE_ART_PACKED = {len(packed)}, LIVE_FIGURES = {len(rows)}, LIVE_STEPS = {len(loops)} }};
 extern const uint8_t live_art[LIVE_ART_PACKED];   // DEFLATE: live_art_t, whole
-{struct}    // The figures, 0xAABBGGRR: the light that comes through the glass, and how much of the lamp behind it it hides. The lowest bit of that: a dark edge, which hides half of it.{rows_said}
+{struct}    // The figures, 0xAABBGGRR: {points_said}{rows_said}
     uint32_t points[{len(words) // 4}];
 }} live_art_t;
 _Static_assert(sizeof(live_art_t) == LIVE_ART_BYTES, "live_art_t");
@@ -220,7 +250,7 @@ extern const uint8_t live_loop[LIVE_STEPS];   // of a figure at work, from .loop
 // What is seen as the light that it is, 0 .. 65535, and back. A point of the glass by its place in the grain (y & 3) * 4 + (x & 3), which so stays as it was where nothing is added.
 extern const uint16_t live_light[256], live_light5[16][32], live_light6[16][64], live_seen[4096];
 extern const uint16_t live_glow[3][64];       // the ring's picture without its night: red, green, blue
-'''
+{edge_said}'''
     source = ''.join([
         '// Generated by scripts/gen_live_art.py. Do not edit.\n#include "pod/live_art.h"\n',
         table('uint8_t', 'live_art[LIVE_ART_PACKED]', packed, 96),
@@ -232,7 +262,8 @@ extern const uint16_t live_glow[3][64];       // the ring's picture without its 
         'const uint16_t live_light6[16][64] = {\n' + ',\n'.join('{' + ','.join(str(s16(lin((i + .5 - g) / 63))) for i in range(64)) + '}' for g in grains) + '};\n',
         table('uint16_t', 'live_seen[4096]', [s16(srgb((i + .5) / 4096)) if i else 0 for i in range(4096)]),
         'const uint16_t live_glow[3][64] = {\n' + ',\n'.join('{' + ','.join(str(s16(lin(i / most - night)) if i <= most else 0) for i in range(64)) + '}'
-                                                             for most, night in zip((31, 63, 31), NIGHT)) + '};\n'])
+                                                             for most, night in zip((31, 63, 31), NIGHT)) + '};\n',
+        '' if ROUND_DIAL else table('uint8_t', 'live_edge[LIVE_TILE_H]', edge, 40)])
     return header, source
 
 

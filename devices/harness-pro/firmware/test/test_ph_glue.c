@@ -468,7 +468,7 @@ static bool moves(bool down, int x, int y)   // whether the app is to draw at on
     return changed;
 }
 
-// The key under a finger goes down as that lands, and is drawn so at once. A press takes its time, then it comes up in two pictures; so it does as the finger goes on, to stroke or to swipe,
+// The key under a finger goes down as that lands, and is drawn so at once. A press that begins a talk leaves it down; it comes up in two pictures as the finger goes on, to stroke or to swipe,
 // or is lost.
 static void a_key_goes_down_under_the_finger(void)
 {
@@ -481,10 +481,9 @@ static void a_key_goes_down_under_the_finger(void)
         CHECK(moves(true, x, y) && depth("a04") == POD_KEY_DOWN && depth("a03") == POD_KEY_UP);
         CHECK(!moves(true, x + POD_TAP_SLOP - 4, y) && !moves(true, x, y));   // a finger is never quite still
         bool rises = false;
-        const uint32_t pressed = now - 32;
         if (way == TAP) {
-            CHECK(moves(false, x, y) && C->recording);   // whatever the press begins
-            rises = true;
+            CHECK(moves(false, x, y) && C->recording);   // it stays down for as long as they talk
+            for (int i = 0; i < 30; i++) { now += 33; render(); CHECK(depth("a04") >= POD_KEY_DOWN); }
         }
         if (way == SIDEWAYS) {
             CHECK(moves(true, x - 40, y) && !C->recording);
@@ -505,11 +504,11 @@ static void a_key_goes_down_under_the_finger(void)
         }
         if (way == HELD) {
             now += 600;
-            CHECK(moves(false, x, y) && on("live") && C->recording);   // as any press, and it was down long enough: it is on its way up at once
-            CHECK(depth("a04") == POD_KEY_HALF);
+            CHECK(moves(false, x, y) && on("live") && C->recording);   // as any press, and it stays down for as long as they talk
+            CHECK(depth("a04") >= POD_KEY_DOWN);
             now += 60;
             render();
-            CHECK(depth("a04") == POD_KEY_UP);
+            CHECK(depth("a04") >= POD_KEY_DOWN);
         }
         if (!rises) continue;
         CHECK(depth("a04") == POD_KEY_DOWN && pod_ui_wake_ms(&U, now) <= 33);
@@ -521,7 +520,6 @@ static void a_key_goes_down_under_the_finger(void)
             CHECK(++pictures < 10);
         }
         CHECK(half >= 1);
-        if (way == TAP) CHECK(now - pressed >= 190 + 60);   // however short the touch was
     }
     // A flick that is over before the next picture, and one that is drawn at each step: once the grid moves, no key is down.
     for (int drawn_each = 0; drawn_each < 2; drawn_each++) {

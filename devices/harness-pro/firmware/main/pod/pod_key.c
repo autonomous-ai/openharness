@@ -1,4 +1,4 @@
-// Live's keys and what lies in their glass (pod_key.h).
+// Live's keys and what lies on them (pod_key.h).
 #include "pod/pod_key.h"
 
 #include <stdatomic.h>
@@ -19,7 +19,7 @@ static struct unpacked { live_art_t art; uint16_t lamp[DIMMED * TILE]; } *s_unpa
 static void *key_take(size_t bytes);   // round_key.h
 #else
 static EXT_RAM_BSS_ATTR live_art_t s_art;
-static EXT_RAM_BSS_ATTR uint16_t s_black[TILE];   // a black key at rest, as it stands in the plate: for one that is on its way to another place
+static EXT_RAM_BSS_ATTR uint16_t s_rest[TILE];   // an ivory key at rest, as it stands in the plate: for one that is on its way to another place
 static EXT_RAM_BSS_ATTR uint16_t s_lamp[DIMMED * TILE];   // a green key at rest, a tile for each step of its lamp but the last, which is s_art.lit
 #endif
 static atomic_bool s_ready;
@@ -49,7 +49,11 @@ void pod_key_unpack(void)
 #endif
     if (!pod_inflate((uint8_t *)&s_art, sizeof s_art, live_art, sizeof live_art)) return;   // it is ours, and a test unpacks it
     for (int n = 0; n < DIMMED; n++) {
+#ifdef POD_KEY_ROUND
         const int32_t lamp = 5243 + 27525 * n / DIMMED;   // of 32768. Its least is .16: at any moment one glance finds the green ones
+#else
+        const int32_t lamp = 32768 * n / DIMMED;   // `out` has its least light already
+#endif
         for (int i = 0; i < TILE; i++) {
             const unsigned at = place(i % LIVE_TILE_W, i / LIVE_TILE_W);
             const light_t out = light_of(s_art.out[i], at), lit = light_of(s_art.lit[i], at);
@@ -60,7 +64,7 @@ void pod_key_unpack(void)
     }
 #ifndef POD_KEY_ROUND
     enum { FIRST_X = 12 + (POD_KEY_W - LIVE_TILE_W) / 2, FIRST_Y = 78 + (POD_KEY_W - LIVE_TILE_W) / 2 };   // of the first key in the plate
-    for (int y = 0; y < LIVE_TILE_H; y++) memcpy(&s_black[y * LIVE_TILE_W], &s_art.plate[(size_t)(FIRST_Y + y) * HT_WIDTH + FIRST_X], LIVE_TILE_W * sizeof s_black[0]);
+    for (int y = 0; y < LIVE_TILE_H; y++) memcpy(&s_rest[y * LIVE_TILE_W], &s_art.plate[(size_t)(FIRST_Y + y) * HT_WIDTH + FIRST_X], LIVE_TILE_W * sizeof s_rest[0]);
 #endif
     atomic_store(&s_ready, true);
 }
@@ -86,13 +90,9 @@ static inline uint16_t between(uint16_t over, uint16_t under, unsigned much)   /
 // A key that is on its way to another place: its own shape, without the corners of the plate that a tile has around it.
 static void moving_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
 {
-    enum { ROUND = 48, RIM = 2 };
     const unsigned much = r->radius ? r->radius : 255;
     for (int y = clip.y > r->y ? clip.y : r->y; y < clip.y + clip.h && y < r->y + r->pro_height; y++) {
-        const int down = y - r->y, up = LIVE_TILE_H - 1 - down, from = (down < up ? down : up) - RIM;
-        if (from < 0) continue;
-        int in = RIM;
-        if (from < ROUND) while (in < RIM + ROUND && (ROUND - from) * (ROUND - from) + (RIM + ROUND - in) * (RIM + ROUND - in) > ROUND * ROUND) in++;
+        const int down = y - r->y, in = live_edge[down];   // from its side
         const int x0 = clip.x > r->x + in ? clip.x : r->x + in, x1 = clip.x + clip.w < r->x + LIVE_TILE_W - in ? clip.x + clip.w : r->x + LIVE_TILE_W - in;
         if (x0 >= x1) continue;
         uint16_t *d = out + (y - clip.y) * clip.w - clip.x;
@@ -116,15 +116,15 @@ void pod_key_plate(ht_scene_t *s, int y, int h, int from) { picture(s, 0, y, HT_
 int pod_key(ht_scene_t *s, int x, int y, pod_key_depth_t depth, unsigned green, unsigned lamp, bool moves)
 {
     enum { RIM = (POD_KEY_W - LIVE_TILE_W) / 2 };
-    static const uint8_t DOWN[] = {[POD_KEY_UP] = 0, [POD_KEY_HALF] = 5, [POD_KEY_DOWN] = 11};
-    const uint16_t *black = depth == POD_KEY_DOWN ? s_art.down : depth == POD_KEY_HALF ? s_art.half : s_black;
-    const uint16_t *lit = depth == POD_KEY_DOWN ? s_art.lit_down : depth == POD_KEY_HALF ? s_art.lit_half : lamp < DIMMED ? s_lamp + lamp * TILE : s_art.lit;   // under a finger its lamp is full
+    static const uint8_t DOWN[] = {[POD_KEY_UP] = 0, [POD_KEY_HALF] = 8, [POD_KEY_DOWN] = 15, [POD_KEY_RING] = 15};
+    const uint16_t *plain = depth == POD_KEY_RING ? s_art.ring : depth == POD_KEY_DOWN ? s_art.down : depth == POD_KEY_HALF ? s_art.half : s_rest;
+    const uint16_t *lit = depth >= POD_KEY_DOWN ? s_art.lit_down : depth == POD_KEY_HALF ? s_art.lit_half : lamp < DIMMED ? s_lamp + lamp * TILE : s_art.lit;   // under a finger its lamp is full
     if (moves) {
-        moving(s, x + RIM, y + RIM, black, green < 255 ? 255 : 0);
+        moving(s, x + RIM, y + RIM, plain, green < 255 ? 255 : 0);
         moving(s, x + RIM, y + RIM, lit, green);
         return DOWN[depth];
     }
-    picture(s, x + RIM, y + RIM, LIVE_TILE_W, LIVE_TILE_H, black, depth != POD_KEY_UP && green < 255 ? 255 : 0);
+    picture(s, x + RIM, y + RIM, LIVE_TILE_W, LIVE_TILE_H, plain, depth != POD_KEY_UP && green < 255 ? 255 : 0);
     picture(s, x + RIM, y + RIM, LIVE_TILE_W, LIVE_TILE_H, lit, green);
     return DOWN[depth];
 }
@@ -194,26 +194,45 @@ unsigned pod_key_read_glow(const ht_scene_t *s, int x, int y, bool below) { retu
 
 static const int8_t NOD[8] = {-4, -3, 0, 2, 3, 2, 0, -3};
 
-// The glass lies over it and keeps its gloss: a figure adds its light. Under green glass it stands before the lamp, and hides that. `face`: where the tile of its key is.
+// On the Pro a figure covers its cap, and its shadow takes a part of the light. On the round dial glass lies over it and keeps its gloss: a figure adds its light. Under green glass it
+// stands before the lamp, and hides that. `face`: where the tile of its key is.
+#ifdef POD_KEY_ROUND
 typedef struct { int16_t x, y; } corner_t;
-#ifndef POD_KEY_ROUND   // row y of it, and from where to where there is something
+#else   // row y of it, and from where to where there is something
 static const uint32_t *figure_row(const ht_run_t *r, int y, int *from, int *to) { *from = 0; *to = r->w; return (const uint32_t *)(const void *)r->bitmap.pixels + y * r->w; }
 #endif
 static void figure_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
 {
+#ifdef POD_KEY_ROUND
     corner_t face;
     memcpy(&face, r->text, sizeof face);
+#endif
     const unsigned much = r->radius ? r->radius : 255;
     for (int y = clip.y > r->y ? clip.y : r->y; y < clip.y + clip.h && y < r->y + r->pro_height; y++) {
         int from, to;
         const uint32_t *points = figure_row(r, y - r->y, &from, &to);
         const int x0 = clip.x > r->x + from ? clip.x : r->x + from, x1 = clip.x + clip.w < r->x + to ? clip.x + clip.w : r->x + to;
+#ifdef POD_KEY_ROUND
         const uint16_t *unlit = r->fg ? s_art.out + (y - face.y) * LIVE_TILE_W - face.x : NULL;
+#endif
         uint16_t *d = out + (y - clip.y) * clip.w - clip.x;
         for (int x = x0; x < x1; x++) {
             const uint32_t p = points[x - r->x];
             if (!p) continue;
             const unsigned at = place(x, y);
+#ifndef POD_KEY_ROUND   // it stands on its cap, and its shadow with it
+            if (much == 255 && p >> 24 >= 254) {
+                d[x] = point_of((light_t){live_light[p & 255], live_light[p >> 8 & 255], live_light[p >> 16 & 255]}, at);
+                continue;
+            }
+            const unsigned stays = 255 - part(p >> 24, much);
+            light_t v = light_of(d[x], at);
+            v = (light_t){part(v.r, stays), part(v.g, stays), part(v.b, stays)};
+            if (!(p & 0xFFFFFF)) {
+                d[x] = point_of(v, at);
+                continue;
+            }
+#else
             light_t v = light_of(d[x], at);
             if (unlit) {
                 const light_t glass = light_of(unlit[x], at);
@@ -222,6 +241,7 @@ static void figure_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
                 v.g -= v.g > glass.g ? part(v.g - glass.g, hides) : 0;
                 v.b -= v.b > glass.b ? part(v.b - glass.b, hides) : 0;
             }
+#endif
             d[x] = point_of((light_t){v.r + part(live_light[p & 255], much), v.g + part(live_light[p >> 8 & 255], much), v.b + part(live_light[p >> 16 & 255], much)}, at);
         }
     }
@@ -233,14 +253,20 @@ void pod_key_figure(ht_scene_t *s, int cx, int cy, const char *engine, bool work
     if (!much) { pod_key_nothing(s); return; }
     const live_figure_t *f = &live_figure[LIVE_FIGURES - 1];
     for (int i = 0; i < LIVE_FIGURES; i++) if (engine && !strcmp(engine, live_figure[i].engine)) f = &live_figure[i];
+#ifdef POD_KEY_ROUND
     const corner_t face = {(int16_t)(cx - LIVE_TILE_W / 2), (int16_t)(cy - POD_KEY_FACE + (POD_KEY_H - LIVE_TILE_H) / 2)};
+#else
+    (void)green;
+#endif
     if (works && f->nods) cy += NOD[now / POD_PH_ANIM_MS % 8];
     const live_picture_t *p = &live_picture[works ? f->works + live_loop[f->loop + now / f->step_ms % f->steps] : f->rests];
     ht_run_t *r = pod_own(s, cx + p->x, cy + p->y, p->w, p->h, &FIGURE[works]);
     if (!r) return;
     r->bitmap.pixels = (const uint16_t *)(const void *)(s_art.points + p->at);
+#ifdef POD_KEY_ROUND
     memcpy(r->text, &face, sizeof face);
     r->fg = (uint16_t)green;
+#endif
     r->radius = (uint8_t)(much < 255 ? much : 0);
 }
 
@@ -267,7 +293,12 @@ static void light_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
             }
             if (!(more.r | more.g | more.b)) continue;
             const unsigned at = place(x, y);
-            const light_t under = light_of(d[x], at);
+            light_t under = light_of(d[x], at);
+#ifndef POD_KEY_ROUND   // on ivory light alone would be white: where it shines the cap goes
+            const uint32_t most = (more.r > more.g ? more.r > more.b ? more.r : more.b : more.g > more.b ? more.g : more.b) / 4 * 3 / 256;
+            const unsigned leaves = 255 - part(most > 255 ? 255 : most, much);
+            under = (light_t){part(under.r, leaves), part(under.g, leaves), part(under.b, leaves)};
+#endif
             d[x] = point_of((light_t){under.r + part(more.r / 4, much), under.g + part(more.g / 4, much), under.b + part(more.b / 4, much)}, at);
         }
     }
@@ -299,6 +330,9 @@ static const char *figure_of(const ht_run_t *r, bool *works)
 pod_key_t pod_key_read(const ht_scene_t *s, int x, int y)
 {
     pod_key_t k = {0};
+#ifndef POD_KEY_ROUND
+    bool ring = false;   // green over it is that of a key that is down
+#endif
     for (int i = 0; i < s->count; i++) {
         const ht_run_t *r = &s->runs[i];
         const int cx = r->x + r->w / 2 - x, cy = r->y + r->pro_height / 2 - y;
@@ -308,6 +342,9 @@ pod_key_t pod_key_read(const ht_scene_t *s, int x, int y)
         bool works;
         if (r->w <= 0 || cx < 0 || cx >= POD_KEY_W || cy < 0 || cy >= POD_KEY_H) continue;
         if (px && (px == s_art.down || px == s_art.lit_down)) k.depth = POD_KEY_DOWN;
+#ifndef POD_KEY_ROUND
+        if (px && px == s_art.ring) ring = true;
+#endif
         if (px && (px == s_art.half || px == s_art.lit_half)) k.depth = POD_KEY_HALF;
         const bool full = px && (px == s_art.lit || px == s_art.lit_half || px == s_art.lit_down);
         if (full || (px >= s_lamp && px < s_lamp + DIMMED * TILE)) {
@@ -321,6 +358,9 @@ pod_key_t pod_key_read(const ht_scene_t *s, int x, int y)
         }
         if (r->bitmap.asset == &LIGHT) k.light = much;
     }
+#ifndef POD_KEY_ROUND
+    if (ring) k.depth = POD_KEY_RING;
+#endif
     return k;
 }
 
