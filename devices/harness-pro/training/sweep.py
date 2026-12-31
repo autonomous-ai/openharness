@@ -64,7 +64,7 @@ def trials(what):
     """One thing changed at a time."""
     largest = TWENTY_SEVEN if room() > 120 else TWENTY_SEVEN + IN_4_BITS
     return {
-        "quick": lambda: [*(Trial(SMALLEST, method, calls=40) for method in METHODS), Trial(SMALLEST, "nearest", calls=40)],
+        "quick": lambda: [*(Trial(SMALLEST, method, calls=40) for method in METHODS), Trial(SMALLEST, "beside", calls=40)],
         "sizes": lambda: [Trial(base) for base in (FOUR, NINE, largest)],
         "methods": lambda: [Trial(FOUR, method) for method in METHODS],
         "rates": lambda: [Trial(base, calls=70, rate=rate, shown=shown) for base in (FOUR, NINE) for rate in (RATE, 5e-4) for shown in (3, 8)],

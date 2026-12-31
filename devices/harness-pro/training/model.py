@@ -27,7 +27,7 @@ import torch
 from peft import PeftModel
 from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
 
-from dataset import NOW, messages, orders
+from dataset import NOW, beside, messages, orders
 
 
 class In32Bits(torch.autograd.Function):
@@ -125,8 +125,8 @@ def as_text(tokenizer, asked):
     return tokenizer.apply_chat_template(asked, tokenize=False, add_generation_prompt=True, enable_thinking=False)
 
 
-def prompt(tokenizer, asked, zone, order=None):
-    return as_text(tokenizer, messages(asked, zone, order))
+def prompt(tokenizer, asked, zone, order=None, before=""):
+    return as_text(tokenizer, messages(asked, zone, order, before))
 
 
 def tokens(model, tokenizer, text):
@@ -134,57 +134,46 @@ def tokens(model, tokenizer, text):
 
 
 @torch.inference_mode()
-def likeliest(model, tokenizer, asked):
-    """`asked`: messages and how many letters there are to choose from. For each the place of the likeliest letter. One at a
-    time: padding would change what it reads. Past calls are read once for all that follow with the same ones."""
+def chances(model, tokenizer, texts):
+    """For each text the log chance of every letter to be what follows. One at a time: together they take as long, and more of the card. What stands before a question (NOW) is read
+    once for all that follow with the same: four orders of 1,900 tokens read together took 1.71 s and 1.9 GB, and the 1,450 that they share once and then 450 each 0.73 s and 0.5 GB
+    (2026-12-31)."""
     letters = [tokenizer.convert_tokens_to_ids(letter) for letter in ascii_uppercase]
 
     def read(text, seen=None):
         return model(input_ids=tokens(model, tokenizer, text), cache=copy.deepcopy(seen), use_cache=True, logits_to_keep=1)
 
-    chosen, shown, seen = [], "", None
-    for said, count in asked:
-        past, now, question = as_text(tokenizer, said).rpartition(NOW)
+    found, shown, seen = [], "", None
+    for text in texts:
+        past, now, question = text.rpartition(NOW)
         if past != shown:
             shown, seen = past, read(past + now).cache if past else None
-        chosen.append(int(read(question, seen).logits[0, -1][letters[:count]].argmax()))
-    return chosen
-
-
-@torch.inference_mode()
-def chances(model, tokenizer, texts, size=12):
-    """For each text the log chance of every letter to be what follows. Many at once, the longest first: what is filled up at
-    the end of a text changes nothing before it."""
-    letters = [tokenizer.convert_tokens_to_ids(letter) for letter in ascii_uppercase]
-    read = [tokenizer(text, add_special_tokens=False)["input_ids"] for text in texts]
-    order, found = sorted(range(len(read)), key=lambda place: -len(read[place])), [[]] * len(read)
-    for start in range(0, len(order), size):
-        some = order[start : start + size]
-        longest = len(read[some[0]])
-        ids = torch.tensor([read[place] + [tokenizer.pad_token_id] * (longest - len(read[place])) for place in some], device=model.device)
-        mask = torch.tensor([[1] * len(read[place]) + [0] * (longest - len(read[place])) for place in some], device=model.device)
-        ends, which = torch.unique(mask.sum(1) - 1, return_inverse=True)
-        said = model(input_ids=ids, attention_mask=mask, use_cache=False, logits_to_keep=ends).logits
-        for row, place in enumerate(some):
-            found[place] = said[row, which[row]].float().log_softmax(-1)[letters].tolist()
+        found.append(read(question, seen).logits[0, -1].float().log_softmax(-1)[letters].tolist())
     return found
 
 
-def shares(model, tokenizer, questions, zone):
+def likeliest(model, tokenizer, asked):
+    """`asked`: messages and how many letters there are to choose from. For each the place of the likeliest letter."""
+    said = chances(model, tokenizer, [as_text(tokenizer, messages) for messages, _ in asked])
+    return [max(range(count), key=letters.__getitem__) for letters, (_, count) in zip(said, asked)]
+
+
+def shares(model, tokenizer, questions, zone, past):
     """For each question how likely each of its options is, and last a way of their own (OWN_WAY). Asked once for each order of
-    them, as Chief asks (cli/src/chief/decide/recall.ts `meanOf`): where an option stands says nothing."""
+    them, as Chief asks (cli/src/chief/decide/recall.ts `meanOf`): where an option stands says nothing. `past`: all that they
+    decided, of which each question is asked with what came before it."""
     ways = [(place, order) for place, question in enumerate(questions) for order in orders(question)]
-    found = [[0.0] * len(orders(question)) for question in questions]
-    for (place, order), said in zip(ways, chances(model, tokenizer, [prompt(tokenizer, questions[place].asked, zone, order) for place, order in ways])):
+    found, before = [[0.0] * len(orders(question)) for question in questions], [beside(question, past, zone) for question in questions]
+    for (place, order), said in zip(ways, chances(model, tokenizer, [prompt(tokenizer, questions[place].asked, zone, order, before[place]) for place, order in ways])):
         letters = torch.tensor(said[: len(order)]).log_softmax(-1).tolist()
         for option, chance in zip(order, letters):
             found[place][option] += chance / len(order)
     return [torch.tensor(chance).softmax(-1).tolist() for chance in found]
 
 
-def answers(model, tokenizer, questions, zone):
+def answers(model, tokenizer, questions, zone, past):
     """The option it finds likeliest for each question, and its share of all, a way of their own among them: that is never picked."""
-    real = [share[:-1] for share in shares(model, tokenizer, questions, zone)]
+    real = [share[:-1] for share in shares(model, tokenizer, questions, zone, past)]
     return [(max(range(len(share)), key=share.__getitem__), max(share)) for share in real]
 
 

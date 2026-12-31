@@ -29,7 +29,7 @@ const SAID_CHARS = 2_500
 /** Chief's pick for a decision that is open, with the person's own past calls beside it. */
 export type Recall = (d: Decision, all: Decision[], signal: AbortSignal) => Promise<Better | undefined>
 /** The pick of the model of their own (own.ts): undefined at once where there is none, and later where it gives none. */
-export type OwnAsk = (d: Decision, signal: AbortSignal) => Promise<OwnPick | undefined> | undefined
+export type OwnAsk = (d: Decision, all: readonly Decision[], signal: AbortSignal) => Promise<OwnPick | undefined> | undefined
 /** Which option the agent itself proposes (proposes.ts). */
 export type Proposes = (asked: { said: string; question: string; options: string[] }, signal: AbortSignal) => Promise<number | undefined>
 /** `by` of what the model of their own picked. */
@@ -145,7 +145,7 @@ export function openBetter({ reader, decisions, ask, recall, own, proposes, pick
     return at && at.n === d.message && at.from === 'agent' ? await proposes({ said: at.text, question: d.question, options: d.options }, until) : undefined
   }
 
-  /** Chief's own pick, written down before they answer: by the model of their own where there is one, and made with what they chose before beside the
+  /** Chief's own pick, written down before they answer: by the model of their own where there is one, else by Chief's, both with what they chose before beside the
    *  question. The looks never see a past call: what someone tends to choose is no reason to ask them less. */
   const pickBetter = async (d: Decision, cause: string | undefined, over: () => void): Promise<void> => {
     if (!recall && !own) return
@@ -164,7 +164,7 @@ export function openBetter({ reader, decisions, ask, recall, own, proposes, pick
       if (proposed !== undefined) decisions.better(d.id, { proposed })
       const first = proposed === undefined ? [] : [proposed < 0 ? 'The agent itself proposes none of them.' : `The agent itself proposes ${named(proposed)}.`]
       const recalling = recall?.(asked, decisions.all(), until) ?? Promise.resolve(undefined)
-      const asking = own?.(asked, until)
+      const asking = own?.(asked, decisions.all(), until)
       // A model of their own may take seconds, or give nothing in the end: what recalling picks stands until then. Where that fails it does so below.
       let isWaited = asking !== undefined
       recalling.then((found) => { if (found && isWaited && !signal.aborted) decisions.better(d.id, { pick: found.pick, why: found.pick === ofLooks.pick ? ofLooks.why : '', beside: found.beside, other: found.isOther || undefined }) }, () => {})

@@ -4,11 +4,13 @@ import contextlib
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import threading
 import unittest
 from dataclasses import replace
+from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest import mock
@@ -16,7 +18,7 @@ from unittest import mock
 import ask
 import made_up
 import recall
-from dataset import NOW, OWN_WAY, known, messages, moment, moments, nearest, split, understood
+from dataset import BEFORE, LAST, NOW, OWN_WAY, beside, known, messages, moment, moments, nearest, split, told, understood
 
 ZONE = "Asia/Tokyo"
 
@@ -31,16 +33,15 @@ class WhatIsShown(unittest.TestCase):
         self.older, self.held = split(self.questions)
 
     def text(self, question, past):
-        return messages(question.asked, ZONE, past=past)[1]["content"]
+        return messages(question.asked, ZONE, before=beside(question, past, ZONE))[1]["content"]
 
     def test_the_question_never_shows_its_own_answer(self):
         """Its answer and all that was said with it are changed: with the same past beside it not a letter moves."""
         for question in self.held:
             other = replace(question, call=1 - question.call if question.call < 2 else 0, words="canary", pick=None)
-            for show in (nearest, lambda one, past, zone: past):
-                past, same = show(question, known(question, self.questions), ZONE), show(other, known(other, self.questions), ZONE)
-                self.assertEqual(self.text(question, past), self.text(other, same))
-                self.assertNotIn("canary", self.text(other, same))
+            questions = [other if one is question else one for one in self.questions]
+            self.assertEqual(self.text(question, self.questions), self.text(other, questions))
+            self.assertNotIn("canary", self.text(other, questions))
 
     def test_what_was_answered_after_it_was_opened_is_not_shown(self):
         for question in self.questions[-60:]:
@@ -51,13 +52,49 @@ class WhatIsShown(unittest.TestCase):
         last = self.questions[-1]
         self.assertEqual(len(known(last, self.questions)), sum(one.at < moment(last.asked["t"]) for one in self.questions))
 
-    def test_a_past_call_tells_what_they_chose_and_said(self):
-        one = self.older[-1]
-        before, now = self.text(self.held[0], [one]).split(NOW)
-        self.assertIn(f"They chose: {one.asked['options'][one.call]}", before)
-        self.assertIn(one.words, before)
-        self.assertNotIn("They chose", now)
-        self.assertEqual(now, self.text(self.held[0], []))
+    def test_neither_list_has_one_that_was_answered_later(self):
+        """The very same question, answered a minute before it was opened is in both, and in none a minute after, or at that moment."""
+        for question in self.held:
+            opened = moment(question.asked["t"])
+            for minutes, times in ((-1, 2), (0, 0), (1, 0)):
+                twin = replace(question, id="twin", words="canary", at=opened + timedelta(minutes=minutes))
+                past = sorted([*self.questions, twin], key=lambda one: (one.at, one.id))
+                self.assertEqual(self.text(question, past).count("canary"), times)
+
+    def test_the_last_are_five_at_most_and_of_the_same_six_hours(self):
+        question = self.held[0]
+        opened = moment(question.asked["t"])
+        older = [one for one in known(question, self.older) if one.at < opened - timedelta(hours=12)]
+
+        def last(*hours):
+            past = [*older, *(replace(older[0], id=f"n{n}", words=f"canary {n}", at=opened - timedelta(hours=hour)) for n, hour in enumerate(hours))]
+            _, found, lines = beside(question, past, ZONE).removesuffix(NOW).partition(LAST)
+            return [line.split('"')[1] for line in lines.splitlines()] if found else None
+
+        self.assertEqual(last(5, 4, 3), ["canary 0", "canary 1", "canary 2"])
+        self.assertEqual(last(5.9, 5, 4, 3, 2, 1, 0.5), [f"canary {n}" for n in range(2, 7)])
+        self.assertEqual(last(6.01, 6, 1), ["canary 1", "canary 2"])
+        # No heading where there is none.
+        self.assertIsNone(last(6.01))
+
+    def test_nothing_stands_before_it_where_there_is_no_past_call(self):
+        question = self.held[0]
+        self.assertEqual(beside(question, [], ZONE), "")
+        self.assertEqual(beside(self.questions[0], self.questions, ZONE), "")
+        self.assertTrue(self.text(question, []).startswith("Kind: "))
+        self.assertEqual(self.text(question, self.older).split(NOW)[1], self.text(question, []))
+
+    def test_a_past_call_is_a_line_with_what_was_proposed_and_what_they_took(self):
+        one = replace(self.older[0], call=1, words="", asked={**self.older[0].asked, "question": "Paint the gate?", "options": ["Yes", "Leave it"], "proposed": None})
+        line = lambda words="", call=1, **asked: told(replace(one, call=call, words=words, asked={**one.asked, **asked}))
+        self.assertEqual(line(), "- Paint the gate? They took: Leave it.")
+        self.assertEqual(line("not now", proposed=0), '- Paint the gate? Proposed: Yes. They took: Leave it. "not now"')
+        self.assertEqual(line("fine", proposed=1), '- Paint the gate? Proposed: Leave it. They took: as proposed. "fine"')
+        self.assertEqual(line("sell it", 2, proposed=1), f'- Paint the gate? Proposed: Leave it. They took: {OWN_WAY}. "sell it"')
+        self.assertEqual(line(proposed=-1), "- Paint the gate? They took: Leave it.")
+        # A letter less than each may have, and the sign that it was cut.
+        long = line("w" * 200, 0, question="q" * 200, options=["a" * 100, "b" * 100], proposed=1)
+        self.assertEqual(long, f'- {"q" * 159}… Proposed: {"b" * 79}…. They took: {"a" * 79}…. "{"w" * 119}…"')
 
     def test_it_picks_among_the_real_options_alone(self):
         """And what they answered in a way of their own is no miss of the pick's in the table."""
@@ -65,7 +102,7 @@ class WhatIsShown(unittest.TestCase):
         asked = []
         model = mock.Mock(choose=lambda some: [asked.append(one) or 0 for one in some])
         with contextlib.redirect_stderr(io.StringIO()):
-            recall.recall([split(own)], ZONE, model, ["nearest"])
+            recall.recall([split(own)], ZONE, model, ["beside"])
         for (said, count), question in zip(asked, split(own)[1], strict=True):
             self.assertEqual(count, len(question.asked["options"]))
             self.assertIn(f"{'ABCD'[count]}. {OWN_WAY}", said[1]["content"].split(NOW)[1])
@@ -78,29 +115,31 @@ class WhatIsShown(unittest.TestCase):
         # The same words in another kind come after all of its own kind, and before those that share fewer.
         self.assertEqual((found[-1], found[0]), ("twin", "stranger"))
         self.assertEqual({*found[1:-1]}, {one.id for one in same})
-        self.assertEqual(len(nearest(question, self.older, ZONE)), 16)
+        self.assertEqual(len(nearest(question, self.older, ZONE)), 12)
+        # The least alike go first where there is no room for all.
+        few = nearest(question, self.older, ZONE, letters=700)
+        self.assertTrue(0 < len(few) < 12)
+        self.assertEqual(few, nearest(question, self.older, ZONE)[-len(few):])
 
     def test_what_is_judged_is_never_beside_the_question(self):
         """At each earlier moment what is shown comes from the older part, and the newest fifth of all from nowhere."""
-        shown = []
-
-        def beside(way, question, older, zone):
-            shown.append((question, past := real(way, question, older, zone)))
-            return past
-
-        real = recall.beside
-        model = mock.Mock(choose=lambda asked: [0 for _ in asked])
-        with contextlib.redirect_stderr(io.StringIO()), mock.patch.object(recall, "beside", beside):
-            held, picks = recall.recall(moments(self.questions), ZONE, model)
+        asked = []
+        model = mock.Mock(choose=lambda some: [asked.append(said[1]["content"]) or 0 for said, _ in some])
+        marked = [replace(question, words=f"canary {question.id}!") for question in self.questions]
+        with contextlib.redirect_stderr(io.StringIO()):
+            held, picks = recall.recall(moments(marked), ZONE, model)
         newest = {question.id for question in self.held}
         self.assertFalse(newest & {question.id for question in held})
-        self.assertGreater(sum(len(past) for _, past in shown), 1000)
-        for older, part in moments(self.questions):
-            judged = {question.id for question in part}
-            for question, past in shown:
-                self.assertFalse(newest & {one.id for one in past})
-                if question.id in judged:
-                    self.assertFalse(judged & {one.id for one in past})
+        self.assertEqual({*picks} & {*recall.WAYS.values()}, {"asked alone", "with their past calls beside it"})
+        seen, asked = 0, iter(asked)
+        for older, part in moments(marked):
+            ids = {question.id for question in older}
+            for way in recall.WAYS:
+                for _ in part:
+                    shown = {*re.findall(r"canary (\w+)!", next(asked))}
+                    self.assertLessEqual(shown, ids if way == "beside" else set())
+                    seen += len(shown)
+        self.assertGreater(seen, 800)
         self.assertEqual({len(chosen) for chosen in picks.values()}, {len(held)})
 
 
@@ -111,31 +150,51 @@ SAME = Path(__file__).parents[3] / "cli/src/chief/decide/testing/recall.json"
 
 def as_the_cli_says_it():
     lines = [record for record in made_up.decisions(46, seed=4) if "call" in record]
-    # What a real log has and the made-up one lacks: other letters, a long text, a call that is none, one from before Chief.
-    lines[7] |= {"question": "Mở bản thử cho mọi người tối nay?", "options": ["Mở", "Để sau"], "call": 1, "words": "chưa, đợi thứ hai 🙂", "facts": ["31 trên 31 kiểm tra đã qua"]}
-    lines[9] |= {"facts": [f"The {word} of it is long. " + "It goes on and on. " * 40 for word in ("first", "second", "third", "fourth", "fifth", "sixth")], "words": "yes  and\n more " * 60}
+    # What the agent proposed: what they took, another option, none of them, and nobody looked.
+    for number, line in enumerate(lines):
+        line |= [{"proposed": line["call"]}, {"proposed": 1 - min(line["call"], 1)}, {"proposed": -1}, {}][number % 4]
+    # What a real log has and the made-up one lacks: other letters, a call that is none, one from before Chief.
+    lines[-3] |= {"question": "Mở bản thử cho mọi người tối nay?", "options": ["Mở", "Để sau"], "call": 1, "proposed": 0, "words": "chưa, đợi thứ hai 🙂", "facts": ["31 trên 31 kiểm tra đã qua"]}
     lines[11] |= {"how": "later", "call": None}
     # Ways of their own, by both ways to say it; and one with no words, and one of which nobody has said which option it was: these two are none.
     lines[12] |= {"how": "typed", "call": None, "words": "neither of them"}
-    lines[20] |= {"call": None, "words": "leave both, I draw one myself", "reason": "Neither is ours"}
     lines[30] |= {"how": "typed", "call": None, "words": "hỏi lại tôi vào thứ hai", "proposed": 0}
     lines[31] |= {"call": None, "words": ""}
     lines[32] = {name: value for name, value in lines[32].items() if name != "call"} | {"how": "typed"}
-    # What the agent proposes, where somebody looked: an option, none of them, and nobody looked.
+    # A kind of its own, each as long as one can be, so that not all twelve fit.
+    for number, line in enumerate(lines[13:28]):
+        line |= {"kind": "tidying", "question": f"Tidy shelf {number}? " + "It goes on and on. " * 12, "options": ["Throw it out " * 12, "Keep it there " * 12], "call": number % 2, "proposed": 1 - number % 2, "words": "yes  and\n more " * 60}
+    lines[20] |= {"call": None, "words": "leave both, I draw one myself", "reason": "Neither is ours"}
+    lines[13] = {name: value for name, value in lines[13].items() if name not in ("how", "called")} | {"imported": True}
+    # What they decided in the hours before the newest question: at six hours it is one of the last, and a minute earlier it is none. All but the newest are
+    # of its kind too, so they stand in both lists.
+    opened = moment(lines[-1]["t"])
+    for line, minutes in zip(lines[-5:-1], (361, 360, 200, 60)):
+        at = opened - timedelta(minutes=minutes)
+        line |= {"kind": lines[-1]["kind"] if minutes > 60 else "errand", "t": utc(at - timedelta(minutes=9)), "called": utc(at)}
+    # What it is asked with, where somebody looked at what the agent proposes: an option, and none of them.
     lines[-1] |= {"proposed": 1}
     lines[-2] |= {"proposed": -1}
-    lines[13] = {name: value for name, value in lines[13].items() if name not in ("how", "called")} | {"imported": True}
-    log = "".join(json.dumps(line, ensure_ascii=False) + "\n" for line in lines)
-    questions, _ = understood(log)
+    questions, _ = understood("".join(json.dumps(line, ensure_ascii=False) + "\n" for line in lines))
     asked = []
+
+    def ask(question, **like):
+        before = beside(question, questions, ZONE)
+        past, opened = known(question, questions), moment(question.asked["t"])
+        # One in both lists is one.
+        ids = {one.id for one in (*nearest(question, past, ZONE), *(one for one in past[-5:] if opened - one.at <= timedelta(hours=6)))}
+        asked.append({"id": question.id, **like, "beside": len(ids), "messages": messages(question.asked, ZONE, before=before)})
+
     for question in questions[-3:]:
-        past = nearest(question, known(question, questions), ZONE)
-        asked.append({"id": question.id, "beside": len(past), "messages": messages(question.asked, ZONE, past=past)})
-    # One that is much like the long one, so that not all sixteen fit.
-    long = replace(questions[-1], asked={**questions[-1].asked, **{name: lines[9][name] for name in ("kind", "question", "options", "facts")}})
-    past = nearest(long, known(long, questions), ZONE, letters=4000)
-    asked.append({"id": long.id, "like": lines[9]["id"], "letters": 4000, "beside": len(past), "messages": messages(long.asked, ZONE, past=past)})
+        ask(question)
+    # One much like the long ones, and the first of all, which has no past.
+    ask(replace(questions[-1], asked={**questions[-1].asked, **{name: lines[20][name] for name in ("kind", "question", "options", "facts")}}), like=lines[20]["id"])
+    ask(questions[0])
     return json.dumps({"zone": ZONE, "decisions": lines, "asked": asked}, ensure_ascii=False, indent=1) + "\n"
+
+
+def utc(at):
+    return at.isoformat().replace("+00:00", "Z")
 
 
 class TheSameInTheCli(unittest.TestCase):
@@ -143,9 +202,24 @@ class TheSameInTheCli(unittest.TestCase):
         if not SAME.parent.exists():
             self.skipTest("the repository is not here")
         self.assertEqual(SAME.read_text(encoding="utf-8"), as_the_cli_says_it(), "python test_recall.py write, and then run recall.spec.ts")
+
+    def test_it_has_what_a_log_can_have(self):
         asked = json.loads(as_the_cli_says_it())["asked"]
-        self.assertEqual([one["beside"] == 16 for one in asked], [True, True, True, False])
-        self.assertTrue(any(f"They chose: {OWN_WAY}" in one["messages"][1]["content"] for one in asked))
+        texts = [one["messages"][1]["content"] for one in asked]
+        newest, long, first = texts[2], texts[3], texts[4]
+        like, last = newest.split(NOW)[0].removeprefix(BEFORE).split(LAST)
+        like, last = like.splitlines(), last.splitlines()
+        self.assertEqual((len(like), len(last)), (12, 3))
+        self.assertEqual([line in like for line in last], [True, True, False])
+        self.assertEqual(asked[2]["beside"], len({*like, *last}))
+        said = "\n".join(texts)
+        for part in ("They took: as proposed.", f"They took: {OWN_WAY}.", "Proposed: ", "🙂"):
+            self.assertIn(part, said)
+        self.assertTrue([line for line in like if "Proposed" not in line])
+        rows = long.split(NOW)[0].removeprefix(BEFORE).split(LAST)[0].splitlines()
+        self.assertTrue(0 < len(rows) < 12)
+        self.assertLessEqual(sum(len(row) + 1 for row in rows), 3_600)
+        self.assertEqual((asked[4]["beside"], NOW in first), (0, False))
 
 
 class TheRelay(unittest.TestCase):

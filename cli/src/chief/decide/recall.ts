@@ -1,7 +1,7 @@
 /**
- * Chief's pick with the person's own past calls beside the question: the 16 most like it, each with what they chose and what
- * they said. On real calls that was what the person then chose 35 times of 51, and the look's pick 24; without the past
- * calls the same question gave 22 (2026-12-29).
+ * Chief's pick with the person's own past calls beside the question: the 12 most like it and the last five of the same six hours, each a line with what its agent
+ * proposed, what they took and what they said. Of 318 calls that nothing was chosen by it had 243 right this way, and 245 with the 16 nearest told whole (10 to 12, p 0.83), and it
+ * saw 12 of the 64 where they chose otherwise than the agent, and 9 with those (2026-12-31). The person's own model is asked with the same (own.ts).
  *
  * What was measured is devices/harness-pro/training/recall.py, and this is the same word for word: testing/recall.json holds
  * the two to each other.
@@ -17,9 +17,11 @@ import { redact } from '../listen/redact.js'
 import { chancesOf, LookFailed, reason, type LookAccess } from '../brain/reason.js'
 import { isHandedOver } from './handedOver.js'
 
-const NEAREST = 16
-/** About 2,500 tokens. */
-const LETTERS = 10_000
+const NEAREST = 12
+/** About 900 tokens. */
+const LETTERS = 3_600
+/** And so many of the last, no older than this. */
+const LAST = 5, LAST_MS = 6 * 3_600_000
 /** Three thoughts had said it before, in 20 to 60 seconds: of 678 calls of one person they had 521 right, and one word over every order of the options 523
  *  (2026-12-30). So it is written down before more of their answers. */
 const PICK_MS = 15_000
@@ -116,29 +118,34 @@ export function nearest(asked: Asked, past: readonly Decision[], zone = HERE, le
     // Rounded: words added up in another order must not put another call first.
     return { d, isKind: Number(d.kind === asked.kind), shared: Math.round(shared * 1e6) / 1e6, at: held[i]!.at }
   }).sort((a, b) => a.isKind - b.isKind || a.shared - b.shared || a.at - b.at).slice(-NEAREST).map(({ d }) => d)
-  while (found.reduce((sum, d) => sum + Array.from(told(d, zone)).length + 1, 0) > letters) found.shift()
+  while (found.reduce((sum, d) => sum + Array.from(told(d)).length + 1, 0) > letters) found.shift()
   return found
 }
 
-/** A past call, as it is shown beside a question. */
-function told(d: Decision, zone: string): string {
-  const words = [d.words, d.reason].filter(Boolean).map((said) => clip(said, 300)).join('; ')
-  return [
-    `- ${clip(d.kind, 40)}, ${day(d.t, zone)}: ${clip(d.question, 300)}`,
-    ...(d.facts.length ? [`  Facts: ${d.facts.slice(0, 5).map((fact) => clip(fact, 160)).join('; ')}`] : []),
-    `  Options: ${[...d.options, OWN_WAY].map((option) => clip(option, 120)).join(' / ')}`,
-    `  They chose: ${clip(d.options[d.call ?? -1] ?? OWN_WAY, 120)}${words && `. Their words: "${words}"`}`,
-  ].join('\n')
+/** A past call, as it is shown beside a question: a line of its own. */
+function told({ question, options, proposed, call, words, reason: because }: Decision): string {
+  const offered = options[proposed ?? -1], theirs = clip([words, because].filter(Boolean).map((said) => clip(said, 300)).join('; '), 120)
+  const took = offered !== undefined && proposed === call ? 'as proposed' : clip(options[call ?? -1] ?? OWN_WAY, 80)
+  return `- ${clip(question, 160)}${offered === undefined ? '' : ` Proposed: ${clip(offered, 80)}.`} They took: ${took}.${theirs && ` "${theirs}"`}`
+}
+
+/** What stands before a question: the past calls most like it, and the last ones of the same hours, of those they had answered when it was opened. [count]: how many of them there are. */
+export function beside(asked: Asked, all: readonly Decision[], zone = HERE): { text: string; count: number } {
+  const past = known(asked, all), like = nearest(asked, past, zone), opened = Date.parse(asked.t)
+  if (!like.length) return { text: '', count: 0 }
+  const last = past.slice(-LAST).filter((d) => opened - answeredAt(d) <= LAST_MS)
+  const lines = (some: readonly Decision[]): string => some.map(told).join('\n')
+  return { text: `What they chose before:\n\n${lines(like)}${last.length ? `\n\nWhat they decided last, the newest last:\n\n${lines(last)}` : ''}\n\nWhat they are asked now:\n\n`, count: new Set([...like, ...last]).size }
 }
 
 /** The first fact of all, where it is known: no other says as much of what they will choose. */
 const proposal = ({ proposed, options }: Asked): string[] => (proposed === undefined ? [] : [options[proposed] === undefined ? 'The agent itself proposes none of them' : `The agent itself proposes: ${clip(options[proposed], 200)}`])
 
-/** What the model is asked: the question, with [past] before it. [order]: the options as they are laid out, each by its place, and [OWN_WAY] by the
+/** What the model is asked: the question, with [before] in front of it (`beside`). [order]: the options as they are laid out, each by its place, and [OWN_WAY] by the
  *  one behind them. */
-export function put(asked: Asked, past: readonly Decision[], zone = HERE, order: readonly number[] = [...asked.options.keys(), asked.options.length]): string {
+export function put(asked: Asked, before = '', zone = HERE, order: readonly number[] = [...asked.options.keys(), asked.options.length]): string {
   const facts = [...proposal(asked), ...asked.facts.slice(0, 12).map((fact) => clip(fact, 300))]
-  const question = [
+  return before + [
     `Kind: ${clip(asked.kind, 40)}`,
     `When: ${day(asked.t, zone)}`,
     `Question: ${clip(asked.question, 600)}`,
@@ -147,7 +154,6 @@ export function put(asked: Asked, past: readonly Decision[], zone = HERE, order:
     'Options:',
     ...order.map((option, place) => `${letterOf(place)}. ${clip(asked.options[option] ?? OWN_WAY, 200)}`),
   ].join('\n')
-  return past.length ? `What they chose before:\n\n${past.map((d) => told(d, zone)).join('\n')}\n\nWhat they are asked now:\n\n${question}` : question
 }
 
 /** The ways the options are laid out: as they are, then turned until each has stood in each place once (training/dataset.py `orders`). */
@@ -169,10 +175,10 @@ export function likeliest(mean: readonly number[]): { pick: number; best: number
 /** Chief's pick for a decision that is open, with the person's past calls beside it: the likeliest of its options over every order of them and
  *  [OWN_WAY], a second in all. Undefined when there are none, or the model gave no answer: then the look's stands. */
 export async function pickBeside(decision: Decision, all: readonly Decision[], access: LookAccess, { signal }: { signal?: AbortSignal } = {}): Promise<Better | undefined> {
-  const past = nearest(decision, known(decision, all)), options = decision.options.length, count = options + 1, until = signal ?? new AbortController().signal
-  if (!past.length || options < 2 || options > MOST_OPTIONS || until.aborted) return undefined
+  const before = beside(decision, all), options = decision.options.length, count = options + 1, until = signal ?? new AbortController().signal
+  if (!before.count || options < 2 || options > MOST_OPTIONS || until.aborted) return undefined
   const words = Array.from({ length: count }, (_, i) => letterOf(i).toLowerCase())
-  const logs = await Promise.all(orders(count).map(async (order) => (await chancesOf({ system: prompt(PICK_PROMPT), text: put(decision, past, HERE, order), access, words, timeoutMs: PICK_MS, signal: until })).map((one) => Math.log(Math.max(one, LEAST)))))
+  const logs = await Promise.all(orders(count).map(async (order) => (await chancesOf({ system: prompt(PICK_PROMPT), text: put(decision, before.text, HERE, order), access, words, timeoutMs: PICK_MS, signal: until })).map((one) => Math.log(Math.max(one, LEAST)))))
     .catch((error: unknown) => { if (error instanceof LookFailed) return undefined; throw error })
   if (!logs) return undefined
   // Even: nothing over all orders tells one from another, as where a model with no odds names the same letter in each (part 9). The same logs added up in another
@@ -182,12 +188,12 @@ export async function pickBeside(decision: Decision, all: readonly Decision[], a
   const why = async (): Promise<string> => {
     if (pick === decision.pick) return decision.why
     try {
-      const { text } = await reason({ system: prompt(WHY_PROMPT), text: `${put(decision, [], HERE, decision.options.map((_, i) => i))}\n\nYou would take: ${letterOf(pick)}. ${clip(decision.options[pick], 200)}`, access, thinking: WHY_THINKING, maxTokens: WHY_THINKING + 1_000, timeoutMs: WHY_MS, signal, last: true })
+      const { text } = await reason({ system: prompt(WHY_PROMPT), text: `${put(decision, '', HERE, decision.options.map((_, i) => i))}\n\nYou would take: ${letterOf(pick)}. ${clip(decision.options[pick], 200)}`, access, thinking: WHY_THINKING, maxTokens: WHY_THINKING + 1_000, timeoutMs: WHY_MS, signal, last: true })
       return clip(text.trim().split('\n')[0], WHY_CHARS)
     } catch (error) {
       if (error instanceof LookFailed) return ''
       throw error
     }
   }
-  return { pick, beside: past.length, isOther, why }
+  return { pick, beside: before.count, isOther, why }
 }

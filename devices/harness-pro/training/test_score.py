@@ -1,5 +1,7 @@
 """A score says what it knows, and says so when that is nothing yet."""
 
+import contextlib
+import io
 import json
 import re
 import subprocess
@@ -8,9 +10,11 @@ import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from unittest import mock
 
 import made_up
-from dataset import read, split
+import score
+from dataset import moment, read, split
 from score import CHIEF, ENOUGH, beside, interval, luck, marks, right, said, table, unseen, without_a_model
 
 
@@ -99,6 +103,32 @@ class Score(unittest.TestCase):
 
     def test_no_pick_is_a_wrong_pick(self):
         self.assertEqual(right(self.held, [None for _ in self.held]), 0)
+
+    def test_each_is_asked_with_what_they_had_decided_before_it(self):
+        """Held-out ones too, and nothing that came after: the adapter, its model before it learned, and recalling."""
+        marked = [replace(question, words=f"canary {question.id}!") for question in (*self.train, *self.held)]
+        asked, ways, held = [], [], {question.id for question in self.held}
+        learned = mock.MagicMock()
+
+        def answers(model, tokenizer, questions, zone, past):
+            ways.append((questions, past))
+            return [(0, 0.5) for _ in questions]
+
+        fake = mock.Mock(load=lambda *_: (learned, None), answers=answers, likeliest=lambda model, tokenizer, some: asked.extend(some) or [0] * len(some))
+        with mock.patch.dict(sys.modules, {"model": fake}), mock.patch.object(score, "read", lambda _: (marked, {})), \
+                mock.patch.object(score, "seen", lambda _: {"base": "b", "to": self.train[-1].at.isoformat()}), \
+                mock.patch.object(sys, "argv", ["score.py", "log", "--zone", "UTC", "--adapter", "new", "--before", "--recalled", "--json"]), contextlib.redirect_stdout(io.StringIO()):
+            score.main()
+        # model.py leaves out what each could not know (test_train.py).
+        self.assertEqual([(len(questions), past) for questions, past in ways], [(len(self.held), marked)] * 2)
+        beside_one = 0
+        for question, (said, count) in zip(self.held, asked, strict=True):
+            shown = {*re.findall(r"canary (\w+)!", said[1]["content"])}
+            before = {one.id for one in marked if one.at < moment(question.asked["t"])}
+            self.assertTrue(shown and shown <= before)
+            self.assertEqual(count, len(question.asked["options"]))
+            beside_one += bool(shown & held)
+        self.assertGreater(beside_one, len(self.held) / 2)
 
     def test_chiefs_own_share_needs_no_model_and_prints_no_words(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -69,6 +69,8 @@ describe.skipIf(!REAL_CLAUDE)('An update as the Pro is plugged in', () => {
   /** Its first words: once, whole, and written down as said that once. */
   const begins = async (since: number, talks: number): Promise<Awaited<ReturnType<ChiefPro['says']>>> => {
     const first = await pro.says(since, 60_000, 'Chief to say something')
+    // Its line is written once it is known where they were, a moment after the first sound.
+    await until('that talk to be written down', () => begun().length > talks || null, 5_000, 20)
     expect(begun().slice(talks).map(({ said }) => said)).toEqual([first.text.replace(/^\[\w+\] /, '')])
     expect([pro.refused, pro.broken]).toEqual([[], []])
     return first
@@ -202,6 +204,6 @@ describe.skipIf(!REAL_CLAUDE)('An update as the Pro is plugged in', () => {
     tells('Harness starts again in the middle of it', from, since)
     expect(pro.updates.at(-1)).toBe('0.1.6426')
     // A Chief that has just started gathers for twenty seconds what he comes with.
-    expect(first.began - at('welcome', from).find((ms) => ms > pro.updatedAt)!, 'from its first greeting on the new image').toBeLessThan(26_000)
+    expect(first.began - at('welcome', from).find((ms) => ms >= pro.updatedAt)!, 'from its first greeting on the new image').toBeLessThan(26_000)
   }, 180_000)
 })
