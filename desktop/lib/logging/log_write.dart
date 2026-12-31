@@ -48,13 +48,20 @@ class LogWrite {
     final before = first._length;
     final text = group.map((write) => write.text).join();
     final one = LogWrite(first.file, text, first.append, prune: first.prune);
-    if (one.run() || first._length != before) return;
+    if (one.run() || before == null || first._length != before) return;
     for (final write in group) {
       write.run();
     }
   }
 
-  int get _length => file.existsSync() ? file.lengthSync() : 0;
+  /// Null if it cannot be told.
+  int? get _length {
+    try {
+      return file.existsSync() ? file.lengthSync() : 0;
+    } catch (_) {
+      return null;
+    }
+  }
 
   /// Best-effort: a log must never break what it only observes. False if it
   /// failed.

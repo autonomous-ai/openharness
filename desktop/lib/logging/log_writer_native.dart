@@ -25,14 +25,15 @@ class LogWriter {
   });
 
   /// So many writes handed over and not done, and the app waits for the disk
-  /// after all: neither memory nor the lines lost with it grow without end.
+  /// after all, so that fewer lines take up memory and are lost with it.
   final int mostBehind;
 
   /// How long a line written at once may hold the app: a part of a frame. On
   /// Windows a wait ends on a clock tick, up to 16 ms.
   final Duration patience;
 
-  /// How long quitting waits for what is not written yet, at most.
+  /// How long quitting waits for what is not written yet, and a line for room
+  /// ([mostBehind]), at most.
   final Duration patienceAtQuit;
 
   SendPort? _thread;
@@ -42,6 +43,9 @@ class LogWriter {
   /// [settle] gave up on a write, and the thread has not caught up since: no
   /// line waits, so a slow spell of the disk costs one wait and not one a line.
   bool _behind = false;
+
+  /// The same of a line that waited for room.
+  bool _full = false;
 
   /// Starts the thread, and completes once it writes: false if it cannot be
   /// started. Until then, and without it, [add] writes in place.
@@ -76,17 +80,18 @@ class LogWriter {
       write.run();
       return;
     }
-    if (_done.count == _given) _behind = false;
+    if (_done.count == _given) _behind = _full = false;
     thread.send(write);
     _given++;
   }
 
   /// Returns once what was handed over is written, or after [patience]; with
-  /// more than [mostBehind] waiting, once there is room again.
+  /// more than [mostBehind] waiting, once there is room again or after
+  /// [patienceAtQuit].
   void settle() {
     if (_thread == null) return;
-    if (_given - _done.count > mostBehind) {
-      _done.wait(_given - mostBehind, null);
+    if (!_full && _given - _done.count > mostBehind) {
+      _full = !_done.wait(_given - mostBehind, patienceAtQuit);
     }
     if (_behind) return;
     _behind = !_done.wait(_given, patience);
@@ -115,7 +120,12 @@ class LogWriter {
       final groups = LogWrite.grouped(waiting);
       waiting.clear();
       for (final group in groups) {
-        LogWrite.runTogether(group);
+        try {
+          LogWrite.runTogether(group);
+        } catch (e) {
+          // An error here would end the thread, and the app would wait for it.
+          debugLogFailure('LogWriter failed: $e');
+        }
         // One by one: the app may wait for the next, not for all of them.
         done.add(group.length);
       }
@@ -160,14 +170,12 @@ final class _Done {
     _wake.signal();
   }
 
-  /// Whether [count] reached [goal] before [limit] ran out; null waits on.
-  bool wait(int goal, Duration? limit) {
+  /// Whether [count] reached [goal] before [limit] ran out.
+  bool wait(int goal, Duration limit) {
     final since = Stopwatch()..start();
     while (count < goal) {
-      final left = limit == null
-          ? -1
-          : limit.inMilliseconds - since.elapsedMilliseconds;
-      if (limit != null && left <= 0) return false;
+      final left = limit.inMilliseconds - since.elapsedMilliseconds;
+      if (left <= 0) return false;
       _wake.wait(left);
     }
     return true;
@@ -188,8 +196,7 @@ sealed class _Wake {
 
   void signal();
 
-  /// Until a signal, for [milliseconds] at most; -1 has no end. May return
-  /// early.
+  /// Until a signal, for [milliseconds] at most. May return early.
   void wait(int milliseconds);
 }
 
@@ -295,6 +302,5 @@ final class _EventWake implements _Wake {
   void signal() => _set(_event);
 
   @override
-  void wait(int milliseconds) =>
-      _waitFor(_event, milliseconds < 0 ? 0xFFFFFFFF : milliseconds);
+  void wait(int milliseconds) => _waitFor(_event, milliseconds);
 }

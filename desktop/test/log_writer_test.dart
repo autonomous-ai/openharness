@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/harness_cli_runner.dart';
@@ -6,6 +7,7 @@ import 'package:harness/logging/app_log.dart';
 import 'package:harness/logging/log_append.dart';
 import 'package:harness/logging/log_export.dart';
 import 'package:harness/logging/log_file.dart';
+import 'package:harness/logging/log_write.dart';
 import 'package:harness/logging/log_writer.dart';
 
 const _slow = Duration(seconds: 1);
@@ -55,6 +57,30 @@ void _failsAfterAppend(File file, String contents) {
   if (contents == '0\n') sleep(const Duration(milliseconds: 300));
   appendLog(file, contents);
   throw FileSystemException('not synced', file.path);
+}
+
+/// A log file that goes away just as its length is asked for.
+class _GoneFile extends Fake implements File {
+  _GoneFile(this.path);
+
+  @override
+  final String path;
+
+  @override
+  Directory get parent => File(path).parent;
+
+  @override
+  bool existsSync() => true;
+
+  @override
+  int lengthSync() => throw FileSystemException('gone', path);
+}
+
+void _endsThread(File file, String contents) => Isolate.exit();
+
+void _slowFirstAppend(File file, String contents) {
+  if (contents == '0\n') sleep(const Duration(milliseconds: 300));
+  appendLog(File(file.path), contents);
 }
 
 void main() {
@@ -280,6 +306,47 @@ void main() {
       );
     });
   }
+
+  test('a disk that does not come back holds the app once', () async {
+    writer = LogWriter(mostBehind: 2, patienceAtQuit: _held);
+    await writer.start();
+    final file = slow()
+      ..append('0')
+      ..append('1');
+    expect(time(() => file.append('2')), lessThan(_held * 1.6));
+    expect(time(() => file.append('3')), lessThan(_held * 0.5));
+    await writer.written();
+  });
+
+  test('a thread that ended holds the app once', () async {
+    writer = LogWriter(mostBehind: 2, patienceAtQuit: _held);
+    await writer.start();
+    final file = DailyLogFile(
+      dir,
+      'app',
+      writer: writer,
+      appendFileUnsynced: _endsThread,
+    );
+    expect(
+      time(() {
+        for (var i = 0; i < 20; i++) {
+          file.append('$i');
+        }
+      }),
+      lessThan(_held * 1.6),
+    );
+  });
+
+  test('a file that goes away does not end the thread', () async {
+    writer = LogWriter(patienceAtQuit: const Duration(seconds: 2));
+    await writer.start();
+    final file = _GoneFile('${dir.path}/app.log');
+    for (var i = 0; i < 5; i++) {
+      writer.add(LogWrite(file, '$i\n', _slowFirstAppend));
+    }
+    writer.finish();
+    expect(File(file.path).readAsStringSync(), '0\n1\n2\n3\n4\n');
+  });
 
   test('a write that fails leaves the next one to work', () async {
     writer = LogWriter(patience: const Duration(seconds: 10));
