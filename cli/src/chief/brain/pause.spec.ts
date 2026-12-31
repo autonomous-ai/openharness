@@ -352,10 +352,10 @@ describe('who only tells something', () => {
   }
   it('is waited for as in the middle until five seconds, is through then, and is read no more', async () => {
     await tells()
-    for (const ms of [1_000, 1_500, 2_000]) { await at(ms); asked.at(-1)!.is(0.03, 0.95); await at(0) }
+    for (const ms of [1_000, 1_500, 2_000]) { await at(ms); asked.at(-1)!.is(0.03, 0.9); await at(0) }
     await at(30_000)
     expect(asked.map(({ silentMs }) => silentMs)).toEqual([500, 1_500, 3_000, 5_000])
-    expect(devices.read.map(([, chance]) => Math.round(chance * 100) / 100)).toEqual([0.03, 0.03, 0.03, 0.98])
+    expect(devices.read.map(([, chance]) => Math.round(chance * 100) / 100)).toEqual([0.03, 0.03, 0.03, 0.93])
   })
   it.each([[0.3, 0.6, false], [0.1, 0.1, true]])('through %s, telling %s: half is %s', async (through, telling, isHalf) => {
     const pause = openPause(async () => ({ through, telling }), devices)
@@ -480,4 +480,82 @@ describe('something softer in their pause', () => {
 it('a key they read out goes to nobody', () => {
   talk.line({ perhaps: { id: 'v1', text: `The key is sk-ant-${'a1B2'.repeat(12)} and` } })
   expect(asked[0]!.said).not.toContain('a1B2a1B2')
+})
+
+// "It is raining again outside." got its answer 7 s after its last sound: both the last look and the model were asked only at five seconds (2026-12-31).
+describe('who only tells something, and is silent for three seconds', () => {
+  const SAID = 'It is raining again outside.'
+  /** Up to the look at three seconds, which reads as [through] and [telling], or is not there yet. */
+  const looked = async (through: number | undefined, telling: number, said = SAID, isBegun = false): Promise<void> => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    if (!isBegun) talk.line({ touch: 'talk' })
+    talk.line({ perhaps: { id: 'v1', text: said, silentMs: 500 } })
+    for (const ms of [500, 1_500]) {
+      asked.at(-1)!.is(0.01, 0.9)
+      await vi.advanceTimersByTimeAsync(ms === 500 ? 1_000 : 1_500)
+    }
+    expect(asked.map(({ silentMs }) => silentMs)).toEqual([500, 1_500, 3_000])
+    expect(answers).toBe(0)
+    if (through !== undefined) asked.at(-1)!.is(through, telling)
+    for (let i = 0; i < 20; i++) await vi.advanceTimersByTimeAsync(0)
+  }
+
+  it('is thought about from then on, and is let go at five without one more look', async () => {
+    await looked(0.01, 0.98)
+    expect([answers, devices.clips, devices.read.at(-1)]).toEqual([1, [], ['v1', 0.01]])
+    await vi.advanceTimersByTimeAsync(1_900)
+    expect(devices.read.at(-1)).toEqual(['v1', 0.01])
+    await vi.advanceTimersByTimeAsync(100)
+    expect([devices.read.at(-1)![0], Math.round(devices.read.at(-1)![1] * 100), asked.length]).toEqual(['v1', 99, 3])
+    vi.useRealTimers()
+    talk.line({ heard: { id: 'v1', text: SAID } })
+    expect((await devices.says()).text).toBe('It is live.')
+    expect(answers).toBe(1)
+  })
+
+  it('and where they go on nothing of that is said: all of it is one turn', async () => {
+    await looked(0.01, 0.98)
+    vi.useRealTimers()
+    talk.line({ speaking: true })
+    expect(devices.clips).toEqual([])
+    talk.line({ heard: { id: 'v1', text: `${SAID} Is it live?` } })
+    expect((await devices.says()).text).toBe('It is live.')
+    expect([answers, devices.clips.length]).toEqual([2, 1])
+  })
+
+  it('nor where a question of Chief\'s is open: they may tell it to somebody in the room', async () => {
+    talk.line({ touch: 'next', decision: beta().id })
+    await devices.says()
+    await settle()
+    await looked(0.01, 0.98, 'Mum, I put the keys on the table.')
+    expect(answers).toBe(0)
+  })
+
+  it('is looked at once more where the look at three seconds comes behind five', async () => {
+    await looked(undefined, 0)
+    await vi.advanceTimersByTimeAsync(2_200)
+    expect(asked.map(({ silentMs }) => silentMs)).toEqual([500, 1_500, 3_000, 5_000])
+    asked[2]!.is(0.01, 0.98)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(devices.read.at(-1)).toEqual(['v1', 0.01])
+    asked[3]!.is(0.01, 0.97)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(Math.round(devices.read.at(-1)![1] * 100)).toBe(98)
+  })
+
+  it('and later in a talk nobody thinks about it: it may be for somebody in the room', async () => {
+    talk.line({ touch: 'talk' })
+    talk.line({ heard: { id: 'v0', text: 'How is Site?' } })
+    await devices.says()
+    await settle()
+    ;[answers, asked] = [0, []]
+    await looked(0.01, 0.98, 'The menu is too long.', true)
+    expect(answers).toBe(0)
+  })
+
+  it.each<[string, number, number, string]>([['it is not that sure', 0.1, 0.6, SAID], ['they stopped in the middle', 0.01, 0.02, 'Tell Site to']])('is looked at once more at five where %s, and nobody thinks about it', async (_, through, telling, said) => {
+    await looked(through, telling, said)
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect([asked.at(-1)!.silentMs, answers]).toEqual([5_000, 0])
+  })
 })
