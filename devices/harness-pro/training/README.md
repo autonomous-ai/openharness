@@ -29,7 +29,7 @@ One night alone, by hand: `home/venv/bin/python nightly.py people/kim --zone Asi
    for the held-out calls: that one, and recalling: Chief's own pick where it was made with past calls beside it, else the
    untrained model with the same. Beside them stands what needs no model: what the agent proposes, always the first, the most
    common.
-4. Training is used where it had more of those calls right than recalling, and more than each of the others. What is used is
+4. Training is used where it had more of those calls right than recalling. The others only say what it is worth. What is used is
    then trained the same way once more, on all their calls: the newest say most of what they are like now. The one that was judged is not kept.
 5. It prints one line, "recalled 20, trained 26 of the same 40 calls (6 to 0, p 0.03): trained is used", and writes its
    numbers to `runs.jsonl`, also how it did on the held-out calls that they made after they heard Chief's pick (`seen`),

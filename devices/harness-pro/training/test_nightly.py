@@ -212,9 +212,11 @@ class Night(ANight):
             self.assertEqual((self.kept(), line["used"]), (None, "recalled"))
             self.assertIn(said, line["did"])
 
-    def test_one_that_is_no_better_than_what_needs_no_model_is_not_used(self):
-        _, line = self.night(new=30, recalled=10, others=30)
-        self.assertEqual((self.kept(), line["used"]), (None, "recalled"))
+    def test_what_needs_no_model_does_not_judge_which_way_is_used(self):
+        """Without the trained one they would go by recalling, which is far worse here."""
+        for number, others in enumerate((30, 40), 1):
+            _, line = self.night(new=30, recalled=10, others=others, seed=number)
+            self.assertEqual((self.kept(), line["used"], line["right"][PROPOSED]), (f"learned from all, seed {number}", "trained", others))
 
     def test_each_night_that_shows_it_again_leaves_one_new_adapter(self):
         for number in (1, 2, 3):
