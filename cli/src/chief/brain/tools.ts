@@ -335,7 +335,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
       description: 'Pass on an order or an answer the person just gave for one or more agents, when it is not one of the waiting decisions.',
       properties: {
         agents: { type: 'array', items: { type: 'string' }, description: 'Who gets it, by the names their lines begin with. ["everyone"] is all of them.' },
-        message: { type: 'string', description: 'What the agent should read: their order, in the language they spoke, with "it" and "that" spelled out. Add nothing they did not say.' },
+        message: { type: 'string', description: 'What the agent should read: their order, in the language they spoke, with "it" and "that" spelled out. Add nothing they did not say. It is said to that agent: "Ask Kite for the bill" is "Give me the bill.", "Ask Kite whether the door is dry" is "Is the door dry?", "Hỏi Kite xin số liệu" is "Cho tôi số liệu."' },
         who: { type: 'string', description: 'Their own words for whom it is for, copied: "the PM", "it". They are left out of the message. Leave it out when they named nobody.' },
         words: { type: 'string', description: 'Their own words that order it, copied from what they just said.' },
       },

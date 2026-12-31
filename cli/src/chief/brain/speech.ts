@@ -452,7 +452,7 @@ export function whichSaid(names: string[], tongue: Tongue, n = 1): string {
 }
 /** An order for many, said back once with how many get it. */
 export function crowdSaid(n: number, order: string, tongue: Tongue): string {
-  const what = goesOut(order, tongue), count = COUNTS[tongue][n] ?? String(n)
+  const what = goesOut(askedOf(order, order, [], true) ?? order, tongue), count = COUNTS[tongue][n] ?? String(n)
   return tongue === 'vi' ? `Cả ${count}, ${what} nhé?` : `${n === 2 ? 'Both' : `All ${count}`}, ${what}?`
 }
 /** An answer that comes long after the question: [said], with what they had asked (about [who]) before it. */
@@ -514,8 +514,36 @@ export function leaveSaid(asks: ReadonlyArray<{ who: string[]; machine?: string 
 export const onlyThisSaid = (question: string, tongue: Tongue): string => tongue === 'vi' ? `[cheerful] Hết rồi, chỉ còn việc này: ${question.replace(INSIDE, (first) => first.toLowerCase())}` : `[cheerful] Nothing else. Only this one: ${question.replace(INSIDE, (first) => first.toLowerCase())}`
 /** What would go out, as a question says it: all of it, or how it begins and that there is more. "Shall I tell Site?" told them nothing of
  *  what they were to say yes to (2026-12-29). */
+const THEY = '(?:all|both|each|every one|everyone|everybody|them|these|those|it|him|her)(?: (?:of them|of these|of those|three|four|two|five))?|(?:cả |tất cả |mấy |hai |ba )*(?:tụi nó|bọn nó|đứa nó|đứa|tất cả|cả hai|cả ba|nó|họ)'
+const ALL_OF = '(?:all|both|each)(?: of (?:them|these|those))?|every one|everyone|everybody|tất cả|cả hai|cả ba'
+const ASKS_AT = '(?:^|[.!?,;:] *|(?:^|[\\s,])(?:please|and|then|also|now|just|okay|ok|so|but|chief|i|you|(?:remember|forget|want you|like you|need you) to|rồi|và|nhớ|quên|hãy|giúp|em|với|lại|cũng) )'
+const A_FACT = '(?:whether|if|what|when|who|whose|which|how|why|where|about)', TELLS_ANOTHER = /(?:^|[^\p{L}])(?:tell|ask \S+ to|have|let|bảo|nói|nhắn|nhờ|kêu)(?![\p{L}])[^.!?;]*$/iu
+/** "Ask Kite for the bill": what Kite reads, "Give me the bill.", for "Ask for the bill." has it go and ask (2026-12-31). [said]: all that they said, which tells whether [names] are
+ *  asked, or are told to ask somebody. [isAlone]: only the message is known, and "ask her about it" may be of anybody. Undefined: it is another order. */
+export function askedOf(message: string, said: string, names: readonly string[], isAlone = false): string | undefined {
+  const all = said.trim(), one = message.trim().replace(/^(?:(?:and|then|also|now|just|okay|ok|so|please|(?:can|could|will|would) you|remember to|don't forget to|rồi|và|nhớ|đừng quên|giúp|em)(?: |, ))+/iu, ''), named = names.map((name) => name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')).join('|')
+  const many = (who: string): string => `(?:(?:the|my|our|con|bạn|đứa) )?(?:${who})(?:(?:,| and|, and| or| với| và) (?:${who}))*(?: (?:each|both|all|mỗi đứa|mỗi người))?`
+  const at = (who: string): RegExpExecArray | null => new RegExp(`${ASKS_AT}(?:ask|hỏi|xin) ${who}(?![\\p{L}\\p{N}])(?! to )`, 'iu').exec(all)
+  // Behind "tell Kite to" it is Kite that asks: "them" are others then. By its name it is Kite that is asked.
+  const isNamed = named !== '' && at(many(named)) !== null, them = at(many(isAlone ? ALL_OF : THEY)), isThem = them !== null && !TELLS_ANOTHER.test(all.slice(0, them.index))
+  // "Ask the painter for it": whom they ask is no name, and the message leaves it out.
+  const loose = new RegExp(`${ASKS_AT}ask (?!for |${A_FACT} |to )(?:(?!to |for )\\S+ ){1,6}(?:for|${A_FACT}) `, 'iu').exec(all)
+  const isLeftOut = new RegExp(`^(?:please )?ask (?:for|${A_FACT}) `, 'iu').test(one) && loose !== null && !TELLS_ANOTHER.test(all.slice(0, loose.index))
+  if (!isNamed && !isThem && !isLeftOut) return undefined
+  const whom = many(named ? `${named}|${THEY}` : THEY), take = (way: string): string | undefined => new RegExp(way, 'isu').exec(one)?.[1]
+  const whole = (lead: string, rest: string): string => `${lead} ${rest}`.replace(/[.?!…]*$/u, '.')
+  const thing = take(`^(?:please )?ask (?:${whom} )?(?:me )?for (\\S.*)$`)
+  if (thing !== undefined) return whole('Give me', thing.replace(/^(?:its|their|his|her) /iu, 'your '))
+  const fact = take(`^(?:please )?ask (?:${whom} )?(${A_FACT} \\S.*)$`)
+  if (fact !== undefined) return whole('Tell me', fact)
+  const wanted = take(`^(?:hỏi (?:${whom} )?xin|xin) (?:${whom} )?(\\S.*)$`)
+  if (wanted !== undefined) return whole('Cho tôi', wanted)
+  const known = take(`^hỏi (?:${whom} )?(?:(?:xem|coi|thử|là) )*(\\S.*)$`)
+  return known === undefined ? undefined : whole('Cho biết', known)
+}
 /** What [who] is to do, of all they said: "Shall I tell Kite: tell Kite to print it., Go ahead?" said whom it is for twice (2026-12-30). */
-export function partOf(words: string, who: string): string {
+export function partOf(whole: string, who: string): string {
+  const words = askedOf(whole, whole, [who], true) ?? whole
   const name = who.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), own = words.trim().replace(new RegExp(`^(?:please )?(?:(?:tell|ask|have|get) ${name}(?: to |: ?)|(?:nhờ |bảo |nhắn |nói (?:với )?)${name}(?:: ?| ))(?=\\S)`, 'iu'), '')
   return own.replace(/[.!…]+,\s+(\p{L})/gu, (_, first: string) => `, ${first.toLowerCase()}`)
 }

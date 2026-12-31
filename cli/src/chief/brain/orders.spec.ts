@@ -368,6 +368,25 @@ describe('in the talk', () => {
     expect(await say(heard)).toMatch(/^(?:Sent|Gửi)/)
     expect(devices.sends).toHaveLength(count)
   })
+  // "Ask Garden and Bakery each for a one word title." reached both as "Ask for a one word title": they were to go and ask (2026-12-31).
+  it.each([
+    ['Ask Lamp and Otter each for a one word title for the winter picnic.', ['Lamp', 'Otter'], 'Ask for a one word title for the winter picnic.', 'Give me a one word title for the winter picnic.'],
+    ['Ask Otter for the numbers of last week.', ['Otter'], 'Ask Otter for the numbers of last week.', 'Give me the numbers of last week.'],
+    ['Ask all of them for a short summary of today.', ['everyone'], 'Ask all of them for a short summary of today.', 'Give me a short summary of today.'],
+    ['And ask Otter whether the tests are through.', ['Otter'], 'Ask whether the tests are through.', 'Tell me whether the tests are through.'],
+    ['Can you ask Otter what the new sign costs?', ['Otter'], 'Ask what the new sign costs.', 'Tell me what the new sign costs.'],
+    ['Hỏi Lamp với Otter mỗi đứa một cái tên cho buổi dã ngoại.', ['Lamp', 'Otter'], 'Hỏi một cái tên cho buổi dã ngoại.', 'Cho biết một cái tên cho buổi dã ngoại.'],
+    ['Xin Otter bản nháp của tờ giá.', ['Otter'], 'Xin bản nháp của tờ giá.', 'Cho tôi bản nháp của tờ giá.'],
+    ['Hỏi Otter xin số liệu tuần trước.', ['Otter'], 'Hỏi Otter xin số liệu tuần trước.', 'Cho tôi số liệu tuần trước.'],
+    ['Hỏi Otter xem kiểm thử xong chưa.', ['Otter'], 'Hỏi xem kiểm thử xong chưa.', 'Cho biết kiểm thử xong chưa.'],
+    // Who is to go and ask is told just that.
+    ['Tell Otter to ask for the invoice.', ['Otter'], 'Ask for the invoice.', 'Ask for the invoice.'], ['Tell Otter to ask Mia for the price.', ['Otter'], 'Ask Mia for the price.', 'Ask Mia for the price.'],
+    ['Ask Otter to ask the printer for a price.', ['Otter'], 'Ask the printer for a price.', 'Ask the printer for a price.'], ['Nói Otter hỏi lại khách.', ['Otter'], 'Hỏi lại khách.', 'Hỏi lại khách.'], ['Nhờ Otter xin giá nhà in.', ['Otter'], 'Xin giá nhà in.', 'Xin giá nhà in.'],
+  ])('who is asked for something is not told to ask: "%s"', async (heard, agents, message, goes) => {
+    says = ['Got it, noted.']; tells = { agents, message }
+    await say(heard)
+    expect([...new Set(devices.sends.map((one) => one.text.split('\n')[0]!.replace(/ \(".*$/u, '')))]).toEqual([goes])
+  })
   it('but what it would add to their order is asked first', async () => {
     says = ['Should I tell Otter to sweep the yard by Friday?']; tells = { agents: ['Otter'], message: 'Sweep the yard by Friday.' }
     await say('Tell Otter to sweep the yard.')
