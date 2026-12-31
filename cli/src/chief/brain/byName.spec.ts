@@ -166,3 +166,44 @@ describe('a question about somebody, or money, where others are about', () => {
     expect(sent()).toEqual([])
   })
 })
+
+// "Shop, go with the second option." was asked back though both had been read out twice (2026-12-31).
+describe('its agent by name and a place in the list of its one open question', () => {
+  const TICKETS = { options: ['Copper tokens', 'Blue paper tickets'], spoken: 'Craft fair booth: copper tokens or blue paper tickets for entry?', topic: 'Craft fair booth' }, TWO = { options: ['Đồng xu', 'Vé giấy xanh'], spoken: 'Gian hàng: đồng xu hay vé giấy xanh?', topic: 'Gian hàng' }
+  const open = async (of: Partial<Decision>, first: string): Promise<void> => {
+    await ask('Which one for the booth?', { yes: undefined, no: undefined, ...of } as Partial<Decision>); talk.line({ over: 'silence' }); talk.line({ touch: 'talk' })
+    reply = 'Shop needs your pick for the booth.'; await say(first); reply = 'It is a warm day.'; await say('how is the weather out there')
+    reply = "Shop's second option is the other one. Is that what you meant?"
+  }
+  it.each([
+    ['Shop, go with the second option.', 'Blue paper tickets'], ['Shop, the second one.', 'Blue paper tickets'], ['Go with the second option for Shop.', 'Blue paper tickets'], ['Tell Shop the first one.', 'Copper tokens'], ['Shop, option two.', 'Blue paper tickets'], ['Shop, option one.', 'Copper tokens'], ['Shop, number one please.', 'Copper tokens'], ['For Shop, the last one.', 'Blue paper tickets'],
+  ])('"%s" goes at once, and is said with what it is', async (heard, goes) => {
+    await open(TICKETS, "read me Shop's question")
+    expect([await say(heard), sent()]).toEqual([`${goes}, sent to Shop.`, [goes]])
+  })
+  it.each([['Shop, chọn phương án thứ hai đi.', 'Vé giấy xanh'], ['Shop lấy cái đầu tiên nha.', 'Đồng xu']])('"%s" too', async (heard, goes) => {
+    await open(TWO, 'đọc câu hỏi của Shop đi')
+    await say(heard)
+    expect(sent()).toEqual([goes])
+  })
+  it.each(['Shop, what was the second option?', 'Shop, not the second option.', 'Docs, go with the second option.', 'Shop, go with the third option.', 'Shop, the second one looks odd.', 'Shop, maybe the second one.'])('and "%s" sends nothing', async (heard) => {
+    await open(TICKETS, "read me Shop's question")
+    await say(heard)
+    expect(sent()).toEqual([])
+  })
+  it('and so it does right after it was read out', async () => {
+    await ask('Which one for the booth?', { yes: undefined, no: undefined, ...TICKETS } as Partial<Decision>)
+    expect([await say('Shop, go with the second option.'), sent()]).toEqual(['Blue paper tickets, sent to Shop.', ['Blue paper tickets']])
+  })
+  it('and by the order in which they heard them', async () => {
+    await open({ ...TICKETS, spoken: 'Craft fair booth: blue paper tickets or copper tokens for entry?' }, "read me Shop's question")
+    await say('Shop, go with the second option.')
+    expect(sent()).toEqual(['Copper tokens'])
+  })
+  it('and where two of its questions wait it is asked', async () => {
+    await ask('Which sign?', { yes: undefined, no: undefined, options: ['Red', 'Green'], spoken: 'The sign: red or green?', topic: 'Sign' } as Partial<Decision>)
+    await open(TICKETS, "read me Shop's question")
+    await say('Shop, go with the second option.')
+    expect(sent()).toEqual([])
+  })
+})

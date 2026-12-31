@@ -285,7 +285,7 @@ export function openByModel(talk: Talking): ByModel {
     /** It asks for a yes to their own order, and adds nothing: not one of two agents, no time and no number. */
     const asksTheirs = (text: string): boolean => {
       const all = talk.reader.agents().filter(({ state }) => state !== 'gone' && state !== 'stopped'), named = mentioned(all, text), asks = sentences(text).filter((one) => one.endsWith('?'))
-      const known = `Shall I? ${crowdSaid(all.length, heard, talk.tongue)} ${named.length === all.length ? named.map((one) => one.heard).join(' ') : ''}`
+      const known = `Shall I? ${heard} ${crowdSaid(all.length, heard, talk.tongue)} ${named.length === all.length ? named.map((one) => one.heard).join(' ') : ''}`
       return asks.length > 0 && asks.every((one) => takesYes(one) && shares(one, heard) && within(one, known))
     }
     /** "We bought a clover green sofa": the only name in it is a word for a thing, and they wanted nothing. */

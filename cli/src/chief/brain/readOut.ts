@@ -45,6 +45,18 @@ export function placeChosen(heard: string, count: number): number | undefined {
 }
 const PLACES = ['first đầu nhất', 'second hai', 'third ba']
 const CHOOSES = /^(?:\S+ ){0,3}?(?:(?:go|going) with|take|pick|choose|chọn|lấy) (?:the |cái |phương án )?(?:(first|second|third|đầu|thứ (?:nhất|hai|ba))|(last|cuối))(?: tiên)?(?: (?:one|option|choice))?(?: (?:please|then|for me|đi|nha|nhé))*$/u
+const BY_PLACE = /^(?:(?:ok|okay|yes|yeah|so|well|and|then|please|ừ|dạ|rồi) )*(?:(?:i ll|i will|we ll|we will|let s|i d|i would|it should|should|to) )?(?:(?:go|going|goes) (?:with|for)|take|takes|pick|choose|use|do|chọn|lấy|dùng|làm|theo)? ?(?:the |cái |câu |phương án )*(?:(first|second|third|đầu|thứ (?:nhất|hai|ba))|(last|cuối)|(?:option|number|choice|số|phương án|cách) (?:number )?(one|two|three|1|2|3|một|hai|ba))(?: (?:tiên|cùng))?(?: (?:one|option|choice))?(?: (?:please|then|for me|đi|nha|nhé|ạ|luôn))*$/u
+const PLACED = [/^(?:first|đầu|thứ nhất|one|1|một)$/u, /^(?:second|thứ hai|two|2|hai)$/u, /^(?:third|thứ ba|three|3|ba)$/u], ONE_AT = ['the first one', 'the second one', 'the third one']
+/** They name the agent, and of what it asks a place in the list and nothing else: "Shop, go with the second option.", "Tell Shop the first one." Said as heard.ts reads a place. */
+export function placeFor(heard: string, agents: ChiefAgent[], id: string): string | undefined {
+  if (heard.includes('?')) return undefined
+  const named = mentioned(agents, heard).filter(({ score }) => score >= NAMED)
+  if (!named.length || named.some(({ agent }) => agent.id !== id)) return undefined
+  // "Shop, option one." has "Shop option" for a name, as "the Shop one" is.
+  const own = plain(handles(agents).get(id) ?? ''), left = named.reduce((text, one) => text.replace(` ${own && ` ${plain(one.heard)} `.includes(` ${own} `) ? own : plain(one.heard)} `, ' @ '), ` ${plain(heard)} `).replace(/ (?:(?:please )?(?:tell|bảo|nói|nhắn|kêu|for|to|with|cho|với|bên) )?@ /u, ' ').replace(/\s+/gu, ' ').trim()
+  const [is, first, last, number] = BY_PLACE.exec(left) ?? [], at = is === undefined ? -1 : PLACED.findIndex((one) => one.test(first ?? number ?? ''))
+  return last ? 'the last one' : ONE_AT[at]
+}
 /** To read is of the very words of it. */
 export const READS = /(?:^|\s)(?:read|đọc)(?!\p{L})/iu
 
