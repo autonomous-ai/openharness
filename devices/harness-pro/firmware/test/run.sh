@@ -100,7 +100,7 @@ cc "${cflags[@]}" -o "$out/test_needs" "$here/test_needs.c" "${objs[@]}"
 "$out/test_needs"
 # What the round dial shares (devices/harness-device), at sizes that are not the Pro's: each of them is a build's to set.
 round=(-DHT_WIDTH=466 -DHT_HEIGHT=466 -DPOD_AGENTS_MAX=100 -DPOD_LIVE_TOP=0 -DPOD_LIVE_COLS=6 -DPOD_LIVE_ROWS=1 -DPOD_LIVE_STEP=466
-       -DDEC_ROWS=1 -DDEC_PITCH=466 -DPOD_NOTICE_Y=207 -DPOD_NOTICE_W=400 -DPOD_BOTTOM_Y=401 -DBAKE_ARENA_PX=65536)
+       -DDEC_ROWS=1 -DDEC_PITCH=466 -DPOD_NOTICE_Y=207 -DPOD_NOTICE_W=412 -DPOD_BOTTOM_Y=401 -DBAKE_ARENA_PX=65536)
 cc "${cflags[@]}" "${round[@]}" -o "$out/test_sizes" "$here/test_sizes.c" "$fw/main/app/pod_glue.c" "$pod"/{pod_model,pod_nav,decisions,needs}.c \
    "$pod"/{pod_apps,pod_time,pod_shared,pod_draw,pod_pet,pets,pets_ask,pets_codex,engine_logos}.c "$pod"/home/{ph_chief,ph_light,ph_ink}.c \
    "$disp/terminal.c" "$disp/pro_canvas.c" "$out/pro_fonts.c" -lm

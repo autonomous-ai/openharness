@@ -154,7 +154,7 @@ void pod_ui_render(pod_ui_t *u, ht_scene_t *scene, uint32_t now_ms)
     if (now_ms - c->sends_at > 60000 && now_ms - c->sends_at < UINT32_MAX / 2) c->sends[0] = 0;   // long over: nothing of it comes back
     if (u->notice_on && u->model.linked && u->nav.screen == POD_LIVE) {   // the other two show no words but the topics
         // Two runs: the pill, with a rim that stands out from a black key, and its line. Present or absent is a different state, each constant.
-        const ht_pro_font_t *font = &ht_pro_24;
+        const ht_pro_font_t *font = &POD_NOTICE_FONT;
         int w = ht_pro_width(font, u->notice);
         if (w > POD_NOTICE_W) w = POD_NOTICE_W;
         const int pw = w + 40;
