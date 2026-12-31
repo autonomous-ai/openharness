@@ -112,7 +112,7 @@ void chief_face_begin(void *room)
     if (!pro_cable_begin(s_face->rooms + app_room())) WARN("no memory for a lock: he cannot hear");
     pod_cell_bake_into(s_face->arena);
     // Their stacks are inside the chip, where the light then takes the largest block there is.
-    if (!audio_take()) WARN("no memory for the speaker's task: he is not heard");
+    if (!audio_prepare()) WARN("no memory for the speaker's task: he is not heard");
     if (!pro_rec_init()) WARN("no memory for the recorder: he hears nobody");
     begin_making();
 }
@@ -121,6 +121,13 @@ void chief_face_end(void)
 {
     pro_cable_end();
     pro_app_end();
+}
+// The codecs stop and set the clocks as they open, and the USB port loses packets in that very moment, or no longer answers (#4851). So he has them once
+// the first lists are in, a second or so after his face. A tap until then finds no microphone, and its talk is over within a second.
+void chief_face_tick(void *ctx)
+{
+    pro_cable_tick(ctx);
+    if (pro_cable_settled()) audio_take();
 }
 bool chief_face_ended(void)
 {

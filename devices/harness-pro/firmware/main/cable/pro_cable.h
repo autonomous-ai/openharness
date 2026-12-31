@@ -21,6 +21,8 @@ void pro_cable_end(void);
 // A frame that the dial answers itself (its hello, ping, settings, image and pets), on the same task: only counted, for the numbers and the silence.
 struct cJSON;
 void pro_cable_passes(const struct cJSON *root);
+// The computer has told what it had to tell at the start: the agents are here and nothing came for a moment, or it has taken too long.
+bool pro_cable_settled(void);
 #endif
 
 // ---- sends Pod uses ----
