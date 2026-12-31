@@ -7,7 +7,7 @@ import { patientExec } from '../patientExec.js'
 import type { PtyHostClient } from '../ptyHost/client.js'
 import { windowsProcessRow, windowsProcessRows, windowsProcessTable, WINDOWS_PS_TIMEOUT_MS, type WindowsPsRun } from './processTable.js'
 
-const CLAUDE = { pid: 900, parentPid: 4, executable: 'claude.exe', startMarker: 'w:133', args: 'claude.exe --resume x', nativeArgv: ['claude.exe', '--resume', 'x'] }
+const CLAUDE = { pid: 900, parentPid: 0, executable: 'claude.exe', startMarker: 'w:133', args: 'claude.exe --resume x', nativeArgv: ['claude.exe', '--resume', 'x'] }
 const SYSTEM = { pid: 4, parentPid: 0, executable: 'System', startMarker: '', args: '', nativeArgv: [] }
 
 const clientReplying = (reply: unknown) => ({ call: vi.fn(async () => reply) }) as unknown as PtyHostClient
@@ -27,6 +27,25 @@ describe('windowsProcessRows', () => {
     const client = clientReplying({ state: 'ok', value: { rows: [SYSTEM, CLAUDE] } })
     expect(await windowsProcessRows(client)).toEqual([CLAUDE])
     expect(client.call).toHaveBeenCalledWith({ op: 'processes' })
+  })
+
+  // Windows gives a dead process's pid out again, and what that one started goes on naming it.
+  it.each([
+    ['that started before it', 'w:134431496000000000', 80],
+    ['that started in the same moment', 'w:134431496100000000', 80],
+    ['that started after it', 'w:134431496200000000', 0],
+    ['whose start cannot be read', 'soon', 0],
+    ['the scan could not open', '', 0],
+  ])('names a parent %s, or none', async (_name, startMarker, parentPid) => {
+    const parent = { ...CLAUDE, pid: 80, parentPid: 0, startMarker }, child = { ...CLAUDE, parentPid: 80, startMarker: 'w:134431496100000000' }
+    const rows = await windowsProcessRows(clientReplying({ state: 'ok', value: { rows: [child, parent] } }))
+    expect(rows?.find((row) => row.pid === CLAUDE.pid)?.parentPid).toBe(parentPid)
+  })
+
+  it('names no parent the table does not list, nor one of a process whose own start cannot be read', async () => {
+    const parent = { ...CLAUDE, pid: 80, parentPid: 7 }
+    expect((await windowsProcessRows(clientReplying({ state: 'ok', value: { rows: [parent, { ...CLAUDE, parentPid: 80, startMarker: 'soon' }] } })))
+      ?.map((row) => row.parentPid)).toEqual([0, 0])
   })
 
   it('returns null, not [], when the read fails', async () => {

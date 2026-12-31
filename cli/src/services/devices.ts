@@ -73,7 +73,7 @@ import { CmuxSource } from '../cable/hosts/cmuxSource.js'
 import { createCtermAppAdapter, ctermConversation } from '../cable/hosts/ctermApp.js'
 import { CtermSleepingSource } from '../cable/hosts/ctermSleeping.js'
 import { createCursorFolderAdapter, isFolder } from '../cable/hosts/cursorFolder.js'
-import { DialogLook, type DialogLookDeps, type HerdrCandidate } from '../cable/hosts/dialogLook.js'
+import { dialogFound, DialogLook, type DialogLookDeps, type HerdrCandidate } from '../cable/hosts/dialogLook.js'
 import { watchNearest } from '../cable/hosts/folderWatch.js'
 import { FOCUS_FAILS_MAX, startFocusPoll, type FocusPoll } from '../cable/hosts/focusPoll.js'
 import { createCodexAppAdapter } from '../cable/hosts/codexApp.js'
@@ -108,11 +108,11 @@ import { firstOuter, type NestedLookup } from '../cable/hosts/outer.js'
 import { readRecord } from '../cable/hosts/record.js'
 import { HostRegistry, type HostEntry } from '../cable/hosts/registry.js'
 import { codexStarted, scanViews } from '../cable/hosts/scanView.js'
-import { appRoots, learnApps, readBundleId, readMadeBy, readProcessNames, readPtyOwner, readTtyName, readWindowsProcesses, readWindowsPtyOwner, scanLearnsApps } from '../cable/hosts/scannedApp.js'
+import { type Exec, appRoots, learnApps, readBundleId, readMadeBy, readProcessNames, readPtyOwner, readTtyName, readWindowsProcesses, readWindowsPtyOwner, scanLearnsApps } from '../cable/hosts/scannedApp.js'
 import { type DialogHost, SCREEN_BOUNDS } from '../cable/hosts/screenRead.js'
 import { createScrollLines } from '../cable/hosts/scrollLines.js'
 import { pagesOf } from '../cable/hosts/select.js'
-import { createTabsAdapter, isTabApp, readTabTty, runPs, type Tab, type TabApp, type TabTty } from '../cable/hosts/tabs.js'
+import { clientTtyForm, createTabsAdapter, isTabApp, readTabTty, runPs, type Tab, type TabApp, type TabTty } from '../cable/hosts/tabs.js'
 import { readTabProcess, readTtyReaders, tabsTyping, type TabProcess } from '../cable/hosts/tabsType.js'
 import { createTmuxAdapter, createTmuxNested, createTmuxOuter, tmuxPaneParts } from '../cable/hosts/tmux.js'
 import type { HostAgent, HostAgentState, PaneTell } from '../cable/hosts/types.js'
@@ -154,7 +154,7 @@ import { codexTurnAges } from '../devices/codexRunning.js'
 import { claudePluginState, installedSkills } from '../devices/dialSkill.js'
 import { DIAL_SETUP_COUNTS, readOrcaConnected, readRemoved, readSetup, SETUP_COUNTS } from '../devices/dialSkillFiles.js'
 import { createMuseConsoleAdapter, helperFeatures, runHelper } from '../cable/hosts/museConsole.js'
-import { museLog, museOver, museRecord, museStands, MuseTold, openMuse, watchMuse } from '../cable/hosts/museOpen.js'
+import { museLog, museOver, museRecord, museStands, MuseTold, openMuse, watchMuse, watchMuseStarts } from '../cable/hosts/museOpen.js'
 import { createMuseHookSetup } from '../devices/museHooks.js'
 import { createOrcaHomesCache, orcaBinary, orcaHomesDeps, readOrcaHomes, type OrcaHomesCache } from '../devices/orcaHomes.js'
 import { orcaPluginRun, type OrcaPluginRun } from '../devices/orcaPlugin.js'
@@ -1235,7 +1235,15 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     createMuseConsoleAdapter({ platform: apps.platform, binary: ptyHostBinary, features: helperFeatures,
       record: async (sessionId, rows) => await museRecord(env.MUSE_HOME, sessionId)
         ?? (await museTold.open(rows)).find(({ id }) => id === sessionId) ?? null,
-      stands: (sessionId) => museStands(env.MUSE_HOME, sessionId), processes: listProcesses, run: runHelper, after: timerIn('muse'), log }),
+      stands: (sessionId) => museStands(env.MUSE_HOME, sessionId), processes: listProcesses, run: runHelper, after: timerIn('muse'),
+      terminals: { kitty, wezterm }, now: monotonic, process: (pid) => readTabProcess(pid, undefined, clientTtyForm(apps.platform)), alive: pidAlive,
+      async madeIn(pid) {
+        // It chooses the window words go to: /bin/ps, never one from the PATH.
+        const ps: Exec = (_ps, args, bounds) => runPs([...args], bounds)
+        const rows = await readProcessNames(ps)
+        const made = (await readMadeBy([pid], rows, (at) => readTtyName(at, ps), ['kitty', 'wezterm'])).get(pid)
+        return made && { host: made.host, found: dialogFound(pid, made, new Map(rows.map((row) => [row.pid, row]))) }
+      }, log }),
   ].map(noting)]
   const opener = createOpenActions({ run: apps.run, platform: apps.platform, adapters, log, bin: openBin, raise, windows,
     windowOf: (agentId) => observed?.windowOf(agentId),
@@ -1461,15 +1469,22 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  Set up where the dial setup is, with a listener of the devices' own. */
   const museHooks = deps.listen ? createMuseHookSetup({ port: () => savedDaemonPort(core.dataDir, env.PORT), log }) : null
   /** The watch for a Muse Code that opens: pushed, so one nobody has typed into yet is listed at once, not at the next scan.
-   *  Held only while a dial needs rows and Muse has kept anything here. */
+   *  Held only while a dial needs rows, from before Muse's folder is there: the first ever is told too. */
   let museWatch: (() => void) | undefined
+  /** On Windows, where Muse keeps no record: the watch for the file each Muse writes as it starts, from before Muse's
+   *  folder is there. Each start is a scan of its own, after one under way, which may have read the processes before it. */
+  let museStarts: (() => void) | undefined
   const watchMuses = (source: ObservedSource): void => {
-    if (museWatch || !existsSync(env.MUSE_HOME)) return
-    museWatch = watchMuse(env.MUSE_HOME, (sessionId) => { void partEnd('observed', () => source.lookFor(sessionId)) }, deps.watchStore ?? watchNearest)
+    if (apps.platform === 'win32') {
+      museStarts ??= watchMuseStarts(env.MUSE_HOME, () => { void partEnd('observed', () => source.scanAfter()) }, deps.watchStore ?? watchNearest)
+    }
+    museWatch ??= watchMuse(env.MUSE_HOME, (sessionId) => { void partEnd('observed', () => source.lookFor(sessionId)) }, deps.watchStore ?? watchNearest)
   }
   const dropMuseWatch = (): void => {
     museWatch?.()
     museWatch = undefined
+    museStarts?.()
+    museStarts = undefined
   }
   /** An open scan, once Orca's homes are read again where the last read is old (at most its 5 s): a session in an account
    *  added since is found by this scan. */

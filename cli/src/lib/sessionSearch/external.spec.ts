@@ -167,6 +167,30 @@ describe('OpenSessions', () => {
     expect(looks()).toBe(4)
   })
 
+  it('looks anew for what just opened: not in a recent answer, nor in a look that began before', async () => {
+    const ids = ['a']
+    let gate: Promise<void> | null = null
+    const { sessions, looks } = open([{ engine: 'muse', scan: async () => [], owners: async () => {
+      const claims = ids.map((sessionId) => ({ sessionId, pid: 1, record: sessionId }))
+      await gate
+      return claims
+    } }])
+    await sessions.owners()
+    ids.push('b')
+    expect([...(await sessions.owners()).keys()]).toEqual(['a'])
+    expect([...(await sessions.ownersNow()).keys()]).toEqual(['a', 'b'])
+    expect(looks()).toBe(2)
+    let go = (): void => {}
+    gate = new Promise((done) => { go = done })
+    const before = sessions.owner('a')
+    ids.push('c')
+    const now = sessions.ownersNow()
+    go()
+    await before
+    expect([...(await now).keys()]).toEqual(['a', 'b', 'c'])
+    expect(looks()).toBe(4)
+  })
+
   it("carries on when one engine cannot say, and asks nothing more when none has anything open", async () => {
     const log: string[] = []
     let asked = 0
