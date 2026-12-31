@@ -1,3 +1,4 @@
+import { readdirSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { codeLine, markIn, newCode, withoutCode, withoutOffers, withoutTags } from './offerMark.js'
 import { redact } from '../listen/redact.js'
@@ -51,6 +52,11 @@ describe('nothing the model is given has a mark', () => {
 it.each(['How long does it take?', 'What is the password?', 'The door code?', 'Mã cửa là gì?'])('the model reads the code, behind what is masked too: "%s"', (heard) => {
   const codes = Array.from({ length: 500 }, newCode)
   expect(codes.filter((one) => !redact(`They said: "${heard}"\n${codeLine(one)}`).includes(one))).toEqual([])
+})
+it('nor is a word of Chief\'s own instructions masked', () => {
+  const at = new URL('./prompts/', import.meta.url), all = readdirSync(at).map((name) => [name, readFileSync(new URL(name, at), 'utf8')] as const)
+  expect(all.length).toBeGreaterThan(40)
+  expect(all.filter(([, text]) => redact(text) !== text).map(([name]) => name)).toEqual([])
 })
 it('the code is in nothing that is kept', () => expect(withoutCode(`${codeLine(code)} ${mark.toUpperCase()}`, code)).not.toMatch(new RegExp(code, 'i')))
 
