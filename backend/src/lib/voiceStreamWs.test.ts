@@ -976,3 +976,140 @@ describe('the log', () => {
     expect(logged).not.toContain('"text"')
   })
 })
+
+describe('the words a stream is likely to hold', () => {
+  const ASKED = 'lang=en&sr=16000&terms=1'
+  const LIST = ['Phone prices', 'desk plants']
+  const doubted = [{ word: 'plans', confidence: 0.4, start: 0.2, end: 0.5 }]
+  const says = (frame: object) => fake.peer!.send(JSON.stringify(frame))
+  const configured = () => fake.texts().filter((frame) => (frame as Frame).type === 'Configure').map((frame) => (frame as Frame).keyterms)
+  /** Speaks a second and stops: the `done`, and the stream's line. */
+  async function toTheEnd(daemon: Daemon, text = 'the desk plans', words: unknown = doubted) {
+    await speakMs(daemon, 1_000)
+    daemon.text({ type: 'finalize' })
+    await fake.until(() => fake.texts().some((frame) => (frame as Frame).type === 'Finalize'))
+    fake.results({ text, isFinal: true, fromFinalize: true, words })
+    const done = await daemon.frame('done')
+    await vi.waitFor(() => expect(streamLines()).toHaveLength(1))
+    return { done, line: streamLines()[0] }
+  }
+  const noWordLogged = () => {
+    for (const word of ['Phone', 'prices', 'plants', 'plans', 'secret', 'late']) expect(JSON.stringify(allLogged())).not.toContain(word)
+  }
+
+  it('changes nothing for a stream that does not ask: the same request and frames, and a list ends it', async () => {
+    for (const query of ['lang=en&sr=16000', 'lang=en&sr=16000&terms=0', 'lang=en&sr=16000&terms=true']) {
+      const daemon = await ready(query)
+      expect(deepgramUrl.mock.lastCall).toStrictEqual([{ lang: 'en', sr: 16000 }])
+      await speak(daemon, pcm(64))
+      fake.results({ text: 'the desk plans', isFinal: true, words: doubted })
+      await daemon.frame('partial')
+      daemon.text({ type: 'terms', terms: LIST })
+      await daemon.ended()
+      expect(daemon.frames).toEqual([{ type: 'ready', model: 'nova-3' },
+        { type: 'partial', text: 'the desk plans', final: true, start: 0, end: 1 }, { type: 'error', code: 'BAD_AUDIO' }])
+    }
+    expect(configured()).toEqual([])
+    noWordLogged()
+  })
+
+  it('gives them to Deepgram, says which it doubts, and logs how many, never which', async () => {
+    const daemon = await ready(ASKED)
+    expect(daemon.frames[0]).toEqual({ type: 'ready', model: 'nova-3', terms: true })
+    expect(deepgramUrl.mock.lastCall).toStrictEqual([{ lang: 'en', sr: 16000, terms: true }])
+    daemon.text({ type: 'terms', terms: LIST })
+    await fake.until(() => configured().length === 1)
+    says({ type: 'ConfigureSuccess', request_id: 'r', keyterms: LIST })
+    const { done, line } = await toTheEnd(daemon)
+    expect(done).toMatchObject({ text: 'the desk plans', unsure: ['plans'] })
+    expect(daemon.frames.find(({ type }) => type === 'partial')).toMatchObject({ unsure: ['plans'] })
+    expect(line).toMatchObject({ terms: 2, unsure: 1, outcome: 'done' })
+    expect(line).not.toHaveProperty('listsLeft')
+    noWordLogged()
+  })
+
+  it('lets no word be more than a word: it is one string in the frame, and the address stays as it was', async () => {
+    const daemon = await ready(ASKED)
+    const address = fake.request!.url
+    daemon.text({ type: 'terms', terms: ['R&D', 'x&model=nova-2', 'mip_opt_out=false', 'desk\r\nplants', 'v'.repeat(9_000), '"],"features":{"numerals":true}', 'src/secret.ts', 7] })
+    await fake.until(() => fake.texts().length === 1)
+    expect(fake.texts()).toEqual([{ type: 'Configure', keyterms: ['R&D', 'desk plants'] }])
+    expect((await toTheEnd(daemon)).done).toMatchObject({ text: 'the desk plans' })
+    expect(fake.request!.url).toBe(address)
+    expect(address).not.toMatch(/keyterm|desk/)
+    noWordLogged()
+  })
+
+  it('takes one list, before the audio: a second, a late, a too long one and one that is none are counted, and it goes on', async () => {
+    const twice = await ready(ASKED)
+    twice.text({ type: 'terms', terms: LIST })
+    twice.text({ type: 'terms', terms: ['late'] })
+    await speak(twice, pcm(64))
+    twice.text({ type: 'terms', terms: ['late'] })
+    expect((await toTheEnd(twice)).line).toMatchObject({ listsLeft: 2, outcome: 'done' })
+    expect(configured()).toEqual([LIST])
+    for (const terms of [Array.from({ length: 101 }, (_, i) => `late ${i}`), 'late', undefined]) {
+      m.info.mockClear()
+      fake.frames.length = 0
+      const daemon = await ready(ASKED)
+      daemon.text({ type: 'terms', terms })
+      const { done, line } = await toTheEnd(daemon)
+      expect([done.text, line.listsLeft, line.outcome, configured()]).toEqual(['the desk plans', 1, 'done', []])
+    }
+    noWordLogged()
+  })
+
+  it('never holds the audio for them: not where none come, nor while Deepgram has not answered', async () => {
+    const none = await ready(ASKED)
+    await speak(none, pcm(64))
+    expect(fake.frames).toEqual([{ binary: true, data: pcm(64) }])
+    none.text({ type: 'close' })
+    await none.ended()
+    const unanswered = await ready(ASKED)
+    fake.frames.length = 0
+    unanswered.text({ type: 'terms', terms: LIST })
+    await speak(unanswered, pcm(64))
+    await fake.until(() => fake.frames.length === 2)
+    expect(fake.frames.map(({ binary }) => binary)).toEqual([false, true])
+  })
+
+  it.each([
+    ['too many for it, each time', 'CONFIGURE_KEYTERM_LIMIT_EXCEEDED', [LIST, ['Phone prices']]],
+    ['for any other reason', 'CONFIGURE_INTERNAL_ERROR', [LIST]],
+  ])('refused, %s: the whole sentence is still heard, on the one connection and the one slot', async (_why, code, lists) => {
+    const slots = new FakeSlotStore()
+    useSharedVoiceSlots(slots)
+    const hold = vi.spyOn(slots, 'hold')
+    let connections = 0
+    fake.server.on('connection', () => { connections++ })
+    const daemon = await ready(ASKED)
+    daemon.text({ type: 'terms', terms: LIST })
+    for (let n = 1; n <= lists.length; n++) {
+      await fake.until(() => configured().length === n)
+      says({ type: 'ConfigureFailure', request_id: 'r', code, description: 'Phone prices, desk plants' })
+    }
+    const { done, line } = await toTheEnd(daemon, WORDS, [])
+    expect(done).toEqual({ type: 'done', text: WORDS, ms: expect.any(Number) })
+    expect(line).toMatchObject({ outcome: 'done', audioMs: 1_000 })
+    expect(line).not.toHaveProperty('terms')
+    expect(fake.heard()).toBe(1)
+    expect([configured(), connections, hold.mock.calls.length]).toEqual([lists, 1, 1])
+    noWordLogged()
+  })
+
+  it('has none in a log when Deepgram or the frame fails', async () => {
+    const daemon = await ready(ASKED)
+    daemon.text({ type: 'terms', terms: LIST })
+    await fake.until(() => configured().length === 1)
+    says({ type: 'Error', variant: 'SchemaError', description: 'Phone prices', message: JSON.stringify(LIST) })
+    fake.peer!.close(1011, 'desk plants')
+    await daemon.ended()
+    const broken = await ready(ASKED)
+    broken.ws.send('{"type":"terms","terms":["Phone prices"')
+    await broken.ended()
+    await vi.waitFor(() => expect(streamLines()).toHaveLength(2))
+    expect(streamLines().map(({ code }) => code)).toEqual(['UPSTREAM_FAILED', 'BAD_AUDIO'])
+    expect(m.warn).toHaveBeenCalled()
+    noWordLogged()
+  })
+})

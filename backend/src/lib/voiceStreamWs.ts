@@ -9,6 +9,11 @@
  *   out: ready {model}, partial {text, final, start, end}, done {text, ms[, partial:true]}, error {code[, resetAt]}
  *        then a close
  *
+ * THE WORDS IT IS LIKELY TO HOLD (#6492, voiceTerms.ts), only where the query says `terms=1`; any other stream is served as
+ * above, and sent to Deepgram as it always was. `ready` then has `terms:true`, as a backend from before ends the stream on a
+ * frame it does not know. One text {"type":"terms", terms} is taken, before the audio, which never waits for it: a second,
+ * a late or a too long one is counted and left. `partial` and `done` name the words Deepgram itself doubts, `unsure`.
+ *
  * WHAT BOUNDS IT, all before Deepgram is asked anything: the person's own sign-in (the token as the first subprotocol,
  * as the device socket), one of the account's 10 streams and uploads running at once (lib/voiceSlots.ts, #6105), held
  * until the socket closes, and a day with a whole slice of voice left. Then while it runs: 16 KB a frame, 615 s of audio,
@@ -41,6 +46,7 @@ import { recordVoiceUsage } from './productUsage.js'
 import { pickVoiceLang } from './deepgramWav.js'
 import { clampSampleRate, DEEPGRAM_LIVE_MODEL } from './deepgramListen.js'
 import { openDeepgramLive, type DeepgramLive, type LiveDone } from './deepgramLive.js'
+import { checkedTerms } from './voiceTerms.js'
 import { guardedSendJson } from './wsSend.js'
 import { logger } from '../utils/logger.js'
 
@@ -62,7 +68,7 @@ interface Refusal { code: StreamCode; resetAt?: string }
 export interface VoiceStreamOptions {
   apiKey: string | undefined
   /** Test seam: where Deepgram's live socket is. */
-  deepgramUrl?: (p: { lang: string; sr: number }) => string
+  deepgramUrl?: (p: { lang: string; sr: number; terms?: true }) => string
 }
 
 const wss = createWss(WS_LIMITS.voiceStream, { echoFirstProtocol: true })
@@ -86,13 +92,14 @@ export function createVoiceStreamUpgrade(opts: VoiceStreamOptions): (req: Incomi
     if (!apiKey) { refuse(socket, 503); return }
     const token = accessTokenFromProtocol(req)
     if (!token) { refuse(socket, 401); return }
-    let lang: string, sr: number, autonomousEnv: AutonomousEnvironment, surface: VoiceSurface
+    let lang: string, sr: number, autonomousEnv: AutonomousEnvironment, surface: VoiceSurface, terms: boolean
     try {
       const params = new URL(req.url ?? '', 'http://x').searchParams
       lang = pickVoiceLang(params.get('lang'))
       // Only the one known value: the released daemon sends none, so anything else stays the dial's. Never kept or logged.
       surface = params.get('surface') === 'rest' ? 'rest' : 'dial'
       sr = clampSampleRate(params.get('sr') ?? undefined)
+      terms = params.get('terms') === '1'
       autonomousEnv = parseAutonomousEnvironment(params.get('autonomousEnv'))
     } catch { refuse(socket, 400); return }
 
@@ -128,7 +135,7 @@ export function createVoiceStreamUpgrade(opts: VoiceStreamOptions): (req: Incomi
         refusal = { code: 'VOICE_QUOTA_UNAVAILABLE' }
       }
       if (socket.destroyed) return
-      const ctx = { userId: user.sub, autonomousEnv: user.autonomousEnv, lang, sr, surface }
+      const ctx = { userId: user.sub, autonomousEnv: user.autonomousEnv, lang, sr, surface, terms }
       wss.handleUpgrade(req, socket, head, (ws) => stream(ws, ctx, refusal))
     })().catch((err) => {
       logger.warn('voice-stream upgrade failed', { error: errMsg(err) })
@@ -136,9 +143,9 @@ export function createVoiceStreamUpgrade(opts: VoiceStreamOptions): (req: Incomi
     })
   }
 
-  function stream(ws: WebSocket, ctx: { userId: string; autonomousEnv: string; lang: string; sr: number; surface: VoiceSurface },
+  function stream(ws: WebSocket, ctx: { userId: string; autonomousEnv: string; lang: string; sr: number; surface: VoiceSurface; terms: boolean },
     refusal: Refusal | undefined): void {
-    const { userId, autonomousEnv, lang, sr, surface } = ctx
+    const { userId, autonomousEnv, lang, sr, surface, terms: takesTerms } = ctx
     const streamId = randomUUID()
     const began = performance.now()
     const since = (from: number) => Math.round(performance.now() - from)
@@ -150,6 +157,10 @@ export function createVoiceStreamUpgrade(opts: VoiceStreamOptions): (req: Incomi
     let firstAudioAt: number | undefined
     let openMs: number | undefined, firstPartialMs: number | undefined, finalizeMs: number | undefined
     let chars: number | undefined
+    let unsure: number | undefined
+    /** The one list has come, and how many others did that were not taken. */
+    let listed = false
+    let listsLeft = 0
     /** The first answer to the finalize was short of the audio, so the rest was waited for (deepgramLive.ts). */
     let flushed: true | undefined
     let partials = 0
@@ -170,6 +181,7 @@ export function createVoiceStreamUpgrade(opts: VoiceStreamOptions): (req: Incomi
     const logLine = (outcome: Outcome, code: StreamCode | undefined, unpaidMs: number) => logger.info('voice-stream', {
       user: userId, model: DEEPGRAM_LIVE_MODEL, lang, audioMs: Math.round(audioMs()), openMs,
       firstPartialMs, partials, finalizeMs, chars, outcome, unpaidMs, ...(flushed ? { flushed } : {}), ...(code ? { code } : {}),
+      ...(live?.expected ? { terms: live.expected } : {}), ...(unsure ? { unsure } : {}), ...(listsLeft ? { listsLeft } : {}),
     })
     /** Ends the stream's work and settles what it pays, once whichever way it ends. False when it had already ended. */
     const stop = (outcome: Outcome, code?: StreamCode, whole?: LiveDone): boolean => {
@@ -273,12 +285,13 @@ export function createVoiceStreamUpgrade(opts: VoiceStreamOptions): (req: Incomi
       return { raced, unpaidMs: Math.round(chargedMs - paidMs) }
     }
 
-    live = openDeepgramLive({ apiKey: apiKey!, lang, sr, url: opts.deepgramUrl?.({ lang, sr }) }, {
+    const asked = { lang, sr, ...(takesTerms ? { terms: true as const } : {}) }
+    live = openDeepgramLive({ apiKey: apiKey!, ...asked, url: opts.deepgramUrl?.(asked) }, {
       open() {
         if (phase !== 'opening') return
         phase = 'streaming'
         openMs = since(began)
-        send({ type: 'ready', model: DEEPGRAM_LIVE_MODEL })
+        send({ type: 'ready', model: DEEPGRAM_LIVE_MODEL, ...(takesTerms ? { terms: true } : {}) })
       },
       result(result) {
         if (phase === 'ended') return
@@ -292,8 +305,9 @@ export function createVoiceStreamUpgrade(opts: VoiceStreamOptions): (req: Incomi
         finalizeMs = done.ms
         chars = done.text.length
         flushed = done.flushed
+        unsure = done.unsure?.length
         if (!stop(done.partial ? 'partial' : 'done', undefined, done.partial ? undefined : done)) return
-        send({ type: 'done', text: done.text, ms: done.ms, ...(done.partial ? { partial: true } : {}) })
+        send({ type: 'done', text: done.text, ms: done.ms, ...(done.partial ? { partial: true } : {}), ...(done.unsure ? { unsure: done.unsure } : {}) })
         ws.close(1000)
       },
       failed(code, detail) {
@@ -316,13 +330,20 @@ export function createVoiceStreamUpgrade(opts: VoiceStreamOptions): (req: Incomi
         armIdle()
         return
       }
-      let type: unknown
-      try { type = (JSON.parse(raw.toString()) as { type?: unknown } | null)?.type } catch { /* answered below */ }
+      let type: unknown, terms: unknown
+      try { ({ type, terms } = (JSON.parse(raw.toString()) ?? {}) as { type?: unknown; terms?: unknown }) } catch { /* answered below */ }
       if (type === 'close') { stop('closed'); ws.close(1000); return }
       if (type === 'finalize' && phase === 'streaming') {
         phase = 'finalizing'
         clearTimeout(idle)
         live!.finalize()
+        return
+      }
+      if (type === 'terms' && takesTerms) {
+        const list = phase === 'streaming' && !audioBytes && !listed ? checkedTerms(terms) : undefined
+        listed = true
+        if (list) live!.expect(list)
+        else listsLeft++
         return
       }
       fail('BAD_AUDIO')

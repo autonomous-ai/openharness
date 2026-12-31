@@ -51,4 +51,11 @@ describe('every Deepgram request', () => {
     })
     expect(url).not.toContain('dg-key')
   })
+
+  // The words a stream names are a person's own.
+  it('asks for redacted usage records on a stream that names words, and is the very same request on any other', () => {
+    const plain = 'wss://api.deepgram.com/v1/listen?model=nova-3&language=vi&encoding=linear16&sample_rate=16000&channels=1&interim_results=true&punctuate=true&smart_format=false&endpointing=300&mip_opt_out=true'
+    expect(deepgramLiveUrl({ lang: 'vi', sr: 16000 })).toBe(plain)
+    expect(deepgramLiveUrl({ lang: 'vi', sr: 16000, terms: true })).toBe(`${plain}&redact_usage=true`)
+  })
 })
