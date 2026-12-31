@@ -125,6 +125,15 @@ if(DEVICE_TRANSPORT_BENCH)
         "../test/reference91/cable_frame_ref.c")
 endif()
 
+# TRIAL IMAGE: Chief's light from the start on (ui/light/light_trial.h). It is the Pro's own light, so its file and headers are the Pro's.
+if(DEVICE_LIGHT_TRIAL)
+    get_filename_component(PRO_MAIN "${CMAKE_CURRENT_LIST_DIR}/../../../harness-pro/firmware/main" ABSOLUTE)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE DEVICE_LIGHT_TRIAL=1)
+    target_sources(${COMPONENT_LIB} PRIVATE "ui/light/round_light.c" "ui/light/light_trial.c")
+    # For these two files alone: the dial has a terminal.h of its own.
+    set_source_files_properties("ui/light/round_light.c" "ui/light/light_trial.c" PROPERTIES INCLUDE_DIRECTORIES "${PRO_MAIN};${PRO_MAIN}/display")
+endif()
+
 # One-boot layout CPU profiling. Never enabled in the daily device image.
 if(DEVICE_LAYOUT_BENCH)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE DEVICE_LAYOUT_BENCH=1)

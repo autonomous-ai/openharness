@@ -4,6 +4,9 @@
 #include "board.h"
 #include "board_pins.h"
 #include "board_i2c.h"
+#ifdef DEVICE_LIGHT_TRIAL
+#include "ui/light/light_trial.h"
+#endif
 #include "driver/i2c_master.h"
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_touch_cst816s.h"
@@ -138,6 +141,11 @@ static void task(void *arg)
                 display_wake();
                 display_unlock();
                 swallow = true;
+#ifdef DEVICE_LIGHT_TRIAL
+            } else if (light_trial_end()) {
+                habitat_render_notify();
+                swallow = true;
+#endif
             } else
                 habitat_input_stamp(now);
         }

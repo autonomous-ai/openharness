@@ -36,6 +36,11 @@ void cable_transport_benchmark(void);
 #ifdef DEVICE_RENDER_STRESS
 #include "audio_client.h"
 #endif
+#ifdef DEVICE_LIGHT_TRIAL
+#include "ui/light/light_trial.h"
+#include "ui/light/round_light.h"
+#include "soc/extmem_reg.h"
+#endif
 
 #define STRIP_LINES 24
 static esp_lcd_panel_handle_t panel;
@@ -44,6 +49,9 @@ static TaskHandle_t renderer;
 static uint16_t *pixels[2];
 static ht_scene_t scenes[2];
 static bool painted;
+#ifdef DEVICE_LIGHT_TRIAL
+static atomic_bool light_shown;
+#endif
 static atomic_bool asleep, force_frame;
 // Panel IO belongs to the renderer, including brightness changes.
 static atomic_uint requested_brightness = 40;
@@ -306,6 +314,54 @@ static uint32_t paint(const ht_scene_t *next, const ht_damage_t *damage)
     portEXIT_CRITICAL(&stats_lock);
     return raster_us;
 }
+#ifdef DEVICE_LIGHT_TRIAL
+// The light alone on the glass, one picture. Returns how long until the next one.
+static uint32_t paint_light(bool whole)
+{
+    enum { EVERY_MS = 33 };
+    static uint32_t last;
+    static unsigned shown;
+    static round_light_box_t was;
+    const uint32_t now = now_ms(), since = now - last;
+    if (!whole && since < EVERY_MS) return EVERY_MS - since;
+    last = now;
+    light_trial_ask(now);
+    const uint32_t misses = REG_READ(EXTMEM_DBUS_ACS_SPIRAM_MISS_CNT_REG);   // of both cores
+    const int64_t started = esp_timer_get_time();
+    ph_light_paint();
+    const round_light_box_t box = round_light_box();
+    if (!whole && shown == round_light_picture() && !memcmp(&box, &was, sizeof box)) return EVERY_MS;
+    // Its place now and in the last picture.
+    int left = box.x < was.x ? box.x : was.x, right = (box.x > was.x ? box.x : was.x) + box.w, top = box.y < was.y ? box.y : was.y, end = (box.y > was.y ? box.y : was.y) + box.h;
+    if (whole) left = top = 0, right = HT_WIDTH, end = HT_HEIGHT;
+    left = (left < 0 ? 0 : left) & ~1;   // the panel takes even places
+    right = right > HT_WIDTH ? HT_WIDTH : (right + 1) & ~1;
+    top = (top < 0 ? 0 : top) & ~1;
+    end = end > HT_HEIGHT ? HT_HEIGHT : (end + 1) & ~1;
+    was = box;
+    shown = round_light_picture();
+    uint32_t raster_us = (uint32_t)(esp_timer_get_time() - started);
+    bool pending = false;
+    int buffer = 0;
+    for (int y = top; y < end; y += STRIP_LINES) {
+        const int h = end - y < STRIP_LINES ? end - y : STRIP_LINES;
+        const int64_t t = esp_timer_get_time();
+        render_progress(RENDER_RASTER);
+        round_light_raster((round_light_box_t){(int16_t)left, (int16_t)y, (int16_t)(right - left), (int16_t)h}, pixels[buffer], true);
+        raster_us += (uint32_t)(esp_timer_get_time() - t);
+        if (pending) wait_dma();
+        ui_perf_flush((size_t)(right - left) * h * 2);
+        render_progress(RENDER_SUBMIT);
+        ESP_ERROR_CHECK(esp_lcd_panel_draw_bitmap(panel, left, y, right, y + h, pixels[buffer]));
+        pending = true;
+        buffer ^= 1;
+    }
+    if (pending) wait_dma();
+    light_trial_count(raster_us, (uint32_t)(esp_timer_get_time() - started), REG_READ(EXTMEM_DBUS_ACS_SPIRAM_MISS_CNT_REG) - misses);
+    const uint32_t took = now_ms() - now;
+    return took < EVERY_MS ? EVERY_MS - took : 1;
+}
+#endif
 static void heartbeat(void)
 {
     static uint32_t last;
@@ -393,6 +449,17 @@ static void render_task(void *arg)
         // A touch/PWR wake can arrive after we sampled `on`, including during
         // panel power-off. Keep its repaint request until an awake iteration.
         bool force = on && atomic_exchange(&force_frame, false);
+#ifdef DEVICE_LIGHT_TRIAL
+        if (on && !light_trial_on()) force |= atomic_exchange(&light_shown, false);
+#endif
+#ifdef DEVICE_LIGHT_TRIAL
+        if (on && light_trial_on()) {
+            if (fresh) front ^= 1;   // the dial goes on beneath it, and is drawn whole when the light is over
+            wake_ms = paint_light(force || painted);
+            painted = false;
+            atomic_store(&light_shown, true);
+        } else
+#endif
         if (on && (fresh || force)) {
             if (!fresh)
                 scenes[front ^ 1] = scenes[front];
@@ -448,6 +515,9 @@ void display_init(void)
     }
     display_bump_activity();
     // A board with no touch chip (board_detect found none, #5669): the face's lines never ask for a tap or a hold.
+#ifdef DEVICE_LIGHT_TRIAL
+    light_trial_start();
+#endif
     // Before the render task, which is the only reader.
     ht_focus_set_touch(board()->touch != TOUCH_NONE);
     // 12288: the old 24 KB was for the ROM inflater, which only the deleted companion pack used.

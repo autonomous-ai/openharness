@@ -5,6 +5,9 @@
 #include "board/board_pins.h"
 #include "board/board.h"
 #include "audio_client.h"
+#ifdef DEVICE_LIGHT_TRIAL
+#include "ui/light/light_trial.h"
+#endif
 #include "driver/gpio.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -55,6 +58,9 @@ static void ptt_task(void *arg)
         if (boot_prev == 1 && boot_now == 0) {                 // fresh press
             bool woke = display_is_asleep();
             if (woke) { display_lock(); display_wake(); display_unlock(); }
+#ifdef DEVICE_LIGHT_TRIAL
+            woke |= light_trial_end();                         // the press that ends the light does nothing else
+#endif
             ESP_LOGI(TAG, "BOOT press → back / stop turn");
             ui_boot_pressed(woke);
             press_start_us = esp_timer_get_time();

@@ -21,6 +21,7 @@ python3 "$here/../scripts/gen_needs_bubble.py" --check
 python3 "$here/test_needs_bubble.py"
 python3 "$here/test_needs_glow.py"
 python3 "$here/test_ring_raster.py"
+python3 "$here/test_round_light.py"
 python3 "$here/test_pets_layout.py"
 python3 "$here/test_pets_golden.py"
 

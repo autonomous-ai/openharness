@@ -1,0 +1,23 @@
+// What ph_light.c takes in place of its own sizes and buffers when it is built for the round dial. Only round_light.c includes it, by way of that file.
+// The Pro keeps the whole light of a picture, the picture, and a texture of 1 MB in PSRAM. Here that would be some 70,000 cache misses a picture, half of its time.
+enum { LARGE = 374, KEY = 156, NIGHT = 0x03060B };
+enum { THEMES = PH_OFF + 1, STATES = PH_LIGHT_SPEAK + 1 };
+typedef struct { int16_t from, hole, on, to; } span_t;
+
+enum { SPOKES = 256, ALONG = 128 };   // of a texture. Two of the Pro's points along a spoke are one here, which is still finer than a point of this glass
+static uint32_t *strands;             // [THEMES][SPOKES][ALONG], PSRAM
+
+static void keep(int theme, int i, int j, uint32_t rgb)
+{
+    uint32_t *to = strands + ((size_t)theme * SPOKES + (size_t)i) * ALONG + j / 2;
+    *to = j & 1 ? (*to & rgb) + (((*to ^ rgb) & 0xFEFEFE) >> 1) : rgb;
+}
+
+// Its place on this glass. The calls of ph.h say it for the Pro's, whose light stands around (360, 356).
+static struct { int x, y; } place = {233, 233};
+static void show(ht_scene_t *s, int x, int y, int side, unsigned on_key, unsigned revision)
+{
+    (void)s; (void)side; (void)on_key; (void)revision;
+    place.x = x - 360 + 233;
+    place.y = y - 356 + 233;
+}
