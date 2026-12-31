@@ -2,7 +2,7 @@
  * "I'm sure the Bakery one could chat to Mia", after Chief had told them of Bakery and Mia, got nothing: the model took it for the room's
  * (2026-12-29). Who speaks of what Chief has just said, with a name out of it, speaks to Chief, and code knows that.
  */
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent } from '../types.js'
 import { couldDo, nameOf } from './could.js'
@@ -10,17 +10,19 @@ import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import type { Session } from './session.js'
+import { settledAs } from './settled.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
-let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, bakery: ChiefAgent, voices: number, odds: number | undefined, order: boolean | undefined
+let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, bakery: ChiefAgent, voices: number, odds: number | undefined, order: boolean | undefined, settled: number[] | undefined
 let mind: (text: string) => string | Promise<string>
 beforeEach(async () => {
   const book = new Book(folder())
   ;[reader, devices, voices] = [new FakeReader(), new FakeDevices(), 0]
   ;[bakery] = ['Bakery', 'Garden'].map((name) => reader.add(name))
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
-  delivery = openDelivery({ reader, decisions, devices })
+  settled = undefined
+  delivery = openDelivery({ reader, decisions, devices, settles: async (wanting) => settled ? settledAs(wanting, settled, await wanting.isOrdered?.()) : 'send' })
   mind = () => '<say>[concerned] Bakery is stuck: nobody has asked Mia about the prices.</say>'
   const session: Session = { ask: async (text) => ({ text: await mind(text), tokens: 1 }), close: async () => {} }
   // The judge lets all of it through.
@@ -101,4 +103,17 @@ it.each([
   mind = async () => { const own = await delivery.tell(talk.turn(), { agents: ['Garden'], message: `${heard.slice('Tell Garden to '.length)}`, words: heard }); return own.ok ? '<say></say>' : '<say>No.</say>' }
   await say(heard)
   expect(devices.clips.map((one) => one.text).join(' ')).toContain(said)
+})
+
+describe('an order in the form of a question goes at once, though the judge of what is settled wavers', () => {
+  it.each([['Can Garden come up with a name for the raffle?', 'Garden: Come up with a name for the raffle.'], ["I'd rather Garden did the seating plan.", "Garden: I'd rather you did the seating plan."]])('"%s"', async (words, goes) => {
+    order = true; settled = [0.07, 0, 0, 0.93]
+    expect(await say(words)).not.toMatch(/\?/)
+    expect(sends()).toEqual([goes])
+  })
+  it.each([[false, [0.07, 0, 0, 0.93]], [undefined, [0.07, 0, 0, 0.93]], [true, [0.1, 0.8, 0, 0.1]], [true, [0, 0, 0, 0]]] as Array<[boolean | undefined, number[]]>)('but not where the reader of orders says %s and the judge %j', async (is, odds_) => {
+    order = is; settled = odds_
+    await say('Can Garden come up with a name for the raffle?')
+    expect(sends()).not.toContain('Garden: Come up with a name for the raffle.')
+  })
 })

@@ -29,3 +29,9 @@ describe('a plain order in their own words is decided', () => {
     expect(settledAs({ said: 'Stop the build.', asks: { question: 'Go on with the build?', options: ['Yes', 'No'] } }, OPEN)).toBe('open')
   })
 })
+
+it('what is a question by its form, and an order by its reader, is decided: only that it is to wait holds it back', () => {
+  const asked = order('Can Harbor come up with a name for the raffle?', 'Come up with a name for the raffle.')
+  for (const odds of [OPEN, UNSURE, [0.07, 0, 0, 0.93]]) expect([settledAs(asked, odds), settledAs(asked, odds, true)]).toEqual([expect.not.stringMatching('send'), 'send'])
+  expect([HELD, NOBODY, [0.1, 0.8, 0, 0.1], [0.1, 0, 0.8, 0.1]].map((odds) => settledAs(asked, odds, true))).toEqual(['unsure', 'unsure', 'hold', 'later'])
+})
