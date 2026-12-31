@@ -110,7 +110,7 @@ interface Turned<R> {
   turn(row: SqliteRow): { row: R; time?: number } | null | 'broken'
 }
 
-function numberedRows<R>({ store: db, session, place }: StoreConversation, now: () => number, left: LeftOut, { table, id, time, columns }: Table, { ready, turn }: Turned<R>): Since<R> {
+function numberedRows<R>({ store: db, session, place, first }: StoreConversation, now: () => number, left: LeftOut, { table, id, time, columns }: Table, { ready, turn }: Turned<R>): Since<R> {
   const from = rowPlace(place)
   /** Read to here. Null: from the last day on. */
   let cursor = from && (from.from ?? from.at)
@@ -119,7 +119,7 @@ function numberedRows<R>({ store: db, session, place }: StoreConversation, now: 
   /** and, once the store was another one, those no later than this. */
   let toldBy = -Infinity
   /** The last row met, by which the store is known as the same one, and the latest time of all of them. */
-  let met = from && { at: from.at, written: from.c ?? from.t }, latest = from?.t ?? now() - FIRST_MS
+  let met = from && { at: from.at, written: from.c ?? from.t }, latest = from?.t ?? first?.since ?? now() - FIRST_MS
   const sizes = (after: number): Promise<SqliteRow[]> => ask(db, `SELECT t.${id} AS at, ${time} AS written, ${columns.map((name) => `coalesce(${utf8Bytes(`t.${name}`)}, 0)`).join(' + ')} AS bytes
     FROM ${table} t WHERE t.session_id = ? AND t.${id} > ? ORDER BY t.${id}`, [session, after])
 
@@ -131,13 +131,14 @@ function numberedRows<R>({ store: db, session, place }: StoreConversation, now: 
     const whole = cursor === null
     if (whole) {
       const [row] = await ask(db, `SELECT t.${id} AS at, ${time} AS written FROM ${table} t WHERE t.session_id = ? AND ${time} < ? ORDER BY t.${id} DESC LIMIT 1`,
-        [session, Math.min(now() - FIRST_MS, latest)])
+        [session, Math.min(first?.since ?? now() - FIRST_MS, latest)])
       after = row ? Number(row.at) : 0
       last = row ? { at: after, written: Number(row.written) } : null
       found = await sizes(after)
     }
     found = found.filter((row) => Number(row.at) > after)
-    const { start, big, out } = leftOut(found), end = found.at(-1)
+    const { start, big, out } = leftOut(found, 0, first?.most), end = found.at(-1)
+    first = undefined
     if (start) after = Number(found[start - 1].at)
     // No row past those sized: the next read has it, which its write brings.
     const rows = start + big.length === found.length ? [] : await pages(db, {

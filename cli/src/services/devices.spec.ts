@@ -1691,7 +1691,7 @@ describe('Chief at the devices', () => {
     }
     expect(await ends('The lamp hangs.', true)).toEqual([])
     vi.spyOn(host, 'runsOutside').mockReturnValue(true)
-    vi.spyOn(host, 'sendTurn').mockResolvedValue({ ok: true })
+    vi.spyOn(host, 'sendChiefs').mockResolvedValue({ ok: true })
     const sent = tell('chiefSend', { agentId: ID, text: 'Paint it.' }) as Promise<unknown>
     await vi.advanceTimersByTimeAsync(100)
     expect(await sent).toEqual({ ok: true, held: false })

@@ -577,6 +577,13 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     return talk.past.filter((one) => Date.parse(one.t) >= from)
   }
   talk.matterOf = ({ heard, whole }) => matterOf({ heard: whole ?? heard, past: saidHere(), agents: talk.reader.agents(), open: talk.decisions.all().filter((d) => isOpen(d) && !isIdea(d)) })
+  /** Whom they name, or else of whom the two are talking: what was left unread of it is read as they speak. */
+  const readOf = (heard: string): void => {
+    if (!talk.reader.asksAbout) return
+    const all = mentioned(talk.reader.agents(), heard).filter(({ score }) => score >= NAMED).map(({ agent }) => agent.id)
+    const ids = all.length ? all : talk.matterOf({ heard })?.agents ?? []
+    if (ids.length) talk.reader.asksAbout(ids)
+  }
   const isWordForWord = (a: string, b: string): boolean => plain(a) === plain(b)
   /** They say again what had got silence: also "No, to the right.", none of whose words is one of its own. Not what only agrees. */
   const isSaidAgain = (heard: string): boolean => passed !== undefined && talk.now() - passed.at < AGAIN_MS && (isSame(heard, passed.heard) || (isWordForWord(heard, passed.heard) && heard.trim().split(/\s+/).length > 2 && (isQuestion(heard) || !isYes(yesOrNoIn(heard) ?? ''))))
@@ -1905,6 +1912,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         // A lamp, a sound or another Chief: nobody will need an answer.
         if (!heard || withoutChiefs(said, room.hasChief()) !== undefined) return void talk.devices.ready(line.perhaps.id)
         talk.newest = line.perhaps.id
+        readOf(heard)
         const { whole, all } = joined(heard, said)
         // Most likely the room's: it holds no microphone open, and is thought about once it is over, if it is.
         const isTheirs = isTouched || talk.talking?.isStopped || talk.talking?.isSent || yesOrNoIn(heard) !== undefined || isMeant_(heard, whole) || (isSaidAgain(heard) && isWordForWord(heard, passed?.heard ?? ''))
@@ -1926,6 +1934,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
           return go(talk.listenOn(undefined, line.heard.id))
         }
         if (left) room.heardChief()
+        if (heard) readOf(heard)
         // What they say now may be that again, or its opposite.
         if (heard) talk.owes()
         const { cutOff, whole, all } = joined(heard, said, isAnother), stops = isHalf && !isPickAlone(heard)

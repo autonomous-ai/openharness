@@ -145,6 +145,9 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    that were just named it asks which is meant, by their names, and what they name then is only what they meant: they hear of it, and nothing is chosen. "Why?" behind an order that
    went is why that went, and no reason is said twice.
    Behind an answer that compares the two, the other one is the other of that at which they pointed last.
+   Where Chief has just said itself which it would take ("I'd say the close-up"), that one is the one.
+   To a question that has not said what there is to choose ("Which tea should it have?") they hear of each option. Only behind one question after
+   another is the other one the next of those.
 14. What only leads up to a sentence or ends it ("um, okay so, …", "…, please", `brain/lead.ts`) is taken off once, before anything
    reads it. Right after a question "okay" is a yes, and stays. The agent, the model and the record have what was said whole,
    and the step of it says how many letters the rules read it without. A word that joins it to what was just said ("and", "then", "so", "vậy") is given back
@@ -217,6 +220,8 @@ that is whole: until then the door gives on none of it, and tells the talk only 
      goes to Shop alone, at once: "Only Shop has your go-ahead. The other three are still waiting." It stands before them for those three: with a name it goes, and a bare yes, which may be
      to that sentence, has it read back for them first.
    - What cannot be taken back (19) is read back whole, once, and goes with their yes to that.
+   - So is an order that they want to be asked about first ("Ask me to confirm before telling Bakery to use lemon.", `brain/confirmFirst.ts`): at once, and it
+     is no "not yet". "Tell Bakery to print it and ask me first." is Bakery's to ask. "Yes, send it." and "Send it.", to what was read back, are a yes.
    - A wait to what was read back ("Khoan, Thông, để mai.", "Not now, tomorrow.") sends nothing: a question of an agent's waits until then, an order stays before them, and a
      yes after that hears it read back anew.
    - Who answers one before it was read out ("Buy more storage.") and is read back the whole of it has heard it: their yes to that sends it.
@@ -664,7 +669,9 @@ Chief to devices:
   conversation, a file or its engine's store, as they are written (`listen/own/own.ts`): what an agent says inside a turn is
   there within a second too. The daemon is not asked for them. It tells the states, as they change (`listen/own/states.ts`): one
   that ended is told as such once its last words are here. At the first start the last day of every conversation is read: all
-  before the newest turn comes as a change marked `older`, and is no news. A message has the time its engine wrote beside it.
+  before the newest turn comes as a change marked `older`, and is no news. Of those outside Harness, whom a computer may have a hundred of, a start
+  reads the last 2 MB each, the newest first, and 60 MB all together; nothing long is begun while they talk with Chief. Of the others it hears
+  what comes, and reads what there was once they speak of that agent (`Reader.asksAbout`), as long as nothing newer of it is kept. A message has the time its engine wrote beside it.
   No command an agent runs is kept. Where the person has a Pro on another computer only, Listen runs alone here
   (`harness __chief alone`), with no model, and nothing thinks or speaks.
 - **What an agent tells between two calls** is read as well (`listen/history.ts`). Claude Code keeps it among its thoughts, where it
@@ -1180,7 +1187,7 @@ Chief to devices:
   An order to do something, whole and in no other words than theirs, is not undecided, though it names nobody ("Run only the payment tests.", `settledAs`); that it is to wait is for the judge alone.
   Who is asked for something reads just that, and is not told to go and ask: "Ask Docs for a title" reaches Docs as "Give me a title.", "Ask Docs whether it is done" as that question or as "Tell me whether it is done.", and it is read back so ("Shall I tell Docs: give me a title?"). "Tell Docs to ask Mia for a title" stays as it is (`askedOf` in `brain/speech.ts`).
   Its agent by name and a place in the list ("Shop, go with the second option.") answers the one question that Shop has open, once it was read out to them: it goes at once, as that option, and is said so ("Blue paper tickets, sent to Shop."). Where the question was not heard yet, they are asked (`placeFor` in `brain/readOut.ts`).
-  Where Shop has two or more open, a place ("the second one", "the other one") or a yes does not say which question it is to: nothing goes, and Chief asks that once ("For the desk or the lantern booth?"). Their "the booth" then sends that place of that one, and it is said with its name. One case needs no asking: what Chief said just before was one of these questions alone. Who names the thing itself ("white tickets") is not asked either. The same holds at the door of sending, for what the talk's model decides or tells (`brain/whichOpen.ts`).
+  Where Shop has two or more open, a place ("the second one", "the other one") or a yes does not say which question it is to: nothing goes, and Chief asks that once ("For the desk or the lantern booth?"). Their "the booth" then sends that place of that one, and it is said with its name. One case needs no asking: what Chief said just before was one of these questions alone. Who names the thing itself ("white tickets") is not asked either. Where they name another agent than the one that asks ("okay, Docs can do that", to Site's question), nothing goes, and Chief asks by the two names: "For Site, or for Docs?" At "Site." that one has what they had said, in their words; at "Docs." they hear what Docs itself asks (`whichAgentSaid`). The same holds at the door of sending, for what the talk's model decides or tells (`brain/whichOpen.ts`).
   Where Chief asks for nothing but whom an order is ("The other one is Shop, right?", "Send that to both, or only one of them?"), a plain yes sends their own order there by code, also where no model answers (`saidYesToWhom` in `brain/saidWhom.ts`). "Shop or Docs?" is no yes to either, what they had said not to tell stays untold, and what cannot be taken back is still read back whole.
   (`testing/settledScore.ts`).
   Where that judge finds nothing decided and another finds an order in it, the order is not dropped without a word: they are asked for just that, by its agent's name, what they asked beside it goes to that agent or is answered, and their yes sends that order, whatever the judge says to it again. A yes that says more, "at some point", is weighed as any other. A whole order to an agent by its name is never answered with what waits: where the model called no tool, or what it sent was refused, it is asked once more, and then they hear that nothing went and are asked for just that.
@@ -1639,7 +1646,7 @@ An answer goes to the question it was given to, or nowhere. It never goes into a
   nothing, and it is asked again; the yes to that goes only where the message that asked, or that very question, still stands. What was read
   back ("Shall I delete the old photos?") is held to the question as they first heard it.
 - **In another app** (iTerm): an agent that waits for the person there takes nothing from Chief, no answer and no order, as its
-  question cannot be read or answered from here: *"Docs in iTerm needs you. Open it to answer."* An order for it: *"Nothing sent."* before
+  question cannot be read or answered from here: *"Docs in iTerm needs you. Open it to answer."* A yes to that sends nothing: *"It is in iTerm."* An order for it: *"Nothing sent."* before
   that, and nobody asks whether to send it again. One that is at rest or at work there gets what they say like any other.
   Where no way leads there (its app takes no typed words), or nobody tells that it is at rest, Chief says so at once and asks nothing:
   *"Nothing sent. I can't reach Docs in iTerm, so tell it there."* Words are never typed on a guess: a dialog open there would take them

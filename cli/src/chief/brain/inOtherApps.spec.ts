@@ -2,11 +2,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BLOCKED } from '../blocked.js'
 import { Book } from '../shared/book.js'
-import type { ChiefAgent } from '../types.js'
+import type { ChiefAgent, Decision } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes } from './notes.js'
-import { outcomeSaid } from './speech.js'
+import { bothSaid, optionsSaid, outcomeSaid } from './speech.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder, written } from './testing/fakes.js'
 
@@ -133,5 +133,45 @@ describe('one in another app that waits for them there', () => {
     expect(said).toBe('Chưa gửi gì cả. Docs trong iTerm đang chờ trả lời. Mở lên để trả lời nhé.')
     expect(said).not.toContain('needs you')
     expect(took).toEqual([])
+  })
+})
+
+describe('what was left unread of one as Chief began', () => {
+  it('is read as they speak of it: by its name, and then by "it"', async () => {
+    const asked: string[][] = []
+    reader.asksAbout = (ids) => { asked.push([...ids]) }
+    says = 'It works on the guide.'
+    talk.line({ perhaps: { id: 'half', text: 'What does Docs' } })
+    expect(asked).toEqual([[docs.id]])
+    await say('What does Docs do now?')
+    expect(asked.at(-1)).toEqual([docs.id])
+    asked.length = 0
+    await say('And why does it do that?')
+    expect(asked).toEqual([[docs.id]])
+  })
+})
+
+describe('a yes to one that is answered in its app', () => {
+  const put = (more: Partial<Decision> = {}): Decision => decisions.add({ kind: 'design', agent: docs.id, message: reader.agent(docs.id)!.last, question: 'Which door is it?', options: [], facts: [], spoken: THERE, pick: -1, why: '', isAtKeyboard: true, ...more } as Parameters<Decisions['add']>[0])
+  it.each(['Yes.', 'Okay.', 'Sure.', 'Yes, please.', 'Yeah, okay.'])('"%s" sends nothing, and gets one short word', async (yes) => {
+    waits(); put()
+    expect(await say('What is waiting?')).toContain('Docs in iTerm needs you. Open it to answer.')
+    expect(await say(yes)).toBe('It is in iTerm.')
+    expect([took, decisions.open().length]).toEqual([[], 1])
+  })
+  it('is no choice between nothing, whatever they say to it', async () => {
+    waits(); put()
+    await say('What is waiting?')
+    for (const words of ['No.', 'Okay.', 'Maybe.', 'Either.', 'The first one.', 'Which ones?', 'Yes or no.', 'Hmm, yes and no.', 'The other one.', 'You decide.', 'What are the options?', 'Go ahead.', 'Send it.']) await say(words)
+    for (const { text } of devices.clips) expect(text).not.toMatch(/undefined|null|^\s*,|(?:^|[\s,])(?:or|hay)\s*\?/u)
+    expect(took).toEqual([])
+  })
+  it.each([[[]], [['Blue']], [['Blue', '']]])('nor is it with fewer than two that say something: %j', async (options) => {
+    expect([optionsSaid(options, 'en'), bothSaid(options, 'en') ?? '', optionsSaid(options, 'vi'), bothSaid(options, 'vi') ?? '']).toEqual(['', '', '', ''])
+    reader.write(docs, 'agent', 'Shall I go on?', { state: 'idle', app: 'iTerm' })
+    put({ options, spoken: 'Docs asks: shall it go on?', isAtKeyboard: undefined })
+    await say('What is waiting?')
+    for (const words of ['Yes.', 'Okay.', 'Either.', 'No.']) await say(words)
+    for (const { text } of devices.clips) expect(text).not.toMatch(/undefined|null|^\s*,|(?:^|[\s,])(?:or|hay)\s*\?/u)
   })
 })

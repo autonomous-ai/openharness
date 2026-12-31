@@ -14,8 +14,9 @@ const WINDOWS_MOST = 64
 const EVENT_ID = idsPage('').columns[0].sql
 const LIVE = 't.session_id = ?'
 
-export function openclawRows({ store: db, session, place }: StoreConversation, now: () => number, left: LeftOut): Since<OpenclawEvent> {
-  const from = rowPlace(place), first = now() - FIRST_MS
+export function openclawRows({ store: db, session, place, first: its }: StoreConversation, now: () => number, left: LeftOut): Since<OpenclawEvent> {
+  const from = rowPlace(place), first = its?.since ?? now() - FIRST_MS
+  let most = its?.most
   /** Read to [seq] of window [w], in its rewrite [g]. Null: the conversation is read whole. */
   let cursor = from?.w === undefined || from.r ? null : { w: from.w, seq: from.from ?? from.at, g: from.g ?? null }
   let hasBegun = from !== null
@@ -28,7 +29,7 @@ export function openclawRows({ store: db, session, place }: StoreConversation, n
   const eventsAfter = async (w: string, where: string, after: number, used: number) => {
     const page = eventsPage(where, [w])
     const found = await ask(db, `SELECT t.seq AS at, t.created_at AS written, ${page.size} AS bytes FROM transcript_events t WHERE ${where} AND t.seq > ? ORDER BY t.seq`, [w, after])
-    const { start, big, out, bytes } = leftOut(found, used), end = found.at(-1)
+    const { start, big, out, bytes } = leftOut(found, used, most), end = found.at(-1)
     const rows = start + big.length === found.length ? [] : await pages(db, { ...page, where: `${where} AND t.seq <= ?${notOf('t.seq', big)}`,
       params: [w, Number(end!.at), ...big.map((row) => Number(row.at))] }, [start ? Number(found[start - 1].at) : after])
     const events: OpenclawEvent[] = [], broken: SqliteRow[] = [], times = new Map(found.map((row) => [row.at, row.written]))
@@ -80,6 +81,7 @@ export function openclawRows({ store: db, session, place }: StoreConversation, n
       if (!row || (last?.i !== undefined && row.i !== last.i)) cursor = null
     }
     const whole = cursor === null, got = cursor ? await eventsAfter(w, LIVE, cursor.seq, 0) : await eventsWhole(w)
+    most = undefined
     // A row off the active branch is not read after it either.
     end = whole ? Math.max(end, got.end) : got.end
     cursor = { w, seq: end, g }

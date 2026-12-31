@@ -624,6 +624,18 @@ describe('Hermes', () => {
     await until(() => expect(told().map((text) => text.slice(0, 12))).toEqual(['agent: three', 'agent: four ', 'agent: five ']))
     expect(logs).toEqual(['hermes · 2 rows left out: too much to read'])
   })
+
+  it.each<[string, (dir: string) => App]>([['OpenCode', (at) => new Opencode(at)], ['Hermes', (at) => new Hermes(at)], ['Devin', (at) => new Devin(at)], ['OpenClaw', (at) => new Openclaw(at)]])(
+    '%s: at first no more than is asked for, or only what comes, and then all of it', { timeout: WAITS }, async (_name, make) => {
+      const app = made(make), [one] = app.sessions, long = 'x'.repeat(900_000)
+      app.person(one, 'Paint the shed')
+      for (const text of ['one', 'two', 'three']) app.says(one, `${text} ${long}`)
+      const stores = start()
+      stores.follow({ ...talk(app), first: { most: 2_000_000 } })
+      stores.follow({ ...talk(app), key: 'later', first: { most: 64_000, since: Date.now() + 60_000 } })
+      await until(() => expect(told().map((text) => text.slice(0, 11))).toEqual(['agent: two ', 'agent: thre']))
+      expect(told('later')).toEqual([])
+    })
 })
 
 describe.each<[string, (dir: string) => App, string]>([

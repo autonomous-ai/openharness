@@ -169,6 +169,8 @@ export interface Reader {
   /** What they typed to the agents of one computer, over all the sessions it still has, the newest first: [limit] of it, from before [before], and all of
    *  the last moment (a form asks several things at once). `more`: there is older. Null while that computer is out of reach. */
   past?(machine: string, options: { before?: string; limit: number }): Promise<{ answers: PastAnswer[]; more: boolean } | null>
+  /** They speak of these agents: what a start left unread of one is read now, and the next `read` of it waits for that. */
+  asksAbout?(ids: readonly string[]): void
   presence(): Presence
   /** Told as they go and as they come, with `wentAt` where they were away. */
   followPresence(changed: (presence: Presence) => void): () => void
