@@ -16,11 +16,8 @@ void appendDurableLog(File file, String contents) =>
 /// [appendDurableLog] without the fsync. The bytes are the kernel's when it
 /// returns, so a crash or kill of this process loses none of them; only a
 /// power loss or OS crash before writeback can. Routine records use it
-/// because these calls run on the UI isolate, and on Linux ext4 an fsync
-/// waits for a journal commit (10–500+ ms under other I/O; macOS's is cheap).
-/// That is the best fit for production's long frames: sampled frames over
-/// 250 ms went from 6 (Oct 15) to 297 (Oct 16), and ~69 of 72 on Oct 17 came
-/// from two Linux computers. Not measured on those machines.
+/// because on Linux ext4 an fsync waits for a journal commit (10–500+ ms under
+/// other I/O; macOS's is cheap), and the lines after it wait with it.
 void appendLog(File file, String contents) =>
     _appendLog(file, contents, sync: false);
 

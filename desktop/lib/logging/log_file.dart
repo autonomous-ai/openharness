@@ -20,9 +20,10 @@ import 'redact.dart';
 /// files let anything past [retentionDays] be pruned automatically. This caps
 /// retained age, not a busy day's byte count.
 ///
-/// Immediate writes are synchronous: the kernel has them when [append]
-/// returns. Only a [durable] write or flush also fsyncs (see [appendLog] for
-/// why routine records do not). Routine diagnostics may opt into bounded
+/// The writes happen on [LogWriter]'s thread, in order, never on the app's.
+/// The kernel still has an immediate write when [append] returns, unless the
+/// disk is slow. Only a [durable] write or flush also fsyncs (see [appendLog]
+/// for why routine records do not). Routine diagnostics may opt into bounded
 /// batches; an immediate write also commits the pending context.
 /// Every IO error is swallowed — diagnostics must never break the flow they
 /// only observe.
@@ -155,10 +156,11 @@ class DailyLogFile {
   /// Commit any pending batch and cancel its timer. Called on errors, export,
   /// backgrounding, normal quit and updater handoff; [durable] (errors, quit,
   /// handoff) also fsyncs, even with nothing pending when earlier writes were
-  /// not. Otherwise an empty flush does no IO.
+  /// not. Otherwise an empty flush does no IO. A [durable] flush returns once
+  /// all is written, as the process may go right after it.
   void flush({bool durable = false}) {
     _handOver(durable: durable);
-    if (durable) _writer.finish();
+    durable ? _writer.finish() : _writer.settle();
   }
 
   void _handOver({bool durable = false}) {

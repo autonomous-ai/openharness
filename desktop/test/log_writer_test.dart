@@ -8,11 +8,11 @@ import 'package:harness/logging/log_export.dart';
 import 'package:harness/logging/log_file.dart';
 import 'package:harness/logging/log_writer.dart';
 
-const _slow = Duration(milliseconds: 400);
+const _slow = Duration(seconds: 1);
 
 /// How long a call may hold the app while the disk is slow: far under one slow
 /// write, and far over the few milliseconds a line waits for its write.
-const _held = Duration(milliseconds: 150);
+const _held = Duration(milliseconds: 500);
 
 // Top-level, as the log's thread is handed them.
 void _slowAppend(File file, String contents) {
@@ -21,8 +21,13 @@ void _slowAppend(File file, String contents) {
 }
 
 void _sluggishAppend(File file, String contents) {
-  sleep(const Duration(milliseconds: 20));
+  sleep(const Duration(milliseconds: 10));
   appendLog(file, contents);
+}
+
+void _sluggishDurableAppend(File file, String contents) {
+  sleep(const Duration(milliseconds: 10));
+  appendDurableLog(file, contents);
 }
 
 void _slowDurableAppend(File file, String contents) {
@@ -44,13 +49,22 @@ void main() {
     dir.deleteSync(recursive: true);
   });
 
-  DailyLogFile slow([String base = 'app']) => DailyLogFile(
+  DailyLogFile slow() => DailyLogFile(
     dir,
-    base,
+    'app',
     clock: () => DateTime(2026, 10, 1, 12),
     writer: writer,
     appendFile: _slowDurableAppend,
     appendFileUnsynced: _slowAppend,
+  );
+
+  DailyLogFile sluggish([String base = 'app']) => DailyLogFile(
+    dir,
+    base,
+    clock: () => DateTime(2026, 10, 1, 12),
+    writer: writer,
+    appendFile: _sluggishDurableAppend,
+    appendFileUnsynced: _sluggishAppend,
   );
 
   DailyLogFile real([String base = 'app']) => DailyLogFile(
@@ -82,15 +96,11 @@ void main() {
     });
 
     test('and only the first of many lines waits for it', () {
-      final file = DailyLogFile(
-        dir,
-        'app',
-        writer: writer,
-        appendFileUnsynced: _sluggishAppend,
-      );
+      final file = sluggish();
       expect(
         time(() {
-          for (var i = 0; i < 100; i++) {
+          // Four milliseconds each would be a second.
+          for (var i = 0; i < 250; i++) {
             file.append('line $i');
           }
         }),
@@ -99,7 +109,9 @@ void main() {
     });
   });
 
-  test('a line written at once is on disk when the call returns', () {
+  test('a line written at once is on disk when the call returns', () async {
+    writer = LogWriter(patience: const Duration(seconds: 10));
+    await writer.start();
     final file = real();
     for (var i = 0; i < 200; i++) {
       file.append('line $i');
@@ -108,8 +120,8 @@ void main() {
   });
 
   test('quitting waits for all that was handed over, in order', () {
-    final app = slow();
-    final cli = slow('cli');
+    final app = sluggish();
+    final cli = sluggish('cli');
     app.append('one');
     cli.append('command');
     app.append('two', buffered: true);
@@ -119,7 +131,7 @@ void main() {
   });
 
   test('lines from before the thread was up come first', () async {
-    writer = LogWriter();
+    writer = LogWriter(patience: const Duration(seconds: 10));
     final file = real();
     final up = writer.start();
     file.append('before');
@@ -132,7 +144,7 @@ void main() {
   test('a disk that stays behind drops nothing: the app waits then', () async {
     writer = LogWriter(mostBehind: 2);
     await writer.start();
-    final file = slow();
+    final file = sluggish();
     for (var i = 0; i < 5; i++) {
       file.append('$i');
     }
@@ -140,7 +152,9 @@ void main() {
     expect(file.currentFile.readAsStringSync(), '0\n1\n2\n3\n4\n');
   });
 
-  test('a write that fails leaves the next one to work', () {
+  test('a write that fails leaves the next one to work', () async {
+    writer = LogWriter(patience: const Duration(seconds: 10));
+    await writer.start();
     final blocker = File('${dir.path}/logs')..writeAsStringSync('x');
     final file = DailyLogFile(Directory(blocker.path), 'app', writer: writer)
       ..append('lost');

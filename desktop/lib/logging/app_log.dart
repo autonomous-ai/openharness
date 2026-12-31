@@ -41,9 +41,9 @@ abstract interface class FlushableAppLog implements AppLog {
 }
 
 /// [durable] is for quit and the updater's handoff, the last chance before
-/// the process goes: on the UI isolate an fsync can take hundreds of
-/// milliseconds on Linux, so export and backgrounding (every focus change on
-/// a desktop) only write.
+/// the process goes: it holds the app until all is written and synced, and an
+/// fsync can take hundreds of milliseconds on Linux. Export and backgrounding
+/// (every focus change on a desktop) only write.
 void flushAppLog({bool durable = false}) {
   final sink = appLog;
   if (sink is FlushableAppLog) sink.flush(durable: durable);
@@ -75,12 +75,12 @@ extension AppLogX on AppLog {
   );
 }
 
-/// [AppLog] backed by a per-day file under `~/.harness/logs`. Writes are
-/// synchronous except when [bufferDebug] is enabled for routine debug
-/// entries; INFO and WARN also write the pending context. Only an admitted
-/// ERROR (a crash included) is fsynced with it, since an fsync on the UI
-/// isolate can stall a frame for hundreds of milliseconds on Linux (see
-/// `appendLog`); a killed process still loses none of what was written.
+/// [AppLog] backed by a per-day file under `~/.harness/logs`. Every entry is
+/// written at once except routine debug entries when [bufferDebug] is enabled;
+/// INFO and WARN also write the pending context. Only an admitted ERROR (a
+/// crash included) is fsynced with it, since an fsync can hold the log for
+/// hundreds of milliseconds on Linux (see `appendLog`); a killed process still
+/// loses none of what was written.
 class FileAppLog implements FlushableAppLog {
   FileAppLog(
     this._file, {
@@ -101,8 +101,8 @@ class FileAppLog implements FlushableAppLog {
   final DateTime Function() _clock;
 
   /// Applied to ERROR only. An exception thrown from `build` or a frame callback
-  /// repeats every frame, and each copy costs an fsync on the UI isolate — which
-  /// is how a glitch becomes a hang. Lower levels are things this app chose to
+  /// repeats every frame, and each copy costs an fsync, which would leave the log
+  /// far behind and full of one error. Lower levels are things this app chose to
   /// say once, so they are not filtered.
   final ErrorBurstFilter _burst;
 
