@@ -205,6 +205,33 @@ describe('an idea of Chief\'s, and words of their own to it', () => {
     expect(sent()).toHaveLength(1)
   })
 })
+describe('an order in which they put a word right', () => {
+  const told = async (heard: string, message: string): Promise<unknown> => {
+    await say('Hello.')
+    return await delivery.tell({ heard, before: '', step: '', since: Date.now(), signal: new AbortController().signal, sent: [], done: new Map() } as unknown as Turn, { agents: ['Attic'], message, words: heard })
+  }
+  it.each([
+    ['Tell Attic to draft an invitation for ten. Sorry. Eleven in the morning.', 'Draft an invitation for ten. Sorry — eleven in the morning.'],
+    ['Tell Attic to draft an invitation for ten, sorry, eleven.', 'Draft an invitation for ten, sorry, eleven.'],
+    ['Tell Attic to use blue, I mean green.', 'Use blue, I mean green.'],
+    // The ear often writes no commas.
+    ['tell attic to draft an invitation for ten sorry eleven in the morning', 'Draft an invitation for ten sorry eleven in the morning.'],
+    ['tell attic to print 20 no wait 30 copies', 'Print 20 no wait 30 copies.'], ['tell attic to open on monday i mean tuesday', 'Open on Monday I mean Tuesday.'],
+    ['bảo attic đặt bàn mười giờ à không mười một giờ', 'Đặt bàn mười giờ à không mười một giờ.'],
+    ['Bảo Attic đặt bàn mười giờ, à không, mười một giờ.', 'Đặt bàn mười giờ, à không, mười một giờ.'],
+  ])('is written again with the last of it alone: "%s"', async (heard, message) => {
+    expect([await told(heard, message), sent()]).toEqual([expect.objectContaining({ ok: false, why: expect.stringContaining('right in the same breath') }), []])
+  })
+  it.each([
+    ['Tell Attic to draft an invitation for ten. Sorry. Eleven in the morning.', 'Draft an invitation for eleven in the morning.'],
+    ['Tell Attic to write that we are late, sorry, and will call.', 'Write that we are late, sorry, and will call.'],
+    ['Tell Attic to say sorry to the guests.', 'Say sorry to the guests.'], ['tell attic to tell the ten sorry guests at eleven', 'Tell the ten sorry guests at eleven.'],
+    ['Tell Attic to write: we open at ten, sorry for the wait.', 'Write: we open at ten, sorry for the wait.'],
+    ['Tell Attic to close with: thanks, and sorry for the wait.', 'Close with: thanks, and sorry for the wait.'],
+  ])('and what holds no such word goes: "%s"', async (heard, message) => {
+    expect([await told(heard, message), sent().length]).toEqual([expect.objectContaining({ ok: true }), 1])
+  })
+})
 describe('a yes or a no that ends as a question', () => {
   it.each([['No?', 1, 'No.', 'No, wait'], ['Yes?', 0, 'Yes.', 'Yes, open it'], ['Okay?', 0, 'Yes.', 'Yes, open it'], ['Nope?', 1, 'No.', 'No, wait']] as const)('"%s" is asked back, whatever the reader makes of it, and goes once it is said', async (words, is, then, goes) => {
     const question = 'Open the sale tonight?', options = ['Yes, open it', 'No, wait']

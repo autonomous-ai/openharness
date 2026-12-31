@@ -432,7 +432,7 @@ export function openByModel(talk: Talking): ByModel {
     /** [what] they asked. Beside an order of theirs that went it is the rest of what they said: a yes to it had sent the agent both. */
     /** Of what stood beside the order only what they ask: an order for nobody went to the one that is asked, by the yes to that. */
     const asksOnly = (left: string): string => sentences(left).filter((one) => one.endsWith('?') || isQuestion(one)).join(' ') || left
-    const unseen = (what: string, words?: string): string => { const left = turn.left !== undefined && did() && (what === heard || what === turn.left) ? turn.left : undefined, its = talk.unseen(left === undefined ? what : asksOnly(left), words); offers = its.offer; return its.text }
+    const unseen = (what: string, words?: string): string => { const left = turn.left !== undefined && did() && (what === heard || what === turn.left) ? turn.left : undefined, its = talk.unseen(left === undefined ? what : asksOnly(left), words, turn); offers = its.offer; return its.text }
     /** Only a mark with this is an offer of its own. It stands at the end of each request, so that all before it stays as it was, and is shown to nobody. */
     const offerCode = talk.talking?.offerCode ?? newCode(), show = talk.trace.words
     const ask = async (words: string, timeoutMs = DELIVERY_MS): Promise<{ text: string; claimed: boolean; /** What was taken out as it had them think that something went. */ struck: string; isReminder?: boolean; isMarked: boolean; /** Nothing but that it has heard. */ isNoted?: boolean; isLost?: boolean; isUndated?: boolean; mark?: Marked }> => {

@@ -141,3 +141,30 @@ describe('behind an order that went', () => {
     expect(devices.sends.map((one) => one.text.split('\n')[0]).slice(1)).toEqual([question])
   })
 })
+
+// "Who changed that deadline?", right after what Bakery needs by five, was offered to an agent that has nothing to do with it (2026-12-31).
+describe('whom Chief would ask, of what was just spoken of', () => {
+  const about = async (): Promise<void> => {
+    reader.write(wren, 'agent', 'The banner has to be ready by five.')
+    says = 'Wren needs the banner by five.'
+    await say('What is Wren doing?')
+  }
+  it.each([['Who changed that deadline?', 'Harbor'], ['Who came up with that?', 'Harbor'], ['Ai đổi giờ đó vậy?', 'Harbor']])('is only who it is of: "%s" goes to nobody else, and nobody else is offered', async (heard, other) => {
+    await about()
+    says = `Nobody has said.<offer to="${other}">${heard}</offer>`
+    const said = await say(heard)
+    expect([said, devices.sends]).toEqual([expect.not.stringContaining(other), []])
+    expect(said).toMatch(/Nobody has said|no answer|chưa/iu)
+  })
+  it('nor by code, for one word that it wrote', async () => {
+    await about()
+    reader.write(reader.agents().find(({ name }) => name === 'Harbor')!, 'agent', 'I moved the deadline page.')
+    says = 'Nobody has said who. Shall I ask Harbor?'
+    expect([await say('Who changed that deadline?'), devices.sends]).toEqual([expect.not.stringContaining('Harbor'), []])
+  })
+  it.each([['Who changed that deadline?', 'Wren'], ['Does Harbor know about that?', 'Harbor'], ['How many tests are red?', 'Harbor']])('and else as before: "%s" to %s', async (heard, other) => {
+    await about()
+    says = `Nobody has said.<offer to="${other}">${heard}</offer>`
+    expect(await say(heard)).toContain(other)
+  })
+})
