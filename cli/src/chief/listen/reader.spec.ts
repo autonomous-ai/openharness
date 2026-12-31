@@ -7,6 +7,7 @@ import { LEAVE, PACE, type Pace } from './computer.js'
 import { FakeComputer, type FakeAgent } from './testing/fakeHarness.js'
 import { Kept } from './kept.js'
 import { createReader, ownComputers, type Listed, type ReaderDeps } from './reader.js'
+import { KEYS } from './testing/keys.js'
 
 const FAST: Pace = { ...PACE, look: 15, list: 40, soon: 1, settle: 10, retry: 5, most: 40, gone: 30, answer: 60, rest: 40 }
 
@@ -82,6 +83,15 @@ const offBy = async (agent: FakeAgent): Promise<number[]> => {
 }
 
 describe('this computer', () => {
+  // It is shortened in many places, and shown and sent as it is.
+  it('knows no key by an agent\'s name', async () => {
+    const [, key] = KEYS[0]!
+    here.turn(here.agent('api', { name: `try ${key}` }), 'fix the login', 'Fixed.')
+    here.turn(here.agent('ios', { parentAgentId: 'here-api' }), 'and there', 'Fixed too.')
+    await open()
+    await until(() => expect(reader!.agents().map(({ name, startedBy }) => [name, startedBy]).sort()).toEqual([['ios', 'try [secret]'], ['try [secret]', undefined]]))
+  })
+
   it('knows each live agent by its newest turn as it opens, and its last day before that after, as older', async () => {
     const agent = here.agent('api')
     here.now -= 30 * 3_600_000

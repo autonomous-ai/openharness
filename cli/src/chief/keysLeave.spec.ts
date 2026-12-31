@@ -9,6 +9,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { env } from '../config/env.js'
 import type { HistoryEvent } from '../agentClient/model.js'
 import { accessOf, openMindDoor, openTalkDoor, PASS } from './brain/door.js'
+import { isQuietOver } from './brain/quietOver.js'
 import { chancesOf, oddsOf, reason, type LookAccess } from './brain/reason.js'
 import { ownPick } from './decide/own.js'
 import { packed } from './decide/trainer.js'
@@ -118,6 +119,17 @@ describe('no key leaves this computer', () => {
       expect(bodies.join('\n')).toContain('[secret]')
       expect(keysIn(bodies.join('\n'))).toEqual([])
     })
+  })
+
+  // Half a key is no shape that a mask knows: what is shortened is masked first. Each step moves the cut by one letter of the key.
+  it.each([
+    ['a pick', 100, 700, (text) => ownPick(call(text), async (_, body) => { got.push({ url: 'pick', body: JSON.stringify(body) }) })],
+    ['whether the quiet is over', 370, 400, (text) => isQuietOver({ wish: text, heard: text }, wordly(), signal())],
+  ] as ReadonlyArray<readonly [string, number, number, (text: string) => Promise<unknown>]>)('nor half of one, where a text is cut short for %s', async (_, from, to, send) => {
+    const [, one] = KEYS.find(([name]) => name === 'Notion')!
+    for (let before = from; before <= to; before += 5) await send(`${'so it goes '.repeat(80).slice(0, before - 1)} ${one} and on`)
+    expect(got.length).toBeGreaterThan(5)
+    expect(keysIn(got.map(({ body }) => body).join('\n'))).toEqual([])
   })
 
   // A way out that is in none of the above is one that nobody looked at.
