@@ -1,0 +1,35 @@
+name: Claude Code from npm alone, on a clean Mac
+# A try of one branch (#6495); it never goes to main.
+on:
+  push:
+    branches: ['try/npm-engine-mac']
+permissions:
+  contents: read
+jobs:
+  start:
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [released, new]
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.22.3
+          cache: npm
+          cache-dependency-path: cli/package-lock.json
+      - run: cd cli && npm ci --no-audit --no-fund
+      - if: matrix.side == 'new'
+        run: cd cli && ADAPTER_VERSION=0.8.16 npm run bundle
+      - run: bash .github/try/npm-engine-mac.sh ${{ matrix.side }} "$RUNNER_TEMP/try/pictures"
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pictures-${{ matrix.side }}
+          path: ${{ runner.temp }}/try/pictures/
+          retention-days: 7
