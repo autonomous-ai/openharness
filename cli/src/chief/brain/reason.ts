@@ -68,7 +68,8 @@ interface Call extends Reasoned {
 export type Reason = (options: { system: string; text: string; signal: AbortSignal; onWords?: (soFar: string) => void }) => Promise<Reasoning>
 const waiting: Call[] = []
 const running = new Set<Call>()
-let holds = 0
+/** Whoever holds the looks back, and of those the ones that hold back all of them. */
+let holds = 0, whole = 0
 let whenFree: Array<() => void> = []
 
 /** Told of each call whether the model took our key, and [until] when its day is used up, where it is (reach.ts). */
@@ -118,20 +119,25 @@ export function reason(asked: Reasoned): Promise<Reasoning> {
   })
 }
 
+/** Not now: a talk is on, and it is on the same model, or nobody waits for this one. */
+const isHeld = (call: Call): boolean => !call.theirs && (whole > 0 || (holds > 0 && call.last === true))
 /**
  * The person speaks, or waits for an answer: no look begins until what this returns is called, and those that run are stopped
- * and go back to the front of the line. Counted: two holds need two releases.
+ * and go back to the front of the line. Counted: two holds need two releases. [isApart]: their talk is on another model than the
+ * looks, so only what nobody waits for is held, and Think's session. A question asked while they talked was looked at once the
+ * talk was over, up to 412 s later, and one answered at the keyboard was read out to them (2026-12-31).
  */
-export function holdLooks(): () => void {
+export function holdLooks(isApart = false): () => void {
+  if (!isApart) whole++
   if (++holds === 1) for (const stop of [...heldUp]) stop()
-  for (const call of running) if (!call.theirs) { call.isBack = true; call.stop!.abort() }
+  for (const call of running) if (isHeld(call)) { call.isBack = true; call.stop!.abort() }
   begin()
   let held = true
   return () => {
     if (!held) return
     held = false
-    if (--holds > 0) return
-    for (const go of whenFree.splice(0)) go()
+    if (!isApart) whole--
+    if (--holds === 0) for (const go of whenFree.splice(0)) go()
     begin()
   }
 }
@@ -156,7 +162,7 @@ function begin(): void {
   for (;;) {
     // Theirs runs beside the looks, and takes no place of one.
     const looks = [...running].filter((call) => !call.theirs).length
-    const at = waiting.findIndex((call) => call.theirs || (holds === 0 && looks < AT_ONCE))
+    const at = waiting.findIndex((call) => call.theirs || (!isHeld(call) && looks < AT_ONCE))
     if (at < 0) return
     void run(waiting.splice(at, 1)[0])
   }
