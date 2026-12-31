@@ -123,7 +123,10 @@ describe('and what stays as it was', () => {
     ['Tell Docs to delete the old drafts, and tell Shop to do the same.', 'Do the same.'],
     ['Tell Docs to delete the old drafts, and tell Shop too.', 'Take the old drafts out.'],
     ['Tell Docs and tell Shop to delete the old drafts.', 'Take the old drafts out.'],
+    ['Tell Docs to delete the old drafts. No wait, tell Shop instead.', 'Take the old drafts out.'],
+    ['Tell Docs to delete the old drafts, and tell Shop the old photos.', 'Take the old photos out.'],
     ['Bảo Docs xoá các bản nháp cũ rồi bảo Shop làm y như vậy.', 'Làm y như vậy.'],
+    ['Bảo Docs xoá các bản nháp cũ, rồi bảo cả Shop nữa.', 'Bỏ các bản nháp cũ.'],
   ])('one that only points back to what is grave waits for their yes as well: %s', async (words, tell) => {
     isMessage = true
     calls({ tell: 'Delete the old drafts.' }, { tell, to: 'Shop' })
@@ -134,6 +137,11 @@ describe('and what stays as it was', () => {
     isMessage = true
     calls({ tell: 'Delete the old drafts.' }, { tell })
     expect(await say(`Tell Docs to delete the old drafts, and tell Docs to ${tell.toLowerCase()}`)).toMatch(/^The other thing for Docs did not go yet.*Docs.*drafts\?$/)
+  })
+  it('what they are asked about already is no other thing, however often it is ordered', async () => {
+    isMessage = true
+    calls({ tell: 'Delete the old drafts.' }, { tell: 'Delete the old drafts' }, { tell: 'Please delete the old drafts now.' })
+    expect(await say('Tell Docs to delete the old drafts, and once more, delete the old drafts.')).toBe('Should I ask Docs to delete the old drafts?')
   })
   it('one that is for both is asked about for both', async () => {
     calls({ tell: 'Take the old drafts out.', to: 'Shop' })

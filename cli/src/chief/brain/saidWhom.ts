@@ -3,7 +3,7 @@
  * "everyone" is only for words that say all of them, and whom they leave out gets nothing.
  */
 import type { ChiefAgent } from '../types.js'
-import { afterYes, content, isYes, isYesOrNo, plain } from './heard.js'
+import { afterYes, content, isYes, isYesOrNo, plain, tongueOf } from './heard.js'
 import { handles, mentioned, NAMED, SURE } from './names.js'
 import { questionsIn } from './speech.js'
 
@@ -87,9 +87,11 @@ export function partFor(agents: ChiefAgent[], words: string, to: ReadonlyArray<P
   })
   // "And tell Shop to do the same", "tell Shop too": what that is stands in the part of another, so all of it is looked at.
   const its = own.join(', '), names = new Set(mentioned(agents, its, () => true).flatMap(({ heard }) => plain(heard).split(' ')))
-  return SAME_AS.test(its) || !content(its).some((word) => !names.has(word) && !TELLS.test(word)) ? words : its
+  return SAME_AS.test(its) || (tongueOf(its) === 'en' && !SAYS_WHAT.test(its)) || !content(its).some((word) => !names.has(word) && !TELLS.test(word)) ? words : its
 }
-const SAME_AS = /\b(?:the same|likewise|as well|do (?:it|that|this|so|both|all)|like (?:that|this))\b|(?<!\p{L})(?:y (?:như|hệt|vậy|chang|thế)|(?:như|cũng|làm|giống) (?:vậy|thế|trên|nhau)|tương tự)(?!\p{L})/iu
+/** An order in English says what is to be done: "tell Shop the old photos" leaves that to the part before. */
+const SAYS_WHAT = /\bto (?!(?:do|follow)\b)\p{L}|\b(?:have|let|get)\s+\p{L}|:\s*\S/iu
+const SAME_AS = /\b(?:the same|likewise|as well|instead|do (?:it|that|this|so|both|all)|like (?:that|this))\b|(?<!\p{L})(?:y (?:như|hệt|vậy|chang|thế)|(?:như|cũng|làm|giống|xử lý) (?:vậy|thế|trên|nhau|cùng|nốt|luôn|theo)|tương tự|cả \p{L}+ nữa)(?!\p{L})/iu
 const TELLS = /^(?:tell|ask|have|get|let|also|too|please|no|nhờ|bảo|nhắn|kêu|nói|cũng|luôn|nữa|không)$/u
 
 export interface Picked {
