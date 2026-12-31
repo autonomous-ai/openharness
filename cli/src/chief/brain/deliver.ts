@@ -93,6 +93,8 @@ export interface Turn {
   isWriting?: boolean
   /** Something else came in between since they were asked that: a yes, or a no, is to it no more. */
   isFar?: true
+  /** They only point, and choose nothing (thatOne.ts): at these options of what they were asked, or at what Chief said last. */
+  points?: number[] | 'last'
   /** Of those that ask the same they said yes to these alone (byName.ts). */
   only?: string[]
   /** They want quiet until then, or somebody is there (quiet.ts): nothing of Chief's own is said any more. */
@@ -935,7 +937,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       const name = reader.agent(d.agent)?.name ?? ''
       if (isUntold(d)) return no(`They have not heard what ${d.id} is about: they were only asked whether they want to hear it, so nothing they say is its answer yet. Nothing was sent. Ask them again whether they want to hear it.`)
       if (doubts(words) || doubts(said.turn.heard) || (!said.turn.isOffered && beforeDoubt(said.turn.heard) !== undefined)) return no(`They are not sure yet: "${said.turn.heard}" is no answer. Nothing was sent. Tell them the one fact that matters most for it, or offer to put it off.`)
-      if (!said.turn.isOffered && (asksWhy(said.turn.heard) || asksMore(said.turn.heard) || asksAFact(said.turn.heard) || asksWhyNot(said.turn.heard))) return no(`"${said.turn.heard}" is a question of theirs, and no answer to ${d.id}. Nothing was sent. Answer them.`)
+      if (!said.turn.isOffered && (said.turn.points !== undefined || asksWhy(said.turn.heard) || asksMore(said.turn.heard) || asksAFact(said.turn.heard) || asksWhyNot(said.turn.heard))) return no(`"${said.turn.heard}" is a question of theirs, and no answer to ${d.id}. Nothing was sent. Answer them.`)
       if (!said.turn.isOffered && saysThere(said.turn.heard)) return no(`"${said.turn.heard}" only says that they hear you, and is no answer to ${d.id}. Nothing was sent. Put the question to them again.`)
       if (!said.turn.isOffered && asksFirst(said.turn.heard, d, reader.agents())) return no(`They ask something first: "${said.turn.heard}". Nothing was sent. Answer that, and put the question to them again.`)
       if (!said.turn.isOffered && wantsTime(said.turn.heard, d)) return no(`They want time for ${d.id}: "${said.turn.heard}" is no answer for its agent. Nothing was sent. Put it off, and say that they may take their time.`)

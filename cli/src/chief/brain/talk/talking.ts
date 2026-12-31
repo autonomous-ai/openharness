@@ -256,7 +256,7 @@ export interface Words extends Stands { text: string; answers?: string; from: st
 /** It put something of its own to them: a yes is to that, and not to the question before it. */
 export const putsOwn = ({ offer, crowd, things, again, leaves }: Stands = {}): boolean => [offer, crowd, things, again, leaves].some((one) => one !== undefined)
 /** What of a line stands for their next words. */
-export const standsOf = ({ went, put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, did, cameFor, picks, rest, queue, replyTo, near }: Stands): Stands => Object.fromEntries(Object.entries({ went, put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, did, cameFor, picks, rest, queue, replyTo, near }).filter(([, one]) => one !== undefined))
+export const standsOf = ({ went, put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, means, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, did, cameFor, picks, rest, queue, replyTo, near }: Stands): Stands => Object.fromEntries(Object.entries({ went, put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, means, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, did, cameFor, picks, rest, queue, replyTo, near }).filter(([, one]) => one !== undefined))
 
 /** What a talk is opened with. */
 export interface TalkOptions {

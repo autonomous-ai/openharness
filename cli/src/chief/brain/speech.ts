@@ -585,7 +585,7 @@ export const BY_THEIRS: Record<Tongue, string> = { en: '[calm] It goes by what y
 export function whySaid(d: { because?: string; why: string; spoken: string }, ofView: boolean, tongue: Tongue, before = ''): string | undefined {
   if (ofView && !d.why) return BY_THEIRS[tongue]
   const reason = (ofView ? d.why : d.because ?? '').trim().replace(/([^.!?…])$/, '$1.')
-  if (!reason || reason.length > 100 || tongueOf(reason, tongue) !== tongue || (ofView && plain(before).includes(plain(reason)))) return undefined
+  if (!reason || reason.length > 100 || tongueOf(reason, tongue) !== tongue || plain(before).includes(plain(reason))) return undefined
   const asks = ofView ? '' : questionsIn(d.spoken)
   return `[calm] ${[reason, tongueOf(asks, tongue) === tongue ? asks : ''].filter(Boolean).join(' ')}`
 }
