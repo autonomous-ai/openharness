@@ -489,6 +489,19 @@ describe('an option in its own words answers the open question, whatever else Ch
     // And the offer is over: a yes behind it sends nothing.
     await say('Yes.'); expect(went()).toHaveLength(1)
   })
+  // The offer spoke of the flat one itself: "how does the flat one look", and "Let us go flat." went as the yes to that (2026-12-31).
+  const LOOKS = '<say>[calm] Nobody has said that.</say><offer to="Kitchen">How does the flat one look?</offer>', STONES = '<say>[calm] That is for Garden.</say><offer to="Garden">Use the flat stones.</offer>'
+  it.each([['Let us go flat.', LOOKS, ['Kitchen: Flat']], ['The flat one.', LOOKS, ['Kitchen: Flat']], ['Yes, the flat one.', LOOKS, ['Kitchen: How does the flat one look?']], ['The flat ones.', STONES, []]] as const)('"%s" behind an offer that names it: %s', async (words, offer, goes) => {
+    await stands(offer); table[words] = words === 'The flat ones.' ? 'else' : 0
+    await say(words)
+    expect(went().map((one) => one.split('\n')[0])).toEqual(goes)
+  })
+  it('and what they chose is never said as done where nothing went', async () => {
+    const d = asks('The menu is ready. Folded or flat?', ['Folded', 'Flat'])
+    await put(d); mind = async () => '<say>[calm] Folded it is, and did you want the gold edge asked about too?</say>'; table['it has to fit in a pocket'] = 'else'
+    expect(await say('it has to fit in a pocket')).not.toMatch(/folded it is/i)
+    expect(went()).toEqual([])
+  })
   it.each([['Ừ, gấp đôi đi.', 'Gấp đôi'], ['Gấp đôi nhé.', 'Gấp đôi'], ['Để phẳng.', 'Để phẳng']])('in Vietnamese: "%s"', async (words, is) => {
     await stands(EDGE, true); await say(words)
     expect(went().map((one) => one.split('\n')[0])).toEqual([`Kitchen: ${is}`])

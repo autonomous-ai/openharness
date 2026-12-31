@@ -758,7 +758,7 @@ export function openByCode(talk: Talking): ByCode {
     // The newest question of an agent that was put to them in this talk.
     const of = turn.asked?.id ?? talk.past.findLast((line) => Date.parse(line.t) >= (talk.talking?.at ?? 0) && line.stands?.asks !== undefined)?.stands?.asks, d = of === undefined ? undefined : talk.openOf([of])[0]
     if (!d || isIdea(d) || isUntold(d) || d.options.length < 2) return undefined
-    const its = (option: number): boolean => { const theirs = content(heard), offers = content(words); return content(bareOption(d.options[option]!)).some((word) => theirs.includes(word) && !offers.includes(word)) }
+    const its = (option: number): boolean => { const theirs = content(heard), offers = offer?.agent === d.agent && afterYes(heard) === heard ? [] : content(words); return content(bareOption(d.options[option]!)).some((word) => theirs.includes(word) && !offers.includes(word)) }
     if (!d.options.some((_, option) => its(option))) return undefined
     const plainly = [heard, afterYes(heard), heard.replace(/^(?:no|nope|nah|actually|không|thôi),\s*/iu, '')].map((one) => understood(d, one)).find((one) => typeof one === 'object' && one.sure && one.how !== 'other')
     // "Make it flat." is no form that code knows: who reads what they say to a question reads it to that one.
