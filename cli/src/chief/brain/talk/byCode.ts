@@ -370,7 +370,7 @@ export function openByCode(talk: Talking): ByCode {
   }
 
   const freshOf = (heard: string): Fresh | undefined => {
-    const own = afterPutOff(heard), isAll = asksPicture(heard) || asksTrouble(own), its = isAll ? undefined : projectAsked(talk.notes.page(), own, talk.now())
+    const own = afterPutOff(heard), isAll = asksPicture(heard) || asksTrouble(own) || talk.stretchOf(heard) !== undefined, its = isAll ? undefined : projectAsked(talk.notes.page(), own, talk.now())
     return isAll || its ? freshFor({ agents: talk.reader.agents(), machines: talk.reader.machines(), marks: talk.notes.marks(), past: talk.past, me: talk.book.me, ...(its && { project: its }) }) : undefined
   }
   const pageSays = (heard: string, asked: Decision | undefined): ReturnType<typeof everything> => {
@@ -1854,6 +1854,14 @@ export function openByCode(talk: Talking): ByCode {
     }
     if (asksWhereWas(heard)) return did('they ask where they were before Chief broke in: from where their words were then, and how that stands now', async () => talk.finish(turn, await whereWasSaid({ reader: talk.reader, past: talk.past, open: talk.decisions.open(), now: talk.now(), tongue: talk.tongue, nameOf: talk.nameOf }), { asks: asked?.id }))
     if (asksLimits(heard)) return did('they ask whether their accounts last: from what each computer tells of them', () => talk.finish(turn, limitsSaid(talk.reader.accounts(), talk.now(), talk.tongue), { asks: asked?.id }))
+    const stretch = talk.stretchOf(heard)
+    if (stretch) {
+      const its = await talk.stretchTold(stretch, freshOf(heard))
+      if (turn.signal.aborted) return true
+      if (!its) return false
+      turn.code.push(...its.code)
+      return did(`they ask what there was ${stretch.said}`, () => talk.finish(turn, its.text, { asks: asked?.id }))
+    }
     if (asksElse(heard)) {
       const others = talk.waits().filter(({ id }) => id !== asked?.id)
       if (others.length > 1) return did('they ask what else waits: by topic', () => talk.finish(turn, moreWaits(others, talk.tongue), { picks: others.map(({ id }) => id), asks: asked?.id }))

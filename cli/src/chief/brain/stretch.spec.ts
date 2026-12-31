@@ -1,0 +1,171 @@
+import { describe, expect, it } from 'vitest'
+import { Book } from '../shared/book.js'
+import type { ChiefAgent, Decision } from '../types.js'
+import { stamp, writeSection, type Left } from './page.js'
+import { gathered, leftIn, moreOf, stretchIn, stretchLines, stretchSaid, type StretchAsked } from './stretch.js'
+import { folder } from './testing/fakes.js'
+
+// A Tuesday, half past two.
+const NOW = new Date(2026, 11, 29, 14, 30).getTime()
+const MINUTE = 60_000, HOUR = 60 * MINUTE
+const ago = (minutes: number): string => new Date(NOW - minutes * MINUTE).toISOString()
+const at = (hour: number, minute = 0, day = 29): number => new Date(2026, 11, day, hour, minute).getTime()
+
+/** A page as Think writes it: each point with the minutes since its message. */
+const pageOf = (lines: Record<string, Array<[string, number]>>): string => Object.entries(lines).reduce((page, [name, points]) => {
+  const done = writeSection(page, name, points.map(([text, minutes]) => `${text} (${stamp(NOW - minutes * MINUTE)})`), NOW)
+  if (!done.ok) throw new Error(done.why)
+  return done.page
+}, '')
+const left = (project: string, text: string, minutes: number): Left => ({ at: ago(minutes), project, text })
+const waits = (agent: string, topic: string | undefined, minutes: number, more: Partial<Decision> = {}): Decision => ({ id: `d-${agent}`, agent, t: ago(minutes), question: 'Which one?', options: ['Yes', 'No'], ...(topic && { topic }), ...more } as Decision)
+const asked = (more: Partial<StretchAsked> = {}): StretchAsked => ({
+  stretch: stretchIn('Anything in the last hour?', NOW)!, page: '', left: [], open: [], nameOf: (id) => id, isCovered: () => false, before: [], behind: { agents: 0, starting: false }, now: NOW, ...more,
+})
+const say = (more: Partial<StretchAsked> = {}): string | undefined => stretchSaid(asked(more))?.text
+
+describe('the stretch of time they ask about', () => {
+  it.each<[string, number, number?]>([
+    ['Anything in the last hour?', NOW - HOUR], ['What happened in the last hour?', NOW - HOUR], ['Any news from the past hour?', NOW - HOUR], ['What did I miss in the last two hours?', NOW - 2 * HOUR],
+    ['Anything new in the last half hour?', NOW - 30 * MINUTE], ['anything in the last half an hour', NOW - 30 * MINUTE], ['What was done in the last 20 minutes?', NOW - 20 * MINUTE], ['What changed over the last couple of hours?', NOW - 2 * HOUR],
+    ['Anything in the last hour and a half?', NOW - 90 * MINUTE], ['Okay Chief, catch me up on the last three hours.', NOW - 3 * HOUR], ['Did anything happen in the past few hours?', NOW - 3 * HOUR],
+    ['What happened this morning?', at(0), at(12)], ['Anything new this morning?', at(0), at(12)], ['What got done this morning?', at(0), at(12)], ['This morning, what happened?', at(0), at(12)], ['What did they do this morning?', at(0), at(12)],
+    ['Give me a quick recap of this morning.', at(0), at(12)], ['Can you give me a summary of today?', at(0)], ['What did I miss while I was at lunch?', at(11, 30)], ["What's happened in the last hour?", NOW - HOUR], ['Is there anything new from this morning?', at(0), at(12)],
+    ['Anything this afternoon?', at(12)], ['What happened today?', at(0)], ['What did they finish today?', at(0)],
+    ['Anything since lunch?', at(11, 30)], ['Anything new since I went to lunch?', at(11, 30)], ['What happened after lunch?', at(11, 30)], ['What did I miss since noon?', at(12)], ['What is new since this morning?', at(0)],
+    ['Anything since nine?', at(9)], ['Anything since 2?', at(14)], ['What happened since 1:15?', at(13, 15)], ['Anything since 9 am?', at(9)], ['What changed since 3 pm?', at(15, 0, 28)], ['Anything new since yesterday?', at(0, 0, 28)], ['What did I miss since last night?', at(17, 0, 28)],
+  ])('%s', (heard, from, to) => {
+    expect(stretchIn(heard, NOW)).toMatchObject({ from, to: to ?? NOW })
+  })
+
+  // How something is now, one project's work, their own doing, an order, or a time that is not a stretch: as before.
+  it.each(['How is everything?', 'What did I miss?', 'Anything new?', 'What is going on this morning?', 'How did it go this morning?', 'What did I decide this morning?', 'What did I do today?', 'What have I done today?', 'What did you do this morning?',
+    'What did Docs do in the last hour?', 'Did the order page go live this morning?', 'Tell Docs to stop this afternoon.', 'Something happened this morning.', 'Is it done this morning?', 'What happened last week?', 'What happened in November?', 'What happened yesterday?', 'What happens this afternoon?',
+    'What is new since the last release?', 'Is anything due today?', 'How many orders came in this morning?', 'Anything new for the last hour of the show?', 'Sáng nay có gì?', 'The last hour was quiet.'])('%s is none', (heard) => {
+    expect(stretchIn(heard, NOW)).toBeUndefined()
+  })
+
+  it('is none where that part of the day has not come', () => {
+    expect(stretchIn('Anything this afternoon?', at(9))).toBeUndefined()
+    expect(stretchIn('Anything since lunch?', at(9))).toBeUndefined()
+    expect(stretchIn('What happened this morning?', at(9))).toMatchObject({ from: at(0), to: at(9) })
+  })
+})
+
+describe('what is told of it', () => {
+  it('is what is done and gone from the page within the hour', () => {
+    expect(say({ page: pageOf({ Shop: [['The menu page is drawn', 200]] }), left: [left('Docs', 'The guide is finished', 20)] })).toBe('Docs: the guide is finished.')
+  })
+
+  it('is nothing from before the stretch, on the page or gone from it', () => {
+    const page = pageOf({ Shop: [['The menu page is live', 61]], Garden: [['The plant list is ready', 10]] })
+    expect(say({ page, left: [left('Docs', 'The guide is finished', 90)] })).toBe('Garden: the plant list is ready.')
+    expect(say({ page, open: [waits('Bakery', 'Flour price', 75)] })).toBe('Garden: the plant list is ready. One thing still waits for you.')
+    // And nothing from after one that is over.
+    const morning = stretchIn('What happened this morning?', NOW)!
+    expect(say({ stretch: morning, page: pageOf({ Shop: [['The menu page is live', 5]], Garden: [['The plant list is ready', 200]] }) })).toBe('Garden: the plant list is ready.')
+  })
+
+  it('is told once where the page and what left it both have it, in the same words or in others', () => {
+    const page = pageOf({ Docs: [['The guide is finished and sent', 10]] })
+    expect(say({ page, left: [left('Docs', 'The guide is finished', 20)] })).toBe('Docs: the guide is finished and sent.')
+    expect(say({ page, left: [left('docs', 'The guide is finished and sent', 10), left('Docs', 'The guide is finished', 20), left('Docs', 'The guide is finished', 25)] })).toBe('Docs: the guide is finished and sent.')
+    // Another project's is another thing.
+    expect(say({ page, left: [left('Shop', 'The guide is finished', 20)] })).toBe('Docs: the guide is finished and sent. Shop: the guide is finished.')
+  })
+
+  it('is said to be nothing new where that is so, with how many still wait', () => {
+    expect(say()).toBe('Nothing new in the last hour.')
+    expect(say({ stretch: stretchIn('What happened this morning?', NOW)! })).toBe('Nothing new this morning.')
+    expect(say({ stretch: stretchIn('Anything since I went to lunch?', NOW)! })).toBe('Nothing new since lunch.')
+    expect(say({ open: [waits('Shop', 'Phone prices', 300), waits('Docs', 'Guide title', 300)] })).toBe('Nothing new in the last hour. Two things still wait for you.')
+    // With agents not read yet that is not known.
+    expect(say({ behind: { agents: 5, starting: false } })).toBe('Nothing new so far in the last hour. I am still reading 5 of your agents.')
+  })
+
+  it('is three things of five, what needs them first, then what is done, then what is stuck, and how many more', () => {
+    const page = pageOf({ Garden: [['Stuck: the gate fails to open', 5]], Docs: [['The guide is finished', 30]], Porch: [['The roof plan is being drawn', 2]], Bakery: [['The oven list is being written', 3]] })
+    expect(say({ page, open: [waits('Shop', 'Phone prices', 40)] })).toBe('Shop asks about phone prices and waits for you. Docs: the guide is finished. Garden: the gate fails to open. Two more besides.')
+  })
+
+  it('says that something is stuck among what it leaves out', () => {
+    const page = pageOf({ Garden: [['Stuck: the gate fails to open', 5]], Docs: [['The guide is finished', 30]], Porch: [['The roof plan is done', 2]], Bakery: [['The oven list is ready', 3]] })
+    expect(say({ page })).toBe('Porch: the roof plan is done. Bakery: the oven list is ready. Docs: the guide is finished. One more has trouble.')
+    expect(say({ page, open: [waits('Shop', 'Phone prices', 40)] })).toMatch(/ Two more, and one of those has trouble\.$/)
+  })
+
+  it('is no old news: what they were told of it is not told again, and the rest is, when they ask', () => {
+    const page = pageOf({ Garden: [['Stuck: the gate fails to open', 20]], Docs: [['The guide is finished', 30]], Porch: [['The roof plan is being drawn', 22]], Bakery: [['The oven list is being written', 23]] }), open = [waits('Shop', 'Phone prices', 40)]
+    const first = say({ page, open })!, before = [{ t: ago(2), heard: 'Anything in the last hour?', said: first }]
+    expect(moreOf('What else?', before, NOW)).toMatchObject({ isMore: true, said: 'in the last hour' })
+    expect(say({ page, open, before, stretch: moreOf('What are the other two?', before, NOW)! })).toBe('Porch: the roof plan is being drawn. Bakery: the oven list is being written.')
+    expect(say({ page, open, before })).toBe('Porch: the roof plan is being drawn. Bakery: the oven list is being written. One thing still waits for you.')
+    // Once nothing is left, "what else" is of what waits, as ever; so it is after anything else, and in another talk.
+    const all = [...before, { t: ago(1), heard: 'What else?', said: 'Porch: the roof plan is being drawn. Bakery: the oven list is being written.' }]
+    expect(moreOf('What else?', all, NOW)).toBeUndefined()
+    expect(moreOf('What else?', [{ t: ago(2), heard: 'How is everything?', said: 'Fine. Two more besides.' }], NOW)).toBeUndefined()
+    expect(moreOf('What else?', [{ ...before[0]!, t: ago(30) }], NOW)).toBeUndefined()
+    expect(moreOf('And the shop?', before, NOW)).toBeUndefined()
+    expect(moreOf('What else?', [], NOW)).toBeUndefined()
+    expect(say({ page, open, before: all })).toBe('Nothing new in the last hour. One thing still waits for you.')
+  })
+
+  // What left the page is told as done, and never as how something is.
+  it('takes nothing for stuck, waiting or under way that left the page, nor for done what is stuck there since', () => {
+    expect(say({ left: [left('Garden', 'Stuck: the gate fails to open', 20), left('Shop', 'The prices wait for your word', 20), left('Docs', 'The guide is being written', 20)] })).toBe('Nothing new in the last hour.')
+    expect(say({ page: pageOf({ Garden: [['Stuck: the gate fails to open again', 5]] }), left: [left('Garden', 'The gate is ready', 20)] })).toBe('Garden: the gate fails to open again.')
+  })
+
+  it('says whose it is and not what, where somebody else may hear it or it has no name', () => {
+    expect(say({ open: [waits('Shop', 'Phone prices', 40)], isCovered: () => true })).toBe('Shop waits for you.')
+    expect(say({ open: [waits('Shop', undefined, 40)] })).toBe('Shop waits for you.')
+    expect(stretchLines(asked({ open: [waits('Shop', 'Phone prices', 40)], isCovered: () => true })).join()).not.toMatch(/price|which one/i)
+  })
+
+  it('is left to the model, with the same lines, where one of the first has no words for the ear', () => {
+    const its = asked({ page: pageOf({ Docs: [['PR #231 merged, src/app.ts is done, 14/14 specs green', 10]], Shop: [['The menu page is live', 20]] }) })
+    expect(stretchSaid(its)).toBeUndefined()
+    expect(stretchLines(its)).toEqual([expect.stringMatching(/^Docs, done, at 14:20: PR #231 merged/), 'Shop, done, at 14:10: The menu page is live'])
+    expect(gathered(asked()).length).toBe(0)
+  })
+
+  it('waits for them on the page alone, with no question of it open: that is for the model', () => {
+    const page = pageOf({ Shop: [['The prices need your okay', 10]] })
+    expect(stretchSaid(asked({ page }))).toBeUndefined()
+    // With its question open the question tells of it.
+    expect(say({ page, open: [waits('Shop', 'Phone prices', 40)] })).toBe('Shop asks about phone prices and waits for you.')
+  })
+
+  it('keeps to the time there is to speak', () => {
+    const long = (n: string): string => `The ${n} page is live with all of the new pictures of the garden and the shop`
+    const page = pageOf({ Site: [[long('first'), 5]], Shop: [[long('second'), 10]], Docs: [[long('third'), 15]] })
+    expect(say({ page })).toMatch(/^Site: the first page [^.]+\. Shop: the second page [^.]+\. One more besides\.$/)
+  })
+})
+
+describe('what left the page in that time', () => {
+  it('is read from the journal, and nothing before or after it', async () => {
+    const book = new Book(folder(), () => NOW)
+    for (const line of [left('Docs', 'The guide is finished', 20), left('Shop', 'The menu page is live', 90), left('Garden', 'The plant list is ready', 200)]) book.write('journal', line)
+    const lookBack = (await import('./back.js')).lookBack
+    expect(await leftIn((one) => lookBack(book, one), stretchIn('Anything in the last hour?', NOW)!, NOW)).toEqual([left('Docs', 'The guide is finished', 20)])
+    expect((await leftIn((one) => lookBack(book, one), stretchIn('What happened this morning?', NOW)!, NOW)).map(({ project }) => project)).toEqual(['Garden'])
+  })
+
+  // A year of it is 64 MB: nobody waits for that to be read for one hour.
+  it('is read no further than what was written before that time', async () => {
+    const { lookBack } = await import('./back.js'), line = (on: string, project: string, minutes: number) => ({ on, n: 1, w: ago(minutes), ...left(project, 'The guide is finished', minutes) })
+    let blocks = 0
+    async function * back() {
+      // Another computer's old line may come late: it says nothing of how far this file goes.
+      for (const block of [[line('other', 'Garden', 600)], [line('me', 'Docs', 20)], [line('me', 'Shop', 50), line('me', 'Porch', 200)], [line('me', 'Bakery', 300)]]) { blocks++; yield block }
+    }
+    const book = { me: 'me', back } as unknown as Book, hour = stretchIn('Anything in the last hour?', NOW)!
+    expect((await leftIn((one) => lookBack(book, one), hour, NOW)).map(({ project }) => project)).toEqual(['Docs', 'Shop'])
+    expect(blocks).toBe(3)
+    // With no time named all of it is looked through.
+    blocks = 0
+    expect(await lookBack(book, { most: 10, now: NOW })).toHaveLength(5)
+    expect(blocks).toBe(4)
+  })
+})
