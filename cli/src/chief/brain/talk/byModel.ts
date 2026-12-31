@@ -631,6 +631,8 @@ export function openByModel(talk: Talking): ByModel {
         if (!did()) {
           // Of an order they would never hear that it did not go, behind the answer to their question.
           if (verdict && hasBoth && !reply.text.trimEnd().endsWith('?')) reply.text = ''
+          // "So Shop starts at nine." to "Shop starts at eight, I mean nine." only gives their order back, and sounds as if it was done.
+          if (verdict) reply.text = sentences(reply.text).filter((one) => one.endsWith('?') || !echoes(one, heard)).join(' ')
           // "Docs says the total is wrong.": the reader finds no order in it, so nothing is there that did not go.
           const isOnlyTold = verdict === false && isNamed && isStated && !isOwnWish && !isSo && !turn.words
           // "Shop asks whether the sign should say eight." is of a question that waits: they hear that itself, in its own words.
