@@ -2777,7 +2777,6 @@ static void small_cable_stack(void) {
 // The round dial gives the app its room as Chief comes, and takes it back as he goes: with the next one it is as after a start.
 static void a_room_again_is_a_start(void)
 {
-    reset();
     pro_app_link(true, "MacBook");
     pro_app_chief_ready(true, false);
     CHECK(pro_app_test_pod()->model.chief.ready);
