@@ -1434,6 +1434,13 @@ export function openByCode(talk: Talking): ByCode {
         const isUnsure = beforeDoubt(heard) !== undefined
         // "Dark green?" may ask which that is. Said back once, and what they say to that counts.
         const isRaised = rises && !wasBack
+        // It holds more than they were told: then what they said goes, and not the option.
+        if (choice.sure && !knows && !shaky && !isUnsure && !isRaised && !isYesOrNo(heard)) {
+          const own = await talk.delivery.decide(turn, { decision: asked.id, words: heard })
+          if (turn.asking) return await asks()
+          if (own.ok) return did('it says more than they were told: what they said goes as it is', () => talk.finish(turn, ''))
+          if (own.over) return isOver(own.over)
+        }
         if (!choice.sure || !knows || shaky || isUnsure || isRaised) {
           if (shaky) turn.code.push('a word it rests on may have been heard wrong')
           turn.code.push(isUnsure ? 'they end in doubt of it: it is said back first' : isRaised ? 'they ask it, or are not sure of it: it is said back first' : choice.sure ? 'it says more than they were told, and cannot be taken back: it is said back first' : 'it could be another: it is said back first')

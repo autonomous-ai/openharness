@@ -77,8 +77,8 @@ that is whole: until then the door gives on none of it, and tells the talk only 
 6. Chief's pick is written down before the person answers, and told only when they ask for it.
 7. What an agent is sent makes sense to one who heard nothing of the talk: the choice in full, the question as the person
    heard it, then all they said. An assent ("okay, do that") is to the option Chief put forward last, its own view among
-   them, and a yes to "do this, or not?" is to this. Where it could be another option, or it cannot be undone and says more
-   than they heard, that one option is said back in a few words of their language and goes at their next yes. The list is
+   them, and a yes to "do this, or not?" is to this. Where it could be another option, that one is said back in a few words of
+   their language and goes at their next yes. Where it says more than they heard, what they said goes, and not the option. The list is
    read only when they ask for it. The option, or an order in the model's words, goes first only when nothing they said is left
    over: "open it tomorrow" is no "open it tonight". Else their own words do.
 8. "Nothing needs you" is said only when every agent that stopped was looked at. Until then Chief says how many are left, or
@@ -86,7 +86,8 @@ that is whole: until then the door gives on none of it, and tells the talk only 
 9. An answer goes only where two readers say the same of it: code or the model that talks, and one small question beside that
    (`brain/reads.ts`), one word back, which way they chose if any. Each wrong send of 2026-12-29 rested on one reader alone. Where
    the two differ they are asked, by what would go out. The option's own words, and a plain yes or no right after the question,
-   wait for nobody. So does one that is passed on ("tell him yes", "yes, tell them to go ahead"), and one behind a word that they
+   wait for nobody. Where the two agree it goes at once, whatever words it has: "Sure, sort them.", "No, it's fine the way it is." and "Yes,
+   but only for the new ones." are never said back. So does one that is passed on ("tell him yes", "yes, tell them to go ahead"), and one behind a word that they
    like it ("great, go ahead"). Any of them with a voice that goes up ("tell him okay?") is said back first.
 10. Who hands it to somebody has answered ("I'll leave that to Mia", `brain/hands.ts`): the agent that asks settles it with them,
    as Chief can write to no person. Who wants time for it, or needs it no more, has not: it is put off, or its agent has one
@@ -881,6 +882,8 @@ Chief to devices:
 - **What the model asks back of an answer is what the yes sends** (`askOwn` in `brain/talk/asksBack.ts`): "Save the draft every five minutes instead?" "Yes." sends
   that sentence. A limit they said beside their yes stands in it, else their own words are said back; a question no yes answers ("Which months?") keeps nothing for
   one. What cannot be taken back is read back whole after it, as ever.
+- **Who thinks aloud is left to think.** "The attic. Who even goes up there.", to "Keep the plan for the attic?", is no answer yet: where the second reader takes it for none,
+  what the model would make of it is a guess, and is not asked. Chief listens on, and the question stands (`brain/talk/byModel.ts`).
 - **A no in front of their words is never taken for a yes**: "Không dùng dữ liệu mẫu." to "Cho dùng nhé?" is not to use it.
 - **Words for somebody in the room are no limit** (`besideYes` in `brain/room.ts`). "Yes, the coffee is in the kitchen.", to an order read back: the
   same question comes once more, without them. Only where the words themselves tell of the room; "Yes, the bus is here." does not.

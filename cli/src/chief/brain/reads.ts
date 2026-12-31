@@ -6,7 +6,7 @@
  */
 import type { Decision } from '../types.js'
 import { prompt } from './prompts.js'
-import { chancesOf, type LookAccess } from './reason.js'
+import { chancesOf, type LookAccess, twice } from './reason.js'
 
 /** What was put to them, what Chief said last, and what they said to it. */
 export interface Heard { d: Pick<Decision, 'question' | 'options' | 'spoken'>; before: string; heard: string; /** What Chief said behind it that it would do. */ advice?: string }
@@ -25,7 +25,7 @@ export async function readsAs({ d, before, heard, advice }: Heard, access: LookA
     ...(before && !before.includes(d.spoken) ? [`Chief said last: "${before}"`] : []), `They said: "${heard}"`,
   ].join('\n')
   const words = [...d.options.map((_, i) => String(i + 1)), ...WAYS]
-  const chances = await chancesOf({ system: prompt('reads'), text, access, words, timeoutMs: READS_MS, signal }).catch(() => undefined)
+  const chances = await twice((timeoutMs, until) => chancesOf({ system: prompt('reads'), text, access, words, timeoutMs, signal: until }), access, signal, READS_MS)
   if (!chances) return undefined
   const from = d.options.length
   return { options: chances.slice(0, from), ways: Object.fromEntries(WAYS.map((way, i) => [way, chances[from + i]!])) as Record<Way, number> }

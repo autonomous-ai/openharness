@@ -53,10 +53,14 @@ describe('a second reader that is wrong each time', () => {
   const PRINT = 'print the new menu tomorrow'
   const put = async (): Promise<void> => { await say('how is Garden'); talk.line({ touch: 'next', decision: menu.id }); await devices.until(() => devices.clips.at(-1)!.text.includes('Print it tomorrow')) }
   const ALL = ['else', 'own', 'over', 0, 1, 'later'] as const
-  it.each(ALL.filter((is) => is !== 'over').flatMap((is) => ['yes', 'we do not need that any more', 'right'].map((answer) => [answer, is] as const)))('D1 "%s", to "So you don\'t need that one any more?", lets go of it (it reads %s)', async (answer, is) => {
+  it.each(ALL.filter((is) => is !== 'over' && is !== 1).flatMap((is) => ['yes', 'we do not need that any more', 'right'].map((answer) => [answer, is] as const)))('D1 "%s", to "So you don\'t need that one any more?", lets go of it (it reads %s)', async (answer, is) => {
     reads = async () => reading(is); await put()
     expect(await say('we do not need that any more')).toMatch(/need that one any more\?$/)
     expect(await say(answer)).not.toMatch(/\?$/); expect(decisions.get(menu.id)!.how).toBeDefined()
+  })
+  it('D1 read as the no of the question it is let go of at once: both leave it', async () => {
+    reads = async () => reading(1); await put()
+    expect(await say('we do not need that any more')).not.toMatch(/\?$/); expect(decisions.get(menu.id)!.how).toBeDefined()
   })
   it.each((['else', 'own'] as const))('D2 what they say again word for word, or with a yes, of what was said back to them is a yes to it (it reads %s)', async (is) => {
     reads = async () => reading(is); await put()
