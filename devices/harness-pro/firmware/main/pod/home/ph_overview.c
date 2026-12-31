@@ -140,22 +140,7 @@ static void words(ht_scene_t *s, int x, int baseline, const ht_pro_font_t *f, in
 
 // ---- its pet -------------------------------------------------------------------------------------------------
 
-static uint32_t sending_ms(const char *engine)
-{
-    uint32_t step;
-    const uint32_t steps = pod_pet_steps(engine, POD_SCENE_SEND, &step);
-    return steps * step;
-}
 enum { GOES = 140, BACK = 160 };   // figure and name
-
-ph_pet_t ph_live_pet(const pod_model_t *m, const pod_agent_t *a, uint32_t now)
-{
-    const struct pod_chief *c = &m->chief;
-    if (!m->linked || !pod_pet_for(a->engine)) return PH_PET_NONE;
-    if (pod_talks_on(m, a->id)) return c->speaking ? PH_PET_NONE : PH_PET_LISTENS;
-    const int32_t age = (int32_t)(now - c->sends_at);
-    return !strcmp(a->id, c->sends) && !pod_is_awaited(m, a->id) && !pod_is_green(m, a) && age > -1000 && age < (int32_t)sending_ms(a->engine) ? PH_PET_SENDS : PH_PET_NONE;
-}
 
 // One listens at most, and one sends. Each has as many runs whether it is there or not, behind those of all keys.
 typedef struct { const pod_agent_t *a; int cx, cy; } pet_at_t;
@@ -202,7 +187,7 @@ static void key(pod_out_frame_t *f, const pod_model_t *m, const pod_agent_t *a, 
     const uint32_t since = now - k->light.at;   // figure and name go before the light is there, and come back as it leaves
     float seen = !k->light.moves ? !k->light.on : k->light.on ? 1 - ease(since / (float)GOES) : ease(((float)since - 60) / BACK);
     const ph_pet_t does = ph_live_pet(m, a, now);
-    const uint32_t sent = now - m->chief.sends_at - sending_ms(a->engine);   // since when it has: they come back then
+    const uint32_t sent = now - m->chief.sends_at - ph_pet_sends_ms(a->engine);   // since when it has: they come back then
     const bool sends = does == PH_PET_SENDS, back = !talks && !news && !sends && !strcmp(a->id, m->chief.sends) && sent < BACK;   // of one that turned green meanwhile they are there already
     if (sends || back) seen = sends ? 0 : ease(sent / (float)BACK);
     if (talks) k->pet = does == PH_PET_LISTENS;
