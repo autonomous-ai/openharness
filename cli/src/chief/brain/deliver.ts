@@ -24,7 +24,7 @@ import { afterYes, against, agrees, answersIt, asksAFact, asksMore, asksOfChief,
 import { asksFirst } from './picking.js'
 import { asSaid, bareWords } from './lead.js'
 import { findAgent, handles, mentioned, NAMED } from './names.js'
-import { isToAll, leftOut, type Missed, missedIn, pickedIn, saysAllDo, withoutAll } from './saidWhom.js'
+import { isToAll, leftOut, type Missed, missedIn, namesIn, pickedIn, saysAllDo, withoutAll, withoutWhom } from './saidWhom.js'
 import { isGiven, isSame, mostly, readingSaid, type Reading, type Way } from './reads.js'
 import { agrees_, leaving, letsGo, saysDone, saysDoneBySelf } from './letgo.js'
 import type { Fit, Written } from './fits.js'
@@ -239,7 +239,7 @@ function unsaid(message: string, talk: string): ReturnType<typeof figures> {
   return figures(message).filter(({ word, is }) => !(is !== undefined && counted.has(is)) && (/\d/.test(word) || !content(word).every(isKnown)))
 }
 /** What a question may have beside a name that only asks whom an order is for. */
-const ASKS_WHOM = new Set(content('do you mean is that this for the one agent right ý là cho con đó phải không'))
+const ASKS_WHOM = new Set(content('do did you mean is that this for the one agent right just both of them ý là cho con đó phải không hay chỉ một trong hai cả hả'))
 /** What one answer may look up. Asked for the token limit, it searched 45 times in 44 s and never answered (2026-12-29). */
 const MOST_LOOKS = 2
 /** So many of an agent's messages are looked through for what was said last. */
@@ -334,6 +334,7 @@ const NOT_SO: Record<Exclude<Fit, 'so'>, { is: string; then: string }> = {
   before: { is: 'is an order from before, and nothing that they bring up now:', then: 'Answer what they say now.' },
   empty: { is: 'says no more than to whom:', then: 'Write what they want it to do, or ask them that.' },
 }
+const areSame = (some: readonly string[], others: readonly string[]): boolean => new Set(some).size === new Set(others).size && some.every((id) => others.includes(id))
 /** They order it in these very words now: whatever a reader takes it for, that is none from before. */
 const ordersNow = (heard: string, message: string): boolean => {
   const said = ` ${plain(heard)} `, at = said.indexOf(` ${plain(message)} `)
@@ -442,7 +443,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     || !!(turn.second && turn.isOffered && turn.earlier && hasAll(turn.before ?? '', turn.earlier) && repeatsLimit(turn.whole, turn.earlier)))
   /** Their yes is to a question with a limit of theirs in it, and [goes] has it not: they are asked again, with their own words for it. */
   const forgetsLimit = (turn: Turn, goes: string, d?: Decision, to: string[] = []): boolean => {
-    if (turn.last === undefined || isRead(turn) || !isBareYes(turn.heard) || !forgets(turn.last, turn.before ?? '', goes, `${d ? `${d.question} ${d.options.join(' ')}` : ''} ${[...ours(), ...handles(reader.agents()).values()].join(' ')}`)) return false
+    if (turn.last === undefined || isRead(turn) || !isBareYes(turn.heard) || !forgets(withoutWhom(turn.last), turn.before ?? '', goes, `${d ? `${d.question} ${d.options.join(' ')}` : ''} ${[...ours(), ...handles(reader.agents()).values()].join(' ')}`)) return false
     if (!d) {
       const words = [goes.trim().replace(/[.!…]+$/u, ''), limitOf(turn.last) ?? afterYes(turn.last)].join(', ')
       turn.onSecond?.({ key: keyOf(to, words), agents: to, words })
@@ -464,10 +465,15 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     if (option !== undefined && (picked === d!.no || isResting(option))) return true
     // "Wait, not blue.", and "Shall I tell Docs: white instead?" says all of it.
     if (isChange(goes.words) && !holdsLimit(turn.last ?? '')) return true
+    const asks = questionsIn(question) || question, isWhom = turn.last !== undefined && content(asks).every((word) => ASKS_WHOM.has(word) || content(`${turn.last} ${ours().join(' ')}`).includes(word))
+    // "Did you mean Site and Docs?", to "tell the first two to keep their notes short": the order is theirs, and "your notes" are the same.
+    if (isWhom && !d && goes.agents.length > 1 && areSame(goes.agents, namesIn(reader.agents(), asks).named)) {
+      const its = withoutWhom(turn.last!), own = (words: string): string => plain(words).replace(/(?:^| )(?:their|they|them|its|it|your|you)(?= |$)/gu, ' ').trim()
+      if (stands(own(goes.words), own(its), ours()) && !leavesOut(its, goes.words, ours())) return true
+    }
     // "Oh no, sorry." says nothing that would have to stand in it.
     if (turn.last !== undefined && !startles(turn.last) && leavesOut(turn.last, question, [...ours(), ...handles(reader.agents()).values()])) { turn.onAsked?.(undefined, d); return false }
     if (forgetsLimit(turn, d && option !== undefined && !isIdea(d) ? option : d ? `${goes.words} ${turn.earlier ?? ''}` : goes.words, d, goes.agents)) return false
-    const asks = questionsIn(question) || question
     if (d && option !== undefined) {
       // Read back whole just now, and in other words than its own where its agent cannot see what it asks.
       if (turn.second?.key === keyOf(goes.agents, option, d.id)) return true
@@ -482,8 +488,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     // "Shall I ask Mail?" holds the question they had just asked, and the end of a whole project was put to them by its name (ending.ts).
     if ((isQuestion(goes.words) && offersToAsk(asks)) || endingIn(goes.words)) return true
     // "Is that for Docs?", "The kitchen?": the question adds nothing to what they have just said but whom it is for. That goes, to those it names, whole or as the model wrote it.
-    if (turn.last !== undefined && content(asks).every((word) => ASKS_WHOM.has(word) || content(`${turn.last} ${ours().join(' ')}`).includes(word))
-      && (plain(turn.last) === plain(goes.words) || (stands(goes.words, turn.last, ours()) && goes.agents.every((id) => mentioned(reader.agents(), asks).some(({ agent }) => agent.id === id))))) return true
+    if (isWhom && turn.last !== undefined && (plain(turn.last) === plain(goes.words) || (stands(goes.words, turn.last, ours()) && goes.agents.every((id) => mentioned(reader.agents(), asks).some(({ agent }) => agent.id === id))))) return true
     // Of a long order the question says only how it begins, and that the rest is as they said it.
     if (SAYS_REST.test(question) ? saidIt(goes.words, turn.theirs ?? '') : stands(goes.words, question, ours())) return true
     turn.onAsked?.(goes)
