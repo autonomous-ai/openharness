@@ -1081,6 +1081,8 @@ Chief to devices:
   say is to that. What is private is offered first, as ever. Where they say it another way and nothing true is left of what the model told of it, the question itself is read
   out too; with none open they hear “I have no open question from Shop.” To an answer to what Chief itself has just asked it is not silent: what it makes nothing of
   it asks back about, in one short question. Only words for somebody else in the room get none.
+- **A remark is no answer** (`saidOfIt` in `brain/heard.ts`): "Shop is the one with the signs." tells of it, and nothing goes. Behind "Got a minute?" the question is read
+  out then. Before they have heard it only what says outright what they want of what it named is an answer: “The sign one, use nine.”
 - **A room of many** (`openRoom` in `brain/toWhom.ts`): where others were heard twice within eight hours, in the last seven days, whoever stands beside the person is as
   loud as they are, and no loudness tells the two apart, nor what the person says to a colleague. There the model is asked of
   everything but a call by name, the first words after a touch with nobody in between, and a bare yes or no while

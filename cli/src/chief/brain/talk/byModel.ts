@@ -640,6 +640,12 @@ export function openByModel(talk: Talking): ByModel {
             turn.spoken = true
             return await talk.bring([toldOf], SAID.settled[talk.tongue], { answers: turn.id, from: turn.step, heard })
           }
+          // What they told behind "Got a minute?" is no order that did not go: what Chief came for comes.
+          if (!reply.text && !isSo && !verdict && !turn.words && !did() && turn.stands.opens && isStated && !isOrder(heard) && !wishesForWork(heard) && !reply.mark) {
+            code.push('they only told something, and wanted nothing sent: what Chief came for is read out')
+            turn.spoken = true
+            return await talk.bring(talk.openOf(turn.stands.opens), SAID.settled[talk.tongue], { answers: turn.id, from: turn.step, heard })
+          }
           const wants = wantsRead(heard, talk.reader.agents(), false)
           if (!reply.text && !isSo && !turn.words && wants) {
             code.push('they want to hear a question, and none is open: they are told so')
