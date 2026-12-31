@@ -267,7 +267,7 @@ void cable_link_counters(uint32_t *corrupt, uint32_t *discarded)
 // ---- the recorder (pro_recorder.h): its sender's messages in its order, at once; the capture is `pcm` ----------
 
 static struct {
-    bool active, recording, aborted, quiet;
+    bool active, recording, aborted, quiet, timed;
     voice_activity_t activity;
     bool speaking;
     // The capture task's try at the mic: at the render pass after the start, as on the device it comes after pro_app
@@ -286,7 +286,7 @@ static void rec_sent(void)
 {
     g_send_at = INT64_MAX;
     g_rec.phase = g_rec.aborted ? UPLOAD_CLOSED : UPLOAD_ENDED;
-    if (!g_rec.aborted) pro_cable_voice_end(g_rec.upload, pro_rec_voice());
+    if (!g_rec.aborted) pro_cable_voice_end(g_rec.upload, pro_rec_voice(), !g_rec.to[0] ? NULL : g_rec.timed ? "time" : "tap");
     else if (!g_rec.quiet) pro_cable_voice_abort(g_rec.upload, "capture or cable interrupted");
     g_rec.active = false;
 }
@@ -314,18 +314,7 @@ bool pro_rec_start(const char *agent, const char *lang, const char *upload, cons
     }
     return true;
 }
-// The next one begins with the next sample. That none is lost between the two is the real recorder's to test.
-bool pro_rec_next(const char *upload)
-{
-    if (!g_rec.recording || g_rec.aborted) return false;
-    pro_cable_voice_end(g_rec.upload, pro_rec_voice());
-    snprintf(g_rec.upload, sizeof g_rec.upload, "%s", upload);
-    voice_activity_start(&g_rec.activity, g_rec.activity.room);
-    g_rec.speaking = false;
-    pro_cable_voice_begin(g_rec.agent, "", AUDIO_SAMPLE_RATE, upload, NULL, g_rec.to);
-    return true;
-}
-bool pro_rec_turns(void) { return false; }
+void pro_rec_timed(void) { g_rec.timed = true; }
 void pro_rec_stop(void)
 {
     if (g_rec.active) rec_finish();
