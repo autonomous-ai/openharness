@@ -1,0 +1,53 @@
+// How the Pro's files are built for Chief on the round dial: this header comes before each of them (cc -include), in the simulator as in the
+// firmware. Nothing else includes it, and today's dial never does.
+#pragma once
+
+// ---- sizes ---------------------------------------------------------------------------------------------------
+#define HT_WIDTH 466
+#define HT_HEIGHT 466
+#define POD_AGENTS_MAX 100
+#define DEC_ROWS 1            // DECISIONS: one fills the glass
+#define DEC_PITCH 466
+#define POD_LIVE_TOP 0        // LIVE: no line of apps, and pages of six agents, each a whole glass
+#define POD_LIVE_COLS 6
+#define POD_LIVE_ROWS 1
+#define POD_LIVE_STEP 466
+#define POD_NOTICE_Y 207      // across the middle: over the app's icon, between the names of two agents and the figures of the next two
+#define POD_NOTICE_W 400
+#define POD_BOTTOM_Y 401      // as far down as the Pro's 620 of 720
+#define BAKE_ARENA_PX (64 * 1024)   // 128 KB of PSRAM, for the Pro's 720. Full, it starts over
+
+// ---- names ---------------------------------------------------------------------------------------------------
+// The two firmwares grew from one, and these are in both. The Chief copy's have a prefix. test_chief_names.py holds the list to what is so.
+#define ht_cell_at chief_ht_cell_at
+#define ht_damage chief_ht_damage
+#define ht_display_text chief_ht_display_text
+#define ht_need_proceeds chief_ht_need_proceeds
+#define ht_need_texts_due chief_ht_need_texts_due
+#define ht_need_texts_forget chief_ht_need_texts_forget
+#define ht_need_texts_land chief_ht_need_texts_land
+#define ht_need_texts_sync chief_ht_need_texts_sync
+#define ht_need_texts_tick chief_ht_need_texts_tick
+#define ht_needs_aside chief_ht_needs_aside
+#define ht_needs_dead chief_ht_needs_dead
+#define ht_needs_due chief_ht_needs_due
+#define ht_needs_forget chief_ht_needs_forget
+#define ht_needs_next chief_ht_needs_next
+#define ht_needs_of chief_ht_needs_of
+#define ht_needs_open chief_ht_needs_open
+#define ht_needs_page chief_ht_needs_page
+#define ht_needs_replace chief_ht_needs_replace
+#define ht_needs_result chief_ht_needs_result
+#define ht_needs_scroll chief_ht_needs_scroll
+#define ht_needs_scroll_end chief_ht_needs_scroll_end
+#define ht_needs_scroll_reset chief_ht_needs_scroll_reset
+#define ht_needs_send chief_ht_needs_send
+#define ht_needs_tick chief_ht_needs_tick
+#define ht_needs_turn chief_ht_needs_turn
+#define ht_pet_count chief_ht_pet_count
+#define ht_pets chief_ht_pets
+#define ht_raster chief_ht_raster
+#define ht_rgb chief_ht_rgb
+#define ht_run_bounds chief_ht_run_bounds
+#define ht_scene_clear chief_ht_scene_clear
+#define ht_utf8_next chief_ht_utf8_next

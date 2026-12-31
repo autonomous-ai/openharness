@@ -47,7 +47,9 @@ export function openAnswers(talk: Talking): Answers {
   }
   const since: Answers['since'] = (turn, q) => {
     const here = (turn.talk ?? []).map(({ heard, said }, at) => ({ heard, said, of: talk.past.at(at - (turn.talk?.length ?? 0)) })), from = talk.talking?.at ?? 0
-    const first = here.findIndex(({ said, of }) => (!of || Date.parse(of.t) >= from) && (of?.stands?.asks === q.id || of?.began?.includes(q.id) || (q.spoken !== '' && said.includes(q.spoken))))
+    const isHere = ({ of }: (typeof here)[number]): boolean => !of || Date.parse(of.t) >= from
+    // From when it was put in its own words: "Got a minute?" had begun with it before that.
+    const put = here.findIndex((one) => isHere(one) && q.spoken !== '' && one.said.includes(q.spoken)), first = put >= 0 ? put : here.findIndex((one) => isHere(one) && (one.of?.stands?.asks === q.id || one.of?.began?.includes(q.id) === true))
     return first < 0 ? [] : here.slice(first + 1).map(({ heard, said }) => ({ heard, said }))
   }
   const parted: Answers['parted'] = (turn, { q, own }) => {

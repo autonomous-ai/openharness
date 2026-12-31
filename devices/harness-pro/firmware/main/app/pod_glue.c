@@ -114,7 +114,7 @@ static void reveal(pod_ui_t *u, const char *id)
             if (strcmp(list[i]->id, id)) continue;
             const int row = i / POD_LIVE_COLS, top = *offset / POD_LIVE_STEP;
             if (row < top) *offset = row * POD_LIVE_STEP;
-            else if (row >= top + POD_LIVE_COLS) *offset = (row - POD_LIVE_COLS + 1) * POD_LIVE_STEP;
+            else if (row >= top + POD_LIVE_ROWS) *offset = (row - POD_LIVE_ROWS + 1) * POD_LIVE_STEP;
             return;
         }
         u->nav.app[0] = 0;   // not among these: all of them
@@ -156,7 +156,7 @@ void pod_ui_render(pod_ui_t *u, ht_scene_t *scene, uint32_t now_ms)
         // Two runs: the pill, with a rim that stands out from a black key, and its line. Present or absent is a different state, each constant.
         const ht_pro_font_t *font = &ht_pro_24;
         int w = ht_pro_width(font, u->notice);
-        if (w > 600) w = 600;
+        if (w > POD_NOTICE_W) w = POD_NOTICE_W;
         const int pw = w + 40;
         const uint16_t bg = ht_rgb(u->notice_bad ? 0xb3261e : 0x111111);
         ht_pro_rect_aa_stroke(scene, (POD_W - pw) / 2, POD_NOTICE_Y, pw, 40, 20, ht_rgb(u->notice_bad ? 0xe0665e : 0x5d6169), bg);

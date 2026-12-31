@@ -17,7 +17,7 @@ static void centered(ht_scene_t *s, int x, int cy, const ht_pro_font_t *font, un
 void ph_chief_sleep(ht_scene_t *s)
 {
     s->background = ht_rgb(NIGHT);
-    centered(s,360,356,&ph_sb_26,STEEL,"Waiting for Mac");
+    centered(s,POD_W/2,POD_W/2-4,&ph_sb_26,STEEL,"Waiting for Mac");
 }
 
 // What Chief does, as the light shows it. While the microphone is open it listens, in a pause as well: they must see that they may go on.
@@ -57,7 +57,7 @@ void ph_chief(pod_out_frame_t *f, const pod_model_t *m, uint32_t now)
         return;
     }
     // The whole middle is the light's: a finger in the dark still finds it.
-    pod_hit_add(f, 0, 96, 720, 480, POD_A_CHIEF, 0);
+    pod_hit_add(f, 0, POD_W * 2 / 15, POD_W, POD_W * 2 / 3, POD_A_CHIEF, 0);
     if (c->sent_at && now - c->sent_at < CHIEF_SENT_MS) {
         ph_sent_light(s, now, now - c->sent_at);
         return;

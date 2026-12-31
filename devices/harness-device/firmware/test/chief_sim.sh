@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Builds Chief on the round dial for the host: chief_sim.sh <out-dir> [<source>...]
+# writes <out-dir>/chief_sim (chief_sim.c says how it is driven), and <out-dir>/chief/*.o: the Chief copy of the Pro's files, and of each further
+# source, as the firmware has them. Needs cc and python3 with Pillow.
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+chief="$here/../main/chief"
+pro="$here/../../../harness-pro/firmware"
+out="$1"
+shift
+mkdir -p "$out/chief"
+# The bundled font, never the host's: letters are the same on every host.
+python3 "$pro/scripts/gen_fonts.py" --font "$pro/fonts/LiberationSans-Regular.ttf" --out "$out/pro_fonts.c" >/dev/null
+p="$pro/main"
+flags=(-std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}" -fno-sanitize-recover=all
+       -include "$chief/chief_build.h" -I"$chief" -I"$p/display" -I"$p")
+for src in "$p"/pod/{pod_model,pod_nav,decisions,pod_apps,pod_time,pod_shared,needs,pod_draw,pod_pet,pets,pets_ask,pets_codex,engine_logos}.c \
+           "$p"/pod/home/{ph_chief,ph_light,ph_ink}.c "$p"/display/{terminal,pro_canvas}.c "$p/app/pod_glue.c" "$out/pro_fonts.c" "$chief"/*.c "$@"; do
+    cc "${flags[@]}" -c -o "$out/chief/$(basename "$src" .c).o" "$src"
+done
+cc "${flags[@]}" -o "$out/chief_sim" "$here/chief_sim.c" "$out"/chief/*.o -lm
