@@ -111,11 +111,17 @@ function rowsIn(values: readonly unknown[]): OutsideRow[] {
 }
 
 /** Null: there is none, or none that is whole. [isOfBefore]: written before this computer started. */
-function savedIn(path: string): { rows: OutsideRow[]; isOfBefore: boolean } | null {
+function savedIn(path: string): { rows: OutsideRow[]; at: number; isOfBefore: boolean } | null {
   const read = probeState(path, jsonObject)
   if (read.state !== 'ok' || !Array.isArray(read.value.rows)) return null
-  try { return { rows: rowsIn(read.value.rows), isOfBefore: statSync(path).mtimeMs < Date.now() - uptime() * 1_000 } } catch { return null }
+  try {
+    const { mtimeMs } = statSync(path), at = timeIn(read.value.at)
+    return { rows: rowsIn(read.value.rows), at: at ? Date.parse(at) : mtimeMs, isOfBefore: mtimeMs < Date.now() - uptime() * 1_000 }
+  } catch { return null }
 }
+
+/** Until when the devices knew how those rows stand: a start of theirs writes the file anew, and knows nothing more. 0 for no file. */
+export const outsideKnownAt = (folder: string): number => savedIn(join(folder, OUTSIDE_FILE))?.at ?? 0
 
 /** As one of which nobody knows yet whether it runs. */
 const stopped = ({ question: _, ...row }: OutsideRow): OutsideRow => ({ ...row, state: 'stopped', hasTerminal: false })
@@ -129,7 +135,7 @@ export function keepOutside({ folder, log }: { folder: string; log: Log }): Outs
   const path = join(folder, OUTSIDE_FILE), before = savedIn(path)
   /** Which file is there: another after every write, by whomever. */
   const placeNow = (): string => { try { const { ino, mtimeNs, size } = statSync(path, { bigint: true }); return `${ino} ${mtimeNs} ${size}` } catch { return '' } }
-  let rows: readonly OutsideRow[] | undefined, written: string | undefined, place = '', writtenAt = -Infinity
+  let at = before?.at ?? 0, rows: readonly OutsideRow[] | undefined, written: string | undefined, place = '', writtenAt = -Infinity
   let stop: (() => void) | undefined, timer: NodeJS.Timeout | undefined, running: Promise<void> | undefined, isDue = false, isOver = false, hasFailed = false
   /** How many rows it could not hold, each number told of once. */
   const leftOut = new Set([0])
@@ -139,11 +145,11 @@ export function keepOutside({ folder, log }: { folder: string; log: Log }): Outs
     const whole = rowsIn(rows), left = rows.length - whole.length
     if (!leftOut.has(left)) log(`[chief] agents outside Harness that can't be written down: ${left}`)
     leftOut.add(left)
-    const text = JSON.stringify({ rows: whole })
+    const text = JSON.stringify(whole)
     if (text === written) return true
     writtenAt = performance.now()
     try {
-      await atomicWriteFileAsync(path, text, 'cache')
+      await atomicWriteFileAsync(path, JSON.stringify({ at: new Date(at).toISOString(), rows: whole }), 'cache')
       written = text
       place = placeNow()
       hasFailed = false
@@ -176,7 +182,7 @@ export function keepOutside({ folder, log }: { folder: string; log: Log }): Outs
   const tell = (next: readonly OutsideRow[]): void => { rows = next; writeIn(NEXT_MS) }
   // Of before this computer started it stays as old as it is, for the reader to tell.
   if (before && !before.isOfBefore) tell(before.rows.map(stopped))
-  return { tell, async close() { isOver = true; stop?.(); clearTimeout(timer); await running; await write() } }
+  return { tell(next) { at = Date.now(); tell(next) }, async close() { isOver = true; stop?.(); clearTimeout(timer); await running; await write() } }
 }
 
 /** [rows]: null until there was a list, whatever is in it. */

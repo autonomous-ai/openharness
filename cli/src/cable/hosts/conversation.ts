@@ -47,6 +47,8 @@ export interface Verdict {
   /** Null: it is left out. With neither a file nor a store, its state is told and none of its words. The file is the real one: a
    *  link in its place that changes later is not followed. */
   told: { folder: string; path?: string; store?: string } | null
+  /** It was begun in an app or an editor, whose agents run in no terminal: by what its engine wrote. */
+  isInApp?: true
   /** It may be told otherwise once more of it is written. */
   again?: true
 }
@@ -64,6 +66,7 @@ export interface ConversationsDeps {
 type Whose = 'person' | 'nobody' | 'either' | 'unknown'
 interface Found {
   whose: Whose
+  isInApp?: boolean
   folder?: string | null
   /** What would tell more is not written yet. */
   again?: true
@@ -178,7 +181,7 @@ const claudeHead: HeadOf = async (file, _real, agent) => {
   if (row.isSidechain === true) return { whose: 'nobody' }
   isTold(row.sessionId, agent)
   if (/^(?:sdk-|mcp$)/.test(text(row.entrypoint))) return { whose: 'nobody' }
-  return { whose: CLAUDE_PERSONS.has(row.entrypoint) ? 'person' : 'unknown', folder: absoluteFolder(row.cwd) }
+  return { whose: CLAUDE_PERSONS.has(row.entrypoint) ? 'person' : 'unknown', isInApp: row.entrypoint !== 'cli', folder: absoluteFolder(row.cwd) }
 }
 
 const codexHead: HeadOf = async (file, _real, agent) => {
@@ -189,8 +192,8 @@ const codexHead: HeadOf = async (file, _real, agent) => {
   const source = text(head?.source)
   if (HEADLESS_SOURCES.has(source)) return { whose: 'nobody' }
   // `vscode` is all that Codex's own server runs, for whichever client: a program may be one.
-  const isPersons = source === 'cli' || (source === 'vscode' && Object.hasOwn(CODEX_PERSONS_CLIENTS, text(head?.originator)))
-  return { whose: isPersons ? 'person' : 'unknown', folder: absoluteFolder(head?.cwd) }
+  const client = Object.entries(CODEX_PERSONS_CLIENTS).find(([name]) => source === 'vscode' && name === text(head?.originator))?.[1]
+  return { whose: source === 'cli' || client ? 'person' : 'unknown', isInApp: client !== undefined && client !== 'terminal', folder: absoluteFolder(head?.cwd) }
 }
 
 const cursorHead = ({ cursorConfigDir }: ExternalPaths): HeadOf => async (_file, real, agent) => {
@@ -227,7 +230,7 @@ const copilotHead: HeadOf = async (file, real, agent, homes) => {
   const workspace = workspaceYaml(words)
   const origin = copilotOrigin(workspace.get('client_name') ?? '')
   if (start?.detachedFromSpawningParentSessionId || workspace.get('mc_task_id') || !origin) return { whose: 'nobody' }
-  return { whose: origin === 'editor' ? 'person' : 'either', folder: absoluteFolder(workspace.get('cwd')) ?? begunIn }
+  return { whose: origin === 'editor' ? 'person' : 'either', isInApp: origin === 'editor', folder: absoluteFolder(workspace.get('cwd')) ?? begunIn }
 }
 
 const commandcodeHead: HeadOf = async (file, real, agent, homes) => {
@@ -489,6 +492,6 @@ export function conversations(deps: ConversationsDeps): (agent: OutsideAgent) =>
       return { told: { folder }, ...again }
     }
     const { path, store } = found
-    return { told: { folder, ...(path !== undefined && { path }), ...(store !== undefined && { store }) } }
+    return { told: { folder, ...(path !== undefined && { path }), ...(store !== undefined && { store }) }, ...(found.isInApp && { isInApp: true as const }) }
   }
 }

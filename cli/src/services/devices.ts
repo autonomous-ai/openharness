@@ -5324,7 +5324,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       const { openOutsideList } = await import('../cable/hosts/outsideList.js')
       outsideList = openOutsideList({
         folder: chiefFolder(machineId, core.dataDir)!, log, entries: () => everyone.entries(),
-        observed: { transcriptOf: (agentId) => chiefObserved.transcriptOf(agentId) ?? recentTalks?.transcriptOf(agentId), waitsFor: (agentId) => chiefObserved.waitsFor(agentId) },
+        observed: { transcriptOf: (agentId) => chiefObserved.transcriptOf(agentId) ?? recentTalks?.transcriptOf(agentId), waitsFor: (agentId) => chiefObserved.waitsFor(agentId),
+          servedIn: (agentId) => chiefObserved.servedIn(agentId) },
         own: () => core.agents.advertised(), processes: () => scanList, readProcesses: listProcesses, tmux: tmuxAt,
         conversations: { paths: externalPaths(), places: scan.places, dataDir: core.dataDir, log },
       })

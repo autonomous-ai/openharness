@@ -2118,6 +2118,15 @@ export class ObservedSource implements HostSource {
     return { kind: QUESTION_TOOLS.has(e.askedTool) ? 'question' : 'leave', nth: e.askedTool === QUEUED_ASK ? e.queuedNth! : e.prompts }
   }
 
+  /** The TUIs of which one shows a Codex conversation that the TUIs' daemon runs, none while that isn't known (codexServed.ts).
+   *  Undefined: no daemon runs it, and its process is its own. */
+  servedIn(agentId: string): readonly ServedClient[] | undefined {
+    const e = this.entries.get(agentId)
+    if (!e || !this.servedBy(e)) return undefined
+    if (e.servedClients?.length) return e.servedClients
+    return e.outer?.pid === undefined ? [] : [{ pid: e.outer.pid }]
+  }
+
   /** The transcript path the agent's latest hook or the scan gave, as given; none when neither gave one. Its user
    *  settings' home for the page guard (claudeRenderer.ts judges the path). */
   transcriptOf(agentId: string): string | undefined {
