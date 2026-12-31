@@ -387,6 +387,8 @@ export class ChiefWorld {
       this.later(Math.min(left, 4 * 60_000))
       // Its clock moved on, so its cables are opened anew. They are there and at it all the while.
       for (let n = 0; n < 6 && !isOver(); n++) { await this.hands(did); await new Promise((done) => setTimeout(done, 3_000)) }
+      // A talk in which the clock jumps loses its cable, and is no talk of theirs.
+      if (this.pro.talk && !isOver()) await until('the talk to be over', () => !this.pro.talk || null, 40_000, 100)
     }
   }
   /** The computer slept for [ms], and they unlock it. Chief's timers stood still, and a touch alone has it look at nothing. */

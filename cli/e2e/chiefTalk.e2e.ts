@@ -403,9 +403,9 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     await again('begun again with the clock set back')
     it.later(9 * MINUTE)
     await again('begun again with the clock set right', 5_000)
-    // Forty minutes in which they are there and at nothing: it may come once more, and not twice.
-    await it.sits(40 * MINUTE)
-    expect(begun(it), 'begun again in forty minutes').toBeLessThanOrEqual(2)
+    // They are there and at nothing: it comes once more after ten minutes, and then rests twenty.
+    await it.sits(24 * MINUTE)
+    expect(begun(it), 'begun again in half an hour').toBe(2)
   }, { clock: true, ms: 420_000 })
 
   story('after “later” Chief comes back once, at a break after ten minutes or more, and asks for a minute before it asks anything else', async (it) => {
