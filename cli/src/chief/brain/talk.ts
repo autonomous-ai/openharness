@@ -31,7 +31,7 @@ import { isBreach, isIdea, isOpen } from './check.js'
 import { ideaOpening } from './initiative.js'
 import { hasAsked, takeByName } from './byName.js'
 import { isToChief, maySaySoLittle } from './silence.js'
-import { isPlainYes, isYesTo, leavesIt, onlyNotes } from './anew.js'
+import { isPlainYes, isYesPastNod, isYesTo, leavesIt, onlyNotes } from './anew.js'
 import { newCode } from './offerMark.js'
 import { isBareYes, isUnsure, type Again, type Turn } from './deliver.js'
 import { openFeelings } from './feeling.js'
@@ -714,6 +714,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const { before } = talk
     if (before && !signal.aborted && !turn.isGuess && (putsOwn(before) || before.second || before.put) && !(silent.as === 'room' && before.second) && content(turn.heard).length > 0 && !isHum(turn.heard) && !isWait(turn.heard) && !thinksAloud(turn.heard)) talk.before = { ...before, isPast: true }
     if (silent.as === 'room' && !signal.aborted) its!.passedAt = talk.now()
+    if (silent.as === 'heard' && !signal.aborted && isPlainYes(turn.heard)) talk.nodded = talk.past.at(-1)?.t
     talk.trace({ id: turn.step, code: [...turn.code, `nothing was said: ${may}`] })
     if (signal.aborted) return
     if (silent.ends && turn.clip) await talk.speak({ text: '', ends: true, keeps: talk.before, from: [turn.step] }, turn.clip)
@@ -2033,8 +2034,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         }
         // A hum is an answer after a question, and after anything else it says that they heard.
         const last = talk.recent()
-        // "Ừ." is a yes as "Yes." is, where something has just gone to another agent and a question is still open: four of them met silence (2027-01-01).
-        const open = isPlainYes(heard) ? talk.onTable() : undefined, isYesToOpen = open !== undefined && !isIdea(open) && talk.past.at(-1)?.sent?.some(({ ok, decision }) => ok && decision !== open.id) === true
+        const open = talk.onTable(), isYesToOpen = open !== undefined && !isIdea(open) && isYesPastNod(open, heard, talk)
         const isAnswering = isYesToOpen || (talk.lapsed !== undefined && !isAskedBy(last) && isYesTo(talk.lapsed, heard, last?.text)) || (talk.askedLast !== undefined && !isAskedBy(last) && isYesTo({ text: '', ...(last && { isBehind: true }) }, heard, last?.text)) || last !== undefined && ((isHum(heard) && (last.put !== undefined || last.text.endsWith('?'))) || (last.opens !== undefined && wantsIt(heard)))
         const ahead = isStill ? [] : unanswered(all, line.heard.ms)
         // Words that call off what has not gone: that never hangs on what a model makes of them.

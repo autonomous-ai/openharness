@@ -178,6 +178,8 @@ const isSo = (words: string, who: string): boolean => IS_SO.test(words.replace(/
 const isBareAct = (words: string): boolean => { const rest = plain(words).split(' ').slice(1).join(' '); return rest === '' || CHATTER.test(rest) }
 /** "Xóa đi", "trả luôn đi", "xóa chúng đi": as bare as "delete them". */
 const onlyDoes = (words: string): boolean => /^\S+(?: (?:nó|chúng nó|chúng|hết|luôn|ngay|giúp|đi|nhé|nha|ạ|(?:cái|mấy cái|những cái) (?:đó|này)))+$/u.test(plain(words))
+/** A time, a limit, a choice or a second act: the agent is given the option alone, and never hears it. */
+const HAS_MORE = / (?:khi|lúc|sau|trước|đến|tới|nếu|trừ|chừa|ngoại trừ|chỉ|rồi|và|hay|hoặc|nhưng|mà) /u
 /** The first word, however its tone is put: "xoá" and "xóa" are one. */
 const doesWhat = (words: string): string => plain(words).split(' ')[0]!.normalize('NFD').replace(/[\u0300\u0301\u0303\u0309\u0323]/gu, '')
 /** What a question read back may take of what is said in one breath: behind it may stand how to confirm it, with the name, and what is longer loses its end, the question itself. */
@@ -237,7 +239,7 @@ function backSaid(who: string, { d, option, heard: all }: Whole, tongue: Tongue)
   // "No, not today.", "No, wait with it.": what goes with a no never stands behind the order.
   if (d && option === undefined && /^(?:no|nope|nah|không|thôi)(?!\p{L})/iu.test(heard.trim())) return answers(inside(heard))
   // An option of its own words is what is done; one that says no more than the question is that.
-  const isIt = act !== undefined && (hasAll(act, said) || (onlyDoes(said) && doesWhat(said) === doesWhat(act)) || (/^\S+ (?:it|them|this|that|these|nó)(?: (?:away|out|off|up|down|back|in|on|over))?$/iu.test(said) && plain(said).split(' ').every((word, at) => at === 1 || ` ${plain(act)} `.includes(` ${word} `)) && plain(said).split(' ')[0] === plain(act).split(' ')[0]))
+  const isIt = act !== undefined && (hasAll(act, said) || (onlyDoes(said) && doesWhat(said) === doesWhat(act) && !HAS_MORE.test(` ${plain(act)} `)) || (/^\S+ (?:it|them|this|that|these|nó)(?: (?:away|out|off|up|down|back|in|on|over))?$/iu.test(said) && plain(said).split(' ').every((word, at) => at === 1 || ` ${plain(act)} `.includes(` ${word} `)) && plain(said).split(' ')[0] === plain(act).split(' ')[0]))
   // It says all of the question and more: "go on with step three, which wipes the old list" is read back alone, never behind "go on with step three".
   const inSaid = new Set(content(said)), asked = content(act ?? d?.question.split(/(?<=[.!?])\s+/u).at(-1) ?? ''), isWhole = asked.length > 0 && !isIt && !isYesOrNo(said) && inSaid.size > 1 && asked.every((word) => inSaid.has(word))
   const own = (lastingOf(said) || isWhole) && !isIt ? said : undefined, unsaid = d ? unsaidIn(beside(heard, `${act ?? ''} ${said}`), [act ?? '', said]) : '', more = said && onlyPoints(unsaid, said, placeOf(unsaid, d!.options.length) === option) ? '' : unsaid, isMoreIt = more !== '' && lastingOf(more) !== undefined && !JOINS.test(more) && !isBareAct(more) && !OF_ALL.test(more)

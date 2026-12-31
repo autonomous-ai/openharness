@@ -420,15 +420,35 @@ describe('asked for whom, a yes with the name is the answer', () => {
 
 // Docs's delete is open, "Bảo Shop chỉ dùng hai tấm đầu thôi.", and four times "Ừ.": not a word to any, where "Yes." has the question put again (2027-01-01).
 describe('a yes in either tongue, with the question of an agent still open', () => {
-  const GONE = async (isVi: boolean): Promise<void> => { model = async () => { await delivery.tell(talk.turn()!, { agents: ['Shop'], message: isVi ? 'Chỉ dùng hai tấm đầu thôi.' : 'Use only the first two.', words: talk.turn()!.heard }) }; const told = await say(isVi ? 'Bảo Shop chỉ dùng hai tấm đầu thôi.' : 'Tell Shop to use only the first two.'); model = undefined; expect([told, sent().length]).toEqual([expect.stringMatching(/Shop: /), 1]) }
-  const ASIDE = async (isVi: boolean): Promise<void> => { reply = isVi ? 'Shop đang làm hướng dẫn, chưa có gì mới.' : 'Shop is on the guide, and has nothing new.'; await say(isVi ? 'Shop đang làm gì?' : 'What is Shop doing?'); reply = 'I see.' }
-  it.each([['Yes.', GONE], ['Yeah.', GONE], ['Ừ.', GONE], ['Vâng ạ.', GONE], ['Dạ.', GONE], ['Yes.', ASIDE], ['Ừ.', ASIDE], ['Dạ.', ASIDE]] as const)('"%s" behind something else', async (yes, between) => {
-    const isVi = !yes.startsWith('Y')
-    await ask(...(isVi ? ['Docs muốn xoá bốn mươi dòng trùng. Xoá nhé?', 'Xoá bốn mươi dòng trùng.', 'Giữ các dòng trùng.'] as const : ['Docs found forty doubles. Delete them?', 'Delete the forty doubles.', 'Keep the doubles.'] as const))
-    await between(isVi); const before = sent().length
-    const back = [await say(yes)]; expect([back[0], sent().length]).toEqual([expect.stringMatching(/\?$/), before])
-    for (let i = 0; i < 3 && sent().length === before; i++) { back.push(await say(yes)); expect(back.at(-1)).not.toBe('') }
-    expect(sent().slice(before)).toEqual([expect.stringMatching(/^(?:Delete the forty doubles|Xoá bốn mươi dòng trùng)/)]); expect(back.length).toBeLessThan(4)
+  describe.each(['without a reader', 'where the reader finds no answer in the first one'])('%s', (which) => {
+    let isFirst: boolean
+    beforeEach(async () => {
+      isFirst = true
+      if (which === 'without a reader') return
+      await talk.close(); const book = new Book(folder(), now)
+      talk = openTalk({ book, reader, reads: async ({ d }) => ({ options: d.options.map((_, at) => (at === 0 && !isFirst ? 1 : 0)), ways: { own: 0, later: 0, over: 0, else: isFirst ? 1 : 0 } }), decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: async () => { await model?.(); return { text: `<say>${reply}</say>`, tokens: 1 } }, close: async () => {} }, log: () => {}, now, whom: async () => odds, bears: async () => [] })
+      talk.line({ pro: true, quiet: false }); talk.line({ locked: false }); talk.line({ touch: 'talk' })
+      for (let n = 0; n < 6; n++) await say('how is Docs')
+    })
+    const GONE = async (isVi: boolean): Promise<void> => { model = async () => { await delivery.tell(talk.turn()!, { agents: ['Shop'], message: isVi ? 'Chỉ dùng hai tấm đầu thôi.' : 'Use only the first two.', words: talk.turn()!.heard }) }; const told = await say(isVi ? 'Bảo Shop chỉ dùng hai tấm đầu thôi.' : 'Tell Shop to use only the first two.'); model = undefined; expect([told, sent().length]).toEqual([expect.stringMatching(/Shop: /), 1]) }
+    const ASIDE = async (isVi: boolean): Promise<void> => { reply = isVi ? 'Shop đang làm hướng dẫn, chưa có gì mới.' : 'Shop is on the guide, and has nothing new.'; await say(isVi ? 'Shop đang làm gì?' : 'What is Shop doing?'); reply = 'I see.' }
+    it.each([['Yes.', GONE], ['Yeah.', GONE], ['Ừ.', GONE], ['Vâng ạ.', GONE], ['Dạ.', GONE], ['Yes.', ASIDE], ['Ừ.', ASIDE], ['Dạ.', ASIDE]] as const)('"%s" behind something else', async (yes, between) => {
+      const isVi = !yes.startsWith('Y')
+      await (isVi ? ask('Docs muốn xoá bốn mươi dòng trùng. Xoá nhé?', 'Xoá bốn mươi dòng trùng.', 'Giữ các dòng trùng.') : ask('Docs found forty doubles. Delete them?', 'Delete the forty doubles.', 'Keep the doubles.'))
+      await between(isVi); const before = sent().length
+      // The first behind "Told Shop" may be a nod to that, and get no word (office.spec.ts). The next is none.
+      const nod = between === GONE ? await say(yes) : ''; expect(sent()).toHaveLength(before)
+      const back = [nod || await say(yes)]; isFirst = false; expect([back[0], sent().length]).toEqual([expect.stringMatching(/\?$/), before])
+      for (let i = 0; i < 3 && sent().length === before; i++) { back.push(await say(yes)); expect(back.at(-1)).not.toBe('') }
+      expect(sent().slice(before)).toEqual([expect.stringMatching(/^(?:Delete the forty doubles|Xoá bốn mươi dòng trùng)/)]); expect(back.length).toBeLessThan(4)
+    })
+    it.each([['Yes, ask Shop.', 'Yes.'], ['Ừ, để Shop làm đi em.', 'Ừ.']])('"%s", and what it asked is with another: more yeses give it to nobody else', async (words, yes) => {
+      isFirst = false
+      await (yes === 'Ừ.' ? ask('Docs muốn xoá bốn mươi dòng trùng. Xoá nhé?', 'Xoá bốn mươi dòng trùng.', 'Giữ các dòng trùng.') : ask('Docs found forty doubles. Delete them?', 'Delete the forty doubles.', 'Keep the doubles.'))
+      await say(words); await say(yes); expect(sent()).toHaveLength(1)
+      for (let i = 0; i < 4; i++) await say(yes)
+      expect(sent()).toHaveLength(1)
+    })
   })
 })
 

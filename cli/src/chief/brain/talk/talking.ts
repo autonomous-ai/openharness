@@ -401,6 +401,8 @@ export interface State {
   readonly brief: Brief
   /** The last of what was said, on every computer of theirs. */
   past: Exchange[]
+  /** The exchange that a bare yes with no word to it came behind (anew.ts, isYesPastNod). */
+  nodded?: string
   tongue: Tongue
   /** When the newest line was written. Each is written after those it follows, whatever the clock there says, so of two
    *  computers' lines the last is known: by their clocks alone, a yes went to the question before it. */

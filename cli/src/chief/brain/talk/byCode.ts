@@ -6,7 +6,7 @@ import { orderAskedWhy, theirReasonSaid, type TheirOrder } from '../whyTheirs.js
 import { asksOfOne, askedForSaid, isAllTold, isOfLast, meantOf, pointedAt, pointsAt, whichOneSaid, twoIn } from '../thatOne.js'
 import type { Decision, Mode } from '../../types.js'
 import { asHeard, takes } from '../../decide/advice.js'
-import { isPlainYes, isYesTo } from '../anew.js'
+import { isWithAnother, isYesPastNod, isPlainYes, isYesTo } from '../anew.js'
 import { isGrave } from '../../decide/final.js'
 import { yesTo } from '../../decide/yesTo.js'
 import { asksMode, MODE_SAID } from '../../decide/mode.js'
@@ -862,6 +862,8 @@ export function openByCode(talk: Talking): ByCode {
     if (!it) return undefined
     // What was before them no more is asked anew at their yes, whatever a reader makes of it: taken for no answer, the order was gone from what was asked, and the next yes sent nothing.
     if (turn.broke && it.own && isYesTo({ ...turn.stands, text: turn.before }, turn.heard)) return undefined
+    // Read as no answer, the open question was gone from before them, and every yes behind it met silence.
+    if (!it.own && turn.asked && isYesPastNod(turn.asked, turn.heard, talk)) return undefined
     // "Kêu tụi nó …", to what Chief offered for one of them, had gone to that one alone (2026-12-31). It is an order of its own.
     if (it.own?.agents.length === 1 && isForMore(talk.reader.agents(), turn.heard, turn.before, turn.talk)) {
       turn.code.push('that is for more of them than it was offered for: it is no yes to that')
@@ -1917,7 +1919,7 @@ export function openByCode(talk: Talking): ByCode {
       const odds = d || turn.stands.asks !== undefined ? await talk.oddsOf(turn) : undefined
       if (d && !(odds !== undefined && odds < 0 && talk.weighs(turn, odds) < 0)) return did('they said yes to two ways: they are asked which', () => talk.finish(turn, d.yes === undefined ? optionsSaid(d.options, tongueOf(d.spoken)) : talk.late.expired(d) ? talk.asPut(d, heard) : questionsIn(d.spoken) || d.spoken, { asks: d.id }))
       // And the question that stands behind what Chief just told of it is never met with silence.
-      const left = d || turn.stands.opens || turn.stands.cameFor ? undefined : talk.decisions.open().find((one) => one.id === turn.stands.asks && !isUntold(one))
+      const left = d || turn.stands.opens || turn.stands.cameFor ? undefined : talk.decisions.open().find((one) => one.id === turn.stands.asks && !isUntold(one) && !isWithAnother(one, talk))
       if (left && !(odds !== undefined && odds < 0 && talk.weighs(turn, odds) < 0)) return did('they said yes behind what they were told of a question that still waits: it is put again', () => talk.finish(turn, talk.asPut(left, heard), { asks: left.id }))
     }
     if (!asked && isNote && !(turn.stands.offer && SAYS_YES.test(plain(heard))) && turn.before && !turn.before.includes('?') && !turn.stands.opens && !turn.stands.tells && !turn.stands.again) return did('they take note of what Chief said: nothing is said to it', () => talk.leave(turn, { as: 'heard' }))
@@ -1950,10 +1952,11 @@ export function openByCode(talk: Talking): ByCode {
     // "Yes?" is a yes or no with a question mark: it is to the same thing, and is no clear one.
     const rises = endsAsking(heard), answer_ = rises && ((isYesOrNo(unasked(heard)) && !asksByNo(heard)) || (asked && optionOf(asked.options.map(bareOption), heard) !== undefined)) ? unasked(heard) : heard
     const isBare = isYesOrNo(answer_) || agrees_(heard), saysYes = SAYS_YES.test(plain(heard)), isBeside = asked !== undefined && isAside(turn, asked)
+    if (asked && !turn.question && isPlainYes(heard) && isWithAnother(asked, talk)) return did('what was asked has just gone to another agent: a yes to that gives it to no second one', () => talk.leave(turn, { as: 'heard' }))
     if (asked && !turn.question && (((isBare || isNote) && (!at || (at === 'near' && isNote && !saysYes))) || (isBeside && (isBare || goesAhead(asked, heard) !== undefined)))) {
       // Behind "I'm asking Shop." a yes is to the question they had asked about, or to nothing: it is asked back. "Okay" only takes note.
       const toIts = /^(?:yes|yeah|yep|sure|có|ừ)(?: |$)/u.test(plain(heard)) && talk.past.at(-1)?.sent?.some(({ ok, went }) => ok && went?.endsWith('?')) === true
-      if (isNote && !toIts && !isPlainYes(heard) && (!at || (isBeside && !saysYes))) return did('they take note of what Chief said last: that is no answer to what it had asked before', () => talk.leave(turn, { as: 'heard' }))
+      if (isNote && !toIts && !isYesPastNod(asked, heard, talk) && (!at || (isBeside && !saysYes))) return did('they take note of what Chief said last: that is no answer to what it had asked before', () => talk.leave(turn, { as: 'heard' }))
       const readsBack = rises ? undefined : readBackOf(turn, asked, goesAhead(asked, heard) ?? understood({ ...asked, advice: undefined }, heard))
       if (readsBack) return did('a yes behind something else, and what it takes cannot be taken back: it is read back', readsBack)
       return did('it may be to what Chief had asked before something else came in between: they are asked, by name', () => talk.askWhether(turn, asked, true))
@@ -2040,7 +2043,7 @@ export function openByCode(talk: Talking): ByCode {
     if (saysThanks(heard)) return did('they thank', () => talk.finish(turn, SAID.welcome[talk.tongue], { asks: asked?.id }))
     // An answer to what the talk before this one had asked is to nothing now, and may be about something else: it is put again.
     const old = asked || (turn.before && (turn.before.includes('?') || !isYesTo({ isBehind: true, text: '' }, heard, turn.before))) || !talk.askedLast || talk.now() - talk.askedLast.at > TABLE_MS ? undefined : talk.decisions.get(talk.askedLast.id)
-    if (old && isOpen(old) && old.how !== 'later') {
+    if (old && isOpen(old) && old.how !== 'later' && !isWithAnother(old, talk)) {
       const choice = understood(old, heard)
       if (isYesOrNo(heard) || isYesAnew(heard) || (typeof choice === 'object' && choice.sure)) {
         const { would } = talk.askedLast!

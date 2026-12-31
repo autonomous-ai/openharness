@@ -1,6 +1,6 @@
 /** What was read back or offered, and is before them no more (`lapsed`, talk/talking.ts): which words leave it so, and which are a yes to it.
  *  Both are short lists of what is clear. All else ends it: an order that they have to say again costs a sentence, and one that comes back unasked costs trust. */
-import { isQuestion, isYesAnew, plain, shares } from './heard.js'
+import { content, isQuestion, isYesAnew, plain, shares } from './heard.js'
 import { sentences } from './speech.js'
 
 const ASKS = /^(?:(?:and|so|but|okay|ok|well|hey|oh|chief|vậy|thế|còn) )*(?:how|what|when|where|who|which|is|are|was|were|has|have|had|did|does)(?= )/u
@@ -18,6 +18,16 @@ const SAYS_YES = /^(?:yes|yep|yup|yeah|okay|ok|sure|có|ừ)(?= )/u
 const PLAIN_YES = /^(?:yes|yeah|yep|yup|có|ừ+|ừa|vâng|dạ)(?: (?:yes|yeah|yep|vâng|ừ|dạ|ạ|nhé|nha|em|please))*$/u
 /** A yes and no word beside it. */
 export const isPlainYes = (words: string): boolean => PLAIN_YES.test(plain(words))
+type Told = { past: ReadonlyArray<{ t: string; sent?: ReadonlyArray<{ ok: boolean; decision?: string; went?: string }> }>; nodded?: string }
+type Open = { id: string; question: string; options: string[] }
+/** What the [open] question asks for has just gone to another agent: a yes behind that puts it to no second one (2027-01-01). */
+export const isWithAnother = (open: Open, { past }: Told): boolean => past.at(-1)?.sent?.some(({ ok, decision, went }) => ok && decision !== open.id && [open.question, open.options[0] ?? ''].some((one) => { const its = content(one), had = content(went ?? ''); return its.length > 0 && its.every((word) => had.includes(word)) })) === true
+/** Behind "Told Shop" one bare yes may be a nod to that. The next is none: it is to the question that is still [open], and that is put again. Four of them
+ *  had met silence (2027-01-01). */
+export const isYesPastNod = (open: Open, words: string, told: Told): boolean => {
+  const last = told.past.at(-1)
+  return isPlainYes(words) && last !== undefined && told.nodded === last.t && last.sent?.some(({ ok, decision }) => ok && decision !== open.id) === true && !isWithAnother(open, told)
+}
 const POINTS = new Set(['it', 'them', 'that', 'those', 'please', 'go', 'ahead', 'and', 'do', 'now', 'the', 'đi', 'nhé', 'luôn', 'nó', 'chúng'])
 /** "I would go with blue.", behind what they asked: a yes is to that. */
 const SUGGESTS = /(?: |^)(?:i d|i would|could|should|maybe|better|suggest|recommend|let s|let me know|if you|waits for your|your (?:okay|ok|word|go ahead)|wants to know|asks|nên|có thể|muốn biết)(?= |$)/u
