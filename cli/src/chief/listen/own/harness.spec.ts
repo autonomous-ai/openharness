@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { env } from '../../../config/env.js'
 import { hermesDbPath } from '../../../engines/hermes/contract.js'
-import { harnessAgents } from './harness.js'
+import { harnessAgents, talkKey } from './harness.js'
 
 let folder: string
 beforeEach(() => { folder = mkdtempSync(join(tmpdir(), 'listen-harness-')) })
@@ -23,6 +23,14 @@ it('has each agent with its conversation, and no guest\'s', async () => {
   write([row('a'), row('b', { guest: 'someone@example.com' }), row('c', { transcriptPath: null }), row('d', { sessionId: '' }), null, row('e', { engine: 'codex' })])
   expect(await source.list()).toEqual([
     { agent: 'a', engine: 'claude', session: 'talk-a', path: '/w/a.jsonl' }, { agent: 'e', engine: 'codex', session: 'talk-e', path: '/w/e.jsonl' }])
+})
+
+it('says since when an agent has its conversation, and which ones are had here, a guest\'s and one with no file yet too', async () => {
+  const source = harnessAgents(folder)
+  expect(source.held()).toEqual(new Set())
+  write([row('a', { boundAt: Date.parse('2026-12-30T09:00:00.000Z') }), row('b', { guest: 'someone@example.com' }), row('c', { transcriptPath: null, engine: 'codex' }), row('d', { sessionId: '' })])
+  expect(await source.list()).toEqual([{ agent: 'a', engine: 'claude', session: 'talk-a', path: '/w/a.jsonl', bound: '2026-12-30T09:00:00.000Z' }])
+  expect(source.held()).toEqual(new Set([talkKey('claude', 'talk-a'), talkKey('claude', 'talk-b'), talkKey('codex', 'talk-c')]))
 })
 
 it('has the store of an agent that keeps no file', async () => {

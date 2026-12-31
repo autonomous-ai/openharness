@@ -769,6 +769,22 @@ describe('how the agents stand', () => {
     expect(desk.words.states('laptop')).toEqual([row('agent-a', { state: 'asking', question, conversation: '0f3c-11' }), row('agent-b'), row('agent-c', { question: { id: 'p1', text: question.text, options: [] } })])
   })
 
+  it('says which app an agent outside Harness is in, by its name: no path, no key and no longer than one, on giving and on taking', async () => {
+    const [desk, laptop] = await pair(), key = ['sk-', 'ant-api03-', 'Zq7Lm2Xv9Rt4Bn6Wk1Pc8Yd3Hf5Gj0Sa'].join('')
+    const apps = [row('agent-a', { app: 'VS Code' }), row('agent-b', { app: '/SECRET/iTerm' }), row('agent-c', { app: 7 } as object), row('agent-d', { app: '' }), row('agent-e', { app: `x ${key}` }), row('agent-f', { app: 'n'.repeat(900) })]
+    laptop.stand(...apps)
+    await quiet()
+    expect(JSON.stringify(sent.map(({ said }) => body(said)))).not.toMatch(new RegExp(`SECRET|${key}`))
+    // One that sends it as it is.
+    await desk.words.heard('mini', { v: 1, t: new Date(NOW).toISOString(), pro: {}, told: 0, states: { on: '0123456789abcdef', rev: 1 }, pack: gzipSync(JSON.stringify({ states: apps })).toString('base64') })
+    for (const machine of ['laptop', 'mini']) {
+      const rows = desk.words.states(machine)
+      expect(rows.slice(0, 4)).toEqual([row('agent-a', { app: 'VS Code' }), row('agent-b', { app: 'iTerm' }), row('agent-c'), row('agent-d')])
+      expect(rows[4]!.app).toMatch(/^x /)
+      expect([rows[4]!.app!.includes(key), rows[5]!.app!.length]).toEqual([false, 200])
+    }
+  })
+
   it('leaves its computer with no path, and with nothing the others do not know', async () => {
     const [desk, laptop] = await pair()
     laptop.stand(row('agent-a', { folder: '/Users/SECRET/garden', path: '/SECRET' } as object), row('agent-w', { folder: 'C:\\SECRET\\garden\\' }))
