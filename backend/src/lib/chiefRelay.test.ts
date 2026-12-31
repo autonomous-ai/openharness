@@ -284,7 +284,7 @@ describe('a refusal', () => {
 })
 
 describe('a wait for the relay', () => {
-  const caller = (over: Partial<ServerResponse> = {}) => Object.assign(new EventEmitter(), { destroyed: false, writableFinished: false, ...over }) as unknown as ServerResponse & EventEmitter
+  const caller = (over: Partial<ServerResponse> = {}) => Object.assign(new EventEmitter(), { destroyed: false, writableFinished: false, req: { socket: Object.assign(new EventEmitter(), { destroyed: false }) }, ...over }) as unknown as ServerResponse & EventEmitter
   const limits = { silenceMs: 10_000, wholeMs: 60_000 }
   beforeEach(() => { vi.useFakeTimers() })
   afterEach(() => { vi.useRealTimers() })
@@ -314,6 +314,10 @@ describe('a wait for the relay', () => {
     expect(wait.signal.aborted).toBe(true)
     expect(wait.ended()).toBe('gone')
     expect(openWait(caller({ destroyed: true }), limits).ended()).toBe('gone')
+    // One that stands behind another on its connection hears only of the connection's end.
+    const behind = caller(), waits = openWait(behind, limits)
+    behind.req.socket.emit('close')
+    expect(waits.ended()).toBe('gone')
     const answered = caller({ writableFinished: true }), done = openWait(answered, limits)
     answered.emit('close')
     expect(done.signal.aborted).toBe(false)
@@ -324,6 +328,6 @@ describe('a wait for the relay', () => {
     expect(vi.getTimerCount()).toBe(before + 2)
     wait.close()
     expect(vi.getTimerCount()).toBe(before)
-    expect(one.listenerCount('close')).toBe(0)
+    expect([one, one.req.socket].map((its) => its.listenerCount('close'))).toEqual([0, 0])
   })
 })

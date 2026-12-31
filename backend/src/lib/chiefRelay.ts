@@ -1,6 +1,7 @@
 import type { IncomingHttpHeaders, ServerResponse } from 'node:http'
 import { StringDecoder } from 'node:string_decoder'
 import { env } from '../config/env.js'
+import { whenOver } from './whenOver.js'
 
 /**
  * Chief's relay (devices/harness-pro/docs/chief.md, "Behind the sign-in"): our own GPUs for its model, in Anthropic's
@@ -214,8 +215,7 @@ export function openWait(caller: ServerResponse, limits: { silenceMs: number; wh
   const closed = () => { if (!caller.writableFinished) end('gone') }
   const silence = setTimeout(() => end('silent'), limits.silenceMs)
   const whole = setTimeout(() => end('late'), limits.wholeMs)
-  if (caller.destroyed) closed()
-  else caller.once('close', closed)
+  const letGo = whenOver(caller, closed)
   return {
     signal: stop.signal,
     heard: () => { silence.refresh() },
@@ -223,7 +223,7 @@ export function openWait(caller: ServerResponse, limits: { silenceMs: number; wh
     close() {
       clearTimeout(silence)
       clearTimeout(whole)
-      caller.off('close', closed)
+      letGo()
     },
   }
 }
