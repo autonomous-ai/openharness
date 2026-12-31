@@ -373,7 +373,8 @@ describe('a half question goes with what it hangs on', () => {
   it.each(['Ask them.', 'Yes, ask them.', 'Go ahead and ask them.'])('and it is the yes to an offer to ask the one, whoever else was spoken of: "%s"', async (words) => {
     await menu(); says = 'Harbor is done, and Falcon is still at the menu.'; await say('How are Harbor and Falcon?')
     says = 'Nobody has said. Shall I ask Falcon?'; await say('What about a gold edge?'); expect(sent()).toEqual([])
-    await say(words)
+    // What they hear of it is no longer than it was.
+    expect(await say(words)).toMatch(/Asked Falcon: what about a gold edge\.$/)
     expect(sent()).toEqual(['Falcon: About the menu card, folded or flat: what about a gold edge?'])
   })
   it('and where they had asked nothing it is no yes to anything', async () => {
@@ -382,7 +383,7 @@ describe('a half question goes with what it hangs on', () => {
     expect(sent()).toEqual([])
   })
   const CARD = { agent: 'a', question: 'Folded or flat?', spoken: 'Menu card: folded or flat?', options: ['Folded', 'Flat'], topic: 'menu card' }
-  it.each(['Can it have a gold edge?', 'How long does it take?', 'When is it due?', 'Is the flat one cheaper?', 'What does the flat one cost?', "What's the flat one made of?", 'Mất bao lâu?', 'Có viền vàng được không?', 'Tấm phẳng làm bằng gì?'])('and one that stands by itself goes as it is: "%s"', (words) => { expect(withWhatOf(words, CARD)).toBe(words) })
+  it.each(['Can it have a gold edge?', 'How long does it take?', 'When is it due?', 'Is the flat one cheaper?', 'What does the flat one cost?', "What's the flat one made of?", 'Mất bao lâu?', 'Có viền vàng được không?', 'Tấm phẳng làm bằng gì?', 'What about a gold edge on the menu card?'])('and one that stands by itself goes as it is: "%s"', (words) => { expect(withWhatOf(words, CARD)).toBe(words) })
   it.each([
     ['The flat one?', CARD, 'About the menu card, folded or flat: the flat one?'], ['Which one?', CARD, 'About the menu card, folded or flat: which one?'], ['How much?', CARD, 'About the menu card, folded or flat: how much?'],
     ['Tấm phẳng thì sao?', { ...CARD, options: ['Gấp đôi', 'Để phẳng'], topic: 'thực đơn' }, 'Về thực đơn, gấp đôi hay để phẳng: tấm phẳng thì sao?'],

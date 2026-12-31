@@ -329,7 +329,7 @@ export interface Delivery {
   /** An order of theirs that [agent] had and did not do goes once more, as it was. Not where it cannot be taken back, or nobody can say so in time: they are asked. */
   remind(turn: Turn, order: { agent: string; words: string }): Promise<Delivered>
   /** A question of theirs, as they put it, goes to who may know it. Nothing that has anything done goes so. */
-  ask(turn: Turn, question: { agents: string[]; words: string }): Promise<Delivered>
+  ask(turn: Turn, question: { agents: string[]; words: string; /** They said themselves to ask it: "what about a gold edge?" is a question then. */ isWanted?: true }): Promise<Delivered>
   /** They hand it to somebody: that is their answer, in their own words (hands.ts). */
   handOver(turn: Turn, decision: string): Promise<Delivered>
   /** An idea of Chief's own, and they give it to [agent]: that is their yes, and that one gets it. */
@@ -1563,8 +1563,8 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
   /** What Chief would ask an agent by itself, and may not: what only they know, and one that they do not want told yet. */
   const notForIt = (turn: Turn, agents: readonly string[], words: string): Delivered | undefined => asksOwnMind(words) ? no('That is about what they think, want or said themselves, and no agent knows it. Nothing was sent: say what you know of it from the talk, or that they have not told you.')
     : agents.some((agent) => turn.isKept?.(agent)) ? no('They said not to tell that agent yet, and that stands. Nothing was sent: say what you know, or that nobody has said it.') : undefined
-  const ask: Delivery['ask'] = async (turn, { agents, words }) => {
-    if (isAskedOf(turn, agents) || !sentences(words).every((one) => one.endsWith('?')) || SUGGESTS.test(` ${plain(words)} `) || HAS_DONE.test(` ${plain(words)} `.replace(ASKS_OF_IT, ' ')) || lastingOf(words, ours()) !== undefined) return no('That is no mere question. Nothing was sent.')
+  const ask: Delivery['ask'] = async (turn, { agents, words, isWanted }) => {
+    if (isAskedOf(turn, agents) || !sentences(words).every((one) => one.endsWith('?')) || (!isWanted && SUGGESTS.test(` ${plain(words)} `)) || HAS_DONE.test(` ${plain(words)} `.replace(ASKS_OF_IT, ' ')) || lastingOf(words, ours()) !== undefined) return no('That is no mere question. Nothing was sent.')
     const kept = notForIt(turn, agents, words)
     if (kept) return kept
     if (turn.signal.aborted) return no('They went on speaking, so nothing was sent.')

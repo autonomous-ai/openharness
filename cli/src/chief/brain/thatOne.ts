@@ -4,6 +4,7 @@
  * one?" had got the list of all that waits, and once more where others were still to come behind that question (2026-12-31).
  */
 import { bareOption, INSIDE, sentences } from './speech.js'
+import { hasAll } from './second.js'
 import { asksWhy, content, isQuestion, isYesOrNo, plain, tongueOf, within, type Tongue } from './heard.js'
 import type { Decision } from '../types.js'
 
@@ -88,13 +89,22 @@ function isHalf(question: string): boolean {
   if (tongueOf(question) === 'vi') return !WHOLE_VI.test(said.replace(/ (?:thì )?sao$/u, ''))
   return /^(?:what|how) about /u.test(said) || (!WHOLE_EN.test(said) && (!/^(?:what|who|whom|whose|which|when|where|why|how)(?= |$)/u.test(said) || content(question).length === 0))
 }
+type OfWhat = Pick<Decision, 'question' | 'spoken' | 'options' | 'topic'>
 /** So many letters its ways may take, to be said in front of it. */
 const WAYS_LETTERS = 60
 /** Their question as [d]'s agent gets it: a half one with what it hangs on. Docs got "The flat one?", and nobody there knew of what (2026-12-31). */
-export function withWhatOf(question: string, d: Pick<Decision, 'question' | 'spoken' | 'options' | 'topic'>): string {
-  if (!isHalf(question)) return question
+export function withWhatOf(question: string, d: OfWhat): string {
+  if (!isHalf(question) || (d.topic !== undefined && hasAll(question, d.topic))) return question
+  return `${whatOf(question, d)}${question.replace(INSIDE, (first) => first.toLowerCase())}`
+}
+/** [went] as they hear it back: without that again. */
+export function withoutWhatOf(went: string, d: OfWhat): string {
+  const of = whatOf(went, d)
+  return went.startsWith(of) ? went.slice(of.length).replace(/^\p{Ll}/u, (first) => first.toUpperCase()) : went
+}
+function whatOf(question: string, d: OfWhat): string {
   const isVi = tongueOf(question) === 'vi', inside = (one: string): string => one.replace(INSIDE, (first) => first.toLowerCase()), { topic } = d
   const ways = d.options.map((one) => inside(bareOption(one))).join(isVi ? ' hay ' : ' or '), has = d.options.length > 1 && ways.length <= WAYS_LETTERS && !d.options.some(isYesOrNo)
   const of = topic === undefined ? `"${d.spoken}"` : `${isVi || /^(?:the|a|an|my|our|your) |['’]s /iu.test(topic) ? '' : 'the '}${topic}${has ? `, ${ways}` : ''}`
-  return `${isVi ? 'Về' : 'About'} ${of}: ${inside(question)}`
+  return `${isVi ? 'Về' : 'About'} ${of}: `
 }

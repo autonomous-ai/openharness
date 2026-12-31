@@ -1082,9 +1082,7 @@ export function openByCode(talk: Talking): ByCode {
       if (asked && !isIdea(asked) && !turn.second && !turn.put && !putsOwn(turn.stands) && !turn.forRoom && !turn.isWhose && !isShaky(heard, turn.unsure) && asksThem(turn.whole ?? heard)) {
         const { agent } = asked, last = talk.past.findLast((line) => line.heard !== ''), words = last && Date.parse(last.t) >= (talk.talking?.at ?? 0) ? questionsIn(bareWords(last.heard)) : '', name = talk.nameOf(agent)
         if (words && talk.hadQuestion([agent], words).length) return did('they want that asked, and it was already', () => talk.finish(turn, askedSaid([name], talk.tongue), { asks: asked.id }))
-        // "What about a gold edge?" is no mere question where nobody says to ask it. Here they do.
-        if (words && ((await talk.delivery.ask(turn, { agents: [agent], words })).ok || (await talk.delivery.tell(turn, { agents: [agent], isById: true, isSure: true, message: words, words: heard })).ok)) return did('they want asked what they had just asked: it goes in their own words', () => { turn.told = turn.sent.length; return talk.finish(turn, askingSaid([name], talk.tongue), { asks: asked.id }) })
-        if (turn.asking) { await turn.asking; return true }
+        if (words && (await talk.delivery.ask(turn, { agents: [agent], words, isWanted: true })).ok) return did('they want asked what they had just asked: it goes in their own words', () => { turn.told = turn.sent.length; return talk.finish(turn, askingSaid([name], talk.tongue), { asks: asked.id }) })
         if (turn.signal.aborted) return true
         return did('they want its agent asked, and have not said what', () => talk.finish(turn, askWhatSaid(name, talk.tongue), { asks: asked.id }))
       }
