@@ -128,6 +128,10 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    While something of theirs is talked over, nothing of another agent's stands on the end of an answer (`isDone` in `brain/talk/says.ts`): what Chief came for
    comes once an order of theirs went, or they take note of what they heard, or thank for it; and where they fall silent instead, in a talk of its own, ten minutes after
    Chief last began one at the earliest. What is urgent, or a warning, comes behind the first answer. "And the other one?" is then of what was spoken of (`isOfAnswer` in `brain/talk/byList.ts`).
+   Words that only point ("Why that one?", "And the other one?", "Why?") are of what Chief said last (`brain/thatOne.ts`), never of another question that waits or of
+   an older choice. Asked how an agent's question stands, Chief tells it with all there is to choose: from then on that one is before them. Of two
+   that were just named it asks which is meant, by their names, and what they name then is only what they meant: they hear of it, and nothing is chosen. "Why?" behind an order that
+   went is why that went, and no reason is said twice.
 14. What only leads up to a sentence or ends it ("um, okay so, …", "…, please", `brain/lead.ts`) is taken off once, before anything
    reads it. Right after a question "okay" is a yes, and stays. The agent, the model and the record have what was said whole.
    Which words those are stands in one place, by kind (`brain/words.ts`). "Em" is taken off as "Chief" is: "không em." is a no, and
@@ -324,7 +328,7 @@ agent to agent to see what waits, is what it is there for (owner, 2026-12-29). `
 - While the agent works on, its question stays on the list. A deadline the agent named can bring it up once even then.
   Chief gives fifteen minutes to act. If it first hears of the deadline with less time left, it waits half of what remains.
   A pause for another item keeps its own end. Chief checks the deadline at the warning time even if the pause had
-  no end time. The warning can come within a minute of the previous talk. Quiet, a lock, absence, a live talk or
+  no end time. The warning can come within a minute of the previous talk, and one with fifteen minutes or less left is not held back as Chief began a talk within the last ten. Quiet, a lock, absence, a live talk or
   a missing Pro still prevents speech.
   Deadlines within fifteen minutes of the first go together in one sentence, with the earliest time named. Before speaking,
   Chief checks that the choice still waits and there is time left. It leaves a settled or expired choice alone, even on
@@ -684,6 +688,8 @@ Chief to devices:
   local time. Once the time has passed, Chief leaves the choice closed. The page tells it as settled only if the agent wrote
   or worked after that time. Otherwise it says what the agent promised and that nothing came from it since. The person can
   still be asked when the time is unclear. A time for something else, such as how long a build takes, gives it no deadline.
+  Where no look gave the time, code reads it from the agent's own sentence (`timeToAnswer`, `brain/check.ts`): one that says both that it is
+  the last moment and that it is for an answer, "I need your pick by 5:30 p.m. today"; of two times nobody knows which. A time of something else ("the run at 13:05 was red", "it needs two hours") is none, "by 5:30" is the next one there is, and another day's is not today's. The dots of "p.m." end no sentence.
 - **Opening a decision** (`brain/think.ts`, `brain/bring.ts`). Two of the three would bring it: it is the person's, and opens
   within seconds of the agent's stop. The check begins at the first yes, while the second look still thinks, and it opens once
   both are done, or 10 s after the second. One opens at a time, held against all that is open by then. Code opens it in the
@@ -1042,7 +1048,9 @@ Chief to devices:
 - **How long they have, and when Chief asks again, are two times** (`brain/deadline.ts`). `due` is the agent's own: Chief moves it for nobody. `until` is Chief's own reminder, and is never past `due`, whoever puts it off
   (`decisions.close`): "Remind me at four." to what is needed by half past two gets "4 pm would be too late. Florist needs your answer by 2:30 pm. I'll remind you at 2:22 pm." A question puts nothing off: "How long do I have to decide?", "Why does it have to be
   now?" and "Còn bao lâu để chọn?" are answered, whatever the small reader or the model takes them for (`asksOnly`), and so are "Can this wait until Friday?" and a bare "Tonight?", which had put off all that waited; "Can we do this later?" and "How long have I got? Ask me later." do put it off, and a time is the answer where Chief had asked when. Code says how long they have and until
-  when: "About 24 minutes. Florist needs your answer by 2:30 pm.", or that the agent gave no deadline. "Who moved the deadline?" gets what is so of both times, and blames nobody; where the time to ask again was Chief's own choice it says so: "I moved my reminder to 5 pm. Florist's deadline is still 8 pm." The model is told both times, each by whose it is.
+  when: "About 24 minutes. Florist needs your answer by 2:30 pm.", or that it has passed. Chief never says that there is none: "I haven't seen a deadline from Florist.", and where a time stands among what it knows, "Florist mentioned 5:40 pm. I'm not sure that's the deadline." "Who moved the deadline?" gets what is so of both times, and blames nobody; where the time to ask again was Chief's own choice it says so: "I moved my reminder to 5 pm. Florist's deadline is still 8 pm." The model is told both times, each by whose it is.
+- **A reminder with a name in it is set as one without** (`remindedOf`, `brain/talk/byCode.ts`): "Remind me about Tower's question at 6:05", "Ask me about the clock sound at six" and "Nhắc anh vụ của Tower lúc 6 giờ 5" put off what waits of
+  the agent, or on the thing, that they name, and nothing else that is before them. With an order or an answer beside it ("… at six, and stop the build") code puts nothing off and the model hears it all; so with something else that only has the agent's name in it ("the meeting with Tower"). "I can't set reminders yet." is only for something of their own ("to feed the cat"). "5 giờ" is five o'clock, and "5 giờ nữa" five hours.
 - **What goes on a yes to an idea is what they heard** (`ideaText` in `brain/initiative.ts`): the idea as Chief put it, what was said of it since, and what they said to it, word for word. The
   order that Chief had in mind stays in the record, and is not sent.
 - **Whom an order is for is the model's alone to tell** (`brain/saidWhom.ts`), as they call an agent whatever they like. Code holds the border. "It" is one agent, however many the model

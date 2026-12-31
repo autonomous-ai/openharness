@@ -85,13 +85,13 @@ describe('how long they have, and until when, code says from the agent\'s own ti
     ['How long do I have to decide?', at(14, 30), 'About 24 minutes. Florist needs your answer by 2:30 pm.'], ['How much time do I have left?', at(14, 30), 'About 24 minutes. Florist needs your answer by 2:30 pm.'],
     ['What time does Florist need my answer?', at(14, 30), 'Florist needs your answer by 2:30 pm.'], ["What's the deadline?", at(14, 30), 'Florist needs your answer by 2:30 pm.'], ['When do I have to choose?', at(9, 0, 1), 'Florist needs your answer by 9 am tomorrow.'],
     ['How long do I have?', at(17), 'About 3 hours. Florist needs your answer by 5 pm.'], ['How long do I have to decide?', at(15, 25), 'About an hour and 20 minutes. Florist needs your answer by 3:25 pm.'],
-    ['How long do I have to decide?', undefined, "Florist didn't give a deadline."], ['When do I have to answer?', at(14), "Florist's 2 pm deadline has passed."],
+    ['How long do I have to decide?', undefined, "I haven't seen a deadline from Florist."], ['When do I have to answer?', at(14), "Florist's 2 pm deadline has passed."],
   ])('"%s"', async (heard, due, says) => {
     const id = await put(asks(due))
     expect([await say(heard), decisions.get(id)!.how]).toEqual([says, undefined])
   })
   it.each<[string, number | undefined, string]>([
-    ['Anh còn bao lâu để quyết định?', at(14, 30), 'Còn khoảng 24 phút. Hạn trả lời Florist là 2 giờ 30 chiều.'], ['Mấy giờ phải trả lời?', at(14, 30), 'Hạn trả lời Florist là 2 giờ 30 chiều.'], ['Hạn chót là khi nào?', at(9, 0, 1), 'Hạn trả lời Florist là 9 giờ sáng mai.'], ['Còn bao lâu nữa?', undefined, 'Florist chưa cho biết hạn trả lời.'],
+    ['Anh còn bao lâu để quyết định?', at(14, 30), 'Còn khoảng 24 phút. Hạn trả lời Florist là 2 giờ 30 chiều.'], ['Mấy giờ phải trả lời?', at(14, 30), 'Hạn trả lời Florist là 2 giờ 30 chiều.'], ['Hạn chót là khi nào?', at(9, 0, 1), 'Hạn trả lời Florist là 9 giờ sáng mai.'], ['Còn bao lâu nữa?', undefined, 'Chưa thấy Florist nói hạn trả lời.'],
   ])('"%s"', async (heard, due, says) => {
     await put(asks(due, true))
     expect(await say(heard)).toBe(says)
@@ -145,5 +145,69 @@ describe('when Chief asks again is no time of the agent\'s', () => {
     const all = seen.join('\n')
     expect(all).toMatch(/Florist needs the answer by 31 Dec 20:00/)
     expect(all).not.toMatch(/Put off until/)
+  })
+})
+
+describe('nobody is told that there is no time, where Chief only does not know of one', () => {
+  const knows = (fact: string, vi = false): Decision => { const { id } = asks(undefined, vi), d = decisions.get(id)!; d.facts.push(fact); return d }
+  it.each<[string, boolean, string, string]>([
+    ['The hall has to be ready by 5:40 p.m. today', false, 'How long do I have to decide?', "Florist mentioned 5:40 pm. I'm not sure that's the deadline."],
+    ['The van is loaded before 9:15 am tomorrow', false, "What's the deadline?", "Florist mentioned 9:15 am tomorrow. I'm not sure that's the deadline."],
+    ['Sảnh phải xong trước 5 giờ 40 chiều nay', true, 'Còn bao lâu để quyết định?', 'Florist có nhắc 5 giờ 40 chiều. Chưa chắc đó là hạn trả lời.'],
+    ['Twelve tables, 14 vases', false, 'How long do I have to decide?', "I haven't seen a deadline from Florist."],
+    ['5:40 p.m. today', false, 'How long do I have to decide?', "Florist mentioned 5:40 pm. I'm not sure that's the deadline."],
+    ['The flower shop closes at 4 pm', false, 'How long do I have to decide?', "Florist mentioned 4 pm. I'm not sure that's the deadline."],
+    ['Đến 5 giờ chiều chưa trả lời thì lấy hoa hồng', true, 'Còn bao lâu để quyết định?', 'Florist có nhắc 5 giờ chiều. Chưa chắc đó là hạn trả lời.'],
+    ['Cần 3 giờ để cắm hoa', true, 'Còn bao lâu để quyết định?', 'Chưa thấy Florist nói hạn trả lời.'],
+    ['The vases came at 9:10 am', false, 'How long do I have to decide?', "I haven't seen a deadline from Florist."],
+    ['The order failed at 13:05', false, 'How long do I have to decide?', "I haven't seen a deadline from Florist."],
+    ['The van left before 9:10 am', false, 'How long do I have to decide?', "I haven't seen a deadline from Florist."],
+    ['Cần 2 giờ để cắm hoa', true, 'Còn bao lâu để quyết định?', 'Chưa thấy Florist nói hạn trả lời.'],
+    ['Mười hai bàn, 14 bình hoa', true, 'Hạn chót là mấy giờ?', 'Chưa thấy Florist nói hạn trả lời.'],
+  ])('"%s"', async (fact, vi, heard, says) => { await put(knows(fact, vi)); expect(await say(heard)).toBe(says) })
+})
+
+describe('a reminder with the name of what waits is set, whatever else is before them', () => {
+  const others = (vi = false): { tower: Decision; hall: Decision } => {
+    const tower = reader.agents().find(({ name }) => name === 'Tower')!
+    const its = decisions.add({ kind: 'design', agent: tower.id, message: reader.write(tower, 'agent', 'Bell or horn?').n, question: vi ? 'Chuông hay còi cho cái đồng hồ?' : 'Bell or horn for the clock?', options: vi ? ['Chuông', 'Còi'] : ['Bell', 'Horn'], topic: vi ? 'Tiếng đồng hồ' : 'Clock sound', facts: [], spoken: vi ? 'Đồng hồ cần tiếng. Chuông hay còi?' : 'The clock needs a sound. Bell, or horn?', pick: 0, why: 'x', by: 'm' } as never)
+    return { tower: decisions.get(its.id)!, hall: asks(undefined, vi) }
+  }
+  it.each<[string, boolean, string]>([
+    ["Remind me about Tower's question at 6:05 p.m.", false, '18:05'], ['Remind me about Towers question at six zero five PM.', false, '18:05'], ['Remind me at 6:05 about Tower.', false, '18:05'], ["Remind me at 6:05 p.m. about Tower's question.", false, '18:05'], ["I'm busy, remind me about Tower's question at six.", false, '18:00'], ['Anh đang bận, 6 giờ chiều nhắc anh vụ của Tower.', true, '18:00'], ["Can you remind me about Tower's question at six?", false, '18:00'],
+    ['Please remind me to answer Tower at 6:05.', false, '18:05'], ['Ask me about Tower again at six.', false, '18:00'], ['Remind me about the clock sound at six.', false, '18:00'], ['In half an hour, remind me about Tower.', false, '14:36'],
+    ['Nhắc anh vụ của Tower lúc 6 giờ 5 chiều nhé.', true, '18:05'], ['6 giờ chiều nhắc anh câu hỏi của Tower nha.', true, '18:00'], ['Nhắc tôi về Tower lúc sáu giờ không năm chiều nay.', true, '18:05'], ['Nhắc anh trả lời Tower lúc 6 giờ chiều.', true, '18:00'],
+  ])('"%s"', async (heard, vi, time) => {
+    for (const isPut of [true, false]) {
+      const { tower, hall } = others(vi)
+      if (isPut) await put(hall)
+      const said = await say(heard)
+      expect([said, until(tower.id), decisions.get(tower.id)!.isSet, decisions.get(hall.id)!.how, seen.length, devices.sends.length].join(' | ')).toBe([said, time, true, undefined, 0, 0].join(' | '))
+      expect(said).toMatch(vi ? /sẽ hỏi lại/ : /I will ask you/); expect(said).toMatch(vi ? /đồng hồ/i : /clock/i)
+      for (const { id } of [tower, hall]) decisions.close(id, 'moved_on')
+    }
+  })
+  it.each<[string, string]>([['Nhắc lại lúc 5 giờ chiều.', '17:00'], ['Nhắc lại lúc 5 giờ 20 chiều.', '17:20'], ['Ba tiếng nữa nhắc lại.', '17:06'], ['2 giờ nữa nhắc lại nhé.', '16:06'], ['Mai 9 giờ hỏi lại.', '09:00'], ['Nhắc lại sau 2 giờ.', '16:06'], ['Hỏi lại sau 1 giờ nhé.', '15:06'], ['1 giờ sau nhắc lại.', '15:06'], ['Nhắc lại sau 5 giờ chiều.', '17:00']])('and "5 giờ" is a time of the day, "5 giờ nữa" a while: "%s"', async (heard, time) => {
+    const { id } = asks(undefined, true); await put(decisions.get(id)!); await say(heard); expect(until(id)).toBe(time)
+  })
+  it.each<[string, boolean, string]>([["Sure, I'll remind you about it at six.", false, 'Whatever Tower wants, do not let me forget it at six.'], ['Dạ, sáu giờ em sẽ nhắc.', true, 'Chuyện của Tower đừng để anh quên lúc sáu giờ.']])('and what the model alone promises of one is not said: "%s"', async (promise, vi, heard) => {
+    way = 'else'; wrote = `<say>${promise}</say>`; others(vi); expect(await say(heard)).not.toMatch(/remind you about|sẽ nhắc/)
+  })
+  it('never past the time its agent has for it', async () => {
+    const { tower } = others(); tower.due = new Date(at(18)).toISOString()
+    expect(await say("Remind me about Tower's question at 6:30 pm.")).toBe("6:30 pm would be too late. Tower needs your answer by 6 pm. I'll remind you at 5:45 pm.")
+    expect(until(tower.id)).toBe('17:45')
+  })
+  it.each(["Remind me about Tower's question at six. Go with the roses.", 'Remind me about Tower at six, and roses for the hall.', 'Remind me about Tower at six. Tell it to stop the bell.', 'Remind me about Tower at six and please tell it to stop.', 'Remind me about Tower at six, and stop the build.',
+    'Nhắc anh vụ Tower lúc 6 giờ. Bảo nó dừng lại đi.', 'Nhắc anh vụ Tower lúc 6 giờ, còn sảnh thì hoa hồng.', 'Remind me about the meeting with Tower at three.', 'Remind me about my call with the Tower team at three.', 'Nhắc anh về cuộc họp với Tower lúc 3 giờ.', 'Nhắc lại chuyện Tower làm lúc 2 giờ.', 'Remind me about the thing Tower wrote at two.',
+  ])('and what is said beside it, or is of something else, is not lost in it: "%s"', async (heard) => {
+    way = 'else'
+    const { tower, hall } = others(/[ăâđêôơưàảãáạ]/iu.test(heard)); await put(hall); await say(heard)
+    expect([decisions.get(tower.id)!.how, seen.length + devices.sends.length + Number(decisions.get(hall.id)!.how === 'said') > 0 || devices.clips.at(-1)!.text.includes("can't set") || devices.clips.at(-1)!.text.includes('chưa đặt được')]).toEqual([undefined, true])
+  })
+  it.each(["Remind Tower about the clock at six.", 'Remind me at six to feed the cat.', 'Remind me what Tower said at six.', 'Remind me at six to feed the cat, and tell Tower to stop.', 'Nhắc Tower chuyện cái đồng hồ lúc 6 giờ.', 'Nhắc anh lúc 6 giờ cho mèo ăn.'])('and "%s" puts none of them off', async (heard) => {
+    way = 'else'
+    const { tower, hall } = others(/[ăâđêôơưàảãáạ]/iu.test(heard)); await put(hall); await say(heard)
+    expect([tower, hall].map(({ id }) => decisions.get(id)!.how)).toEqual([undefined, undefined])
   })
 })

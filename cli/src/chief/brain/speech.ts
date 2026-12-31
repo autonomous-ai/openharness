@@ -158,7 +158,7 @@ export function few(text: string, most: typeof FEW, said = ''): string {
 }
 
 /** "I'll remind you at nine", "I'll bring it back in two hours", "chín giờ em sẽ nhắc anh": only code can, of a question that waits. */
-const REMINDER_SAID = /(?:^|[^\p{L}])(?:(?:i|we)(?:['’]ll| will|['’]m going to| can|['’]ve| have) (?:\p{L}+ )?(?:remind|wake|reminded|ask you again|bring (?:it|that|this|them) (?:back|up)|set (?:a|an|the|your|that) (?:reminder|timer|alarm))|(?:reminder|timer|alarm)(?:['’]s| is)? set|(?:em|mình|chief|tôi) (?:sẽ |đã đặt )?nhắc (?:anh|chị|bạn|hẹn|nhé|nha|lại))(?![\p{L}])/iu
+const REMINDER_SAID = /(?:^|[^\p{L}])(?:(?:i|we)(?:['’]ll| will|['’]m going to| can|['’]ve| have) (?:\p{L}+ )?(?:remind|wake|reminded|ask you again|bring (?:it|that|this|them) (?:back|up)|set (?:a|an|the|your|that) (?:reminder|timer|alarm))|(?:reminder|timer|alarm)(?:['’]s| is)? set|(?:em|mình|chief|tôi) (?:sẽ |đã đặt )?nhắc (?:anh|chị|bạn|hẹn|nhé|nha|lại)|sẽ nhắc(?=[\s.!…]*$))(?![\p{L}])/iu
 const SPEAKS_OF_REMINDING = /(?:^|[^\p{L}])(?:remind(?:er|ing)?|wake|alarm|timer|forget|nhắc|quên|báo thức|hẹn giờ)(?![\p{L}])/iu, ASKS_THEN = /(?:^|[^\p{L}])(?:hỏi lại|(?:sẽ|em|mình|tôi|chief) (?:sẽ )?hỏi (?:anh|chị|bạn|em)|(?:i|we)(?:['’]ll| will) (?:ask|check|come back))(?![\p{L}])/iu, DENIES = /(?:can(?:no|['’])t|not|no|chưa|không)(?![\p{L}])/iu
 /** [heard]: what they said, of which nobody is named. "Mười phút nữa nhắc nha." to a wish to be reminded promises it as well. */
 export const promisesReminder = (said: string, heard = ''): boolean => sentences(said).some((one) => !one.endsWith('?')
@@ -587,7 +587,7 @@ export const BY_THEIRS: Record<Tongue, string> = { en: '[calm] It goes by what y
 export function whySaid(d: { because?: string; why: string; spoken: string }, ofView: boolean, tongue: Tongue, before = ''): string | undefined {
   if (ofView && !d.why) return BY_THEIRS[tongue]
   const reason = (ofView ? d.why : d.because ?? '').trim().replace(/([^.!?…])$/, '$1.')
-  if (!reason || reason.length > 100 || tongueOf(reason, tongue) !== tongue || (ofView && plain(before).includes(plain(reason)))) return undefined
+  if (!reason || reason.length > 100 || tongueOf(reason, tongue) !== tongue || plain(before).includes(plain(reason))) return undefined
   const asks = ofView ? '' : questionsIn(d.spoken)
   return `[calm] ${[reason, tongueOf(asks, tongue) === tongue ? asks : ''].filter(Boolean).join(' ')}`
 }

@@ -10,7 +10,7 @@ import { lastingIn } from './lasting.js'
 import { findAgent, handles } from './names.js'
 import { stamp } from './page.js'
 import { deadline, plan } from './still.js'
-import { amounts, asDigits, asSaid, dueToday, namesTwoWays, ownTopic, questionOf, reasonOf, toneOf, topicFor, withoutTimes } from './sound.js'
+import { amounts, asDigits, asSaid, dueToday, lastTimesIn, namesTwoWays, ownTopic, questionOf, reasonOf, toneOf, topicFor, withoutDots, withoutTimes } from './sound.js'
 
 /** What the model gives `open_decision`. */
 export interface OpenInput {
@@ -152,6 +152,28 @@ export function factHolds(fact: string, message: Pick<ChiefMessage, 'text' | 'at
     return said.length ? said.filter((w) => has.has(w)).length / said.length : 0
   }
   return share(answer) >= 0.66 || share(fact) >= 0.5
+}
+
+/** Its sentences. A title, a quotation or a time in a status report is not a time to decide by. */
+const linesOf = (text: string): string[] => withoutDots(text.replace(/\*\*|__/gu, '')).replace(/“[^”“]*”|"[^"]*"|\x60[^\x60]*\x60|^[^\S\n]*>[^\n]*/gmu, ' ').split(/(?<=[.!?;])\s+|\n/u)
+const TO_DECIDE_BY = /(?:^| )(?:deadline|due|by|before|within|must|has to|have to|no later than|expires?|ends?|closes?|trước|đến hạn|hết hạn|hạn (?:chót|cuối)|phải|chậm nhất)(?= |$)/u
+/** And no look said that it is one: then its sentence says that somebody has to answer by it. "The copy has to run before 3 am" does not. */
+const FOR_ANSWER = new RegExp(`(?:^| )(?:deadline|unless you|or i|(?:answer|decision|choice|pick|reply|approval) (?:is )?(?:needed|due|required|wanted)|(?:get|come) back to me|hear (?:back )?from you|hear back|(?:have|need) to know|otherwise i|let me know|tell me|your (?:\\S+ )?(?:answer|pick|call|decision|choice|reply|word|yes|ok|okay|approval|go ahead)|(?:needs?|wants?) (?:an?|the|this) (?:answer|decision|choice|reply)|needs? (?:(?:it|this|that|one|to know|to hear)(?: \\S+)? )?(?:by|before|no later)|(?:please|you|to) (?:\\S+ )?(?:decide|choose|pick|answer|reply|confirm|approve|say)`
+  + '|(?:decide|choose|pick|answer|reply|confirm|approve) (?:(?:it|this|one) )?(?:by|before|within|no later)|hạn (?:chót|cuối|trả lời)|(?:cần|phải|xin|nhờ|vui lòng|hãy|anh|chị) (?:\\S+ )?(?:chốt|chọn|trả lời|quyết|xác nhận|duyệt|câu trả lời)|(?:chốt|chọn|trả lời|quyết định|xác nhận|duyệt) (?:giúp |cho \\S+ )?(?:trước|trong|chậm nhất|trễ nhất)|cần (?:(?:nó|biết|có|cái này) )?(?:trước|chậm nhất|trễ nhất)|cho (?:em|tôi|mình|tụi em) (?:biết|hay|câu trả lời)|(?:chưa|không) (?:trả lời|chọn|nói gì)|nếu không (?:thì )?(?:em|tôi|mình))(?= |$)', 'u')
+/** A fact that is of nothing but that time. */
+const OF_DEADLINE = /^(?:deadline|due|hạn(?: chót| cuối)?|[^?]*(?:needed|need|decide|answer|deadline|due|by when|until when|cần|hạn)[^?]*\?)/iu
+/**
+ * The time by which [message] wants its answer, read by code: every look had left it out, though it stood among the facts, and Chief
+ * said that there was none and came after it (2026-12-31). One that a fact names goes first. Of several nobody knows which, and one that was over as it was written is none.
+ */
+function timeToAnswer(message: ChiefMessage, near: ChiefMessage[], facts: string[], now: number): string | undefined {
+  const timesOf = (m: ChiefMessage): string[] => (m.from !== 'agent' ? [] : linesOf(m.text).filter((line) => /\d/.test(line)).flatMap((line) => { const all = lastTimesIn(line); return all.length && FOR_ANSWER.test(plain(line)) ? (all.length > 1 ? [...all, ''] : all) : [] }).map((time) => { const due = time && dueToday(time, m.at, now); return due && Date.parse(due) > Date.parse(m.at) ? due : '' }))
+  const own = new Set(timesOf(message)), known = new Set(facts.flatMap((fact) => lastTimesIn(fact).flatMap((time) => dueToday(time, message.at, now) ?? [])))
+  const named = new Set((own.size ? [message] : near).flatMap(timesOf).filter((time) => known.has(time)))
+  // Its sentence says it in a way that code does not know, and whoever read it wrote down that it is the time.
+  const toldAs = new Set(facts.filter((fact) => OF_DEADLINE.test(fact)).flatMap((fact) => lastTimesIn(fact)).map((time) => dueToday(time, message.at, now) ?? '').filter((time) => time === '' || Date.parse(time) > Date.parse(message.at)))
+  const all = named.size ? named : own.size ? own : toldAs
+  return all.size === 1 ? [...all][0] || undefined : undefined
 }
 
 /** What Chief would do itself, or have them do. */
@@ -300,17 +322,13 @@ export async function checkOpen(input: OpenInput, world: World): Promise<Opened 
   const topic = ownTopic([line(input.topic, 80), ...(input.topics ?? [])], { question, spoken }, taken, from.name)
   const said = line(input.due, 80)
   const has = (text: string, some: string) => { const all = new Set(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []); return (some.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).every((w) => all.has(w)) }
-  // A title, a quotation or a time in a status report is not a time to decide by.
-  const wrote = said ? near.findLast((m) => m.text
-    .replace(/“[^”]*”|"[^"]*"|\x60[^\x60]*\x60|^\s*>[^\n]*/gmu, ' ')
-    .split(/(?<=[.!?;])\s+|\n/u)
-    .some(line => has(line, said) && /(?:^| )(?:deadline|due|by|before|within|must|has to|have to|no later than|expires?|ends?|closes?|trước|đến hạn|hết hạn|hạn (?:chót|cuối)|phải|chậm nhất)(?= |$)/u.test(plain(line)))) : undefined
-  const due = wrote && dueToday(said, wrote.at, world.now)
+  const wrote = said ? near.findLast((m) => linesOf(m.text).some((line) => has(line, withoutDots(said)) && TO_DECIDE_BY.test(plain(line)))) : undefined
   const isPlan = message.from === 'agent' && (plan(message.text) || deadline(message) !== undefined)
   const facts: string[] = []
   for (const fact of (Array.isArray(input.facts) ? input.facts : []).map((f) => line(f, FACT_CHARS))) {
     if (facts.length < FACTS && fact && [...near, ...since].some((m) => factHolds(fact, m)) && !facts.some((f) => alike(f, fact) >= ALIKE)) facts.push(fact)
   }
+  const due = (wrote && dueToday(withoutDots(said), wrote.at, world.now)) ?? timeToAnswer(message, near, facts, world.now)
   return { ok: true, replaces, decision: { kind: input.kind as DecisionKind, agent: agent.id, message: message.n, saw: sawOf(message, agent.conversation), ...(also.length ? { also, ...(!unspeakable(question) && { alone: question }) } : {}), question, options, facts, spoken, tone: toneOf({ need: 'choice', kind: input.kind as DecisionKind, tone: line(input.tone, 20) }), topic, ...(isPlan && { isPlan: true as const }), ...(due && { due }), pick, ...yesAndNo(input, spoken, options), why: reasonOf([why], 'pick', tongueOf(spoken)), because: reasonOf([line(input.because, 400)], world.between ? 'between' : 'choice', tongueOf(spoken)) } }
 }
 

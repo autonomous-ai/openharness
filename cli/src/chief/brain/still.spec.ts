@@ -39,6 +39,9 @@ describe('a choice that will be made unless stopped', () => {
     ["I'll put it live by 14:30 unless you say no.", 14, 30],
     ["I'll put it live before 12:05 unless you say no.", 12, 5],
     ["I'll put it live at 00:15 unless you say no.", 24, 15],
+    ["I'll put it live at 5:48 p.m. today unless you say no.", 17, 48],
+    ["I'll put it live by 5:30 unless you say no.", 17, 30],
+    ["Unless you say no, I'll put it live at 5:48 P.M.", 17, 48],
   ] as const)('uses the next local time for %s', (text, hour, minute) => {
     const message = { ...said(3, 'agent', text), at: new Date(2026, 11, 29, 10, 58).toISOString() }
     expect(deadline(message)).toBe(new Date(2026, 11, 29, hour, minute).getTime())
