@@ -190,6 +190,15 @@ export function asksSame(question: string, text: string): boolean {
   return all.length > 0 && all.every((one) => isSame(question, one))
 }
 
+/** What points at something named elsewhere. */
+const POINTS = /(?:^| )(?:it|that|this|them|those|these|one|there|nó|này|đó|kia|vậy|thế)(?= |$)/u
+/** Whether [later] asks nothing that [before] did not ask, to the word. [isThread]: it answers what they asked back about that, so its "it" is of the same;
+ *  else its questions have to say what they are of. */
+export function asksNoMore(before: string, later: string, isThread = false): boolean {
+  const [had, has] = [before, later].map((text) => (text.match(/[^.!?\n]+\?/g) ?? []).map((one) => one.trim()))
+  return has!.length > 0 && has!.every((one) => had!.some((its) => isSame(its, one)) && new Set(content(asWords(one))).size >= 2 && (isThread || !POINTS.test(plain(one))))
+}
+
 const NEEDS_NOT = /\b(?:no longer (?:need|needs|needed|matters?|relevant|open)|never ?mind|(?:my|the|that|this) question (?:is|was|has been) (?:settled|answered|closed|moot|gone)|(?:ignore|forget|skip) (?:my|the|that) (?:last |earlier )?question|(?:do not|don['’]t) need (?:your|an) (?:answer|word|decision|yes) any ?more)\b/i
 const TOOK = /\b(?:I(?:['’]ve| have|['’]ll| will)? (?:just |now )?(?:went|go|going|gone|took|take|taken|chose|choose|chosen|picked|pick|used|use|decided)|(?:went|going) with)\b/i
 const letters = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []

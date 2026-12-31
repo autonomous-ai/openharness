@@ -728,6 +728,10 @@ Chief to devices:
   at another agent, or its agent may have taken it back. What the agent wrote since the looks read it is asked of as for one that is open (`tookBack`), with no model where its words are plain;
   what was said elsewhere since the check began is checked the same way, a "yes, go ahead" together with the question of the agent it was said to. Where nothing was said, nothing is asked. It waits as
   long for this as for the check, and opens then: asked once too often is better than never. **Right before it is said** what was said elsewhere since is held against it too (`elsewhere`).
+- **One question is looked at once.** Where they only ask back ("Why blue?") the look goes on, and their words are held against it as it opens (`tookBack`); it is taken anew only where nobody could tell
+  what they are. What an agent asks again in the very same words, with no step of its and no other word of theirs between, is not looked at while the first is or stands open (`askedBefore`), and of two
+  messages of one moment that ask the same the last is. Where one agent asked another to put it to them, by a message that names it, and the check says it is the same, it stands at the one that puts it to
+  them, and the other hears by that one (`passedOn`).
 - **Two agents, one question** (`brain/too.ts` isOne, `brain/bring.ts` join). Asked once only where both agents wrote the
   very same, with one question in it, all that the looks made of it stands in that, and what was said from the person's last
   word up to it is the very same too: "Shall I put it there?" is of one thing here and of another there. No list of the words
