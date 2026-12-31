@@ -68,7 +68,7 @@ it('goes only with the options it was made for: of others a yes could be the opp
 })
 
 it('says by itself no more than is known', () => {
-  expect(firstSaid('Paint it?', 'Van', false)).toBe('This came after the one you settled.')
+  expect(firstSaid('Paint it?', 'Van', false)).toBeUndefined()
   expect(firstSaid('Paint it?', 'Van', true)).toBe('You settled this, and Van asks again.')
   expect(firstSaid('Sơn xanh luôn nhé?', 'Van', true)).toBe('Việc này đã quyết rồi, mà Van hỏi lại.')
   expect([topicAgain('Front door colour', door), topicAgain('Back door colour', door), topicAgain(undefined, door)]).toEqual(['Front door colour again', 'Back door colour', undefined])
