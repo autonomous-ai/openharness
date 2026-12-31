@@ -271,12 +271,16 @@ export interface ChiefClip {
   quiet?: string
 }
 
+/** An idea of Chief's own; something that goes out to others; something to be careful with. */
+export type RowIcon = 'idea' | 'ship' | 'care'
+
 /** A row of DECISIONS. [topic]: two to four words. It is cut to what a row holds. [since]: when it opened, in seconds since 1970:
  *  the row says how long ago that is. [urgent]: the time that makes it so, as the row says it: "by 18:00". [options]: their own words, without a yes or
  *  no before them, so that the person is heard right when they say one: no Pro shows them. [pick]: the one that Chief would take, in the option's own words, 40
  *  letters at most: the very one that it says in `advice` (decide/advice.ts). Left out in `ask`, and while there is none yet.
- *  [cover]: what stands there in place of the topic while others may see it, until they tap it. */
-export interface ChiefRow { id: string; topic: string; agent: string; engine?: string; since?: number; urgent?: string; options?: string[]; pick?: string; cover?: string }
+ *  [cover]: what stands there in place of the topic while others may see it, until they tap it. [icon]: what kind of decision it is, before a word
+ *  of it is read; none is a question. */
+export interface ChiefRow { id: string; topic: string; agent: string; icon?: RowIcon; engine?: string; since?: number; urgent?: string; options?: string[]; pick?: string; cover?: string }
 
 /** What Chief tells of words behind which they paused, each part as it is known: how likely it is, from 0 to 1, that they are through, again as their silence grows; that it has
  *  what comes next, and that they were a plain answer to its question; that they were for somebody else in the room, where that was asked (`late`). */

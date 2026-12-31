@@ -138,3 +138,20 @@ it("has an idea of Chief's own after all that an agent waits for, never urgent, 
   expect(rowsOf([idea], reader, NOW)[0]).not.toHaveProperty('urgent')
   expect(rowsOf([idea], reader, NOW)[0]).not.toHaveProperty('engine')
 })
+
+// A few icons only, so that a row is told apart before it is read (2026-12-31).
+it.each<[string | undefined, string, Partial<Decision>]>([
+  ['idea', 'an idea', { kind: 'idea', order: 'Make the reminders faster.' }],
+  ['care', 'a warning, whatever kind it is', { kind: 'design', warning: { against: 'Wait.' } }],
+  ['care', 'something deleted', { kind: 'delete' }],
+  ['care', 'something paid', { kind: 'spend' }],
+  ['care', 'something to mend', { kind: 'fix' }],
+  ['ship', 'something sent out', { kind: 'ship' }],
+  ...(['design', 'scope', 'order', 'access', 'other'] as const).map((kind): [undefined, string, Partial<Decision>] => [undefined, `a question (${kind})`, { kind }]),
+])('its icon is %s for %s, covered too', (icon, _, more) => {
+  const d = decision('d1', 'idle', at(12), more)
+  for (const isCovered of [false, true]) {
+    const [row] = rowsOf([d], reader, NOW, 'ask', false, () => isCovered)
+    expect([row!.icon, 'icon' in row!, row!.cover !== undefined]).toEqual([icon, icon !== undefined, isCovered])
+  }
+})

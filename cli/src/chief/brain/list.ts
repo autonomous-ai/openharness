@@ -4,7 +4,7 @@
  * after the rest of each, the newest of it first: somebody new would begin with what they had let lie since yesterday. An idea of
  * Chief's own comes after all that an agent waits for.
  */
-import type { ChiefAgent, ChiefRow, Decision, Mode, Reader } from '../types.js'
+import type { ChiefAgent, ChiefRow, Decision, DecisionKind, Mode, Reader, RowIcon } from '../types.js'
 import { pickOf, rowPick } from '../decide/advice.js'
 import { isIdea } from './check.js'
 import { topicFor } from './sound.js'
@@ -94,6 +94,10 @@ function coverOf(d: Decision, now: number): string {
   return vi ? 'Riêng tư' : 'Private'
 }
 
+const CAREFUL: ReadonlySet<DecisionKind> = new Set(['delete', 'spend', 'fix'])
+/** By what the decision is, never by its words. None: a question. */
+const iconOf = (d: Decision): RowIcon | undefined => (isIdea(d) ? 'idea' : d.warning || CAREFUL.has(d.kind) ? 'care' : d.kind === 'ship' ? 'ship' : undefined)
+
 /** Those that wait, which are in their order already, as rows, each with what Chief would choose, as it is said behind the question. [why]: why each stands
  *  where it does, for whoever watches. [mayBeHeard]: others may be there. */
 export function rowsOf(open: Decision[], reader: Pick<Reader, 'agents' | 'agent'>, now: number, mode: Mode = 'ask', mayBeHeard = false, covered?: (d: Decision) => boolean): Array<ChiefRow & { why: string }> {
@@ -103,8 +107,8 @@ export function rowsOf(open: Decision[], reader: Pick<Reader, 'agents' | 'agent'
   return open.map((d) => {
     const urgent = isUrgent(d, agentOf, now)
     const why = isIdea(d) ? "an idea of Chief's own: no agent waits for it" : urgent ? `its agent stands still, and it has to be settled by ${stamp(d.due!)}` : standsStill(d, agentOf) ? 'its agent stands still on it' : 'its agent works on beside it'
-    const its = reader.agent(d.agent), agent = names.get(d.agent) ?? its?.name ?? '', pick = pickOf(d, mode, now)
+    const its = reader.agent(d.agent), agent = names.get(d.agent) ?? its?.name ?? '', pick = pickOf(d, mode, now), icon = iconOf(d)
     const cover = (covered ? covered(d) : mayBeHeard && privateRow(d, agents)) ? coverOf(d, now) : undefined
-    return { id: d.id, topic: rowTopic(d, agent), agent: isIdea(d) ? 'Chief' : agent, ...(!isIdea(d) && its?.engineId && { engine: its.engineId }), ...(cover && { cover }), since: Math.floor((askedBefore(d) ?? Date.parse(d.t)) / 1_000), ...(urgent && { urgent: byWhen(Date.parse(d.due!), now) }), ...(pick !== undefined && { pick: rowPick(d.options[pick]!) }), why: `${why}, open since ${stamp(d.t)}` }
+    return { id: d.id, topic: rowTopic(d, agent), agent: isIdea(d) ? 'Chief' : agent, ...(icon && { icon }), ...(!isIdea(d) && its?.engineId && { engine: its.engineId }), ...(cover && { cover }), since: Math.floor((askedBefore(d) ?? Date.parse(d.t)) / 1_000), ...(urgent && { urgent: byWhen(Date.parse(d.due!), now) }), ...(pick !== undefined && { pick: rowPick(d.options[pick]!) }), why: `${why}, open since ${stamp(d.t)}` }
   })
 }
