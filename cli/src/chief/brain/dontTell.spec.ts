@@ -79,16 +79,11 @@ describe('what only one reader takes for a no', () => {
     return d
   }
   // Read wrong, and surely, it had gone as "No, wait with it" (2026-12-31).
-  it.each(['That was my phone, sorry.', 'The neighbours are loud again.'])('goes nowhere where it speaks of something else: "%s"', async (words) => {
+  // An honest no may sound so too: "That is far too late." is asked back, and not let fall.
+  it.each([['That was my phone, sorry.', 'open'], ['That is far too late.', 'open'], ['Mum would be cross with me.', 'unsure']] as const)('is asked back once, short, where the other does not see it: "%s"', async (words, how) => {
     const d = await print()
-    reading = no; settles = () => 'open'
-    expect(await say(words)).not.toMatch(/sent|menu/i)
-    expect([sent(), isOpen(d)]).toEqual([[], true])
-  })
-  it('is asked back once, short, where nobody can tell', async () => {
-    const d = await print()
-    reading = no; settles = () => 'unsure'
-    expect(await say('Mum would be cross with me.')).toMatch(/wait with it.*\?$/i)
+    reading = no; settles = () => how
+    expect(await say(words)).toMatch(/wait with it.*\?$/i)
     expect([sent(), isOpen(d)]).toEqual([[], true])
     await say('Yes.')
     expect([sent(), isOpen(d)]).toEqual([['No, wait with it'], false])
@@ -99,9 +94,9 @@ describe('what only one reader takes for a no', () => {
     await say(words)
     expect(sent()).toEqual(['No, wait with it'])
   })
-  it('one that both judges read so goes as well', async () => {
+  it.each(['send', 'hold', 'later'] as const)('one that the other takes for a no or a wait goes as well: %s', async (how) => {
     await print()
-    reading = no
+    reading = no; settles = () => how
     await say('The cook is still ill.')
     expect(sent()).toEqual(['No, wait with it'])
   })

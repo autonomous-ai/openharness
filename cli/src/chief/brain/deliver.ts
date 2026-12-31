@@ -828,7 +828,9 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     // Nor does a no that code sees nothing of, and the reader alone does: "That was my phone, sorry." had gone as "No, wait with it" (2026-12-31).
     const isReadersNo = isLeft && picked !== null && isRead(turn) && !isPlain(turn, d, picked) && !readsNo(turn, d, picked)
     if (!same && !isIdeasNo && !isAlone(turn, d.options) && (!(isOver || isLeft) || isReadersNo || isOfTelling(turn, d))) {
-      const how = (turn.isOffered || turn.table === d.id ? turn.toldNow : undefined) ?? await settledIn(turn, [to ?? d.agent], asksOf(d))
+      const judged = (turn.isOffered || turn.table === d.id ? turn.toldNow : undefined) ?? await settledIn(turn, [to ?? d.agent], asksOf(d))
+      // To wait with it is that no too. What the judge sees no answer in is asked back, short: "That is far too late."
+      const how = !isReadersNo || isOfTelling(turn, d) ? judged : judged === 'open' || judged === 'unsure' ? 'unsure' : 'send'
       if (turn.signal.aborted) return no('They went on speaking, so nothing was sent.')
       if (how !== 'send') {
         if (how !== 'open') turn.onHeld?.(how, { agents: sides.map(({ agent }) => agent), decision: d.id, ...(picked !== null && { option: picked }), words: saidIn(turn) })
