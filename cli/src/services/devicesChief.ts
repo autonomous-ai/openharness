@@ -166,7 +166,9 @@ export function createChiefSharing(deps: ChiefSharingDeps): ChiefSharing {
     heard: async (from, payload) => {
       if (typeof payload === 'object' && payload !== null) {
         if ('words' in payload) {
-          if (!deps.listen || !computers()?.some(({ id }) => id === from)) return { error: 'BAD_REQUEST' }
+          if (!deps.listen) return { error: 'BAD_REQUEST' }
+          // As it starts its list is not read yet: the other asks again, and does not take this one for old.
+          if (!computers()?.some(({ id }) => id === from)) return { error: deps.machines.list().source === 'backend' ? 'BAD_REQUEST' : 'NOT_READY' }
           await load()
           return words!.heard(from, payload.words)
         }
