@@ -118,3 +118,30 @@ it.each(each([[PAY_, ['No, I want you to pay it.', 'No, just pay it.', 'No, wait
   await say(heard)
   expect(went().filter((one) => one !== options[1])).toEqual([])
 })
+// A name in the reason had made it words for that one: the no was lost, and the same question was put again.
+it.each(each([[DELETE, ['No, Harbor is using them.', 'No, Harbor still needs them.', 'No, Clover needs it first.', "No, they are Harbor's.", 'No, I promised them to Harbor.', 'No, Harbor and Clover use them every day.', "No, Harbor hasn't seen them yet."]], [PAY_, ['No, Harbor already paid it.', 'No, Clover said it is wrong.']], [XÓA, ['Không, Sóng đang dùng.', 'Không, Sóng còn cần.', 'Không, Harbor chưa xem.']], [TRẢ_, ['Không, Sóng trả rồi.']]]))('a no with another agent in its reason is a no: "%s" to "%s" goes at once', async (heard, spoken, options, _, takes) => {
+  isStrict = true
+  for (const one of ['Harbor', 'Clover', 'Sóng']) reader.add(one)
+  const id = await reads(spoken, options); does = (turn) => takes(turn, id, options[1]!)
+  expect(await say(heard)).not.toMatch(/\?/)
+  expect(devices.sends.map(({ agentId, text }) => [reader.agents().find((one) => one.id === agentId)?.name, text.split('\n')[0]])).toEqual([['Lamp', expect.stringMatching(/^(?:No|Không)/)]])
+})
+it.each(each([[DELETE, ['No, Harbor.', 'No, ask Harbor.', 'No, Harbor should do it.', 'No, let Harbor do it.', 'No, tell Harbor to do it.']], [XÓA, ['Không, bảo Sóng đi.', 'Không, để Sóng làm.']]]))('"%s" to "%s" is of the other agent, and no reason', async (heard, spoken, options, _, takes) => {
+  for (const one of ['Harbor', 'Clover', 'Sóng']) reader.add(one)
+  const id = await reads(spoken, options); does = (turn) => takes(turn, id, options[1]!)
+  await say(heard)
+  expect(went().filter((one) => one === heard.replace(/\.$/, '') || one === heard)).toEqual([])
+})
+const LEAVE: [string, string[]] = ['The printer bill of 80 euros is due. Pay it?', ['Yes, pay it', 'No, leave the bill']]
+it.each(each([[LEAVE, ['No, wait.', 'Wait.', 'No, wait a minute.', 'No, please wait.', 'No, hold on.']], [DELETE, ['No, wait.']], [TRẢ, ['Không, khoan.', 'Không, khoan đã.', 'Không, đợi chút.']]]))('"%s" to "%s" is to wait: nothing goes, nothing is asked, and it stays open', async (heard, spoken, options, _, takes) => {
+  isStrict = true
+  const id = await reads(spoken, options); does = (turn) => takes(turn, id, options[1]!)
+  expect(await say(heard)).not.toMatch(/(?:Pay|Delete|Trả)[^?]*\?/)
+  expect(went()).toEqual([])
+  expect([undefined, 'later']).toContain(decisions.get(id)!.how)
+})
+it.each(['No, wait.', 'No, wait a minute.', 'No, let me think.'])('nor where the reader of answers takes "%s" for the no', async (heard) => {
+  const id = await reads(...LEAVE); picks = 1
+  expect(await say(heard)).not.toMatch(/Pay[^?]*\?/)
+  expect([went(), decisions.get(id)!.how]).toEqual([[], undefined])
+})
