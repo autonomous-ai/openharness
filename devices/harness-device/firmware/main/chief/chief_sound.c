@@ -1,6 +1,8 @@
 // What Chief's speaker knows of this dial's port. The dial has no chip that reads its supply, so nobody can see the port weaken: a loss of
-// power while he speaks is kept in the flash, and the next start is quieter (audio/speech_power.h). His loudest is the Pro's, 60. This board bears more every
-// day: today's chime is a square wave at volume 100 (main/audio_capture.c), 5 dB over the highest peak of a clip at 60.
+// power while he speaks is kept in the flash, and the next start is quieter (audio/speech_power.h). At 60 and at 80 he was too quiet on it, and at 93, pushed 12 dB into
+// the limiter, the speaker rattled (31 December).
+// What full scale asks of the board, by its schematic and the datasheets, and 90 is 1.5 dB under it: the ES8311 gives 1 Vrms, and the NS4150B doubles it (300k / 150k). A tone as loud as that is 0.5 W in
+// the speaker's 8 ohms, and both the speaker (1 W) and the amplifier (1.3 W at 1 %) take it. A clip's highest peak draws some 220 mA from the port, its mean 15.
 #include "audio/speech_power.h"
 #include "board/power.h"
 #include "sys/config_store.h"
