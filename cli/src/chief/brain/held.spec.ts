@@ -418,6 +418,20 @@ describe('asked for whom, a yes with the name is the answer', () => {
   })
 })
 
+// Docs's delete is open, "Bảo Shop chỉ dùng hai tấm đầu thôi.", and four times "Ừ.": not a word to any, where "Yes." has the question put again (2027-01-01).
+describe('a yes in either tongue, with the question of an agent still open', () => {
+  const GONE = async (isVi: boolean): Promise<void> => { model = async () => { await delivery.tell(talk.turn()!, { agents: ['Shop'], message: isVi ? 'Chỉ dùng hai tấm đầu thôi.' : 'Use only the first two.', words: talk.turn()!.heard }) }; const told = await say(isVi ? 'Bảo Shop chỉ dùng hai tấm đầu thôi.' : 'Tell Shop to use only the first two.'); model = undefined; expect([told, sent().length]).toEqual([expect.stringMatching(/Shop: /), 1]) }
+  const ASIDE = async (isVi: boolean): Promise<void> => { reply = isVi ? 'Shop đang làm hướng dẫn, chưa có gì mới.' : 'Shop is on the guide, and has nothing new.'; await say(isVi ? 'Shop đang làm gì?' : 'What is Shop doing?'); reply = 'I see.' }
+  it.each([['Yes.', GONE], ['Yeah.', GONE], ['Ừ.', GONE], ['Vâng ạ.', GONE], ['Dạ.', GONE], ['Yes.', ASIDE], ['Ừ.', ASIDE], ['Dạ.', ASIDE]] as const)('"%s" behind something else', async (yes, between) => {
+    const isVi = !yes.startsWith('Y')
+    await ask(...(isVi ? ['Docs muốn xoá bốn mươi dòng trùng. Xoá nhé?', 'Xoá bốn mươi dòng trùng.', 'Giữ các dòng trùng.'] as const : ['Docs found forty doubles. Delete them?', 'Delete the forty doubles.', 'Keep the doubles.'] as const))
+    await between(isVi); const before = sent().length
+    const back = [await say(yes)]; expect([back[0], sent().length]).toEqual([expect.stringMatching(/\?$/), before])
+    for (let i = 0; i < 3 && sent().length === before; i++) { back.push(await say(yes)); expect(back.at(-1)).not.toBe('') }
+    expect(sent().slice(before)).toEqual([expect.stringMatching(/^(?:Delete the forty doubles|Xoá bốn mươi dòng trùng)/)]); expect(back.length).toBeLessThan(4)
+  })
+})
+
 // "Ừ." right behind what was read back was read as no answer eight times of nine (2027-01-01): code knows it. What is less plain than that stays with the reader.
 describe('a bare yes to what cannot be taken back, where the reader finds no answer in it', () => {
   beforeEach(async () => {

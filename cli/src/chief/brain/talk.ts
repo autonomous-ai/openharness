@@ -31,7 +31,7 @@ import { isBreach, isIdea, isOpen } from './check.js'
 import { ideaOpening } from './initiative.js'
 import { hasAsked, takeByName } from './byName.js'
 import { isToChief, maySaySoLittle } from './silence.js'
-import { isYesTo, leavesIt, onlyNotes } from './anew.js'
+import { isPlainYes, isYesTo, leavesIt, onlyNotes } from './anew.js'
 import { newCode } from './offerMark.js'
 import { isBareYes, isUnsure, type Again, type Turn } from './deliver.js'
 import { openFeelings } from './feeling.js'
@@ -2033,7 +2033,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         }
         // A hum is an answer after a question, and after anything else it says that they heard.
         const last = talk.recent()
-        const isAnswering = (talk.lapsed !== undefined && !isAskedBy(last) && isYesTo(talk.lapsed, heard, last?.text)) || (talk.askedLast !== undefined && !isAskedBy(last) && isYesTo({ text: '', ...(last && { isBehind: true }) }, heard, last?.text)) || last !== undefined && ((isHum(heard) && (last.put !== undefined || last.text.endsWith('?'))) || (last.opens !== undefined && wantsIt(heard)))
+        // "Ừ." is a yes as "Yes." is, where something has just gone to another agent and a question is still open: four of them met silence (2027-01-01).
+        const open = isPlainYes(heard) ? talk.onTable() : undefined, isYesToOpen = open !== undefined && !isIdea(open) && talk.past.at(-1)?.sent?.some(({ ok, decision }) => ok && decision !== open.id) === true
+        const isAnswering = isYesToOpen || (talk.lapsed !== undefined && !isAskedBy(last) && isYesTo(talk.lapsed, heard, last?.text)) || (talk.askedLast !== undefined && !isAskedBy(last) && isYesTo({ text: '', ...(last && { isBehind: true }) }, heard, last?.text)) || last !== undefined && ((isHum(heard) && (last.put !== undefined || last.text.endsWith('?'))) || (last.opens !== undefined && wantsIt(heard)))
         const ahead = isStill ? [] : unanswered(all, line.heard.ms)
         // Words that call off what has not gone: that never hangs on what a model makes of them.
         const was = talk.current ?? tapped?.was, waiting = isStill || stops || isAnother || !was ? [] : talk.current ? talk.toGo(was) : tapped!.waiting, off = waiting.length ? callsOff(heard, waiting, inTurn(was!.whole ?? was!.heard), talk.reader.agents()) : undefined
