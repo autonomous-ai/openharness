@@ -1,5 +1,5 @@
 """The pick with the person's own past calls beside the question, by a model that learned from none of them: asked without
-them, with the 16 most like the question, and with all of them, for the calls that sweep.py holds out.
+them, and with the 12 most like the question and the last ones of the same hours, for the calls that sweep.py holds out.
 
     recall.py --zone Asia/Tokyo < decisions.jsonl           Chief's own model, by ~/.config/harness/pro-relay.key
     recall.py --zone Asia/Tokyo --here < decisions.jsonl    this computer's, on its card (model.py)
@@ -12,28 +12,21 @@ import argparse
 import sys
 
 from ask import Here, Relay
-from dataset import known, messages, moments, nearest, split, understood
+from dataset import beside, messages, moments, split, understood
 from score import numbers, table, without_a_model
 
 
-def beside(way, question, older, zone):
-    """The past calls shown with a question: of what it could have known, only what the older part holds, as an adapter would
-    have learned from that."""
-    past = known(question, older)
-    return {"alone": lambda: (), "nearest": lambda: nearest(question, past, zone), "all": lambda: past}[way]()
-
-
-WAYS = {"alone": "asked alone", "nearest": "with the 16 nearest", "all": "with all of them"}
+WAYS = {"alone": "asked alone", "beside": "with their past calls beside it"}
 
 
 def recall(parts, zone, model, ways=WAYS):
-    """What it picks each way, over all that was held out."""
+    """What it picks each way, over all that was held out. What stands beside a question is of the older part alone, as an adapter would have learned from that."""
     held, picks = [], {}
     for older, newest in parts:
         held += newest
         chosen = without_a_model(older, newest)
         for way in ways:
-            asked = [messages(question.asked, zone, past=beside(way, question, older, zone)) for question in newest]
+            asked = [messages(question.asked, zone, before=beside(question, older, zone) if way == "beside" else "") for question in newest]
             chosen[WAYS[way]] = model.choose([(said, len(question.asked["options"])) for said, question in zip(asked, newest)])
         for way, answers in chosen.items():
             picks.setdefault(way, []).extend(answers)

@@ -239,10 +239,9 @@ def known(question, past):
     return [one for one in past if one.at < moment(question.asked["t"])]
 
 
-def nearest(question, past, zone, count=16, letters=10_000):
+def nearest(question, past, zone, count=12, letters=3_600):
     """The past calls most like it, the most like last: those of its kind before others, then by the words they share, where
-    one that few have counts for more. As many as fit in `letters`, about 2,500 tokens: Chief's own pick is made with the
-    same ones (cli/src/chief/decide/recall.ts), and test_recall.py holds the two to each other."""
+    one that few have counts for more. As many as fit in `letters`, about 900 tokens."""
     held = {one.id: terms(one, zone) for one in past}
     common, mine = Counter(word for words in held.values() for word in words), terms(question, zone)
 
@@ -252,30 +251,38 @@ def nearest(question, past, zone, count=16, letters=10_000):
         return one.asked["kind"] == question.asked["kind"], shared, one.at
 
     found = sorted(past, key=like)[-count:]
-    while sum(len(told(one, zone)) + 1 for one in found) > letters:
+    while sum(len(told(one)) + 1 for one in found) > letters:
         found = found[1:]
     return found
 
 
-def told(one, zone):
-    """A past call, as it is shown beside a question."""
-    asked = one.asked
-    lines = [f"- {clip(asked['kind'], 40)}, {day(asked, zone)}: {clip(asked['question'], 300)}"]
-    if asked["facts"]:
-        lines.append(f"  Facts: {'; '.join(clip(fact, 160) for fact in asked['facts'][:5])}")
-    options = [*asked["options"], OWN_WAY]
-    lines.append(f"  Options: {' / '.join(clip(option, 120) for option in options)}")
-    lines.append(f"  They chose: {clip(options[one.call], 120)}" + (f'. Their words: "{one.words}"' if one.words else ""))
-    return "\n".join(lines)
+def told(one):
+    """A past call, as it is shown beside a question: a line of its own."""
+    options, proposed = [*one.asked["options"], OWN_WAY], one.asked["proposed"]
+    offered = f" Proposed: {clip(options[proposed], 80)}." if is_option(proposed, one.asked["options"]) else ""
+    took = "as proposed" if offered and proposed == one.call else clip(options[one.call], 80)
+    return f"- {clip(one.asked['question'], 160)}{offered} They took: {took}." + (f' "{clip(one.words, 120)}"' if one.words else "")
 
 
 BEFORE = "What they chose before:\n\n"
+LAST = "\n\nWhat they decided last, the newest last:\n\n"
 NOW = "\n\nWhat they are asked now:\n\n"
 
 
-def messages(asked, zone, order=None, past=()):
-    """What the model is asked. `zone` is where the person lives: a habit of a Friday is one of their Fridays. `past`: calls
-    of theirs, shown with what they chose."""
+def beside(question, past, zone):
+    """What stands before a question: the past calls most like it, and the last five of the same six hours, of those they had answered when it was opened. The same word for word
+    as in cli/src/chief/decide/recall.ts, and test_recall.py holds the two to each other. `past` is in the order in which they answered."""
+    past = known(question, past)
+    like = nearest(question, past, zone)
+    if not like:
+        return ""
+    last = [one for one in past[-5:] if moment(question.asked["t"]) - one.at <= timedelta(hours=6)]
+    return BEFORE + "\n".join(map(told, like)) + (LAST + "\n".join(map(told, last)) if last else "") + NOW
+
+
+def messages(asked, zone, order=None, before=""):
+    """What the model is asked. `zone` is where the person lives: a habit of a Friday is one of their Fridays. `before`: what
+    stands before the question (`beside`)."""
     options, laid = asked["options"], [*asked["options"], OWN_WAY]
     lines = [
         f"Kind: {clip(asked['kind'], 40)}",
@@ -292,7 +299,6 @@ def messages(asked, zone, order=None, past=()):
         lines.append(f"Chief says: {clip(asked['spoken'], 600)}")
     lines.append("Options:")
     lines += [f"{ascii_uppercase[place]}. {clip(laid[option], 200)}" for place, option in enumerate(order or range(len(laid)))]
-    before = BEFORE + "\n".join(told(one, zone) for one in past) + NOW if past else ""
     return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": before + "\n".join(lines)}]
 
 

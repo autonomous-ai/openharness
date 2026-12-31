@@ -157,13 +157,14 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
         return
       }
       const own = openSession({ name: 'think', engine, system: prompt('think'), tools: tools.access('think'), model: thinkDoor.model, folder, log, onFresh: () => think?.think.fresh(), thinks: THINKS, waits: () => engine.file() ? untilFree() : engine.ready, trace, took: (is) => { if (!isTheirs('think')) took(is) } })
+      const trained = model.decide && openOwn(model.decide)
       const past = openPast({ book, reader, decisions, access: accessFor('think'), checks: model, log, trace, pace: write.pace, told: () => think?.trainer?.look() })
       think = {
         session: own,
         think: openThink({
           folder, reader, decisions, notes, session: own, ask: asking(accessFor('think')), log, trace, from,
           recall: (d, all, signal) => pickBeside(d, [...decisions.past(), ...all], accessFor('think'), { signal }),
-          own: model.decide && openOwn(model.decide),
+          own: trained && ((d, all, signal) => trained(d, [...decisions.past(), ...all], signal)),
           proposes: (asked, signal) => proposes(asked, model, signal),
           // Also where the pick stayed what it was: what is brought to them, or taken, waited for it.
           picked: (id) => { decisions.weighed(); auto?.look(id) },

@@ -133,11 +133,12 @@ own". It is in no decision, is never picked and never shown to the person. How s
 their own, Auto brings it to them (`other`). What is picked among the options is right in 397 of 507 and 403 of 500. A question has 25 options at most.
 
 - **Their own model** (`decide/own.ts`) is asked in the words it was trained on, for one letter, once for each order of the options and all at once; the
-  likeliest option by the mean of the logs is the pick. It has five seconds, and nobody waits for it. On 678 calls of one person that nothing had been chosen by it had 543
-  right, and recalling 521 (44 to 22, p 0.009).
+  likeliest option by the mean of the logs is the pick. In front of the question stands what they decided before, as in recalling, though it was not taught with that:
+  of 318 calls it had 248 right so and 242 without, and it saw 20 of the 64 where they chose otherwise than the agent, and 9 without. It has five seconds, and nobody waits
+  for it. On 678 calls of one person that nothing had been chosen by it had 543 right, asked without them, and recalling 521 (44 to 22, p 0.009).
 - **Recalling** (`decide/recall.ts`), from the first day, and wherever their own model is not there, not trained yet or slow: Chief's own model, asked the
-  same with the 16 past calls most like it beside the question, of the same kind first and then by the words they share, each with what they chose and
-  said. Its pick is kept beside the other's (`recalled`), which tells every day which of the two is right more often.
+  same with the 12 past calls most like it beside the question, of the same kind first and then by the words they share, and the last five of the same six hours: each a line
+  with what its agent proposed, what they took and what they said (`beside`). Its pick is kept beside the other's (`recalled`), which tells every day which of the two is right more often.
 - **What the agent itself proposes** is the first fact in both, before all others, as it says more than any other: who goes by it alone has 513 of the 678
   right. It is asked by itself (`decide/proposes.ts`): one word, and where that is not sure two thoughts with the options in opposite orders.
 - Its why is a call of its own after that, which is shown no past call. A pick of their own model has none: asked why, Chief says that it goes by what
@@ -159,7 +160,7 @@ whose model it is comes from the sign-in alone.
 |---|---|
 | `GET /api/chief/decide/state` | `{"ready":true,"learning":false,"at":"…","calls":1000,"knew":1040,"newest":"…","right":331,"of":400,"recalled":318}`, with `"failed":true` where the last night learned nothing: it is tried again the next night, not before. `at` when it last learned, from how many `calls`, the `newest` of them made then, and how many Chief `knew` as it sent them: some are set aside there, such as an answer that was given again, so half as many more is held against that number. A GPU server that does not say it is older, and then what Chief itself last sent counts, where that is more. While it learns, `since` when that came there. Of somebody without a model: `ready` and `learning` false, and no GPU server is asked. |
 | `PUT /api/chief/decide/calls` | `{"zone":"Europe/Paris","knew":1040,"calls":[…]}`: every line of their decisions, whole each time, 64 MB at most and 8 MB packed, some 25,000 decisions; above it the newest go. 100,000 lines at most, as one that was reworded has several. Only the fields that `training/dataset.py` names. 202 with the state, and it learns; the same again changes nothing. 400 no calls or no such zone, 507 no room for one more person. |
-| `POST /api/chief/decide/pick` | `{"asked":[[{"role":"user","content":"…"}],…]}`, a question once for each order of its options: `{"letters":[[26 numbers],…]}`, for each order how likely each letter is, as logs. 26 orders at most, 12,000 letters in one and 60,000 in all. One question at a time for each person: 503 for a second. 409 where no model of theirs is in use. |
+| `POST /api/chief/decide/pick` | `{"asked":[[{"role":"user","content":"…"}],…]}`, a question once for each order of its options: `{"letters":[[26 numbers],…]}`, for each order how likely each letter is, as logs. 26 orders at most, 17,000 letters in one and 60,000 in all, where what stands before the question is the same in every order and counts once. One question at a time for each person: 503 for a second. 409 where no model of theirs is in use. |
 | `DELETE /api/chief/decide/forget` | nothing. 200 once every GPU server of the list has forgotten them or is owed it: one that is away, or does not say that it is done, is told as it next asks for work, for thirty days. 503 where that could not be kept either: Chief asks again until it is done. |
 
 Where their GPU server is away it is 503, and the pick by past calls stands. An account may ask 600, 12, 300 and 12 times an hour, and have 4, 1, 2 and 1 on
@@ -227,7 +228,7 @@ What passes the Harness server, the calls and the questions, is in its memory an
 2. **Concurrency.** Each card learns for one person at a time, and a second `PUT` meanwhile is learned next. Work is told again until it is answered (after 0.4 s,
    then twice as long each time, while no request waits; 3 s after one took it), under one id, and a server does each id once. Once whoever asked is answered or
    gone it is told no more. Two computers that send first calls at once may land on two servers: the later one stands, and the other forgets them after 30 days.
-3. **Read cost.** A pick is one request: some 3 KB up packed, 1 KB down, 0.3 s. The state is under 1 KB, asked at a start, each night, and every ten minutes while it
+3. **Read cost.** A pick is one request: some 5 KB up packed, 1 KB down, 0.7 s. The state is under 1 KB, asked at a start, each night, and every ten minutes while it
    learns. The calls go once a night, and by day each time there are half as many more: 110 KB packed for 1.8 MB of one person's file, 906 KB for 5 MB. Each person's
    night begins at a minute of its own between three and four.
 4. **Scale.** 2,439 calls take one card 28 minutes, so it learns some 40 such nights in its twenty hours, and most people have fewer. A night has two hours and a minute more for every 40 calls, eight hours at most. At ten times the people there are

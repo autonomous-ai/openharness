@@ -21,7 +21,7 @@ export const AWAY = {
   away: { en: "[sorry] I can't think right now. I'll tell you once I'm back.", vi: '[sorry] Giờ chưa trả lời được. Có lại là báo ngay nhé.' },
   down: { en: "[sorry] I can't think right now. Ask me again in a minute.", vi: '[sorry] Giờ chưa trả lời được. Một phút nữa hỏi lại nhé.' },
   /** What they said was not made out, as nobody who could is in reach. */
-  deaf: { en: "[sorry] I can't hear you right now. Ask me again in a minute.", vi: '[sorry] Giờ chưa nghe được. Một phút nữa hỏi lại nhé.' },
+  deaf: { en: "[sorry] I can't hear you right now. Try again in a minute.", vi: '[sorry] Giờ chưa nghe được. Một phút nữa nói lại nhé.' },
   /** Their own model for talking failed: nothing went to ours in its place (part 9). Said once; after it, `down`. */
   theirsDown: { en: "[sorry] I can't use your Talk model right now.", vi: '[sorry] Hiện không dùng được mô hình Talk.' },
   /** An answer or an order that code alone could not carry out. */
