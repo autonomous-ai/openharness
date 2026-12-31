@@ -210,6 +210,30 @@ describe('Chief’s own engine', () => {
     expect(files()).toEqual(['package.tgz'])
   })
 
+  it('is looked for at each start, and told to be absent only where it has to be fetched', async () => {
+    const absent = vi.fn(), seen: string[] = []
+    for (let i = 0; i < 2; i++) {
+      const engine = openEngine({ folder, log: () => {}, package: pkg })
+      seen.push(engine.status())
+      void engine.absent.then(() => absent(engine.status()))
+      engine.start()
+      await engine.ready
+      await vi.waitFor(() => expect(engine.status()).toBe('ready'))
+      await engine.close()
+    }
+    expect(seen).toEqual(['checking', 'checking'])
+    expect(absent.mock.calls).toEqual([['preparing']])
+  })
+
+  it('tells that it is absent where the look for it failed', async () => {
+    const engine = openEngine({ folder, log: () => {}, install: async () => { throw Object.assign(new Error('no'), { kind: 'unavailable' }) } })
+    try {
+      engine.start()
+      await engine.absent
+      expect(engine.status()).toBe('unavailable')
+    } finally { await engine.close() }
+  })
+
   it('starts only on demand and ignores an install that finishes after shutdown', async () => {
     let ready!: (file: string) => void
     const install = vi.fn(() => new Promise<string>((done) => { ready = done }))
