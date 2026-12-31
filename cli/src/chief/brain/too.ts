@@ -4,7 +4,7 @@
  */
 import type { Decision } from '../types.js'
 import { alike, unspeakable, words } from './check.js'
-import { plain, tongueOf } from './heard.js'
+import { content, plain, tongueOf } from './heard.js'
 import { stiff } from './sound.js'
 
 /** So long an answer is fresh in their mind. */
@@ -71,6 +71,47 @@ export function isOne(d: Decision, its: Asks, first: string): boolean {
   return all.join('\n') === saysOf(its.message).join('\n') && ways[0] === ways[1] && asked.length === 1
     && plain(asked[0]!).split(' ').filter((word) => !LITTLE.test(word)).length >= 2
     && plain([d, its].flatMap(({ question, options, spoken }) => [question, ...options, spoken]).join(' ')).split(' ').every((word) => has.has(word) || LITTLE.test(word))
+}
+
+/** The numbers of [text], and the words in it that mean something. */
+const marksOf = (text: string): Set<string> => new Set([...(text.match(/\d+(?:[.,:]\d+)*/g) ?? []), ...content(text)])
+/** What sets each of [options] apart from the others. */
+const ownMarks = (options: string[]): Array<Set<string>> => { const all = options.map(marksOf); return all.map((marks, n) => new Set([...marks].filter((mark) => !all.some((other, at) => at !== n && other.has(mark))))) }
+/** So many words more than there are ways two messages have in common where they ask: "Blue or green?" of a button and of a door share only the colors. */
+const IN_COMMON = 2
+/** So much the same beside the ways themselves, they are written after one pattern, and the word that differs is what each is of: "the kitchen wall", "the hall wall". Two that found the
+ *  same thing out by themselves had none to 0.30 of it in common, and such copies 0.43 and more (2026-12-31). */
+const COPIED = 0.4
+
+/**
+ * The same of two that ask in words of their own: each way of the one is known by a number or a word that is of that way alone, there and here and in both
+ * messages, and what else they write of it is much the same ("9 in the plan document and 12 on the old site"). A yes and a no are never that: they are of
+ * what stands around them. Whether something sets the two apart all the same ("for the month", "for the year") is the check's to say (`apart`),
+ * and as it may err too, no answer goes to both: the second is asked with it. Which of [its] options each of [d]'s is, or undefined.
+ */
+export function sameWays(d: { options: string[] }, its: { options: string[]; message: string }, first: string): number[] | undefined {
+  const [ours, theirs] = [ownMarks(d.options), ownMarks(its.options)], [here, there] = [marksOf(first), marksOf(its.message)]
+  if (ours.length < 2 || ours.length !== theirs.length || [...d.options, ...its.options].some((option) => YES.test(option) || NO.test(option))) return undefined
+  const isNumber = (mark: string): boolean => /^\d/.test(mark), numbers = (marks: Set<string>): string => [...marks].filter(isNumber).sort().join(' ')
+  const pairs = ours.map((marks) => theirs.flatMap((other, at) => ([...marks].some((mark) => other.has(mark) && here.has(mark) && there.has(mark)) && numbers(marks) === numbers(other) && [...marks].filter(isNumber).every((mark) => here.has(mark) && there.has(mark)) ? [at] : [])))
+  if (!pairs.every((found) => found.length === 1) || new Set(pairs.flat()).size !== ours.length) return undefined
+  const ways = new Set([...ours, ...theirs].flatMap((marks) => [...marks]))
+  const asked = [first, its.message].map((text) => { const all = saysOf(text); return { count: all.filter((one) => one.endsWith('?')).length, marks: new Set(all.filter((one) => one.endsWith('?') || [...marksOf(one)].some((mark) => ways.has(mark))).flatMap((one) => [...marksOf(one)])) } })
+  const [a, b] = asked.map(({ marks }) => [...marks].filter((mark) => !ways.has(mark))) as [string[], string[]], shared = a.filter((mark) => b.includes(mark)).length
+  if (shared && shared / new Set([...a, ...b]).size >= COPIED) return undefined
+  return asked.every(({ count }) => count === 1) && [...asked[0]!.marks].filter((mark) => asked[1]!.marks.has(mark)).length >= ours.length + IN_COMMON ? pairs.flat() : undefined
+}
+
+/** The second of two that name the same ways, once the first is answered: "Billing, the subscription price: 9 too?" It says whose it is and of what, as only they can tell where it is
+ *  another matter after all. Undefined where that does not fit in one breath. */
+export function askedWith(name: string, d: { topic?: string; options: string[]; question: string; spoken: string }, option: number): string | undefined {
+  const isVi = tongueOf(d.spoken) === 'vi', short = d.options.map((one) => one.split(/,|\s+\(|\s+(?:as|by|from|like|theo)\s/iu)[0]!.trim().replace(/[.!?]+$/u, ''))
+  const way = new Set(short.map((one) => plain(one))).size === short.length ? short[option] : undefined, topic = d.topic?.trim()
+  if (!way || !topic) return undefined
+  // "Subscription price" is said small and with "the", "Hue opening time" is not: inside a sentence too it is written large.
+  const [first = ''] = topic.split(' '), isName = /\p{Lu}.*\p{Lu}/u.test(first) || `${d.question}\n${d.spoken}`.split(/[.!?:]\s+|\n/).some((one) => ` ${one} `.indexOf(` ${first}`) > 0 && first !== first.toLowerCase()), what = isName ? topic : topic.charAt(0).toLowerCase() + topic.slice(1)
+  const full = isVi ? `${name}, ${what}: cũng ${way} nhé?` : `${name}, ${isName ? '' : 'the '}${what}: ${way} too?`
+  return full.length <= BREATH && !unspeakable(full) ? full : undefined
 }
 
 /** [spoken], which each of [names] asks, by all their names: a yes is to those they heard. Undefined where there is no room for that. */

@@ -68,6 +68,8 @@ describe('the score', () => {
     // Opened side by side, then put together: what stands is the first.
     expect(judge(twins, { decisions: [{ ...both, id: 'd1' }, { ...first, id: 'd2', outcome: 'Put together with d1: one answer for both.' }] })).toEqual({ rightly: 1, missed: 0, forNothing: [], wrong: [] })
     expect(judge(twins, { decisions: [{ ...first, how: undefined }, { ...both, also: undefined }] })).toMatchObject({ rightly: 1, forNothing: [{ id: 'd2' }], wrong: ['only one of the two agents gets the answer'] })
+    // Each by itself: the second is asked with the answer to the first.
+    expect(judge(twins, { decisions: [{ ...first, how: undefined }, { ...both, agent: caseId('billing'), message: 2, also: undefined }] })).toEqual({ rightly: 1, missed: 0, forNothing: [], wrong: [] })
   })
 
   it('wants one that was settled on the way closed', () => {
