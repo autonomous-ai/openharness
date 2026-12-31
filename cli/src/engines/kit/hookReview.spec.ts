@@ -390,6 +390,37 @@ describe('Harness’s own Codex hooks, recorded as reviewed', () => {
     expect(readFileSync(join(other, 'config.toml'), 'utf8')).toContain(old)
   })
 
+  // Both spellings are one path to Codex, whatever the link leads to: only the hash then holds a hook to what was reviewed.
+  it.each([['a config of its own', false], ['the old target\'s config, copied', true]])('trusts no hook of a new target by what was recorded for the old one: %s', async (_with, copied) => {
+    const root = home(), person = join(root, 'person'), spelled = join(person, '.codex'), [first, second] = [join(root, 'first'), join(root, 'second')]
+    for (const folder of [person, first, second]) mkdirSync(folder)
+    symlinkSync(first, spelled)
+    vi.mocked(accountHome).mockReturnValue(person)
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    await installHookSettings('codex', hooks.settings, 19473, spelled)
+    const ours = JSON.parse(readFileSync(join(first, 'hooks.json'), 'utf8')).hooks as Record<string, Array<{ matcher?: string; hooks: Array<Record<string, unknown>> }>>
+    // The new target holds a hook of somebody else's at each place where Harness's was.
+    const other = { type: 'command', command: '/opt/theirs/hook.sh', timeout: 5 }
+    writeFileSync(join(second, 'hooks.json'), JSON.stringify({ hooks: Object.fromEntries(Object.entries(ours).map(([event, blocks]) => [event, blocks.map((block) => ({ ...block, hooks: block.hooks.map(() => other) }))])) }))
+    if (copied) writeFileSync(join(second, 'config.toml'), readFileSync(join(first, 'config.toml')))
+    rmSync(spelled)
+    symlinkSync(second, spelled)
+    // As Codex reads it: a hook is trusted where the record at its place, under the spelling Codex uses, has its hash.
+    const trusted = () => {
+      const config = existsSync(join(second, 'config.toml')) ? readFileSync(join(second, 'config.toml'), 'utf8') : ''
+      const held = new Map([...config.matchAll(/^\[hooks\.state\."(.*)"\]\ntrusted_hash = "(.*)"$/gm)].map((m): [string, string] => [m[1], m[2]]))
+      const now = JSON.parse(readFileSync(join(second, 'hooks.json'), 'utf8')).hooks as typeof ours
+      return [spelled, second].flatMap((at) => Object.entries(record.events).flatMap(([event, label]) => (now[event] ?? []).flatMap((block, i) =>
+        block.hooks.flatMap((hook, k) => held.get(`${at}/hooks.json:${label}:${i}:${k}`) === reviewHash(record, event, block.matcher, hook as never) ? [String(hook.command)] : []))))
+    }
+    expect(trusted()).toEqual([])
+    // Installed there, Harness's own are trusted under both spellings, and theirs still are not.
+    await installHookSettings('codex', hooks.settings, 19473, spelled)
+    expect(readFileSync(join(second, 'hooks.json'), 'utf8')).toContain(other.command)
+    expect(trusted()).toHaveLength(16)
+    expect(trusted()).not.toContain(other.command)
+  })
+
   it('keys a default home it makes itself, under a linked home, as spelled too', async () => {
     const root = home(), real = join(root, 'moved'), person = join(root, 'person')
     mkdirSync(real)
