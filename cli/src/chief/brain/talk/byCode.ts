@@ -18,7 +18,7 @@ import { isOnlyLimit, type Again } from '../deliver.js'
 import { endingIn, endsBy, endsUnasked } from '../ending.js'
 import { freshFor, type Fresh, unknownStates } from '../fresh.js'
 import { everything, project, projectAsked, troubles } from '../going.js'
-import { afterYes, answersIt, isAllDoubted, isHum, asksAgain, asksBackground, asksTold, asksBeside, asksByNo, asksDecided, asksElse, asksMore, asksOfIt, asksOptions, asksPicture, asksSent, asksStuck, asksTrouble, asksView, asksViewOf, asksWhatFor, asksWhatItWas, asksWhichOne, asksWhy, beforeDoubt, beforeEnough, beginsNo, breaksOff, chosenOf, content, doubts, endsAsking, forbidden, hadEnough, isAnswer, isBareHum, isForChief, isGlad, isGladYes, isNo, isNoRetry, isOneAsked, isOrder, isOwnAnswer, isQuestion, isRetry, isShaky, isTold, isYes, isYesOrNo, letsItBe, maybeOfIt, misheard, namesElse, namesThing, optionOf, ordersIt, piecesOf, plain, readsAsAnswer, readsAsWish, saidOfIt, saysBye, saysNot, saysStop, saysThanks, saysThere, saysTheRest, saysWhat, saysWhen, shares, shortOf, stopsShort, takenBack, tongueOf, turnsAway, unasked, understood, wantsAsked, wantsQuiet, wrongTongue, yesAndWhen, askedBehindYes, handsOver, leavesIt, passesOn, isLedByAnswer, takesBackBefore } from '../heard.js'
+import { afterYes, answersIt, isAllDoubted, isHum, hasMoreParts, asksAgain, asksBackground, asksTold, asksBeside, asksByNo, asksDecided, asksElse, asksMore, asksOfIt, asksOptions, asksPicture, asksSent, asksStuck, asksTrouble, asksView, asksViewOf, asksWhatFor, asksWhatItWas, asksWhichOne, asksWhy, beforeDoubt, beforeEnough, beginsNo, breaksOff, chosenOf, content, doubts, endsAsking, forbidden, hadEnough, isAnswer, isBareHum, isForChief, isGlad, isGladYes, isNo, isNoRetry, isOneAsked, isOrder, isOwnAnswer, isQuestion, isRetry, isShaky, isTold, isYes, isYesOrNo, letsItBe, maybeOfIt, misheard, namesElse, namesThing, optionOf, ordersIt, piecesOf, plain, readsAsAnswer, readsAsWish, saidOfIt, saysBye, saysNot, saysStop, saysThanks, saysThere, saysTheRest, saysWhat, saysWhen, shares, shortOf, stopsShort, takenBack, tongueOf, turnsAway, unasked, understood, wantsAsked, wantsQuiet, wrongTongue, yesAndWhen, askedBehindYes, handsOver, leavesIt, passesOn, isLedByAnswer, takesBackBefore } from '../heard.js'
 import { handedSaid, handsTo } from '../hands.js'
 import { asksForIdea, asksWhose, dropsForNow, giveSaid, givesTo, IDEA_SAID, ideaLater, ideaView, likesIdea, saysOfIdea, saysToIdea, seasonIn, waitBehind, wantsIdea } from '../initiative.js'
 import { lastingIn, lastingOf, lastingOfIdea } from '../lasting.js'
@@ -164,7 +164,7 @@ const LET_GO = /^(?:(?:oh|actually|please|wait|ok|okay|thôi|à) )*(?:(?:cancel|
 
 export function openByCode(talk: Talking): ByCode {
   /** Whether the judge (orders.ts) says that what they said is an order, in time. */
-  const isPlainOrder = async (turn: Answering): Promise<boolean> => await inTime(talk.orders?.({ agents: talk.reader.agents().map(({ id }) => talk.nameOf(id)), heard: turn.heard }, turn.signal)) === true
+  const isPlainOrder = async (turn: Answering): Promise<boolean> => await inTime(talk.hasOrder(turn)) === true
   const askedFor = openAskedFor({ reader: talk.reader, waits: () => talk.decisions.open().filter((d) => !isIdea(d)), ...(talk.standing && { reason: talk.standing }), log: talk.log, trace: talk.trace, now: talk.now })
   let pending: Clarification | { said: string; words: string } | undefined
   /** What became of the last words that went to an agent, or to [of]. */
@@ -366,7 +366,9 @@ export function openByCode(talk: Talking): ByCode {
   }
   const whoWaits = (heard: string): string | undefined => {
     const { theirs, asking, failed } = talk.brief.cannot()
-    return !asksStuck(heard) || asking.length || failed.length ? undefined : stuckSaid(theirs.map(talk.nameOf), true, talk.tongue)
+    // "Tell Docs to use the small photos, and does anybody wait for me?": there is more in it than that.
+    const isBeside = hasMoreParts(heard) && mentioned(talk.reader.agents(), heard).some(({ score }) => score >= NAMED)
+    return !asksStuck(heard) || isBeside || asking.length || failed.length ? undefined : stuckSaid(theirs.map(talk.nameOf), true, talk.tongue)
   }
   /** They want it another way from now on, or to know how it is (decide/mode.ts). What they were asked stays before them. */
   const goTo = (turn: Answering, to: Mode | 'which', did: (line: string, doing: () => Promise<unknown>) => Promise<true>): Promise<true> => {

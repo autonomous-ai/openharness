@@ -202,7 +202,7 @@ export function openByModel(talk: Talking): ByModel {
       if (is) turn.isFound = true
       code.push(is ? 'an order for an agent is in it: what sounds as if it was done is not said, unless a tool did it' : 'nobody could say whether an order is in it, and it names an agent: what sounds as if it was done is not said')
     }
-    const reading = isRead ? undefined : talk.orders!({ agents: talk.reader.agents().map(({ id }) => talk.nameOf(id)), heard }, signal).catch(() => undefined).then(takeFor)
+    const reading = isRead ? undefined : talk.hasOrder(turn).then(takeFor)
     let waited: Promise<void> | undefined
     const read = (): Promise<void> => waited ??= isRead ? Promise.resolve() : new Promise((done) => {
       const timer = setTimeout(() => { takeFor(undefined); done() }, ORDER_WAIT_MS)
@@ -460,7 +460,8 @@ export function openByModel(talk: Talking): ByModel {
       return await talk.listenOn()
     }
     // It hands over what it would have an agent told: code asks that. To an answer or an order of theirs that nothing was done with nothing else is said.
-    if (reply.mark && !did() && !turn.spoken && (turn.isRefused || acting || maybe || !reply.text)) {
+    // Beside an order that is found in their words it is of their question: it is asked for the order once more first, below.
+    if (reply.mark && !did() && !turn.spoken && !(verdict && hasBoth) && (turn.isRefused || acting || maybe || !reply.text)) {
       code.push('it offers to tell an agent something: code asks that')
       return await talk.finish(turn, '', { heardBySession: true, isModels: true, mark: reply.mark })
     }
@@ -532,7 +533,7 @@ export function openByModel(talk: Talking): ByModel {
         talk.log('talk: the model did nothing with an answer or an order, or said it had done what it had not')
         code.push('it called no tool, so nothing was done, and it is asked once more')
         const isSent = ({ isDone, isOfTelling, isNoted }: typeof reply): boolean => (isDone === true || (isWord && isOfTelling === true)) && !isNoted, saidSent = isSent(reply), isOfReminder = reply.isReminder
-        reply = await askMore('You sent nothing: you called no tool. If they decided or gave one of their agents an order, call decide or tell now, also where it seems done already. If it is for somebody you cannot reach, say so. If you cannot tell what they want, ask them one short question. If it was neither, answer it, and say nothing of sending or doing. Whatever they are to hear is written as <say>…</say>.')
+        reply = await askMore((verdict && hasBoth ? 'There is an order for an agent in what they said, beside their question: it goes with tell now, and then you answer the question. ' : '') + 'You sent nothing: you called no tool. If they decided or gave one of their agents an order, call decide or tell now, also where it seems done already. If it is for somebody you cannot reach, say so. If you cannot tell what they want, ask them one short question. If it was neither, answer it, and say nothing of sending or doing. Whatever they are to hear is written as <say>…</say>.')
         if (!did()) {
           // It was asked twice, and says that it is no order: only what sounds as if it was done is left out then. Where they answered what they
           // were asked, named an agent or wanted something passed on, a second reader says what sounds so (claims.ts): "not sent yet" had been the answer to eleven sentences in an
