@@ -84,9 +84,9 @@ it('takes half a sentence for all they say, and of the next one, that a pause en
   expect(last()).toEqual({ text: 'I see.' })
   const clips = devices.clips.length
   talk.line({ speaking: true })
-  await breaksOff('tell me about the')
+  await breaksOff('tell Site to use the')
   await answered(clips)
-  expect(last()).toEqual({ text: 'Tell me about the… what?' })
+  expect(last()).toEqual({ text: 'Tell Site to use the… what?' })
 })
 it('is of nothing that they say after it, where a pause had ended all of it before', async () => {
   hears('we sat there for an hour')
@@ -94,9 +94,9 @@ it('is of nothing that they say after it, where a pause had ended all of it befo
   shuts()
   const clips = devices.clips.length
   talk.line({ speaking: true })
-  await breaksOff('tell me about the')
+  await breaksOff('tell Site to use the')
   await answered(clips)
-  expect(last()).toEqual({ text: 'Tell me about the… what?' })
+  expect(last()).toEqual({ text: 'Tell Site to use the… what?' })
 })
 // The Pro ends the talk where it hears of no answer.
 it('says nothing where the room had been heard', async () => {

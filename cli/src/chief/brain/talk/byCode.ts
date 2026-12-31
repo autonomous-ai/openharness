@@ -38,7 +38,7 @@ import { asksWhatWaits, inWords, leftSaid, moreWaits, offSaid, stillOpenSaid, st
 import { asksWhether, openAskedFor, standsSaid } from '../askedFor.js'
 import { asksOwn, asksReady, sinceSaid, whetherDone } from '../plain.js'
 import { besideYes } from '../room.js'
-import { backSaid, MOST_LETTERS, asksHalf, awaySaid, anotherSaid, halfHeard, sentences, arrivedSaid, canceledSaid, notSentSaid, offerSaid, sendingSaid, stoppedSaid, toldSaid, asksThemAgain, asksWhole, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, knowsSaid, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, saysWaits, takesYes, tellSaid, thatOneSaid, viewSaid, waitsSaid, waitsYet, whichSaid, whySaid, hadNoAnswer } from '../speech.js'
+import { asksRest, backSaid, MOST_LETTERS, asksHalf, awaySaid, anotherSaid, halfHeard, sentences, arrivedSaid, canceledSaid, notSentSaid, offerSaid, sendingSaid, stoppedSaid, toldSaid, asksThemAgain, asksWhole, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, knowsSaid, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, saysWaits, takesYes, tellSaid, thatOneSaid, viewSaid, waitsSaid, waitsYet, whichSaid, whySaid, hadNoAnswer } from '../speech.js'
 import { BYES } from '../../standby.js'
 import { otherThing, thingChosen, twoSaid } from '../otherThing.js'
 import { withChange } from '../withChange.js'
@@ -558,6 +558,8 @@ export function openByCode(talk: Talking): ByCode {
   /** What closes a question for good is only what they state: who wonders whether it was done settles nothing, "Có rồi, khỏi cần." is no yes, and "Sure. Hmm, scrap that." is no no (gone.ts). */
   const stated = async (turn: Answering, q: Standing['q'], said: Said): Promise<Said | 'back'> => {
     const { heard } = turn, { is } = said, isOver = is === 'over'
+    // "Only for the ones who… what?" "Yes." has the rest of nothing in it.
+    if (is === 'own' && isYesOrNo(heard) && asksRest(turn.before)) return { is: 'else' }
     if (!talk.ends || !(isOver || ((typeof is === 'number' || is === 'own') && soundsGone(heard)))) return said
     if (letsGo(heard, q) === 'now') return { is: 'over' }
     const ends = await talk.ends({ d: q, heard }, turn.signal)

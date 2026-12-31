@@ -154,9 +154,9 @@ const MOST_JUDGED = 12
 /** While it is put together. */
 type Mutable<T> = { -readonly [K in keyof T]: T[K] }
 
-export function openTalk({ book, reader, decisions, notes, delivery, devices, session, report, ordinary, standing, log, now = Date.now, limits = LIMITS, trace: write = untraced, about = () => undefined, behind = () => ({ agents: 0, starting: false }), still = async () => true, isUrgent = () => false, isOut = () => false, checkOut = async () => isOut(), isCutOff = () => false, whom = async () => undefined, through = async () => undefined, aside = async () => undefined, reads, bears, isDone, ends, isWork, isQuietOver, claims, orders, ideas, isElsewhere = false, isTheirs, tryNow = () => {}, ended = () => {}, onLive = () => false, heardThere = () => false, modes = { get: () => 'ask', set: () => {} }, isMicHeld, watchMic = () => () => {} }: TalkOptions): Talk {
+export function openTalk({ book, reader, decisions, notes, delivery, devices, session, report, ordinary, standing, log, now = Date.now, limits = LIMITS, trace: write = untraced, about = () => undefined, behind = () => ({ agents: 0, starting: false }), still = async () => true, isUrgent = () => false, isOut = () => false, checkOut = async () => isOut(), isCutOff = () => false, whom = async () => undefined, through = async () => undefined, aside = async () => undefined, reads, bears, isDone, ends, isWork, isQuietOver, claims, orders, called, ideas, isElsewhere = false, isTheirs, tryNow = () => {}, ended = () => {}, onLive = () => false, heardThere = () => false, modes = { get: () => 'ask', set: () => {} }, isMicHeld, watchMic = () => () => {} }: TalkOptions): Talk {
   const talk = {
-    book, reader, decisions, notes, delivery, devices, session, report, standing, log, now, limits, write, about, behind, still, isUrgent, isOut, checkOut, isCutOff, whom, through, aside, reads, bears, isDone, ends, isQuietOver, claims, orders, ideas, isElsewhere, isTheirs, tryNow, ended, onLive, heardThere, modes,
+    book, reader, decisions, notes, delivery, devices, session, report, standing, log, now, limits, write, about, behind, still, isUrgent, isOut, checkOut, isCutOff, whom, through, aside, reads, bears, isDone, ends, isQuietOver, claims, orders, called, ideas, isElsewhere, isTheirs, tryNow, ended, onLive, heardThere, modes,
     endedAt: 0,
     isQuiet: (): boolean => !talk.current?.speaksUp && !talk.hushed?.isOver && (talk.pro?.quiet === true || (talk.hushed !== undefined && now() < talk.hushed.until)),
     toldTheirs: false,
@@ -826,8 +826,22 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     talk.letBe()
     return turn
   }
+  /** Whether what stops in the middle is an order, or an answer to what they were asked: by who reads those anyway. The rest is somebody who thinks aloud, or wants time ('later'). */
+  const isBroken = async (turn: Answering): Promise<boolean | 'later'> => {
+    const { heard, asked, reading } = turn, [order, read] = await Promise.all([talk.hasOrder(turn), asked && reading?.(asked)]), what = read && mostly(read)
+    return (order ?? isOrder(heard)) || typeof what === 'number' || what === 'own' || (what === 'later' && what)
+  }
   /** "Tell the cook to… what?", as anybody would ask. What they say to that is put behind it. */
   const asksRest = async (turn: Answering): Promise<void> => {
+    const is = await isBroken(turn)
+    if (turn.signal.aborted) return void turn.code.push(WENT_ON)
+    // "Give me a moment… what?" was heard by who only wanted that (2026-12-31).
+    if (is !== true) {
+      turn.code.push('it stops in the middle, and is no order and no answer: they think aloud, or want time, and are listened to')
+      turn.spoken = true
+      talk.short = is === 'later' || !talk.short ? undefined : { ...talk.short, at: talk.now(), to: saidTo(), isAloud: true }
+      return await talk.listenOn(true)
+    }
     turn.code.push('it stops in the middle, and nothing more came: they are asked for the rest, and what they say next belongs to it')
     const { short } = talk
     // Once: who trails off a second time is thinking, or it is a room that hums.
@@ -1118,6 +1132,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const isWhole = isYesOrNo(heard) || isOrder(heard) || isQuestion(heard) || isForChief(heard) || shortOf(heard) === 'nothing' || isRooms(heard) || isAnother
       // "Yes, but", and then "okay, and": they begin their answer anew.
       || breaksOff(heard) !== undefined
+      // "The short title, how did that one go. Yes, use it."
+      || (talk.short?.isAloud === true && talk.onTable() !== undefined && isAnswer(talk.onTable()!, heard))
     const cutOff = isWhole ? undefined : begunHere()
     return { cutOff, whole: cutOff ? `${cutOff.text} ${bareWords(said, 'half')}` : heard, all: cutOff ? `${cutOff.said} ${said}` : said }
   }

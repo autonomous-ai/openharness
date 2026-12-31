@@ -265,7 +265,9 @@ said; one more puts it to rest.
   dictations where somebody went on behind a whole sentence this lets go at 38 % within 1.5 s, where it was 74 % before (2026-12-31).
 - And the microphone stays open until Chief has what comes next, for 3 s at most, or for that longer breath: his first sentence, a tool he calls, or code that has the answer (`ready`). He thinks from the
   pause on, about orders too; nothing is sent or done before it is known that this was all, and a word more drops it: all of it is one turn.
-- Half a sentence that nothing more came of is asked for its rest, "Tell the cook to… what?", and what they say then belongs to it. What is heard softer than they are in their pause
+- An order or an answer that stops in the middle, and nothing more came of it, is asked for its rest, "Tell the cook to… what?", and what they say then belongs to it. Who only thinks
+  aloud or wants time ("Give me a moment", "the short title, how did that one go") hears nothing and is listened to, and the question stands: which it is
+  the readers of orders (`orders.ts`) and of answers (`reads.ts`) say. What is heard softer than they are in their pause
   is theirs where the model says so (`{aside}`): who trails off loses no word, and a colleague's stays out. With no reading at all it is over
   after 2.55 s, 5 s behind one that is overdue, and after 14 s whatever was read.
 - Two Pros, one talk: a tap on the other's light, or on a row there, takes it over, and it goes on from where it stood,
@@ -990,6 +992,10 @@ Chief to devices:
   tools, and of what it says then only what does not sound as if it went is heard (`claims.ts`). Where nobody could say, an agent's name in their words is taken for an order.
   What they only tell of an agent ("Lamp says the total is wrong") is met with nothing that sounds as if that one was at it now.
   What the model does send is not this reader's to judge: `fits` alone tells whether they want it, and "Mực says the total is wrong" tells of Mực.
+- **Who calls somebody in the room by name hears nothing of Chief** (`isForPerson` in `brain/toWhom.ts`). "Felix, could you stop the music, please?" had been told whom Chief reaches, or asked who that is: with nobody else
+  heard lately, code takes all words for Chief. Two words of the model tell, asked at once: whom they were for (`whom`), and whether a person is called by name (`called`, with the names of the agents: "Harper, run the tests" is an agent's name
+  misheard). Only where both say so is nothing said. Nothing with an agent's name in it is asked about, nor an answer to what Chief had just asked. What stands beside an order that went ("..., and Felix, the door please") is left alone the
+  same way. Where nobody could say in time, they get their answer.
 - **A name to "Which one?" is the one they pick, or one they rule out** (`brain/picks.ts`). The name alone picks it, also as "The kitchen, please.". Where they say more, a one-word question tells: "Docs is busy" rules Docs
   out, and Docs gets nothing. Of two it is the other then, of more they are asked among the rest, and where nobody could say, the one they named is read back. The order they
   answer to stays open also where only the model found it to be one, and a name alone is never half a sentence there.
@@ -1635,7 +1641,7 @@ format, the model's name there, and its key (`shared/ownModel.ts`).
   So are the talk's own: whether an order can be taken back (`lasting`), whether they are through with what they say (`through`: that,
   and Chief's last sentence, or on LIVE the agent's), whether what an agent's open line there heard was for it (`line-whom`), whether
   they would think that something went by what Chief says, where nothing did (`claims`), whether a message is what they want that agent to get now
-  (`fits`: the last eight lines of the talk and what went then, as well), whether others may hear what an agent tells or asks (`aloud`), whether the quiet they asked for is over with what they say (`quiet-over`), whether an order for an agent is in what they just said (`orders`), whether they state that what they were asked is done or not needed, or take their answer back (`gone`), whether they pick the agent they name to "Which one?" (`picks`), and whether an agent has to know what they said beside its order (`needed`). What nobody can read there is read back, or not said, or not sent.
+  (`fits`: the last eight lines of the talk and what went then, as well), whether others may hear what an agent tells or asks (`aloud`), whether the quiet they asked for is over with what they say (`quiet-over`), whether an order for an agent is in what they just said (`orders`), whether they call somebody in the room by name (`called`), whether they state that what they were asked is done or not needed, or take their answer back (`gone`), whether they pick the agent they name to "Which one?" (`picks`), and whether an agent has to know what they said beside its order (`needed`). What nobody can read there is read back, or not said, or not sent.
 - **What needs the model's odds, and theirs gives none:** whether words were for Chief (`whom`) and which option their words are for
   (`reads`). With a model of theirs for the talk nobody is asked, and code's own rules tell.
 - **What stays on ours whatever is chosen:** whether what Auto would answer is a small thing (`think-undo`: the question and the message that asks it, whole).
