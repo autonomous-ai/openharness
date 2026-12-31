@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Logo table (main/pod/engine_logos.c): sizes 34/44/72, every engine, the two small ones within budget."""
+"""Logo table (main/pod/engine_logos.c): sizes 34/44/72, every engine, the two small ones within budget. And the icons of DECISIONS."""
+import importlib.util
 import re
 import unittest
 from pathlib import Path
@@ -24,6 +25,17 @@ class LogoTests(unittest.TestCase):
         print('34 and 44 px logo bytes (px + alpha):', total)
         self.assertLessEqual(total, 135 * 1000)
 
+    def test_only_the_round_dial_carries_a_card_logo(self):
+        self.assertNotIn('POD_LOGO_MAX >= 34', C)
+        self.assertEqual(C.count('#if POD_LOGO_MAX == 34'), 2 * len(ENGINES))
+
+    def test_the_icons_are_as_their_paths(self):   # to 1 of 255: two hosts need not round alike
+        spec = importlib.util.spec_from_file_location('icons', PRO / 'scripts/gen_decision_icons.py')
+        icons = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(icons)
+        want, have = ([[int(n) for n in re.findall(r'\d+', line)] for line in text.splitlines()] for text in (icons.header(), icons.OUT.read_text()))
+        self.assertEqual([len(line) for line in want], [len(line) for line in have])
+        self.assertLessEqual(max(abs(a - b) for w, h in zip(want, have) for a, b in zip(w, h)), 1)
 
     def test_a_card_logo_has_round_corners(self):
         for e in ENGINES:

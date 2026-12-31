@@ -1,17 +1,17 @@
-// The decisions that wait, three large cards to read at arm's length and hit with a thumb. On each, from the top: the logo of its agent's engine,
-// whose it is and how long ago it opened, small; its topic, large, on two lines where one does not hold it; what they would choose. Nothing ends in dots. At the top right one word: what Chief does with them. Amber is the time
+// The decisions that wait, three large cards to read at arm's length and hit with a thumb. On each its icon, one of four, and beside
+// that from the top: whose it is and how long ago it opened, small; its topic, large, on two lines where one does not hold it; what they would choose. Nothing ends in dots. At the top right one word: what Chief does with them. Amber is the time
 // of an urgent one; the one that is talked about is lit in the light's own blue; a decided one turns green and goes. While Chief is gone
 // they are grey: they wait, and nobody can talk about them.
 #include <stdio.h>
 #include <string.h>
 
 #include "pod/home/ph.h"
+#include "pod/home/ph_icons.h"
 #include "pod/pod_draw.h"
-#include "pod/pod_pet.h"
 #include "pod/pod_view_shared.h"
 #include "pro_canvas.h"
 
-enum { LEFT = 24, WIDTH = 672, HEIGHT = DEC_PITCH - 12, PAD = 30, LOGO = 34, TOP = DEC_TOP, END = TOP + DEC_ROWS * DEC_PITCH, SOFT = 20 };
+enum { LEFT = 24, WIDTH = 672, HEIGHT = DEC_PITCH - 12, PAD = 30, ICON = 72, TOP = DEC_TOP, END = TOP + DEC_ROWS * DEC_PITCH, SOFT = 20 };
 
 static bool sign(char c) { return c && strchr(" -./_", c); }
 static bool breaks(const char *t, size_t i) { return !t[i] || t[i] == ' ' || (sign(t[i - 1]) && !sign(t[i])); }   // a line may end before i
@@ -63,6 +63,26 @@ void ph_two_lines(char up[DEC_TEXT_MAX], char low[DEC_TEXT_MAX], const char *t, 
 
 void ph_plain(char *t) { for (; *t; t++) if (*t == '\n' || *t == '\r' || *t == '\t') *t = ' '; }
 
+// The run's ink where its mask says.
+static void icon_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
+{
+    for (int y = r->y < clip.y ? clip.y : r->y; y < r->y + r->pro_height && y < clip.y + clip.h; y++) {
+        for (int x = r->x < clip.x ? clip.x : r->x; x < r->x + r->w && x < clip.x + clip.w; x++) {
+            const unsigned a = r->bitmap.alpha[(y - r->y) * r->w + x - r->x];
+            uint16_t *px = &out[(y - clip.y) * clip.w + x - clip.x];
+            if (a) *px = ht_pro_over(r->fg, *px, a);
+        }
+    }
+}
+static void draw_icon(ht_scene_t *s, dec_icon_t icon, int x, int cy, unsigned ink)
+{
+    static const pod_own_t MASK = {icon_raster};
+    ht_run_t *r = pod_own(s, x - PH_ICON_LEFT, cy - PH_ICON / 2, PH_ICON, PH_ICON, &MASK);
+    if (!r) return;
+    r->bitmap.alpha = ph_icon[icon];
+    r->fg = ht_rgb(ink);
+}
+
 static void row(pod_out_frame_t *f, const decision_t *told, const char *ago, bool green, bool lit, bool there, bool advice, int x, int y)
 {
     static const char DOT[] = " \xc2\xb7 ";
@@ -73,7 +93,7 @@ static void row(pod_out_frame_t *f, const decision_t *told, const char *ago, boo
     ph_plain(own.agent);
     ph_plain(own.pick);
     const unsigned rim = green ? 0x7DE6B0 : 0x88E7FF, fill = green ? 0x12332A : lit ? 0x19313F : there ? 0x101926 : 0x10121C;
-    const int border = green || lit ? 3 : 0, left = x + PAD, w = WIDTH - 2 * PAD, logo = pod_logo_find(d->engine, LOGO) ? LOGO + 12 : 0;
+    const int border = green || lit ? 3 : 0, left = x + PAD + ICON, w = WIDTH - 2 * PAD - ICON;
     if (border) ht_pro_rect_aa(s, x, y, WIDTH, HEIGHT, 28, ht_rgb(rim));
     ht_pro_rect_aa(s, x + border, y + border, WIDTH - 2 * border, HEIGHT - 2 * border, 28 - border, ht_rgb(fill));
     const bool pick = d->pick[0] && there && advice && !green;
@@ -87,13 +107,13 @@ static void row(pod_out_frame_t *f, const decision_t *told, const char *ago, boo
     else snprintf(when, sizeof when, "%s", ago);
     const char *between = whose[0] && when[0] ? DOT : "";
     const int behind = ht_pro_width(&ph_rg_24, between) + ht_pro_width(&ph_rg_24, when), cy = y + (two ? pick ? 32 : 47 : pick ? 43 : 64);
-    if (logo) pod_logo_draw_faded(s, left, cy - LOGO / 2, LOGO, d->engine, there ? 255 : 110);
-    (void)ph_fit_words(line, whose, &ph_rg_24, w - logo - behind);
+    (void)ph_fit_words(line, whose, &ph_rg_24, w - behind);
     strcat(line, between);
-    if (dot) ph_text(s, left + logo + ht_pro_width(&ph_rg_24, line), cy, w, &ph_rg_24, there && !green ? PH_NOTICE1 : grey, when);
+    if (dot) ph_text(s, left + ht_pro_width(&ph_rg_24, line), cy, w, &ph_rg_24, there && !green ? PH_NOTICE1 : grey, when);
     else strcat(line, when);
-    if (line[0]) ph_text(s, left + logo, cy, w + 2, &ph_rg_24, grey, line);
+    if (line[0]) ph_text(s, left, cy, w + 2, &ph_rg_24, grey, line);
     const unsigned ink = there ? 0xF2F7FF : 0x7C8794;
+    draw_icon(s, d->icon, x + PAD, y + HEIGHT / 2, green ? rim : there ? 0xC9D6E8 : ink);
     if (two) {
         char low[DEC_TEXT_MAX];
         ph_two_lines(line, low, d->topic, &ph_sb_32, w);

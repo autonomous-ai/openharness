@@ -51,8 +51,10 @@ export function tookBefore(first: Decision[], n: number, nameOf: (agent: string)
 /** Why: their agent proposed it, and it is what they would have chosen. */
 export function whyTook(told: Decision[], nameOf: (agent: string) => string, tongue: Tongue): string {
   const [d] = told, who = d && told.length === 1 ? nameOf(d.agent) : undefined
-  if (tongue === 'vi') return `[calm] ${who ?? 'Các agent'} đề xuất vậy, và lần trước cũng hay chọn như thế.`
-  return `[calm] ${who ? `${who} proposed it` : 'Your agents proposed them'}, and you chose like that before.`
+  // Only where it was looked at how they chose before.
+  const isKnown = told.every((one) => one.by === 'own' || (one.beside ?? 0) > 0)
+  if (tongue === 'vi') return `[calm] ${who ?? 'Các agent'} đề xuất vậy, và ${isKnown ? 'lần trước cũng hay chọn như thế' : 'lúc nào cũng đổi lại được'}.`
+  return `[calm] ${who ? `${who} proposed it` : 'Your agents proposed them'}, and ${isKnown ? 'you chose like that before' : `${who ? 'it' : 'they'} can be changed any time`}.`
 }
 
 const ASKS = [

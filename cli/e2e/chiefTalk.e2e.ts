@@ -129,6 +129,8 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
   story('where others were heard this week: of what is private it says only whose it is, and the rest once they ask for it by its name', async (it, mind) => {
     const pay = matter('Pay for Mina', 'Raise it this month?')
     mind.brings.push({ when: pay.words, open: { ...pay.open, isPrivate: true } })
+    // With nobody to tell whose words they are there is silence where others are about.
+    it.relay.whom = () => 0.97
     const shop = await it.agent('shop')
     await it.plug()
     await it.says(shop, pay.words)
@@ -518,7 +520,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     await it.pro.light(1)
     await hears(it, () => it.pro.tap())
     const opened = it.pro.opened.at(-1)!, before = it.pro.heard.length, given = it.allGiven(site).length
-    // The model means that it was not for Chief, by marking nothing to be heard.
+    it.relay.whom = () => 0.02
     mind.hears.unshift({ when: /^/, answer: ['<say></say>'] })
     for (const words of ['Did you see the match last night?', 'He missed it again, just like in the spring.', 'Pass me the scissors, will you?', 'I will call you back in ten minutes, mum.']) {
       it.tell(words)
@@ -529,7 +531,8 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     await until('the talk to be over', () => it.pro.talk === null || null, 30_000, 20)
     expect(it.pro.talks.at(-1)!.over).toBe('silence')
     expect(it.pro.talks.at(-1)!.overAt! - opened, 'from when it began to listen').toBeLessThan(24_000)
-    // And a model that takes such words for an answer sends nothing either, whatever Chief then asks.
+    // And where it is taken for Chief's, a model that takes such words for an answer sends nothing either, whatever Chief then asks.
+    it.relay.whom = () => 0.98
     mind.hears.shift()
     for (const bad of [[{ use: 'decide', input: { decision: it.decisions().at(-1)!.id, option: 'Yes', words: 'Yes' } }], [{ use: 'tell', input: { agents: ['site'], message: 'Yes', words: 'Yes' } }]] satisfies Answer[]) {
       mind.hears.unshift({ when: /^/, answer: (look) => look.results.length ? ['-'] : bad, goesOn: true })

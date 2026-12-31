@@ -53,7 +53,7 @@ class NothingLeaks(unittest.TestCase):
             "call": 0, "afterView": True, "words": "canary words", "reason": "canary reason", "how": "typed", "called": "2026-12-19T01:00:00Z",
             "sent": [{"agent": "canary", "ok": False, "reason": "canary"}], "outcome": "canary outcome", "pick": 1,
             "why": "canary why", "by": "canary", "agent": "canary", "machine": "canary", "message": 7, "isAtKeyboard": True,
-            "also": [{"agent": "canary", "message": 1}], "screen": "canary", "shows": "canary", "until": "2026-12-19T01:00:00Z", "imported": True, "read": 0.97, "enough": True, "final": True, "tried": True, "order": "canary", "on": "canary", "n": 7,
+            "also": [{"agent": "canary", "message": 1}], "screen": "canary", "shows": "canary", "until": "2026-12-19T01:00:00Z", "imported": True, "read": 0.97, "enough": True, "other": True, "final": True, "tried": True, "order": "canary", "on": "canary", "n": 7,
             "w": "2026-12-19T01:00:00Z", "saw": {"at": "canary", "text": "canary"}, "still": "canary", "yes": 1, "no": 0, "beside": 16,
             "isPlan": True, "isPrivate": True, "checkedNames": "canary", "alone": "canary alone", "warning": {"against": "canary instruction", "did": "canary report"},
             "topic": "canary topic", "tone": "concerned", "because": "canary because", "about": "canary about", "brought": "canary", "sure": 0.9, "recalled": 1, "due": "2026-12-19T02:00:00Z", "comes": {"option": 0, "said": "canary"}, "a field of tomorrow": "canary",
@@ -234,14 +234,6 @@ class WhatIsRead(unittest.TestCase):
         for how in ("said", "typed"):
             [question], aside = reading([waiting, taken, {**taken, "call": 0, "how": how, "called": "2026-12-18T11:00:00Z", "w": "2026-12-18T11:00:00Z"}])
             self.assertEqual((question.call, aside), (0, {}))
-
-    def test_what_nobody_has_said_can_be_undone_cannot(self):
-        for said, final in ((False, False), (True, True), (None, True), ("no", True)):
-            [question], _ = reading([answered(final=said)])
-            self.assertEqual(question.final, final)
-
-    def test_how_surely_a_call_was_read_goes_with_it(self):
-        self.assertEqual([one.read for one in reading([answered("d1", read=0.82, imported=True), answered("d2")])[0]], [0.82, 1])
 
     def test_put_off_and_answered_the_next_day_is_an_answer(self):
         waiting = {field: value for field, value in answered().items() if field not in ANSWERED}

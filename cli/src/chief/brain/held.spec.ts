@@ -64,13 +64,12 @@ describe('an answer that was read back', () => {
     await say(isVi ? 'Ừ.' : 'Yes.')
     expect(sent()).toEqual([expect.stringMatching(goes)])
   })
-  it.each(ANSWERS)('among others "%s" (%s), "%s": goes at the yes with the name', async (asks, yes, says, back, goes) => {
+  it.each(ANSWERS)('among others "%s" (%s), "%s": goes at their yes to that', async (asks, yes, says, back, goes) => {
     const isVi = /[ăđơư]/.test(asks)
     await people()
     decides(await ask(asks, yes, isVi ? 'Không' : 'No'))
     expect([await say(says), sent()]).toEqual([expect.stringMatching(back), []])
-    await say(isVi ? 'Ừ.' : 'Yes.'); expect(sent()).toEqual([])
-    await say(isVi ? 'Ừ, Docs.' : 'Yes, Docs.')
+    await say(isVi ? 'Ừ.' : 'Yes.')
     expect(sent()).toEqual([expect.stringMatching(goes)])
   })
   it('where only the judge knows that it cannot be taken back', async () => {
@@ -256,9 +255,9 @@ describe('a question that says nothing by itself', () => {
     ['The draft is done. Use the dark cover?', 'Use the dark cover?'],
     ['Bản nháp xong rồi. Dùng bìa xanh nhé?', 'Dùng bìa xanh nhé?'],
   ])('"%s" stays short', async (spoken, said) => { expect(await tapped(spoken)).toBe(said) })
-  it('among others it has the name before it', async () => {
+  it('among others too', async () => {
     await people()
-    expect(await tapped('The import works. I would remove the spare list after it. Okay?')).toBe('Docs asks: I would remove the spare list after it. Okay?')
+    expect(await tapped('The import works. I would remove the spare list after it. Okay?')).toBe('I would remove the spare list after it. Okay?')
   })
 })
 

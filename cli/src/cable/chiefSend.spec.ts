@@ -14,7 +14,7 @@ const TO = { agentId: 'a1', text: 'Open it to everyone.' }, SENT: Became = { ok:
 
 describe('the person\'s words as a prompt', () => {
   const words = (over: Partial<ChiefWordsDeps> = {}) => {
-    const deps = { outside: vi.fn<ChiefWordsDeps['outside']>(() => undefined), ended: vi.fn<ChiefWordsDeps['ended']>(), pane: vi.fn<ChiefWordsDeps['pane']>(() => undefined), elsewhere: vi.fn<ChiefWordsDeps['elsewhere']>(async () => SENT), ...over }
+    const deps = { outside: vi.fn<ChiefWordsDeps['outside']>(() => undefined), ended: vi.fn<ChiefWordsDeps['ended']>(), pane: vi.fn<ChiefWordsDeps['pane']>(() => undefined), elsewhere: vi.fn<ChiefWordsDeps['elsewhere']>(async () => SENT), waits: { isBehind: vi.fn(() => false), held: vi.fn(), fated: vi.fn() }, ...over }
     return { deps: vi.mocked(deps as ChiefWordsDeps), say: () => createChiefWords(deps)({ id: 's1', ...TO }) }
   }
   it.each<[string, Partial<ChiefWordsDeps>, Became]>([
@@ -50,7 +50,9 @@ describe('the person\'s words as a prompt', () => {
     const say = (over: Partial<ChiefWordsDeps>) => { const { deps } = words(over); return { deps, became: createChiefWords(deps)({ id: 's1', ...TO, rests: true }) } }
     const pane = say({ pane: vi.fn(async () => ({ end: 'reached' as const })) })
     expect(await pane.became).toEqual({ ok: true, held: false })
-    expect(pane.deps.pane).toHaveBeenCalledWith('a1', TO.text, true)
+    expect(pane.deps.pane).toHaveBeenCalledWith('a1', TO.text, true, undefined)
+    // They go now or not at all: neither behind others nor kept for later.
+    expect(pane.deps.waits.isBehind).not.toHaveBeenCalled()
     for (const reason of ['not_resting', 'cancelled']) expect(await say({ pane: async () => ({ end: 'refused', reason }) }).became).toEqual({ ok: false, reason: REASONS.busy })
     const app = say({ outside: vi.fn(() => ({ ok: false as const, message: REASONS.busy })) })
     expect(await app.became).toEqual({ ok: false, reason: REASONS.busy })
@@ -58,6 +60,16 @@ describe('the person\'s words as a prompt', () => {
     const cloud = say({})
     expect(await cloud.became).toEqual({ ok: false, reason: REASONS.busy })
     expect(cloud.deps.elsewhere).not.toHaveBeenCalled()
+  })
+  it('that the core holds are kept with what it makes of them, and those behind others are not handed to it', async () => {
+    const send = { id: 's1', ...TO }, pane = vi.fn<ChiefWordsDeps['pane']>(async () => ({ end: 'queued' })), held = words({ pane })
+    await held.say()
+    expect(held.deps.waits.held).toHaveBeenCalledWith(send)
+    pane.mock.calls[0]![3]!('refused', 'draft_open')
+    expect(held.deps.waits.fated).toHaveBeenCalledWith('s1', 'refused', 'draft_open')
+    const behind = words({ pane: vi.fn(async () => ({ end: 'reached' as const })), waits: { isBehind: () => true, held: vi.fn(), fated: vi.fn() } })
+    expect(await behind.say()).toEqual({ ok: true, held: true, follow: 'held' })
+    expect(behind.deps.pane).not.toHaveBeenCalled()
   })
   it('go one way alone, and an app tells what came of those it held under the send\'s id', async () => {
     const pane = words({ pane: vi.fn(async () => ({ end: 'reached' as const })) })

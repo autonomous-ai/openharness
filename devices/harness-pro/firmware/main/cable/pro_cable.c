@@ -1278,7 +1278,7 @@ static void handle_chief_list(const cJSON *p)
     const cJSON *items = cJSON_GetObjectItemCaseSensitive(p, "items"), *row;
     int n = 0;
     cJSON_ArrayForEach(row, items) {
-        const char *id = str_of(row, "id"), *topic = str_of(row, "topic"), *agent = str_of(row, "agent"), *pick = str_of(row, "pick"), *engine = str_of(row, "engine");
+        const char *id = str_of(row, "id"), *topic = str_of(row, "topic"), *agent = str_of(row, "agent"), *pick = str_of(row, "pick"), *engine = str_of(row, "engine"), *icon = str_of(row, "icon");
         if (n == PAGE || !id || !id[0] || strlen(id) >= DEC_ID_MAX || !topic || !topic[0]) { s_bad++; return; }
         decision_t *d = &rows[n++];
         memset(d, 0, sizeof *d);
@@ -1288,6 +1288,8 @@ static void handle_chief_list(const cJSON *p)
         copy_cut(d->pick, sizeof d->pick, pick ? pick : "");
         copy_cut(d->engine, sizeof d->engine, engine ? engine : "");
         d->urgent = flag(row, "urgent");
+        static const char *const ICON[] = {[DEC_ICON_IDEA] = "idea", [DEC_ICON_SHIP] = "ship", [DEC_ICON_CARE] = "care"};
+        for (int i = DEC_ICON_IDEA; icon && i <= DEC_ICON_CARE; i++) if (!strcmp(icon, ICON[i])) d->icon = (dec_icon_t)i;
         double since;
         d->since = whole_number(row, "since", 0, UINT32_MAX, &since) ? (uint32_t)since : 0;
     }

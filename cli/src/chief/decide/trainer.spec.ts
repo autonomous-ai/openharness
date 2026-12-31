@@ -81,8 +81,9 @@ describe('what it is sent', () => {
   it('is all that was written of these calls, and nothing that it does not learn from', async () => {
     const asked = { ...call(1), call: undefined, words: undefined, how: undefined, called: undefined, about: 'secret', on: 'aaaaaaaa', n: 4, w: at(1) }
     const file = [asked, { ...call(1), sent: [{ agent: 'secret', ok: true }] }, call(2, { question: 'Delete the old one?' }), { ...call(3), call: undefined, how: undefined }].map((line) => JSON.stringify({ on: 'aaaaaaaa', n: 1, w: at(1), ...line })).join('\n')
-    const lines = await linesOf(`${file}\n{"half`, [call(1), call(2)]) as Array<Partial<Decision> & { final: boolean }>
-    expect(lines.map(({ id, call: its, final }) => [id, its, final])).toEqual([['p2-1', undefined, false], ['p2-1', 1, false], ['p2-2', 0, true]])
+    const lines = await linesOf(`${file}\n{"half`, [call(1), call(2)]) as Array<Partial<Decision>>
+    expect(lines.map(({ id, call: its }) => [id, its])).toEqual([['p2-1', undefined], ['p2-1', 1], ['p2-2', 0]])
+    expect(lines[0]).not.toHaveProperty('final')
     expect(JSON.stringify(lines)).not.toMatch(/secret/)
     expect(lines[1]).toMatchObject({ t: at(1), called: at(1), words: 'blue', read: 0.97, imported: true })
   })

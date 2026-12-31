@@ -79,7 +79,7 @@ describe.each([['at home', false], ['where people are about', true]])('%s', (_, 
     const back = await say(words)
     expect(got(), back).toEqual([])
     expect([whom.every((name) => back.includes(name)), but(n, ...whom).some((name) => back.includes(name))], back).toEqual([true, false])
-    await say(!isAmong ? 'Yes.' : whom.length > 2 ? 'Yes, all of them.' : `Yes, ${whom.join(' and ')}.`)
+    await say('Yes.')
     expect(got()).toEqual(whom)
   })
   it.each(ROWS)('"%s", to a question that %i of them ask, is the answer for %j alone', async (words, n, whom) => {
@@ -92,7 +92,7 @@ describe.each([['at home', false], ['where people are about', true]])('%s', (_, 
     expect(got()).toEqual([])
     const back = await say('Yes, only for Garden.')
     expect([got(), back.includes('Garden'), back.includes('Kitchen')], back).toEqual([[], true, false])
-    await say(isAmong ? 'Yes, Garden.' : 'Yes.')
+    await say('Yes.')
     expect(got()).toEqual(['Garden'])
     expect(decisions.open().flatMap((d) => [d.agent, ...d.also?.map(({ agent }) => agent) ?? []]).length).toBe(n - 1)
   })
@@ -109,9 +109,9 @@ describe.each([['at home', false], ['where people are about', true]])('%s', (_, 
   })
   it.each(['No, not Garden.', 'No, only for Garden.', 'Không, chỉ Garden thôi.', 'No.', 'Không.'])('"%s" sends nothing', async (words) => { for (const kind of ['many', 'gone', 'asked'] as const) { await opened(4, kind); await say(words); if (kind !== 'asked') expect(got(), kind).toEqual([]); else expect(devices.sends.every(({ text }) => !text.startsWith('Yes'))).toBe(true) } })
 })
-it.each([[2, []], [4, NAMES.slice(0, 4)]])('where people are about "Yes, Garden." tells only whose yes it is, for %i of them', async (n, whom) => {
+it.each([2, 4])('where people are about "Yes, Garden.", to an order for %i of them, is for Garden alone', async (n) => {
   await again(n); await people(); await KINDS.many(); await say('Yes, Garden.')
-  expect(got()).toEqual(whom)
+  expect(got()).toEqual(['Garden'])
 })
 const DELETE = ['The old drafts are in the way. Delete them?', ['Yes, delete them', 'No, keep them']] as const
 describe('where people are about, and it cannot be taken back, "Yes, Garden." goes to Garden alone, at once, and the others wait', () => {
@@ -139,6 +139,13 @@ describe('where people are about, and it cannot be taken back, "Yes, Garden." go
   it('a bare yes, or a no, sends the others nothing', async () => {
     for (const words of ['Yes.', 'No.', 'No, all of them.']) { await again(4); await people(); await KINDS.gone(); await say('Yes, Garden.'); await say(words); expect(got(), words).toEqual(['Garden']) }
   })
+  it('a bare yes to who still waits is read back for these, and goes with the next', async () => {
+    await again(4); await people(); await KINDS.gone(); await say('Yes, Garden.')
+    const back = await say('Yes.')
+    expect([got(), back.endsWith('?'), back.includes('Garden'), back.includes('Shop')], back).toEqual([['Garden'], true, false, true])
+    await say('Yes.')
+    expect(devices.sends.map(({ agentId }) => reader.agent(agentId)!.name).sort()).toEqual(['Attic', 'Garden', 'Kitchen', 'Shop'])
+  })
   it('one that did not get it is not said to do it', async () => {
     await again(4); await people(); await KINDS.gone(); devices.taking = async () => ({ ok: false }) as never
     expect(await say('Yes, Garden.')).not.toContain('does it')
@@ -150,7 +157,7 @@ describe('where people are about, and it cannot be taken back, "Yes, Garden." go
     await say('Yes.'); expect(got()).toEqual(['Garden'])
   })
 })
-it('people are about in these: a bare yes needs the name', async () => { await again(4); await people(); await KINDS.many(); expect(await say('Yes.')).toContain('To confirm, say'); expect(got()).toEqual([]) })
+it('with people about a bare yes is for all of them', async () => { await again(4); await people(); await KINDS.many(); await say('Yes.'); expect(got()).toEqual(but(4)) })
 it('one that nobody asked about is not told', async () => { await again(4); await KINDS.gone(); await say('Yes, only for Tower.'); expect(got()).toEqual([]) })
 /** A word of theirs that is an agent's name too, and no word of whom it is for. */
 it.each(['Yes, only the garden page.', 'Yes, but not the garden page.', 'Ừ, chỉ trang Garden cũ thôi.'].flatMap((words) => [1, 2, 4].map((n): [string, number] => [words, n])))('"%s" narrows what is done, and does not go as a plain yes, for %i of them', async (words, n) => {

@@ -1,12 +1,11 @@
 """One person's night: learn from their decisions, and say what Chief's pick is to be made with: recalled, by their past calls
-beside the question, or trained, where that is better on the newest calls, which neither has seen. What is used is then
+beside the question, or trained, where that had more of the newest calls right, which neither has seen. What is used is then
 trained the same way on all of them, as what it learned is worth most right after: of one person's calls that had been read
 surely, it had 90% in the first week and 83% after two (2026-12-30).
 
     nightly.py people/kim --zone Asia/Tokyo < decisions.jsonl      as serve.py does it, once they are sent
 
-The folder is that person's alone. It keeps `adapter`, the newest that is used, in it `judged`, the one that was judged, where Chief
-may decide by it, and `runs.jsonl`, a line for each run. The
+The folder is that person's alone. It keeps `adapter`, the newest that is used, and `runs.jsonl`, a line for each run. The
 decisions come in by standard input: the run works on its own copy, which is gone when it ends, however it ends. It prints
 one line, with none of their words.
 """
@@ -27,7 +26,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from dataset import is_option, is_own_way, read, split
-from score import CHIEF, ENOUGH, RECALLED, beside, judges_the_bar
+from score import ENOUGH, RECALLED, beside
 
 HERE = Path(__file__).parent
 # So long a night has, and a minute more for every so many calls: it learns from them twice, and asks. 2,439 took a card of 24 GB 28 minutes (2026-12-30).
@@ -37,8 +36,6 @@ MINUTES, CALLS_A_MINUTE, MOST_MINUTES = 120, 40, 480
 # more of 400 right than recalling 19 times in 20, and of 200 nine times in ten. A thousand judge it well enough: the older ones teach it.
 HELD, MOST_HELD = 0.4, 1000
 FREE_GB = 5
-# What the one that was judged is called, in the folder of the one that is used.
-JUDGED = "judged"
 
 
 class Stopped(Exception):
@@ -141,7 +138,7 @@ def learn(folder, zone, base, run, knew, begins):
     begins(len(questions))
     # Every call is learned from, and only those judge that they made without having heard Chief's pick. They mostly go along with it, and it was then right by its
     # own word: of made-up people who do so 19 times in 20, one that was right 6 times in 10 kept its place against recalling with 7 (2026-12-31).
-    # And only those with an option judge which way is used: no pick can be right where they went a way of their own. These are held out with the others, for the bar.
+    # And only those with an option judge which way is used: no pick can be right where they went a way of their own. These are held out with the others.
     unheard = [question for question in questions if judges(question)]
     newest = min(int(HELD * len(unheard)), MOST_HELD)
     train, held = split(questions, sum(question.at >= unheard[-newest].at for question in questions)) if newest else (questions, [])
@@ -149,7 +146,7 @@ def learn(folder, zone, base, run, knew, begins):
     did = {"answered": len(questions), "newest": questions[-1].at.isoformat() if questions else None, "learned": len(train), "held": len(judged), "used": used_in(folder), **({} if knew is None else {"knew": knew})}
     if len(judged) < 2 * ENOUGH:
         return {"did": f"not enough yet, {len(judged)} of {2 * ENOUGH} calls held out", **did}
-    # All that it learns from, and what the bar is found with: the same call may have been read anew.
+    # All that it learns from: the same call may have been read anew.
     did["of"] = hashlib.sha256(repr([base, questions]).encode()).hexdigest()[:16]
     if before.get("of") == did["of"]:
         return {"did": "nothing new", **did}
@@ -167,21 +164,15 @@ def learn(folder, zone, base, run, knew, begins):
     saw = [mark for question, mark in zip(held, each["trained"], strict=True) if question.seen and not is_own_way(question)]
     # What a model of their own is for: whoever goes by what the agent proposes has none of these.
     against = [mark for question, mark in zip(judged, marks["trained"], strict=True) if is_option(question.asked["proposed"], question.asked["options"]) and question.asked["proposed"] != question.call]
-    # Of those that judged the bar, how many were in a way of their own.
-    own = sum(judges_the_bar(question) and is_own_way(question) for question in held)
-    # Better than recalling, and than what the agent proposes, the first and the most common option, which need no model at all.
-    is_used = right["trained"] > max(count for name, count in right.items() if name not in ("trained", CHIEF))
+    # Only these two can be used, so nothing else is asked. What the agent proposes, the first and the most common option say in `right` what a model is worth: where one
+    # was as good as the agent's word, 78 of 87, it was left for recalling, which had 66 (2026-12-31).
+    is_used = right["trained"] > right[RECALLED]
     if is_used:
         # The one that was judged has not seen the newest calls, which say most of what they are like now.
         run("train.py", decisions, "--zone", zone, *options, "--out", whole, "--all", work=work)
-        if told["alone"][str(new)]:
-            # The bar holds for the model that it was found with: how sure one is of the same question differs from one training to the next. On 507 calls of one
-            # person another model took from 0 to 75 in 100 by it, 83 in 100 of them right, and its own 21, 88 right (2026-12-31). So that one says whether Chief
-            # may decide alone, and lies in the other's folder: one step puts both in place.
-            new.rename(whole / JUDGED)
         use(whole, folder)
     compared = f"{RECALLED} {right[RECALLED]}, trained {right['trained']} of the same {len(judged)} calls ({beside(marks['trained'], marks[RECALLED])})"
-    return {**did, "did": compared, "right": right, "seen": {"of": len(saw), "right": saw.count("1")}, "against": {"of": len(against), "right": against.count("1")}, "own": own, "alone": told["alone"][str(new)] if is_used else None, "used": "trained" if is_used else RECALLED}
+    return {**did, "did": compared, "right": right, "seen": {"of": len(saw), "right": saw.count("1")}, "against": {"of": len(against), "right": against.count("1")}, "used": "trained" if is_used else RECALLED}
 
 
 def night(folder, zone, base=None, decisions=sys.stdin.buffer, minutes=None, run=script, knew=None):

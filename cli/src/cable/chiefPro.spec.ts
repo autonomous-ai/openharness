@@ -476,6 +476,14 @@ describe('what Chief shows', () => {
     for (const text of Object.values(items[0]!)) expect(Buffer.byteLength(String(text))).toBeLessThanOrEqual(48)
   })
 
+  it('the icon of a row goes with it, covered or not', async () => {
+    const { desk, plug } = deskOf()
+    const pro = plug()
+    desk.list([{ id: 'd1', topic: 'Old photos', agent: 'desk plants', icon: 'care' }, { id: 'd2', topic: 'Shop page', agent: 'desk plants', icon: 'ship', cover: 'Private' }, { id: 'd3', topic: 'Phone prices', agent: 'desk plants' }])
+    await settled()
+    expect((pro.sentOf('chief.list')[0]!.items as ChiefRow[]).map((row) => row.icon)).toEqual(['care', 'ship', undefined])
+  })
+
   it('what Chief would take is on its row, and the mode on each frame, with nothing open too', async () => {
     const { desk, plug } = deskOf()
     const pro = plug(), open = rows(13).map((row, i) => (i ? row : { ...row, pick: 'Giữ cái cũ' }))

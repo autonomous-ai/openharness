@@ -725,6 +725,43 @@ describe.skipIf(!REAL_CLAUDE)('LIVE as voice notes', () => {
 })
 
 describe.skipIf(!REAL_CLAUDE)('LIVE as voice notes, over a restart, on two computers, and with a Pro from before them', () => {
+  // The core gives words up that a draft holds for three minutes: they heard of it a quarter of an hour later (2026-12-31).
+  it('notes behind a draft that stands in its box for longer than the core waits: each gets there once it is gone, once, in their order, and nobody asks for them again', async () => {
+    const live = await Live.start({ clock: true }), { world, pro } = live
+    onTestFailed(() => { console.log(`${world.why(30)}\n${world.daemon.log().split('\n').filter((line) => /\[chief\]|\[inject\]/.test(line)).slice(-40).join('\n')}`) })
+    try {
+      const mill = await world.agent('mill'), DRAFT = 'half a thought'
+      await world.plug()
+      await live.knows()
+      pro.swipe('live')
+      await live.asks(mill, 'Is the map there?')
+      const { agents } = await world.desk.window.request<{ agents: Array<{ id: string; tmuxPane?: string }> }>('agents_list', {}, 30_000), pane = agents.find(({ id }) => id === mill)!.tmuxPane!
+      const types = async (...keys: string[]): Promise<void> => { await world.daemon.tmux.run('send-keys', '-t', pane, ...keys) }
+      const waits = (what: string): number => world.daemon.log().split(`[chief] waits · ${what}`).length - 1
+      await types('-l', DRAFT)
+      await until('its box to be drawn', async () => (await world.daemon.capture(pane)).includes(DRAFT) || null, 15_000, 100)
+      const had = live.given(mill).length, heard = pro.heard.length, notes = ['Move the crane to the left.', 'And paint the boat blue.']
+      for (const words of notes) {
+        await live.records(mill)
+        await live.speaks(words)
+        await live.presses(mill)
+        await sleep(6_000)
+      }
+      // In steps: a clock that jumps by minutes is a computer that slept.
+      await until('the core to give them up', async () => { world.later(10_000); await sleep(1_000); return waits('draft_open') > 0 || null }, 60_000, 10)
+      for (let i = 0; i < 12; i++) { world.later(10_000); await sleep(1_000) }
+      expect([live.given(mill).length, world.daemon.log().includes('held · lost')]).toEqual([had, false])
+      await types(...Array<string>(DRAFT.length).fill('BSpace'))
+      await until('it to have both', () => live.given(mill).length >= had + 2 || null, 60_000, 50)
+      await sleep(6_000)
+      expect(live.given(mill).slice(had)).toEqual(notes)
+      await live.green(mill)
+      // They pressed on neither meanwhile, and hear what came of it, not that it waits.
+      expect((await live.hears(mill)).text).toMatch(/boat blue/)
+      expect(pro.heard.slice(heard)).toHaveLength(1)
+    } finally { await world.close() }
+  }, 240_000)
+
   it('each agent has a voice of its own that is not Chief\'s, and keeps it', async () => {
     const live = await Live.start(), { world, pro } = live
     try {

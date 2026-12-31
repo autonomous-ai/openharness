@@ -42,7 +42,7 @@ const LINES = 50
 /** What an agent's computer shows of it: `gone` when it has no such agent, `stopped` when it does not run. */
 export interface Seen {
   state: 'working' | 'waits' | 'draft' | 'rests' | 'stopped' | 'gone'
-  /** Words are on their way to it, or typed there and not taken yet: its screen may still read at rest. */
+  /** Words are on their way to it, wait there until they can be typed (chiefWaits.ts), or were typed and not taken yet: its screen may still read at rest. */
   coming?: true
   /** Every prompt in its conversation since the words were sent, by this computer's clock; `at` is missing where its engine
    *  writes no times. None where its computer cannot say. */
@@ -300,7 +300,7 @@ export class ChiefHeld {
   }
 
   /** What [seen] says came of them: undefined while they may still come. */
-  private endBy(one: Held, { state, asked, isPart }: Seen): End | undefined {
+  private endBy(one: Held, { state, coming, asked, isPart }: Seen): End | undefined {
     const now = Date.now(), mine = asked?.filter(({ ask }) => holds(one, ask))
     if (mine?.some(({ at }) => at !== undefined)) return { ok: true }
     // One that was typed, and that nobody can look for, is called lost by nobody: it had gone a second time.
@@ -309,6 +309,8 @@ export class ChiefHeld {
     // With no time to it, it may be from before; and a conversation that cannot be read says nothing of what is in it.
     const isSure = mine?.length === 0 && !isPart
     if (state === 'stopped') return lost(isSure ? LOST.stopped : LOST.unknown)
+    // Its computer has words for it that it types as soon as it can, and these may be among them.
+    if (coming) { delete one.rests; return undefined }
     // Harness here holds nothing from before it started: what it had typed is in the agent's box at most, where nobody sends it.
     const isDropped = one.isOlder && one.machine === this.deps.here()
     if (state === 'rests' || (isDropped && state === 'draft')) one.rests ??= now

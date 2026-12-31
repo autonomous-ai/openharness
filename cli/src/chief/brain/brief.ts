@@ -140,8 +140,6 @@ export interface Stands {
     /** The last of that agent's messages that had an answer, as it was asked: one that got another word since has gone on. */ answered?: number }
   /** It told what an agent asked, and that is before them: a yes is the answer to that agent, read back first (ownOffer.ts). */
   quote?: Quote
-  /** It asked for that word with the agent's name (byName.ts). */
-  byName?: 'yes' | 'no'
   /** It asked the decision's options back. */
   isBack?: boolean
   /** The same question a second time, as they had answered it in words that only the second reader knew (talk/standing.ts). */

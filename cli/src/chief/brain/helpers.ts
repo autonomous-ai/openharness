@@ -23,6 +23,7 @@ export const HELPERS: readonly Helper[] = [
   { name: 'think-say', given: 'a decision, to say it aloud', where: 'ours' },
   { name: 'think-about', given: 'a decision and its messages, what it is about', where: 'ours' },
   { name: 'think-comes', given: 'a decision that cannot be taken back and its agent\'s message, what comes of it', where: 'ours' },
+  { name: 'topic', given: 'the topic of a decision and its question, masked, to say that topic in the language they talk to Chief in', where: 'ours' },
   { name: 'think-unlike', given: 'two decisions, whether they are one', where: 'ours' },
   { name: 'think-passing', given: 'a few messages, whether a question passed by itself', where: 'ours' },
   { name: 'think-borne', given: 'a question and what was just said, whether that bears on it (one word)', where: 'ours' },

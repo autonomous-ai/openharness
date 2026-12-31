@@ -26,6 +26,8 @@ const decides = (look: Parameters<typeof asked>[0]): Answer => [{ use: 'decide',
 /** Somebody at a desk, with three agents and a Pro. */
 /** What waits is gathered for twenty seconds, and then he waits for a pause of theirs, for two minutes in all at most. */
 const BEGINS_MS = 140_000
+/** One question that comes back: its topic was heard the first time. */
+const COMES_BACK = /still waiting for an answer\. Want to hear the question\?$/
 class Desk {
   private readonly from = Date.now()
   private readonly log: string[] = []
@@ -232,7 +234,7 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('Chief reaches out, on a P
     desk.note('nothing in all that time')
     await desk.worksOn(6, 'and six more')
     const { text } = await desk.reaches(BEGINS_MS, n)
-    expect(text).toMatch(/phone prices/i)
+    expect(text, 'the second time: who waits').toMatch(COMES_BACK)
     await desk.settles(text, PHONE, 'Yes, put them up.')
   })
 
@@ -249,7 +251,7 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('Chief reaches out, on a P
       await desk.isStill(20)
       desk.later(late - early, `${late} minutes after it`)
       const { text } = await desk.reaches(BEGINS_MS)
-      expect(text).toMatch(/phone prices/i)
+      expect(text, 'the second time: who waits').toMatch(COMES_BACK)
       await desk.settles(text, PHONE, 'Yes, put them up.')
     })
   }

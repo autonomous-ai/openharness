@@ -102,7 +102,7 @@ export function openEarly(talk: Talking): Early {
     // Beside the question whose words they are only a question is asked: what else they want has been thought about since their pause.
     if ((!turn.isGuess && (turn.isSure || turn.acting || turn.maybe || !wantsAnswer(turn.heard, turn.asked !== undefined))) || !asksModel(turn.heard, turn.asked, turn, onlyTells)) return undefined
     // First, as the other has to look for what was written of what they ask.
-    if (!turn.isSure) void talk.oddsOf(turn)
+    void talk.oddsOf(turn)
     const stop = new AbortController(), said = asSaid(turn), was = askedOf(turn), at = talk.onTable()?.id
     let tell!: (isTheirs: boolean) => void, isKnown = false
     const its: Unheard = { isTheirs: new Promise((done) => { tell = done }), signal: stop.signal, comes }
@@ -138,10 +138,9 @@ export function openEarly(talk: Talking): Early {
   }
   const guessAt: Early['guessAt'] = (id, heard, { whole, loud, isLate } = {}) => {
     const asked = talk.onTable(), looks = talk.looksLike(heard, asked, isQuestion(heard) ? undefined : talk.unfinished()), isPlain = isPlainAnswer(heard, asked)
-    const isRooms = looks.forRoom !== undefined && !looks.isDoubt && talk.talking?.isFresh !== true
-    if (isLate && isRooms) void talk.devices.room(id)
+    if (isLate && looks.isChiefs) void talk.devices.room(id)
     // Code has the answer, or nobody will need one.
-    if (!heard || talk.current || talk.isOut() || isPlain || isRooms || isHum(heard) || isNoise(heard)) return void talk.devices.ready(id, isPlain || undefined)
+    if (!heard || talk.current || talk.isOut() || looks.isChiefs || isHum(heard) || isNoise(heard)) return void talk.devices.ready(id, isPlain || undefined)
     const { tongue } = talk, turn = talk.turnOf(id, heard, { whole, loud, isGuess: true })
     talk.guess = { turn, tongue }
     let hasCome = false
@@ -150,10 +149,9 @@ export function openEarly(talk: Talking): Early {
       hasCome = true
       void talk.devices.ready(id)
     }
-    if (!turn.isSure) {
-      const odds = talk.oddsOf(turn)
-      if (isLate) void odds.then((is) => { if (is !== undefined && talk.guess?.turn === turn && talk.weighs(turn, is) < 0) void talk.devices.room(id) }, () => {})
-    }
+    const odds = talk.oddsOf(turn)
+    if (isLate) void odds.then((is) => { if (is !== undefined && talk.guess?.turn === turn && talk.weighs(turn, is) < 0) void talk.devices.room(id) }, () => {})
+    if (isPlain) return void talk.devices.ready(id, true)
     // Code waits for that before it does anything (byCode.ts). Asked only once they were through, it came too late for every other one (2026-12-31).
     if (couldDo(heard, talk.reader.agents()) || saysAllDo(talk.reader.agents(), heard)) void hasOrder(turn)
     void forPerson(turn)

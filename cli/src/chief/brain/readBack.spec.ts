@@ -191,12 +191,12 @@ describe('what is not for aloud, where it is quiet and others are about', () => 
     expect(await say(words)).toContain('900 dollars to Anna')
     expect(devices.sends).toEqual([])
   })
-  it('and once they wanted it read out, it goes as anything does: read back, and then their yes with the name', async () => {
+  it('and once they wanted it read out, it goes as anything does: read back, and then their yes', async () => {
     await ask('Pay the 900 dollars to Anna?', { isPrivate: true })
-    expect(await say('Read it to me, Docs.')).toBe('Docs asks: Pay the 900 dollars to Anna?')
+    expect(await say('Read it to me, Docs.')).toBe('Pay the 900 dollars to Anna?')
     expect(await say('Yes.')).toMatch(/900 dollars to Anna/)
     expect(devices.sends).toEqual([])
-    await named('Yes, Docs.')
+    await named('Yes.')
     expect(devices.sends).toHaveLength(1)
   })
 })

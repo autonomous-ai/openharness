@@ -40,6 +40,19 @@ export function wrongTongue(answer: string, tongue: Tongue): boolean {
   return tongue === 'en' ? words.length >= 2 && theirs / words.length > 0.4 : words.length >= 4 && theirs === 0
 }
 
+/** English words that are written with a mark, and make no topic Vietnamese. */
+const LOANS = /^(?:caf[ée]s?|r[ée]sum[ée]s?|fianc[ée]e?s?|d[ée]cor|entr[ée]es?|clich[ée]s?|saut[ée]|pur[ée]e|expos[ée]|cr[èe]me|br[ûu]l[ée]e|souffl[ée]|à)$/iu
+/** Whether a topic of a few words is in the other language than [tongue]. One word tells it, but no name in it: "Lease for Hương". [question]: what it is the topic of, which tells it where
+ *  no word of the topic does ("Xem trang web"). */
+export function isOtherTopic(topic: string, question: string | undefined, tongue: Tongue): boolean {
+  const all = wordsOf(topic), isMarked = all.some((word) => VIETNAMESE.test(word.normalize('NFC')))
+  if (tongue === 'vi') return !isMarked && all.length > 1 && question !== undefined && wordsOf(question).length > 3 && tongueOf(question, 'vi') === 'en'
+  return all.some(saysVietnamese) || (!isMarked && all.length > 1 && !/['’]s /u.test(topic) && question !== undefined && wordsOf(question).some(saysVietnamese))
+}
+const wordsOf = (text: string): string[] => text.split(/\s+/u).filter((word) => /\p{L}/u.test(word))
+/** A name says nothing of it: one that begins large, but for the first word of all. */
+const saysVietnamese = (word: string, at: number): boolean => VIETNAMESE.test(word.normalize('NFC')) && !LOANS.test(plain(word)) && !/['’]s$/u.test(word) && (at === 0 || !/^[^\p{L}]*\p{Lu}/u.test(word))
+
 const SOUNDS = set('uh um uhm umm hmm hm hmmm mm mmm ah oh er erm eh huh ờ à ơ ừm hừm ờm')
 const FILLER = set('chief hey hi ok okay oke um uh uhm er hmm hm ah oh so well please thanks yeah then now just nhé nha ạ ơi đi à ừm ờ dạ này thì')
 /** The words of [text] that say something, in order. */

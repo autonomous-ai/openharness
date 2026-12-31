@@ -100,7 +100,7 @@ describe.skipIf(!REAL_CLAUDE)('An idea of Chief\'s own', () => {
     const notes = await world.agent('notes')
     await world.goesOn(timer, 'The green label is ready. Should I print it?')
     await until('both to wait', () => world.pro.rows.length === 2 || null, 60_000, 50)
-    expect(world.pro.rows.map(({ topic }) => topic)).toEqual(['Green label', 'Tea'])
+    expect(world.pro.rows.map(({ topic, icon }) => [topic, icon])).toEqual([['Green label', undefined], ['Tea', 'idea']])
     // While they are with timer they see its question there: they go on to another, which is at work until long after.
     await world.works(notes)
     expect(await begins()).toMatch(/green label/i)

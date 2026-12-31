@@ -307,18 +307,13 @@ export function openSays(talk: Talking): Says {
     const [, feeling = '', its = text] = /^(\[\w+\] )?([^]*)$/u.exec(text) ?? [], who = talk.nameOf(d.agent)
     return `${feeling}${tongueOf(d.spoken) === 'vi' ? `${who} hỏi:` : `${who} asks:`} ${its}`
   }
-  /** A decision in its own words, for the voice with its feeling, and that its agent does not stand still where it does not. */
-  /** Where others are about it says whose it is: whoever knows that says "Yes, Shop." at once (byName.ts). */
-  const words = (d: Decision, isTapped = false): string => {
-    const text = plainWords(d, isTapped), who = talk.nameOf(d.agent)
-    return !talk.isAmong() || isIdea(d) || d.also?.length || hasAll(text, who) ? text : withName(d, text)
-  }
   /** [text] of [d], with whose it is first where they speak of another agent, or of none: a yes was to a question whose agent they had not heard. */
   const ofAgent = (d: Decision, text: string, before: string | undefined, heard: string): string => {
     const who = talk.nameOf(d.agent)
     return isIdea(d) || d.also?.length || before === d.agent || hasAll(text, who) || hasAll(heard, who) ? text : withName(d, text)
   }
-  const plainWords = (d: Decision, isTapped: boolean): string => {
+  /** A decision in its own words, for the voice with its feeling, and that its agent does not stand still where it does not. */
+  const words = (d: Decision, isTapped = false): string => {
     const late = talk.late.say(d)
     if (late) return late
     // A yes to one that two ask goes to both, so both are named, whatever they tapped.
@@ -410,7 +405,7 @@ export function openSays(talk: Talking): Says {
   const finish = async (turn: Answering, said_: string, { heardBySession = false, isModels = false, mark, view, goesOn, told: gone = [], isTold = false, ends, busy, quiet, knows, ...stands }: { /** Whom it offers to ask had been asked for that very thing. */ knows?: true; heardBySession?: boolean; isModels?: boolean; mark?: Marked; view?: boolean; goesOn?: true; told?: string[]; isTold?: boolean; ends?: true; /** They want no talk of Chief's own before this. */ busy?: number; quiet?: number } & Stands = {}): Promise<void> => {
     if (turn.spoken || turn.signal.aborted) return
     // "Then put it up in the kitchen.", to a colleague, right after a question of Chief's: "What should I tell Shop?" (2026-12-31)
-    if (turn.vague && !turn.sent.length && ![stands.byName, stands.leaves, stands.later, stands.again].some((one) => one !== undefined) && (!isQuestion(turn.heard) || (isModels && withoutQuestions(said_) === said_))
+    if (turn.vague && !turn.sent.length && ![stands.leaves, stands.later, stands.again].some((one) => one !== undefined) && (!isQuestion(turn.heard) || (isModels && withoutQuestions(said_) === said_))
       && (said_.includes('?') || [notSentSaid(turn.whole ?? turn.heard, talk.tongue), SAID.cannot[talk.tongue]].includes(said_))) {
       const odds = await talk.oddsOf(turn)
       if (turn.spoken || turn.signal.aborted) return

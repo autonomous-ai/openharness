@@ -1,6 +1,6 @@
 /**
  * What nobody can take back once it is done, so that Chief never decides it itself, however sure their model is (auto.ts): by its kind, by the plain words for it, and
- * of all that is left by one word of the model. The bar for the others is found on calls that are none of these by kind and words (trainer.ts). A long list of words did worse than that one word, both ways: of 60 new questions that cannot be taken back, or that
+ * of all that is left by one word of the model. A long list of words did worse than that one word, both ways: of 60 new questions that cannot be taken back, or that
  * nobody but the person can answer, it let 18 through and the model none, and of their past calls that the model has for small it held back two of three (2026-12-30).
  */
 import { quoted } from '../brain/describe.js'
