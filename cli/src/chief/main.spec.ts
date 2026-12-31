@@ -70,18 +70,30 @@ describe('Chief, joined', () => {
     await run
   })
 
-  it('says once that its model answers, asked until it does, and says a refusal', async () => {
-    const said: boolean[] = [], answers = ['none', 'refused', 'none', 'took', 'refused'] as const
-    let asked = 0
-    const run = runChief(parts({ devices: { ...parts().devices, model: (out) => { said.push(out) } }, takesKey: async () => answers[asked++]! }), over.signal, () => {})
-    await settle()
-    expect([asked, said]).toEqual([1, []])
-    await vi.advanceTimersByTimeAsync(5_000)
-    expect(said).toEqual([true])
-    await vi.advanceTimersByTimeAsync(LOOK_MS * 3)
-    expect([asked, said]).toEqual([4, [true, false]])
+  /** When it asks whether its model answers, in seconds from its start, and what it says of it. */
+  async function asks(answers: Array<'took' | 'refused' | 'none'>, forMs: number) {
+    const said: boolean[] = [], at: number[] = [], began = Date.now()
+    const run = runChief(parts({
+      devices: { ...parts().devices, model: (out) => { said.push(out) } },
+      takesKey: async () => { at.push((Date.now() - began) / 1_000); return answers[at.length - 1] ?? 'none' },
+    }), over.signal, () => {})
+    await vi.advanceTimersByTimeAsync(forMs)
     over.abort()
+    await vi.advanceTimersByTimeAsync(LOOK_MS)
     await run
+    return { said, at }
+  }
+
+  it('says once that its model answers, and asks no more', async () => {
+    expect(await asks(['took', 'refused'], 3_600_000)).toEqual({ said: [false], at: [0] })
+  })
+
+  it('asks one that is away ever more rarely, to once in ten minutes, and says nothing of it', async () => {
+    expect(await asks([], 2_400_000)).toEqual({ said: [], at: [0, 5, 15, 35, 65, 125, 245, 545, 1_145, 1_745, 2_345] })
+  })
+
+  it('asks one that refused once in ten minutes, and says that and its answer', async () => {
+    expect(await asks(['none', 'refused', 'none', 'refused', 'took'], 7_200_000)).toEqual({ said: [true, true, false], at: [0, 5, 605, 1_205, 1_805] })
   })
 
   it('says of no model at all whether that was a no, or only a server that is away', async () => {
