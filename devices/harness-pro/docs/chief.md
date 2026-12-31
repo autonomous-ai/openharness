@@ -376,7 +376,7 @@ terminal to see.
 
 **DECISIONS | LIGHT | LIVE**, side by side, one swipe apart. The Pro starts on the light, in the middle.
 
-- LIGHT is Chief, without a word, and only a talk changes it. At rest it is thin and a dim blue, silver while quiet. Bright blue
+- LIGHT is Chief, without a word, and only a talk changes it. At rest it is thin and a dim blue, also while quiet. A press on it is a press, however long. Bright blue
   it moves with the voice of whoever talks, Chief or the person, whose microphone is open as Chief ends: one light for both (the
   owner, 2026-12-29; from firmware 0.1.6425, before it was wide and green for the person). With nobody speaking it sinks over the last
   nine of their twenty seconds to a step above its rest, and takes that one as the microphone shuts: an open one never looks like one
@@ -425,8 +425,7 @@ terminal to see.
   goes until its time. Its title is always at the top. When nothing waits it says so: "Well done", "No outstanding decisions".
   Behind the agent stands what they would choose, and at the top right what Chief does with that ([decision-model.md](decision-model.md)).
 - LIVE is the agents, and a desk phone to them: each tile is a line, a press picks it up, they talk with that agent turn by turn, in its own voice, and
-  green is news ([live-talk.md](live-talk.md)). It never talks with Chief, nor leaves LIVE. A hold of half a second opens a closer look at a tile, under the finger; there
-  a tap picks up its line as on the tile, a swipe to the left is back at LIVE and one to the right at the light. The names over the tiles run on to the edge of
+  green is news ([live-talk.md](live-talk.md)). It never talks with Chief, nor leaves LIVE. A press of any length is a press. The names over the tiles run on to the edge of
   the glass, and travel under a finger.
 - Nothing else changes the screen but a swipe, or the side button, to the light.
 

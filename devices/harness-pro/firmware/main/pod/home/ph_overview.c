@@ -12,14 +12,6 @@
 
 #define C(rgb) ht_rgb(rgb)
 
-void ph_engine_logo(ht_scene_t *s, int x, int y, int size, const char *engine, unsigned fill)
-{
-    if (engine && pod_logo_draw(s, x, y, size, engine)) return;
-    ht_pro_rect_aa_stroke(s, x, y, size, size, size / 5, C(0x8A909A), C(fill));
-    int w = ht_pro_width(&ph_mono_22, ">_");
-    ph_text(s, x + (size - w) / 2, y + size / 2, w + 2, &ph_mono_22, PH_INK2, ">_");
-}
-
 // ---- what changes over time ----------------------------------------------------------------------------------
 
 enum { STEP = 33 };   // from one picture to the next of what moves

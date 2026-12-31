@@ -48,7 +48,7 @@ pro: frames screen=<name> n=<n> s=<s.t> fps=<f.t> raster_avg_us=<us> raster_max_
   heartbeat (every 60 s) and when the glass goes dark; a window with no frames prints nothing. Dark time is in no
   window.
 - `screen` is a fixed name, never content (`pod_ui_screen_name`): `chief`, or `listen` with its microphone open, `off` with no
-  Chief there, `decisions`, `live`, `agent` (a closer look), `waiting` (the computer is locked), `ota`.
+  Chief there, `decisions`, `live`, `waiting` (the computer is locked), `ota`.
 - `s` is the window's length and `fps` is `n` over it, both to a tenth. `raster` is the scene's raster time and `frame`
   the whole present (raster and push); `px_avg` is the pixels pushed per frame. Averages round down.
 - `gap_max_ms` is the longest time between two frames of the window: the jank on an animated screen, idle time on a still

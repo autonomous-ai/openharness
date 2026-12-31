@@ -853,15 +853,6 @@ static bool token_ok(const char *t)
     return true;
 }
 
-bool pro_cable_send_notif_read(const char *agent_id, const char *read_token)
-{
-    if (!agent_id || !agent_id[0] || strlen(agent_id) >= ID_MAX || !token_ok(read_token)) return false;
-    cJSON *root = msg("notif.read");
-    msg_string(&root, "agentId", agent_id);
-    msg_string(&root, "readToken", read_token);
-    return send_update(root);   // a read receipt, no person's action
-}
-
 // notif.replace {items:[{agentId, name, machine, summary, question, readToken?}]}: the whole unread list. The rows point into
 // the parsed message and are valid until pro_app_notif_replace returns.
 static void handle_notif_replace(const cJSON *p)
@@ -1324,7 +1315,7 @@ static void handle_chief(const char *t, const cJSON *p)
     double n;
     const char *line = str_of(p, "to"), *to = line ? line : "";   // whose line of Live it belongs to
     if (!strcmp(t, "chief.ready")) {
-        if (pro_app_chief_ready(flag(p, "lines"), flag(p, "overs"))) (void)pro_cable_chief("quiet", NULL);
+        pro_app_chief_ready(flag(p, "lines"), flag(p, "overs"));
     } else if (!strcmp(t, "chief.gone")) {
         pro_app_chief_gone();
     } else if (!strcmp(t, "chief.light")) {   // how many wait, from a computer before 0.1.6415: the light says nothing of it

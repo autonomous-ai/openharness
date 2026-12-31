@@ -11,7 +11,4 @@ live:2 252
 live:1 132
 live:1:note 465
 live:hundred 454
-look:fw 142
-look:cli 192
-look:desk 147
 ota:62 223

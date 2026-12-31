@@ -1,6 +1,5 @@
 // What the Pro draws, whatever the model holds: every page fits its runs, its hits and the glass. The light shows no words in
-// any state; Live's keys keep their names and touches to themselves, are green for who has something new and for nobody else, and blink together; a closer
-// look's words end before its edge. The pictures themselves are golden.sh's.
+// any state; Live's keys keep their names and touches to themselves, are green for who has something new and for nobody else, and blink together. The pictures themselves are golden.sh's.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -64,7 +63,7 @@ static void the_light_has_no_words(void)
         for (int k = 0; k < 9; k++) {
             fresh();
             N.screen = screens[k % 3];
-            C->ready = !(state & 1); C->quiet = state & 2; C->recording = state & 4; C->thinking = state & 8; C->speaking = state & 16;
+            C->ready = !(state & 1); C->recording = state & 4; C->thinking = state & 8; C->speaking = state & 16;
             C->sent_at = state & 32 ? NOW - 300 : 0;
             C->refused_at = state & 64 ? NOW - 100 : 0;
             C->talk = k / 3 == 1; C->hushed = k / 3 == 2; C->over_at = k == 3 ? NOW - 200 : 0; C->turn_at = NOW - 700 * (unsigned)state;
@@ -803,38 +802,6 @@ static void a_note_is_its_keys(void)
     CHECK(!works("a6") && !F.works);
 }
 
-// A closer look: the agent's name on top, at most three lines under it, all between the edges, and the whole glass one touch.
-static void a_closer_look_ends_before_its_edge(void)
-{
-    static const char *const words[] = {
-        "", "Ship it?", "The migration is done. Shall I delete the old table?",
-        "Before I migrate the billing tables I need to know whether the old invoices should keep their currency or move to the new one, since every row is touched.",
-        "https://harness.example/a/very/long/address/that/has/no/space/in/it/at/all/and/goes/on/for/longer/than/any/line/of/this/page/could/hold"};
-    for (int n = 0; n < NAMES_N; n++) {
-        for (unsigned k = 0; k < sizeof words / sizeof words[0]; k++) {
-            for (int what = 0; what < 3; what++) {   // asking, doing, done
-                fresh();
-                N.screen = POD_LIVE;
-                pod_model_agent(&M, "a", NAMES[n], "claude", "Mac");
-                if (what == 0) pod_model_question(&M, "a", words[k]);
-                if (what == 1) { pod_model_turn(&M, "a", "started", "", 0, 1000); pod_model_turn(&M, "a", "activity", words[k], 3, 1000); }
-                if (what == 2) pod_model_recap(&M, "a", words[k], false);
-                snprintf(N.agent, sizeof N.agent, "a");
-                render(NOW);
-                CHECK(F.hit_count == 1 && F.hits[0].action == POD_A_FOLLOW && F.hits[0].w == POD_W && F.hits[0].h == POD_W && !strcmp(F.hits[0].id, "a"));
-                int lines = 0;
-                for (int i = 0; i < S.count; i++) {
-                    const ht_run_t *r = &S.runs[i];
-                    if (r->pro_kind != K_TEXT) continue;
-                    lines++;
-                    CHECK(r->x >= 24 && r->x + ht_pro_width(r->pro_font, r->text) <= POD_W - 24 && r->y >= 24 && r->y + r->pro_font->height <= POD_W - 24);
-                }
-                CHECK(lines >= 1 && lines <= 4);
-            }
-        }
-    }
-}
-
 // The update owns the glass: no touch on it, and its one line of words fits whatever the version is called.
 static void the_update_screen_fits(void)
 {
@@ -890,7 +857,6 @@ int main(void)
     a_key_goes_down_and_comes_up();
     what_changed_is_drawn_anew();
     a_note_is_its_keys();
-    a_closer_look_ends_before_its_edge();
     the_update_screen_fits();
     printf("test_ph_views: %d checks passed\n", checks);
     return 0;
