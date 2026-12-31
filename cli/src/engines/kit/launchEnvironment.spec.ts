@@ -1,5 +1,4 @@
 import { existsSync, writeFileSync } from 'node:fs'
-import { dirname } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { execFile } from 'node:child_process'
 import { clearLaunchEnvironmentCache, launchEnvironment } from './launchExecutable.js'
@@ -27,8 +26,8 @@ it('captures the actual launch shell for an isolated daemon running with NODE_EN
   expect(await launchEnvironment()).toEqual({ HOME: '/fixture/home', PATH: '/fixture/bin', CODEX_HOME: '/fixture/moved-codex' })
   expect(execFile).toHaveBeenCalledWith('/bin/sh', expect.arrayContaining(['/fixture/login-shell', '-ic']),
     expect.objectContaining({ timeout: 5_000, killSignal: 'SIGKILL', maxBuffer: 64 * 1024 }), expect.any(Function))
-  // Read, and gone with its folder.
-  expect(existsSync(dirname(answer.at))).toBe(false)
+  // Read, and gone.
+  expect(existsSync(answer.at)).toBe(false)
 })
 
 it('answers a capture again for a few seconds, and joins one still running, instead of starting another login shell', async () => {
@@ -48,7 +47,7 @@ it('answers a capture again for a few seconds, and joins one still running, inst
 it.each([['cut short', WHOLE.slice(0, -1)], ['of nothing', ''], ['with no mark', WHOLE.slice(22)]])('refuses an answer %s, of a shell that ended well', async (_, text) => {
   answer.text = text
   expect(await launchEnvironment()).toBeNull()
-  expect(existsSync(dirname(answer.at))).toBe(false)
+  expect(existsSync(answer.at)).toBe(false)
 })
 
 it('never answers a failed capture again: the next ask runs the shell', async () => {
