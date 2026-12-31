@@ -56,14 +56,59 @@ describe('the answer to what Chief asked for them', () => {
     await heardAll(); await pass(5 * 60_000)
     expect(clips(from)).toBe(said)
   })
+  // It was told 18 to 20 s after the agent was done: the microphone is open behind each clip, and that was taken for their speaking (2027-01-01).
+  it.each(ROWS)('is said while the microphone is open and nobody has spoken for two seconds: "$question"', async ({ question, first, answer, said }) => {
+    await asks(question, first); await heardAll(); answers(answer)
+    const from = devices.clips.length
+    talk.line({ speaking: true }); await pass(1_900)
+    expect(clips(from)).toBe('')
+    await pass(200)
+    expect(clips(from)).toBe(said)
+    await heardAll(); talk.line({ speaking: true }); await pass(30_000)
+    expect(clips(from)).toBe(said)
+  })
+  it('at once where it has been open for longer as the agent answers', async () => {
+    await asks(ROWS[0].question, ROWS[0].first); await heardAll()
+    const from = devices.clips.length
+    talk.line({ speaking: true }); await pass(8_000); answers(ROWS[0].answer); await pass(1_000)
+    expect(clips(from)).toBe(ROWS[0].said)
+  })
   it.each(ROWS)('not into their words: "$question"', async ({ question, first, answer, said }) => {
     await asks(question, first); await heardAll()
-    const from = devices.clips.length
-    talk.line({ speaking: true } as Parameters<Talk['line']>[0]); answers(answer); await pass(3_000)
+    const from = devices.clips.length, isEn = question.startsWith('How'), begins = isEn ? 'The roses' : 'Hoa hồng', all = isEn ? 'The roses are nice this year.' : 'Hoa hồng năm nay đẹp quá.'
+    talk.line({ speaking: true }); await pass(1_000); answers(answer)
+    talk.line({ perhaps: { id: 'p1', text: begins, silentMs: 450 } }); await pass(300)
+    // They go on: two seconds from there.
+    talk.line({ speaking: true }); await pass(1_800)
     expect(clips(from)).toBe('')
-    says = question.startsWith('How') ? 'All right.' : 'Ừ, đẹp thật.'
-    await say(question.startsWith('How') ? 'The roses are nice this year.' : 'Hoa hồng năm nay đẹp quá.'); await heardAll(); await pass(2_000)
+    says = isEn ? 'All right.' : 'Ừ, đẹp thật.'
+    await say(all); await heardAll(); await pass(2_000)
     expect(clips(from)).toContain(said)
+  })
+  // The Pro holds a clip that comes as they begin, and drops it at their words: no sound of it was made.
+  it('one that they began to speak over is told behind the answer to that, and their words are to what they had heard before', async () => {
+    await asks(ROWS[0].question, ROWS[0].first); await heardAll()
+    talk.line({ speaking: true }); answers(ROWS[0].answer); await pass(3_000)
+    const { id, text } = devices.clips.at(-1)!, from = devices.clips.length
+    expect(text).toContain('It has 40 pages.')
+    talk.line({ said: { id, ok: false } }); says = 'All right.'
+    await say('The roses are nice this year.')
+    expect(clips(from)).toBe('All right.')
+    await heardAll(); await pass(2_000)
+    expect(clips(from)).toBe(`All right. | ${ROWS[0].said}`)
+  })
+  it('one of which no sound was made is said again at the next pause and not before, until they have heard it', async () => {
+    await asks(ROWS[0].question, ROWS[0].first); await heardAll()
+    const from = devices.clips.length, times = (): number => clips(from).split('It has 40 pages.').length - 1
+    const fails = (): void => { const { id } = devices.clips.at(-1)!; talk.line({ said: { id, ok: false } }); talk.line({ failed: { id, isSilent: true } }) }
+    answers(ROWS[0].answer); await pass(3_000); fails(); await pass(60_000)
+    expect(times()).toBe(1)
+    talk.line({ speaking: true }); await pass(2_100); fails(); await pass(15_000)
+    expect(times()).toBe(2)
+    says = 'All right.'
+    await say('The roses are nice this year.'); await heardAll(); await pass(3_000); await heardAll()
+    talk.line({ speaking: true }); await pass(15_000)
+    expect(times()).toBe(3)
   })
   it.each(ROWS)('an order that went to the same agent since does not take its place: "$question"', async ({ question, first, answer, said, order, message }) => {
     await asks(question, first); await heardAll()

@@ -462,7 +462,8 @@ terminal to see.
   the agent's own, which are decisions, nor where it says that more is to come, nor of "stop" and "wait". What they typed
   themselves they are looking at: that stays for "Welcome back". A newer order to the same agent takes its place.
 - **What came of something they asked for is owed to them** (`brain/talk/owed.ts`), an order as well as a question that Chief asked an agent for them, and is no cutting in: it is said by
-  itself, "Falcon says: It has 40 pages.", at the next pause of a talk, and else in one of its own as soon as their hands rest. Neither the minute after a talk nor the ten minutes after
+  itself, "Falcon says: It has 40 pages.", at the next pause of a talk, and else in one of its own as soon as their hands rest. An open microphone that nobody has spoken into for 2 s is such a pause; where they begin just then the Pro
+  drops the clip, no sound of it was made, and it is owed still. Neither the minute after a talk nor the ten minutes after
   one that Chief began, a no or a talk they tapped shut hold it back, nor does it wait for a better moment. A question of Chief's that stands is answered first; quiet, a "not now" and an
   empty desk hold it back as they do anything, and people who talk near the Pro for a minute at most. Of an agent that is closed by now it is told once. After it comes what needs them, then other news, and last of all, once, "I read your agents in other
   apps now, too." An order that went to that agent since takes nothing from an answer, for an
@@ -1130,8 +1131,8 @@ Chief to devices:
   word at a touch, once a minute at most: an allowance may be raised meanwhile, and Chief is back at once. That word has room for a whole turn, as
   the server refuses only what is more than is left of the day; for the same reason a small answer in between does not end it.
 - **Without anybody who listens** (`notHeard` in `cli/src/cable/chiefPro.ts`). Their day of listening may be used up, which the backend says with the hour at which it is new, or the transcriber
-  is out of reach or fails. They hear why, in one sentence behind what is being said, and the talk is over: "I've run out of listening time for today. It's back at 7 in the morning." or "I can't hear
-  you right now. Ask me again in a minute." Until that hour no microphone opens behind anything, each touch is told so at once, and opens a stream beside it: once one listens again the next touch is a
+  is out of reach or fails. They hear why, in one sentence behind what is being said, and the talk is over: "I've used up my listening time for today. I can hear you again at 7 in the morning." or "I can't hear
+  you right now. Try again in a minute." Until that hour no microphone opens behind anything, each touch is told so at once, and opens a stream beside it: once one listens again the next touch is a
   talk. What Chief has for them it says all the same. On 2026-12-31 it had been still, the microphone had opened again, and the talk was over 15 s later. A noise that was not made out is
   still nobody's.
 - <a id="its-own-program"></a>**Its own program** (`engine.ts`, `enginePackage.ts`). Chief runs on a Claude Code of its own, never the person's. It comes from npm

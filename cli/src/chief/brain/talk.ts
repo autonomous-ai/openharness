@@ -128,6 +128,8 @@ const UNMEANT_TOLD_MS = 2_000
 const CALL_MS = 60_000
 /** Someone who began to speak has said something by then, or never will. */
 const SPEAKING_MS = 60_000
+/** The microphone is open behind every clip, for 20 s: with nobody speaking for so long it is a pause as any. */
+const STILL_MS = 2_000
 /** So long nothing of an agent's is quoted, once one of their messages was refused. */
 const BARE_MS = 10 * 60_000
 /** A word more on what was just sent is no longer than this. */
@@ -246,6 +248,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const was = talk.speaking
     talk.speaking = undefined
     clearTimeout(was?.late)
+    clearTimeout(was?.still)
     return was?.release
   }
 
@@ -1873,7 +1876,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         const over = talk.voice.line(line)
         if (over?.heard === Infinity) talk.heardWhole(over.clip.text)
         else if (over) {
-          talk.cutOff(over.clip, over.heard)
+          if (!talk.dropped(over.clip)) talk.cutOff(over.clip, over.heard)
           talk.cutShort(over.clip.text)
           if (!talk.talking) talk.opening.changed()
         }
@@ -2082,7 +2085,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         if (line.speaking) talk.listening ??= { step: talk.trace({ kind: 'heard', title: 'Listening' }), at: Date.now() }
         else heardNothing()
         // An open microphone says so too: while it reads for somebody new, only what they have said holds that up.
-        if (line.speaking) talk.speaking = { release: talk.owesRest() ? () => {} : holdLooks(isApart), late: setTimeout(() => spoke()?.(), SPEAKING_MS) }
+        if (line.speaking) talk.speaking = { release: talk.owesRest() ? () => {} : holdLooks(isApart), late: setTimeout(() => spoke()?.(), SPEAKING_MS), still: setTimeout(() => { if (talk.speaking) talk.speaking.isStill = true; talk.tellsOwed() }, STILL_MS) }
       } else if ('touch' in line && line.touch === 'shut') {
         // What they had said is being thought about, or comes in a moment.
         if (talk.talking) talk.talking.isSent = true
