@@ -1,6 +1,6 @@
 /** One private installation per Chief. Only the verified executable is published. */
 import { createHash, type Hash } from 'node:crypto'
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { createReadStream, createWriteStream, existsSync } from 'node:fs'
 import { chmod, lstat, readdir, rename, rm, statfs } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
@@ -9,7 +9,6 @@ import { promisify } from 'node:util'
 import { withFileLock } from '../lib/fileLock.js'
 import { errorKind } from '../lib/log.js'
 import { secureStateDirectory } from '../lib/secureState.js'
-import { spawnTied } from '../lib/tied.js'
 import { systemProgram } from '../lib/windows/powershell.js'
 import { enginePackage, type EnginePackage } from './enginePackage.js'
 import type { Log } from './types.js'
@@ -143,7 +142,9 @@ async function download(pkg: EnginePackage, part: string, signal: AbortSignal, g
 async function unpack(tar: string, archive: string, file: string, pkg: EnginePackage, signal: AbortSignal): Promise<void> {
   const until = AbortSignal.any([signal, AbortSignal.timeout(UNPACK_MS)])
   // In its folder and by its bare name: Windows' tar loses the letters of a path that are not in the computer's code page.
-  const child = spawnTied(tar, ['-xzOf', basename(archive), 'package/' + pkg.binary], {
+  // Not tied (lib/tied.ts): the tie's watcher is a child of the command, and Alpine's tar waits at its end for every child it has.
+  // It ends with Chief all the same: what it writes to is gone then.
+  const child = spawn(tar, ['-xzOf', basename(archive), 'package/' + pkg.binary], {
     cwd: dirname(archive), stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, env: {},
   })
   const abort = () => { child.kill() }
