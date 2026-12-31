@@ -37,6 +37,7 @@ import { clauses, sendsOff, thinksAloud, asksAgain, asksAPerson, asksBackground,
 import { bareWords, callsChief, callsEm } from './lead.js'
 import { agrees_, letsGo } from './letgo.js'
 import { EXACT, handles, mentioned, NAMED, named, namedIn, yourComputer } from './names.js'
+import { matterOf } from './matter.js'
 import { asksOwn } from './plain.js'
 import { CHANGE_MS, yesOrNoIn } from './other.js'
 import { asksOfItself, isWait, hasNoTime, isBusy, isNear, isPassed, newsAndSaid, JUST_BACK_MS, meanwhileSaid, openingSaid, openOpening, quietOverSaid, restMs, wantsIt } from './opening.js'
@@ -551,6 +552,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const from = talk.talking?.at ?? (isOver && lastTalk ? (talk.now() - lastTalk.at < LATE_MS ? lastTalk.from : lastTalk.at) : 0)
     return talk.past.filter((one) => Date.parse(one.t) >= from)
   }
+  talk.matterOf = ({ heard, whole }) => matterOf({ heard: whole ?? heard, past: saidHere(), agents: talk.reader.agents(), open: talk.decisions.all().filter((d) => isOpen(d) && !isIdea(d)) })
   const isWordForWord = (a: string, b: string): boolean => plain(a) === plain(b)
   /** They say again what had got silence: also "No, to the right.", none of whose words is one of its own. Not what only agrees. */
   const isSaidAgain = (heard: string): boolean => passed !== undefined && talk.now() - passed.at < AGAIN_MS && (isSame(heard, passed.heard) || (isWordForWord(heard, passed.heard) && heard.trim().split(/\s+/).length > 2 && (isQuestion(heard) || !isYes(yesOrNoIn(heard) ?? ''))))

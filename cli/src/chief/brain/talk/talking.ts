@@ -48,6 +48,7 @@ import type { Paused, Chances } from '../pause.js'
 import type { Answers } from './answer.js'
 import type { Overheard } from '../toWhom.js'
 import type { Missed } from '../saidWhom.js'
+import type { Matter } from '../matter.js'
 
 /** The clock of a turn, in ms from the end of their words. What measures whether an answer is right gives it more (talkScore.ts). */
 export interface Limits {
@@ -458,6 +459,8 @@ export interface State {
 
 /** What brings a turn to its answer (talk.ts). */
 export interface Turns {
+  /** What is being talked of as they say this: whose, and which question that is open for it (matter.ts). "That deadline", "it" and "the other one" are of this, and never of what is on the table. */
+  matterOf(turn: Pick<Answering, 'heard' | 'whole'>): Matter | undefined
   /** How a second reader reads their words to that question: once for each. */
   readingOf(turn: Answering, q: Heard['d'] & { id: string }): Promise<Reading | undefined>
   raise(id: string, at: number, isMissed?: true): void
