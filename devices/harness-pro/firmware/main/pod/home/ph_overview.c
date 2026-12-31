@@ -1,5 +1,5 @@
-// Live, a keypad: nine keys of black glass, one for each agent, for everyone and for every filter (docs/live-talk.md). A key is a figure and a name. Black, it has nothing new; green
-// and blinking, it has; the one on which somebody talks has the light alone, or while they do, its agent's pet, which sends their words as they hang up. Dim are all of them while the Pro has no computer.
+// Live, a keypad: nine ivory keys, one for each agent, for everyone and for every filter (docs/live-talk.md). A key is a figure and a name. With green light round
+// it, blinking, it has something new; the one on which somebody talks has the light alone, or while they do, its agent's pet, which sends their words as they hang up. Dim are all of them while the Pro has no computer.
 #include <string.h>
 
 #include "pod/home/ph.h"
@@ -68,13 +68,14 @@ static pod_key_depth_t depth(pod_live_key_t *k, bool finger, bool strokes, uint3
 
 // ---- its name ------------------------------------------------------------------------------------------------
 
-enum { INK = 0xEFEFEF, OTHER_INK = 0xACACAC, CHOSEN_INK = 0xF6F6F6, GLASS = 0x151617, PLATE = 0x242425 };   // GLASS: a black key under its name
+enum { INK = 0xEFEFEF, OTHER_INK = 0xACACAC, CHOSEN_INK = 0xF6F6F6, GLASS = 0x151617, PLATE = 0x2F2F2F };   // INK, GLASS: a name on the round dial's black key, and that under it
 // ROW, ROW_2: what the first and the second row of a key take. FIRST, SECOND: their baselines, from the middle of its face.
 #ifdef POD_KEY_ROUND   // a disc is narrower the lower it is
 enum { LETTER = 20, ROW = 122, ROW_2 = 88, FIRST = 27, SECOND = 48 };
 static const ht_pro_font_t *const LETTERS = &ph_sb_20;
 #else   // clear of the gleam on both sides of its face: 176, and the empty point that the letters have on each side
-enum { LETTER = 24, ROW = 178, ROW_2 = ROW, FIRST = 43, SECOND = 69 };
+enum { LETTER = 24, ROW = 178, ROW_2 = ROW, FIRST = 49, FIRST_OF_2 = 33, SECOND = 59 };   // one row stands in the middle of the two
+enum { DARK_INK = 0x1D1B17, IVORY = 0xD2CDC2 };   // of a name, and the cap under it
 static const ht_pro_font_t *const LETTERS = &ph_sb_24;
 #endif
 
@@ -161,9 +162,8 @@ static void pet(ht_scene_t *s, const ph_pet_at_t *p, bool listens, uint32_t now,
     enum { RUNS = 10 };
     const int first = s->count;
     if (p->a) {
-        const int side = !strcmp(p->a->engine, "claude") ? 176 : 132, x = p->cx - side / 2, y = p->cy - side / 2;   // as large as the glass takes: Claude's is wide
-        if (listens) pod_pet_draw_flat(s, x, y, side, p->a->engine, POD_SCENE_LISTEN, now, 0, 0x000000, 8);   // the glass is as good as black: a frame is made smaller once
-        else pod_pet_draw_black(s, x, y, side, p->a->engine, POD_SCENE_SEND, now, since, 8);
+        const int side = !strcmp(p->a->engine, "claude") ? 168 : 124, x = p->cx - side / 2, y = p->cy - side / 2;   // as large as the cap takes: Claude's is wide
+        pod_pet_draw_flat(s, x, y, side, p->a->engine, listens ? POD_SCENE_LISTEN : POD_SCENE_SEND, now, listens ? 0 : since, IVORY, 8);   // the cap is nearly of one colour: a frame is made smaller once
     }
     while (s->count < first + RUNS && s->count < HT_RUNS) pod_key_nothing(s);
 }
@@ -205,17 +205,36 @@ void ph_live_key(pod_out_frame_t *f, const pod_model_t *m, const pod_agent_t *a,
     const bool sends = does == PH_PET_SENDS, back = !talks && !news && !sends && !strcmp(a->id, m->chief.sends) && sent < BACK;   // of one that turned green meanwhile they are there already
     if (sends || back) seen = sends ? 0 : ease(sent / (float)BACK);
     if (talks) k->pet = does == PH_PET_LISTENS;
+#ifdef POD_KEY_ROUND
     const pod_key_depth_t down = depth(k, !strcmp(f->finger, a->id), f->strokes, now);
+#else   // it stays down for as long as something goes on on it
+    const bool stays = awaited || talks || sends;
+    pod_key_depth_t down = depth(k, stays || !strcmp(f->finger, a->id), f->strokes && !stays, now);
+    if (down == POD_KEY_DOWN && talks && k->pet) down = POD_KEY_RING;
+#endif
     const bool lit = awaited || talks || down != POD_KEY_UP;
 
     const int cx = x + POD_KEY_W / 2, cy = y + POD_KEY_FACE + pod_key(s, x, y, down, green, lit ? POD_KEY_LAMPS - 1 : lamp(now), moves);
-    pod_key_figure(s, cx, cy, a->engine, works, green, (unsigned)(seen * (m->linked ? 255 : DIM) + .5f), now);
     char row[2][CABLE_NAME_MAX];
     rows_of(a->name, row);
+#ifdef POD_KEY_ROUND
+    const int feet = cy;
+#else
+    const int feet = cy - (row[1][0] ? 3 : 0);   // it makes room for the second row
+#endif
+    pod_key_figure(s, cx, feet, a->engine, works, green, (unsigned)(seen * (m->linked ? 255 : DIM) + .5f), now);
+#ifdef POD_KEY_ROUND
+    enum { MIDDLE = -2 };   // of its pet and its ring
+    const int first = FIRST;
     const unsigned ink = ph_mix(INK, GLASS, (unsigned)(seen * (m->linked ? 100 : 45) + .5f));
-    for (int i = 0; i < 2; i++) words(s, cx - wide(row[i]) / 2, cy + (i ? SECOND : FIRST), LETTERS, LETTER, ink, seen > 0 ? row[i] : "");
-    if (sends || (does == PH_PET_LISTENS && k->light.on && since >= GOES)) pets[sends] = (ph_pet_at_t){a, cx, cy - 2};
-    if (light && !k->pet && !sends) ph_agent_light(f, m, cx, cy - 2, light, now);
+#else
+    enum { MIDDLE = -10 };
+    const int first = row[1][0] ? FIRST_OF_2 : FIRST;
+    const unsigned ink = ph_mix(DARK_INK, IVORY, (unsigned)(seen * (m->linked ? 100 : 45) + .5f));
+#endif
+    for (int i = 0; i < 2; i++) words(s, cx - wide(row[i]) / 2, cy + (i ? SECOND : first), LETTERS, LETTER, ink, seen > 0 ? row[i] : "");
+    if (sends || (does == PH_PET_LISTENS && k->light.on && since >= GOES)) pets[sends] = (ph_pet_at_t){a, cx, cy + MIDDLE};
+    if (light && !k->pet && !sends) ph_agent_light(f, m, cx, cy + MIDDLE, light, now);
     else pod_key_nothing(s);
     f->moves |= talks || sends || back || k->green.moves || k->light.moves || k->rises;
     f->blinks |= k->green.on && !lit;

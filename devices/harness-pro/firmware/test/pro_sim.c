@@ -750,7 +750,7 @@ static void put_action(pod_action_t a)
 // Live's keys as they are drawn. green, seen and light: how much there is of the green, of its figure and of the ring, of 255.
 static void put_keys(const pod_ui_t *u)
 {
-    static const char *const DEPTH[] = {[POD_KEY_UP] = "up", [POD_KEY_HALF] = "half", [POD_KEY_DOWN] = "down"};
+    static const char *const DEPTH[] = {[POD_KEY_UP] = "up", [POD_KEY_HALF] = "half", [POD_KEY_DOWN] = "down", [POD_KEY_RING] = "ring"};
     bool first = true;
     fputs(",\"keys\":{", g_out);
     for (int h = 0; h < u->frame.hit_count; h++) {

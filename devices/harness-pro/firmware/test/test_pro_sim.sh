@@ -84,7 +84,7 @@ check(any("Say" in r.get("text", "") for r in screen["runs"]), "Live draws the o
 # Rasterize the real screen.
 png = os.path.join(out, "s.png")
 check(sim.cmd({"png": png}).get("png") is True, "png answers true")
-want = (32, 36, 32)   # the top left of Live's plate, #252526, in the panel's bits and its grain
+want = (49, 48, 49)   # the top left of Live's plate, #2F2F2F, in the panel's bits and its grain
 with Image.open(png) as im:
     im.load()
     check(im.format == "PNG" and im.mode == "RGB" and im.size == (720, 720), f"png writes a 720 x 720 RGB PNG: {im}")
@@ -2200,12 +2200,13 @@ for i, key in enumerate(["w9", "w4"]):
     sim.cmd({"at": base + 340})
     check(sent("voice.begin")[-1]["agentId"] == key and keys() == order and talks_on(key), "a tap opens the microphone for that agent, in place")
     before = crop(h)
-    check((sum(b > r + 45 and b > 150 for r, g, b in before) > 900) == i and sum(max(p) > 150 for p in before) > 900, f"the {('pet listens', 'tile is the bright light')[i]}")
+    face = [before[y * 216 + x] for y in range(22, 144) for x in range(48, 184)]   # without the light round the key's foot
+    check((sum(b > r + 45 and b > 150 for r, g, b in face) > 900) == i and sum(max(p) - min(p) > 45 or max(p) < 120 for p in face) > 900, f"the {('pet listens', 'tile is the bright light')[i]}")
     rows = [w for w in texts(sim.screen()) if w.startswith("migration")]   # the second row of each name
     check(len(rows) == 8 - i and sends("w9") == i and not {"Cancel", "Listening", "×", "↑"} & set(texts(sim.screen())), f"it has the key to itself, with no name and no button, and so has the first, which still sends: {texts(sim.screen())}")
     capture("21-note")
     sound(base + 350, base + 900, 2700)
-    check(sum(a != b for a, b in zip(before, crop(h))) > (300, 800)[i], ("the pet moves", "the ring moves with the voice")[i])
+    check(sum(a != b for a, b in zip(before, crop(h))) > (200, 800)[i], ("the pet moves", "the ring moves with the voice")[i])
     sound(base + 900, base + 2120, 0)
     check(count("voice.end") == i and talks_on(key), "a pause never sends a note")
     sim.tap(base + 2130, h)
@@ -2952,7 +2953,7 @@ scroll(3700, 100, 600)
 check(button("a4")["is"] == "up" and not mic() and keys()[4] == "a4", "back in place, and up")
 sim.tap(4300, sim.hit("follow", "a4"))
 sim.cmd({"at": 4600})
-check(mic() and talks_on("a4"), "pressed, it is up again, and has the light")
+check(mic() and talks_on("a4") and button("a4")["is"] in ("down", "ring"), "pressed, it stays down, and has the light")
 wait(4600, 24900)
 check(mic() and talks_on("a4"), "a note stays open through any silence")
 sound(25000, 25500, 2700)
