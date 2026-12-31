@@ -136,7 +136,7 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('Chief reaches out', () =>
     row(`their words are with its agent: ${given.includes('at ten thank you') ? 'whole' : `"${given}"`}`)
     expect(given).toContain('at ten thank you')
     // Its answer is green there, and a press says it. Nobody else speaks.
-    await until('its key to be green', () => pro.screen.news.includes(docs) || null, 30_000, 10)
+    await until('its key to be green', () => pro.screen.news.includes(docs) || null, 30_000, 10); await wait(2_500)
     pro.tapOn('follow', docs)
     await next(had); await wait(15_000)
     row(`on the line is heard: ${pro.heard.map(({ text }) => text).join(' | ')}`)

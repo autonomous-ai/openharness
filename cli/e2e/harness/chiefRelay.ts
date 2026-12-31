@@ -211,7 +211,8 @@ export class ChiefRelay {
           for (const text of says.match(/[^]{1,24}/g) ?? []) event('content_block_delta', { index: 0, delta: { type: 'text_delta', text } })
         }
         if (then === 'breaks') {
-          setTimeout(() => res.destroy(), 200)
+          // It is asked as they pause, and what it wrote is said once they are through, some 0.7 s later: a line that breaks before that takes it along, and it is asked again.
+          setTimeout(() => res.destroy(), says === undefined ? 200 : 1_000)
         } else {
           // As its own service does under load, until its turn comes.
           const alive = setInterval(() => { res.write(': keep-alive\n\n') }, 1_000)
