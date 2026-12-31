@@ -759,6 +759,7 @@ Chief to devices:
   nothing that cannot be said aloud; the screen's own options where a question is open there. No session stands in the way.
 - **An agent that waits at its own screen**, for leave to run a command or in another app for anything, is told of by itself once it has waited two minutes, and once: the ten
   minutes behind a talk that Chief began do not hold it, as they hold no new question, but where nobody took up the last one that still waits.
+  A yes to that sends nothing and hears where it is: "It is in iTerm."
 - **Leave to run a command** is answered on that computer and never through Chief: a yes misheard in a loud room would run what
   nobody read. Its command is neither kept nor said; Listen keeps "It waits for leave to run a command." (`listen/own/states.ts`). Think opens its row by code, with no look and no model's words, and with nothing to choose
   (`isAtKeyboard`): "Shop needs permission to run a command on your MacBook. I can't approve it by voice.", and for several
