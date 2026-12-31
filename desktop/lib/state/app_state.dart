@@ -15753,14 +15753,24 @@ class AppNotifier extends ChangeNotifier {
   Future<Map<String, dynamic>> listRemoteFolder(
     String machineId,
     String? path,
+  ) => _listRemote(machineId, {
+    ...?path == null ? null : {'path': path},
+  });
+
+  /// The drives of a Windows machine of the person's own, in the same shape,
+  /// with an empty path: above them is nothing, and they are no folder.
+  Future<Map<String, dynamic>> listRemoteDrives(String machineId) =>
+      _listRemote(machineId, {'drives': true});
+
+  Future<Map<String, dynamic>> _listRemote(
+    String machineId,
+    Map<String, dynamic> payload,
   ) async {
     final connection = _conn(machineId);
     try {
       return await connection.request(
         'fs_list_dir',
-        payload: {
-          ...?path == null ? null : {'path': path},
-        },
+        payload: payload,
         timeout: const Duration(seconds: 10),
       );
     } on WsRequestFailure catch (failure) {
