@@ -9,13 +9,13 @@ import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
-let devices: FakeDevices, reader: FakeReader, decisions: Decisions, talk: Talk, says: string[], asks: number, isOrder: boolean | undefined, borne: (one: string) => boolean, found: boolean, odds: number
+let devices: FakeDevices, reader: FakeReader, decisions: Decisions, talk: Talk, says: string[], asks: number, isOrder: boolean | undefined, borne: (one: string) => boolean, found: boolean, odds: number, put: string
 const begin = async (): Promise<void> => {
   const book = new Book(folder())
   ;[reader, devices, says, asks, isOrder, borne, found, odds] = [new FakeReader(), new FakeDevices(), [], 0, false, () => true, false, 7]
   for (const name of ['Lamp', 'Otter', 'Ribbon']) reader.add(name)
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
-  const session = { ask: async () => { asks++; if (found) Object.assign(talk.turn()!, { looks: ['read_agent'], hasFound: true }); return { text: `<say>${says.length > 1 ? says.shift()! : says[0]!}</say>`, tokens: 1 } }, close: async () => {} }
+  const session = { ask: async (text: string) => { asks++; put = text; if (found) Object.assign(talk.turn()!, { looks: ['read_agent'], hasFound: true }); return { text: `<say>${says.length > 1 ? says.shift()! : says[0]!}</say>`, tokens: 1 } }, close: async () => {} }
   talk = openTalk({
     book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices, fits: async () => 'so', settles: async () => 'send' }), devices, session, log: () => {},
     orders: async () => isOrder, whom: async () => odds, bears: async ({ sentences }) => sentences.filter(borne),
@@ -377,4 +377,10 @@ it.each([['Okay.', 7], ['Yeah.', -9]] as const)('but "%s" that is a note, or was
   await new Promise((done) => setTimeout(done, 50))
   while (talk.turn()) await new Promise((done) => setImmediate(done))
   expect([devices.clips.length, devices.sends]).toEqual([length, []])
+})
+it.each([['What is Otter still waiting for?', true], ['What does Otter need from me?', true], ['How far is Otter?', false], ['What do you need?', false]] as const)('"%s": the model is told to name each thing it waits for: %s', async (heard, isTold) => {
+  waits('Otter', 'The pin is drawn. Crane or lynx?', PIN)
+  says = ['Crane or lynx for the pin, and linen or wool for the coat.']
+  await say(heard)
+  expect(put.includes('names each of them')).toBe(isTold)
 })
