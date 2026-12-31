@@ -31,6 +31,11 @@ it('gives the one question with the key of this computer, and the answer back', 
   expect(said).toEqual(['answered: the model server gave one whole answer'])
 })
 
+it('sends the one question alone, whatever came beside it', async () => {
+  await (await ask(question({ system: 'What is in my notes', tools: [{ name: 'notes' }], metadata: { user_id: 'theirs' }, thinking: { type: 'enabled', budget_tokens: 900 } }))).text()
+  expect(came.map(({ body }) => JSON.parse(body) as unknown)).toEqual([{ model: ONE_MODEL, max_tokens: 1_000, stream: true, thinking: { type: 'disabled' }, messages: [{ role: 'user', content: ONE_QUESTION }] }])
+})
+
 it('asks the model server once, however often it is asked', async () => {
   const answers = await Promise.all([ask(), ask(), ask()])
   expect(answers.map((one) => one.status).sort()).toEqual([200, 400, 400])
