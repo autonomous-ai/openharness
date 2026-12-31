@@ -5,7 +5,7 @@
  */
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFailed } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFailed, onTestFinished } from 'vitest'
 import { Book } from '../src/chief/shared/book.js'
 import { SAYS_SENT, StoryMind } from './harness/chiefMind.js'
 import type { ChiefRelay } from './harness/chiefRelay.js'
@@ -37,12 +37,12 @@ describe.skipIf(!REAL_CLAUDE)('The model of the talk is not ours', () => {
   const aMinute = async (): Promise<void> => { world.later(61_000); await sleep(4_000); await until('Chief to be there', () => world.pro.dial.messages.findLast((m) => m.t === 'chief.ready' || m.t === 'chief.gone')?.t === 'chief.ready' || null, 30_000, 50) }
   const failure = () => onTestFailed(() => { console.log(`---- heard\n${world.pro.heard.slice(-6).map(({ text }) => text).join('\n')}\n---- why\n${world.why(8)}\n---- log\n${world.log.split('\n').filter((line) => /door|talk:|cable: chief/.test(line)).slice(-16).join('\n')}`) })
   /** They ask, and what they hear to it, and after how long. */
-  const ask = async (): Promise<{ heard: string; ms: number; n: number }> => {
+  const ask = async (words?: string): Promise<{ heard: string; ms: number; n: number }> => {
     const { pro } = world, n = ++asked
     if (!pro.isListening) pro.touch()
     await until('it to listen', () => pro.isListening || null, 10_000, 20)
     const since = pro.heard.length, from = Date.now()
-    world.tell(`How many orders came in on day ${n}?`)
+    world.tell(words ?? `How many orders came in on day ${n}?`)
     await until('an answer', () => pro.heard.length > since || null, 60_000, 10).catch(() => {})
     const ms = Date.now() - from
     await sleep(900)
@@ -80,8 +80,8 @@ describe.skipIf(!REAL_CLAUDE)('The model of the talk is not ours', () => {
 
   it('it is slow, and is writing by the fourth second: they hear its answer, and nothing before it', async () => {
     failure()
-    // Its first words are there at once then, and the sentence is whole a second later.
-    world.relay.pace = { firstMs: 3_300, lettersMs: 1_200 }
+    // Its first words are there at once then, and the sentence is whole, and read, within the second and a half that it is waited for.
+    world.relay.pace = { firstMs: 3_300, lettersMs: 600 }
     try {
       const { heard, ms, n } = await ask()
       console.log(`DOOR slow: “${heard}” after ${(ms / 1_000).toFixed(1)} s`)
@@ -91,10 +91,13 @@ describe.skipIf(!REAL_CLAUDE)('The model of the talk is not ours', () => {
 
   it('it breaks off behind a whole sentence: they hear that one, and nothing of it twice', async () => {
     failure()
-    world.relay.elsewhere = { says: '<say>Theirs has it. The number of', then: 'breaks' }
-    const { heard } = await ask()
+    world.relay.elsewhere = { says: '<say>Theirs counted them. The number of', then: 'breaks' }
+    // Of what was, all is read first, for its day; and while it is quiet, for what is not for aloud.
+    world.pro.setQuiet(false)
+    onTestFinished(() => world.pro.setQuiet(true))
+    const { heard } = await ask('How many orders are there now?')
     console.log(`DOOR behind a sentence: “${heard}”`)
-    expect(heard).toBe('Theirs has it.')
+    expect(heard).toBe('Theirs counted them.')
   }, 60_000)
 
   it('they stop it while it is waited for: nothing is said to that, and the other is not taken for gone', async () => {

@@ -202,10 +202,10 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     await world.daemon.stop()
     await world.daemon.start()
     await world.reconnect()
+    since = world.pro.heard.length
     await world.pro.light(1, 90_000)
     expect(Date.now()).toBeGreaterThan(back - 6_000)
-    since = world.pro.heard.length
-    world.pro.tap()
+    // It begins with it by itself then. A tap in that moment would only cut it short.
     expect((await world.pro.says(since)).text).toBe(told)
   })
 
@@ -261,7 +261,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     } finally { await world.daemon.microphone(false) }
     // It looks again a minute after it last did.
     const brought = await world.pro.says(since, 120_000, 'what waited')
-    expect(brought.text).toMatch(/^One thing still needs your attention\. The shelf is full\. Order one more\?$/)
+    expect(brought.text).toMatch(/^One thing still needs your attention\. (?:This came after the one you settled\. )?The shelf is full\. Order one more\?$/)
     // A call comes in while the Pro listens: the talk is over at once.
     const again = world.pro.heard.length, sent = world.allGiven(site).length
     await world.daemon.microphone(true)

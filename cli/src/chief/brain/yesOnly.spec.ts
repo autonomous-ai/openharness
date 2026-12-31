@@ -7,17 +7,17 @@ import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import type { Heard, Reading } from './reads.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { coded, FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 const NAMES = ['Garden', 'Kitchen', 'Shop', 'Attic', 'Porch', 'Cellar']
-let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, all: ChiefAgent[], clock: number, voices: number, odds: number, lasts: boolean, order: string, read: Heard[]
+let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, all: ChiefAgent[], clock: number, voices: number, odds: number, lasts: boolean, order: string, wrote: string, picks: string[] | undefined, read: Heard[]
 /** The reader takes what begins with a yes, or only names somebody, for a yes. */
 const reading = (one: Heard): Reading => {
   const is = /^(?:no|không)\b/iu.test(one.heard) ? 1 : 0
   return { options: one.d.options.map((_, i) => (i === is ? 0.97 : 0.005)), ways: { own: 0.005, later: 0.005, over: 0.005, else: 0.005 } }
 }
 const begin = async (n: number): Promise<void> => {
-  clock = Date.now(); voices = 0; odds = 4; lasts = false; order = ''; read = []
+  clock = Date.now(); voices = 0; odds = 4; lasts = false; order = ''; wrote = '<say></say>'; picks = undefined; read = []
   const now = (): number => clock, book = new Book(folder(), now)
   reader = new FakeReader(now); devices = new FakeDevices()
   all = NAMES.slice(0, n).map((name) => reader.add(name))
@@ -25,7 +25,7 @@ const begin = async (n: number): Promise<void> => {
   reader.add('Tower')
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {}, now })
   delivery = openDelivery({ reader, decisions, devices, lasts: async ({ chosen }) => lasts && /delete|xoá/iu.test(chosen) })
-  const ask = async (): Promise<{ text: string; tokens: number }> => { const turn = talk.turn(); if (order && turn) { const message = order; order = ''; await delivery.tell(turn, { agents: all.map(({ name }) => name), message, words: turn.heard }) } return { text: '<say></say>', tokens: 1 } }
+  const ask = async (asked: string): Promise<{ text: string; tokens: number }> => { const turn = talk.turn(); if (order && turn) { const message = order; order = ''; await delivery.tell(turn, { agents: picks ?? all.map(({ name }) => name), message, words: turn.heard }) } return { text: coded(wrote, asked), tokens: 1 } }
   talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask, close: async () => {} }, log: () => {}, now, whom: async () => odds, claims: async ({ sentences }) => [...sentences], reads: async (one) => { read.push(one); return reading(one) }, ends: async () => ({ gone: 0, back: 0 }), trace: (step) => step.id ?? 's' })
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false }); talk.line({ touch: 'talk' })
 }
@@ -112,6 +112,43 @@ it.each([[2, []], [4, NAMES.slice(0, 4)]])('where people are about "Yes, Garden.
   await again(n); await people(); await KINDS.many(); await say('Yes, Garden.')
   expect(got()).toEqual(whom)
 })
+const DELETE = ['The old drafts are in the way. Delete them?', ['Yes, delete them', 'No, keep them']] as const
+describe('where people are about, and it cannot be taken back, "Yes, Garden." goes to Garden alone, at once, and the others wait', () => {
+  const SAYS: Array<[string, number, string[], string]> = [
+    ['Yes, Garden.', 2, ['Garden'], 'Garden does it. Kitchen waits.'], ['Yes, Garden.', 3, ['Garden'], 'Garden does it. The other two wait.'], ['Yes, Garden.', 4, ['Garden'], 'Garden does it. The other three wait.'], ['Yes, Garden.', 6, ['Garden'], 'Garden does it. The other five wait.'],
+    ['Yes, Garden and Shop.', 4, ['Garden', 'Shop'], 'Garden and Shop do it. The other two wait.'],
+    ['Ừ, Garden.', 2, ['Garden'], 'Garden làm nhé. Kitchen chờ.'], ['Ừ, Garden.', 4, ['Garden'], 'Garden làm nhé. Ba agent còn lại chờ.'],
+  ]
+  it.each(SAYS)('an order: "%s", for %i of them, goes to %j: "%s"', async (words, n, whom, says) => {
+    await again(n); await people(); await KINDS.gone()
+    expect([await say(words), got()]).toEqual([says, whom])
+  })
+  it.each(SAYS)('a question of theirs: "%s", for %i of them, goes to %j: "%s"', async (words, n, whom, says) => {
+    await again(n); await people(); await KINDS.asked(DELETE[0], [...DELETE[1]]); lasts = true; await say(n > 2 ? 'Yes, all of them.' : 'Yes, Garden and Kitchen.')
+    expect(got()).toEqual([])
+    expect([await say(words), got()]).toEqual([says, whom])
+    expect(decisions.open().flatMap((d) => [d.agent, ...d.also?.map(({ agent }) => agent) ?? []]).length).toBe(n - whom.length)
+  })
+  it('an order waits for the others: the next names one of them, or all that are left, and none gets it twice', async () => {
+    await again(4); await people(); await KINDS.gone(); await say('Yes, Garden.')
+    expect([await say('Yes, Shop.'), got()]).toEqual(['Shop does it. The other two wait.', ['Garden', 'Shop']])
+    await say('Yes, Kitchen and Attic.')
+    expect(devices.sends.map(({ agentId }) => reader.agent(agentId)!.name).sort()).toEqual(['Attic', 'Garden', 'Kitchen', 'Shop'])
+  })
+  it('a bare yes, or a no, sends the others nothing', async () => {
+    for (const words of ['Yes.', 'No.', 'No, all of them.']) { await again(4); await people(); await KINDS.gone(); await say('Yes, Garden.'); await say(words); expect(got(), words).toEqual(['Garden']) }
+  })
+  it('one that did not get it is not said to do it', async () => {
+    await again(4); await people(); await KINDS.gone(); devices.taking = async () => ({ ok: false }) as never
+    expect(await say('Yes, Garden.')).not.toContain('does it')
+  })
+  it.each(['Yes, Garden.', 'Ừ, Garden.'])('at home "%s" is read back for that one first', async (words) => {
+    await again(4); await KINDS.gone()
+    const back = await say(words)
+    expect([got(), back.includes('Garden'), back.includes('Kitchen')], back).toEqual([[], true, false])
+    await say('Yes.'); expect(got()).toEqual(['Garden'])
+  })
+})
 it('people are about in these: a bare yes needs the name', async () => { await again(4); await people(); await KINDS.many(); expect(await say('Yes.')).toContain('To confirm, say'); expect(got()).toEqual([]) })
 it('one that nobody asked about is not told', async () => { await again(4); await KINDS.gone(); await say('Yes, only for Tower.'); expect(got()).toEqual([]) })
 /** A word of theirs that is an agent's name too, and no word of whom it is for. */
@@ -124,4 +161,44 @@ it('a name that the order itself holds may be a part of it: nothing goes, and it
   await again(3); lasts = true; order = 'Delete the garden drafts.'; await say('Tell them to delete the garden drafts.')
   const back = await say('Yes, only the garden.')
   expect([got(), back.endsWith('?')], back).toEqual([[], true])
+})
+
+describe('an offer of Chief\'s for one agent, and they say who else', () => {
+  /** Garden and Kitchen are spoken of, and Chief offers it for Garden alone. */
+  const offers = async (isVi = false): Promise<void> => {
+    await again(4); for (const one of all) reader.write(one, 'agent', 'The first page is done.')
+    wrote = isVi ? '<say>Cả hai còn dùng khung cũ.</say><offer to="Garden">Đổi sang khung mới.</offer>' : '<say>Both still have the old frame.</say><offer to="Garden">Take the new frame.</offer>'
+    const said = await say(isVi ? 'Garden với Kitchen còn dùng khung cũ.' : 'Garden and Kitchen still have the old frame.')
+    expect(said).toMatch(/Garden.*\?/u)
+    wrote = '<say></say>'
+  }
+  it.each([['Tell both to take the new frame.', false], ['Tell them to take the new frame.', false], ['Yes, tell both of them.', false], ['Kêu tụi nó đổi sang khung mới đi.', true], ['Ừ, bảo cả hai đổi luôn đi.', true], ['Bảo hai đứa nó đổi khung mới đi.', true]])('"%s" is no yes for that one alone: the two get it', async (words, isVi) => {
+    await offers(isVi); picks = ['Garden', 'Kitchen']; order = isVi ? 'Đổi sang khung mới.' : 'Take the new frame.'
+    await say(words)
+    expect(got()).toEqual(['Garden', 'Kitchen'])
+  })
+  it.each([['Tell everyone to take the new frame.', false], ['Bảo cả nhóm đổi sang khung mới đi.', true]])('nor is "%s": all of them get it', async (words, isVi) => {
+    await offers(isVi); order = isVi ? 'Đổi sang khung mới.' : 'Take the new frame.'
+    await say(words)
+    expect(got()).toEqual(but(4))
+  })
+  it.each([['Yes.', false], ['Yes, all of it.', false], ['Yes, do that.', false], ['Yes, tell them to go ahead.', false], ['Ừ, bảo nó đổi đi.', true], ['Ừ.', true]])('"%s" is a yes to it, for that one', async (words, isVi) => {
+    await offers(isVi); await say(words)
+    expect(got()).toEqual(['Garden'])
+  })
+})
+
+it.each([['Tell those with the drafts to wait.', 'Garden and Kitchen, wait?', 'Wait.', 'Yes.'], ['Bảo mấy đứa có bản nháp chờ đi.', 'Garden với Kitchen chờ nhé?', 'Chờ.', 'Ừ.']])('what code does not know them by is asked, and never in a loop: "%s"', async (heard, question, message, yes) => {
+  await again(4); wrote = `<say>${question}</say>`; picks = ['Garden', 'Kitchen']; order = message
+  const said = [await say(heard)]
+  expect(got()).toEqual([])
+  for (let n = 0; n < 2 && !got().length; n++) { order = message; said.push(await say(yes)) }
+  expect([got(), new Set(said).size], said.join(' | ')).toEqual([['Garden', 'Kitchen'], said.length])
+})
+it('the first two of those just told of get it at once', async () => {
+  await again(4); for (const one of all) reader.write(one, 'agent', 'The first page is done.')
+  wrote = '<say>Kitchen, Garden and Shop are at the frame.</say>'; await say('What is going on?')
+  wrote = '<say>By noon, they think.</say>'; await say('Good to know.')
+  wrote = '<say></say>'; picks = ['Kitchen', 'Garden']; order = 'Keep your notes short.'; await say('Tell the first two to keep their notes short.')
+  expect(got()).toEqual(['Kitchen', 'Garden'])
 })

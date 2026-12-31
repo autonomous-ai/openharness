@@ -650,7 +650,8 @@ class Live(Glass):
         d = self.live(TIM)
         self.next_page(d)
         d('news vault')
-        d('button')
+        d('press')
+        d('release')
         d('wait 1000')
         d.stroke(380, MIDDLE, 120, MIDDLE)
         d('wait 1000')
@@ -906,8 +907,9 @@ class Live(Glass):
             d = self.live(TIM)
             note(d)
             d('front vscode')
-            d('button')
-            self.assertEqual((d('wait 100')['app'], d.now['screen']), ('vscode', 'live'))
+            d('press')
+            d('release')
+            self.assertEqual((d('wait 100')['app'], d.now['screen']), ('vscode', 'listen'))   # and he listens
         with self.subTest('not under a finger'):
             d = self.live(TIM)
             note(d)
@@ -934,7 +936,8 @@ class Live(Glass):
             note(d)
             d('agents ' + ' '.join([a for a in TIM if a[:3] != 'ota'] + ['ota:claude:vscode', SHOP]))
             self.assertEqual(d.now['app'], 'vscode')
-            d('button')
+            d('press')
+            d('release')
             self.assertEqual(d('wait 100')['app'], 'harness')
         with self.subTest('picked'):
             d = self.live(TIM, 'vscode')
@@ -942,7 +945,8 @@ class Live(Glass):
             w = next(w for w in d.now['words'] if w['text'] == 'Tim')
             d.tap(w['x'] + w['w'] // 2, w['y'] - 30)
             note(d)
-            d('button')
+            d('press')
+            d('release')
             self.assertEqual(d('wait 8000')['app'], 'harness')   # what they picked holds
             d('front harness')
             self.assertEqual(d('front vscode')['app'], 'vscode')   # until the next change of app
