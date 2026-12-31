@@ -831,3 +831,5 @@ it.each(['Friday.', 'On Friday.', 'Friday, please.'])('"%s", behind what was rea
   await say('Yes.')
   expect(sent()).toEqual([expect.stringMatching(/^On Friday/)])
 })
+// "Should I ask Harbor to last year's builds can go now?" (2027-01-01)
+it.each([["Last year's builds can go now.", "Should I tell Harbor: last year's builds can go now?"], ['Old drafts may go.', 'Should I tell Harbor: old drafts may go?'], ['Delete the old builds.', 'Should I ask Harbor to delete the old builds?'], ['Harbor, delete the old builds.', 'Should I ask Harbor to delete the old builds?']])('a wish that is no order is told, and nobody is asked "to" it: "%s"', (heard, back) => { expect(wholeSaid('Harbor', { heard }, 'en')).toBe(back) })

@@ -440,10 +440,12 @@ describe('an order that only points goes with what Chief had just told them', ()
     expect(sent()).toEqual(['Falcon: Add that.'])
   })
   it('and what is read back to them for a yes is what then goes, word for word', async () => {
-    says = 'Thursday has the most, with 41 orders.'; await say('Which day has the most orders?')
-    says = 'Okay.'; order = 'Delete that.'
-    expect(await say('Tell Falcon to delete that.')).toBe('Should I ask Falcon to delete that?'); expect(sent()).toEqual([])
-    await say('Yes.'); expect(sent()).toEqual(['Falcon: Delete that.'])
+    says = 'The old menu is still there.'; await say('What is in there?')
+    says = 'Okay.'; order = 'Delete the old menu.'
+    expect(await say('Tell Falcon to delete that.')).toBe('Should I ask Falcon to delete the old menu?'); expect(sent()).toEqual([])
+    await say('Yes.'); expect(sent()).toEqual(['Falcon: Delete the old menu.'])
+    // Whoever brings it, a bare one is never read back.
+    order = 'Delete that.'; expect(await say('Tell Falcon to delete that.')).toBe('Delete what?'); await say('Yes.'); expect(sent()).toHaveLength(1)
   })
   it('and they hear it back without that', () => {
     const goes = withWhatBefore('Send it to print.', 'The "old" flyer is ready.')
@@ -476,10 +478,26 @@ describe('an order that only points goes with what Chief had just told them', ()
       says = ''; expect(await tell('Bảo Falcon xoá cái đó đi.', 'Xoá cái đó đi.')).toBe('Xoá cái gì?')
       expect(sent()).toEqual([]); await say('Yes.'); expect(sent()).toEqual([])
     })
+    // The model had written it softer, and their own bare words were read back in its place: "Should I ask Magnet to delete them?" (2027-01-01).
+    it.each([
+      ['Falcon, delete them.', 'Clear out the old imports.', 'Delete the old imports.', 'Should I ask Falcon to delete the old imports?'],
+      ['Falcon, delete all of those.', 'Get the old imports out of there.', 'Delete all of the old imports.', 'Should I ask Falcon to delete all of the old imports?'],
+    ])('also where the model leaves out the act: "%s"', async (words, soft, whole, back) => {
+      says = 'The old imports are still there.'; await say('How are the old imports?'); says = ''
+      expect(await tell(words, soft, whole)).toBe(back); expect(answers[0]).toContain('does not say what'); expect(sent()).toEqual([])
+      says = 'Okay.'; await say('Yes.'); expect(sent()).toEqual([`Falcon: ${whole}`])
+    })
+    // "Imports" may be lines of code, so the order alone was none that is final, and their bare words were read back in place of it.
+    it.each([['Falcon, delete them.', 'Delete the old imports.', 'delete the old imports'], ['Delete those, Falcon.', 'Delete the old imports.', 'delete the old imports'], ['Falcon ơi, xoá mấy cái đó đi.', 'Xoá mấy tệp cũ đi.', 'xoá mấy tệp cũ']])('and where the model names it at once, that is what they hear and what goes: "%s"', async (words, whole, back) => {
+      const isVi = /[ạ-ỹ]/u.test(words)
+      says = isVi ? 'Mấy tệp cũ vẫn còn đó.' : 'The old imports are still there.'; await say(isVi ? 'Mấy tệp cũ sao rồi?' : 'How are the old imports?'); says = ''
+      expect((await tell(words, whole)).toLowerCase()).toContain(back); expect(sent()).toEqual([])
+      says = 'Okay.'; await say(isVi ? 'Ừ.' : 'Yes.'); expect(sent()).toEqual([`Falcon: ${whole}`])
+    })
     it('one that names it is read back as before', async () => {
       says = ''; expect(await tell('Tell Falcon to delete the old menu.', 'Delete the old menu.')).toBe('Should I ask Falcon to delete the old menu?')
     })
   })
-  it.each(['Delete that.', 'Delete it from the site.', 'Publish it today.', 'Delete them all.', 'Xoá cái đó đi.', 'Xoá nó đi.', 'Pay it.'])('"%s" names no thing', (one) => { expect(isUnnamed(one)).toBe(true) })
+  it.each(['Delete that.', 'Delete it from the site.', 'Publish it today.', 'Delete them all.', 'Xoá cái đó đi.', 'Xoá nó đi.', 'Pay it.', 'Delete them.', 'Delete these.', 'Delete those.', 'Delete all of it.', 'Delete all of those.', 'Xoá mấy cái đó đi.', 'Xoá hết mấy cái đó.'])('"%s" names no thing', (one) => { expect(isUnnamed(one)).toBe(true) })
   it.each(['Delete the old menu.', 'Take the old menu and delete it.', 'Delete that old menu.', 'Delete it, the old menu.', 'Xoá thực đơn cũ đi.', 'Xoá cái thực đơn đó.', 'Pay the invoice.'])('"%s" does', (one) => { expect(isUnnamed(one)).toBe(false) })
 })

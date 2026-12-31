@@ -416,6 +416,8 @@ const ordersNow = (heard: string, message: string): boolean => {
   const said = ` ${plain(heard)} `, at = said.indexOf(` ${plain(message)} `)
   return at >= 0 && isOrder(heard) && !/ (?:not|never|don t|stop|without|không|đừng|khỏi|chưa)(?: to)?$/u.test(said.slice(0, at))
 }
+/** "Should I ask Docs to delete that?": their yes was to a thing that nobody had named (2027-01-01). [act]: the order, with no more of the thing than "that". */
+const UNNAMED = (act: string): string => `"${act}" does not say what, and that cannot be taken back. Nothing was sent. If the thing is clear from what you two just said, call tell again at once: their own verb, and the name of the thing in place of "that" or "them", and nothing else added. If it is not clear, guess nothing, and ask only that: "${whichThingSaid(act).replace(/^\[\w+\] /u, '')}"`
 /** All that run, as the tool has it. */
 const EVERYONE = 'everyone'
 /** And so many get it with their yes to that. */
@@ -1413,8 +1415,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
         if (strange.length) return no(`${strange.slice(0, 6).map(({ word }) => `"${word}"`).join(', ')}: nobody said that in this talk. Nothing was sent. Write the order again with what they said, and add nothing.`)
         if (plain(message) === '') return no('That message has no words. Nothing was sent. Write what they want it to do, or ask them that.')
         if (message.length > 2_000) return no('At most 2,000 letters. Nothing was sent.')
-        // "Should I ask Docs to delete that?": their yes was to a thing that nobody had named (2027-01-01).
-        if (!input.isSure && !input.isById && isUnnamed(message) && lastingOf(message, ours()) !== undefined) return no(`"${message}" does not say what, and that cannot be taken back. Nothing was sent. If the thing is clear from what you two just said, call tell again at once, with its name in place of "that" or "it", and nothing else added. If it is not clear, guess nothing, and ask only that: "${whichThingSaid(message).replace(/^\[\w+\] /u, '')}".`)
+        if (!input.isSure && !input.isById && isUnnamed(message) && lastingOf(message, ours()) !== undefined) return no(UNNAMED(message))
         // Said once: what is written so again is meant so.
         if (holdsBoth(message) && holdsBoth(heard) && !said.turn.putRight) { said.turn.putRight = true; return no('They put a word of it right in the same breath, and both stand in that message. Nothing was sent. Write it again as they want it now, with the last of the two alone, and send that.') }
       }
@@ -1437,6 +1438,13 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
           return lastingOf(its, ours()) !== undefined || endsUnasked(its, undefined, named)
         }
         if (!isFinal(message) && sentences(theirs_).flatMap(clauses).some((one) => isFinal(one) && (isOrder(one) || startsDoing(one, tongueOf(one)) || readsAsWish(one))) && !lines.at(-1)?.sent?.length) {
+          const bare = sentences(theirs_).flatMap(clauses).map((one) => to.reduce((left, agent) => partOf(left, nameOf(agent)), one)).find((one) => isFinal(one) && isUnnamed(one))
+          if (bare) {
+            // The same act with the thing by its name, "Delete the old imports.", says all of it: that is what they hear, and what goes.
+            if (isUnnamed(message) || !` ${plain(message)} `.includes(` ${plain(bare).split(' ')[0]} `)) return no(UNNAMED(bare))
+            said.turn.onSecond?.({ key: keyOf(ids, message), agents: ids, words: message })
+            return no(`"${heard}" cannot be taken back. Nothing was sent: "${message}" is read back to them. Say nothing of it.`)
+          }
           said.turn.onSecond?.({ key: keyOf(ids, theirs_), agents: ids, words: theirs_ })
           return no(`"${message}" leaves out what cannot be taken back in "${heard}". Nothing was sent: their own words are read back to them. Say nothing of it.`)
         }
