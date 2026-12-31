@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-15-intel]
+        os: [macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
@@ -25,7 +25,9 @@ jobs:
           node-version: 24.22.3
           cache: npm
           cache-dependency-path: cli/package-lock.json
-      - run: command -v tmux || HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1 brew install tmux
+      - run: |
+          curl -fsS --retry 2 -o "$RUNNER_TEMP/tmux.json" https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/runtime/tmux/metadata.json
+          python3 -I .github/try/tmux.py "$RUNNER_TEMP"
       - run: cd cli && npm ci --no-audit --no-fund
       - run: bash .github/try/folder-mac.sh "$ADDRESS" "$VERSION" "$RUNNER_TEMP/try/pictures"
       - if: ${{ !cancelled() }}

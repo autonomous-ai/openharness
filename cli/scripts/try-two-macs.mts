@@ -1,7 +1,7 @@
 /** A try, never for main: two computers of one made-up account, "Studio" (the app's) and "Book", on a stand-in backend. */
 import { createServer as httpServer, request as httpRequest } from 'node:http'
 import { connect as netConnect } from 'node:net'
-import { copyFileSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, lstatSync, readdirSync, readFileSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { setUpTestNode } from '../src/testing/testNode.js'
 import { b64e, newIdentity } from '../src/lib/e2ee/core.js'
@@ -36,6 +36,12 @@ writeFileSync(join(out, 'app-env.json'), JSON.stringify({ ...A.env, USER: 'teste
 httpServer((q, r) => { const u = new URL(q.url!, 'http://x')
   if (u.pathname === '/up') r.end(JSON.stringify([a, b, c].map((m) => [m.name, backend.nodeUp(m.machineId)])))
   else if (u.pathname === '/log') r.end((u.searchParams.get('m') === 'b' ? B : A).log().split('\n').slice(-80).join('\n'))
+  else if (u.pathname === '/said') { const out: string[] = []
+    for (const f of readdirSync(join(B.env.HOME!, '..'), { recursive: true, encoding: 'utf8' }).filter((x) => x.endsWith('.jsonl'))) {
+      const full = join(B.env.HOME!, '..', f); if (!lstatSync(full).isFile()) continue
+      for (const line of readFileSync(full, 'utf8').split('\n')) if (/"type":"(user|assistant)"/.test(line)) out.push(`${f.split('/').at(-1)!.slice(0, 8)} ${line.slice(-700)}`)
+    }
+    r.end(out.join('\n') || 'no conversation') }
   else if (u.pathname === '/panes') void B.tmux.run('list-panes', '-a', '-F', '#{pane_current_path} #{pane_current_command}').then((x) => r.end(x), (e) => r.end(String(e))); else r.end('?') }).listen(19564, '127.0.0.1')
 process.on('SIGTERM', () => { void Promise.allSettled([A.close(), B.close(), C.close()]).then(async () => { front.close(); await backend.close(); off(); process.exit(0) }) })
 console.log('ready'); setInterval(() => {}, 1 << 30)
