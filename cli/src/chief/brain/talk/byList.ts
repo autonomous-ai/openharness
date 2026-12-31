@@ -1,7 +1,7 @@
 /** What waits, as they speak of it: which of it they want now, which not, and what is left as it is. */
 import { oneLine } from '../brief.js'
 import { isIdea } from '../check.js'
-import { asksAgain, asksElse, asksMore, isNo, letsItBe, plain, shares } from '../heard.js'
+import { afterYes, asksAgain, asksElse, asksMore, isNo, isYes, letsItBe, plain, shares } from '../heard.js'
 import { mentioned } from '../names.js'
 import { asksWhatSaid, asksWhichOnes, BUSY_MS, busyUntil, isBusy, opensIt, setsTime, wantsIt, whenIn, whoseSaid } from '../opening.js'
 import { laterSaid, moreWaits, offSaid, pick, restSaid, topicIn, whatWaits, whichTopicSaid } from '../picking.js'
@@ -66,16 +66,17 @@ export function openByList(talk: Talking): ByList {
       if (asksWhatSaid(heard) ? isTold || (!named.length && !opens) : asksMore(heard) && !opens && talk.finished.some((one) => !one.isTold)) return did('they want to hear what was answered', () => talk.finish(turn, tellAnswers(isTold ? new Set(named) : undefined, !asksWhatSaid(heard)), { ...left, did: true }))
     }
     /** The first of these now, and the others after it by themselves. */
-    const go = (ids: string[], line: string, isRead = false): Promise<true> => did(line, async () => {
+    const go = (ids: string[], line: string, isRead = false, cameFor: string[] = []): Promise<true> => did(line, async () => {
       // What they bring up themselves comes before what they had picked. A pick from the list is all they want of it.
       talk.queue = [...ids.slice(1), ...(picks ? [] : talk.queue.filter((id) => !ids.includes(id)))]
       talk.some = (opens || turn.stands.tells) && ids.length > 1 && ids.length < all.length ? ids.length : undefined
       turn.spoken = true
       // "Shop, take the first one." is the first of what Shop asks, and not of the list.
       const [first] = talk.openOf(ids), isOfTheirs = first !== undefined && placeChosen(heard, first.options.length) !== undefined && mentioned(talk.reader.agents(), heard).some(({ agent }) => agent.id === first.agent)
-      await talk.bring(talk.openOf(ids), SAID.settled[talk.tongue], { answers: turn.id, from: turn.step, ...((opens || isRead || isOfTheirs) && { heard }), ...(isRead && { isRead }) })
+      await talk.bring(talk.openOf(ids), SAID.settled[talk.tongue], { answers: turn.id, from: turn.step, ...((opens || isRead || isOfTheirs) && { heard }), ...(isRead && { isRead }), cameFor })
     })
-    // "Yes, read me Shop's question.": code has the words of it, and no model is asked. After "Got a minute?" the others come after that one.
+    // "Yes, read me Shop's question.": code has the words of it, and no model is asked. A yes to "Got a minute?" has the others come after that one.
+    // With no yes they want this one alone: another agent's question had come right behind "sent to Shop." (2026-12-31).
     // Of one they have heard "Tell me about it." asks for more than its words.
     const isUp = opens !== undefined || (asked !== undefined && !turn.second && !turn.put && !turn.stands.offer && !asksAgain(heard) && READS.test(heard)), read = wantsRead(heard, talk.reader.agents(), isUp)
     if (read) {
@@ -93,7 +94,8 @@ export function openByList(talk: Talking): ByList {
       // Its last one has its answer: read out once more it sounded as if it waited still (2026-12-31).
       const last = one || read.of === undefined ? undefined : talk.decisions.all().filter((d) => isOf(d) && d.how === 'said' && d.called !== undefined && talk.now() - Date.parse(d.called) < ANSWERED_MS).at(-1), chosen = last && (typeof last.call === 'number' ? last.options[last.call] : last.words)
       if (last && chosen) return did('they want to hear a question that they have answered: they are told so', () => talk.finish(turn, hasAnswerSaid(talk.nameOf(last.agent), chosen, talk.tongue), { heardBySession: true }))
-      if (one) return go([one.id, ...came.map(({ id }) => id).filter((id) => id !== one.id)], 'they want to hear the question: it is read out', true)
+      const others = talk.openOf(opens ?? turn.stands.cameFor ?? []).map(({ id }) => id).filter((id) => id !== one?.id), isAll = opens !== undefined && (read.of === undefined || isYes(heard.slice(0, heard.length - afterYes(heard).length)))
+      if (one) return go([one.id, ...(isAll ? others : [])], 'they want to hear the question: it is read out', true, isAll ? [] : others)
     }
     // They ask for just what Chief has offered: the model had offered it once more.
     const [offered] = opens ? talk.openOf(opens).filter((d) => !isIdea(d)) : []

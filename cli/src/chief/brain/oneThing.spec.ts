@@ -11,7 +11,7 @@ import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 const QUESTION = 'The market sign is ready: should it show a fish or a crab?'
-let devices: FakeDevices, decisions: Decisions, talk: Talk, gives: string, tells: string | undefined, tellsNext: string | undefined, bakery: ChiefAgent, isUrgent: boolean, isWritten: boolean, offers: string | undefined, hears: number, dir: string, its: FakeReader, thinksMs: number
+let devices: FakeDevices, decisions: Decisions, talk: Talk, gives: string, tells: string | undefined, tellsNext: string | undefined, bakery: ChiefAgent, isUrgent: boolean, isWritten: boolean, offers: string | undefined, decides: string | undefined, hears: number, dir: string, its: FakeReader, thinksMs: number
 /** Chief as it starts, also once more on what it had written down. */
 const start = async (): Promise<void> => {
   const book = new Book(dir), notes = await openNotes({ book, log: () => {} })
@@ -21,6 +21,7 @@ const start = async (): Promise<void> => {
     book, reader: its, decisions, notes, delivery, devices, log: () => {},
     session: { ask: async (text: string, { onText }: Partial<AskOptions> = {}) => {
       if (tells) { const message = tells; tells = undefined; await delivery.tell(talk.turn()!, { agents: ['Site'], message, words: talk.turn()!.heard }) }
+      if (decides) { const option = decides; decides = undefined; await delivery.decide(talk.turn()!, { decision: decisions.open().find(({ topic }) => topic === 'guest pass')!.id, option, words: talk.turn()!.heard }) }
       if (tellsNext) { const message = tellsNext; tellsNext = undefined; await delivery.tell(talk.turn()!, { agents: ['Garden'], message, words: talk.turn()!.heard }) }
       if (thinksMs) await new Promise((done) => { setTimeout(done, thinksMs) })
       // As it writes: they hear its first sentence before the rest is there.
@@ -41,7 +42,7 @@ const comes = async (due?: Date): Promise<void> => {
 }
 beforeEach(async () => {
   vi.useFakeTimers({ now: new Date(2026, 11, 29, 12, 0) })
-  devices = new FakeDevices(); gives = '<say></say>'; tells = tellsNext = undefined; isUrgent = isWritten = false; offers = undefined; hears = thinksMs = 0
+  devices = new FakeDevices(); gives = '<say></say>'; tells = tellsNext = undefined; isUrgent = isWritten = false; offers = decides = undefined; hears = thinksMs = 0
   dir = folder(); its = new FakeReader()
   bakery = ['Site', 'Garden', 'Bakery'].map((name) => its.add(name))[2]!
   await start()
@@ -429,5 +430,54 @@ describe('nothing of another agent stands behind an answer, whoever would put it
       if (more.startsWith('Con sông')) expect(heard).toContain('trưa nay có.')
     }
     expect(await say('Sao bản đồ trễ vậy?', '[calm] Bản đồ chưa xong. Garden đang chờ Bakery.')).toContain('Garden đang chờ Bakery.')
+  })
+})
+
+describe('they had one question read, and it is not the one that Chief came for', () => {
+  const OTHERS = /fish|crab|Bakery|market sign/
+  /** Chief has come for Bakery's, and Site asks something too. */
+  const both = async (due?: Date): Promise<void> => {
+    await comes(due)
+    const [site] = its.agents(), question = 'The guest pass is ready: circles or squares?'
+    its.write(site!, 'agent', question)
+    decisions.add({ kind: 'design', agent: site!.id, message: 1, question, options: ['Circles, friendlier', 'Squares, room for longer names'], facts: [], spoken: question, pick: 0, why: 'x', topic: 'guest pass' })
+    talk.changed()
+  }
+  const settle = async (): Promise<string> => {
+    decides = 'Squares, room for longer names'
+    const heard = await say('Tell Site to use squares for the guest passes.')
+    expect(devices.sends).toHaveLength(1)
+    return heard
+  }
+  it.each([false, true])('their answer to it ends there, and the other one comes as they take note of that (urgent: %s)', async (urgent) => {
+    isUrgent = urgent
+    await both()
+    expect(await say("Read me Site's question.")).toMatch(/circles or squares\?$/)
+    expect(await say("What's the downside of circles?", '[calm] Circles leave less room for long names.')).not.toMatch(OTHERS)
+    const heard = await settle()
+    expect(heard).toContain('Site')
+    expect(heard).not.toMatch(OTHERS)
+    expect(await say('What exactly did you tell Site?')).not.toMatch(OTHERS)
+    expect(await say('Okay, thanks.')).toMatch(ASKS)
+  })
+  it('nor where they had asked something else before', async () => {
+    await both()
+    expect(await say(...TURNS[0])).not.toMatch(OTHERS)
+    expect(await say("Read me Site's question.")).toMatch(/circles or squares\?$/)
+    expect(await settle()).not.toMatch(OTHERS)
+    expect(await say('Okay, thanks.')).toMatch(ASKS)
+  })
+  it('it comes back by itself where they say no more', async () => {
+    await both(new Date(2026, 11, 29, 12, 50))
+    await say("Read me Site's question."); await settle()
+    talk.line({ over: 'silence' })
+    const from = devices.clips.length
+    await pass(40 * 60_000)
+    expect(devices.clips.slice(from).map((one) => one.text).join(' ')).toMatch(/market sign/)
+  })
+  it('had they said yes to what Chief came for, that comes behind it', async () => {
+    await both()
+    await say("Yes, read me Site's question.")
+    expect(await settle()).toMatch(ASKS)
   })
 })
