@@ -21,6 +21,7 @@ class LogWriter {
   LogWriter({
     this.mostBehind = 256,
     this.patience = const Duration(milliseconds: 4),
+    this.patienceAtQuit = const Duration(seconds: 3),
   });
 
   /// So many writes handed over and not done, and the app waits for the disk
@@ -29,6 +30,9 @@ class LogWriter {
 
   /// How long a line written at once may hold the app: a part of a frame.
   final Duration patience;
+
+  /// How long quitting waits for what is not written yet, at most.
+  final Duration patienceAtQuit;
 
   SendPort? _thread;
   late final _Done _done;

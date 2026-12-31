@@ -168,6 +168,20 @@ void main() {
     },
   );
 
+  test('a slow spell costs one wait, until all is written', () async {
+    writer = LogWriter(patience: _held);
+    await writer.start();
+    final file = slow()..append('0');
+    expect(time(() => file.append('1')), lessThan(_held * 0.5));
+    // The first is written, the second just begun.
+    while (!file.currentFile.existsSync()) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    expect(time(() => file.append('2')), lessThan(_held * 0.5));
+    await writer.written();
+    expect(time(() => file.append('3')), greaterThan(_held * 0.9));
+  });
+
   test('too far behind, the app waits and drops nothing', () async {
     writer = LogWriter(mostBehind: 2);
     await writer.start();
@@ -194,6 +208,19 @@ void main() {
       // Waits for the first; the four behind it then go to four files.
       first.append('2');
       expect(time(() => first.append('3')), lessThan(_slow * 2.5));
+    },
+  );
+
+  test(
+    'a disk that does not come back holds the quit for a while only',
+    () async {
+      writer = LogWriter(patienceAtQuit: _held);
+      await writer.start();
+      slow()
+        ..append('0')
+        ..append('1');
+      expect(time(writer.finish), lessThan(_held * 1.6));
+      await writer.written();
     },
   );
 
