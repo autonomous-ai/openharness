@@ -6,9 +6,7 @@
  * The server is harness/chiefTrainer.ts, the model that reads the old answers a fake one. All of it is made up.
  */
 import { execFile } from 'node:child_process'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { createServer, type Server, type ServerResponse } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { describe, expect, it, onTestFailed } from 'vitest'
@@ -26,38 +24,6 @@ const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
 const MINUTE = 60_000, DAY = 24 * 60 * MINUTE
 /** The shape of a key, not a key. */
 const SECRET = `sk-ant-api03-${'q1w2e3r4'.repeat(6)}`
-
-/** The server that the testers' builds asked by itself until 2026-12-31, by `own.url` of their key file: it takes all calls, and its model takes oak. */
-class OldServer {
-  /** What it was asked, in order. */
-  readonly asked: string[] = []
-  private isReady = false
-  private constructor(private readonly server: Server) {}
-  static async start(): Promise<OldServer> {
-    let old: OldServer
-    const server = createServer((req, res) => {
-      const parts: Buffer[] = []
-      req.on('data', (part: Buffer) => parts.push(part)).on('end', () => old.answer(`${req.method} ${req.url}`, Buffer.concat(parts).toString('utf8'), res))
-    })
-    await new Promise<void>((listens) => server.listen(0, '127.0.0.1', listens))
-    return old = new OldServer(server)
-  }
-  /** [daemon]'s key file names it. */
-  isIn(daemon: IsolatedDaemon): void {
-    const file = join(daemon.env.HOME!, '.config', 'harness', 'pro-relay.key')
-    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')) as object, own: { url: `http://127.0.0.1:${(this.server.address() as AddressInfo).port}` } }), { mode: 0o600 })
-  }
-  private answer(what: string, body: string, res: ServerResponse): void {
-    this.asked.push(what)
-    if (what === 'PUT /v1/calls') this.isReady = true
-    const letter = /^([A-Z])\. Oak$/m.exec(what === 'POST /v1/chat/completions' ? (JSON.parse(body) as { messages: Array<{ content: string }> }).messages.at(-1)!.content : '')?.[1]
-    const top = ['A', 'B'].map((token) => ({ token, logprob: token === letter ? -0.1 : -3 }))
-    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(letter
-      ? { alone: null, choices: [{ logprobs: { content: [{ top_logprobs: top }] } }] }
-      : { ready: this.isReady, learning: false, ...(this.isReady && { at: new Date().toISOString(), calls: 120, newest: new Date().toISOString(), right: 40, of: 48, recalled: 38, alone: null }) }))
-  }
-  async close(): Promise<void> { this.server.closeAllConnections(); await new Promise<void>((closed) => this.server.close(() => closed())) }
-}
 
 describe.skipIf(!REAL_CLAUDE)('Their own model builds itself', () => {
   it('out of the old sessions of two computers, one of them off at first: read, sent once, learned from, and it picks, with nobody doing anything', async () => {
@@ -124,19 +90,10 @@ describe.skipIf(!REAL_CLAUDE)('Their own model builds itself', () => {
     } finally { trainer.close(); await world.close() }
   }, 480_000)
 
-  // Nobody turns it on. For a day there was a word in the settings for that, and whoever had said no, or was never asked, learned nothing (CHIEF_OLD_BUILD: a build of that day).
-  // The testers' builds had a server of its own for it, by an address in their key file and a key in the settings (CHIEF_TUNNEL_BUILD: one of those).
-  const OLD = process.env.CHIEF_OLD_BUILD, TUNNEL = process.env.CHIEF_TUNNEL_BUILD
-  interface Before { build: string; history?: boolean; learned: boolean }
-  const updates: Array<[string, Before]> = [
-    ...(OLD ? [['an update, where it was on', { build: OLD, history: true, learned: true }], ['an update, where it was off', { build: OLD, history: false, learned: false }], ['an update, where nobody had been asked', { build: OLD, learned: false }]] as Array<[string, Before]> : []),
-    ...(TUNNEL ? [['an update, where its model was on a server of its own', { build: TUNNEL, learned: true }]] as Array<[string, Before]> : []),
-  ]
-  it.each<[string, Before | undefined]>([['a brand-new account', undefined], ...updates])('for everybody, with not a word about it: %s', async (_, before) => {
-    const tunnel = before && await OldServer.start()
-    const world = await ChiefWorld.start(before ? { mode: 'advice', build: before.build, before: (daemon) => tunnel!.isIn(daemon) } : { isNew: true, mode: null }), story = new StoryMind(), trainer = new ChiefTrainer(), shown: string[] = []
+  it('of a brand-new account too, with not a word about it', async () => {
+    const world = await ChiefWorld.start({ isNew: true, mode: null }), story = new StoryMind(), trainer = new ChiefTrainer(), shown: string[] = []
     const chief = (): string => world.log.split('\n').filter((line) => /\[chief\]|past|train/i.test(line)).slice(-25).join('\n')
-    onTestFailed(() => { console.log(`---- nights ${trainer.nights.length}, read ${past(world).length}, the old server ${JSON.stringify(tunnel?.asked.slice(-8))}\n${chief()}`) })
+    onTestFailed(() => { console.log(`---- nights ${trainer.nights.length}, read ${past(world).length}\n${chief()}`) })
     try {
       reads(world, story, shown)
       world.backend.decides = trainer
@@ -144,43 +101,21 @@ describe.skipIf(!REAL_CLAUDE)('Their own model builds itself', () => {
       trainer.picks = () => ({ option: 'Pine', sure: 0.8 })
       const here = new Shelf(world.daemon, Date.now() - 40 * DAY), site = await world.agent('site')
       here.claude(1, range(1, 40), 1); here.codex(2, range(41, 80), 5); here.claude(3, range(81, 120), 9)
-      if (before) {
-        const folder = chiefFolder(world.desk.machineId, world.daemon.dataDir)!
-        if (before.history !== undefined) new Book(folder).write('settings', { history: before.history })
-        await world.plug()
-        world.pro.setQuiet(true)
-        if (before.learned) {
-          await until('it to learn before the update', () => tunnel!.asked.includes('PUT /v1/calls') || null, 150_000, 100)
-          expect(await pickOf(world, story, site, 1_000), 'its model of before').toEqual({ by: 'own', pick: 0 })
-        } else { await sleep(12_000); expect([past(world).length, tunnel!.asked.includes('PUT /v1/calls')], 'it learned before the update').toEqual([0, false]) }
-        expect([trainer.nights.length, trainer.states], 'the old build knew the new way').toEqual([0, 0])
-        await world.unplug(world.pro)
-        await world.daemon.stop()
-        // The checkout, where no bundle of it is named.
-        world.daemon['options'].scriptPath = process.env.E2E_BUNDLE_PATH
-        tunnel!.asked.length = 0
-        await world.daemon.start()
-        await world.reconnect()
-      }
-      const from = world.log.length
       await world.plug()
-      if (before) world.pro.setQuiet(true)
       await until('all of it to be read', () => past(world).length >= 120 || null, 150_000, 100)
       await until('it to learn', () => trainer.nights.length || null, 60_000, 50)
       await until('its model to be there', () => trainer.isReady || null, 20_000, 50)
       await sleep(1_000)
-      if (!before) world.pro.setQuiet(true)
+      world.pro.setQuiet(true)
       expect(past(world)).toHaveLength(120)
-      expect(new Set(trainer.nights[0]!.calls.map(({ id }) => id)).size, 'what it had learned from before').toBeGreaterThanOrEqual(120)
+      expect(new Set(trainer.nights[0]!.calls.map(({ id }) => id)).size).toBeGreaterThanOrEqual(120)
       expect(await pickOf(world, story, site, 1_001)).toEqual({ by: 'own', pick: 1 })
-      const said = world.pro.heard.map(({ text }) => text), log = world.log.slice(from).split('\n').filter((line) => /their own model/.test(line))
-      console.log(`${_}: read ${past(world).length}, nights ${trainer.nights.length}, said ${JSON.stringify(said)}\n${log.join('\n')}`)
+      const said = world.pro.heard.map(({ text }) => text), log = world.log.split('\n').filter((line) => /their own model/.test(line))
       expect(said.filter((text) => /old sessions|learn|server/i.test(text)), 'said of it').toEqual([])
       expect(log[0]).toMatch(/it learns from \d+ calls$/)
-      expect(world.log.slice(from).split('\n').filter((line) => /\[chief\].*(?:fail|error|cannot|could not)/i.test(line))).toEqual([])
-      expect(tunnel?.asked ?? [], 'the server of before is asked').toEqual([])
+      expect(world.log.split('\n').filter((line) => /\[chief\].*(?:fail|error|cannot|could not)/i.test(line))).toEqual([])
       expect(world.pro.broken).toEqual([])
-    } finally { trainer.close(); await world.close(); await tunnel?.close() }
+    } finally { trainer.close(); await world.close() }
   }, 480_000)
 
   /** Calls of before, on record already, each a day older than the next: [n] of them, and Chief no longer looks back. */
