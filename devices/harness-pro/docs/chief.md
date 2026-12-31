@@ -997,7 +997,12 @@ Chief to devices:
   write to themselves, or only their own words where they ask what they said. The closest come first: those with most of their words, a
   rare one for more than a common one; a new one before an old one; words that stand near to one another; an answer before what was told
   in passing, however much of that has come since. Before all of them, of "my printer", come three where an agent writes "your printer".
-  Of a long one stand its beginning, which says what it came to, and the place where their words are. None to a question that names nothing ("is it done yet?"), to small talk, and to how a project stands that the page has.
+  Of a long one stand its beginning, which says what it came to, and the place where their words are. None to small talk, and to how a project stands that the page has. Where they only ask on
+  ("Why?", "is it done yet?") it is of what Chief has just said: the words of its last sentence are looked for.
+  Where the model says that none of it tells what they ask, code looks once more while they hear that it takes a moment: at any day, and in the twelve newest messages of the
+  agents that they or Chief just spoke of, two at most. The model answers from what is new in that, 4,000 letters of it at most, and may look itself with other words. Not where they only asked on in
+  English, as the words are known there: with nothing new its first answer is said at once. A look of its own is a call to it more, and all of it took 1.6 to 5.4 s in four of four, of which the
+  look was 0.1 s (2026-12-31). Of days that are over (`look_back`) it always looks itself.
   `search` gives both sessions the same, and says where no message has every word.
 - **Without a model** (`brain/reach.ts`, `brain/talk/self.ts`). The first refusal of our key (401, 403), of whatever call, is known
   to all of Chief: no look begins, Think waits, and nothing is asked for the person. Claude Code tells of one 2.3 s after the

@@ -13,7 +13,7 @@ import { callsChief, asSaid } from '../lead.js'
 import { mentioned, NAMED } from '../names.js'
 import { nearAsked } from '../nearName.js'
 import { asksPast, dated, followsPast, missingTime, namesPast } from '../back.js'
-import { beside } from '../beside.js'
+import { beside, further } from '../beside.js'
 import { asksForHands, byVoice } from '../byVoice.js'
 import { saysPair, withoutPair } from '../pronouns.js'
 import { nearTo } from '../near.js'
@@ -320,7 +320,7 @@ export function openByModel(talk: Talking): ByModel {
     const isOfWork = !isChat || DID_YOU.test(plain(heard))
     const its = talk.stretchOf(heard), stretch = its && await talk.stretchGiven(its)
     if (stretch) (turn.found ??= []).push(...stretch.lines)
-    const written = stretch || isStated || (strict && !isFirst) || !isOfWork || background || isWhy || asksPicture(heard) || asksStuck(heard) ? [] : await beside(talk.reader, heard, { nameOf: (agent) => talk.nameOf(agent.id), now: talk.now() })
+    const written = stretch || isStated || (strict && !isFirst) || !isOfWork || background || isWhy || asksPicture(heard) || asksStuck(heard) ? [] : await beside(talk.reader, heard, { nameOf: (agent) => talk.nameOf(agent.id), now: talk.now(), before: turn.before })
     // What the page has not taken in of what they ask how it stands: the newest messages of those agents (part 6).
     const fresh = talk.freshOf(heard)
     const since: Since | undefined = fresh?.news.length || fresh?.unread.length ? {
@@ -570,9 +570,21 @@ export function openByModel(talk: Talking): ByModel {
       turn.isPlain = false
       // Only where nothing it was given tells that does it look, and they hear at once that it does.
       if (!turn.spoken && !turn.words && isOfWork && saysUnseen(sentences(reply.text)[0] ?? '')) {
-        code.push('nothing that it was given tells that: it looks further')
-        talk.hold(turn, true)
-        reply = await askMore(`They have not heard that. Look now: call search, or read_agent${namesPast(heard) ? ', or look_back for what is over' : ''}. Then answer ${inSay(talk.tongue)}`)
+        const isOver = namesPast(heard), more = isOver ? undefined : await further(talk.reader, heard, { nameOf: (agent) => talk.nameOf(agent.id), now: talk.now(), before: turn.before, given: written })
+        // Agents write in English, whatever is spoken here: the model has the other words for it.
+        const isAll = more?.isAll === true && talk.tongue === 'en'
+        if (more?.lines.length) {
+          code.push('nothing that it was given tells that: code looks further, and it answers from that')
+          talk.hold(turn, true)
+          turn.hasFound = true
+          ;(turn.found ??= []).push(...more.lines)
+          reply = await (isAll ? askPlain : askMore)(`They have not heard that. This is what else was written of it, the newest last:\n${more.lines.map((line) => `- ${line}`).join('\n')}\nAnswer from it at once, with no tool. ${isAll ? 'Where none of it tells that, say that nobody has said.' : 'Only where none of it tells that, look once more with other words.'} Answer ${inSay(talk.tongue)}`)
+        } else if (isAll) code.push('nothing that it was given tells that, and nothing else was written of it')
+        else {
+          code.push('nothing that it was given tells that: it looks further')
+          talk.hold(turn, true)
+          reply = await askMore(`They have not heard that. Look now: call search, or read_agent${isOver ? ', or look_back for what is over' : ''}. Then answer ${inSay(talk.tongue)}`)
+        }
       }
     }
     if (reply.isUndated && !turn.spoken && !turn.words) {

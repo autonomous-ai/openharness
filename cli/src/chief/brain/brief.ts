@@ -14,7 +14,7 @@ import { asksPast, followsPast } from './back.js'
 import { errorKind } from '../../lib/log.js'
 import { heedful, type Advised } from '../decide/advice.js'
 import type { ChiefAgent, ChiefMessage, Decision, Log, Reader } from '../types.js'
-import { naming } from './beside.js'
+import { namesIt, naming } from './beside.js'
 import { clash, type Plan } from './plans.js'
 import { isIdea } from './check.js'
 import type { Decisions } from './decisions.js'
@@ -506,7 +506,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       }
       if (turn.earlier) text += `You asked them back about this order of theirs: "${turn.earlier}". What they say now answers that. With it the order is whole: call tell.\n`
       if (written?.length && !isBare && !its?.isAll) {
-        text += `This is what search finds for what they ask, the newest last: where they just talk with you, it has nothing to do with it. "You" and "your" in an agent's words are the person's own.\n${written.map((line) => `- ${line}`).join('\n')}\n`
+        text += `This is what search finds for ${namesIt(turn.heard) ? 'what they ask' : 'what you had just told them'}, the newest last: where they just talk with you, it has nothing to do with it. "You" and "your" in an agent's words are the person's own.\n${written.map((line) => `- ${line}`).join('\n')}\n`
           + (isPast ? '' : 'Answer from it at once, with no tool: from the newest that tells it, as an older one may be over. Only where none of it tells what they ask, and nothing else you were given does, look further.\n')
       }
       if (isPast) text += 'They ask of days that are over, and the page has no more of those: call look_back once, with the words that matter and the days they mean. Say the day with what you tell, and nothing of it as if it were so now.\n'
