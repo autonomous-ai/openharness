@@ -196,7 +196,7 @@ export function openReports({ reader, waits, reason, log, now = Date.now, trace,
   now?: () => number
   trace?: Trace
   /** There is one more. */
-  changed: () => void
+  changed: (news: News, source: string, signal: AbortSignal) => void
 }): Reports {
   /** By agent, oldest first. */
   const orders = new Map<string, Order[]>()
@@ -254,7 +254,7 @@ export function openReports({ reader, waits, reason, log, now = Date.now, trace,
     if (!news) return isLater && ++mine.tries < TRIES ? again(LOOK_MS) : undefined
     // "Yes" is no order: what it stood for is.
     mine.row = { id: order.id, agent: id, order: isBare(order.heard) ? given : order.heard, news, since: last.at, ...(step && { step }) }
-    changed()
+    changed(news, words.slice(-WORDS_LETTERS), signal)
   }
 
   const run = (id: string, mine: Known): Promise<void> => look(id, mine).then(() => { if (!mine.row && !mine.isWaiting) mine.isOver = true }, (error) => {

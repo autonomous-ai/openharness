@@ -528,7 +528,7 @@ export function openByModel(talk: Talking): ByModel {
       reply.text = its.text
       if (its.isOut) {
         reply = await askMore('Nothing was sent to anybody, and that sounds as if it was. They told you how something is, and gave no order. Answer that in one short sentence, or ask whether an agent should do something about it.')
-        if (!did() && !turn.spoken) reply.text = (await withoutSent(reply.text)).text || SAID.okay[talk.tongue]
+        if (!did() && !turn.spoken) reply.text = (await withoutSent(reply.text)).text || talk.notSent(turn)
       }
     }
     // "Sent to Pumps! Pumps has it and will wait until tomorrow." After the first of that they know.

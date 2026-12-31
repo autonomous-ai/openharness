@@ -76,12 +76,12 @@ describe('what can be heard', () => {
     due: new Date(2026, 11, 29, 11, 45).toISOString(),
     warning: { plan: text, against: 'Wait until I sign off.' },
   })
-  const report = async (text: string, isPrivate: boolean, alone: boolean) => {
+  const report = async (text: string, isPrivate: boolean, alone: boolean, ordinary?: TalkOptions['ordinary']) => {
     const site = reader.agents()[0]!
     const order = 'Check the latest changes.'
     reader.write(site, 'person', order, { state: 'working' })
     new Book(dir).write('talk', { t: new Date().toISOString(), heard: order, said: 'Sent to Shop!', sent: [{ agent: site.id, ok: true, text: order }] })
-    await start({ text, isPrivate }, alone)
+    await start({ text, isPrivate }, alone, { ordinary })
     reader.write(site, 'agent', text, { state: 'idle' })
     await pass(30_000)
   }
@@ -143,6 +143,34 @@ describe('what can be heard', () => {
     expect(last()).toBe('Welcome back. Docs is done. ' + question)
     expect(await aloud('Yes.')).toContain('tenant')
   })
+  // Its agent asked nothing, so it has no question (2026-12-31).
+  describe.each([['The tenant has signed the letter.', 'Shop has something for you. Want to hear it?', 'What needs me?'], ['Bên thuê ký thư rồi.', 'Shop có chuyện muốn báo. Nghe luôn không?', 'Có gì đang chờ?'], ['The tenant has signed. Shall I file it?', question, 'What needs me?']])('a private one whose agent wrote "%s"', (wrote, words, asks) => {
+    const isVi = asks !== 'What needs me?'
+    const opens = async (): Promise<Decision> => {
+      if (isVi) new Book(dir).write('talk', { t: new Date().toISOString(), heard: 'Có gì mới không?', said: 'Dạ.' })
+      await start()
+      const d = row('The letter', { message: reader.write(reader.agents()[0]!, 'agent', wrote).n, spoken: isVi ? 'Cất thư đi nhé?' : 'File the letter?' })
+      await pass(50)
+      return d
+    }
+    it('is offered so by itself, and read on a yes', async () => {
+      await opens()
+      await pass(25_000)
+      expect(last()).toBe(words)
+      expect(await aloud(isVi ? 'Ừ.' : 'Yes.')).toMatch(/letter|thư/)
+      expect(devices.sends).toEqual([])
+    })
+    it('by a tap', async () => { await touch(await opens()); expect(last()).toBe(words) })
+    it('as they ask what waits', async () => { await opens(); talk.line({ touch: 'talk' }); expect(await ask(asks)).toBe(words) })
+    it('and as they come back', async () => {
+      const wentAt = new Date(Date.now() - 25 * 60_000).toISOString()
+      await opens()
+      const at = new Date().toISOString()
+      reader.goes({ there: true, since: at, lastWord: at, wentAt })
+      await pass(5_000)
+      expect(last()).toBe(`${isVi ? 'Về rồi à!' : 'Welcome back.'} ${words}`)
+    })
+  })
   it('offers the marked question in a shared room', async () => {
     await start()
     row('The draft', { spoken: 'Send the letter to the tenant?' })
@@ -186,9 +214,33 @@ describe('what can be heard', () => {
     expect(text).toMatch(/new heading/i)
     expect(text).not.toContain('Transfer')
   })
-  it('speaks the count in a public report', async () => {
-    await report('The archive now has three thousand scans.', false, false)
+  it.each(['yes', 'unsure', 'failed', 'late', ''])('only offers a report when one check says "%s"', async answer => {
+    const judge = vi.fn(async () => 'no').mockImplementationOnce(async () => {
+      if (answer === 'failed') throw new Error('unavailable')
+      if (answer === 'late') return new Promise<string>(resolve => setTimeout(() => resolve('no'), 5_500))
+      return answer
+    })
+    await report('Her application is in the folder.', false, false, judge)
+    expect(last()).toBe('Shop finished. Want the details?')
+    expect(judge).toHaveBeenCalledTimes(2)
+    expect(await aloud('Yes.')).toContain('application')
+    expect(devices.sends).toEqual([])
+  })
+  it('offers a report without a judge', async () => {
+    await report('The client has received the letter.', false, false)
+    expect(last()).toBe('Shop finished. Want the details?')
+  })
+  it('speaks the count in a public report after two clear verdicts', async () => {
+    const judge = vi.fn(async () => 'no')
+    await report('The archive now has three thousand scans.', false, false, judge)
+    expect(judge).toHaveBeenCalledTimes(2)
     expect(last()).toContain('three thousand scans')
+  })
+  it('speaks directly at home, without any extra check', async () => {
+    const judge = vi.fn(async () => 'yes')
+    await report('Their forms are ready.', true, true, judge)
+    expect(judge).not.toHaveBeenCalled()
+    expect(last()).toContain('forms are ready')
   })
   it('does not offer a public label when tapped', async () => {
     await start(undefined, false, { ordinary: async () => 'no' })
