@@ -9,12 +9,12 @@ import type { ChiefAgent } from '../types.js'
 import { isEveryday, led } from './words.js'
 
 const HEAD = `^${led(['sounds', 'joins', 'calls', 'kind', 'okays', 'yes', 'stops'], 'go (?:on|ahead)|of course|go for it|i (?:want|d like|would like)(?: you)? to|(?:let|have) (?:me|us|s)|would you|will you|được rồi|cho(?: (?:anh|chị|em|tôi|mình|tui))?|anh|chị|em|tôi|mình|muốn|để')}`
-const TAIL = '(?: (?:please|now|then|again|out|aloud|loud|out loud|to me|to us|for me|chief|thanks|whole|in full|đi|nhé|nha|nào|xem|xem nào|với|lại|lên|coi|vậy|thế|đó|đấy|ạ|giúp|cho|nghe|anh|chị|em|tôi|mình|tui|luôn))*$'
+const TAIL = '(?: (?:please|now|then|again|out|aloud|loud|out loud|to me|to us|for me|chief|thanks|whole|in full|once more|one more time|một lần nữa|lần nữa|đi|nhé|nha|nào|xem|xem nào|với|lại|lên|coi|vậy|thế|đó|đấy|ạ|giúp|cho|nghe|anh|chị|em|tôi|mình|tui|luôn))*$'
 const ITS = '(?:(?:the|that|this|its|their|his|her|whole|open|waiting) )*(?:@ (?:s )?)?(?:question|questions)(?: (?:from|of|by) @)?', ITS_VI = '(?:(?:cái|nguyên) )*(?:câu hỏi|câu)(?: (?:của|bên|từ))?(?: @)?(?: (?:đó|này|ấy))?'
 /** It says whose, or that it is a question: this can be nothing else, whenever it is said. */
 const QUESTION = new RegExp(`${HEAD}(?:${[
   `(?:read|say|tell|give|hear|repeat|play)(?: (?:me|us|out|to me))* (?:${ITS}|(?:it|that) from @|@|what @ (?:asks|asked|is asking|s asking|wants to know))`,
-  `what(?: (?:is|was|s))? ${ITS}`, 'what (?:does|did|is|was|s) @ (?:ask|asks|asking|asked|want to know|want from me)', 'what @ (?:asks|asked|is asking)',
+  `what(?: (?:is|was|s))? ${ITS}`, '(?:the )?@ (?:s )?questions?(?: (?:again|once more|one more time))', '(?:lại )?(?:câu hỏi|câu) (?:của |bên )?@ (?:lại|(?:một )?lần nữa)', 'what (?:does|did|is|was|s) @ (?:ask|asks|asking|asked|want to know|want from me)', 'what @ (?:asks|asked|is asking)',
   `(?:đọc|nói|nghe|kể|nhắc)(?: (?:cho|anh|chị|em|tôi|mình|tui|nghe|lại))* ${ITS_VI}`, '@ (?:đang )?hỏi (?:cái )?gì(?: (?:nói|đọc))?', `${ITS_VI} (?:là )?(?:gì|sao)`,
 ].join('|')})${TAIL}`, 'u')
 /** Of what Chief has just said that it has, or asked: "read it to me", "OK, what is it?", "what does Shop want?". */
