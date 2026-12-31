@@ -9,7 +9,7 @@ import { StoryMind } from './harness/chiefMind.js'
 import { ChiefWorld, REAL_CLAUDE } from './harness/chiefWorld.js'
 import { until } from './harness/daemon.js'
 import { RealPro, type Clip } from './harness/realPro.js'
-import { ROOMS } from './harness/room.js'
+import { isTheirs, ROOMS } from './harness/room.js'
 
 const QUIET_MS = 20_000
 
@@ -60,6 +60,8 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('LIVE as voice notes on a 
   beforeAll(async () => {
     world = await ChiefWorld.start()
     world.relay.mind = new StoryMind().mind
+    // A note that nobody ended is read once (brain/line/whose.ts), as a good reader does.
+    world.relay.whom = (heard) => (isTheirs(heard) ? 0.97 : 0.03)
     pro = await RealPro.open(world)
     ;[harbor, docs, mill] = await Promise.all(['harbor', 'docs', 'mill'].map((name) => world.agent(name))) as [string, string, string]
     await pro.plug()
@@ -97,21 +99,21 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('LIVE as voice notes on a 
     failure()
     pro.sounds(ROOMS[room])
     await sleep(1_000)
-    for (const isTheirs of [true, false]) {
+    for (const hasTheirs of [true, false]) {
       const had = world.allGiven(docs).length
       await records(docs)
-      if (isTheirs) await pro.says('Count the pages, please.')
+      if (hasTheirs) await pro.says('Count the pages, please.')
       const at = Date.now()
       await until('it to be over', () => isAtRest() || null, 45_000, 20)
       const ms = Date.now() - at
       await sleep(4_000)
       const got = world.allGiven(docs).slice(had)
-      console.log(`${room}, ${isTheirs ? 'behind their words' : 'nobody speaks into it'}: over after ${(ms / 1_000).toFixed(1)} s, it has ${JSON.stringify(got)}`)
+      console.log(`${room}, ${hasTheirs ? 'behind their words' : 'nobody speaks into it'}: over after ${(ms / 1_000).toFixed(1)} s, it has ${JSON.stringify(got)}`)
       expect(Math.abs(ms - QUIET_MS), 'not after twenty seconds').toBeLessThan(2_500)
       // It ends with their last word: twenty seconds of the room are no part of it. A word that was being said right then may be.
-      if (isTheirs) expect(got).toEqual([expect.stringMatching(/Count the pages, please\.(?:\s\S+)?$/)])
+      if (hasTheirs) expect(got).toEqual([expect.stringMatching(/Count the pages, please\.(?:\s\S+)?$/)])
       else expect(got).toEqual([])
-      if (isTheirs) { await green(docs); await hears(docs) }
+      if (hasTheirs) { await green(docs); await hears(docs) }
     }
   }, 180_000)
 
