@@ -201,6 +201,7 @@ static atomic_uint g_have, g_heard, g_volume;
 static atomic_bool g_speaking, g_whole, g_silenced, g_played, g_chime, g_busy;
 bool audio_speaking(void) { return atomic_load(&g_speaking); }
 bool audio_played(void) { return !audio_speaking() && atomic_load(&g_played); }
+bool audio_unheard(void) { return false; }
 void audio_silence(void) { atomic_store(&g_silenced, true); }
 void audio_speech_volume(unsigned percent) { if (percent > 100) abort(); atomic_store(&g_volume, percent); }
 bool audio_beep_active(void) { return atomic_load(&g_busy); }

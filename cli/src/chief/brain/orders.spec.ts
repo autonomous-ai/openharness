@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Book } from '../shared/book.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
-import { namesAThing } from './heard.js'
+import { namesAThing, wantsFrom } from './heard.js'
 import { openNotes } from './notes.js'
 import type { Fit } from './fits.js'
 import { isOrdered, type MaybeOrder } from './orders.js'
@@ -42,16 +42,17 @@ describe('whether an order is in it', () => {
 })
 
 describe('in the talk', () => {
-  let devices: FakeDevices, decisions: Decisions, talk: Talk, says: string[], judged: MaybeOrder[], verdict: (one: MaybeOrder) => Promise<boolean | undefined>, fits: () => Promise<Fit>, tells: { agents: string[]; message: string; words?: string } | undefined, asks: number, offers: string | undefined
+  let devices: FakeDevices, decisions: Decisions, talk: Talk, says: string[], told: string[], judged: MaybeOrder[], verdict: (one: MaybeOrder) => Promise<boolean | undefined>, fits: () => Promise<Fit>, tells: { agents: string[]; message: string; words?: string } | undefined, asks: number, offers: string | undefined
   beforeEach(async () => {
     const book = new Book(folder()), reader = new FakeReader()
     devices = new FakeDevices()
     for (const name of ['Lamp', 'Otter', 'Ribbon']) reader.add(name)
     decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
     const delivery = openDelivery({ reader, decisions, devices, fits: () => fits() })
-    ;[judged, verdict, fits, tells, asks, offers] = [[], async () => true, async () => 'so', undefined, 0, undefined]
+    ;[told, judged, verdict, fits, tells, asks, offers] = [[], [], async () => true, async () => 'so', undefined, 0, undefined]
     const session = {
       ask: async (words: string, { onText }: { onText?: (soFar: string, besideTool: boolean) => void } = {}) => {
+        told.push(words)
         // Asked again it calls its tool, where it has one to call.
         if (++asks > 1 && tells) { await delivery.tell(talk.turn(), { words: talk.turn()!.heard, ...tells }); return { text: '<say></say>', tokens: 1 } }
         const text = `<say>${says.length > 1 ? says.shift()! : says[0]!}</say>${offers && asks > 1 ? `<offer to="Otter" code="CODE">${offers}</offer>` : ''}`.replace('CODE', /([0-9a-f]{8})(?=[^0-9a-f]*$)/.exec(words)?.[1] ?? '')
@@ -78,6 +79,48 @@ describe('in the talk', () => {
     expect(await say('Emojis are out for Otter.')).toMatch(/Otter/)
     expect(devices.sends.map((one) => one.text.split('\n')[0])).toEqual(['Emojis are out.'])
     expect(devices.clips.map((one) => one.text).join(' ')).not.toContain('Got it')
+  })
+  it.each([
+    ['I want a summary from Otter.', ['Otter'], 'Send a summary.'], ['Can I have a summary from Otter?', ['Otter'], 'Send a summary.'], ['Give me a draft from Ribbon.', ['Ribbon'], 'Send a draft.'],
+    ['I need a short summary from everyone.', ['Lamp', 'Otter', 'Ribbon'], 'Send a short summary.'], ['Cho anh xin bản nháp từ Otter được không?', ['Otter'], 'Gửi bản nháp.'], ['Cần Otter cho cái tóm tắt.', ['Otter'], 'Gửi bản tóm tắt.'],
+    ['Anh cần tóm tắt ngắn từ tất cả.', ['Lamp', 'Otter', 'Ribbon'], 'Gửi tóm tắt ngắn.'], ['Cho anh một câu tóm tắt từ mỗi đứa.', ['Lamp', 'Otter', 'Ribbon'], 'Gửi một câu tóm tắt.'], ['Muốn mỗi đứa cho một câu tóm tắt.', ['Lamp', 'Otter', 'Ribbon'], 'Gửi một câu tóm tắt.'],
+  ])('what they want to have from an agent is one, and how it stands is no answer: "%s"', async (heard, agents, message) => {
+    says = [/[ầả]/.test(heard) ? 'Otter đang làm phần chữ.' : 'Otter is at the letters.']; tells = { agents, message, words: heard }
+    expect(await say(heard)).not.toContain(says[0])
+    expect(devices.sends.map((one) => one.text.split('\n')[0])).toEqual(agents.map(() => message))
+  })
+  it.each(['What came from Otter today?', 'Give me the latest from Otter.', 'Any news from everyone?', 'Hôm nay có gì từ Otter không?', 'Can I get an update from Otter?', 'Give me an update from Otter.', 'Can I hear the last line from Otter again?', 'Read me the summary from Otter.'])('what is new from one is a question for Chief: "%s"', async (heard) => {
+    says = [/[ôừ]/.test(heard) ? 'Otter chưa viết gì.' : 'Otter has written nothing yet.']
+    await say(heard)
+    expect([judged, devices.sends]).toEqual([[], []])
+  })
+  it.each([
+    ['Thêm màu riêng cho mỗi agent.', 'Thêm màu riêng.'], ['Anh cần một câu tóm tắt về từng agent.', 'Gửi một câu tóm tắt.'], ['Cho mỗi đứa nhỏ một phần quà.', 'Chia quà.'], ['Gộp ghi chú từ tất cả.', 'Gộp ghi chú.'],
+  ])('what it is about is not who gets it: "%s" goes to nobody at once', async (heard, message) => {
+    says = ['Để coi.']; tells = { agents: ['Lamp', 'Otter', 'Ribbon'], message, words: heard }
+    await say(heard)
+    expect(devices.sends).toEqual([])
+  })
+  it.each(['Bảo từng đứa gửi một câu tóm tắt.', 'Mỗi đứa gửi anh một câu tóm tắt.', 'Cho anh mỗi đứa một câu tóm tắt.', 'Cho anh một câu tóm tắt từ mỗi đứa, ngắn thôi.'])('and "mỗi đứa" as who is to give it are all of them: "%s"', async (heard) => {
+    says = ['Để coi.']; tells = { agents: ['Lamp', 'Otter', 'Ribbon'], message: 'Gửi một câu tóm tắt.', words: heard }
+    await say(heard)
+    expect(devices.sends).toHaveLength(3)
+  })
+  it.each([
+    ['I want a summary from Otter.', true], ['A short report from Otter, please.', true], ['Can you send me a draft from Otter?', true], ['Can I also have a summary from Otter?', true], ['Could you ask for a list from Otter?', true], ['Cho anh xin bản nháp từ Otter được không?', true],
+    ['What do we need from Otter?', false], ['Do we need a draft from Otter?', false], ['Did you get me the list from Otter?', false], ['Có cần bản nháp từ Otter không?', false], ['Lấy hình từ Otter chưa?', false],
+    ['I want the logo removed from Otter.', false], ['We need to hide it from Otter.', false], ['Give me an update from Otter.', false], ['Tell Ribbon to get the logo from Otter.', false],
+  ])('a thing is wanted from one: "%s" %s', (heard, is) => { expect(wantsFrom(heard, ['Otter', 'Ribbon'])).toBe(is) })
+  it('what another one is to take from it is an order for that other one', async () => {
+    says = ['Got it, the logo from Otter.', 'Otter is at the letters.']
+    await say('Tell Ribbon to get the logo from Otter.')
+    expect(told.join(' ')).not.toContain('They want to have something')
+  })
+  it.each([['no order', async () => false], ['nothing in time', async () => undefined]])('what they got from one is none, and where the word for it is %s, the model is not told to send it', async (_, none) => {
+    verdict = none; says = ['Got it, a summary from Otter.', 'Otter is at the letters.']
+    await say('I got a summary from Otter.')
+    expect(told.join(' ')).not.toContain('They want to have something')
+    expect([asks, devices.sends]).toEqual([2, []])
   })
   it('and where it does nothing again, they hear that it did not go', async () => {
     says = ['Got it, no more emojis from Otter.']

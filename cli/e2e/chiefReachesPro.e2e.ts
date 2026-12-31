@@ -122,9 +122,7 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('Chief reaches out', () =>
     await live()
     const at = await opens('poster')
     await wait(12_000)
-    // It has answered their good morning from the computer: that is news, and a press says it. With the next one they talk.
-    pro.tapOn('follow', docs)
-    await until('what is new', () => pro.heard.length > 0 || null, 10_000, 20); await wait(500)
+    // It has answered their good morning at the computer, where it is the one in front: that is no news here, and with one press they talk.
     pro.tapOn('follow', docs)
     await until('its line to listen', () => (pro.screen.mic && pro.screen.line === docs) || null, 3_000, 20)
     const words = 'please look at the page again and tell me what is still missing there before we show it to anybody else tomorrow in the morning at ten thank you'
@@ -137,7 +135,9 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('Chief reaches out', () =>
     const given = await world.given(docs, 'still missing', world.desk, 30_000)
     row(`their words are with its agent: ${given.includes('at ten thank you') ? 'whole' : `"${given}"`}`)
     expect(given).toContain('at ten thank you')
-    // It answers there, and nobody else speaks.
+    // Its answer is green there, and a press says it. Nobody else speaks.
+    await until('its key to be green', () => pro.screen.news.includes(docs) || null, 30_000, 10); await wait(2_500)
+    pro.tapOn('follow', docs)
     await next(had); await wait(15_000)
     row(`on the line is heard: ${pro.heard.map(({ text }) => text).join(' | ')}`)
     expect(pro.heard.slice(had).map(({ text }) => text), 'what is heard after their words').toEqual([expect.stringMatching(/still missing/)])

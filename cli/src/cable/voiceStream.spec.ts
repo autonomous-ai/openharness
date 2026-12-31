@@ -300,7 +300,7 @@ describe('VoiceStream: the words to expect, and the words it doubts', () => {
     await vi.waitFor(() => expect(p.pcm()).toHaveLength(SECOND))
     expect(p.texts).toEqual([{ frame: { type: 'terms', terms }, at: 0 }])
     stream.abort()
-    expect(streamLine(lines)[0]).toContain('voice stream terms=2 ')
+    expect(streamLine(lines)[0]).toContain('voice stream terms=2 taken=yes ')
     // One from before them ends the stream on a frame it does not know.
     const older = await setup({ terms })
     const q = await older.peer()
@@ -308,6 +308,14 @@ describe('VoiceStream: the words to expect, and the words it doubts', () => {
     older.push(hum(1, 3000))
     await vi.waitFor(() => expect(q.pcm()).toHaveLength(SECOND))
     expect(q.texts).toEqual([])
+    older.stream.abort()
+    expect(streamLine(older.lines)[0]).toContain('voice stream terms=2 taken=no ')
+    // One that never came up has not said.
+    const never = await setup({ terms })
+    await never.peer()
+    never.push(hum(1, 3000))
+    never.stream.abort()
+    expect(streamLine(never.lines)[0]).toContain('voice stream terms=2 taken=- ')
     // Nor is one with no words to name told that there are none.
     const none = await setup()
     const r = await none.peer()
@@ -315,6 +323,8 @@ describe('VoiceStream: the words to expect, and the words it doubts', () => {
     none.push(hum(1, 3000))
     await vi.waitFor(() => expect(r.pcm()).toHaveLength(SECOND))
     expect(r.texts).toEqual([])
+    none.stream.abort()
+    expect(streamLine(none.lines)[0]).toContain('voice stream open=')
   })
 
   it('says which words are doubted: so far, and of the whole, wherever its rest came from', async () => {

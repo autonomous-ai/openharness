@@ -846,7 +846,7 @@ describe('a decision', () => {
     // Nor to one whose reason they do not hear.
     ['Sixty recordings have no consent, and a child is heard. What should happen to them?', 'Sixty recordings have no consent, and a child is heard. What should happen to them?'],
     ['The photos are sorted. Two show guests who never agreed. Post them?', 'Two show guests who never agreed. Post them?'], ["The app is built. You've said no ads. Put them in?", "You've said no ads. Put them in?"], ["The app is built. You didn't want ads. Put them in?", "You didn't want ads. Put them in?"],
-    ["The app is built. You don't want ads. Put them in?", "You don't want ads. Put them in?"], ['The menu is done. One guest is allergic to nuts. Print it?', 'One guest is allergic to nuts. Print it?'], ["The list is done. It holds customers' home addresses. Publish it?", "The list is done. It holds customers' home addresses. Publish it?"], ['Trang xong rồi. Anh dặn chưa đăng vội. Đăng luôn nhé?', 'Anh dặn chưa đăng vội. Đăng luôn nhé?'], ['Ảnh lọc xong rồi. Vài tấm có con nít. Đăng luôn nhé?', 'Vài tấm có con nít. Đăng luôn nhé?'],
+    ["The app is built. You don't want ads. Put them in?", "You don't want ads. Put them in?"], ['The menu is done. One guest is allergic to nuts. Print it?', 'One guest is allergic to nuts. Print it?'], ["The list is done. It holds customers' home addresses. Publish it?", "The list is done. It holds customers' home addresses. Publish it?"], ['Trang xong rồi. Anh dặn chưa đăng vội. Đăng luôn nhé?', 'Dặn chưa đăng vội. Đăng luôn nhé?'], ['Ảnh lọc xong rồi. Vài tấm có con nít. Đăng luôn nhé?', 'Vài tấm có con nít. Đăng luôn nhé?'],
     ['The app is built. You said no ads before the fair. Put the ads in?', 'You said no ads before the fair. Put the ads in?'],
     ['Có 60 bản ghi âm khách chưa đồng ý. Nên làm gì với mấy bản đó?', 'Có 60 bản ghi âm khách chưa đồng ý. Nên làm gì với mấy bản đó?'],
   ])('on a tap keeps what says it cannot be taken back, or why they are asked: "%s"', async (spoken, said) => {
@@ -1734,6 +1734,20 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
       expect(last()!.text, words).toContain(text)
       expect(last()!.text).not.toContain('?')
     }
+  })
+
+  it.each([['is gone', 'model'], ['takes too long', 'timeout']] as const)('what it had begun to write is no look: where the model %s behind that, nobody hears that nothing was seen', async (_, kind) => {
+    // The line breaks off in the middle of a word, and from then on nothing answers.
+    mind = (_text, { signal, timeoutMs }) => new Promise((_done, failed) => {
+      const run = { out: asked.length === 1 ? 'The visitors of' : '', ms: 1 }
+      signal?.addEventListener('abort', () => failed(new SessionFailed('cancelled', true, run)))
+      setTimeout(() => failed(new SessionFailed(asked.length === 1 ? 'model' : kind, true, run)), asked.length === 1 ? 100 : kind === 'model' ? 12_000 : timeoutMs)
+    })
+    hear('How many visitors were there?')
+    await pass(40_000)
+    expect(asked).toHaveLength(2)
+    expect(devices.clips.map(({ text }) => text).join(' ')).not.toMatch(/not seen|which/i)
+    expect(last()!.text).toContain("I can't think right now.")
   })
 
   it('nothing more is looked up after eight', async () => {

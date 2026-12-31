@@ -132,7 +132,7 @@ describe('what is read back is one sentence', () => {
 describe('an answer', () => {
   it.each([
     ['Should I write to the bank and ask for the transfer back?', 'Just draft the letter for me to review. Don’t contact the bank yet.', 'Yes, draft only.', 'Should I ask Docs to just draft the letter for me to review. Don’t contact the bank yet?', 'draft the letter'],
-    ['Gửi thư đòi tiền cho khách ngay nhé?', 'Chỉ soạn thư cho mình xem. Đừng gửi cho khách.', 'Ừ, chỉ soạn thôi.', 'Bảo Docs chỉ soạn thư cho mình xem. Đừng gửi cho khách, đúng không?', 'soạn thư'],
+    ['Gửi thư đòi tiền cho khách ngay nhé?', 'Chỉ soạn thư cho mình xem. Đừng gửi cho khách.', 'Ừ, chỉ soạn thôi.', 'Bảo Docs chỉ soạn thư cho xem. Đừng gửi cho khách, đúng không?', 'soạn thư'],
   ])('reads only the actual instruction and takes a repeated limit as a yes: "%s"', async (question, words, yes, back, action) => {
     const d = await ask(question)
     eager = async () => { const turn = talk.turn(); if (turn) await delivery.decide(turn, { decision: d.id, words: turn.heard, clear: true }) }

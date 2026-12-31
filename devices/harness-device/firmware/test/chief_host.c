@@ -1,6 +1,8 @@
 // What the Chief copy asks of today's firmware and of the board under it, for the host: a clock that a test sets, no tasks, and nobody on the cable
 // but what a test reads of `chief_host_sent`. Built with chief_build.h, as the copy is.
 #include <assert.h>
+#include <pthread.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -32,7 +34,15 @@ uint32_t chief_host_ms;
 bool chief_host_speaks;        // the speaker still reads a clip
 bool chief_host_here = true;   // a computer is at the port
 char chief_host_sent[8192];    // the last message
+char chief_host_all[16384];    // each of them, a line each, until it is full
+bool chief_host_lent;          // Chief has the speaker and the microphone
+bool chief_host_speaker;       // there is a speaker: a clip begins to play as it is given one
+bool chief_host_played;        // … and it was heard to its end
+unsigned chief_host_samples;
 unsigned chief_host_sends;
+bool chief_host_mic;           // there is a microphone, in which nobody speaks, and the recorder has its tasks
+char chief_host_voice[16];     // o, s, x: each voice.begin, voice.end and voice.abort
+char chief_host_begun[512];    // the last voice.begin
 
 int64_t esp_timer_get_time(void) { return (int64_t)chief_host_ms * 1000; }
 uint32_t esp_random(void) { static uint32_t n; return ++n; }
@@ -49,14 +59,64 @@ BaseType_t xSemaphoreTake(SemaphoreHandle_t m, TickType_t wait) { (void)wait; as
 BaseType_t xSemaphoreGive(SemaphoreHandle_t m) { assert(m->held); m->held = 0; return pdTRUE; }
 BaseType_t xSemaphoreTakeRecursive(SemaphoreHandle_t m, TickType_t wait) { (void)wait; m->held++; return pdTRUE; }
 BaseType_t xSemaphoreGiveRecursive(SemaphoreHandle_t m) { assert(m->held); m->held--; return pdTRUE; }
+
+// The recorder's two tasks, as threads of which one runs at a time, and only in chief_host_run: what a test sees does not hang on a schedule.
+void chief_host_run(void);
+struct host_task { pthread_t thread; TaskFunction_t fn; bool given, waits; };
+static struct host_task s_task[2];
+static unsigned s_tasks;
+static pthread_mutex_t s_baton = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t s_passed = PTHREAD_COND_INITIALIZER;
+static struct host_task *s_runs;                 // NULL: the test
+static _Thread_local struct host_task *s_me;
+static void own_turn(void) { while (s_runs != s_me) pthread_cond_wait(&s_passed, &s_baton); }
+static void pass(struct host_task *to)
+{
+    pthread_mutex_lock(&s_baton);
+    s_runs = to;
+    pthread_cond_broadcast(&s_passed);
+    own_turn();
+    pthread_mutex_unlock(&s_baton);
+}
+static void *begin(void *task)
+{
+    s_me = task;
+    pthread_mutex_lock(&s_baton);
+    own_turn();
+    pthread_mutex_unlock(&s_baton);
+    s_me->fn(NULL);
+    abort();   // a task does not return
+}
+void chief_host_run(void)
+{
+    for (int round = 0; round < 20; round++)
+        for (unsigned i = 0; i < s_tasks; i++)
+            if (!s_task[i].waits || s_task[i].given) pass(&s_task[i]);
+}
 BaseType_t xTaskCreate(TaskFunction_t fn, const char *name, uint32_t stack, void *arg, unsigned prio, TaskHandle_t *out)
-{ (void)fn; (void)name; (void)stack; (void)arg; (void)prio; (void)out; return pdFALSE; }
+{
+    (void)name; (void)stack; (void)arg; (void)prio;
+    if (!chief_host_mic || s_tasks == 2) return pdFALSE;
+    struct host_task *t = &s_task[s_tasks++];
+    t->fn = fn;
+    *out = t;
+    return pthread_create(&t->thread, NULL, begin, t) ? pdFALSE : pdPASS;
+}
 BaseType_t xTaskCreatePinnedToCore(TaskFunction_t fn, const char *name, uint32_t stack, void *arg, unsigned prio, TaskHandle_t *out, int core)
 { (void)core; return xTaskCreate(fn, name, stack, arg, prio, out); }
 void vTaskDelete(TaskHandle_t t) { (void)t; }
-void vTaskDelay(TickType_t t) { (void)t; }
-uint32_t ulTaskNotifyTake(BaseType_t clear, TickType_t wait) { (void)clear; (void)wait; return 0; }
-BaseType_t xTaskNotifyGive(TaskHandle_t t) { (void)t; return pdPASS; }
+void vTaskDelay(TickType_t t) { (void)t; if (s_me) pass(NULL); }
+uint32_t ulTaskNotifyTake(BaseType_t clear, TickType_t wait)
+{
+    (void)clear;
+    if (!s_me) return 0;
+    s_me->waits = wait == portMAX_DELAY;
+    if (!s_me->given) pass(NULL);
+    const bool given = s_me->given;
+    s_me->given = s_me->waits = false;
+    return given;
+}
+BaseType_t xTaskNotifyGive(TaskHandle_t t) { if (t) t->given = true; return pdPASS; }
 uint32_t uxTaskGetStackHighWaterMark(TaskHandle_t t) { (void)t; return 0; }
 esp_err_t esp_task_wdt_add(void *t) { (void)t; return ESP_OK; }
 esp_err_t esp_task_wdt_reset(void) { return ESP_OK; }
@@ -69,6 +129,18 @@ bool cable_link_send(uint8_t type, const uint8_t *payload, size_t n)
     memcpy(chief_host_sent, payload, n);
     chief_host_sent[n] = 0;
     chief_host_sends++;
+    const size_t all = strlen(chief_host_all);
+    if (all + n + 2 < sizeof chief_host_all) snprintf(chief_host_all + all, sizeof chief_host_all - all, "%s\n", chief_host_sent);
+    static const char *const VOICE[] = {"begin", "end", "abort"};
+    for (int i = 0; i < 3; i++) {
+        char t[32];
+        snprintf(t, sizeof t, "\"t\":\"voice.%s\"", VOICE[i]);
+        const size_t had = strlen(chief_host_voice);
+        if (!strstr(chief_host_sent, t) || had + 1 >= sizeof chief_host_voice) continue;
+        chief_host_voice[had] = "osx"[i];
+        chief_host_voice[had + 1] = 0;
+        if (!i) snprintf(chief_host_begun, sizeof chief_host_begun, "%s", chief_host_sent);
+    }
     return true;
 }
 bool cable_link_start(cable_frame_cb cb, cable_tick_cb tick, void *ctx) { (void)cb; (void)tick; (void)ctx; return false; }
@@ -91,22 +163,31 @@ void config_save_brightness(uint8_t level) { (void)level; }
 bool config_load_muted(void) { return true; }
 bool config_save_muted(bool muted) { (void)muted; return true; }
 void config_load_voicelang(char *out, size_t cap) { if (cap) out[0] = 0; }
-bool audio_capture_start(void) { return false; }
-bool audio_capture_init(void) { return false; }
-int audio_capture_read(uint8_t *buf, int len) { (void)buf; (void)len; return -1; }
+bool audio_capture_start(void) { return chief_host_mic; }
+bool audio_capture_init(void) { return chief_host_mic; }
+int audio_capture_read(uint8_t *buf, int len) { memset(buf, 0, (size_t)len); pass(NULL); return len; }
 void audio_capture_stop(void) {}
 uint32_t audio_capture_overruns(void) { return 0; }
 
 // The speaker.
 void audio_beep(void) {}
 bool audio_beep_active(void) { return false; }
-bool audio_speak(const int16_t *samples, uint32_t count, bool whole) { (void)samples; (void)count; (void)whole; return false; }
-void audio_speak_more(uint32_t count, bool whole) { (void)count; (void)whole; }
+bool audio_take(void) { return chief_host_lent = true; }
+void audio_let_go(void) { chief_host_lent = false; }
+bool audio_speak(const int16_t *samples, uint32_t count, bool whole)
+{
+    (void)samples; (void)whole;
+    if (!chief_host_speaker || chief_host_speaks) return false;
+    chief_host_samples = count;
+    chief_host_played = false;
+    return chief_host_speaks = true;
+}
+void audio_speak_more(uint32_t count, bool whole) { chief_host_samples = count; (void)whole; }
 void audio_speech_volume(unsigned percent) { (void)percent; }
-bool audio_speech_ready(void) { return false; }
+bool audio_speech_ready(void) { return chief_host_speaker; }
 bool audio_supply(unsigned *mv, unsigned *volume, bool *took_power) { (void)mv; (void)volume; (void)took_power; return false; }
 bool audio_speaking(void) { return chief_host_speaks; }
-bool audio_played(void) { return false; }
+bool audio_played(void) { return chief_host_played; }
 bool audio_speech_waits(void) { return false; }
 unsigned audio_speech_level(void) { return 0; }
 void audio_silence(void) {}

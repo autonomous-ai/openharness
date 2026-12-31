@@ -72,6 +72,8 @@ static void fw_update_slice(const uint8_t *p, size_t n) { (void)p; (void)n; asse
 static void handle_pet_slice(const uint8_t *p, size_t n) { (void)p; (void)n; assert(!"pet"); }
 static void fw_update_abort(const char *why) { (void)why; }
 static void pet_forget_transfer(void) {}
+static unsigned pet_refusals;
+static void pet_refuse_transfer(void) { pet_refusals++; }
 static void ui_request_agent_reload(void) {}
 static void ui_machines_clear(void) {}
 static void ui_apps_forget(void) {}
@@ -81,10 +83,19 @@ static unsigned disconnects, machines_asked, agents_asked;
 static void ui_set_connected(bool on) { disconnects += !on; }
 static void ui_glass_session(void) {}
 static unsigned chief_welcomes, chief_fresh, chief_unlinks;
-static bool chief_named;
+static bool chief_named, chief_anew;
 static unsigned chief_moves;
-static void ui_chief_welcome(bool chief, bool fresh, bool moved) { chief_welcomes++; chief_fresh += fresh; chief_moves += moved; chief_named = chief; }
+static bool ui_chief_welcome(bool chief, bool fresh, bool moved)
+{
+    chief_welcomes++; chief_fresh += fresh; chief_moves += moved; chief_named = chief;
+    return chief_anew;
+}
 static void ui_chief_unlinked(void) { chief_unlinks++; }
+static bool ui_chief_here(void) { return chief_named; }
+enum { FOR_DIAL = 1, FOR_CHIEF = 2 };
+static bool s_chief;   // Chief's end of the cable is test_chief_wire.c's
+static void pro_cable_on_frame(uint8_t version, uint8_t type, const uint8_t *payload, size_t len, void *ctx) { (void)version; (void)type; (void)payload; (void)len; (void)ctx; }
+static void pro_cable_passes(const cJSON *root) { (void)root; }
 static void ui_set_selected_machine(const char *id) { (void)id; }
 static void last_words_report(void) {}
 static void xSemaphoreTake(int lock, int wait) { (void)lock; (void)wait; }
@@ -125,9 +136,9 @@ static void ui_needs_text(const char *id, const char *text) {
 }
 '''
 for name in ['cable_client_supports', 'str_of', 'bool_of', 'count_of', 'need_text', 'handle_needs', 'handle_needs_text',
-             'handle_clarify_result', 'session_up', 'link_down', 'session_down']:
+             'handle_clarify_result', 'lists_forget', 'session_up', 'link_down', 'session_down']:
     code += function(name)
-code += dispatch + function('on_frame')
+code += dispatch + function('frame_for') + function('on_frame')
 code += r'''
 static char wire[CABLE_MAX_PAYLOAD + 1];
 static void deliver(void) {
@@ -459,9 +470,11 @@ static void timed(void) {
 }
 // Each welcome says whether there is Chief, and whether a session begins with it; the end of the screen's hold, that nobody is there.
 static void chief(void) {
-    session_down("test"); chief_welcomes = chief_fresh = chief_unlinks = 0;
+    session_down("test"); chief_welcomes = chief_fresh = chief_unlinks = pet_refusals = 0;
     say(WELCOME_OLD); assert(chief_welcomes == 1 && chief_fresh == 1 && !chief_named);
-    say(WELCOME_CHIEF); assert(chief_welcomes == 2 && chief_fresh == 1 && chief_named);
+    // The pet that was on its way goes as he comes, once: his face takes the memory.
+    say(WELCOME_CHIEF); assert(chief_welcomes == 2 && chief_fresh == 1 && chief_named && pet_refusals == 1);
+    say(WELCOME_CHIEF); assert(pet_refusals == 1); chief_welcomes--;
     link_down("unplug"); assert(!chief_unlinks);
     say(WELCOME_CHIEF); assert(chief_welcomes == 3 && chief_fresh == 2 && !chief_unlinks);
     // Another computer before the silence of the last one is over, with an unplug between or none; after that silence it is the first one.
@@ -471,6 +484,13 @@ static void chief(void) {
     link_down("unplug"); say("{\"t\":\"welcome\",\"machine\":{\"id\":\"a third\"},\"features\":[\"chief\"]}"); assert(chief_moves == 2);
     session_down("test"); assert(chief_unlinks == 1);
     say(WELCOME_CHIEF); assert(chief_moves == 2);
+    // There was no memory for his face, and this welcome answers the greeting that no longer names him: today's lists begin from nothing, as after a
+    // new connection. The link has not gone, nor has what crosses it.
+    s_agents_lock = 1; s_agent_count = 3; unsigned asked = agents_asked, machines = machines_asked, cleared = forgets, offs = disconnects;
+    chief_anew = true; say(WELCOME_OLD); chief_anew = false;
+    assert(!s_agent_count && agents_asked == asked + 1 && machines_asked == machines + 1 && forgets == cleared + 1);
+    assert(s_session && s_shown && disconnects == offs && chief_unlinks == 1);
+    say(WELCOME_OLD); assert(agents_asked == asked + 1 && forgets == cleared + 1);
     session_down("test");
 }
 int main(void) {

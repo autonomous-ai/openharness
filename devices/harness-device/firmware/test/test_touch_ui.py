@@ -209,6 +209,7 @@ static void display_sleep(void) { if (!fake_asleep) { fake_asleep = true; power(
 static void display_wake(void) { wakes++; if (fake_asleep) { fake_asleep = false; display_bump_activity(); power(true); } }
 static int64_t wall_ms(void);
 static bool audio_client_active(void) { return recording; }
+static bool chief_face_talking(void) { return false; }   // chief_switch_check.py has him
 static void audio_client_abort(void) { recording = false; }
 static void voice_close(void) { s.voice_open = s.voice_start_pending = s.voice_waiting = false; }
 static void audio_client_cancel(const char *id) { (void)id; }
@@ -1324,6 +1325,17 @@ static void pill_checks(const char *dir) {
     assert(ui_notify_summary("b", "B", "M2", "Built.", "alert", false, false) && wakes == 1);
     reset(); fake_ms = 5000; pill_rows(1); wakes = 0;
     assert(ui_turn_error("b", "The build crashed.") && s.view == MESSAGE && wakes == 1);
+    // With Chief's face on, none of today's news rings or lights the glass, which would not say why. It is all there once he goes.
+    static const ht_need_t asked = {.id = "r9", .kind = HT_NEED_CARD, .name = "B", .text = "Which one?", .ring = true};
+    for (int chief = 0; chief < 2; chief++) {
+        reset(); fake_ms = 5000; wakes = 0; glass.chief = chief;
+        assert(ui_notify_summary("b", "B", "M2", "Built.", "alert", false, false) == !chief);
+        assert(ui_turn_error("a", "The build crashed.") == !chief);
+        assert(ui_question_show("b", "B", "M2", "q-1", NULL, false) == !chief);
+        assert(ui_needs_replace(&asked, 1, 1) == !chief);
+        assert(wakes == (chief ? 0 : 4) && s.notice_count == 2 && needs.count == 1);
+    }
+    glass.chief = false;
     reset();
     puts("needs pill: the count of the rows and a solid ring on the home face only, the Working status straight above it, hidden by the lower edge's controls, a tap opens the first row PASS");
 }

@@ -5,8 +5,8 @@
  * What a store has is told by its finder (lib/sessionSearch/externals), asked as this opens and then only after a folder of that
  * store changed. Each store goes by itself: one that fails or never answers keeps no other waiting.
  *
- * A script may have written any of them. So each rests, with no process and no path, but where one process alone can have it (tie).
- * Whether the words of that one are a person's is for outsideList.ts to tell, as of any other.
+ * A script may have written any of them, one that is gone by the next look too. So each rests, with no process and no path: which
+ * process has one is told by its engine's own hook alone (observed.ts), never worked out from its folder.
  */
 import { stat } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
@@ -18,12 +18,11 @@ import { externalSessionCatalog } from '../../lib/sessionSearch/external.js'
 import { cursorBucket } from '../../lib/sessionSearch/externals/cursor.js'
 import type { ExternalPaths } from '../../lib/sessionSearch/externals/index.js'
 import { piLayout } from '../../lib/sessionSearch/externals/pi.js'
-import { entries, folderKey, processCwds, scanMemo } from '../../lib/sessionSearch/externals/support.js'
-import type { ExternalProvider, ExternalSession, RunningProcess } from '../../lib/sessionSearch/externals/types.js'
+import { entries, scanMemo } from '../../lib/sessionSearch/externals/support.js'
+import type { ExternalProvider, ExternalSession } from '../../lib/sessionSearch/externals/types.js'
 import { UNKNOWN_APP } from './hostDetect.js'
 import { observedAgentId } from './observed.js'
 import { observedTitle } from './observedTitle.js'
-import { isProcessOf } from './personsRun.js'
 import type { HostAgent } from './types.js'
 
 const DAY_MS = 86_400_000
@@ -32,10 +31,8 @@ const LIST_MS = 60_000
 const ROWS_MOST = 50
 /** Of one store, those of its newest conversations. */
 const FOLDERS_MOST = 32
-/** How long a scan waits for the stores that have not answered yet, and for the folders of the processes. */
+/** How long a scan waits for the stores that have not answered yet. */
 const WAIT_MS = 5_000
-/** `ps` tells the second in which a process started. */
-const STARTED_MS = 1_000
 
 /** A folder in which a change may be one of the store's, and the names there that are its own: none where all are. */
 interface Watched { folder: string; names?: readonly string[] }
@@ -79,8 +76,6 @@ export interface RecentDeps {
   platform: NodeJS.Platform
   /** The conversations of Harness's own agents, those that stopped too. */
   own(): Iterable<{ engine: string; sessionId?: string | null }>
-  /** This computer's processes, as the last scan read them. */
-  processes(): Promise<readonly RunningProcess[]> | null
   /** One watch (folderWatch.ts), and its stop. */
   watch(folders: readonly string[], changed: (file?: string) => void): () => void
   log: (line: string) => void
@@ -90,9 +85,7 @@ export interface RecentDeps {
 
 export interface Recent {
   list(): HostAgent[]
-  /** The file of the agent of that id, where a process is known to have it. */
-  transcriptOf(agentId: string): string | undefined
-  /** A scan of this computer is in. Ends once its processes were looked at, or after WAIT_MS. */
+  /** A scan of this computer is in. Ends once each store has answered, or after WAIT_MS. */
   scanned(): Promise<void>
   close(): void
 }
@@ -101,8 +94,6 @@ interface Store {
   engine: ExternalProvider['engine']
   /** The newest first, of any age. */
   rows: readonly ExternalSession[]
-  /** The process that has each, by its conversation. */
-  ties: ReadonlyMap<string, number>
   first: Promise<void>
   /** Asks for a list where the store came, went or was made anew since the last one. */
   look(): Promise<void>
@@ -110,7 +101,6 @@ interface Store {
 }
 
 const keyOf = (engine: string, conversation: string): string => `${engine}\0${conversation}`
-const processOf = ({ pid, generation }: RunningProcess): string => `${pid} ${generation}`
 
 /** [work], or no more than WAIT_MS of it. */
 async function within(work: Promise<unknown>): Promise<void> {
@@ -142,7 +132,7 @@ function openStore(provider: ExternalProvider, folders: Folders, deps: RecentDep
       memo.prune()
       failed = undefined
     } catch (error) {
-      store.rows = []
+      // Its rows of before stay, a day at most: one read that failed ends no conversation.
       const kind = errorKind(error)
       // One that was locked is asked once more. One that stays so is asked as it changes, like any other.
       if (kind !== failed) {
@@ -182,7 +172,7 @@ function openStore(provider: ExternalProvider, folders: Folders, deps: RecentDep
   }
 
   const store: Store = {
-    engine, rows: [], ties: new Map(), first: Promise.resolve(),
+    engine, rows: [], first: Promise.resolve(),
     async look() { if (root && !isReading && await idOf(root.folder) !== root.id) ask(1) },
     close() {
       isOver = true
@@ -202,9 +192,6 @@ export function openRecent(deps: RecentDeps): Recent {
     return folders ? [openStore(provider, folders, deps)] : []
   })
   const first = Promise.all(stores.map((store) => store.first))
-  let isTying = false
-  /** The folder each process of those engines works in. */
-  const cwds = new Map<string, string>()
 
   /** The newest that are not Harness's own. */
   function listed(): Array<{ store: Store; row: ExternalSession }> {
@@ -215,57 +202,14 @@ export function openRecent(deps: RecentDeps): Recent {
       .map((row) => ({ store, row }))).sort((a, b) => b.row.mtime - a.row.mtime).slice(0, ROWS_MOST)
   }
 
-  /** Which process has each. It is the only one of its engine in that conversation's folder, it ran before that was last written to, and
-   *  no other of that folder was written to since it started: else another may have written it. */
-  async function tie(): Promise<void> {
-    const recent = listed(), folders = new Map<string, Promise<string>>()
-    const table = recent.length ? await deps.processes()?.catch(() => null) : null
-    // A list that wasn't read says of none that it ended.
-    if (!table?.length) return
-    const running = new Map([...new Set(recent.map(({ store }) => store))].map((store) => {
-      const its = table.filter((row) => isProcessOf(store.engine, row))
-      // One with another right under it is that one's launcher.
-      return [store, its.filter(({ pid }) => !its.some(({ ppid }) => ppid === pid))] as const
-    }))
-    const now = new Map([...running.values()].flat().map((row) => [processOf(row), row.pid]))
-    for (const process of cwds.keys()) if (!now.has(process)) cwds.delete(process)
-    const unread = [...now].filter(([process]) => !cwds.has(process))
-    const found = unread.length ? await processCwds(unread.map(([, pid]) => pid)) : new Map<number, string>()
-    for (const [process, pid] of unread) if (found.has(pid)) cwds.set(process, await folderKey(found.get(pid)!))
-    const folderOf = ({ cwd }: ExternalSession): Promise<string> => {
-      const known = folders.get(cwd) ?? folderKey(cwd)
-      folders.set(cwd, known)
-      return known
-    }
-    const ties = new Map(stores.map((store) => [store, new Map<string, number>()]))
-    for (const { store, row } of recent) {
-      const its = running.get(store)!, folder = await folderOf(row)
-      // One whose folder isn't known may be there too.
-      const [one, another] = its.filter((process) => (cwds.get(processOf(process)) ?? folder) === folder)
-      if (!one?.started || another || !cwds.has(processOf(one)) || row.mtime < one.started + STARTED_MS) continue
-      const { started } = one, since = await Promise.all(store.rows.filter(({ mtime }) => mtime >= started).map(folderOf))
-      if (since.filter((each) => each === folder).length === 1) ties.get(store)!.set(row.sessionId, one.pid)
-    }
-    const told = (): string => JSON.stringify(stores.map((store) => [...store.ties])), before = told()
-    for (const store of stores) store.ties = ties.get(store)!
-    if (told() !== before) deps.changed()
-  }
-
   return {
-    list: () => listed().map(({ store: { engine, ties }, row: { sessionId, cwd, title, mtime } }): HostAgent => {
-      const pid = ties.get(sessionId)
-      return {
-        id: observedAgentId(engine, sessionId), engine, sessionId, cwd, name: observedTitle(title) ?? (basename(cwd) || engine), host: UNKNOWN_APP, app: UNKNOWN_APP,
-        state: 'idle', lastActivityAt: mtime, unseenDone: false, ...(pid === undefined ? { resting: true } : { callerPid: pid }),
-      }
-    }),
-    transcriptOf: (agentId) => stores.flatMap(({ engine, rows, ties }) => rows.filter(({ sessionId }) => ties.has(sessionId) && observedAgentId(engine, sessionId) === agentId))[0]?.transcriptPath ?? undefined,
+    list: () => listed().map(({ store: { engine }, row: { sessionId, cwd, title, mtime } }): HostAgent => ({
+      id: observedAgentId(engine, sessionId), engine, sessionId, cwd, name: observedTitle(title) ?? (basename(cwd) || engine), host: UNKNOWN_APP, app: UNKNOWN_APP,
+      state: 'idle', lastActivityAt: mtime, unseenDone: false, resting: true,
+    })),
     async scanned() {
       for (const store of stores) void store.look()
       await within(first)
-      if (isTying) return
-      isTying = true
-      await within(tie().catch((error: unknown) => deps.log(`[device] recent · processes not read · ${errorKind(error)}`)).finally(() => { isTying = false }))
     },
     close() {
       for (const store of stores) store.close()

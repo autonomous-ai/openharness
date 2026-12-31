@@ -159,6 +159,7 @@ function deskOf(over: Partial<Pick<ChiefDeskDeps, 'voice'>> = {}) {
     voice: vi.fn(async (): Promise<VoiceAccess | null> => voiceOf()),
     start: vi.fn(() => ({ stop: stopped })),
     connected: vi.fn(),
+    asked: vi.fn(),
     left: vi.fn(),
     wakeDisplay: vi.fn(),
     face: { isSignedIn: vi.fn(() => true), isShown: vi.fn(() => true), came: vi.fn(), refused: vi.fn() },
@@ -193,6 +194,48 @@ const rows = (n: number): ChiefRow[] => Array.from({ length: n }, (_, i) => ({ i
 const shown = (n: number) => [{ t: 'chief.list', total: n, at: 0, items: rows(n) }]
 /** The loudest a Pro's power is known to take, until the person asks for less. */
 const VOLUME = { t: 'chief.control', op: 'volume', volume: 60 }
+
+describe('a Pro whose port gives too little for a voice', () => {
+  const MUTE = { pro: false, quiet: false, isMute: true }
+  it('is said nothing to, by him or in answer, until it gives enough; and the log has it once', async () => {
+    const { desk, states, plug, noted } = deskOf(), pro = plug()
+    pro.pro.mute(true); pro.pro.mute(true)
+    expect([desk.begin(clip()), pro.frames, states.at(-1)]).toEqual([false, [], MUTE])
+    pro.note('open it')
+    expect(desk.say(clip({ id: 8, answers: noted() }))).toBe(false)
+    pro.pro.mute(false)
+    expect([states.at(-1), pro.logged.filter((line) => /voice/.test(line)).length]).toEqual([{ pro: true, quiet: false }, 2])
+    expect(desk.say(clip({ id: 9, answers: noted() }))).toBe(true)
+  })
+  it('and where nothing can be said to what they said, the talk is over: no microphone opens', async () => {
+    const { desk, lines, plug } = deskOf(), pro = plug()
+    pro.control('talk'); pro.note('open it'); pro.pro.mute(true); pro.frames.length = 0
+    desk.end(true)
+    expect([pro.frames.map(({ t }) => t), lines.at(-1)]).toEqual([['chief.over'], { over: 'lost' }])
+  })
+  const begun = async () => {
+    const all = deskOf(), pro = all.plug()
+    pro.plays = false
+    expect(all.desk.say(clip())).toBe(true)
+    await vi.waitFor(() => expect(all.lines.some((line) => 'speaks' in line)).toBe(true))
+    return { ...all, pro }
+  }
+  it('a clip that broke off is told to have failed as the port is known to be weak', async () => {
+    const { lines, pro } = await begun()
+    pro.say({ t: 'chief.played', id: 7, ok: false }); pro.pro.mute(true)
+    expect(lines.slice(-2)).toEqual([{ said: { id: 7, ok: false } }, { failed: { id: 7 } }])
+  })
+  it('nor is a talk that the Pro ends behind a clip that never sounded one that ended with a goodbye', async () => {
+    const { lines, pro } = await begun()
+    pro.say({ t: 'chief.played', id: 7, ok: false }); pro.control('over', { by: 'end' })
+    expect(lines.slice(-3)).toEqual([{ said: { id: 7, ok: false } }, { failed: { id: 7, isSilent: true } }, { over: 'lost' }])
+  })
+  it.each([['stop', undefined], ['over', 'tap']])('one that they ended themselves did not fail: %s %s', async (op, by) => {
+    const { lines, pro } = await begun()
+    pro.say({ t: 'chief.played', id: 7, ok: false }); pro.control(op, { by }); pro.pro.mute(true)
+    expect(lines.filter((line) => 'failed' in line)).toEqual([])
+  })
+})
 
 describe('a Pro that says hello', () => {
   it('is told this computer has Chief, then how loud it speaks, what waits and Live\'s order, after every welcome', async () => {

@@ -181,7 +181,11 @@ export type OpenReader = (options: { folder: string; log: Log; past?: Reader['pa
 
 /** A line of the devices' stream `chief`. */
 export type ChiefLine =
-  | { pro: boolean; quiet: boolean }
+  /** [isMute]: one is there, and its port gives too little for a voice. Nothing is begun, and what they were to hear is kept until it has one again. */
+  | { pro: boolean; quiet: boolean; isMute?: true }
+  /** The voice went under clip [failed], after its `said` with `ok` false: no hand of theirs cut it off. What they did not hear of it is said again. [isSilent]: not a sound of it
+   *  left the speaker. */
+  | { failed: { id: number; isSilent?: true } }
   /** They touched a Pro, in any way, or were at another of their computers: once in 30 s at most. */
   | { seen: true }
   /** They went to that agent in a window of this computer's. For the count alone (opened.ts): the brain is told nothing of it. */

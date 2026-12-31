@@ -1,5 +1,5 @@
 // The conversations written to in the last day, for Chief (recent.ts): the real finders over made-up stores in a temporary folder, with
-// processes and watches that are made up. Every id, name and word is made up.
+// watches that are made up. Every id, name and word is made up.
 import { mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -8,31 +8,16 @@ import { openclawAgentDb } from '../../engines/openclaw/contract.js'
 import { externalProviders, type ExternalPaths } from '../../lib/sessionSearch/externals/index.js'
 import { cursorBucket } from '../../lib/sessionSearch/externals/cursor.js'
 import { piSessionFolder } from '../../lib/sessionSearch/externals/pi.js'
-import type { ExternalProvider, RunningProcess } from '../../lib/sessionSearch/externals/types.js'
+import type { ExternalProvider } from '../../lib/sessionSearch/externals/types.js'
 import { closeSqliteHandles } from '../../lib/sqliteBuiltin.js'
 import { fixtureStore } from '../../testing/fixtureStore.js'
 import { observedAgentId } from './observed.js'
 import { openRecent, type Recent } from './recent.js'
 
-const world = vi.hoisted(() => ({
-  /** Each process's folder; one that isn't here can't be read. And whose were asked for. */
-  cwds: new Map<number, string>(),
-  asked: [] as number[][],
-  /** While set, no folder of a process is ever told. */
-  isHung: false,
-}))
-vi.mock('../../lib/sessionSearch/externals/support.js', async (real) => ({
-  ...await real<typeof import('../../lib/sessionSearch/externals/support.js')>(),
-  processCwds: (pids: number[]) => {
-    world.asked.push([...pids])
-    return world.isHung ? new Promise(() => {}) : Promise.resolve(new Map(pids.flatMap((pid) => world.cwds.has(pid) ? [[pid, world.cwds.get(pid)!] as const] : [])))
-  },
-}))
-
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR
 const realTimeout = setTimeout
 const UUIDS = ['6c3b2a1d-0e9f-4a8b-9c7d-6e5f4a3b2c1d', '7d4c3b2e-1f0a-4b9c-8d7e-6f5a4b3c2d1e']
-let base: string, paths: ExternalPaths, opened: Recent[], logged: string[], own: Array<{ engine: string; sessionId?: string }>, processes: RunningProcess[] | null
+let base: string, paths: ExternalPaths, opened: Recent[], logged: string[], own: Array<{ engine: string; sessionId?: string }>
 /** The lists asked for, by engine, how many are under way, how often it told of a change, and each watch that is held. */
 let lists: string[], under: number, told: number, watches: Array<{ folder: string; changed: (file?: string) => void }>
 /** Finders that a case has in place of the real ones. */
@@ -47,8 +32,7 @@ beforeEach(() => {
     opencodeDb: at('opencode/opencode.db'), kiloDb: at('kilo/kilo.db'), hermesRoot: at('hermes'), devinHome: at('devin'), piAgentDir: at('pi'), commandcodeHome: at('commandcode'),
     museHome: at('muse'), agyHome: at('agy'), openclawStateDir: at('openclaw'),
   }
-  opened = []; logged = []; own = []; processes = []; lists = []; under = 0; told = 0; watches = []; instead = {}
-  world.cwds.clear(); world.asked.length = 0; world.isHung = false
+  opened = []; logged = []; own = []; lists = []; under = 0; told = 0; watches = []; instead = {}
 })
 afterEach(() => {
   for (const one of opened) one.close()
@@ -78,7 +62,7 @@ async function open(platform: NodeJS.Platform = 'darwin'): Promise<Recent> {
     },
   }))
   const recent = openRecent({
-    paths, providers, dataDir: join(base, 'data'), platform, own: () => own, processes: () => processes && Promise.resolve(processes),
+    paths, providers, dataDir: join(base, 'data'), platform, own: () => own,
     watch: ([folder], changed) => {
       const one = { folder, changed }
       watches.push(one)
@@ -112,13 +96,7 @@ function talk(id: string, { cwd = '/work/garden', at = Date.now() } = {}): strin
     .map((row) => `${JSON.stringify(row)}\n`).join(''))
   return path
 }
-const STARTED = 10 * MINUTE
-/** A process of Pi's that started ten minutes ago, in the folder of those conversations. */
-function pi(pid: number, { cwd = '/work/garden' as string | null, ...over }: Partial<RunningProcess> & { cwd?: string | null } = {}): RunningProcess {
-  if (cwd !== null) world.cwds.set(pid, cwd)
-  return { pid, ppid: 90, executable: 'pi', args: 'pi', started: Date.now() - STARTED, generation: `ps:${pid}`, ...over }
-}
-const said = (recent: Recent): Array<[string, number | 'rests']> => recent.list().map(({ sessionId, resting, callerPid }) => [sessionId!, resting ? 'rests' : callerPid!])
+const said = (recent: Recent): string[] => recent.list().map(({ sessionId }) => sessionId!)
 
 describe('what is listed', () => {
   it('one written to now, idle, at rest and with no path', async () => {
@@ -128,7 +106,6 @@ describe('what is listed', () => {
       id, engine: 'pi', sessionId: 'talk-1', cwd: '/work/garden', name: 'garden', host: 'terminal', app: 'terminal', state: 'idle', resting: true,
       lastActivityAt: Date.now() - HOUR, unseenDone: false,
     }])
-    expect(recent.transcriptOf(id)).toBeUndefined()
     expect(told).toBeGreaterThan(0)
   })
 
@@ -136,7 +113,7 @@ describe('what is listed', () => {
     talk('talk-old', { at: Date.now() - 2 * DAY })
     talk('talk-1', { at: Date.now() - DAY + HOUR })
     const recent = await open()
-    expect(said(recent)).toEqual([['talk-1', 'rests']])
+    expect(said(recent)).toEqual(['talk-1'])
     vi.setSystemTime(Date.now() + HOUR - 1)
     expect(said(recent)).toHaveLength(1)
     vi.setSystemTime(Date.now() + 1)
@@ -150,14 +127,14 @@ describe('what is listed', () => {
     own = [{ engine: 'pi', sessionId: 'talk-1' }, { engine: 'kilo', sessionId: 'talk-2' }, { engine: 'pi' }]
     instead.hermes = async () => [{ sessionId: 'talk-5', engine: 'hermes', cwd: '/work/shed', origin: 'terminal', title: '', mtime: Date.now(), transcriptPath: null, aliases: ['talk-4'] }]
     const recent = await open()
-    expect(said(recent).map(([id]) => id).sort()).toEqual(['talk-2', 'talk-5'])
+    expect(said(recent).sort()).toEqual(['talk-2', 'talk-5'])
     own.push({ engine: 'hermes', sessionId: 'talk-4' })
-    expect(said(recent)).toEqual([['talk-2', 'rests']])
+    expect(said(recent)).toEqual(['talk-2'])
   })
 
   it('the newest fifty', async () => {
     for (let n = 1; n <= 52; n++) talk(`talk-${n}`, { at: Date.now() - n * MINUTE })
-    const ids = said(await open()).map(([id]) => id)
+    const ids = said(await open())
     expect(ids).toHaveLength(50)
     expect([ids[0], ids[49]]).toEqual(['talk-1', 'talk-50'])
   })
@@ -195,88 +172,6 @@ describe('what is listed', () => {
 const OPENCODE = 'CREATE TABLE session (id TEXT, directory TEXT, parent_id TEXT, permission TEXT, title TEXT, time_updated INTEGER); CREATE TABLE message (id TEXT, session_id TEXT, time_created INTEGER)'
 const HERMES = 'CREATE TABLE sessions (id TEXT, source TEXT, started_at REAL, cwd TEXT); CREATE TABLE messages (session_id TEXT, timestamp REAL)'
 
-describe('which process has one', () => {
-  const tied = async (): Promise<Recent> => { const recent = await open(); await scan(recent); return recent }
-
-  it('the only one of its engine in its folder, which ran before it was last written to', async () => {
-    const path = talk('talk-1')
-    processes = [pi(7), { ...pi(8), executable: 'vim', args: 'vim pi' }]
-    const recent = await tied()
-    expect(said(recent)).toEqual([['talk-1', 7]])
-    expect(recent.list()[0]).not.toHaveProperty('resting')
-    expect(recent.transcriptOf(observedAgentId('pi', 'talk-1'))).toBe(path)
-    expect(recent.transcriptOf(observedAgentId('pi', 'talk-2'))).toBeUndefined()
-  })
-
-  it('its launcher is no second one, and one that it started in a shell is', async () => {
-    talk('talk-1')
-    processes = [pi(7), pi(8, { ppid: 7 })]
-    const recent = await tied()
-    expect(said(recent)).toEqual([['talk-1', 8]])
-    processes = [pi(7), { pid: 70, ppid: 7, executable: 'zsh', args: 'zsh -c pi' }, pi(8, { ppid: 70 })]
-    await scan(recent)
-    expect(said(recent)).toEqual([['talk-1', 'rests']])
-  })
-
-  it.each([
-    ['two processes', () => { talk('talk-1'); return [pi(7), pi(8)] }],
-    ['two conversations', () => { talk('talk-1'); talk('talk-2', { at: Date.now() - MINUTE }); return [pi(7)] }],
-    ['a process in another folder', () => { talk('talk-1'); return [pi(7, { cwd: '/work/shed' })] }],
-    ['one that started after it was last written to', () => { talk('talk-1', { at: Date.now() - STARTED - 1 }); return [pi(7)] }],
-    ['one that started in the very second of it', () => { talk('talk-1', { at: Date.now() - STARTED + 900 }); return [pi(7)] }],
-    ['one whose start isn\'t known', () => { talk('talk-1'); return [pi(7, { started: undefined })] }],
-    ['one whose folder can\'t be read, beside the one there', () => { talk('talk-1'); return [pi(7), pi(8, { cwd: null })] }],
-    ['a process of another engine', () => { talk('talk-1'); return [pi(7, { executable: 'kilo', args: 'kilo' })] }],
-    ['another user\'s', () => { talk('talk-1'); return [pi(7, { other: true })] }],
-  ])('%s: none', async (_, made) => {
-    processes = made()
-    const has = said(await tied()).map(([, pid]) => pid)
-    expect(has.length).toBeGreaterThan(0)
-    expect(new Set(has)).toEqual(new Set(['rests']))
-  })
-
-  it('a conversation of before it started, and one in another folder, leave it alone', async () => {
-    talk('talk-1')
-    talk('talk-2', { at: Date.now() - HOUR })
-    talk('talk-3', { cwd: '/work/shed' })
-    processes = [pi(7)]
-    expect(said(await tied()).sort()).toEqual([['talk-1', 7], ['talk-2', 'rests'], ['talk-3', 'rests']])
-  })
-
-  it('each scan tells anew: one that ended has none, and a list that wasn\'t read says nothing', async () => {
-    talk('talk-1')
-    processes = [pi(7)]
-    const recent = await tied(), before = told
-    await scan(recent)
-    for (const none of [[], null]) {
-      processes = none
-      await scan(recent)
-      expect(said(recent)).toEqual([['talk-1', 7]])
-    }
-    expect(told).toBe(before)
-    processes = [{ pid: 1, ppid: 0, executable: 'init', args: 'init' }]
-    await scan(recent)
-    expect(said(recent)).toEqual([['talk-1', 'rests']])
-    expect(told).toBe(before + 1)
-  })
-
-  it('a process\'s folder is asked for once, and none where nothing is listed', async () => {
-    talk('talk-old', { at: Date.now() - 2 * DAY })
-    processes = [pi(7)]
-    const recent = await tied()
-    expect(world.asked).toEqual([])
-    talk('talk-1')
-    await soon(MINUTE)
-    await change(piFolder('/work/garden'), 'made-up.jsonl')
-    for (let n = 0; n < 3; n++) await scan(recent)
-    expect(world.asked).toEqual([[7]])
-    // Another on the same number is another.
-    processes = [pi(7, { generation: 'ps:later' })]
-    await scan(recent)
-    expect(world.asked).toEqual([[7], [7]])
-  })
-})
-
 describe('when a list is asked for', () => {
   const ofPi = (): number => lists.filter((engine) => engine === 'pi').length
 
@@ -295,7 +190,7 @@ describe('when a list is asked for', () => {
     await soon(MINUTE)
     talk('talk-2', { cwd: '/work/shed' })
     await change(join(paths.piAgentDir, 'sessions'), piSessionFolder('/work/shed'))
-    expect(said(recent).map(([id]) => id).sort()).toEqual(['talk-1', 'talk-2'])
+    expect(said(recent).sort()).toEqual(['talk-1', 'talk-2'])
     expect([ofPi(), lists.length]).toEqual([2, 6])
     // What its new folder has is watched from now on.
     for (let n = 0; n < 20; n++) await change(piFolder('/work/shed'), 'made-up.jsonl')
@@ -345,21 +240,21 @@ describe('when a list is asked for', () => {
     await soon(MINUTE)
     talk('talk-1')
     await scan(recent)
-    expect(said(recent)).toEqual([['talk-1', 'rests']])
+    expect(said(recent)).toEqual(['talk-1'])
     const held = [...watches]
     expect(held).toHaveLength(2)
     await soon(MINUTE)
     rmSync(paths.piAgentDir, { recursive: true })
     talk('talk-2')
     await scan(recent)
-    expect(said(recent)).toEqual([['talk-2', 'rests']])
+    expect(said(recent)).toEqual(['talk-2'])
     expect(watches).toHaveLength(2)
     expect(watches.filter((one) => held.includes(one))).toEqual([])
   })
 })
 
 describe('what fails', () => {
-  it('a store that is broken has no rows, one line says so, and the others stay', async () => {
+  it('a store that breaks has its rows of before, one line says so, and the others stay', async () => {
     talk('talk-1')
     mkdirSync(dirname(paths.kiloDb))
     fixtureStore(paths.kiloDb, OPENCODE, `INSERT INTO session VALUES ('ses_1', '/work/garden', NULL, NULL, '', ${Date.now()})`, `INSERT INTO message VALUES ('m1', 'ses_1', ${Date.now()})`).close()
@@ -369,7 +264,7 @@ describe('what fails', () => {
     closeSqliteHandles()
     writeFileSync(paths.kiloDb, 'no store at all '.repeat(400))
     await change(dirname(paths.kiloDb), 'kilo.db')
-    expect(said(recent)).toEqual([['talk-1', 'rests']])
+    expect(said(recent).sort()).toEqual(['ses_1', 'talk-1'])
     for (let n = 0; n < 5; n++) { await soon(MINUTE); await change(dirname(paths.kiloDb), 'kilo.db') }
     expect(logged).toEqual([expect.stringMatching(/^\[device\] recent · kilo not read · \w+$/)])
   })
@@ -383,7 +278,7 @@ describe('what fails', () => {
     const recent = await open()
     expect(recent.list()).toEqual([])
     await soon(MINUTE)
-    expect(said(recent)).toEqual([['ses_1', 'rests']])
+    expect(said(recent)).toEqual(['ses_1'])
     fails = 100
     lists.length = 0
     const other = await open()
@@ -395,37 +290,21 @@ describe('what fails', () => {
 
   it('one that never answers keeps none of the others, and a scan waits for it five seconds', async () => {
     talk('talk-1')
-    processes = [pi(7)]
     instead.kilo = () => new Promise(() => {})
     const recent = await open()
-    expect(said(recent)).toEqual([['talk-1', 'rests']])
+    expect(said(recent)).toEqual(['talk-1'])
     let isDone = false
     void recent.scanned().then(() => { isDone = true })
     await soon(4_999)
     expect(isDone).toBe(false)
     await soon(1)
-    expect([isDone, said(recent)]).toEqual([true, [['talk-1', 7]]])
-  })
-
-  it('nor do folders of processes that are never told, which are asked for once', async () => {
-    talk('talk-1')
-    processes = [pi(7)]
-    world.isHung = true
-    const recent = await open()
-    for (let n = 0; n < 3; n++) {
-      const done = recent.scanned()
-      await soon(5_000)
-      await done
-    }
-    expect(said(recent)).toEqual([['talk-1', 'rests']])
-    expect(world.asked).toEqual([[7]])
+    expect(isDone).toBe(true)
   })
 })
 
 describe('as it closes', () => {
   it('no watch, timer or row is left, and what lands later changes nothing', async () => {
     talk('talk-1')
-    processes = [pi(7)]
     const recent = await open()
     await scan(recent)
     await change(piFolder('/work/garden'), 'made-up.jsonl')
@@ -442,6 +321,5 @@ describe('as it closes', () => {
     await scan(recent)
     await soon(10 * MINUTE)
     expect([lists.length, told, watches, recent.list(), vi.getTimerCount()]).toEqual([length, before, [], [], 0])
-    expect(recent.transcriptOf(observedAgentId('pi', 'talk-1'))).toBeUndefined()
   })
 })

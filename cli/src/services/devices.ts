@@ -2009,6 +2009,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       keptVoice.greeted()
       void keptVoice.prepare()
     }),
+    asked: () => chiefWeek.asked(),
     left: () => part.call('chief', () => {
       chiefSharing.proWent()
       // Its week counts from now: a Pro plugged in for days was here all that time.
@@ -5324,14 +5325,14 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       const { openOutsideList } = await import('../cable/hosts/outsideList.js')
       outsideList = openOutsideList({
         folder: chiefFolder(machineId, core.dataDir)!, log, entries: () => everyone.entries(),
-        observed: { transcriptOf: (agentId) => chiefObserved.transcriptOf(agentId) ?? recentTalks?.transcriptOf(agentId), waitsFor: (agentId) => chiefObserved.waitsFor(agentId),
+        observed: { transcriptOf: (agentId) => chiefObserved.transcriptOf(agentId), waitsFor: (agentId) => chiefObserved.waitsFor(agentId),
           servedIn: (agentId) => chiefObserved.servedIn(agentId) },
         own: () => core.agents.advertised(), processes: () => scanList, readProcesses: listProcesses, tmux: tmuxAt,
         conversations: { paths: externalPaths(), places: scan.places, dataDir: core.dataDir, log },
       })
       const { openRecent } = await import('../cable/hosts/recent.js')
       recentTalks = openRecent({
-        paths: externalPaths(), providers: scan.providers, dataDir: core.dataDir, platform: apps.platform, own: () => core.agents.all(), processes: () => scanList,
+        paths: externalPaths(), providers: scan.providers, dataDir: core.dataDir, platform: apps.platform, own: () => core.agents.all(),
         watch: deps.watchStore ?? watchNearest, log, changed: () => part.call('outside', () => outsideList?.changed()),
       })
       // Only now: a list still open would say of every agent whose source stops that it ended.

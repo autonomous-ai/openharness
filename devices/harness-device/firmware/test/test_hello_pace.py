@@ -13,13 +13,14 @@ code = r'''
 #include "hello_pace.h"
 
 static hello_pace_t p;
+static unsigned says;
 static int failures;
 
 #define CHECK(cond, ...) do { if (!(cond)) { \
     fprintf(stderr, "FAIL %s:%d: ", __func__, __LINE__); fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); \
     failures++; } } while (0)
 
-static bool due(int64_t t_ms, bool host, bool session) { return hello_pace_due(&p, t_ms * 1000, host, session); }
+static bool due(int64_t t_ms, bool host, bool session) { return hello_pace_due(&p, t_ms * 1000, host, session, says); }
 
 // Calls on the hello task's 250 ms grid over [from, to]; returns how many were due and when.
 static int span(int64_t from, int64_t to, bool host, bool session, int64_t *dues, int cap) {
@@ -79,6 +80,18 @@ static void host_at_boot_is_an_arrival(void) {
     CHECK(due(5000, true, false), "no hello 2 s after the boot burst");
 }
 
+// What the hello says has changed: it is said at once, once, and the keepalive counts from there.
+static void news_is_said_at_once(void) {
+    int64_t d[128];
+    p = (hello_pace_t){0};
+    CHECK(due(0, false, false), "no boot hello");
+    CHECK(span(250, 1000, true, true, d, 128) == 0, "a hello as the session began");
+    says = 1;
+    every("the news, then the keepalive", d, span(1250, 31250, true, true, d, 128), 1250, 15000, 3);
+    says = 0;
+    CHECK(due(31500, true, true) && !due(31750, true, true), "the news that it is as before is not said once");
+}
+
 static void flapping_host_never_beats_250ms(void) {
     p = (hello_pace_t){0};
     int64_t last = -1;
@@ -106,6 +119,7 @@ int main(void) {
     arrival_bursts_for_three_seconds();
     session_ends_the_burst();
     host_at_boot_is_an_arrival();
+    news_is_said_at_once();
     flapping_host_never_beats_250ms();
     arrival_in_a_session_adds_nothing();
     if (failures) return 1;

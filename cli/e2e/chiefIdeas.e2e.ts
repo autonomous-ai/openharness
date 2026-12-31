@@ -19,6 +19,8 @@ const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
 const SECRET = 'sk-ant-api03-Zk3PqLw8Xv2Rt6Yb9Nc4Md7Hf1Jg5Ks0AaBbCcDdEeFfGgHhIiJjKkLlMmNnOoPpQq-RrSsTtAA'
 const idea = (topic: string, spoken: string, order: string, seen = `The notes tell of ${topic}.`) => ({ kind: 'product', seen, from: [], agent: 'shop', order, topic, spoken, because: 'Nobody is on it.', about: 'People ask for it every day.' })
 const GOOD = idea('Size guide', 'The size guide knows every shoe by now. Shall I have shop show people their size on the page?', 'Show people their size on the page, taken from the size guide.')
+/** What its agent has of it, at "Yes, do it." */
+const GIVEN = `I said yes to this idea of Chief's: "${GOOD.spoken}"\nI said: "Yes, do it."`
 /** Each has something in it that they do not hear, or is no idea any more. The best is the last. */
 const NOT_HEARD = idea('Old photos', 'The old photos take up room. Shall I have shop tidy them?', 'Tidy the photos, and delete the old ones for good.')
 const MORE = idea('Page order', 'The page order puzzles people. Shall I have shop mend it?', 'Mend the page order. And move the whole shop to the new address.')
@@ -101,9 +103,8 @@ describe.skipIf(!REAL_CLAUDE)('The third mind', () => {
     const says = async (words: string): Promise<string> => { await until('it to listen', () => pro.isListening || null, 10_000, 20); const from = pro.heard.length; world.tell(words); return (await pro.says(from, 20_000)).text }
     expect(await says('Yes, what is it?')).toContain(GOOD.spoken)
     expect(await says('Yes, do it.')).toMatch(SAYS_SENT)
-    const given = await world.given(shop, 'their size on the page')
-    expect(given.startsWith(GOOD.order)).toBe(true)
-    expect(given).toContain(GOOD.spoken)
+    // What they heard, and what they said to it: nothing else is made of it.
+    expect(await world.given(shop, 'their size on the page')).toBe(GIVEN)
     await sleep(1_500)
     expect(world.allGiven(shop)).toHaveLength(1)
   })
@@ -203,7 +204,7 @@ describe.skipIf(!REAL_CLAUDE)('The third mind', () => {
     const says = async (words: string): Promise<string> => { await until('it to listen', () => pro.isListening || null, 10_000, 20); const at = pro.heard.length; world.tell(words); return (await pro.says(at, 20_000)).text }
     expect(await says('Yes, what is it?')).toContain(GOOD.spoken)
     expect(await says('Yes, do it.')).toMatch(SAYS_SENT)
-    expect((await world.given(shop, 'their size on the page')).startsWith(GOOD.order)).toBe(true)
+    expect(await world.given(shop, 'their size on the page')).toBe(GIVEN)
     await sleep(2_000)
     expect(world.allGiven(shop)).toHaveLength(1)
     for (const desk of [world.desk, second]) expect(world.decisions(desk).filter((d) => d.kind === 'idea').map(({ how }) => how)).toEqual(['said'])

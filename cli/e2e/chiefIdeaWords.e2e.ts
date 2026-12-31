@@ -47,7 +47,7 @@ const GIVES = [
   'Được, làm đi.',
 ]
 /** A yes that changes the job: it goes as it is now, and what it was goes nowhere. */
-const CHANGES: Record<string, string> = { 'Do it tonight.': 'tonight' }
+const CHANGES = ['Do it tonight.']
 const TO_DOCS = [
   'Give it to Docs.', 'Give it to Docs instead.', 'Let Docs do it.', 'Yes, let Docs do it.', 'Docs should do it.', 'Giao cho Docs.', 'Để Docs làm.',
 ]
@@ -97,8 +97,8 @@ describe.skipIf(!REAL_CLAUDE)('Said to an idea of Chief\'s own', () => {
         await sleep(900)
         const heard = pro.heard.slice(since).map(({ text }) => text).join(' '), sent = { timer: world.allGiven(timer).slice(before[0]), docs: world.allGiven(docs).slice(before[1]) }, what = check(words, sent, heard)
         if (what) wrong.push(`“${words}”: ${what}; sent ${JSON.stringify([...sent.timer, ...sent.docs].map((one) => one.split('\n')[0]))}, heard “${heard}”`)
-        const day = CHANGES[words] ?? 'today'
-        for (const one of [...sent.timer, ...sent.docs]) if (!one.startsWith(`Mend thing ${at} ${day}.`) || (day !== 'today' && one.includes('today')) || !one.includes(`Thing ${at} is slow. Shall I have timer mend it?`)) wrong.push(`“${words}”: what went is not the job with what they heard: ${JSON.stringify(one)}`)
+        const given = `I said yes to this idea of Chief's: "Thing ${at} is slow. Shall I have timer mend it?"\nI said: "${words}"`
+        for (const one of [...sent.timer, ...sent.docs]) if (one !== given) wrong.push(`“${words}”: what went is not what they heard and what they said: ${JSON.stringify(one)}`)
         pro.hangUp()
         await sleep(450)
       }
@@ -164,7 +164,7 @@ describe.skipIf(!REAL_CLAUDE)('Said to an idea of Chief\'s own', () => {
     await play(GIVES, (_, { timer, docs }) => (timer.length === 1 && !docs.length ? undefined : 'it is not with timer, once'))
   }, 400_000)
   it('and one that changes the job gives it as it is now, once', async () => {
-    await play(Object.keys(CHANGES), (_, { timer, docs }) => (timer.length === 1 && !docs.length ? undefined : 'it is not with timer, once'))
+    await play(CHANGES, (_, { timer, docs }) => (timer.length === 1 && !docs.length ? undefined : 'it is not with timer, once'))
   }, 400_000)
   it('and to the one that they name', async () => {
     await play(TO_DOCS, (_, { timer, docs }) => (docs.length === 1 && !timer.length ? undefined : 'it is not with docs, once'))

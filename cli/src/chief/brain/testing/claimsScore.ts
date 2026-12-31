@@ -1,7 +1,7 @@
 /**
  * Whether a sentence of Chief's has them think that something went, where nothing did, on the real model: how many of those are found, and how many of the others let through.
  *   npx tsx src/chief/brain/testing/claimsScore.ts [--all]
- * On 2026-12-31: 71 of 73 found, 366 of 369 others let through. It prints both for other bars of the odds too, and how it tells two lists behind four things
+ * On 2026-12-31: 75 of 77 found, 375 of 378 others let through. It prints both for other bars of the odds too, and how it tells two lists behind four things
  * that they may have said (claimsCases.ts).
  */
 import { parseArgs } from 'node:util'

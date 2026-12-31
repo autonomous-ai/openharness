@@ -173,6 +173,14 @@ describe('codexServed', () => {
     expect(await codexServed([{ pid: 900, cwd: '/work/app' }], odd)).toEqual([{ client: { app: 'terminal-app', pid: 500 } }])
   })
 
+  it.each(['-C /work/made', '--cd /work/made', '--cd=/work/made', '-C ../made'])('a TUI that was told its folder (%s) is in that one, not where it was started', async (told) => {
+    const [app, login, shell] = ITERM_TUI
+    const d = deps([...TERMINAL_TUI, app, login, shell, row(600, 22, BREW, `codex ${told}`), row(900, 1, DAEMON_BIN, DAEMON_ARGS)], {
+      500: { tty: 'ttys005', cwd: '/work/made' }, 600: { tty: 'ttys009', cwd: '/work/shed' },
+    })
+    expect(await codexServed([{ pid: 900, cwd: '/work/made' }, { pid: 900, cwd: '/work/shed' }], d)).toEqual([{ clients: [{ pid: 500 }, { pid: 600 }] }, {}])
+  })
+
   it('matches the folder as the kernel resolved it', async () => {
     const d = deps([...TERMINAL_TUI, row(900, 1, DAEMON_BIN, DAEMON_ARGS)], { 500: { tty: 'ttys005', cwd: '/private/tmp/app' } })
     expect(await codexServed([{ pid: 900, cwd: '/tmp/app' }], d))
