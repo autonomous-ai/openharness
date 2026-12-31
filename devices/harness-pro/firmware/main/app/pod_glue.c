@@ -123,6 +123,7 @@ static void reveal(pod_ui_t *u, const char *id)
         if (POD_LIVE_BY_APP) {
             const pod_agent_t *a = pod_model_find(&u->model, id);
             if (a) pod_copy_str(u->nav.app, sizeof u->nav.app, a->host[0] ? a->host : POD_APP_HARNESS);
+            u->nav.front[0] = 0;   // they did not go there: from here back to the app in front
         }
         u->nav.apps_x = 0;
     }
@@ -178,6 +179,7 @@ void pod_ui_render(pod_ui_t *u, ht_scene_t *scene, uint32_t now_ms)
 
 static void contact_drop(pod_ui_t *u);
 static void closes(pod_ui_t *u, uint32_t now);
+static uint32_t clock_of(const pod_ui_t *u);
 
 static bool shown(const pod_ui_t *u, const char *id)   // it has a tile on Live, among those of the app they chose
 {
@@ -187,8 +189,17 @@ static bool shown(const pod_ui_t *u, const char *id)   // it has a tile on Live,
     return false;
 }
 
+// A key of Live records, plays, waits for its clip, or its pet sends their words.
+static bool key_does(const pod_ui_t *u, uint32_t now)
+{
+    const struct pod_chief *c = &u->model.chief;
+    const pod_agent_t *sender = c->sends[0] ? pod_model_find(&u->model, c->sends) : NULL;
+    return on_line(c) || (c->recording && c->direct[0]) || (sender && ph_live_pet(&u->model, sender, now) == PH_PET_SENDS);
+}
+
 static void synced(pod_ui_t *u)
 {
+    u->nav.held = POD_LIVE_BY_APP && key_does(u, clock_of(u));
     pod_nav_sync(&u->nav, &u->model);
     const struct pod_chief *c = &u->model.chief;
     if (on_line(c) && u->nav.screen == POD_LIVE && !pod_has_tile(&u->model, c->line)) pod_ui_key_over(u, "tap");   // gone, or a plain terminal by now: the note goes, and the computer knows what becomes of it
@@ -1090,9 +1101,7 @@ static bool live_settles(pod_ui_t *u, uint32_t now)
     static const pod_agent_t *before[POD_AGENTS_MAX], *after[POD_AGENTS_MAX];   // under the app's lock, as all of this
     const struct pod_chief *c = &u->model.chief;
     if (!u->unsettled || u->nav.screen != POD_LIVE || !c->lines) return false;
-    if (u->down || on_line(c) || c->recording || u->grid.takes || u->grid.from) return false;
-    const pod_agent_t *sender = c->sends[0] ? pod_model_find(&u->model, c->sends) : NULL;
-    if (sender && ph_live_pet(&u->model, sender, now) == PH_PET_SENDS) return false;
+    if (u->down || key_does(u, now) || c->recording || u->grid.takes || u->grid.from) return false;
     u->unsettled = false;
     const int n = pod_members(&u->nav, &u->model, before);
     for (int i = 0; i < u->model.agent_count; i++) u->model.agents[i].live_was = 0;
@@ -1131,6 +1140,10 @@ uint32_t pod_ui_wake_ms(const pod_ui_t *u, uint32_t now_ms) { return edge_ms(u, 
 
 bool pod_ui_clock_tick(pod_ui_t *u, uint32_t now_ms)
 {
+    if (u->nav.held && !u->down && !key_does(u, now_ms)) {   // to the app in front, and not under a finger
+        synced(u);
+        u->dirty = true;
+    }
     // clock_stamp is the time of the next edge. Due: redraw and set the next. A screen whose edge comes sooner than the
     // one waited for (a pet after a quiet screen) also redraws now.
     const bool toasted = toast_due(u, now_ms), followed = decisions_follow(u, now_ms), moved = live_settles(u, now_ms) || followed;

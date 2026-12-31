@@ -857,6 +857,16 @@ class Live(Glass):
             d('front vscode')
             d('button')
             self.assertEqual((d('wait 100')['app'], d.now['screen']), ('vscode', 'live'))
+        with self.subTest('not under a finger'):
+            d = self.live(TIM)
+            note(d)
+            d('front vscode')
+            self.press(d, 'ota')
+            d('wait 400')
+            k = self.key(d, 'fw')
+            d(f'down {k["x"]} {k["y"]}')
+            self.assertEqual(d('wait 8000')['app'], 'harness')
+            self.assertIn(('voice.begin', 'fw', '@chief'), said(d(f'up {k["x"]} {k["y"]}')))
         with self.subTest('played'):
             d = self.live(TIM)
             d('news ota')

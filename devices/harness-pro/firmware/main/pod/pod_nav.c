@@ -14,7 +14,7 @@ static void one_app(pod_nav_t *n, const pod_model_t *m)
         there |= !strcmp(n->app, m->apps[rows[i]].id);
         front |= !strcmp(m->app_shown, m->apps[rows[i]].id);
     }
-    const bool goes = front && !n->picking && strcmp(n->front, m->app_shown);   // while they choose nothing moves
+    const bool goes = front && !n->picking && !n->held && strcmp(n->front, m->app_shown);   // while they choose, or a key does something, nothing moves
     if (goes) pod_copy_str(n->front, sizeof n->front, m->app_shown);
     if (count && (goes || !there)) {
         const char *to = front ? m->app_shown : m->apps[rows[0]].id;
