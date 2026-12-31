@@ -2045,7 +2045,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     pane: (agentId, text, rests) => {
       const own = paneAgent(core.agents, agentId)
       // By its screen: the core's `activity` answers this process nothing (services/processCoreApi.ts), and one at rest was called busy.
-      return own && paneDelivery.deliver(agentId, text, async () => (await chiefLine.look(core.machine.id(), agentId, Date.now()))?.state, rests).then((became) => {
+      return own && paneDelivery.deliver(agentId, text, () => chiefLine.look(core.machine.id(), agentId, Date.now()), rests).then((became) => {
         if (became.end === 'reached') part.call('notices', () => notices.prompted({ agentId, keys: noticeKeys(own) }, 'dial'))
         return became
       })
