@@ -17,6 +17,8 @@
 #define POD_BOTTOM_Y 401      // as far down as the Pro's 620 of 720
 #define BAKE_ARENA_PX (64 * 1024)   // 128 KB of PSRAM, for the Pro's 720. Full, it starts over
 
+#define POD_KEY_ROUND 1       // LIVE's keys: discs (pod_key.h), from this dial's own pod/live_art.h and pod/round_key.h
+
 // ---- names ---------------------------------------------------------------------------------------------------
 // The two firmwares grew from one, and these are in both. The Chief copy's have a prefix. test_chief_names.py holds the list to what is so.
 #define ht_cell_at chief_ht_cell_at

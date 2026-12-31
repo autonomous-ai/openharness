@@ -16,7 +16,6 @@ void ph_render(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_
 
 // What the Pro's files ask of LIVE's view. No key is drawn, so none blinks and none has a light on it.
 uint32_t ph_blink_ms(uint32_t now_ms) { (void)now_ms; return UINT32_MAX; }
-void pod_key_light(ht_scene_t *s, int cx, int cy, const ht_pro_bitmap_t *picture, unsigned much) { (void)s; (void)cx; (void)cy; (void)picture; (void)much; }
 
 // An update has today's page on this dial, and nobody calls pod_ui_ota.
 void ph_view_ota(pod_out_frame_t *f, const char *from, const char *to, int pct, bool restarting) { (void)f; (void)from; (void)to; (void)pct; (void)restarting; }
