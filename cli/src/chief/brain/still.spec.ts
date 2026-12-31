@@ -69,7 +69,7 @@ describe('a choice that will be made unless stopped', () => {
 
   it.each([
     'I will take A unless you object.',
-    "If you don't object, I'll merge.", "I'll put it live tomorrow at 5:48 pm unless you say no.", "I'll put it live on Friday at 5 pm unless you say no.", "I'll put it live at 5 pm on Monday unless you say no.", 'Em sẽ lấy A lúc 5 giờ kém 10 chiều trừ khi anh nói khác.', ,
+    "If you don't object, I'll merge.", "I'll put it live tomorrow at 5:48 pm unless you say no.", "I'll put it live on Friday at 5 pm unless you say no.", "I'll put it live at 5 pm on Monday unless you say no.", 'Em sẽ lấy A lúc 5 giờ kém 10 chiều trừ khi anh nói khác.',
     'The build takes ten minutes. I take A unless you object.',
     'I take A in ten or twenty minutes unless you object.',
     'I take A in a few minutes unless you say no.',
