@@ -72,6 +72,8 @@ static void fw_update_slice(const uint8_t *p, size_t n) { (void)p; (void)n; asse
 static void handle_pet_slice(const uint8_t *p, size_t n) { (void)p; (void)n; assert(!"pet"); }
 static void fw_update_abort(const char *why) { (void)why; }
 static void pet_forget_transfer(void) {}
+static unsigned pet_refusals;
+static void pet_refuse_transfer(void) { pet_refusals++; }
 static void ui_request_agent_reload(void) {}
 static void ui_machines_clear(void) {}
 static void ui_apps_forget(void) {}
@@ -458,9 +460,11 @@ static void timed(void) {
 }
 // Each welcome says whether there is Chief, and whether a session begins with it; the end of the screen's hold, that nobody is there.
 static void chief(void) {
-    session_down("test"); chief_welcomes = chief_fresh = chief_unlinks = 0;
+    session_down("test"); chief_welcomes = chief_fresh = chief_unlinks = pet_refusals = 0;
     say(WELCOME_OLD); assert(chief_welcomes == 1 && chief_fresh == 1 && !chief_named);
-    say(WELCOME_CHIEF); assert(chief_welcomes == 2 && chief_fresh == 1 && chief_named);
+    // The pet that was on its way goes as he comes, once: his face takes the memory.
+    say(WELCOME_CHIEF); assert(chief_welcomes == 2 && chief_fresh == 1 && chief_named && pet_refusals == 1);
+    say(WELCOME_CHIEF); assert(pet_refusals == 1); chief_welcomes--;
     link_down("unplug"); assert(!chief_unlinks);
     say(WELCOME_CHIEF); assert(chief_welcomes == 3 && chief_fresh == 2 && !chief_unlinks);
     session_down("test"); assert(chief_unlinks == 1);

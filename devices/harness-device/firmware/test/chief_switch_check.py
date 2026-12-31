@@ -1,11 +1,14 @@
-"""The switch between the dial's two faces, in ui_habitat.c's own functions, with Chief's real face behind it and what it draws.
+"""The switch between the dial's two faces, in ui_habitat.c's own functions, with Chief's real face behind it and what it draws, and the store of
+today's custom pets, which has to make room for it.
 usage: chief_switch_check.py <chief objects>..."""
 from pathlib import Path
 import os
 import re
+import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 
 here = Path(__file__).resolve().parent
 native = here / '../main/ui/habitat'
@@ -19,10 +22,20 @@ def function(name):
     return m.group(0) + '\n'
 
 
+def pack():
+    """A custom pet of nearly 1 MB, the most the store takes (cli/src/cable/pets/pack.ts)."""
+    frames = b''
+    for rows in [255] * 15 + [215]:
+        frames += bytes([255, rows, 1]) + b''.join(struct.pack('<H', y * 257) for y in range(rows)) + (b'\0\xff' + b'\1' * 255) * rows
+    body = struct.pack('<B2H2H', 2, 0, 0xffff, 255, 255) + struct.pack('<BH', 1, 0) * 3 + struct.pack('<BHhh', 0, 0, 0, 0) * 4 + struct.pack('<H', 16) + frames
+    return b'HPET\1\0' + bytes.fromhex('0102030405060708') + struct.pack('<II', 22 + len(body), zlib.crc32(body)) + body
+
+
 code = r'''
 #include "faces.h"
 #include "glass.h"
 #include "chief_face.h"
+#include "pet_store.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -53,9 +66,25 @@ static void habitat_render_notify(void) { notifies++; }
 static void habitat_touch(bool down, int x, int y, uint32_t now) { (void)down; (void)x; (void)y; (void)now; touches++; }
 static void habitat_touch_cancel(void) { cancels++; }
 #define MALLOC_CAP_SPIRAM 1
-static void *heap_caps_calloc(size_t n, size_t size, int caps) { assert(caps == MALLOC_CAP_SPIRAM); return room = full ? NULL : calloc(n, size); }
+// The PSRAM: what is left of it, for Chief's room and for the pets (pet_store.c's allocations are these too).
+static size_t heap_left = 64 << 20;
+void *psram_take(size_t n, size_t size);
+void psram_free(void *p);
+void *psram_take(size_t n, size_t size)
+{
+    if (n * size > heap_left) return NULL;
+    size_t *p = calloc(1, 16 + n * size);
+    assert(p);
+    heap_left -= *p = n * size;
+    return (char *)p + 16;
+}
+void psram_free(void *p) { if (p) { size_t *at = (size_t *)((char *)p - 16); heap_left += *at; free(at); } }
+static void *heap_caps_calloc(size_t n, size_t size, int caps) { assert(caps == MALLOC_CAP_SPIRAM); return room = full ? NULL : psram_take(n, size); }
+static bool painting;   // a picture of today's face, by the render task
+static unsigned drops;
+static void habitat_pictures_drop(void (*let_go)(void)) { assert(locks); painting = false; drops++; let_go(); }   // it waits for the picture
 static size_t heap_caps_get_largest_free_block(int caps) { (void)caps; return 7; }
-static void heap_caps_free(void *p) { free(p); }
+static void heap_caps_free(void *p) { psram_free(p); }
 #define ESP_LOGI(...) ((void)0)
 static char line[160];
 #define ESP_LOGW(tag, ...) (said_no++, snprintf(line, sizeof line, __VA_ARGS__), assert(strstr(line, "no PSRAM for Chief's")))
@@ -66,7 +95,7 @@ const char *model_asked(void *room);
 bool model_linked(const void *room), model_talks(const void *room), model_down(const void *room);
 '''
 for name in ['glass_busy', 'chief_room', 'habitat_chief_shown', 'habitat_chief_let_go', 'habitat_face_touch_cancel', 'habitat_face_touch',
-             'ui_chief_welcome', 'ui_chief_unlinked', 'ui_chief_may_name', 'ui_button_quick', 'ui_button_pressed', 'ui_button_released', 'ui_button_held']:
+             'ui_chief_welcome', 'ui_chief_unlinked', 'ui_chief_may_name', 'ui_custom_pets', 'ui_button_quick', 'ui_button_pressed', 'ui_button_released', 'ui_button_held']:
     code += function(name)
 code += r'''
 enum { SIDE = 466 };
@@ -109,8 +138,48 @@ static void tap(int x, int y)
     now += 1000; habitat_face_touch(true, x, y, now);
     now += 40;   habitat_face_touch(false, x, y, now);
 }
-int main(void)
+// The cable: a pet as the computer sends it, and the render task's next picture, which has it.
+static bool send_pet(const char *path)
 {
+    static uint8_t b[PET_STORE_MAX_BYTES];
+    FILE *f = fopen(path, "rb");
+    assert(f);
+    const size_t n = fread(b, 1, sizeof b, f);
+    fclose(f);
+    assert(n > 1000000 && n < sizeof b);
+    if (!pet_store_offer("0102030405060708", (uint32_t)n, (uint32_t)b[18] | (uint32_t)b[19] << 8 | (uint32_t)b[20] << 16 | (uint32_t)b[21] << 24)) return false;
+    assert(pet_store_slice(b, n) && !pet_store_finish());
+    pet_store_release_frame();
+    return true;
+}
+static void pets_make_room(const char *path)
+{
+    // There is memory for Chief's face, or for the pet.
+    const size_t all = heap_left;
+    heap_left = chief_face_size() + 400000;
+    if (heap_left < 1100000) heap_left = 1100000;
+    const size_t both = heap_left;
+    pet_store_map("0102030405060708", NULL, NULL, 0);
+    assert(ui_custom_pets() && send_pet(path) && pet_store_lookup("claude") && heap_left < chief_face_size());
+    painting = true;
+    ui_chief_welcome(true, true);   // the pet goes, once nothing draws it, and he has his memory
+    assert(habitat_chief_shown() && !painting && drops && !pet_store_lookup("claude") && heap_left == both - chief_face_size());
+    assert(!ui_custom_pets());      // and none is asked for
+    ui_chief_welcome(false, true);
+    assert(!ui_custom_pets());      // his memory is not free yet: a pet would find none
+    habitat_chief_let_go();
+    assert(ui_custom_pets() && heap_left == both && send_pet(path) && pet_store_lookup("claude"));   // asked for again, and back
+    // There is too little for him even so: today's face stays, and asks for its pet again.
+    full = true; said_no = 0; changes = 0; ui_chief_welcome(true, true); full = false;
+    assert(said_no == 1 && changes && !pet_store_lookup("claude") && ui_custom_pets() && send_pet(path) && pet_store_lookup("claude"));
+    ui_chief_welcome(false, false);
+    pet_store_clear(); assert(heap_left == both);
+    heap_left = all; aborts = news = notifies = said_no = 0; room = NULL;
+    chief_face_test_later = NULL;
+}
+int main(int argc, char **argv)
+{
+    assert(argc == 2);
     // A computer without Chief: nothing is taken, and every touch is today's.
     ui_chief_welcome(false, true); ui_chief_welcome(false, false);
     assert(!room && !habitat_chief_shown() && !news && !notifies);
@@ -205,13 +274,25 @@ int main(void)
     tap(233, 233); assert(touches == 2 && !locks);
     // And he once more: all that is his is there already.
     ui_chief_welcome(true, true); assert(!chief_face_test_later && draw(true) > dark);
-    puts("chief switch: no Chief, no memory, he comes, an update, the side button, he goes, the cable goes, today's face again PASS");
+    ui_chief_welcome(false, true); habitat_chief_let_go();
+    pets_make_room(argv[1]);
+    puts("chief switch: no Chief, no memory, he comes, an update, the side button, he goes, the cable goes, today's face again, the custom pets make room PASS");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='harness-chief-switch-') as folder:
     folder = Path(folder)
     (folder / 'switch.c').write_text(code)
-    subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-O1', '-g',
-                    '-fsanitize=' + os.environ.get('SANITIZERS', 'undefined,bounds'), '-I', str(native), '-I', str(here / '../main/chief'),
-                    '-o', str(folder / 'switch'), str(folder / 'switch.c'), str(native / 'faces.c'), *sys.argv[1:], '-lm'], check=True)
-    subprocess.run([str(folder / 'switch')], check=True)
+    (folder / 'pet.hpet').write_bytes(pack())
+    (folder / 'psram.h').write_text('''#include <stddef.h>
+void *psram_take(size_t n, size_t size);
+void psram_free(void *p);
+#define PET_MALLOC(n) psram_take(1, (n))
+#define PET_CALLOC(n, s) psram_take((n), (s))
+#define PET_FREE(p) psram_free(p)
+''')
+    flags = ['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-O1', '-g', '-fsanitize=' + os.environ.get('SANITIZERS', 'undefined,bounds'),
+             '-I', str(native), '-I', str(here / '../main'), '-I', str(here / '../main/chief')]
+    subprocess.run([*flags, '-include', str(folder / 'psram.h'), '-c', '-o', str(folder / 'pet_store.o'), str(here / '../main/pet_store.c')], check=True)
+    subprocess.run([*flags, '-o', str(folder / 'switch'), str(folder / 'switch.c'), str(folder / 'pet_store.o'), str(native / 'faces.c'),
+                    *sys.argv[1:], '-lm'], check=True)
+    subprocess.run([str(folder / 'switch'), str(folder / 'pet.hpet')], check=True)

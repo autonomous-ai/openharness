@@ -87,6 +87,8 @@ static void ui_set_link_hint(ui_link_hint_t hint) { hint_calls++; hint_shown = h
 static void ui_chief_unlinked(void) {}
 static bool no_chief;   // there is no memory for his face
 static bool ui_chief_may_name(bool session) { return !(session && no_chief); }
+static bool chief_on;   // his face has the memory of the custom pets
+static bool ui_custom_pets(void) { return !chief_on; }
 static void ui_set_connected(bool value) { connected = value; disconnects += !value; }
 // The real end of a session, on its one owner: nothing the daemon vouched for outlives it, the needs rows among them.
 #define portMAX_DELAY 0
@@ -172,7 +174,8 @@ static void vTaskDelay(int ticks) {
     usb_host = now >= 3100000;
     s_session = now >= 4000000;
     no_chief = now >= 6000000 && now < 7000000;
-    if (now > 24000000) longjmp(hello_done, 1);
+    chief_on = now >= 8000000 && now < 9000000;
+    if (now > 26000000) longjmp(hello_done, 1);
 }
 '''
 code += function(client, 'session_task')
@@ -312,11 +315,13 @@ int main(void) {
     for (w = 0; woke_at[w] < 4000000; w++)
         if (woke_at[w] >= 3100000) assert(h < hello_sent && hello_at[h++] == woke_at[w]);
     assert(h >= 5 && hello_at[h - 1] - hello_at[2] < (int64_t)(h - 3) * 252000);   // three or more, a wake apart
-    // In the session, what it says of Chief changes, and back: each at the next wake, once. Then 15 s after the last.
+    // In the session, what it says of Chief changes, and back, and then of the pets: each at the next wake, once. Then 15 s after the last.
     while (woke_at[w] < 6000000) w++;
     assert(hello_at[h++] == woke_at[w]);
-    while (woke_at[w] < 7000000) w++;
-    assert(hello_at[h++] == woke_at[w]);
+    for (int64_t t = 7000000; t < 10000000; t += 1000000) {
+        while (woke_at[w] < t) w++;
+        assert(hello_at[h++] == woke_at[w]);
+    }
     while (woke_at[w] - hello_at[h - 1] < 15000000) w++;
     assert(hello_sent == h + 1 && hello_at[h] == woke_at[w]);
     for (unsigned i = 1; i < hello_sent; i++) assert(hello_at[i] - hello_at[i - 1] >= 250000);
