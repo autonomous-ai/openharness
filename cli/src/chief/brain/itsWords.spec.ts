@@ -311,8 +311,8 @@ it.each(['yes', 'okay'])('a bare yes behind that answer sends nothing: at most t
   expect(await say('How long did it dry?')).toBe('It dried since noon.')
   says = ['Sure.']
   talk.line({ heard: { id: randomUUID(), text: then } })
-  await devices.until(() => !talk.turn())
   await new Promise((done) => setImmediate(done))
+  while (talk.turn()) await new Promise((done) => setImmediate(done))
   if (then === 'yes') await devices.until(() => devices.clips.at(-1)!.text === d.spoken)
   expect(devices.sends).toEqual([])
 })

@@ -174,10 +174,9 @@ it('but as much in it of what they were asked, or of an agent of theirs, is for 
   expect([...asked, ...devices.sends.map((one) => one.text), ...devices.clips.map((one) => one.text)].join(' ')).toMatch(/cái cổng bị kẹt/)
 })
 
-it.each(['the painters, hm, right', 'the painters, okay, yeah?', 'the painters, à, ừ nhỉ'])('beside an answer the question is put again once in a talk at most, and never for words that were for somebody else: "%s"', async words => {
+it.each(['the painters, hm, right', 'the painters, okay, yeah?', 'the painters, à, ừ nhỉ'])('beside an answer the question that they heard is not put again, nor for words that were for somebody else: "%s"', async words => {
   mind = () => '<say>[curious] They come at nine. Paste them a note about it?</say>'
-  expect(await say('when do the painters come')).toBe('They come at nine. Paste them a note about it?')
-  expect(await say('and who are they')).toBe('They come at nine.')
+  for (const one of ['when do the painters come', 'and who are they', 'and who sent them']) expect(await say(one), one).toBe('They come at nine.')
   mind = () => '<say>[curious] The question is still whether to paste the painters a note.</say>'
   odds = -6
   // Right behind Chief's words it may be asked back once (silence.ts), and never with the question.
@@ -186,7 +185,7 @@ it.each(['the painters, hm, right', 'the painters, okay, yeah?', 'the painters, 
 
 it('but where they ask about it the question stays, however often it was put', async () => {
   mind = () => '<say>[curious] They come at nine. Paste them a note about it?</say>'
-  for (const words of ['when do the painters come', 'and who are they', 'what would the note say']) await say(words)
+  for (const words of ['when do the painters come', 'and who are they', 'what would the note say', 'and who sent them']) await say(words)
   mind = () => '<say>[curious] That the gate is stuck. Paste them a note about it?</say>'
   expect(await say('what is the note about')).toBe('That the gate is stuck. Paste them a note about it?')
 })
