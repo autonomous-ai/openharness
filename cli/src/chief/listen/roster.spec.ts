@@ -2,10 +2,8 @@ import { mkdirSync, mkdtempSync, renameSync, rmSync, utimesSync, writeFileSync }
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ProgramRecords } from '../../agentClient/program.js'
 import { atomicWriteFile } from '../../lib/secureState.js'
 import { leftAlone, remainsIn, watchRoster, watchStopped, type Roster } from './roster.js'
-import { Slots } from './slots.js'
 
 let dataDir: string
 let roster: Roster | null
@@ -42,11 +40,10 @@ it('hears each change of a registry that is written all the time', async () => {
   await vi.waitFor(() => expect(heard).toBeGreaterThan(before), { timeout: 5_000 })
 })
 
-it('knows a guest\'s agent and a program\'s', () => {
+it('knows a guest\'s agent', () => {
   write([{ agentId: 'mine', sessionId: 's' }, { agentId: 'theirs', sessionId: 's', guest: 'bob@example.com' }, null])
-  new ProgramRecords(dataDir).put({ agentId: 'pump', tokenHash: 'a'.repeat(64), name: 'pump', engine: 'claude', createdAt: 1, startedAt: 1, inputs: [] })
   roster = watchRoster(dataDir, () => {})
-  expect(['mine', 'theirs', 'pump'].map((id) => [roster!.isGuest(id), roster!.isProgram(id)])).toEqual([[false, false], [true, false], [false, true]])
+  expect(['mine', 'theirs'].map((id) => roster!.isGuest(id))).toEqual([false, true])
 })
 
 it('makes do with no registry, or one it cannot read', () => {
@@ -64,7 +61,7 @@ it('knows the cloud agents that go on, by their service\'s own file, and says wh
   mkdirSync(join(dataDir, 'cloud'))
   // Who does not ask for them hears nothing of them.
   const without = vi.fn(), other = watchRoster(dataDir, without)
-  roster = watchRoster(dataDir, changed, true)
+  roster = watchRoster(dataDir, changed)
   expect(roster.clouds()).toEqual(new Set())
   put(['cloud_1', 'working'], ['cloud_2', 'stopped'])
   await vi.waitFor(() => expect([changed.mock.calls.length, roster!.clouds()]).toEqual([1, new Set(['cloud_1'])]), { timeout: 5_000 })
@@ -219,28 +216,4 @@ describe('the record of an agent that stopped', () => {
       await vi.waitFor(() => expect(gone).toEqual(['a', 'b', 'c', 'f']), { timeout: 5_000 })
     } finally { stop() }
   }, 40_000)
-})
-
-it('runs so many at once, and of those that wait the highest first', async () => {
-  const slots = new Slots(2), order: number[] = [], ends: Array<() => void> = []
-  const run = (rank: number): Promise<void> => slots.run(rank, () => { order.push(rank); return new Promise((done) => { ends.push(done) }) })
-  const all = [1, 2, 3, 9, 5].map(run)
-  await vi.waitFor(() => expect(order).toEqual([1, 2]))
-  for (let i = 0; i < 5; i++) { await vi.waitFor(() => expect(ends.length).toBeGreaterThan(i)); ends[i]() }
-  await Promise.all(all)
-  expect(order).toEqual([1, 2, 9, 5, 3])
-  await expect(slots.run(1, async () => { throw new TypeError('no') })).rejects.toThrow('no')
-  await expect(slots.run(1, async () => 'after')).resolves.toBe('after')
-})
-
-it('says which agents a guest may control, by Share\'s own invitations file, read as it is asked', () => {
-  write([])
-  roster = watchRoster(dataDir, () => {})
-  const shares = join(dataDir, 'harness-shares.json')
-  const grant = (agentId: string, more: Record<string, unknown>) => ({ agentId, permission: 'write', tab: null, revoked: false, ...more })
-  expect(roster.controlled('a')).toBe(false)
-  writeFileSync(shares, JSON.stringify([grant('a', {}), grant('b', { revoked: true }), grant('c', { permission: 'read' }), grant('d', { tab: 't1' }), grant('e', { permission: undefined })]))
-  expect(['a', 'b', 'c', 'd', 'e', 'f'].map((id) => roster!.controlled(id))).toEqual([true, true, false, false, false, false])
-  writeFileSync(shares, '{not json')
-  expect(roster.controlled('a')).toBe(null)
 })

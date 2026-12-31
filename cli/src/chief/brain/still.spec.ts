@@ -87,7 +87,7 @@ describe('a choice that will be made unless stopped', () => {
 
 describe('whether a question still waits', () => {
   const since = [said(5, 'person', 'What is the volume set to?'), said(6, 'agent', 'It is 60.'), said(7, 'tool', 'Bash: ls'), said(8, 'person', 'Yes, change it like that.'), said(9, 'other', 'lead: go with yes'),
-    // A guest's, or words nobody can tell were the person's (listen/computer.ts `settleGuests`): they answer nothing.
+    // A guest's, or words nobody can tell were the person's (listen/own/whose.ts): they answer nothing.
     { ...said(10, 'other', 'Yes, change it.'), program: true as const }]
   const options = ['Yes, change it', 'No, leave it']
 

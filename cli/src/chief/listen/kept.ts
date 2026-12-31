@@ -247,15 +247,6 @@ export class Kept {
     return marks.length ? this.lines(machine, agent, marks).filter(({ from }) => from === 'person').map(({ n }) => n).reverse() : []
   }
 
-  /** Puts [lines] before the oldest there is, numbered up to it, as many as there are numbers for past [after]. */
-  prepend(machine: string, agent: string, lines: ReadonlyArray<Omit<KeptLine, 'n'>>, after = 0): KeptLine[] {
-    const there = this.findAll(machine, agent, () => true, '', Infinity)
-    const first = there.at(-1)?.n ?? this.last(machine, agent) + 1, room = first - 1 - after, put = room > 0 ? lines.slice(-room) : []
-    const numbered = put.map((line, i): KeptLine => ({ n: first - put.length + i, ...line }))
-    if (there.length) this.write(machine, agent, [...numbered, ...there.reverse()])
-    return there.length ? numbered : []
-  }
-
   /** Writes each line anew as [amend] has it, and [more] after them. */
   amend(machine: string, agent: string, amend: (line: KeptLine) => KeptLine, more: readonly KeptLine[] = []): void {
     this.write(machine, agent, [...this.findAll(machine, agent, () => true, '', Infinity).reverse().map(amend), ...more])
@@ -263,20 +254,6 @@ export class Kept {
 
   private write(machine: string, agent: string, lines: readonly KeptLine[]): void {
     atomicWriteFile(this.path(machine, agent), lines.map((line) => `${JSON.stringify(line)}\n`).join(''), 'cache')
-  }
-
-  /** The newest [count] lines that are in its agent's own history, oldest first, with the updates among and after them. */
-  tail(machine: string, agent: string, count: number): KeptLine[] {
-    this.last(machine, agent)
-    const found: KeptLine[] = []
-    let left = count
-    for (const line of newestFirst(this.path(machine, agent))) {
-      const kept = parseLine(line)
-      if (!kept || kept.aside) continue
-      found.push(kept)
-      if (!kept.update && !--left) break
-    }
-    return found.reverse()
   }
 
   /** Its messages, oldest first: the newest [limit], those before a number, or the first ones after one. [by]: only what that one wrote. */
@@ -299,15 +276,15 @@ export class Kept {
     return this.findAll(machine, agent, test, word, 1)[0] ?? null
   }
 
-  /** The newest [most] of those, newest first, as far back as [since]. [passesAsides], for Listen's own reading (own/): one that is in no history was written when
+  /** The newest [most] of those, newest first, as far back as [since]. One that is in no history was written when
    *  it was heard of, which may be long after, and says nothing of those before it. */
-  findAll(machine: string, agent: string, test: (line: KeptLine) => boolean, word: string, most: number, since = '', passesAsides = false): KeptLine[] {
+  findAll(machine: string, agent: string, test: (line: KeptLine) => boolean, word: string, most: number, since = ''): KeptLine[] {
     const needle = JSON.stringify(word).slice(1, -1), found: KeptLine[] = []
     for (const line of newestFirst(this.path(machine, agent))) {
       if (!line.includes(needle)) continue
       const kept = parseLine(line)
       if (!kept) continue
-      if (kept.at < since) { if (passesAsides && kept.aside) continue; break }
+      if (kept.at < since) { if (kept.aside) continue; break }
       if (test(kept) && found.push(kept) >= most) break
     }
     return found

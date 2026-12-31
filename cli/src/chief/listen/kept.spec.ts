@@ -103,14 +103,6 @@ describe('an agent\'s file', () => {
     expect(kept.read('m', 'a').map(({ onScreen }) => onScreen)).toEqual([true, undefined])
   })
 
-  it('takes the day before the first turn in front, numbered up to it', () => {
-    const kept = new Kept(folder)
-    kept.append('m', 'a', [line('now')], 10_000)
-    expect(kept.prepend('m', 'a', [line('one'), line('two')]).map(({ n }) => n)).toEqual([9_999, 10_000])
-    expect(texts(new Kept(folder))).toEqual(['9999 one', '10000 two', '10001 now'])
-    expect(kept.append('m', 'a', [line('next')])[0].n).toBe(10_002)
-  })
-
   it('writes anew whose a line was, once that is known, and nothing else of it', () => {
     const kept = new Kept(folder)
     kept.append('m', 'a', [line('one', NOW, { from: 'person' }), line('two', NOW, { aside: true })])
@@ -125,19 +117,7 @@ describe('an agent\'s file', () => {
     expect(kept.findAll('m', 'a', () => true, '', 9, new Date(NOW - 2 * DAY).toISOString()).map(({ text }) => text)).toEqual(['new', 'late'])
     // What an agent was told long before that was written stands between the new ones.
     kept.append('m', 'a', [line('told', NOW - 3 * DAY, { aside: true }), line('newest', NOW)])
-    expect(kept.findAll('m', 'a', () => true, '', 9, new Date(NOW - 2 * DAY).toISOString(), true).map(({ text }) => text)).toEqual(['newest', 'new', 'late'])
-    expect(kept.findAll('m', 'a', () => true, '', 9, new Date(NOW - 2 * DAY).toISOString()).map(({ text }) => text)).toEqual(['newest'])
-  })
-
-  it('takes no more in front than there are numbers for', () => {
-    const kept = new Kept(folder)
-    kept.append('m', 'a', [line('now')], 2)
-    expect(kept.prepend('m', 'a', [line('a'), line('b'), line('c')]).map(({ n, text }) => `${n}${text}`)).toEqual(['1b', '2c'])
-    expect(kept.prepend('m', 'a', [line('z')])).toEqual([])
-    // Nor one that was another message's before it went with its age.
-    kept.append('m', 'b', [line('now')], 412 + 3)
-    expect(kept.prepend('m', 'b', Array.from({ length: 9 }, () => line('x')), 412).map(({ n }) => n)).toEqual([413, 414, 415])
-    expect(kept.prepend('m', 'nobody', [line('z')])).toEqual([])
+    expect(kept.findAll('m', 'a', () => true, '', 9, new Date(NOW - 2 * DAY).toISOString()).map(({ text }) => text)).toEqual(['newest', 'new', 'late'])
   })
 })
 

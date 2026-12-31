@@ -238,6 +238,20 @@ describe('what Chief sends', () => {
     ])
   })
 
+  it('says that words were written once for all of a burst, and again for the next', async () => {
+    vi.useFakeTimers()
+    const { client, told } = byHand()
+    for (let i = 0; i < 5; i++) client.wroteWords()
+    expect(told).toEqual([])
+    await vi.advanceTimersByTimeAsync(250)
+    expect(told).toEqual([{ type: 'chiefWords' }])
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(told).toHaveLength(1)
+    client.wroteWords()
+    await vi.advanceTimersByTimeAsync(250)
+    expect(told).toHaveLength(2)
+  })
+
   it('waits for one that may begin a talk until it sounds, and for an answer no longer than for any message', async () => {
     const waits: Array<number | undefined> = []
     const client = createChiefClient('/data', { tell: async (_dir, _message, options) => { waits.push(options?.timeoutMs); return true } })

@@ -12,7 +12,7 @@ import type { Row, Screen } from './chiefLine.js'
 const TAIL_PAGE_CHARS = 64_000
 /** Turns read back for what Chief had read, past the last. */
 const TURNS_BACK = 5
-/** Too much for one answer (chief/listen/computer.ts). */
+/** Too much for one answer. */
 const TOO_LARGE = 'ENGINE_REPLY_TOO_LARGE'
 
 /** This computer's daemon, and what the agent's screen shows. */

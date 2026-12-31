@@ -7,17 +7,18 @@ import { cutText } from '../../lib/cleanText.js'
 import { toolText } from '../../lib/sessionSearch/turns.js'
 import type { ChiefMessage } from '../types.js'
 import { authorOf } from './authors.js'
-import type { Turn } from './dates.js'
 import { redact } from './redact.js'
 
 /** The most one message is: past it, its start and its end. */
 export const MESSAGE_MAX = 8_000
+/** What stands for leave to run a command, which is answered on its computer: the command goes no further. */
+export const LEAVE = 'It waits for leave to run a command.'
 const START = 5_000
 const END = MESSAGE_MAX - START
 const GAP = '\n…\n'
 /** Read of a longer one: its keys are looked for in what may be kept, and a margin past it. */
 const SCANNED = 16_000
-/** A call that says what to ask later holds the prompt itself, to know it by when it comes (computer.ts). */
+/** A call that says what to ask later holds the prompt itself, to know it by when it comes (own/whose.ts). */
 const SCHEDULES = /cron|schedule|wakeup|trigger|remind/i
 const LINE_MAX = 600
 
@@ -137,6 +138,9 @@ function answerIn(output: string): string | null {
   return found.join('\n') || null
 }
 
+/** A turn as the index has it, a long one in several, each with its own time. */
+export interface Turn { at: number; ask: string; answer: string; tools: string }
+
 /** A turn as the search index has it: what was asked, what was said and called, without the order of the last two. */
 export function saidInTurn({ ask, answer, tools }: Turn): Said[] {
   const said: Said[] = [], author = authorOf(ask), words = author && keptText(author.text), text = keptText(answer)
@@ -179,18 +183,18 @@ export function lettingGo(calls: Map<string, unknown>): (type: string | undefine
  * thought without its words, and with its words, as the same kind of block, what it tells the person between two calls: "The build is
  * green, now the docs." ("progress updates"). Chief knew nothing of a third of what agents told, the night's main news among it. A
  * thought that has its words all the same, of a model that is not Anthropic's, is cut for its length.
- * [letsGo]: calls that get no result any more are let go (`lettingGo`), which Listen's own reading (own/) asks for.
+ * Calls that get no result any more are let go (`lettingGo`).
  */
-export function saidIn(events: readonly HistoryEvent[], now: number, hasUpdates = false, letsGo = false): { said: Said[]; standing?: Standing } {
+export function saidIn(events: readonly HistoryEvent[], now: number, hasUpdates = false): { said: Said[]; standing?: Standing } {
   const said: Said[] = []
   const calls = new Map<string, { tool: string; input: unknown }>()
-  const letGo = letsGo ? lettingGo(calls) : undefined
+  const letGo = lettingGo(calls)
   const add = (from: Said['from'], text: string, more: Partial<Said> = {}): void => {
     const kept = keptText(text)
     if (kept) said.push({ from, ...kept, ...more })
   }
   for (const { type, payload = {} } of events) {
-    letGo?.(type)
+    letGo(type)
     if (type === 'user_message') {
       const prompt = string(payload.content), author = authorOf(prompt), hasPicture = Array.isArray(payload.images) && payload.images.length > 0
       if (author) add(author.from, `${author.text}${hasPicture && !author.text.includes('[Image') ? ' [a picture]' : ''}`, { prompt, ...(author.program ? { program: true } : {}) })

@@ -605,36 +605,31 @@ Chief to devices:
 
 ## Chief's process
 
-- **Listen** (no model). Follows every agent of the person's computers: told of each turn here (`agents_watch`), looked at
-  every 3 s elsewhere, over the paired relay: each agent's state (3 to 10 KB), and the list of those that run when one moved,
-  every 30 s at least. On a change it reads the new messages (`session_get`) and writes them down. What an agent says inside
-  a turn is pushed to nobody: those at work are read one after the other, each read followed by a rest 25 times as long
-  (100 elsewhere), so with a dozen at work their words come within a minute here, and no computer spends more than 4 % of a
-  core on it. At the first start it reads each agent's newest turn first, so every agent is known in seconds, then the last
-  day before that, of every conversation it had: those come as a change marked `older`, with lower numbers, and are no news.
-  A message's time is when it was heard, or, of one from before that, near it: a history has no times, so it is spread
-  between what the search index knows, half of them within 42 s of the truth.
+- **Listen** (no model). Each computer listens to its own agents, and gives their words and states to the person's other
+  computers (`shared/words.ts`), so nobody asks another computer for a conversation. The words are read from the agent's own
+  conversation, a file or its engine's store, as they are written (`listen/own/own.ts`): what an agent says inside a turn is
+  there within a second too. The daemon is not asked for them. It tells the states, as they change (`listen/own/states.ts`): one
+  that ended is told as such once its last words are here. At the first start the last day of every conversation is read: all
+  before the newest turn comes as a change marked `older`, and is no news. A message has the time its engine wrote beside it.
+  No command an agent runs is kept. Where the person has a Pro on another computer only, Listen runs alone here
+  (`harness __chief alone`), with no model, and nothing thinks or speaks.
 - **What an agent tells between two calls** is read as well (`listen/history.ts`). Claude Code keeps it among its thoughts, where it
   is the only one that has words ([progress updates](https://platform.claude.com/docs/en/build-with-claude/thinking/progress-updates/reference)),
   and it is about a third of what an agent says. Each is a message marked `update`: no place in a history is known by it, as files from
   before have none, and the last words of a turn are still its answer.
 - **Whose words a prompt is** (`listen/authors.ts`, `listen/again.ts`). What Harness tells an agent itself, for a button
   of the person's too, and what it or an engine marks as another's is never the person's. A timer's and a script's have no
-  mark in what a computer gives of a conversation, and count as theirs to every part of Chief unless Listen finds out: by
+  mark in most conversations, and count as theirs to every part of Chief unless Listen finds out: by
   the call that set the timer, or because nobody types the same 80 letters three times in a day. So prompts to one agent
   that begin with the same 80 letters, but for the numbers in them, are a program's from the third in a day on, the
   earlier ones with them, and each one that begins so after that; shorter ones, from 40 letters on, where they come by the
   clock. Whether they are there and when they last wrote to an agent is put right with it. What Chief hands over for them
   ("That is my answer to …") is theirs however often it comes.
-- **A guest's words** (`listen/computer.ts` `settleGuests`). A guest invited with Can control types into the person's agent as
-  they do, and nothing in the conversation tells the two apart. Who held control, and when, Share keeps (`sharing/controlHistory.ts`)
-  and tells any client of the computer (`harness_share_list`). It is asked only where it matters: a decision waits on that agent,
-  or Chief looks back to learn, and on this computer only for an agent Share's own invitations file gives a Can control invitation,
-  read as it is asked. On another computer it is asked over that computer's line, which starts Share there if it is off: a few
-  times a day. A computer with no Share (a daemon from before it, or Share off there) gave nobody control: what was typed
-  there is theirs. What was typed while a guest held control, within 2 s of control changing hands, or where Share is there
-  and does not answer in 20 s, its history cannot be read or the time is unknown, is marked as words that answer nothing
-  (`program`): that agent's news, never an answer, an order or something learnt.
+- **A guest's words** (`listen/own/whose.ts`). A guest invited with Can control types into the person's agent as
+  they do, and nothing in the conversation tells the two apart. Who held control, and when, Share keeps on the agent's computer
+  (`sharing/controlHistory.ts`), and that computer's Listen reads it there before a word is written. What was typed while a
+  guest held control, within 2 s of control changing hands, or where that can't be read or the time is unknown, is marked as
+  words that answer nothing (`program`): that agent's news, never an answer, an order or something learnt.
 - **Presence** (no model, `listen/presence.ts`). They are there for ten minutes after the last thing they did: wrote to an
   agent on any of their computers, spoke to Chief, touched a Pro, unlocked this computer; and not while it is locked. Back
   is there again after ten minutes with none of that at any of their computers: who unlocks this one and was at another all
@@ -683,8 +678,7 @@ Chief to devices:
   best of the looks' words, held to `brain/check.ts`: the agent's own message, unanswered; no number that is in no message;
   nothing that cannot be said aloud; the screen's own options where a question is open there. No session stands in the way.
 - **Leave to run a command** is answered on that computer and never through Chief: a yes misheard in a loud room would run what
-  nobody read. Its command is neither kept nor said; Listen keeps "It waits for leave to run a command." (`listen/computer.ts`,
-  also for one only its screen shows). Think opens its row by code, with no look and no model's words, and with nothing to choose
+  nobody read. Its command is neither kept nor said; Listen keeps "It waits for leave to run a command." (`listen/own/states.ts`). Think opens its row by code, with no look and no model's words, and with nothing to choose
   (`isAtKeyboard`): "Shop needs permission to run a command on your MacBook. I can't approve it by voice.", and for several
   "Shop and Docs each need permission to run a command on your MacBook. I can't approve those by voice." The computer is said by the part of its name before a dot where no
   other of theirs has it (`brain/names.ts` yourComputer). It is told once, two minutes after it came, with those of the same

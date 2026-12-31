@@ -6,7 +6,7 @@ import { sawOf } from '../shared/saw.js'
 import type { ChiefAgent, Decision } from '../types.js'
 import { LATER_MS, openDecisions, outweighs, type Decisions } from './decisions.js'
 import { FakeReader, folder } from './testing/fakes.js'
-import { LEAVE } from '../listen/computer.js'
+import { LEAVE } from '../listen/history.js'
 
 let reader: FakeReader, decisions: Decisions, dir: string, site: ChiefAgent, docs: ChiefAgent
 let lights: number[]

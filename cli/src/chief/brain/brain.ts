@@ -90,9 +90,6 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
       if (now.pick !== before?.pick || now.by !== before.by || now.beside !== before.beside) { show(); auto?.look(now.id) }
     },
   })
-  // What a guest may have typed is asked of Share only where a decision waits (listen/computer.ts `settleGuests`). An idea of
-  // Chief's own waits on nobody's words.
-  reader.waitsOn((agent) => decisions.all().some((d) => isOpen(d) && !isIdea(d) && (d.agent === agent || !!d.also?.some((side) => side.agent === agent))))
   const notes = await openNotes({ book, log }), modes = openMode(book)
   let talk: Talk | undefined
   /** What is sent and kept in a talk is part of it. */

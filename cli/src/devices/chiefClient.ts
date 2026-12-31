@@ -41,9 +41,13 @@ export interface ChiefClient extends Devices {
    *  its end is told as the clips on their way, not played, and `{"pro":false}`. */
   openChief(onLine: (line: ChiefLine) => void): { close(): void }
   past: NonNullable<Reader['past']>
+  /** Words of this computer's agents were written, for the person's other computers: told once for a burst. */
+  wroteWords(): void
 }
 
 const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
+/** From one word of new words to the next. */
+const WORDS_MS = 250
 /** The words a line says are doubted, where it says any. */
 const doubted = ({ unsure }: Record<string, unknown>): { unsure?: string[] } => Array.isArray(unsure) && unsure.every((word) => typeof word === 'string') ? { unsure } : {}
 /** How loud they were said, where it says so. */
@@ -120,6 +124,7 @@ export function createChiefClient(dataDir: string, deps: {
   const modelShown = shown((out: boolean) => ({ type: 'chiefModel', out }))
   /** Clips the devices have, whose `said` has not come. */
   const saying = new Set<number>()
+  let words: NodeJS.Timeout | undefined
 
   return {
     openChief(onLine) {
@@ -178,6 +183,7 @@ export function createChiefClient(dataDir: string, deps: {
     keys: (ids) => keysShown.say(ids.slice(0, KEYS_MAX)),
     news: (ids) => newsShown.say(ids.slice(0, KEYS_MAX)),
     wrote: (to) => { void wroteShown.say(to) },
+    wroteWords() { words ??= setTimeout(() => { words = undefined; void tell(dataDir, { type: 'chiefWords' }) }, WORDS_MS) },
     model: (out) => { void modelShown.say(out) },
     async take(id, forThem) {
       const answer = await ask(dataDir, { type: 'chiefTake', id, ...(forThem && { forThem }) }, { timeoutMs: TAKE_WAIT_MS }), ok = object(answer) ? answer.ok : undefined

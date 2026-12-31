@@ -13,7 +13,7 @@ const at = (s: number): string => new Date(NOW + s * 1000).toISOString()
 /** The whole file as the history reader has it, without a line for a command. */
 function whole(engine: string, lines: string[], session = 's'): { said: Said[]; standing?: unknown } {
   const own = lines.filter((line) => (engine === 'muse' ? museOwnStream(line, session) : engine === 'copilot' ? copilotOwnLine(line) : engine !== 'claude' || (JSON.parse(line) as { isSidechain?: boolean } | null)?.isSidechain !== true))
-  const { said, standing } = saidIn(historyOf(engine)!(own) as HistoryEvent[], NOW, engine === 'claude', true)
+  const { said, standing } = saidIn(historyOf(engine)!(own) as HistoryEvent[], NOW, engine === 'claude')
   return { said: said.filter(({ from }) => from !== 'tool'), standing }
 }
 function read(engine: string, lines: string[], session = 's'): { said: Said[]; standing?: unknown; reader: Lines } {

@@ -30,13 +30,18 @@ export const OPEN_BYTES = 1024 * 1024
 const TIME_MAX = 8.64e15
 
 type History = (lines: string[]) => unknown[]
+/** A cloud agent's conversation, as its service writes it here (cloud/service.ts `TranscriptMessage`). */
+const cloudMessagesToEvents: History = (lines) => lines.flatMap((line) => {
+  const message = JSON.parse(line) as { from?: unknown; text?: unknown } | null
+  return typeof message?.text === 'string' ? [{ type: message.from === 'person' ? 'user_message' : 'text_delta', payload: { content: message.text } }] : []
+})
 const HISTORIES: Readonly<Record<string, History>> = {
   claude: messagesToEvents,
   // A sub-agent's own words stay out of its parent's, and its file unread.
   codex: (lines) => codexMessagesToEvents(lines, () => null),
   cursor: (lines) => cursorMessagesToEvents(lines, ''),
   grok: grokMessagesToEvents, agy: agyMessagesToEvents, copilot: copilotMessagesToEvents, pi: piMessagesToEvents, omp: ompMessagesToEvents,
-  commandcode: commandcodeMessagesToEvents, muse: museMessagesToEvents, amp: ampMessagesToEvents,
+  commandcode: commandcodeMessagesToEvents, muse: museMessagesToEvents, amp: ampMessagesToEvents, cloud: cloudMessagesToEvents,
 }
 /** The reader of [engine]'s whole history; undefined for one that keeps no file. */
 export const historyOf = (engine: string): History | undefined => HISTORIES[engine]
@@ -46,8 +51,8 @@ export const historyOf = (engine: string): History | undefined => HISTORIES[engi
 export function timeOf(engine: string, line: string): number | null {
   let row: Record<string, unknown> | null
   try { row = JSON.parse(line) as Record<string, unknown> | null } catch { return null }
-  // `at` is what our own plugin for Amp writes (engines/amp/contract.ts).
-  const time = row?.timestamp ?? row?.recorded_at ?? row?.created_at ?? (engine === 'amp' ? row?.at : undefined)
+  // `at` is what our own plugin for Amp writes (engines/amp/contract.ts), and our cloud service.
+  const time = row?.timestamp ?? row?.recorded_at ?? row?.created_at ?? (engine === 'amp' || engine === 'cloud' ? row?.at : undefined)
   const ms = epochMs(time)
   return ms !== null && Math.abs(ms) <= TIME_MAX ? ms : null
 }
@@ -144,7 +149,7 @@ export class Lines {
       if (type === 'tool_start') open.set(id, [this.engine === 'agy' ? '' : id, payload.tool, payload.input])
       else if (type === 'tool_end') open.delete(id)
     }
-    return { events: events.length, ...saidIn(events, this.now(), this.engine === 'claude', true), open: JSON.stringify([...open].map(([id, call]) => (old.has(id) ? [call, 'old'] : call))) }
+    return { events: events.length, ...saidIn(events, this.now(), this.engine === 'claude'), open: JSON.stringify([...open].map(([id, call]) => (old.has(id) ? [call, 'old'] : call))) }
   }
 
   /** Keeps [entry] if a later line needs it, and lets those go that none needs any more. */
@@ -185,7 +190,7 @@ export class Lines {
   }
 
   /** A prompt that Claude Code's reader hides (an auto-fix of its platform's), with all that follows until the person writes. */
-  private isHiding(lines: string[]): boolean { return !saidIn(this.history([...lines, WORD]) as HistoryEvent[], this.now(), false, true).said.some(({ text }) => text === '.') }
+  private isHiding(lines: string[]): boolean { return !saidIn(this.history([...lines, WORD]) as HistoryEvent[], this.now()).said.some(({ text }) => text === '.') }
 
   /** Whether what an earlier line set ends with [line], which [sets] something itself. */
   private isOver(set: Sets, line: string, sets: Sets | undefined, all: Read): boolean {

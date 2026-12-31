@@ -1,8 +1,7 @@
 /** What of this computer's agents only its own files say, read as they change: an agent that is new, one a guest of this
- *  computer started, one a program owns, one a guest may control. Read only, and nothing is asked of the daemon. */
+ *  computer started, one that was deleted. Read only, and nothing is asked of the daemon. */
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { ProgramRecords } from '../../agentClient/program.js'
 import { watchReplaced } from '../../lib/replacedFile.js'
 import { KEPT_DAYS } from './kept.js'
 
@@ -13,10 +12,6 @@ export interface Roster {
   /** The registry has it, as it was last read: whose it is, is known. Every agent that runs here is in it. */
   knows(agentId: string): boolean
   isGuest(agentId: string): boolean
-  isProgram(agentId: string): boolean
-  /** Whether a guest has, or had, a Can control invitation to it: by Share's own invitations file, read as it is asked, which
-   *  is only when what was typed there would close a decision (computer.ts `settleGuests`). Null: that file cannot be read. */
-  controlled(agentId: string): boolean | null
   /** The cloud agents that did not stop, by their service's file: the daemon lists them only while that service runs. */
   clouds(): ReadonlySet<string>
   close(): void
@@ -100,25 +95,13 @@ export function watchStopped(dataDir: string, gone: (agent: string) => void): ()
   return () => { stop(); clearTimeout(again) }
 }
 
-/** Share's invitations (sharing/grants.ts), one an invitation a row, a removed one too. */
-const SHARES = 'harness-shares.json'
-
-/** Whether one of [path]'s invitations lets its guest control [agentId], as sharing/grants.ts `writable` says: one a person
- *  made as write, never a shared tab's. No file: nothing was ever shared from here. */
-function controlledIn(path: string, agentId: string): boolean | null {
-  let rows: unknown
-  try { rows = JSON.parse(readFileSync(path, 'utf8')) } catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT' ? false : null }
-  if (!Array.isArray(rows)) return null
-  return rows.some((row: Record<string, unknown> | null) => row?.agentId === agentId && row.permission === 'write' && (row.tab ?? null) === null)
-}
-
 /** The cloud agents, written at each change of one by their service (cloud/service.ts). */
 const CLOUD = join('cloud', 'harnesses.json')
 
-/** [changed]: an agent came or went, or began a conversation, which the daemon tells a tool only of agents it named; or, with
- *  [hasClouds], for Listen's own reading (own/), a cloud agent changed, which it tells no tool. */
-export function watchRoster(dataDir: string, changed: () => void, hasClouds = false): Roster {
-  const path = join(dataDir, 'registry.json'), cloudPath = join(dataDir, CLOUD), programs = new ProgramRecords(dataDir)
+/** [changed]: an agent came or went, or began a conversation, which the daemon tells a tool only of agents it named; or
+ *  a cloud agent changed, which it tells no tool. */
+export function watchRoster(dataDir: string, changed: () => void): Roster {
+  const path = join(dataDir, 'registry.json'), cloudPath = join(dataDir, CLOUD)
   let clouds = new Set<string>(), cloudText = ''
   let guests = new Set<string>(), all = new Set<string>(), seen: string | null = null
 
@@ -147,16 +130,14 @@ export function watchRoster(dataDir: string, changed: () => void, hasClouds = fa
       return true
     } catch { return false }
   }
-  const stops = [watchReplaced(path, AGAIN_MS, read), ...(hasClouds ? [watchReplaced(cloudPath, AGAIN_MS, () => { if (readClouds()) changed() })] : [])]
+  const stops = [watchReplaced(path, AGAIN_MS, read), watchReplaced(cloudPath, AGAIN_MS, () => { if (readClouds()) changed() })]
   read()
-  if (hasClouds) readClouds()
+  readClouds()
   // One that comes later is news.
   seen ??= ''
   return {
     knows: (agentId) => all.has(agentId),
     isGuest: (agentId) => guests.has(agentId),
-    isProgram: (agentId) => programs.get(agentId) !== null,
-    controlled: (agentId) => controlledIn(join(dataDir, SHARES), agentId),
     clouds: () => clouds,
     close: () => { for (const stop of stops) stop() },
   }

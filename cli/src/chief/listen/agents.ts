@@ -15,7 +15,8 @@ export interface AgentsDeps {
   tookBack(was: string): void
 }
 
-interface One { agent: ChiefAgent; told: { state?: ChiefAgent['state']; question?: string } }
+/** [runs]: the commands it still runs though its turn is over. [isMet]: it has had a row since Chief started. */
+interface One { agent: ChiefAgent; told: { state?: ChiefAgent['state']; question?: string }; runs: number; isMet: boolean }
 
 const isToIt = ({ from, program }: ChiefMessage): boolean => from === 'person' || (from === 'other' && !program)
 
@@ -28,6 +29,8 @@ export class Agents {
 
   list(): ChiefAgent[] { return [...this.all.values()].map(({ agent }) => agent) }
   get(id: string): ChiefAgent | undefined { return this.all.get(id)?.agent }
+  /** How many commands an agent still runs though its turn is over. Null for one that is not known. */
+  runs(id: string): number | null { return this.all.get(id)?.runs ?? null }
 
   rename(name: string): void {
     this.machine.name = name
@@ -38,12 +41,17 @@ export class Agents {
   resume(agent: ChiefAgent): void {
     const { question: _, ...rest } = agent, its: ChiefAgent = { ...rest, machine: this.machine.id, machineName: this.machine.name }
     this.recount(its)
-    this.all.set(its.id, { agent: its, told: { state: its.state } })
+    this.all.set(its.id, { agent: its, told: { state: its.state }, runs: 0, isMet: false })
+  }
+
+  /** Every agent that runs has had its row: one from before that has none runs no more. */
+  met(): void {
+    for (const one of this.all.values()) if (!one.isMet && one.agent.state !== 'stopped') { one.agent.state = 'stopped'; this.tell(one, []) }
   }
 
   /** How it stands now. */
   row(row: AgentRow): void {
-    const { id, name, engine, engineId, folder, state, question, startedBy, conversation, at } = row, known = this.all.get(id)
+    const { id, name, engine, engineId, folder, state, question, startedBy, conversation, background, at } = row, known = this.all.get(id)
     const was = known?.agent, isNew = !known
     const agent: ChiefAgent = {
       ...(was ?? { last: 0, answered: 0, person: 0, personAt: '' }),
@@ -52,7 +60,7 @@ export class Agents {
     }
     for (const key of ['engineId', 'conversation', 'startedBy', 'question'] as const) if (agent[key] === undefined) delete agent[key]
     if (isNew) this.recount(agent)
-    const one: One = { agent, told: known?.told ?? {} }
+    const one: One = { agent, told: known?.told ?? {}, runs: background?.count ?? 0, isMet: true }
     this.all.set(id, one)
     const first = this.early.get(id)
     this.early.delete(id)

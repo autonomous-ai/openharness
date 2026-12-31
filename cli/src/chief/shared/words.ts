@@ -131,7 +131,7 @@ export interface AgentRow extends Pick<ChiefAgent, 'id' | 'name' | 'engine' | 'e
 }
 
 /** A question's id, which only has to be the same each time. One read off a screen is made of its words (`screen:…`,
- *  listen/computer.ts): it is given as a digest, which is a plain one itself. */
+ *  listen/own/states.ts): it is given as a digest, which is a plain one itself. */
 const questionId = (id: string): string => (/^[\w:.-]{1,200}$/.test(id) ? id : createHash('sha256').update(id).digest('hex').slice(0, 32))
 
 /** An engine's own id of a conversation: no path and no words. */

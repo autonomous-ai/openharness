@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OPENCLAW_STATES } from '../../../engines/openclaw/contract.js'
 import type { AgentRow } from '../../shared/words.js'
 import { observedAgentId } from '../../../cable/hosts/observed.js'
-import { LEAVE } from '../computer.js'
+import { LEAVE } from '../history.js'
 import { FakeComputer, type FakeAgent } from '../testing/fakeHarness.js'
 import { openOwn, type Added, type Own, type OwnNews, type OwnStanding, type Stands } from './own.js'
 import { openStates, type States, type StatesNews, type StatesOptions } from './states.js'
@@ -1187,7 +1187,8 @@ it('at rest nothing is asked, read or told', async () => {
   const before = [asks(), news.length, own.reads.length]
   await pass(10 * MINUTE)
   expect([asks(), news.length, own.reads.length]).toEqual(before)
-  expect(vi.getTimerCount()).toBe(0)
+  // The next look at the accounts, once in five minutes.
+  expect(vi.getTimerCount()).toBe(1)
   expect(logged).toEqual(['[chief] listen: this computer\'s agents are told of as they change'])
 })
 

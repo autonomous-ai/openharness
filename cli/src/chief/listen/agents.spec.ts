@@ -88,6 +88,26 @@ it('goes on after a restart with what it knew, and with what was kept since', ()
   expect(agents.get('agent-b')).toMatchObject({ last: 9, person: 0, answered: 0, personAt: at(1) })
 })
 
+it('has one from before that got no row at rest, once all have theirs', () => {
+  agents.row(row('working'))
+  const before = structuredClone(agents.get('agent-a')!)
+  told = []
+  agents = made()
+  agents.resume(before)
+  agents.resume({ ...before, id: 'agent-b' })
+  agents.row(row('working'))
+  agents.met()
+  agents.met()
+  expect(told.map(({ agent, ended }) => [agent.id, agent.state, ended])).toEqual([['agent-b', 'stopped', true]])
+})
+
+it('has how many commands one left running', () => {
+  agents.row(row('idle', { background: { count: 2 } }))
+  expect([agents.runs('agent-a'), agents.runs('nobody')]).toEqual([2, null])
+  agents.row(row('idle'))
+  expect(agents.runs('agent-a')).toBe(0)
+})
+
 it('has the person\'s last word anew where one was not theirs', () => {
   agents.row(row('working'))
   hear('person', 'Paint the shed.', 1)

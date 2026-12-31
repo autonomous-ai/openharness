@@ -69,7 +69,7 @@ function world(now: number): World {
     reader: {
       agents: () => [...agents.values()],
       accounts: () => [],
-      presence: () => ({ there: true, since: new Date(0).toISOString() }) as ReturnType<Reader['presence']>, followPresence: () => () => {}, line: () => {}, waitsOn: () => {},
+      presence: () => ({ there: true, since: new Date(0).toISOString() }) as ReturnType<Reader['presence']>, followPresence: () => () => {}, line: () => {},
       agent: (id) => agents.get(id),
       runs: async () => 0,
       read: async (id, { before = Infinity, after = 0, limit = 50, by } = {}) => {

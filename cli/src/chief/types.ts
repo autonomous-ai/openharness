@@ -26,8 +26,7 @@ export interface ChiefMessage {
   /** Of `agent`: read off its screen, before its history had it or because that never does. The same question may follow from there. */
   onScreen?: true
   /** Of `other`: words that answer nothing and are learnt from by nobody, as the agent still waits: a program's, a hook's or a
-   *  schedule's, and what a guest typed while it held control, or what nobody can tell the person typed (listen/computer.ts
-   *  `settleGuests`). */
+   *  schedule's, and what a guest typed while it held control, or what nobody can tell the person typed (listen/own/whose.ts). */
   program?: true
 }
 
@@ -167,17 +166,15 @@ export interface Reader {
   followPresence(changed: (presence: Presence) => void): () => void
   /** Each line of the devices' stream, for what it says of the person (main.ts). */
   line(line: ChiefLine): void
-  /** Which agents a decision waits on, as the brain keeps them: what the person typed there is checked for a guest's
-   *  (listen/computer.ts `settleGuests`). Until it is told, every agent counts. */
-  waitsOn(has: (agentId: string) => boolean): void
   close(): Promise<void>
 }
 
 export type Log = (line: string) => void
 
-/** listen/reader.ts: `openReader`. [folder] is Chief's own for this account, and [past] the devices', which read it on each computer. Resolves once this
- *  computer's agents are read. */
-export type OpenReader = (options: { folder: string; log: Log; past?: Reader['past'] }) => Promise<Reader>
+/** listen/reader.ts: `openReader`. [folder] is Chief's own for this account, and [past] the devices', which read it on each computer. [forgotten]: when the
+ *  person last had everything forgotten. [wrote]: words of this computer's agents were written, for their other computers. [isAlone]: this
+ *  computer's agents alone are read, as nobody here would hear of another's. Resolves once this computer's agents are read. */
+export type OpenReader = (options: { folder: string; log: Log; past?: Reader['past']; forgotten: () => string | undefined; wrote: () => void; isAlone?: true }) => Promise<Reader>
 
 /** A line of the devices' stream `chief`. */
 export type ChiefLine =
