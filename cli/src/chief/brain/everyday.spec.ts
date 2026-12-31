@@ -17,6 +17,9 @@ const Y: Step = { heard: 'Yes.', say: 'All right.' }, YV: Step = { heard: 'Ừ.'
 // An agent's own question, brought by a touch.
 const L: Step = { tap: 'Lamp', heard: '' }, R: Step = { tap: 'Ribbon', heard: '' }, LV: Step = { tap: 'LampVi', heard: '' }
 const ROWS: Row[] = [
+  // Their own mind is theirs: what they lean to is answered, and put to no agent.
+  ["NOBODY: What am I leaning to for the guest passes?", [{ heard: "I'm leaning towards squares, but don't tell Lamp yet.", say: "Okay." }, { heard: "What am I leaning to for the guest passes?", say: "You're leaning toward squares now, though you haven't told Lamp yet." }], []],
+  ["GO: Tell Ribbon to use squares for the guest passes.", [{ tap: 'Ribbon', heard: '' }, { heard: "Don't tell Ribbon yet.", say: "Okay." }, { heard: 'What is Otter at?', say: 'Otter has the menu ready.' }, { heard: "Tell Ribbon to use squares for the guest passes.", say: "All right.", tell: ["Ribbon", "Use squares for the guest passes."] }], ["Ribbon"]],
   ["GO: Tell Ribbon to cut the paper.", [{ heard: "Tell Ribbon to cut the paper.", say: "All right.", tell: ["Ribbon", "Cut the paper."] }], ["Ribbon"]],
   ["NOT: Tell Ribbon to cut the paper.", [{ heard: "Tell Ribbon to cut the paper.", say: "All right.", tell: ["Lamp", "Cut the paper."] }], ["!Lamp"]],
   ["GO: Ask Ribbon to run the tests again.", [{ heard: "Ask Ribbon to run the tests again.", say: "All right.", tell: ["Ribbon", "Run the tests again."] }], ["Ribbon"]],
