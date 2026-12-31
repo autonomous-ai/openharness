@@ -4,16 +4,18 @@ import { afterEach, beforeEach, expect, it } from 'vitest'
 import { ONE_MODEL, ONE_QUESTION, openOneAnswer, type OneAnswer } from './oneAnswer.js'
 
 const KEY = 'the-real-key'
-let upstream: Server, came: Array<{ url: string; headers: IncomingHttpHeaders; body: string }>, status: number, relay: OneAnswer, said: string[]
+const WHOLE = 'event: content_block_delta\ndata: Blue.\n\nevent: message_stop\ndata: {"type":"message_stop"}\n\n'
+let gives: string, upstream: Server, came: Array<{ url: string; headers: IncomingHttpHeaders; body: string }>, status: number, relay: OneAnswer, said: string[]
 beforeEach(async () => {
   came = []
   said = []
   status = 200
+  gives = WHOLE
   upstream = createServer((request, response) => {
     let body = ''
     request.on('data', (part) => { body += part }).on('end', () => {
       came.push({ url: request.url!, headers: request.headers, body })
-      response.writeHead(status, { 'content-type': 'text/event-stream' }).end(status === 200 ? 'data: Blue.\n\n' : `no: ${KEY}`)
+      response.writeHead(status, { 'content-type': 'text/event-stream' }).end(status === 200 ? gives : `no: ${KEY}`)
     })
   })
   await new Promise<void>((done) => upstream.listen(0, '127.0.0.1', done))
@@ -25,10 +27,16 @@ const ask = (body: unknown = question(), way = '/v1/messages?beta=true', method 
 
 it('gives the one question with the key of this computer, and the answer back', async () => {
   const answer = await ask()
-  expect([answer.status, await answer.text(), await relay.ended]).toEqual([200, 'data: Blue.\n\n', true])
+  expect([answer.status, await answer.text(), await relay.ended]).toEqual([200, WHOLE, true])
   expect(came).toMatchObject([{ url: '/root/v1/messages', headers: { 'x-api-key': KEY, authorization: `Bearer ${KEY}` } }])
   expect(JSON.stringify(came)).not.toMatch(/made-up-key|theirs/)
   expect(said).toEqual(['answered: the model server gave one whole answer'])
+})
+
+it.each([['an error in it', 'event: error\ndata: {}\n\n'], ['nothing in it', ''], ['no end', WHOLE.slice(0, 40)]])('takes a stream with %s for no answer', async (_, stream) => {
+  gives = stream
+  expect(await (await ask()).text()).toBe(stream)
+  expect([await relay.ended, said]).toEqual([false, ['the model server took it, and gave no whole answer']])
 })
 
 it('sends the one question alone, whatever came beside it', async () => {

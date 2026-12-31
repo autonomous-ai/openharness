@@ -46,9 +46,13 @@ export async function openOneAnswer({ baseUrl, key, log }: { baseUrl: string; ke
           return no(`the model server refused it: HTTP ${answer.status}`)
         }
         response.writeHead(200, { 'content-type': answer.headers.get('content-type') ?? 'text/event-stream' })
-        await pipeline(Readable.fromWeb(answer.body as Parameters<typeof Readable.fromWeb>[0]), response)
-        isGood = true
-        log('answered: the model server gave one whole answer')
+        let text = ''
+        await pipeline(Readable.fromWeb(answer.body as Parameters<typeof Readable.fromWeb>[0]), async function* (chunks: AsyncIterable<Uint8Array>) {
+          for await (const chunk of chunks) { text += Buffer.from(chunk).toString('latin1'); yield chunk }
+        }, response)
+        // An error comes in a 200 too, once a stream has begun.
+        isGood = /^event: ?message_stop\r?$/m.test(text)
+        log(isGood ? 'answered: the model server gave one whole answer' : 'the model server took it, and gave no whole answer')
       } catch (error) {
         no(`no answer from the model server: ${errorKind(error)}`)
       } finally { end(isGood) }
