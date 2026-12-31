@@ -1,6 +1,6 @@
 /** What the talk stands on: what was said, on every computer of theirs, what their next words are to, and what comes next. */
 import { errorKind } from '../../../lib/log.js'
-import { asHeard, type Advised } from '../../decide/advice.js'
+import { asHeard, heedful, type Advised } from '../../decide/advice.js'
 import { redact } from '../../listen/redact.js'
 import type { Decision } from '../../types.js'
 import type { Exchange } from '../brief.js'
@@ -128,8 +128,8 @@ export function openStandsOn(talk: Talking): StandsOn {
   const onTable = (): Advised | undefined => {
     const d = talk.table && talk.now() - talk.table.at < TABLE_MS ? talk.decisions.get(talk.table.id) : undefined
     if (!d || !isOpen(d) || (d.how === 'later' && talk.table?.kept === undefined)) return undefined
-    const { asks, advice } = recent() ?? {}
-    return advice && asks === d.id && d.options[advice.option] !== undefined ? { ...d, advice } : d
+    const { asks, advice } = recent() ?? {}, its = heedful(d)
+    return advice && asks === d.id && d.options[advice.option] !== undefined ? { ...its, advice } : its
   }
   const recent = (): Before | undefined => (talk.before && talk.now() - talk.before.at < TABLE_MS ? talk.before : undefined)
   /** They have heard this one: a "yes" is about it. */

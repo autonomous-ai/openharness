@@ -272,8 +272,9 @@ describe.skipIf(!REAL_CLAUDE)('Chief with a bad model', () => {
   }, 300_000)
 
   // Twice they said that they want to think, and twice Chief pressed them (2026-12-29).
-  // One reader tells what their words are, and that is done (brain/talk/answer.ts).
-  it.each([['else', 0], ['later', 0], ['2', 1], ['over', 1], ['1', 1], [undefined, 1]] as const)('what their words are read as is done, and nothing is asked back: %s', async (is, goes) => {
+  // One reader tells what their words are, and that is done (brain/talk/answer.ts). That it is over closes a question for good, so a second one has to
+  // find that they stated it, and here it does not.
+  it.each([['else', 0], ['later', 0], ['2', 1], ['over', 0], ['1', 1], [undefined, 1]] as const)('what their words are read as is done, and nothing is asked back: %s', async (is, goes) => {
     failure()
     const bread = `Bread ${++betas}`
     await hears(`${bread} is baked`, { question: `Deliver ${bread} tonight?`, options: ['Yes, deliver it', 'No, keep it here'], spoken: `${bread} is baked. Deliver it tonight?` })

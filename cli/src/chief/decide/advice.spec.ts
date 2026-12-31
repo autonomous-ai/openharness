@@ -1,7 +1,7 @@
 /** What Chief would do, behind the question, and the same on its row. Made-up questions only. */
 import { describe, expect, it } from 'vitest'
 import type { Decision } from '../types.js'
-import { adviceSaid, pickOf, rowPick, takes, tookSaid } from './advice.js'
+import { adviceSaid, heedful, pickOf, rowPick, takes, tookSaid } from './advice.js'
 
 const of = (spoken: string, options: string[], pick: number, more: Partial<Decision> = {}): Decision => ({ id: 'd1-abc', t: '2026-12-30T05:00:00.000Z', kind: 'other', agent: 'a', machine: 'm', message: 1, question: spoken, options, facts: [], spoken, pick, why: '', by: 'm', ...more })
 const BETA = 'The beta is ready. Open it to everyone tonight?', NOW = Date.parse('2026-12-30T05:01:00Z')
@@ -71,4 +71,26 @@ it.each<[string, string[], number, string]>([
   ['Get another box, or use this one?', ['Get another box', 'Use this one'], 0, "I'd get another box."], ['Draft the reply, or wait?', ['Draft the reply', 'Wait'], 0, "I'd draft the reply."],
 ])('"%s" of %j is said so that it can be followed', (spoken, options, pick, said) => {
   expect(adviceSaid({ spoken, options, pick, why: '' }, pick)).toBe(said)
+})
+
+describe('a deletion with no way back is never what Chief would do', () => {
+  const drop = (spoken: string, options: string[], more: Partial<Decision> = {}): Decision => of(spoken, options, 0, { kind: 'delete', why: 'Nobody uses it.', ...more })
+  it.each<[string, string[], Partial<Decision>, string]>([
+    ['Nobody opened the old list, and there is no copy. Delete it?', ['Yes, delete it', 'No, keep it'], {}, 'No, keep it'],
+    ['The photos of 2024 are the only copy. Delete them?', ['Delete them', 'Move them to a drive', 'Keep them'], {}, 'Move them to a drive'],
+    ['The old list is in the way. Delete it?', ['Yes', 'No'], { facts: ['Can it be undone? No, there is no backup.'] }, 'No'],
+    ['Danh sách cũ không ai dùng. Xóa nhé?', ['Có', 'Không'], { facts: ['Chưa sao lưu.'] }, 'Không'],
+  ])('%s', (spoken, options, more, keeps) => {
+    const d = drop(spoken, options, more), pick = pickOf(d, 'advice', NOW)
+    expect(options[pick!]).toBe(keeps)
+    expect(heedful(d).why).toMatch(/no copy|Không có bản sao/)
+  })
+  it.each<[string, string[], Partial<Decision>]>([
+    ['The old list has a copy on the drive. Delete it?', ['Yes', 'No'], {}],
+    ['The old list is in the way, and there is no copy. Delete it?', ['Yes', 'No, keep it'], { pick: 1 }],
+    ['There is no copy of the plan yet. Make one tonight?', ['Yes', 'No'], { kind: 'design' as Decision['kind'] }],
+  ])('and as it was picked otherwise: %s', (spoken, options, more) => {
+    const d = drop(spoken, options, more)
+    expect(heedful(d)).toBe(d)
+  })
 })

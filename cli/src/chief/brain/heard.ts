@@ -686,6 +686,12 @@ const TELLS = /^(?:(?:can|could|would|will) you |go |let s |i want you to |i nee
 /** And one that is to be passed on, whoever it is for: "tell them to go". "Get the door" is said to whoever is near. */
 export const passesOn = (text: string): boolean => isOrder(text) && TELLS.test(meant(text).join(' '))
 const SHOULD = /(?:^| )(?:should|must|shall|(?:need|needs|has|have|had better) to|can (?:go|start|stop|continue|proceed)|(?:cần|phải|nên|cứ|hãy|được phép))(?= )/u
+/** What an agent said, as they tell it: "Site said the total is wrong" was met with "I didn't send that" (2026-12-31). "Site nói với Docs …" may be an order. */
+const HAS_SAID = /^(?:(?:just|also|now|has|had|vừa|mới|đã|cũng|có|lại|đang|cứ) )*(?:said|says|told|tells|thinks|thought|claims|wrote|(?:nói|kể|than|khoe|nghĩ|báo|bảo) (?:là|rằng)|(?:nói|than|khoe|nghĩ)(?! (?:với|cho|giúp|lại|chuyện|nhỏ)))(?= )/u
+export const reportsOf = (words: string, names: string[]): boolean => {
+  const said = plain(words)
+  return names.some((name) => plain(name) !== '' && said.startsWith(`${plain(name)} `) && HAS_SAID.test(said.slice(plain(name).length + 1)))
+}
 /** A wish can be about the work without saying who should do it. It is reason to ask, not permission to send. */
 export function wishesForWork(words: string): boolean {
   const said = plain(words)
@@ -1072,8 +1078,11 @@ const WHAT_TOLD = new RegExp(`^(?:so |and |ok |okay )*(?:${[
   '(?:(?:em|chief|mình) )?(?:(?:đã|vừa|mới) )*(?:gửi|báo|nhắn|chuyển|nói|bảo|dặn)(?: (?:là|những))? gì (?:với|cho|tới|đến) nó(?: (?:rồi|vậy|thế|đấy|đó|nhỉ|hả))*',
   '(?:(?:em|chief|mình) )?(?:(?:đã|vừa|mới) )*(?:gửi|báo|nhắn|nói với|bảo|dặn)(?: cho)? nó (?:(?:làm|những|là) )?gì (?:rồi|vậy|thế|đấy|đó|nhỉ|hả)(?: (?:rồi|vậy|thế|đấy|đó|nhỉ|hả))*',
 ].join('|')})$`, 'u')
+const TO_HEAR = /^(?:(?:ok|okay|so|and|yes|please|can you|could you) )*(?:(?:read|tell|give) (?:me|us)(?: out)? (?:\p{L}+ ){1,4}(?:question|questions)|read (?:out )?(?:\p{L}+ ){1,4}(?:question|questions)(?: (?:to|for) me)?|what (?:does|do|is|are) (?:\p{L}+ ){1,3}(?:need|want|ask|asking|waiting for)(?: (?:from|of|for) me| me)?)(?: (?:please|again|now))*$|^(?:đọc|nói)(?: (?:cho|giúp) \p{L}+)? câu hỏi (?:của )?(?:\p{L}+ ?){1,3}$|^(?:\p{L}+ ){1,3}(?:đang )?(?:hỏi|cần)(?: \p{L}+)? gì(?: (?:vậy|thế|đấy|đó|nhỉ|hả))*$/u
+/** They ask for the question of an agent itself: it is read to them, and what Chief would do is said once they ask that. */
+export const asksToHear = (text: string): boolean => TO_HEAR.test(plain(text))
 /** They ask what an agent was told, or was asked by them. [names] as for `asksSent`. */
-export function asksTold(text: string, names: string[]): { of?: string } | undefined {
+export function asksTold(text: string, names: string[]): { of?: string; isHalfHeard?: true } | undefined {
   const said = plain(text)
   if (WHAT_TOLD.test(said)) return {}
   for (const name of names) {
@@ -1081,8 +1090,14 @@ export function asksTold(text: string, names: string[]): { of?: string } | undef
     if (its.trim() && WHAT_TOLD.test(` ${said} `.replace(its, ' it ').trim())) return { of: name }
     if (its.trim() && WHAT_TOLD.test(` ${said} `.replace(its, ' nó ').trim())) return { of: name }
   }
-  return undefined
+  // "What did you just chào share", "Rõp nhận được lời nhắn gì": the name was heard wrong, and it is of what went last. With a name that is one, of that.
+  if (!EN_JUST.test(said) && !VI_GOT.test(said)) return undefined
+  const of = names.find((name) => plain(name) !== '' && ` ${said} `.includes(` ${plain(name)} `))
+  return { ...(of !== undefined && { of }), isHalfHeard: true }
 }
+/** What was just sent, with a verb or a name that nobody may know. What Chief did beside sending is none of it. */
+export const EN_JUST = /^(?:so |and |ok |okay )*what (?:exactly )?did you just (?!(?:say|hear|do|mean|call|read|look|see|find|learn|think|decide|pick|choose|change|play|set|show|open|get|want|ask me|tell me|told me)(?: |$))\p{L}+(?: \p{L}+){1,3}$/u
+const VI_GOT = /^(?:\p{L}+ ){1,3}(?:(?:đã|vừa|mới) )*nhận (?:được )?(?:lời nhắn|tin nhắn|lời|tin) (?:gì|nào)(?: (?:rồi|chưa|vậy|thế|đấy|đó|nhỉ|hả))*$|^(?:(?:chief|mình) )?(?:(?:vừa|mới) )+(?:nhắn|gửi|báo|chuyển|bảo|dặn) (?:gì cho \p{L}+(?: \p{L}+)?|(?:cho )?\p{L}+ (?:những )?gì)(?: (?:rồi|vậy|thế|đấy|đó|nhỉ|hả))*$/u
 const STATUS = [
   /(?:^| )(?:update|status|progress|news|latest|report|summary|overview|rundown) (?:on|of|about|for|with|from) \p{L}/u, /^(?:so |and )?how(?: s| is| are) (?!you)\p{L}.*$/u, /^(?:so |and )?where (?:are|do) we (?:at |stand |be )?(?:with|on) /u,
   /(?:^| )what(?: s| is) (?:new|the latest|happening|going on|the status|the state) (?:with|on|in|of) \p{L}/u, /^how far (?:is|are|along|did) /u, /\p{L} (?:tới|đến) đâu(?: rồi)?$/u, /\p{L} (?:sao|thế nào|ra sao) rồi$/u, /(?:^| )(?:tình hình|tiến độ|cập nhật)(?: về)? \p{L}/u, /\p{L} có gì mới(?: không)?$/u,
