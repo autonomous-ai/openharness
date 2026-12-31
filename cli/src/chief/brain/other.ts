@@ -78,13 +78,21 @@ export function othersNamed(heard: string, asked: Pick<Decision, 'spoken' | 'que
   return mentioned(agents, heard).filter((one) => one.score >= SURE || !content(one.heard).length || !content(one.heard).every((word) => its.has(word)))
 }
 const GIVEN = /^(?:(?:please|just|cứ|thì|thôi) )*(?:tell|ask|let|have|get|give|hand|send|pass|leave|bảo|hỏi|để|nhờ|cho|kêu|gọi|đưa|giao|nhắn|nói)(?= )|(?:^| )(?:do|does|did|handle|làm|lo) (?:it|that|this|them)$| (?:đi|nhé|nha|làm)$/u
-const TELLS_OF = /^(?:i|we|they|it|that|this|those|these|he|she|my|our|the \p{L}+|anh|chị|em|mình|tôi|nó|họ|cái) .*@|^@(?: (?:and|or|và|với) @)* (?!is (?:to|fine|ok|okay|good|better|enough|right|free|next)(?: |$))(?:is|are|was|were|has|have|had|\p{L}+n t|still|already|always|never|just|said|told|paid|sent|need|use|want|like|love|\p{L}{2,}(?:s|ed)|đang|cần|còn|dùng|xài|nói|bảo|chưa|đã|vẫn|muốn|thích|trả|giữ|mới|cũng)(?= |$)/u
+const TELLS_OF = /^(?:i|we|they|it|that|this|those|these|he|she|my|our|the \p{L}+|anh|chị|em|mình|tôi|nó|họ|cái) .*@|^@(?: (?:and|or|và|với) @)* (?!is (?:to|fine|ok|okay|good|better|enough|right|free|next)(?: |$))(?:is|are|was|were|has|have|had|\p{L}+n t|still|already|always|never|just|said|told|paid|sent|need|use|want|like|love|\p{L}{2,}(?:s|ed)|đang|cần|còn|dùng|xài|nói|bảo|chưa|đã|vẫn|muốn|thích|trả|giữ|mới|cũng|found|made|took|did|got|gave|broke|wrote|lost|saw|set|built|left|kept|made|hasn|isn)(?= |$)|^của @(?= |$)/u
 /** "No, Harbor is using them.", "Không, Sóng đang dùng.": another agent stands in the reason of their no, and is given nothing. "No, Harbor.", "No, ask Harbor." and "No, Harbor should do it." are of that one. */
 export function tellsOfAnother(heard: string, agents: ChiefAgent[]): boolean {
   const [, rest] = /^\s*(?:no|nope|nah|không|khoan|đừng)\s*[,.!–-]\s*(\S[^]*)$/iu.exec(heard) ?? []
   if (!rest || isQuestion(heard)) return false
   const said = mentioned(agents, rest).reduce((all, one) => ` ${all} `.replaceAll(` ${plain(one.heard)} `, ' @ ').trim(), plain(rest))
   return said.includes('@') && !GIVEN.test(said) && TELLS_OF.test(said)
+}
+const GIVES_IT = /^(?:(?:just|please|cứ|thì|thôi) )*(?:(?:send|give|hand|pass|forward|show) (?:it|them|that|those|this|the \p{L}+)(?: over)? to|(?:gửi|đưa|giao|chuyển)(?: (?:nó|cái đó|cái này|hết))? (?:cho|qua|sang)) @(?: (?:instead|only|please|thôi|đi|nhé|nha|ấy))*$/u
+/** "No, send it to Harbor.": what was asked about is to go to that one instead. Only the no of it had gone, and nobody heard of the rest (2027-01-01). */
+export function givesItAway(heard: string, agents: ChiefAgent[], own: string): boolean {
+  const [, rest] = /^\s*(?:no|nope|nah|không|khoan|đừng)\s*[,.!–-]?\s+(\S[^]*)$/iu.exec(heard) ?? []
+  if (!rest || isQuestion(heard)) return false
+  const all = mentioned(agents, rest)
+  return all.length === 1 && all[0]!.agent.id !== own && GIVES_IT.test(` ${plain(rest)} `.replace(` ${plain(all[0]!.heard)} `, ' @ ').trim())
 }
 /** They name another agent than [asked] is of, or another of what waits. */
 export function namesOther(heard: string, asked: Decision, open: Decision[], agents: ChiefAgent[]): boolean {
