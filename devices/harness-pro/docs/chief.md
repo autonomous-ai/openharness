@@ -226,6 +226,8 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    - So is an order that they want to be asked about first ("Ask me to confirm before telling Bakery to use lemon.", `brain/confirmFirst.ts`): at once, and it
      is no "not yet". However they put that wish ("read it back before you send it", "let me hear it", "đọc lại đã"), the model copies it into `read_back` of `tell`: code reads the order back, before any judge of it, and
      the wish is cut from what the agent gets. "Tell Bakery to print it and ask me first." is Bakery's to ask. "Yes, send it." and "Send it.", to what was read back, are a yes.
+     Said for each time ("Always ask me before you tell Bakery to bake at night."), it is a rule of theirs (`remember` with `asks_each`, their own word for "each time", which code looks for in what they said): kept with the
+     agent's name in it, and an order that it is about is read back by the same field, with the rule's words. An order to an agent that a rule names never goes by code alone. Which orders a rule is about is the model's to say.
    - A wait to what was read back ("Khoan, Thông, để mai.", "Not now, tomorrow.") sends nothing: a question of an agent's waits until then, an order stays before them, and a
      yes after that hears it read back anew.
    - Who answers one before it was read out ("Buy more storage.") and is read back the whole of it has heard it: their yes to that sends it.

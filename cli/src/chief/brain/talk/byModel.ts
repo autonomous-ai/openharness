@@ -8,7 +8,7 @@ import { asksIn, OTHERS_LETTERS, outward } from '../outward.js'
 import type { Decision } from '../../types.js'
 import { EVERYDAY, EXCHANGES, LAST_WORDS, LATELY_MS, oneLine, took, type Since, type Stands, type Talked } from '../brief.js'
 import { alike, isBreach, isIdea } from '../check.js'
-import { clauses, asksFact, asksOfAll, asksWhatFirst, asksHowMuch, answersIt, asksToHear, asksForIt, asksBackground, asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksTaste, asksView, asksWhatFor, asksWhy, content, doubts, echoes, hasMoreParts, isAnswer, isForChief, isNote, isOrder, isQuestion, isYesOrNo, ordersIt, passesOn, plain, type PutOf, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, turnsAway, viewOf, wantsAnswer, wantsMore, wantsFrom, wishesForWork, within, wrongTongue, afterYes, isYes, optionOf, namesAThing, saysStop, asksHowOneIs, asksWhether, asksNicely } from '../heard.js'
+import { clauses, asksFact, asksOfAll, asksWhatFirst, asksHowMuch, answersIt, asksToHear, asksForIt, asksBackground, asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksTaste, asksView, asksWhatFor, asksWhy, content, doubts, echoes, hasMoreParts, isAnswer, isForChief, isNote, isOrder, isQuestion, isYesOrNo, ordersIt, passesOn, plain, promisesEach, type PutOf, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, turnsAway, viewOf, wantsAnswer, wantsMore, wantsFrom, wishesForWork, within, wrongTongue, afterYes, isYes, optionOf, namesAThing, saysStop, asksHowOneIs, asksWhether, asksNicely } from '../heard.js'
 import { callsChief, asSaid, withJoin } from '../lead.js'
 import { mentioned, NAMED } from '../names.js'
 import { nearAsked } from '../nearName.js'
@@ -417,6 +417,7 @@ export function openByModel(talk: Talking): ByModel {
     /** Asked once for each. What became of something that was sent now is said by code alone. */
     const readOf = (written: string): Read => {
       const one = written.replace(/\[\w+\]\s*/g, '').trim(), said = turn.left ?? heard, key = `${said}\n${one}`
+      if (!did() && !isQuestion(heard) && promisesEach(one)) return NOT_SO
       if (!talk.claims || ONLY_ASKS.test(one) || (sentBefore && isToldSo) || (did() && !turn.left)) return IS_SO
       // "Docs hasn't said how many pages it has.", to who asked just that, says of nothing that it was done: it was taken out, twice, and they heard "I have no answer to that." (2026-12-31)
       if (asksFact(said) && !/[,;:–—]|\bI\b/u.test(one) && saysUntold(one, talk.reader.agents().map(({ id }) => talk.nameOf(id)))) return IS_SO

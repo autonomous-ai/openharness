@@ -889,6 +889,7 @@ export const SAID = {
   approvedAt: { en: 'You said yes {when}.', vi: 'Đã đồng ý {when}.' },
   cancelledAt: { en: 'You cancelled it {when}.', vi: 'Đã hủy {when}.' },
   gaveReason: { en: 'You said {reason}.', vi: 'Lý do lúc đó là {reason}.' },
+  ruleAsks: { en: "Got it. I'll ask you first each time.", vi: 'Đã rõ. Lần nào cũng sẽ hỏi lại trước.' },
   ruleLasting: { en: 'Got it. From now on, ', vi: 'Đã rõ. Từ nay, ' },
   ruleTimed: { en: 'Got it. ', vi: 'Đã rõ. ' },
   ruleUntil: { en: ' until ', vi: ' đến ' },

@@ -12,12 +12,13 @@ export interface Clarification {
   answer(words: string): Rule | undefined
 }
 
-export function readRule(heard: string, now: number, agents: ChiefAgent[], unsure?: string[]): Rule | Clarification | undefined {
-  const own = ruleWords(heard, unsure)
-  if (!own || namedIn(agents, own).length) return undefined
+/** [isToAsk]: that Chief asks them before it tells an agent something. Such a one may name the agent: any other that does is an order to it. */
+export function readRule(heard: string, now: number, agents: ChiefAgent[], unsure?: string[], isToAsk = false): Rule | Clarification | undefined {
+  const own = ruleWords(heard, unsure, isToAsk)
+  if (!own || (!isToAsk && namedIn(agents, own).length)) return undefined
   const tongue = tongueOf(heard)
   const words = redact(own)
-  const lasting: Rule = { words, said: SAID.ruleLasting[tongue] + words + '.' }
+  const lasting: Rule = { words, said: isToAsk ? SAID.ruleAsks[tongue] : SAID.ruleLasting[tongue] + words + '.' }
   const timed = (end: { until: number; said: Record<Tongue, string> }): Rule | undefined => {
     if (end.until <= now) return undefined
     const action = words.replace(/^(?:today|hôm nay|for now|tạm thời)[,\s]+/iu, '')
