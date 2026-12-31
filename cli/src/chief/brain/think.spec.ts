@@ -251,6 +251,29 @@ describe('a look', () => {
     expect(JSON.stringify(made)).not.toContain('git push')
   })
 
+  // One in another app is answered there whatever it asks: the row has what it asks, and what is said has not.
+  it('opens the question of an agent in another app by where to answer it, never looked at', async () => {
+    const asks = { state: 'asking' as const, app: 'iTerm', question: { id: 'p1', text: 'Which door is it?', options: ['Red', 'Blue'], isLeave: true as const } }
+    const { turn, looked, made } = open(kept({ shop: [[-9, 'person', 'paint it'], [0, 'agent', 'Which door is it?']] }, { shop: asks }))
+    await turn(0)
+    await turn(1)
+    expect(looked).toEqual([])
+    expect(made).toEqual([expect.objectContaining({ agent: 'shop', question: 'Which door is it?', options: [], isAtKeyboard: true, spoken: 'shop in iTerm needs you. Open it to answer.' })])
+  })
+
+  it('opens what one in another app leaves to them by where to answer it, once, also as it stands on its screen then', async () => {
+    const asks = { app: 'iTerm', state: 'asking' as const, question: { id: 'p1', text: LEAVE, options: [], isLeave: true as const } }
+    const { turn, looked, made } = open(kept({ shop: [[-9, 'person', 'build it'], [0, 'agent', 'It is ready. Put it live tonight?'], [2, 'harness', 'It failed.'], [3, 'agent', 'I look at the log first.']] }, { shop: asks }), { looks: () => three(3) })
+    await turn(0)
+    await turn(1)
+    expect(looked).toHaveLength(1)
+    const row = expect.objectContaining({ agent: 'shop', question: 'Put it live tonight?', options: [], pick: -1, isAtKeyboard: true, spoken: 'shop in iTerm needs you. Open it to answer.' })
+    expect(made).toEqual([row])
+    await turn(2)
+    await turn(3)
+    expect(made).toEqual([row])
+  })
+
   it('is taken again when the question on its screen is another, and not when Listen tells the same one twice', async () => {
     const at = clock(kept({ ada: [[0, 'agent', 'Which one?']] }), START)
     let tell: (change: ChiefChange) => void = () => {}

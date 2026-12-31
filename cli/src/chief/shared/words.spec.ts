@@ -7,7 +7,7 @@ import { gunzipSync, gzipSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Kept, type KeptLine } from '../listen/kept.js'
 import type { ChiefMessage } from '../types.js'
-import { AGAIN_MS, BEHIND_BYTES, FILES_MOST, GATHER_MS, PACK_BYTES, RETRY_MOST_MS, RETRY_MS, ROWS_MOST, Words, type AgentRow, type WordsDeps } from './words.js'
+import { AGAIN_MS, BEHIND_BYTES, FILES_MOST, GATHER_MS, LEAVE, PACK_BYTES, RETRY_MOST_MS, RETRY_MS, ROWS_MOST, rowIn, Words, type AgentRow, type WordsDeps } from './words.js'
 import { KEYS } from '../listen/testing/keys.js'
 
 /** Every look at the disk by its name; and the files that another program holds, as a scanner on Windows does. */
@@ -681,6 +681,12 @@ describe('what another computer gives', () => {
     expect(JSON.stringify(sent.flatMap((one) => [body(one.said), body(one.answer)]))).not.toContain('command details')
     await heard(desk, 'outside', { words: { run: 'run-1', from: 0, to: 2, newest: 2 }, pack: packed({ words: { docs: [message(1, { from: 'tool' }), message(2)] } }) })
     expect(desk.texts('outside')).toEqual(['text 2'])
+  })
+
+  it('has the words of what one in another app asks, with no key, as nothing said can answer it', () => {
+    const asks = { id: 'p1', text: `Is it ${KEYS[0]![1]}?`, options: ['Red'], isLeave: true as const }
+    expect(rowIn(row('agent-a', { state: 'asking', app: 'iTerm', question: asks }), Infinity)?.question).toEqual({ id: 'p1', text: 'Is it [secret]?', options: ['Red'], isLeave: true })
+    expect(rowIn(row('agent-a', { state: 'asking', question: asks }), Infinity)?.question).toEqual({ id: 'p1', text: LEAVE, options: [], isLeave: true })
   })
 
   it('keeps a permission question but never sends the command or the options of an old screen', async () => {
