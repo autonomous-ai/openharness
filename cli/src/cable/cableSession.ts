@@ -60,7 +60,7 @@ import { semverGt } from '../lib/selfUpdate.js'
 import { maskSecrets } from '../lib/secretMask.js'
 import { partitionTexts } from '../lib/questionController.js'
 import { codeOrLength, errorKind } from '../lib/log.js'
-import { shownLine } from './deviceLine.js'
+import { shownLine, VoiceLimit } from './deviceLine.js'
 import { toastText, type ToastLine } from './toastLine.js'
 import type { RuntimeChange } from '../core/api.js'
 
@@ -1454,11 +1454,12 @@ export class CableSession {
   private streamTo(to: string | undefined, lang: string, rate: number, isTalk = to === CHIEF): AheadRecording | undefined {
     const log = (line: string) => this.log(line)
     const more = () => this.chief?.listened()
+    const opened = (limit?: VoiceLimit) => limit ? this.chief?.notHeard('limit', { until: limit.until, isAhead: true }) : this.host.chief?.hears()
     const streamIn = (language: string, isOther = false) => {
       const dial = this.host.voiceStreamDial?.(language, rate)
       return dial && new VoiceStream({ ...this.recordingTo(to, language, rate, isTalk), dial, timer: realTimer, againByMs: VOICE_RETRY_BY_MS,
         // Nothing is sent once more for the second of two: the first does that.
-        ...(isOther && { transcribe: async () => ({ transcript: '', fallback: false }) }), ...(isTalk && { more }), log })
+        ...(isOther && { transcribe: async () => ({ transcript: '', fallback: false }) }), ...(isTalk && { more, opened }), log })
     }
     const own = streamIn(lang), other = own && to === CHIEF && lang === 'vi' ? streamIn('en', true) : undefined
     return own && other ? new VoiceEars({ own, other, terms: this.host.voiceTerms?.(to) ?? [], timer: realTimer, more, log }) : own
@@ -3975,11 +3976,15 @@ export class CableSession {
       // Nothing on the Pro waits for a note.
       const sent = note?.to !== undefined || note?.isLate || await isOver()
       if (!current()) return sent
+      if (missed) chief?.notHeard(missed.why, { until: missed.until })
       const level = segments?.level(), loud = level && loudnessOf(level.loud), said = theirs?.(words, !!segments?.isOther) ?? words
       if (note?.to !== undefined) chief?.noteSaid(note.talk, words, { ms, loud, spokenMs: level?.spoken ?? 0, isHeard: level?.heard ?? false })
       else chief?.heard(said, ms, note?.known, doubted?.(said, !!segments?.isOther) ?? unsure, note?.isLate, loud, note?.talk, tooMany, level?.speech)
+      chief?.tellsWhy()
       return sent
     }
+    /** Why no word of it was made out, where nobody could: Chief says it. */
+    let missed: { why: 'limit' | 'away'; until?: number } | undefined
     const isOver = () => reply({ t: 'voice.transcript', agentId: '', text: '', routeId: '' })
     /** They said something, no word of it has shown, and one is still looked for, which may take two seconds: the Pro is told that
      *  it is over, and its microphone opens meanwhile, so that what they add is heard. But as a talk begins, what waits is brought. */
@@ -4087,6 +4092,8 @@ export class CableSession {
         decide({ outcome: 'failed', code: 'transcribe_failed', agentId: turn.agentId })
         cancelOthers()
       }
+      if (err instanceof VoiceLimit) missed = { why: 'limit', until: err.until }
+      else if (segments.level().speech) missed = { why: 'away' }
       await reply({ t: 'voice.error', message: line })
       return
     }

@@ -266,7 +266,7 @@ describe('Chief brings it itself', () => {
     await pass(50 * MINUTE)
     expect(devices.clips.map(({ text }) => text).join()).not.toMatch(/idea|came to me|reminders/i)
   })
-  it('after what an agent waits for, which is counted without it, and at most one in a talk', async () => {
+  it('after what an agent waits for, which is counted without it: not behind "sent to ...", but at a pause of its own, and one alone', async () => {
     const other = asks('Docs', 'Page order', 'Topics or dates on the page? Topics?')
     idea(); idea({ topic: 'Night light', agent: of('Shop').id, spoken: 'The night light burns all day. Shall I have Shop turn it off at seven?' })
     await pass(2 * MINUTE)
@@ -276,7 +276,15 @@ describe('Chief brings it itself', () => {
     expect(last()).toContain('Topics?')
     const said = await say('Yes.')
     expect(decisions.get(other.id)!.how).toBe('said')
-    expect(said).toMatch(/And I had an idea\. The reminders take up to twenty seconds/)
+    expect(devices.sends).toHaveLength(1)
+    expect(said).not.toMatch(/idea|reminders|night/i)
+    expect(await say('Thanks.')).not.toMatch(/idea|reminders|night/i)
+    talk.line({ over: 'silence' })
+    const n = devices.clips.length
+    for (let i = 0; i < 60 && devices.clips.length === n; i++) await pass(MINUTE / 2)
+    expect(devices.clips).toHaveLength(n + 1)
+    expect(last()).toMatch(/idea|came to me/)
+    expect(await say('Yes?')).toMatch(/The reminders take up to twenty seconds|The night light burns all day/)
     expect(await say('No.')).toBe("I won't bring that one up again.")
     expect(devices.sends).toHaveLength(1)
   })

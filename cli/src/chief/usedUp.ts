@@ -17,14 +17,29 @@ export function usedUntil(status: number, retryAfter: string | null | undefined,
 
 /** That it is used up. [until]: from when it can answer, said where that is midnight UTC: no other hour has a sound that is kept. [isUnsent]: they gave an order. */
 export function usedUpSaid(tongue: Tongue, { until, isUnsent = false }: { until?: number; isUnsent?: boolean } = {}): string {
-  const midnight = until === undefined ? undefined : Math.round(until / DAY_MS) * DAY_MS, at = midnight !== undefined && Math.abs(until! - midnight) <= NEAR_MS ? hourSaid(new Date(midnight), tongue) : undefined
+  const at = midnightSaid(until, tongue)
   return tongue === 'vi'
     ? `[sorry] ${isUnsent ? 'Chưa gửi được. [concerned] ' : ''}Hôm nay Chief dùng hết hạn mức rồi. ${at ? `Tới ${at} mới trả lời tiếp được.` : 'Có lại là báo ngay nhé.'}`
     : `[sorry] ${isUnsent ? 'That is not sent. ' : ''}I've used up my limit for today. ${at ? `I can answer again at ${at}.` : "I'll tell you when I'm back."}`
 }
 
+/** That Chief cannot hear them for the rest of the day: their day of listening is used up, and the microphone opens for nothing until then. */
+export function listenedOutSaid(tongue: Tongue, until?: number): string {
+  const at = midnightSaid(until, tongue)
+  return tongue === 'vi' ? `[sorry] Hôm nay hết giờ nghe rồi.${at ? ` Tới ${at} mới nghe lại được.` : ''}` : `[sorry] I've run out of listening time for today.${at ? ` It's back at ${at}.` : ''}`
+}
+
+/** All that it may say of that on this computer, as `usedUpTexts`. */
+export const listenedOutTexts = (tongue: Tongue, now = Date.now()): string[] => [Math.ceil(now / DAY_MS) * DAY_MS, undefined].map((until) => listenedOutSaid(tongue, until))
+
 /** All that it may say on this computer. The next midnight, and no other: a place has had other hours. */
 export const usedUpTexts = (tongue: Tongue, now = Date.now()): string[] => [Math.ceil(now / DAY_MS) * DAY_MS, undefined].flatMap((until) => [false, true].map((isUnsent) => usedUpSaid(tongue, { until, isUnsent })))
+
+/** The hour of [until] where that is midnight UTC. */
+function midnightSaid(until: number | undefined, tongue: Tongue): string | undefined {
+  const midnight = until === undefined ? undefined : Math.round(until / DAY_MS) * DAY_MS
+  return midnight !== undefined && Math.abs(until! - midnight) <= NEAR_MS ? hourSaid(new Date(midnight), tongue) : undefined
+}
 
 /** "7 in the morning": as true before midnight as after it, so with no "tomorrow". */
 function hourSaid(at: Date, tongue: Tongue): string {

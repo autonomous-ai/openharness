@@ -5,17 +5,20 @@ import { withoutWish } from './confirmFirst.js'
 import { wantsOf } from './could.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
-import { openNotes } from './notes.js'
+import { openNotes, type Notes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 import { openTools, type ToolServer } from './tools.js'
 
 // "Read it back before you send it." went at once, and with that wish in it: it hung on a pattern, and had no "to me" in it (2026-12-31). The model says so now, in their own words, and code does the rest.
 describe('as the model tells it', () => {
-  let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, tools: ToolServer, voices: number, calls: Array<Record<string, unknown>>, judged: string[]
+  let reader: FakeReader, devices: FakeDevices, decisions: Decisions, notes: Notes, talk: Talk, tools: ToolServer, voices: number, calls: Array<Record<string, unknown>>, judged: string[]
+  /** What the model writes before its tools are through. */
+  let early: string[] = []
   beforeEach(async () => {
     voices = 0; calls = []; judged = []
-    const book = new Book(folder()), log = (): void => {}, notes = await openNotes({ book, log })
+    const book = new Book(folder()), log = (): void => {}
+    notes = await openNotes({ book, log })
     reader = new FakeReader(); devices = new FakeDevices()
     for (const name of ['Bakery', 'Shop']) reader.write(reader.add(name), 'agent', 'All is in.', { state: 'idle' })
     decisions = await openDecisions({ book, reader, model: 'm', log })
@@ -23,11 +26,13 @@ describe('as the model tells it', () => {
     tools = await openTools({ reader, decisions, notes, talk: { delivery, turn: () => talk.turn() }, log })
     const { url, token } = tools.access('talk')
     talk = openTalk({ book, reader, decisions, notes, delivery, devices, log, session: {
-      ask: async (_text, { onCalls } = {} as never) => {
-        const its = calls.splice(0)
-        if (its.length) onCalls?.({ all: its.map((input) => ({ name: 'tell', input })), whole: Promise.resolve(), begun: 0 })
-        for (const input of its) await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'tell', arguments: input } }) }).then((one) => one.text())
-        return { text: '<say></say>', tokens: 1 }
+      ask: async (_text, { onCalls, onText } = {} as never) => {
+        const its = calls.splice(0), said = early.splice(0).join('')
+        if (said) onText?.(said, false)
+        await new Promise((done) => setImmediate(done))
+        if (its.length) onCalls?.({ all: its.map(({ tool = 'tell', ...input }) => ({ name: String(tool), input })), whole: Promise.resolve(), begun: 0 })
+        for (const { tool = 'tell', ...input } of its) await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: tool, arguments: input } }) }).then((one) => one.text())
+        return { text: said || (its.some(({ tool }) => tool === 'remember') ? '<say>Got it.</say>' : '<say></say>'), tokens: 1 }
       },
       close: async () => {},
     } })
@@ -84,6 +89,55 @@ describe('as the model tells it', () => {
     await say('Check with me before you tell Bakery to use lemon.')
     await say(no)
     expect(devices.sends.filter(({ agentId }) => agentId === reader.agents()[0]!.id)).toEqual([])
+  })
+  // "Always ask me before you tell Bakery to bake at night." got "I couldn't keep that as a standing rule" (2027-01-01).
+  it('always: it is kept, and each such order is read back from then on', async () => {
+    const rule = 'Always ask me before you tell Bakery to bake at night'
+    calls = [{ tool: 'remember', words: rule, asks_each: 'Always' }]
+    await say(`${rule}.`)
+    expect(notes.rules()).toEqual([rule])
+    for (const heard of ['Tell Bakery to bake at night.', 'Bakery should bake the buns at night.']) {
+      devices.sends.length = 0
+      calls = [{ agents: ['Bakery'], message: 'Bake at night.', words: heard, read_back: rule }]
+      expect(await say(heard)).toBe('Should I ask Bakery to bake at night?')
+      expect([sent(), judged]).toEqual([[], []])
+      await say('Yes.')
+      expect(sent()).toEqual([expect.stringMatching(/^bake at night\.?$/i)])
+      await say('Thanks.')
+    }
+    // No order for an agent that a rule speaks of goes by code alone.
+    calls = [{ agents: ['Bakery'], message: 'Bake at night.', words: "I'd like Bakery to bake at night.", read_back: rule }]
+    devices.sends.length = 0
+    expect(await say("I'd like Bakery to bake at night.")).toMatch(/^Should I ask Bakery/)
+    expect(sent()).toEqual([])
+  })
+  it.each([['Check with me every time before you tell Shop to close early.', 'every time'], ['Từ giờ hỏi lại tao trước khi bảo Bakery nướng đêm.', 'từ giờ'], ['Whenever you tell Bakery something, read it to me first.', 'whenever']])('a wish for each time is kept as they said it: "%s"', async (heard, each) => {
+    calls = [{ tool: 'remember', words: heard, asks_each: each }]
+    await say(heard)
+    expect(notes.rules()).toEqual([heard.replace(/\.$/, '')])
+  })
+  // It was said while the tool that keeps it was still at work, which then refused: the next such order went unasked (2027-01-01).
+  it.each([
+    ['Check with me before you tell Bakery to use lemon.', "Got it, I'll check with you first each time.", 'Should I ask Bakery to use lemon?'],
+    ['Hỏi lại tao trước khi bảo Bakery dùng chanh.', 'Đã nhớ, lần nào cũng hỏi lại trước khi bảo Bakery.', 'Bảo Bakery dùng chanh, đúng không?'],
+  ])('to "%s" it promises no "each time" that nobody keeps', async (heard, promise, back) => {
+    early = [`<say>${promise}</say>`]
+    calls = [{ tool: 'remember', words: heard, asks_each: 'before' }, { agents: ['Bakery'], message: heard.startsWith('H') ? 'Dùng chanh.' : 'Use lemon.', words: heard, read_back: heard }]
+    expect(await say(heard)).toBe(back)
+    expect(notes.rules()).toEqual([])
+  })
+  it('it is said where it was kept', async () => {
+    early = ["<say>Got it, I'll ask you first each time.</say>"]
+    calls = [{ tool: 'remember', words: 'Always ask me before you tell Bakery to bake at night.', asks_each: 'always' }]
+    expect(await say('Always ask me before you tell Bakery to bake at night.')).toBe("Got it, I'll ask you first each time.")
+    expect(notes.rules()).toHaveLength(1)
+  })
+  // Taken for a rule, the one order was lost, and each like it was asked about from then on.
+  it.each([['Did you always ask me before you told Bakery?', 'always'], ['Maybe always ask me before you tell Bakery, or not.', 'always'], ['Check with me before you tell Shop to close early.', 'always'], ['Check with me before you tell Shop to close early.', ''],
+    ['Check with me before you tell Shop to close early.', 'Check with me before'], ['Hỏi lại tao trước khi bảo Bakery dùng chanh.', 'trước khi']])('none is kept of "%s"', async (heard, each) => {
+    calls = [{ tool: 'remember', words: heard, asks_each: each }]
+    await say(heard)
+    expect(notes.rules()).toEqual([])
   })
   it('a no sends nothing', async () => {
     calls = [{ agents: ['Bakery'], message: 'Draft a cake card.', words: 'Ask Bakery to draft a cake card.', read_back: 'Read it back before you send it.' }]

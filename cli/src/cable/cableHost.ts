@@ -26,7 +26,7 @@ import { routeVoiceTask, type RouterAgent, type RouterContinuity } from '../lib/
 import { env } from '../config/env.js'
 import { codeOrLength, errorKind } from '../lib/log.js'
 import { AuthSessionError } from '../lib/authSession.js'
-import { DeviceLine } from './deviceLine.js'
+import { DeviceLine, VoiceLimit } from './deviceLine.js'
 import type { DialHeard } from './dialHeard.js'
 import { maskSecrets } from '../lib/secretMask.js'
 import { FleetRouter, when } from '../services/fleetRouter.js'
@@ -2265,10 +2265,11 @@ async function transcriptionFailure(res: Response): Promise<{ line: DeviceLine; 
   const contentType = res.headers.get('content-type') ?? ''
   const kind = res.headers.get('cf-mitigated') === 'challenge' ? 'challenge'
     : contentType.includes('application/json') ? 'json' : contentType.includes('text/html') ? 'html' : 'other'
-  let code = 'unknown'
+  let code = 'unknown', resetAt: unknown
   if (contentType.includes('application/json')) {
-    const body = await res.json().catch(() => null) as { error?: { code?: unknown } } | null
+    const body = await res.json().catch(() => null) as { error?: { code?: unknown; resetAt?: unknown } } | null
     code = knownSttCode(body?.error?.code)
+    resetAt = body?.error?.resetAt
   } else {
     await res.body?.cancel()
   }
@@ -2277,7 +2278,7 @@ async function transcriptionFailure(res: Response): Promise<{ line: DeviceLine; 
   const line = res.status === 401 || code === 'AUTONOMOUS_ENV_MISMATCH' || code === 'AUTONOMOUS_ENV_NOT_ALLOWED'
     ? new DeviceLine('sign_in')
     : res.status === 403 ? new DeviceLine('upload_refused')
-    : res.status === 429 ? new DeviceLine(code === 'DAILY_VOICE_LIMIT_REACHED' ? 'voice_limit' : 'quota')
+    : res.status === 429 ? (code === 'DAILY_VOICE_LIMIT_REACHED' ? new VoiceLimit(resetAt) : new DeviceLine('quota'))
     : res.status >= 500 ? new DeviceLine('voice_unavailable')
     : new DeviceLine('stt_http', res.status)
   return { line, code, kind, request }

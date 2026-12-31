@@ -15,7 +15,7 @@ import { oneByOne } from './bring.js'
 import { checkClose, checkOpen, isOpen, type CloseInput, type OpenInput } from './check.js'
 import { LATER_MS, type Decisions } from './decisions.js'
 import { looksNoMore, type Delivery, type Turn } from './deliver.js'
-import { content, isShaky, plain, takenBack, takesBack, theirWords } from './heard.js'
+import { content, isShaky, plain, takenBack, takesBack, theirWords, saysEach } from './heard.js'
 import { redact } from '../listen/redact.js'
 import { WRITERS } from '../listen/search.js'
 import { backSaid, daySaid, dayOf, followsPast, namesPast } from './back.js'
@@ -296,7 +296,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
     return turn
   }
   const orderOf = (input: Input): Parameters<Delivery['tell']>[1] => ({
-    agents: (Array.isArray(input.agents) ? input.agents : [input.agents ?? input.agent]).map(text).filter(Boolean), message: text(input.message), who: text(input.who), readBack: text(input.read_back), words: text(input.words),
+    agents: (Array.isArray(input.agents) ? input.agents : [input.agents ?? input.agent]).map(text).filter(Boolean), message: text(input.message), who: text(input.who), readBack: text(input.read_back), ...(notes.rules().some((rule) => theirWords(rule, text(input.read_back)) !== undefined) && { isRule: true as const }), words: text(input.words),
   })
   /** All orders of the message that the model writes now. */
   const ordersOf = (turn: Turn | undefined): Array<ReturnType<typeof orderOf>> => { const tell = talking.find(({ name }) => name === 'tell')!; return (turn?.calls?.all ?? []).flatMap((one) => (one.name === 'tell' ? orderOf(asMeant(tell, one.input)) : [])) }
@@ -337,7 +337,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
         agents: { type: 'array', items: { type: 'string' }, description: 'Who gets it, by the names their lines begin with. ["everyone"] is all of them.' },
         message: { type: 'string', description: 'What the agent should read: their order, in the language they spoke, with "it" and "that" spelled out. Add nothing they did not say. It is said to that agent: "Ask Kite for the bill" is "Give me the bill.", "Ask Kite whether the door is dry" is "Is the door dry?", "Hỏi Kite xin số liệu" is "Cho tôi số liệu."' },
         who: { type: 'string', description: 'Their own words for whom it is for, copied: "the PM", "it". They are left out of the message. Leave it out when they named nobody.' },
-        read_back: { type: 'string', description: 'Only where they want to hear the order, or say yes to it, before you send it: their own words for that, copied, such as "read it back before you send it", "check with me first", "let me hear it", "don\'t send it until I say yes", "đọc lại đã". That is for you and never for the agent: leave it out of the message. It is read back to them, so call tell at once all the same. Leave it out where the agent is to ask them, or to read or show them what it makes: "tell Kite to write it and read it to me first".' },
+        read_back: { type: 'string', description: 'Only where they want to hear the order, or say yes to it, before you send it: their own words for that, copied, such as "read it back before you send it", "check with me first", "let me hear it", "don\'t send it until I say yes", "đọc lại đã". That is for you and never for the agent: leave it out of the message. It is read back to them, so call tell at once all the same. Where a rule of theirs has you ask first each time, the words of that rule. Leave it out where the agent is to ask them, or to read or show them what it makes: "tell Kite to write it and read it to me first".' },
         words: { type: 'string', description: 'Their own words that order it, copied from what they just said.' },
       },
       required: ['agents', 'message', 'words'],
@@ -386,6 +386,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
       description: 'Keep a lasting or timed rule only when they say so. Say back what was kept, including its end. Or drop a rule they take back.',
       properties: {
         words: { type: 'string', description: 'The rule in their own words, copied from what they just said.' },
+        asks_each: { type: 'string', description: 'Only where the rule is that you ask them, or read it to them, before you tell an agent something, each time: the word of theirs that says each time, copied: "always", "every time", "from now on", "lần nào cũng". Without such a word it is one order, and no rule: call tell, with read_back.' },
         drop: { type: 'integer', description: 'The number of the rule this takes back or replaces.' },
       },
       required: [],
@@ -400,7 +401,9 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
         if (old !== undefined && (takenBack(heard) || isShaky(heard, turn.unsure) || !takesBack(heard, old, notes.rules().length))) throw new Refused('They did not clearly take that rule back. Nothing was changed.')
         // A quote can miss a limit, or the words that take the whole thing back.
         const dropping = drop && words && /(?:^| )(?:forget|drop|remove|delete|cancel|stop|bỏ|xóa|xoá|quên|thôi)(?: |$)/u.test(plain(words))
-        const rule = words && !dropping ? readRule(heard, turn.since ?? now(), reader.agents(), turn.unsure) : undefined
+        const isEach = saysEach(heard, text(input.asks_each))
+        if (words && !dropping && !isEach && text(input.asks_each)) throw new Refused('Nothing was kept: they did not say "each time". It is one order: call tell now, with their wish to be asked in read_back.')
+        const rule = words && !dropping ? readRule(heard, turn.since ?? now(), reader.agents(), turn.unsure, isEach) : undefined
         if (words && !dropping && (!rule || 'question' in rule)) throw new Refused('Nothing was kept. If it is what one of their agents or all of them are to do, it is an order and needs no duration: call tell now, with "everyone" for all. Only a rule for you is kept, with a clear duration in their own words.')
         const gone = drop ? notes.dropRule(drop) : undefined
         if (drop && gone === undefined) throw new Refused(`There is no rule ${drop}.`)

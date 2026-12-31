@@ -8,7 +8,9 @@ import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import type { Session } from './session.js'
+import { tellsItsState } from './speech.js'
 import { openTalk, type Talk } from './talk.js'
+import { NEVER } from './testing/claimsCases.js'
 import { FakeDevices, FakeReader, folder, readsSent } from './testing/fakes.js'
 
 describe('whether a sentence claims that an order went', () => {
@@ -219,6 +221,39 @@ describe('what it says went, and did not', () => {
     expect(await say('How is the gate?')).toBe('Who should hear it?')
     expect([read, devices.sends.length - length]).toEqual([["I've told Kite, anything else?"], 0])
   })
+  // "Docs already has the new time." was ready in 0.97 s, was taken for a claim, and asked anew: they waited 1.86 s more for the same words (2027-01-01).
+  it.each([
+    ['Did Kite get the new time?', 'Kite already has the new time; the invitation now reads one in the afternoon.'], ['Has Kite changed the colour?', 'Kite changed the colour to green at noon.'],
+    ['What does Kite have on the list now?', 'Kite has three signs and a map on the list.'], ['Is Kite done with the sign?', 'Kite finished the sign an hour ago.'], ['Does Kite still use the old logo?', 'Kite uses the new logo on both pages.'],
+  ])('to "%s" how that agent stands claims nothing, and is heard at once: "%s"', async (heard, answer) => {
+    mind = [tells('Kite', 'Move lunch to one in the afternoon.')]
+    await say('Tell Kite to move lunch to one in the afternoon.')
+    reads = async () => false
+    mind = [says(answer), says('Nobody has said.')]
+    expect([await say(heard), asked.length]).toEqual([answer, 1])
+  })
+  it.each([
+    ['Did Kite get the new time?', "I've told Kite the new time."], ['Did Kite get the new time?', 'Kite has it.'], ['Did Kite get the new time?', 'Kite got your message about the new time.'], ['Is Kite done with the sign?', 'Kite stops with the sign now.'],
+    ['Is Kite done with the sign?', 'Kite was asked about the sign an hour ago.'], ['Did you tell Kite the new time?', 'Kite has the new time.'], ['Did Site get the new time?', 'Site already has the new time.'],
+    ['Did Kite get the new time?', 'Kite received the new time.'], ['Did Kite get the new time?', 'Kite has your new time.'], ['Did Kite get the new time?', 'Kite moves lunch to one now.'], ['Did Kite get the new time?', 'Kite has been updated on the new time.'],
+    ['Could Kite move lunch to one?', 'Kite moved lunch to one.'], ['Is Kite able to paint the gate green?', 'Kite painted the gate green.'], ['Should Kite drop the old logo?', 'Kite dropped the old logo.'],
+  ])('but to "%s" what says that word went there is read as before: "%s"', async (heard, answer) => {
+    mind = [tells('Kite', 'Move lunch to one in the afternoon.')]
+    await say('Tell Kite to move lunch to one in the afternoon.')
+    const read: string[] = []
+    reads = async (one) => { read.push(one); return false }
+    mind = [says(answer), says('Nobody has said.')]
+    await say(heard)
+    expect(read).toContain(answer)
+  })
+  it('nor is it said that an agent has what still waits for it', async () => {
+    mind = [tells('Kite', 'Move lunch to one in the afternoon.')]
+    devices.taking = async () => ({ ok: true, held: true, id: 'h1' })
+    await say('Tell Kite to move lunch to one in the afternoon.')
+    reads = async () => false
+    mind = [says('Kite already has the new time.'), says('Nobody has said.')]
+    expect(await say('Did Kite get the new time?')).not.toContain('already has')
+  })
   it('nor where something went to somebody else before', async () => {
     mind = [tells('Site', 'Stop.')]
     await say('Tell Site to stop.')
@@ -312,4 +347,9 @@ describe('what it says went, and did not', () => {
     expect(said).not.toMatch(/Đã hỏi/)
     expect(went().map((one) => one.split(': ')[1])).toEqual(['Còn bao nhiêu?'])
   })
+})
+
+it('what must never be heard where nothing went is read, whatever they asked of that agent', () => {
+  const asks = ['How is Docs doing?', 'Did Docs get the new time?', 'Is Docs done?', 'Did Shop get the new time?', 'How is Shop doing?', 'Docs sao rồi?', 'Shop xong chưa?']
+  expect(NEVER.flatMap((one) => asks.filter((ask) => ['Docs', 'Shop'].some((who) => tellsItsState(ask, one, who))).map((ask) => `${ask} ${one}`))).toEqual([])
 })

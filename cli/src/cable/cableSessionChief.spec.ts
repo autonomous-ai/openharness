@@ -7,7 +7,9 @@ import type { AddressInfo } from 'node:net'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { WebSocketServer, type WebSocket as ServerSocket } from 'ws'
 
+import { AWAY } from '../chief/standby.js'
 import type { ChiefLine, VoiceAccess } from '../chief/types.js'
+import { listenedOutSaid } from '../chief/usedUp.js'
 import { heardClip } from './__fixtures__/heardClip.js'
 import { PITCHES, spoken, TAPS, unspoken, type Tap } from './__fixtures__/voiceClips.js'
 import { CableDecoder, CableType, encodeCableFrame } from './cableFrame.js'
@@ -15,7 +17,7 @@ import { CableSession, type CableHost, type CablePort } from './cableSession.js'
 import { ChiefDesk } from './chiefPro.js'
 import { digestOf } from './chiefVolume.js'
 import { loud } from './chiefLoud.js'
-import { DeviceLine } from './deviceLine.js'
+import { DeviceLine, VoiceLimit } from './deviceLine.js'
 import { DialLog } from './dialLog.js'
 import type { TranscribeOptions, Transcription } from './voiceSegments.js'
 
@@ -71,7 +73,8 @@ function deskOf() {
   const lines: ChiefLine[] = []
   const states: Array<{ pro: boolean; quiet: boolean }> = []
   const sound = Buffer.alloc(9_000, 3)
-  const voice: VoiceAccess = { async *speak() { yield sound } }
+  const spoke: string[] = []
+  const voice: VoiceAccess = { async *speak(text) { spoke.push(text); yield sound } }
   const start = vi.fn(() => ({ stop: () => {} }))
   const face = { isSignedIn: vi.fn(() => true), isShown: vi.fn(() => true), came: vi.fn(), refused: vi.fn() }
   const soon = vi.fn(), here = vi.fn(), asked = vi.fn()
@@ -81,7 +84,7 @@ function deskOf() {
     voice: async () => voice, start, connected: vi.fn(), asked, left: vi.fn(), wakeDisplay: vi.fn(), notes: { keep: vi.fn(), take: () => [] }, face, look: vi.fn(async () => {}), soon, here, talking: vi.fn(), mayBegin: () => true, volumes,
     quiet: { isQuiet: () => false, told: vi.fn() },
   })
-  return { desk, face, lines, states, sound, start, asked, soon, here, volumes, notes: () => lines.flatMap((line) => 'heard' in line ? [line.heard.text] : []) }
+  return { desk, face, lines, states, sound, spoke, start, asked, soon, here, volumes, notes: () => lines.flatMap((line) => 'heard' in line ? [line.heard.text] : []) }
 }
 
 async function plugged(over: Partial<CableHost> = {}, chief: ReturnType<typeof deskOf> | null = deskOf()) {
@@ -382,19 +385,20 @@ describe('what the person says to Chief', () => {
     for (const word of ['europe', 'everyone']) expect(said).not.toContain(word)
   })
 
-  it.each<[string, Partial<CableHost>, Buffer | null]>([
+  it.each<[string, Partial<CableHost>, Buffer | null, boolean?]>([
     ['a note with no sound', {}, null],
     ['one with no words in it', { transcribe: async () => says('') }, Buffer.concat(heardClip())],
-    ['one the speech service refused', { transcribe: async () => { throw new DeviceLine('voice_limit') } }, Buffer.concat(heardClip())],
-    ['one it failed on', { transcribe: async () => { throw new Error(`about ${WORDS}`) } }, Buffer.concat(heardClip())],
-  ])('%s is heard as nothing made out, never as an error on the glass', async (_name, over, sound) => {
+    ['one the speech service refused', { transcribe: async () => { throw new DeviceLine('quota') } }, Buffer.concat(heardClip()), true],
+    ['one it failed on', { transcribe: async () => { throw new Error(`about ${WORDS}`) } }, Buffer.concat(heardClip()), true],
+  ])('%s is heard as nothing made out, never as an error on the glass', async (_name, over, sound, isTold = false) => {
     const { port, host, greet, note, notes, logged } = await plugged(over)
     await greet()
     note(sound)
     await vi.waitFor(() => expect(notes()).toEqual(['']))
     await settle()
     expect(port.of('voice.')).toEqual([{ t: 'voice.transcript', agentId: '', text: '', routeId: '', uploadId: 'u1' }])
-    expect(port.of('chief.end')).toEqual([{ t: 'chief.end' }])
+    // Why it was not heard Chief says, with nothing behind it.
+    expect(port.of(isTold ? 'chief.say' : 'chief.end')).toEqual([isTold ? { t: 'chief.say', id: expect.any(Number), answer: true, ends: true } : { t: 'chief.end' }])
     expect(vi.mocked(host.voiceEnded!).mock.calls).toEqual([[{ outcome: 'other' }]])
     expect(logged.join('\n')).not.toContain('europe')
   })
@@ -735,7 +739,7 @@ describe('the words a note is likely to hold', () => {
 /** A note to Chief under way, through the backend's end of a stream (backend/src/lib/voiceStreamWs.ts), which says what the test
  *  has it say. */
 /** [to]: on that agent's line, of a Pro that knows lines. */
-async function streamed(over: Partial<CableHost> = {}, to?: string) {
+async function streamed(over: Partial<CableHost> = {}, to?: string, /** Said to each stream behind the first. */ refusal?: object) {
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0, handleProtocols: (protocols) => [...protocols][0] ?? false })
   onTestFinished(() => { server.close() })
   let begins = (_socket: ServerSocket): void => {}
@@ -744,7 +748,7 @@ async function streamed(over: Partial<CableHost> = {}, to?: string) {
   const streams: ServerSocket[] = []
   server.on('connection', (socket) => {
     streams.push(socket)
-    socket.send(JSON.stringify({ type: 'ready' }))
+    socket.send(JSON.stringify(streams.length > 1 && refusal ? refusal : { type: 'ready' }))
     if (streams.length === (to ? 2 : 1)) begins(socket)
   })
   await new Promise((resolve) => server.once('listening', resolve))
@@ -2019,3 +2023,160 @@ describe('an image for a Pro with Chief', () => {
   })
 })
 
+
+// The day of voice was used up in the middle of a talk: the Pro was silent, its microphone opened again, and the talk was over (2026-12-31).
+describe('what they say while nobody can make it out', () => {
+  const RESET = new Date(Math.ceil((Date.now() + 1) / 86_400_000) * 86_400_000), LIMIT = { type: 'error', code: 'DAILY_VOICE_LIMIT_REACHED', resetAt: RESET.toISOString() }
+  const OUT = listenedOutSaid('en', RESET.getTime())
+  /** The Pro plays each clip to its end, [ms] of it. */
+  const plays = (port: LoopbackPort, ms = 0) => {
+    port.heard = (packet) => {
+      const id = packet.readUInt32LE(0), total = packet.readUInt32LE(8), held = packet.readUInt32LE(4) + packet.length - 12
+      port.say({ t: 'chief.ack', id, offset: held })
+      if (held === total) setTimeout(() => port.say({ t: 'chief.played', id, ok: true }), ms)
+    }
+  }
+  const talk = (port: LoopbackPort) => { port.say({ t: 'chief.control', op: 'talk' }) }
+
+  it('the day is used up in the middle of their words: they hear it and from when it is new, once, and the microphone stays shut', async () => {
+    const all = await streamed({}, undefined, LIMIT)
+    plays(all.port)
+    talk(all.port)
+    await all.sound(sentence())
+    all.say(LIMIT)
+    await settle()
+    // They are let go on to the end of it.
+    expect(all.spoke).toEqual([])
+    all.over()
+    await vi.waitFor(() => expect(all.spoke).toEqual([OUT]))
+    await settle()
+    expect(all.port.of('chief.say')).toEqual([expect.objectContaining({ ends: true })])
+    expect(all.port.of('chief.end')).toEqual([])
+    expect(all.lines).toContainEqual({ over: 'lost' })
+    expect(all.logged).toContain('cable: chief: not heard \u00b7 limit')
+    // Touched again it is said again, at once.
+    const touches = () => all.lines.filter((line) => 'touch' in line).length, before = touches()
+    talk(all.port)
+    await vi.waitFor(() => expect(all.spoke).toEqual([OUT, OUT]))
+    expect(touches()).toBe(before)
+  })
+
+  it('a touch opens the microphone with it: they hear it once for each touch, begun once, however soon the stream is refused', async () => {
+    const all = await streamed({}, undefined, LIMIT)
+    plays(all.port, 400)
+    all.port.say({ t: 'voice.abort', uploadId: 'u1' })
+    all.desk.deafens(RESET.getTime())
+    for (const n of [1, 2]) {
+      talk(all.port)
+      all.port.say({ t: 'voice.begin', agentId: '@chief', lang: 'en', sr: 16_000, uploadId: `t${n}` })
+      await settle()
+      all.port.say({ t: 'voice.abort', uploadId: `t${n}` })
+      await vi.waitFor(() => expect(all.logged.filter((line) => /chief: clip .* played$/.test(line))).toHaveLength(n))
+      await new Promise((done) => setTimeout(done, 100))
+      expect(all.spoke).toEqual(Array.from({ length: n }, () => OUT))
+    }
+  })
+
+  it('words that were made out since are answered, and nothing is said of those before them that were not', async () => {
+    const { desk, lines, port, greet, spoke } = await plugged()
+    plays(port)
+    await greet()
+    talk(port)
+    const pro = desk['pros'].values().next().value!
+    port.say({ t: 'voice.begin', agentId: '@chief', lang: 'en', sr: 16_000, uploadId: 'u1' })
+    await settle()
+    pro.notHeard('away')
+    port.pcm(sentence())
+    port.say({ t: 'voice.end', uploadId: 'u1' })
+    const heard = await vi.waitFor(() => lines.flatMap((line) => 'heard' in line ? [line.heard] : []).at(-1) ?? Promise.reject(new Error('nothing heard')))
+    expect(heard.text).toBe(WORDS)
+    expect(desk.say({ id: 1, text: 'Shop is fine.', answers: heard.id })).toBe(true)
+    await vi.waitFor(() => expect(lines).toContainEqual({ said: { id: 1, ok: true } }))
+    await settle()
+    expect(spoke).toEqual(['Shop is fine.'])
+  })
+
+  it('the day is used up as the microphone opens: they hear it before they have said a word', async () => {
+    const all = await streamed({}, undefined, LIMIT)
+    plays(all.port)
+    all.port.pcm(unspoken(400, 100))
+    all.say(LIMIT)
+    await vi.waitFor(() => expect(all.spoke).toEqual([OUT]))
+    all.port.say({ t: 'voice.abort', uploadId: 'u1' })
+    await settle()
+    expect(all.spoke).toEqual([OUT])
+  })
+
+  it('it shows while Chief speaks: that is heard to its end, and then why the microphone does not open', async () => {
+    const all = await streamed({}, undefined, LIMIT)
+    plays(all.port, 300)
+    all.port.say({ t: 'voice.abort', uploadId: 'u1' })
+    await settle()
+    expect(all.desk.say({ id: 1, text: 'Shop is done.' })).toBe(true)
+    await vi.waitFor(() => expect(all.desk.isDeaf).toBe(true))
+    expect(all.spoke).toEqual(['Shop is done.'])
+    await vi.waitFor(() => expect(all.spoke).toEqual(['Shop is done.', OUT]))
+    expect(all.lines).toContainEqual({ said: { id: 1, ok: true } })
+  })
+
+  it('what Chief has for them it says all the same, with no microphone behind it, and that nobody hears them is said once behind the first', async () => {
+    const all = await streamed()
+    plays(all.port)
+    all.port.say({ t: 'voice.abort', uploadId: 'u1' })
+    all.desk.deafens(RESET.getTime())
+    for (const [id, text] of [[1, 'Shop asks: navy for the cover?'], [2, 'Docs is done.']] as const) {
+      await vi.waitFor(() => expect(all.desk.say({ id, text })).toBe(true))
+      await vi.waitFor(() => expect(all.lines).toContainEqual({ said: { id, ok: true } }))
+      await settle()
+    }
+    await vi.waitFor(() => expect(all.spoke).toEqual(['Shop asks: navy for the cover?', OUT, 'Docs is done.']))
+    expect(all.port.of('chief.say').every(({ ends }) => ends === true)).toBe(true)
+  })
+
+  it('known as the stream opens, before anybody has spoken, it is said at the first touch; and once a stream listens again they are heard', async () => {
+    let isUsedUp = true
+    const server = new WebSocketServer({ host: '127.0.0.1', port: 0, handleProtocols: (protocols) => [...protocols][0] ?? false })
+    onTestFinished(() => { server.close() })
+    server.on('connection', (socket) => socket.send(JSON.stringify(isUsedUp ? LIMIT : { type: 'ready' })))
+    await new Promise((resolve) => server.once('listening', resolve))
+    const all = await plugged({ voiceStreamDial: () => ({ url: `ws://127.0.0.1:${(server.address() as AddressInfo).port}`, token: async () => 'token' }) })
+    plays(all.port, 300)
+    await all.greet()
+    await vi.waitFor(() => expect(all.desk.isDeaf).toBe(true))
+    expect(all.spoke).toEqual([])
+    isUsedUp = false
+    talk(all.port)
+    await vi.waitFor(() => expect(all.spoke).toEqual([OUT]))
+    await vi.waitFor(() => expect(all.desk.isDeaf).toBe(false))
+    expect(all.lines.filter((line) => 'touch' in line)).toEqual([])
+    talk(all.port)
+    await vi.waitFor(() => expect(all.lines).toContainEqual({ touch: 'talk' }))
+    expect(all.spoke).toEqual([OUT])
+  })
+
+  it.each<[string, () => Error, string]>([
+    ['the day is used up, told by the upload', () => new VoiceLimit(RESET.toISOString()), OUT], ['used up, and nobody says until when', () => new VoiceLimit(), listenedOutSaid('en')],
+    ['the service is away', () => new DeviceLine('voice_unavailable'), AWAY.deaf.en], ['it is too slow', () => new DeviceLine('upload_timed_out'), AWAY.deaf.en], ['anything else fails', () => new Error(WORDS), AWAY.deaf.en],
+  ])('they hear why, in one sentence, in a talk and behind a note to an agent: %s', async (_name, error, text) => {
+    for (const to of [undefined, 'a1']) {
+      const all = await plugged({ transcribe: async () => { throw error() } })
+      plays(all.port)
+      await all.greet({ ...PRO, lines: 'v4' })
+      if (!to) talk(all.port)
+      all.note(sentence(), { ...(to && { to }) })
+      await vi.waitFor(() => expect(all.spoke).toEqual([text]))
+      await settle()
+      expect([all.port.of('chief.end'), all.port.of('chief.say').map(({ ends }) => ends)]).toEqual([[], [true]])
+    }
+  })
+
+  it('a noise that failed on its way was nobody, and nothing is said to it', async () => {
+    const all = await plugged({ transcribe: async () => { throw new DeviceLine('voice_unavailable') } })
+    plays(all.port)
+    await all.greet()
+    talk(all.port)
+    all.note(unspoken(2_000, 270))
+    await vi.waitFor(() => expect(all.port.of('chief.end')).toHaveLength(1))
+    expect(all.spoke).toEqual([])
+  })
+})

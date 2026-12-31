@@ -8,7 +8,7 @@ import { asksIn, OTHERS_LETTERS, outward } from '../outward.js'
 import type { Decision } from '../../types.js'
 import { EVERYDAY, EXCHANGES, LAST_WORDS, LATELY_MS, oneLine, took, type Since, type Stands, type Talked } from '../brief.js'
 import { alike, isBreach, isIdea } from '../check.js'
-import { clauses, asksFact, asksOfAll, asksWhatFirst, asksHowMuch, answersIt, asksToHear, asksForIt, asksBackground, asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksTaste, asksView, asksWhatFor, asksWhy, content, doubts, echoes, hasMoreParts, isAnswer, isForChief, isNote, isOrder, isQuestion, isYesOrNo, ordersIt, passesOn, plain, type PutOf, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, turnsAway, viewOf, wantsAnswer, wantsMore, wantsFrom, wishesForWork, within, wrongTongue, afterYes, isYes, optionOf, namesAThing, saysStop, asksHowOneIs, asksWhether, asksNicely } from '../heard.js'
+import { clauses, asksFact, asksOfAll, asksWhatFirst, asksHowMuch, answersIt, asksToHear, asksForIt, asksBackground, asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksTaste, asksView, asksWhatFor, asksWhy, content, doubts, echoes, hasMoreParts, isAnswer, isForChief, isNote, isOrder, isQuestion, isYesOrNo, ordersIt, passesOn, plain, promisesEach, type PutOf, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, turnsAway, viewOf, wantsAnswer, wantsMore, wantsFrom, wishesForWork, within, wrongTongue, afterYes, isYes, optionOf, namesAThing, saysStop, asksHowOneIs, asksWhether, asksNicely } from '../heard.js'
 import { callsChief, asSaid, withJoin } from '../lead.js'
 import { mentioned, NAMED } from '../names.js'
 import { nearAsked } from '../nearName.js'
@@ -32,7 +32,7 @@ import { namesTwoWays, questionOf } from '../sound.js'
 import { ADVISES } from './says.js'
 import { wantsAll, wantsRead } from '../readOut.js'
 import { leftOutSaid, namedOf } from '../whichOpen.js'
-import { asksOnlyWhom, aloud, askingSaid, asksMeaning, askSaid, nothingWentSaid, untoldSaid, offerSaid, partOf, saysUntold, bareOption, bothSaid, countSaid, crowdSaid, FEW, few, heardSaid, inTongue, isAnswerAlone, isBareNoted, MORE, MOST_LETTERS, noQuestionSaid, notPlain, notSentSaid, endsUntold, offersToAsk, offersToDo, once, optionsSaid, promisesReminder, questionsIn, SAID, sayable, saysAgain, saysUnseen, sentences, takesYes, tellSaid, tellsNothingNew, wholeSoFar, withoutAnswer, whatSaid, promisedAsk, yesInFront } from '../speech.js'
+import { asksOnlyWhom, aloud, askingSaid, asksMeaning, askSaid, nothingWentSaid, untoldSaid, offerSaid, partOf, saysUntold, tellsItsState, bareOption, bothSaid, countSaid, crowdSaid, FEW, few, heardSaid, inTongue, isAnswerAlone, isBareNoted, MORE, MOST_LETTERS, noQuestionSaid, notPlain, notSentSaid, endsUntold, offersToAsk, offersToDo, once, optionsSaid, promisesReminder, questionsIn, SAID, sayable, saysAgain, saysUnseen, sentences, takesYes, tellSaid, tellsNothingNew, wholeSoFar, withoutAnswer, whatSaid, promisedAsk, yesInFront } from '../speech.js'
 import { speaksOfIt } from '../could.js'
 import { inTime, ORDER_WAIT_MS } from '../orders.js'
 import type { Missed } from '../saidWhom.js'
@@ -134,6 +134,8 @@ const STILL_WANTED = new Set(content('want wanted need needed still again now ma
 /** They ask about [d] itself, and of nothing beside it that only has a word in common with it. */
 /** They ask what they are to choose from, or what it was that they were asked: that is the question once more. */
 const ASKS_IT = new RegExp(['(?:^| )which (?:two|three|ones)$', '(?:^| )what (?:(?:am i|are we) (?:\\S+ )?(?:choosing|picking|deciding|asked)|(?:is|was) there to (?:choose|pick|decide)|(?:is|was) (?:that|it) (?:about|you)|(?:is|was|were|are) (?:the|my|our)(?: \\S+){0,2} (?:question|choices?|options?))(?= |$)', '(?:^| )(?:chọn|câu hỏi)(?: \\S+){0,3} (?:gì|nào)(?= |$)'].join('|'), 'u')
+/** Between two ways to go. */
+const EITHER = /(?:^|\s)(?:or|hay|hoặc)\s/iu
 /** What it asks to know what they mean. "Which one, the fish or the crab?" is the question itself. */
 const asksOwn = (one: string): boolean => asksMeaning(one) && (!namesTwoWays(one) || /\bmean\b|(?:^|[^\p{L}])ý (?:là|bạn|anh|chị|em)(?=$|[^\p{L}])/iu.test(one))
 const asksOfQuestion = (heard: string, d: Decision): boolean => { const its = new Set(content(`${d.question} ${d.topic ?? ''} ${d.options.join(' ')}`)), said = content(heard); return isQuestion(heard) && said.length > 0 && said.every((word) => its.has(word)) }
@@ -406,12 +408,20 @@ export function openByModel(talk: Talking): ByModel {
     /** It was told that it sent nothing just now: what it says of a sending then is of one before, where there was one. "I've asked Stock." had passed for that at once, on every day on
      *  which something had gone to anybody, and Stock was not asked. */
     let isToldSo = false
+    /** How an agent that they ask about stands is no claim of Chief's. Where the last that went there waits still, or did not reach it, it is read: "Docs has the new time." would be untrue. */
+    const isItsState = (said: string, one: string): boolean => {
+      const its = acting || maybe ? undefined : talk.reader.agents().find(({ id }) => tellsItsState(said, one, talk.nameOf(id)))
+      const last = its && talk.past.findLast(({ sent }) => sent?.some(({ agent }) => agent === its.id))?.sent!.filter(({ agent }) => agent === its.id)
+      return its !== undefined && (last ? last.every(({ ok, held, asks }) => ok && !held && !asks) : !/(?:^| )(?:get|got|receive|received|have|has|using)(?= |$)/u.test(plain(said)))
+    }
     /** Asked once for each. What became of something that was sent now is said by code alone. */
     const readOf = (written: string): Read => {
       const one = written.replace(/\[\w+\]\s*/g, '').trim(), said = turn.left ?? heard, key = `${said}\n${one}`
+      if (!did() && !isQuestion(heard) && promisesEach(one)) return NOT_SO
       if (!talk.claims || ONLY_ASKS.test(one) || (sentBefore && isToldSo) || (did() && !turn.left)) return IS_SO
       // "Docs hasn't said how many pages it has.", to who asked just that, says of nothing that it was done: it was taken out, twice, and they heard "I have no answer to that." (2026-12-31)
       if (asksFact(said) && !/[,;:–—]|\bI\b/u.test(one) && saysUntold(one, talk.reader.agents().map(({ id }) => talk.nameOf(id)))) return IS_SO
+      if (isItsState(said, one)) return IS_SO
       // "Folded it is, and did you want the gold edge too?", and nothing had gone: the reader took it for a question (2026-12-31).
       if (asked?.options.some((option) => ` ${plain(one)} `.includes(` ${plain(bareOption(option))} it is `))) return NOT_SO
       // Nor does "Nobody has said anything about the flat one.", to who asked just of that one.
@@ -947,6 +957,16 @@ export function openByModel(talk: Talking): ByModel {
       // "What is it about?" behind "Got a minute?" is of that. "How is Garden doing?" is not.
       const isTheirs = d !== undefined && !isChat && ((opens !== undefined && !content(heard).length) || !(isQuestion(heard) || isForChief(heard)) || asksToHear(heard) || bringsUp(heard, d) || shares(heard, talk.nameOf(d.agent)) || mentioned(talk.reader.agents(), heard).some(({ agent, score }) => agent.id === d.agent && score >= NAMED))
       const without = (of: Decision): string => sentences(reply.text).filter((one) => !one.endsWith('?') && !nearTo([of], one, 2).length).join(' ')
+      // They asked what an agent wants of them, and were told, choices and all: that is their answer, also where it knows of one that is not on the list yet. It had been cut to what code knew.
+      // Not where it asks something itself: a yes to "Shall I tell it to hold them?" had sent "Send them tonight".
+      const answered = `${turn.words} ${reply.text}`.trim(), isWhole = d !== undefined && isAllTold(d, answered, talk.nameOf(d.agent))
+      if (d && isTheirs && isQuestion(heard) && !answered.includes('?') && EITHER.test(answered) && (isWhole || talk.late.expired(d)) && await talk.still(d.id, STILL_MS)) {
+        // "The second one" is of it only where nothing else was told: "and whether to paint the gate" is another matter.
+        const isOne = isWhole && d.yes === undefined && !/[,;]|\.\s|\s(?:and|or|và|hay|hoặc)\s.*\s(?:and|or|và|hay|hoặc)\s/iu.test(answered)
+        code.push('it told them what they can choose from: that is their answer')
+        if (isOne) talk.table = { id: d.id, at: talk.now() }
+        return await talk.finish(turn, reply.text, { heardBySession: true, isModels: true, ...(isOne ? { asks: d.id } : { several: isWhole ? [d.id] : [] }) })
+      }
       if (d && isTheirs && await talk.still(d.id, STILL_MS)) {
         code.push(`its answer came near "${d.topic ?? d.question}", which nobody had put to them: that is put in its own words, by code`)
         const own = few(without(d), FEW, turn.words), told = new Set(content(`${turn.words} ${own}`)), its = content(sentences(d.spoken).filter((one) => !one.endsWith('?')).join(' '))

@@ -2135,7 +2135,9 @@ export function openByCode(talk: Talking): ByCode {
       return did('they say what an agent could do: they are asked whether it is told that', () => talk.finish(turn, tellSaid(talk.nameOf(agent), words, talk.tongue), { offer: { agent, words, ...(asked?.agent === agent && { decision: asked.id }) }, ...(asked && { asks: asked.id }) }))
     }
     const wants = could_ ? undefined : wantsOf(heard, talk.reader.agents())
-    if (wants && !shaky && await isPlainOrder(turn)) {
+    // A rule may have Chief ask them before that one is told anything: the model has the rules.
+    const isRuled = wants !== undefined && talk.notes.rules().some((rule) => mentioned(talk.reader.agents(), rule).some(({ agent, score }) => score >= NAMED && agent.id === wants.agent))
+    if (wants && !shaky && !isRuled && await isPlainOrder(turn)) {
       if (turn.signal.aborted) return true
       const own = await talk.delivery.tell(turn, { agents: [wants.agent], isById: true, message: wants.words, words: heard })
       if (turn.asking) return await asks()

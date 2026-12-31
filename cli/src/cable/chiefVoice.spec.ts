@@ -269,3 +269,113 @@ describe('whether Chief has a voice', () => {
     expect(asked).toEqual([])
   })
 })
+
+// On 2026-12-31 one clip of 59 had its first sound after 3.2 s, the others within 0.8 s.
+describe('a voice that is slow to its first sound', () => {
+  /** Each asking: after how long its first sound is there, or it fails. */
+  let ways: Array<{ after: number; fails?: Error; isEmpty?: true }>
+  let stopped: number[]
+  let said: string[]
+  const slow = () => new VoiceWatch({
+    voice: async (): Promise<VoiceAccess | null> => ({ async *speak(text, signal, its) {
+      const n = said.push(its ? `${its}: ${text}` : text), { after, fails, isEmpty } = ways[n - 1]!
+      signal.addEventListener('abort', () => stopped.push(n))
+      await new Promise<void>((done, fail) => {
+        setTimeout(done, after)
+        signal.addEventListener('abort', () => fail(signal.reason as Error))
+      })
+      if (fails) throw fails
+      if (isEmpty) return
+      yield Buffer.of(n, 0)
+      yield Buffer.of(n, 1)
+    } }),
+    changed: (isOut) => { changes.push(isOut) }, wanted: () => true, log: (line) => logs.push(line),
+  })
+  /** The pieces that came, and after how long the first. */
+  const heard = async (signal = new AbortController().signal, its?: string): Promise<{ pieces: number[][]; ms?: number }> => {
+    const from = Date.now(), pieces: number[][] = []
+    let ms: number | undefined
+    for await (const piece of (await slow().access())!.speak(SHOP, signal, its)) {
+      ms ??= Date.now() - from
+      pieces.push([...piece])
+    }
+    return { pieces, ms }
+  }
+  beforeEach(() => { ways = []; stopped = []; said = [] })
+
+  it('is asked a second time after 1 s, and the sooner one is heard, whole and alone', async () => {
+    ways = [{ after: 3_200 }, { after: 250 }]
+    const all = heard(undefined, 'an agent\'s')
+    await vi.advanceTimersByTimeAsync(4_000)
+    expect(await all).toEqual({ pieces: [[2, 0], [2, 1]], ms: 1_250 })
+    expect(said).toEqual([`an agent's: ${SHOP}`, `an agent's: ${SHOP}`])
+    expect(stopped[0]).toBe(1)
+    expect([changes, logs]).toEqual([[], ['[chief] voice slow to its first sound · asked again · the second was sooner']])
+  })
+
+  it('the first is heard where that comes sooner after all', async () => {
+    ways = [{ after: 1_200 }, { after: 900 }]
+    const all = heard()
+    await vi.advanceTimersByTimeAsync(4_000)
+    expect(await all).toEqual({ pieces: [[1, 0], [1, 1]], ms: 1_200 })
+    expect(stopped[0]).toBe(2)
+    expect(logs).toEqual(['[chief] voice slow to its first sound · asked again · the first was sooner'])
+  })
+
+  it('one that comes in time is asked for once', async () => {
+    ways = [{ after: 900 }]
+    const all = heard()
+    await vi.advanceTimersByTimeAsync(4_000)
+    expect((await all).pieces).toHaveLength(2)
+    expect([said.length, logs]).toEqual([1, []])
+  })
+
+  it.each([
+    ['the second', [{ after: 1_500 }, { after: 100, fails: new VoiceFailed('it is speaking', 'SPEECH_BUSY') }], 1],
+    ['the first', [{ after: 1_500, fails: away }, { after: 800 }], 2],
+  ])('%s fails: the other is waited for, and the voice is not out', async (_name, both, n) => {
+    ways = both
+    const all = heard()
+    await vi.advanceTimersByTimeAsync(4_000)
+    expect((await all).pieces).toEqual([[n, 0], [n, 1]])
+    expect([said.length, changes]).toEqual([2, []])
+  })
+
+  it('one that ends without a sound is not the sooner one', async () => {
+    ways = [{ after: 1_500 }, { after: 100, isEmpty: true }]
+    const all = heard()
+    await vi.advanceTimersByTimeAsync(4_000)
+    expect((await all).pieces).toEqual([[1, 0], [1, 1]])
+  })
+
+  // The service speaks four at once for one person, and refuses the fifth.
+  it('is asked once each where two are asked for at a time: they would take the room of what comes next', async () => {
+    ways = [{ after: 2_500 }, { after: 2_500 }]
+    const voice = (await slow().access())!
+    const all = Promise.all([SHOP, 'Docs is done.'].map(async (text) => {
+      let pieces = 0
+      for await (const _ of voice.speak(text, new AbortController().signal)) pieces++
+      return pieces
+    }))
+    await vi.advanceTimersByTimeAsync(4_000)
+    expect([await all, said.length]).toEqual([[2, 2], 2])
+  })
+
+  it('both fail: it is as one that failed', async () => {
+    ways = [{ after: 1_500, fails: away }, { after: 100, fails: away }, { after: 0, fails: away }, { after: 0, fails: away }]
+    const all = heard().catch((error: unknown) => error)
+    await vi.advanceTimersByTimeAsync(4_000)
+    expect(await all).toBe(away)
+    expect(changes[0]).toBe(true)
+  })
+
+  it('they cut Chief off: both are stopped, and nothing is asked for after that', async () => {
+    ways = [{ after: 3_000 }, { after: 3_000 }]
+    const cut = new AbortController(), all = heard(cut.signal).catch((error: Error) => error.name)
+    await vi.advanceTimersByTimeAsync(1_500)
+    cut.abort()
+    await vi.advanceTimersByTimeAsync(4_000)
+    expect(await all).toBe('AbortError')
+    expect([said.length, new Set(stopped), changes]).toEqual([2, new Set([1, 2]), []])
+  })
+})

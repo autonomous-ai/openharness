@@ -346,7 +346,7 @@ export interface Delivery {
   /** The same of [option] of [d], which is what they seem to choose: whether it can be taken back. */
   aheadOf(turn: Turn, d: Decision, option: number): Promise<void>
   /** An order of theirs, to whom the model of the talk says: it holds the whole talk, and code has no opinion on whom they mean. */
-  tell(turn: Turn | undefined, input: { agents: string[]; /** [agents] are ids, as code kept them: a name may be another's by now. */ isById?: true; message: string; words: string; /** Their own words for whom it is for. */ who?: string; /** Their own words that they want to hear it before it goes. */ readBack?: string; /** The plan they just asked the agent to wait on. */ warning?: string; /** They said yes to how many get it. */ isSure?: true }): Promise<Delivered>
+  tell(turn: Turn | undefined, input: { agents: string[]; /** [agents] are ids, as code kept them: a name may be another's by now. */ isById?: true; message: string; words: string; /** Their own words for whom it is for. */ who?: string; /** Their own words that they want to hear it before it goes. */ readBack?: string; /** Those are of a rule of theirs: they said them another time. */ isRule?: true; /** The plan they just asked the agent to wait on. */ warning?: string; /** They said yes to how many get it. */ isSure?: true }): Promise<Delivered>
   /** The same words once more, to those they did not reach: they said yes to that. */
   again(turn: Turn, all: Again[]): Promise<Delivered>
   /** They take back what [agents] have already, or put it right (Turn.corrects): that is their order, and these are told so in [words]. */
@@ -1374,7 +1374,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       if (to.length > MOST_OF_ALL) return no(`At most ${MOST_OF_ALL} agents at a time. Nothing was sent.`)
       // The order is as the model wrote it, and what they said stands beneath: the agent sees where the two are apart. Code changes no word of it, and another reader says first
       // whether it is what they want now. Where it is not the model hears why, and may say it again.
-      const isToHear = !isOffered && !input.isSure && input.readBack !== undefined && quotedIn(said.turn, input.readBack) !== undefined
+      const isToHear = !isOffered && !input.isSure && input.readBack !== undefined && (input.isRule === true || quotedIn(said.turn, input.readBack) !== undefined)
       const message = isToHear ? withoutWish(input.message.trim(), input.readBack!) : input.message.trim(), lines = said.turn.talk ?? [], ids = to.map((agent) => agent.id), now = aloudOf(earlier, heard)
       if (isAskedOf(said.turn, ids)) { said.turn.onWaits?.({ agents: ids, words: message }); return no(WAITS_FOR_THEM) }
       const had = isQuestion(heard) && !isOrder(heard) && !isOffered ? said.turn.hadQuestion?.(ids, message) ?? [] : []

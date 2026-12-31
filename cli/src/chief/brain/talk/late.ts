@@ -35,7 +35,8 @@ function day(at: string | undefined, now: number, tongue: Tongue): string {
   return date.toLocaleDateString(tongue === 'vi' ? 'vi-VN' : 'en-GB', { weekday: 'long' }).replace(/^Thứ/u, 'thứ')
 }
 
-function words(d: Decision, name: string, outcome: Outcome, now: number, tongue: Tongue): string {
+/** What is known of it since its time passed. Where nothing is, nothing is told: it is open, and is put to them as it was asked (says.ts). */
+function words(d: Decision, name: string, outcome: Outcome, now: number, tongue: Tongue): string | undefined {
   const vi = tongue === 'vi'
   if (outcome.kind === 'chose') return vi ? `${name} đã chọn ${outcome.option}.` : `${name} chose ${outcome.option}.`
   if (outcome.kind === 'waiting') {
@@ -45,9 +46,7 @@ function words(d: Decision, name: string, outcome: Outcome, now: number, tongue:
     if (vi) return `${name} vẫn chờ câu trả lời${since ? ` từ ${since}` : ''}. ${pair ? `Chọn ${a} hay ${b}?` : 'Chọn phương án nào?'}`
     return `${name} has been waiting for your answer${since ? ` since ${since}` : ''}. ${pair ? `Do you want ${a} or ${b}?` : 'What do you choose?'}`
   }
-  const when = day(d.due, now, tongue)
-  if (vi) return `Hạn chót ${when ? `là ${when === 'tối qua' ? '' : 'hôm '}${when}` : 'đã qua'}. Chưa rõ ${name} đã quyết định hay chưa.`
-  return `The deadline ${when ? `was ${when}` : 'has passed'}. I don't know if ${name} has decided.`
+  return undefined
 }
 
 export function openLate(talk: Talking) {
@@ -85,8 +84,8 @@ export function openLate(talk: Talking) {
   }
   const notes = () => [...found].flatMap(([id, outcome]) => {
     const d = talk.decisions.get(id)
-    if (!d || !active(d) || outcome.kind === 'waiting') return []
-    return [{ id: key(d), text: words(d, talk.nameOf(d.agent), outcome, talk.now(), talk.tongue) }]
+    const text = d && active(d) && outcome.kind !== 'waiting' ? words(d, talk.nameOf(d.agent), outcome, talk.now(), talk.tongue) : undefined
+    return text ? [{ id: key(d!), text }] : []
   })
   const breach = (id: string) => talk.decisions.get(id.slice('deadline:'.length))?.warning?.did !== undefined
   const questions = () => talk.decisions.all().filter((d) => active(d) && (d.warning?.did || (!d.how && found.get(d.id)?.kind === 'waiting'))).map((d) => ({ id: key(d), topic: d.topic ?? '', agent: talk.nameOf(d.agent) }))
@@ -101,20 +100,16 @@ export function openLate(talk: Talking) {
     const current = talk.decisions.open().find((one) => one.id === d.id)
     if (!current || !active(current)) return undefined
     found.set(d.id, outcome)
-    if (outcome.kind !== 'waiting') return undefined
-    return { d: current, text: words(current, talk.nameOf(d.agent), outcome, talk.now(), talk.tongue) }
+    const text = outcome.kind === 'waiting' ? words(current, talk.nameOf(d.agent), outcome, talk.now(), talk.tongue) : undefined
+    return text ? { d: current, text } : undefined
   }
   /** Never repeat a promise in the future tense once its time has passed, including after another restart. */
   const expired = (d: Decision): boolean => !!d.due && Date.parse(d.due) <= talk.now() && !d.isAtKeyboard
-  const unknown = (id: string): boolean => {
-    const d = talk.decisions.get(id)
-    return !!d && expired(d) && found.get(id)?.kind !== 'waiting'
-  }
   const say = (d: Decision): string | undefined => {
     if (!expired(d)) return undefined
     return words(d, talk.nameOf(d.agent), found.get(d.id) ?? { kind: 'unknown' }, talk.now(), talk.tongue)
   }
-  return { check, notes, questions, ask, unknown, say, breach }
+  return { check, notes, questions, ask, expired, say, breach }
 }
 
 export type Late = ReturnType<typeof openLate>

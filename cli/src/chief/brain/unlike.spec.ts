@@ -1,5 +1,8 @@
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { expect, it } from 'vitest'
 import type { Decision } from '../types.js'
+import { asking } from './look.js'
 import { areIts, firstSaid, mayBeSame, readUnlike, takenFor, topicAgain, type Words } from './unlike.js'
 
 const now = Date.parse('2026-12-29T16:30:00Z')
@@ -94,4 +97,17 @@ it('says by itself no more than is known', () => {
   expect(firstSaid('Paint it?', 'Van', true)).toBe('You settled this, and Van asks again.')
   expect(firstSaid('Sơn xanh luôn nhé?', 'Van', true)).toBe('Việc này đã quyết rồi, mà Van hỏi lại.')
   expect([topicAgain('Front door colour', door), topicAgain('Back door colour', door), topicAgain(undefined, door)]).toEqual(['Front door colour again', 'Back door colour', undefined])
+})
+
+it('is asked with no thinking before it: with it one in eleven came to nothing, and the question waited seconds to open', async () => {
+  let asked: { thinking?: { type: string }; max_tokens?: number } = {}
+  const server = createServer((request, response) => {
+    let body = ''
+    request.on('data', (part) => { body += part }).on('end', () => { asked = JSON.parse(body) as typeof asked; response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ content: [{ type: 'text', text: '{"new":""}' }] })) })
+  })
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+  try {
+    await asking({ baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, model: 'm', key: async () => 'k' }).unlike('a', new AbortController().signal)
+    expect(asked).toMatchObject({ thinking: { type: 'disabled' }, max_tokens: 500 })
+  } finally { server.closeAllConnections(); server.close() }
 })

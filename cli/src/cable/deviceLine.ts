@@ -31,3 +31,13 @@ export class DeviceLine extends KnownLine<DeviceLineKind> {
     this.name = 'DeviceLine'
   }
 }
+
+/** The day of voice is used up. [until]: when it is new, where the backend says so (`resetAt`), a day ahead at most. */
+export class VoiceLimit extends DeviceLine {
+  readonly until?: number
+  constructor(resetAt?: unknown, now = Date.now()) {
+    super('voice_limit')
+    const at = typeof resetAt === 'string' ? Date.parse(resetAt) : NaN
+    if (at > now && at <= now + 25 * 3_600_000) this.until = at
+  }
+}

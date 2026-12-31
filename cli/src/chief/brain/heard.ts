@@ -457,8 +457,8 @@ export function understood(d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'
     const doing = yes ?? other(skips) ?? fitting(options, offered.first, skips), isDoing = forms(words).some((form) => DOES.test(form))
     if (advice) {
       if ((isDoing || DOING.test(plain(words))) && !says(THAT_WAY) && offered.orNot && doing !== undefined && doing !== advice.option) return { option: doing, sure: false }
-      // "Keep the old one? I'd delete it." "Okay." may be to keeping it, and there is no way back from the other.
-      const its = offered.one ? d.yes ?? yes ?? other(no) : undefined, isHeavy = its !== undefined && its !== advice.option && ((plain(options[advice.option] ?? '').match(FINAL) ?? []).length > 0 || (d.kind !== undefined && FINAL_KINDS.includes(d.kind) && restsIn(options) !== advice.option))
+      // "Keep the old one? I'd delete it." "Okay." may be to keeping it, and there is no way back from the other. Nor may "Delete it? I'd keep it.", "Yes." reach its agent as a no.
+      const its = offered.one ? d.yes ?? yes ?? other(no) : undefined, isHeavy = its !== undefined && its !== advice.option && ([its, advice.option].some((one) => (plain(options[one] ?? '').match(FINAL) ?? []).length > 0) || (d.kind !== undefined && FINAL_KINDS.includes(d.kind)))
       return { option: advice.option, sure: its === advice.option || (!advice.isCut && !isHeavy) }
     }
     if (doing !== undefined && offered.orNot && !isBack && isDoing) return { option: doing, sure: true }
@@ -1056,14 +1056,20 @@ export function theirWords(heard: string, words: string): string | undefined {
   return want.filter((word) => known.has(word)).length / want.length >= 0.6 ? heard.trim() : undefined
 }
 
-/** A quote alone proves nothing about how long they meant it. Read the entire turn before cutting off a lead. */
-export function ruleWords(heard: string, unsure?: string[]): string | undefined {
+const EACH = has('always|every time|each time|every single time|whenever|any time|anytime|from now on|from here on|never|luôn|luôn luôn|lần nào|mỗi lần|mỗi khi|lúc nào|bao giờ|hễ|từ nay|từ giờ|từ bây giờ')
+/** "I'll check with you first each time": only a rule that was kept has Chief do so. */
+export const promisesEach = (said: string): boolean => EACH.test(plain(said)) && has('(?:i ll|i will|we ll)(?: \\S+){0,2} (?:ask|check|confirm|run it|read)|hỏi lại|đọc lại|(?:sẽ|cũng) hỏi').test(plain(said))
+/** Their word for "each time" stands in it: the model had copied "check with me before" as such a word, and one order became a rule. */
+export const saysEach = (heard: string, each: string): boolean => EACH.test(plain(each)) && ` ${plain(heard)} `.includes(` ${plain(each)} `)
+/** A quote alone proves nothing about how long they meant it. Read the entire turn before cutting off a lead. [isToAsk]: the model says that Chief is to ask them first each time, however they put that. */
+export function ruleWords(heard: string, unsure?: string[], isToAsk = false): string | undefined {
   const said = plain(heard)
   if (isQuestion(heard) || takenBack(heard) || doubts(heard) || isShaky(heard, unsure)) return undefined
   if (has('haha|lol|joking|kidding|a joke|just for fun|đùa|giỡn|nói chơi|à không|actually|i mean|maybe|perhaps|or|hoặc|có lẽ|hình như').test(said)) return undefined
   const words = heard.normalize('NFC').trim().replace(/[.!…]+$/u, '')
     .replace(/^(?:(?:chief|please|làm ơn)[,\s]+)+/iu, '')
   if (/[!?;]|\.\s/u.test(words)) return undefined
+  if (isToAsk) return words
   const lead = /^(?:from now on|remember(?: to| that)?|từ (?:nay|giờ|bây giờ)(?: trở đi)?|(?:ghi )?nhớ(?: là| rằng)?)[,:\s]+/iu.exec(words)
   const rule = words.slice(lead?.[0].length ?? 0).trim()
   const body = plain(rule)
