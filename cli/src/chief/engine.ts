@@ -234,12 +234,16 @@ export function openEngine({ folder, log, package: pinned, install }: {
     status: () => state,
     file: () => file,
     using(path: string) {
-      if (path === previous) {
-        users++
-        return () => { users--; retire() }
+      const old = path === previous
+      if (old) users++
+      return {
+        answered() {
+          if (path === file && state === 'ready') { taken = true; retire() }
+        },
+        close() {
+          if (old) { users--; retire() }
+        },
       }
-      if (path === file && state === 'ready') { taken = true; retire() }
-      return () => {}
     },
     async close() {
       stop.abort()

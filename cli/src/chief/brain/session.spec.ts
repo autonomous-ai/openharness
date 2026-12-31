@@ -61,14 +61,18 @@ describe.skipIf(process.platform === 'win32')('a session', () => {
     const next = join(dir, 'updated.mjs')
     writeFileSync(next, readFileSync(CLAUDE), { mode: 0o700 })
     let file = CLAUDE, inTalk = true
-    const using = vi.fn(() => () => {})
+    const answered = vi.fn(), using = vi.fn(() => ({ answered, close: () => {} }))
     open({ midway: () => inTalk, engine: { file: () => file, status: () => 'ready', using } })
     expect((await session.ask('count')).text).toBe('1')
     file = next
     expect((await session.ask('count')).text).toBe('2')
     inTalk = false
     session.between!()
-    expect((await session.ask('count')).text).toBe('1')
+    expect(answered).toHaveBeenCalledTimes(2)
+    expect((await failure(session.ask('fail'))).kind).toBe('model')
+    expect(answered).toHaveBeenCalledTimes(2)
+    expect((await session.ask('count')).text).toBe('2')
+    expect(answered).toHaveBeenCalledTimes(3)
     expect(using.mock.calls).toEqual([[CLAUDE], [next]])
     expect(fresh).toBe(1)
   })

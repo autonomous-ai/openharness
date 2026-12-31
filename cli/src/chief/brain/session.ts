@@ -39,7 +39,7 @@ export interface SessionOptions {
   folder: string
   log: Log
   /** The same private installation for all three minds. */
-  engine?: { file(): string | undefined; status(): EngineStatus; ready?: Promise<void>; using?(file: string): () => void }
+  engine?: { file(): string | undefined; status(): EngineStatus; ready?: Promise<void>; using?(file: string): { answered(): void; close(): void } }
   /** A new session has taken the place of one that was full or died: the next `ask` is the first thing it hears. */
   onFresh?: () => void
   /** Once its conversation is longer than this many tokens, a new one takes its place. */
@@ -124,6 +124,9 @@ export class SessionFailed extends Error {
 }
 
 export interface Session {
+  /** Setup may run alongside listening. The first usable version ends the wait. */
+  setup?(): EngineStatus | undefined
+  ready?: Promise<void>
   /** One turn at a time, in the order asked. Rejects with SessionFailed. */
   ask(text: string, options?: AskOptions): Promise<Reply>
   /** A talk is over: a conversation that grew past what it holds is replaced now. */
@@ -286,7 +289,7 @@ interface Turn {
   calls: Map<string, { name: string; in: string; at: number }>
 }
 
-interface Claude { child: ChildProcess; tokens: number; letters: number; file?: string }
+interface Claude { child: ChildProcess; tokens: number; letters: number; file?: string; answered?: () => void }
 
 export function openSession(options: SessionOptions): Session {
   const { name, log, onFresh, holds = HOLDS } = options
@@ -336,11 +339,15 @@ export function openSession(options: SessionOptions): Session {
       return false
     }
     const file = options.engine?.file()
+    const started: Claude = { child, tokens: 0, letters: options.system.length, file }
     if (file && options.engine?.using) {
       const using = options.engine.using
-      child.once('spawn', () => child.once('close', using(file)))
+      child.once('spawn', () => {
+        const used = using(file)
+        started.answered = used.answered
+        child.once('close', used.close)
+      })
     }
-    const started: Claude = { child, tokens: 0, letters: options.system.length, file }
     claude = started
     let gone = false
     const ended = (why: string): void => {
@@ -512,7 +519,10 @@ export function openSession(options: SessionOptions): Session {
     if (!done.settled) {
       const failed = result.is_error === true || typeof result.result !== 'string'
       failures = failed ? failures + 1 : 0
-      if (!failed) options.took?.(true)
+      if (!failed) {
+        options.took?.(true)
+        if (result.result.trim()) from.answered?.()
+      }
       log(failed ? `${name}: the model failed after ${took} ms (${String(result.terminal_reason ?? result.subtype).slice(0, 40)})${reported}`
         : `${name}: answered in ${took} ms, first word ${done.first ? done.first - done.since : took} ms, ${done.tools.length} tools, ${tokens} tokens held${reported}`)
       done.settle(failed ? 'model' : { text: result.result, tokens, run: runOf(done, { tokens }) })
@@ -572,6 +582,8 @@ export function openSession(options: SessionOptions): Session {
   if (missing) void options.engine?.ready?.then(() => { if (!closed && !claude && options.engine?.file()) start() })
 
   return {
+    setup: () => options.engine?.file() ? undefined : options.engine?.status(),
+    ready: options.engine?.ready,
     between() { if ((full || changed()) && !turn && !closed) replace() },
     ask(text, { timeoutMs = ASK_MS, signal, onText, onWords, onCalls, begins } = {}) {
       return new Promise<Reply>((resolve, reject) => {

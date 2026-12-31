@@ -13,6 +13,7 @@ import { byVoice } from '../byVoice.js'
 import { withoutPair } from '../pronouns.js'
 import { aloud, backSaid_, isBehind, SAID, saysUnseen, sayable, sentences } from '../speech.js'
 import type { Stands } from '../brief.js'
+import type { EngineStatus } from '../../engine.js'
 import { heardFirst, type Answering, type Talking } from './talking.js'
 
 /** What they asked is old after an hour. */
@@ -30,6 +31,8 @@ const FIRST_MS = 3 * 60_000
 /** What Chief says of itself first of all (types of `own`): all of it. Or, where their agents are not read yet, who it is and that it reads, and what it found
  *  once they are. The light had been Chief's for twenty seconds before it said a word: that silence was the first they had of it. */
 export const FIRST = 'first', HELLO = 'hello', REST = 'rest'
+export const SETUP = 'setup'
+type Question = { heard: string; at: number; tongue: Tongue }
 /** Where all is read by then it is one sentence. */
 const SOON_MS = 5_000
 /** More than are read by then. */
@@ -43,6 +46,8 @@ const WRITES_TO = 12
 export interface Own { id: string; text: string; stands: Stands; ids: string[]; /** Nobody has ever said a word to Chief: whatever it begins with, it says who it is. */ isFirst?: true; /** Told once they have it. */ done?: () => void }
 
 export interface Self {
+  /** While the private program is starting, only questions can wait for an answer. */
+  preparing(turn: Answering, state: EngineStatus | undefined, order: boolean): Promise<void>
   /** The model refuses us. [turn]: what they said just now, which it cannot answer. */
   toldOut(turn: Answering): Promise<void>
   /** The model went out, or is back. */
@@ -81,7 +86,10 @@ export interface Self {
 export function openSelf(talk: Talking): Self {
   /** Whether the Pro was told that the model is out. [isSaying]: they hear it first. */
   let isOut = false, isTold = false, isSaying = false, noticed = false
-  let asked: { heard: string; at: number; tongue: Tongue } | undefined, asking: AbortController | undefined, answering: Promise<void> | undefined
+  let asked: Question | undefined, asking: AbortController | undefined, answering: Promise<void> | undefined
+  let toldSetup = false
+  const waiting: Question[] = []
+  const setupSaid = (state: EngineStatus | undefined) => SAID[state === 'network' ? 'setupNetwork' : state === 'disk' ? 'setupDisk' : 'preparing'][talk.tongue]
   let late: { heard: string; said: string; tongue: Tongue } | undefined
   /** Since when somebody is here who has never spoken with Chief. */
   let met: number | undefined
@@ -104,9 +112,9 @@ export function openSelf(talk: Talking): Self {
   const tellPro = (): void => { if (isOut && !isTold && !isSaying && !talk.current) { isTold = true; talk.devices.model(true) } }
   const heardIt = (): void => { if (isSaying) { isSaying = false; tellPro() } }
   /** What they had asked, now that it can be answered. */
-  const answerLate = async (): Promise<void> => {
-    if (!asked || talk.now() - asked.at > OLD_MS) { asked = undefined; return }
-    const { heard, tongue } = asked, stop = asking = new AbortController()
+  const answerLate = async (question = asked): Promise<typeof late> => {
+    if (!question || talk.now() - question.at > OLD_MS) { if (question === asked) asked = undefined; return }
+    const { heard, tongue } = question, stop = asking = new AbortController()
     const turn: Turn = { heard, before: '', signal: stop.signal, sent: [], done: new Map(), step: '' }
     const { text: told } = talk.brief.compose(turn, { past: talk.past, unheard: talk.unheard, tongue, behind: talk.behind() })
     const step = talk.trace({ kind: 'talk', title: `The model answers again, and they had asked: ${heard}`, prompt: 'talk', in: told })
@@ -114,13 +122,45 @@ export function openSelf(talk: Talking): Self {
       const reply = await talk.session.ask(told, { timeoutMs: talk.limits.answer, signal: stop.signal, begins: heardFirst(tongue) })
       const all = sentences(byVoice(talk.feelings.words(aloud(reply.run?.out ?? reply.text).said ?? '')).text), bare = (one: string): string => one.replace(/\[\w+\]\s*/g, ''), open = await talk.claims?.({ said: heard, sentences: all.map(bare) }, stop.signal)
       const said = sayable(((text) => tongue === 'vi' ? withoutPair(text) : text)(all.filter((one) => open?.includes(bare(one)) ?? true).join(' ')), 240), isNews = said !== '' && !saysUnseen(said)
-      asked = undefined
-      if (isNews) late = { heard, said, tongue }
+      if (question === asked) { asked = undefined; if (isNews) late = { heard, said, tongue } }
       talk.trace({ id: step, ...(reply.run && { runs: [reply.run] }), code: [isNews ? 'they are told as Chief says that it is back' : 'it found nothing, so nothing is said of it'] })
+      if (isNews) return { heard, said, tongue }
     } catch { talk.brief.fresh() } finally { if (asking === stop) asking = undefined }
   }
 
+  const answerWaiting = async (): Promise<void> => {
+    while (waiting.length && !talk.closed && !talk.isQuiet() && !talk.isLocked && talk.pro?.pro && !talk.current && !talk.speaking && !talk.onLive()) {
+      const question = waiting[0]!, answer = await answerLate(question)
+      if (talk.closed || talk.current || talk.speaking || talk.isQuiet() || talk.isLocked || !talk.pro?.pro || talk.onLive()) return
+      if (answer) {
+        if (await talk.speak({ text: answer.said, from: [], tells: true }) === undefined) return
+        talk.keep({ t: new Date(talk.now()).toISOString(), heard: '', said: answer.said }, false)
+      }
+      waiting.shift()
+    }
+  }
+  let resuming = false
+  const resume = (): void => {
+    if (resuming || !waiting.length || talk.session.setup?.()) return
+    resuming = true
+    void answerWaiting().finally(() => { resuming = false })
+  }
+  void talk.session.ready?.then(() => { if (!talk.closed) { talk.opening.changed(); resume() } })
+
   return {
+    async preparing(turn, state, order) {
+      const unsent = order ? (talk.tongue === 'vi' ? 'Chưa gửi gì cả.' : 'Nothing was sent.') : ''
+      if (!order && talk.session.ready && !turn.forRoom && isQuestion(turn.heard) && waiting.length < 12) {
+        waiting.push({ heard: turn.heard, at: talk.now(), tongue: talk.tongue })
+      }
+      const text = [unsent, toldSetup ? '' : setupSaid(state)].filter(Boolean).join(' ')
+      toldSetup = true
+      if (!text) {
+        talk.keep(talk.exchange(turn, ''), false)
+        return talk.leave(turn, { as: 'heard', why: 'setup was already announced: listen on' })
+      }
+      await talk.finish(turn, text)
+    },
     async toldOut(turn) {
       const { heard } = turn, isOrder = turn.acting || turn.maybe
       const isAsked = !isOrder && (isQuestion(heard) || isForChief(heard) || asksStatus(heard) || asksPicture(heard))
@@ -139,9 +179,9 @@ export function openSelf(talk: Talking): Self {
       if (is) return tellPro()
       isTold = false
       talk.devices.model(false)
-      answering = answerLate()
+      answering = answerLate().then(() => {})
     },
-    turnOver: tellPro,
+    turnOver() { tellPro(); resume() },
     heardIt,
     seenOut() { noticed = true },
     cameBack(since) {
@@ -153,6 +193,7 @@ export function openSelf(talk: Talking): Self {
     },
     meets() { if (isNobodys() && !talk.decisions.all().some((d) => d.how === 'said')) { met = talk.now(); talk.opening.changed() } },
     notYet() {
+      if (talk.session.setup?.()) return undefined
       const now = talk.now(), behind = talk.behind(), isReading = isBehind(behind), from = (at: number): number | undefined => (at > now ? at : undefined)
       if (owesRest()) return isReading && now - toldAt(HELLO) < FIRST_MS ? now + READING_MS : undefined
       if (!isFirst() || toldAt(FIRST) > 0) return undefined
@@ -182,6 +223,8 @@ export function openSelf(talk: Talking): Self {
       talk.opening.changed()
     },
     own() {
+      const setup = talk.session.setup?.()
+      if (setup && !toldSetup) return { id: SETUP, text: setupSaid(setup), stands: { tells: true }, ids: [], isFirst: true }
       const { asks, opens } = owed?.stands ?? {}, isOpen = (id: string): boolean => talk.decisions.open().some((d) => d.id === id)
       // What it asks was answered elsewhere meanwhile.
       if (owed && (talk.now() - owed.at > OLD_MS || (asks !== undefined && !isOpen(asks)) || (opens?.length && !opens.some(isOpen)))) owed = undefined
@@ -210,6 +253,7 @@ export function openSelf(talk: Talking): Self {
       return version && { id: version.id, text: ids.length ? newsAndSaid(isOn, rows, { tongue: talk.tongue }) : `${isOn} ${SAID.isReady[talk.tongue]}`, stands: ids.length ? { opens: ids } : { tells: true }, ids, done: version.done }
     },
     ownTold(id) {
+      if (id === SETUP) toldSetup = true
       if (id === owed?.id) { again ??= { text: owed.text, times: 0 }; owed = undefined }
       else if (id === back) back = late = undefined
       else if (id === version?.id) { version.done(); version = undefined }

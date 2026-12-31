@@ -228,7 +228,7 @@ describe('Chief’s own engine', () => {
     expect(requests).toHaveLength(2)
   })
 
-  it('serves only a pinned previous version during an upgrade and retires it after the last user leaves', async () => {
+  it('keeps a pinned previous version until the new one answers and its last user leaves', async () => {
     const fetchFrom = fetch
     const registry = vi.spyOn(globalThis, 'fetch').mockImplementation((url, init) => {
       if (url !== pkg.url) throw new Error('outside the fixture')
@@ -251,10 +251,12 @@ describe('Chief’s own engine', () => {
       expect(current).toBe(join(folder, 'engine', pkg.version, pkg.binary))
       const done = engine.using(current)
       expect(existsSync(old)).toBe(true)
-      leave()
+      leave.close()
+      expect(existsSync(old)).toBe(true)
+      done.answered()
       await vi.waitFor(() => expect(existsSync(old)).toBe(false))
       expect(readFileSync(current)).toEqual(shipped)
-      done()
+      done.close()
     } finally { sendNew?.(); await engine.close(); registry.mockRestore() }
   })
 
