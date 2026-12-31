@@ -674,7 +674,9 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     }
     // Two readers, or none: each wrong send rested on one.
     const goes = isOver ? 'over' : picked ?? 'own', read = same || isPlain(turn, d, picked) || (isOver && saysDoneBySelf(turn.heard)) ? undefined : await turn.reading?.(d)
-    if (read && !isSame(read, goes) && !(to !== undefined && isGiven(read, d.yes ?? 0))) {
+    // "No, that's not needed." lets go of it, and is the no of the question as well: both leave it.
+    const isLeftSo = isOver === true && leaving(d) !== undefined && read !== undefined && isSame(read, leaving(d)!)
+    if (read && !isSame(read, goes) && !isLeftSo && !(to !== undefined && isGiven(read, d.yes ?? 0))) {
       turn.onUnread?.(d, goes, read, to)
       return no(`Read once more, "${heard}" says something else to ${d.id}: ${readingSaid(read, d.options)}. Nothing was sent: they are asked.`)
     }
@@ -844,9 +846,15 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       const heardAs = { ...d, advice: advisedTo(said.turn, d) }, choice = asked ? (said.turn.put ? undefined : goesAhead(heardAs, words)) ?? understood(heardAs, words, said.turn.put, said.turn.before, said.turn.isBack) : undefined
       const exact = typeof choice === 'object' && choice.sure ? choice.option : optionOf(d.options, words)
       const given = input.option
-      const picked = exact ?? (given === undefined || given === null || given === '' ? null
+      // "Không, không dùng dữ liệu mẫu." is the no of the question, and goes as that where the second reader takes it for that too.
+      const isItsNo = asked && !said.turn.isOffered && exact === undefined && !given && !limitsIt(words) && leaving(d) !== undefined && saysNot(words) && await said.turn.reading?.(d).then((read) => read !== undefined && isSame(read, leaving(d)!)) === true
+      const picked = isItsNo ? leaving(d)! : exact ?? (given === undefined || given === null || given === '' ? null
         : optionOf(d.options, String(given)) ?? (/^\d$/.test(String(given)) && d.options[Number(given) - 1] !== undefined ? Number(given) - 1 : undefined))
       const back = 'In their language, say back the one they most likely mean as one short yes-or-no question.'
+      // The model and the second reader take their words for the same: that is what they mean, and no rule of code about words doubts it. "Sure, sort them."
+      // had been said back as "Sort the map pins by distance?".
+      const isLimited = limitsIt(words), isAgreed = asked && !said.turn.isOffered && picked !== undefined && (picked !== null || readsAsWish(words) || isLimited) && !words.includes('?') && !doubts(words)
+        ? await said.turn.reading?.(d).then((read) => read !== undefined && (isSame(read, picked ?? 'own') || (isLimited && [picked, 'own'].includes(mostly(read)) && isSame(read, 'own')))) ?? false : false
       if (!said.turn.isOffered && isOnlyLimit(d, said.turn.heard)) return askLimit(said.turn, d)
       if (asked && !said.turn.isOffered && namesOther(said.turn.heard, d, [...decisions.open(), ...answeredLately(decisions.all(), Date.now())], reader.agents())) {
         return no(`They name something else than ${d.id} in "${said.turn.heard}". Nothing was sent: ${said.turn.onOther?.(d) === false ? AGAIN : 'they are asked whether it is to that.'}`)
@@ -879,7 +887,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       // A yes to what Chief would do, and something of theirs to that.
       if (asked && !said.turn.put && !said.turn.question && !said.turn.isBack && yesTo(heardAs, words) === 'advice') return give(said.turn, d, null, { first: words, heard: said.turn.heard, words, why: input.reason })
       // Their own words, and they say nothing of what was asked: they were for somebody else, or nobody can follow them.
-      if (asked && picked === null && !said.turn.isOffered && !isYesOrNo(words) && answersIt(said.turn.heard, d) === false && !shares(words, await near(d))) {
+      if (asked && picked === null && !isAgreed && !said.turn.isOffered && !isYesOrNo(words) && answersIt(said.turn.heard, d) === false && !shares(words, await near(d))) {
         // Another thing instead may be what they want: that is asked. What does not even begin as an answer gets nothing.
         if (readsAsWish(words)) said.turn.onOther?.(d)
         else said.turn.isAside = true
@@ -890,7 +898,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
         const other = saysWhen(words) ? undefined : misheard(d.options, words)
         // A clear choice with a limit of theirs is clear, whatever the model doubts: "open it, but not in Europe".
         const reads = saysWhen(words) || yesAndWhen(words) ? 'plain' : readsAsAnswer(words, `${about} ${d.facts.join(' ')}`) ?? (shares(words, await near(d)) ? 'maybe' : undefined)
-        if (other !== undefined || reads === undefined || (reads === 'maybe' && input.clear === false)) {
+        if (other !== undefined ? !(isAgreed && other === picked) : !isAgreed && (reads === undefined || (reads === 'maybe' && input.clear === false))) {
           // What the model took it for, or what it sounds like: never one that only code thinks of.
           const option = picked ?? other
           await said.turn.onUnclear?.(d, option)
@@ -902,12 +910,12 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       if (exact === undefined) {
         // A yes to "this, or that?" could be to either. Which one the model thinks it was is a guess.
         if (isYesOrNo(words)) return no(`"${words}" does not say which, so nothing was sent. ${back}`)
-        if (!chooses(d, picked, words) && !isWhole) return no(`"${words}" does not choose anything, so nothing was sent. Answer what they said. If they did choose, ${back.charAt(0).toLowerCase()}${back.slice(1)}`)
+        if (!isAgreed && !chooses(d, picked, words) && !isWhole) return no(`"${words}" does not choose anything, so nothing was sent. Answer what they said. If they did choose, ${back.charAt(0).toLowerCase()}${back.slice(1)}`)
       }
       // "Don't open it tonight" and "open it tomorrow" are no "Open it tonight", whatever the model took them for: then what they
       // said goes as it is, all of it.
       const theirs_ = asSpoken(clauses(said.turn.heard))
-      const isTurned = picked !== null && exact === undefined && (!agrees(d.options[picked], theirs_) || !saysAll(d.options[picked], theirs_, `${d.spoken} ${d.question} ${name}`, [], d.options.filter((_, index) => index !== picked)))
+      const isTurned = picked !== null && exact === undefined && ((isAgreed && isLimited) || !agrees(d.options[picked], theirs_) || !saysAll(d.options[picked], theirs_, `${d.spoken} ${d.question} ${name}`, [], d.options.filter((_, index) => index !== picked)))
       if (picked !== null && !(isTurned && saysWhat(words)) && against(d.options[picked], words)) return no(`They said "${words}", which is not "${d.options[picked]}". Nothing was sent. If you are not sure what they want, ask.`)
       // An option may say more than they were told ("Yes, and drop the old tables"). Then their own words go, when they say it.
       const option = picked === null || isTurned ? undefined : d.options[picked]
@@ -917,8 +925,10 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       const all = { heard: said.turn.isOffered ? said.turn.earlier ?? said.turn.heard : said.turn.heard, words, why: input.reason }
       // What goes is what was read back: their own words, whatever option they come near to, but where that was the option alone.
       if (isWhole && (option === undefined || said.turn.second!.key !== keyOf(said.turn.second!.agents, option, d.id))) return give(said.turn, d, null, { first: words, ...all })
+      // What cannot be taken back in it is named to them, though they had not heard of it: read back as they said it, "I'd love that", it would hide that.
+      if (picked !== null && isAgreed && !isLimited && agrees(d.options[picked], theirs_) && lastingIn(d, picked, ours()) !== undefined) return give(said.turn, d, picked, { first: d.options[picked]!, ...all })
       if (isTold && option !== undefined) return give(said.turn, d, picked, { first: option, ...all })
-      if ((!saysWhat(words) && !isWhole) || (option !== undefined && await onScreen(d) !== undefined)) return no(`"${option ?? words}" is more than they were told, or tells the agent nothing. Nothing was sent. ${back}`)
+      if ((!saysWhat(words) && !isWhole && !isAgreed) || (option !== undefined && await onScreen(d) !== undefined)) return no(`"${option ?? words}" is more than they were told, or tells the agent nothing. Nothing was sent. ${back}`)
       return give(said.turn, d, isTurned ? null : picked, { first: isTurned ? theirs_ : words, ...all })
     },
     ahead(turn, input) {

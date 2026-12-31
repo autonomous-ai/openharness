@@ -320,3 +320,18 @@ export function jsonIn(written: string): Record<string, unknown> | undefined {
 }
 /** Why a call gave nothing, in a word. */
 export const failureOf = (error: unknown): string => (error instanceof Error && 'kind' in error ? String(error.kind) : errorKind(error))
+
+/** One in ten is slower than this, and it is that one call that is slow: a second, asked beside it, is there first (2026-12-30). */
+const AGAIN_MS = 700
+/** The first answer to come: [ask] once, and once more where that one is slow or fails. Undefined: none in time. */
+export async function twice<T>(ask: (timeoutMs: number, signal: AbortSignal) => Promise<T>, access: LookAccess, signal: AbortSignal, timeoutMs: number): Promise<T | undefined> {
+  const isOver = new AbortController(), until = AbortSignal.any([signal, isOver.signal])
+  const since = Date.now(), first = ask(timeoutMs, until)
+  let later: NodeJS.Timeout | undefined
+  // A model of theirs is paid for by them, call by call: that one is asked once.
+  const again = access.isTheirs || timeoutMs <= AGAIN_MS ? [] : [new Promise<void>((done) => { later = setTimeout(done, AGAIN_MS); first.catch(() => done()) }).then(() => {
+    until.throwIfAborted()
+    return ask(timeoutMs - (Date.now() - since), until)
+  })]
+  try { return await Promise.any([first, ...again]) } catch { return undefined } finally { clearTimeout(later); isOver.abort() }
+}

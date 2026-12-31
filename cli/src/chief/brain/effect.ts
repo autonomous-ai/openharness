@@ -9,7 +9,7 @@ import type { Decision } from '../types.js'
 import { isUndone } from './lasting.js'
 import { prompt } from './prompts.js'
 import { redact } from '../listen/redact.js'
-import { chancesOf, type LookAccess, oddsOf } from './reason.js'
+import { chancesOf, type LookAccess, oddsOf, twice } from './reason.js'
 
 /** What is to go: [chosen] of what an agent asked, or an order. [wrote]: the agent's own message, all of it: they may have heard only its question. [isLeft]: it leaves
  *  something out or as it is. That can be taken back, and is asked only whether something protects less. */
@@ -20,8 +20,6 @@ export type Lasts = (going: Going, signal: AbortSignal) => Promise<boolean | 'bl
 
 /** They wait for it: longer than this is a question to them. Nearly every answer is there in 0.4 s. */
 export const EFFECT_MS = 2_000
-/** One in ten is slower than this, and it is that one call that is slow: a second, asked beside it, is there first (2026-12-30). */
-const AGAIN_MS = 700
 
 /** "Take the second one" was read back every second time. Said of an order alone: told of an answer as well, "Tell them Monday", to a supplier, lost
  *  its yes 8 times of 60 (2026-12-30). */
@@ -63,18 +61,6 @@ export async function guardOf(going: Going, access: LookAccess, signal: AbortSig
   return plain === undefined ? undefined : plain > SURE ? false : blind! > 0.5 ? 'blind' : true
 }
 
-/** The first answer to come: [ask] once, and once more where that one is slow or fails. Undefined: none in time. */
-async function twice<T>(ask: (timeoutMs: number, signal: AbortSignal) => Promise<T>, access: LookAccess, signal: AbortSignal, timeoutMs: number): Promise<T | undefined> {
-  const isOver = new AbortController(), until = AbortSignal.any([signal, isOver.signal])
-  const since = Date.now(), first = ask(timeoutMs, until)
-  let later: NodeJS.Timeout | undefined
-  // A model of theirs is paid for by them, call by call: that one is asked once.
-  const again = access.isTheirs || timeoutMs <= AGAIN_MS ? [] : [new Promise<void>((done) => { later = setTimeout(done, AGAIN_MS); first.catch(() => done()) }).then(() => {
-    until.throwIfAborted()
-    return ask(timeoutMs - (Date.now() - since), until)
-  })]
-  try { return await Promise.any([first, ...again]) } catch { return undefined } finally { clearTimeout(later); isOver.abort() }
-}
 /** Both are asked at once, so that they wait for the slower of the two and no longer. It goes only where both say so. */
 export const lastsBy = (access: LookAccess): Lasts => async (going, signal) => {
   const first = async (): Promise<boolean | undefined> => {

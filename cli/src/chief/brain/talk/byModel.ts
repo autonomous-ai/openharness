@@ -482,6 +482,16 @@ export function openByModel(talk: Talking): ByModel {
       code.push('it said again what they had not understood, and is asked for what is behind it')
       reply = await askMore(`That is what they have just heard, and it told them nothing. Say who asks: ${background.who}, and what it works on for them. Say why it needs them now. Then the question, in words a friend would use. Answer ${inSay(talk.tongue)}`)
     }
+    // "The attic. Who even goes up there." is no answer yet. What the model makes of it is a guess, and a yes to that guess had gone to the agent as their word: they are left to
+    // think, and the question stands.
+    if (asked && !did() && !turn.spoken && !turn.words && !turn.stands.offer && !turn.stands.crowd && !isAsking(heard) && !doubts(heard) && !isYesOrNo(heard) && talk.isAt(turn, asked) !== undefined && shares(questionsIn(reply.text), `${asked.question} ${asked.options.join(' ')}`)) {
+      const read = await turn.reading?.(asked)
+      if (read && read.ways.else + read.ways.later >= 0.5) {
+        code.push('a second reader takes their words for no answer yet, and what the model asks is a guess: it is left out, and they are listened to')
+        turn.spoken = true
+        return await talk.listenOn(true)
+      }
+    }
     // "Why?" is no order, whatever it wanted to send for that: its reason is heard.
     if (!did() && turn.isRefused && !turn.spoken && !((isWhy || (asked && asksMore(heard))) && reply.text && !reply.claimed)) {
       // It was told no, and may say all the same that it was done: only what it asks is said, else code's own words. They asked something, and its answer to that is
