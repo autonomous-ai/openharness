@@ -185,6 +185,14 @@ export class OpenSessions {
     return (await this.current()).owners
   }
 
+  /** Who has each session open, by a look that begins after this call: a recent answer, or a look under way, may have
+   *  read the processes before the one that just started. */
+  async ownersNow(): Promise<ReadonlyMap<string, SessionOwner>> {
+    await this.asking?.catch(() => {})
+    if (!this.asking) this.answer = null
+    return this.owners()
+  }
+
   /** The process that has [sessionId] open, looked at now rather than taken from a recent answer. */
   async owner(sessionId: string): Promise<SessionOwner | null> {
     if (!this.asking) this.answer = null

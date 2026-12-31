@@ -2,6 +2,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import inTerminals from './__fixtures__/museInTerminals.json' with { type: 'json' }
 import { screenFor } from '../../engines/screens.js'
 import type { FoundFrom, TmuxPathOutcome } from '../../lib/tmuxOnPath.js'
 import { RECORDED_KITTY } from '../../testing/recordedKitty.js'
@@ -14,6 +15,7 @@ import {
 } from './kitty.js'
 import { MAX_TEXT } from './orca.js'
 import { parseProcessNames, type ProcessName } from './scannedApp.js'
+import { museBox } from './museBox.js'
 import { cutScreen, SCREEN_BOUNDS, type DialogFound } from './screenRead.js'
 
 /** The person's login shell, as the finder asks it: never this machine's own. It answers [answer] for any name. */
@@ -1341,5 +1343,67 @@ describe("kitty's window by its own process, for a startup dialog outside a pane
     const found: DialogFound = { pid: 4242, tty: 'ttys004', window: 4241, makers: [LISTENER] }
     expect(await adapter.dialogPanes([found])).toEqual(new Map([[found.pid, pane(`pid:4241@unix:${LISTENER_PATH}`)]]))
     expect(runs).toEqual([listed(lsof.listener.args)])
+  })
+})
+
+/** Muse Code 1.5.5 in kitty 0.32.2 (Ubuntu 24.04, 110x36), as `get-text --add-cursor --add-wrap-markers` gave it. */
+describe("Muse's box in a kitty window (museTerminal.ts)", () => {
+  const at = byPid(1526)
+  const base = ['@', '--to', 'unix:/tmp/kitty']
+
+  it('reads the screen with its cursor, and the box off it', async () => {
+    const { adapter, calls } = recorder({}, { 'get-text': { code: 0, stdout: inTerminals.kitty.pasted } })
+    const shown = (await adapter.boxScreen(at))!
+    expect(calls).toEqual([{ file: FAKE_KITTEN, args: [...base, 'get-text', '--match', 'pid:1526', '--add-cursor', '--add-wrap-markers'], timeoutMs: 2_000 }])
+    expect([shown.columns, shown.rows.length, shown.cursor]).toEqual([110, 36, { row: 33, column: 40, shown: true }])
+    expect(museBox(shown)).toEqual({ text: 'ghi chú tiếp, path C:\\new\\table, yes 1' })
+    const card = await recorder({}, { 'get-text': { code: 0, stdout: inTerminals.kitty.permission } }).adapter.boxScreen(at)
+    expect(card?.cursor.shown).toBe(false)
+    expect(museBox(card!)).toEqual({ refused: 'unread' })
+  })
+
+  // Without the marks the command Muse was started with is one row of 148 cells: the rows below it were off, and no words went in.
+  it('reads the rows of the window where a line above the box wraps', async () => {
+    const shown = (await recorder({}, { 'get-text': { code: 0, stdout: inTerminals.kitty.wrapped } }).adapter.boxScreen(at))!
+    expect([shown.columns, shown.rows.length, shown.cursor]).toEqual([110, 36, { row: 19, column: 2, shown: true }])
+    expect(museBox(shown)).toEqual({ text: '' })
+  })
+
+  // Counted by letters, marks that join the letter before them made a narrow window look wide, and its box one with room.
+  it("takes the window's width from its rules alone, whatever an answer holds", async () => {
+    const wide = inTerminals.kitty.wrapped.replace('hello there', `e${'\u0301'.repeat(200)}`)
+    expect((await recorder({}, { 'get-text': { code: 0, stdout: wide } }).adapter.boxScreen(at))!.columns).toBe(110)
+    const none = await recorder({}, { 'get-text': { code: 0, stdout: inTerminals.kitty.wrapped.replaceAll('─', '-') } }).adapter.boxScreen(at)
+    expect(none!.columns).toBe(0)
+    expect(museBox(none!)).toEqual({ refused: 'unread' })
+  })
+
+  it('is not read where kitty fails, says no cursor, or the window is not one of ours', async () => {
+    for (const said of [{ code: 1, stdout: inTerminals.kitty.pasted }, { code: 0, stdout: 'words alone' }]) {
+      expect(await recorder({}, { 'get-text': said }).adapter.boxScreen(at)).toBeNull()
+    }
+    for (const over of [{ kitty: ABSENT }, { socketOwner: () => 1001 }]) {
+      const { adapter, calls } = recorder(over)
+      expect([await adapter.boxScreen(at), await adapter.paste(at, 'x', () => true), await adapter.enter(at, () => true)]).toEqual([null, false, false])
+      expect(calls).toEqual([])
+    }
+    const { adapter, calls } = recorder()
+    const named = pane('3@unix:/tmp/kitty')
+    expect([await adapter.boxScreen(named), await adapter.paste(named, 'x', () => true), await adapter.enter(named, () => true)]).toEqual([null, false, false])
+    expect(calls).toEqual([])
+  })
+
+  it('pastes the words as one paste of our own marks, whatever mode the window is in, and Enter alone', async () => {
+    const { adapter, calls } = recorder({}, { 'send-text': { code: 0 } })
+    expect(await adapter.paste(at, 'y, C:\\new\nline', () => true)).toBe(true)
+    expect(await adapter.enter(at, () => true)).toBe(true)
+    expect(calls.map(({ args }) => args)).toEqual([
+      [...base, 'send-text', '--match', 'pid:1526', '--', '\\x1b[200~y, C:\\\\new line\\x1b[201~'],
+      [...base, 'send-text', '--match', 'pid:1526', '--', '\\r'],
+    ])
+    // What a slow start sends late may answer what opened meanwhile.
+    expect(calls.map(({ timeoutMs }) => timeoutMs)).toEqual([10_000, 100])
+    expect([await adapter.paste(at, 'x', () => false), await adapter.enter(at, () => false)]).toEqual([false, false])
+    expect(calls).toHaveLength(2)
   })
 })

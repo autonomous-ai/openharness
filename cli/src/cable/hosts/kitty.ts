@@ -18,8 +18,8 @@
  * A window by its own process (docs/plans/2026-12-17-startup-dialogs-outside-pane-design.md, #5624): an agent at a startup
  * dialog has had no hook to name its window or socket. Its window is matched by the window's own process, as the tab's
  * is, on the socket the kitty that made its terminal listens on, read from that kitty's own sockets alone
- * (listeningSockets), never its environment or `ls`. That window's screen is read and a tap focuses it; it takes no
- * words.
+ * (listeningSockets), never its environment or `ls`. That window's screen is read and a tap focuses it; of words
+ * it takes those for a Muse Code alone, as one paste (museTerminal.ts).
  */
 import { join } from 'node:path'
 import { binaryOnPath, resolveBinaryOnPath } from '../../lib/binaryOnPath.js'
@@ -27,6 +27,8 @@ import { binaryFinder } from '../../lib/binaryFinder.js'
 import { resolveViaLoginShell, tmuxInstallDirectories, type TmuxPathOutcome } from '../../lib/tmuxOnPath.js'
 import { type HostAdapter, type Pane, type Place, stillThere } from './adapter.js'
 import { FOCUS_READ_MS } from './focusPoll.js'
+import type { Shown } from './museBox.js'
+import { type BoxTerminal, ENTER_MS } from './museTerminal.js'
 import { procSockets } from './herdrOuter.js'
 import { APP_BUNDLES } from './hostDetect.js'
 import { CONTROL, MAX_TEXT, RUN_TIMEOUT_MS, type OrcaDeps } from './orca.js'
@@ -171,6 +173,25 @@ function byProcess(pane: Pane): { match: string; listenOn: string; path: string 
 // prompt. So only a socket at a path that is this account's takes words.
 const ours = (deps: KittyDeps, path: string | undefined): boolean => path === undefined || deps.socketOwner(path) === deps.uid
 
+/** Words as send-text's Python escapes land them: as they are, on one line. */
+const escaped = (words: string): string => words.replace(CONTROL, ' ').replaceAll('\\', '\\\\')
+
+/** What `get-text --add-cursor` ends with: whether the cursor shows, its row and column from 1, its shape. */
+const CURSOR = /\u001b\[\?25([hl])\u001b\[([0-9]{1,5});([0-9]{1,5})H(?:\u001b\[[?0-9 ]*[a-z])*\n?$/
+/** A window's screen from `get-text --add-cursor --add-wrap-markers`' [text]: every row of it, the blank ones too. Without
+ *  the marks a line that wraps is one long row, and each row below it is off from the cursor's: with them each row of the
+ *  window ends in `\r`, the last one too, and a line's last in `\r\n`. kitty names no width without
+ *  `ls`, which holds every window's environment (#4227): it is that of the widest rule, as Muse's are as wide as the
+ *  window. An answer's letters say nothing of it: marks that join the letter before them take no cell. */
+function shownOf(text: string): Shown | null {
+  const cursor = CURSOR.exec(text)
+  if (!cursor) return null
+  const rows = text.slice(0, cursor.index).replace(/\r$/, '').split(/\r\n?|\n/)
+  const rules = rows.map((row) => row.trimEnd()).filter((row) => /^─+$/.test(row))
+  return { columns: Math.max(0, ...rules.map((rule) => rule.length)), rows,
+    cursor: { row: Number(cursor[2]) - 1, column: Number(cursor[3]) - 1, shown: cursor[1] === 'h' } }
+}
+
 /** kitty's remote control where it was found; none when it was not. */
 async function kittenOf(deps: KittyDeps): Promise<string | undefined> {
   const found = await deps.kitty()
@@ -179,12 +200,12 @@ async function kittenOf(deps: KittyDeps): Promise<string | undefined> {
 
 /** One `@` command to the window's kitty where kitty was found; false when none was, [still] said no once it was found, or
  *  it did not exit 0. */
-async function remote(deps: KittyDeps, listenOn: string, args: string[], still: () => boolean = () => true): Promise<boolean> {
+async function remote(deps: KittyDeps, listenOn: string, args: string[], still: () => boolean = () => true, within = RUN_TIMEOUT_MS): Promise<boolean> {
   const file = await kittenOf(deps)
-  return file !== undefined && still() && (await deps.run(file, ['@', '--to', listenOn, ...args], RUN_TIMEOUT_MS)).code === 0
+  return file !== undefined && still() && (await deps.run(file, ['@', '--to', listenOn, ...args], within)).code === 0
 }
 
-export function createKittyAdapter(deps: KittyDeps): HostAdapter & Required<Pick<HostAdapter, 'type' | 'canType' | 'readScreen'>> & {
+export function createKittyAdapter(deps: KittyDeps): HostAdapter & BoxTerminal & Required<Pick<HostAdapter, 'type' | 'canType' | 'readScreen'>> & {
   /** Per socket (`listenOn`), which of [panes] on it is that kitty's focused window (its Pane.id), or null for none of
    *  them; undefined when any call failed or [signal] was aborted, after which no call starts. A refused socket has no
    *  entry and is not asked. */
@@ -321,6 +342,22 @@ export function createKittyAdapter(deps: KittyDeps): HostAdapter & Required<Pick
       if (code !== 1 || !stderr?.startsWith(NO_MATCH)) refuse(at.listenOn, at.path, 'read')
       return null
     },
+    async boxScreen(pane) {
+      const at = byProcess(pane)
+      const file = at && ours(deps, at.path) ? await kittenOf(deps) : undefined
+      if (!at || file === undefined) return null
+      const { code, stdout } = await deps.run(file, ['@', '--to', at.listenOn, 'get-text', '--match', at.match, '--add-cursor', '--add-wrap-markers'], SCREEN_BOUNDS.timeoutMs)
+      return code === 0 ? shownOf(stdout) : null
+    },
+    async paste(pane, words, still) {
+      const at = byProcess(pane)
+      return !!at && ours(deps, at.path) && await remote(deps, at.listenOn,
+        ['send-text', '--match', at.match, '--', `\\x1b[200~${escaped(words)}\\x1b[201~`], still)
+    },
+    async enter(pane, still) {
+      const at = byProcess(pane)
+      return !!at && ours(deps, at.path) && await remote(deps, at.listenOn, ['send-text', '--match', at.match, '--', '\\r'], still, ENTER_MS)
+    },
     async dialogPanes(found) {
       // The windows of one kitty share its socket. A maker's paths come from its sockets, not a hook: each is held to the
       // form a hook's socket is, then to this account.
@@ -357,7 +394,7 @@ export function createKittyAdapter(deps: KittyDeps): HostAdapter & Required<Pick
         // typed. `--` keeps words that start with a dash from being read as flags; Enter, sent on its own, submits them.
         // Enter is send-text's `\r` escape, not send-key, which goes to the active window whatever --match names
         // (RECORDED_KITTY.sendKeyOtherActive).
-        const words = text.replace(CONTROL, ' ').replaceAll('\\', '\\\\')
+        const words = escaped(text)
         const send = (typed: string) =>
           remote(deps, at.listenOn, ['send-text', '--match', `id:${at.id}`, '--', typed], stillThere(session, atPrompt))
         return await send(words) && await send('\\r')
