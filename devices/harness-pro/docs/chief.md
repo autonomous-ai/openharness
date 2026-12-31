@@ -1725,7 +1725,8 @@ has it until a release.
   the server's `partial`, `done` and upload answer, and of `perhaps` and `heard`. The fallback transcriber doubts none.
 - **Two languages at once** (`cli/src/cable/voiceEars.ts`): on a dial set to Vietnamese what is said to Chief goes to two streams, one for
   Vietnamese and one for English, as people change from one sentence to the next and a stream keeps the language that it was opened for.
-  The English one's words count only where the Vietnamese one has none in the end, or some that are no Vietnamese, by its marks and syllables: of
+  The English one's words count only where the Vietnamese one has none in the end, or some that are no Vietnamese, by its marks and syllables;
+  at a pause where that one is sure of nothing Chief may think about them ahead, and nothing is done on them before the end. Of
   102 texts made of Vietnamese clips all stay, and of 42 of English ones 40 go to the English stream (2026-12-31). It costs the
   day's voice twice. A note to an agent has one stream, and so has a dial set to any other language.
 - **The fallback transcriber is asked at the pause**, 0.2 s after the Pro told of it, where no stream is sure of enough by then: the

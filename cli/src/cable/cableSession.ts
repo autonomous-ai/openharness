@@ -1446,13 +1446,15 @@ export class CableSession {
   /** One that listens while they speak, where the backend has it. In a talk with Chief on a Vietnamese dial, two (voiceEars.ts). */
   private streamTo(to: string | undefined, lang: string, rate: number, isTalk = to === CHIEF): AheadRecording | undefined {
     const log = (line: string) => this.log(line)
-    const streamIn = (language: string) => {
+    const more = () => this.chief?.listened()
+    const streamIn = (language: string, isOther = false) => {
       const dial = this.host.voiceStreamDial?.(language, rate)
       return dial && new VoiceStream({ ...this.recordingTo(to, language, rate, isTalk), dial, timer: realTimer, againByMs: VOICE_RETRY_BY_MS,
-        ...(isTalk && { more: () => this.chief?.listened() }), log })
+        // Nothing is sent once more for the second of two: the first does that.
+        ...(isOther && { transcribe: async () => ({ transcript: '', fallback: false }) }), ...(isTalk && { more }), log })
     }
-    const own = streamIn(lang), other = own && to === CHIEF && lang === 'vi' ? streamIn('en') : undefined
-    return own && other ? new VoiceEars({ own, other, terms: this.host.voiceTerms?.(to) ?? [], timer: realTimer, log }) : own
+    const own = streamIn(lang), other = own && to === CHIEF && lang === 'vi' ? streamIn('en', true) : undefined
+    return own && other ? new VoiceEars({ own, other, terms: this.host.voiceTerms?.(to) ?? [], timer: realTimer, more, log }) : own
   }
 
   /** The next recording to Chief has its stream open before its microphone is. */
@@ -3945,7 +3947,8 @@ export class CableSession {
       if (isNewest()) this.voiceAnswer = { frame, at: performance.now() }
       return this.send(frame)
     }
-    const theirs = note?.to === undefined ? chief?.theirs(true) : undefined
+    const isOther = segments?.isOther, theirsOf = note?.to === undefined ? chief?.theirs(true) : undefined
+    const theirs = (words: string) => segments?.isOther === isOther ? theirsOf?.(words) ?? words : words
     /** A note to Chief is over on the Pro with no word of it on the glass, and what it says goes to Chief, in the order it was
      *  said: '' when nothing was made out of it, whatever the reason. [unsure]: the words of it that are doubted. */
     const toChief = async (words: string, unsure?: string[], tooMany = false): Promise<boolean> => {
@@ -3957,7 +3960,7 @@ export class CableSession {
       if (!current()) return sent
       const level = segments?.level(), loud = level && loudnessOf(level.loud)
       if (note?.to !== undefined) chief?.noteSaid(note.talk, words, { ms, loud, spokenMs: level?.spoken ?? 0, isHeard: level?.heard ?? false })
-      else chief?.heard(theirs?.(words) ?? words, ms, note?.known, unsure, note?.isLate, loud, note?.talk, tooMany)
+      else chief?.heard(theirs(words), ms, note?.known, unsure, note?.isLate, loud, note?.talk, tooMany)
       return sent
     }
     const isOver = () => reply({ t: 'voice.transcript', agentId: '', text: '', routeId: '' })

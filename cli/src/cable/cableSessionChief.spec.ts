@@ -908,19 +908,20 @@ describe('a note to Chief of which the stream has no word', () => {
 describe('what is said to Chief on a dial whose language is Vietnamese', () => {
   const sound = Buffer.concat([spoken('a sentence with pauses', { rms: 2_400, room: 270 }), unspoken(450, 270)])
   /** They say it: what each stream makes of it, by its language. */
-  const said = async (made: Record<string, string>, lang = 'vi', to?: string) => {
-    const server = new WebSocketServer({ port: 0, host: '127.0.0.1' }), opened: string[] = [], got = new Map<string, number>()
+  const said = async (made: Record<string, string>, lang = 'vi', to?: string, isLate = false) => {
+    const server = new WebSocketServer({ port: 0, host: '127.0.0.1' }), opened: string[] = [], streams = new Map<string, ServerSocket>(), got = new Map<string, number>()
     onTestFinished(() => new Promise<void>((resolve) => { for (const client of server.clients) client.terminate(); server.close(() => resolve()) }))
     await new Promise((resolve) => server.once('listening', resolve))
     server.on('connection', (socket, request) => {
       const language = new URL(request.url!, 'ws://x').searchParams.get('lang')!, text = made[language] ?? ''
       opened.push(language)
+      if (!streams.has(language)) streams.set(language, socket)
       socket.send(JSON.stringify({ type: 'ready' }))
       socket.on('message', (data: Buffer, isBinary: boolean) => {
         if (isBinary) {
           got.set(language, (got.get(language) ?? 0) + data.length)
           if (got.get(language) === sound.length && text) socket.send(JSON.stringify({ type: 'partial', text, final: true, start: 0, end: sound.length / 32_000 }))
-        } else if (JSON.parse(data.toString()).type === 'finalize') socket.send(JSON.stringify({ type: 'done', text }))
+        } else if (JSON.parse(data.toString()).type === 'finalize' && !(isLate && language === lang)) socket.send(JSON.stringify({ type: 'done', text }))
       })
     })
     const url = (language: string) => `ws://127.0.0.1:${(server.address() as AddressInfo).port}?lang=${language}`
@@ -929,7 +930,7 @@ describe('what is said to Chief on a dial whose language is Vietnamese', () => {
     all.port.say({ t: 'voice.begin', agentId: '@chief', lang, sr: 16_000, uploadId: 'u1', ...(to && { to }) })
     all.port.pcm(sound)
     await vi.waitFor(() => expect(got.get(lang)).toBe(sound.length))
-    return { ...all, opened, over: () => all.port.say({ t: 'voice.end', uploadId: 'u1' }) }
+    return { ...all, opened, streams, over: () => all.port.say({ t: 'voice.end', uploadId: 'u1' }) }
   }
 
   it.each([
@@ -942,6 +943,30 @@ describe('what is said to Chief on a dial whose language is Vietnamese', () => {
     await vi.waitFor(() => expect(notes()).toEqual([words]))
     expect(host.transcribe).not.toHaveBeenCalled()
     expect(logged.join('\n')).not.toMatch(/need|b\u1ea3ng/)
+  })
+
+  it('acts on no English while its own stream may still have the say, and on that alone once it has', async () => {
+    const { lines, logged, notes, over, port, streams } = await said({ en: 'Come on, do go in and get it.' }, 'vi', undefined, true)
+    port.say({ t: 'chief.control', op: 'pause' })
+    // Chief may think about it meanwhile.
+    await vi.waitFor(() => expect(lines.flatMap((line) => 'perhaps' in line ? [line.perhaps.text] : [])).toEqual(['Come on, do go in and get it.']))
+    over()
+    await settle()
+    expect(notes()).toEqual([])
+    streams.get('vi')!.send(JSON.stringify({ type: 'done', text: 'Kh\u00f4ng, \u0111\u1eebng g\u1eedi.' }))
+    await vi.waitFor(() => expect(notes()).toEqual(['Kh\u00f4ng, \u0111\u1eebng g\u1eedi.']))
+    expect(logged.join('\n')).not.toMatch(/get it|g\u1eedi/)
+  })
+
+  it('sends nothing up for the English stream that breaks off behind the end', async () => {
+    const { host, notes, over, streams } = await said({}, 'vi', undefined, true)
+    over()
+    await settle()
+    streams.get('en')!.terminate()
+    await settle()
+    streams.get('vi')!.send(JSON.stringify({ type: 'done', text: 'Xong ch\u01b0a?' }))
+    await vi.waitFor(() => expect(notes()).toEqual(['Xong ch\u01b0a?']))
+    expect(host.transcribe).not.toHaveBeenCalled()
   })
 
   it('has one stream where the dial\'s language is another, and for a note to an agent', async () => {

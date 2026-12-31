@@ -5,7 +5,7 @@ import type { VoiceStream } from './voiceStream.js'
 describe('Vietnamese, as a recognizer writes it', () => {
   it.each([
     'Ừ.', 'Không.', 'Xong.', 'Xong chưa?', 'Khoan.', 'Cho đi.', 'Để mai.', 'Thôi, theo em.', 'Nhờ dóc in lại bảng giá.', 'Web mobile sao rồi?', 'Den mac mini còn 9 GB.', 'Bảng giá có mấy trang?', 'Trang web page xong rồi, publish được.',
-    'Approve luôn, đúng không?',
+    'Approve luôn, đúng không?', 'Ok anh.', 'OK, hai.', 'OK xong.', 'Ok theo em.', 'Test xong.', 'Hai file.', 'Cho anh xem log.', 'Check mail cho anh.', 'Review code cho anh.', 'Restart server cho anh.', 'Sai.', 'Xem trang hai.',
   ])('is: %s', (text) => { expect(isVietnamese(text)).toBe(true) })
 
   // What came of English in a stream for Vietnamese: marks here and there, and words that are none.
@@ -14,7 +14,7 @@ describe('Vietnamese, as a recognizer writes it', () => {
   })
 
   it('has names of agents in it that say nothing of the language', () => {
-    expect([isVietnamese('Harbor xong.'), isVietnamese('Harbor xong.', new Set(['harbor']))]).toEqual([false, true])
+    expect([isVietnamese('Harbor.'), isVietnamese('Harbor.', new Set(['harbor']))]).toEqual([false, true])
   })
 })
 
@@ -29,10 +29,12 @@ function streamOf(ends: string | Error | null, { soFar = '', spoken = 900, waits
   }
 }
 function earsOf(own: ReturnType<typeof streamOf>, other: ReturnType<typeof streamOf>) {
-  const logged: string[] = [], waits: Array<{ fire: () => void; ms: number }> = []
-  const ears = new VoiceEars({ own: own as unknown as VoiceStream, other: other as unknown as VoiceStream, terms: ['Night Harbor', 'Docs'], log: (line) => logged.push(line),
+  const logged: string[] = [], more = vi.fn(), waits: Array<{ fire: () => void; ms: number }> = []
+  const ears = new VoiceEars({ own: own as unknown as VoiceStream, other: other as unknown as VoiceStream, terms: ['Night Harbor', 'Docs'], more, log: (line) => logged.push(line),
     timer: { set: (fire, ms) => { const wait = { fire, ms }; waits.push(wait); return wait }, clear: (wait) => { waits.splice(waits.indexOf(wait as never), 1) } } })
-  return { ears, logged, waits }
+  /** They pause, and its own is not sure of a word by when it would be: what it asks before anybody else is asked. */
+  const missed = () => { ears.paused(); return (own.paused.mock.calls.at(-1) as unknown as [() => boolean])[0]() }
+  return { ears, logged, waits, more, missed }
 }
 
 describe('two streams for what is said to Chief', () => {
@@ -46,11 +48,13 @@ describe('two streams for what is said to Chief', () => {
     ['what the other has not', 'Stop.', '', 'own'],
     ['nothing in either', '', '', 'own'],
   ])('%s', async (_name, first, second, taken) => {
-    const own = streamOf(first, { soFar: first }), other = streamOf(second, { soFar: second }), { ears, logged, waits } = earsOf(own, other), words = taken === 'own' ? first : second
-    // While they speak, and at the end.
+    const own = streamOf(first, { soFar: first }), other = streamOf(second, { soFar: second }), { ears, logged, waits, missed } = earsOf(own, other), words = taken === 'own' ? first : second
+    // While they speak its own alone counts, whatever the other one shows sooner; at a pause what it missed; and then the end.
+    expect([ears.soFar()?.text, ears.isOther]).toEqual([first, false])
+    missed()
     expect([ears.soFar()?.text, ears.unsure(), ears.spokenAfter()]).toEqual([words, [words], words.length])
     await expect(ears.finish(true)).resolves.toBe(words)
-    expect([ears.soFar()?.text, ears.unsure(), waits]).toEqual([words, [words], []])
+    expect([ears.soFar()?.text, ears.isOther, ears.unsure(), waits]).toEqual([words, taken === 'other', [words], []])
     expect([own.finish, other.finish].map(({ mock }) => mock.calls)).toEqual([[[true]], [[true]]])
     expect(other.abort).toHaveBeenCalledTimes(taken === 'own' ? 1 : 0)
     expect(logged).toEqual([`cable: voice ears · own=${first.length} other=${taken === 'own' && first !== 'Yes.' && first !== 'Stop.' ? 0 : second.length} taken=${taken}`])
@@ -58,14 +62,18 @@ describe('two streams for what is said to Chief', () => {
 
   // It is taken back in the end, and until then Chief may think about the English.
   it('takes English for theirs while its own has one word of a whole sentence, and is not sure of it before the end', async () => {
-    const own = streamOf('', { soFar: 'Hào' }), other = streamOf('What is new?', { soFar: 'What is new?' }), { ears } = earsOf(own, other)
-    expect(ears.soFar()).toEqual({ text: 'What is new?', isFinal: false })
+    const own = streamOf('', { soFar: 'Hào' }), other = streamOf('What is new?', { soFar: 'What is new?' }), { ears, more, missed } = earsOf(own, other)
+    expect([missed(), more.mock.calls.length]).toEqual([true, 1])
+    expect(ears.soFar()).toEqual({ text: 'What is new?', isFinal: false, isOther: true })
+    // They go on: its own may well make that out.
+    ears.wentOn()
+    expect(ears.soFar()).toEqual({ text: 'Hào', isFinal: true })
     await expect(ears.finish()).resolves.toBe('What is new?')
-    expect(ears.soFar()).toEqual({ text: 'What is new?', isFinal: true })
     // Half of a Vietnamese sentence stays that: a third transcriber is asked for all of it, as ever.
-    const half = earsOf(streamOf('Hào', { soFar: 'Hào' }), streamOf('How long is it?', { soFar: 'How long is it?' })).ears
-    await expect(half.finish()).resolves.toBe('Hào')
-    expect(half.soFar()).toEqual({ text: 'Hào', isFinal: true })
+    const half = earsOf(streamOf('Hào', { soFar: 'Hào' }), streamOf('How long is it?', { soFar: 'How long is it?' }))
+    half.missed()
+    await expect(half.ears.finish()).resolves.toBe('Hào')
+    expect(half.ears.soFar()).toEqual({ text: 'Hào', isFinal: true })
   })
 
   it('waits for no English where its own has their words', async () => {
@@ -103,10 +111,10 @@ describe('two streams for what is said to Chief', () => {
   })
 
   it('asks a third transcriber through its own, and only for what neither is sure of', async () => {
-    const own = streamOf(''), other = streamOf('', { soFar: 'What is new?' }), { ears } = earsOf(own, other)
-    ears.paused()
+    const own = streamOf(''), other = streamOf('', { soFar: 'What is new?' }), { ears, missed } = earsOf(own, other)
+    expect(missed()).toBe(true)
     ears.wentOn()
-    expect([(own.paused.mock.calls[0] as unknown as [() => boolean])[0](), own.wentOn.mock.calls.length, other.paused.mock.calls.length]).toEqual([true, 1, 0])
+    expect([own.paused.mock.calls.length === 1, own.wentOn.mock.calls.length, other.paused.mock.calls.length]).toEqual([true, 1, 0])
     await expect(ears.again(2_500, true)).resolves.toEqual({ text: 'again', end: 'answered' })
     expect([own.again.mock.calls, other.again.mock.calls]).toEqual([[[2_500, true]], []])
   })
