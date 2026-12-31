@@ -731,6 +731,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   /** Whether a dial is there for this computer's rows, attached here or held a lane for (holdLane): their rings need one, and
    *  the reads that find them run while it is (readOutside). */
   let rowsDial = false
+  /** Whether what finds the agents outside Harness runs for Chief's list too (chiefListens): the scan and herdr's source
+   *  with no dial for their rows, the apps' sources with none attached here. What herdr's and the apps' find then is
+   *  Chief's alone: a dial's list, the names on it and what is sent to a dial elsewhere are what they were. */
+  let chiefReads = false
+  const isScanChiefs = (): boolean => chiefReads && !rowsDial
+  const areAppsChiefs = (): boolean => chiefReads && !dialOn
   // The lane's hello says 1 while one is (#5597): the backend reads the count only as above 0, and `watching` is told for
   // the first dial and the last alone, so it is exact for all it drives.
   const fleet: Fleet | null = part.start('fleet', () => startFleet(core, { machines, desk: () => desk, refresh, dials: () => (dialOn ? 1 : 0) }).fleet, FLEET_FALLBACKS)
@@ -962,15 +968,17 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   /** The devices follow the default hc session, the one whose addresses the hook sends (notify.mjs): its socket is
    *  where the daemon's own environment, with no session or socket named, puts it. */
   const hookIds = hcAt.socketPath === hcSocketPath({ ...process.env, HC_SESSION: undefined, HC_SOCKET: undefined }, hcAt.home)
+  /** Herdr Core's source, for what it says of the agents on a dial's list. */
+  const hcForDial = (): HcSource | null => areAppsChiefs() ? null : hcSource
   const herdrApp = createHerdrAppAdapter({ ...apps, client: hcClient, log, bin: openBin, hookIds,
-    inFront: () => cableHost.latestFront() === 'herdr', shows: (address) => hcSource?.shows(address) === true,
-    tabOf: (address) => hcSource?.tabOf(address), kindOf: (address) => hcSource?.kindOf(address),
-    statusOf: (address) => hcSource?.statusOf(address), reports: (address) => hcSource?.reports(address) === true })
+    inFront: () => cableHost.latestFront() === 'herdr', shows: (address) => hcForDial()?.shows(address) === true,
+    tabOf: (address) => hcForDial()?.tabOf(address), kindOf: (address) => hcForDial()?.kindOf(address),
+    statusOf: (address) => hcForDial()?.statusOf(address), reports: (address) => hcForDial()?.reports(address) === true })
   const hcPane = (address: string): Pane => ({ adapter: herdrApp.id, id: address })
   const cmuxClient = deps.cmux ?? createCmuxClient({ ...cmuxClientDeps(), platform: apps.platform })
-  /** cmux is installed, as the last attach found it: only then are a hooked agent's words offered to it. */
+  /** cmux is installed, as the last attach found it, and a dial is attached: only then are a hooked agent's words offered to it. */
   let cmuxFound = false
-  /** The looks for the ChatGPT app, one each attach and detach: a look that lands after a newer one began starts nothing. */
+  /** The looks for the ChatGPT app, one each start and stop of its source (readApps): a look that lands after a newer one began starts nothing. */
   let codexAppLooks = 0
   const cmuxApp = createCmuxAppAdapter({ ...apps, client: cmuxClient, bin: openBin, found: () => cmuxFound,
     inFront: () => cableHost.latestFront() === 'cmux', kindAt: (surface) => cmuxSource?.kindAt(surface) })
@@ -1380,14 +1388,14 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     const orca = new Set(orcaCodexHomes().map(({ home }) => home))
     return trustedHomes().map((trusted) => (orca.has(trusted.home) ? { ...trusted, orca: true } : trusted))
   }
-  /** The process list the open scan's last look read while a dial is there for this computer's rows, which the dialog look
-   *  takes: kept no longer than that dial, for it holds every process's command line (#5624). */
+  /** The process list the open scan's last look read while a dial is there for this computer's rows or Chief listens, which the
+   *  dialog look and Chief's list take: kept no longer than those, for it holds every process's command line (#5624). */
   let scanList: Promise<readonly RunningProcess[]> | null = null
   /** When each process of that list started, and no command line: the hints kept of an agent are its very process's
    *  (keptPlaces.ts), told with no list of its own. */
   let scanStarts: Promise<Starts> = Promise.resolve(new Map())
   const scan = env.HARNESS_DEVICE_OBSERVED ? openScan(orcaHomes, log, (list) => {
-    if (rowsDial) scanList = list
+    if (rowsDial || chiefReads) scanList = list
     scanStarts = list.then((rows) => new Map(rows.map(({ pid, generation }) => [pid, generation])), () => new Map())
   }, museTold) : null
   // Where each outside agent runs, by its last hook, so a tap and a rest show its tab after a restart (#6332).
@@ -1426,10 +1434,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     claudeHome,
     claudePluginState,
     count: (what) => voiced(countWord(what)),
-  }, ttyOf, skill ? (owners) => part.call('skill', () => skill.scanned(owners.values())) : undefined,
+  }, ttyOf, skill ? (owners) => { if (!isScanChiefs()) part.call('skill', () => skill.scanned(owners.values())) } : undefined,
   // Only where a hook's address is taken: following another hc session, Herdr's adapter gives its terminals no pane, so
   // a session paired there would be listed twice on Herdr's page.
-  hookIds ? (pid): string | undefined => hcSource?.terminalOf(pid) : undefined,
+  hookIds ? (pid): string | undefined => hcForDial()?.terminalOf(pid) : undefined,
   // An agent in a pane of the person's herdr, tmux or Zellij is seen in the app holding the client that shows it, the
   // app a tap brings forward: on that app's page, and on herdr's or tmux's too (select.ts pagesOf, Diego 2026-11-26).
   // Each lookup answers nothing at once for an agent in none of its panes, and places only one on a terminal its host
@@ -1449,7 +1457,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     stopped: (agent) => stoppedMade(agent.id, agent.id, agent.engine as 'claude' | 'codex', 'outside', agentPlaceName(agent)),
     stopClosed: (agentId, why) => { stoppedGone(agentId, why) },
   }, { kept: keptPlaces, starts: () => scanStarts,
-    museTold: (sessionId, pid, at) => { museTold.tell(sessionId, pid, at); return rowsDial } }) : null
+    museTold: (sessionId, pid, at) => { museTold.tell(sessionId, pid, at); return rowsDial || chiefReads } }) : null
   // Orca is asked only for the parts that use its homes, the first time as the devices start: the start pass waits for
   // that read (at most its 5 s), so an Orca home gets the skill with the default one.
   if (skill || observed) void orcaHomes.refresh().then(() => {
@@ -1466,7 +1474,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   /** The agents outside Harness, written down for Chief: there while it listens (chiefListens). */
   let outsideList: OutsideList | undefined
   /** The watch for a Muse Code that opens: pushed, so one nobody has typed into yet is listed at once, not at the next scan.
-   *  Held only while a dial needs rows and Muse has kept anything here. */
+   *  Held only while the open scan runs and Muse has kept anything here. */
   let museWatch: (() => void) | undefined
   const watchMuses = (source: ObservedSource): void => {
     if (museWatch || !existsSync(env.MUSE_HOME)) return
@@ -1476,13 +1484,20 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     museWatch?.()
     museWatch = undefined
   }
+  /** Orca's homes changed while the scan ran for Chief alone, which sets nothing up in them: the next scan for a dial does. */
+  let areHomesNew = false
   /** An open scan, once Orca's homes are read again where the last read is old (at most its 5 s): a session in an account
    *  added since is found by this scan. */
   const scanOpen = async (source: ObservedSource): Promise<void> => {
-    if (await orcaHomes.refresh()) skillPass()
-    // The dial or its lane went, or the devices began to stop, while the homes were read (up to 5 s).
-    if (stopped || !rowsDial) return
-    if (museHooks) part.call('museHooks', () => museHooks.pass())
+    const isNew = await orcaHomes.refresh()
+    if (isScanChiefs()) areHomesNew ||= isNew
+    else if (isNew || areHomesNew) {
+      areHomesNew = false
+      skillPass()
+    }
+    // The dial or its lane went, Chief stopped listening, or the devices began to stop, while the homes were read (up to 5 s).
+    if (stopped || (!rowsDial && !chiefReads)) return
+    if (museHooks && rowsDial) part.call('museHooks', () => museHooks.pass())
     part.call('muse', () => watchMuses(source))
     await source.scanOpen()
     // An agent of Harness's own that this process has not heard of yet would be told of as one outside it.
@@ -1512,8 +1527,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     count: voiced,
   }) : null
   /** Herdr's agents, hook or no hook, listed and followed over Herdr Core's socket
-   *  (docs/plans/2026-11-16-herdr-app-design.md). It runs only while a dial is attached, behind the observed agents'
-   *  switch, on macOS alone, where Herdr's window is tried, and only with Herdr installed (dialAttached). */
+   *  (docs/plans/2026-11-16-herdr-app-design.md). It runs only while a dial is attached or Chief listens, behind the observed
+   *  agents' switch, on macOS alone, where Herdr's window is tried, and only with Herdr installed (readApps). */
   const hcSource = observed && apps.platform === 'darwin' ? new HcSource({
     client: hcClient,
     watch: (changed) => watchSocket(hcAt, changed),
@@ -1538,8 +1553,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  that home and no CMUX_* variable. */
   const cmuxStoresAt = cmuxStoreDir(accountHome())
   /** cmux's agents, hook or no hook, listed from cmux's own stores when one changes
-   *  (docs/plans/2026-11-17-dial-cmux-design.md). It runs only while a dial is attached, behind the observed agents'
-   *  switch, on macOS alone, where cmux runs, and only with cmux installed (dialAttached). */
+   *  (docs/plans/2026-11-17-dial-cmux-design.md). It runs only while a dial is attached or Chief listens, behind the observed
+   *  agents' switch, on macOS alone, where cmux runs, and only with cmux installed (readApps). */
   const cmuxSource = observed && apps.platform === 'darwin' ? new CmuxSource({
     client: cmuxClient,
     // watchSocket holds the folder of the path it is given: a name in ~/.cmuxterm, none of cmux's, makes it hold that
@@ -1570,8 +1585,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  (docs/plans/2026-11-25-dial-cmux-focus-follow-design.md), where cmux's source runs: read only as cmuxRead says. */
   const cmuxFocus = cmuxSource ? createCmuxFocus({ files: deps.cmuxEvents ?? cmuxLogFiles(), path: join(cmuxStoresAt, CMUX_EVENTS), monotonic, log }) : null
   /** opencode's sessions, listed and followed over its local server (docs/plans/2026-11-17-dial-opencode-design.md). It
-   *  runs only while a dial is attached, behind the observed agents' switch, on every platform. It looks for no `opencode`
-   *  on PATH: the desktop app runs the service with no CLI installed. */
+   *  runs only while a dial is attached or Chief listens (readApps), behind the observed agents' switch, on every platform.
+   *  It looks for no `opencode` on PATH: the desktop app runs the service with no CLI installed. */
   const opencodeFolder = dirname(opencodeAt.servicePath)
   const opencodeState = dirname(opencodeFolder)
   // The folder of service.json, else the state folder above it, and none higher: on macOS a watch on ~/.local or the home
@@ -1658,8 +1673,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const codexHomeIsApps = relative(env.CODEX_HOME, codexAppHome) === ''
   /** The ChatGPT app's Codex threads, with or without a process, listed from its metadata when a file of it changes, in
    *  its sidebar's order (docs/plans/2026-11-19-dial-chatgpt-ring-and-follow-design.md). It runs only while a dial is
-   *  attached, behind the observed agents' switch, on macOS, Windows and Linux, and only with the ChatGPT app installed
-   *  (dialAttached). A thread with a process is the observed source's copy, which holds its row while it runs
+   *  attached or Chief listens, behind the observed agents' switch, on macOS, Windows and Linux, and only with the ChatGPT app
+   *  installed (readApps). A thread with a process is the observed source's copy, which holds its row while it runs
    *  (registry.ts). */
   const codexAppSource = appWake ? new CodexAppSource({
     threads: deps.codexAppThreads ?? new CodexAppThreads(codexAppHome),
@@ -1679,10 +1694,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     monotonic,
     log,
   }) : null
-  /** The agents CTerm put to sleep, from its own file (cable/hosts/ctermSleeping.ts, #6331). It runs only while a dial is
-   *  attached, behind the observed agents' switch, on macOS alone, where CTerm runs. */
+  const ctermFolder = join(accountHome(), 'Library', 'Application Support', 'CTerm')
+  /** The agents CTerm put to sleep, from its own file (cable/hosts/ctermSleeping.ts, #6331). It runs as the other apps' sources
+   *  do (readApps), behind the observed agents' switch, on macOS alone, where CTerm runs. */
   const ctermSleeping = observed && apps.platform === 'darwin' ? new CtermSleepingSource({
-    folder: join(accountHome(), 'Library', 'Application Support', 'CTerm'),
+    folder: ctermFolder,
     watch: deps.watchStore ?? watchNearest,
     after: timerIn('cterm'),
     observed: () => observed.list(),
@@ -1695,7 +1711,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   /** Orca's chats, with or without a process, read from `orca agent list` (cable/hosts/orcaChatSource.ts,
    *  docs/plans/2026-11-23-dial-orca-chats-design.md): Orca runs a chat itself, on no terminal, so no layout of Orca's and
    *  no hook before its first names it. Behind the observed agents' switch, as a hooked chat is that source's copy; read
-   *  only on the pushes below while a dial is attached, never on a timer (decided 3). */
+   *  only on the pushes below while a dial is attached or Chief listens, never on a timer (decided 3). */
   const orcaChats: OrcaChatSource | null = observed ? new OrcaChatSource({
     binary: () => orcaBinary(apps),
     run: apps.run,
@@ -2442,8 +2458,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   }) : null
   // What the dial lists with no window, or with one in the apps view: this computer's harness agents, and the ones outside
   // a pane unless switched off. The dialog look lists none, and keeps the process behind each of its rows for a tap.
-  const registry = new HostRegistry([cableHost.harness, observed, herdr, hcSource, cmuxSource, opencode, claudeAppSource, codexAppSource, orcaChats, ctermSleeping, dialogs].filter((source) => source !== null))
+  const sources = [cableHost.harness, observed, herdr, hcSource, cmuxSource, opencode, claudeAppSource, codexAppSource, orcaChats, ctermSleeping, dialogs].filter((source) => source !== null)
+  const registry = new HostRegistry(sources, (source) => source === herdr ? !isScanChiefs()
+    : source === cableHost.harness || source === observed || source === dialogs || !areAppsChiefs())
   cableHost.setRegistry(registry)
+  /** Every agent outside Harness there is, for Chief's list. */
+  const everyone = new HostRegistry(sources)
   // The dial's log lives with the app's, one file a day (dialLog.ts). The old unbounded `dial.log` in the
   // data folder is cut down to a pointer, for anyone with a bookmark.
   const legacyDialLog = join(core.dataDir, 'dial.log')
@@ -3649,7 +3669,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (on !== rowsDial) {
       rowsDial = on
       needs.attached(on)
-      readOutside()
+      // Every dialog row closes, and a look under way rings nothing more (#5624).
+      if (!on && dialogs) part.call('dialogs', () => dialogs.clear())
+      if (on || !chiefReads) readOutside(on)
+      // herdr's agents come on a dial's list, or go, with no change of theirs.
+      if (chiefReads) part.call('dial', outsideTurn)
       // With no dial here the rows come back all the same: what the lane reads is all that is read then.
       if (lane) void outsideRead.then(() => part.call('needs', outsideKnown))
       if (needRows(true).some(({ kind, agentId }) => kind === 'pane' && listedEngine(agentId) === undefined)) onceListed(needsChanged)
@@ -4215,7 +4239,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   }
   // ── Orca's chats ───────────────────────────────────────────────────────────────────────────────────
   //
-  // Read on pushes alone, while a dial is attached (docs/plans/2026-11-23-dial-orca-chats-design.md, decided 3): its
+  // Read on pushes alone, while a dial is attached or Chief listens (docs/plans/2026-11-23-dial-orca-chats-design.md, decided 3): its
   // attach, Orca's settle in front, a new worktree from the plugin and a hook of a chat the source does not list, the
   // moments a chat can appear or matter. Orca tells no change of its own, and a poll would run `orca` all day for a list
   // that changes when the person works in Orca.
@@ -4223,20 +4247,20 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  each asks once, so a chat Orca's list leaves out (a read that failed, an Orca too old to list chats) costs no
    *  `orca agent list` at every hook of every agent. */
   let chatsAsked: ReadonlySet<string> = new Set()
-  /** A read, only while a dial is attached: with none, nothing is read or kept. Orca's worktree list comes with it while
-   *  the worktree the plugin names is not in the map: a detach empties the map, and the same worktree still on screen at
+  /** A read, only while a dial is attached or Chief listens: else nothing is read or kept. Orca's worktree list comes with
+   *  a dial's alone, while the worktree the plugin names is not in the map: a detach empties the map, and the same worktree still on screen at
    *  the next attach is no new worktree to ask for it (a dial plugged back in held that worktree's terminals alone,
    *  2026-11-25). */
   const readChats = (chats: OrcaChatSource): void => {
-    if (!dialOn) return
-    chats.read({ worktrees: orcaWorkspace !== undefined && worktreeOnScreen(chats, orcaWorkspace) === undefined })
+    if (!dialOn && !chiefReads) return
+    chats.read({ worktrees: dialOn && orcaWorkspace !== undefined && worktreeOnScreen(chats, orcaWorkspace) === undefined })
   }
   /** A hook that names a listed chat's session folds its row into the hooked copy now, before the dial's look, so the dial
    *  never gets the chat twice; one that names a chat the source does not list asks for a read. A chat is a hooked agent
    *  with a chat's pane: an agent in an Orca terminal names its Orca session too, and Orca lists it as a terminal. */
   const heardChats = (source: ObservedSource, chats: OrcaChatSource): void => {
     chats.refold()
-    if (!dialOn) return
+    if (!dialOn && !chiefReads) return
     const heard = [...source.orcaSessions()].flatMap(([orcaId, { engine, sessionId }]) =>
       source.paneOf(observedAgentId(engine, sessionId), ORCA_CHAT_ADAPTER) === orcaId ? [orcaId] : [])
     const asked = chatsAsked
@@ -4260,11 +4284,19 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   claudeAppSource?.onChange(() => part.call('dial', outsideTurn))
   // Before the dial's look, so a hooked copy of a listed thread is named as the app names it; setPaneNames tells only a
   // change. No thread is placed at the app's pane: a terminal thread's tap stays its terminal's.
-  codexAppSource?.onChange(() => part.call('codex-app', () => observed!.setPaneNames('codex', codexAppSource.paneNames(), new Map())))
+  const nameThreads = (): void => part.call('codex-app', () => {
+    if (codexAppSource) observed!.setPaneNames('codex', areAppsChiefs() ? new Map() : codexAppSource.paneNames(), new Map())
+  })
+  codexAppSource?.onChange(nameThreads)
   codexAppSource?.onChange(() => part.call('dial', outsideTurn))
   ctermSleeping?.onChange(() => part.call('dial', outsideTurn))
   // Before the dial's look, so a hooked copy of a listed chat is named as Orca names it; setPaneNames tells only a change.
-  orcaChats?.onChange(() => part.call('orca-chat', () => observed!.setPaneNames(ORCA_CHAT_ADAPTER, orcaChats.paneNames(), orcaChats.placed())))
+  const nameChats = (): void => part.call('orca-chat', () => {
+    if (!orcaChats) return
+    const isHidden = areAppsChiefs()
+    observed!.setPaneNames(ORCA_CHAT_ADAPTER, isHidden ? new Map() : orcaChats.paneNames(), isHidden ? new Map() : orcaChats.placed())
+  })
+  orcaChats?.onChange(nameChats)
   // The chats' places in Orca's ring follow Orca's list (rankOrca, below).
   orcaChats?.onChange(() => part.call('orca', () => rankOrca(orcaChats)))
   orcaChats?.onChange(() => part.call('dial', outsideTurn))
@@ -4583,7 +4615,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    */
   let placedInCmux = false
   const placeInCmux = (source: ObservedSource, listing: CmuxSource): void => {
-    const rows = listing.list()
+    const rows = areAppsChiefs() ? [] : listing.list()
     // Each observed change lands here, cmux running or not: with no row and no place to drop, there is nothing to tell.
     if (rows.length === 0 && !placedInCmux) return
     const placed = new Map<string, string>()
@@ -4598,10 +4630,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   }
   // After each change of either: setPaneNames tells only a change, so the two never loop. The source stopping drops its
   // rows, and with them every place.
-  if (observed && cmuxSource) {
-    const place = (): void => part.call('cmux', () => placeInCmux(observed, cmuxSource))
-    observed.onChange(place)
-    cmuxSource.onChange(place)
+  const placeCmux = (): void => part.call('cmux', () => { if (observed && cmuxSource) placeInCmux(observed, cmuxSource) })
+  if (cmuxSource) {
+    observed!.onChange(placeCmux)
+    cmuxSource.onChange(placeCmux)
   }
 
   /**
@@ -5209,14 +5241,27 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       if (!isOn || stopped || !scan || !observed || !machineId) return
       const { openOutsideList } = await import('../cable/hosts/outsideList.js')
       outsideList = openOutsideList({
-        folder: chiefFolder(machineId, core.dataDir)!, log, observed, entries: () => registry.entries(), own: () => core.agents.advertised(), processes: () => scanList, readProcesses: listProcesses, tmux: tmuxAt,
+        folder: chiefFolder(machineId, core.dataDir)!, log, observed, entries: () => everyone.entries(), own: () => core.agents.advertised(), processes: () => scanList, readProcesses: listProcesses, tmux: tmuxAt,
         conversations: { paths: externalPaths(), places: scan.places, dataDir: core.dataDir, log },
       })
-      // Not waited for: with no dial there is none, and what is written until it is in is what was.
-      void partEnd('observed', () => scanOpen(observed))
-    }))
+      // Only now: a list still open would say of every agent whose source stops that it ended.
+    })).then(() => readForChief(outsideList !== undefined && !stopped))
     listens = turn
-    return turn.then(() => {})
+    return turn
+  }
+  /** Chief's list is there, or gone: what a dial has running already goes on as it is. Not waited for: until the first scan is in,
+   *  what is written is what was. */
+  const readForChief = (isOn: boolean): void => {
+    if (isOn) {
+      chiefReads = true
+      readOutside(true)
+      if (!dialOn) void readApps(true)
+    } else if (chiefReads) {
+      if (!rowsDial) readOutside(false)
+      if (!dialOn) void readApps(false)
+      // Last: what a source says as it stops is still not for a dial.
+      chiefReads = false
+    }
   }
   deps.chief?.listens?.(chiefListens)
   /** The open scan, one timer whoever it runs for. */
@@ -5226,15 +5271,14 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   /** What finds this computer's agents outside a pane that no hook tells of: the open scan, at once and every OPEN_SCAN_MS,
    *  the dialog look after each, and herdr's source. Run while a dial is there for their rows, one attached here or one
    *  elsewhere the send-only lane is held for, so it shows the rows it would had they run beside it
-   *  (docs/plans/2026-12-18-remote-needs-rows-design.md, On B 2; the leader's option 2). Nothing else a dial starts runs
-   *  for the lane: the rest is an attached dial's alone (dialAttached). */
-  const readOutside = (): void => {
+   *  (docs/plans/2026-12-18-remote-needs-rows-design.md, On B 2; the leader's option 2), and, but for the dialog look, while Chief
+   *  listens. Nothing else a dial starts runs for the lane: the rest is an attached dial's (dialAttached), the apps' sources
+   *  Chief's too (readApps). */
+  const readOutside = (isOn: boolean): void => {
     clearInterval(scanning)
     if (!observed || !herdr) return
-    if (!rowsDial) {
-      // Every dialog row closes, and a look under way rings nothing more (#5624). The scan's process list goes with it.
+    if (!isOn) {
       scanList = null
-      if (dialogs) part.call('dialogs', () => dialogs.clear())
       part.call('herdr', () => herdr.stop())
       part.call('muse', dropMuseWatch)
       return
@@ -5258,6 +5302,58 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // With what it waits for already: the lane may have asked herdr a moment before the dial came.
     outsideRead = Promise.all([outsideRead, herdrRead, scanned]).then(() => {})
   }
+  /** Ends once each source of an app's asked so far has read once: a dial's greeting waits for it too. */
+  let appsRead: Promise<void> = Promise.resolve()
+  /** The sources that had nothing to watch as they started: their app had left no folder yet. */
+  const bare = new Set<{ stop(): void }>()
+  /** Starts [source], again where it had nothing to watch and has now. */
+  const startOn = (source: { start(): Promise<void> | void; stop(): void }, hasFolder: boolean): Promise<void> | void => {
+    if (!hasFolder) bare.add(source)
+    else if (bare.delete(source)) source.stop()
+    return source.start()
+  }
+  /** The apps' own sources, for a dial attached here, for Chief, or for both: one that runs already goes on, and each app's
+   *  presence is read again. */
+  const readApps = (isOn: boolean): Promise<void> => {
+    if (!observed || !opencode || !claudeAppSource || !codexAppSource || !orcaChats) return Promise.resolve()
+    // Only with Herdr installed, read at each start as herdr's is: with none, no folder is watched for hc's socket.
+    const hcRead = hcSource ? partEnd('herdr-app', () => isOn && herdrApp.binary() ? hcSource.start() : hcSource.stop()) : undefined
+    // Only with cmux installed, read at each start as Herdr's is: with none, no folder is watched for its stores, and a
+    // hooked agent's words are not offered to it, as they are not without a dial.
+    const cmuxListed = cmuxSource ? partEnd('cmux', () => {
+      const isThere = isOn && cmuxClient.binary() !== null
+      cmuxFound = isThere && dialOn
+      if (!cmuxFound) dropCmuxFocus()
+      return isThere ? cmuxSource.start() : cmuxSource.stop()
+    }) : undefined
+    // With what is under way: the dial may come a moment after Chief listens.
+    cmuxListing = isOn ? Promise.all([cmuxListing, cmuxListed]).then(() => {}) : undefined
+    const opencodeRead = partEnd('opencode', () => isOn ? startOn(opencode, opencodeFolders.some((folder) => existsSync(folder))) : opencode.stop())
+    const claudeRead = partEnd('claude-app', () => isOn
+      ? startOn(claudeAppSource, claudeAppRoots.some(({ watch }) => watch.some((folder) => existsSync(folder)))) : claudeAppSource.stop())
+    // Only with the ChatGPT app installed, looked for at each start as cmux is: a computer with Codex CLI alone gets
+    // no ChatGPT page of threads a tap cannot open. A look that lands after the dial and Chief went, or after a newer
+    // look began, starts nothing.
+    const codexRead = partEnd('codex-app', () => {
+      const look = ++codexAppLooks
+      if (!isOn) return codexAppSource.stop()
+      return chatGptInstalled().then((found) => {
+        if (look !== codexAppLooks) return
+        return found ? startOn(codexAppSource, existsSync(codexAppHome)) : codexAppSource.stop()
+      })
+    })
+    // Its one read is done as it starts, so the greeting waits for nothing more.
+    if (ctermSleeping) part.call('cterm', () => isOn ? startOn(ctermSleeping, existsSync(ctermFolder)) : ctermSleeping.stop())
+    // Orca's chats are read at each start, and none is kept with neither (decided 3). A hooked chat Orca's list left out
+    // may ask once again under the next dial.
+    part.call('orca-chat', () => {
+      chatsAsked = new Set()
+      return isOn ? readChats(orcaChats) : orcaChats.stop()
+    })
+    const reads = [hcRead, cmuxListed, opencodeRead, claudeRead, codexRead]
+    appsRead = Promise.all(isOn ? [appsRead, ...reads] : reads).then(() => {})
+    return appsRead
+  }
   /** Its promise ends once the sources it started (herdr's, Herdr Core's, cmux's, opencode's, the Claude app's and the
    *  ChatGPT app's) have read once, and its first open scan has landed with the herdr shells that scan asks: the dial's
    *  greeting waits for it (cableSession.ts), as those sources hold no rows until then, and a row of herdr's, Herdr Core's
@@ -5270,7 +5366,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     fleet?.dialsChanged()
     holdLane()
     // A dial that comes under the lane finds the agents started since its last scan too, and a herdr installed since.
-    if (on && reading) readOutside()
+    if (on && reading) readOutside(true)
     // The core tells a dial that comes what is still asked: none that just came, with the lane held before it too (needs.ts
     // PANE_SETTLE_MS).
     if (on) needs.attached(true)
@@ -5295,39 +5391,27 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     })
     // With no dial, WezTerm's and kitty's focus is read no more: the devices' stop detaches too.
     part.call('pane', on ? checkPaneFocus : dropPaneFocus)
-    if (!observed || !herdr || !opencode || !claudeAppSource || !codexAppSource || !orcaChats) return Promise.resolve()
-    // Only with Herdr installed, read at each attach as herdr's is: with none, no folder is watched for hc's socket.
-    const hcRead = hcSource ? partEnd('herdr-app', () => on && herdrApp.binary() ? hcSource.start() : hcSource.stop()) : undefined
-    // Only with cmux installed, read at each attach as Herdr's is: with none, no folder is watched for its stores, and a
-    // hooked agent's words are not offered to it.
-    const cmuxListed = cmuxSource ? partEnd('cmux', () => {
-      cmuxFound = on && cmuxClient.binary() !== null
-      if (!cmuxFound) dropCmuxFocus()
-      return cmuxFound ? cmuxSource.start() : cmuxSource.stop()
-    }) : undefined
-    cmuxListing = cmuxListed
-    const opencodeRead = partEnd('opencode', () => on ? opencode.start() : opencode.stop())
-    const claudeRead = partEnd('claude-app', () => on ? claudeAppSource.start() : claudeAppSource.stop())
-    // Only with the ChatGPT app installed, looked for at each attach as cmux is: a computer with Codex CLI alone gets
-    // no ChatGPT page of threads a tap cannot open. A look that lands after the dial went, or after a newer attach's
-    // look began, starts nothing.
-    const codexRead = partEnd('codex-app', () => {
-      const look = ++codexAppLooks
-      if (!on) return codexAppSource.stop()
-      return chatGptInstalled().then((found) => {
-        if (look !== codexAppLooks) return
-        return found ? codexAppSource.start() : codexAppSource.stop()
+    if (!observed || !herdr) return Promise.resolve()
+    const reads = on || !chiefReads ? readApps(on) : Promise.resolve()
+    if (!on && chiefReads) {
+      // The apps' sources go on for Chief. What of them was the dial's ends as it does with them.
+      if (cmuxSource) part.call('cmux', () => {
+        cmuxFound = false
+        dropCmuxFocus()
       })
-    })
-    // Its one read is done as it starts, so the greeting waits for nothing more.
-    if (ctermSleeping) part.call('cterm', () => on ? ctermSleeping.start() : ctermSleeping.stop())
-    // Orca's chats are read at each attach, and none is kept with no dial (decided 3). A hooked chat Orca's list left out
-    // may ask once again under the next dial.
-    part.call('orca-chat', () => {
-      chatsAsked = new Set()
-      return on ? readChats(orcaChats) : orcaChats.stop()
-    })
-    const reads = Promise.all([hcRead, cmuxListed, opencodeRead, claudeRead, codexRead]).then(() => {})
+      part.call('app-wake', () => {
+        appWake!.stop('claude')
+        appWake!.stop('codex')
+      })
+    }
+    // Their agents, and the names and places they give others, come on the dial's list or go with no change of theirs.
+    if (chiefReads) {
+      part.call('observed', () => observed.placeHerdr())
+      nameThreads()
+      placeCmux()
+      nameChats()
+      part.call('dial', outsideTurn)
+    }
     if (!on) {
       // The next attach checks Orca's ring afresh, and a read under way lands on nothing.
       orcaRing = { again: false }
