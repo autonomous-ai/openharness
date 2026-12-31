@@ -29,6 +29,8 @@ export interface Overheard {
   agents?: readonly string[]
   /** They touched the device to talk, and nothing was said since. Only code knows of it. */
   isTouched?: true
+  /** Nobody else was heard since this talk began, and none work here. Only code knows of it. */
+  isAlone?: true
   /** Others are about: where no word comes in time there is silence, so it has longer ([WHOM_MANY_MS]). The model is not told. */
   isMany?: true
 }
@@ -42,11 +44,13 @@ export const calledOf = (agents: ReadonlyArray<Pick<ChiefAgent, 'name' | 'person
 const WHOM_MS = 2_500
 /** With others about no word is silence, and on a computer under load 39 of 1,507 had none by then (2026-12-31). */
 const WHOM_MANY_MS = 5_000
-const PAST = 2
+/** With two of them, what they said to an idea of four turns before was the room's (2026-12-31). */
+const PAST = 5
 
 /** Only beside what others said: told always, it made the judge a worse one where nobody else speaks (whomScore.ts, 2026-12-30). */
 const TWO_TALKS = "So two talks go on side by side: theirs, and the one with Chief. Tell by the meaning which of the two the words heard now go on with. What speaks of the same thing as Chief's last words is for Chief, however lively the room is."
 const TOUCHED = 'They touched the device a moment ago to talk with Chief, and these are the first words since.'
+const ALONE = 'Nobody else was heard since this talk with Chief began. So a question to "you" about what one thinks or likes is for Chief. What tells of somebody who is there is still for the room: what "you" did or shall do in the house, or "we" do together, a name that is called, a phone call.'
 /** From these odds on it is for Chief: this model says "room" a little too soon. */
 const EVEN = -1
 /** The log of the odds that it was for Chief, from [EVEN] on: over 0, it more likely was. Undefined: the model told nothing. */
@@ -58,7 +62,7 @@ export async function toWhom(asked: Overheard, access: LookAccess, signal: Abort
   const last = before && `Chief spoke last, ${Math.round(before.ago / 1000)} seconds ago: "${before.text}"\n${questionsIn(before.text) ? 'It asked them that, and waits for an answer.' : 'It asked them nothing.'}`
   const others = asked.room?.length ? `\nOther people in the room said in the last minute:\n${asked.room.map((one) => `Somebody: ${one}`).join('\n')}\n${TWO_TALKS}` : ''
   const called = asked.agents?.length ? `Their agents: ${asked.agents.join(', ')}.\n` : ''
-  const text = [called, lines.length ? `Before:\n${lines.join('\n')}` : '', last, asked.isTouched ? TOUCHED : '', others, `\nHeard now: "${heard}"`].filter(Boolean).join('\n')
+  const text = [called, lines.length ? `Before:\n${lines.join('\n')}` : '', last, asked.isTouched ? TOUCHED : '', asked.isAlone && !others ? ALONE : '', others, `\nHeard now: "${heard}"`].filter(Boolean).join('\n')
   const odds = await twice((timeoutMs, until) => oddsOf({ system: prompt('whom'), text: redact(text), access, of: 'chief', against: 'room', timeoutMs, signal: until }), access, signal, asked.isMany ? WHOM_MANY_MS : WHOM_MS)
   return odds === undefined ? undefined : odds - EVEN
 }

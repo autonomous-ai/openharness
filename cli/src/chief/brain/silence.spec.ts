@@ -10,16 +10,16 @@ import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 const QUESTION = 'The market sign is ready: should it show a fish or a crab?'
-let devices: FakeDevices, decisions: Decisions, talk: Talk, gives: string, odds: number | undefined, isOrder: boolean | undefined, shop: ChiefAgent, steps: string[], hears: number
+let devices: FakeDevices, decisions: Decisions, talk: Talk, gives: string, odds: number | undefined, isOrder: boolean | undefined, shop: ChiefAgent, steps: string[], hears: number, told: boolean[]
 beforeEach(async () => {
   vi.useFakeTimers({ now: new Date(2026, 11, 29, 12, 0) })
-  devices = new FakeDevices(); steps = []; hears = 0; gives = '<say></say>'; odds = 4; isOrder = undefined
+  devices = new FakeDevices(); steps = []; told = []; hears = 0; gives = '<say></say>'; odds = 4; isOrder = undefined
   const book = new Book(folder()), its = new FakeReader(), notes = await openNotes({ book, log: () => {} })
   shop = ['Site', 'Garden', 'Bakery'].map((name) => its.add(name))[2]!
   decisions = await openDecisions({ book, reader: its, model: 'm', log: () => {} })
   talk = openTalk({
     book, reader: its, decisions, notes, delivery: openDelivery({ reader: its, decisions, devices }), devices, session: { ask: async () => ({ text: gives, tokens: 1 }), close: async () => {} }, log: () => {},
-    whom: async () => odds, orders: async () => isOrder, claims: async () => [], trace: (step) => { steps.push(...step.code ?? []); return step.id ?? `t${++hears}` },
+    whom: async (asked) => { told.push(asked.isAlone === true); return odds }, orders: async () => isOrder, claims: async () => [], trace: (step) => { steps.push(...step.code ?? []); return step.id ?? `t${++hears}` },
   })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false })
@@ -172,5 +172,30 @@ describe('they ask for quiet', () => {
     talk.line({ touch: 'talk' }); await pass(100)
     expect(await say('How is Garden doing?')).not.toMatch(/fish|crab|Bakery/)
     expect(devices.sends).toEqual([])
+  })
+})
+
+describe('a talk that goes on', () => {
+  const runs = async (): Promise<void> => { talk.line({ touch: 'talk' }); await pass(100); gives = '<say>[calm] Garden is on the last bed.</say>'; await say('How is Garden doing?'); gives = '<say>[calm] Something warm, a soup maybe.</say>' }
+  // "Chief, any ideas for tonight's dinner?" met silence, as dinner is what people speak of with each other (2026-12-31).
+  it.each(['Chief, any ideas for dinner tonight?', 'What should I cook tonight, Chief?'])('who calls Chief by its name is answered, whatever the judge says: "%s"', async (words) => {
+    await runs(); odds = -5
+    expect(await say(words)).not.toBe('')
+    expect(devices.sends).toEqual([])
+  })
+  it('an order with its name in it that the judge has for the room\'s is asked about first', async () => {
+    await runs(); odds = -5; isOrder = true
+    expect(await say('Chief, tell Garden to water the roses.')).toMatch(/\?$/)
+    expect(devices.sends).toEqual([])
+  })
+  it('the judge is told that nobody else was heard, until somebody is', async () => {
+    await runs(); told.length = 0
+    await say('What would you cook?'); expect(told).toEqual([true])
+    odds = -5; expect(await say('Mum, the soup is on the table.')).toBe('')
+    odds = 4; told.length = 0; await say('And with it?'); expect(told).toEqual([false])
+  })
+  it('nor where others work', async () => {
+    await wasMany(); await runs(); told.length = 0
+    await say('What would you cook?'); expect(told).toEqual([false])
   })
 })

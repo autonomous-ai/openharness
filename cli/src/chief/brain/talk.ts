@@ -542,8 +542,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   /** The first they say after a touch that was to talk, and not to stop Chief. */
   const isWoken = (turn: Answering): boolean => turn.isAfterTouch === true && !turn.isAfterStop
   talk.whomOf = (turn) => {
-    const others = room.said().filter((one) => !isSame(turn.heard, one) && !isWordForWord(turn.heard, one))
-    return turn.whom ??= talk.whom({ heard: turn.whole ?? turn.heard, ...saidBefore(), ...(others.length && { room: others }), agents: calledOf(talk.reader.agents()), ...(isWoken(turn) && { isTouched: true as const }), ...(room.isOfMany() && { isMany: true as const }) }, turn.signal)
+    const others = room.said().filter((one) => !isSame(turn.heard, one) && !isWordForWord(turn.heard, one)), isAlone = !others.length && !room.isOfMany() && !room.hasOthers()
+    return turn.whom ??= talk.whom({ heard: turn.whole ?? turn.heard, ...saidBefore(), ...(others.length && { room: others }), agents: calledOf(talk.reader.agents()), ...(isWoken(turn) && { isTouched: true as const }), ...(isAlone && { isAlone }), ...(room.isOfMany() && { isMany: true as const }) }, turn.signal)
   }
   talk.oddsOf = (turn) => turn.odds ??= talk.whomOf(turn)
   const pause = openPause(talk.through, talk.devices, talk.aside, (id) => talk.toldAt(id))
@@ -763,6 +763,14 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       return true
     }
     const { seen, near, lean } = weights, sure = sureOf(odds, weights)
+    // Its name is for nobody else, but where another Chief stands. What that would send is asked first.
+    if (sure < 0 && callsChief(turn.heard, turn.whole) && !room.hasChief()) {
+      turn.code.push('they call Chief by its name: it is for Chief, whatever the model says')
+      turn.forRoom = turn.isDoubt = turn.isCall = turn.mayBeCall = undefined
+      turn.isMine = true
+      doubtsWhose(true)
+      return true
+    }
     // They say again what had got silence, and it is theirs: so it was the first time.
     if (sure >= 0 && wasPassed) room.forget()
     room.heard(odds + voice)

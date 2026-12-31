@@ -1,7 +1,8 @@
 /**
  * The ears on the real model: for whom it takes each of whomCases.ts, and what the talk would make of that, by how loud it was; and how many of the orders of
  * orderCases.ts it holds, with nobody about and with others.
- *   npx tsx src/chief/brain/testing/whomScore.ts [--all]
+ *   npx tsx src/chief/brain/testing/whomScore.ts [--all] [--alone]
+ * With --alone the judge is told that nobody else was heard in the talk, as at home.
  */
 import { parseArgs } from 'node:util'
 import { nearer, toWhom } from '../toWhom.js'
@@ -18,14 +19,14 @@ const AGENTS = ['Shelf', 'Ferry times', 'Menu photos', 'Newsletter', 'Price page
 const ROOM = { en: ['Did you see the game last night?', 'No, I was asleep by nine.', 'We should book the big table for Friday.'], vi: ['Trưa nay ăn gì?', 'Bún chả đi.', 'Chiều họp lúc mấy giờ?'] }
 
 async function main(): Promise<void> {
-  const { values } = parseArgs({ options: { all: { type: 'boolean', default: false } } })
+  const { values } = parseArgs({ options: { all: { type: 'boolean', default: false }, alone: { type: 'boolean', default: false } } })
   const { rehearsalModel } = await import('./rehearse.js')
   const model = await rehearsalModel(), access = { ...model, ...model.minds?.word }, took: number[] = [], read: Array<{ of: (typeof OF)[number]; heard: string; said: string; odds: number | undefined }> = []
   const left = OF.flatMap((of) => [...WHOM_CASES.map((one) => ({ ...one, agents: AGENTS })), ...NAMED_CASES.map((one) => ({ ...one, agents: NAMED_AGENTS }))].flatMap(({ heard: earlier, said, ago, agents, [of]: all }) => all.map((heard) => ({ of, earlier, said, ago, agents, heard }))))
   await Promise.all(Array.from({ length: AT_ONCE }, async () => {
     for (let next = left.shift(); next; next = left.shift()) {
       const { of, earlier, said, ago, agents, heard } = next, since = Date.now()
-      const odds = await toWhom({ heard, past: [{ heard: earlier, said }], before: { text: said, ago: ago * 1_000 }, agents }, access, new AbortController().signal)
+      const odds = await toWhom({ heard, past: [{ heard: earlier, said }], before: { text: said, ago: ago * 1_000 }, agents, ...(values.alone && { isAlone: true as const }) }, access, new AbortController().signal)
       took.push(Date.now() - since)
       read.push({ of, heard, said, odds })
     }
