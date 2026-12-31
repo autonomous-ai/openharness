@@ -148,6 +148,19 @@ describe('at work', () => {
     expect(asked.map(({ what }) => what)).toEqual(['state'])
   })
 
+  it('looks once more where looking back is over just as a round ends, and does not wait for a next decision', async () => {
+    has(many(120))
+    // The round finds that Chief still looks back; that is over, and told, before the round itself is.
+    let isAsked = false
+    trainer = openTrainer({ book: { folder, forgot: undefined }, decisions: { all: () => [], past: () => calls, follow: () => () => {} }, decide, log: (line) => logs.push(line), trace: (() => 's') as Trace, now: () => Date.parse('2027-01-20T03:00:00.000Z'), againMs: 10_000,
+      past: { isOver: () => {
+        if (!isAsked) { isAsked = true; queueMicrotask(() => { isOver = true; trainer!.look() }) }
+        return isOver
+      } } })
+    await until(() => sent().length === 1)
+    expect(sent()[0]!.body!.calls).toHaveLength(120)
+  })
+
   it('learns as soon as there is enough, says what came of it, and asks nobody anything', async () => {
     open(10_000)
     await until(() => asked.length === 1)

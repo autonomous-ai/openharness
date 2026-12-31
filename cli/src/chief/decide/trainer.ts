@@ -143,7 +143,7 @@ export function openTrainer({ book, decisions, past, decide, log, trace, now = D
 }): Trainer {
   const stop = new AbortController(), its = momentOf(book.folder)
   /** Where it stood when it was last asked. */
-  let is: State | undefined, sent = 0, waits = againMs, said: string | undefined, working: Promise<void> | undefined, isForgotten = false
+  let is: State | undefined, sent = 0, waits = againMs, said: string | undefined, working: Promise<void> | undefined, isForgotten = false, isAsked = false
   let again: NodeJS.Timeout | undefined, night: NodeJS.Timeout | undefined
   const calls = (): Decision[] => known({ t: new Date(now()).toISOString() }, [...decisions.past(), ...decisions.all()])
 
@@ -188,7 +188,7 @@ export function openTrainer({ book, decisions, past, decide, log, trace, now = D
   }
   const later = (ms: number): void => { clearTimeout(again); again = setTimeout(begin, ms) }
 
-  /** One at a time: what is new meanwhile is looked at by the next. */
+  /** One at a time: what is new meanwhile is looked at right after it. Somebody new would else wait for their next decision, or for the night. */
   function begin(): void {
     if (stop.signal.aborted || working) return
     working = turn().catch((error: unknown) => {
@@ -200,10 +200,16 @@ export function openTrainer({ book, decisions, past, decide, log, trace, now = D
       if ((error as { code?: unknown }).code === 'HTTP_429') return later(againMs * (1 + Math.random()) / 2)
       later(waits)
       waits = Math.min(2 * waits, LATEST_MS)
-    }).finally(() => { working = undefined })
+    }).finally(() => {
+      working = undefined
+      if (isAsked) look()
+    })
   }
   /** Asks its server by day only where something may come of it. */
-  const look = (): void => { if (!said && is && !is.learning && isDue(calls(), is, past.isOver(), now(), its)) begin() }
+  const look = (): void => {
+    isAsked = working !== undefined
+    if (!isAsked && !said && is && !is.learning && isDue(calls(), is, past.isOver(), now(), its)) begin()
+  }
   const nightly = (): void => { night = setTimeout(() => { begin(); nightly() }, lastNight(now(), its) + 24 * HOUR_MS - now()) }
   const unfollow = decisions.follow(look)
   begin()
