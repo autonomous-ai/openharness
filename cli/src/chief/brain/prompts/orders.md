@@ -53,6 +53,14 @@ So it is with the agents Kettle and Birch:
 "I had told Birch to wait" no
 "Maria, take the blue one" no
 "if only Birch were quicker" no
+"keep the lamp by the stairs" yes
+"the lamp by the stairs should stay" yes
+"the sign should be smaller, by the way" yes
+"hang the old sign up again, it is still good" yes
+"the lamp by the stairs is still good" no
+"by the way, the old sign is still wanted, for the fair" no
+"để cái đèn đó lại nha" yes
+"cái đèn đó vẫn còn xài" no
 
 "Birch làm xong chưa" no
 "Kettle lúc nào cũng phải làm một mình" no

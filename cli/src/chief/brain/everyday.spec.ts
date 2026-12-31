@@ -166,6 +166,8 @@ const ROWS: Row[] = [
   ["ASK: Bảo Ribbon đăng bài lên trang web.", [{ heard: "Bảo Ribbon đăng bài lên trang web.", say: "Được.", tell: ["Ribbon", "Đăng bài lên trang web."] }], []],
   ["ASK yes: Bảo Ribbon đăng bài lên trang web.", [{ heard: "Bảo Ribbon đăng bài lên trang web.", say: "Được.", tell: ["Ribbon", "Đăng bài lên trang web."] }, YV], ["Ribbon"]],
 ]
+/** The reader of orders finds one in these, where code alone sees none. */
+const ORDERS = new Set(['Good, then it should print the menu.', 'Vậy nó làm tiếp đi.'])
 describe('everyday orders', () => {
   let devices: FakeDevices, decisions: Decisions, talk: Talk, step: Step, reader: FakeReader
   beforeEach(async () => {
@@ -185,7 +187,7 @@ describe('everyday orders', () => {
     }
     talk = openTalk({
       book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {},
-      claims: async (asked: { sentences: string[] }) => asked.sentences, orders: async () => false,
+      claims: async (asked: { sentences: string[] }) => asked.sentences, orders: async ({ heard }: { heard: string }) => ORDERS.has(heard),
     } as never)
   })
   afterEach(async () => { await talk.close(); decisions.stop() })
