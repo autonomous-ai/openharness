@@ -39588,7 +39588,7 @@ describe('what finds the agents outside Harness, while Chief listens here (servi
     void all.plug()
     await settle()
     expect(all.setup).toEqual(['attached', 'started', 'scanned'])
-    expect(existsSync(MUSE_SETTINGS)).toBe(true)
+    await eventually(() => expect(existsSync(MUSE_SETTINGS)).toBe(true))
   })
 
   it('as Chief stops each source stops, and no timer, watch or list of processes is left', async () => {
@@ -39660,8 +39660,8 @@ describe('what finds the agents outside Harness, while Chief listens here (servi
     expect(listening.lists).toEqual(without.lists)
     expect(listening.before).toEqual([WATCHES, 0])
     expect(listening.after).toEqual([WATCHES, 0])
-    // Those a hook told of in cmux and in Orca's chat are the observed source's.
-    expect(listening.chiefs).toEqual(SOURCES.filter((id) => !['cmux', 'orca-chat'].includes(id)))
+    // Those of cmux, Herdr Core and Orca's chat are the ones the hooks and the scan told of.
+    expect(listening.chiefs).toEqual(SOURCES.filter((id) => !['cmux', 'herdr-app', 'orca-chat'].includes(id)))
   })
 
   it('a dial\'s greeting waits for a first read that began for Chief', async () => {
@@ -40085,7 +40085,9 @@ describe('what finds the agents outside Harness, while Chief listens here (servi
 
   it('it is seen in the app it runs in, by the scan, by a hook and in Herdr Core, and has the name its app gives it', async () => {
     inItsTurn()
+    const own = readers.apps.getMockImplementation()!
     readers.apps.mockImplementation(async (pids) => new Map(pids.filter((pid) => pid === 4999).map((pid) => [pid, 'ghostty'])))
+    onTestFinished(() => { readers.apps.mockImplementation(own) })
     const all = await computer()
     await all.turned(true)
     await settle()
@@ -40093,17 +40095,81 @@ describe('what finds the agents outside Harness, while Chief listens here (servi
     const alone = apps()
     expect([alone.get(FOUND), alone.get('found-hc')]).toEqual(['terminal ghostty', 'herdr herdr'])
     all.port.observed(hook('session-start'))
+    all.port.observed(HOOKED_THERE[3])
     all.port.observed(told('session-start', { hostHints: { TERM_PROGRAM: 'iTerm.app' } }))
     await settle()
-    const names = () => outsideLists.open.mock.lastCall![0].entries().filter(({ agent }) => agent.sessionId === HOOKED).map(({ agent }) => agent.name)
+    const names = () => outsideLists.open.mock.lastCall![0].entries().filter(({ agent }) => agent.sessionId === HOOKED || agent.sessionId === 'in-chat').map(({ agent }) => agent.name).sort()
     const hooked = apps()
-    expect([hooked.get(FOUND), names()]).toEqual(['iterm2 iterm2', ['Named by the app']])
+    const NAMES = ['Named by the app', 'Tidy up']
+    expect([hooked.get(FOUND), names()]).toEqual(['iterm iterm', NAMES])
     void all.plug()
     await settle()
-    expect([apps(), names()]).toEqual([hooked, ['Named by the app']])
+    expect([apps(), names()]).toEqual([hooked, NAMES])
     all.pull()
     await settle()
-    expect([apps(), names()]).toEqual([hooked, ['Named by the app']])
+    expect([apps(), names()]).toEqual([hooked, NAMES])
+  })
+
+  it.each([['a hook', false], ['the scan', false], ['a hook', true], ['the scan', true]])('one in the person\'s tmux, told of by %s, is seen in the app that shows it, and that is said once (a dial there: %s)', async (how, isPlugged) => {
+    readers.processes.mockResolvedValue(TMUX_IN_ITERM)
+    readers.known.clear()
+    const all = await computer({ orca: { ...orca, platform: 'darwin', onPath: ((name: string) => `/opt/${name}/bin/${name}`) as typeof orca.onPath,
+      run: async (file: string, args: string[], timeoutMs: number) => args[0] === 'list-panes' ? { code: 0, stdout: '%3|/dev/ttys030|4000|work|\n' } : tmuxInItermRun(file, args, timeoutMs) } })
+    if (how === 'the scan') {
+      inItsTurn()
+      readers.owners.set(FOUND, { engine: 'codex', pid: 4242, tty: '/dev/ttys030' })
+    } else all.port.observed(told('session-start', { callerPid: 4242, hostHints: { TMUX_PANE: '%3', TERM_PROGRAM: 'tmux' } }))
+    if (isPlugged) void all.plug()
+    await all.turned(true)
+    await settle()
+    expect(outsideLists.open.mock.lastCall![0].entries().filter(({ agent }) => agent.sessionId === FOUND).map(({ agent }) => [agent.host, agent.app])).toEqual([['tmux', 'iterm']])
+    expect(logs.filter((line) => /tmux client/.test(line))).toEqual(['[device] tmux client · found'])
+  })
+
+  it('nor does one started from another\'s pane of herdr\'s, in a terminal of its own, hide that other', async () => {
+    const all = await computer()
+    all.port.observed(told('session-start', { hostHints: { HERDR_PANE_ID: 'w1:p1' } }))
+    await all.turned(true)
+    await settle()
+    expect(outsideLists.open.mock.lastCall![0].entries().map(({ agent }) => agent.sessionId)).toEqual(expect.arrayContaining([FOUND, 'in-herdr']))
+  })
+
+  it.each([false, true])('a Muse Code that opens is listed at once, by its own record, and is not looked for while Chief is off (a dial there: %s)', async (isPlugged) => {
+    let tell = (): void => {}
+    const records = join(env.MUSE_HOME, 'runtime', 'muse', 'sessions'), OPENED = '01a2c652-b9c3-7f81-9f70-746379d1199b'
+    mkdirSync(records, { recursive: true })
+    const all = await computer({ watchStore: (folders, changed) => { if (folders[0] === records) tell = changed; return () => {} } })
+    const opens = (id: string, pid: number) => {
+      readers.known.set(id, 'terminal')
+      readers.owners.set(id, { engine: 'muse', pid })
+      readers.rows.set(id, { cwd: '/work/muse', transcriptPath: null })
+      readers.working.set(id, false)
+      writeFileSync(join(records, `${id}.json`), '{}')
+    }
+    opens(MUSE, 77)
+    all.port.observed(hook('session-start', { engine: 'muse', sessionId: MUSE, cwd: '/work/muse', callerPid: 77, transcriptPath: undefined, hostHints: {} }))
+    await settle()
+    expect(readers.scans).toBe(0)
+    if (isPlugged) void all.plug()
+    await all.turned(true)
+    await settle()
+    opens(OPENED, 78)
+    tell()
+    await settle()
+    expect(outsideLists.open.mock.lastCall![0].entries().flatMap(({ agent }) => agent.engine === 'muse' ? [agent.sessionId] : [])).toEqual([MUSE, OPENED])
+  })
+
+  it('one whose terminal in Herdr Core is known only later is seen there then', async () => {
+    const terminal = (foregroundPid?: number) => [{ address: 't8', live: true, space: true, tab: 'tbaaab', status: 'idle', kind: 'claude', cwd: '/work/terminal', ...(foregroundPid && { foregroundPid }) }]
+    let tell = (_: ReturnType<typeof terminal>): void => {}
+    const all = await computer({ hc: { ...hc, socketStamp: () => '1:1', subscribe: (to) => { tell = (rows) => to.snapshot(rows as never); queueMicrotask(() => tell(terminal())); return { close: () => {} } } } })
+    await all.turned(true)
+    await settle()
+    const app = () => outsideLists.open.mock.lastCall![0].entries().filter(({ agent }) => agent.sessionId === 'found-hc').map(({ agent }) => agent.app)
+    expect(app()).toEqual(['terminal'])
+    tell(terminal(4243))
+    await settle()
+    expect(app()).toEqual(['herdr'])
   })
 
   it('no line of the log is told twice, with a dial there or none', async () => {

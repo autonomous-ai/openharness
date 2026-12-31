@@ -513,7 +513,7 @@ function openScan(
  *  them. */
 function observedSource(
   dataDir: string, platform: NodeJS.Platform, log: (line: string) => void, orcaHomes: Pick<OrcaHomesCache, 'get'>,
-  { places, providers, open }: Omit<OpenScan, 'open'> & { open: ObservedDeps['openSessions'] },
+  { places, providers, open }: OpenScan,
   actions?: ObservedActions, tty?: ObservedDeps['tty'], scanned?: ObservedDeps['scanned'], herdrTerminal?: ObservedDeps['herdrTerminal'],
   outer?: ObservedDeps['outer'], ptyOwnerOf?: ObservedDeps['ptyOwner'], nesting: Pick<ObservedDeps, 'table' | 'madeBy' | 'nested'> = {},
   stops: Pick<ObservedDeps, 'stopped' | 'stopClosed'> = {}, keeping: Pick<ObservedDeps, 'kept' | 'starts' | 'museTold'> = {},
@@ -1361,12 +1361,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   /** How the open scan places a session it found in a pane of the person's tmux or herdr, before its first hook: Diego's
    *  idle agents in tmux inside iTerm2 sat on Other's page after the devices started again (2026-11-22). None where the
    *  scan learns no app (Windows has no `ps`): there it lists them as before. */
-  const nesting = (): Pick<ObservedDeps, 'table' | 'madeBy' | 'nested'> => {
+  const nesting = (say = log): Pick<ObservedDeps, 'table' | 'madeBy' | 'nested'> => {
     if (!scanLearnsApps(apps.platform)) return {}
     // Each host with a lookup by process, and that lookup: the maker's read names only these, so each found has one.
     const lookups: Record<string, NestedLookup> = {
-      tmux: createTmuxNested({ ...outerDeps, tmux: tmuxAt }),
-      herdr: createHerdrNested({ ...outerDeps, atime: ttyAtime, tty: readTtyName, onPath: apps.onPath, sockets: procSockets }),
+      tmux: createTmuxNested({ ...outerDeps, log: say, tmux: tmuxAt }),
+      herdr: createHerdrNested({ ...outerDeps, log: say, atime: ttyAtime, tty: readTtyName, onPath: apps.onPath, sockets: procSockets }),
     }
     return {
       table: readProcessNames,
@@ -1402,7 +1402,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const keptPlaces = scan ? new KeptPlacesFile({ file: join(core.dataDir, KEPT_PLACES_FILE), after: timerIn('places'), log,
     boot: () => { try { return SYSTEM_BOOT_SOURCES.linuxBootId().trim() } catch { return null } } }) : undefined
   keptPlaces?.load()
-  const observed = scan ? observedSource(core.dataDir, apps.platform, log, orcaHomes, scan, {
+  const actions: ObservedActions = {
     adapters,
     // A session the Claude app's wake still waits for is its mod's too: its copy is listed at its SessionStart, before its
     // mod's first poll, and a voice start then is no "Restart" (observed.ts voiceRefusal); its words wait for the wake's.
@@ -1434,43 +1434,39 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     claudeHome,
     claudePluginState,
     count: (what) => voiced(countWord(what)),
-  }, ttyOf, skill ? (owners) => part.call('skill', () => skill.scanned(owners.values())) : undefined,
-  // Only where a hook's address is taken: following another hc session, Herdr's adapter gives its terminals no pane, so
-  // a session paired there would be listed twice on Herdr's page.
-  hookIds ? (pid): string | undefined => hcForDial()?.terminalOf(pid) : undefined,
+  }
   // An agent in a pane of the person's herdr, tmux or Zellij is seen in the app holding the client that shows it, the
   // app a tap brings forward: on that app's page, and on herdr's or tmux's too (select.ts pagesOf, Diego 2026-11-26).
   // Each lookup answers nothing at once for an agent in none of its panes, and places only one on a terminal its host
   // made, so at most one names an app. herdr's first: with its client in a
   // terminal with no page, a process is kept for the raise when neither other names an app: on Linux the client's own,
   // whose raise finds the window above it; on Windows the terminal's, which owns that window.
-  firstOuter(createHerdrOuter({ ...outerDeps, atime: ttyAtime, tty: readTtyName, onPath: apps.onPath, sockets: procSockets,
+  const outer = firstOuter(createHerdrOuter({ ...outerDeps, atime: ttyAtime, tty: readTtyName, onPath: apps.onPath, sockets: procSockets,
     windows: herdrWindows }),
     firstOuter(createTmuxOuter({ ...outerDeps, tmux: tmuxAt, tty: readTtyName }),
-      createZellijOuter({ ...outerDeps, zellij: zellijAt, tty: readTtyName }))),
+      createZellijOuter({ ...outerDeps, zellij: zellijAt, tty: readTtyName })))
   // Windows has no `ps` and no ttys: the PTY host's process table, which the open scan reads too, gives the maker as the
   // first parent past the shells; its read that failed gives no rows, which readWindowsPtyOwner turns into a rejection.
-  apps.platform === 'win32' ? (pid) => readWindowsPtyOwner(pid, listProcesses)
-    : async (pid) => readPtyOwner(pid, await readProcessNames(), readTtyName), nesting(), {
+  const ptyOwner: ObservedDeps['ptyOwner'] = apps.platform === 'win32' ? (pid) => readWindowsPtyOwner(pid, listProcesses)
+    : async (pid) => readPtyOwner(pid, await readProcessNames(), readTtyName)
+  // Only where a hook's address is taken: following another hc session, Herdr's adapter gives its terminals no pane, so
+  // a session paired there would be listed twice on Herdr's page.
+  const hcTerminal = (source: () => HcSource | null): ObservedDeps['herdrTerminal'] => hookIds ? (pid) => source()?.terminalOf(pid) : undefined
+  const observed = scan ? observedSource(core.dataDir, apps.platform, log, orcaHomes, scan, actions, ttyOf, skill ? (owners) => part.call('skill', () => skill.scanned(owners.values())) : undefined,
+  hcTerminal(hcForDial), outer, ptyOwner, nesting(), {
     // Only Claude Code and Codex are told (observed.ts tick): its row where it ran, until its place goes or it is the
     // oldest past the stops kept (#5545).
     stopped: (agent) => stoppedMade(agent.id, agent.id, agent.engine as 'claude' | 'codex', 'outside', agentPlaceName(agent)),
     stopClosed: (agentId, why) => { stoppedGone(agentId, why) },
   }, { kept: keptPlaces, starts: () => scanStarts,
     museTold: (sessionId, pid, at) => { museTold.tell(sessionId, pid, at); return rowsDial } }) : null
-  /** What the scan finds while it runs for Chief alone: a list of its own, as whatever `observed` lists has its turns, needs and
-   *  notices told, to a dial that comes later too. One that `observed` has, by a hook or a dial's scan, is left to that. */
-  const chiefFound = scan && observed && deps.chief?.listens ? observedSource(core.dataDir, apps.platform, log, orcaHomes, { ...scan, open: {
-    owners: async () => new Map([...await scan.open.owners()].filter(([sessionId, { engine }]) => !observed.has(observedAgentId(engine, sessionId)))),
-    owner: (sessionId) => scan.open.owner(sessionId),
-    busy: (owner) => scan.open.busy(owner),
-  } }, undefined, undefined, undefined, undefined, undefined, undefined, nesting(), undefined, { museTold: isScanChiefs }) : null
-  /** Whose list the scan is for now. */
-  const scanner = (): ObservedSource => isScanChiefs() ? chiefFound! : observed!
-  /** Drops what Chief's own list is no longer to have. */
-  const leaveChiefs = (): void => {
-    for (const { id } of chiefFound!.list()) if (!chiefReads || observed!.has(id)) chiefFound!.leave(id)
-  }
+  /** What Chief's copy says: a scan's lines, while no dial has `observed` scan. Of all else it hears `observed` hears too, and says. */
+  const sayForChief = (line: string): void => { if (isScanChiefs() && !/^\[observed\] (?!scan )/.test(line)) log(line) }
+  /** The same agents for Chief: a list of its own that hears every hook `observed` hears, from the start, and scans while Chief
+   *  listens, so that neither ever hands the other an agent and a dial finds `observed` as it would without Chief. It reads where
+   *  each runs as that one does, and nobody taps it or speaks to it: it tells of no stop, keeps no place, and reads no tab's tty. */
+  const chiefObserved = scan && deps.chief?.listens ? observedSource(core.dataDir, apps.platform, sayForChief, orcaHomes, scan, actions, undefined, undefined,
+    hcTerminal(() => hcSource), outer, ptyOwner, nesting(sayForChief), undefined, { museTold: () => chiefReads }) : null
   // Orca is asked only for the parts that use its homes, the first time as the devices start: the start pass waits for
   // that read (at most its 5 s), so an Orca home gets the skill with the default one.
   if (skill || observed) void orcaHomes.refresh().then(() => {
@@ -1491,11 +1487,16 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   let museWatch: (() => void) | undefined
   const watchMuses = (): void => {
     if (museWatch || !existsSync(env.MUSE_HOME)) return
-    museWatch = watchMuse(env.MUSE_HOME, (sessionId) => { void partEnd('observed', () => scanner().lookFor(sessionId)) }, deps.watchStore ?? watchNearest)
+    museWatch = watchMuse(env.MUSE_HOME, (sessionId) => { void partEnd('observed', () => scanners((source) => source.lookFor(sessionId))) }, deps.watchStore ?? watchNearest)
   }
   const dropMuseWatch = (): void => {
     museWatch?.()
     museWatch = undefined
+  }
+  /** [run] of each list the scan is for now, in one turn: the two share a read of the processes and of who has each session open. */
+  const scanners = (run: (source: ObservedSource) => Promise<void>): Promise<void> | undefined => {
+    if (chiefReads) part.call('outside', () => run(chiefObserved!))
+    return rowsDial ? run(observed!) : undefined
   }
   /** Orca's homes changed while the scan ran for Chief alone, which sets nothing up in them: the next scan for a dial does. */
   let areHomesNew = false
@@ -1512,9 +1513,14 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (stopped || (!rowsDial && !chiefReads)) return
     if (museHooks && rowsDial) part.call('museHooks', () => museHooks.pass())
     part.call('muse', watchMuses)
-    await scanner().scanOpen()
-    // An agent of Harness's own that this process has not heard of yet would be told of as one outside it.
-    if (outsideList) part.call('outside', async () => { await refresh(); outsideList?.scanned() })
+    // Asked in one turn, the two share a look at who has each session open. A dial's greeting waits for its own alone.
+    if (chiefReads) part.call('outside', async () => {
+      await chiefObserved!.scanOpen()
+      // An agent of Harness's own that this process has not heard of yet would be told of as one outside it.
+      await refresh()
+      outsideList?.scanned()
+    })
+    if (rowsDial) await observed!.scanOpen()
     // The dialog look reads the process list this scan read (#5624), for a dial still there. Not waited for: the dial's
     // greeting waits for the attach's scan, and a look's reads take up to LOOK_MS.
     if (dialogs && rowsDial && !stopped) void partEnd('dialogs', () => dialogs.look())
@@ -2476,7 +2482,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     : source === cableHost.harness || source === observed || source === dialogs || !areAppsChiefs())
   cableHost.setRegistry(registry)
   /** Every agent outside Harness there is, for Chief's list. */
-  const everyone = new HostRegistry(chiefFound ? [...sources, chiefFound] : sources)
+  const everyone = new HostRegistry(sources.map((source) => source === observed && chiefObserved ? chiefObserved : source))
   // The dial's log lives with the app's, one file a day (dialLog.ts). The old unbounded `dial.log` in the
   // data folder is cut down to a pointer, for anyone with a bookmark.
   const legacyDialLog = join(core.dataDir, 'dial.log')
@@ -4133,7 +4139,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // A stop with no yes: what holds its turn from here, a reminder's hold or none, is no yes's.
     const said = nudgedAgents.get(caller.agentId)
     if (!yes && said) said.counts = false
-    observed?.stopReported(observedAgentId(engine, sessionId), yes || cards !== undefined)
+    const agentId = observedAgentId(engine, sessionId), goesOn = yes || cards !== undefined
+    observed?.stopReported(agentId, goesOn)
+    part.call('outside', () => chiefObserved?.stopReported(agentId, goesOn))
     return cards ? { nudge: yes, cards } : { nudge: yes }
   }
   /** The outside sources' lists as they are now: a restored notice waiting for one of their agents finds it, and a card
@@ -4297,6 +4305,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   herdr?.onChange(() => part.call('dialogs', () => dialogs?.recheck()))
   // Before the dial's look, which then sees each session the scan found in the terminal it runs in.
   hcSource?.onChange(() => part.call('observed', () => observed!.placeHerdr()))
+  if (chiefObserved) hcSource?.onChange(() => part.call('outside', () => chiefObserved.placeHerdr()))
   hcSource?.onChange(() => part.call('dial', outsideTurn))
   cmuxSource?.onChange(() => part.call('dial', outsideTurn))
   opencode?.onChange(() => part.call('dial', outsideTurn))
@@ -4307,6 +4316,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     observed!.setPaneNames('codex', areAppsChiefs() ? new Map() : codexAppSource!.paneNames(), new Map())
   })
   codexAppSource?.onChange(nameThreads)
+  if (chiefObserved) codexAppSource?.onChange(() => part.call('outside', () => chiefObserved.setPaneNames('codex', codexAppSource.paneNames(), new Map())))
   codexAppSource?.onChange(() => part.call('dial', outsideTurn))
   ctermSleeping?.onChange(() => part.call('dial', outsideTurn))
   // Before the dial's look, so a hooked copy of a listed chat is named as Orca names it; setPaneNames tells only a change.
@@ -4315,14 +4325,14 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     observed!.setPaneNames(ORCA_CHAT_ADAPTER, isHidden ? new Map() : orcaChats!.paneNames(), isHidden ? new Map() : orcaChats!.placed())
   })
   orcaChats?.onChange(nameChats)
+  if (chiefObserved) orcaChats?.onChange(() => part.call('outside', () => chiefObserved.setPaneNames(ORCA_CHAT_ADAPTER, orcaChats.paneNames(), orcaChats.placed())))
   // The chats' places in Orca's ring follow Orca's list (rankOrca, below).
   orcaChats?.onChange(() => part.call('orca', () => rankOrca(orcaChats)))
   orcaChats?.onChange(() => part.call('dial', outsideTurn))
   // After the dial's look, so its ring holds the chat it turns to.
   orcaChats?.onChange(() => part.call('dial', () => chatListed(orcaChats)))
   // A part of its own, and after all that is the dial's.
-  if (chiefFound) for (const source of [observed!, chiefFound]) source.onChange(() => part.call('outside', leaveChiefs))
-  for (const source of [observed, chiefFound, herdr, hcSource, cmuxSource, opencode, claudeAppSource, codexAppSource, ctermSleeping, orcaChats]) {
+  for (const source of [chiefObserved, herdr, hcSource, cmuxSource, opencode, claudeAppSource, codexAppSource, ctermSleeping, orcaChats]) {
     source?.onChange(() => part.call('outside', () => outsideList?.changed()))
   }
   /** One of the observed source's timers, each run guarded as a notice is: one that throws is logged and the next runs. */
@@ -4331,8 +4341,13 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     timer.unref()
     return timer
   }
-  const timers = [observed, chiefFound].flatMap((source) => source
-    ? [every(OBSERVED_TICK_MS, () => source.tick()), every(TURN_CHECK_MS, () => source.checkWorking())] : [])
+  /** [run] of the observed source, and of Chief's copy with it: asked in one turn, the two share a read of the processes. */
+  const bothLook = (run: (source: ObservedSource) => Promise<void>): Promise<void> => {
+    if (chiefObserved) part.call('outside', () => run(chiefObserved))
+    return run(observed!)
+  }
+  const tickBoth = (): Promise<void> => bothLook((source) => source.tick())
+  const timers = observed ? [every(OBSERVED_TICK_MS, tickBoth), every(TURN_CHECK_MS, () => bothLook((source) => source.checkWorking()))] : []
   /** A look at the processes for each session that ended, once it is old enough to go: the 30 s one leaves it listed for
    *  up to 40 s. One per listed session (fifty at most), a later end of it putting its look off. */
   const endings = new Map<string, ReturnType<typeof setTimeout>>()
@@ -4343,14 +4358,14 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  process running and changes nothing: one read of the process table. Apart from the endings, so these quick looks
    *  never put off a session's own ended look. */
   const leavings = new Map<string, ReturnType<typeof setTimeout>>()
-  const lookLater = (looks: Map<string, ReturnType<typeof setTimeout>>, ms: number, source: ObservedSource, agentId: string): void => {
+  const lookLater = (looks: Map<string, ReturnType<typeof setTimeout>>, ms: number, agentId: string): void => {
     if (!outside(agentId)) return
     clearTimeout(looks.get(agentId))
-    const timer = setTimeout(() => { looks.delete(agentId); part.call('observed', () => source.tick()) }, ms)
+    const timer = setTimeout(() => { looks.delete(agentId); part.call('observed', tickBoth) }, ms)
     timer.unref()
     looks.set(agentId, timer)
   }
-  const dropEnded = (source: ObservedSource, agentId: string): void => lookLater(endings, ENDED_MS, source, agentId)
+  const dropEnded = (agentId: string): void => lookLater(endings, ENDED_MS, agentId)
   /** Each observed agent mid-turn that a dial lists (sixteen at most of the fifty in each list), told again: the dial forgets
    *  a turn it hears nothing of for 25 s, and one that just came, whose window just closed, or whose app the dial was just
    *  turned to, has heard nothing of it yet. */
@@ -5258,18 +5273,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       outsideList = undefined
       await last?.close()
       const machineId = core.machine.id()
-      if (!isOn || stopped || !scan || !observed || !machineId) return
+      if (!isOn || stopped || !scan || !chiefObserved || !machineId) return
       const { openOutsideList } = await import('../cable/hosts/outsideList.js')
       outsideList = openOutsideList({
         folder: chiefFolder(machineId, core.dataDir)!, log, entries: () => everyone.entries(),
-        observed: {
-          transcriptOf: (agentId) => observed.transcriptOf(agentId) ?? chiefFound!.transcriptOf(agentId),
-          // One that a hook tells of later has its prompts counted from the first again: never by a number it had here.
-          waitsFor: (agentId) => {
-            const waits = chiefFound!.waitsFor(agentId)
-            return waits ? { ...waits, nth: -waits.nth } : observed.waitsFor(agentId)
-          },
-        },
+        observed: chiefObserved,
         own: () => core.agents.advertised(), processes: () => scanList, readProcesses: listProcesses, tmux: tmuxAt,
         conversations: { paths: externalPaths(), places: scan.places, dataDir: core.dataDir, log },
       })
@@ -5290,7 +5298,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       if (!dialOn) void readApps(false)
       // Last: what a source says as it stops is still not for a dial.
       chiefReads = false
-      part.call('outside', leaveChiefs)
     }
   }
   deps.chief?.listens?.(chiefListens)
@@ -5326,7 +5333,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       // the lists of a dial here: its row posted elsewhere would stay (#5683).
       if (posting && needs.stoppedKeys().length > 0) void refresh()
       // Asked at one time, the two share one process list.
-      void partEnd('observed', () => scanner().tick(true))
+      void partEnd('observed', () => scanners((source) => source.tick(true)))
       return scanOpen()
     })
     // With what it waits for already: the lane may have asked herdr a moment before the dial came. Never with a read for Chief
@@ -5475,7 +5482,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       const sessionId = inbox.gone(pollId)
       // The observed source's part, as an ending's look is: a list that throws must not switch the voice inbox off.
       if (sessionId !== undefined && observed) {
-        part.call('observed', () => lookLater(leavings, GONE_MS, observed, observedAgentId('claude', sessionId)))
+        part.call('observed', () => lookLater(leavings, GONE_MS, observedAgentId('claude', sessionId)))
       }
     },
     stop: () => inbox.closeAll(),
@@ -6368,8 +6375,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         // Asked before the source takes the event: a start ends the rest by which the words are over.
         const cardOut = observed.cardWordsOut(hooked)
         const source = observed.ingest(event)
-        // What it doesn't have may be one that was found for Chief: its question, its end, whatever a Muse Code's hooks tell.
-        if (chiefReads && !observed.has(hooked)) part.call('outside', () => chiefFound!.ingest(event))
+        part.call('outside', () => chiefObserved?.ingest(event))
         // The person's prompt to it, by the dial too but never another session's message, or its end: what it rang and the
         // yes it had were before this turn.
         if (caller && (source === 'person' || source === 'dial' || source === 'clarify' || event.event === 'session-end')) {
@@ -6438,12 +6444,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         }
         // A session started where an outside agent died mid-turn takes its place: its row goes at a look a second later,
         // not at the 30 s one (#5545).
-        if (event.event === 'session-start' && observed.holdsStops()) lookLater(leavings, GONE_MS, observed, hooked)
+        if (event.event === 'session-start' && observed.holdsStops()) lookLater(leavings, GONE_MS, hooked)
         if (event.event === 'session-end') {
           // Gone, not cleared: the wait its end closed rang (decided question 2).
           rung((rings) => rings.left(hooked))
-          dropEnded(observed, hooked)
-          lookLater(leavings, GONE_MS, observed, hooked)
+          dropEnded(hooked)
+          lookLater(leavings, GONE_MS, hooked)
           // Listed for a while once ended, but on no app's screen: a settle must not turn the dial to it.
           if (hooked === claudeAgent) claudeAgent = undefined
         }
