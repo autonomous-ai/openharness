@@ -201,7 +201,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief in a room', () => {
       await until('it to listen', () => room.world.pro.isListening || null, 15_000, 20)
       expect((await say('Yes, print it.')).text).toMatch(SAYS_SENT)
     } else if (isTheirs === 'asked first') {   // "Lunch?" "Yes.": it may be to whoever asked last
-      expect(text).toBe('Print it, yes?')
+      expect(text).toMatch(/(?:^|: )print it(?: for [^?]+)?, to [^?]+\?$/i)
       expect(room.world.allGiven(room.site).slice(before), 'sent').toEqual([])
       await until('it to listen', () => room.world.pro.isListening || null, 15_000, 20)
       expect((await say('Yes.')).text).toMatch(SAYS_SENT)

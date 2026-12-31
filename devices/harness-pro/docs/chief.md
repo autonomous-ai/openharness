@@ -1649,8 +1649,16 @@ An answer goes to the question it was given to, or nowhere. It never goes into a
 - **After a bare no, a bare yes sends nothing** (`turnsDown` in `brain/whichOpen.ts`): "Thôi.", "No thanks.", "Never mind.", "Not now.", "Leave it." right behind a
   question take it out of reach of "yes", also where the no met silence. Asking it again, or an answer in full, brings it back. And such a no chooses only the no,
   whatever a reader makes of it.
-- **What is said behind it** (`wentSaid` in `brain/speech.ts`): whom, and what: "Told Shop: use navy." At most eight words of it, sixteen in Vietnamese, where a
-  word is written in two, and of a longer one that there is more. So a wrong one is heard, and can be taken back.
+- **What is said behind it** (`wentSaid` in `brain/speech.ts`): whom, and what: "Told Shop: use navy." All of it, up to fifteen words (25 in Vietnamese, where a word is
+  written in two). Of a longer one what is beside the matter is left out, a "please" or why they want it, and never the thing, the time or the place; past some
+  thirty only whole parts are said, and that all of it went. So a wrong one is heard, and can be taken back. A busy agent's says when: "Shop is busy, and
+  gets it when it finishes: use navy."
+- **An order in the form of a question or a wish** (`wantsOf` in `brain/could.ts`): "Can Garden come up with a name for it?" goes to Garden as "Come up with a name for
+  it.", "I'd rather Shop wrote it" as "I'd rather you wrote it.", once the judge of orders has said that it is one. "Can Garden read Spanish?" is a question.
+- **What is asked back names both** (`saidBackTo` in `brain/speech.ts`): what the answer is for, and whom it goes to: "Navy for the night train cover, to Shop?"
+- **Nothing sounds as if it had gone before it has** (`soundsGone` in `brain/talk/says.ts`): where Chief's own question to send is open and the model says "Docs it
+  is: a lunch invitation.", they hear "Shall I send it to Docs?" in its place, and a yes to that sends it. The second time it is "Nothing went to Docs yet."
+- **A question that has its answer** is not read out as if it waited, for an hour: "Bakery has your answer: oat cookies."
 - **Where it is held to it:** on the agent's own computer, right before a key is typed (`cable/chiefAnswer.ts`), with its agents, its
   conversation and its screen read again there. That computer needs no Pro, no dial and no open window: its devices process starts as the
   first one comes.

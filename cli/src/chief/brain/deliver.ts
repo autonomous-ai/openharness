@@ -271,6 +271,8 @@ export interface Turn {
   askedShort?: { of: string; said: string }
   /** What they said a bare no to, and Chief has not asked again since. */
   turnedDown?: ReadonlySet<string>
+  /** What Chief had read out in the question before the last one, and has asked to send once more. */
+  wasSaid?: string
   /** They were asked which, and it is this one. */
   isOf?: string
   /** Told of those: nothing is sent, and they are asked which. */
@@ -586,6 +588,8 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     if (isWhom && !isEither && turn.last !== undefined && (plain(turn.last) === plain(goes.words) || (stands(goes.words, turn.last, ours()) && goes.agents.every((id) => mentioned(reader.agents(), asks).some(({ agent }) => agent.id === id))))) return true
     // Of a long order the question says only how it begins, and that the rest is as they said it.
     if (SAYS_REST.test(question) ? saidIt(goes.words, turn.theirs ?? '') : stands(goes.words, question, ours())) return true
+    // "Shall I send it to Docs?", right behind the question that had all of it.
+    if (turn.wasSaid !== undefined && plain(turn.wasSaid) === plain(goes.words)) return true
     turn.onAsked?.(goes)
     return false
   }

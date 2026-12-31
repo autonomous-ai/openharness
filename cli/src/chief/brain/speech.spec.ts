@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { BLOCKED } from '../blocked.js'
-import { answerSaid, askedOf, crowdSaid, tellSaid, aloud, type Behind, behindSaid, canceledSaid, countSaid, isAnswerAlone, leaveSaid, MOST_LETTERS, nothingSaid, outcomeSaid, questionsIn, sayable, takesYes, viewSaid, whySaid, withoutAnswer, saysWaits, waitsSaid, waitsYet, passesOn, few, FEW } from './speech.js'
+import { answerSaid, askedOf, crowdSaid, tellSaid, aloud, type Behind, behindSaid, canceledSaid, countSaid, isAnswerAlone, leaveSaid, MOST_LETTERS, nothingSaid, outcomeSaid, questionsIn, sayable, takesYes, viewSaid, whySaid, withoutAnswer, saysWaits, waitsSaid, waitsYet, passesOn, few, FEW, wentSaid, saidBackTo, hasAnswerSaid } from './speech.js'
 
 it('a yes answers a question that asks one thing, and none that asks what, which or how', () => {
   for (const question of ['For the US only?', 'Drop the label?', 'Shall I ask Site?', 'Hardware team adds it, yes?', 'Do you know what it costs?', 'Hỏi Docs nhé?', 'Bỏ nhãn đúng không?', 'Cần gì nữa không?', 'Mở cho mọi người, trừ châu Âu, chứ?']) expect(takesYes(question), question).toBe(true)
@@ -15,6 +15,36 @@ describe('what an agent took is said by code alone', () => {
         expect([said, saysWaits(said, who), saysWaits(said, other), waitsYet(said, [other], tongue)]).toEqual([said, true, false, ''])
       }
     }
+  })
+  it('says whom, and all of what, of a sending, and of a question that it was asked', () => {
+    expect(wentSaid('Use navy.', ['Shop'], 'en')).toBe('Told Shop: use navy.')
+    expect(wentSaid('Dùng màu navy.', ['Shop'], 'vi')).toBe('Đã nhắn Shop: dùng màu navy.')
+    expect(wentSaid('Paint the long fence blue before the fair and dry it.', ['Shop'], 'en')).toBe('Told Shop: paint the long fence blue before the fair and dry it.')
+    expect(wentSaid('How many people signed up?', ['Docs'], 'en')).toBe('Asked Docs: how many people signed up.')
+    expect(wentSaid('Use navy.', ['Shop'], 'en', true)).toBe('[reassuring] Shop is busy, and gets it when it finishes: use navy.')
+    expect(wentSaid('Dùng màu navy.', ['Shop'], 'vi', true)).toBe('[reassuring] Shop đang bận, làm xong sẽ nhận được: dùng màu navy.')
+    // What is no word to be said aloud is not said.
+    expect(wentSaid('Dùng màu navy.', ['Shop'], 'en')).toBeUndefined()
+  })
+  it.each([
+    ['Draft a two word sign for our Sunday picnic.', 'draft a two word sign for our Sunday picnic'],
+    ['Draft a cake tasting invitation for nine in the evening.', 'draft a cake tasting invitation for nine in the evening'],
+    ['Give me a one word title for the spring regatta.', 'give me a one word title for the spring regatta'],
+    // Longer than fifteen words: what is beside the matter goes, and never the thing, the time or the place.
+    ['Please just paint the long fence by the harbor blue before nine on Sunday, because the old paint is coming off everywhere, thanks.', 'paint the long fence by the harbor blue before nine on Sunday'],
+    ['Paint the long fence by the harbor blue before nine on Sunday, since the boats come in at ten and need the room.', 'paint the long fence by the harbor blue before nine on Sunday, since the boats come in at ten and need the room'],
+    ['Paint the long fence by the harbor blue, then the short one green, and put the sign up at noon on Sunday.', 'paint the long fence by the harbor blue, then the short one green, and put the sign up at noon on Sunday'],
+  ])('and no word of the matter is cut from it: "%s"', (went, said) => { expect(wentSaid(went, ['Shop'], 'en')).toBe(`Told Shop: ${said}.`) })
+  it('of a very long one whole parts are said, and that all of it went', () => {
+    const said = wentSaid(`${Array.from({ length: 9 }, (_, i) => `Paint fence number ${i + 1} blue`).join('. ')}.`, ['Shop'], 'en')!
+    expect(said).toMatch(/^Told Shop all of it, and it begins: paint fence number 1 blue, .* blue\.$/)
+    expect(said).not.toMatch(/and more/)
+    expect(said.split(' ').length).toBeLessThan(42)
+  })
+  it('asks back what an answer is for and whom it goes to, and says of a question that it has its answer', () => {
+    expect(saidBackTo('Navy', { topic: 'The night train cover', who: 'Shop' }, 'en')).toBe('Navy for the night train cover, to Shop?')
+    expect(saidBackTo('Màu navy', { topic: 'bìa', who: 'Shop' }, 'vi')).toBe('Màu navy cho bìa, gửi Shop nhé?')
+    expect(hasAnswerSaid('Bakery', 'Oat cookies', 'en')).toBe('[calm] Bakery has your answer: oat cookies.')
   })
   it('says sent of what an agent took, and of nothing else', () => {
     const site = { who: 'Site', ok: true }, docs = { who: 'Docs', ok: true }

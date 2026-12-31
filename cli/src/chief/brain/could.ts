@@ -24,6 +24,22 @@ export function couldDo(words: string, agents: ChiefAgent[]): { agent: string; w
   return one && new Set(all.map(({ agent }) => agent.id)).size === 1 && rest === '' && does.length > 2 && !IS_NO_DOING.test(does) ? { agent: one.agent.id, words: does } : undefined
 }
 
+const CAN = /^(?:can|could|will|would)\s+/iu, RATHER = /^(?:i(?:['’]d| would)(?: much)? (?:rather(?: have)?|prefer(?: it if)?|like(?: it if)?))\s+/iu
+const KINDLY = /^(?:(?:please|just|also|maybe|perhaps|quickly)\s+)+/iu
+/** "Can Garden come up with a name for it?", "I'd rather Shop wrote the slogan.": by its form a question, or a wish, and most often an order. Whether it is one is for the judge to say (orders.ts). In
+ *  [words] it is as it goes to that agent. */
+export function wantsOf(heard: string, agents: ChiefAgent[]): { agent: string; words: string } | undefined {
+  const said = heard.normalize('NFC').replace(LEAD, '').trim(), lead = CAN.exec(said)?.[0] ?? RATHER.exec(said)?.[0]
+  if (lead === undefined || /[.!?…]\s/u.test(said)) return undefined
+  const isAsked = CAN.test(said), behind = said.slice(lead.length).replace(/[\s.!?…]+$/u, ''), all = mentioned(agents, behind).filter(({ score }) => score >= NAMED), [one] = all
+  if (!one || new Set(all.map(({ agent }) => agent.id)).size > 1 || (isAsked && !said.endsWith('?'))) return undefined
+  // Whom they mean stands first in it: "Can you and Garden ...", "I'd rather have the fence that Garden painted" are something else.
+  const whom = new RegExp(`^(?:the\\s+)?${one.heard.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&').replace(/\s+/gu, '\\s+')}(?:\\s+(?:one|agent))?\\s+`, 'iu').exec(behind)?.[0]
+  const does = whom && behind.slice(whom.length).replace(KINDLY, '')
+  if (!does || does.split(/\s+/u).length < 2 || IS_NO_DOING.test(does) || /^(?:than|and|or|to be)(?= )/iu.test(does)) return undefined
+  return { agent: one.agent.id, words: isAsked ? `${does[0]!.toUpperCase()}${does.slice(1)}.` : `${lead}you ${does}.` }
+}
+
 const NO_NAME = /^(?:I|Chief|Mac|Pro|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|January|February|March|April|May|June|July|August|September|October|November|December|Today|Tomorrow|Tonight)$/u
 /** The names in [text]. The first word of a sentence has its capital for that alone. */
 export const namesIn = (text: string): string[] => [...text.matchAll(/(?<=[\p{L}\p{N},;:'’"”)] )\p{Lu}[\p{L}\p{N}]+/gu)].map(([name]) => name).filter((name) => !NO_NAME.test(name))

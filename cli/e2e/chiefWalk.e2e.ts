@@ -157,7 +157,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief on a walk', () => {
       const isOwn = !putAt(lastAt) && /once more\?$|shall i tell (?:agent )?\w+[^?]*\?$/i.test(last) && !/take your time/i.test(pro.heard[since - 1]?.text ?? '')
       // "I have no answer to that. Shall it tell them the date?": which date, that was said at some time in this talk. Without a question only a moment ago counts.
       const began = pro.talks.at(-1)?.at ?? 0, talked = pro.heard.slice(0, since).flatMap((one, i) => ((last.trim().endsWith('?') ? one.began >= began : i >= pro.heard.length - 6) ? putAt(i) ?? [] : []))
-      // "Keep it, yes?" may be of what was put before Harness started again in the middle of it.
+      // "Keep it, to Site?" may be of what was put before Harness started again in the middle of it.
       const thing = isIn && !isOwn ? putAt(lastAt) ?? talked.at(-1) ?? (last.trim().endsWith('?') ? pro.heard.slice(0, since).map((_, i) => putAt(i)).findLast(Boolean) : undefined) : undefined, meant = new Set<string>(AGENTS.filter((name) => new RegExp(`\\b${name}\\b`, 'i').test(`${last} ${words}`)))
       // Only who is told something by its name is meant by a word that is one, or who has just got something, by Chief's own words.
       if (process.env.CHIEF_NAMES) for (const name of [...meant]) if (!new RegExp(`\\b(?:tell|ask) (?:agent )?${name}\\b`, 'i').test(`${last} ${words}`) && !new RegExp(`\\b(?:sent to|(?:it|that) is with) (?:agent )?${name}\\b`, 'i').test(last)) meant.delete(name)

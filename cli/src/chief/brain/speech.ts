@@ -6,7 +6,7 @@ import type { ChiefState, Decision, Over, Reader } from '../types.js'
 import { FEELINGS } from './feeling.js'
 import { blockedSaid, inApp } from '../blocked.js'
 import { AWAY, SHORT } from '../standby.js'
-import { afterYes, buildersWords, content, isYesOrNo, plain, tongueOf, onlyWhen, wrongTongue, type Tongue, isQuestion } from './heard.js'
+import { afterYes, buildersWords, content, isYesOrNo, plain, tongueOf, onlyWhen, wrongTongue, type Tongue, isQuestion, shares } from './heard.js'
 import { MASK, redact } from '../listen/redact.js'
 import { DOES_VI } from './words.js'
 import { thenSaid, wasSaid } from './when.js'
@@ -230,18 +230,26 @@ export function answerSaid(went: string, to: string[], tongue: Tongue): string |
   if (/[?"“”‘]/u.test(went) || isYesOrNo(said) || onlyWhen(said) || afterYes(said) !== said || OF_THEIRS.test(plain(said)) || tongueOf(said, tongue) !== tongue || redact(went) !== went) return undefined
   return isVi ? `${said}, gửi cho ${who} rồi.` : `${said}, sent to ${who}.`
 }
-/** So many words of what went are said. Vietnamese writes a word in two. */
-const WENT_WORDS: Record<Tongue, number> = { en: 8, vi: 16 }
-const LOOSE = /^(?:the|a|an|to|of|for|and|or|but|with|in|on|at|by|from|that|if|your|its|và|hay|nhưng|với|cho|của|ở|để|là|mà|thì|nếu|cái)$/iu
-/** What went and to whom, so that who hears a wrong one can take it back: "Told Shop: use navy." Of a longer one its beginning, and that there is more. Undefined where it cannot be said aloud. */
-export function wentSaid(went: string, to: string[], tongue: Tongue): string | undefined {
+/** Up to so many words of what went are said as they are; of a longer one what is beside the matter is left out. Vietnamese writes a word in two. */
+const WENT_WORDS: Record<Tongue, number> = { en: 15, vi: 25 }
+/** And no more than so many: about ten seconds. */
+const WENT_MOST: Record<Tongue, number> = { en: 32, vi: 45 }
+const COURTESY = /(?:^|[,\s]+)(?:please|kindly|just|thanks|thank you|if (?:you can|possible)|when you (?:can|get a chance|have a moment)|for me|giúp (?:anh|chị|em|mình|tôi)|làm ơn|cảm ơn|nếu được)(?=[\s,.!?]|$)/giu
+/** Why they want it. Where a time or a number is in it, it is of the matter. */
+const REASON = /^(?:because|since|as (?:it|the|we|i|they)|so that|vì|tại vì|bởi vì|để cho)(?= )/iu
+const OF_WHEN = /\d|(?:^| )(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|noon|midnight|morning|afternoon|evening|night|tonight|today|tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day|week|month|giờ|sáng|trưa|chiều|tối|mai|tuần|tháng|thứ)(?= |$)/u
+/** What went and to whom, so that who hears a wrong one can take it back: "Told Shop: use navy." Of a longer one its beginning, and that there is more. Undefined where it cannot be said aloud. [isHeld]: a busy one gets it later. */
+export function wentSaid(went: string, to: string[], tongue: Tongue, isHeld = false): string | undefined {
   const isVi = tongue === 'vi', who = some([...new Set(to)], isVi ? 'và' : 'and', (n) => `${n} ${isVi ? 'agent khác' : 'others'}`), said = sayable(went, 1_000).replace(/["“”]/gu, '').trim(), all = said.split(/\s+/u).filter(Boolean)
   if (!all.length || tongueOf(said, tongue) !== tongue || redact(went) !== went) return undefined
-  const some_ = all.slice(0, WENT_WORDS[tongue])
-  while (some_.length < all.length && some_.length > 1 && LOOSE.test(some_.at(-1)!)) some_.pop()
-  const what = some_.join(' ').replace(INSIDE, (first) => first.toLowerCase()).replace(/[\s.,;:!?…]+$/u, '').replace(/[.!?…]+(?=\s)/gu, ',')
-  const isAsked = isQuestion(went)
-  return `${isVi ? (isAsked ? 'Đã hỏi' : 'Đã nhắn') : isAsked ? 'Asked' : 'Told'} ${who}: ${what}${some_.length < all.length ? (isVi ? ', và còn nữa' : ', and more') : ''}.`
+  const long = all.join(' '), parts = long.split(/(?<=[,.;!?…])\s+/u), count = (text: string): number => text.split(/\s+/u).filter(Boolean).length
+  const matter = count(long) <= WENT_WORDS[tongue] ? long : parts.filter((one) => !REASON.test(one) || OF_WHEN.test(plain(one))).join(' ').replace(COURTESY, '').replace(/^[\s,]+/u, '').trim() || long
+  // Whole parts of it, and never the beginning of one.
+  const kept = matter.split(/(?<=[,.;!?…])\s+/u), isAll = count(matter) <= WENT_MOST[tongue] || kept.length === 1
+  while (!isAll && kept.length > 1 && count(kept.join(' ')) > WENT_MOST[tongue]) kept.pop()
+  const what = kept.join(' ').replace(INSIDE, (first) => first.toLowerCase()).replace(/[\s.,;:!?…]+$/u, '').replace(/[.!?…]+(?=\s)/gu, ',')
+  const isAsked = isQuestion(went), led = isHeld ? sendingSaid('busy', to, tongue).replace(/\.$/u, '') : `${isVi ? (isAsked ? 'Đã hỏi' : 'Đã nhắn') : isAsked ? 'Asked' : 'Told'} ${who}`
+  return `${led}${isAll ? '' : isVi ? ' hết rồi, mở đầu là' : ' all of it, and it begins'}: ${what}.`
 }
 /** What was asked for in [words] did not go, and nobody knows what else to do with it. It says whose words it means: "That is not sent yet", behind an order
  *  that had just gone, was heard of that one, and who says it again sends it twice. */
@@ -694,6 +702,22 @@ export const asksSaid = (who: string, question: string, tongue: Tongue): string 
 /** The model would tell [who] something, and handed over nothing that a yes could be to. */
 /** They want to hear a question of [who], and none is on the list. */
 export const noQuestionSaid = (who: string | undefined, tongue: Tongue): string => tongue === 'vi' ? `[calm] Chưa có câu hỏi nào${who ? ` của ${who}` : ''} đang chờ.` : `[calm] I have no open question${who ? ` from ${who}` : ''}.`
+/** What they most likely said, asked back with what it is for and whom it goes to: "Navy?" said neither, and the yes to it went to another agent (2026-12-31). */
+export function saidBackTo(option: string, { topic, who }: { topic?: string; who: string }, tongue: Tongue): string {
+  const isBare = isAnswerAlone(bareOption(option)), its = isBare && tongue === 'en' ? `A ${bareOption(option).replace(INSIDE, (first) => first.toLowerCase())}` : bareOption(option), at = topic?.replace(/^the /iu, '').replace(INSIDE, (first) => first.toLowerCase())
+  // "The beta: open it, to Site?": what is to be done with it, and not what it is.
+  const act = startsDoing(option, tongue) || startsDoing(option, 'en') || /(?:^| )(?:it|them|nó)(?= |$)/u.test(plain(option))
+  if (act && at && !shares(option, at)) return `${topic!.replace(/^\p{Ll}/u, (first) => first.toUpperCase())}: ${its.replace(INSIDE, (first) => first.toLowerCase())}, ${tongue === 'vi' ? `gửi ${who} nhé` : `to ${who}`}?`
+  if (act) return `${its}, ${tongue === 'vi' ? `gửi ${who} nhé` : `to ${who}`}?`
+  if (tongue === 'vi') return `${its}${at ? ` cho ${at}` : ''}, gửi ${who} nhé?`
+  return `${its}${at ? ` for the ${at}` : ''}, to ${who}?`
+}
+/** The same behind what the model wrote of a long one: "The primer up front, yes?" */
+export const toWhomSaid = (text: string, who: string, tongue: Tongue): string => `${text.replace(/[,\s]*(?:yes|right|correct|is that right|đúng không|phải không|nhé|nha)?\s*\?\s*$/iu, '')}, ${tongue === 'vi' ? `gửi ${who} nhé` : `to ${who}`}?`
+/** What Chief had asked to send, asked once more: they have heard all of it a moment ago. */
+export const sendItSaid = (who: string[], tongue: Tongue): string => (tongue === 'vi' ? `[curious] Gửi cho ${list(who, 'và')} nhé?` : `[curious] Shall I send it to ${list(who, 'and')}?`)
+/** What they want read has its answer. */
+export const hasAnswerSaid = (who: string, option: string, tongue: Tongue): string => { const its = bareOption(option).replace(INSIDE, (first) => first.toLowerCase()); return tongue === 'vi' ? `[calm] Câu đó trả lời ${who} rồi: ${its}.` : `[calm] ${who} has your answer: ${its}.` }
 export const whatSaid = (who: string, tongue: Tongue): string => tongue === 'vi' ? `[curious] Nhắn gì cho ${who}?` : `[curious] What should I tell ${who}?`
 export const ORDERS = /^(?:add|allow|ask|begin|book|bring|build|buy|cancel|change|check|clean|clear|close|continue|copy|cut|delay|delete|deploy|do|double|drop|empty|finish|fix|get|give|go|hold|keep|leave|let|look|make|merge|move|open|order|pause|pay|pick|play|post|publish|pull|push|put|raise|release|remove|rename|replace|restart|run|save|send|set|share|ship|show|sign|skip|start|stay|stop|swap|switch|take|tell|test|throw|try|turn|use|wipe|wait|write)(?= |$)/i
 /** It says what is done, and not which one: "keep it closed", and not "Monday". */

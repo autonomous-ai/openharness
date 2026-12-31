@@ -77,3 +77,28 @@ it('reads what is said of an agent, and no question, no wish not to, and nothing
   expect(nameOf('Bakery is stuck: nobody has asked Mia about it.', 'well, Mia never answers')).toBe('Mia')
   for (const [before, heard] of [['Mia has the prices.', 'the prices are high'], ['It is done since Monday.', 'see you on Monday'], ['', 'Mia called'], ['I see. All of them.', 'I see nothing']]) expect(nameOf(before!, heard!), heard).toBeUndefined()
 })
+
+it.each([
+  ['Can Garden come up with a name for a spring regatta?', 'Come up with a name for a spring regatta.'],
+  ['Could Garden please draft a label for the jam?', 'Draft a label for the jam.'],
+  ["I'd rather Garden wrote a slogan for the weekend sale.", "I'd rather you wrote a slogan for the weekend sale."],
+  ['I would prefer Garden to paint the gate.', 'I would prefer you to paint the gate.'],
+])('what they want of an agent goes to it where the judge knows it for an order: "%s"', async (heard, goes) => {
+  order = true; mind = () => '<say>Garden has not done that yet.</say>'
+  await say(heard)
+  expect(devices.sends.map((one) => [reader.agent(one.agentId)!.name, one.text.split('\n')[0]])).toEqual([['Garden', goes]])
+})
+it.each([['Can Garden read Spanish?', false], ['Can Garden come up with a name for a spring regatta?', undefined], ["I'd rather Garden than Bakery.", true], ["I'd rather Garden.", true], ['Can Garden be trusted?', true], ['Can Garden hear me?', true]] as Array<[string, boolean | undefined]>)('and else nothing goes by code: "%s" (%s)', async (heard, is) => {
+  order = is; mind = () => '<say>I do not know that.</say>'
+  await say(heard)
+  expect(devices.sends).toEqual([])
+})
+
+it.each([
+  ['Tell Garden to draft a two word sign for our Sunday picnic by the lake, in green.', 'Told Garden: draft a two word sign for our Sunday picnic by the lake, in green.'],
+  ['Tell Garden to paint the long fence by the harbor blue, then the short one green, and to put the sign up at noon on Sunday.', 'Told Garden: paint the long fence by the harbor blue, then the short one green, and to put the sign up at noon on Sunday.'],
+])('and all that went is heard: "%s"', async (heard, said) => {
+  mind = async () => { const own = await delivery.tell(talk.turn(), { agents: ['Garden'], message: `${heard.slice('Tell Garden to '.length)}`, words: heard }); return own.ok ? '<say></say>' : '<say>No.</say>' }
+  await say(heard)
+  expect(devices.clips.map((one) => one.text).join(' ')).toContain(said)
+})
