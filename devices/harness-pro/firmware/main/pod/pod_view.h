@@ -30,7 +30,14 @@ typedef struct { ht_scene_t *scene; pod_hit_t hits[32]; uint8_t hit_count;
                } pod_out_frame_t;
 
 // Layout, in px on the 720 x 720 glass. POD_NOTICE_Y: the top of the notice, between two rows of Live's keys, where it hides no name and no figure.
-enum { POD_W = 720, POD_NOTICE_Y = 463 };
+// POD_NOTICE_W: the most its words take.
+enum { POD_W = HT_WIDTH };
+#ifndef POD_NOTICE_Y
+#define POD_NOTICE_Y 463
+#endif
+#ifndef POD_NOTICE_W
+#define POD_NOTICE_W 600
+#endif
 
 // ---- shared helpers (pod_shared.c) ------------------------------------------------------------------------
 bool pod_hit_add(pod_out_frame_t *, int x, int y, int w, int h, pod_action_t action, int arg);
