@@ -49,22 +49,37 @@ const LONGER: Array<[Kind, RegExp]> = [
 const DIGITS = new Map(['one một', 'two hai', 'three ba', 'four bốn', 'five năm', 'six sáu', 'seven bảy', 'eight tám', 'nine chín', 'ten mười'].flatMap((words, n) => words.split(' ').map((word): [string, number] => [word, n + 1])))
 const LEVEL = /^(?:(?:set|put|turn|bring|để|chỉnh|đặt|mở|vặn) )?(?:the |your )?(?:volume|âm lượng)(?: (?:up|down|to|at|level|on|mức|số|lên|xuống|ở|thành|về))* (\p{L}+|\d{1,3})(?: (percent|phần trăm))?$/u
 
-/** They speak of how loud Chief is, and of nothing else. [asked]: the decision they were just asked. [isForAgent]: they name an
- *  agent or give an order, so a longer sentence is about that. */
-export function loudness(text: string, asked?: Pick<Decision, 'kind'>, isForAgent = false): Loudness | undefined {
-  const said = plain(text)
-  const bare = said.replace(HEAD, '').replace(ASKING, '')
-  const forms = [...new Set([said, bare, bare.replace(TAIL, '')])]
+/** The words as they are, and without what only stands before or behind them. */
+const formsOf = (text: string): string[] => {
+  const said = plain(text), bare = said.replace(HEAD, '').replace(ASKING, '')
+  return [...new Set([said, bare, bare.replace(TAIL, '')])]
+}
+const levelIn = (forms: string[]): { level: number } | undefined => {
   for (const form of forms) {
     const [, word = '', percent] = LEVEL.exec(form) ?? []
     const n = DIGITS.get(word) ?? (/^\d+$/.test(word) ? Number(word) : undefined)
     if (n !== undefined) return { level: Math.min(LOUDEST, Math.max(QUIETEST, percent || n > LOUDEST ? Math.round(n / 10) : n)) }
   }
+}
+/** They are an order of how loud Chief is to be, and can be nothing else. Whoever said it, it harms nobody: "Âm lượng mười", four times, was taken for somebody else's
+ *  (2026-12-31). "I can't hear you" is said on any phone. [before], what Chief has just said, a question may follow it: "Volume 10." is what another Chief beside it answers too, and the two would go on
+ *  for ever. */
+export const setsLoudness = (text: string, before = ''): boolean => {
+  const of = (words: string): string | undefined => { const forms = formsOf(words), level = levelIn(forms); return level ? String(level.level) : VOICE.find(([, one]) => forms.some((form) => one.test(form)))?.[0] }
+  const wanted = of(text)
+  return wanted !== undefined && wanted !== 'unheard' && wanted !== of(/^[^.!?]*/.exec(before.replace(/\[[^\]]*\]\s*/g, ''))![0])
+}
+
+/** They speak of how loud Chief is, and of nothing else. [asked]: the decision they were just asked. [isForAgent]: they name an
+ *  agent or give an order, so a longer sentence is about that. */
+export function loudness(text: string, asked?: Pick<Decision, 'kind'>, isForAgent = false): Loudness | undefined {
+  const said = plain(text), forms = formsOf(text), level = levelIn(forms)
+  if (level) return level
   const lists = [VOICE, ...(asked?.kind === 'design' ? [] : [SIZE])]
   for (const list of lists) for (const [kind, words] of list) if (forms.some((form) => words.test(form))) return kind
   const longer = asked || isForAgent || said.split(' ').length > 16 ? undefined : LONGER.find(([, words]) => words.test(said))?.[0]
   // "Don't turn it up" and "you're not too loud" want none of it.
-  return longer !== 'unheard' && saysNot(bare) ? undefined : longer
+  return longer !== 'unheard' && saysNot(said.replace(HEAD, '').replace(ASKING, '')) ? undefined : longer
 }
 
 /** What is said of it, once it is so. */

@@ -122,6 +122,12 @@ describe('people beside the Pro', () => {
         odds = 4
         await say('how is Site')
       }
+      await puts('label')
+      expect(await say('Volume ten.')).toMatch(/^Volume 10\. .*Print it\?$/)
+      odds = -5
+      expect(await say('Volume 10.', -21)).toBe('')
+      clock += MINUTE
+      expect(await say('Volume 10.', -21)).toContain('Volume 10.')
     })
     it.each(['I can\'t hear you', 'Không nghe rõ', 'nhỏ lại', 'to quá', 'tell Mia to turn it up', 'the volume was at ten all day'])('and what may be of anything else is the judge\'s: %s', async (words) => {
       await others(...CHAT)
