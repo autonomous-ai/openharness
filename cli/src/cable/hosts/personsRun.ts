@@ -72,11 +72,11 @@ export function mayBePersons(engine: ProcessEngine, pid: number, table: Readonly
 }
 
 /** Whether an app itself runs [pid]: nothing above it but an app's programs, so no shell, no script and not Python, whose own is an app
- *  too. Told by a Mac's paths; elsewhere it isn't known, and counts as so. */
+ *  too, in a framework of its own. Told by a Mac's paths; elsewhere it isn't known, and counts as so. */
 export function isUnderApp(pid: number, table: ReadonlyMap<number, RunningProcess>): boolean {
   if (process.platform !== 'darwin') return true
   const parents = parentChain(pid, table).slice(1).map(commandOf)
-  return parents.length > 0 && parents.every((one) => /\.app\/Contents\//.test(one) && !/\.framework\//.test(one))
+  return parents.length > 0 && parents.every((one) => /\.app\/Contents\//.test(one) && !/\/Python\w*\.framework\//.test(one))
 }
 
 const ASK_MS = 2_000

@@ -110,7 +110,7 @@ interface Held {
   gone?: { process?: string; from: number; until: number }
   /** An app is above its process. Undefined: not looked at yet. */
   isUnderApp?: boolean
-  /** One in a terminal had it, now or before. */
+  /** One in a terminal had it, or one that no app runs, now or before. */
   inTerminal: boolean
   /** When it was first seen to have this conversation, and until when others had it. */
   seenBy: number
@@ -512,6 +512,7 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
       if (!has(table, one)) continue
       one.generation = row!.generation
       one.isUnderApp = isUnderApp(pid, table)
+      if (!one.isUnderApp) one.inTerminal = true
       takeBack(one)
       if (one.isPersons && one.canLeave && one.tty) for (const each of [pid, ...one.others]) tables.set(each, table)
       if (!isUnknown()) continue
