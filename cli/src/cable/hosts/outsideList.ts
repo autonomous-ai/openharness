@@ -17,6 +17,7 @@ import { processAlive, processTtys } from '../../lib/sessionSearch/externals/sup
 import type { RunningProcess } from '../../lib/sessionSearch/externals/types.js'
 import { conversations, type ConversationsDeps, type Verdict } from './conversation.js'
 import { agentPlaceName, hostDisplayName, UNKNOWN_APP } from './hostDetect.js'
+import { unprompted } from './museOpen.js'
 import { observedAgentId, type ObservedSource } from './observed.js'
 import { atTheirScreen, isProcessOf, isToldByProcess, mayBePersons } from './personsRun.js'
 import { type Before, inPersonsTerminal, type PersonsTerminalDeps } from './personsTerminal.js'
@@ -183,9 +184,10 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
     one.pid = pid
     if (!one.times || !isSame || isBack) takeUp(one, !one.times ? 0 : isSame ? now - LATE_MS : one.activeAt)
     if (!one.isListed) one.times++
-    const path = deps.observed.transcriptOf(id) ?? one.path, folder = agent.cwd ?? one.folder
+    // A Muse Code that was listed before its first prompt keeps the id it had then.
+    const path = deps.observed.transcriptOf(id) ?? deps.observed.transcriptOf(agent.id) ?? one.path, folder = agent.cwd ?? one.folder
     if (!one.isListed || path !== one.path || folder !== one.folder || (state === 'working' && one.row.state !== 'working')) due(one)
-    const waits = state === 'asking' ? deps.observed.waitsFor(id) : undefined
+    const waits = state === 'asking' ? deps.observed.waitsFor(id) ?? deps.observed.waitsFor(agent.id) : undefined
     stands(one, state, now, waits && { id: `${run} ${one.times} ${id} ${waits.nth}`, kind: waits.kind }, one.isListed ? now : agent.lastActivityAt)
     Object.assign(one, { path, folder, isListed: true, isResting: agent.resting === true, activeAt: agent.lastActivityAt })
     Object.assign(one.row, { name: agent.name, app: agent.app === UNKNOWN_APP ? agentPlaceName(agent) : hostDisplayName(agent.app) })
@@ -224,7 +226,7 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
       for (const { agent, source } of entries) if (source.id === 'harness' && agent.sessionId) own.add(keyOf(agent.engine, agent.sessionId))
       for (const { agent } of entries) {
         const { engine, sessionId, resting, lastActivityAt, callerPid } = agent
-        if (!sessionId || !isOurs(engine) || own.has(keyOf(engine, sessionId)) || (resting && now - lastActivityAt > DAY_MS)) continue
+        if (!sessionId || unprompted(sessionId) || !isOurs(engine) || own.has(keyOf(engine, sessionId)) || (resting && now - lastActivityAt > DAY_MS)) continue
         see(agent, engine, sessionId, now)
         listed.add(keyOf(engine, sessionId))
         pids.add(callerPid)
