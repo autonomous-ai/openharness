@@ -346,7 +346,7 @@ agent to agent to see what waits, is what it is there for (owner, 2026-12-29). `
   that is known. If the agent says it chose A, Chief says so once. If the outcome is unclear, Chief says that once.
   Both come with other news on return or when asked. Chief never repeats the expired promise as though the time were ahead.
 - Again, for as long as an ordinary question waits: an hour after it was last put to them, then two, four and so on up to a day. One question alone comes back as
-  "Site's still waiting for an answer. Want to hear the question again?", and a yes tells it. With one that is
+  "Site's still waiting for an answer. Want to hear the question again?", without "again" where they never heard it, and a yes tells it. With one that is
   brought again come all that are brought again within the hour: of several, one opening, never one each. "Later" and
   "not now" are an hour, a time they say is that time ("one second" is two minutes, "next month" the 1st, `brain/when.ts`): then it comes
   back by itself. Of several that they gave a minute for, "later" is to the one before them, and the next comes with it.
