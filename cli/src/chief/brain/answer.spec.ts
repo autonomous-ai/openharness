@@ -11,7 +11,7 @@ import { openAnswers } from './talk/answer.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, kitchen: ChiefAgent, garden: ChiefAgent, voices: number, asked: Heard[], lasts: (chosen: string) => boolean
-/** How the reader reads these words, and how sure it is; what is not in it is no answer. What only led up to them is off by then (lead.ts). */
+/** How the reader reads these words, and how sure it is; what is not in it is no answer. What only led up to them is off by then, but for a word that joins them to what was just said (lead.ts). */
 let table: Record<string, number | Way | [number | Way, number] | undefined>
 let mind: (text: string) => Promise<string>
 /** What these words do to a question, and which were asked about. */
@@ -450,5 +450,22 @@ describe('what else they say to it', () => {
     await say('Mhm, that one.')
     expect(asked).toHaveLength(2)
     expect(asked[0]!.since).toEqual([{ who: 'They', words: ASKS[0] }, { who: 'Chief', words: 'An owner says it aloud, and the oven plays the tune. Should I have Kitchen add it?' }])
+  })
+})
+
+// "And the first one?" was read as "the first one?": the word that says it goes on from what was just said was off by then (2026-12-31).
+describe('a word that joins it to what was just said', () => {
+  it.each([['And the first one?', 'And the first one?'], ['Um, and the first one?', 'and the first one?'], ['So the first one?', 'So the first one?'], ['Then the first one?', 'Then the first one?'], ['Okay, the first one?', 'Okay, the first one?'], ['Um, the first one?', 'the first one?']])('is before whoever reads whether it is an answer: "%s"', async (words, is) => {
+    await put(asks('Which cover goes on the menu?', ['The green one', 'The red one']))
+    await say(words)
+    expect(asked.map(({ heard }) => heard)).toContain(is)
+    expect(asked.every(({ heard }) => heard === is)).toBe(true)
+  })
+  it.each([['And in November?', true], ['Um, and in November?', true], ['In November?', false]])('and "%s" behind a question about the past asks of the past: %s', async (words, is) => {
+    const given: string[] = []
+    mind = async (text) => { given.push(text); return '<say>[calm] The gate was painted.</say>' }
+    await say('What did Kitchen do in October?'); given.length = 0
+    await say(words)
+    expect(given.some((text) => text.includes('They ask of days that are over'))).toBe(is)
   })
 })

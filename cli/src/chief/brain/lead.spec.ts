@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { asSaid, bareWords, callsChief, withoutEnd, withoutLead } from './lead.js'
+import { asSaid, bareWords, callsChief, withJoin, withoutEnd, withoutLead } from './lead.js'
 
 const HEADS = ['Um, ', 'uh ', 'Oh, ', 'ah, ', 'Hmm, ', 'well, ', 'Well ', 'So, ', 'okay so ', 'And ', 'then ', 'hey ', 'Hey Chief, ', 'Chief, ', 'okay, ', 'Alright, ', 'right, ', 'okay Chief, ', 'um, well, ', 'Oh. ', 'look, ', 'ok ']
 it.each(['tell Docs to wait', 'have the shop agent wait', 'another time', 'forget it', 'keep it closed', 'the blue one', 'is it done yet?', 'I need to look at it first', "that's Mia's call", 'how are the pictures in Docs', 'be quiet please', "let's do it", 'thank you'])('is taken off before "%s", in every form', (words) => {
@@ -68,3 +68,12 @@ it('that a question comes is no part of it', () => {
   for (const said of ['Cho anh hỏi vợ đã.', 'Để anh hỏi lại đã.', 'Để anh hỏi Docs sao rồi.', 'Cho anh hỏi.', 'Cho anh hỏi cái này chút.', 'Anh hỏi Docs xong chưa?', 'Let me ask my wife first, is that okay?', 'Can I ask Docs to stop?', 'May I ask Tom?', 'The question is, how much?']) expect(withoutLead(said), said).toBe(said)
 })
 
+it.each([
+  ['And the other one?', 'And the other one?'], ['Um, and the other one?', 'and the other one?'], ['Then how long will that take?', 'Then how long will that take?'], ['So which one is better, please?', 'So which one is better'],
+  ['Okay, the other one.', 'the other one.'], ['The other one.', 'The other one.'], ['Thì bao lâu?', 'Thì bao lâu?'], ['Vậy, bao lâu?', 'Vậy, bao lâu?'],
+])('a word that joins it to what was just said is given back to whoever has to know that: "%s"', (whole, is) => { expect(withJoin({ heard: bareWords(whole), whole })).toBe(is) })
+it('and nothing else is: a part stays that part, and a yes in front stays a yes', () => {
+  expect(withJoin({ heard: 'okay, tomorrow', whole: 'um, okay, tomorrow then' })).toBe('okay, tomorrow')
+  expect(withJoin({ heard: 'the blue one', whole: 'and the blue one, and how is Shelf' })).toBe('the blue one')
+  expect(withJoin({ heard: 'the blue one' })).toBe('the blue one')
+})
