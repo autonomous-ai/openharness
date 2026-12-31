@@ -236,7 +236,7 @@ describe('what is over in the middle of a sentence', () => {
       expect(devices.clips.at(-1)).toMatchObject({ about: d.id, text: expect.stringContaining('again') })
     })
     // The reader of pauses had these for the half of a sentence, and they heard nothing (2026-12-31).
-    it.each([['Let me look at them first.', 'later'], ['I need to see it first.', 'later'], ['Để anh coi đã.', 'later']] as const)('but who wants to look at it first gets a word: "%s"', async (words, way) => {
+    it.each([['Let me look at them first.', 'later'], ['Let me look at them first.', 'else'], ['I need to see it first.', 'later'], ['Để anh coi đã.', 'later']] as const)('but who wants to look at it first gets a word: "%s"', async (words, way) => {
       const d = beta()
       talk.line({ touch: 'next', decision: d.id })
       await devices.says()

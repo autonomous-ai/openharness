@@ -999,7 +999,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const is = await isBroken(turn), words = turn.whole ?? turn.heard
     if (turn.signal.aborted) return turn.code.push(WENT_ON) > 0
     // The reader of pauses alone has it for a half: "Let me look at them first." was met with silence (2026-12-31).
-    if (is === 'later' && !stopsShort(words) && !thinksAloud(words) && !clauses(words).some((one) => isWait(one))) return false
+    if ((is === 'later' || (is !== true && turn.asked && wantsTime(words, turn.asked))) && !stopsShort(words) && !thinksAloud(words) && !clauses(words).some((one) => isWait(one))) return false
     // "Give me a moment… what?" was heard by who only wanted that (2026-12-31).
     if (is !== true) {
       talk.short = is === 'later' || !talk.short ? undefined : { ...talk.short, at: talk.now(), to: saidTo(), isAloud: true }
