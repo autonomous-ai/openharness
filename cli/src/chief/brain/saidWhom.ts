@@ -66,7 +66,7 @@ const NOT_IT = /(?:^| )(?:not|except|but|without|trừ|không phải|đâu phả
 const placeOf = (said: string, some: string): number => (some === '' ? -1 : ` ${said} `.indexOf(` ${some} `))
 
 /** Whom their words name, and whom they say it is not for. Of one called as a word is that may be the word alone, so what rests on it is only asked. */
-function namesIn(agents: ChiefAgent[], words: string): { named: string[]; not: string[]; at: number } {
+export function namesIn(agents: ChiefAgent[], words: string): { named: string[]; not: string[]; at: number } {
   const said = plain(words), all = mentioned(agents, words, () => true).filter(({ score }) => score >= NAMED)
   const isNot = (heard: string): boolean => { const at = placeOf(said, plain(heard)); return at > 0 && NOT_IT.test(said.slice(0, at).trimEnd()) }
   const named = all.filter(({ heard }) => !isNot(heard)), places = named.map(({ heard }) => placeOf(said, plain(heard))).filter((at) => at >= 0)
@@ -170,6 +170,8 @@ export function isToAll(agents: ChiefAgent[], picked: Picked): true | 'ask' | st
 }
 /** "Tell all of them". "Yes, all of them." and "send it to all of them" are of what it is about. */
 const TOLD_ALL = new RegExp(`(?:^| )${TELL} (?:all|every(?:one|body)|every agent|tất cả|cả (?:nhóm|đội|đám|bọn|tụi|lũ)|mọi (?:người|agent|đứa)|hết (?:tụi|bọn))(?= |$)`, 'u')
+/** Their order without whom it is for: "tell the first two to stop" is "to stop". */
+export const withoutWhom = (heard: string): string => heard.split(/([,.;!?…]+)/).map((one) => [TOLD_PLACE, TOLD_BOTH, TOLD_THEM].reduce((left, whom) => left.replace(whom, ' '), plain(one) || one)).join('')
 /** To what Chief offered for one agent they say more of them: "tell both", "kêu tụi nó …". That is no yes for that one alone. "Them" may be one in English, so it counts where two were just spoken of and no yes stands before it. */
 export function isForMore(agents: ChiefAgent[], heard: string, before: string, talk: Picked['talk']): boolean {
   const said = plain(heard), them = TOLD_THEM.exec(said)?.[0]
