@@ -36,17 +36,17 @@ const say = async (text: string): Promise<string> => { const from = devices.clip
 
 describe('behind an order that went', () => {
   it.each([
-    ['Tell Wren to use the old font again. What was that font called?', 'Use the old font again.', 'Nobody has said what it is called. Should Wren repeat it?', 'Nobody has said what it is called.'],
-    ['Tell Wren to use the old font again. What was that font called?', 'Use the old font again.', 'Nobody has said what it is called, shall Wren look it up?', 'Nobody has said what it is called.'],
-    ['Tell Wren to use the old font again. What was that font called?', 'Use the old font again.', 'Nobody has said it — did Wren mention it?', 'Nobody has said it.'],
-    ['Tell Wren to use the old font again. What was that font called?', 'Use the old font again.', 'Nobody has said it. Shall I ask Wren?', 'Nobody has said it.'],
-    ['Cho Wren dùng lại phông cũ. Phông đó tên gì nhỉ?', 'Dùng lại phông cũ.', 'Tên phông thì chưa ai nói, để Wren nhắc lại nhé?', 'Tên phông thì chưa ai nói.'],
-  ])('"%s": what no yes could do is not offered (%s, %s)', async (heard, message, reply, left) => {
+    ['Tell Wren to use the old font again. What was that font called?', 'Use the old font again.', 'Nobody has said what it is called. Should Wren repeat it?', "I'm asking Wren what it is called."],
+    ['Tell Wren to use the old font again. What was that font called?', 'Use the old font again.', 'Nobody has said what it is called, shall Wren look it up?', "I'm asking Wren what it is called."],
+    ['Tell Wren to use the old font again. What was that font called?', 'Use the old font again.', 'Nobody has said it — did Wren mention it?', "Nobody has said it. I'm asking Wren."],
+    ['Tell Wren to use the old font again. What was that font called?', 'Use the old font again.', 'Nobody has said it. Shall I ask Wren?', "Nobody has said it. I'm asking Wren."],
+    ['Cho Wren dùng lại phông cũ. Phông đó tên gì nhỉ?', 'Dùng lại phông cũ.', 'Tên phông thì chưa ai nói, để Wren nhắc lại nhé?', 'Tên phông thì chưa ai nói. Để hỏi Wren.'],
+  ])('"%s": what they asked beside it is asked, and not offered (%s, %s)', async (heard, message, reply, left) => {
     tells = message; says = reply
     const said = await say(heard)
     expect(said).toContain(left)
     expect(said).not.toContain('?')
-    expect(devices.sends).toHaveLength(1)
+    expect(devices.sends.map(({ text }) => text.split('\n')[0])).toEqual([message, heard.slice(heard.indexOf('. ') + 2)])
   })
   it.each([
     ['Wren called it the round one, right?', ''], ['I will have Wren repeat it, okay?', ''], ['Did Wren mention it?', ''], ['If you like, shall Wren repeat it?', ''],
@@ -129,6 +129,20 @@ describe('behind an order that went', () => {
     reading = { options: [0.1, 0], ways: { own: 0, later: 0, over: 0, else: 0.9 } }
     expect(await say(words)).not.toMatch(/Wren has it|Sent to Wren/)
     expect(devices.sends).toHaveLength(1)
+  })
+  // "Nhớ hỏi Wren số của tuần trước." was read back as "Bảo Wren nhớ hỏi Wren …": Wren would have been told to ask itself (2026-12-31).
+  it.each([
+    ['Nhớ hỏi Wren số của tuần trước.', 'Chuyển chuyện đó cho Wren nhé?', "Hỏi Wren ‘số của tuần trước’ nhé?", 'Ừ.', 'Số của tuần trước?'],
+    ['Đừng quên hỏi Wren số của tuần trước nha.', 'Chuyển chuyện đó cho Wren nhé?', "Hỏi Wren ‘số của tuần trước’ nhé?", 'Ừ.', 'Số của tuần trước?'],
+    ['Nhớ bảo Wren in lại tờ giá.', 'Chuyển chuyện đó cho Wren nhé?', 'Bảo Wren in lại tờ giá nhé?', 'Ừ.', 'In lại tờ giá.'],
+    ['Remember to ask Wren for the numbers of last week.', 'Shall I pass that on to Wren?', 'Should I ask Wren, ‘the numbers of last week’?', 'Yes.', 'The numbers of last week?'],
+    ["Don't forget to tell Wren to print the price list again.", 'Shall I pass that on to Wren?', 'Should I tell Wren, ‘print the price list again’?', 'Yes.', 'Print the price list again.'],
+  ])('"%s": what it asks back is what that agent is asked or told, and a yes sends just that', async (heard, reply, asks, yes, goes) => {
+    says = reply
+    expect(await say(heard)).toBe(asks)
+    says = 'I see.'
+    await say(yes)
+    expect(devices.sends.map((one) => one.text.split('\n')[0])).toEqual([goes])
   })
   // The reader took "Ừ." for no answer, and "Hỏi Wren nhé?" was all they heard to it, again (2026-12-31).
   it.each([['How many tests are red? And tell Wren to mend the sign-in first.', 'Mend the sign-in first.', 'I have not seen anything about that.', 'Yes.', 'How many tests are red?'],

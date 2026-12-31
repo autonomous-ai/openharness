@@ -460,3 +460,30 @@ describe('words to somebody in the room, with a question before them', () => {
     expect(await say('yes, but after lunch and quietly')).not.toBe('')
   })
 })
+describe('what went before this talk is never told as if it had just gone', () => {
+  const later = async (ms = 67 * 60_000): Promise<void> => {
+    talk.line({ over: 'silence' }); await pass(ms)
+    talk.line({ touch: 'talk' }); await pass(50)
+  }
+  it.each([
+    ['What did you just tell Docs?', 'Nothing to Docs in this talk. The last was today at 12: I told Docs to pick a title.'],
+    ['What did you just tell them?', 'Nothing in this talk. The last was today at 12: I told Docs to pick a title.'],
+    ['What did you tell Docs?', 'That was today at 12: I told Docs to pick a title.'],
+    ['Em vừa nhắn gì cho Docs vậy?', 'Trong cuộc này chưa nhắn gì cho Docs. Lần trước là lúc 12 giờ trưa nay: Đã nhắn Docs, "Pick a title".'],
+  ])('"%s"', async (words, is) => {
+    await say('Tell Docs to pick a title.'); await later()
+    expect(await say(words)).toBe(is)
+  })
+  it('nor in a talk that has gone on for an hour', async () => {
+    await say('Tell Docs to pick a title.'); await pass(67 * 60_000)
+    expect(await say('What did you just tell Docs?')).toBe('That was today at 12: I told Docs to pick a title.')
+  })
+  it('and what went in it has just gone', async () => {
+    await say('Tell Docs to pick a title.'); await later(); await say('Tell Docs to print the map.')
+    expect(await say('What did you just tell Docs?')).toBe('I told Docs to print the map.')
+  })
+  it('nor is it old where they have only opened the talk again', async () => {
+    await say('Tell Docs to pick a title.'); await later(5_000)
+    expect(await say('What did you just tell Docs?')).toBe('I told Docs to pick a title.')
+  })
+})

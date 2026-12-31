@@ -8,6 +8,7 @@ import { ensureUtf8Locale } from '../lib/childLocale.js'
 import { exitOnFatal, ignoreLogWriteErrors, installTimestampedConsole } from '../lib/log.js'
 import { chiefFolder } from './folder.js'
 import { Book, holding } from './shared/book.js'
+import type { Taken } from './brain/reason.js'
 import type { ChiefLine, Devices, Log, ModelAccess, OpenBrain, OpenReader, Reader } from './types.js'
 import { openOpened } from './opened.js'
 import { openTrace, tellRunning } from './watch/store.js'
@@ -23,7 +24,7 @@ export interface ChiefParts {
   openReader: OpenReader
   openBrain: OpenBrain
   /** Whether the model takes our key. */
-  takesKey: (model: ModelAccess) => Promise<'took' | 'refused' | 'none'>
+  takesKey: (model: ModelAccess) => Promise<Taken>
   /** `modelAccess` gave none, and it was a no: to wait does not help. */
   isRefused: () => boolean
   devices: Devices
@@ -67,8 +68,10 @@ async function tellAnswers(parts: ChiefParts, model: ModelAccess, signal: AbortS
   for (let tries = 0; !signal.aborted;) {
     const said = await parts.takesKey(model)
     if (signal.aborted) return
-    if (said !== 'none') parts.devices.model(said === 'refused')
+    if (said !== 'none') parts.devices.model(said !== 'took', typeof said === 'object' ? said.until : undefined)
     if (said === 'took') return
+    // Its day is used up: it is not asked before that is over. By the clock, as no timer counts the time that this computer slept.
+    if (typeof said === 'object') { while (Date.now() < said.until && !signal.aborted) await pause(Math.min(said.until - Date.now(), LOOK_MS), signal); continue }
     if (said === 'refused') tries = TRIES_MS.length - 1
     await pause(TRIES_MS[tries]!, signal)
     tries = Math.min(tries + 1, TRIES_MS.length - 1)

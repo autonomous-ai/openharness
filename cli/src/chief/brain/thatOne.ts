@@ -1,0 +1,60 @@
+/**
+ * "Why that one?" "And the other one?" "Why?": they point, and name nothing. It is always at what Chief said last. "Why that one?" behind the two
+ * pictures that Garden asks about had got the reason for a tea, as Bakery's question was still the last that was put to them; "And the other
+ * one?" had got the list of all that waits, and once more where others were still to come behind that question (2026-12-31).
+ */
+import { bareOption } from './speech.js'
+import { asksWhy, content, isQuestion, plain, within, type Tongue } from './heard.js'
+import type { Decision } from '../types.js'
+
+const FIRST = '(?:(?:and|so|ok|okay|but|well|then|hmm|thế|vậy|mà|ủa|ơ|rồi) )*', LAST = '(?: (?:then|though|chief|vậy|thế|nhỉ|hả))*'
+const THAT = new RegExp(`^${FIRST}(?:why (?:(?:is it|not) )?(?:that|this) one|(?:tại |vì )?sao (?:lại )?(?:là |chọn )?(?:cái|tấm|con|bản|loại|ảnh) (?:đó|này|ấy|kia))${LAST}$`, 'u')
+const OTHER = new RegExp(`^${FIRST}(?:(?:what about|what of|how about|why not|còn|sao không(?: chọn)?) )?(?:the other(?: one)?|other one|(?:cái|tấm|con|bản|loại|ảnh) (?:kia|còn lại)(?: (?:thì sao|sao|thế nào))?)${LAST}$`, 'u')
+/** They point at one of two that were just spoken of, and ask of it. "The other one.", with no question in it, chooses. */
+export const pointsAt = (heard: string): 'that' | 'other' | undefined => {
+  const said = plain(heard)
+  return THAT.test(said) ? 'that' : OTHER.test(said) && (/\?\s*$/.test(heard) || isQuestion(heard) || /^(?:and|what|how|why|còn) /u.test(said)) ? 'other' : undefined
+}
+/** They point at what was said last, or ask why of it, and say no more. */
+export const isOfLast = (heard: string): boolean => pointsAt(heard) !== undefined || asksWhy(heard)
+
+/** What an option is told by: its words that no other has. The name of who asks it, [name], says nothing of it: Garden asked about a wide garden view. */
+function ownWords(options: readonly string[], name: string): string[][] {
+  const words = options.map((one) => content(one)), its = content(name)
+  return words.map((all, i) => { const own = all.filter((word) => !words.some((other, at) => at !== i && other.includes(word))), rest = own.filter((word) => !its.includes(word)); return rest.length ? rest : own })
+}
+/** Those options that [text] speaks of. */
+function toldIn(options: readonly string[], text: string, name: string): number[] {
+  const said = new Set(content(text))
+  return ownWords(options, name).flatMap((own, i) => (own.some((word) => said.has(word)) ? [i] : []))
+}
+/** An answer has told them each option of [d], in the order that they stand in: "the second one" is then the same to them and to its agent. */
+export function isAllTold(d: Pick<Decision, 'options'>, text: string, name: string): boolean {
+  const said = content(text), at = ownWords(d.options, name).map((own) => said.findIndex((word) => own.includes(word)))
+  return at.length > 1 && at.every((one, i) => one >= 0 && (i === 0 || one > at[i - 1]!))
+}
+
+/** Which option they point at. [last]: what Chief said last, and what they had said before that. 'which': it may be either. Undefined: none was spoken of. */
+export function pointedAt(d: Pick<Decision, 'options'>, points: 'that' | 'other', last: { said: string; heard: string }, name: string, advice?: { option: number; said: string }): number | 'which' | undefined {
+  // "I'd say the close-up", behind the question: that is the one.
+  if (advice && last.said.includes(advice.said)) return ofTwo(d, points, advice.option)
+  // "The wide view shows all four, which the close-up does not", to what they asked of the wide view: the other one is the close-up.
+  const said = toldIn(d.options, last.said, name), heard = toldIn(d.options, last.heard, name)
+  const [first, then] = points === 'other' ? [heard, said] : [said, heard], some = first.length === 1 ? first : then.length === 1 ? then : [...first, ...then]
+  if (points === 'that' && said.length === 1 && heard.length === 1 && said[0] !== heard[0]) return 'which'
+  return some.length === 0 ? undefined : some.length > 1 ? 'which' : ofTwo(d, points, some[0]!)
+}
+const ofTwo = (d: Pick<Decision, 'options'>, points: 'that' | 'other', one: number): number | 'which' => (points === 'that' ? one : d.options.length === 2 ? 1 - one : 'which')
+
+/** Asked which of them they mean, they name one, and nothing beside it: that chooses nothing yet. */
+export function meantOf(d: Pick<Decision, 'options'>, heard: string, name: string): number | undefined {
+  const told = toldIn(d.options, heard, name)
+  return told.length === 1 && within(heard, `${d.options[told[0]!]} one mean meant please sorry cái`) ? told[0] : undefined
+}
+/** Two are possible, and both are named. */
+export function whichOneSaid(options: readonly string[], tongue: Tongue): string {
+  const each = options.map((one) => bareOption(one).replace(/^\p{Lu}(?=\p{Ll})/u, (first) => first.toLowerCase()))
+  return tongue === 'vi' ? `[curious] Ý là ${each.slice(0, -1).join(', ')}, hay ${each.at(-1)}?` : `[curious] Do you mean the ${each.slice(0, -1).join(', the ')}, or the ${each.at(-1)}?`
+}
+/** "Why?", behind an order that went: nobody but they wanted it. */
+export const askedForSaid = (name: string, tongue: Tongue): string => (tongue === 'vi' ? `[calm] Vì vừa được nhờ nói với ${name} như vậy.` : `[calm] Because you asked me to tell ${name} that.`)

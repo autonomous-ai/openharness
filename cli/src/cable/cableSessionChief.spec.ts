@@ -1253,6 +1253,16 @@ describe('a note to Chief that is only the room', () => {
     all.say({ type: 'done', text: '' })
     await vi.waitFor(() => expect(all.notes()).toEqual(['']))
     expect(all.logged.join('\n')).not.toContain('customers')
+    // Nobody spoke, and Chief had asked them to say it again (2026-12-31).
+    expect(all.lines.find((line) => 'heard' in line)).toEqual({ heard: { id: expect.anything(), text: '', ms: expect.any(Number) } })
+  })
+
+  it('and asks for one again that somebody said, of which so much was made out that it cannot be so', async () => {
+    const all = await streamed({ transcribe: async () => says('Send all those old files to the customers who asked for them, and tell all of them that the shop is shut on Monday and on Tuesday too, please.') })
+    await all.sound(spoken('one syllable', { rms: 2_400, room: 270 }))
+    all.port.say({ t: 'voice.end', uploadId: 'u1', heard: true })
+    all.say({ type: 'done', text: '' })
+    await vi.waitFor(() => expect(all.notes()).toEqual(['']))
     expect(all.lines.find((line) => 'heard' in line)).toMatchObject({ heard: { text: '', tooMany: true } })
   })
 
@@ -1864,7 +1874,8 @@ describe('a clip through the session', () => {
     // Taken, and then never heard, it counted as said.
     expect(desk.say({ id: 42, text: 'The beta is ready.' })).toBe(false)
     await settle()
-    expect([lines, port.sound, port.of('chief.say')]).toEqual([[], [], []])
+    // Chief knows that one is plugged in, and fetches its own program meanwhile: that is not over the cable.
+    expect([lines, port.sound, port.of('chief.say')]).toEqual([[{ localPro: true }], [], []])
   })
 })
 

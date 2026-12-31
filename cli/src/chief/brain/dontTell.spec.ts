@@ -71,6 +71,36 @@ describe('an answer that its agent is not to hear yet', () => {
     expect([sent(), isOpen(d)]).toEqual([[], true])
   })
 })
+describe('what only one reader takes for a no', () => {
+  const no: Reading = { options: [0, 1], ways }
+  const print = async (): Promise<Decision> => {
+    const spoken = 'The new menu is done. Print it tomorrow?', d = decisions.add({ kind: 'other', agent: attic.id, message: reader.write(attic, 'agent', spoken).n, question: 'Print the new menu tomorrow?', options: ['Yes, print it', 'No, wait with it'], facts: [], spoken, pick: 0, why: '', yes: 0, no: 1 } as Parameters<Decisions['add']>[0]), from = devices.clips.length
+    talk.line({ touch: 'next', decision: d.id }); await devices.until(() => devices.clips.length > from)
+    return d
+  }
+  // Read wrong, and surely, it had gone as "No, wait with it" (2026-12-31).
+  // An honest no may sound so too: "That is far too late." is asked back, and not let fall.
+  it.each([['That was my phone, sorry.', 'open'], ['That is far too late.', 'open'], ['Mum would be cross with me.', 'unsure']] as const)('is asked back once, short, where the other does not see it: "%s"', async (words, how) => {
+    const d = await print()
+    reading = no; settles = () => how
+    expect(await say(words)).toMatch(/wait with it.*\?$/i)
+    expect([sent(), isOpen(d)]).toEqual([[], true])
+    await say('Yes.')
+    expect([sent(), isOpen(d)]).toEqual([['No, wait with it'], false])
+  })
+  it.each(['No.', 'No, leave it.', 'Not yet, please.', "Don't print it.", 'Wait with it.', 'Hold it back.'])('and a no that code reads too goes at once, whatever that judge says: "%s"', async (words) => {
+    await print()
+    reading = no; settles = () => 'open'
+    await say(words)
+    expect(sent()).toEqual(['No, wait with it'])
+  })
+  it.each(['send', 'hold', 'later'] as const)('one that the other takes for a no or a wait goes as well: %s', async (how) => {
+    await print()
+    reading = no; settles = () => how
+    await say('The cook is still ill.')
+    expect(sent()).toEqual(['No, wait with it'])
+  })
+})
 describe('an answer that is not settled', () => {
   it('is talked on about, and nothing goes', async () => {
     const d = await ask()
@@ -210,6 +240,14 @@ describe('an order in which they put a word right', () => {
     await say('Hello.')
     return await delivery.tell({ heard, before: '', step: '', since: Date.now(), signal: new AbortController().signal, sent: [], done: new Map() } as unknown as Turn, { agents: ['Attic'], message, words: heard })
   }
+  // The model wrote both in one message, and by the question in it nothing was decided: the order went to nobody, one time of five (2026-12-31).
+  it.each([
+    ['Have Attic use the old letters again. What were they called?', 'Use the old letters again. What were they called?', 'Use the old letters again.'],
+    ['Cho Attic dùng lại phông cũ. Phông đó tên gì nhỉ?', 'Dùng lại phông cũ nhé. Phông đó tên gì?', 'Dùng lại phông cũ nhé.'],
+  ])('an order with a question behind it is judged by the order, and both go: "%s"', async (heard, message, order) => {
+    settles = ({ message: is }) => (is!.includes('?') ? 'open' : 'send')
+    expect([await told(heard, message), asked.map((one) => one.message), sent()]).toEqual([expect.objectContaining({ ok: true }), expect.arrayContaining([order]), [message]])
+  })
   it.each([
     ['Tell Attic to draft an invitation for ten. Sorry. Eleven in the morning.', 'Draft an invitation for ten. Sorry — eleven in the morning.'],
     ['Tell Attic to draft an invitation for ten, sorry, eleven.', 'Draft an invitation for ten, sorry, eleven.'],

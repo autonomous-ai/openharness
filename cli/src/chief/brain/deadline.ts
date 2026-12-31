@@ -5,7 +5,9 @@
 import type { Decision } from '../types.js'
 import { plain, saysWhen, type Tongue } from './heard.js'
 import { wantsTime } from './time.js'
-import { asksLater, dateSaid } from './when.js'
+import { clocksIn, dueToday } from './sound.js'
+import { defaultIn, promised } from './still.js'
+import { asksLater, atSaid, clockSaid, timeIn, whenSaid } from './when.js'
 import { led } from './words.js'
 
 const LED = `^${led(['sounds', 'joins', 'calls', 'okays'])}`
@@ -45,42 +47,71 @@ export function asksDeadline(words: string): OfDeadline | undefined {
 }
 
 /** "Who changed it?", right after Chief spoke of when that is needed, or asked again. */
-export const asksWho = (words: string, before: string): boolean => /needs your answer by |deadline|ask (?:you )?(?:again|before)|remind you|has to be settled|hạn |hỏi lại|nhắc/u.test(before)
-  && /^(?:(?:and|so|but|wait|vậy|thế|mà) )*(?:who (?:has )?(?:changed|moved|shifted|pushed|put) (?:it|that|this)(?: (?:back|off))?|did i (?:change|move|put) (?:it|that)(?: off)?|ai (?:đã )?(?:đổi|dời|hoãn|lùi)(?: (?:nó|cái đó|giờ|lại|vậy|thế|đó))*)$/u.test(plain(words))
+export const spokeOfTime = (before: string): boolean => /needs your answer |deadline|ask (?:you )?(?:again|before)|remind you|has to be settled|hạn |hỏi lại|nhắc/iu.test(before)
+export const asksWho = (words: string): boolean => /^(?:(?:and|so|but|wait|vậy|thế|mà) )*(?:who (?:has )?(?:changed|moved|shifted|pushed|put) (?:it|that|this)(?: (?:back|off))?|did i (?:change|move|put) (?:it|that)(?: off)?|ai (?:đã )?(?:đổi|dời|hoãn|lùi)(?: (?:nó|cái đó|giờ|lại|vậy|thế|đó))*)$/u.test(plain(words))
 
 const MINUTE = 60_000
-/** "4:14 pm", "9 am tomorrow", "Friday at 9 am": with its half of the day, as one says a time that counts. No dots: a sentence would end there. */
-const clockSaid = (time: number, now: number, tongue: Tongue): string => {
-  const said = dateSaid(time, now, tongue), half = new Date(time).getHours() < 12 ? 'am' : 'pm'
-  if (tongue === 'vi') return said.replace(/ nay$/u, '')
-  return said.replace(/(?<=at )(\d{1,2}(?::\d{2})?)$/u, `$1 ${half}`).replace(/^(?:today|tonight) at |^on /u, '').replace(/^(tomorrow)(?: night)? at (.+)$/u, '$2 $1')
-}
 const longSaid = (minutes: number, tongue: Tongue): string => {
   const vi = tongue === 'vi'
   if (minutes < 60) return vi ? `${Math.max(1, minutes)} phút` : minutes <= 1 ? 'a minute' : `${minutes} minutes`
-  if (minutes < 118) { const rest = Math.round((minutes - 60) / 5) * 5; return `${vi ? 'một tiếng' : 'an hour'}${rest ? (vi ? ` ${rest} phút` : ` and ${rest} minutes`) : ''}` }
+  if (minutes < 118) { const rest = Math.round((minutes - 60) / 5) * 5; if (rest === 30) return vi ? 'một tiếng rưỡi' : 'an hour and a half'; return `${vi ? 'một tiếng' : 'an hour'}${rest ? (vi ? ` ${rest} phút` : ` and ${rest} minutes`) : ''}` }
   const halves = Math.round(minutes / 30), hours = Math.floor(halves / 2), isHalf = halves % 2 === 1
   return vi ? `${hours} tiếng${isHalf ? ' rưỡi' : ''}` : `${hours}${isHalf ? ' and a half' : ''} hours`
 }
-/** The answer to that. The agent's time is only ever the agent's, and Chief's own reminder is said as Chief's. */
-export function deadlineSaid(of: OfDeadline, d: Pick<Decision, 'due' | 'how' | 'until' | 'isSet'>, name: string, now: number, tongue: Tongue): string {
-  const vi = tongue === 'vi', due = d.due === undefined ? undefined : Date.parse(d.due), its = `${name}${/s$/iu.test(name) ? "'" : "'s"}`
-  if (due === undefined) return vi ? `[calm] ${name} chưa cho biết hạn trả lời.` : `[calm] ${name} didn't give a deadline.`
+/** One of that day that was over as it was asked is no time to come: by its clock it would be tomorrow's. */
+const later = (said: string, from: number): number | undefined => { const today = dueToday(said, new Date(from).toISOString(), from), time = today === undefined ? timeIn(`at ${said}`, from) : Date.parse(today); return time !== undefined && time > from ? time : undefined }
+/** What its agent does by itself then, and until when they can say otherwise. */
+const doesSaid = (does: string, name: string, time: string, vi: boolean): string => (vi ? `${name} sẽ ${does} ${atSaid(time, 'vi')} nếu chưa nghe trả lời.` : `${name} will ${does} ${atSaid(time, 'en')} unless you say otherwise.`)
+/** The answer to that. The agent's time is only ever the agent's, and Chief's own reminder is said as Chief's. [before]: what Chief had just said, as nothing is heard twice running. */
+export function deadlineSaid(of: OfDeadline, d: Timed, name: string, now: number, tongue: Tongue, before = ''): string {
+  const [said, shorter] = bothSaid(of, d, name, now, tongue)
+  return `[calm] ${plain(before).includes(plain(said)) ? shorter : said}`
+}
+type Timed = Pick<Decision, 'due' | 'how' | 'until' | 'isSet' | 'facts' | 'saw' | 't'>
+function itselfOf(d: Timed, name: string, tongue: Tongue): { timesOf: (fact: string) => number[]; itself?: { does: string; time: number } } {
+  const from = Date.parse(d.saw?.at ?? d.t), timesOf = (fact: string): number[] => { const all = clocksIn(fact); return all.length === 1 ? [later(all[0]!, from) ?? []].flat() : [] }
+  // What its agent does by itself at a time is the time by which they have to answer. Of two such times nobody knows which, and a mere default is that only where the record has its time.
+  const acts = d.facts.flatMap((fact) => timesOf(fact).flatMap((time) => { const does = promised(fact, name) ?? (d.due === undefined ? undefined : defaultIn(fact) && `${tongue === 'vi' ? 'lấy' : 'take'} ${defaultIn(fact)}`); return does === undefined ? [] : [{ does, time }] }))
+  const itself = d.due === undefined ? (new Set(acts.map(({ time }) => time)).size === 1 ? acts[0] : undefined) : acts.find(({ does, time }) => does && Math.abs(time - Date.parse(d.due!)) < MINUTE)
+  return { timesOf, ...(itself && { itself }) }
+}
+/** Whether [before], what Chief said last, named the time that [d] is needed by: "Who changed it?" is of that then. */
+export function namesDue(d: Timed, name: string, now: number, tongue: Tongue, before: string): boolean {
+  const due = d.due === undefined ? itselfOf(d, name, tongue).itself?.time : Date.parse(d.due)
+  return due !== undefined && ` ${plain(before)} `.includes(` ${plain(clockSaid(due, now, tongue))} `)
+}
+/** Whether [before] was the answer about the time of [d]: what they ask next about that time is of it too, though no word of its question was in it. */
+export const saidTimeOf = (d: Timed, name: string, now: number, tongue: Tongue, before: string): boolean =>
+  namesDue(d, name, now, tongue, before) || (['when', 'who'] as const).some((of) => bothSaid(of, d, name, now, tongue).some((one) => plain(before).includes(plain(one))))
+/** In full, and in other words where they have just heard that. */
+function bothSaid(of: OfDeadline, d: Timed, name: string, now: number, tongue: Tongue): [string, string] {
+  const { timesOf, itself } = itselfOf(d, name, tongue)
+  const vi = tongue === 'vi', due = d.due === undefined ? itself?.time : Date.parse(d.due), its = `${name}${/s$/iu.test(name) ? "'" : "'s"}`
+  if (due === undefined) {
+    // What Chief does not know it never says is not so: its agent had named one, and they heard twice that there was none (2026-12-31).
+    const times = new Set(d.facts.flatMap(timesOf))
+    if (times.size !== 1) return vi ? [`Chưa thấy ${name} nói hạn trả lời.`, `Vẫn chưa có hạn nào từ ${name}.`] : [`I haven't seen a deadline from ${name}.`, `Still none from ${name}.`]
+    const named = clockSaid([...times][0]!, now, tongue)
+    return vi ? [`${name} có nhắc ${named}. Chưa chắc đó là hạn trả lời.`, `Chỉ biết ${name} nhắc ${named}.`] : [`${name} mentioned ${named}. I'm not sure that's the deadline.`, `${named} is all I have from ${name}.`]
+  }
   const time = clockSaid(due, now, tongue)
-  if (due <= now) return vi ? `[calm] Đã quá hạn ${time} của ${name}.` : `[calm] ${its} ${time} deadline has passed.`
+  if (due <= now) return vi ? [`Đã quá hạn ${time} của ${name}.`, `Hạn là ${time}, qua rồi.`] : [`${its} ${time} deadline has passed.`, `It was ${time}, and that's over.`]
   if (of === 'who') {
     const again = d.how === 'later' && d.until !== undefined && Date.parse(d.until) > now ? clockSaid(Date.parse(d.until), now, tongue) : undefined
     // The time was Chief's own choice: it says that it was Chief.
-    if (again && !d.isSet) return vi ? `[calm] Chief dời giờ nhắc sang ${again}. Hạn trả lời ${name} vẫn là ${time}.` : `[calm] I moved my reminder to ${again}. ${its} deadline is still ${time}.`
-    if (again) return vi ? `[calm] Chỉ giờ nhắc thay đổi. Chief sẽ hỏi lại lúc ${again}. Hạn trả lời ${name} vẫn là ${time}.` : `[calm] Only the reminder changed. I'll ask again at ${again}. ${its} deadline is still ${time}.`
-    return vi ? `[calm] Chưa thấy thay đổi gì. Hạn trả lời ${name} vẫn là ${time}.` : `[calm] I don't see a change. ${name} still needs your answer by ${time}.`
+    if (again && !d.isSet) return vi ? [`Chief dời giờ nhắc sang ${again}. Hạn trả lời ${name} vẫn là ${time}.`, `Hạn vẫn là ${time}. Chief chỉ dời giờ nhắc.`] : [`I moved my reminder to ${again}. ${its} deadline is still ${time}.`, `Still ${time}. I only moved my reminder.`]
+    if (again) return vi ? [`Chỉ giờ nhắc thay đổi. Chief sẽ hỏi lại ${atSaid(again, 'vi')}. Hạn trả lời ${name} vẫn là ${time}.`, `Hạn vẫn là ${time}. Chỉ giờ nhắc thay đổi.`] : [`Only the reminder changed. I'll ask again ${atSaid(again, 'en')}. ${its} deadline is still ${time}.`, `Still ${time}. Only the reminder changed.`]
+    return vi ? [`Chưa ai đổi. Vẫn là ${time}.`, `Hạn vẫn vậy, ${time}.`] : [`Nobody changed it. It's still ${time}.`, `Still ${time}.`]
   }
   const isToday = new Date(due).toDateString() === new Date(now).toDateString()
-  return `[calm] ${of === 'long' && isToday ? `${vi ? 'Còn khoảng' : 'About'} ${longSaid(Math.round((due - now) / MINUTE), tongue)}. ` : ''}${needsSaid(name, time, vi)}`
+  const left = of === 'long' && isToday ? `${vi ? 'Còn khoảng' : 'About'} ${longSaid(Math.round((due - now) / MINUTE), tongue)}` : '', does = itself?.does ? doesSaid(itself.does, name, time, vi) : needsSaid(name, time, vi)
+  return left ? [`${left}. ${does}`, `${left}, ${vi ? 'tới' : 'until'} ${time}.`] : [does, `${vi ? 'Trước' : 'By'} ${time}.`]
 }
 const needsSaid = (name: string, time: string, vi: boolean): string => (vi ? `Hạn trả lời ${name} là ${time}.` : `${name} needs your answer by ${time}.`)
+/** Its own time, in one sentence, where that is sooner than they want it. */
+export const dueSaid = (due: number, name: string, now: number, tongue: Tongue): string => (tongue === 'vi' ? `[calm] Hạn trả lời ${name} là ${whenSaid(due, now, tongue)}, nên trước đó sẽ hỏi lại nhé.` : `[calm] ${name} needs your answer ${whenSaid(due, now, tongue)}, so I'll ask you before that.`)
 /** The time they named for a reminder is past the agent's own: they hear both, and when Chief asks. */
 export const tooLateSaid = ({ theirs, due, until }: { theirs: number; due: number; until: number }, name: string, now: number, tongue: Tongue): string => {
   const [late, time, again] = [theirs, due, until].map((one) => clockSaid(one, now, tongue)) as [string, string, string]
-  return tongue === 'vi' ? `[calm] ${late.charAt(0).toUpperCase()}${late.slice(1)} thì muộn quá. ${needsSaid(name, time, true)} Chief sẽ nhắc lúc ${again}.` : `[calm] ${late} would be too late. ${needsSaid(name, time, false)} I'll remind you at ${again}.`
+  return tongue === 'vi' ? `[calm] ${late.charAt(0).toUpperCase()}${late.slice(1)} thì muộn quá. ${needsSaid(name, time, true)} Chief sẽ nhắc ${atSaid(again, 'vi')}.` : `[calm] ${late} would be too late. ${needsSaid(name, time, false)} I'll remind you ${atSaid(again, 'en')}.`
 }

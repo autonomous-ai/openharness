@@ -27,6 +27,8 @@ const AS_LOUD = 0.7
 const WORD_IN_MS = 2_000
 /** From voice.end to a whole `done`. The backend's own finalize wait is 2 s, so a whole done lands before this. */
 export const STREAM_FINAL_MS = 2_500
+/** Where the fallback was asked for all of it at the pause, what it gave is taken from here on: 44 ends of 44 were there within 0.34 s (2026-12-31). */
+export const AHEAD_FINAL_MS = 700
 /** And of a note to Chief that no word has shown of by then. Words show a quarter of a second after they are said, and the Pro
  *  ends a note half a second after the last: what would come later is rare, and the microphone is shut meanwhile. */
 export const NO_WORD_MS = 300
@@ -227,7 +229,12 @@ export class VoiceStream implements VoiceRecording {
       if (ms > 0) this.last(ms, () => this.nothing('no_word'))
       else this.nothing('nobody')
     } else {
-      this.last(STREAM_FINAL_MS, () => this.takeOver('final_timeout'))
+      const ahead = this.ahead(), takesOver = (): void => this.takeOver('final_timeout')
+      if (ahead && (this.confirmed || this.tentative)) this.last(AHEAD_FINAL_MS + this.farMs(), () => {
+        this.final = this.timer.set(takesOver, Math.max(0, STREAM_FINAL_MS - AHEAD_FINAL_MS - this.farMs()))
+        void ahead.answer.then(({ text }) => this.takeAhead(text))
+      })
+      else this.last(STREAM_FINAL_MS, takesOver)
       // Read once, the finalize on its way: the whole recording is in.
       this.meter = this.read()
     }
@@ -565,6 +572,20 @@ export class VoiceStream implements VoiceRecording {
     if (this.bytes > from) batch.push(this.clip().subarray(from))
     this.queue = []
     if (this.finishing) this.finishBatch()
+  }
+
+  /** The stream does not end, and the fallback had all of it since the pause: its words are what they said. */
+  private takeAhead(text: string): void {
+    if (this.phase !== 'live' || this.aborted || this.isSure() || !text || isTooFew(text, this.spokenFrom(0))) return
+    this.phase = 'gone'
+    this.end = 'again'
+    this.kind = 'final_timeout'
+    this.againUsed = this.isAheadUsed = true
+    // What it had made out is not what counts, so neither is what it missed or doubts.
+    this.confirmed = this.tentative = ''
+    this.doubted = []
+    this.leave()
+    this.settle(text)
   }
 
   private finishBatch(): void {

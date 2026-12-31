@@ -151,7 +151,7 @@ describe('a no', () => {
   })
   it('and later is as with others', async () => {
     const d = idea(); await put(d)
-    expect(await say('Later.')).toMatch(/remind you/)
+    expect(await say('Later.')).toMatch(/ask again in an hour/)
     expect([sent(), decisions.get(d.id)!.how]).toEqual([[], 'later'])
   })
 })

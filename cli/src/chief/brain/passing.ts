@@ -75,6 +75,27 @@ export function daysIn(text: string, at: number): Set<number> {
     ...(TODAY.test(said) ? [day] : []), ...(TOMORROW.test(said) ? [(day + 1) % 7] : []), ...(YESTERDAY.test(said) ? [(day + 6) % 7] : []),
   ])
 }
+/** The parts of a day in either language, from hour to hour: they overlap, as people's do, and a night goes on past midnight. */
+const PARTS: Array<[said: RegExp, any: RegExp, ...hours: Array<[from: number, to: number]>]> = [
+  [/\bthis morning\b|sáng nay/iu, /\bmorning\b|sáng/iu, [4, 12]], [/trưa nay/iu, /\bnoon\b|\bmidday\b|trưa/iu, [11, 14]], [/\bthis afternoon\b|chiều nay/iu, /\bafternoon\b|chiều/iu, [12, 19]],
+  [/\b(?:this evening|tonight)\b|(?:tối|đêm) nay/iu, /\b(?:evening|tonight|(?:mid|over)?night|nightly)\b|tối|đêm/iu, [17, 24], [0, 5]],
+]
+/** "Lúc 15 giờ", "15h". */
+const VI_HOUR = /(?<![\d:.])(1[3-9]|2[0-3]) ?(?:giờ|h)(?![\p{L}\d])/giu
+/** The part of today that [said] names, where no point of [points] has it: "since this morning" of what is there since 13:40. A point is of when it was written too, where it has no
+ *  time, or one that is still to come: "live, photos are due by 16:00". */
+function wrongPart(said: string, points: string[], now: number): string | undefined {
+  return PARTS.flatMap(([is, any, ...hours]) => {
+    const name = is.exec(said)?.[0], isIn = (minutes: number): boolean => hours.some(([from, to]) => minutes >= from * 60 && minutes < to * 60)
+    return name && !points.some((point) => {
+      const at = lineTime(point, now) ?? now, fact = asOf(bare(point), at, now)
+      if (fact === undefined) return false
+      const clocks = [...timesIn(fact), ...[...fact.matchAll(VI_HOUR)].map(([, hour]) => [Number(hour) * 60])], written = new Date(at).getHours() * 60 + new Date(at).getMinutes()
+      const isWritten = daysBetween(at, now) === 0 && clocks.every((ways) => Math.min(...ways) > written || (COMES.test(fact) && Math.max(...ways) > written))
+      return any.test(fact) || clocks.flat().some(isIn) || (isWritten && isIn(written))
+    }) ? [name] : []
+  })[0]
+}
 const midnight = (at: number): number => new Date(at).setHours(0, 0, 0, 0)
 /** Whole days from [from] to [to], by the calendar. */
 export const daysBetween = (from: number, to: number): number => Math.round((midnight(to) - midnight(from)) / DAY_MS)
@@ -107,6 +128,11 @@ const inEnglish = (said: string, facts: string[]): string => said.replace(/(?<=\
 
 /** That it goes well is said of anything. */
 const EMPTY = /\b(?:is|are|goes?|going|doing|looks?|looking|coming|progressing|moving) (?:very |really |all )?(?:well|good|great|fine|okay|ok|nicely|smoothly|on track|as planned|along)\b|(?:mọi (?:thứ|việc)|tiến triển|đang|vẫn) (?:đều )?(?:ổn|tốt|suôn sẻ)/iu
+/** That there is no more to say is no news, and it is of what Think has before it, not of their work: "That's all the notes say." */
+const NO_MORE = /^(?:(?:so far|for now),? )?(?:(?:that(?:'s|’s| is) (?:all|it)(?: there is)?|(?:there(?:'s|’s| is) )?(?:nothing (?:else|more|new|further)|no (?:other|more|further|new) news)(?: (?:is|was|has been))?)(?: (?:the notes (?:say|show|have)|(?:noted|reported|known|said|written)|to (?:report|say|tell|add|note)))?(?: (?:yet|now|so far|for now|right now|at the moment))?|the notes (?:say|show|have) nothing (?:else|more|new|further)|(?:(?:hiện|ghi chú|vẫn|ngoài ra) )*(?:(?:chỉ (?:có )?|có )(?:vậy|thế)(?: thôi)?|(?:chưa|không) (?:có|còn|nói|ghi) (?:tin )?gì (?:khác|thêm|mới|nữa)(?: (?:để|cần) (?:báo(?: cáo)?|nói|kể|ghi))?(?: (?:cả|nữa|lúc này|hiện giờ))?))[.!…]*$/iu
+/** "Nothing else has happened yet" was said of a project with one line: only where a point says that itself is it one (2026-12-31). */
+const NOTHING_ELSE = /^(?:(?:so far|for now),? )?(?:nothing (?:else|more|new|further) (?:has been|has|is|was) (?:happened|changed|ready|done|finished|started|planned|new)|(?:(?:hiện|vẫn|ngoài ra) )*(?:chưa|không) có gì (?:khác|thêm|mới|nữa) (?:xảy ra|thay đổi|xong|sẵn sàng|bắt đầu))(?: (?:yet|now|since|so far|for now|cả|nữa))?[.!…]*$/iu
+const SAYS_NOTHING = /\b(?:nothing|none|no other|no more|only)\b|(?:^|[^\p{L}])(?:(?:không|chưa) (?:có|còn) gì|chỉ)(?=$|[^\p{L}])/iu
 interface Known { project: string; points: string[]; tongue: Tongue; now: number }
 /** All that code finds wrong with [said] of a project: how it is said, and what it says where code can tell. */
 export function faultsOf(said: string, { project, points, tongue, now }: Known, [most, letters] = FIRST[tongue]): string[] {
@@ -125,6 +151,7 @@ export function faultsOf(said: string, { project, points, tongue, now }: Known, 
   else if (IS_GREEN.test(said)) all.push('"green" is a word for those who build it')
   if (tongue === 'vi' && DAYS.some((name) => new RegExp(`\\b${name}`, 'i').test(said))) all.push('its day is in English')
   if (EMPTY.test(said)) all.push('it only says that all is well')
+  if (NO_MORE.test(said.trim()) || (NOTHING_ELSE.test(said.trim()) && !facts.some((fact) => SAYS_NOTHING.test(fact)))) all.push('it only says that there is no more to say')
   if (waitsForThem(said)) all.push('it says that something waits for them, which is told apart from this')
   const number = invented(tongue === 'vi' ? inEnglish(said, facts) : said, [project, ...facts, ...facts.map((fact) => fact.toLowerCase().split(/[^\p{L}\p{N}]+/u).map(asDigits).join(' '))])
   if (number) all.push(`it says ${number}, which its points do not`)
@@ -138,6 +165,8 @@ export function faultsOf(said: string, { project, points, tongue, now }: Known, 
   // "By 19:30" is of the day it was written on.
   const named = new Set(points.flatMap((point) => { const at = lineTime(point, now) ?? now; return [...daysIn(point, at), ...(CLOCK.test(bare(point)) ? [new Date(at).getDay()] : [])] })), written = new Set(points.map((point) => new Date(lineTime(point, now) ?? now).getDay()))
   if ([...daysIn(said, now)].some((day) => !named.has(day) && (COMES.test(said) || !written.has(day)))) all.push('it names a day that its points do not')
+  const part = wrongPart(said, points, now)
+  if (part) all.push(`it says ${part.toLowerCase()}, and no point is of that part of the day`)
   return all
 }
 

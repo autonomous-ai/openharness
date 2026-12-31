@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { adviceSaid } from '../decide/advice.js'
 import { prompt } from './prompts.js'
-import { amounts, asSaid, dueToday, ownTopic, readSaid, reasonOf, sayText, stiff, tappedSaid, theirTongue, toneOf, topicFor, topicFrom, topicOf, toYou } from './sound.js'
+import { amounts, asSaid, dueToday, ownTopic, readSaid, reasonOf, sayText, stiff, tappedSaid, theirTongue, toneOf, topicFor, topicFrom, topicOf, toYou, unheard } from './sound.js'
 
 const NOW = new Date(2026, 11, 29, 14, 0).getTime()
 const at = (hours: number, minutes = 0) => new Date(2026, 11, 29, hours, minutes).toISOString()
@@ -93,11 +94,11 @@ describe('how a decision sounds', () => {
 
   it('has one rule, in both prompts that ask for words', () => {
     const rule = (name: string) => { const text = prompt(name); return text.slice(text.indexOf('spoken is heard out of nowhere'), text.indexOf('  Bad: The price page')) }
-    expect(rule('think-look').length).toBeGreaterThan(1_000)
-    expect(rule('think-say')).toBe(rule('think-look'))
+    expect(rule('think-words').length).toBeGreaterThan(1_000)
+    expect(rule('think-say')).toBe(rule('think-words'))
     // What they show as good is good.
-    for (const [, good] of rule('think-look').matchAll(/^ {2}Good: (.*)$/gm)) expect([good, stiff(good!)]).toEqual([good, undefined])
-    for (const [, bad] of rule('think-look').matchAll(/^ {2}Bad: (.*)$/gm)) expect([bad, stiff(bad!) !== undefined]).toEqual([bad, true])
+    for (const [, good] of rule('think-words').matchAll(/^ {2}Good: (.*)$/gm)) expect([good, stiff(good!)]).toEqual([good, undefined])
+    for (const [, bad] of rule('think-words').matchAll(/^ {2}Bad: (.*)$/gm)) expect([bad, stiff(bad!, { options: bad!.startsWith('Harvest pies') ? ['Plum pies', 'Pear pies'] : [] }) !== undefined]).toEqual([bad, true])
   })
 
   it('is asked for once more with all that is known, and read back', () => {
@@ -181,10 +182,10 @@ describe('what a decision is called', () => {
 describe('a time today', () => {
   it.each([
     ['before 17:00', at(17)], ['by 5 pm', at(17)], ['by 5:30pm', at(17, 30)], ['at 9 am', at(9)], ['by 5 o\'clock', at(17)], ['tonight', at(21)], ['by noon', at(12)], ['end of day', at(18)], ['today', at(23, 59)],
-    ['in two hours', at(15, 40)], ['within 30 minutes', at(14, 10)], ['trước 5 giờ chiều', at(17)], ['trước 17h30', at(17, 30)], ['tối nay', at(21)], ['Tuesday 17:00', at(17)],
+    ['in two hours', at(15, 40)], ['within 30 minutes', at(14, 10)], ['trước 5 giờ chiều', at(17)], ['trước 17h30', at(17, 30)], ['tối nay', at(21)], ['Tuesday 17:00', at(17)], ['Tue 17:00', at(17)], ['by 5:30', at(17, 30)], ['trước 5:30', at(17, 30)], ['by 05:30', at(5, 30)],
   ])('is read from "%s"', (said, due) => expect(dueToday(said, at(13, 40), NOW)).toBe(due))
 
-  it.each(['Friday 17:00', 'tomorrow at 9:00', 'next week', 'thứ sáu 17h', 'soon', '14 prices', 'version 2'])('is none in "%s"', (said) => expect(dueToday(said, at(13, 40), NOW)).toBeUndefined())
+  it.each(['trước 9 giờ sáng mai', 'trước 5 giờ chiều mai', 'by 9 am on January 3', 'by 5 pm Fri', '17:00 ngày 3/1', '3 Jan 17:00', 'Friday 17:00', 'tomorrow at 9:00', 'next week', 'thứ sáu 17h', 'soon', '14 prices', 'version 2'])('is none in "%s"', (said) => expect(dueToday(said, at(13, 40), NOW)).toBeUndefined())
   it('is none that was written yesterday', () => expect(dueToday('tonight', new Date(2026, 11, 28, 13).toISOString(), NOW)).toBeUndefined())
 })
 
@@ -226,4 +227,45 @@ describe('a tapped one with no topic', () => {
     ['Step two is done. Harbor wants a smaller picture for the list. Try it?', 'Yes', 'Harbor wants a smaller picture for the list. Try it?'],
   ])('says what "they" are, and no more than that: "%s"', (spoken, does, said) => { expect(tappedSaid(spoken, '', does)).toBe(said) })
   it('with a topic it is the topic that tells', () => { expect(tappedSaid('The cards are ready. As soon as I start, they go out. Shall I start?', 'Cards to guests')).toBe('Cards to guests: Shall I start?') })
+})
+
+describe('a question that names one of two ways', () => {
+  const PIES = ['Yes, plum pies', 'No, pear pies']
+  it.each<[string, string[], boolean]>([
+    ['Harvest pies: plum costs less, pear keeps longer. Go plum?', PIES, true],
+    ['Harvest pies: plum, which costs less, or pear, which keeps longer?', PIES, false],
+    ['Harvest pies: plum costs less, pear keeps longer. Which ones?', PIES, false],
+    ['Harvest pies are next. Bake plum pies?', ['Yes, plum pies', 'No, not yet'], false],
+    ['Harvest pies are next. Bake plum pies?', ['Yes', 'No'], false],
+    ['The fair is on Friday. Open at nine?', ['Open at nine', 'After lunch'], false],
+    ['Bánh cho hội làng. Làm mận nhé?', ['Bánh mận', 'Bánh lê'], true],
+  ])('"%s" %j', (spoken, options, isOne) => { expect(stiff(spoken, { options })?.startsWith('it names one of two ways') ?? false).toBe(isOne) })
+  it('has room for what sets each apart, and one that names one way has not', () => {
+    expect(stiff('Harvest pies: plum, which costs less, or pear, which keeps longer?', { options: PIES })).toBeUndefined()
+    expect(stiff('Shall I go and bake all of the plum pies tonight?')).toContain('8 at most')
+  })
+})
+
+describe('what Chief would do, behind the question', () => {
+  const PIES = { spoken: 'Harvest pies: plum costs less, pear keeps longer. Plum pies, or pear pies?', options: ['Plum pies, which cost less', 'Pear pies, which keep longer'], pick: 1, why: 'Pear keeps longer for the harvest.' }
+  const said = (more: Partial<typeof PIES>): string | undefined => { const d = { ...PIES, ...more }; return adviceSaid(unheard(d), d.pick) }
+  it('says no reason that they have just heard', () => { expect(said({})).toBe("I'd say pear pies.") })
+  it('says one that is new', () => { expect(said({ why: 'The school asked for pear.' })).toBe("I'd say pear pies: the school asked for pear.") })
+  it('says what they have not heard, in the option or behind it', () => {
+    expect(said({ spoken: 'The door needs paint. Blue, or white?', options: ['Blue', 'White, which costs forty euros more'], why: 'It costs forty euros more.' })).toBe("I'd say white: it costs forty euros more.")
+    expect(said({ spoken: 'The old photos fill the disk. Delete them, or move them?', options: ['Move them', 'Delete them, since there is a copy'], why: 'There is a copy.' })).toBe("I'd delete them: there is a copy.")
+  })
+  it.each([
+    ['The backup is ready. Delete the old photos?', ['Delete them', 'Keep them'], 'The backup is not ready.', "I'd keep them: the backup is not ready."],
+    ['The door needs paint. White looks cleaner. White, or blue?', ['White', 'Blue'], 'White needs more paint.', "I'd say blue: white needs more paint."],
+    ['The door needs paint. Blue, or white?', ['Blue', 'White'], 'You need it now.', "I'd say white: you need it now."],
+    ['The door needs paint. Blue, or white?', ['Blue', 'White, which costs 40 euros more'], 'It costs 40 euros more.', "I'd say white: it costs 40 euros more."],
+  ])('"%s" %j: "%s" is new', (spoken, options, why, all) => { expect(said({ spoken, options, why })).toBe(all) })
+  it('keeps what is part of the choice', () => {
+    expect(said({ options: ['Open it, do the sign tomorrow', 'Keep it closed'], pick: 0, spoken: 'The shop is ready. Open it?', why: '' })).toBe("I'd open it, do the sign tomorrow.")
+    expect(said({ options: ['Open it, but only for the team', 'Keep it closed'], pick: 0, spoken: 'The page is ready. Open it?', why: '' })).toBe("I'd open it, but only for the team.")
+    expect(said({ options: ['Keep everything since June', 'Clear it all'], pick: 0, spoken: 'The box is full. Clear it all?', why: '' })).toBe("I'd keep everything since June.")
+    expect(said({ options: ['The box which is red', 'The box which is blue'], spoken: 'Red box, or blue box?', why: '' })).toBe("I'd say the box which is blue.")
+  })
+  it('in Vietnamese too', () => { expect(said({ spoken: 'Bánh cho hội làng: mận rẻ hơn, lê để được lâu. Bánh mận, hay bánh lê?', options: ['Bánh mận, vì rẻ hơn', 'Bánh lê, vì để được lâu'], why: 'Lê để được lâu.' })).toBe('Chief chọn bánh lê.') })
 })

@@ -14,7 +14,7 @@ import { inOrder } from './list.js'
 import { againAt } from './time.js'
 import { atItsComputer, handles } from './names.js'
 import { askedOfAll, askedToo, saysOf } from './too.js'
-import { asks, asksSame, namesAnother, writtenSince } from './still.js'
+import { asks, asksOnceMore, asksSame, namesAnother, writtenSince } from './still.js'
 
 /** What opens one: the rest is the store's. */
 export type NewDecision = Omit<Decision, 'id' | 't' | 'by' | 'machine' | 'screen' | 'still' | 'until' | 'call' | 'afterView' | 'words' | 'reason' | 'how' | 'called' | 'sent' | 'outcome'> & {
@@ -376,7 +376,7 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
     const since = await writtenSince(reader, agent, message)
     for (const words of since.filter((m) => m.from === 'person' && (!d.still || m.at > d.still) && namesAnother(d, m.text, [...decisions.values()]) === undefined)) {
       const last = since.findLast((m) => m.n < words.n && m.from === 'agent' && asks(m.text))
-      if (!wasOnScreen && last && !asksSame(d.question, last.text)) continue
+      if (!wasOnScreen && last && !asksSame(d.question, last.text) && !await asksOnceMore(reader, agent, message, last.n)) continue
       if (sentByUs(agent, words)) continue
       const choice = understood(d, words.text)
       const call = typeof choice === 'object' && choice.sure ? choice.option : undefined

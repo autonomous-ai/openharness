@@ -92,7 +92,7 @@ describe('what may protect less', () => {
   })
   it('it goes at once where nothing does', async () => {
     await ask('Two pictures are missing. Skip them?', { options: ['Skip them', 'Wait for them'], yes: undefined, no: undefined })
-    expect(await say('Skip them.')).toMatch(/^Sent/)
+    expect(await say('Skip them.')).toMatch(/^Skip them, sent to /)
   })
   it.each([
     ['Press yes?', ['Yes', 'No'], "Docs can't see what it is saying yes to. Say yes anyway?", 'Yes', 'Yes.'],
@@ -292,6 +292,12 @@ describe('how the model is asked', () => {
     const lasts = lastsBy(access())({ chosen: 'Delete the drafts at six', isNamed: true }, never)
     await askedFor(1); answers(open[0]!, guard)
     expect([await lasts, open.length, bodies[0]!.includes('loosens')]).toEqual([is, 1, true])
+  })
+  // Asked how many letters went out, they were asked whether that may go (2026-12-31).
+  it.each([['How many letters went out this week?', false], ['how many letters went out this week', false], ['Which day did you send the invitation?', false], ['When you send the letters, add the map', true], ['Tuần này gửi bao nhiêu lá thư rồi?', false], ['tuần này gửi bao nhiêu lá thư rồi', false], ['How many letters went out this week? Send the rest.', true], ['Gửi mấy lá thư cho khách', true], ['When the letters are ready, send them', true]])('a question for a number changes nothing: "%s"', async (chosen, is) => {
+    const lasts = lastsBy(access())({ chosen }, never)
+    if (is) { await askedFor(2); bodies.forEach((body, i) => answers(open[i]!, body.includes('loosens') ? 'plain' : 'never')) }
+    expect([await lasts, open.length]).toEqual([is, is ? 2 : 0])
   })
   const says = (first: string | undefined, guard: string): void => bodies.forEach((body, i) => { const word = body.includes('loosens') ? guard : first; if (word) answers(open[i]!, word) })
   it.each([

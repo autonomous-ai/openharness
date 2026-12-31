@@ -24,6 +24,8 @@ import { chiefFolder } from './folder.js'
 import { redact } from './listen/redact.js'
 import { chosenOf, MINDS, readOwn, type Mind, type OwnModels } from './shared/ownModel.js'
 import type { DecideAccess, Log, ModelAccess, VoiceAccess } from './types.js'
+import { usedUntil } from './usedUp.js'
+import { VoiceFailed } from './voiceFailed.js'
 
 /** `CLAUDE_CODE_API_KEY_HELPER_TTL_MS` of Chief's sessions: well inside the 30 minutes a token lives. */
 export const KEY_HELPER_TTL_MS = 20 * 60_000
@@ -51,17 +53,13 @@ const TOKEN_WAIT_MS = 10_000
 const RENEW_MS = 10 * 60_000
 /** Past the backend's own 30 s, so its answer is the one heard. */
 const SPEECH_WAIT_MS = 35_000
+const OPENS_MS = 10_000
 
 /** How a process has the sign-in's token: `core.account.accessToken` in the devices process, which holds no credential. */
 export type AccessToken = (options?: TokenOptions) => Promise<string>
 
 /** Why there is no key, no model or no voice, in fixed words: no server's, no file's and no token's. */
 export class NoKey extends Error {}
-/** Why words were not said, as safe to log as `NoKey`: [code] is what a log line shows of it (`errorKind`). */
-export class VoiceFailed extends Error {
-  constructor(message: string, readonly code: string) { super(message) }
-}
-
 const SIGNED_OUT = 'sign in to Harness on this computer (harness login)'
 const NOT_SET_UP = 'Chief is not set up on this Harness server', NO_CHIEF = 'this Harness server has no Chief yet'
 const KEY_FILE_WRONG = '~/.config/harness/pro-relay.key must be {"key":"…","url":"https://…"}, yours alone (chmod 600)'
@@ -130,7 +128,7 @@ export async function voiceAccess(log: Log, accessToken: AccessToken): Promise<V
   return found('voice', log, async () => {
     const file = keyFile()
     if (file) {
-      return { speak: (text, signal, voice = VOICE.id) => spoken(signal, (over) => fetch(`${file.url}${VOICE.path}${voice}${VOICE.sound}${KEEPS_NOTHING}`, {
+      return { opens: () => opensTo(file.url), speak: (text, signal, voice = VOICE.id) => spoken(signal, (over) => fetch(`${file.url}${VOICE.path}${voice}${VOICE.sound}${KEEPS_NOTHING}`, {
         method: 'POST', redirect: 'error', signal: over, headers: { 'content-type': 'application/json', 'xi-api-key': file.key },
         body: JSON.stringify({ text: redact(text), model_id: VOICE.model, voice_settings: VOICE.settings }),
       })) }
@@ -138,7 +136,7 @@ export async function voiceAccess(log: Log, accessToken: AccessToken): Promise<V
     // Asked for what it says, not for the token.
     if (!served) await chiefToken(accessToken)
     served = true
-    return { speak: (text, signal) => spoken(signal, (over) => signedIn(accessToken, '/api/chief/speech', { text: redact(text) }, over)) }
+    return { opens: () => opensTo(backendHttpBase()), speak: (text, signal) => spoken(signal, (over) => signedIn(accessToken, '/api/chief/speech', { text: redact(text) }, over)) }
   })
 }
 
@@ -318,6 +316,12 @@ async function refusal(answer: Response): Promise<{ code: string; why: string }>
   return { code, why: `the server answered ${code}` }
 }
 
+/** A connection to [url], for what is asked there within the next four seconds. No key, no sign-in and no words go over it. Never rejects: what is asked then opens its own, as ever. */
+async function opensTo(url: string): Promise<void> {
+  // Not HEAD: behind that Node closes the connection.
+  await fetch(new URL(url).origin, { method: 'OPTIONS', redirect: 'manual', signal: AbortSignal.timeout(OPENS_MS) }).then((answer) => answer.arrayBuffer()).catch(() => {})
+}
+
 /** The sound of what [ask] asked for, as it comes. */
 async function* spoken(signal: AbortSignal, ask: (signal: AbortSignal) => Promise<Response>): AsyncGenerator<Buffer> {
   const over = AbortSignal.any([signal, AbortSignal.timeout(SPEECH_WAIT_MS)])
@@ -326,7 +330,7 @@ async function* spoken(signal: AbortSignal, ask: (signal: AbortSignal) => Promis
     const answer = await ask(over)
     if (!answer.ok) {
       const { why, code } = await refusal(answer)
-      throw new VoiceFailed(why, code)
+      throw new VoiceFailed(why, code, usedUntil(answer.status, answer.headers.get('retry-after')))
     }
     // A page of a proxy's, played, is a loud noise.
     if (!answer.headers.get('content-type')?.startsWith('audio/pcm')) {

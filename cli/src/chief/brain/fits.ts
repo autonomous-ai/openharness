@@ -7,7 +7,7 @@
  */
 import { redact } from '../listen/redact.js'
 import { prompt } from './prompts.js'
-import { chancesOf, type LookAccess } from './reason.js'
+import { chancesOf, twice, type LookAccess } from './reason.js'
 
 /** What was said before, the newest last, what they say now, and what is about to go to whom. */
 export interface Written { past: ReadonlyArray<{ heard: string; said: string; /** What went to whom then. */ went?: ReadonlyArray<{ to: string; message: string }> }>; said: string; to: string; message: string }
@@ -25,12 +25,12 @@ export const LEAST = 0.4
 export const talkLines = (past: Written['past']): string[] => past.flatMap((one) => [one.heard && `They said: "${one.heard}"`, ...(one.went ?? []).map((its) => `Went to ${its.to}: "${its.message}"`), one.said && `Chief said: "${one.said.replace(/\[\w+\]\s*/g, '')}"`]).filter(Boolean).slice(-PAST)
 
 /** How likely each of [WAYS] is, in their order. Rejects where nobody could say. */
-export async function fitsOdds({ past, said, to, message }: Written, access: LookAccess, signal: AbortSignal): Promise<number[]> {
-  return await chancesOf({ system: prompt('fits'), text: redact([...talkLines(past), `They say now: "${said}"`, `Message to ${to}: "${message}"`].join('\n')), access, words: WAYS, timeoutMs: FITS_MS, signal, isToSend: true })
+export async function fitsOdds({ past, said, to, message }: Written, access: LookAccess, signal: AbortSignal, timeoutMs = FITS_MS): Promise<number[]> {
+  return await chancesOf({ system: prompt('fits'), text: redact([...talkLines(past), `They say now: "${said}"`, `Message to ${to}: "${message}"`].join('\n')), access, words: WAYS, timeoutMs, signal, isToSend: true })
 }
 /** Undefined: nobody could say in time. */
 export async function fitOf(written: Written, access: LookAccess, signal: AbortSignal): Promise<Fit | undefined> {
-  const odds = await fitsOdds(written, access, signal).catch(() => undefined)
+  const odds = await twice((timeoutMs, until) => fitsOdds(written, access, until, timeoutMs), access, signal, FITS_MS)
   if (!odds) return undefined
   if (odds[0]! >= LEAST) return 'so'
   return WAYS[odds.indexOf(Math.max(...odds.slice(1)), 1)]

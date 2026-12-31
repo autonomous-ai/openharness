@@ -301,7 +301,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     const { end } = await timedChoice(it, mind, site, 'Phone prices', 30)
     await it.pro.light(1)
     expect(begun(it)).toBe(0)
-    expect(await atWarning(it, end)).toMatch(/phone prices.*by \d\d:\d\d/i)
+    expect(await atWarning(it, end)).toMatch(/phone prices.*by \d{1,2}(?::\d\d)? [ap]m/i)
     await until('the talk to end', () => it.pro.talk === null || null, 40_000, 50)
     await it.back(20 * MINUTE)
     expect(begun(it)).toBe(1)
@@ -332,7 +332,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     const { end } = await timedChoice(it, mind, site, 'Phone prices', 30)
     await it.pro.light(2)
     const words = await atWarning(it, end)
-    expect(words).toMatch(/two things.*phone prices.*by \d\d:\d\d/i)
+    expect(words).toMatch(/two things.*phone prices.*by \d{1,2}(?::\d\d)? [ap]m/i)
     expect(words.match(/[.!?]/g)).toHaveLength(1)
     expect(begun(it)).toBe(1)
   }, { clock: true })
@@ -546,7 +546,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     expect(it.pro.waiting).toBe(1)
   })
 
-  // Their last word is made out late, so the microphone is open again, and they say one thing more. While that is made out "I nearly have it for you."
+  // Their last word is made out late, so the microphone is open again, and they say one thing more. While that is made out "Just a second."
   // came for the words before it: the Pro began to say it, waited for its rest, which never came as nobody was to hear it any more, and
   // refused the answer. Twenty-five seconds of nothing (chiefWalk.e2e.ts, seed 7).
   story('who goes on while Chief is about to say that it takes a moment is answered, whenever that is', async (it, mind) => {

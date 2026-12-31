@@ -7,7 +7,7 @@
 import { redact } from '../listen/redact.js'
 import { talkLines, type Written } from './fits.js'
 import { prompt } from './prompts.js'
-import { chancesOf, type LookAccess } from './reason.js'
+import { chancesOf, twice, type LookAccess } from './reason.js'
 
 /** The agent that Chief has picked, what they wrote to it last and what it said last; and the names of others that they had to do with. */
 export interface Picked extends Pick<Written, 'past' | 'said' | 'to'> { wrote?: string; told?: string; others: readonly string[] }
@@ -22,10 +22,10 @@ const LETTERS = 200
 const short = (words: string): string => { const one = words.replace(/\s+/gu, ' ').trim(); return one.length > LETTERS ? `${one.slice(0, LETTERS)}…` : one }
 
 /** How likely it is that they left it open. Rejects where nobody could say. */
-export async function openOdds({ past, said, to, wrote, told, others }: Picked, access: LookAccess, signal: AbortSignal): Promise<number> {
+export async function openOdds({ past, said, to, wrote, told, others }: Picked, access: LookAccess, signal: AbortSignal, timeoutMs = WHICH_MS): Promise<number> {
   const picked = `Picked: ${to}${wrote ? `. They wrote to it last: "${short(wrote)}"` : ''}${told ? `. It said last: "${short(told)}"` : ''}`
-  const [, open] = await chancesOf({ system: prompt('which'), text: redact([...talkLines(past), `They say now: "${said}"`, picked, `Others: ${others.slice(0, OTHERS).join(', ')}`].join('\n')), access, words: ['shown', 'open'], timeoutMs: WHICH_MS, signal })
+  const [, open] = await chancesOf({ system: prompt('which'), text: redact([...talkLines(past), `They say now: "${said}"`, picked, `Others: ${others.slice(0, OTHERS).join(', ')}`].join('\n')), access, words: ['shown', 'open'], timeoutMs, signal })
   return open!
 }
 /** With no word in time it is not held back. */
-export const isOpenWhich = async (picked: Picked, access: LookAccess, signal: AbortSignal): Promise<boolean> => await openOdds(picked, access, signal).then((odds) => odds >= OPEN, () => false)
+export const isOpenWhich = async (picked: Picked, access: LookAccess, signal: AbortSignal): Promise<boolean> => (await twice((timeoutMs, until) => openOdds(picked, access, until, timeoutMs), access, signal, WHICH_MS) ?? 0) >= OPEN

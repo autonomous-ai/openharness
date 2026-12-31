@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { againAt, dueSaid, offersToKeep, wantsTime } from './time.js'
+import { dueSaid } from './deadline.js'
+import { againAt, offersToKeep, wantsTime } from './time.js'
 
 const gate = { options: ['Yes, open it', 'No, keep it shut'], spoken: 'The new gate is in. Open it tonight?', yes: 0, no: 1 }
 
@@ -12,7 +13,7 @@ it.each(['open it', 'yes', 'no', 'not tonight', 'open it, and let me know', 'let
 
 it('where Chief had just offered to keep it, a yes to that is that', () => {
   for (const said of ['I can hold the question until you are back.', 'Shall I keep it for later?', 'I can come back with it when you know.', 'Để em giữ lại đến khi anh hỏi xong nhé?']) expect(offersToKeep(said), said).toBe(true)
-  for (const said of ['Open it tonight?', 'Two pages are live.', 'I can ask Docs.']) expect(offersToKeep(said), said).toBe(false)
+  for (const said of ['Open it tonight?', 'Two pages are live.', 'I can ask Docs.', "I'll ask again in two hours. Docs asks: The lamps are ready. Shall we take them?", 'Để em hỏi lại sau. Lấy mấy cái đèn đó không?']) expect(offersToKeep(said), said).toBe(false)
   for (const words of ['Hold it. Yes. That sounds right. Send it back to me.', 'yes', 'okay, hold it', 'keep it', 'that sounds good']) expect(wantsTime(words, gate, true), words).toBe(true)
   // Nor is a yes with an order after it: that order is what they want.
   for (const words of ['no, open it', 'open it', 'Yeah. Tell tell it to check the camera and the speaker.', 'Okay, ask Docs for the plan.', 'yes, and tell Site to stop']) expect(wantsTime(words, gate, true), words).toBe(false)
@@ -31,8 +32,8 @@ describe('when it comes again', () => {
     expect(againAt({ due: at(15) }, undefined, now)).toEqual({ until: now + 3_600_000 })
   })
   it('and that is told in one sentence', () => {
-    expect(dueSaid(Date.parse(at(21)), now, 'en')).toBe("[calm] It has to be settled tonight at 9, so I'll ask you before that.")
-    expect(dueSaid(Date.parse(at(16, 30)), now, 'en')).toBe("[calm] It has to be settled in 30 minutes, so I'll ask you before that.")
+    expect(dueSaid(Date.parse(at(21)), 'Site', now, 'en')).toBe("[calm] Site needs your answer tonight at 9, so I'll ask you before that.")
+    expect(dueSaid(Date.parse(at(16, 30)), 'Site', now, 'en')).toBe("[calm] Site needs your answer in 30 minutes, so I'll ask you before that.")
   })
 })
 

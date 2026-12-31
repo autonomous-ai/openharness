@@ -163,7 +163,7 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
   /** As byModel.ts gives it to the check, taken as the answer comes. */
   const sources = async (words: string): Promise<string[]> => {
     const turn = talk?.turn(), found = [...turn?.found ?? []], asked = turn?.table === undefined ? undefined : decisions.get(turn.table)
-    return [...brief!.sources(asked), asksPicture(words) || asksStuck(words) ? '' : (await beside(reader, words, { nameOf: (agent) => nameOf(agent.id), now: Date.now() })).join('\n'), ...found]
+    return [...brief!.sources(asked), asksPicture(words) || asksStuck(words) ? '' : (await beside(reader, words, { nameOf: (agent) => nameOf(agent.id), now: Date.now(), ...(turn && { before: turn.before }) })).join('\n'), ...found]
   }
   let saying = '', beganAt: number | undefined, made: { text: string; at: number } | undefined
   const devices: Devices = {

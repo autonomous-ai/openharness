@@ -7,6 +7,7 @@ import { openDelivery } from './deliver.js'
 import { namesAThing, wantsFrom } from './heard.js'
 import { openNotes } from './notes.js'
 import type { Fit } from './fits.js'
+import type { Settled } from './settled.js'
 import { isOrdered, type MaybeOrder } from './orders.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
@@ -42,14 +43,17 @@ describe('whether an order is in it', () => {
 })
 
 describe('in the talk', () => {
-  let devices: FakeDevices, decisions: Decisions, talk: Talk, says: string[], told: string[], judged: MaybeOrder[], verdict: (one: MaybeOrder) => Promise<boolean | undefined>, fits: () => Promise<Fit>, tells: { agents: string[]; message: string; words?: string } | undefined, asks: number, offers: string | undefined
+  let devices: FakeDevices, decisions: Decisions, talk: Talk, says: string[], told: string[], judged: MaybeOrder[], verdict: (one: MaybeOrder) => Promise<boolean | undefined>, fits: () => Promise<Fit>, settles: () => Settled, tells: { agents: string[]; message: string; words?: string } | undefined, asks: number, offers: string | undefined
+  let reader: FakeReader
   beforeEach(async () => {
-    const book = new Book(folder()), reader = new FakeReader()
+    const book = new Book(folder())
+    reader = new FakeReader()
     devices = new FakeDevices()
     for (const name of ['Lamp', 'Otter', 'Ribbon']) reader.add(name)
     decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
-    const delivery = openDelivery({ reader, decisions, devices, fits: () => fits() })
+    const delivery = openDelivery({ reader, decisions, devices, fits: () => fits(), settles: async () => settles() })
     ;[told, judged, verdict, fits, tells, asks, offers] = [[], [], async () => true, async () => 'so', undefined, 0, undefined]
+    settles = () => 'send'
     const session = {
       ask: async (words: string, { onText }: { onText?: (soFar: string, besideTool: boolean) => void } = {}) => {
         told.push(words)
@@ -222,6 +226,110 @@ describe('in the talk', () => {
     expect(await say(heard)).toMatch(answer)
     expect([devices.sends, asks]).toEqual([[], 0])
   })
+  // The judge took the whole of it for undecided, one time in five: the question went to its agent, and of the order nobody heard any more (2026-12-31).
+  describe('an order that the judge takes for undecided', () => {
+    const lines = (): string[] => devices.sends.map((one) => one.text.split('\n')[0]!), last = (): string => devices.clips.at(-1)!.text
+    beforeEach(() => { settles = () => 'open' })
+    const ROWS = [
+      ['Let Otter use the old font again. What is that font called?', 'Use the old font again.', "Nobody has said what that font is called.", 'Should I tell Otter to use the old font again?', 'What is that font called?'],
+      ['Cho Otter dùng lại phông cũ. Phông đó tên gì nhỉ?', 'Dùng lại phông cũ nhé. Phông đó tên gì?', 'Chưa ai nói tên phông cũ là gì.', 'Bảo Otter dùng lại phông cũ nhé?', 'Phông đó tên gì nhỉ?'],
+    ] as const
+    it.each(ROWS)('beside a question is asked for by its name, and the question goes: "%s"', async (heard, message, answer, asksFor, question) => {
+      says = [answer]; tells = { agents: ['Otter'], message }
+      expect(await say(heard)).toContain(asksFor)
+      expect(last().endsWith('?')).toBe(true)
+      expect(lines()).toEqual([question])
+    })
+    it.each(ROWS.flatMap(([heard, message, answer]) => (heard.startsWith('Let') ? ['Yes.', 'Yes, do that.', 'Yeah, tell Otter that.'] : ['Ừ.', 'Ừ, làm vậy đi.']).map((yes) => [yes, heard, message, answer] as const)))('and "%s" sends just that, whatever the judge says again: "%s"', async (yes, heard, message, answer) => {
+      says = [answer]; tells = { agents: ['Otter'], message }
+      await say(heard)
+      const before = lines().length
+      says = ['I see.']; tells = undefined
+      await say(yes)
+      expect(lines().slice(before)).toEqual([message.split(/ nhé\.|\./)[0]].map((one) => expect.stringContaining(one!)))
+    })
+    it.each(['No.', 'No, leave it.', 'Yes, at some point.', 'Yes, once I have seen it.', 'Hm, maybe.'])('and "%s" sends nothing', async (no) => {
+      says = [ROWS[0][2]]; tells = { agents: ['Otter'], message: ROWS[0][1] }
+      await say(ROWS[0][0])
+      says = ['Fine.']; tells = undefined
+      const before = lines().length
+      await say(no)
+      expect(lines().slice(before)).toEqual([])
+    })
+    it.each([['Otter, run only the payment tests.', 'Run only the payment tests.', 'Should I tell Otter to run only the payment tests?'], ['nhớ hỏi Otter số của tuần trước', 'Số của tuần trước là bao nhiêu?', 'Hỏi Otter ‘số của tuần trước là bao nhiêu’ nhé?']])('alone is asked for as well: "%s"', async (heard, message, asksFor) => {
+      says = ['Got it, just that.']; tells = { agents: ['Otter'], message }
+      expect(await say(heard)).toContain(asksFor)
+      expect(lines()).toEqual([])
+      says = ['I see.']; tells = undefined
+      await say(message.startsWith('Run') ? 'Yes, go ahead.' : 'Ừ.')
+      expect(lines()).toEqual([message])
+    })
+    // What code knows for no yes the model reads, and the judge says "open" again.
+    it.each([['Ừ, bảo vậy đi.', 1], ['Bảo đi.', 1], ['Không, khỏi.', 0], ['Phông nào vậy?', 0]] as const)('and "%s", which the model takes for the yes, sends %i', async (words, n) => {
+      says = [ROWS[1][2]]; tells = { agents: ['Otter'], message: ROWS[1][1] }
+      await say(ROWS[1][0])
+      const before = lines().length
+      says = ['Gửi rồi.']; tells = { agents: ['Otter'], message: 'Dùng lại phông cũ.' }; asks = 0
+      await say(words)
+      expect(lines().slice(before).filter((one) => one.startsWith('Dùng lại'))).toHaveLength(n)
+    })
+    it('and thinking aloud, where no order is found, is talked on about', async () => {
+      verdict = async () => false; says = ['Circles are quicker to draw. What speaks for them?']; tells = { agents: ['Otter'], message: 'Use circles.' }
+      expect(await say("I'm leaning towards circles for Otter.")).not.toContain('Should I tell')
+      expect(lines()).toEqual([])
+    })
+  })
+  // Another agent's question stood, and that was read to them once more in answer to a whole order: nothing went, and nothing was said of it (2026-12-31).
+  describe('a whole order to a named agent, while the question of another stands', () => {
+    const lines = (): string[] => devices.sends.map((one) => `${reader.agent(one.agentId)!.name}: ${one.text.split('\n')[0]!}`), last = (): string => devices.clips.at(-1)!.text
+    const ROWS = [
+      { question: 'Should the sign on the door say open or welcome?', options: ['Open', 'Welcome'], heard: 'Tell Otter to draft a two-word sign for our Saturday market.', message: 'Draft a two-word sign for our Saturday market.', asksFor: 'Should I tell Otter to draft a two-word sign for our Saturday market?', yes: 'Yes.' },
+      { question: 'Bảng ngoài cửa ghi mở cửa hay xin chào?', options: ['Mở cửa', 'Xin chào'], heard: 'Bảo Otter soạn tấm bảng hai chữ cho phiên chợ thứ Bảy.', message: 'Soạn tấm bảng hai chữ cho phiên chợ thứ Bảy.', asksFor: 'Bảo Otter soạn tấm bảng hai chữ cho phiên chợ thứ Bảy nhé?', yes: 'Ừ.' },
+    ]
+    const stands = async ({ question, options }: typeof ROWS[number]): Promise<void> => {
+      const agent = reader.agents().find(({ name }) => name === 'Ribbon')!, d = decisions.add({ kind: 'design', agent: agent.id, message: reader.write(agent, 'agent', question).n, question, options, facts: [], spoken: question, pick: 0, why: '', topic: 'Door' } as Parameters<Decisions['add']>[0])
+      const from = devices.clips.length
+      talk.line({ touch: 'next', decision: d.id }); await devices.until(() => devices.clips.length > from)
+    }
+    const goes = (words: string): string => words.replace(/\.$/, '').toLowerCase()
+    it.each(ROWS)('the model only reads that question again: the order is asked for by name, and a yes sends it: "$heard"', async (row) => {
+      await stands(row)
+      says = [row.question]
+      const said = await say(row.heard)
+      expect(said).toContain(row.asksFor)
+      expect(said).not.toContain(row.question)
+      expect(asks).toBe(2)
+      expect(lines()).toEqual([])
+      await say(row.yes)
+      expect(lines().map(goes)).toEqual([goes(`Otter: ${row.message}`)])
+    })
+    it.each(ROWS)('asked once more it calls its tool: it goes, and nothing is asked: "$heard"', async (row) => {
+      await stands(row)
+      says = [row.question]; tells = { agents: ['Otter'], message: row.message }
+      expect(await say(row.heard)).not.toContain('?')
+      expect(lines()).toEqual([`Otter: ${row.message}`])
+    })
+    it.each(ROWS)('what refuses it, whatever that is, leaves it asked for: "$heard"', async (row) => {
+      await stands(row)
+      says = [row.question]; tells = { agents: ['Otter'], message: `${row.message} 12.` }
+      expect(await say(row.heard)).toContain(row.asksFor)
+      expect(lines()).toEqual([])
+    })
+    it.each(ROWS)('what it asks about the order itself is heard: "$heard"', async (row) => {
+      await stands(row)
+      const own = row.yes === 'Yes.' ? 'Which two words should Otter put on it?' : 'Otter ghi hai chữ nào lên đó?'
+      says = [own]
+      expect(await say(row.heard)).toContain(own)
+      expect(last()).not.toContain(row.asksFor)
+      expect(lines()).toEqual([])
+    })
+    it.each(ROWS)('and an answer to the question that stands is one still: "$options"', async (row) => {
+      await stands(row)
+      says = ['I see.']
+      await say(`${row.options[0]}.`)
+      expect(lines()).toEqual([`Ribbon: ${row.options[0]}`])
+    })
+  })
   it('and a question alone goes to who may know it', async () => {
     verdict = async () => false; says = ['</say><offer code="CODE" to="Otter">What is the old font called?</offer><say>']
     expect(await say('The old font, Otter has it. What was it called?')).toBe("I'm asking Otter.")
@@ -259,6 +367,25 @@ describe('in the talk', () => {
     says = [asksBack]; tells = { agents: [to], message }
     expect(await say(heard)).toMatch(/^(?:Sent|Gửi)/)
     expect(devices.sends).toHaveLength(count)
+  })
+  // "Ask Garden and Bakery each for a one word title." reached both as "Ask for a one word title": they were to go and ask (2026-12-31).
+  it.each([
+    ['Ask Lamp and Otter each for a one word title for the winter picnic.', ['Lamp', 'Otter'], 'Ask for a one word title for the winter picnic.', 'Give me a one word title for the winter picnic.'],
+    ['Ask Otter for the numbers of last week.', ['Otter'], 'Ask Otter for the numbers of last week.', 'Give me the numbers of last week.'],
+    ['Ask all of them for a short summary of today.', ['everyone'], 'Ask all of them for a short summary of today.', 'Give me a short summary of today.'],
+    ['And ask Otter whether the tests are through.', ['Otter'], 'Ask whether the tests are through.', 'Tell me whether the tests are through.'],
+    ['Can you ask Otter what the new sign costs?', ['Otter'], 'Ask what the new sign costs.', 'Tell me what the new sign costs.'],
+    ['Hỏi Lamp với Otter mỗi đứa một cái tên cho buổi dã ngoại.', ['Lamp', 'Otter'], 'Hỏi một cái tên cho buổi dã ngoại.', 'Cho biết một cái tên cho buổi dã ngoại.'],
+    ['Xin Otter bản nháp của tờ giá.', ['Otter'], 'Xin bản nháp của tờ giá.', 'Cho tôi bản nháp của tờ giá.'],
+    ['Hỏi Otter xin số liệu tuần trước.', ['Otter'], 'Hỏi Otter xin số liệu tuần trước.', 'Cho tôi số liệu tuần trước.'],
+    ['Hỏi Otter xem kiểm thử xong chưa.', ['Otter'], 'Hỏi xem kiểm thử xong chưa.', 'Cho biết kiểm thử xong chưa.'],
+    // Who is to go and ask is told just that.
+    ['Tell Otter to ask for the invoice.', ['Otter'], 'Ask for the invoice.', 'Ask for the invoice.'], ['Tell Otter to ask Mia for the price.', ['Otter'], 'Ask Mia for the price.', 'Ask Mia for the price.'],
+    ['Ask Otter to ask the printer for a price.', ['Otter'], 'Ask the printer for a price.', 'Ask the printer for a price.'], ['Nói Otter hỏi lại khách.', ['Otter'], 'Hỏi lại khách.', 'Hỏi lại khách.'], ['Nhờ Otter xin giá nhà in.', ['Otter'], 'Xin giá nhà in.', 'Xin giá nhà in.'],
+  ])('who is asked for something is not told to ask: "%s"', async (heard, agents, message, goes) => {
+    says = ['Got it, noted.']; tells = { agents, message }
+    await say(heard)
+    expect([...new Set(devices.sends.map((one) => one.text.split('\n')[0]!.replace(/ \(".*$/u, '')))]).toEqual([goes])
   })
   it('but what it would add to their order is asked first', async () => {
     says = ['Should I tell Otter to sweep the yard by Friday?']; tells = { agents: ['Otter'], message: 'Sweep the yard by Friday.' }

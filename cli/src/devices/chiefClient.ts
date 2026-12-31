@@ -64,6 +64,7 @@ function lineOf(text: string): ChiefLine | null {
     const { device } = value
     return { pro, quiet, ...(pro && typeof device === 'string' && /^[0-9a-f]{16}$/.test(device) && { device }) }
   }
+  if (value.localPro === true) return { localPro: true }
   if (typeof speaking === 'boolean') return { speaking }
   if (object(perhaps) && typeof perhaps.id === 'string' && typeof perhaps.text === 'string') return { perhaps: { id: perhaps.id, text: perhaps.text, ...(typeof perhaps.silentMs === 'number' && { silentMs: perhaps.silentMs }), ...(perhaps.late === true && { late: true }), ...doubted(perhaps), ...loudness(perhaps) } }
   if (object(aside) && typeof aside.id === 'string' && typeof aside.n === 'number' && typeof aside.text === 'string') return { aside: { id: aside.id, n: aside.n, text: aside.text, ...(aside.isBefore === true && { isBefore: true }) } }
@@ -131,7 +132,7 @@ export function createChiefClient(dataDir: string, deps: {
   const keysShown = shown((ids: readonly string[]) => ({ type: 'chiefKeys', ids }))
   const newsShown = shown((ids: readonly string[]) => ({ type: 'chiefNews', ids }))
   const wroteShown = shown((to: string | undefined) => ({ type: 'chiefWrote', ...(to !== undefined && { to }) }))
-  const modelShown = shown((out: boolean) => ({ type: 'chiefModel', out }))
+  const modelShown = shown(({ out, until }: { out: boolean; until?: number }) => ({ type: 'chiefModel', out, ...(until !== undefined && { until }) }))
   /** Clips the devices have, whose `said` has not come. */
   const saying = new Set<number>()
   let words: NodeJS.Timeout | undefined
@@ -195,7 +196,7 @@ export function createChiefClient(dataDir: string, deps: {
     wrote: (to) => { void wroteShown.say(to) },
     wroteWords() { words ??= setTimeout(() => { words = undefined; void tell(dataDir, { type: 'chiefWords' }) }, WORDS_MS) },
     readsApps() { void tell(dataDir, { type: 'chiefReadsApps' }) },
-    model: (out) => { void modelShown.say(out) },
+    model: (out, until) => { void modelShown.say({ out, until }) },
     async take(id, forThem) {
       const answer = await ask(dataDir, { type: 'chiefTake', id, ...(forThem && { forThem }) }, { timeoutMs: TAKE_WAIT_MS }), ok = object(answer) ? answer.ok : undefined
       // Theirs go when no word comes, and Chief's own do not.

@@ -5,8 +5,10 @@
  */
 import { redact } from '../listen/redact.js'
 import { talkLines, type Written } from './fits.js'
+import { content, doubts, isQuestion, plain, tongueOf } from './heard.js'
 import { prompt } from './prompts.js'
-import { chancesOf, type LookAccess } from './reason.js'
+import { chancesOf, twice, type LookAccess } from './reason.js'
+import { startsDoing } from './speech.js'
 
 /** [asks]: the question of that agent, with its options. [message]: what Chief wrote for it, where it is an order. */
 export interface Wanting { past: Written['past']; said: string; to: string; asks?: { question: string; options: readonly string[] }; message?: string }
@@ -18,12 +20,14 @@ export type Settled = (typeof WAYS)[number] | 'unsure'
 const SETTLED_MS = 2_000
 /** So sure that it is to go; from [NOT] on that it is not. */
 export const SENDS = 0.6, NOT = 0.6
+/** From here on it may be that it is to wait. */
+const MAY_WAIT = 0.1
 
 /** How likely each of [WAYS] is, in their order. Rejects where nobody could say. */
-export async function settledOdds({ past, said, to, asks, message }: Wanting, access: LookAccess, signal: AbortSignal): Promise<number[]> {
+export async function settledOdds({ past, said, to, asks, message }: Wanting, access: LookAccess, signal: AbortSignal, timeoutMs = SETTLED_MS): Promise<number[]> {
   const text = [...talkLines(past), ...(asks ? [`${to} asked them: "${asks.question}" (${asks.options.join(' / ')})`] : []), `They say now: "${said}"`, message === undefined ? `Is ${to} to be told that now?` : `Is ${to} to be told now: "${message}"?`].join('\n')
   // An answer for another time is that answer: "Not tonight, on Friday."
-  const words: ReadonlyArray<(typeof WAYS)[number]> = message === undefined ? WAYS.filter((one) => one !== 'later') : WAYS, odds = await chancesOf({ system: prompt('settled'), text: redact(text), access, words, timeoutMs: SETTLED_MS, signal, isToSend: true })
+  const words: ReadonlyArray<(typeof WAYS)[number]> = message === undefined ? WAYS.filter((one) => one !== 'later') : WAYS, odds = await chancesOf({ system: prompt('settled'), text: redact(text), access, words, timeoutMs, signal, isToSend: true })
   return WAYS.map((one) => odds[words.indexOf(one)] ?? 0)
 }
 export const settledBy = (odds: readonly number[]): Settled => {
@@ -33,5 +37,21 @@ export const settledBy = (odds: readonly number[]): Settled => {
   if (hold + later >= NOT) return hold >= later ? 'hold' : 'later'
   return open >= NOT ? 'open' : 'unsure'
 }
+/** What leads an order or ends it, and says nothing of it. */
+const LED = /^(?:(?:okay|ok|and|now|then|also|please|just|rồi|và|giờ|thôi) )+/u, ENDS = /(?: (?:please|now|then|đi|nha|nhé|nhe|luôn|giúp))+$/u
+/** Of the talk itself, or of the telling: who waits, looks, gives or sends has more to say. */
+const NO_WORK = /^(?:let|look|wait|hold|give|tell|ask|send|cancel|leave|keep|go|get|take|share|đợi|chờ|khoan|hoãn|nghỉ|đi|nhắc|hỏi|gửi|để|bảo|nhắn|nói)(?= )/u
+const LEFT_OPEN = /(?:^| )(?:or|but|if|unless|until|i|me|my|we|us|our|hay|hoặc|mà|nhưng|nếu|chừng nào|tôi|mình|anh|chị)(?= |$)/u
+/** "Run only the payment tests.": an order to do something, whole, in no other words than theirs, and nothing in it of a doubt, a choice or a wait. The judge wavers at one that names nobody (2026-12-31). */
+function isPlainOrder(said: string, message: string): boolean {
+  const bare = (words: string): string => plain(words).replace(LED, '').replace(ENDS, ''), one = bare(said)
+  const same = new Set(content(message)), all = content(one)
+  return one.split(' ').length > 2 && !isQuestion(said) && !doubts(said) && !LEFT_OPEN.test(one) && !NO_WORK.test(one) && startsDoing(one, tongueOf(one)) && all.length > 0 && all.every((word) => same.has(word)) && content(bare(message)).every((word) => all.includes(word))
+}
+/** [settledBy], and what code knows itself: a plain order is not undecided. That it is to wait is for the judge alone. */
+export function settledAs({ said, message, asks }: Pick<Wanting, 'said' | 'message' | 'asks'>, odds: readonly number[]): Settled {
+  const is = settledBy(odds), [, hold, later] = odds as [number, number, number, number]
+  return (is === 'open' || is === 'unsure') && odds.some((one) => one > 0) && hold + later < MAY_WAIT && !asks && message !== undefined && isPlainOrder(said, message) ? 'send' : is
+}
 /** Undecided where nobody could say in time: never sent blindly. */
-export const settledOf = async (wanting: Wanting, access: LookAccess, signal: AbortSignal): Promise<Settled> => settledBy(await settledOdds(wanting, access, signal).catch(() => [0, 0, 0, 0]))
+export const settledOf = async (wanting: Wanting, access: LookAccess, signal: AbortSignal): Promise<Settled> => settledAs(wanting, await twice((timeoutMs, until) => settledOdds(wanting, access, until, timeoutMs), access, signal, SETTLED_MS) ?? [0, 0, 0, 0])

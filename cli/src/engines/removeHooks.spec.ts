@@ -1,9 +1,10 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, win32 } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { env } from '../config/env.js'
 import { harnessPath } from '../config/harnessHome.js'
+import { accountHome } from '../lib/accountHome.js'
 import { COMMANDCODE_HOOK_SETTINGS } from './commandcode/contract.js'
 import { hookContracts } from './hooks.js'
 import { HERMES_HOOK_SETTINGS } from './hermes/contract.js'
@@ -19,6 +20,10 @@ import { nativePluginSource } from './kit/nativePlugin.js'
 import { hostPlatform } from './kit/windowsFiles.js'
 import { defaultHookTargets, pluginOwned, removeEngineHooks, type HookTargets } from './removeHooks.js'
 
+vi.mock('../lib/accountHome.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../lib/accountHome.js')>()
+  return { ...actual, accountHome: vi.fn(actual.accountHome) }
+})
 vi.mock('./kit/homeAdoption.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./kit/homeAdoption.js')>()
   return { ...actual, homeIsNetworkOrDevice: vi.fn(actual.homeIsNetworkOrDevice) }
@@ -407,6 +412,29 @@ describe('Codex\'s review records on a second uninstall', () => {
 
     expect(outcomes).toContainEqual({ file: join(home, 'config.toml'), removed: config.match(/^\[hooks\.state\./gm)!.length })
     expect(readFileSync(join(home, 'config.toml'), 'utf8')).toBe(`model = "o3"\n\n${stale}`)
+  })
+})
+
+describe('Codex\'s review records of a linked default home (#6488)', () => {
+  // Not on Windows: the installer refuses a home reached through a link there, so no such record is ever written.
+  it.skipIf(process.platform === 'win32').each([['with its hooks', false, false], ['by a second uninstall', true, false], ['by its real path alone', false, true]])('go under both spellings, %s', async (_when, hooksGone, byReal) => {
+    const { root, targets } = machine()
+    const real = join(realpathSync(root), 'moved'), home = join(root, 'person', '.codex')
+    mkdirSync(real); mkdirSync(dirname(home)); symlinkSync(real, home)
+    targets.codex.homes = [home]
+    vi.mocked(accountHome).mockReturnValue(dirname(home))
+    try {
+      expect(await installHookSettings('codex', hookContracts.codex.settings, env.PORT, home)).toBe(true)
+      const config = join(home, 'config.toml'), installed = readFileSync(config, 'utf8')
+      for (const at of [real, home]) expect(installed).toContain(`[hooks.state.${JSON.stringify(`${at}/hooks.json:session_start:0:0`)}]`)
+      // The person's own, under Codex's own spelling.
+      const theirs = `model = "o3"\n\n[hooks.state.${JSON.stringify(`${home}/hooks.json:stop:7:0`)}]\ntrusted_hash = "sha256:theirs"\n`
+      writeFileSync(config, `${theirs}\n${installed}`)
+      if (byReal) targets.codex.homes = [real]
+      if (hooksGone) writeFileSync(join(home, 'hooks.json'), JSON.stringify({ hooks: {} }))
+      await removeEngineHooks(targets)
+      expect(readFileSync(config, 'utf8')).toBe(theirs)
+    } finally { vi.mocked(accountHome).mockReset() }
   })
 })
 

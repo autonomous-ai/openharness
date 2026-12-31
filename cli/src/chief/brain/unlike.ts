@@ -98,10 +98,10 @@ export function readUnlike(text: string, its: Asks, settled: Decision, message: 
   return { same: false, spoken, topic, options: its.options, ...(fact && !invented(fact, known) && { fact }), ...yesAndNo({ yes: index(said.yes), no: index(said.no) }, spoken, its.options) }
 }
 
-/** With no words of a model's, what code knows by itself, said before the question. [isAgain]: it stands with it for half an hour. */
-export const firstSaid = (spoken: string, name: string, isAgain: boolean): string => tongueOf(spoken) === 'vi'
-  ? isAgain ? `Việc này đã quyết rồi, mà ${name} hỏi lại.` : 'Việc này đến sau việc đã quyết.'
-  : isAgain ? `You settled this, and ${name} asks again.` : 'This came after the one you settled.'
+/** With no words of a model's, what code knows by itself, said before the question. [isAgain]: it stands with it for half an hour. Undefined: it is another
+ *  one, and that one like it was settled before tells them nothing. */
+export const firstSaid = (spoken: string, name: string, isAgain: boolean): string | undefined => !isAgain ? undefined
+  : tongueOf(spoken) === 'vi' ? `Việc này đã quyết rồi, mà ${name} hỏi lại.` : `You settled this, and ${name} asks again.`
 
 /** Whether [words] were made for these options, in this order: else a yes to them could be the opposite. */
 export const areIts = (words: Words, options: string[]): boolean => words.options.length === options.length && options.every((one, i) => plain(one) === plain(words.options[i]!))

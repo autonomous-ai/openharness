@@ -1984,13 +1984,13 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   })
   const voiceWatch = new VoiceWatch({
     voice: deps.chief?.voice ?? (async () => (await import('../chief/model.js')).voiceAccess(log, (options) => core.account.accessToken(options))),
-    changed: (isOut) => part.call('chief', () => chief.isOut('voice', isOut)), wanted: () => chief.hasPro, log,
+    changed: (isOut, until) => part.call('chief', () => chief.isOut('voice', isOut, until)), wanted: () => chief.hasPro, log,
   })
   // What Chief says while the service of its voice is away.
   const keptVoice = new KeptVoice({
-    folder: join(core.dataDir, CHIEF_VOICE_FOLDER), log, voice: () => voiceWatch.access(),
+    folder: join(core.dataDir, CHIEF_VOICE_FOLDER), log, voice: () => voiceWatch.access(), opens: () => voiceWatch.opens(),
     voiceId: async () => (await import('../chief/model.js')).VOICE_ID,
-    // Whichever they speak next is answered in: "I'm seeing to it." was made anew for 1.5 s on a Pro set to Vietnamese (2026-12-31).
+    // Whichever they speak next is answered in: a few words were made anew for 1.5 s on a Pro set to Vietnamese (2026-12-31).
     texts: async () => deps.chief?.standby ?? (chief.lang === 'vi' ? [...STANDBY.vi, ...STANDBY.en] : [...STANDBY.en, ...STANDBY.vi]),
   })
   const chief: ChiefDesk = new ChiefDesk({
@@ -5871,7 +5871,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       wrote: (to) => chiefSharing.wrote(to),
       wordsWritten: () => chiefSharing.wordsWritten(),
       readsApps: () => chiefSharing.readsApps(),
-      model: (out) => chief.isOut('model', out),
+      model: (out, until) => chief.isOut('model', out, until),
       take: (id, forThem) => chiefSharing.take(id, forThem),
       past: (machine, ask) => chiefSharing.past(machine, ask),
       drop: (id) => chiefHeld.drop(id),

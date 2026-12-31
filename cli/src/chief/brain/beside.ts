@@ -4,22 +4,25 @@
  * name, though the one that makes the cover had told them of it four times that night (2026-12-30).
  */
 import { outward } from './outward.js'
-import type { ChiefAgent, Reader } from '../types.js'
+import type { ChiefAgent, ChiefMessage, Reader } from '../types.js'
 import { withoutOrders } from './describe.js'
 import { asksDecided, content, decidedOf, plain } from './heard.js'
+import { mentioned } from './names.js'
 import { stamp } from './page.js'
 
 /** With more of them the one that tells it is not seen. */
 const SHOWN = 6
 /** What has less of their words is about something else. */
 const LEAST = 0.5
+/** Of the agents that they or Chief just spoke of, so many are read, and of each so many messages. */
+const ABOUT = 2, NEWEST = 12
 /** What they ask is of these days, and this is read while they wait. The model may look for what is older. */
 const BACK_MS = 7 * 24 * 60 * 60_000
 /** Alone they name nothing: "is it done yet?" is about what was just spoken of. */
 const NAMES_NOTHING = new Set(content('done ready finished works working working going start started stop stopped ends over new old good better best bad big small long short next last soon already again back right left '
   + 'time today tonight tomorrow yesterday morning evening night day week month hour minute people everybody everyone somebody update updates status progress happened happening latest project agent agents team '
-  + 'yet longer take taking come problem problems trouble worry else told say said ask asked worth wait important doing done plan point expensive cheap went wrong safe true sure matter question answer idea reason way thing things '
-  + 'xong chưa chạy hôm nay tối mai sáng chiều tuần tháng bao giờ phút mới cũ tốt xấu dự án ai làm thế sao vấn đề về việc cái'))
+  + 'yet longer take taking come problem problems trouble worry else told say said ask asked worth wait important doing done plan point expensive cheap went wrong safe true sure matter question answer idea reason since way thing things '
+  + 'xong chưa chạy hôm nay tối mai sáng chiều tuần tháng bao giờ phút mới cũ tốt xấu dự án ai làm thế sao vấn đề về việc cái vì tại'))
 /** "What are the tests saying?" is of the tests, and every message says something. In "the tell me more thing" it is what the thing is called. */
 const SAYING = new Set(content('say says saying said tell telling told ask asking asked mean means meant know knows think thinks'))
 const CALLED_SO = /(?:^| )(?:the|that|this|your|my|our) (\p{L}+)(?= \p{L})/gu
@@ -42,19 +45,65 @@ function yoursOf(heard: string): RegExp | undefined {
   return what.length ? new RegExp(`(?<![\\p{L}])your\\s+(?:[\\p{L}\\p{N}]+\\s+)?(?:${what.join('|')})`, 'iu') : undefined
 }
 
-/** The lines of it, the oldest first: between the person and the agents they write to themselves. None where they name nothing. */
-export async function beside(reader: Reader, heard: string, { nameOf, now }: { nameOf(agent: ChiefAgent): string; now: number }): Promise<string[]> {
-  const isOwn = asksDecided(heard), called = new Set([...plain(heard).matchAll(CALLED_SO)].flatMap(([, word]) => content(word!)))
-  const times = timesIn(heard), its = times.length ? plain(heard).replace(TIME, '') : heard
-  const words = [...new Set([...content(isOwn ? decidedOf(its) : its), ...times])].filter((word) => !SAYING.has(word) || called.has(word)), agents = reader.agents().filter((agent) => agent.person && agent.state !== 'gone').map(({ id }) => id)
-  if (!agents.length || naming(words.join(' ')).length + times.length < (OF_IT.test(plain(heard)) ? 2 : 1)) return []
-  const yours = isOwn ? undefined : yoursOf(heard)
-  const found = await reader.search(words.join(' '), { agents, by: isOwn ? ['person'] : ['person', 'agent'], limit: SHOWN * 4, since: new Date(now - BACK_MS).toISOString(), ...(yours && { called: yours }) }), seen = new Set<string>()
-  return found.filter(({ part }) => part >= LEAST).flatMap(({ agent, message }) => {
-    // For Talk, whose model is of others: no code, and no more than a message's few sentences (outward.ts).
-    const text = outward(message.from === 'person' ? message.text : withoutOrders(message.text), { near: words.join(' ') })
+/** "Why?", "how come?", "when was that?": they ask on, of what they have just heard. "What do you think?" and "what time is it?" are of something else. */
+const ASKS_ON = /^(?:(?:and|but|so) )?how$|(?:^| )(?:why|how come|how so|since when|what for|vì sao|tại sao|sao vậy|sao thế|từ khi nào)(?= |$)/u, TIME_IS_IT = /(?:^| )what (?:time|day|date|month|year) is it(?= |$)/u
+const asksOn = (heard: string): boolean => { const said = plain(heard); return (ASKS_ON.test(said) || OF_IT.test(said)) && !TIME_IS_IT.test(said) }
+/** With more of it the model takes longer to its first word than it did for its own look. */
+const MOST_LETTERS = 4_000
+
+interface Beside { nameOf(agent: ChiefAgent): string; now: number; /** What Chief said to them last. */ before?: string }
+type Line = { at: string; line: string }
+
+/** One line for each, once, as Talk may have it: its model is of others, so no code, and no more than a message's few sentences (outward.ts). */
+function linesOf(found: ReadonlyArray<{ agent: ChiefAgent; message: ChiefMessage }>, near: string, nameOf: Beside['nameOf']): Line[] {
+  const seen = new Set<string>()
+  return found.flatMap(({ agent, message }) => {
+    const text = outward(message.from === 'person' ? message.text : withoutOrders(message.text), { near })
     if (seen.has(text)) return []
     seen.add(text)
     return [{ at: message.at, line: `${stamp(message.at)} · ${message.from === 'person' ? `they wrote to ${nameOf(agent)}` : `${nameOf(agent)} wrote to them`}: "${text}"` }]
-  }).slice(0, SHOWN).sort((a, b) => (a.at < b.at ? -1 : 1)).map(({ line }) => line)
+  })
+}
+const oldestFirst = (lines: Line[]): string[] => lines.sort((a, b) => (a.at < b.at ? -1 : 1)).map(({ line }) => line)
+/** Agents they write to themselves. */
+const theirs = (reader: Reader): ChiefAgent[] => reader.agents().filter((agent) => agent.person && agent.state !== 'gone')
+
+/** The words to look for. "Why?" names nothing: it is of what was just said to them. */
+function wordsFor(heard: string, before = ''): { words: string[]; isOwn: boolean; /** They named it themselves. */ isNamed: boolean } {
+  const isOwn = asksDecided(heard), called = new Set([...plain(heard).matchAll(CALLED_SO)].flatMap(([, word]) => content(word!)))
+  const times = timesIn(heard), its = times.length ? plain(heard).replace(TIME, '') : heard
+  const words = [...new Set([...content(isOwn ? decidedOf(its) : its), ...times])].filter((word) => !SAYING.has(word) || called.has(word))
+  const isNamed = naming(words.join(' ')).length + times.length >= (OF_IT.test(plain(heard)) ? 2 : 1)
+  // The search takes the first eight: of two sentences they ask on from the last.
+  const last = asksOn(heard) ? before.split(/(?<=[.!?])\s+/).reverse().join(' ') : ''
+  return { words: isNamed ? words : naming(last).filter((word) => !SAYING.has(word)), isOwn, isNamed }
+}
+
+/** Whether [heard] names what it asks of. */
+export const namesIt = (heard: string): boolean => wordsFor(heard).isNamed
+
+/** The lines of it, the oldest first: between the person and the agents they write to themselves. None where nothing is named. */
+export async function beside(reader: Reader, heard: string, { nameOf, now, before }: Beside): Promise<string[]> {
+  const { words, isOwn } = wordsFor(heard, before), agents = theirs(reader).map(({ id }) => id)
+  if (!agents.length || !words.length) return []
+  const yours = isOwn ? undefined : yoursOf(heard)
+  const found = await reader.search(words.join(' '), { agents, by: isOwn ? ['person'] : ['person', 'agent'], limit: SHOWN * 4, since: new Date(now - BACK_MS).toISOString(), ...(yours && { called: yours }) })
+  return oldestFirst(linesOf(found.filter(({ part }) => part >= LEAST), words.join(' '), nameOf).slice(0, SHOWN))
+}
+
+/** Where none of that tells it: what was written of it at any time, and the newest of the agents it is about, without what they were [given] already. The model called
+ *  a tool for this, and each time that was a round of its own: 0.7 to 3 s, for a look of 0.1 s (2026-12-31). [isAll]: there is no more to be found by other words. */
+export async function further(reader: Reader, heard: string, { nameOf, before = '', given }: Beside & { given: readonly string[] }): Promise<{ lines: string[]; isAll: boolean }> {
+  const { words } = wordsFor(heard, before), all = theirs(reader), near = words.join(' ')
+  const spoken = [heard, before].map((said) => mentioned(reader.agents(), said).map(({ agent }) => agent.id)), ids = spoken.find((some) => some.length) ?? []
+  const agents = all.filter(({ id }) => ids.includes(id)).slice(0, ABOUT)
+  const [found, read] = await Promise.all([
+    words.length ? reader.search(near, { agents: all.map(({ id }) => id), by: ['person', 'agent'], limit: SHOWN * 4 }) : [],
+    Promise.all(agents.map(async (agent) => (await reader.read(agent.id, { limit: NEWEST })).filter(({ from }) => from === 'person' || from === 'agent').map((message) => ({ agent, message })))),
+  ])
+  // What was found by its words counts before what is only new.
+  const lines = [...linesOf(found.filter(({ part }) => part >= LEAST), near, nameOf).slice(0, SHOWN), ...linesOf(read.flat(), near, nameOf).reverse()]
+  const fresh = [...new Map(lines.map((one) => [one.line, one])).values()].filter(({ line }) => !given.includes(line))
+  let letters = 0
+  return { lines: oldestFirst(fresh.filter(({ line }) => (letters += line.length) <= MOST_LETTERS)), isAll: words.length > 0 && !naming(heard).length }
 }

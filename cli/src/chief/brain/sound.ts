@@ -4,13 +4,14 @@
  * question. All the rest is in its facts, for when they ask.
  */
 import { TONES, type Decision, type Tone } from '../types.js'
-import { buildersWords, content, isOtherPart, languageOf, plain, tongueOf, wrongTongue, type Tongue } from './heard.js'
+import { buildersWords, content, isOtherPart, languageOf, plain, RESTS, tongueOf, wrongTongue, type Tongue } from './heard.js'
 import type { Answer } from './look.js'
 import { jsonIn } from './reason.js'
+import { startsDoing } from './speech.js'
 import { AFTER_A_THING, BEFORE_A_THING, DOES_VI } from './words.js'
 
 /** Vietnamese writes each syllable as a word. */
-const MOST = { en: { letters: 110, words: 20, asks: 8, topic: 4 }, vi: { letters: 110, words: 28, asks: 12, topic: 6 } }
+const MOST = { en: { letters: 110, words: 20, asks: 8, both: 14, topic: 4 }, vi: { letters: 110, words: 28, asks: 12, both: 20, topic: 6 } }
 /** What a row of DECISIONS holds in the size it is read at. */
 const TOPIC_LETTERS = 30
 
@@ -69,6 +70,51 @@ export function namesTwoWays(spoken: string): boolean {
 
 /** Why a bare yes or no is no answer, or undefined when it is one, or there are more ways than two. */
 export const needsWays = (spoken: string, options: string[]): string | undefined => (options.length === 2 && namesTwoWays(spoken) ? 'it names two ways, so no yes answers it' : undefined)
+
+/** An option without its yes or no, and without what is only told of it: "No, pear pies, which keep longer". */
+const headOf = (option: string): string => option.replace(/^(?:yes|no|có|không|ừ|vâng|dạ|thôi)\s*[,:–-]\s*(?=\S)/iu, '').split(/\s*[:;,(–—]\s*/)[0]!.replace(/[.!?…]+$/, '')
+/** Such an option is a no, or less of the same, and no way of its own. */
+const IS_NO = /^(?:yes|no|có|không|nothing|none|neither|never|both|as|decline|reject|refuse|deny|discard|cancel|drop|cả hai|vẫn|cứ|từ chối|tạm|hủy|huỷ)(?= |$)|(?:^| )(?:just|only|else|chỉ|not yet|current|hiện tại|khác)(?= |$)/u
+/** It says when, and not what. "On the hill" is a place. */
+const WHEN = /^(?:after|before|until|when|while|once|during|next|later|now|today|tonight|tomorrow|soon|early|the (?:day|week|month|year) after|lúc|khi|sau|trước|rồi|ngay|hôm|mai|đợi|xong|sáng|trưa|chiều|tối|thứ|tháng|tuần)(?= |$)|^(?:(?:on|in|at|by|over|vào) )?(?:(?:the|this|that|next|another) )?(?:\d{1,2} ?(?:am|pm|giờ|h)|(?:mon|tues|wednes|thurs|fri|satur|sun)day|morning|noon|afternoon|evening|night|midnight|day|time|week|weekend|month|year|spring|summer|autumn|winter|january|february|march|april|may|june|july|august|september|october|november|december|sáng|trưa|chiều|tối|thứ|tháng|tuần)(?= |$)/u
+/** "We are done", "too early", "the label stays": why not, and no way. */
+const IS_SAID = /(?:^| )(?:is|are|was|were|be|should|would|will|can|must|has|have|had|stays?|looks?|needs?|we|i|they|he|she|là|đã|sẽ|đang|nên|phải|cần)(?= |$)|^(?:too|fine|good|enough|still|maybe|better|quá|đủ|ổn|thế)(?= |$)/u
+/** What sets each of two [options] apart, where they are two of a kind: "plum pies" and "pear pies", "use the drawing" and "use the photo". Of "put it up tonight" and any other thing to do,
+ *  or to leave, or to do later, a no says enough: undefined. */
+export function twoOfAKind(options: string[]): string[][] | undefined {
+  const heads = options.map(headOf), each = heads.map(plain)
+  if (each.length !== 2 || each.some((one) => !one || RESTS.test(one) || IS_NO.test(one) || IS_SAID.test(one))) return undefined
+  const words = each.map((one) => one.split(' ')), does = heads.map((head) => startsDoing(head, tongueOf(head)))
+  if (does[0] !== does[1] || (does[0] && words[0]![0] !== words[1]![0])) return undefined
+  // By where the two part: "it up | tonight", "it up | after the sale".
+  const from = words[0]!.findIndex((word, n) => word !== words[1]![n]), rest = words.map((all) => all.slice(from < 0 ? all.length : from).join(' '))
+  if (rest.some((one) => !one || WHEN.test(one))) return undefined
+  // "On the left" and "on the right" are told apart by words that mean little elsewhere.
+  const said = each.map(content), own = said.map((all, n) => { const its = all.filter((word) => !said[1 - n]!.includes(word)); return its.length ? its : rest[n]!.split(' ').filter((word) => word.length > 2 && !words[1 - n]!.includes(word)) })
+  return own.every((all) => all.length) ? own : undefined
+}
+/** Its question names one of two such ways, and a no to it would not say the other: "Go plum?" */
+export function namesOneOfTwo(spoken: string, options: string[]): boolean {
+  const asks = questionOf(spoken), own = asks && !namesTwoWays(spoken) ? twoOfAKind(options) : undefined, known = own && new Set([...content(asks), ...plain(asks).split(' ')])
+  return own !== undefined && own.filter((words) => words.some((word) => known!.has(word))).length === 1
+}
+
+const TAIL = { en: /(?:,? because|, (?:which|since)) .*$/iu, vi: /(?:,? vì|, (?:do|cái này|loại này)) .*$/iu }
+/** [d] as Chief's advice behind its question has it, without what they have just heard in that: "Go plum? I'd say pear pies, which keep longer: pear keeps longer." said its reason
+ *  three times (2026-12-31). What they have not heard stays: "white, which costs forty euros more". */
+export function unheard<D extends Pick<Decision, 'spoken' | 'options' | 'pick' | 'why'>>(d: D): D {
+  // Each word but the smallest, as a "not" or a "more" is what is new in it.
+  const isIn = (text: string, all: string): boolean => {
+    const known = plain(all).split(' '), its = plain(text).split(' ').filter((word) => word && !SMALLEST.test(word)), isVi = tongueOf(text) === 'vi'
+    return its.length > 0 && its.every((word) => known.some((one) => one === word || (!isVi && word.length > 3 && one.length > 3 && one.slice(0, 4) === word.slice(0, 4))))
+  }
+  // The reason itself says it as well, where it is short enough to be said (decide/advice.ts).
+  const says = d.why.length <= 45 && wordsOf(d.why).length <= 6 ? `${d.spoken} ${d.why}` : d.spoken
+  const short = d.options.map((option) => option.replace(TAIL[tongueOf(option)], (tail) => (isIn(tail.replace(/^,? \p{L}+/u, ''), says) ? '' : tail)))
+  const options = new Set(short.map((one) => one.toLowerCase())).size === short.length ? short : d.options
+  return { ...d, options, why: isIn(d.why, `${d.spoken} ${options[d.pick] ?? ''}`) ? '' : d.why }
+}
+const SMALLEST = /^(?:a|an|the|it|its|is|are|to|for|of|in|on|at|with|and|that|this|there|they|là|thì|cho|của|nó|được)$/u
 
 const SMALL = 'one two three four five six seven eight nine'.split(' ')
 const TEENS = 'ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ')
@@ -171,11 +217,13 @@ export function stiff(spoken: string, { options = [], theirs = '', tongue, topic
   const figures = (text: string) => (text.match(DIGITS) ?? []).length + amounts(text).length
   if (spoken.length > most.letters) return `it is ${spoken.length} letters long, ${most.letters} at most`
   if (count > most.words) return `it is ${count} words long, ${most.words} at most`
-  if (asks > most.asks) return `its question has ${asks} words, ${most.asks} at most`
+  const room = namesTwoWays(spoken) ? most.both : most.asks
+  if (asks > room) return `its question has ${asks} words, ${room} at most`
   if (options.filter((o) => figures(o) > 0).length < 2 && sentences(spoken).some((one) => figures(one) > 1)) return 'two figures are in one sentence'
   if (TESTS.test(spoken)) return 'it tells of tests'
   const ways = waysOf(questionOf(spoken), options)
   if (ways > 1 && ways < options.length && !options.some((o) => /^(?:yes|no|có|không)(?=\s*[,.:;–-]|$)/iu.test(o))) return `it names ${ways} of ${options.length} ways: name all of them, or ask which and name none`
+  if (namesOneOfTwo(spoken, options)) return 'it names one of two ways, and a no does not say the other: name both, with an "or" between them'
   if (asksToLeave(spoken)) return 'a yes to it would leave things as they are: ask whether to do it'
   const [built] = [spoken, spoken.toLowerCase()].flatMap((text) => buildersWords(text, theirs))
   // The last of all: who hears this has no other fault in it.
@@ -327,17 +375,41 @@ export function ownTopic(said: Array<string | undefined>, d: Pick<Decision, 'que
   return `${first}, ${more}`
 }
 
-const DAYS = /\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b|\btomorrow\b|\bnext (?:week|month)\b|ngày mai|thứ (?:hai|ba|tư|năm|sáu|bảy)|chủ nhật/giu
+const MONTH = '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)'
+/** A day that is named, whichever it is. */
+const DAYS = new RegExp(`\\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\\b|\\b(?:mon|tues?|wed|thu(?:rs?)?|fri|sat|sun)\\b(?!['’])|\\btomorrow\\b|\\bnext (?:week|month)\\b|\\b${MONTH}\\.? \\d{1,2}(?:st|nd|rd|th)?\\b(?!:)|\\b\\d{1,2}(?:st|nd|rd|th)? ${MONTH}\\b|\\b\\d{1,2}/\\d{1,2}\\b|ngày (?:mai|mốt|kia|\\d{1,2})|(?<=(?:sáng|trưa|chiều|tối|đêm|giờ|\\d{2}) )mai(?!\\p{L})|(?:tuần|tháng) (?:sau|tới)|thứ (?:hai|ba|tư|năm|sáu|bảy)|chủ nhật`, 'giu')
+/** A day is named in it. */
+export const namesDay = (text: string): boolean => (text.match(DAYS) ?? []).length > 0
+/** The dots of "5:30 p.m." end no sentence: "by 5:30 p.m. today" was cut in two there, and the time was in neither with what it is for (2026-12-31). */
+export const withoutDots = (text: string): string => text.replace(/(?<=\d\s?)([apAP])\.\s?[mM]\b\.?(\s+(?!(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day|Today|Tomorrow|Tonight)\p{Lu})?/gu, (_, half: string, next = '') => `${half}m${next && `.${next}`}`)
+const CLOCKS = /(?<![\p{L}\d.:]|(?:in|within|trong|sau) )\d{1,2}(?:(?:[:h]| giờ )\d{2}(?!\d)(?:\s*(?:[ap]m|sáng|trưa|chiều|tối)(?!\p{L}))?|\s*(?:[ap]m|o['’]clock|h|giờ(?: rưỡi)?)(?!\p{L}| nữa| đồng hồ)(?:\s*(?:sáng|trưa|chiều|tối)(?!\p{L}))?)|(?<!\p{L})(?:within|trong)(?: the next)? \d+ (?:minutes?|hours?|phút|giờ|tiếng)/giu
+/** Every time of the day that [text] names, each with the days that stand in it. "It needs 3 giờ" is a length. */
+export function clocksIn(text: string): string[] {
+  const said = withoutDots(text.normalize('NFC')), days = said.match(DAYS) ?? []
+  return [...said.matchAll(CLOCKS)].filter(({ 0: time, index }) => !/^(?:within|trong)/iu.test(time) && (!/^\d{1,2}\s*(?:h|giờ(?: rưỡi)?)$/iu.test(time) || /(?:lúc|trước|đến|tới|vào|hạn) $/iu.test(said.slice(0, index)))).map(([time]) => [time, ...days].join(' '))
+}
+/**
+ * The times that [text] names as a last moment, each with the days that stand in it, "5:30 pm Friday": one right behind "by", "before" or "deadline", as the answer to "when is it needed?", or alone. "The
+ * run at 13:05 was red" and "it needs two hours before it can go out" name none.
+ */
+export function lastTimesIn(text: string): string[] {
+  const said = withoutDots(text.normalize('NFC')), days = said.match(DAYS) ?? []
+  const all = [...said.matchAll(CLOCKS)], isLast = all.map(({ 0: time, index }) => /^(?:within|trong)/iu.test(time) || LAST.test(said.slice(Math.max(0, index - 60), index)) || (said.slice(0, index).trim() === '' && /^(?:,? (?:today|tonight|tomorrow|\p{L}+day|hôm nay|ngày mai|mai))?[.\s]*$/iu.test(said.slice(index + time.length))) || /^(?:,? (?:today|tonight|hôm nay))?,? at the latest/iu.test(said.slice(index + time.length)))
+  // "By 5 pm or 6 pm" are two.
+  return all.filter(({ index }, i) => isLast[i] || (i > 0 && isLast[i - 1] && /^\s*(?:or|and|hoặc|hay|và)\s*$/iu.test(said.slice(all[i - 1]!.index + all[i - 1]![0].length, index)))).map(([time]) => [time, ...days].join(' '))
+}
+const LAST = /(?:(?<!\p{L})(?:by|before|until|till|(?:closes?|ends?|expires?|shuts?)(?: at)?|(?:đóng cửa|hết hạn)(?: lúc)?|đến|tới|no later than|due(?: at)?|trước|trễ nhất|chậm nhất|hạn(?: chót| cuối)?(?: trả lời)?|deadline)(?: (?:is|là|vào))*|(?:needed|need it|by when|deadline|until when|due|khi nào cần|cần khi nào|hạn)[^?]{0,40}\?|(?<!\p{L})when (?:is|do|does|must|should)[^?]{0,40}(?:needed|need|due|decide|answer)[^?]{0,20}\?|khi nào[^?]{0,20}cần[^?]{0,20}\?)[:\s]*(?:(?:about|around|lúc|khoảng|\p{L}+day|today|tomorrow|tonight|at|hôm nay)[,\s]+){0,3}$/iu
 /**
  * The time today that [said] names, ISO: "before 17:00", "by 5 pm", "tonight", "trước 5 giờ chiều". [at]: when it was written,
  * which "in two hours" counts from. Undefined for another day, and for none.
  */
 export function dueToday(said: string, at: string, now: number): string | undefined {
-  const text = said.normalize('NFC').toLowerCase()
+  const text = said.normalize('NFC').toLowerCase().replace(/(?<=\d) giờ (?=\d{2}(?!\d))/gu, ':').replace(/(?<=\d) giờ rưỡi/gu, ':30')
   const today = new Date(now), day = (hours: number, minutes = 0) => new Date(today.getFullYear(), today.getMonth(), today.getDate(), hours, minutes).getTime()
   const isToday = new Date(at).toDateString() === today.toDateString()
   const weekday = today.toLocaleDateString('en-GB', { weekday: 'long' }).toLowerCase()
-  if (!isToday || (text.match(DAYS) ?? []).some((name) => name !== weekday)) return undefined
+  const VI = ['chủ nhật', 'thứ hai', 'thứ ba', 'thứ tư', 'thứ năm', 'thứ sáu', 'thứ bảy'][today.getDay()]
+  if (!isToday || (text.match(DAYS) ?? []).some((name) => name !== VI && !weekday.startsWith(name))) return undefined
   const clock = /\b(\d{1,2})(?:[:h.](\d{2}))?\s*(am|pm|a\.m\.|p\.m\.|o['’]clock|h\b|giờ)?(?:\s*(sáng|trưa|chiều|tối))?/iu.exec(text)
   const after = /\b(?:in|within|trong)\s+(?:the next\s+)?(\d+|an?|one|two|three|half an)\s*(minutes?|hours?|phút|giờ|tiếng)/iu.exec(text)
   const iso = (time: number) => new Date(time).toISOString()
@@ -351,8 +423,8 @@ export function dueToday(said: string, at: string, now: number): string | undefi
     if (hours > 24 || minutes > 59) return undefined
     const isLate = /^p/.test(clock[3] ?? '') || /chiều|tối/.test(clock[4] ?? '')
     const isEarly = /^a/.test(clock[3] ?? '') || clock[4] === 'sáng'
-    // "By five": the next five there is.
-    const half = hours < 12 && !isEarly && (isLate || (!clock[2] && day(hours, minutes) < Date.parse(at))) ? 12 : 0
+    // "By five", "by 5:30": the next one there is. "05:30" is of the morning.
+    const half = hours < 12 && !isEarly && (isLate || (!/^0/.test(clock[1]!) && day(hours, minutes) < Date.parse(at))) ? 12 : 0
     return iso(day(hours + half, minutes))
   }
   const rough: Array<[RegExp, number]> = [[/\bnoon\b|\bmidday\b|\blunch\b|trưa nay/u, 12], [/\bthis morning\b|sáng nay/u, 12], [/\bthis afternoon\b|\bend of (?:the )?(?:business )?day\b|\beod\b|\bcob\b|\bclose of business\b|chiều nay/u, 18], [/\btonight\b|\bthis evening\b|tối nay|đêm nay/u, 21], [/\btoday\b|\bmidnight\b|hôm nay/u, 24]]

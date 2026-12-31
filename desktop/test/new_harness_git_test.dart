@@ -11,6 +11,7 @@ import 'package:harness/e2ee/envelope.dart';
 import 'package:harness/state/new_harness.dart';
 import 'package:harness/widgets/new_harness_form.dart';
 import 'package:harness/ws/ws_conn.dart';
+import 'package:path/path.dart' as p;
 
 import 'box_render_preview_test.dart' show loadPreviewFonts;
 import 'support/launch_menu.dart';
@@ -114,6 +115,11 @@ class _Connection extends WsConn {
   }
 }
 
+Future<void> runGit(List<String> arguments) async {
+  final result = await Process.run('git', arguments);
+  expect(result.exitCode, 0, reason: '${result.stderr}');
+}
+
 void main() {
   test(
     'Git metadata uses encrypted requests on clients without a local CLI',
@@ -162,6 +168,64 @@ void main() {
       expect(box.requiredChoice, isNull);
     },
   );
+
+  test('branches on this computer are refreshed by its daemon, and the saved ones stay when it cannot answer', () async {
+    final root = await Directory.systemTemp.createTemp('own-branches-');
+    addTearDown(() => root.delete(recursive: true));
+    final repo = p.join(root.path, 'repo');
+    final remote = p.join(root.path, 'remote.git');
+    await runGit(['init', '-b', 'main', repo]);
+    await runGit([
+      ...[
+        '-C',
+        repo,
+        '-c',
+        'user.name=A',
+        '-c',
+        'user.email=a@example.invalid',
+      ],
+      ...['-c', 'commit.gpgsign=false', 'commit', '--allow-empty', '-m', 'one'],
+    ]);
+    await runGit(['clone', '--bare', repo, remote]);
+    await runGit(['-C', repo, 'remote', 'add', 'origin', remote]);
+    // Only the remote has it, so only somebody who asked the remote knows it.
+    await runGit(['-C', remote, 'branch', 'later']);
+    final connection = _Connection();
+    final app = createApp(
+      connectionForTest: (_) => connection,
+      connected: true,
+    );
+    addTearDown(app.dispose);
+    app.machineStates['m']!.localOnly = true;
+
+    connection.answers[repo] = {
+      'isGit': true,
+      'branch': 'main',
+      'branches': [
+        {'ref': 'refs/remotes/origin/later', 'name': 'origin/later'},
+      ],
+    };
+    final fresh = await app.readGitProject('m', repo, refresh: true);
+    expect(connection.refreshes, [repo]);
+    expect(fresh['refreshed'], true);
+    expect(GitProjectInfo.fromJson(fresh).branches.single.name, 'origin/later');
+
+    connection.refreshing = Completer();
+    final asked = app.readGitProject('m', repo, refresh: true);
+    while (connection.refreshes.length < 2) {
+      await settle();
+    }
+    connection.refreshing!.completeError(
+      const WsRequestTimeout('git_project_info'),
+    );
+    final kept = await asked;
+    expect(kept['refreshed'], false);
+    expect(GitProjectInfo.fromJson(kept).branches.single.name, 'main');
+
+    // What only looks is read here, and asks nobody.
+    expect((await app.readGitProject('m', repo))['branch'], 'main');
+    expect(connection.reads, isEmpty);
+  });
 
   test('Branch opens immediately, discovers remote matches, and never queries on typing', () async {
     final connection = _Connection()..refreshing = Completer();

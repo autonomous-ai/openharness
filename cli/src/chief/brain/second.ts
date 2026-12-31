@@ -2,6 +2,7 @@
  * What cannot be taken back (lasting.ts) goes at a second, fresh yes: to the whole of it, read back with whom it goes to. A change begins that again.
  */
 import type { Decision } from '../types.js'
+import { figures } from './when.js'
 import { afterYes, content, isNo, isQuestion, isYes, isYesOrNo, plain, saysNot, saysWhen, stopsShort, type Tongue, isLedByAnswer } from './heard.js'
 import { lastingOf } from './lasting.js'
 import { otherThing } from './otherThing.js'
@@ -230,10 +231,10 @@ function backSaid(who: string, { d, option, heard: all }: Whole, tongue: Tongue)
   // "No, not today.", "No, wait with it.": what goes with a no never stands behind the order.
   if (d && option === undefined && /^(?:no|nope|nah|không|thôi)(?!\p{L})/iu.test(heard.trim())) return answers(inside(heard))
   // An option of its own words is what is done; one that says no more than the question is that.
-  const isIt = act !== undefined && (hasAll(act, said) || (/^\S+ (?:it|them|this|that|these|nó)$/iu.test(said) && plain(said).split(' ')[0] === plain(act).split(' ')[0]))
+  const isIt = act !== undefined && (hasAll(act, said) || (/^\S+ (?:it|them|this|that|these|nó)(?: (?:away|out|off|up|down|back|in|on|over))?$/iu.test(said) && plain(said).split(' ').every((word, at) => at === 1 || ` ${plain(act)} `.includes(` ${word} `)) && plain(said).split(' ')[0] === plain(act).split(' ')[0]))
   // It says all of the question and more: "go on with step three, which wipes the old list" is read back alone, never behind "go on with step three".
   const inSaid = new Set(content(said)), asked = content(act ?? d?.question.split(/(?<=[.!?])\s+/u).at(-1) ?? ''), isWhole = asked.length > 0 && !isIt && !isYesOrNo(said) && inSaid.size > 1 && asked.every((word) => inSaid.has(word))
-  const own = (lastingOf(said) || isWhole) && !isIt ? said : undefined, unsaid = d ? unsaidIn(beside(heard, `${act ?? ''} ${said}`), [act ?? '', said]) : '', more = said && onlyPoints(unsaid, said) ? '' : unsaid, isMoreIt = more !== '' && lastingOf(more) !== undefined && !JOINS.test(more) && !isBareAct(more) && !OF_ALL.test(more)
+  const own = (lastingOf(said) || isWhole) && !isIt ? said : undefined, unsaid = d ? unsaidIn(beside(heard, `${act ?? ''} ${said}`), [act ?? '', said]) : '', more = said && onlyPoints(unsaid, said, placeOf(unsaid, d!.options.length) === option) ? '' : unsaid, isMoreIt = more !== '' && lastingOf(more) !== undefined && !JOINS.test(more) && !isBareAct(more) && !OF_ALL.test(more)
   if (d && !act && !own && !isMoreIt) return answers(option === undefined || (more && isYesOrNo(said)) ? inside(heard) : [said, more].filter(Boolean).join(', '))
   // The other way of two: "on Monday", of "publish it tonight, or on Monday?", and "the long title" to "Use the short title?".
   if (d && act && said && !own && !isYesOrNo(said) && !hasAll(act, said) && (hasAll(d.question, said) || (d.yes !== undefined && option !== d.yes))) return answers([said, more].filter(Boolean).join(', '))
@@ -255,8 +256,16 @@ function backSaid(who: string, { d, option, heard: all }: Whole, tongue: Tongue)
   if (isBare && before.length + whole.length >= ROOM) return whole
   return before ? `${before} ${whole}` : own && act && !IT.test(act) ? `${act.replace(/^\p{Ll}/u, (one) => one.toUpperCase())}: ${first}` : about ? `About ${about}: ${first}` : whole
 }
-/** "Give that one away.", for "Give them away", says nothing beside it: "should I tell Library: give them away, give that one away?" */
-const onlyPoints = (words: string, option: string): boolean => plain(words).replace(/ after all$/, '').split(' ').every((word) => POINTS.has(word) || plain(option).split(' ').includes(word))
+/** "Give that one away.", for "Give them away", says nothing beside it: "should I tell Library: give them away, give that one away?" Nor does "the second one", where it is
+ *  the second [isIts]: "on Monday, the second one?" is hard to say yes to. */
+const onlyPoints = (words: string, option: string, isIts: boolean): boolean => plain(words).replace(/ after all$/, '').split(' ').every((word) => POINTS.has(word) || (isIts && PLACES.has(word)) || plain(option).split(' ').includes(word))
+const PLACES = new Set('the first second third last other actually thứ nhất hai ba đầu cuối'.split(' '))
+/** Which of so many options a place in [words] stands for. "The other one" is the second of two, as the first is what Chief had put forward or they had before. */
+function placeOf(words: string, many: number): number | undefined {
+  const place = /(?:^| )(first|second|third|last|other|thứ nhất|đầu|thứ hai|thứ ba|cuối)(?= |$)/u.exec(plain(words))?.[1]
+  const at = place === undefined ? -1 : ({ first: 0, 'thứ nhất': 0, đầu: 0, second: 1, 'thứ hai': 1, third: 2, 'thứ ba': 2, last: many - 1, cuối: many - 1, other: many === 2 ? 1 : -1 } as Record<string, number>)[place]!
+  return at < 0 ? undefined : at
+}
 const POINTS = new Set('it them that this those these one ones then instead please đó này kia cái nó nhé nha đi'.split(' '))
 /** [blind] cannot see what they ask, and say so: what a yes would do nobody knows, and they are told just that. [goes]: what goes to [who]; without it [back], all of it as ever, and that alone where both are
  *  too long. */
@@ -328,6 +337,32 @@ export function yesWithMore(heard: string, was: string): string | undefined {
   if (all.length > 0 && all.every((word) => has.some((one) => one === word || `${one}s` === word || `${word}s` === one))) return 'Yes.'
   return sends ? `${yes}${more}` : undefined
 }
+/** "Yes, three tins, not four.", to "should I ask Painter to order three tins, not four?": it says no more than what goes, and is a plain yes. It was asked
+ *  back in the same words, three times in a row (2026-12-31). [goes]: only what would go, never the question it is the answer to, as that names the other
+ *  choice too. Each part of theirs stands in it in one piece: "three lists" is not in "two lists at three". What stands behind "not" or "except" is the other
+ *  way round. Where more than one thing goes, or one in place of another, a part of it may be all that they want. */
+export function yesInItsWords(heard: string, goes: string, whom: readonly string[]): boolean {
+  const rest = afterYes(heard), names = new Set(whom.flatMap((name) => plain(name).split(' ')))
+  if (rest === heard || isNo(heard) || isQuestion(heard) || !isYes(heard.split(/[\s,.!]/u)[0]!)) return false
+  // "Not the ones from May": all of that, to the end of it, is what does not go.
+  const pieces = (text: string): Array<{ isNot: boolean; words: string[] }> => text.split(/[,;.!?…]+(?=\s|$)/u).flatMap((part) => {
+    const all = plain(part).split(' ').filter(Boolean), at = all.findIndex((word) => LEAVES_OUT.test(word)), kept = (words: string[]): string[] => words.filter((word) => !LEAVES_OUT.test(word) && !SMALL_WORDS.test(word) && !names.has(word))
+    return [{ isNot: false, words: kept(at < 0 ? all : all.slice(0, at)) }, { isNot: true, words: at < 0 ? [] : kept(all.slice(at)) }].filter(({ words }) => words.length > 0)
+  })
+  const its = pieces(goes), said = pieces(rest), counts = its.filter((one) => !one.isNot).flatMap(({ words }) => words.filter(isCount))
+  if (!said.some((one) => !one.isNot)) return false
+  if (!said.every(({ isNot, words }) => (counts.length < 2 || !words.every(isCount)) && its.some((one) => one.isNot === isNot && ` ${one.words.join(' ')} `.includes(` ${words.join(' ')} `)))) return false
+  return !IN_PARTS.test(plain(goes)) || content(goes).every((word) => names.has(word) || content(rest).includes(word))
+}
+/** What the yes to what was read back would send, word for word. */
+export const goesOf = (turn: { second?: ReadBack; stands: { offer?: { words: string }; crowd?: { message: string } }; put?: { option?: number }; asked?: Decision }): string | undefined =>
+  turn.second && (turn.stands.offer?.words ?? turn.stands.crowd?.message ?? (turn.put?.option === undefined ? undefined : turn.asked?.options[turn.put.option]))
+/** It in short, right behind the whole question. */
+export const goesSaid = (goes: string, tongue: Tongue): string => `${bareOption(goes).replace(/[\s.!?…]+$/u, '')}, ${tongue === 'vi' ? 'đúng không' : 'yes'}?`
+const isCount = (word: string): boolean => figures(word).some(({ is }) => is !== undefined)
+const IN_PARTS = /(?:^| )(?:and|both|also|then|from|instead|rather|than|before|after|until|unless|if|or|và|rồi|cả|từ|thay|trước|sau|nếu|hoặc|hay)(?= |$)/u
+const LEAVES_OUT = /^(?:not|never|no|without|except|but|don|doesn|isn|không|chưa|đừng|trừ|nhưng|ngoài)$/u
+const SMALL_WORDS = /^(?:a|an|the|it|them|him|her|that|this|to|of|for|on|at|in|please|tell|ask|send|just|cái|cho|nó|nhé|nha|đi|bảo|nhắn|gửi)$/u
 /** Another act in place of the one that was read back: "Yes, actually only archive them." to "delete the old drafts". The two together would be done one after
  *  the other, and which of them they want is theirs to say (2026-12-30). */
 export function otherAct(heard: string, question: string): boolean {

@@ -361,7 +361,10 @@ describe('Chief\'s messages', () => {
   it('that its model is out or answers again is told as a yes or a no', () => {
     const { did, handlers } = acts()
     for (const out of [true, false]) expect(handle(handlers.chiefModel, { type: 'chiefModel', out })).toBeUndefined()
-    expect(did.model.mock.calls).toEqual([[true], [false]])
+    handle(handlers.chiefModel, { type: 'chiefModel', out: true, until: 1_767_225_600_000 })
+    expect(did.model.mock.calls).toEqual([[true, undefined], [false, undefined], [true, 1_767_225_600_000]])
+    expect(JSON.stringify({ type: 'chiefModel', out: true, until: 1_767_225_600_000 }).length).toBeLessThan(handlers.chiefModel.maxBytes / 2)
+    for (const until of ['7', 1.5, null]) expect(handle(handlers.chiefModel, { type: 'chiefModel', out: true, until })).toBe(REFUSED)
     for (const out of [undefined, 1, 'yes']) expect(handle(handlers.chiefModel, { type: 'chiefModel', out })).toBe(REFUSED)
   })
 

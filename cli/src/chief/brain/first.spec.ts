@@ -75,7 +75,7 @@ describe('Chief says who it is, once', () => {
     await pass(21_000)
     expect(last()).toBe(`${INTRO} Three things need you.`)
     expect(await say('the first one')).toBe('The phone prices are ready. Take them?')
-    expect(await say('yes')).toMatch(/Sent|is there|have your/)
+    expect(await say('yes')).toMatch(/[Ss]ent|is there|have your/)
   })
   it.each(['clock', 'soon', 'done'] as const)('names a %s warning even when nobody answered the introduction', async (how) => {
     await pass(25_000)
@@ -323,7 +323,7 @@ describe('and at once', () => {
     await pass(3_100)
     expect(texts()).toEqual([HELLO, 'Three things need you.'])
     expect(await say('the first one')).toBe('The phone prices are ready. Take them?')
-    expect(await say('yes')).toMatch(/Sent|Done|They have/)
+    expect(await say('yes')).toMatch(/[Ss]ent|Done|They have/)
   })
   // "I'm still reading.", and none was read for twenty seconds, as the looks give way to a talk that is on.
   it('and it does read them, whatever talk is on meanwhile', async () => {
@@ -543,9 +543,9 @@ describe('of many the first three, each as they want it', () => {
   }
   it('"Later." brings the next, and after the last they hear where the others are', async () => {
     const all = await begun()
-    expect(await say('Later.')).toBe("I'll remind you. Docs asks: The button edges are ready. Take them?")
+    expect(await say('Later.')).toBe("I'll ask again in two hours. Docs asks: The button edges are ready. Take them?")
     expect(await say('no')).toMatch(/ The shop colours are ready\. Take them\?$/)
-    expect(await say('Later.')).toBe("I'll remind you. That covers those three. Four more are waiting. Want the next one?")
+    expect(await say('Later.')).toBe("I'll ask again in two hours. That covers those three. Four more are waiting. Want the next one?")
     expect(all.slice(0, 4).map(({ id }) => decisions.get(id)!.how)).toEqual(['later', 'said', 'later', undefined])
     expect(await say('what else?')).toMatch(/four/i)
   })
@@ -593,7 +593,7 @@ describe('and where they come first', () => {
     await pass(100)
     expect(last()).toBe(`${INTRO} Two things need you.`)
     expect(await say('the first one')).toBe('The phone prices are ready. Take them?')
-    expect(await say('yes')).toMatch(/Sent|is there|have your/)
+    expect(await say('yes')).toMatch(/[Ss]ent|is there|have your/)
   })
   it('a tap and no word, with nothing that waits: who it is all the same', async () => {
     talk.line({ touch: 'talk' })

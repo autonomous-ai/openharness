@@ -13,9 +13,11 @@ import type { ChildProcess } from 'node:child_process'
 import { readdirSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
-import { engineNearby } from '../../lib/engineBin.js'
+import type { EngineStatus } from '../engine.js'
+import { accountHome } from '../../lib/accountHome.js'
 import { errorKind } from '../../lib/log.js'
 import { atomicWriteFile, secureStateDirectory } from '../../lib/secureState.js'
+import { shellSingleQuote } from '../../lib/shellQuote.js'
 import { spawnTied } from '../../lib/tied.js'
 import { windowsProgram, type Program } from '../../lib/windows/program.js'
 import { KEY_HELPER_TTL_MS } from '../model.js'
@@ -38,6 +40,8 @@ export interface SessionOptions {
   /** Chief's own for this account; its files go in `claude/`. */
   folder: string
   log: Log
+  /** The same private installation for all three minds. */
+  engine?: { file(): string | undefined; status(): EngineStatus; absent?: Promise<void>; ready?: Promise<void>; using?(file: string): { answered(): void; close(): void } }
   /** A new session has taken the place of one that was full or died: the next `ask` is the first thing it hears. */
   onFresh?: () => void
   /** Once its conversation is longer than this many tokens, a new one takes its place. */
@@ -111,17 +115,22 @@ export interface Reply {
 
 /**
  * Why there is no reply. `model`: the model answered with an error, or could not be reached; `crashed`: Claude Code ended
- * in the middle of it, or ends each time it is started; `missing`: Claude Code is not on this computer; `refused`: the model
+ * in the middle of it, or ends each time it is started; `missing`: setup has yet to finish; `refused`: the model
  * server does not take our key (401, 403).
  */
 export type SessionFailure = 'cancelled' | 'timeout' | 'model' | 'refused' | 'crashed' | 'missing' | 'closed'
 
 export class SessionFailed extends Error {
   /** [given]: the conversation holds the question, though it has no answer. [run]: what there was of one. */
-  constructor(readonly kind: SessionFailure, readonly given = false, readonly run?: Run) { super(`the session gave no reply: ${kind}`) }
+  constructor(readonly kind: SessionFailure, readonly given = false, readonly run?: Run, readonly setup?: EngineStatus) { super(`the session gave no reply: ${kind}`) }
 }
 
 export interface Session {
+  /** Setup may run alongside listening. The first usable version ends the wait. */
+  setup?(): EngineStatus | undefined
+  /** It is not on this computer yet, and has to be fetched. */
+  absent?: Promise<void>
+  ready?: Promise<void>
   /** One turn at a time, in the order asked. Rejects with SessionFailed. */
   ask(text: string, options?: AskOptions): Promise<Reply>
   /** A talk is over: a conversation that grew past what it holds is replaced now. */
@@ -150,14 +159,19 @@ const TOOL_MS = 130_000
  *  would win over the helper's, and be sent to our relay. In any case, as Windows reads a name in any. */
 const THEIRS = /^(?:ANTHROPIC_|CLAUDE|MCP_|OTEL_|DISABLE_|ENABLE_|MAX_|API_TIMEOUT|NODE_OPTIONS$|NO_PROXY$)/i
 
+/** Where a program keeps its files, before its home. They would lead Claude Code out of Chief's folder. */
+const PLACES = ['XDG_CACHE_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME']
+
 function environment({ model, tools, thinks = 0 }: SessionOptions, home: string): NodeJS.ProcessEnv {
-  const kept = Object.fromEntries(Object.entries(process.env).filter(([key]) => !THEIRS.test(key)))
+  const kept = Object.fromEntries(Object.entries(process.env).filter(([key]) => !THEIRS.test(key) && !PLACES.includes(key)))
   const direct = [process.env.NO_PROXY ?? process.env.no_proxy, '127.0.0.1', 'localhost'].filter(Boolean).join(',')
   return {
     ...kept,
     // Its tools are on this computer: never through the person's proxy.
     NO_PROXY: direct, no_proxy: direct,
     CLAUDE_CONFIG_DIR: home,
+    // It keeps logs of its tools where the computer keeps caches, by the home: a line of a talk may stand in them.
+    ...(process.platform === 'win32' ? { LOCALAPPDATA: home } : { HOME: home }),
     ANTHROPIC_BASE_URL: model.baseUrl,
     ...(model.pass && { ANTHROPIC_CUSTOM_HEADERS: `${PASS}: ${model.pass}` }),
     ANTHROPIC_MODEL: model.model,
@@ -188,28 +202,34 @@ function environment({ model, tools, thinks = 0 }: SessionOptions, home: string)
 }
 
 function launch(options: SessionOptions, home: string): Program | null {
+  // Only isolated test sessions run without Chief's installer.
+  const file = options.engine ? options.engine.file() : process.env.HARNESSD_TEST_CHIEF_CLAUDE
+  if (!file) return null
   const env = environment(options, home)
+  // The key is found from the person's home, which Claude Code is not given. Windows' own account names it there.
+  const theirs = [['HOME', accountHome()], ...PLACES.map((name) => [name, process.env[name]])].flatMap(([name, value]) => (value ? [`${name}=${shellSingleQuote(value)}`] : []))
+  const helper = process.platform === 'win32' ? options.model.keyHelper : [...theirs, options.model.keyHelper].join(' ')
   const prompt = join(home, 'system.md')
   secureStateDirectory(home)
   atomicWriteFile(prompt, options.system, 'cache')
   const args = [
     // Nothing of a talk is kept on the disk by Claude Code: no session is ever taken up again.
     '--bare', '-p', '--no-session-persistence', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
-    '--setting-sources', '', '--settings', JSON.stringify({ apiKeyHelper: options.model.keyHelper }),
+    '--setting-sources', '', '--settings', JSON.stringify({ apiKeyHelper: helper }),
     '--tools', '', '--disable-slash-commands', '--no-chrome', '--permission-mode', 'dontAsk',
     '--strict-mcp-config', '--allowedTools', 'mcp__chief',
     // The token is named here and lives in the environment: any account of this computer can list a process's arguments.
     '--mcp-config', JSON.stringify({ mcpServers: { chief: { type: 'http', url: options.tools.url, headers: { Authorization: 'Bearer ${CHIEF_TOOLS_TOKEN}' } } } }),
     '--model', options.model.model, '--system-prompt-file', prompt,
   ]
-  const file = process.env.HARNESSD_TEST_CHIEF_CLAUDE || engineNearby('claude')
-  if (!file) return null
   return process.platform === 'win32' ? { env, ...windowsProgram(file, args, { environment: env }) } : { file, args, env }
 }
 
-/** Its past conversations, which Claude Code writes in its folder: a week of them. */
+/** Its past conversations and its tools' logs, which Claude Code writes in its folder: a week of them. */
 function forgetOld(home: string): void {
-  const root = join(home, 'projects')
+  for (const root of ['projects', join('Library', 'Caches'), '.cache', 'claude-cli-nodejs']) forgetIn(join(home, root))
+}
+function forgetIn(root: string): void {
   try {
     for (const entry of readdirSync(root, { recursive: true, withFileTypes: true })) {
       const file = join(entry.parentPath, entry.name)
@@ -283,7 +303,7 @@ interface Turn {
   calls: Map<string, { name: string; in: string; at: number }>
 }
 
-interface Claude { child: ChildProcess; tokens: number; letters: number }
+interface Claude { child: ChildProcess; tokens: number; letters: number; file?: string; answered?: () => void }
 
 export function openSession(options: SessionOptions): Session {
   const { name, log, onFresh, holds = HOLDS } = options
@@ -319,7 +339,7 @@ export function openSession(options: SessionOptions): Session {
     try {
       const program = launch(options, home)
       if (!program) {
-        if (!missing) log(`${name}: Claude Code is not on this computer, and Chief cannot think without it`)
+        if (!missing) log(`${name}: waiting for Chief's own program`)
         missing = true
         return false
       }
@@ -332,7 +352,16 @@ export function openSession(options: SessionOptions): Session {
       deaths.push(Date.now())
       return false
     }
-    const started: Claude = { child, tokens: 0, letters: options.system.length }
+    const file = options.engine?.file()
+    const started: Claude = { child, tokens: 0, letters: options.system.length, file }
+    if (file && options.engine?.using) {
+      const using = options.engine.using
+      child.once('spawn', () => {
+        const used = using(file)
+        started.answered = used.answered
+        child.once('close', used.close)
+      })
+    }
     claude = started
     let gone = false
     const ended = (why: string): void => {
@@ -504,7 +533,10 @@ export function openSession(options: SessionOptions): Session {
     if (!done.settled) {
       const failed = result.is_error === true || typeof result.result !== 'string'
       failures = failed ? failures + 1 : 0
-      if (!failed) options.took?.(true)
+      if (!failed) {
+        options.took?.(true)
+        if (result.result.trim()) from.answered?.()
+      }
       log(failed ? `${name}: the model failed after ${took} ms (${String(result.terminal_reason ?? result.subtype).slice(0, 40)})${reported}`
         : `${name}: answered in ${took} ms, first word ${done.first ? done.first - done.since : took} ms, ${done.tools.length} tools, ${tokens} tokens held${reported}`)
       done.settle(failed ? 'model' : { text: result.result, tokens, run: runOf(done, { tokens }) })
@@ -513,17 +545,20 @@ export function openSession(options: SessionOptions): Session {
       failures = 0
       replace()
     } else if (tokens > holds) full = true
-    if (full && !options.midway?.()) replace()
+    if ((full || changed()) && !options.midway?.()) replace()
     next()
   }
 
+  /** A newer program is there. It takes over between two turns: what is asked was written for the conversation that is. */
+  const changed = (): boolean => !!claude && claude.file !== options.engine?.file()
+  /** At each start its program is looked for, and read whole: a second or two, which a turn waits for. Once, whatever is found. */
+  let looked: Promise<void> | undefined = options.engine?.status() === 'checking' ? Promise.race([options.engine.ready, options.engine.absent]).then(() => { looked = undefined }) : undefined
   const next = (): void => {
     if (turn || closed || !waiting.length) return
     if (full && !options.midway?.()) replace()
-    const wait = options.waits?.()
+    const wait = looked ?? options.waits?.()
     if (wait) return void wait.then(next)
     const asked = waiting.shift()!
-    if (asked.settled) return next()
     if (!claude && !start()) {
       asked.settle(missing ? 'missing' : 'crashed')
       return next()
@@ -554,14 +589,22 @@ export function openSession(options: SessionOptions): Session {
   const stop = (asked: Turn, why: SessionFailure): void => {
     if (asked.settled) return
     asked.settle(why)
+    // One that never began is held no longer: while the program is fetched, Think asks again and again.
+    const at = waiting.indexOf(asked)
+    if (at >= 0) waiting.splice(at, 1)
     // One that is stopped for what it wrote ends by that.
     if (turn === asked && claude && !asked.strays) interrupt(claude)
   }
 
   start()
+  // Warm the session when setup finishes, without replaying any turn that already failed.
+  if (missing) void options.engine?.ready?.then(() => { if (!closed && !claude && options.engine?.file()) start() })
 
   return {
-    between() { if (full && !turn && !closed) replace() },
+    setup: () => options.engine?.file() ? undefined : options.engine?.status(),
+    absent: options.engine?.absent,
+    ready: options.engine?.ready,
+    between() { if ((full || changed()) && !turn && !closed) replace() },
     ask(text, { timeoutMs = ASK_MS, signal, onText, onWords, onCalls, begins } = {}) {
       return new Promise<Reply>((resolve, reject) => {
         const asked: Turn = {
@@ -571,7 +614,7 @@ export function openSession(options: SessionOptions): Session {
             asked.settled = true
             clearTimeout(timer)
             signal?.removeEventListener('abort', cancel)
-            if (typeof outcome === 'string') reject(new SessionFailed(outcome, asked.since > 0, asked.since > 0 ? runOf(asked, { failed: outcome }) : undefined))
+            if (typeof outcome === 'string') reject(new SessionFailed(outcome, asked.since > 0, asked.since > 0 ? runOf(asked, { failed: outcome }) : undefined, outcome === 'missing' ? options.engine?.status() : undefined))
             else resolve(outcome)
           },
         }

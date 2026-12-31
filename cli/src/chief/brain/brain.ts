@@ -38,6 +38,7 @@ import { holdLooks, isCutOff, LookFailed, reason, takesKey, untilFree, whenAsked
 import { REPORT_TOKENS, SENTENCE_MS } from './report.js'
 import { ASKED_TOKENS, READS_MS } from './askedFor.js'
 import { bareOption } from './speech.js'
+import { openEngine } from '../engine.js'
 import { openSession, type Session } from './session.js'
 import { chained, decisionStep, untraced } from './steps.js'
 import { openTalk, TALK_HOLDS, type Talk } from './talk.js'
@@ -73,6 +74,7 @@ const readText = (file: string): string | undefined => { try { return readFileSy
 
 export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, trace: write = untraced, version = VERSION }) => {
   const { folder } = book
+  const engine = openEngine({ folder, log })
   // One chain for all of them: what became of a decision points at its last step, whoever took that.
   const { trace, last } = chained(write)
   /** How far it has thought, for the Chief that thinks after it. */
@@ -110,23 +112,24 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   /** When they last asked for an idea and there was none, on whichever computer: for the Chief that thinks after this one, too. */
   let wished: number | undefined
   const reach = openReach({
-    log, trace, changed: (isOut) => talk?.model(isOut),
-    probe: () => takesKey(model),
+    log, trace, changed: (isOut) => talk?.model(isOut, reach.until()),
+    probe: (isUsedUp) => takesKey(model, isUsedUp),
   })
   // A test build says by itself that it runs, once: as soon as it can think. The owner had no other way to know (2026-12-29).
   const saidIn = join(folder, 'version')
   let isUnsaid = version.includes('-dev') && readText(saidIn) !== version
-  const took = (is: boolean): void => {
-    reach.took(is)
+  const took = (is: boolean, until?: number): void => {
+    reach.took(is, until)
     if (!is || !isUnsaid || !talk) return
     isUnsaid = false
     talk.isNew(version, () => { try { atomicWriteFile(saidIn, version, 'cache') } catch (error) { log(`the version was not kept (${errorKind(error)})`) } })
   }
   const untold = whenAsked(took)
   const tools = await openTools({ reader, decisions, notes, talk: { delivery, turn: () => talk?.turn() }, log, trace: inTalk })
-  const door = await openTalkDoor(model, { isPlain: () => talk?.turn()?.isPlain === true, writes: () => { const turn = talk?.turn(); if (turn) turn.isWriting = true }, heard: heardOf('talk'), log })
-  const ideasDoor = await openMindDoor(model, 'ideas', log, heardOf('ideas')), thinkDoor = await openMindDoor(model, 'think', log, heardOf('think'))
-  const session = openSession({ name: 'talk', system: prompt('talk'), tools: tools.access('talk'), model: door.model, folder, log, onFresh: () => talk?.fresh(), holds: TALK_HOLDS, midway: () => talk?.talking() !== undefined, trace, took: (is) => { if (!isTheirs('talk')) took(is) } })
+  const usedUp = (until: number): void => took(false, until)
+  const door = await openTalkDoor(model, { isPlain: () => talk?.turn()?.isPlain === true, writes: () => { const turn = talk?.turn(); if (turn) turn.isWriting = true }, heard: heardOf('talk'), usedUp, log })
+  const ideasDoor = await openMindDoor(model, 'ideas', log, { heard: heardOf('ideas'), usedUp }), thinkDoor = await openMindDoor(model, 'think', log, { heard: heardOf('think'), usedUp })
+  const session = openSession({ name: 'talk', engine, system: prompt('talk'), tools: tools.access('talk'), model: door.model, folder, log, onFresh: () => talk?.fresh(), holds: TALK_HOLDS, midway: () => talk?.talking() !== undefined, trace, took: (is) => { if (!isTheirs('talk')) took(is) } })
 
   /** A Pro is plugged in at one of their computers: not before the devices have said so. */
   let isPlugged = false
@@ -134,6 +137,8 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   let isMine: boolean | undefined
   let turning: Promise<void> = Promise.resolve()
   let isOver = false
+  /** The one that thinks may have no Pro of its own: its Chief opened last, and the Pro is at another. */
+  const needsProgram = (): void => { if (isMine && isPlugged) engine.start() }
   /** Of the person's computers with Chief at work one thinks. The others show what it finds, and talk with the person. */
   const thinks = (on: boolean, from?: string): void => {
     clearTimeout(alone)
@@ -141,6 +146,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     isMine = on
     if (!isOver) log(`think: ${on ? 'the Chief of this computer thinks' : 'another computer\'s Chief thinks'}`)
     decisions.thinks(on)
+    needsProgram()
     turning = turning.then(async () => {
       if (!on) {
         const was = think
@@ -148,7 +154,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
         await Promise.all([was?.think.close(), was?.session.close(), was?.past.close(), was?.trainer?.close(), was?.ideas.close()])
         return
       }
-      const own = openSession({ name: 'think', system: prompt('think'), tools: tools.access('think'), model: thinkDoor.model, folder, log, onFresh: () => think?.think.fresh(), thinks: THINKS, waits: untilFree, trace, took: (is) => { if (!isTheirs('think')) took(is) } })
+      const own = openSession({ name: 'think', engine, system: prompt('think'), tools: tools.access('think'), model: thinkDoor.model, folder, log, onFresh: () => think?.think.fresh(), thinks: THINKS, waits: () => engine.file() ? untilFree() : engine.ready, trace, took: (is) => { if (!isTheirs('think')) took(is) } })
       const past = openPast({ book, reader, decisions, access: accessFor('think'), checks: model, log, trace, pace: write.pace, told: () => think?.trainer?.look() })
       think = {
         session: own,
@@ -170,14 +176,15 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
         trainer: model.decide && openTrainer({ book, decisions, past, decide: model.decide, log, trace }),
         // The third mind: a Claude Code of its own for each round, on a smarter model where there is one. It waits for nobody, and nobody for it.
         ideas: openIdeas({
-          folder, reader, decisions, notes, ask: asking(accessFor('ideas')), log, trace, wished, tongues: () => talk?.tongues() ?? [], isPlugged: () => isPlugged,
+          folder, reader, decisions, notes, ask: asking(accessFor('ideas')), log, trace, wished, tongues: () => talk?.tongues() ?? [], isPlugged: () => isPlugged && !!engine.file(), starting: () => think?.think.behind().starting !== false,
           looks: tools.looks,
-          open: () => openSession({ name: 'ideas', system: prompt('ideas'), tools: tools.access('ideas'), model: ideasDoor.model, folder, log, thinks: IDEAS_THINKS, trace }),
+          open: () => openSession({ name: 'ideas', engine, system: prompt('ideas'), tools: tools.access('ideas'), model: ideasDoor.model, folder, log, thinks: IDEAS_THINKS, trace }),
         }),
       }
     }).catch((error: unknown) => log(`think: it could not be ${on ? 'opened' : 'closed'} (${errorKind(error)})`))
   }
   const alone = setTimeout(() => thinks(true), ALONE_MS)
+  void engine.ready.then(() => { if (!isOver && isPlugged) think?.ideas.look() })
 
   talk = openTalk({
     book, reader, decisions: theirs.decisions, notes, delivery, devices, session, log, trace, modes, about: last,
@@ -271,6 +278,8 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
 
   return {
     line(told) {
+      if ('localPro' in told) return engine.start()
+      if ('pro' in told && told.pro) engine.start()
       if ('thinks' in told) thinks(told.thinks, told.from)
       else if ('shared' in told) { for (const part of [modes, decisions, notes, talk!, think?.think]) part?.shared(); line!.shared(); show() }
       // As they tapped it at the Pro: nothing is said to it.
@@ -279,6 +288,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
       else if ('talks' in told) giveWay(told.talks)
       else if ('plugged' in told) {
         isPlugged = told.plugged
+        needsProgram()
         // What they had asked for, or is due, waited for it.
         if (isPlugged) think?.ideas.look()
       }
@@ -297,7 +307,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
       await Promise.all([auto!.close(), line!.close()])
       theirs.close()
       decisions.stop()
-      await Promise.all([talk!.close(), turning, session.close()])
+      await Promise.all([talk!.close(), turning, session.close(), engine.close()])
       clearTimeout(telling)
       await Promise.all([tools.close(), door.close(), ideasDoor.close(), thinkDoor.close()])
     },

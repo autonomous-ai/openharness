@@ -102,7 +102,7 @@ describe('Chief, joined', () => {
   })
 
   /** When it asks whether its model answers, in seconds from its start, and what it says of it. */
-  async function asks(answers: Array<'took' | 'refused' | 'none'>, forMs: number) {
+  async function asks(answers: Array<'took' | 'refused' | 'none' | { until: number }>, forMs: number) {
     const said: boolean[] = [], at: number[] = [], began = Date.now()
     const run = runChief(parts({
       devices: { ...parts().devices, model: (out) => { said.push(out) } },
@@ -125,6 +125,10 @@ describe('Chief, joined', () => {
 
   it('asks one that refused once in ten minutes, and says that and its answer', async () => {
     expect(await asks(['none', 'refused', 'none', 'refused', 'took'], 7_200_000)).toEqual({ said: [true, true, false], at: [0, 5, 605, 1_205, 1_805] })
+  })
+
+  it('does not ask one whose day is used up before that is over', async () => {
+    expect(await asks([{ until: Date.now() + 7_200_000 }, 'took'], 9_000_000)).toEqual({ said: [true, false], at: [0, 7_200] })
   })
 
   it('says of no model at all whether that was a no, or only a server that is away', async () => {

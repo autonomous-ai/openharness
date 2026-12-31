@@ -6,7 +6,7 @@ import type { ChiefAgent, Decision } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery, type Turn } from './deliver.js'
 import { openNotes } from './notes.js'
-import { yesWithMore, isHalfLimit, wholeSaid, type Second } from './second.js'
+import { yesInItsWords, yesWithMore, isHalfLimit, wholeSaid, type Second } from './second.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder, obeys } from './testing/fakes.js'
 
@@ -213,7 +213,7 @@ describe('an answer', () => {
     const whole = await say(words)
     expect(whole).toMatch(/should I ask Docs to .+\?$/i)
     expect(sent()).toEqual([])
-    expect(await say('Yes.')).toMatch(/Sent|on its way/)
+    expect(await say('Yes.')).toMatch(/[Ss]ent|on its way/)
     expect(sent().map((one) => one.split('\n')[0])).toEqual([goes])
     expect(decisions.get(d.id)!.how).toBe('said')
   })
@@ -783,4 +783,51 @@ describe('a yes with one thing more, to what was read back', () => {
   it.each(['Yes.', 'Yes, and ask them how much it takes.', 'Yes, and do not ask them how long it takes.', 'No, and ask them how long it takes.', 'Yes, send it and ask Shop how long it takes.', 'Yes, but ask them how long it takes first.', 'Yes, and add a wide ladder.', 'Yes, and ask them how long it takes, not the brush.'])('"%s" is left as it was said', (words) => {
     expect(yesWithMore(words, was)).toBeUndefined()
   })
+})
+
+it.each([['Should I give the old ones away, or keep them?', ['Give them away', 'Keep them'], 'Give the old ones away.', 'give the old ones away'], ['Should I throw the old boxes out, or keep them?', ['Throw them out', 'Keep them'], 'Throw the old boxes out.', 'throw the old boxes out'], ['Should I give the old bags away or keep them?', ['Give them away', 'Keep them'], 'Give them away.', 'give the old bags away']])('"%s": the answer is read back once, not twice in other words', async (question, options, heard, what) => {
+  const d = await ask(question, { options, kind: 'delete' })
+  eager = async () => { const turn = talk.turn(); if (turn) await delivery.decide(turn, { decision: d.id, option: options[0], words: turn.heard, clear: true }) }
+  expect(await say(heard)).toBe(`Should I ask Docs to ${what}?`)
+  expect(devices.sends).toEqual([])
+})
+
+describe('a yes that says what goes once more is a plain one', () => {
+  const TINS = 'Order three tins of the warm grey, not four.'
+  it.each([
+    ['Yes, three tins, not four.', TINS], ['Yes, order three tins.', TINS], ['Yes, tell Painter three tins, not four.', TINS], ['Yep, the warm grey.', TINS], ['Yes, tell them Monday.', 'On Monday'],
+    ['Yes, delete the old drafts and the photos.', 'Delete the old drafts and the photos.'], ['Ừ, ba hộp thôi nhé.', 'Đặt ba hộp thôi, không phải bốn.'],
+  ])('"%s"', (heard, goes) => { expect(yesInItsWords(heard, goes, ['Painter'])).toBe(true) })
+  it.each([
+    ['Yes, four tins.', TINS], ['Yes, not three, four.', TINS], ['Yes, not the warm grey.', TINS], ['Yes, only the warm grey.', TINS], ['Yes, three tins and a brush.', TINS], ['Yes, tell Docs three tins.', TINS],
+    ['Yes, Friday.', 'On Monday'], ['No, three tins.', TINS], ['Three tins.', TINS], ['Yes, three tins?', TINS], ['Yes, the old drafts.', 'Delete the old drafts and the photos.'], ['Yes, Painter.', TINS], ['Yes, mum.', TINS],
+    ['Yes, three lists.', 'Send two lists to the guests at three.'], ['Yes, three.', 'Send two lists to the guests at three.'], ['Yes, Monday.', 'Move the van from Monday to Friday.'],
+    ['Yes, paper.', 'Buy oak instead of paper.'], ['Ừ, ba bảng giá nhé.', 'Gửi hai bảng giá cho khách lúc ba giờ'],
+    ['Yes, the ones from May.', 'Delete the old photos, but not the ones from May.'], ['Yes, with the video.', 'Publish the guide, without the video.'], ['Yes, the video.', 'Publish the guide without the video.'],
+    ['Ừ, bốn hộp.', 'Đặt ba hộp thôi, không phải bốn.'],
+  ])('and "%s" is not', (heard, goes) => { expect(yesInItsWords(heard, goes, ['Painter'])).toBe(false) })
+})
+it('and sends it at once, where it was asked back in the same words for ever', async () => {
+  await say('Tell Docs to order three tins of the warm grey, not four.')
+  expect(devices.clips.at(-1)!.text).toMatch(/three tins of the warm grey, not four\?$/)
+  expect(await say('Yes, three tins, not four.')).not.toMatch(/\?$/)
+  expect(sent()).toEqual([expect.stringMatching(/^Order three tins of the warm grey, not four/)])
+})
+it('but another number behind the yes sends nothing', async () => {
+  await say('Tell Docs to order three tins of the warm grey, not four.'); await say('Yes, four tins.')
+  expect(sent()).toEqual([])
+})
+it.each([
+  ['the second one.', 1, 'on Monday?'], ['the first one, Friday.', 0, 'on Friday?'], ['Actually, the other one, Monday.', 1, 'on Monday?'],
+  // Another place than that of what is chosen is no word for it, and is heard.
+  ['the last one', 0, 'the last one?'],
+])('"%s": which one it is by its place is not read back behind it', (heard, option, ends) => {
+  const question = 'Should the van come on Friday or on Monday?', said = wholeSaid('Docs', { d: { question, spoken: question, options: ['On Friday', 'On Monday'] }, option, heard }, 'en')
+  expect(said).toBe(ends === 'the last one?' ? 'To "Should the van come on Friday or on Monday?" should I tell Docs: on Friday, the last one?' : `To "${question}" should I tell Docs: ${ends}`)
+})
+it.each(['Friday.', 'On Friday.', 'Friday, please.'])('"%s", behind what was read back and without a yes, is asked about in short, and only the yes sends it', async (words) => {
+  await ask('Should the van come on Friday or on Monday?', { options: ['On Friday', 'On Monday'], kind: 'delete' }); await say('The first one.')
+  expect([await say(words), sent()]).toEqual(['On Friday, yes?', []])
+  await say('Yes.')
+  expect(sent()).toEqual([expect.stringMatching(/^On Friday/)])
 })

@@ -6,6 +6,13 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { keepOutside, openOutsideFile, type OutsideFile, type OutsideKeeper, type OutsideRow } from './outsideFile.js'
 
+/** What befalls the file just as it is written, before its writer goes on. */
+const befalls = vi.hoisted(() => ({ now: undefined as (() => void) | undefined }))
+vi.mock('../../lib/secureState.js', async (original) => {
+  const real = await original<typeof import('../../lib/secureState.js')>()
+  return { ...real, atomicWriteFileAsync: async (...given: Parameters<typeof real.atomicWriteFileAsync>) => { await real.atomicWriteFileAsync(...given); const { now } = befalls; befalls.now = undefined; now?.() } }
+})
+
 /** A question's id, as the file has it. */
 const ASK = '0a1b2c3d'.repeat(4)
 const COMMAND = 'rm -rf ./made-up'
@@ -128,6 +135,20 @@ it.each([['broken', () => put('{')], ['gone', () => rmSync(path())]])('is writte
   await until(() => expect(saved()).toEqual([row(1)]), 20)
   // Within the minute that the reader has the last rows for.
   expect(performance.now() - from).toBeLessThan(60_000)
+})
+
+// Under load the row above saw the file before its writer had gone on, and what it put there was taken for the writer's own, for good (2026-12-31).
+it.each([['broken', () => put('{')], ['gone', () => rmSync(path())], ['another', () => putRows(row(2))]])('is written whole again where it is %s in the moment it is written, the first time and later', async (_, spoil) => {
+  const keeper = devices()
+  for (const n of [1, 3]) {
+    let isSpoilt = false
+    befalls.now = () => { spoil(); isSpoilt = true }
+    keeper.tell([row(n)])
+    await until(() => expect(isSpoilt).toBe(true))
+    const from = performance.now()
+    await until(() => expect(saved()).toEqual([row(n)]), 20)
+    expect(performance.now() - from).toBeLessThan(60_000)
+  }
 })
 
 it('has the rows of before this computer started for a minute, none running, then none', async () => {

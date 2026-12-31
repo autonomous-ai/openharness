@@ -92,8 +92,15 @@ describe('the words for a decision', () => {
 
   it('are never missing: a choice nobody could put well is still brought', () => {
     const bad = { ...yes, spoken: 'Merge feat/checkout_v2', question: 'Merge `feat/checkout_v2`?', options: ['Merge'], pick: 4, pick_why: '', facts: [] }
-    expect(wordings({ name: 'shop', answers: [bad] })).toMatchObject([{ spoken: 'shop waits for a decision only you can make. Do you want to hear it?', options: ['Yes', 'No'], pick: 0, why: 'It looks like the better way to me.', because: 'It\'s your call, and the work depends on it.' }])
+    expect(wordings({ name: 'shop', answers: [bad] })).toMatchObject([{ spoken: 'shop waits for a decision only you can make. Do you want to hear it?', options: ['Yes', 'No'], pick: -1, why: '', because: 'It\'s your call, and the work depends on it.' }])
     expect(wordings({ name: 'fix/shop_v2', answers: [bad] })[0]!.spoken).toBe('One of your agents waits for a decision only you can make. Do you want to hear it?')
+  })
+
+  it('have no advice where no look picked one of the ways, and it opens without', async () => {
+    const none = { ...yes, pick: -1, pick_why: '' }
+    expect(wordings({ name: 'shop', answers: [none] })[0]).toMatchObject({ options: yes.options, pick: -1, why: '' })
+    // One that picked and has no reason that can be said still picked.
+    expect(wordings({ name: 'shop', answers: [{ ...yes, pick_why: '' }] })[0]).toMatchObject({ pick: yes.pick, why: 'It looks like the better way to me.' })
   })
 
   it('say whose they are, by the look\'s place among the three', () => {
@@ -367,6 +374,40 @@ describe('a choice between two things that is put as one of them', () => {
     const its = put(asks(spoken, question, options, { yes: 0, no: 1 }))
     expect([its.spoken, its.options, its.yes, its.no]).toEqual([all, options, undefined, undefined])
   })
+  // "Go lemon? I'd say ginger cookies" asked for the one and spoke for the other (2026-12-31).
+  it.each<[string, string, string[], string, string]>([
+    ['Harvest pies: plum costs less, pear keeps longer. Go plum?', 'Which pies for the harvest?', ['Yes, plum pies, which cost less', 'No, pear pies, which keep longer'], 'Harvest pies', 'Harvest pies: plum costs less, pear keeps longer. Plum pies, or pear pies?'],
+    ['Harvest pies: plum costs less, pear keeps longer. Go plum?', 'Go with plum?', ['Plum pies', 'Pear pies'], 'Harvest pies', 'Harvest pies: plum costs less, pear keeps longer. Plum pies, or pear pies?'],
+    ['Spring fair flyer: use the tall drawing?', 'Use the tall drawing?', ['The tall drawing of one red tulip', 'The broad photo of six garden beds'], 'Spring fair flyer', 'Spring fair flyer: The tall drawing, or the broad photo?'],
+    ['Bánh cho hội làng: mận rẻ hơn, lê để được lâu. Làm mận nhé?', 'Làm bánh mận nhé?', ['Có, bánh mận', 'Không, bánh lê'], 'Bánh hội làng', 'Bánh cho hội làng: mận rẻ hơn, lê để được lâu. Bánh mận, hay bánh lê?'],
+    ['The tent plan is drawn. Put the tent on the hill?', 'Put the tent on the hill?', ['Yes, on the hill', 'No, by the lake'], 'Tent', 'The tent plan is drawn. On the hill, or by the lake?'],
+    ['The tent plan is drawn. Put the tent on the hill?', 'Put the tent on the hill?', ['Put it on the hill', 'Put it by the lake'], 'Tent', 'The tent plan is drawn. Put it on the hill, or put it by the lake?'],
+    ['The badge is drawn. Put the badge on the left?', 'Put the badge on the left?', ['Yes, on the left', 'No, on the right'], 'Badge', 'The badge is drawn. On the left, or on the right?'],
+  ])('"%s", of "%s" %j: the look named one, and code names both', (spoken, question, options, topic, all) => {
+    const its = put(asks(spoken, question, options, { topic, yes: 0, no: 1 }))
+    expect([its.spoken, its.yes, its.no]).toEqual([all, undefined, undefined])
+    expect(its.options.some((one) => /^(?:yes|no|có|không)\b/i.test(one))).toBe(false)
+  })
+  it.each([
+    ['The price page is ready. Put it up tonight?', ['Yes, put it up tonight', 'No, on Monday']],
+    ['The machine is nearly full. Clear the old recordings?', ['Yes, clear them', 'No, keep them']],
+    ['The lens test needs two samples. Buy both?', ['Yes, buy both', 'No, just the first']],
+    ['The song is loud. Turn it down?', ['Turn it down', 'Leave it']],
+    ['The orders are in. Print the labels?', ['Print the labels', 'Not today']],
+    ['Loa hơi to. Vặn nhỏ nhé?', ['Có, vặn nhỏ', 'Không, để vậy']],
+    ['The price page is done. Put it up tonight?', ['Yes, put it up tonight', 'No, after the sale']], ['The price page is done. Put it up tonight?', ['Put it up tonight', 'Put it up when the photos are in']],
+    ['The price page is done. Put it up tonight?', ['Yes, put it up tonight', 'No, in January']], ['The menu has a typo. Fix it?', ['Yes, fix it', 'No, live with it']], ['The plan ends today. Renew it?', ['Renew it', 'Let it run out']],
+    ['The kitchen page is done. Start the garden page?', ['Yes, start the garden page', 'No, we are done']], ['Nobody reads the label. Remove the label?', ['Yes, remove the label', 'No, the label stays']],
+    ['The new page is ready. Publish it now?', ['Publish it now', 'Test it on a phone first']], ['The old orders fill the shop. Wipe the old orders and the backup?', ['Yes, wipe the old orders', 'No, archive them']],
+    ['The letter is done. Send the letter to every customer?', ['Send the letter', 'Send the card']], ['Ảnh cũ đầy máy. Xóa ảnh cũ nhé?', ['Có, xóa ảnh cũ', 'Không, cứ giữ']], ['Trang mới xong rồi. Đăng tối nay nhé?', ['Có, đăng tối nay', 'Không, đợt sale xong đã']],
+    ['Mia made an offer for the old van. Accept the offer?', ['Yes, accept', 'No, decline']], ['Trang bếp xong. Tiếp tục trang vườn nhé?', ['Tiếp tục', 'Tạm dừng']], ['The shop is painted. Open the shop this weekend?', ['Yes, this weekend', 'No, another day']],
+    ['The shop is painted. Open the shop this Friday?', ['Yes, this Friday', 'No, the week after']], ['The new logo is drawn. Use the new logo?', ['The new logo', 'The current logo']],
+  ])('"%s" %j: a no leaves it as it is, so one is enough', (spoken, options) => { expect(put(asks(spoken, spoken, options, { yes: 0, no: 1 }))).toMatchObject({ spoken, yes: 0, no: 1 }) })
+  it('two of a kind to do are both named, and one that its agent did not write of is not', () => {
+    const its = asks('The flyer is next. Use the tall drawing?', 'Use the tall drawing?', ['Use the tall drawing', 'Use the broad photo'], { topic: 'Flyer' }), of = (wrote: string) => wordings({ name: 'Page', answers: [its], wrote })[0]!.spoken
+    expect(of('I have a tall drawing and a broad photo for the flyer.')).toBe('The flyer is next. Use the tall drawing, or use the broad photo?')
+    expect(of('The flyer is next. Shall I use the tall drawing?')).toBe('The flyer is next. Use the tall drawing?')
+  })
   it('where its question cannot be said aloud, the ways are said by themselves', () => {
     expect(put(asks('Round the corners?', 'Round or square corners in src/field.ts?', ['Round', 'Square'], { topic: 'Password field' })).spoken).toBe('Password field: Round, or square?')
   })
@@ -404,13 +445,13 @@ describe('a choice between two things that is put as one of them', () => {
     it.each([
       ['Trang đăng nhập gần xong. Ô mật khẩu nên bo góc hay để vuông?\n1. Bo góc\n2. Để vuông', 'Bo góc cho ô mật khẩu nhé?', ['Bo góc', 'Để vuông'], 'Ô mật khẩu', 'Ô mật khẩu: Bo góc, hay để vuông?'],
       ['I am at the chart. Should I draw the arrows straight or curved? Both are quick.', 'Draw the arrows straight?', ['Straight', 'Curved'], 'Chart arrows', 'Chart arrows: Straight, or curved?'],
+      ['Should I use Redis or Postgres?', 'Dùng Redis nhé?', ['Redis', 'Postgres'], 'Bộ nhớ đệm', 'Bộ nhớ đệm: Redis, hay Postgres?'],
+      ['Straight or curved, I draw both. Make the arrows straight?', 'Make the arrows straight?', ['Straight', 'Curved'], 'Chart arrows', 'Chart arrows: Straight, or curved?'],
     ])('%j: "%s"', (wrote, spoken, options, topic, all) => { expect(lost(wrote, spoken, options, { topic })).toBe(all) })
     it.each([
       ['Delete them all? They are old or broken.', 'Delete them all?', ['Delete them all', 'Keep them'], 'Old photos'],
       ['Should I archive the old or broken orders, and keep the rest?', 'Archive the old orders?', ['Archive them', 'Keep them'], 'Old orders'],
-      ['Straight or curved, I draw both. Make the arrows straight?', 'Make the arrows straight?', ['Straight', 'Curved'], 'Chart arrows'],
       ['Is it live or not? Shall I run the tests tonight?', 'Run the tests tonight?', ['Run them tonight', 'Wait until morning'], 'Test run'],
-      ['Should I use Redis or Postgres?', 'Dùng Redis nhé?', ['Redis', 'Postgres'], 'Bộ nhớ đệm'],
       ['If it fails, should I retry or stop? For now: shall I retry it?', 'Retry it now?', ['Retry it', 'Stop it'], 'Test run'],
       ['Hôm qua em hỏi: bo góc hay để vuông? Anh chọn bo góc. Bo góc luôn các ô còn lại nhé?', 'Bo góc luôn các ô còn lại nhé?', ['Bo góc hết', 'Để vuông'], 'Các ô'],
       ['The draft is done. Should I send it to Mia or keep it?', 'Send the draft contract to Mia tonight?', ['Send it', 'Keep it'], 'Contract'],

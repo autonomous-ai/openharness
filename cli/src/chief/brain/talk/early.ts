@@ -66,8 +66,8 @@ export interface Early {
 }
 
 /** All that the model is asked about [turn] by: code may change it while it finds out whether it has the answer itself. */
-const askedOf = ({ heard, whole, before, question, earlier, wish, means, put, stands, asked, acting, maybe, isMaybeRead, mayBeCall, rest, left, hush }: Answering): string => JSON.stringify(
-  [plain(heard), plain(whole ?? heard), before, question, earlier, wish, means, put, stands, asked?.id, asked?.advice?.said, acting, maybe && !isMaybeRead, mayBeCall, rest || undefined, left, hush])
+const askedOf = ({ heard, whole, before, question, earlier, wish, means, put, stands, points, asked, acting, maybe, isMaybeRead, mayBeCall, rest, left, hush }: Answering): string => JSON.stringify(
+  [plain(heard), plain(whole ?? heard), before, question, earlier, wish, means, put, stands, points, asked?.id, asked?.advice?.said, acting, maybe && !isMaybeRead, mayBeCall, rest || undefined, left, hush])
 
 export function openEarly(talk: Talking): Early {
   /** They want something, and only the model can tell what comes of it. What code answers it answers all the same: this spares the model most of that. */
@@ -100,7 +100,13 @@ export function openEarly(talk: Talking): Early {
   }
   const askEarly = (turn: Answering, comes = (): void => {}, onlyTells = false): AskedEarly | undefined => {
     // Beside the question whose words they are only a question is asked: what else they want has been thought about since their pause.
-    if ((!turn.isGuess && (turn.isSure || turn.acting || turn.maybe || !wantsAnswer(turn.heard, turn.asked !== undefined))) || !asksModel(turn.heard, turn.asked, turn, onlyTells)) return undefined
+    if (!turn.isGuess && (turn.isSure || turn.acting || turn.maybe || !wantsAnswer(turn.heard, turn.asked !== undefined))) return undefined
+    // What they point at it is told now: "and the other one?" was thought about with no word of which that is, and that answer was taken (2026-12-31).
+    const points = turn.forRoom || turn.isWhose ? undefined : talk.pointsOf(turn)
+    // That one also reads as a wish for what else waits, which code tells: it was thought about only once they were through, a second later.
+    if (!(points !== undefined && !turn.mayBeCall && !talk.isOut() && !stopsShort(turn.heard)) && !asksModel(turn.heard, turn.asked, turn, onlyTells)) return undefined
+    if (points === 'which' || points === 'went') return undefined
+    if (points !== undefined) Object.assign(turn, { points, acting: false, maybe: false })
     // First, as the other has to look for what was written of what they ask.
     void talk.oddsOf(turn)
     const stop = new AbortController(), said = asSaid(turn), was = askedOf(turn), at = talk.onTable()?.id
@@ -131,6 +137,7 @@ export function openEarly(talk: Talking): Early {
   /** "Yes.", "Just the doubles.", "The second one.", to what Chief has just asked: that is all of it, and code knows it. */
   const isPlainAnswer = (heard: string, asked: Decision | undefined): boolean => {
     const last = talk.recent()
+    if (last?.means && !isYesOrNo(heard)) return false
     if (!last || !(last.text.endsWith('?') || last.opens)) return false
     if (isYesOrNo(heard) || isHum(heard) || (last.opens !== undefined && wantsIt(heard))) return true
     const is = asked && !isIdea(asked) ? understood(asked, heard, last.put, last.text, last.isBack) : undefined
@@ -152,7 +159,11 @@ export function openEarly(talk: Talking): Early {
     // Its voice takes a third of a second, and more now and then: made once the microphone was shut, they waited for that too.
     const odds = talk.oddsOf(turn), likely = talk.likely(turn)
     turn.likely = likely?.text
-    if (likely) talk.voice.make(likely.text)
+    if (likely) {
+      talk.voice.make(likely.text)
+      // The microphone waits for no model then: code has it.
+      comes()
+    }
     if (isLate) void odds.then((is) => { if (is !== undefined && talk.guess?.turn === turn && talk.weighs(turn, is) < 0) void talk.devices.room(id) }, () => {})
     if (isPlain) return void talk.devices.ready(id, true)
     // Code waits for that before it does anything (byCode.ts). Asked only once they were through, it came too late for every other one (2026-12-31).

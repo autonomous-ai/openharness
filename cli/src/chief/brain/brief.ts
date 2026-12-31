@@ -14,16 +14,16 @@ import { asksPast, followsPast } from './back.js'
 import { errorKind } from '../../lib/log.js'
 import { heedful, type Advised } from '../decide/advice.js'
 import type { ChiefAgent, ChiefMessage, Decision, Log, Reader } from '../types.js'
-import { naming } from './beside.js'
+import { namesIt, naming } from './beside.js'
 import { clash, type Plan } from './plans.js'
 import { isIdea } from './check.js'
 import type { Decisions } from './decisions.js'
 import type { Again } from './deliver.js'
 import type { Turn } from './deliver.js'
-import { asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, content, doubts, isOrder, isQuestion, leavesIt, plain, wantsMore, type Put, type Tongue, type Advice } from './heard.js'
+import { asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, asksWhy, content, doubts, isOrder, isQuestion, leavesIt, plain, wantsMore, type PutOf, type Tongue, type Advice } from './heard.js'
 import { asSaid } from './lead.js'
 import { mentioned, NAMED, named, namesOf, type Name } from './names.js'
-import { byPlace, inOrderOf, justOf, mayName, saysWhom } from './saidWhom.js'
+import { byPlace, inOrderOf, justOf, whomTheyMean, mayName, saysWhom, talkOfWhom } from './saidWhom.js'
 import { changeOf, givesIt, slipOf } from './slip.js'
 import type { Notes } from './notes.js'
 import { isBehind, type Behind } from './speech.js'
@@ -70,6 +70,8 @@ export interface Exchange {
   isDoubted?: true
   /** An order for an agent is in it, though the words alone do not show it (orders.ts). */
   isOrder?: true
+  /** Of their order, the part for one who got nothing, where Chief asked whom that is. */
+  rest?: string
   /** [id]: it was not there yet, so its end is still to come, with what goes again if it never arrives. [asks]: that agent asks something first. */
   sent?: Array<{ agent: string; ok: boolean; /** Nobody knows whether it arrived. */ unknown?: true; held?: boolean; asks?: true; id?: string; text?: string; /** What it was told, the first line of it, for as long as it is asked about. */ went?: string; decision?: string; unwanted?: true }>
   ms?: number
@@ -118,7 +120,7 @@ export interface Stands {
   /** Chief asked for whom a name stands that nobody has (nearName.ts), and this is what they had said with it. */
   near?: Near
   /** The option of the decision on the table that Chief put forward. */
-  put?: Put
+  put?: PutOf
   /** The decision its question is about. */
   asks?: string
   /** What Chief would do of that, as it said behind the question: it stands as long as the question does. */
@@ -134,6 +136,7 @@ export interface Stands {
   replyTo?: string
   /** The agent it offers to ask or tell, and their words for that. [decision]: that they answer. */
   offer?: { agent: string; words: string; warning?: string; decision?: string; /** The agent's message that the person's fact would change. */ fact?: number; /** What Chief had said that it would do, as they said them. */ advice?: string; /** What is before them comes once more after it. */ goesOn?: true;
+    /** The judge took their order for undecided, and they were asked for just that (deliver.ts). */ isLeft?: true;
     /** One of these words may have been heard wrong, and whether they were said back since. */ isDoubted?: true; isSaid?: true;
     /** The model thought of it: what cannot be taken back is read back once more after their yes. */ isChiefs?: true;
     /** What they asked Chief beside the order: it is answered once that went. */ besides?: string
@@ -142,6 +145,8 @@ export interface Stands {
   quote?: Quote
   /** It asked the decision's options back. */
   isBack?: boolean
+  /** It asked which option they had pointed at (thatOne.ts): the one they name now is that, and not chosen by it. */
+  means?: true
   /** The same question a second time, as they had answered it in words that only the second reader knew (talk/standing.ts). */
   isAgain?: true
   /** The decision it offered to put off. */
@@ -152,6 +157,12 @@ export interface Stands {
   things?: TwoThings
   /** They asked whether it is ready, it could be the work of each of these, and it asked whose. */
   whose?: { agents: string[]; words: string }
+  /** They said a place in a list, or a yes, and these of one agent are open: it asked which (whichOpen.ts), and that goes to the one they name. [rest]: their words without a name. */
+  place?: { ids: string[]; words: string; rest: string }
+  /** One agent asks all of these, and they wanted to hear of more than one: a place in a list, or a yes, is to none of them alone (whichOpen.ts). */
+  several?: string[]
+  /** They said something else since, and Chief nothing: a yes is to none of it, and has it asked once more. */
+  isPast?: true
   /** What did not arrive, and is sent again with their yes. */
   again?: Again[]
   /** It asked whether this decision is still needed: a yes lets go of it. */
@@ -183,6 +194,8 @@ export interface Talked {
   /** What they were just asked. */
   asked?: Advised
   past: Exchange[]
+  /** Whose matter is being talked of, by name, where they name nobody now (matter.ts). */
+  matter?: string[]
   /** Those the session has not been told of. */
   unheard: Exchange[]
   /** What they told Chief today, for a conversation begun anew. */
@@ -366,7 +379,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       return best && best.shared >= least ? best.agent : undefined
     },
     cannot,
-    compose(turn, { asked, past, unheard, theirs: today = [], unsaid = [], tongue, behind, background, isWhy, isBare, written, since: after, stretch, quietUntil }) {
+    compose(turn, { asked, matter, past, unheard, theirs: today = [], unsaid = [], tongue, behind, background, isWhy, isBare, written, since: after, stretch, quietUntil }) {
       const at = now(), isNew = told.isEmpty
       const all = reader.agents()
       const names = namesOf(all)
@@ -410,7 +423,9 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
         ...failed.map((agent): [string, string] => { const words = lastWords.get(agent.id); return [`${nameOf(agent.id)}'s failure`, `${nameOf(agent.id)} stopped on a failure at ${stamp(agent.at)}${words ? `: "${words.text}"` : '.'}`] }),
       ]
 
-      let text = `It is ${new Date(at).toLocaleDateString('en-GB', { weekday: 'long' })}, ${stamp(at)}.\n\n`
+      // By clocks to the minute, eighteen seconds were "a minute ago".
+      const isJustNow = at - Date.parse(past.at(-1)?.t ?? '') < 60_000
+      let text = `It is ${new Date(at).toLocaleDateString('en-GB', { weekday: 'long' })}, ${stamp(at)}.${isJustNow ? ' You last spoke with them just now, less than a minute ago.' : ''}\n\n`
       const show = (s: Section): string => {
         const said = aloudOf(s, tongue, at)
         return [`## ${s.project}`, ...(said.length ? [`As you say it: ${said.join(' ')}`] : []), ...s.lines].join('\n')
@@ -441,7 +456,10 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       if (quietUntil !== undefined) text += `You are quiet${quietUntil ? ` until ${stamp(quietUntil)}` : ''}, as they asked.\n`
       else if (turn.speaksUp) text += 'You were quiet, as they asked, and with this that is over.\n'
       // What this turn needs stands right before what they said, where a small model heeds it.
-      if (asked) text += `They were just asked ${asked.id}: "${asked.spoken}"\n${asked.advice ? `Behind it you said what you would do: "${asked.advice.said}" A bare yes is to that, and takes "${asked.options[asked.advice.option]}".\n` : ''}${isIdea(asked) ? 'That is your own idea: nobody asked for it, and nobody waits for it.\n' : ''}${asked.about ? `What it is: ${asked.about}\n` : ''}${asked.facts.length ? `What is known about it: ${asked.facts.join('; ')}.\n` : ''}`
+      if (turn.points === 'last') text += `With this they point at what you said last, and at nothing else: "${turn.before}" Answer of that alone, in one short sentence, and not in the words that they have heard. It is about no other question that waits, and about nothing that they chose before. Where nothing more is known of it, say that, and do not ask what they mean. No tool.\n`
+      else if (asked) text += `They were just asked ${asked.id}: "${asked.spoken}"\n${asked.advice ? `Behind it you said what you would do: "${asked.advice.said}" A bare yes is to that, and takes "${asked.options[asked.advice.option]}".\n` : ''}${isIdea(asked) ? 'That is your own idea: nobody asked for it, and nobody waits for it.\n' : ''}${asked.about ? `What it is: ${asked.about}\n` : ''}${asked.facts.length ? `What is known about it: ${asked.facts.join('; ')}.\n` : ''}`
+      if (matter) text += `You are talking of ${matter.map((one) => `${one}'s`).join(' and ')} matter. "It", "that", "that one", "the other one" and "which one" are of that, and of the things in it: never ask which agent they mean, and bring up nothing of another. Where they ask what you picked or recommended and you did not, say so, and the one thing known that speaks for one of them.\n`
+      if (turn.waits) text += `Before that you asked: "${turn.waits}" That still waits for their yes: nothing of it has gone to anybody, and it is what counts of all that they said on it before.\n`
       // "That one." is to this, and it was taken for the answer to a question of the talk before (2026-12-30).
       else if (turn.before.includes('?')) text += `You have just asked them: "${turn.before}"\n`
       if (background) {
@@ -474,13 +492,18 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
         if (named.length === 1 && named[0]!.brief !== named[0]!.text) text += `Your page on it:\n${named[0]!.text}\n`
       }
       // "Which of the two is further along?" was asked back, or answered of one that nobody had spoken of.
-      const spoken = byPlace(turn.heard) ? inOrderOf(agents, { before: turn.before, talk: turn.talk ?? [] }) : []
-      const just = /(?:^| )(?:tell|ask|remind) (?:it|them|that one)(?= )/u.test(plain(turn.heard)) ? justOf(agents, { heard: turn.heard, before: turn.before, talk: turn.talk ?? [] }) : undefined, one = agents.find(({ id }) => id === just)
+      const spoken = byPlace(turn.heard) ? inOrderOf(agents, talkOfWhom(turn)) : []
+      const just = /(?:^| )(?:tell|ask|remind) (?:it|them|that one)(?= )/u.test(plain(turn.heard)) ? justOf(agents, { heard: turn.heard, ...talkOfWhom(turn) }) : undefined, one = agents.find(({ id }) => id === just)
       if (one) text += `"It" and "them" are ${nameOf(one.id)}, the one that was just spoken of: do not ask which.\n`
-      if (spoken.length > 1) text += `The agents that this talk was about, in the order they came up: ${spoken.map(nameOf).join(', ')}. "The first one", "the other one" and "the two" are said of these, unless their words are about a question or its options: say which by its name, and do not ask.\n`
+      const are = whomTheyMean(agents, { heard: turn.heard, ...talkOfWhom(turn) }), isOpen_ = are.agents.length > are.n
+      if (turn.remark !== undefined && are.agents.length === are.n && are.n > 1) text += `"${turn.heard}" is for ${are.agents.map(nameOf).join(' and ')}, whom they just named: do not ask.\n`
+      // Of three it went to the one that the model picked: "do not ask" is only for what can be one alone.
+      if (spoken.length > 1) text += `The agents that this talk was about, in the order they came up: ${spoken.map(nameOf).join(', ')}. ${spoken.length === 2 && !isOpen_ ? '"The first one", "the other one" and "the two" are said of these, unless their words are about a question or its options: say which by its name, and do not ask.' : '"The first one" and "the last one" go by that order: say which by its name. Where "the other one", "the two" or "both" may be more than one of these, ask which, with their names, and pick none.'}\n`
       // Its own pick is in nothing the model reads until they ask for it.
       const viewed = asked && (asksView(turn.heard) || leavesIt(turn.heard)) ? [asked] : asksView(turn.heard) ? waiting.slice(0, 3).map(heedful) : []
-      if (viewed.length) text += `They ask what you would do. ${viewed.map((d) => `On ${d.id} your own view is "${d.options[d.pick]}"${d.why ? `: ${d.why}` : '. It goes by what they chose before, with ones like it, and you know no other reason: name none.'}`).join(' ')}\n`
+      if (viewed.length) text += `They ask what you would do. ${viewed.map((d) => (d.options[d.pick] === undefined ? `On ${d.id} you have no view: say that you can't tell which is better, and advise nothing.` : `On ${d.id} your own view is "${d.options[d.pick]}"${d.why ? `: ${d.why}` : '. It goes by what they chose before, with ones like it, and you know no other reason: name none.'}`)).join(' ')}\n`
+      if (asked && typeof turn.points === 'object') text += `${turn.points.length > 1 ? 'They ask of each of these' : 'With this they mean'} ${turn.points.map((one) => `"${asked.options[one]}"`).join(' and ')}, of ${asked.id}, and choose nothing by it. In one short sentence say what speaks for ${turn.points.length > 1 ? 'the one, and what for the other' : 'that one'}: only what is known about it, and nothing they have heard. Where nothing is known, say so. Speak of no other question that waits, and do not ask this one again. No tool.\n`
+      if (asked && !isWhy && !background && turn.points === undefined && asksWhy(turn.heard)) text += `They ask why this is theirs to decide, and have heard: "${turn.before}" In one short sentence say what is behind it that they have not heard. Where nothing more is known, say so. No tool.\n`
       if (isWhy) text += `They ask why you would do that. They have heard: "${turn.before}" In one short sentence say what is behind it: only what is known about it, as a statement and never as a question with its answer, and nothing they have heard. Where nothing more is known, say so. No tool.\n`
       if (stretch) {
         text += `They ask what there was ${stretch.said}. This is all that your page and what left it have of that, and that they have not heard:\n${stretch.lines.map((line) => `- ${line}`).join('\n') || '- Nothing.'}\n`
@@ -500,7 +523,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       }
       if (turn.earlier) text += `You asked them back about this order of theirs: "${turn.earlier}". What they say now answers that. With it the order is whole: call tell.\n`
       if (written?.length && !isBare && !its?.isAll) {
-        text += `This is what search finds for what they ask, the newest last: where they just talk with you, it has nothing to do with it. "You" and "your" in an agent's words are the person's own.\n${written.map((line) => `- ${line}`).join('\n')}\n`
+        text += `This is what search finds for ${namesIt(turn.heard) ? 'what they ask' : 'what you had just told them'}, the newest last: where they just talk with you, it has nothing to do with it. "You" and "your" in an agent's words are the person's own.\n${written.map((line) => `- ${line}`).join('\n')}\n`
           + (isPast ? '' : 'Answer from it at once, with no tool: from the newest that tells it, as an older one may be over. Only where none of it tells what they ask, and nothing else you were given does, look further.\n')
       }
       if (isPast) text += 'They ask of days that are over, and the page has no more of those: call look_back once, with the words that matter and the days they mean. Say the day with what you tell, and nothing of it as if it were so now.\n'

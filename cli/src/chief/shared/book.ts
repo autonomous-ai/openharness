@@ -23,7 +23,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { isLevel } from '../../cable/chiefVolume.js'
 import { leftBehind, type Left } from '../brain/page.js'
 import { joinedPage, written, type Written } from './pages.js'
-import { lockOwnerReused } from '../../lib/engineRuns.js'
+import { lockOwnerReused } from '../../lib/lockOwnerReused.js'
 import { FileLockBusy, withFileLock, withFileLockSync } from '../../lib/fileLock.js'
 import { atomicWriteFile, jsonObject, readState, secureStateDirectory } from '../../lib/secureState.js'
 import { MODES } from '../types.js'
@@ -51,8 +51,8 @@ const ZONES_MS = 26 * 60 * 60_000
 const BLOCK = 1024 * 1024
 const NEW_LINE = 10
 const LOCK_MS = 5_000
-/** What stays of the folder when the person says forget: their own model too, a setting and none of their words (ownModel.ts). */
-const STAYS = /^(?:book\.json|own-model\.json|(?:book|run)\.lock(?:\.reap)*)$/
+/** What stays of the folder when the person says forget, with none of their words in it: Chief's own program (engine.ts), and their own model, a setting (ownModel.ts). */
+const STAYS = /^(?:engine|book\.json|own-model\.json|(?:book|run)\.lock(?:\.reap)*)$/
 const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/
 const STAMP = /^\{"on":"([a-z0-9]{8})","n":([1-9]\d{0,14}),"w":"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z)"[,}]/
 

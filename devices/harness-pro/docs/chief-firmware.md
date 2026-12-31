@@ -51,6 +51,10 @@ stories in `cli/e2e` run in real time and slow down with the Mac. Two `golden.sh
    **On a good port too he went mute** (31 December, 0.1.6446, 4.97 V): one value of the chip, 0.2 V low inside, was taken for three, as it measures once a second and
    was read every 20 ms. The clip was turned down, again, and stopped within 0.4 s, and the flash kept that not a word is safe there. Now a step waits for a value from after the one
    before, a port of 4.68 V or more always has 30 at the least, and such a note from an older image is dropped at the start.
+   **And on a good port in a weak moment** (31 December, 16:37 and 17:20, a hub): both clips began 40 and 100 mV under what that port gave at the start of all 160 others,
+   which held, louder ones among them. *Since 0.1.6458* a clip that begins more than 25 mV under the port's own usual is at 45, and so is each for an hour after a fall. The usual is
+   learnt from the clips (`port_usual.h`), eight of them on a new port, and kept in the flash. Each clip comes up over 100 ms. Two falls are few: the 25 mV are a guess, and that 45 holds in
+   such a moment is not measured. `usual_mv=` at the end of `chief plays` says that a clip was softer for it, 0 while the port is not known.
    *See it:* `chief plays volume= vbus_mv=` and `chief played ... vbus_min_mv=` in the log. *Next,* with a meter in the cable: what the amplifier really
    pulls at 60, and whether the backlight should go down a little while he speaks on such a port. The chip's input limit (`vindpm`, 4.36 V) stays: lower, the
    Pro would only pull harder there.

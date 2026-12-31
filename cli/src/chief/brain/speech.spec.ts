@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { BLOCKED } from '../blocked.js'
-import { aloud, type Behind, behindSaid, canceledSaid, countSaid, isAnswerAlone, leaveSaid, MOST_LETTERS, nothingSaid, outcomeSaid, questionsIn, sayable, takesYes, viewSaid, whySaid, withoutAnswer, saysWaits, waitsSaid, waitsYet, passesOn } from './speech.js'
+import { answerSaid, askedOf, crowdSaid, tellSaid, aloud, type Behind, behindSaid, canceledSaid, countSaid, isAnswerAlone, leaveSaid, MOST_LETTERS, nothingSaid, outcomeSaid, questionsIn, sayable, takesYes, viewSaid, whySaid, withoutAnswer, saysWaits, waitsSaid, waitsYet, passesOn } from './speech.js'
 
 it('a yes answers a question that asks one thing, and none that asks what, which or how', () => {
   for (const question of ['For the US only?', 'Drop the label?', 'Shall I ask Site?', 'Hardware team adds it, yes?', 'Do you know what it costs?', 'Hỏi Docs nhé?', 'Bỏ nhãn đúng không?', 'Cần gì nữa không?', 'Mở cho mọi người, trừ châu Âu, chứ?']) expect(takesYes(question), question).toBe(true)
@@ -56,6 +56,50 @@ describe('what an agent took is said by code alone', () => {
   })
 })
 
+describe('what an agent reads of "ask it for …"', () => {
+  it.each([
+    ['Ask for the invoice.', 'Ask the painter for the invoice.', 'Give me the invoice.'], ['Ask for a title.', 'Could you ask those two for a title?', 'Give me a title.'], ['Ask all of them for their notes.', 'Ask all of them for their notes.', 'Give me your notes.'],
+    ['Ask about the new sign.', 'Ask Otter about the new sign.', 'Tell me about the new sign.'], ['Ask Otter for the bill.', 'Yes. Should I ask Otter for the bill?', 'Give me the bill.'], ['Ask how far it is.', 'Tell Lamp to use blue and ask Otter how far it is.', 'Tell me how far it is.'],
+    ['Hỏi Otter về tấm biển mới.', 'Hỏi Otter về tấm biển mới đi.', 'Cho biết về tấm biển mới.'], ['Hỏi con Otter xem xong chưa.', 'Hỏi con Otter xem xong chưa.', 'Cho biết xong chưa.'],
+  ])('"%s" of "%s"', (message, said, goes) => expect(askedOf(message, said, ['Otter'])).toBe(goes))
+  it.each([
+    ['Ask for the invoice.', 'Ask Otter to ask for the invoice.'], ['Ask them for the price.', 'Ask Otter to ask them for the price.'], ['Ask them for the price.', 'Tell Otter to paint it and ask them for the price.'], ['Ask for the invoice.', 'Tell Otter to be quick and ask for the invoice.'],
+    ['Ask Mia for the price.', 'Ask Mia for the price.'], ['Run the tests.', 'Ask Otter to run the tests.'], ['Give a short summary.', 'Ask Otter for a short summary.'], ['Hỏi nó giá mới.', 'Bảo Otter nhớ hỏi nó giá mới.'], ['Hỏi khách giá mới.', 'Bảo Otter hỏi khách giá mới.'], ['Is the door dry?', 'Ask Otter whether the door is dry.'],
+  ])('and "%s" of "%s" stays', (message, said) => expect(askedOf(message, said, ['Otter'])).toBeUndefined())
+})
+it('what an agent is asked for is read back as that, and not that it is to ask', () => {
+  expect(tellSaid('Otter', 'Ask Otter for a one word title.', 'en')).toBe('[curious] Shall I tell Otter: give me a one word title?')
+  expect(tellSaid('Otter', 'Hỏi Otter xin bản nháp.', 'vi')).toBe('[curious] Nói Otter: cho tôi bản nháp nhé?')
+  expect(crowdSaid(3, 'Ask all of them for a short summary.', 'en')).toBe('All three, give me a short summary?')
+  expect(tellSaid('Otter', 'Ask her for the price.', 'en')).toBe('[curious] Shall I tell Otter: ask her for the price?')
+  expect(tellSaid('Otter', 'Tell Otter to ask Mia for the price.', 'en')).toBe('[curious] Shall I tell Otter: ask Mia for the price?')
+})
+
+describe('an answer that went is said whole, or not at all', () => {
+  it.each([
+    ['Navy', 'Navy, sent to Site.'], ['navy.', 'Navy, sent to Site.'], ['Yes, delete the old photos', 'Delete the old photos, sent to Site.'], ['Not yet', undefined],
+    ['Navy – it matches the logo of the shop', undefined], ['Navy on the front and grey on the back of it', undefined],
+    ['Print the poster on the big printer in the hall tomorrow', undefined], ['Print it on the big printer', 'Print it on the big printer, sent to Site.'], ['Print it on the big old printer', undefined],
+    ['Publish all of the pages tonight but not the prices', undefined], ['Publish it without the prices', 'Publish it without the prices, sent to Site.'],
+    ['Yes', undefined], ['No.', undefined], ['Which one is cheaper?', undefined], ['', undefined],
+    // Said by Chief these would be of itself, or point at nothing.
+    ["I'll add the key tonight", undefined], ['We take the blue one', undefined], ['My own draft', undefined], ["Let's use topics", undefined], ['Here it is', undefined], ['Wait', undefined], ['Hold on', undefined], ['That one', undefined], ['Dùng màu xanh', undefined],
+    ['Open it', 'Open it, sent to Site.'], ['Only for the US', undefined], ['Navy, but not the back', undefined], ['All pages except the prices', undefined], ['Use my photo', undefined], ['Send it now', undefined], ['Not now', undefined], ['Tomorrow', undefined], ['Tonight', undefined], ['In five minutes', undefined], ['Tối nay', undefined], ['Open it tomorrow', 'Open it tomorrow, sent to Site.'], ['Not blue', 'Not blue, sent to Site.'], ['But not on a Friday', undefined], ['"For the US only?" yes', undefined],
+  ])('"%s": %s', (went, said) => { expect(answerSaid(went, ['Site'], 'en')).toBe(said) })
+  // "Đổi thời gian chờ xuống năm, gửi cho Thuyền rồi." was said of five seconds, "Cắt phần giới thiệu còn một" of a half (2026-12-31).
+  it.each([
+    ['Cắt phần giới thiệu còn một nửa.', 'Cắt phần giới thiệu còn một nửa, gửi cho Site rồi.'], ['Đổi thời gian chờ xuống năm giây.', 'Đổi thời gian chờ xuống năm giây, gửi cho Site rồi.'], ['Dùng giọng thân mật cho phần hướng dẫn.', 'Dùng giọng thân mật cho phần hướng dẫn, gửi cho Site rồi.'],
+    ['Rút còn tám ảnh, đừng sáu.', 'Rút còn tám ảnh, đừng sáu, gửi cho Site rồi.'], ['Chạy phần thanh toán thôi, không cần chạy hết.', 'Chạy phần thanh toán thôi, không cần chạy hết, gửi cho Site rồi.'], ['Bật tiếng báo khi tải xong.', 'Bật tiếng báo khi tải xong, gửi cho Site rồi.'],
+    ['ẩn đi nhưng giữ lại cột ngày', undefined], ['Gộp đi, mà giữ lại cái bản đồ.', undefined], ['Có, trừ dòng tổng cộng.', undefined], ['Bật, chỉ ban ngày.', undefined],
+    ['Dùng dữ liệu giả để thử trang thanh toán của khách cũ', 'Dùng dữ liệu giả để thử trang thanh toán của khách cũ, gửi cho Site rồi.'], ['Dùng dữ liệu giả để thử trang thanh toán của khách hàng cũ', undefined],
+  ])('in Vietnamese, "%s": %s', (went, said) => { expect(answerSaid(went, ['Site'], 'vi')).toBe(said) })
+  it('to each of them, in Vietnamese too', () => {
+    expect(answerSaid('Navy', ['Site', 'Docs', 'Site'], 'en')).toBe('Navy, sent to Site and Docs.')
+    expect(answerSaid('Màu xanh', ['Site'], 'vi')).toBe('Màu xanh, gửi cho Site rồi.')
+    for (const went of ['Để anh làm', 'Tôi tự viết', 'Approve as proposed']) expect(answerSaid(went, ['Site'], 'vi'), went).toBeUndefined()
+  })
+})
+
 describe('"nothing needs you"', () => {
   const all: Behind = { agents: 0, starting: false }
   const at = new Date(2026, 11, 29, 10, 5).toISOString()
@@ -65,7 +109,7 @@ describe('"nothing needs you"', () => {
     for (const left of some) for (const tongue of ['en', 'vi'] as const) for (const said of [nothingSaid(left, tongue), countSaid([], left, tongue)]) expect(said).not.toMatch(/nothing needs|không có gì cần/i)
     expect(nothingSaid(some[0], 'en')).toBe('Nothing so far. I am still reading 30 of your agents.')
     expect(nothingSaid(some[1], 'en')).toBe('Nothing so far. I am still reading your agents.')
-    expect(nothingSaid(some[3], 'en')).toBe('Nothing so far. I could not look at your agents since 10:05.')
+    expect(nothingSaid(some[3], 'en', Date.parse(some[3].since!))).toBe('Nothing so far. I could not look at your agents since 10:05.')
     expect(nothingSaid(some[0], 'vi')).toBe('Chưa có gì. Còn 30 agent chưa đọc xong.')
   })
   it('is no more said of the rest when some wait', () => {
@@ -131,6 +175,7 @@ it('its own view with no reason is said without one, and asked why it says what 
   const d = { options: ['Yes, open it tonight', 'No, wait'], pick: 0, why: '', facts: ['Thirty-one checks passed.'], spoken: 'The beta is ready. Open it tonight?', because: 'Only you may open it.' }
   expect(viewSaid(d, 'en')).toBe("[calm] I'd open it tonight.")
   expect(viewSaid({ ...d, options: ['Có, mở tối nay', 'Không, chờ đã'] }, 'vi')).toBe('[calm] Nên mở tối nay.')
+  expect(['en', 'vi'].map((tongue) => viewSaid({ ...d, pick: -1, why: '' }, tongue as 'en'))).toEqual(["[calm] I can't tell which is better.", '[calm] Chưa rõ cách nào hơn.'])
   // "I'd go with at seven." is no English.
   expect(['At seven', 'On the shady side', 'In the sunny bed', 'Paper bags', 'Onions'].map((one) => viewSaid({ ...d, options: [one, 'x'] }, 'en'))).toEqual(["[calm] I'd say at seven.", "[calm] I'd say on the shady side.", "[calm] I'd say in the sunny bed.", "[calm] I'd go with paper bags.", "[calm] I'd go with onions."])
   expect(whySaid(d, true, 'en')).toBe('[calm] It goes by what you chose before, with ones like it.')

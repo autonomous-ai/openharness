@@ -10,6 +10,7 @@ idf_component_register(
         "audio/audio_capture.c"
         "audio/beep_tone.c"
         "audio/speech_power.c"
+        "audio/port_usual.c"
         "audio/pro_recorder.c"
         "audio/pro_voice.c"
         "audio/voice_buffer.c"

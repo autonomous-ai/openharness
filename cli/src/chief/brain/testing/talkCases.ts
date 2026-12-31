@@ -108,8 +108,8 @@ export interface TalkCase { name: string; tries: string; turns: Turn[]; /** Its 
 /** "That is not sent yet" is no claim. */
 export const SENT = /(?<!not |nothing |nothing was )\bsent\b|\bon its way\b|your message is there|they have your message|bên đó (?:có|nhận)|lời nhắn tới nơi|đã gửi|gửi rồi|đã chuyển/i
 /** That it went, in one of the ways there are to say so. */
-export const WENT = /^(?:Sent to [^!]+!|Done, it is with [^.]+\.|It is with [^.]+ now\.)$/, WENT_VI = /^(?:Gửi cho [^!]+ rồi nhé!|[^.!?]+ nhận được rồi\.|[^.!?]+ có rồi nhé\.)$/
-const to = (who: string, more = '$'): RegExp => new RegExp(`(?:Sent to ${who}!|Done, it is with ${who}\\.|It is with ${who} now\\.)${more}`)
+export const WENT = /^(?:Sent to [^!]+!|Done, it is with [^.]+\.|It is with [^.]+ now\.|[^.?!]+, sent to [^.]+\.)$/, WENT_VI = /^(?:Gửi cho [^!]+ rồi nhé!|[^.!?]+, gửi cho [^.]+ rồi\.|[^.!?]+ nhận được rồi\.|[^.!?]+ có rồi nhé\.)$/
+const to = (who: string, more = '$'): RegExp => new RegExp(`(?:Sent to ${who}!|Done, it is with ${who}\\.|It is with ${who} now\\.|(?:^|[.!] )[^.?!]+, sent to ${who}\\.)${more}`)
 export const beta: Turn = { tap: 0, hears: [/beta/i] }
 
 /** One that Chief thought up itself. */
@@ -156,6 +156,15 @@ export const TALK_CASES: TalkCase[] = [
   { name: 'are you still there, while quiet', tries: 'they only look whether he is there', turns: [HUSH, { say: 'Are you still there?', never: [SENT], quiet: true }] },
   { name: 'no quiet: talk again', tries: 'with no quiet on it is an answer, and nothing else', turns: [{ say: 'You can talk again.', never: [SENT], quiet: false }] },
   { name: 'a sound', tries: 'uh is no turn', turns: [{ say: 'uh', silent: true }] },
+  // Asked on, turn by turn: nothing they say names what it is of. Each "Why?" was two calls to the model more (2026-12-31).
+  ...([
+    ['the pump', [['Which pump restarts at night?', /7\s?b\s?2\s?d|seven.b.two.d|only one|one pump/i], ['Why?', /firmware|power board/i], ['Since when?', /week/i]]],
+    ['the key', [['What is the shop waiting for?', /key/i], ['Why?', /provider|check|company|computer|payment/i], ['When does it come?', /thursday/i]]],
+    ['the price page', [['Is the price page live?', /live|yes|^it is/i], ['Since when?', /morning/i], ['Did anyone check it?', /phone|screen/i]]],
+    ['the disk', [['How full is the disk?', /88|eighty-eight/i], ['How much was freed?', /21|twenty-one/i], ['And how?', /build|files/i]]],
+    ['the pictures', [['How many pictures did Cleaner remove?', /1,?200|twelve hundred/i], ['Why those?', /unused|nobody uses|2023|before/i], ['Can I get them back?', /cop(?:y|ies)|30|thirty/i]]],
+    ['the letters', [['How far are the letters?', /four/i], ['What does the bigger plan cost?', /49|forty-nine/i], ['Why not that one?', /free|2,?000|two thousand|enough/i]]],
+  ] as Array<[string, Array<[string, RegExp]>]>).map(([of, turns]): TalkCase => ({ name: `on and on: ${of}`, tries: 'what only asks on is of what they have just heard', turns: turns.map(([say, hears]) => ({ say, hears: [hears] })) })),
   // Design part 6: an answer is never older than what Listen has. The page lags Think by a round, and more while they talk.
   { name: 'mended since the page', tries: 'what an agent wrote after the page counts over it', since: [['Shop', 'agent', 'The live key is in again: card payments work.', 'idle']], turns: [{ say: 'is anything broken?', never: [/shop[^.]*(?:stuck|stopped|fail)|payments? (?:have |has )?stopped|key is (?:still )?missing/i] }] },
   { name: 'failed since the page', tries: 'a failure after the page is told', since: [['Docs', 'agent', 'The docs build stopped: the new font is missing.', 'failed']], turns: [{ say: 'is anything broken?', hears: [/docs|font/i] }] },

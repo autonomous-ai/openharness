@@ -19,8 +19,12 @@ it('tells the language of an answer of a few words, and a name in it says nothin
   expect(isOtherPart('Keep Hương', 'en')).toBe(false)
 })
 describe('of two, in the fewest words', () => {
-  it.each([['Keep them after all.', 0], ['Give them away instead.', 1], ['Give them away after all.', 1], ['Keep them instead, please.', 0]] as const)('"%s" is that option', (words, option) => {
+  it.each([['Keep them after all.', 0], ['Give them away instead.', 1], ['Give them away after all.', 1], ['Keep them instead, please.', 0], ['Tell them to keep them after all.', 0], ['Actually, give the old ones away after all.', 1], ['Actually, give them away.', 1]] as const)('"%s" is that option', (words, option) => {
     expect(understood({ options: ['Keep them', 'Give them away'], spoken: 'Should the old books be kept or given away?' }, words)).toEqual({ option, sure: true })
+  })
+  it.each(['Tell them to keep the red ones after all.', 'Actually, give the old ones away tomorrow.', 'Tell them not to keep them after all.', 'Do not give the old ones away after all.'])('"%s" is not that option, for sure', (words) => {
+    const its = understood({ options: ['Keep them', 'Give them away'], spoken: 'Should the old books be kept or given away?' }, words)
+    expect(typeof its === 'object' && its.sure).toBe(false)
   })
   const beds = { options: ['In the shady bed', 'Sunny at the gate'], spoken: 'Should the ferns go in the shady bed or in the sunny one at the gate?' }
   const views = { advice: { ...beds, advice: { option: 0, said: "I'd go with shady." } }, view: beds }, put = { view: { option: 0, how: 'view' as const }, advice: undefined }

@@ -39,7 +39,8 @@ static int s_falls_to = -1;   // what it is turned down to
 static int s_volume = SPEECH_MOST;   // what the next clip must play at
 static int s_beeps_at = BEEP_VOLUME;   // … and a beep
 // The flash: what it holds, how often it was written, and that no sample was out by then.
-static uint64_t s_flash;
+#define ANY_PORT (1ull << 56)   // the usual of a port that gives next to nothing: no clip begins under it
+static uint64_t s_flash = ANY_PORT;
 static int s_flash_writes, s_flash_reason = ESP_RST_POWERON;
 uint64_t config_load_speech(void) { return s_flash; }
 void config_save_speech(uint64_t kept)
@@ -332,26 +333,26 @@ static void words_have_their_own_volume(const int16_t *pcm, unsigned count)
     }
 }
 
-// Full scale from the first sample to the last, a square wave: it starts at nothing, is itself after 10 ms, and is never
+// Full scale from the first sample to the last, a square wave: it starts at nothing, is itself after 100 ms, and is never
 // louder than it was made. A clip shorter than the fade is only quieter.
 static void words_fade_in(void)
 {
-    static int16_t loud[1000];
-    for (int i = 0; i < 1000; i++) loud[i] = i / 8 % 2 ? INT16_MAX : INT16_MIN;
+    static int16_t loud[3000];
+    for (int i = 0; i < 3000; i++) loud[i] = i / 8 % 2 ? INT16_MAX : INT16_MIN;
     clear();
-    CHECK(audio_speak(loud, 1000, true));
+    CHECK(audio_speak(loud, 3000, true));
     play_beep();
-    CHECK(audio_played() && s_heard_n > 1000 && s_heard[0] == 0);
-    for (int i = 0; i < 160; i++) {
-        const int want = loud[i] * i / 160;
-        CHECK(s_heard[i] == want && abs(s_heard[i]) <= 32768 * i / 160);
+    CHECK(audio_played() && s_heard_n > 3000 && s_heard[0] == 0);
+    for (int i = 0; i < 1600; i++) {
+        const int want = loud[i] * i / 1600;
+        CHECK(s_heard[i] == want && abs(s_heard[i]) <= 32768 * i / 1600);
     }
-    CHECK(!memcmp(s_heard + 160, loud + 160, 840 * sizeof loud[0]));
-    for (size_t i = 1000; i < s_heard_n; i++) CHECK(!s_heard[i]);
+    CHECK(!memcmp(s_heard + 1600, loud + 1600, 1400 * sizeof loud[0]));
+    for (size_t i = 3000; i < s_heard_n; i++) CHECK(!s_heard[i]);
     clear();
     CHECK(audio_speak(loud, 3, true));
     play_beep();
-    CHECK(audio_played() && s_heard[0] == 0 && s_heard[1] == -204 && s_heard[2] == -409 && s_heard[3] == 0);
+    CHECK(audio_played() && s_heard[0] == 0 && s_heard[1] == -20 && s_heard[2] == -40 && s_heard[3] == 0);
 }
 
 static void supply(int n, unsigned vbus, unsigned vsys, bool limited)   // the next n reads
@@ -420,6 +421,7 @@ static void starts(uint64_t kept, int reason)   // the Pro, with this in its fla
 {
     s_flash = kept;
     s_flash_reason = reason;
+    port_usual_starts(&s_port, 1);   // a port that gives more than it mostly does
     atomic_store(&s_took_power, speech_power_starts(&s_power, kept, reason == ESP_RST_POWERON));
     s_flash = speech_power_kept(&s_power);
     s_flash_writes = 0;
@@ -427,7 +429,7 @@ static void starts(uint64_t kept, int reason)   // the Pro, with this in its fla
     atomic_store(&s_bears, SPEECH_MOST);
 }
 
-// A clip under which the supply falls is turned down at that read, and those after it are no louder on this port, whatever the computer says, until three of them were heard whole.
+// A clip under which the supply falls is turned down at that read, and those after it are no louder on this port, whatever the computer says, for an hour.
 // Falling: 250 mV less at the input or 150 less inside than before the amplifier drew, or the chip holding the input current back.
 static void a_falling_supply_turns_it_down(void)
 {
@@ -442,9 +444,10 @@ static void a_falling_supply_turns_it_down(void)
         play_beep();
         CHECK(audio_played() && s_turned_at == (to[i].falls ? 4 : 0));
         CHECK(strstr(s_lines[s_nlines - 1], to[i].falls ? " ok=1 volume=45 " : " ok=1 volume=60 "));
-        for (int clip = 0; clip < 4; clip++) {   // the next ones too, until three were heard whole, this one among them
+        for (int clip = 0; clip < 5; clip++) {   // the next ones too
+            if (clip == 4) s_now_us += 3600 * 1000000LL;
             say_half(60);
-            s_volume = to[i].falls && clip < 2 ? 45 : 60;
+            s_volume = to[i].falls && clip < 4 ? 45 : 60;
             s_supply_reads = 5;   // the supply stands again
             play_beep();
             CHECK(audio_played() && !s_turned_at);
@@ -546,7 +549,7 @@ static void an_unheard_clip_is_known(void)
     CHECK(audio_played() && !audio_unheard());
 }
 
-// On a weak port the codec gets the volume that it bears, and the sound comes up to it over 300 ms, from two fifths of it on. On a good one each sample is the clip's own after 10 ms.
+// On a weak port the codec gets the volume that it bears, and the sound comes up to it over 300 ms, from two fifths of it on. On a good one each sample is the clip's own after 100 ms.
 static void a_weak_port_is_spared(void)
 {
     static int16_t loud[AUDIO_SAMPLE_RATE];
@@ -563,13 +566,62 @@ static void a_weak_port_is_spared(void)
         play_beep();
         CHECK(audio_played() && !s_turned_at);
         for (int i = 0; i < AUDIO_SAMPLE_RATE; i++) {
-            int want = i < 160 ? loud[i] * i / 160 : loud[i];
+            int want = i < 1600 ? loud[i] * i / 1600 : loud[i];
             if (to[m].volume < 60 && i < 4800) want = want * (9600 + 3 * i) / 24000;
             CHECK(s_heard[i] == want);
         }
     }
     s_supply_n = 0;
     supply(1, 5000, 4900, false);
+}
+
+// A port teaches its own usual, and keeps it over a start. A clip that begins under it is softer, on a supply that is good by every other rule; and so is each in the
+// hour after a start from a loss of power under a clip.
+static void a_moment_under_the_usual(void)
+{
+    starts(0, ESP_RST_POWERON);
+    port_usual_starts(&s_port, 0);
+    for (int i = 0; i < 24; i++) {
+        s_supply_n = 0;
+        supply(1, 4975, 4960, false);
+        say_half(60);
+        s_volume = i < 8 ? 45 : 60;
+        play_beep();
+        CHECK(audio_played() && !!strstr(s_lines[0], " usual_mv=0") == (i < 8));
+    }
+    CHECK(s_flash >> 56 == 197 && s_flash_writes <= 6);
+    static const struct { unsigned mv; int volume; } to[] = {{4933, 45}, {4950, 60}, {4873, 45}, {4975, 60}};
+    for (int again = 0; again < 2; again++) {
+        for (int i = 0; i < 4; i++) {
+            s_supply_n = 0;
+            supply(1, to[i].mv, 4960, false);
+            atomic_store(&s_rest_mv, 0);
+            say_half(60);
+            s_volume = to[i].volume;
+            play_beep();
+            CHECK(audio_played() && !!strstr(s_lines[0], " usual_mv=49") == (to[i].volume == 45));
+        }
+        s_flash_reason = ESP_RST_SW;   // an update: known at once
+        atomic_store(&s_rest_mv, 0);
+        supply_starts();
+    }
+    clear();
+    s_power.proven = 0;
+    (void)speech_power_begins(&s_power, 60, 4975);   // the power goes under a clip
+    power_kept();
+    s_flash_reason = ESP_RST_POWERON;
+    supply_starts();
+    CHECK(atomic_load(&s_took_power) && s_flash >> 56 == 197);
+    for (int i = 0; i < 6; i++) {
+        if (i == 5) s_now_us += 3600 * 1000000LL;
+        say_half(60);
+        s_volume = i < 5 ? 45 : 60;
+        play_beep();
+        CHECK(audio_played());
+    }
+    s_supply_n = 0;
+    supply(1, 5000, 4900, false);
+    starts(0, ESP_RST_POWERON);
 }
 
 // The flash hears of a clip before the amplifier is on, and after it is off. So the start after a power loss knows that this was it, and at what supply; one after an update does not blame it.
@@ -672,8 +724,9 @@ static void talk(unsigned have)
 static bool heard_all(unsigned gap)   // every sample once, in order; `gap`: where it was faded in again (0: nowhere)
 {
     for (unsigned i = 0; i < 8000; i++) {
-        const unsigned in = gap && i >= gap ? i - gap : i;
-        if (s_heard[i] != (in < 160 ? s_talk[i] * (int)in / 160 : s_talk[i])) return false;
+        const bool again = gap && i >= gap;
+        const int in = (int)(again ? i - gap : i), over = again ? 160 : 1600;
+        if (s_heard[i] != (in < over ? s_talk[i] * in / over : s_talk[i])) return false;
     }
     for (size_t i = 8000; i < s_heard_n; i++) if (s_heard[i]) return false;
     return s_heard_n >= 8000 + 12 * 160;
@@ -732,19 +785,20 @@ static void words_that_run_dry(void)
 // moves between the soft and the loud ones, tops out only on the loudest, and a clip of next to nothing does not move it.
 static void the_light_breathes_at_any_loudness(void)
 {
-    static int16_t words[320 * 6];
-    static const int amp[6] = {2, 10, 30, 10, 2, 0};   // of 32: soft, middle, loud, middle, soft, a pause
-    unsigned seen[3][6];
+    static int16_t words[320 * 12];   // the first half is as loud as the second, comes up and fades: the second is looked at
+    static const int amp[12] = {30, 10, 10, 2, 2, 0, 2, 10, 30, 10, 2, 0};   // of 32; the second half: soft, middle, loud, middle, soft, a pause
+    unsigned all[3][12];
+    const unsigned *seen[3] = {all[0] + 6, all[1] + 6, all[2] + 6};
     for (int how = 0; how < 3; how++) {
         const int scale = how == 0 ? 256 : 1024;
-        for (int i = 0; i < 320 * 6; i++) {
+        for (int i = 0; i < 320 * 12; i++) {
             int v = amp[i / 320] * scale * (i / 4 % 2 ? 1 : -1);
             if (how == 2) v = v > 16000 ? 32000 : v < -16000 ? -32000 : v * 2;   // twice as loud, the loud ones held
             words[i] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
         }
         clear();
-        CHECK(audio_speak(words, 320 * 6, true));
-        s_levels = seen[how]; s_levels_n = 6;
+        CHECK(audio_speak(words, 320 * 12, true));
+        s_levels = all[how]; s_levels_n = 12;
         play_beep();
         s_levels = NULL;
         CHECK(audio_played() && !audio_speech_level());
@@ -752,10 +806,10 @@ static void the_light_breathes_at_any_loudness(void)
         CHECK(seen[how][4] < seen[how][3] && seen[how][5] < seen[how][4]);   // it falls, not at once
     }
     for (int k = 0; k < 6; k++) CHECK(seen[0][k] + 1 >= seen[1][k] && seen[1][k] + 1 >= seen[0][k]);
-    for (int i = 0; i < 320 * 6; i++) words[i] = i % 2 ? 9 : -9;
+    for (int i = 0; i < 320 * 12; i++) words[i] = i % 2 ? 9 : -9;
     clear();
-    CHECK(audio_speak(words, 320 * 6, true));
-    s_levels = seen[0]; s_levels_n = 6;
+    CHECK(audio_speak(words, 320 * 12, true));
+    s_levels = all[0]; s_levels_n = 12;
     play_beep();
     s_levels = NULL;
     for (int k = 0; k < 6; k++) CHECK(seen[0][k] < 5);
@@ -910,6 +964,7 @@ int main(void)
     one_value_is_one_step();
     an_unheard_clip_is_known();
     a_weak_port_is_spared();
+    a_moment_under_the_usual();
     the_flash_knows_first();
     the_start_settles();
     words_come_as_they_are_spoken();

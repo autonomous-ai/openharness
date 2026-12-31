@@ -96,8 +96,8 @@ export type SendKind = 'plain' | 'card' | 'clarify'
 
 /** What a source's send answers: `reason` is the sentence the dial shows when it refused. `busy`: refused only because the
  *  agent is in a turn, so the words may wait for its prompt (cable/outsideHolds.ts). Never for a prompt open in the
- *  terminal, where Enter would answer it. */
-export type SendResult = { ok: true } | { ok: false; reason: string; busy?: true }
+ *  terminal, where Enter would answer it. `late`: Codex's queue took them, whose turn can start a while after. */
+export type SendResult = { ok: true; late?: true } | { ok: false; reason: string; busy?: true }
 
 /** Why a terminal tab's words were not sent (docs/plans/2026-11-25-dial-voice-codex-terminals-design.md): the log's
  *  word for each, while the dial says only "did not answer". `busy`: the agent left its prompt during the checks. */

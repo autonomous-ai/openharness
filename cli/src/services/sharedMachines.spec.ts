@@ -7,8 +7,9 @@ import { emptyPorts, type Asker, type BackendNotice } from '../core/api.js'
 import type { GuestHelperState } from '../lib/guestHelperInstall.js'
 import { sharedMachinesPortOf, type PortFailure, type SharedMachine, type SharedMachinesPort, type SharePolicy } from '../lib/sharedMachinesPort.js'
 import type { GuestLaunches } from './guestLaunches.js'
-import { guestLaunchInput, machineGuests, normalizeEmails, normalizeFolders, ownerFolderProblem, readPolicy, sameSharedPath, withinSharedPath, SHARE_EMAILS_MAX, SHARED_FOLDERS_MAX,
+import { guestLaunchInput, machineGuests, normalizeEmails, ownerFolderProblem, readPolicy, sameSharedPath, withinSharedPath, SHARE_EMAILS_MAX,
   SHARED_MACHINES_REQUESTS, startSharedMachines, stillShared, trustedKeys } from './sharedMachines.js'
+import { normalizeFolders, SHARED_FOLDERS_MAX } from '../lib/sharedFolders.js'
 
 // The real guests reach the machine (the helper, sudo): never in a test. The
 // defaults are proven against these fakes, which say what they were asked.

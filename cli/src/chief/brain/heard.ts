@@ -159,6 +159,9 @@ const HAVE_COME = new RegExp(`${HAVE}(?!(?:them|him|her|it) )(?:[\\p{L}\\p{N}]+ 
 const asksIfDone = (text: string): boolean => { const said = plain(text); return HAVE_THEY.test(said) || HAVE_COME.test(said) || (/\?\s*$/.test(text) && HAVE_DONE.test(said)) }
 /** "phần đó đọc mất mấy giây": the word that asks stands in the middle, and nobody wrote a question mark. Behind "chỉ" it tells, and so it may with a full stop. */
 export const asksHowMuch = (text: string): boolean => !/[.!…]\s*$/.test(text) && /(?:^| )(?<!(?:chỉ|không|chẳng|chưa|cũng|đâu có) )(?:mất|hết|tốn|cần) (?:mấy|bao nhiêu|bao lâu)(?= |$)(?!.* (?:cũng|đâu)(?: |$))/u.test(plain(text))
+const FACT = /(?:^| )(?:when|how (?:many|much|long|far|old|big|often|high|deep)|which|what (?:time|day|date|size|number)|where|bao (?:nhiêu|lâu|giờ|xa)|mấy|(?:hôm|khi|lúc|ngày|tháng|cỡ|chỗ) nào|ở đâu)(?= |$)/u
+/** They ask for one certain thing, a time, a number or a place, and not how something stands. */
+export const asksFact = (text: string): boolean => isQuestion(text) && FACT.test(plain(text)) && !asksStatus(text) && !asksTaste(text) && !asksDecided(text)
 /** They think aloud, and ask nobody: "that saved us a lot last time, or was it the other one.", "một cái ở đâu ta.", "I wonder if Harbor should have waited." With a question mark
  *  it is a question, and "I wonder if the page is up." is one without. */
 const MUSES = /(?!^) or was (?:it|that) the other(?: one)?$|^(?:(?:hm+|so|well|oh|ah) )*i wonder (?:if|whether) (?:\S+ ){1,4}(?:should|shouldn t)(?: not)? have (?:\p{L}{2,}(?:ed|en)|been|gone|done|kept|left|sent|put|told|made|run|shut|built|cut|let|said|held|bought|paid)(?: \S+){0,5}$/u, MUSES_VI = /, [^,]* (?:đâu|gì|nào) ta\.$/iu
@@ -200,9 +203,9 @@ const ASSENT = whole(`(?:(?:ok|okay|yes|yeah|alright|all right|fine|great|sure|r
   + '|(?:(?:ok|ừ|được|vâng|rồi|thì) )*(?:làm (?:vậy|thế|như vậy|như thế|theo vậy|theo ý đó|cái đó)|theo (?:ý )?(?:đó|vậy|thế|em|chief)|như (?:vậy|thế)|vậy đi|thế đi|chốt (?:vậy|thế|cái đó)|được đó|hợp lý|chuẩn|đúng rồi|cái đó)(?: đi| nhé| luôn| nha)*')
 const PICKS = '(?:(?:um|oh|well|no|yes|yeah|actually|then|ừ|không|thôi) )*(?:(?:take|do|pick|choose|go (?:with|for)|let(?: u)? ?s (?:take|do|go with|go for)|i d (?:take|say|go with|pick|prefer)|i ll (?:take|go with|have)|i (?:want|like|prefer|pick|choose)|make it|lấy|chọn|làm|theo) )?', KINDLY = '(?: (?:please|then|after all|you said|you named|better|đi|nhé|nha|ạ|em))*'
 const NTH = [
-  whole(`${PICKS}(?:(?:the )?(?:first|1st|number one)(?: one| option)?|the former|(?:cái |phương án )?(?:đầu tiên|đầu|thứ nhất|số một|số 1))${KINDLY}`),
-  whole(`${PICKS}(?:(?:the )?(?:second|2nd|number two)(?: one| option)?|(?:cái |phương án )?(?:thứ hai|thứ 2|số hai|số 2))${KINDLY}`),
-  whole(`${PICKS}(?:(?:the )?(?:third|3rd|number three)(?: one| option)?|(?:cái |phương án )?(?:thứ ba|thứ 3|số ba|số 3))${KINDLY}`),
+  whole(`${PICKS}(?:(?:the )?(?:first|1st|number one|option (?:one|1))(?: one| option)?|the former|(?:cái |phương án )?(?:đầu tiên|đầu|thứ nhất|số một|số 1))${KINDLY}`),
+  whole(`${PICKS}(?:(?:the )?(?:second|2nd|number two|option (?:two|2))(?: one| option)?|(?:cái |phương án )?(?:thứ hai|thứ 2|số hai|số 2))${KINDLY}`),
+  whole(`${PICKS}(?:(?:the )?(?:third|3rd|number three|option (?:three|3))(?: one| option)?|(?:cái |phương án )?(?:thứ ba|thứ 3|số ba|số 3))${KINDLY}`),
 ]
 const LAST_ONE = whole(`${PICKS}(?:the last(?: one| option)?|the latter|cái (?:cuối|cuối cùng|sau|sau cùng))${KINDLY}`)
 /** The options in the order that [said] names them, each by a word that no other has. Undefined: one of them is not in it. */
@@ -283,6 +286,8 @@ export const saysWhat = (words: string): boolean => content(words).some((word) =
 /** What Chief put forward last of a decision: its own `view`, when they had asked for that; an option it said `back` to them; the
  *  `other` one, after their no to the first. */
 export interface Put { /** Undefined: its own view, and nobody can tell which of them that is. */ option?: number; how: 'view' | 'back' | 'other'; /** An idea of Chief's own, and whether this agent is to have it. */ to?: string }
+/** With the decision that it is of: a yes is to that one, whatever stood before them. One left out was filled with an older question of another agent (2026-12-31). */
+export interface PutOf extends Put { of: string }
 /** What Chief would do of what is before them, as they heard it behind the question (decide/advice.ts): "I'd keep it closed." A bare yes takes it. [isCut]:
  *  they cut in on it, and may not have heard it. */
 export interface Advice { option: number; said: string; isCut?: true }
@@ -335,7 +340,7 @@ function fitting(options: string[], clause: string, but?: number): number | unde
 }
 
 /** An option that lets the thing rest. */
-const RESTS = /^(?:hold|leave|skip|wait|keep|postpone|delay|pause|stop|don t|do not|not|giữ|để|khoan|chờ|đợi|hoãn|đừng|chưa|thôi|bỏ qua)(?= |$)/u
+export const RESTS = /^(?:hold|leave|skip|wait|keep|postpone|delay|pause|stop|don t|do not|not|giữ|để|khoan|chờ|đợi|hoãn|đừng|chưa|thôi|bỏ qua)(?= |$)/u
 /** Of two, the one that does, where the other does something. */
 export const restsIn = (options: string[]): number | undefined => (options.length === 2 ? only(options, (option) => RESTS.test(option.replace(/^(?:yes|no|có|không) /u, ''))) : undefined)
 /** What a no most likely means, of "this, or that?": the second. */
@@ -411,7 +416,10 @@ export function understood(d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'
     if (exact !== undefined) return { option: exact, sure: true }
   }
   // "Keep them after all.", "give them away instead.": only that they have changed their mind stands beside it.
-  const bare = plain(words).replace(/(?: (?:after all|instead|rather|please|then))+$/u, ''), settled = bare === plain(words) ? undefined : optionOf(options, bare)
+  // "Give the old ones away" is "give them away", where it is the old ones that were asked about.
+  const asks = plain(d.spoken).split(' ')
+  const bare = plain(words).replace(/(?: (?:after all|instead|rather|please|then))+$/u, '').replace(/^(?:(?:actually|well|oh|wait|sorry) )*(?:tell (?:them|it) to )?/u, '')
+    .replace(/(?<= )the ((?:\p{L}+ )?)ones?(?= |$)/u, (all, which: string) => (which === '' || asks.includes(which.trim()) ? 'them' : all)), settled = bare === plain(words) ? undefined : optionOf(options, bare)
   if (settled !== undefined) return { option: settled, sure: true }
   // "Perfect, print it.": they like it, and say what they want. "Cool, no." is said back, and "great, but not yet" is clear.
   const wish = words.replace(LIKES_IT, '')
@@ -578,7 +586,7 @@ const STATES = /^(?:the|a|an|this|that|these|those|it|its|there|my|our|your|thei
 const ELSE = whole('(?:(?:and|so|ok|okay|yeah|yes|no|nope|thanks|rồi|thế|vậy) )*(?:what(?: s)? else(?: is)?(?: (?:there|waiting|open|left|needs me|do you (?:need|have)))?(?: for me)?|(?:is there )?anything else(?: (?:waiting|open|left|for me|there))*|what about the (?:others?|rest)(?: ones?)?|the (?:others?|rest)(?: ones?)?|còn (?:gì|việc gì|cái gì|cái nào|việc nào)(?: nữa)?(?: (?:đang )?(?:chờ|đợi))?(?: không)?|(?:mấy |những )?cái (?:khác|còn lại)(?: thì sao)?)')
 /** They ask what waits beside the one before them. */
 export const asksElse = (words: string): boolean => ELSE.test(plain(words))
-const WHY = whole('(?:(?:but|and|so|ok|okay|hmm|well|wait|chief|mà|ủa|ơ) )*(?:why(?: (?:is (?:that|this|it)|that|this|now|me|tonight|today|so|do you ask|are you asking(?: (?:me|that|this))?|should i|do i (?:have|need) to|does (?:it|that) matter|do you need me|you ask))?|how come|what for|for what|what s the reason|(?:tại |vì )?sao(?: (?:vậy|thế|lại|hỏi|cần|phải|vào|tối nay|hôm nay|bây giờ))*|để làm gì|lý do(?: là)? gì|cần gì)(?: (?:then|chief|exactly|vậy|thế|nhỉ))?')
+const WHY = whole('(?:(?:but|and|so|ok|okay|hmm|well|wait|chief|mà|ủa|ơ) )*(?:why(?: (?:is (?:that|this|it)(?: so)?|that|this|now|me|tonight|today|so|do you ask|are you asking(?: (?:me|that|this))?|should i|do i (?:have|need) to|does (?:it|that) matter|do you need me|you ask))?|how come|what for|for what|what s the reason|(?:tại |vì )?sao(?: (?:vậy|thế|lại|hỏi|cần|phải|vào|tối nay|hôm nay|bây giờ))*|để làm gì|lý do(?: là)? gì|cần gì)(?: (?:then|chief|exactly|vậy|thế|nhỉ))?')
 /** They ask why, and nothing else: of what is before them. */
 export const asksWhy = (words: string): boolean => WHY.test(plain(words))
 /** "Why not tonight?", "sao không mở tối nay": what there is against it. "Why not" by itself is a yes, and what stands behind its comma is theirs to say. */
@@ -589,6 +597,9 @@ export const asksViewOf = (words: string, about: string): boolean => asksView(wo
 const RETRY = has('again|retry|resend|once more|gửi lại|thử lại|lần nữa')
 /** Told that it did not arrive, they say so in fewer words, and nothing beside it. */
 const SENDS_IT = /^(?:(?:yes|yeah|ok|okay|well|then|so|please|and|ừ|thì|vậy|rồi) )*(?:(?:just )?send (?:it|that|them|both)|gửi(?: nó)?(?: (?:đi|luôn|giúp|nhé))+)(?: (?:then|now|please|nhé|đi))*$/u
+const SENDS_OFF = /^(?:(?:yes|yeah|ok|okay|well|then|so|please|and|now|ừ|thì|vậy|rồi) )*(?:(?:just |go ahead and )*send (?:it|that)(?: (?:through|off|over|out|along))?|gửi(?: nó)?(?: (?:đi|luôn|giúp|nhé|nha))+)(?: (?:then|now|please|nhé|nha|đi|luôn))*$/u
+/** "Send it through, then.": what waits for their yes is to go, and they do not say what that is. Something else may come behind it. */
+export const sendsOff = (words: string): boolean => SENDS_OFF.test(plain(words.trim().split(/[.!?…;]+\s+|\s[—–-]\s/u)[0]!))
 /** They want what did not arrive tried again, or do not: "don't send it again" had sent it again (2026-12-29). */
 export const isRetry = (words: string): boolean => (RETRY.test(plain(words)) || SENDS_IT.test(plain(words))) && !isQuestion(words) && !saysNot(words)
 export const isNoRetry = (words: string): boolean => isNo(words) || (RETRY.test(plain(words)) && !isQuestion(words) && saysNot(words))
@@ -878,6 +889,8 @@ export function saysWhen(words: string): boolean {
 }
 const SO_MANY = '(?:an|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty|\\d{1,2}|một|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười)', LED_BY_YES = /^(?:yes|yeah|yep|yup|sure|definitely|absolutely|vâng|dạ|ừ+m*|ừa|có|được)(?: (?:please|but|then|sure|do it|em|nhưng|thì|làm|mà))* /u
 const IN_SO_LONG = new RegExp(`^(?:(?:in|after) (?:about |around |like |maybe )?(?:${SO_MANY} (?:minutes?|mins?|hours?)|half an hour)|(?:khoảng |tầm |chừng )?(?:${SO_MANY} (?:phút|tiếng|giờ)|nửa tiếng) nữa)(?: (?:please|or so|then|nhé|nha|em|ạ|đi|làm))*$`, 'u')
+/** Only a time, and nothing to do at it: "Tomorrow", "In five minutes". */
+export const onlyWhen = (words: string): boolean => IN_SO_LONG.test(plain(words)) || saysWhen(words)
 /** With one of these in it a time is none to do it at: "but not today", "maybe next month", "để mai". */
 export const NOT_THEN = has('not|no|maybe|perhaps|later|soon|another|other|không|chưa|đừng|chắc|sau|lát|tí|chút|khác|để')
 /** "Yes, tonight.", "yes, in five minutes.": a yes, and when, and nothing else. "In five minutes" by itself, "okay, five minutes" and "yes, one moment" want that time first. */
