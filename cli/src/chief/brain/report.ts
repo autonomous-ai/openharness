@@ -29,11 +29,11 @@ const RUNS_MS = 10 * 60_000
 /** News of a day at most: it is told in the morning, and not next week. */
 const LATELY_MS = 24 * 60 * 60_000
 /** With no sentence of the model's by then, the agent's own is said. */
-export const SENTENCE_MS = 20_000
+const SENTENCE_MS = 20_000
 /** So often the model is asked for it, where the agent's own words cannot be said either. */
 const TRIES = 3
-/** What it may think and write for one sentence. */
-export const REPORT_TOKENS = { thinking: 1_024, maxTokens: 1_500 }
+/** What it may think and write for one sentence. It is what they asked for: it is asked at once, also while they talk, when no look begins. */
+export const REPORT = { thinking: 1_024, maxTokens: 1_500, timeoutMs: SENTENCE_MS, theirs: true } as const
 /** Words that quote nothing of theirs ("yes", an option on its screen) are found by when they came. The clocks of two
  *  computers may differ by a little, and an agent can take a minute to take them. */
 const NEAR_MS = { before: 30_000, after: 3 * 60_000 }

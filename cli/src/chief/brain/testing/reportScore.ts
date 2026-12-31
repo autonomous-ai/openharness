@@ -10,7 +10,7 @@ import { parseArgs } from 'node:util'
 import { tongueOf } from '../heard.js'
 import { reason } from '../reason.js'
 import { command, rehearsalModel } from './rehearse.js'
-import { REPORT_TOKENS, reportSaid, writeReport } from '../report.js'
+import { REPORT, reportSaid, writeReport } from '../report.js'
 
 /** [says]: each has to be in what is said; none: nothing may be said. */
 interface Ending { who: string; heard: string; given: string; wrote: string; says?: RegExp[]; /** The same words went to these too. */ others?: string[]; /** None of these may be in what is said. */ not?: RegExp }
@@ -44,7 +44,7 @@ async function main(): Promise<void> {
   for (let run = 0; run < Number(values.runs); run++) {
     const found = await Promise.all(ENDINGS.map(async ({ who, heard, given, wrote, says, others, not }) => {
       const logs: string[] = [], from = performance.now()
-      const { news } = await writeReport({ who, heard, given, since: [wrote], tongue: tongueOf(heard), ...(others && { others }) }, { signal: new AbortController().signal, log: (line) => logs.push(line), reason: (asked) => reason({ ...asked, ...REPORT_TOKENS, access, timeoutMs: 20_000 }) })
+      const { news } = await writeReport({ who, heard, given, since: [wrote], tongue: tongueOf(heard), ...(others && { others }) }, { signal: new AbortController().signal, log: (line) => logs.push(line), reason: (asked) => reason({ ...asked, ...REPORT, access }) })
       const said = news && reportSaid([{ agent: who, news }], new Map([[who, who]]), tongueOf(heard))
       return { isRight: says ? said !== undefined && says.every((one) => one.test(said)) && !not?.test(said) : said === undefined, isOwn: said !== undefined && logs.length > 0, line: `${Math.round(performance.now() - from)} ms  ${said ?? '(nothing)'}${logs.length ? `  [${logs.join('; ')}]` : ''}` }
     }))

@@ -35,8 +35,8 @@ import { openOwn } from '../decide/own.js'
 import { proposes } from '../decide/proposes.js'
 import { openAway } from './away.js'
 import { holdLooks, isCutOff, LookFailed, reason, takesKey, untilFree, whenAsked } from './reason.js'
-import { REPORT_TOKENS, SENTENCE_MS } from './report.js'
-import { ASKED_TOKENS, READS_MS } from './askedFor.js'
+import { REPORT } from './report.js'
+import { ASKED } from './askedFor.js'
 import { bareOption } from './speech.js'
 import { openEngine } from '../engine.js'
 import { openSession, type Session } from './session.js'
@@ -202,8 +202,8 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     isTheirs: model.minds?.talk?.isTheirs === true,
     isUrgent: (d) => isUrgent(d, (id) => reader.agent(id), Date.now()),
     behind: () => think?.think.behind() ?? { agents: 0, starting: isMine !== false },
-    report: (asked) => reason({ ...asked, ...REPORT_TOKENS, access: accessFor('talk'), timeoutMs: SENTENCE_MS, first: true }),
-    standing: (asked) => reason({ ...asked, ...ASKED_TOKENS, access: accessFor('talk'), timeoutMs: READS_MS, first: true }),
+    report: (asked) => reason({ ...asked, ...REPORT, access: accessFor('talk') }),
+    standing: (asked) => reason({ ...asked, ...ASKED, access: accessFor('talk') }),
     isOut: reach.isOut,
     checkOut: reach.check,
     isCutOff,

@@ -332,6 +332,27 @@ describe('the small questions of a talk', () => {
     expect(new Set(asked.map(({ what }) => what))).toEqual(new Set(['whom', 'reads', 'settled']))
     expect(asked.filter(({ url, model: name }) => !url.startsWith('http://127.0.0.1:2/') || name !== 'words')).toEqual([])
   })
+  // While they talk no look begins. What came of their order, and "Is the demo ready?", stood in that line too: its sentence was given up after 20 s, each time (2027-01-01).
+  it.each([['what came of their order', undefined], ['how something stands that they ask about', 'Is the demo page ready?']])('%s is asked of the model while they talk', async (_, question) => {
+    await brain.close()
+    const asked: string[] = []
+    vi.stubGlobal('fetch', async (url: string, { body }: { body: string }) => {
+      if (String(url).endsWith('/v1/messages')) { asked.push((JSON.parse(body) as { messages: Array<{ content: string }> }).messages.at(-1)!.content); return new Response(JSON.stringify({ content: [{ type: 'text', text: '{"done":"yes","said":"the demo page is up"}' }] })) }
+      return new Response(JSON.stringify({ choices: [{ logprobs: { content: [{ top_logprobs: [{ token: 'chief', logprob: -0.01 }] }] } }] }))
+    })
+    const words = 'put up the demo page'
+    if (!question) new Book(at).write('talk', { t: new Date(Date.now() - 1_000).toISOString(), heard: `tell Site to ${words}`, said: `Told Site: ${words}.`, sent: [{ agent: site.id, ok: true, text: words }] })
+    reader.write(site, 'person', words, { state: 'working' })
+    if (question) reader.write(site, 'agent', 'The demo page is up now.', { state: 'idle' })
+    brain = await openBrain({ book: new Book(at), reader, devices, model, log: () => {} })
+    brain.line({ pro: true, quiet: false })
+    brain.line({ touch: 'talk' })
+    brain.line({ heard: { id: 'v1', text: question ?? 'hello there' } })
+    await pass(3_000)
+    if (!question) reader.write(site, 'agent', 'The demo page is up now.', { state: 'idle' })
+    await pass(7_000)
+    expect(asked.filter((text) => text.includes('It wrote since:') && text.includes('The demo page is up now.'))).toHaveLength(1)
+  })
   // For a minute or two nobody answered them, and orders were not sent (2026-12-31).
   it("where the talk's own model says nothing to them, Chief's is asked the same", async () => {
     await brain.close()

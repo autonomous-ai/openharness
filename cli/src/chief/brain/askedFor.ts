@@ -20,8 +20,8 @@ const FOUND = 60, AGENTS = 6
 /** Of what an agent wrote since: so much is read, and so many of those that speak of it go to the model, the newest always. */
 const READ = 60, GIVEN = 5
 /** They wait for the answer: half a second in the middle and two at most, where one with room to think took four and was as often right (2026-12-30). */
-export const READS_MS = 5_000
-export const ASKED_TOKENS = { thinking: 0, maxTokens: 200 }
+const READS_MS = 5_000
+export const ASKED = { thinking: 0, maxTokens: 200, timeoutMs: READS_MS, theirs: true } as const
 const KEPT = 200
 /** So many are told aloud. */
 const TOLD = 3

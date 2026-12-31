@@ -1380,7 +1380,7 @@ Chief to devices:
     for two hours. With an agent's question before them, "what would you suggest?" is of that.
 - **A talk that is over** has no question before them, on no computer: a yes in the next one is to nothing, and what was asked
   last is put to them again.
-- **They come first** (`brain/reason.ts`). While they talk with Chief no look begins, one that runs is stopped and begins again
+- **They come first** (`brain/reason.ts`). What they wait for stands in no line: what came of their order, and "Is the demo ready?", are asked of the model also while they talk. While they talk with Chief no look begins, one that runs is stopped and begins again
   later, and Think's session does the same: the turn it is in is stopped, and it is told the same again once the talk is over.
   The first word took 4.7 s with looks on the same model, 0.5 s without.
 - **Names** (`brain/names.ts`). Each agent has one name to say, made in code: its title with no path, host, date or id, four
