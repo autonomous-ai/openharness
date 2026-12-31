@@ -204,12 +204,13 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     expect([pro.heard.length, other.heard.length]).toEqual(heard)
     expect(ms).toBeLessThan(2_000)
     // Taken back aloud, at the one they speak to: it is over at both, and what waited is brought up.
-    mind.hears.push({ when: /talk again/i, answer: () => [{ use: 'quiet', input: { minutes: 0 } }, 'Speaking up again.'] })
+    mind.hears.push({ when: /talk again/i, answer: ['Speaking up again.'] })
+    world.relay.says = (system, told) => !/^over: /m.test(system) ? undefined : /They say now: "You can talk again/.test(told) ? 'over' : 'still'
     pro.tap()
     world.tell('You can talk again.')
-    expect((await pro.says(heard[0]!, 30_000)).text).toBe('Speaking up again.')
+    expect((await pro.says(heard[0]!, 30_000)).text).toMatch(/^Speaking up again\./)
     for (const at of [desk, second]) await until('the end of quiet at each computer', () => quietUntil(world.folderOn(at)) <= Date.now() || null, 10_000, 50)
-    expect((await pro.says(heard[0]! + 1, 120_000, 'what waited')).text).toMatch(/\?$/)
+    await until('what waited', () => pro.heard.slice(heard[0]!).some(({ text }) => /\?$/.test(text)) || null, 120_000, 100)
     expect(other.broken).toEqual([])
   })
 

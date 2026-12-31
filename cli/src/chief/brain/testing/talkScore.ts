@@ -24,6 +24,7 @@ import { openNotes } from '../notes.js'
 import { stamp, writeSection } from '../page.js'
 import { prompt } from '../prompts.js'
 import { readsAs } from '../reads.js'
+import { isQuietOver } from '../quietOver.js'
 import { openSession, type Session, type SessionOptions } from '../session.js'
 import { LIMITS, openTalk, TALK_HOLDS, type Limits, type Talk } from '../talk.js'
 import { COMES, AGENTS, DECISIONS, PAGE, PAGE_OF, TALK_CASES, type TalkCase, type Turn } from './talkCases.js'
@@ -186,7 +187,7 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
   const door = await openTalkDoor(model, { isPlain: () => talk?.turn()?.isPlain === true, log })
   const session = open({ name: 'talk', system: prompt('talk'), tools: tools.access('talk'), model: door.model, folder, log, onFresh: () => talk?.fresh(), holds: TALK_HOLDS })
   talk = openTalk({
-    book, reader, decisions, notes, delivery, devices, session, log, through: (asked, signal) => isThrough(asked, model, signal), whom: async (asked, signal) => { const odds = await toWhom(asked, model, signal); whose = odds === undefined ? 'no word' : odds.toFixed(1); return odds }, reads: (asked, signal) => readsAs(asked, model, signal),
+    book, reader, decisions, notes, delivery, devices, session, log, through: (asked, signal) => isThrough(asked, model, signal), whom: async (asked, signal) => { const odds = await toWhom(asked, model, signal); whose = odds === undefined ? 'no word' : odds.toFixed(1); return odds }, reads: (asked, signal) => readsAs(asked, model, signal), isQuietOver: (said, signal) => isQuietOver(said, { ...model, ...model.minds?.word }, signal),
     trace: ({ id, code, ...step }) => { why.push(...(code ?? [])); if (watch) whole.push({ ...step, ...(id && { id }), ...(code && { code: [...code] }) }); return id ?? String(++steps) },
     ...(watch && { bears: async (asked, signal) => { const borne = await bears(asked, model, signal); judged.push({ sentences: asked.sentences, borne }); return borne } }), limits: Object.fromEntries(Object.entries(LIMITS).map(([what, ms]) => [what, ms * PATIENCE])) as unknown as Limits,
   })
