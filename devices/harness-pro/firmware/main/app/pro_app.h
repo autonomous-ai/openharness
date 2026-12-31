@@ -7,6 +7,7 @@
 // released, so a stuck cable never holds up the render.
 #pragma once
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "app/pod_glue.h"
@@ -15,6 +16,12 @@
 
 // Bring Pod up and start the render task (24 KB stack, core 1, priority 5). Needs pro_display_init() to have run.
 void pro_app_start(void);
+#ifdef PRO_APP_ROOM
+// On the round dial instead: `room` is pro_app_room_size() bytes, zero, which the caller holds until the next begin. `renderer`: its task that
+// draws, told of each change. As after a start each time. Nothing else here may be called before the first.
+size_t pro_app_room_size(void);
+void pro_app_begin(void *room, void *renderer);
+#endif
 
 void pro_app_lock(void);
 void pro_app_unlock(void);
