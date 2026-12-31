@@ -28,6 +28,7 @@ static void one_app(pod_nav_t *n, const pod_model_t *m)
 void pod_nav_sync(pod_nav_t *n, const pod_model_t *m)
 {
     if (POD_LIVE_BY_APP) one_app(n, m);
+    if (POD_LIVE_BY_APP && !pod_line(m, NULL)) return;   // the cable is out: the keys stay as they were, and so does the app until it is told again
     const int most = pod_live_max(pod_home_keys(m));
     if (n->live_y > most) n->live_y = most;
     if (!n->app[0]) return;

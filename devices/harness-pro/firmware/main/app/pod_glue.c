@@ -193,7 +193,11 @@ static void synced(pod_ui_t *u)
     const struct pod_chief *c = &u->model.chief;
     if (on_line(c) && u->nav.screen == POD_LIVE && !pod_has_tile(&u->model, c->line)) pod_ui_talk_over(u, "tap");   // gone, or a plain terminal by now
     // The tile of an open note is gone, and its agent with it: nothing would show the microphone, and nothing end it.
-    if (!c->recording || !c->direct[0] || c->sending || shown(u, c->direct)) return;
+    if (!c->recording || !c->direct[0] || c->sending) return;
+    if (shown(u, c->direct)) {
+        if (POD_LIVE_BY_APP) reveal(u, c->direct);   // it may have gone to another page, and no stroke goes there while the note is open
+        return;
+    }
     const pod_agent_t *a = pod_model_find(&u->model, c->direct);
     if (a && pod_model_eff(&u->model, a) != POD_OFFLINE && pod_has_tile(&u->model, a->id)) {   // it is in another app now: the note goes on there
         reveal(u, a->id);

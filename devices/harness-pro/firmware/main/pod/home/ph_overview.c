@@ -8,6 +8,9 @@
 #include "pod/pod_key.h"
 #include "pod/pod_pet.h"
 #include "pod/pod_view_shared.h"
+#ifdef POD_KEY_ROUND
+#include "pod/round_pet.h"
+#endif
 #include "pro_canvas.h"
 
 #define C(rgb) ht_rgb(rgb)
@@ -66,11 +69,13 @@ static pod_key_depth_t depth(pod_live_key_t *k, bool finger, bool strokes, uint3
 // ---- its name ------------------------------------------------------------------------------------------------
 
 enum { INK = 0xEFEFEF, OTHER_INK = 0xACACAC, CHOSEN_INK = 0xF6F6F6, GLASS = 0x151617, PLATE = 0x242425 };   // GLASS: a black key under its name
-// ROW, ROW_2: what the first and the second row of a key take. FIRST, SECOND: their baselines, from the middle of its face. LIGHT: from there to where its ring and its pet are.
+// ROW, ROW_2: what the first and the second row of a key take. FIRST, SECOND: their baselines, from the middle of its face.
 #ifdef POD_KEY_ROUND   // a disc is narrower the lower it is
-enum { ROW = 120, ROW_2 = 98, FIRST = 30, SECOND = 53, LIGHT = -7, PET = 94, PET_WIDE = 124 };
+enum { LETTER = 20, ROW = 122, ROW_2 = 88, FIRST = 27, SECOND = 48 };
+static const ht_pro_font_t *const LETTERS = &ph_sb_20;
 #else   // clear of the gleam on both sides of its face: 176, and the empty point that the letters have on each side
-enum { ROW = 178, ROW_2 = ROW, FIRST = 43, SECOND = 69, LIGHT = -2, PET = 132, PET_WIDE = 176 };
+enum { LETTER = 24, ROW = 178, ROW_2 = ROW, FIRST = 43, SECOND = 69 };
+static const ht_pro_font_t *const LETTERS = &ph_sb_24;
 #endif
 
 static bool breaks(const char *n, size_t i) { return n[i] && strchr(" -./_", n[i - 1]) && !strchr(" -./_", n[i]); }   // a row may begin at i
@@ -82,7 +87,7 @@ static void piece(char *to, const char *from, size_t n)   // without the spaces 
     memcpy(to, from, n);
     to[n] = 0;
 }
-static int wide(const char *text) { return ht_pro_width(&ph_sb_24, text); }
+static int wide(const char *text) { return ht_pro_width(LETTERS, text); }
 
 // As many whole words as one row holds, or as much as fits of a first one that is longer than that. Returns where the next row begins.
 static size_t fill(char *to, const char *name, int room)
@@ -163,17 +168,21 @@ ph_pet_t ph_live_pet(const pod_model_t *m, const pod_agent_t *a, uint32_t now)
 }
 
 // One listens at most, and one sends. Each has as many runs whether it is there or not, behind those of all keys.
+#ifdef POD_KEY_ROUND   // they are of the dial's own set
+static void pet(ht_scene_t *s, const ph_pet_at_t *p, bool listens, uint32_t now, uint32_t since) { round_pet(s, p->cx, p->cy, p->a ? p->a->engine : NULL, listens, now, now - since); }
+#else
 static void pet(ht_scene_t *s, const ph_pet_at_t *p, bool listens, uint32_t now, uint32_t since)
 {
     enum { RUNS = 10 };
     const int first = s->count;
     if (p->a) {
-        const int side = !strcmp(p->a->engine, "claude") ? PET_WIDE : PET, x = p->cx - side / 2, y = p->cy - side / 2;   // as large as the glass takes: Claude's is wide
+        const int side = !strcmp(p->a->engine, "claude") ? 176 : 132, x = p->cx - side / 2, y = p->cy - side / 2;   // as large as the glass takes: Claude's is wide
         if (listens) pod_pet_draw_flat(s, x, y, side, p->a->engine, POD_SCENE_LISTEN, now, 0, 0x000000, 8);   // the glass is as good as black: a frame is made smaller once
         else pod_pet_draw_black(s, x, y, side, p->a->engine, POD_SCENE_SEND, now, since, 8);
     }
     while (s->count < first + RUNS && s->count < HT_RUNS) pod_key_nothing(s);
 }
+#endif
 void ph_live_pets(ht_scene_t *s, const pod_model_t *m, const ph_pet_at_t pets[2], uint32_t now) { for (int i = 0; i < 2; i++) pet(s, &pets[i], !i, now, m->chief.sends_at); }
 
 // ---- a key ---------------------------------------------------------------------------------------------------
@@ -219,9 +228,9 @@ void ph_live_key(pod_out_frame_t *f, const pod_model_t *m, const pod_agent_t *a,
     char row[2][CABLE_NAME_MAX];
     rows_of(a->name, row);
     const unsigned ink = ph_mix(INK, GLASS, (unsigned)(seen * (m->linked ? 100 : 45) + .5f));
-    for (int i = 0; i < 2; i++) words(s, cx - wide(row[i]) / 2, cy + (i ? SECOND : FIRST), &ph_sb_24, 24, ink, seen > 0 ? row[i] : "");
-    if (sends || (does == PH_PET_LISTENS && k->light.on && since >= GOES)) pets[sends] = (ph_pet_at_t){a, cx, cy + LIGHT};
-    if (light && !k->pet && !sends) ph_agent_light(f, m, cx, cy + LIGHT, light, now);
+    for (int i = 0; i < 2; i++) words(s, cx - wide(row[i]) / 2, cy + (i ? SECOND : FIRST), LETTERS, LETTER, ink, seen > 0 ? row[i] : "");
+    if (sends || (does == PH_PET_LISTENS && k->light.on && since >= GOES)) pets[sends] = (ph_pet_at_t){a, cx, cy - 2};
+    if (light && !k->pet && !sends) ph_agent_light(f, m, cx, cy - 2, light, now);
     else pod_key_nothing(s);
     f->moves |= talks || sends || back || k->green.moves || k->light.moves || k->rises;
     f->blinks |= k->green.on && !lit;

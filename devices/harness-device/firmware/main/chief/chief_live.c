@@ -35,7 +35,7 @@ static void place(ht_scene_t *s, const pod_app_t *a, int x, int y, unsigned ink,
     ht_pro_rect_aa(s, x + 26, y - 62, DOT, DOT, DOT / 2, ht_rgb(PH_NEWS));
 }
 
-static void hit(pod_out_frame_t *f, int x, int y, pod_action_t action, const char *app)
+static void hit(pod_out_frame_t *f, int x, int y, pod_action_t action, const char *app)   // of those to pick from
 {
     pod_hit_add_id(f, x - WIDE / 2, y - HIGH / 2, WIDE, HIGH, action, 0, app);
 }
@@ -56,7 +56,8 @@ void chief_live(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m)
         bool elsewhere = false;
         for (int i = 0; i < count; i++) elsewhere |= news(m, others[i]->id);
         place(f->scene, here, MIDDLE, MIDDLE, PH_ROOM_INK, elsewhere);
-        if (count) hit(f, MIDDLE, MIDDLE, POD_A_APPS, "");
+        enum { AMONG = 116 };   // its icon and its name, and nothing of the keys round it
+        if (count) pod_hit_add(f, MIDDLE - AMONG / 2, MIDDLE - AMONG / 2, AMONG, AMONG, POD_A_APPS, 0);
         return;
     }
     const int scroll = nav->pick_y + nav->away, pages = pod_live_max(count) / POD_LIVE_STEP + 1;
