@@ -124,3 +124,32 @@ describe('nobody is said not to have told it before code has looked in what they
     expect(asks.length).toBe(n + 1)
   })
 })
+
+// "Which tea should it have?" "And the other one?" "Nothing else. Only this one: which tea should it have?" (2026-12-31).
+describe('"And the other one?" to a question that has not said what there is to choose', () => {
+  const tea = (is: 'en' | 'vi' = 'en'): Decision => (is === 'en' ? asked(bakery, 'Which tea for the stand?', ['Mint tea', 'Lemon tea'], 'The tea stand draft is ready. Which tea should it have?', 'tea stand', { yes: undefined })
+    : asked(bakery, 'Quầy trà dùng trà nào?', ['Trà bạc hà', 'Trà chanh'], 'Bản nháp quầy trà xong rồi. Dùng trà nào?', 'quầy trà', { yes: undefined }))
+  const card = (): Decision => asked(garden, 'Close-up or wide view?', ['Close-up', 'Wide view'], 'The postcard needs a picture: the close-up or the wide view?', 'postcard', { yes: undefined })
+  const put = async (d: Decision): Promise<void> => { talk.changed(); talk.line({ touch: 'next', decision: d.id }); await pass(3_000); heardAll(); await pass(500) }
+  const TWO = '[calm] Mint is cheaper, and lemon keeps longer.'
+  it.each([['And the other one?', false], ['the other one?', false], ['What about the other one?', false], ['And the other one', false], ['And the other one?', true], ['What about the other one?', true]])('is of its options, and of no other question: "%s", with another that waits: %s', async (words, isMore) => {
+    const its = tea(); if (isMore) card()
+    await put(its)
+    expect(await say(words, TWO)).toBe(TWO.replace('[calm] ', ''))
+    expect(asks.at(-1)).toContain(`"Mint tea" and "Lemon tea", of ${its.id}`)
+    expect(devices.sends).toEqual([])
+  })
+  it.each(['Còn cái kia?', 'Thế còn cái kia thì sao?'])('in Vietnamese: "%s"', async (words) => {
+    const its = tea('vi'); await put(its)
+    await say(words, '[calm] Bạc hà rẻ hơn, chanh để được lâu.')
+    expect(asks.at(-1)).toContain(`"Trà bạc hà" and "Trà chanh", of ${its.id}`)
+  })
+  it('and where they were hearing of one question after another, it is the next', async () => {
+    const first = asked(shop, 'Circles or squares?', ['Circles', 'Squares'], 'The coat checks are ready. Circles or squares?', 'coat checks', { yes: undefined })
+    const its = tea(); card()
+    await put(first); await say('Circles.'); await put(its)
+    expect(await say('And the other one?')).toMatch(/postcard/i)
+  })
+  it.each(['What else?', 'And the others?'])('and "%s" still asks what else waits', async (words) => { await put(tea()); expect(await say(words)).toMatch(/^Nothing else\./) })
+})
+
