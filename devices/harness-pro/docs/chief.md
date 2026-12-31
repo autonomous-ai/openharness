@@ -741,6 +741,10 @@ Chief to devices:
   it says is held to the messages, and no answer counts as nothing found. What is found after a decision opened takes it back,
   joined or settled, unless the person is hearing it. Of two that open in the same seconds the later one is checked against
   the earlier.
+- **Right before it opens** the newest messages are read once more (`theirs` in `brain/think.ts`): a look and its check take up to a minute, and by then they may have answered it
+  at another agent, or its agent may have taken it back. What the agent wrote since the looks read it is asked of as for one that is open (`tookBack`), with no model where its words are plain;
+  what was said elsewhere since the check began is checked the same way, a "yes, go ahead" together with the question of the agent it was said to. Where nothing was said, nothing is asked. It waits as
+  long for this as for the check, and opens then: asked once too often is better than never. **Right before it is said** what was said elsewhere since is held against it too (`elsewhere`).
 - **Two agents, one question** (`brain/too.ts` isOne, `brain/bring.ts` join). Asked once only where both agents wrote the
   very same, with one question in it, all that the looks made of it stands in that, and what was said from the person's last
   word up to it is the very same too: "Shall I put it there?" is of one thing here and of another there. No list of the words
