@@ -25,8 +25,8 @@ export interface HookedAgent extends DialAgent { listed: boolean }
 
 /** A voice's end, as the cable session tells it. [card]: its words answered that agent's card (Diego, 2026-11-30), whose
  *  own wait its send ended already, on the dial (answeredOnDial). [seconds], [lang]: how long the recording was, and the
- *  language its dial is set to, where it said one. */
-export type VoiceEnd = DialVoiceEnd & { card?: true; seconds?: number; lang?: string }
+ *  language its dial is set to, where it said one. [late]: Codex's queue took them, whose turn can start a while after. */
+export type VoiceEnd = DialVoiceEnd & { card?: true; seconds?: number; lang?: string; late?: true }
 
 export interface DialUsageDeps {
   sink: DialUsageSink
