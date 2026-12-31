@@ -151,12 +151,27 @@ export function missedIn(agents: ChiefAgent[], picked: Pick<Picked, 'heard' | 'b
   const name = names.get(its.id) ?? its.name
   return isSaid(name) ? [] : [{ agent: its.id, name, as: other, heard: heard.replace(OTHER_ONE, () => name) }]
 }
+/** Whom [words] name, as they come in it. */
+const inOrderIn = (agents: ChiefAgent[], words: string): string[] => [...new Set(mentioned(agents, words, () => true).filter(({ score }) => score >= NAMED).map(({ agent, heard }) => ({ id: agent.id, from: placeOf(plain(words), plain(heard)) })).sort((a, b) => a.from - b.from).map(({ id }) => id))]
+/** All that the talk was about so far, as they came up in it: "the first one" and "the other" are said of these. */
+export const inOrderOf = (agents: ChiefAgent[], { before = '', talk = [] }: Pick<Picked, 'before' | 'talk'>): string[] => [...new Set([...talk.flatMap(({ heard, said }) => [heard, said]), before].flatMap((words) => inOrderIn(agents, words)))]
+/** They speak of some of those by where they stood, or as two: "which of the two is further along?", "can the first one go on by itself?" */
+const BY_PLACE = /(?:^| )(?:the (?:first|second|third|last|other|former|latter)(?: (?:one|two|agent))?(?= (?:is|has|can|could|should|will|would|does|did|keep|go|go on)(?= |$)|$)|the (?:first|second|third|last|other) (?:one|agent)|(?:of |are |do |can |have |did |will )?the(?:se|m)? two(?: of them)?(?! \p{L}+s(?= |$))|(?:either|neither|both|each|one|which)(?: one)? of (?:them|these|those|the two)|which (?:one|of those|of these)|hai đứa|(?:đứa|con|agent|cái) (?:đầu(?: tiên)?|thứ (?:nhất|hai)|kia|còn lại))(?= |$)/u
+export const byPlace = (heard: string): boolean => BY_PLACE.test(plain(heard))
+/** The one that an order with "it" or "them" is for: nobody else was in the last that was said, or got the last order. */
+export function justOf(agents: ChiefAgent[], { heard, before = '', talk = [] }: Pick<Picked, 'heard' | 'before' | 'talk'>): string | undefined {
+  const said = plain(heard), last = talk.at(-1)
+  if (!TOLD_ONE.test(said) && !TOLD_THEM.test(said)) return undefined
+  const its = [...new Set([...inOrderIn(agents, `${last?.heard ?? ''}. ${last?.said ?? ''}. ${before}`), ...(last?.sent ?? []).flatMap(({ agent, ok }) => (ok ? [agent] : []))])]
+  return its.length === 1 ? its[0] : undefined
+}
 /** Those who stand at that place in what was said last of more than one of them, and "the other one" is whom they did not speak of last. Undefined: nobody can tell. */
 function placed(agents: ChiefAgent[], { before = '', talk = [] }: Picked, { at, n }: { at: number | 'last' | 'other'; n: number }): string[] | undefined {
-  const inOrder = (words: string): string[] => [...new Set(mentioned(agents, words, () => true).filter(({ score }) => score >= NAMED).map(({ agent, heard }) => ({ id: agent.id, from: placeOf(plain(words), plain(heard)) })).sort((a, b) => a.from - b.from).map(({ id }) => id))]
+  const inOrder = (words: string): string[] => inOrderIn(agents, words)
   const lines = [...talk.slice(-JUST).flatMap(({ heard, said }) => [heard, said]), ...(before !== '' && talk.at(-1)?.said !== before ? [before] : [])].reverse().map(inOrder).filter((ids) => ids.length)
   if (at !== 'other') {
-    const its = lines.find((ids) => ids.length > n) ?? lines.find((ids) => ids.length > 1 && ids.length >= n), some = its && (at === 'last' ? its.slice(-n) : its.slice(at, at + n))
+    // Of two that came up one after the other, in turns of their own, the first is the one that came first.
+    const inTalk = inOrderOf(agents, { before, talk }), its = lines.find((ids) => ids.length > n) ?? lines.find((ids) => ids.length > 1 && ids.length >= n) ?? (inTalk.length === 2 ? inTalk : undefined), some = its && (at === 'last' ? its.slice(-n) : its.slice(at, at + n))
     return some?.length === n ? some : undefined
   }
   const from = lines.findIndex((ids) => ids.length > n), just = new Set(lines.slice(0, from < 0 ? 1 : from).flat())
@@ -189,6 +204,8 @@ export function isToAll(agents: ChiefAgent[], picked: Picked): true | 'ask' | st
     if (theirs.some(isOne)) return new Set([...ids, ...(isNamedSo ? [] : sent)]).size > 1 ? [] : true
     const place = theirs.map(placeIn).find((one) => one !== undefined), there = place && placed(agents, picked, place)
     if (there) return ids.every((id) => there.includes(id)) ? true : there
+    // It had gone to the one spoken of last, which was the second.
+    if (place && place.at !== 'other') return []
     if (theirs.some((one) => TOLD_BOTH.test(one))) return areTwo || only(2, [])
     if (theirs.some((one) => (isMany ? isThem(one) : THEM_ALONE.test(one)))) return areTwo || only(2, to.length > 1 ? 'ask' : [], 1)
   }

@@ -15,7 +15,7 @@ import { asBehind, behindOf, forOther, turnsRound } from '../behindIt.js'
 import { isBreach, isIdea, isOpen } from '../check.js'
 import { choiceOf, goesAhead } from '../choice.js'
 import { LATER_MS } from '../decisions.js'
-import { isOnlyLimit, changesIt, isSureYes, isUnsure, type Again } from '../deliver.js'
+import { amends, isOnlyLimit, changesIt, isSureYes, isUnsure, type Again } from '../deliver.js'
 import { endingIn, endsBy, endsUnasked } from '../ending.js'
 import { freshFor, type Fresh, unknownStates } from '../fresh.js'
 import { everything, project, projectAsked, troubles } from '../going.js'
@@ -746,6 +746,14 @@ export function openByCode(talk: Talking): ByCode {
     turn.read = { of: heard, is, ...(isSure && { isSure }) }
     if (own) {
       const says = is === 0 ? 'yes' : is === 1 || is === 'over' ? 'no' : undefined
+      // "No, keep them after all.", to "should I ask Docs to delete them?", is the other option, and takes nothing away.
+      const instead = asked && turn.second?.key.startsWith(`${asked.id}|`) && !turn.stands.offer && !isIdea(asked) && !isUnsure(all_) && !isYesOrNo(heard) && /^(?:no|nope|nah|actually|wait|oh|không|thôi|à)(?= )/u.test(plain(heard)) ? understood(asked, afterYes(heard).replace(/[\s,]+(?:after all|instead|rather|then|please)[\s.!]*$/iu, '').replace(/^actually[\s,]+/iu, '')) : undefined
+      if (typeof instead === 'object' && instead.sure && !hasAll(turn.before, bareOption(asked!.options[instead.option]!)) && lastingIn(asked!, instead.option, talk.namesIn(heard)) === undefined) {
+        const given = await talk.delivery.choose(turn, instead.option)
+        if (turn.asking) { await turn.asking; return true }
+        if (given.ok) return sentThen(turn, 'another option than the one read back: that goes', rest, did)
+        if (given.over) return isOver(given.over)
+      }
       // What was read back to them cannot be taken back: only a sure yes sends it, and they are not asked a third time.
       if (turn.second && !isSure && !namesAnother(talk, heard, own.agents) && (is === 0 || is === 'own' || (!says && isUnsure(all_) && !isQuestion(heard) && !asksLater(heard)))) {
         // A limit, or another order, is another thing: that is read back, as any is.
@@ -1241,7 +1249,7 @@ export function openByCode(talk: Talking): ByCode {
         }
       }
       // "No, the ones from May.": it is not that, and what it is nobody can tell.
-      if (turn.second && beginsNo_ && !isOther) return did('a no to what was read back, with something else: nothing is sent, and they are asked what instead', () => talk.finish(turn, insteadSaid(talk.nameOf(agents[0]!), talk.tongue), { ...(asked && !isIdea(asked) && { asks: asked.id }) }))
+      if (turn.second && beginsNo_ && !isOther && !amends(heard, turn.before)) return did('a no to what was read back, with something else: nothing is sent, and they are asked what instead', () => talk.finish(turn, insteadSaid(talk.nameOf(agents[0]!), talk.tongue), { ...(asked && !isIdea(asked) && { asks: asked.id }) }))
       // "Yes, mum.": to somebody else, or to nobody can tell what. It is asked as it was.
       if (turn.second && !beginsNo_ && rest !== heard) return did('a yes with something else beside it, to what cannot be taken back: it is asked once more', () => talk.finish(turn, turn.before, { ...turn.stands, ...(turn.put && { put: turn.put }) }))
     }

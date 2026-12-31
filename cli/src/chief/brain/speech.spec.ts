@@ -131,6 +131,8 @@ it('its own view with no reason is said without one, and asked why it says what 
   const d = { options: ['Yes, open it tonight', 'No, wait'], pick: 0, why: '', facts: ['Thirty-one checks passed.'], spoken: 'The beta is ready. Open it tonight?', because: 'Only you may open it.' }
   expect(viewSaid(d, 'en')).toBe("[calm] I'd open it tonight.")
   expect(viewSaid({ ...d, options: ['Có, mở tối nay', 'Không, chờ đã'] }, 'vi')).toBe('[calm] Nên mở tối nay.')
+  // "I'd go with at seven." is no English.
+  expect(['At seven', 'On the shady side', 'In the sunny bed', 'Paper bags', 'Onions'].map((one) => viewSaid({ ...d, options: [one, 'x'] }, 'en'))).toEqual(["[calm] I'd say at seven.", "[calm] I'd say on the shady side.", "[calm] I'd say in the sunny bed.", "[calm] I'd go with paper bags.", "[calm] I'd go with onions."])
   expect(whySaid(d, true, 'en')).toBe('[calm] It goes by what you chose before, with ones like it.')
   expect(whySaid({ ...d, spoken: 'Mở tối nay nhé?' }, true, 'vi')).toBe('[calm] Dựa theo những lần trước, với việc giống vậy.')
   // Why it is theirs to decide is another question, and the one before them stays the last word.

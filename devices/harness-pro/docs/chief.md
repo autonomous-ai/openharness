@@ -284,7 +284,7 @@ said; one more puts it to rest.
   with nothing decided on it, "How far is Shop?", an order for another agent with a decision before them). Asked only behind the microphone, that was up to 2.2 s of silence after it, 0.5 in the
   middle, and is 0.04 to 0.13 now where the model is not slow itself (2026-12-31, eleven made-up sentences on the real models).
 - An order or an answer that stops in the middle, and nothing more came of it, is asked for its rest, "Tell the cook to… what?", and what they say then belongs to it. Who only thinks
-  aloud or wants time ("Give me a moment", "the short title, how did that one go") hears nothing and is listened to, and the question stands: which it is
+  aloud or wants a moment ("Give me a moment", "the short title, how did that one go") hears nothing and is listened to, and the question stands. Who wants to look at it first ("Let me look at them first.") gets a word. Which it is
   the readers of orders (`orders.ts`) and of answers (`reads.ts`) say. What is heard softer than they are in their pause
   is theirs where the model says so (`{aside}`): who trails off loses no word, and a colleague's stays out. With no reading at all it is over
   after 2.55 s, 5 s behind one that is overdue, and after 14 s whatever was read.
@@ -923,6 +923,8 @@ Chief to devices:
 - **What was read back is what the yes sends** (`isAsked` in `brain/deliver.ts`). It is known by whom it is for, what it was asked for and what goes: a plain yes
   right behind it sends just that, once, and no word of it is weighed again. The newest one read back takes the older one's place, and another question, another
   order, a no or an agent that is gone ends it.
+- **Who is offered to hear something, and asks for just that, hears it** (`wantsOffered` in `brain/readOut.ts`): "What's going on with Shop?", "Tell me about the bread bags.", and "Go with the second one.", which chooses between what they have not heard yet. It is read out at once, and the offer is not made again.
+- **A change to what was read back is read back in its place** (`amends` in `brain/deliver.ts`): "Make it three tins, not four.", also with a "No," before it. "Make it so." is a yes. One thing more is a change too: "Add a wide brush to that." has both read back in one. "No, keep them after all.", to "should I ask Docs to delete them?", is the other option, and goes.
 - **What the model asks back of an answer is what the yes sends** (`askOwn` in `brain/talk/asksBack.ts`): "Save the draft every five minutes instead?" "Yes." sends
   that sentence. A limit they said beside their yes stands in it, else their own words are said back; a question no yes answers ("Which months?") keeps nothing for
   one. What cannot be taken back is read back whole after it, as ever.
@@ -993,7 +995,7 @@ Chief to devices:
   "I've heard nothing from Mail yet", never as not done, and "All of it is done" is said only where each has said so. Chief asks those that
   were silent, three at most, and none that has just answered: "I'm asking it."; of more it offers to. With the model away: whom they asked for what, and when. Nothing
   of it is stored. Where nobody was asked for it, or it is an agent's own name, it is answered as before.
-- **What Chief does not know and an agent would, it asks that agent** at once, in their own words (`asksIt` in `brain/talk/says.ts`): "I'm asking Shop." Only what they asked
+- **What Chief does not know and an agent would, it asks that agent** at once, in their own words (`asksIt` in `brain/talk/says.ts`): "I'm asking Shop." Where the judge of the room leans to somebody else, Chief only offers to. Only what they asked
   themselves, with a question mark, and nothing that has anything done. The same question goes to the same agent once in an hour: after that "I've asked it, and it has not
   answered yet." Whom to ask the model tells, or that it was asked for that very thing. Where code has a guess, that agent is named in the question or shares two words with it;
   by one word alone it is offered: "Where do swallows go in winter?" is none for the winter catalogue. Beside an order such an offer holds what they ask, and nothing else that they said. So is a question about what an agent asks them, "Start it tonight?"
@@ -1025,6 +1027,11 @@ Chief to devices:
   word may, in small letters or at the head of a sentence, is told to the model with what they said. Where they spoke of another too and it got nothing,
   by its name or as "the other one" of two just spoken of, the model hears that once the order went, and has the time to call `tell` for that one. Where it does not, another reader is asked
   whether an order for that one is in their words (`brain/orders.ts`), and if so Chief asks: "What should I tell Shop?" Not of one that has just this order, by the same recording made out shorter or within two minutes: "Tell Shop to wait.", and then "Tell Shop and Docs to wait." Orders for two in one breath are never told of as if all went.
+- **Of those a talk is about, one is told by its place** (`inOrderOf`, `justOf` in `brain/saidWhom.ts`). Agents that came up one after the other stand in the order they came: "Ask the first one if it can go on." is for the one that came up first,
+  never for whoever was spoken of last, and where nobody can tell nothing goes. "Ask it" and "ask them" are for the one agent in the last that was said. "Which of the two is further along?" is answered of these, by name: the model hears who they are, in order.
+  Of two options it is the same (`understood` in `brain/heard.ts`): "The other one." is the one that Chief did not just speak of, "the first" and "the second" go by the order they were said in, and "Not that one, the other." is an answer, and no refusal.
+- **In a talk about an agent a question with a name that sounds like its own is about it** (`ofTalk` in `brain/nearName.ts`): "What did you just tell Shaw?", in a talk about Shop. Nobody is asked "Shop?" first, as nothing goes to anybody by it. An order by ear alone is still asked for,
+  and so is a name that the talk itself has brought up as another's. An agent's name that is written right is no doubted word, whatever the recognizer thinks of it: "Tell Shop to draft a sign." goes without a question for that.
 - **An order that names nobody goes to nobody** (`brain/which.ts`). "Tell them to stop.", with no agent spoken of before, went to one at random. "Them" code tells by itself, as above: of two just spoken of nobody asks which, also where they are told one by one, and where one alone was told the model hears who the other is. Of any other words, in the moment in which the message is read it is
   asked, by itself, whether they left open which one they mean: with the agent that was picked, what was said last by and to it, and the names of others. Then they hear "Who should I tell
   to stop?", or of anything but a stop "Who should I tell?", once, and the order goes to the one they name. It is not asked where they mean all of them, stand on that agent's question, or answer "Which one?".

@@ -539,6 +539,7 @@ const DOING_VI = new Set([...DOES_VI, ...'đợi chờ khoan hoãn ngưng tắt 
 /** As it stands within a sentence. */
 export const inSentence = (option: string): string => (A_DAY.test(option) ? option : option.replace(INSIDE, (first) => first.toLowerCase()))
 const A_DAY = /^(?:(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day|January|February|March|April|May|June|July|August|September|October|November|December|Chief)(?=\W|$)/u
+const A_PLACE = /^(?:in|on|at|by|for|from|to|of|after|before|until|during|with|without|within|under|over|above|below|between|behind|beside|near|next to|along|around|across|through)(?= )/iu
 /** Chief's own view, by code: what it would pick, and why. Both were written as the decision was opened. Undefined when they are in
  *  another language than theirs. */
 export function viewSaid(d: { options: string[]; pick: number; why: string }, tongue: Tongue): string | undefined {
@@ -546,7 +547,8 @@ export function viewSaid(d: { options: string[]; pick: number; why: string }, to
   const option = bareOption(d.options[d.pick]!).replace(/^(?:(?:I|we)(?:['’]ll| will|['’]d| would| can)|let me|let['’]s|(?:tôi|anh|em|chị|mình) sẽ|để (?:tôi|anh|em|chị|mình))\s+(?=\S)/iu, '').replace(/^\p{Ll}/u, (first) => first.toUpperCase()), why = d.why.trim().replace(/([^.!?…])$/, '$1.')
   if (!option || option.length > 80 || why.length > 120 || tongueOf(option) !== tongue || (why && tongueOf(why) !== tongue)) return undefined
   const said = option.replace(INSIDE, (first) => first.toLowerCase())
-  return `[calm] ${tongue === 'vi' ? 'Nên ' : `I'd ${ORDERS.test(option) ? '' : 'go with '}`}${said}.${why && ` ${why}`}`
+  // "I'd go with on the shady side." is no English.
+  return `[calm] ${tongue === 'vi' ? 'Nên ' : `I'd ${ORDERS.test(option) ? '' : A_PLACE.test(option) ? 'say ' : 'go with '}`}${said}.${why && ` ${why}`}`
 }
 /** Why Chief would do it, where only the model of their own picked that (own.ts): it gives no reason, and none is made up. */
 export const BY_THEIRS: Record<Tongue, string> = { en: '[calm] It goes by what you chose before, with ones like it.', vi: '[calm] Dựa theo những lần trước, với việc giống vậy.' }

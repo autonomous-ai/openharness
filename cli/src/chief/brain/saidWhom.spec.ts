@@ -153,6 +153,18 @@ describe('"it" is one, and "them" are those just spoken of', () => {
   it.each([['Tell Lamp to use the first two pictures.', 'Lamp'], ['Tell Lamp to use both pictures.', 'Lamp'], ['Bảo Lamp dùng hai hình đầu đi.', 'Lamp'], ['Tell it to keep the last two.', 'Otter']])('"%s" speaks of things: it goes to %s', async (heard, whom) => {
     expect(await tell(heard, [whom], 'Use them.', { turn: spoke(...listed, ['Is Otter done?', 'Not yet.']) })).toMatchObject({ ok: true })
   })
+  // Each was spoken of in a turn of its own, and never the two in one sentence.
+  const apart: Array<[string, string]> = [['How is Lamp doing?', 'The gate is up.'], ['And why is it slow?', 'Nobody has said.'], ['What did it say?', 'Only that.'], ['And Ribbon?', 'Ribbon is cutting the cloth.'], ['How long will it take?', 'An hour.'], ['Good.', 'Yes.']]
+  it.each([['Ask the first one to wait.', 'Lamp', 'Ribbon'], ['Tell the second one to wait.', 'Ribbon', 'Lamp'], ['Tell the last one to wait.', 'Ribbon', 'Lamp'], ['Nhắn đứa đầu tiên chờ nha.', 'Lamp', 'Ribbon']])('"%s", of two that came up one after the other, is %s, however long ago', async (heard, whom, not) => {
+    const more = spoke(...apart)
+    expect(await tell(heard, [not], 'Wait.', { turn: more })).toMatchObject({ ok: false, why: expect.stringContaining(whom) })
+    expect(went()).toEqual([])
+    expect(await tell(heard, [whom], 'Wait.', { turn: more })).toMatchObject({ ok: true })
+  })
+  it('"the first one", where nobody can tell which, goes to nobody', async () => {
+    for (const lines of [[['How is Lamp doing?', 'The gate is up.']], [...apart, ['And Otter?', 'Otter rests.']], [['Hello.', 'Hi.']]] as Array<Array<[string, string]>>) expect(await tell('Ask the first one to wait.', ['Lamp'], 'Wait.', { turn: spoke(...lines) })).toMatchObject({ ok: false, why: expect.stringMatching(/which one/u) })
+    expect(went()).toEqual([])
+  })
   it('with nobody listed before, the first two are not known: nothing goes', async () => {
     expect(await tell('Tell the first two to wait.', ['Lamp', 'Ribbon'], 'Wait.', { turn: spoke(['Hello.', 'Hi.']) })).toMatchObject({ ok: false, why: expect.stringMatching(/which one/u) })
   })

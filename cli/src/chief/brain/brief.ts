@@ -23,7 +23,7 @@ import type { Turn } from './deliver.js'
 import { asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, content, doubts, isOrder, isQuestion, leavesIt, plain, wantsMore, type Put, type Tongue, type Advice } from './heard.js'
 import { asSaid } from './lead.js'
 import { mentioned, NAMED, named, namesOf, type Name } from './names.js'
-import { mayName, saysWhom } from './saidWhom.js'
+import { byPlace, inOrderOf, justOf, mayName, saysWhom } from './saidWhom.js'
 import { changeOf, givesIt, slipOf } from './slip.js'
 import type { Notes } from './notes.js'
 import { isBehind, type Behind } from './speech.js'
@@ -471,6 +471,11 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
         const named = projects.filter(({ name }) => words.includes(` ${plain(name)} `))
         if (named.length === 1 && named[0]!.brief !== named[0]!.text) text += `Your page on it:\n${named[0]!.text}\n`
       }
+      // "Which of the two is further along?" was asked back, or answered of one that nobody had spoken of.
+      const spoken = byPlace(turn.heard) ? inOrderOf(agents, { before: turn.before, talk: turn.talk ?? [] }) : []
+      const just = /(?:^| )(?:tell|ask|remind) (?:it|them|that one)(?= )/u.test(plain(turn.heard)) ? justOf(agents, { heard: turn.heard, before: turn.before, talk: turn.talk ?? [] }) : undefined, one = agents.find(({ id }) => id === just)
+      if (one) text += `"It" and "them" are ${nameOf(one.id)}, the one that was just spoken of: do not ask which.\n`
+      if (spoken.length > 1) text += `The agents that this talk was about, in the order they came up: ${spoken.map(nameOf).join(', ')}. "The first one", "the other one" and "the two" are said of these, unless their words are about a question or its options: say which by its name, and do not ask.\n`
       // Its own pick is in nothing the model reads until they ask for it.
       const viewed = asked && (asksView(turn.heard) || leavesIt(turn.heard)) ? [asked] : asksView(turn.heard) ? waiting.slice(0, 3).map(heedful) : []
       if (viewed.length) text += `They ask what you would do. ${viewed.map((d) => `On ${d.id} your own view is "${d.options[d.pick]}"${d.why ? `: ${d.why}` : '. It goes by what they chose before, with ones like it, and you know no other reason: name none.'}`).join(' ')}\n`
