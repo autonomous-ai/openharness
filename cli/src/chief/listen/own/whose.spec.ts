@@ -980,6 +980,46 @@ function step(text: string, role: 'user' | 'assistant' = 'assistant'): string {
   return `${JSON.stringify({ role, message: { content: [{ type: 'text', text: role === 'user' ? `<timestamp>now</timestamp>\n<user_query>\n${text}\n</user_query>` : text }] } })}\n`
 }
 
+describe('8. a call that was stopped', () => {
+  const STOPPED = 'The user doesn\'t want to take this action right now. STOP what you are doing and wait for the user to tell you how to proceed.'
+  const stopped = (at: number): string => line('user', { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'c1', content: STOPPED, is_error: true }] }, at)
+  const esc = (at: number, agentId = 'agent-a'): unknown => ({ message: { id: `m${++uuid}`, tabId: 'tab-1', text: '', keys: ['Esc'], at, to: [{ machineId: 'computer-1', agentId, name: 'Shed' }] }, statuses: [] })
+  /** As accounts/store.ts has a switch that goes on. */
+  const switching = (more: Record<string, unknown> = {}): void => has('accounts-state.json', { switches: [{ agentId: 'agent-a', engine: 'claude', stop: null, from: 'a1', to: 'a2', by: 'agent', named: true, self: false, mayEnd: 0, step: 'waiting', said: false, creationId: 'c', inputId: 'i', at: NOW - 60_000, now: true, interrupted: true, ...more }] })
+  /** One at work on a command for ten minutes, which is then stopped. */
+  const work = async (): Promise<void> => {
+    const path = file('shed', typed('Paint the shed', NOW - 11 * MINUTE), says('On it.', NOW - 10 * MINUTE), calls('Bash', { command: 'paint' }, NOW - 10 * MINUTE)), { own } = start(agents([talk(path)]))
+    await own.settled()
+    appendFileSync(path, stopped(NOW - 500))
+    await until(() => expect(kept().length + waitingFor(1_000)).toBeGreaterThan(2))
+    come(1_000)
+    come(10_000)
+  }
+
+  it('is another agent\'s doing where its Esc did it', async () => {
+    messages(esc(NOW - 1_000))
+    await work()
+    expect(whose()).toEqual(['person', 'agent', 'other'])
+  })
+  it('is a program\'s where the switch of its account did', async () => {
+    switching()
+    await work()
+    expect(whose()).toEqual(['person', 'agent', 'other, a program'])
+  })
+  it.each([
+    ['nothing else did', () => {}],
+    ['another agent stopped another', () => messages(esc(NOW - 1_000, 'agent-b'))],
+    ['its switch only waits', () => switching({ interrupted: undefined })],
+    ['another\'s was stopped for its switch', () => switching({ agentId: 'agent-b' })],
+    ['what the switches have can\'t be read', () => has('accounts-state.json', '{"swit')],
+  ])('is the person\'s where %s', async (_, set) => {
+    set()
+    await work()
+    expect(whose()).toEqual(['person', 'agent', 'person'])
+    expect(kept().at(-1)!.text).toBe('[stopped it]')
+  })
+})
+
 describe('how much is kept of what is not the person\'s', () => {
   const HEADER = '[m1234567 from Docs · Claude Code · Desk]', LETTER = `${LONG}\n`.repeat(40).trim(), NOTICE = `Context handoff: you are taking over this project from Docs.\n${LETTER}`
 
