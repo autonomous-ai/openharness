@@ -40,7 +40,7 @@ bool chief_face_making(void);
 struct cJSON;
 void pro_cable_on_frame(uint8_t version, uint8_t type, const uint8_t *payload, size_t payload_len, void *ctx);
 void pro_cable_passes(const struct cJSON *root);
-void pro_cable_tick(void *ctx);
+void chief_face_tick(void *ctx);
 
 // The render task alone, without the lock, after a take that gave a picture: which parts of the glass it changes, and one of them in the panel's order.
 int chief_face_changed(bool whole, chief_part_t part[CHIEF_PARTS_MAX]);

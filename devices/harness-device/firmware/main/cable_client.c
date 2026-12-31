@@ -1731,7 +1731,7 @@ static void session_tick(void *ctx)
         s_link_hint = hint;
         ui_set_link_hint(hint);
     }
-    if (s_chief) pro_cable_tick(ctx);
+    if (s_chief) chief_face_tick(ctx);
 }
 
 static void session_task(void *arg)

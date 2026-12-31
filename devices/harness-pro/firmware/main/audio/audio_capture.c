@@ -530,14 +530,16 @@ static bool play_words(void)
 
 // Set from before the speaker opens until after it closes, on every path (#5474).
 static atomic_bool s_beep_active;
+static atomic_bool s_chimes;   // a chime was asked for: the task is woken for other things too
 
 bool audio_beep_active(void) { return atomic_load(&s_beep_active); }
 
 static void play_beep(void)
 {
     atomic_store(&s_beep_active, true);
+    const bool chimes = atomic_exchange(&s_chimes, false);
     if (!audio_speaking()) {
-        if (!s_open) play_tone();
+        if (chimes && !s_open) play_tone();
     } else {
         const bool played = !words_cut() && play_words();
         atomic_store(&s_speech_level, 0);
@@ -556,6 +558,11 @@ static void supply_starts(void)
         atomic_store(&s_took_power, true);
         ESP_LOGW(TAG, "the power went as chief spoke, at %u mV: no louder than %u there", s_power.mv, s_power.most);
     }
+#ifdef AUDIO_LENT
+    // The Pro is silent on a port that did not bear the least volume, until one gives more. Here none ever seems to, and a cable pulled as he speaks looks
+    // the same: so each start tries the least again.
+    if (s_power.mv && s_power.most < SPEECH_LEAST) s_power.most = SPEECH_LEAST;
+#endif
     config_save_speech(speech_power_kept(&s_power));
 }
 
@@ -615,15 +622,18 @@ static void beep_task(void *arg)
 }
 
 #ifdef AUDIO_LENT
-bool audio_take(void)
+bool audio_prepare(void)
 {
-    atomic_store(&s_wanted, true);
     if (!s_beep_task && xTaskCreate(beep_task, "chief_sound", STACK_BEEP, NULL, 5, &s_beep_task) != pdPASS) {
         s_beep_task = NULL;
         return false;
     }
-    xTaskNotifyGive(s_beep_task);
     return true;
+}
+
+void audio_take(void)
+{
+    if (!atomic_exchange(&s_wanted, true) && s_beep_task) xTaskNotifyGive(s_beep_task);
 }
 
 void audio_let_go(void)
@@ -680,6 +690,7 @@ void audio_beep(void)
     const uint32_t now = (uint32_t)(esp_timer_get_time() / 1000);
     uint32_t was = atomic_load(&last);
     if (!s_beep_task || s_open || audio_speaking() || (was && now - was < 1000) || !atomic_compare_exchange_strong(&last, &was, now ? now : 1)) return;
+    atomic_store(&s_chimes, true);
     xTaskNotifyGive(s_beep_task);
 }
 

@@ -148,7 +148,7 @@ int main(void)
     numbered("{\"t\":\"agent\",\"id\":\"a1\",\"name\":\"site\",\"engine\":\"claude\",\"host\":\"vscode\"}");
     numbered("{\"t\":\"agents.end\"}");
     CHECK(model_there() && model_agents() == 1 && !today_log[0]);
-    // Codecs that open take the USB port's clock for a moment (#4851): so not while the lists come in, and a tap until then opens no talk.
+    // Codecs that open take the USB port's clock for a moment (#4851): so not while the lists come in, and a tap until then is over within a second.
     for (int i = 0; i < 10; i++) {
         numbered("{\"t\":\"clock\",\"now\":1700000000,\"offset\":0}");
         passes(100);
@@ -156,9 +156,8 @@ int main(void)
     }
     clear();
     tap(233, 233);
-    numbered("{\"t\":\"clock\",\"now\":1700000000,\"offset\":0}");
-    passes(60);
-    CHECK(!model_talks() && !times("voice.begin") && !chief_host_lent);
+    for (int i = 0; i < 10; i++) { numbered("{\"t\":\"clock\",\"now\":1700000000,\"offset\":0}"); passes(100); }
+    CHECK(!model_talks() && times("voice.begin") == times("voice.abort") && !chief_face_busy() && !chief_host_lent);
     passes(400);
     CHECK(chief_host_lent);
     clear();
@@ -301,7 +300,9 @@ int main(void)
     // The cable is pulled, and another computer greets within the 15 s: with his face still on, it is a new start for both.
     seq = 0;
     numbered(WELCOME(WITH)); ready();
-    for (int i = 0; i < 45; i++) { numbered("{\"t\":\"clock\",\"now\":1700000000,\"offset\":0}"); passes(100); }
+    passes(1000);   // a computer that is still reading what it will tell
+    CHECK(!chief_host_lent);
+    for (int i = 0; i < 35; i++) { numbered("{\"t\":\"clock\",\"now\":1700000000,\"offset\":0}"); passes(100); }
     CHECK(!chief_host_lent);
     for (int i = 0; i < 10; i++) { numbered("{\"t\":\"clock\",\"now\":1700000000,\"offset\":0}"); passes(100); }
     CHECK(chief_host_lent);   // a computer that sends no list, or is never quiet: 5 s, and no longer

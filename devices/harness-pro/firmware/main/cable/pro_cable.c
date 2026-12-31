@@ -108,6 +108,10 @@ static bool        s_seq_on;          // the welcome carried a seq
 static bool        s_forgotten;
 // A list not heard whole is not installed: its missing row may be the open room's agent, and the room would close.
 static bool        s_agents_building; // between agents.begin and agents.end
+#ifdef PRO_CABLE_ROOM
+static bool        s_listed;          // agents.end came since pro_cable_begin …
+static int64_t     s_began_us;        // … which was then
+#endif
 static uint32_t    s_agents_gaps;     // s_seq_gaps at agents.begin
 static bool        s_agents_torn;     // link_resync asks until a whole list lands
 
@@ -583,6 +587,9 @@ static void handle_agents_end(const cJSON *p)
 {
     if (!s_agents_building) { s_agents_torn = s_seq_on; return; }
     s_agents_building = false;
+#ifdef PRO_CABLE_ROOM
+    s_listed = true;
+#endif
     s_agents_torn = s_seq_gaps != s_agents_gaps;
     if (s_agents_torn) { ESP_LOGW(TAG, "agents: torn %d", s_agent_count); return; }
     for (int i = 0; i < s_agent_count; i++) {
@@ -1657,8 +1664,15 @@ bool pro_cable_begin(void *room)
     if (!s_upload_lock) s_upload_lock = xSemaphoreCreateMutex();
     if (s_both) session_down("a new start");   // nothing of the one before
     s_both = room;
-    s_last_rx_us = esp_timer_get_time();
+    s_listed = false;
+    s_began_us = s_last_rx_us = esp_timer_get_time();
     return s_upload_lock != NULL;
+}
+bool pro_cable_settled(void)
+{
+    enum { QUIET_US = 300 * 1000, LATEST_US = 5 * 1000 * 1000 };
+    const int64_t now = esp_timer_get_time();
+    return (s_listed && now - s_last_rx_us >= QUIET_US) || now - s_began_us >= LATEST_US;
 }
 void pro_cable_end(void)
 {
