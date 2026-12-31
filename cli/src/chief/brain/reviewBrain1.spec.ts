@@ -5,7 +5,7 @@ import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery, type Turn } from './deliver.js'
 import { openNotes, type Notes } from './notes.js'
 import { openTools } from './tools.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, lastsByWords } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, notes: Notes, delivery: Delivery, site: ChiefAgent, docs: ChiefAgent
 beforeEach(async () => {
@@ -14,7 +14,7 @@ beforeEach(async () => {
   ;[site, docs] = ['Site', 'Docs'].map((n) => reader.add(n))
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   notes = await openNotes({ book, log: () => {} })
-  delivery = openDelivery({ reader, decisions, devices })
+  delivery = openDelivery({ lasts: lastsByWords, reader, decisions, devices })
 })
 afterEach(() => decisions.stop())
 const turn = (heard: string, more: Partial<Turn> = {}): Turn => ({ heard, before: '', signal: new AbortController().signal, sent: [], done: new Map(), step: 's', ...more })

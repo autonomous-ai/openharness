@@ -8,7 +8,7 @@ import { openNotes } from './notes.js'
 import { hasMoney } from './private.js'
 import { openTalk, type Talk } from './talk.js'
 import type { TalkOptions } from './talk/talking.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, lastsByWords } from './testing/fakes.js'
 
 const DAY = 24 * 60 * 60_000
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
@@ -21,7 +21,7 @@ const start = async (report?: 'yes' | 'part' | { text: string; isPrivate: boolea
   devices = new FakeDevices()
   talk = openTalk({
     book, reader, decisions, devices, notes: await openNotes({ book, log: () => {} }),
-    delivery: openDelivery({ reader, decisions, devices }), log: () => {}, whom: async () => 4, isDone: async () => true,
+    delivery: openDelivery({ lasts: lastsByWords, reader, decisions, devices }), log: () => {}, whom: async () => 4, isDone: async () => true,
     ...(report && { report: async () => ({ text: JSON.stringify(typeof report === 'string'
       ? { done: report, said: 'Finn’s salary rose by $400.', isPrivate: true }
       : { done: 'yes', said: report.text, isPrivate: report.isPrivate }), ms: 1 }) }),

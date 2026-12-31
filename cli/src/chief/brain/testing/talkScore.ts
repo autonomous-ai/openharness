@@ -13,7 +13,9 @@ import { parseArgs } from 'node:util'
 import { searchIn } from '../../listen/search.js'
 import { Book } from '../../shared/book.js'
 import type { ChiefAgent, ChiefClip, ChiefMessage, Devices, Log, ModelAccess, Reader, Step } from '../../types.js'
+import { type Lasts, lastsBy } from '../effect.js'
 import { fitOf } from '../fits.js'
+import { handles } from '../names.js'
 import { isOpenWhich } from '../which.js'
 import { bears } from '../borne.js'
 import { beside } from '../beside.js'
@@ -125,7 +127,7 @@ const HALVES = ['uh', 'what is', 'well I think the', 'Over there. By the plants.
 const asWritten = (words: string): string => HALVES.includes(words) || /[.!?…]$/u.test(words) ? words : `${words[0]!.toUpperCase()}${words.slice(1)}${isQuestion(words) ? '?' : '.'}`
 
 /** One conversation, from a new session, with everything as the product has it but the agents and the Pro. */
-export async function converse(one: TalkCase, model: ModelAccess, { log = () => {}, session: open = openSession, pause = PAUSE_MS, isThrough = through, isSo = unclaimed, watch }: { isThrough?: typeof through; isSo?: typeof unclaimed; log?: Log; session?: (options: SessionOptions) => Session; pause?: number; watch?: (turn: Watched) => void } = {}): Promise<Told> {
+export async function converse(one: TalkCase, model: ModelAccess, { log = () => {}, session: open = openSession, pause = PAUSE_MS, isThrough = through, isSo = unclaimed, isGrave, watch }: { isGrave?: Lasts; isThrough?: typeof through; isSo?: typeof unclaimed; log?: Log; session?: (options: SessionOptions) => Session; pause?: number; watch?: (turn: Watched) => void } = {}): Promise<Told> {
   const folder = mkdtempSync(join(tmpdir(), 'chief-talk-'))
   const now = Date.now()
   const { reader, write, add } = world(now)
@@ -143,6 +145,7 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
   for (const [name, from, text, state] of one.since ?? []) add(idOf(name), from, text, state)
   for (const { agent, ...d } of one.settled ?? []) decisions.close(decisions.add({ ...d, agent: idOf(agent), message: reader.agent(idOf(agent))!.last }).id, 'typed', { call: 0, words: d.options[0] })
   for (const { agent, ...d } of DECISIONS) decisions.add({ ...d, agent: idOf(agent), message: reader.agent(idOf(agent))!.last })
+  if (one.idea) decisions.add({ ...one.idea, agent: idOf(one.idea.agent), message: 0, brought: 'idea' })
   // They have heard of these a while ago: Chief begins a talk only with the one that comes.
   new Book(folder).write('talk', { t: new Date(now - 15 * MINUTE).toISOString(), heard: '', said: '', over: true, began: decisions.all().map(({ id }) => id) })
 
@@ -193,7 +196,7 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
     drop: async () => false, take: async () => true, wrote: () => {},
   }
   const word = { ...model, ...model.minds?.word }
-  const delivery = openDelivery({ reader, decisions, devices, fits: (written, signal) => fitOf(written, word, signal), isOpen: (picked, signal) => isOpenWhich(picked, word, signal) })
+  const delivery = openDelivery({ reader, decisions, devices, lasts: isGrave ?? lastsBy(word, () => [...handles(reader.agents()).values()]), fits: (written, signal) => fitOf(written, word, signal), isOpen: (picked, signal) => isOpenWhich(picked, word, signal) })
   let talk: Talk | undefined
   const tools = await openTools({ reader, decisions, notes, talk: { delivery, turn: () => talk?.turn() }, log })
   const door = await openTalkDoor(model, { isPlain: () => talk?.turn()?.isPlain === true, log })

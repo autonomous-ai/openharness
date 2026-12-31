@@ -13,7 +13,7 @@ import { reason } from './reason.js'
 import type { Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
 import { openTools } from './tools.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, lastsByWords } from './testing/fakes.js'
 
 let at: string, book: Book, reader: FakeReader, devices: FakeDevices, decisions: Decisions, notes: Notes, delivery: Delivery, talk: Talk, site: ChiefAgent, docs: ChiefAgent
 let skew = 0
@@ -24,7 +24,7 @@ beforeEach(async () => {
   ;[site, docs] = ['Site', 'Docs', 'Lamps'].map((n) => reader.add(n)) as [ChiefAgent, ChiefAgent]
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {}, now })
   notes = await openNotes({ book, log: () => {} })
-  delivery = openDelivery({ reader, decisions, devices })
+  delivery = openDelivery({ lasts: lastsByWords, reader, decisions, devices })
   const session: Session = { ask: async () => ({ text: '<say>Tell me more.</say>', tokens: 1 }), close: async () => {} }
   talk = openTalk({ book, reader, decisions, notes, delivery, devices, session, log: () => {}, now })
 })

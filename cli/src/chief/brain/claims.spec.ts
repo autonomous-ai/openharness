@@ -7,7 +7,7 @@ import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import type { Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder, readsSent } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, readsSent, lastsByWords } from './testing/fakes.js'
 
 describe('whether a sentence claims that an order went', () => {
   const model = { baseUrl: 'http://127.0.0.1:1', model: 'm', key: async () => 'k' }
@@ -53,7 +53,7 @@ describe('an order that nothing was sent of', () => {
     devices = new FakeDevices()
     for (const name of ['Harbor map', 'Docs']) reader.add(name)
     decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
-    const delivery = openDelivery({ reader, decisions, devices })
+    const delivery = openDelivery({ lasts: lastsByWords, reader, decisions, devices })
     judged = []
     // It calls no tool, however often it is asked.
     const session = { ask: async () => ({ text: `<say>${says.length > 1 ? says.shift()! : says[0]!}</say>`, tokens: 1 }), close: async () => {} }
@@ -101,7 +101,7 @@ describe('what it says went, and did not', () => {
     devices = new FakeDevices()
     for (const name of ['Kho hàng', 'Kite', 'Site']) reader.add(name)
     decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
-    delivery = openDelivery({ reader, decisions, devices })
+    delivery = openDelivery({ lasts: lastsByWords, reader, decisions, devices })
     asked = []
     const goes = readsSent((one) => one.startsWith("I've asked"))
     reads = async (one) => (await goes({ said: '', sentences: [one] })).length > 0

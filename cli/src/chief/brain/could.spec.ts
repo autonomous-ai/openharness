@@ -11,7 +11,7 @@ import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import type { Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, lastsByWords } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, bakery: ChiefAgent, voices: number, odds: number | undefined
 let mind: (text: string) => string | Promise<string>
@@ -20,7 +20,7 @@ beforeEach(async () => {
   ;[reader, devices, voices] = [new FakeReader(), new FakeDevices(), 0]
   ;[bakery] = ['Bakery', 'Garden'].map((name) => reader.add(name))
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
-  delivery = openDelivery({ reader, decisions, devices })
+  delivery = openDelivery({ lasts: lastsByWords, reader, decisions, devices })
   mind = () => '<say>[concerned] Bakery is stuck: nobody has asked Mia about the prices.</say>'
   const session: Session = { ask: async (text) => ({ text: await mind(text), tokens: 1 }), close: async () => {} }
   // The judge lets all of it through.

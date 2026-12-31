@@ -5,10 +5,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { searchIn, type Found, type SearchOptions } from '../../listen/search.js'
 import type { PageMarks } from '../../shared/book.js'
-import type { About, ChiefAccount, ChiefAgent, ChiefChange, ChiefClip, ChiefMessage, ChiefRow, Devices, Mode, Reader } from '../../types.js'
+import type { About, ChiefAccount, ChiefAgent, ChiefChange, ChiefClip, ChiefMessage, ChiefRow, Decision, Devices, Mode, Reader } from '../../types.js'
 import type { Claimed } from '../claims.js'
 import { openDecisions, type Decisions } from '../decisions.js'
 import type { Delivery } from '../deliver.js'
+import type { Lasts } from '../effect.js'
+import { lastingIn, lastingOf } from '../lasting.js'
 import { plain } from '../heard.js'
 import { sectionsOf } from '../page.js'
 import type { Session } from '../session.js'
@@ -69,6 +71,17 @@ export const readsSent = (also: (sentence: string, said: string) => boolean = ()
 
 /** Talk's model, asked at a pause whether they are through (through.ts): [halves] are half sentences, and all else is whole. */
 export const readsHalf = (halves: ReadonlySet<string>) => async ({ said }: { said: string }): Promise<Chances> => ({ through: halves.has(said) ? 0.04 : 0.96, telling: 0 })
+
+/** The model that says whether something is asked once more before it goes (effect.ts), for the specs: by the words of it alone. How well the real one does is measured with graveScore.ts. */
+export const lastsByWords: Lasts = async ({ d, chosen }) => {
+  // Of an order what goes, and not what they said around it.
+  if (!d) return lastingOf(chosen.replace(/ \("[^]*"\)$/u, ''), NAMES) !== undefined
+  const its = d as Decision, at = d.options.indexOf(chosen), of = (option: number | undefined): boolean => lastingIn(its, option, NAMES) !== undefined
+  if (at >= 0) return of(at)
+  return lastingOf(chosen, NAMES) !== undefined || of(/^\s*(?:no|nope|nah|không|thôi|don['’]t|đừng)(?!\p{L})/iu.test(chosen) ? its.no : its.yes)
+}
+/** What agents are called in the specs: "Let Docs know" is no letter to somebody outside. */
+const NAMES = ['Docs', 'Site', 'Shop', 'Mail', 'Van', 'Shelf', 'Timer', 'Kite', 'Garden', 'Bakery', 'Kitchen']
 
 export class FakeReader implements Reader {
   readonly list = new Map<string, ChiefAgent>()

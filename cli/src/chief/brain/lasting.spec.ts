@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isUndone, lastingIn, lastingOf, type Lasting } from './lasting.js'
+import { lastingIn, lastingOf, type Lasting } from './lasting.js'
 
 const d = (question: string, options = ['Yes', 'No'], kind = 'other', spoken = question) => ({ kind: kind as never, question, options, spoken })
 
@@ -61,12 +61,6 @@ describe('everyday words for it', () => {
   it.each(['find out why it deletes photos', 'fix the bug that customers cannot pay', "users can't delete their photos, fix it", 'add a button to delete a photo', 'let people pay by card', 'let users publish a post', 'write a test that deletes a file', 'build the page where people pay', 'write Python tests', 'call Stripe from the backend', 'post a summary here', 'reply to me here', 'delete the old code', 'delete the build folder', 'share it with the team', 'deploy it locally', 'post it in the pull request', 'announce the change in the changelog'])('and "%s" is ordinary work', (words) => { expect(lastingOf(words, ['Docs', 'Shop'])).toBeUndefined() })
 })
 
-describe('a plain order that can be undone', () => {
-  it.each(['Skip them.', 'skip it', 'Please skip that one', 'skip the first two for now', 'Leave it out.', 'leave those two out', 'wait', 'Hold off until Monday', 'wait with it until tomorrow morning', 'Use the short title.', 'go with the first title', 'take the round logo',
-    'use the dark green colour instead', 'make the title shorter', 'make it a bit bigger', 'make the header dark green', 'Bỏ qua đi.', 'bỏ qua mấy cái đó', 'dùng tên ngắn thôi', 'lấy màu xanh đậm nhé', 'dùng tựa thứ hai đi', 'Dùng tiêu đề ngắn nhé', 'chờ đã', 'đợi đến thứ hai'])('"%s" is one', (words) => { expect([isUndone(words), lastingOf(words)]).toEqual([true, undefined]) })
-  it.each(['Skip them and pay the rest', 'Skip them. Send the others.', 'skip the backup', 'skip the check and go on', 'leave the customers out', 'wait until noon, then send it', 'wait until it is live', 'wait for the money and pass it on', 'Use the short title and let it out', 'use the company card', 'use the new version',
-    'use the short name for the customer mail', 'take the second flat', 'take it down', 'go with the cheaper supplier', 'make it public', 'make it live', 'make the title public', 'make it final', 'make her go', 'Bỏ mấy cái đó', 'bỏ qua rồi gửi luôn', 'dùng thẻ công ty', 'chờ xong thì gửi', '', 'Dùng tiêu đề đó, gửi luôn', 'dùng tiêu đề đó gửi luôn', 'Dùng tên đó, chốt luôn', 'Lấy tên miền đó đi', 'Take the shorter domain name', 'Take the .com name', 'Skip it, send it', 'use the new company name'])('"%s" is not told by its words alone', (words) => { expect(isUndone(words)).toBe(false) })
-})
 it.each(['save the new list over the old one', 'copy the draft over the current guide', 'Record over it', 'save it over the previous version'])('"%s": what was there is gone', (words) => { expect(lastingOf(words)).toBe('delete') })
 it.each(['save a copy over the weekend', 'copy the numbers over the last two weeks', 'record the calls over the next month', 'record the sales over the last quarter', 'save what we did over the last sprint', 'copy the notes over the last couple of weeks', 'copy the title over to the new page'])('"%s" loses nothing', (words) => { expect(lastingOf(words)).toBeUndefined() })
 it.each([

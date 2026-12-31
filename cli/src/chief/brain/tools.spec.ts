@@ -9,7 +9,7 @@ import { openNotes, type Notes } from './notes.js'
 import { CODE_LEFT_OUT, CUT_END, CUT_MIDDLE, OTHERS_LETTERS } from './outward.js'
 import { sectionsOf, stamp } from './page.js'
 import { openTools, type ToolServer } from './tools.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, lastsByWords } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, notes: Notes, tools: ToolServer
 let docs: ChiefAgent
@@ -49,7 +49,7 @@ beforeEach(async () => {
   const log = (line: string): void => { logged.push(line) }
   decisions = await openDecisions({ book: new Book(dir), reader, model: 'm', log })
   notes = await openNotes({ book: new Book(dir), log })
-  tools = await openTools({ reader, decisions, notes, talk: { delivery: openDelivery({ reader, decisions, devices }), turn: () => turn }, log, now: () => Date.now() })
+  tools = await openTools({ reader, decisions, notes, talk: { delivery: openDelivery({ lasts: lastsByWords, reader, decisions, devices }), turn: () => turn }, log, now: () => Date.now() })
 })
 afterEach(async () => {
   vi.useRealTimers()

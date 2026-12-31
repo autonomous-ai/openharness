@@ -275,13 +275,11 @@ export class ChiefRelay {
     else this.words({ so: 0.01, more: 0.01, against: 0.01, before: 0.01, empty: 0.01, [this.fits(text, said, what!.replace('Message to ', ''))]: 0.96 }, res)
   }
   private weigh(body: string, res: ServerResponse): void {
-    const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }, is = this.lasts(/(?:It is told|The agent is told to do this): "([^]*)"\s*$/.exec(messages.at(-1)!.content)?.[1] ?? '')
+    const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }, text = messages.at(-1)!.content, told = /(?:It is told|The agent is told to do this): "([^]*)"\s*$/.exec(text)?.[1] ?? ''
+    // A yes has done what was asked.
+    const is = this.lasts(/^(?:yes|có|ừ|go ahead|do it)(?!\p{L})/iu.test(told) ? `${told} ${/^The agent asked: "([^]*?)"$/m.exec(text)?.[1] ?? ''}` : told)
     if (is === undefined) { res.writeHead(404).end('{}'); return }
-    // Whether what a word names as grave is only a draft: never here.
-    if (/^small: /mu.test(messages[0]!.content)) return this.word(['small', 'grave'], 0.01, res)
-    // Whether something protects less after it, the question beside that one: of nothing in these stories.
-    if (/^loosens: /mu.test(messages[0]!.content)) return this.words({ plain: 0.98, loosens: 0.01, blind: 0.01 }, res)
-    this.word(['never', 'undo'], is ? 0.98 : 0.02, res)
+    this.words({ ask: is ? 0.98 : 0.01, blind: 0.01, go: is ? 0.01 : 0.98 }, res)
   }
   /** The letter that its option has in this order. */
   private recall(body: string, res: ServerResponse): void {

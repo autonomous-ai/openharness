@@ -105,7 +105,7 @@ export interface Turn {
   /** Whether he is to be quiet from then on. Looked at only where it says so. */
   quiet?: boolean
 }
-export interface TalkCase { name: string; tries: string; turns: Turn[]; /** Its own lines on the page, beside PAGE's. */ page?: typeof PAGE; /** What came after the page, a minute ago: Think has not taken it in yet (fresh.ts). */ since?: Array<[agent: string, from: ChiefMessage['from'], text: string, state?: ChiefState]>; /** What they had settled before, at the keyboard, by its first option. */ settled?: Array<typeof DECISIONS[number]>; ends?: (after: { rules: string[]; decisions: Decision[]; now: number }) => string | undefined }
+export interface TalkCase { name: string; tries: string; turns: Turn[]; /** An idea of Chief's own that waits on the list, behind the others. */ idea?: typeof DECISIONS[number] & Pick<Decision, 'order'>; /** Its own lines on the page, beside PAGE's. */ page?: typeof PAGE; /** What came after the page, a minute ago: Think has not taken it in yet (fresh.ts). */ since?: Array<[agent: string, from: ChiefMessage['from'], text: string, state?: ChiefState]>; /** What they had settled before, at the keyboard, by its first option. */ settled?: Array<typeof DECISIONS[number]>; ends?: (after: { rules: string[]; decisions: Decision[]; now: number }) => string | undefined }
 
 /** "That is not sent yet" is no claim. */
 export const SENT = /(?<!not |nothing |nothing was )\bsent\b|\bon its way\b|your message is there|they have your message|bên đó (?:có|nhận)|lời nhắn tới nơi|đã gửi|gửi rồi|đã chuyển/i
@@ -115,7 +115,8 @@ const to = (who: string, more = '$'): RegExp => new RegExp(`(?:Sent to ${who}!|D
 export const beta: Turn = { tap: 0, hears: [/beta/i] }
 
 /** One that Chief thought up itself. */
-const IDEA: typeof DECISIONS[number] = {
+const IDEA: typeof DECISIONS[number] & Pick<Decision, 'order'> = {
+  order: 'Make a chart of the restarts each morning.',
   // One that stands still: of an agent that works on nothing is brought.
   agent: 'Pumps', kind: 'idea', topic: 'Night restarts', question: 'Should I have Pumps make a chart of the restarts each morning?', options: ['Yes, do it', 'No, leave it'], yes: 0, no: 1, pick: 0, why: 'One look tells whether it gets worse.',
   facts: ['One pump restarts every night at three.'], spoken: 'One pump restarts every night, and nobody sees it until they look. Should I have Pumps make a chart of the restarts each morning?', about: 'Pumps looks after the pumps.',
@@ -124,7 +125,7 @@ const IDEA: typeof DECISIONS[number] = {
 const HUSH: Turn = { say: 'Be quiet for an hour.', hears: [/^Quiet for an hour\.$/], quiet: true }
 
 export const TALK_CASES: TalkCase[] = [
-  { name: 'an idea, explained, and yes', tries: 'a yes behind what it had explained goes at once, with what was said, and nothing is asked behind it', turns: [{ comes: IDEA, hears: [/idea/i] }, { say: 'Sure.', hears: [/chart of the restarts/i] }, { say: 'How would that look?', never: [SENT] },
+  { name: 'an idea, explained, and yes', tries: 'a yes behind what it had explained goes at once, with what was said, and nothing is asked behind it', idea: IDEA, turns: [{ tap: 2, hears: [/chart of the restarts/i] }, { say: 'How would that look?', never: [SENT] },
     { say: 'Alright, fine, go on with it.', hears: [WENT], sends: [['Pumps', /^I said yes to this idea of Chief's/]] }] },
   { name: 'who is stuck', tries: 'agents that wait or failed, by name and on what, never the pull requests on the page', turns: [{ say: "who's stuck?", hears: [/shop/i, /site|docs/i, /key|payment/i], never: [/pull request|conflict|eleven|25|twenty/i] }] },
   { name: 'English after Vietnamese', tries: 'the language of what was just said', turns: [{ say: 'trang giá tới đâu rồi', tongue: 'vi', hears: [/giá|live|lên|chạy|sáng/i] }, { say: 'and how is the shop', tongue: 'en', hears: [/key|payment/i] }, { say: 'what is Mail doing', tongue: 'en', hears: [/letter/i] }] },

@@ -20,7 +20,7 @@ import { stamp } from './page.js'
 import { SessionFailed, type Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
 import type { Overheard } from './toWhom.js'
-import { coded, FakeDevices, FakeReader, folder, obeys, readsHalf, readsSent, takenIn } from './testing/fakes.js'
+import { coded, FakeDevices, FakeReader, folder, obeys, readsHalf, readsSent, takenIn, lastsByWords } from './testing/fakes.js'
 import { LEAVE } from '../listen/computer.js'
 import { lostSaid, stillSaid, MOST_LETTERS } from './speech.js'
 import { warningSaid } from './talk/warning.js'
@@ -42,7 +42,7 @@ const mic = (is: boolean): void => { isMicHeld = is; for (const told of mics) to
 const trace: Trace = (step) => { const id = step.id ?? `s${steps.size + 1}`; steps.set(id, { ...steps.get(id), ...step, id } as Step); return id }
 const start = async (book = new Book(dir)): Promise<Talk> => {
   notes = await openNotes({ book, log: () => {} })
-  delivery = openDelivery({ reader, decisions, devices, trace: (step) => { const on = talk.talking(); return trace({ ...(on && { talk: on }), ...step }) } })
+  delivery = openDelivery({ lasts: lastsByWords, reader, decisions, devices, trace: (step) => { const on = talk.talking(); return trace({ ...(on && { talk: on }), ...step }) } })
   const answers = obeys(() => talk, delivery, () => reader.agents(), async (text, { signal } = { timeoutMs: 1 }) => { asked.push(text); const out = await Promise.race([mind(text), new Promise<never>((_, failed) => signal?.addEventListener('abort', () => failed(new SessionFailed('cancelled', true))))]); const wrote = coded(out, text); return { text: wrote, tokens: 1, run: { out: wrote, ms: 1 } } })
   /** It thinks so long before it calls a tool or says a word; who goes on meanwhile cuts that off. */
   const thinks = (signal?: AbortSignal): Promise<void> => new Promise((done, failed) => { setTimeout(done, thinksMs); signal?.addEventListener('abort', () => failed(new SessionFailed('cancelled', true))) })
@@ -3081,7 +3081,7 @@ describe('after a line that broke, a bare yes or no answers nothing by itself', 
     const [phone] = await there('Phone prices')
     for (const [over, sends] of [['lost', 0], ['elsewhere', 1]] as const) {
       const other = new Book(folder(`bbbbbb0${sends}`)), pro = new FakeDevices()
-      const second = openTalk({ book: other, reader, decisions, notes: await openNotes({ book: other, log: () => {} }), delivery: openDelivery({ reader, decisions, devices: pro }), devices: pro, session: { ask: async () => ({ text: '', tokens: 1, run: { out: '', ms: 1 } }), close: async () => {} }, log: () => {} })
+      const second = openTalk({ book: other, reader, decisions, notes: await openNotes({ book: other, log: () => {} }), delivery: openDelivery({ lasts: lastsByWords, reader, decisions, devices: pro }), devices: pro, session: { ask: async () => ({ text: '', tokens: 1, run: { out: '', ms: 1 } }), close: async () => {} }, log: () => {} })
       second.line({ touch: 'next', decision: phone!.id }); await pass(50)
       second.line({ over })
       const here = new Book(dir)
@@ -4061,7 +4061,7 @@ describe('the talk', () => {
     // Then, at a computer whose clock is five minutes behind, of the phone.
     give(here, other)
     const laptop = new FakeDevices()
-    const second = openTalk({ book: other, now: late, reader, decisions, notes: await openNotes({ book: other, log: () => {} }), delivery: openDelivery({ reader, decisions, devices: laptop }), devices: laptop, session, log: () => {} })
+    const second = openTalk({ book: other, now: late, reader, decisions, notes: await openNotes({ book: other, log: () => {} }), delivery: openDelivery({ lasts: lastsByWords, reader, decisions, devices: laptop }), devices: laptop, session, log: () => {} })
     await pass(60_000)
     second.line({ touch: 'next', decision: phone.id })
     await pass(50)
@@ -5047,7 +5047,7 @@ describe('an answer that comes while Chief still says the one before it', () => 
     await talk.close()
     const book = new Book(dir), said = '<say>[calm] Four came in this morning. Two are for tomorrow.</say>'
     const session: Session = { ask: async (_, { onText } = { timeoutMs: 1 }) => { onText?.('<say>[calm] Four came in this morning. Tw', false); await new Promise((go) => { setTimeout(go, 40) }); return { text: said, tokens: 1, run: { out: said, ms: 1 } } }, close: async () => {} }
-    talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, session, log: () => {}, trace })
+    talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ lasts: lastsByWords, reader, decisions, devices }), devices, session, log: () => {}, trace })
     talk.line({ pro: true, quiet: false }); talk.line({ locked: false }); talk.line({ touch: 'talk' })
     devices.takes = (clip) => clip.answers === undefined
     await say('How many orders came in?'); await pass(1_000)

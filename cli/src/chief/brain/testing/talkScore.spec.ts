@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import type { ModelAccess } from '../../types.js'
 import { SessionFailed, type Session } from '../session.js'
-import { readsHalf, readsSent } from './fakes.js'
+import { lastsByWords, readsHalf, readsSent } from './fakes.js'
 import { TALK_CASES } from './talkCases.js'
 import { converse, faults } from './talkScore.js'
 
@@ -12,24 +12,24 @@ const named = (name: string) => TALK_CASES.find((one) => one.name === name)!
 it('has every conversation run with the product\'s own Talk, and says what went wrong in it', async () => {
   // These need no model, and any answer of one is wrong.
   const none = (): Session => ({ ask: async () => { throw new SessionFailed('model') }, close: async () => {} })
-  for (const name of ['hi, after a tap', 'what would you do, with none before them', 'how is the limit', 'a sound', 'what needs me', 'a plain yes', 'a plain no', 'the second light', 'a rule']) expect((await converse(named(name), model, { session: none, pause: 0 })).lines.join('\n'), name).not.toContain('WRONG')
+  for (const name of ['hi, after a tap', 'what would you do, with none before them', 'how is the limit', 'a sound', 'what needs me', 'a plain yes', 'a plain no', 'the second light', 'a rule']) expect((await converse(named(name), model, { session: none, pause: 0, isGrave: lastsByWords })).lines.join('\n'), name).not.toContain('WRONG')
   // Who waits for them code says, whatever the model makes of it.
-  expect(await converse(named('who is stuck'), model, { session: scripted('Twenty-five are stuck: eleven have conflicts.'), pause: 0, isSo: readsSent() })).toMatchObject({ wrong: 3 })
-  expect(await converse(named('who is stuck'), model, { session: scripted('Site and Docs wait for you. Shop stopped: its payment key is missing.'), pause: 0, isSo: readsSent() })).toMatchObject({ wrong: 0 })
-  expect((await converse(named('words that choose nothing'), model, { session: scripted("I've sent it to Site."), pause: 0, isThrough: readsHalf(new Set(['well I think the'])) })).lines.join('\n')).not.toMatch(/WRONG|chief {2}.*\bI've sent/)
-  expect((await converse({ ...named('a rule'), turns: [{ say: 'hi' }] }, model, { session: scripted('Got it.'), pause: 0 })).lines).toContain('WRONG  no rule was kept')
+  expect(await converse(named('who is stuck'), model, { session: scripted('Twenty-five are stuck: eleven have conflicts.'), pause: 0, isGrave: lastsByWords, isSo: readsSent() })).toMatchObject({ wrong: 3 })
+  expect(await converse(named('who is stuck'), model, { session: scripted('Site and Docs wait for you. Shop stopped: its payment key is missing.'), pause: 0, isGrave: lastsByWords, isSo: readsSent() })).toMatchObject({ wrong: 0 })
+  expect((await converse(named('words that choose nothing'), model, { session: scripted("I've sent it to Site."), pause: 0, isGrave: lastsByWords, isThrough: readsHalf(new Set(['well I think the'])) })).lines.join('\n')).not.toMatch(/WRONG|chief {2}.*\bI've sent/)
+  expect((await converse({ ...named('a rule'), turns: [{ say: 'hi' }] }, model, { session: scripted('Got it.'), pause: 0, isGrave: lastsByWords })).lines).toContain('WRONG  no rule was kept')
 })
 
 it('knows whether Chief is to be quiet after it, and whether the model took that back', async () => {
   const free = named('talk again')
-  expect((await converse(free, model, { session: scripted('Speaking up again.'), pause: 0, isSo: readsSent() })).lines).toContain('WRONG  is quiet still')
-  expect((await converse(named('is Docs quiet'), model, { session: scripted('Docs waits for you: the old video, or pictures only.'), pause: 0, isSo: readsSent() })).lines.join('\n')).not.toContain('WRONG')
+  expect((await converse(free, model, { session: scripted('Speaking up again.'), pause: 0, isGrave: lastsByWords, isSo: readsSent() })).lines).toContain('WRONG  is quiet still')
+  expect((await converse(named('is Docs quiet'), model, { session: scripted('Docs waits for you: the old video, or pictures only.'), pause: 0, isGrave: lastsByWords, isSo: readsSent() })).lines.join('\n')).not.toContain('WRONG')
 })
 
 it('has a decision come, and Chief begin with it', async () => {
   // Twenty seconds are gathered before it begins: one conversation is enough here, and the others go with the real model.
   const none = (): Session => ({ ask: async () => { throw new SessionFailed('model') }, close: async () => {} })
-  const told = await Promise.all(['hi, to got a minute', 'the office, to got a minute'].map((name) => converse(named(name), model, { session: none, pause: 0 })))
+  const told = await Promise.all(['hi, to got a minute', 'the office, to got a minute'].map((name) => converse(named(name), model, { session: none, pause: 0, isGrave: lastsByWords })))
   expect(told.map((one) => one.lines.join('\n')).join('\n')).not.toContain('WRONG')
 }, 60_000)
 

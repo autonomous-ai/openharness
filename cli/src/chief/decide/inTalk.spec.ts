@@ -4,7 +4,7 @@ import { openDecisions, type Decisions } from '../brain/decisions.js'
 import { openDelivery, type Delivery } from '../brain/deliver.js'
 import { openNotes } from '../brain/notes.js'
 import { openTalk, type Talk } from '../brain/talk.js'
-import { FakeDevices, FakeReader, folder } from '../brain/testing/fakes.js'
+import { FakeDevices, FakeReader, folder, lastsByWords } from '../brain/testing/fakes.js'
 import { SessionFailed, type AskOptions, type Session } from '../brain/session.js'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent, ChiefClip, Decision, Mode } from '../types.js'
@@ -35,7 +35,7 @@ const open = (agent: ChiefAgent, d: Partial<Decision> & Pick<Decision, 'question
 const start = (mode: Mode): Talk => {
   modes = openMode(new Book(dir))
   modes.set(mode)
-  delivery = openDelivery({ reader, decisions, devices })
+  delivery = openDelivery({ lasts: lastsByWords, reader, decisions, devices })
   return talk = openTalk({ book: new Book(dir), reader, decisions, notes, delivery, devices, session, modes, log: (line) => { if (process.env.LOUD) console.log(line) } })
 }
 let notes: Awaited<ReturnType<typeof openNotes>>

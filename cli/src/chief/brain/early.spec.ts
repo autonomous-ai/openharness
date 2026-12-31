@@ -8,7 +8,7 @@ import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import { SessionFailed, type Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, lastsByWords } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, dir: string, site: ChiefAgent
 let steps: Map<string, Step>, asked: string[], stopped: number
@@ -35,7 +35,7 @@ beforeEach(async () => {
   isJudged = false
   whose = undefined
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
-  delivery = openDelivery({ reader, decisions, devices, trace })
+  delivery = openDelivery({ lasts: lastsByWords, reader, decisions, devices, trace })
   const session: Session = {
     ask: (text, { signal, onText, onCalls } = { timeoutMs: 1 }) => new Promise((done, failed) => {
       asked.push(text)

@@ -12,7 +12,7 @@ import { openNotes } from './notes.js'
 import type { Heard, Reading, Way } from './reads.js'
 import { leavesOut, wholeSaid } from './second.js'
 import { openTalk, type Talk } from './talk.js'
-import { coded, FakeDevices, FakeReader, folder, obeys, readsSent } from './testing/fakes.js'
+import { coded, FakeDevices, FakeReader, folder, obeys, readsSent, lastsByWords } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, voices: number, asked: string[], read: Heard[]
 /** What the one-word reader makes of these words, by the way it takes: an option by its place, or one of the others. */
@@ -33,7 +33,7 @@ beforeEach(async () => {
   sounds = () => false
   for (const name of ['Docs', 'Shop', 'Mail', 'Timer', 'Numbers', 'App']) reader.add(name)
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
-  delivery = openDelivery({ reader, decisions, devices })
+  delivery = openDelivery({ lasts: lastsByWords, reader, decisions, devices })
   talk = openTalk({
     book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: obeys(() => talk, delivery, () => reader.agents(), async (text) => { asked.push(text); return { text: coded(await mind(), text), tokens: 1 } }), close: async () => {} }, log: () => {},
     reads: async (one) => { read.push(one); const is = takes[one.heard]; return is === undefined ? undefined : reading(is, one.d.options.length) },
@@ -68,12 +68,11 @@ describe('a question of Chief\'s own, answered in words code does not know', () 
     await say('Yes.')
     expect(sent()).toEqual([])
   })
-  it('something of their own: they are asked for all of it, and no yes sends the old one', async () => {
+  it('something of their own goes with it, as they said it', async () => {
     await say('tell Docs to send the letter to all guests')
     takes['the Saturday people had theirs'] = 'own'
-    expect(await say('the Saturday people had theirs')).toMatch(/^I only got part of that\./)
-    await say('Yes.')
-    expect(sent()).toEqual([])
+    expect(await say('the Saturday people had theirs')).toMatch(/^(?:Sent|Done|It is with)/)
+    expect(devices.sends.map(({ text }) => text)).toEqual([expect.stringMatching(/^Send the letter to all guests[^]*the Saturday people had theirs/)])
   })
   it.each(['else', 'over', undefined] as const)('what the reader takes for none of these is the model\'s, as before: %s', async (is) => {
     await say('tell Docs to send the letter to all guests')

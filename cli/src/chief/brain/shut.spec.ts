@@ -8,7 +8,7 @@ import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import type { Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder, readsHalf } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, readsHalf, lastsByWords } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, site: ChiefAgent
 let mind: () => Promise<string>, odds: number, voices: number, clock: number
@@ -23,7 +23,7 @@ beforeEach(async () => {
   odds = 6
   mind = async () => '<say>[calm] I see.</say>'
   const session: Session = { ask: async () => ({ text: await mind(), tokens: 1 }), close: async () => {} }
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, session, log: () => {}, whom: async () => odds, through: readsHalf(halves), now: () => clock })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ lasts: lastsByWords, reader, decisions, devices }), devices, session, log: () => {}, whom: async () => odds, through: readsHalf(halves), now: () => clock })
   talk.line({ touch: 'talk' })
 })
 afterEach(async () => { await talk.close(); decisions.stop() })

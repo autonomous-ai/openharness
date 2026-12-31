@@ -7,7 +7,7 @@ import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, lastsByWords } from './testing/fakes.js'
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE, pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk
@@ -23,7 +23,7 @@ beforeEach(async () => {
   ;[site, docs, mail] = ['Site', 'Docs', 'Mail'].map((name) => reader.add(name)) as [ChiefAgent, ChiefAgent, ChiefAgent]
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   talk = openTalk({
-    book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, log: () => {},
+    book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ lasts: lastsByWords, reader, decisions, devices }), devices, log: () => {},
     session: { ask: async (text) => { talked.push(text); return { text: '<say>Tell me more.</say>', tokens: 1 } }, close: async () => {} },
     standing: ({ text }) => {
       read.push(text)

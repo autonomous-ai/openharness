@@ -15,7 +15,7 @@ import { openSession, SessionFailed, type AskOptions, type Session } from './ses
 import type { Behind } from './speech.js'
 import { MOMENTS } from '../standby.js'
 import { openTalk, TALK_HOLDS, type Talk } from './talk.js'
-import { coded, FakeDevices, FakeReader, folder, obeys, readsSent, takenIn, written } from './testing/fakes.js'
+import { coded, FakeDevices, FakeReader, folder, obeys, readsSent, takenIn, written, lastsByWords } from './testing/fakes.js'
 
 /** The last line of a request, whatever the code: behind [before], and nothing after it. */
 const endsWithCode = (before: RegExp): RegExp => new RegExp(`${before.source}\\n${codeLine('~').replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace('~', '\\w+')}$`)
@@ -96,7 +96,7 @@ beforeEach(async () => {
   decisions = await openDecisions({ book: new Book(dir), reader, model: 'm', now: () => Date.now(), log: () => {} })
   notes = await openNotes({ book: new Book(dir), log: () => {} })
   steps = new Map()
-  delivery = openDelivery({ reader, decisions, devices, trace })
+  delivery = openDelivery({ lasts: lastsByWords, reader, decisions, devices, trace })
   asked = []
   sounds = () => false
   mind = () => { throw new Error('no model was needed') }

@@ -19,7 +19,7 @@ import { openDelivery } from '../deliver.js'
 import { openNotes } from '../notes.js'
 import type { Session } from '../session.js'
 import { openTalk } from '../talk.js'
-import { FakeDevices, FakeReader, folder } from './fakes.js'
+import { FakeDevices, FakeReader, folder, lastsByWords } from './fakes.js'
 import { suiteWorkers } from '../../../testing/suiteWorkers.js'
 import { netWords, type Said, type Tongue } from './netWords.js'
 
@@ -41,7 +41,7 @@ async function play({ kind, text, tongue }: Said, situation: Situation, model: R
   mock.timers.reset()
   mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: new Date(2026, 11, 30, 10, 0) })
   const at = folder(), book = new Book(at), reader = new FakeReader(), devices = new FakeDevices(), [timer, docs, , mail] = ['Timer', 'Docs', 'Shop', 'Mail'].map((name) => reader.add(name))
-  const decisions = await openDecisions({ book, reader, model: 'm', log: () => {} }), delivery = openDelivery({ reader, decisions, devices })
+  const decisions = await openDecisions({ book, reader, model: 'm', log: () => {} }), delivery = openDelivery({ lasts: lastsByWords, reader, decisions, devices })
   let voices = 0, put: Decision | undefined, isBehind = false
   const session: Session = {
     ask: async () => {

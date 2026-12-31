@@ -10,7 +10,7 @@ import { openNotes } from './notes.js'
 import type { Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
 import { openWaits } from './waits.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, lastsByWords } from './testing/fakes.js'
 
 /** What the model does with its tools before it answers. */
 let meddles: (() => Promise<unknown>) | undefined, delivery: ReturnType<typeof openDelivery>
@@ -21,7 +21,7 @@ const trace: Trace = (step) => { const id = step.id ?? `s${steps.size + 1}`; ste
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 const start = async (): Promise<void> => {
   const book = new Book(dir), session: Session = { ask: async (text) => { asked.push(text); await meddles?.(); const out = mind(text); return { text: out, tokens: 1, run: { out, ms: 1 } } }, close: async () => {} }
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: (delivery = openDelivery({ reader, decisions, devices, trace })), devices, session, log: () => {}, trace, ideas: { next: () => next(), when: () => when, wish: (at) => wishes.push(at) } })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: (delivery = openDelivery({ lasts: lastsByWords, reader, decisions, devices, trace })), devices, session, log: () => {}, trace, ideas: { next: () => next(), when: () => when, wish: (at) => wishes.push(at) } })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false })
   talk.line({ locked: false })

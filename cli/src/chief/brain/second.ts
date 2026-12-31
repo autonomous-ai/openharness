@@ -88,20 +88,6 @@ export function isOnlyNo(heard: string): boolean {
   const all = heard.trim().replace(/[.!?…]+$/, ''), then = afterYes(all)
   return then !== all && isNo(all.slice(0, all.length - then.length)) && ONLY_NO.test(plain(then))
 }
-const NOES = /^(?:(?:no|nope|nah|never|không|thôi|please|just|oh|hey|ấy|ơi)(?: |$))*/u, NOT_IT = /^(?:(?:please|just) )?(?:don t|do not|dont|never|not|đừng(?: có)?)(?= |$) ?/u
-const THAT = /^(?:it|them|that|this|those|these|do|touch|ever|even|dare|please|you|now|all|at|any|of|yet|the|a|chief|nó|cái đó|nữa|nha|nhé|đi|em|mà|đó|hết|gì|làm|vậy)$/u
-/** They say no to what they were asked, in more words than one: "No, don't.", "Don't delete them.", "Đừng xoá nữa." It is a no, and nothing else is read into it:
- *  behind the order, as "delete the old pages, don't?", the next yes would have turned it round (2026-12-30). [other]: the way that is not what was asked. */
-export function isNoToIt(heard: string, before: string, other = ''): boolean {
-  const all = heard.trim().replace(/[.!…]+$/, '')
-  if (/\?/.test(all) || saysWhen(all)) return false
-  if (isOnlyNo(all) && !/(?:^| )(?:stop|nothing|forget)(?: |$)/u.test(plain(all))) return true
-  const rest = plain(all).replace(NOES, ''), said = rest.replace(NOT_IT, ''), known = new Set(plain(before).split(' '))
-  // "Don't keep them", to "Delete them, or keep them?", is the other way.
-  if (said === rest || NOT_IT.test(plain(before).replace(/^.*(?:[.?] )/u, ''))) return false
-  const words = said.split(' ').filter((word) => word !== '' && !THAT.test(word)), elses = new Set(plain(other).split(' '))
-  return words.every((word) => known.has(word)) && !words.some((word) => elses.has(word))
-}
 /** What they say to an idea beside giving it on: "on Monday" of "do it on Monday", "but only the big ones" of "give it to Docs, but only the big ones". */
 export function limitToIdea(heard: string, names: string[]): string | undefined {
   const limit = limitOf(heard)

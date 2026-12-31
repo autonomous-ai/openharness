@@ -12,7 +12,7 @@ import { asksWhichOne, chosenOf, isAnswer } from './heard.js'
 import { openNotes } from './notes.js'
 import type { Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder, obeys } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, obeys, lastsByWords } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, van: ChiefAgent, voices: number
 /** What the model does with their words, and says. */
@@ -37,7 +37,7 @@ beforeEach(async () => {
   ;[van] = ['Van', 'Shelf'].map((name) => reader.add(name))
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   fits = async () => 'so'
-  delivery = openDelivery({ reader, decisions, devices, fits: () => fits() })
+  delivery = openDelivery({ lasts: lastsByWords, reader, decisions, devices, fits: () => fits() })
   talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, claims: async ({ sentences }) => [...sentences] })
 })
 afterEach(async () => { await talk.close(); decisions.stop() })

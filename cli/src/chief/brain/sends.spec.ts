@@ -14,7 +14,7 @@ import { openNotes, type Notes } from './notes.js'
 import { orderBeside } from './room.js'
 import type { AskOptions, Calls, Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder, obeys, readsSent } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, obeys, readsSent, lastsByWords } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, notes: Notes, delivery: Delivery, talk: Talk
 let site: ChiefAgent, docs: ChiefAgent
@@ -37,7 +37,7 @@ beforeEach(async () => {
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   notes = await openNotes({ book, log: () => {} })
   // The reader of what goes takes an order for one, and a name alone for none (fits.ts).
-  delivery = openDelivery({ reader, decisions, devices, fits: async ({ said }) => (/^(?:yes|no|okay|ừ|do that|(?:tell |ask |bảo |con |the )?(?:docs|site|pumps|first)(?: one| agent)?)$/i.test(said) ? 'empty' : 'so') })
+  delivery = openDelivery({ lasts: lastsByWords, reader, decisions, devices, fits: async ({ said }) => (/^(?:yes|no|okay|ừ|do that|(?:tell |ask |bảo |con |the )?(?:docs|site|pumps|first)(?: one| agent)?)$/i.test(said) ? 'empty' : 'so') })
   tries = async () => {}
   asked = 0
   claims = 'Tell me more.'

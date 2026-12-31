@@ -7,7 +7,7 @@ import { openNotes } from './notes.js'
 import type { Fit } from './fits.js'
 import { isOrdered, type MaybeOrder } from './orders.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, lastsByWords } from './testing/fakes.js'
 
 describe('whether an order is in it', () => {
   const model = { baseUrl: 'http://127.0.0.1:1', model: 'm', key: async () => 'k' }
@@ -46,7 +46,7 @@ describe('in the talk', () => {
     devices = new FakeDevices()
     for (const name of ['Lamp', 'Otter', 'Ribbon']) reader.add(name)
     decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
-    const delivery = openDelivery({ reader, decisions, devices, fits: () => fits() })
+    const delivery = openDelivery({ lasts: lastsByWords, reader, decisions, devices, fits: () => fits() })
     ;[judged, verdict, fits, tells, asks] = [[], async () => true, async () => 'so', undefined, 0]
     const session = {
       ask: async (_: string, { onText }: { onText?: (soFar: string, besideTool: boolean) => void } = {}) => {

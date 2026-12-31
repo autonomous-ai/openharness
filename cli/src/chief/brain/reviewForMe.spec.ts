@@ -7,7 +7,7 @@ import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import { SessionFailed, type Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, lastsByWords } from './testing/fakes.js'
 
 const WENT = /^(?:Sent to [^!]+!|Done, it is with [^.]+\.|It is with [^.]+ now\.)/
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, dir: string
@@ -18,7 +18,7 @@ const trace: Trace = (step) => { const id = step.id ?? `s${steps.size + 1}`; ste
 const start = async (book = new Book(dir)): Promise<Talk> => {
   const notes = await openNotes({ book, log: () => {} })
   const session: Session = { ask: async (text, { signal } = { timeoutMs: 1 }) => { asked.push(text); const out = await Promise.race([mind(text), new Promise<never>((_, failed) => signal?.addEventListener('abort', () => failed(new SessionFailed('cancelled', true))))]); return { text: out, tokens: 1, run: { out, ms: 1 } } }, close: async () => {} }
-  talk = openTalk({ book, reader, decisions, notes, delivery: openDelivery({ reader, decisions, devices, trace: (step) => { const on = talk.talking(); return trace({ ...(on && { talk: on }), ...step }) } }), devices, session, log: () => {}, trace, isUrgent: (d) => d.due !== undefined })
+  talk = openTalk({ book, reader, decisions, notes, delivery: openDelivery({ lasts: lastsByWords, reader, decisions, devices, trace: (step) => { const on = talk.talking(); return trace({ ...(on && { talk: on }), ...step }) } }), devices, session, log: () => {}, trace, isUrgent: (d) => d.due !== undefined })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false })
   talk.line({ locked: false })
@@ -72,7 +72,7 @@ const GREEN = { question: 'Dark green or light green for the box?', options: ['D
 const BOXES = { question: 'Ten or twenty boxes?', options: ['Ten boxes', 'Twenty boxes'], spoken: 'The shelf is empty. Ten boxes, or twenty?', pick: 0 } as Partial<Decision>
 const DATE = { question: 'Tell them the date?', options: ['Yes, tell them', 'No, wait with it'], spoken: 'The guests ask when it opens. Tell them the date?', yes: 0, no: 1, pick: 0 } as Partial<Decision>
 /** The model takes it for that option, as it should. */
-const takes = (option: string | undefined): void => { mind = (async () => { const turn = talk.turn(), d = decisions.open()[0]; if (turn && d) await openDelivery({ reader, decisions, devices, trace }).decide(turn, { decision: d.id, ...(option && { option }), words: turn.heard, clear: true } as never); return '<say>[calm] I see.</say>' }) as unknown as typeof mind }
+const takes = (option: string | undefined): void => { mind = (async () => { const turn = talk.turn(), d = decisions.open()[0]; if (turn && d) await openDelivery({ lasts: lastsByWords, reader, decisions, devices, trace }).decide(turn, { decision: d.id, ...(option && { option }), words: turn.heard, clear: true } as never); return '<say>[calm] I see.</say>' }) as unknown as typeof mind }
 it.each([['give me the dark green one', GREEN, 'Dark green'], ['give me dark green', GREEN, 'Dark green'], ["I'd say give me light green", GREEN, 'Light green'], ['get me twenty boxes', BOXES, 'Twenty boxes'], ['send me ten', BOXES, 'Ten boxes'], ['let me have the light green', GREEN, 'Light green'], ['give me twenty', BOXES, 'Twenty boxes'], ['bring me ten boxes', BOXES, 'Ten boxes']] as Array<[string, Partial<Decision>, string]>)('F1 "%s" is that choice, by code or with a model that says so', async (words, one, option) => {
   await asks2(one); takes(option)
   await say(words)

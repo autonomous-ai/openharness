@@ -8,7 +8,7 @@ import { openNotes } from './notes.js'
 import { isSame, mostly, readsAs, type Heard, type Reading, type Way } from './reads.js'
 import type { Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, lastsByWords } from './testing/fakes.js'
 
 /** A reading that is sure of [is]. */
 const reading = (is: number | Way, chance = 0.9): Reading => {
@@ -72,7 +72,7 @@ describe('in a talk', () => {
     reads = async () => undefined
     ;[bakery] = ['Bakery', 'Garden'].map((name) => reader.add(name))
     decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
-    delivery = openDelivery({ reader, decisions, devices })
+    delivery = openDelivery({ lasts: lastsByWords, reader, decisions, devices })
     const session: Session = { ask: async () => ({ text: await mind(), tokens: 1 }), close: async () => {} }
     talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, reads: (one) => { readOf.push(one.heard); return reads() } })
     menu = decisions.add({

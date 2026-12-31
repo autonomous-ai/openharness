@@ -4,7 +4,7 @@ import { Book } from '../shared/book.js'
 import { openDecisions } from './decisions.js'
 import { type Delivery, openDelivery, type Turn } from './deliver.js'
 import { type LeftOver, NEEDED, needsBy } from './needed.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, lastsByWords } from './testing/fakes.js'
 
 let devices: FakeDevices, delivery: Delivery, asked: LeftOver[], says: () => Promise<number>
 beforeEach(async () => {
@@ -12,7 +12,7 @@ beforeEach(async () => {
   devices = new FakeDevices(); asked = []; says = async () => -5
   for (const name of ['Site', 'Docs']) reader.add(name)
   const decisions = await openDecisions({ book: new Book(folder()), reader, model: 'm', log: () => {} })
-  delivery = openDelivery({ reader, decisions, devices, needs: async (one) => { asked.push(one); return await says() } })
+  delivery = openDelivery({ lasts: lastsByWords, reader, decisions, devices, needs: async (one) => { asked.push(one); return await says() } })
 })
 const tells = async (heard: string, words: string, message = 'Sort the list.', more: Partial<Turn> = {}, agents = ['Docs']): Promise<string[]> => {
   const turn: Turn = { heard, before: '', signal: new AbortController().signal, sent: [], done: new Map(), step: '', ...more }

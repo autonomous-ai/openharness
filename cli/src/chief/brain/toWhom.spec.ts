@@ -7,7 +7,7 @@ import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import type { Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, lastsByWords } from './testing/fakes.js'
 import { calledOf, nearer, openRoom, toWhom, type Overheard } from './toWhom.js'
 
 describe('the question to the model', () => {
@@ -189,7 +189,7 @@ describe('in a talk', () => {
     odds = -5
     mind = '<say>[calm] I see.</say>'
     const session: Session = { ask: async (text) => { asked.push(text); return { text: mind, tokens: 1 } }, close: async () => {} }
-    talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, session, log: () => {}, whom: async (what) => { overheard.push(what); return typeof odds === 'function' ? await odds() : odds } })
+    talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ lasts: lastsByWords, reader, decisions, devices }), devices, session, log: () => {}, whom: async (what) => { overheard.push(what); return typeof odds === 'function' ? await odds() : odds } })
     talk.line({ touch: 'talk' })
   })
   afterEach(async () => { await talk.close(); decisions.stop() })

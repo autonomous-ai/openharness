@@ -8,7 +8,7 @@ import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import { SessionFailed, type Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder, readsSent } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, readsSent, lastsByWords } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, site: ChiefAgent, voices: number, odds: number | undefined, mind: (text: string) => Promise<string>, asked: string[]
 beforeEach(async () => {
@@ -22,7 +22,7 @@ beforeEach(async () => {
   voices = 0
   odds = 4
   const session: Session = { ask: async (text) => { asked.push(text); return { text: await mind(text), tokens: 1 } }, close: async () => {} }
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, session, log: () => {}, whom: async () => odds, claims: readsSent((one) => one.startsWith('Site opens')) })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ lasts: lastsByWords, reader, decisions, devices }), devices, session, log: () => {}, whom: async () => odds, claims: readsSent((one) => one.startsWith('Site opens')) })
   mind = async () => '<say>[calm] It is fine.</say>'
   talk.line({ touch: 'talk' })
   await say('how is Site')

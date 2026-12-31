@@ -12,7 +12,7 @@ import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes, type Notes } from './notes.js'
 import type { Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder, readsSent } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, readsSent, lastsByWords } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, notes: Notes, delivery: Delivery, talk: Talk
 let site: ChiefAgent, docs: ChiefAgent
@@ -34,7 +34,7 @@ beforeEach(async () => {
   ;[site, docs] = NAMES.map((name) => reader.add(name))
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   notes = await openNotes({ book, log: () => {} })
-  delivery = openDelivery({ reader, decisions, devices })
+  delivery = openDelivery({ lasts: lastsByWords, reader, decisions, devices })
   tries = async () => {}
   asked = 0
   claims = 'Tell me more.'

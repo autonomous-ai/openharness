@@ -122,24 +122,3 @@ export const lastingOfIdea = (d: Pick<Decision, 'question' | 'spoken'>, agents: 
   [d.question, ...sentences(d.spoken).filter((one) => one.trim().endsWith('?'))].map((one) => lastingOf(one, agents)).find(Boolean)
 /** An option that leaves it as it is, or for another day. */
 export const isResting = (option: string): boolean => RESTS.test(plain(option.replace(/^(?:yes|no|có|không)(?=\W)[\s,.:–-]*/iu, '')))
-/** It waits, or stays as it is, and says no more than that. "Skip the check", "stop it", "keep going without the backup" and "không chờ duyệt nữa" rest too (above), and something may
- *  protect less after them. */
-const WAITS = /^(?:(?:wait|hold on|hold off|later|not yet|not now|(?:leave|keep) (?:it|them|that|this)(?: (?:as|the way) (?:it|they) (?:is|are))?|(?:cứ )?(?:để|giữ) (?:nguyên|sau|đó)(?: như (?:cũ|vậy|thế))?|khoan|chờ|đợi|chưa|hoãn)(?: (?:for now|please|then|yet|đã|nhé|nha|đi|ạ))*)$/u
-const NOES = /^(?:(?:no|không|thôi|đừng|don t|not)(?= |$) ?)+(?:(?:do|xoá|xóa|đăng|gửi) ?)?(?:(?:it|them|that|those|these|this|now|yet|nó|nữa|nhé|nha|đi) ?)*$/u
-const ASKS_FOR = /^(?:(?:so|and|then|vậy) )*(?:(?:shall|should|can|may|must) (?:i|we)|(?:do you )?want me to|(?:có|em|mình|tôi|để em|để tôi)(?: (?:có|nên|sẽ))?) (?=\S)/u
-/** "Shall I delete them?" asks for that itself, and "Shall I ask you each time I delete one?" does not: its first word tells. */
-const asksForIt = (question: string): boolean => sentences(question).some((one) => one.trim().endsWith('?') && [' it', ' nó'].some((it) => lastingOf(`${plain(one).replace(ASKS_FOR, '').split(' ')[0]}${it}`) !== undefined))
-/** No model has to say whether something protects less after it: it waits, or is a bare no to what cannot be taken back. Any other no is looked at: "Still want a review first?" "No.",
- *  and "Don't wait for the review", to "Publish it after that?". */
-export const isFree = (d: Pick<Decision, 'kind' | 'question' | 'spoken' | 'options' | 'yes' | 'no'>, words: string): boolean =>
-  WAITS.test(plain(words)) || (NOES.test(plain(words)) && lastingIn(d, d.yes) !== undefined && asksForIt(d.question) && (d.no === undefined || lastingIn(d, d.no) === undefined))
-
-const WHICH = '(?:it|them|that|this|these|those|(?:that|this|the (?:first|second|third|last|next)) one|(?:these|those|the (?:first|last|other)) (?:one|ones|two|three|four|few))'
-const LOOK = '(?:titles?|names?|headings?|headlines?|colou?rs?|fonts?|logos?|layouts?|wording|icons?)'
-const SHADE = '(?:(?:dark|light|pale|bright) )?(?:red|green|blue|yellow|orange|purple|pink|brown|black|white|grey|gray)', SIZE = '(?:a (?:bit|little) )?(?:shorter|longer|bigger|smaller|larger|wider|narrower|darker|lighter|brighter|bolder|simpler|clearer)'
-const WHEN_THEN = '(?:(?:until|till|for) (?:(?:tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday|next week|tonight|noon|now|then)(?: (?:morning|noon|afternoon|evening|night))?|(?:a|an|one|two|three|ten) (?:minutes?|hours?|days?|weeks?|bit|while)))'
-const THAT_VI = '(?:nó|cái đó|cái này|mấy cái đó|mấy cái này|hai cái đó|cái đầu|cái thứ hai)', THEN_VI = '(?:(?:đến|tới) (?:mai|sáng mai|chiều mai|tuần sau|thứ (?:hai|ba|tư|năm|sáu|bảy)|chủ nhật))'
-const UNDONE = new RegExp(`^(?:(?:please|just|now|ok|okay) )*(?:skip ${WHICH}|leave ${WHICH} out|(?:wait|hold off|hold on)(?: with ${WHICH})?(?: ${WHEN_THEN})?|(?:use|take|go with|pick|choose) the (?:(?!customers? |clients? |domain |com |company |brand )\\S+ ){1,2}${LOOK}|make (?:it|them|the (?:\\S+ )?(?:${LOOK}|header|footer|button|text|page|intro)) (?:${SIZE}|${SHADE}))(?: (?:for now|please|instead|then))*$|^(?:cứ )?(?:bỏ qua(?: ${THAT_VI})?|(?:dùng|lấy) (?:tên|tựa|tựa đề|tiêu đề|màu|kiểu chữ) (?:(?:ngắn|dài|đậm|nhạt|đơn giản)(?: hơn)?|đó|này|kia|mới|cũ|gốc|đầu|đầu tiên|cuối|thứ (?:nhất|hai|ba)|(?:xanh|đỏ|vàng|cam|tím|hồng|nâu|đen|trắng|xám)(?: (?:đậm|nhạt|lá|dương))?)|(?:chờ|đợi)(?: ${THEN_VI})?)(?: (?:đi|thôi|nhé|nha|đã|luôn))*$`, 'u')
-/** An order whose every word shows that it can be undone: "skip them", "use the short title", "wait until Monday". Nobody has to be asked, so none waits for a slow model.
- *  The whole of it has to be that; anything beside it, and the model is asked as ever. */
-export const isUndone = (words: string): boolean => partsOf(words).length === 1 && lastingOf(words) === undefined && UNDONE.test(plain(words))

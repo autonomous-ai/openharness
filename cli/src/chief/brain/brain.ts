@@ -101,7 +101,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   const accessFor = (mind: Mind) => accessOf(model, mind, heardOf(mind))
   /** What the talk asks for one word: whom words were for, whether they are through, what they answer, whether what Chief says is so, whether a message is what they want an agent to get, what cannot be taken back. On a model of theirs it is that one. */
   const word = model.minds?.word ? { ...model, ...model.minds.word } : accessFor('talk')
-  const delivery = openDelivery({ reader, decisions, devices, trace: inTalk, lasts: lastsBy(word), fits: (written, signal) => fitOf(written, word, signal), isOpen: (picked, signal) => isOpenWhich(picked, word, signal), needs: needsBy(word, log), picks: picksBy(word) })
+  const delivery = openDelivery({ reader, decisions, devices, trace: inTalk, lasts: lastsBy(word, () => [...handles(reader.agents()).values()]), fits: (written, signal) => fitOf(written, word, signal), isOpen: (picked, signal) => isOpenWhich(picked, word, signal), needs: needsBy(word, log), picks: picksBy(word) })
   let think: { think: Think; session: Session; past: Past; trainer?: Trainer; ideas: IdeaMind } | undefined
   /** When they last asked for an idea and there was none, on whichever computer: for the Chief that thinks after this one, too. */
   let wished: number | undefined

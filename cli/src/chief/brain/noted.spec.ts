@@ -7,7 +7,7 @@ import { remindsOf } from './when.js'
 import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder, readsSent } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, readsSent, lastsByWords } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, dir: string
 /** What sounds as if something went: a yes before it is taken off first. */
@@ -28,7 +28,7 @@ beforeEach(async () => {
   const book = new Book(dir), notes = await openNotes({ book, log: () => {} })
   decisions = await openDecisions({ book: new Book(dir), reader, model: 'm', log: () => {} })
   talk = openTalk({
-    book, reader, decisions, notes, devices, log: () => {}, whom: async () => odds, delivery: openDelivery({ reader, decisions, devices }),
+    book, reader, decisions, notes, devices, log: () => {}, whom: async () => odds, delivery: openDelivery({ lasts: lastsByWords, reader, decisions, devices }),
     session: { ask: async () => { const text = await mind(); return { text, tokens: 1, run: { out: text, ms: 1 } } }, close: async () => {} }, claims: readsSent((one) => claimed?.toLowerCase().endsWith(one.toLowerCase()) === true),
   })
   decisions.follow(() => talk.changed())

@@ -10,7 +10,7 @@ import { tongueOf } from './heard.js'
 import { asksReady } from './plain.js'
 import type { Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder, obeys, ordinaryDesk } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, obeys, ordinaryDesk, lastsByWords } from './testing/fakes.js'
 import { whoseWork } from './whose.js'
 
 const UP = 'The new page is up.', UP_VI = 'Trang mới lên rồi.'
@@ -19,7 +19,7 @@ let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, 
 let up = UP
 let site: ChiefAgent, docs: ChiefAgent, shop: ChiefAgent
 const start = async (): Promise<void> => {
-  const book = new Book(dir), delivery = openDelivery({ reader, decisions, devices })
+  const book = new Book(dir), delivery = openDelivery({ lasts: lastsByWords, reader, decisions, devices })
   const session: Session = { ask: obeys(() => talk, delivery, () => reader.agents(), async (text) => { asked.push(text); return { text: `<say>[calm] ${text.includes('Answer in Vietnamese') ? up === UP ? UP_VI : /nào\?$|hay web/.test(up) ? up : 'Nó lên rồi. Muốn xem không?' : up}</say>`, tokens: 1 } }), close: async () => {} }
   talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {} })
   talk.line({ pro: true, quiet: false })

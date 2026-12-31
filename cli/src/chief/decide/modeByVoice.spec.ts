@@ -4,7 +4,7 @@ import { openDecisions, type Decisions } from '../brain/decisions.js'
 import { openDelivery } from '../brain/deliver.js'
 import { openNotes } from '../brain/notes.js'
 import { openTalk, type Talk } from '../brain/talk.js'
-import { FakeDevices, FakeReader, folder } from '../brain/testing/fakes.js'
+import { FakeDevices, FakeReader, folder, lastsByWords } from '../brain/testing/fakes.js'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent, Mode } from '../types.js'
 import { MODE_SAID, openMode, type Modes } from './mode.js'
@@ -18,7 +18,7 @@ beforeEach(async () => {
   reader = new FakeReader(now); devices = new FakeDevices(); site = reader.add('Site')
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {}, now })
   modes = openMode(book)
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, modes, session: { ask: async () => ({ text: '<say>I see.</say>', tokens: 1 }), close: async () => {} }, log: () => {}, whom: async ({ heard }) => { judged.push(heard); return odds }, now })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ lasts: lastsByWords, reader, decisions, devices }), devices, modes, session: { ask: async () => ({ text: '<say>I see.</say>', tokens: 1 }), close: async () => {} }, log: () => {}, whom: async ({ heard }) => { judged.push(heard); return odds }, now })
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false }); talk.line({ touch: 'talk' })
   // How loud they are at this desk.
   for (let n = 0; n < 6; n++) await say('how is Site')

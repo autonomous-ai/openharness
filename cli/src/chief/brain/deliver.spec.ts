@@ -6,7 +6,7 @@ import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery, type Turn } from './deliver.js'
 import type { Fit, Written } from './fits.js'
 import { outcomeSaid } from './speech.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, lastsByWords } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery
 let site: ChiefAgent, docs: ChiefAgent, beta: Decision
@@ -23,7 +23,7 @@ beforeEach(async () => {
   site = reader.add('Site')
   docs = reader.add('Docs')
   decisions = await openDecisions({ book: new Book(folder()), reader, model: 'm', log: () => {} })
-  delivery = openDelivery({ reader, decisions, devices })
+  delivery = openDelivery({ lasts: lastsByWords, reader, decisions, devices })
   beta = open(site, 'Open the beta to the testers tonight?')
 })
 
@@ -151,7 +151,7 @@ describe('an answer says what it is to, and its agent\'s computer holds it to th
       new Book(dir).write('decisions', { ...line, saw: seen })
       decisions.stop()
       decisions = await openDecisions({ book: new Book(dir), reader, model: 'm', log: () => {} })
-      delivery = openDelivery({ reader, decisions, devices })
+      delivery = openDelivery({ lasts: lastsByWords, reader, decisions, devices })
     }
     const video = (): Decision => {
       reader.change(docs, { conversation: 's1' })
@@ -660,7 +660,7 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
       new Book(dir).write('decisions', { ...line, message: n, screen: remove.id, shows: shows_ })
       decisions.stop()
       decisions = await openDecisions({ book: new Book(dir), reader, model: 'm', log: () => {} })
-      delivery = openDelivery({ reader, decisions, devices })
+      delivery = openDelivery({ lasts: lastsByWords, reader, decisions, devices })
       await delivery.choose(turn('yes', { table: line.id }), 0)
       expect(devices.abouts.at(-1)!.screen).toEqual({ words: shows_ })
     })
@@ -780,7 +780,7 @@ describe('every message is read before it goes', () => {
   let read: Written[], how: () => Promise<Fit | undefined>
   beforeEach(() => {
     [read, how] = [[], async () => 'so']
-    delivery = openDelivery({ reader, decisions, devices, fits: async (written) => { read.push(written); return await how() } })
+    delivery = openDelivery({ lasts: lastsByWords, reader, decisions, devices, fits: async (written) => { read.push(written); return await how() } })
   })
   const tell = (heard: string, message: string, rest: Partial<Turn> = {}, agents = ['Docs'], words = heard) => delivery.tell(turn(heard, rest), { agents, message, words })
   const went = (): string[] => devices.sends.map(({ agentId, text }) => `${reader.agent(agentId)!.name}: ${text.split('\n')[0]}`)

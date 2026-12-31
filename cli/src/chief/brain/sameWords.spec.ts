@@ -8,7 +8,7 @@ import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import type { Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, lastsByWords } from './testing/fakes.js'
 
 const YES = ['yes', 'yeah', 'yep', 'yup', 'ya', 'yes please', 'sure', 'sure thing', 'of course', 'ok', 'okay', 'alright', 'all right', 'fine', "that's fine", 'fine by me', 'absolutely', 'definitely', 'certainly', 'totally', 'exactly', 'correct', 'go ahead', 'go for it', 'do it', 'please do', 'sounds good', 'good idea', 'agreed', 'I agree', 'by all means', 'for sure',
   'uh-huh', 'mm-hmm', 'you got it', 'yes, go ahead', 'yeah, of course', "let's do it", 'I do', 'ừ', 'có', 'vâng', 'dạ', 'được', 'đúng rồi', 'đồng ý', 'làm đi', 'ok đi', 'ừ được', 'chốt', 'tất nhiên']
@@ -24,7 +24,7 @@ beforeEach(async () => {
   ;[van] = ['Van', 'Shelf'].map((name) => reader.add(name))
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   const session: Session = { ask: async () => ({ text: '<say></say>', tokens: 1 }), close: async () => {} }
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, session, log: () => {} })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ lasts: lastsByWords, reader, decisions, devices }), devices, session, log: () => {} })
   talk.line({ touch: 'talk' })
 })
 afterEach(async () => { await talk.close(); decisions.stop() })

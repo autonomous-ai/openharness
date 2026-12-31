@@ -3,10 +3,10 @@ import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery, type Turn } from './deliver.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, lastsByWords } from './testing/fakes.js'
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, site: ChiefAgent
 beforeEach(async () => { reader = new FakeReader(); devices = new FakeDevices(); [site] = ['Site', 'Docs', 'Lamps'].map((n) => reader.add(n)) as [ChiefAgent]
-  decisions = await openDecisions({ book: new Book(folder()), reader, model: 'm', log: () => {} }); delivery = openDelivery({ reader, decisions, devices }) })
+  decisions = await openDecisions({ book: new Book(folder()), reader, model: 'm', log: () => {} }); delivery = openDelivery({ lasts: lastsByWords, reader, decisions, devices }) })
 afterEach(() => decisions.stop())
 const turn = (heard: string, more: Partial<Turn> = {}): Turn => ({ heard, before: '', signal: new AbortController().signal, sent: [], done: new Map(), step: 's', ...more })
 const ask = (more: Partial<Decision> = {}) => decisions.add({ kind: 'ship', agent: site.id, message: reader.write(site, 'agent', 'Shall I open the beta?').n, question: 'Open the beta?', options: ['Open the beta tonight', 'Keep it closed'], facts: [], spoken: 'The beta is ready. Open the beta tonight?', pick: 0, yes: 0, no: 1, why: 'w', ...more })

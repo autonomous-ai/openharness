@@ -6,7 +6,7 @@ import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import type { AskOptions, Calls } from './session.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, lastsByWords } from './testing/fakes.js'
 
 let devices: FakeDevices, calls: Calls | undefined, decisions: Decisions, talk: Talk, tells: { agents: string[]; message: string; words: string } | undefined, unseen: string
 beforeEach(async () => {
@@ -16,7 +16,7 @@ beforeEach(async () => {
   reader.add('Lamp')
   reader.write(reader.add('Otter'), 'agent', 'I draw the gates for the fair now.')
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
-  const delivery = openDelivery({ reader, decisions, devices })
+  const delivery = openDelivery({ lasts: lastsByWords, reader, decisions, devices })
   const session = {
     ask: async (_: string, { onCalls }: Partial<AskOptions> = {}) => {
       const its = tells

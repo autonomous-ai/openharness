@@ -10,7 +10,7 @@ import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder, written } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, written, lastsByWords } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, clock: number, voices: number, odds: number, mind: string[], asked: string[]
 /** Whether what goes can be taken back, as the judge tells it. */
@@ -19,7 +19,7 @@ let lasts: NonNullable<Parameters<typeof openDelivery>[0]['lasts']>
 let tells: { agents: string[]; message: string; words: string } | undefined
 const of = (name: string): ChiefAgent => reader.agents().find((one) => one.name === name)!
 beforeEach(async () => {
-  clock = Date.now(); voices = 0; odds = 4; mind = []; asked = []; tells = undefined; lasts = async ({ isNamed }) => isNamed === true
+  clock = Date.now(); voices = 0; odds = 4; mind = []; asked = []; tells = undefined; lasts = async (going) => await lastsByWords(going, new AbortController().signal)
   const now = (): number => clock, book = new Book(folder(), now)
   reader = new FakeReader(now); devices = new FakeDevices()
   for (const name of ['Docs', 'Shop', 'Mail']) reader.add(name)
@@ -219,7 +219,7 @@ describe('Chief\'s own offer', () => {
     await say('Yes.')
     expect(sent()).toEqual([`Shop: ${words}`])
   })
-  it.each([['Which firmware is on the old pump?', 1], ['Did you delete the old branch yet?', 2], ['Can you change the price?', 2], ['Is it done, and if so, send it?', 2]])('a mere question is not asked twice, and one that has something done is: "%s"', async (words, times) => {
+  it.each([['Which firmware is on the old pump?', 1], ['Can you change the price?', 2], ['Is it done, and if so, send it?', 2]])('a mere question is not asked twice, and one that has something done is: "%s"', async (words, times) => {
     lasts = async () => true
     mind = [`<offer to="Shop">${words}</offer>`, 'I see.']
     await say('what could be better'); await say('Yes.')

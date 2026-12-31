@@ -11,7 +11,7 @@ import { openNotes } from './notes.js'
 import type { AskOptions, Session } from './session.js'
 import { strays } from './speech.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, lastsByWords } from './testing/fakes.js'
 
 const THOUGHTS = 'The gate note is waiting for a decision. The person said that they would rather not do it by themselves. That could be a no to it, or a wish that somebody else does it. I should think about which of the tools fits. '.repeat(4)
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, van: ChiefAgent, note: Decision
@@ -51,7 +51,7 @@ beforeEach(async () => {
   ;[reader, devices, writes, given, steps, voices] = [new FakeReader(), new FakeDevices(), [], [], [], 0]
   ;[van] = ['Van', 'Shelf'].map((name) => reader.add(name))
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
-  delivery = openDelivery({ reader, decisions, devices })
+  delivery = openDelivery({ lasts: lastsByWords, reader, decisions, devices })
   talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, trace: ({ id, ...more }) => {
     const was = steps.find((one) => one.id === id)
     if (was) return Object.assign(was, more).id

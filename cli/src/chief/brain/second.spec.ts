@@ -8,7 +8,7 @@ import { openDelivery, type Delivery, type Turn } from './deliver.js'
 import { openNotes } from './notes.js'
 import { isHalfLimit, wholeSaid, type Second } from './second.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder, obeys } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, obeys, lastsByWords } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, site: ChiefAgent, docs: ChiefAgent
 /** The model, which takes everything for a yes when it is [eager]. */
@@ -18,7 +18,7 @@ beforeEach(async () => {
   reader = new FakeReader(); devices = new FakeDevices()
   ;[site, docs] = ['Site', 'Docs', 'Shop'].map((name) => reader.add(name)) as [ChiefAgent, ChiefAgent]
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
-  delivery = openDelivery({ reader, decisions, devices })
+  delivery = openDelivery({ lasts: lastsByWords, reader, decisions, devices })
   eager = undefined
   talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: obeys(() => talk, delivery, () => reader.agents(), async () => { await eager?.(); return { text: '<say>Tell me more.</say>', tokens: 1 } }), close: async () => {} }, log: () => {}, bears: async () => [] })
 })
@@ -431,18 +431,9 @@ describe('a no to what is before them is a no', () => {
     if (/\?$/.test(said)) await say('Yes.')
     expect(sent().filter((one) => /^(?:Yes|Delete)/.test(one))).toEqual([])
   })
-  it('of two ways, "don\'t keep them" is no no to deleting them', async () => {
-    await ask('Delete them, or keep them?', { kind: 'delete', options: ['Delete them', 'Keep them'] })
-    expect(await say("Don't keep them.")).toMatch(/don't keep them\?$/)
-    expect(sent()).toEqual([])
-  })
   it('where the no is what deletes, it is read back', async () => {
     await ask('Keep the old garden pages?', { kind: 'delete', options: ['Yes, keep them', 'No, delete them'] })
     expect([await say("No, don't keep them."), sent()]).toEqual([expect.stringMatching(/\?$/), []])
-  })
-  it('"No, not today." never stands behind the order', async () => {
-    await ask('Delete the old garden pages?', { kind: 'delete' })
-    expect([await say('No, not today.'), sent()]).toEqual([expect.stringMatching(/^To "Delete the old garden pages\?" should I tell Docs: no, not today\?$/), []])
   })
   it.each(["No, don't.", "Don't delete them.", 'No, never.'])('to an order read back, "%s" lets go of it', async (words) => {
     await say('Tell Docs to delete the old photos.'); await say(words); await say('Yes.')
@@ -465,7 +456,7 @@ describe('there is one door, and every sender goes through it', () => {
     handOver: () => { const d = idea(); return (turn) => delivery.handOver(Object.assign(turn, { table: d.id }), d.id) },
     // Read back it stands as an offer, or as an order for many (asksBack.ts).
     tell: () => (turn) => delivery.tell(Object.assign(turn, { isOffered: true, earlier: 'Delete the old photos.' }), { agents: ['Docs'], message: 'Delete the old photos.', words: turn.heard }),
-    'tell, several': () => (turn) => delivery.tell(Object.assign(turn, { isOffered: true, earlier: 'Delete the old photos.' }), { agents: ['Docs', 'Shop'], message: 'Delete the old photos.', words: turn.heard, isSure: true }),
+    'tell, several': () => (turn) => delivery.tell(Object.assign(turn, { isOffered: true, earlier: 'Delete the old photos.' }), { agents: ['Docs', 'Shop'], message: 'Delete the old photos.', words: turn.heard }),
   }
   it('and these are all of them: a new one is walked here too', () => {
     // [again] sends what had their yes already, [letGo] never picks what deletes (above), [whole] only tells what is read back, and [ahead] asks

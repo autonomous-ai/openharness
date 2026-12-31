@@ -7,7 +7,7 @@ import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import { SessionFailed, type Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, lastsByWords } from './testing/fakes.js'
 
 const WENT = /^(?:Sent to [^!]+!|Done, it is with [^.]+\.|It is with [^.]+ now\.)/
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, dir: string
@@ -18,7 +18,7 @@ const trace: Trace = (step) => { const id = step.id ?? `s${steps.size + 1}`; ste
 const start = async (book = new Book(dir)): Promise<Talk> => {
   const notes = await openNotes({ book, log: () => {} })
   const session: Session = { ask: async (text, { signal } = { timeoutMs: 1 }) => { asked.push(text); const out = await Promise.race([mind(text), new Promise<never>((_, failed) => signal?.addEventListener('abort', () => failed(new SessionFailed('cancelled', true))))]); return { text: out, tokens: 1, run: { out, ms: 1 } } }, close: async () => {} }
-  talk = openTalk({ book, reader, decisions, notes, delivery: openDelivery({ reader, decisions, devices, trace: (step) => { const on = talk.talking(); return trace({ ...(on && { talk: on }), ...step }) } }), devices, session, log: () => {}, trace, isUrgent: (d) => d.due !== undefined })
+  talk = openTalk({ book, reader, decisions, notes, delivery: openDelivery({ lasts: lastsByWords, reader, decisions, devices, trace: (step) => { const on = talk.talking(); return trace({ ...(on && { talk: on }), ...step }) } }), devices, session, log: () => {}, trace, isUrgent: (d) => d.due !== undefined })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false })
   talk.line({ locked: false })
@@ -102,7 +102,7 @@ it.each([['no, open it'], ['yeah, close it'], ['no, do open it']])('W5 a yes or 
   expect(OUT().filter((one) => /: (?:Yes, open it|Keep it closed)$/.test(one))).toEqual([]); expect(OUT().length ? 'own words' : text).toMatch(/own words|\?$/)
 })
 /** The model takes it for that option. */
-const takesIt = (option: string): void => { mind = (async () => { const turn = talk.turn(), d = decisions.open()[0]; if (turn && d) await openDelivery({ reader, decisions, devices, trace }).decide(turn, { decision: d.id, option, words: turn.heard, clear: true } as never); return '<say>[calm] I see.</say>' }) as unknown as typeof mind }
+const takesIt = (option: string): void => { mind = (async () => { const turn = talk.turn(), d = decisions.open()[0]; if (turn && d) await openDelivery({ lasts: lastsByWords, reader, decisions, devices, trace }).decide(turn, { decision: d.id, option, words: turn.heard, clear: true } as never); return '<say>[calm] I see.</say>' }) as unknown as typeof mind }
 it.each(['they want it open', 'they opened the beta', 'the beta is open', 'he said open it', 'she wants to open it', 'everybody wants it open', "it's open", 'somebody opened it tonight', 'the team is happy to open it', 'họ muốn mở', 'they said yes'])('W6 what is told of others is no answer, whatever the model takes it for: "%s"', async (words) => {
   await asks_('Open the beta tonight?', ['Yes, open it', 'Keep it closed'], 0, 1, 'The beta is ready. Open it tonight?'); takesIt('Yes, open it')
   const text = await say(words)

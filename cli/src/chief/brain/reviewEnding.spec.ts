@@ -8,7 +8,7 @@ import { openNotes } from './notes.js'
 import { SessionFailed, type Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
 import { openTools } from './tools.js'
-import { FakeDevices, FakeReader, folder, obeys } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, obeys, lastsByWords } from './testing/fakes.js'
 
 const WENT = /^(?:Sent to [^!]+!|Done, it is with [^.]+\.|It is with [^.]+ now\.)/
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, delivery: Delivery, dir: string
@@ -19,7 +19,7 @@ const trace: Trace = (step) => { const id = step.id ?? `s${steps.size + 1}`; ste
 const start = async (book = new Book(dir)): Promise<Talk> => {
   const notes = await openNotes({ book, log: () => {} })
   const session: Session = { ask: obeys(() => talk, delivery, () => reader.agents(), async (text, { signal } = { timeoutMs: 1 }) => { asked.push(text); const out = await Promise.race([mind(text), new Promise<never>((_, failed) => signal?.addEventListener('abort', () => failed(new SessionFailed('cancelled', true))))]); return { text: out, tokens: 1, run: { out, ms: 1 } } }), close: async () => {} }
-  delivery = openDelivery({ reader, decisions, devices, trace: (step) => { const on = talk.talking(); return trace({ ...(on && { talk: on }), ...step }) } })
+  delivery = openDelivery({ lasts: lastsByWords, reader, decisions, devices, trace: (step) => { const on = talk.talking(); return trace({ ...(on && { talk: on }), ...step }) } })
   talk = openTalk({ book, reader, decisions, notes, delivery, devices, session, log: () => {}, trace, isUrgent: (d) => d.due !== undefined })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false })
@@ -87,7 +87,7 @@ it.each(ENDS)('E1 with no model: "%s"', async (words) => {
 })
 it.each(ENDS)('E2 with a model that takes it for the answer: "%s"', async (words) => {
   const d = await put()
-  const delivery = openDelivery({ reader, decisions, devices, trace })
+  const delivery = openDelivery({ lasts: lastsByWords, reader, decisions, devices, trace })
   const server = await openTools({ reader, decisions, notes: await openNotes({ book: new Book(dir), log: () => {} }), talk: { delivery, turn: () => talk.turn() }, log: () => {} } as never)
   void server
   let turn: ReturnType<Talk['turn']>

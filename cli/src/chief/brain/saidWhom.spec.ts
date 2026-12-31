@@ -5,7 +5,7 @@ import { openDecisions } from './decisions.js'
 import { openDelivery, type Delivery, type Turn } from './deliver.js'
 import type { MaybePick } from './picks.js'
 import { mayName } from './saidWhom.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, lastsByWords } from './testing/fakes.js'
 
 let picks: (asked: MaybePick) => Promise<boolean | undefined>, judged: MaybePick[]
 let reader: FakeReader, devices: FakeDevices, delivery: Delivery, back: Array<{ agents: string[]; message: string }>, crowds: number[]
@@ -20,7 +20,7 @@ beforeEach(async () => {
   judged = []; picks = async () => true
   reader = new FakeReader(); devices = new FakeDevices(); back = []; crowds = []
   for (const name of ['Mây', 'Ốc', 'Sương', 'Lamp', 'Ribbon', 'Otter']) reader.add(name)
-  delivery = openDelivery({ reader, decisions: await openDecisions({ book: new Book(folder()), reader, model: 'm', log: () => {} }), devices, picks: async (asked) => { judged.push(asked); return await picks(asked) } })
+  delivery = openDelivery({ lasts: lastsByWords, reader, decisions: await openDecisions({ book: new Book(folder()), reader, model: 'm', log: () => {} }), devices, picks: async (asked) => { judged.push(asked); return await picks(asked) } })
 })
 
 describe('it goes at once as before', () => {

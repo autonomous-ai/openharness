@@ -8,7 +8,7 @@ import { openNotes } from './notes.js'
 import type { HeardThere } from './line/whose.js'
 import { openPause, type Paused } from './pause.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, lastsByWords } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk
 /** What was asked, and how each is answered: when the spec says so. */
@@ -38,7 +38,7 @@ beforeEach(async () => {
   heard = []
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   talk = openTalk({
-    book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, log: () => {}, isOut: () => isOut, now: () => Date.now() + later,
+    book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ lasts: lastsByWords, reader, decisions, devices }), devices, log: () => {}, isOut: () => isOut, now: () => Date.now() + later,
     session: { ask: async (text) => { answers++; heard.push(text); return { text: `<say>${reply}</say>`, tokens: 1, run: { out: `<say>${reply}</say>`, ms: 1 } } }, close: async () => {} },
     aside: async (one) => { asides.push(one); return odds },
     through: ({ said, silentMs, talk: before }, signal) => new Promise((is, failed) => { asked.push({ said, silentMs, talk: before, signal, is: (through, telling = 0) => is(through === undefined ? undefined : { through, telling }), fails: () => failed(new Error('no answer')) }) }),

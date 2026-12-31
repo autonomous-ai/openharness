@@ -5,7 +5,7 @@ import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivered, type Delivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, lastsByWords } from './testing/fakes.js'
 
 let devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk
 /** What the model does with their words, and what it writes then. */
@@ -18,7 +18,7 @@ beforeEach(async () => {
   new Book(at).write('talk', { t: new Date(Date.now() - 120_000).toISOString(), heard: 'tell the site one to wait until Friday', said: 'Site planner or Site painter?' })
   const book = new Book(at)
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
-  delivery = openDelivery({ reader, decisions, devices, fits: async ({ message }) => (/shed/.test(message) ? 'more' : 'so') })
+  delivery = openDelivery({ lasts: lastsByWords, reader, decisions, devices, fits: async ({ message }) => (/shed/.test(message) ? 'more' : 'so') })
   const session = { ask: async () => ({ text: `<say>${await mind()}</say>`, tokens: 1 }), close: async () => {} }
   talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {} })
 })

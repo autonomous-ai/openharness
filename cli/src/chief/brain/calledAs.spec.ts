@@ -7,7 +7,7 @@ import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import type { Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder, obeys } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, obeys, lastsByWords } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, web: ChiefAgent[], voices: number
 beforeEach(async () => {
@@ -16,7 +16,7 @@ beforeEach(async () => {
   web = ['shop', 'bakery', 'garden'].map((one) => reader.add('web', { id: `web-${one}`, folder: `/w/${one}` }))
   for (const name of ['Docs', '1', '2']) reader.add(name)
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
-  const delivery = openDelivery({ reader, decisions, devices }), session: Session = { ask: obeys(() => talk, delivery, () => reader.agents(), async () => ({ text: '<say></say>', tokens: 1 })), close: async () => {} }
+  const delivery = openDelivery({ lasts: lastsByWords, reader, decisions, devices }), session: Session = { ask: obeys(() => talk, delivery, () => reader.agents(), async () => ({ text: '<say></say>', tokens: 1 })), close: async () => {} }
   talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {} })
   talk.line({ touch: 'talk' })
   await say('how is Docs')

@@ -7,7 +7,7 @@ import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import type { Session } from './session.js'
 import { LIMITS, openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder, obeys, readsSent } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, obeys, readsSent, lastsByWords } from './testing/fakes.js'
 import { nearer, openRoom, toWhom, type Overheard } from './toWhom.js'
 
 
@@ -28,7 +28,7 @@ describe('a judge that is wrong as it can be', () => {
     ahead = 0
     odds = -5
     mind = '<say>[calm] I see.</say>'
-    const delivery = openDelivery({ reader, decisions, devices }), session: Session = { ask: obeys(() => talk, delivery, () => reader.agents(), async (text) => { asked.push(text); return { text: mind, tokens: 1 } }), close: async () => {} }
+    const delivery = openDelivery({ lasts: lastsByWords, reader, decisions, devices }), session: Session = { ask: obeys(() => talk, delivery, () => reader.agents(), async (text) => { asked.push(text); return { text: mind, tokens: 1 } }), close: async () => {} }
     talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, now: () => Date.now() + ahead, whom: async (what) => { overheard.push(what); return typeof odds === 'function' ? await odds() : odds }, claims: readsSent((one, said) => one === 'I see.' && said === 'the first one') })
     talk.line({ touch: 'talk' })
   })
@@ -454,7 +454,7 @@ describe('a slow one', () => {
     reader.add('Site')
     const decisions = await openDecisions({ book, reader, model: 'm', log: () => {} }), session: Session = { ask: async () => ({ text: '<say>[calm] I see.</say>', tokens: 1 }), close: async () => {} }
     const steps: string[] = []
-    const talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, session, log: (line) => { steps.push(line) }, trace: ((step: { code?: string[] }) => { if (step.code) steps.push(...step.code); return 'x' }) as never, limits: { ...LIMITS, word: 60 }, whom: async () => { await new Promise((done) => setTimeout(done, 250)); return is } })
+    const talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ lasts: lastsByWords, reader, decisions, devices }), devices, session, log: (line) => { steps.push(line) }, trace: ((step: { code?: string[] }) => { if (step.code) steps.push(...step.code); return 'x' }) as never, limits: { ...LIMITS, word: 60 }, whom: async () => { await new Promise((done) => setTimeout(done, 250)); return is } })
     talk.line({ touch: 'talk' })
     const say = async (text: string): Promise<void> => { talk.line({ heard: { id: `v${Math.random()}`, text } }); await new Promise((done) => setTimeout(done, 40)); for (let i = 0; i < 100 && talk.turn(); i++) await new Promise((done) => setTimeout(done, 20)) }
     await say('how is Site')

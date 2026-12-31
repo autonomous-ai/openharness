@@ -5,7 +5,7 @@ import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, lastsByWords } from './testing/fakes.js'
 import { isOpenWhich, type Picked } from './which.js'
 
 describe('the question to the model', () => {
@@ -47,7 +47,7 @@ describe('in a talk', () => {
     reader.write(reader.agents()[0]!, 'person', 'Sort the shelves.')
     reader.write(reader.agents()[0]!, 'agent', 'Half of them are sorted.')
     decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
-    delivery = openDelivery({ reader, decisions, devices, isOpen: async (one) => { picked.push(one); return isOpen } })
+    delivery = openDelivery({ lasts: lastsByWords, reader, decisions, devices, isOpen: async (one) => { picked.push(one); return isOpen } })
     talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: async () => ({ text: await mind(), tokens: 1 }), close: async () => {} }, log: () => {} })
     talk.line({ touch: 'talk' })
   })

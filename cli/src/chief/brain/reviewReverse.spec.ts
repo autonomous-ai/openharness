@@ -7,7 +7,7 @@ import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import { SessionFailed, type Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, lastsByWords } from './testing/fakes.js'
 
 const WENT = /^(?:Sent to [^!]+!|Done, it is with [^.]+\.|It is with [^.]+ now\.)/
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, dir: string
@@ -18,7 +18,7 @@ const trace: Trace = (step) => { const id = step.id ?? `s${steps.size + 1}`; ste
 const start = async (book = new Book(dir)): Promise<Talk> => {
   const notes = await openNotes({ book, log: () => {} })
   const session: Session = { ask: async (text, { signal } = { timeoutMs: 1 }) => { asked.push(text); const out = await Promise.race([mind(text), new Promise<never>((_, failed) => signal?.addEventListener('abort', () => failed(new SessionFailed('cancelled', true))))]); return { text: out, tokens: 1, run: { out, ms: 1 } } }, close: async () => {} }
-  talk = openTalk({ book, reader, decisions, notes, delivery: openDelivery({ reader, decisions, devices, trace: (step) => { const on = talk.talking(); return trace({ ...(on && { talk: on }), ...step }) } }), devices, session, log: () => {}, trace, isUrgent: (d) => d.due !== undefined })
+  talk = openTalk({ book, reader, decisions, notes, delivery: openDelivery({ lasts: lastsByWords, reader, decisions, devices, trace: (step) => { const on = talk.talking(); return trace({ ...(on && { talk: on }), ...step }) } }), devices, session, log: () => {}, trace, isUrgent: (d) => d.due !== undefined })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false })
   talk.line({ locked: false })
@@ -75,7 +75,7 @@ const put = async (more: Partial<Decision> = {}): Promise<Decision> => {
 }
 /** The model: what it says to each thing they say, and the option it calls decide with first, where it does. */
 const answers = (d: Decision, by: Array<[RegExp, string, string?]>): void => {
-  const delivery = openDelivery({ reader, decisions, devices, trace })
+  const delivery = openDelivery({ lasts: lastsByWords, reader, decisions, devices, trace })
   mind = (async () => {
     const turn = talk.turn(), said = by.find(([words]) => words.test(turn?.heard ?? ''))
     if (said?.[2] && turn) await delivery.decide(turn, { decision: d.id, option: said[2], words: turn.heard, clear: true } as never)
@@ -121,7 +121,7 @@ it.each(NOT_NEEDED)('R6 with a model that says nothing useful, code does not off
 })
 it.each(NOT_NEEDED)('R7 nor where its call is refused and it asks nothing: "%s"', async (words) => {
   const d = await put()
-  const delivery = openDelivery({ reader, decisions, devices, trace })
+  const delivery = openDelivery({ lasts: lastsByWords, reader, decisions, devices, trace })
   mind = (async () => { const turn = talk.turn(); if (turn) { await delivery.decide(turn, { decision: d.id, option: 'No, leave it off', words: 'something they did not say', clear: false } as never) } return '<say>Got it: no sign.</say>' }) as unknown as typeof mind
   const from = devices.clips.length
   await say(words); await say('sure')

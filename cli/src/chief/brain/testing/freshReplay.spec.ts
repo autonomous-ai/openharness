@@ -19,7 +19,7 @@ import type { Session } from '../session.js'
 import { openTalk, type Talk } from '../talk.js'
 import { openThink } from '../think.js'
 import { clock, type Clock, type Kept } from './kept.js'
-import { FakeDevices, folder } from './fakes.js'
+import { FakeDevices, folder, lastsByWords } from './fakes.js'
 
 const START = new Date(2026, 11, 30, 9, 0).getTime()
 const MINUTE = 60_000
@@ -111,7 +111,7 @@ beforeEach(async () => {
     },
     close: async () => {},
   }
-  talk = openTalk({ book, reader: at.reader, decisions, notes, delivery: openDelivery({ reader: at.reader, decisions, devices }), devices, session: says, log: () => {}, behind: () => think.behind() } as Parameters<typeof openTalk>[0])
+  talk = openTalk({ book, reader: at.reader, decisions, notes, delivery: openDelivery({ lasts: lastsByWords, reader: at.reader, decisions, devices }), devices, session: says, log: () => {}, behind: () => think.behind() } as Parameters<typeof openTalk>[0])
   talk.line({ pro: true, quiet: false })
   talk.line({ locked: false })
 })

@@ -8,7 +8,7 @@ import { openNotes } from './notes.js'
 import { ofItselfSaid } from './opening.js'
 import { SessionFailed, type Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder, ordinaryDesk } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, ordinaryDesk, lastsByWords } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk
 let site: ChiefAgent, docs: ChiefAgent
@@ -40,7 +40,7 @@ beforeEach(async () => {
     },
   }
   known = false
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, session, log: () => {}, isOut: () => known, tryNow: () => { tries++ } })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ lasts: lastsByWords, reader, decisions, devices }), devices, session, log: () => {}, isOut: () => known, tryNow: () => { tries++ } })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false })
   talk.line({ locked: false })

@@ -11,7 +11,7 @@ import { untilFree } from './reason.js'
 import { SessionFailed, type AskOptions, type Session } from './session.js'
 import type { Behind } from './speech.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, lastsByWords } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, notes: Notes, delivery: Delivery, talk: Talk
 let site: ChiefAgent, docs: ChiefAgent, dir: string
@@ -82,7 +82,7 @@ beforeEach(async () => {
   decisions = await openDecisions({ book: new Book(dir), reader, model: 'm', log: () => {} })
   notes = await openNotes({ book: new Book(dir), log: () => {} })
   steps = new Map()
-  delivery = openDelivery({ reader, decisions, devices, trace })
+  delivery = openDelivery({ lasts: lastsByWords, reader, decisions, devices, trace })
   asked = []
   mind = () => { throw new Error('no model was needed') }
   start()

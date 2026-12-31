@@ -7,7 +7,7 @@ import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
 import { openWaits } from './waits.js'
-import { FakeDevices, FakeReader, folder, obeys, written } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, obeys, written, lastsByWords } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, docs: ChiefAgent, clock: number, voices: number, odds: number | undefined
 let reply = 'I see.', steps = 0
@@ -18,7 +18,7 @@ beforeEach(async () => {
   reader = new FakeReader(now); devices = new FakeDevices()
   ;[docs] = ['Docs', 'Shop'].map((name) => reader.add(name)) as [ChiefAgent]
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {}, now })
-  const delivery = openDelivery({ reader, decisions, devices })
+  const delivery = openDelivery({ lasts: lastsByWords, reader, decisions, devices })
   talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: obeys(() => talk, delivery, () => reader.agents(), async (text) => ({ text: written(reply, text), tokens: 1 })), close: async () => {} }, log: () => {}, trace: ({ id }) => id ?? `s${++steps}`, now, whom: async () => odds })
   reply = 'I see.'
   tap()
