@@ -19,8 +19,8 @@ import type { Going, Lasts } from './effect.js'
 import { isFree, isResting, lastingIn, lastingOf, lastingOfIdea } from './lasting.js'
 import { hasMore } from './byName.js'
 import { isSameOrder } from './sameOrder.js'
-import { forgets, hasAll, holdsLimit, isNoToIt, isYesAlone, leavesOut, repeatsLimit, stands, keyOf, type ReadBack, type Second, limitOf, limitsIt, withLimit } from './second.js'
-import { afterYes, against, agrees, answersIt, asksAFact, asksMore, asksOfChief, asksWhy, asksWhyNot, asSpoken, beforeDoubt, beginsNo, chooses, clauses, content, doubts, endsAsking, isAbout, isAllDoubted, isBare, isHalf, isLimitAlone, isNo, isOrder, isQuestion, isRetry, isShaky, isTold as knowsOf, isYes, isYesOrNo, misheard, namesThing, optionOf, plain, type Put, readsAsAnswer, readsAsWish, restates, saidOfIt, saysAll, saysNot, saysThere, saysWhat, saysWhen, shares, takenBack, tellsOfOthers, theirWords, tongueOf, unasked, understood, wantsForMe, within, yesAndWhen } from './heard.js'
+import { forgets, hasAll, holdsLimit, isNoToIt, isYesAlone, leavesOut, otherAct, repeatsLimit, stands, keyOf, type ReadBack, type Second, limitOf, limitsIt, withLimit } from './second.js'
+import { afterYes, against, agrees, answersIt, asksAFact, asksMore, asksOfChief, asksWhy, asksWhyNot, asSpoken, beforeDoubt, beginsNo, chooses, clauses, content, handsOver, leavesIt, doubts, endsAsking, isAbout, isAllDoubted, isBare, isHalf, isLimitAlone, isNo, isOrder, isQuestion, isRetry, isShaky, isTold as knowsOf, isYes, isYesOrNo, misheard, namesThing, optionOf, plain, type Put, readsAsAnswer, readsAsWish, restates, saidOfIt, saysAll, saysNot, saysThere, saysWhat, saysWhen, shares, takenBack, tellsOfOthers, theirWords, tongueOf, unasked, understood, wantsForMe, within, yesAndWhen } from './heard.js'
 import { asksFirst } from './picking.js'
 import { asSaid, bareWords } from './lead.js'
 import { findAgent, handles, mentioned, NAMED } from './names.js'
@@ -185,7 +185,7 @@ export interface Turn {
   /** What a second reader makes of their words to a decision, asked once (reads.ts). Left out: there is none. */
   reading?: (d: Decision) => Promise<Reading | undefined>
   /** What these words of theirs were read as, to what stands before them (talk/answer.ts): that is done, and no rule of words weighs it again. */
-  read?: { of: string; is: number | Way }
+  read?: { of: string; is: number | Way; /** A yes to what was read back, and no doubt about it (isSureYes). */ isSure?: boolean }
   /** What was said since that question was put to them. */
   sinceAsked?: (d: Decision) => ReadonlyArray<{ heard: string; said: string }>
   /** Told when that reader says something else than what was to go: nothing is sent, and they are asked. */
@@ -360,6 +360,19 @@ const HAS_DONE = / (?:please|(?:can|could|will|would) (?:you|it)|and|then|if|gi�
 const SAYS_REST = /and the rest as you said it|và phần còn lại như vừa nói/u
 /** Nothing but a yes. */
 export const isBareYes = (words: string): boolean => (isYes(words) && isYesOrNo(words)) || agrees_(words)
+/** How sure the reader has to be that it is a yes: of 30 real ones all but one were at 0.99 and more, "if you say so" at 0.7, "thôi thì cũng được" at 0.95. Less will do where they say yes, or that act, themselves. */
+const SURE = 0.98, SURE_SAID = 0.9
+/** "Whatever you think", "sao cũng được", "tùy": they leave it to whoever asks. "Fine, whatever." was read as a yes with no doubt at all. "Yes, whatever it takes." is one. */
+const SHRUGS = /(?:^| )(?:whatever(?! (?:it|they|he|she|we|happens|is in))|(?:as|do what|what) you (?:think|like|want|wish|prefer)|if you (?:want|like|must|insist|think so|say so)|your pick|you know best|meh|(?<=^ ?)why not|(?:sao|gì|thế nào|kiểu nào) cũng (?:được|ok|tốt)|(?:tùy|tuỳ)(?! (?:chỉnh|chọn|biến))|theo (?:ý )?(?:em|chief|bạn|cậu))(?= |$)/u
+export const isUnsure = (words: string): boolean => doubts(words) || SHRUGS.test(plain(words)) || leavesIt(words) || handsOver(words)
+const BESIDE = /(?:^| )(?:and|then|và|rồi) (.+)$|^(.+) (?:too|also|as well|nữa)$/u, NOT_BESIDE = /^(?:then |and )*(?:thanks?(?: you)?|cảm ơn|cám ơn|be quick|hurry(?: up)?|quickly|do it|go ahead|that s (?:it|all)|xong)(?= |$)/u
+/** Their answer to what was read back in [question] is more than a yes or a no: a limit to it, another time, or another act beside it or in its place. */
+export const changesIt = (words: string, question = ''): boolean => {
+  const rest = limitOf(words) ?? '', [, behind, before] = BESIDE.exec(plain(rest)) ?? [], beside = behind ?? before ?? ''
+  return limitsIt(words) || (saysWhen(words) && !isBareYes(words) && !hasAll(question, afterYes(words))) || otherAct(words, question) || (beside !== '' && !NOT_BESIDE.test(beside) && !hasAll(question, beside))
+}
+/** Whether [words] are a yes that nobody can doubt, to what was read back to them in [question] and cannot be taken back: nothing else sends that. [chance]: how sure the reader is that they are one. */
+export const isSureYes = (words: string, question = '', chance = 0): boolean => !isUnsure(words) && !changesIt(words, question) && (isBareYes(words) || chance >= (isYes(words.split(/[\s,.!]/u)[0]!) || lastingOf(words) !== undefined ? SURE_SAID : SURE))
 /** They were asked that a moment ago, and said neither yes nor no. */
 const AGAIN = 'they were asked just that, and this is what they said to it. Ask them in other words what is to go to which agent, or do what they said before that.'
 
@@ -401,6 +414,8 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
   const ours = (): string[] => reader.agents().map((agent) => agent.name)
   /** One reader told what they mean by it, and that is done. */
   const isRead = ({ read, heard }: Turn): boolean => read !== undefined && read.of === heard && read.is !== 'else' && read.is !== 'later'
+  /** Their yes to what was read back to them. An answer in their own words is none, and neither is one that the reader only took for the likeliest. */
+  const isSecondYes = (turn: Turn): boolean => isPlainly(turn) && (turn.read !== undefined && turn.read.of === turn.heard ? turn.read.isSure === true : isSureYes(turn.heard, turn.before))
   const isForAnother = (turn: Turn, rest: string): boolean => whomTold(rest, reader.agents()).some((agent) => !turn.second?.agents.includes(agent))
   /** A yes, and in all they said nothing beside it that they were not read: the talk may have taken a part of their words for it. */
   const isPlainly = (turn: Turn): boolean => (turn.read?.is === 0 && turn.read.of === turn.heard) || isBareYes(turn.heard) && (turn.whole === undefined
@@ -456,11 +471,11 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     return false
   }
   const NOT_ASKED = 'Their yes was to a question that did not hold all that would go. Nothing was sent: they are asked.'
-  const isSecond = (turn: Turn, it: Second): boolean => turn.second?.key === it.key && isPlainly(turn)
+  const isSecond = (turn: Turn, it: Second): boolean => turn.second?.key === it.key && isSecondYes(turn)
   /** What the model offers was read whole as it was made: that is enough for a mere question to an agent, that has nothing done. */
   const onlyAsks = (words: string): boolean => /^[^?]*\?$/u.test(words.trim()) && sentences(words).length === 1 && !HAS_DONE.test(` ${plain(words)} `) && lastingOf(words, ours()) === undefined
   /** "Bakery could call Mia." "Shall I tell Bakery: call Mia?" "Yes.": that is the whole of it already, in their own words, and a fresh yes. */
-  const isReadBack = (turn: Turn, it: Second): boolean => !turn.currentFact && (!turn.isChiefs || onlyAsks(it.words)) && turn.isOffered === true && turn.earlier !== undefined && isPlainly(turn) && hasAll(turn.earlier, it.words) && hasAll(turn.before ?? '', it.words)
+  const isReadBack = (turn: Turn, it: Second): boolean => !turn.currentFact && (!turn.isChiefs || onlyAsks(it.words)) && turn.isOffered === true && turn.earlier !== undefined && isSecondYes(turn) && hasAll(turn.earlier, it.words) && hasAll(turn.before ?? '', it.words)
     && it.agents.every((agent) => hasAll(turn.before ?? '', reader.agent(agent)?.name ?? agent))
   /** A yes or a no with no name, where others are about, sends nothing: what cannot be taken back is read back whole, and else the name alone is asked for. */
   const unnamed = async (turn: Turn, it: Second, isListed: boolean, going?: Goes): Promise<Delivered> => {
@@ -657,7 +672,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       }
     }
     // What cannot be taken back was said to them once, aloud, and they answered that: they are not asked a third time.
-    const isHeard = (isRead(turn) || (isIdea(d) && isPlainly(turn))) && turn.second?.key.startsWith(`${d.id}|`) === true
+    const isHeard = isSecondYes(turn) && turn.second?.key.startsWith(`${d.id}|`) === true
     const isNamed = !same && !isOver && isLasting(turn, d, picked, first, to), isAgain = !same && !isOver && turn.second?.key.startsWith(`${d.id}|`) === true && isPlainly(turn), needsSecond = (isNamed || isAgain) && !isHeard
     // A no, a wait and an option that leaves it as it is change nothing that would have to be taken back.
     const isLeft = picked === null ? (beginsNo(first) && isResting(first)) || (saysNoTo(d, turn, first) && !isNoLasting(d)) : isResting(d.options[picked]!) || (picked === d.no && isYesOrNo(d.options[picked]!)), isIdeasNo = isIdea(d) && to === undefined && picked !== (d.yes ?? 0)

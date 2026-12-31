@@ -68,10 +68,10 @@ describe('a question of Chief\'s own, answered in words code does not know', () 
     await say('Yes.')
     expect(sent()).toEqual([])
   })
-  it('something of their own: they are asked for all of it, and no yes sends the old one', async () => {
+  it('something of their own is no yes: nothing goes, and no yes behind it sends the old one', async () => {
     await say('tell Docs to send the letter to all guests')
     takes['the Saturday people had theirs'] = 'own'
-    expect(await say('the Saturday people had theirs')).toMatch(/^I only got part of that\./)
+    expect(await say('the Saturday people had theirs')).toBe("That wasn't a clear yes, so nothing was sent.")
     await say('Yes.')
     expect(sent()).toEqual([])
   })
