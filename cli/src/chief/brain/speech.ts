@@ -168,7 +168,7 @@ export const questionsIn = (text: string): string => sentences(text).filter((one
 
 /** Two of one agent are named once: "Shop's questions". */
 export const eachOnce = (topics: readonly string[]): string[] => [...new Set(topics)].map((one) => (topics.filter((other) => other === one).length > 1 ? one.replace(/(?<=['’]s question)$/u, 's').replace(/^câu hỏi của /u, 'các câu hỏi của ') : one))
-const list = (names: string[], and: string): string => names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} ${and} ${names.at(-1)}`
+export const list = (names: string[], and: string): string => names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} ${and} ${names.at(-1)}`
 const some = (names: string[], and: string, others: (n: number) => string): string =>
   names.length <= 3 ? list(names, and) : `${names.slice(0, 2).join(', ')} ${and} ${others(names.length - 2)}`
 
