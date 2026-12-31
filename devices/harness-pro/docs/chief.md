@@ -997,7 +997,8 @@ Chief to devices:
   the ones in the code. A failed fetch is tried again after 5 s, then ever later, up to 10 minutes; three packages that are not the
   pinned one rest it for a day. Until it is there Chief says so once, "I'm still getting ready. Give me a few minutes.", listens on, and
   answers what they asked meanwhile once it can think (12 questions at most, for an hour, `brain/talk/self.ts`). An order is told as not
-  sent, and is never sent later. A start that finds the program there says nothing of it.
+  sent, and is never sent later. A start that finds the program there says nothing of it: what they say in the second or two of that
+  look waits for it, and is answered as any.
 - **A new version**, in a test build (`-dev`), says once that it runs, as soon as it can think and is heard: "The new version is
   on. Ready when you are." To a "What's new?" right after that, and to whoever asks what this version brings, code says it: a thing or two
   that they see or hear. That is one constant, `WHATS_NEW` in `brain/opening.ts`, **set anew with each release**, in both languages.

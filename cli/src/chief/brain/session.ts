@@ -551,13 +551,14 @@ export function openSession(options: SessionOptions): Session {
 
   /** A newer program is there. It takes over between two turns: what is asked was written for the conversation that is. */
   const changed = (): boolean => !!claude && claude.file !== options.engine?.file()
+  /** At each start its program is looked for, and read whole: a second or two, which a turn waits for. Once, whatever is found. */
+  let looked: Promise<void> | undefined = options.engine?.status() === 'checking' ? Promise.race([options.engine.ready, options.engine.absent]).then(() => { looked = undefined }) : undefined
   const next = (): void => {
     if (turn || closed || !waiting.length) return
     if (full && !options.midway?.()) replace()
-    const wait = options.waits?.()
+    const wait = looked ?? options.waits?.()
     if (wait) return void wait.then(next)
     const asked = waiting.shift()!
-    if (asked.settled) return next()
     if (!claude && !start()) {
       asked.settle(missing ? 'missing' : 'crashed')
       return next()
