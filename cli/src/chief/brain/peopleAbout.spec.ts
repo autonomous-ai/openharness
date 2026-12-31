@@ -153,3 +153,18 @@ describe('an offer of Chief\'s with people about', () => {
     expect(sent()).toEqual([])
   })
 })
+
+describe('a stop right behind an order, with others about', () => {
+  it.each([-5, 0.5, 4])('has them asked, by that agent\'s name, whatever the judge says of it: %d', async (its) => {
+    await people()
+    await say('Tell Docs to use the short title.'); odds = its
+    expect((await say('No, stop.')).replace(/\[\w+\] /g, '')).toBe('Stop Docs?')
+    expect(sent()).toHaveLength(1)
+  })
+  it('and is the room\'s once it is long behind it', async () => {
+    await people()
+    await say('Tell Docs to use the short title.'); clock += 15_000; odds = -5
+    expect(await say('No, stop.')).toBe('')
+    expect(sent()).toHaveLength(1)
+  })
+})
