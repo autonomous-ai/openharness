@@ -283,7 +283,8 @@ export const isMore = (rest: string): boolean => rest !== '' && !CHATTER.test(pl
 export const insteadSaid = (who: string, tongue: Tongue): string => `${sendingSaid('not gone', who, tongue)} ${SAID.instead[tongue]}`
 // A yes sends only what the question itself said: "All except the Saturday people." "Should I ask Docs to send the letter to all guests?" "Yes." had sent it
 // to all of them, and "So the price page waits until the baby's up?" "Yes." had put it up (2026-12-30).
-const FRAME = new Set('yes có ừ please tell ask have to with it that a the and bảo hỏi nói với cho và nhờ'.split(' '))
+// "Sáu giờ thì dừng nhé" is all in "dừng lúc sáu giờ?", and "you can stop at six" in "should they stop at six?": these words say nothing of what is to be done.
+const FRAME = new Set('yes có ừ please tell ask have to with it that a the and you can bảo hỏi nói với cho và nhờ thì nhé nha nhá'.split(' '))
 /** Word for word, but for what frames it: [goes] stands in [question]. */
 export function stands(goes: string, question: string, names: string[] = []): boolean {
   const has = new Set(plain(question).split(' ')), frame = new Set(names.flatMap((name) => plain(name).split(' ')))
