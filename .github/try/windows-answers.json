@@ -1,0 +1,251 @@
+{
+ "[\"fs_list_dir\",{}]": {
+  "path": "C:\\Users\\user",
+  "entries": [
+   {
+    "name": "AppData",
+    "isDir": true
+   },
+   {
+    "name": "Contacts",
+    "isDir": true
+   },
+   {
+    "name": "Desktop",
+    "isDir": true
+   },
+   {
+    "name": "Documents",
+    "isDir": true
+   },
+   {
+    "name": "Downloads",
+    "isDir": true
+   },
+   {
+    "name": "Favorites",
+    "isDir": true
+   },
+   {
+    "name": "Links",
+    "isDir": true
+   },
+   {
+    "name": "Music",
+    "isDir": true
+   },
+   {
+    "name": "OneDrive",
+    "isDir": true
+   },
+   {
+    "name": "Pictures",
+    "isDir": true
+   },
+   {
+    "name": "Saved Games",
+    "isDir": true
+   },
+   {
+    "name": "Searches",
+    "isDir": true
+   },
+   {
+    "name": "Videos",
+    "isDir": true
+   }
+  ],
+  "truncated": false
+ },
+ "[\"fs_list_dir\",{\"path\":\"C:\\\\\"}]": {
+  "path": "C:\\",
+  "entries": [
+   {
+    "name": "PerfLogs",
+    "isDir": true
+   },
+   {
+    "name": "Program Files",
+    "isDir": true
+   },
+   {
+    "name": "Program Files (x86)",
+    "isDir": true
+   },
+   {
+    "name": "ProgramData",
+    "isDir": true
+   },
+   {
+    "name": "Recovery",
+    "isDir": true
+   },
+   {
+    "name": "Users",
+    "isDir": true
+   },
+   {
+    "name": "Windows",
+    "isDir": true
+   }
+  ],
+  "truncated": false,
+  "drives": true
+ },
+ "[\"fs_list_dir\",{\"path\":\"C:\\\\Users\"}]": {
+  "path": "C:\\Users",
+  "entries": [
+   {
+    "name": "Default",
+    "isDir": true
+   },
+   {
+    "name": "Public",
+    "isDir": true
+   },
+   {
+    "name": "user",
+    "isDir": true
+   }
+  ],
+  "truncated": false
+ },
+ "[\"fs_list_dir\",{\"path\":\"D:\\\\\"}]": {
+  "path": "D:\\",
+  "entries": [
+   {
+    "name": "closed",
+    "isDir": true
+   },
+   {
+    "name": "photos",
+    "isDir": true
+   },
+   {
+    "name": "work",
+    "isDir": true
+   }
+  ],
+  "truncated": false,
+  "drives": true
+ },
+ "[\"fs_list_dir\",{\"path\":\"D:\\\\work\"}]": {
+  "path": "D:\\work",
+  "entries": [
+   {
+    "name": "docs",
+    "isDir": true
+   },
+   {
+    "name": "src",
+    "isDir": true
+   }
+  ],
+  "truncated": false
+ },
+ "[\"fs_list_dir\",{\"path\":\"D:\\\\work\\\\src\"}]": {
+  "path": "D:\\work\\src",
+  "entries": [],
+  "truncated": false
+ },
+ "[\"fs_list_dir\",{\"path\":\"D:\\\\work\\\\docs\"}]": {
+  "path": "D:\\work\\docs",
+  "entries": [],
+  "truncated": false
+ },
+ "[\"fs_list_dir\",{\"path\":\"D:\\\\photos\"}]": {
+  "path": "D:\\photos",
+  "entries": [],
+  "truncated": false
+ },
+ "[\"fs_list_dir\",{\"path\":\"D:\\\\closed\"}]": {
+  "error": "PERMISSION_DENIED"
+ },
+ "[\"fs_list_dir\",{\"path\":\"D:\\\\nothing\"}]": {
+  "error": "NOT_FOUND"
+ },
+ "[\"fs_list_dir\",{\"drives\":true}]": {
+  "path": "",
+  "entries": [
+   {
+    "name": "C:\\",
+    "isDir": true
+   },
+   {
+    "name": "D:\\",
+    "isDir": true
+   },
+   {
+    "name": "E:\\",
+    "isDir": true
+   },
+   {
+    "name": "X:\\",
+    "isDir": true
+   },
+   {
+    "name": "Z:\\",
+    "isDir": true
+   }
+  ],
+  "truncated": false,
+  "drives": true
+ },
+ "[\"git_project_info\",{\"path\":\"C:\\\\Users\\\\user\"}]": {
+  "isGit": false,
+  "branches": []
+ },
+ "[\"scm_project_info\",{\"path\":\"C:\\\\Users\\\\user\"}]": {
+  "kind": "none"
+ },
+ "[\"project_preview\",{\"path\":\"C:\\\\Users\\\\user\"}]": {
+  "path": "C:\\Users\\user",
+  "files": [
+   "AppData",
+   "Application Data",
+   "Contacts",
+   "Cookies",
+   "Desktop",
+   "Documents",
+   "Downloads",
+   "Favorites",
+   "Links",
+   "Local Settings",
+   "Music",
+   "My Documents"
+  ],
+  "contributors": []
+ },
+ "[\"git_project_info\",{\"path\":\"D:\\\\\"}]": {
+  "isGit": false,
+  "branches": []
+ },
+ "[\"scm_project_info\",{\"path\":\"D:\\\\\"}]": {
+  "kind": "none"
+ },
+ "[\"project_preview\",{\"path\":\"D:\\\\\"}]": {
+  "path": "D:\\",
+  "files": [
+   "System Volume Information",
+   "closed",
+   "photos",
+   "work"
+  ],
+  "contributors": []
+ },
+ "[\"git_project_info\",{\"path\":\"D:\\\\work\"}]": {
+  "isGit": false,
+  "branches": []
+ },
+ "[\"scm_project_info\",{\"path\":\"D:\\\\work\"}]": {
+  "kind": "none"
+ },
+ "[\"project_preview\",{\"path\":\"D:\\\\work\"}]": {
+  "path": "D:\\work",
+  "files": [
+   "docs",
+   "src"
+  ],
+  "contributors": []
+ }
+}

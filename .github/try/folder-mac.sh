@@ -7,7 +7,7 @@ say() { if [ "$1" = 0 ]; then echo "ok    $2"; else echo "BAD   $2"; bad=1; fi; 
 swiftc -O -o "$work/look" .github/try/look.swift || exit 1
 L="$work/look"
 see() { n=$((n+1)); shot="$out/$(printf %02d $n)-$1.png"; screencapture -x "$shot"; "$L" words "$shot" 2>/dev/null >"$work/words"; echo "--- $(basename "$shot")"; cut -d' ' -f3- "$work/words" | tr '\n' '|' | cut -c1-1200; echo; }
-has() { grep -qiF -- "$1" "$work/words"; }
+has() { grep -qi -- "$1" "$work/words"; }
 want() { has "$1"; say $? "$2"; }
 # The word's own line first, a line that holds it after that; [2] counts from 1, or last.
 tap() {
@@ -30,17 +30,20 @@ git -C "$E/work" init -q -b trunk; git -C "$E/work" add .; git -C "$E/work" -c u
 schema="$(sed -nE 's/.*schemaVersion = ([0-9]+).*/\1/p' desktop/lib/core/harness_file_store_native.dart | head -1)"
 (cd cli && exec node --import tsx scripts/try-two-macs.mts "$(cd "$work" && pwd)" "$schema") >"$work/stack.log" 2>&1 &
 stack=$!; for _ in $(seq 90); do grep -q '^ready' "$work/stack.log" && break; kill -0 $stack 2>/dev/null || break; sleep 1; done
-grep -q '^ready' "$work/stack.log"; say $? "both computers run" || true
+grep -q '^ready' "$work/stack.log"; say $? "the three computers run"
 [ "$bad" = 0 ] || { tail -30 "$work/stack.log"; exit 1; }
 curl -s 127.0.0.1:19564/up; echo
+begin() {
 python3 -I - "$work" <<'PY'
 import json, subprocess, sys
 env = {k: str(v) for k, v in json.load(open(sys.argv[1] + '/app-env.json')).items()}
 env.pop('FLUTTER_TEST', None)
-subprocess.Popen(['/Applications/Tim.app/Contents/MacOS/Harness'], env=env, stdout=open(sys.argv[1] + '/app.log', 'w'), stderr=subprocess.STDOUT, start_new_session=True)
+subprocess.Popen(['/Applications/Tim.app/Contents/MacOS/Harness'], env=env, stdout=open(sys.argv[1] + '/app.log', 'a'), stderr=subprocess.STDOUT, start_new_session=True)
 PY
 sleep 12; osascript -e 'tell application "System Events" to set frontmost of (first process whose bundle identifier is "ai.autonomous.harness") to true'
-sleep 5; see start
+sleep 5
+}
+begin; see start
 . .github/try/steps.sh
 echo "=== the app"; grep -n -i -E 'exception|error|fatal' "$work/app.log" | head -12 | cut -c1-300; echo ...; tail -25 "$work/app.log" | cut -c1-300; echo "=== the computers"; for m in a b; do curl -s "127.0.0.1:19564/log?m=$m" | tail -25 | cut -c1-240; echo ---; done
 find "$HOME/Library/Logs/DiagnosticReports" -name '*arness*' 2>/dev/null | grep . && say 1 "a crash report" || say 0 "no crash report"

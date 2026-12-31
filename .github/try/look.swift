@@ -23,13 +23,13 @@ case "type":
     let u = Array(String(c).utf16)
     for down in [true, false] {
       let e = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down)
-      e?.keyboardSetUnicodeString(stringLength: u.count, unicodeString: u); post(e)
+      e?.flags = []; e?.keyboardSetUnicodeString(stringLength: u.count, unicodeString: u); post(e)
     }
   }
 case "key": // key code, then cmd or nothing
   for down in [true, false] {
     let e = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(a[2])!, keyDown: down)
-    if a.count > 3 { e?.flags = .maskCommand }; post(e)
+    e?.flags = a.count > 3 ? .maskCommand : []; post(e)
   }
 default: exit(2)
 }
