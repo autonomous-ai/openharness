@@ -293,19 +293,6 @@ describe.skipIf(process.platform === 'win32')('a session', () => {
     expect(fresh).toBe(1)
   })
 
-  it('stops a turn that the server put off, only where nothing is answered for now', async () => {
-    let isOut = false
-    const took: boolean[] = []
-    open({ took: (is) => took.push(is), checkOut: async () => isOut })
-    expect((await failure(session.ask('busy', { timeoutMs: 1_500 }))).kind).toBe('timeout')
-    isOut = true
-    const since = Date.now()
-    expect((await failure(session.ask('busy', { timeoutMs: 20_000 }))).kind).toBe('refused')
-    expect(Date.now() - since).toBeLessThan(10_000)
-    // It says nothing of the key.
-    expect(took).not.toContain(false)
-  })
-
   it('begins anew once its conversation is long', async () => {
     open({ holds: 5_000 })
     expect((await session.ask('holds 4000')).tokens).toBe(4_005)

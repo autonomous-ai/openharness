@@ -49,13 +49,12 @@ describe('between Talk and the model', () => {
     await one.close(); ours.closeAllConnections(); await new Promise((done) => ours.close(done))
   })
 
-  // Claude Code puts a 429 again by itself, and they waited (2026-12-31).
-  it('tells Claude Code to leave it where the day is used up, and who watches; one that is busy is neither', async () => {
+  it('tells who watches where the day is used up, and not where it is only busy', async () => {
     let told = 0
     const one = await openDoor({ baseUrl: `http://127.0.0.1:${(model.address() as AddressInfo).port}`, isPlain: () => false, usedUp: () => { told++ }, log: () => {} })
-    const asks = async (after: string) => { answers = (_, response) => { response.writeHead(429, { 'retry-after': after }).end('{}') }; const its = await fetch(`${one.url}/v1/messages`, { method: 'POST', headers: { [PASS]: one.pass }, body: JSON.stringify(asked) }); await its.text(); return [its.status, its.headers.get('x-should-retry'), told] }
-    expect(await asks('30')).toEqual([429, null, 0])
-    expect(await asks('47927')).toEqual([429, 'false', 1])
+    const asks = async (after: string) => { answers = (_, response) => { response.writeHead(429, { 'retry-after': after }).end('{}') }; const its = await fetch(`${one.url}/v1/messages`, { method: 'POST', headers: { [PASS]: one.pass }, body: JSON.stringify(asked) }); await its.text(); return [its.status, told] }
+    expect(await asks('30')).toEqual([429, 0])
+    expect(await asks('47927')).toEqual([429, 1])
     await one.close()
   })
 

@@ -173,12 +173,11 @@ export async function openDoor({ baseUrl, instead, isPlain, writes, heard, usedU
     }
     // [heard] is of a model of their own, which says nothing of ours.
     if (!heard) sawLine()
-    // All of its day is given. Claude Code would try that again and again, and it is told not to; what watches ours is told.
-    const isUsedUp = usedUntil(answer.status, answer.headers.get('retry-after'), now()) !== undefined
-    if (isUsedUp) usedUp?.()
+    // All of its day is given: Claude Code leaves it at once by itself (measured with 2.1.358, 2026-12-31).
+    if (usedUntil(answer.status, answer.headers.get('retry-after'), now()) !== undefined) usedUp?.()
     // 400: the request itself is wrong, which says nothing of the model.
     if (answer.status !== 400) heard?.(answer.ok ? 'took' : answer.status === 401 || answer.status === 403 ? 'key' : 'down')
-    response.writeHead(answer.status, { ...passed(answer.headers), ...(isUsedUp && { 'x-should-retry': 'false' }) })
+    response.writeHead(answer.status, passed(answer.headers))
     if (answer.body) await pipeline(Readable.fromWeb(answer.body as Parameters<typeof Readable.fromWeb>[0]), response)
     else response.end()
   }
