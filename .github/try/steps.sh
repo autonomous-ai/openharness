@@ -10,8 +10,8 @@ pill() {
 arrow() {
   screencapture -x -R 0,0,1024,768 "$work/now.png"; local left y rest
   read -r left y rest <<<"$("$L" words "$work/now.png" left 2>/dev/null | grep -F 'Search branches' | head -1)"; [ -n "$left" ] || { echo "note  no search row"; return 1; }
-  case "$rest" in Search*) left=$((left - 34));; *) left=$((left - 8));; esac
-  echo "note  the arrow at $((left + 240 - 22)) $y"; "$L" click $((left + 240 - 22)) "$y"; sleep "${1:-3}"
+  case "$rest" in Search*) left=$((left - 42));; *) left=$((left - 16));; esac
+  echo "note  the arrow at $((left + 240 - 30)) $y"; "$L" click $((left + 240 - 30)) "$y"; sleep "${1:-3}"
 }
 g() { git -c user.name=A -c user.email=a@example.invalid -c init.defaultBranch=trunk "$@"; }
 push() { g -C "$work/seed" push -q origin "trunk:refs/heads/$1"; say $? "another computer pushes $1"; }
