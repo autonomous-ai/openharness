@@ -22,7 +22,7 @@ import { hasMore } from './byName.js'
 import { isSameOrder } from './sameOrder.js'
 import { keepsSlip, slipOf } from './slip.js'
 import { forgets, hasAll, holdsLimit, isNoToIt, isYesAlone, leavesOut, repeatsLimit, stands, keyOf, type ReadBack, type Second, limitOf, limitsIt, limitToIdea, withLimit } from './second.js'
-import { afterYes, isLedByAnswer, against, agrees, answersIt, asksAFact, asksMore, asksOfChief, asksWhy, asksWhyNot, asSpoken, beforeDoubt, beginsNo, chooses, clauses, content, doubts, endsAsking, isAbout, isAllDoubted, isBare, isHalf, isLimitAlone, isNo, isOrder, isQuestion, isRetry, isSameWay, isShaky, isTold as knowsOf, isYes, isYesOrNo, misheard, namesThing, optionOf, plain, type Put, readsAsAnswer, readsAsWish, restates, saidOfIt, saysAll, saysNot, saysThere, saysWhat, saysWhen, shares, takenBack, tellsOfOthers, theirWords, tongueOf, unasked, understood, wantsForMe, within, yesAndWhen } from './heard.js'
+import { afterYes, isLedByAnswer, against, agrees, answersIt, asksAFact, asksIfAny, asksMore, asksOfChief, asksWhy, asksWhyNot, asSpoken, beforeDoubt, beginsNo, chooses, clauses, content, doubts, endsAsking, isAbout, isAllDoubted, isBare, isHalf, isLimitAlone, isNo, isOrder, isQuestion, isRetry, isSameWay, isShaky, isTold as knowsOf, isYes, isYesOrNo, misheard, namesThing, optionOf, plain, type Put, readsAsAnswer, readsAsWish, restates, saidOfIt, saysAll, saysNot, saysThere, saysWhat, saysWhen, shares, takenBack, tellsOfOthers, theirWords, tongueOf, unasked, understood, wantsForMe, within, yesAndWhen } from './heard.js'
 import { asksFirst } from './picking.js'
 import { asSaid, bareWords } from './lead.js'
 import { findAgent, handles, mentioned, NAMED } from './names.js'
@@ -1032,7 +1032,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
         if (message.length > 2_000) return no('At most 2,000 letters. Nothing was sent.')
         // A yes lets go whoever waits for one, so it is theirs, and to this: "They did a great job." had gone as "Yes, go ahead." (chiefWalk.e2e.ts, seed 2041), and what they
         // said yes to a moment before was another's.
-        if ((isBare(message) && isYes(message)) || (isLedByAnswer(message) && !beginsNo(message))) {
+        if ((isBare(message) && isYes(message)) || (isLedByAnswer(message) && !beginsNo(message) && !asksIfAny(message))) {
           if (!LETS_GO.test(plain(aloudOf(earlier ?? (given !== undefined && isOrder(given) ? given : undefined), heard)))) return no(`"${message}" says yes, and they did not: "${aloud}". Nothing was sent. Write what they said, or answer them.`)
           if (saysWhom.length && !saysNot(heard) && !ids.every((id) => saysWhom.includes(id))) return no(`"${message}" lets that agent go on, and they named ${saysWhom.map((id) => names.get(id) ?? id).join(' and ')}: "${heard}". Nothing was sent to it.`)
         }
