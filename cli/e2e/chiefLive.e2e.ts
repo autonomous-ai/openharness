@@ -741,11 +741,11 @@ describe.skipIf(!REAL_CLAUDE)('LIVE as voice notes, over a restart, on two compu
       await types('-l', DRAFT)
       await until('its box to be drawn', async () => (await world.daemon.capture(pane)).includes(DRAFT) || null, 15_000, 100)
       const had = live.given(mill).length, heard = pro.heard.length, notes = ['Move the crane to the left.', 'And paint the boat blue.']
+      // One right behind the other: six seconds after a note its key is green, to say that it waits, and the next press plays that.
       for (const words of notes) {
         await live.records(mill)
         await live.speaks(words)
         await live.presses(mill)
-        await sleep(6_000)
       }
       // In steps: a clock that jumps by minutes is a computer that slept.
       await until('the core to give them up', async () => { world.later(10_000); await sleep(1_000); return waits('draft_open') > 0 || null }, 60_000, 10)
