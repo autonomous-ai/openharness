@@ -1,0 +1,167 @@
+/** What they choose, lean to or order goes to an agent only where they want it told now. Each case says what the judge finds (settled.ts); made-up words only. */
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { Book } from '../shared/book.js'
+import type { ChiefAgent, Decision } from '../types.js'
+import { openDecisions, type Decisions } from './decisions.js'
+import { openDelivery } from './deliver.js'
+import { openNotes } from './notes.js'
+import { openTalk, type Talk } from './talk.js'
+import { FakeDevices, FakeReader, folder, obeys, readsSent } from './testing/fakes.js'
+import type { Reading } from './reads.js'
+import type { Settled, Wanting } from './settled.js'
+import type { Overheard } from './toWhom.js'
+
+const NEAR = -20
+let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, attic: ChiefAgent, clock: number, voices: number, odds: number | undefined, overheard: Overheard[], asked: Wanting[], settles: (one: Wanting) => Settled, reading: Reading | undefined
+const now = (): number => clock
+beforeEach(async () => {
+  clock = Date.now(); voices = 0; odds = 5; overheard = []; asked = []; settles = () => 'send'; reading = undefined
+  const book = new Book(folder(), now)
+  reader = new FakeReader(now); devices = new FakeDevices()
+  ;[attic] = ['Attic', 'Kettle'].map((name) => reader.add(name)) as [ChiefAgent]
+  decisions = await openDecisions({ book, reader, model: 'm', log: () => {}, now })
+  const delivery = openDelivery({ reader, decisions, devices, settles: async (one) => { asked.push(one); return settles(one) } })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: obeys(() => talk, delivery, () => reader.agents(), async () => ({ text: '<say>I see.</say>', tokens: 1 })), close: async () => {} }, log: () => {}, whom: async (what) => { overheard.push(what); return odds }, now, reads: async () => reading, claims: readsSent((one) => one === 'I see.') })
+  decisions.follow(() => talk.changed())
+  talk.line({ pro: true, quiet: false }); talk.line({ locked: false }); talk.line({ touch: 'talk' })
+  asked = []
+})
+afterEach(async () => { await talk.close(); decisions.stop() })
+
+const say = async (text: string, is: number | undefined = odds, loud = NEAR, isOut = true): Promise<string> => {
+  const from = devices.clips.length, ends = devices.ends, last = devices.clips.at(-1)
+  odds = is
+  if (isOut && last) talk.line({ said: { id: last.id!, ok: true } })
+  clock += 2_000
+  talk.line({ heard: { id: `t${++voices}`, text, loud } })
+  await devices.until(() => devices.clips.length > from || devices.ends > ends)
+  while (talk.turn()) await new Promise((done) => setImmediate(done))
+  return devices.clips.slice(from).map((clip) => clip.text).join(' ')
+}
+const ask = async (tongue: 'en' | 'vi' = 'en'): Promise<Decision> => {
+  const question = tongue === 'vi' ? 'Huy hiệu hình tròn hay hình vuông?' : 'Circles or squares for the badges?', options = tongue === 'vi' ? ['Hình tròn', 'Hình vuông'] : ['Circles', 'Squares']
+  const d = decisions.add({ kind: 'design', agent: attic.id, message: reader.write(attic, 'agent', question).n, question, options, facts: [], spoken: question, pick: 0, why: '', isPrivate: false } as Parameters<Decisions['add']>[0])
+  const from = devices.clips.length
+  talk.line({ touch: 'next', decision: d.id }); await devices.until(() => devices.clips.length > from)
+  return d
+}
+const sent = (): string[] => devices.sends.map((one) => one.text.split('\n')[0]!)
+const isOpen = (d: Decision): boolean => decisions.get(d.id)!.how === undefined
+const ways = { own: 0, later: 0, over: 0, else: 0 }, own: Reading = { options: [0, 0], ways: { ...ways, own: 1 } }, first: Reading = { options: [1, 0], ways }
+
+describe('an answer that its agent is not to hear yet', () => {
+  it.each([
+    ['their own words', "I'm leaning towards circles, but don't tell Attic yet.", own], ['an option', "Circles, but don't tell Attic yet.", first], ['a yes to what it would take', "Yes, circles, but keep that between us.", first],
+  ])('stays here, read as %s, and the question stays open', async (_, words, is) => {
+    const d = await ask()
+    reading = is; settles = () => 'hold'
+    expect(await say(words)).toBe("I won't tell Attic yet.")
+    expect([sent(), isOpen(d)]).toEqual([[], true])
+    // The judge has the question, whose it is and all that they said.
+    expect(asked.at(-1)).toMatchObject({ to: 'Attic', said: words, asks: { question: d.question, options: ['Circles', 'Squares'] } })
+    // And it is still theirs to answer.
+    settles = () => 'send'; reading = first
+    await say('Circles.')
+    expect([sent(), isOpen(d)]).toEqual([['Circles'], false])
+  })
+  it('in Vietnamese too', async () => {
+    const d = await ask('vi')
+    reading = first; settles = () => 'hold'
+    expect(await say('Hình tròn, nhưng khoan nói với Attic.')).toBe('Chưa nói gì với Attic.')
+    expect([sent(), isOpen(d)]).toEqual([[], true])
+  })
+})
+describe('an answer that is not settled', () => {
+  it('is talked on about, and nothing goes', async () => {
+    const d = await ask()
+    reading = own; settles = () => 'open'
+    expect(await say("I'm leaning towards circles.")).not.toMatch(/sent|gửi/i)
+    expect([sent(), isOpen(d)]).toEqual([[], true])
+  })
+  it('is asked once where nobody can tell, and their yes sends it', async () => {
+    const d = await ask()
+    reading = first; settles = () => 'unsure'
+    expect(await say('Circles, I suppose, sort of.')).toBe('Send circles to Attic?')
+    expect(sent()).toEqual([])
+    await say('Yes.')
+    expect([sent(), isOpen(d)]).toEqual([['Circles'], false])
+  })
+  it('and in words of their own', async () => {
+    const d = await ask()
+    reading = own; settles = () => 'unsure'
+    expect(await say('Triangles, I suppose, sort of.')).toMatch(/Attic.*riangles.*\?$/)
+    expect(sent()).toEqual([])
+    await say('Yes.')
+    expect([sent().join().toLowerCase(), isOpen(d)]).toEqual([expect.stringContaining('triangles'), false])
+  })
+  it('a judge that fails sends nothing', async () => {
+    await ask()
+    reading = first; settles = () => { throw new Error('no answer') }
+    expect(await say('Circles, please, for the badges.')).toBe('Send circles to Attic?')
+    expect(sent()).toEqual([])
+  })
+})
+describe('a yes to what Chief offered', () => {
+  const yes: Reading = { options: [1, 0], ways }
+  /** Chief offers it in its own words, as it does where nobody can tell. */
+  const offered = async (): Promise<void> => {
+    settles = () => 'later'
+    expect(await say('Tell Attic to print the poster.')).toBe('Tell Attic now?')
+    expect(sent()).toEqual([])
+  }
+  it.each([['hold', "Yes, but don't tell Attic yet.", yes], ['hold', "Yeah, it should. I'll tell Attic myself.", own], ['later', 'Do it, but not before I have seen it.', yes]] as const)('and %s: "%s" sends nothing, and is not read back', async (how, words, is) => {
+    await offered()
+    settles = () => how; reading = is
+    expect(await say(words)).toBe("I won't tell Attic yet.")
+    expect(sent()).toEqual([])
+    // What they say to that is no yes to the offer.
+    settles = () => 'send'
+    await say('Okay.')
+    expect(sent()).toEqual([])
+  })
+  it('that is not settled sends nothing', async () => {
+    await offered()
+    settles = () => 'open'; reading = yes
+    await say('Yes, at some point.')
+    expect(sent()).toEqual([])
+  })
+  it('sends it where it is one, with more behind it too', async () => {
+    await offered()
+    settles = () => 'send'; reading = yes
+    await say('Yes.')
+    expect(sent().join()).toContain('rint the poster')
+  })
+})
+describe('what is to go goes as before', () => {
+  it.each(['Circles.', 'circles'])('"%s" is an option and nothing beside it: nobody is asked', async (words) => {
+    await ask()
+    reading = first; settles = () => 'hold'
+    await say(words)
+    expect([sent(), asked]).toEqual([['Circles'], []])
+  })
+  it.each(['Not now, wait with it.', 'No, leave it for the week.'])('"%s", a wait that is one of its ways, is the answer', async (words) => {
+    const d = decisions.add({ kind: 'ship', agent: attic.id, message: reader.write(attic, 'agent', 'Print it?').n, question: 'Print it?', options: ['Print it now', 'Wait with it'], facts: [], spoken: 'Print it?', pick: 0, why: '', isPrivate: false, yes: 0, no: 1 } as Parameters<Decisions['add']>[0])
+    const from = devices.clips.length
+    talk.line({ touch: 'next', decision: d.id }); await devices.until(() => devices.clips.length > from)
+    reading = { options: [0, 1], ways }; settles = () => 'hold'
+    await say(words)
+    expect([sent().length, isOpen(d)]).toEqual([1, false])
+  })
+  it.each([["Don't wait, go with circles.", first], ['Not circles, triangles.', own]] as const)('"%s" goes at once', async (words, is) => {
+    await ask()
+    reading = is
+    await say(words)
+    expect([sent().length, asked.length]).toEqual([1, 1])
+  })
+})
+describe('an order', () => {
+  it('that its agent is not to hear yet stays here', async () => {
+    settles = () => 'hold'
+    expect(await say('Tell Attic to print the poster, but not yet, keep it for now.')).toBe("I won't tell Attic yet.")
+    expect([sent(), asked.at(-1)!.message !== undefined]).toEqual([[], true])
+  })
+  it('goes where they want it', async () => {
+    await say('Tell Attic to print the poster.')
+    expect(sent().join()).toContain('rint the poster')
+  })
+})

@@ -1008,6 +1008,12 @@ Chief to devices:
   asked, by itself, whether they left open which one they mean: with the agent that was picked, what was said last by and to it, and the names of others. Then they hear "Who should I tell
   to stop?", or of anything but a stop "Who should I tell?", once, and the order goes to the one they name. It is not asked where they mean all of them, stand on that agent's question, or answer "Which one?".
 - **An offer for one agent, and they say more of them** ("tell both", "kêu tụi nó …"): that is no yes to it but an order of its own (`isForMore` in `brain/saidWhom.ts`), and the offer is off.
+- **Nothing goes that they do not want told now** (`brain/settled.ts`). What they choose is one thing, and whether its agent is to hear it now another: "Circles, but keep that between us." chooses, "I'm
+  leaning towards circles." does not yet. The small judge is asked for one word beside what else is asked, of every answer that says more than an option or a yes, of what they say to an offer or an idea of
+  Chief's, and of every order, at the one door that all of them leave by (`give` and `tell` in `brain/deliver.ts`). `hold`: nothing goes, no question is put that a yes would send, Chief says "I won't tell
+  Shop yet.", and the question stays open. `later`, an order for another time or on a word of theirs: "Tell Shop now?", as Chief cannot keep a time. `open`: the talk goes on. No surer than that, or no word
+  in time: "Send circles to Shop?". That the thing itself is to wait ("Not yet, finish the text first.") is the answer, and goes. Of 78 made-up sentences that must not go none went, and of 98 others 96 did
+  (`testing/settledScore.ts`).
 - **Every message for an agent is read before it goes** (`brain/fits.ts`): whether it is what they want that agent to get now. The model that holds the talk is asked for one word, with the last
   eight lines of the talk and what went to whom then: it is so, says more than they did, is against it, is an order from before, or says nothing to do. It goes where that is likely enough (`LEAST`).
   What stands word for word in the order that they give now is none from before, whatever the word. Else nothing goes, and the model hears why; with no word in 2 s it is read back to them ("Three minds"). Of a word that only code can count, a number that nobody said, no model is asked: it does not go. What they
