@@ -8,7 +8,7 @@ import { yesTo } from '../decide/yesTo.js'
 import type { About, ChiefAgent, Decision, Devices, Over, Reader, Trace } from '../types.js'
 import { aboutOf, askedDigest } from '../shared/saw.js'
 import { isIdea, isOpen } from './check.js'
-import { givesTo, ideaText, saysToIdea } from './initiative.js'
+import { givesTo, ideaText, saysToIdea, sinceSaid } from './initiative.js'
 import { ideaWith } from './withChange.js'
 import { goesAhead } from './choice.js'
 import { forYou } from './forYou.js'
@@ -332,13 +332,16 @@ function planQuote(plan: string): string {
  * yet"; "okay do that" told it nothing). [first] is the option, or their own words when those say it. One of two titles that they
  * chose goes without the "No," that Chief's question gave it: "the second one" had reached an agent as 'No, "A bowl for the cold days"' (2026-12-30).
  */
-export function answerText(d: Pick<Decision, 'spoken'> & { options?: string[]; how?: Decision['how'] }, first: string, heard: string, advice?: string): string {
+export function answerText(d: Pick<Decision, 'spoken'> & { options?: string[]; how?: Decision['how'] }, first: string, heard: string, advice?: string, /** What was said since the question was put: "Yes." to another question of Chief's tells the agent nothing. */ since: ReadonlyArray<{ heard: string; said: string }> = []): string {
   if (d.options?.includes(first) && /^(?:no|không)\s*[,:–-]\s*["“«]/iu.test(first) && !saysNot(heard) && !isYesOrNo(heard)) first = bareOption(first)
   const isAll = plain(first) === plain(heard), all = heard.trim()
   // In their own words it is all they said, to its last full stop.
   // A yes, or "until Friday", is to what Chief said it would do: whoever reads them has to know that. A yes to a no that was read back is not told of: it would read as the answer.
-  return `${isAll && all.startsWith(first) && !d.options?.includes(first) ? all : first}\n\nThat is my answer to "${d.spoken}"${d.how === 'auto' ? ' It stands over what Chief gave you for me.' : ''}${advice ? ` Chief had added: "${advice}"` : ''}${isAll || (saysNot(first) && isBareYes(heard)) ? '' : ` What I said aloud to Chief: "${heard}"`}`
+  return `${isAll && all.startsWith(first) && !d.options?.includes(first) ? all : first}\n\nThat is my answer to "${d.spoken}"${d.how === 'auto' ? ' It stands over what Chief gave you for me.' : ''}${advice ? ` Chief had added: "${advice}"` : ''}${isAll || (saysNot(first) && isBareYes(heard)) ? '' : ` What I said aloud to Chief: "${heard}"`}${since.length ? `\n${sinceSaid(since, MOST_SINCE)}` : ''}`
 }
+
+/** So many exchanges since the question an agent reads with their own words. */
+const MOST_SINCE = 2
 
 /** All they said for it, over two breaths. */
 const aloudOf = (earlier: string | undefined, heard: string): string => (earlier ? `${earlier} … ${heard}` : heard)
@@ -696,7 +699,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
         const screen = question ? { id: question.id, words: askedDigest(question.text, question.options) } : side === d && d.screen ? { words: d.shows ?? '' } : undefined
         const isOther = !question && await isAskedAnew(reader, reader.agent(agent), message)
         const about = { ...await aboutOf(reader, reader.agent(agent), { ...(saw && { saw }), ...(screen && { screen }), until: heardAt ?? turn.from }), ...(isOther && { isOther }), ...(isThere && { option: first }) }
-        return send(turn, agent, same?.find((one) => one.agent === agent)?.text ?? answerText(d, first, picked === null ? heard : said, isNamed ? undefined : advice?.said ?? turn.offeredAt), { decision: d.id, about })
+        return send(turn, agent, same?.find((one) => one.agent === agent)?.text ?? answerText(d, first, picked === null ? heard : said, isNamed ? undefined : advice?.said ?? turn.offeredAt, picked === null && isRead(turn) ? turn.sinceAsked?.(d) : undefined), { decision: d.id, about })
       }))
       const reason = why ? theirWords(turn.heard, why) : undefined
       // "Yes, but not on Friday" goes in their own words, and is the yes all the same to who counts what they chose.

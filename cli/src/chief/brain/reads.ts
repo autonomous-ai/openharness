@@ -26,9 +26,11 @@ const READS_MS = 2_000
 export async function readsAs({ d, since, heard, advice }: Heard, access: LookAccess, signal: AbortSignal): Promise<Reading | undefined> {
   // One of theirs gives no odds of each: code's own rules tell.
   if (access.isTheirs) return undefined
+  // The talk first, to its last words, and the ways behind it: a small "okay" is to what Chief said last ("So no chairs?" "Yes." is the no).
+  const line = (who: string, words: string): string => `${who}: "${words}"`
   const text = [
-    `The question: ${d.question}`, `The ways to answer it:\n${d.options.map((one, i) => `${i + 1}: ${one}`).join('\n')}`, `They heard it as: "${d.spoken}"${advice ? ` Chief added what it would do: "${advice}" A yes alone is to that.` : ''}`,
-    ...(since.length ? [`What was said since:\n${since.slice(-MOST_SINCE).map(({ who, words }) => `${who}: "${words}"`).join('\n')}`] : []), `They say now: "${heard}"`,
+    line('Chief', [d.spoken, advice].filter(Boolean).join(' ')), ...since.slice(-MOST_SINCE).map(({ who, words }) => line(who, words)), line('They', heard), '',
+    `The question: ${d.question}`, ...d.options.map((one, i) => `${i + 1}: ${one}`), WAYS.join(', '),
   ].join('\n')
   const words = [...d.options.map((_, i) => String(i + 1)), ...WAYS]
   const chances = await chancesOf({ system: prompt('reads'), text: redact(text), access, words, timeoutMs: READS_MS, signal }).catch(() => undefined)

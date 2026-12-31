@@ -940,8 +940,8 @@ Chief to devices:
   more fit they are asked, "Which one, Docs or Site?", and the name they say then is the answer to that alone: it sends nothing. With a question just
   put to them it is of that, and nothing is asked back.
 - **What they say to a question of Chief's is read once, and done** (`brain/talk/answer.ts`, `brain/reads.ts`). It stands before an agent's question, an idea, an order asked back, a second yes and
-  "to all of them?". The model that holds the talk tells in one word what their words are to it, with what was said since it was put: one of its ways goes at once, their own words go as they
-  said them, later puts it off, over closes it and its agent hears that. What is no answer sends nothing, and is answered as if nothing had been asked. Sure of nothing, Chief asks once, short
+  "to all of them?". The model that holds the talk tells in one word what their words are to it, with what was said since it was put, also of a bare "yes": it is to what Chief
+  said last ("So no chairs?" "Yes." is the no). One of its ways goes at once, their own words go as they said them, with what was said since, later puts it off, over closes it and its agent hears that. What is no answer sends nothing, and is answered as if nothing had been asked. Sure of nothing, Chief asks once, short
   ("Do it, yes?"), and does what is likeliest then. No rule of words weighs it again: on 2026-12-31 an idea got six yeses and never went, as each time another rule asked back. Before
   something is deleted, paid or published it is asked once more, in one short question, and never a third time.
 - **What goes on a yes to an idea is what they heard** (`ideaText` in `brain/initiative.ts`): the idea as Chief put it, what was said of it since, and what they said to it, word for word. The
