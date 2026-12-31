@@ -126,6 +126,8 @@ const BARE_MS = 10 * 60_000
 const A_FEW_WORDS = 6
 /** This far under how loud they mostly are (toWhom.ts `nearer`), it is more often somebody else. */
 const FAR = -1.5
+/** For what cannot be taken back it is so from 4 dB under that on: of 35 sentences of theirs in a day none was more than 1.5 dB under it, and the room's were 6 and more (2026-12-31). */
+const FAR_FOR_GOOD = 0
 /** From here on nobody can be sure that they are not. */
 const FARTHER = -1
 /** The judge's word counts for no more than this: a bare "Yes." behind Chief's question is 7 whoever says it, so there the voice and the room have to count. */
@@ -639,13 +641,13 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
      *  is to is not, from there: "Not yet." and "Yes.", both to the other Chief, were one order (2026-12-30). And so is a bare yes or no after
      *  somebody else has asked something: it is to whoever asked last. */
     const doubtsWhose = (isUnjudged = false): void => {
-      const isToThem = askedAfter !== undefined && askedAfter === talk.before && isYesOrNo(turn.heard), isFar = isFromFar || (known.length > 0 && voice <= FAR)
+      const isToThem = askedAfter !== undefined && askedAfter === talk.before && isYesOrNo(turn.heard), isFar = isFromFar || (known.length > 0 && (turn.second && room.hasOthers() ? voice < FAR_FOR_GOOD : voice <= FAR))
       // It was asked back: a doubt of a question, for which nothing is sent, says nothing of what comes after that. So it was where the model asked whom an order of
       // theirs is for: "Docs, or site?" "Docs." was asked a second time (2026-12-30).
       const { offer, crowd, again, later, leaves } = turn.stands, isBack = turn.put?.how === 'back' || [offer, crowd, again, later, leaves].some((one) => one !== undefined) || (turn.earlier !== undefined && /\?\s*$/u.test(turn.before))
       // "Right." to what was read back is a yes to it, and to nothing else.
       const isBare = isYesOrNo(turn.heard) || (isBack && agrees_(turn.heard))
-      const others = room.hasOthers(), isEnough = (isDoubted || wasEnough) && isBack && !(isFar && others && isYes(yesOrNoIn(turn.heard) ?? '') && !turn.isByName && !shares(turn.heard, turn.before))
+      const others = room.hasOthers(), isSaidOut = turn.isByName === true || shares(turn.heard, turn.before), isEnough = (isDoubted || wasEnough || (turn.second !== undefined && isSaidOut)) && isBack && !(isFar && others && isYes(yesOrNoIn(turn.heard) ?? '') && !isSaidOut)
         && !(isMany && (isBetween || (!isBare && !shares(turn.heard, turn.before))))
       // Nobody else was heard yet, and what Chief asked back came from far away as this does: it may have been the first of somebody else.
       const isPair = isBack && wasFar
