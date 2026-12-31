@@ -414,3 +414,46 @@ describe('lines that were not the person\'s', () => {
     expect(theirs(kept)).toEqual(['7 other, a program', '9 other, a program'])
   })
 })
+
+describe('a command an agent ran, as files from before have it', () => {
+  const ran = (text: string, at = NOW): Omit<KeptLine, 'n'> => line(text, at, { from: 'tool' as 'agent' })
+  const all = (): string[] => readFileSync(join(folder, 'events', 'm', 'a.jsonl'), 'utf8').trim().split('\n').map((one) => { const { n, text } = JSON.parse(one) as KeptLine; return `${n} ${text}` })
+
+  it('is no message for anybody', () => {
+    const kept = new Kept(folder)
+    kept.append('m', 'a', [ran('ls'), line('one'), ran('make'), line('two', NOW, { update: true }), ran('make'), ran('make')])
+    expect(texts(kept)).toEqual(['2 one', '4 two'])
+    expect(texts(kept, { limit: 1 })).toEqual(['4 two'])
+    expect([texts(kept, { before: 4, limit: 1 }), texts(kept, { after: 0, limit: 1 }), texts(kept, { after: 4 })]).toEqual([['2 one'], ['2 one'], []])
+    expect(texts(kept, { by: 'tool' })).toEqual([])
+    expect(kept.find('m', 'a', () => true)?.n).toBe(4)
+    expect(kept.find('m', 'a', () => true, 'make')).toBe(null)
+    expect(kept.findAll('m', 'a', () => true, '', 9).map(({ n }) => n)).toEqual([4, 2])
+    expect(kept.tail('m', 'a', 1).map(({ n }) => n)).toEqual([2, 4])
+    expect(kept.lines('m', 'a', [...kept.marks('m', 'a')]).map(({ n }) => n)).toEqual([4, 2])
+  })
+
+  it('has a number that is given to no other, whatever its file goes through', async () => {
+    const kept = new Kept(folder)
+    kept.append('m', 'a', [ran('old', NOW - 40 * DAY), line('gone', NOW - 40 * DAY), ran('ls', NOW - DAY), line('one', NOW - DAY, { from: 'person' }), ran('make')], 10)
+    expect([kept.last('m', 'a'), new Kept(folder).last('m', 'a'), kept.newest('m').get('a')!.n, kept.highest()]).toEqual([15, 15, 15, 15])
+    await kept.prune(NOW)
+    expect(all()).toEqual(['13 ls', '14 one', '15 make'])
+    kept.amend('m', 'a', (one) => (one.from === 'person' ? { ...one, from: 'other' } : one))
+    expect(all()).toEqual(['13 ls', '14 one', '15 make'])
+    // In front of the oldest there is, be it no message.
+    expect(kept.prepend('m', 'a', [line('before', NOW - DAY)], 11).map(({ n }) => n)).toEqual([12])
+    expect(all()).toEqual(['12 before', '13 ls', '14 one', '15 make'])
+    kept.dropUntil('m', 'a', new Date(NOW - DAY).toISOString())
+    expect(all()).toEqual(['15 make'])
+    expect(new Kept(folder).append('m', 'a', [line('two')])[0]!.n).toBe(16)
+    expect(texts(kept)).toEqual(['16 two'])
+  })
+
+  it('stays where the lines beside it are put right', () => {
+    const kept = new Kept(folder)
+    kept.append('m', 'a', [line('fix it', NOW, { from: 'person' }), ran('make')])
+    expect(kept.add('m', 'a', [line('done', NOW, { b: [1] })]).tookBack).toEqual([1])
+    expect(all()).toEqual(['1 fix it', '2 make', '3 done'])
+  })
+})
