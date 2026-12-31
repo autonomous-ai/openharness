@@ -83,11 +83,32 @@ static void touches(void)
     assert(ht_faces_touch(&f, false, true) == HT_FACE_TODAY);
     end(&f);
 }
+static void presses(void)   // of the side button
+{
+    ht_faces_t f = {0};
+    assert(ht_faces_press(&f, false) == HT_FACE_TODAY && !ht_faces_held(&f) && ht_faces_release(&f, false) == HT_FACE_TODAY);
+    // Chief comes under it: today's face, which nobody sees, hears of no release.
+    assert(ht_faces_press(&f, false) == HT_FACE_TODAY);
+    ht_faces_welcome(&f, true, true, take);
+    assert(!ht_faces_held(&f) && ht_faces_release(&f, false) == HT_FACE_NOBODY);
+    assert(ht_faces_press(&f, false) == HT_FACE_CHIEF && ht_faces_held(&f) && ht_faces_release(&f, false) == HT_FACE_CHIEF);
+    assert(!ht_faces_held(&f) && ht_faces_release(&f, false) == HT_FACE_NOBODY);   // it is over
+    // An update's page has today's button. One that comes under a press gets no release; held on, what the press began on Chief's face is his still.
+    assert(ht_faces_press(&f, true) == HT_FACE_TODAY && ht_faces_release(&f, true) == HT_FACE_TODAY);
+    assert(ht_faces_press(&f, true) == HT_FACE_TODAY && !ht_faces_held(&f) && ht_faces_release(&f, false) == HT_FACE_NOBODY);
+    assert(ht_faces_press(&f, false) == HT_FACE_CHIEF && ht_faces_held(&f) && ht_faces_release(&f, true) == HT_FACE_NOBODY);
+    // His face goes under it.
+    assert(ht_faces_press(&f, false) == HT_FACE_CHIEF);
+    ht_faces_welcome(&f, false, false, take);
+    assert(!ht_faces_held(&f) && ht_faces_release(&f, false) == HT_FACE_NOBODY);
+    end(&f);
+}
 int main(void)
 {
     no_chief();
     chief_comes_and_goes();
     no_room();
     touches();
-    puts("faces: every order of welcomes, no memory, an update over it and whose a touch is PASS");
+    presses();
+    puts("faces: every order of welcomes, no memory, an update over it and whose a touch or a press is PASS");
 }

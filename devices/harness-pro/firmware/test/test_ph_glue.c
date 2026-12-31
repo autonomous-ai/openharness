@@ -881,6 +881,90 @@ static void a_note_has_its_pet(void)
     }
 }
 
+// The round dial's side button: to the light and talk, from any screen. What it asks of the app, but for what the computer hears of screens: a letter each.
+static const char *asks(void)
+{
+    static char all[33];
+    pod_out_t o[8];
+    char *p = all;
+    for (int i = 0, n = pod_ui_take_outs(&U, o, 8); i < n; i++) {
+        if (o[i].fx == POD_FX_VOICE_BEGIN) *p++ = 'o';
+        if (o[i].fx == POD_FX_VOICE_END) *p++ = 's';
+        if (o[i].fx == POD_FX_VOICE_ABORT) *p++ = 'x';
+        if (o[i].fx == POD_FX_CHIEF && !strcmp(o[i].row, "talk")) *p++ = 't';
+        if (o[i].fx == POD_FX_CHIEF && !strcmp(o[i].row, "stop")) *p++ = '.';
+        if (o[i].fx == POD_FX_CHIEF && !strcmp(o[i].row, "over")) *p++ = '!';
+    }
+    *p = 0;
+    return all;
+}
+static const char *button(void) { now += 2000; render(); (void)asks(); pod_ui_button(&U, now); render(); return asks(); }
+static void a_button_talks_at_once(void)
+{
+    const pod_screen_t screens[] = {POD_DECISIONS, POD_LIGHT, POD_LIVE};
+    for (int i = 0; i < 3; i++) {
+        with_pets();
+        U.nav.screen = screens[i];
+        CHECK(!strcmp(button(), "to") && on("listen") && C->talk && !C->line[0]);
+        CHECK(!strcmp(button(), "x!") && on("chief") && !C->talk);        // nobody was heard: over, as by a tap
+        CHECK(!strcmp(button(), "to"));
+        C->heard_at = now;
+        CHECK(!strcmp(button(), "s") && C->thinking);                     // and what they said goes
+        CHECK(!strcmp(button(), "!") && !C->talk);                        // enough of it
+        // Held: what this press opened is thrown away, whatever it heard.
+        CHECK(!strcmp(button(), "to"));
+        C->heard_at = now;
+        now += 800; pod_ui_button_held(&U);
+        CHECK(!strcmp(asks(), "x!") && !C->talk && !C->recording);
+        pod_ui_button_held(&U);
+        CHECK(!*asks());
+        // His words stop, and the microphone opens as the speaker has let go. Held, it does not.
+        U.nav.screen = screens[i];
+        C->talk = C->speaking = true;
+        CHECK(!strcmp(button(), ".") && C->talk && C->listen_at && !C->speaking && on("chief"));
+        now += 800; pod_ui_button_held(&U);
+        CHECK(!strcmp(asks(), "!") && !C->talk && !C->listen_at);
+    }
+    // Two quick presses are one, as two taps are; the finger that is on the glass meanwhile is for nobody.
+    with_pets();
+    (void)touch(true, 360, 360);
+    CHECK(!strcmp(button(), "to"));
+    now += 300; pod_ui_button(&U, now); CHECK(!*asks() && C->recording);
+    (void)touch(false, 360, 360); CHECK(C->recording);
+}
+static void a_button_leaves_a_line(void)
+{
+    with_pets();
+    begins_to("a01", false);
+    C->heard_at = now;
+    CHECK(!strcmp(button(), "s!to") && on("listen") && !C->line[0]);      // what they said to the agent goes there
+    now += 800; pod_ui_button_held(&U); CHECK(!strcmp(asks(), "x!"));
+    with_pets();                                                          // the agent speaks: that stops
+    snprintf(C->line, sizeof C->line, "a01");
+    C->talk = C->speaking = true;
+    CHECK(!strcmp(button(), "!to") && on("listen") && !C->line[0] && U.cut);
+    // A note, on a computer without lines, is thrown away as by the Pro's button, and the talk waits until it is through.
+    live(9, 1);
+    C->ready = true;
+    (void)tap_on(POD_A_FOLLOW, "a01");
+    CHECK(C->recording && C->direct[0]);
+    pod_ui_voice_out(&U, true);
+    CHECK(!strcmp(button(), "xt") && C->talk && C->listen_at && !C->recording);
+}
+static void a_button_opens_nothing_without_him(void)
+{
+    live(9, 1);
+    CHECK(!strcmp(button(), "") && on("off") && C->refused_at && !C->early_at && !C->talk);
+    C->gone = true;                                                       // the computer said so: it hears of the press, and looks again
+    now += 31000; pod_ui_button(&U, now);
+    const pod_out_t *o = &U.out[0];
+    CHECK(U.outs == 1 && o->fx == POD_FX_CHIEF && !strcmp(o->row, "seen") && !C->talk);
+    fresh();
+    U.ota = true;
+    pod_ui_button(&U, now);
+    CHECK(!U.outs && !C->refused_at);
+}
+
 int main(void)
 {
     pod_key_unpack();
@@ -902,6 +986,9 @@ int main(void)
     a_pet_sends_as_they_hang_up();
     the_next_key_sends_the_first();
     a_note_has_its_pet();
+    a_button_talks_at_once();
+    a_button_leaves_a_line();
+    a_button_opens_nothing_without_him();
     a_contact_is_its_pages();
     what_wakes_the_glass();
     a_still_live_misses_nothing();

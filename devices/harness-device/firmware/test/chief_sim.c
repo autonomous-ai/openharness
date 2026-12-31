@@ -3,7 +3,7 @@
 //   link 0|1                  chief 0|1 (he is there, and the computer knows lines)
 //   agents <id>:<engine>:<app> ...       apps <id>:<name, _ for a space>:<count> ...       front <id>, the app in front on the computer       news <id> ...
 //   decisions <mode> [<id>|<topic>|<agent>|<engine>|<pick>|<0 or 1, urgent>[|<minutes since it opened>];...]       green <id>
-//   down|move|up <x> <y>      button      wait <ms>
+//   down|move|up <x> <y>      press|release, the side button; held for 0.8 s the glass turns dark and the face hears of it      wait <ms>
 //   hears <0..100>  said      how loud they are at the open microphone; and they pause: what they said goes to him
 //   speaks <0..100>  spoke    his clip begins, that loud; and is over
 //   toast <words>             waiting 0|1 (asleep, until the computer comes)
@@ -22,6 +22,7 @@
 enum { EPOCH = 1800000000 };   // the computer's time as the dial starts
 static pod_ui_t ui;
 static uint32_t now = 1000;
+static uint32_t holds_at;                          // when the side button that is down has been held, 0 none, or it was
 static ht_scene_t scenes[2];
 static int shown = -1;                             // the scene that is on the glass, -1 none yet
 static uint16_t glass[HT_WIDTH * HT_HEIGHT];       // in the panel's byte order, written by damage alone, as the panel is
@@ -51,8 +52,12 @@ static void draw(void)
 static void wait_ms(uint32_t ms)
 {
     for (const uint32_t until = now + ms; now != until;) {
-        const uint32_t next = pod_ui_wake_ms(&ui, now), left = until - now;
-        now += next < left ? next : left;
+        const uint32_t next = pod_ui_wake_ms(&ui, now), left = until - now, step = next < left ? next : left;
+        now += holds_at && holds_at - now < step ? holds_at - now : step;
+        if (now == holds_at) {
+            holds_at = 0;
+            pod_ui_button_held(&ui);
+        }
         const bool due = pod_ui_clock_tick(&ui, now);
         if (pod_ui_take_changed(&ui) || due) draw();
     }
@@ -216,7 +221,10 @@ int main(void)
         else if (!strcmp(what, "down") || !strcmp(what, "move") || !strcmp(what, "up")) {
             if (!rest || sscanf(rest, "%d %d", &x, &y) != 2) fail("a finger needs its place");
             pod_ui_touch(&ui, strcmp(what, "up") != 0, x, y, now, &changed);
-        } else if (!strcmp(what, "button")) pod_ui_back(&ui, now);
+        } else if (!strcmp(what, "press")) {
+            holds_at = now + 800;
+            pod_ui_button(&ui, now);
+        } else if (!strcmp(what, "release")) holds_at = 0;
         else if (!strcmp(what, "toast")) pod_ui_toast(&ui, rest ? rest : "", now);
         else if (!strcmp(what, "waiting")) ui.waiting_for_host = atoi(field(&rest, " "));
         else if (!strcmp(what, "wait")) wait_ms((uint32_t)atoi(field(&rest, " ")));

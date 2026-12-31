@@ -30,10 +30,16 @@ code = r'''
 typedef enum { HOME, OTA } view_t;
 typedef enum { A_NONE, A_VOICE_ABORT } action_kind_t;
 typedef struct { action_kind_t kind; } action_t;
-static struct { view_t view; bool voice_open; } s;
+static struct { view_t view; bool voice_open; uint32_t last_touch; } s;
 static ht_faces_t faces;
 static ht_glass_t glass;
-static bool sending, full;
+static bool sending, full, pressed_woke;
+static uint32_t glass_unlocked;
+static uint32_t now = 1000;
+static uint32_t ms(void) { return now; }
+static unsigned boots, releases;
+static void ui_boot_pressed(bool woke) { boots++; pressed_woke = woke; }
+static void ui_boot_released(void) { releases++; }
 static unsigned aborts, news, changes, notifies, touches, cancels, locks, said_no;
 static void *room;
 static void display_lock(void) { locks++; }
@@ -55,15 +61,15 @@ static char line[160];
 void model_chief(void *room, bool there);
 extern void (*chief_face_test_later)(void *);   // the task that chief_face.c has begun
 extern bool chief_face_test_no_task;
+const char *model_asked(void *room);
 bool model_linked(const void *room), model_talks(const void *room), model_down(const void *room);
 '''
 for name in ['chief_room', 'habitat_chief_shown', 'habitat_chief_let_go', 'habitat_face_touch_cancel', 'habitat_face_touch',
-             'ui_chief_welcome', 'ui_chief_unlinked']:
+             'ui_chief_welcome', 'ui_chief_unlinked', 'ui_button_quick', 'ui_button_pressed', 'ui_button_released', 'ui_button_held']:
     code += function(name)
 code += r'''
 enum { SIDE = 466 };
 static uint16_t glass_px[SIDE * SIDE], whole_px[SIDE * SIDE];   // the glass, written by what changed alone
-static uint32_t now = 1000;
 // The render task's part. How much light is on the glass; what changed must be all that did.
 static unsigned long draw(bool whole)
 {
@@ -110,6 +116,11 @@ int main(void)
     tap(233, 233); habitat_face_touch_cancel(); ui_chief_unlinked(); habitat_chief_let_go();
     assert(touches == 2 && cancels == 1 && !glass.chief && !chief_face_test_later);
 
+    // The side button is today's, and waits for its poll.
+    assert(!ui_button_quick());
+    ui_button_pressed(true); assert(boots == 1 && pressed_woke); ui_button_released(); assert(releases == 1);
+    ui_button_pressed(false); assert(boots == 2 && !pressed_woke); ui_button_held();
+
     // No memory: today's face, said once.
     full = true; ui_chief_welcome(true, true); ui_chief_welcome(true, false);
     assert(!habitat_chief_shown() && said_no == 1 && !news);
@@ -151,10 +162,33 @@ int main(void)
     habitat_face_touch(false, 233, 233, now += 10); assert(!touches && model_talks(room));
     habitat_face_touch(true, 233, 233, now += 1000); habitat_face_touch_cancel(); assert(!model_down(room));
 
+    // The side button: his alone. What today's hidden face would do by it, setting a card aside, does not happen.
+    if (model_talks(room)) tap(233, 233);
+    after(2000); (void)model_asked(room); boots = releases = 0;
+    assert(ui_button_quick());
+    ui_button_pressed(false); assert(model_talks(room) && !strcmp(model_asked(room), "o"));   // at the press
+    now += 100; ui_button_released(); assert(model_talks(room) && !*model_asked(room));
+    now += 1000; ui_button_pressed(false); assert(!model_talks(room) && !strcmp(model_asked(room), "x"));   // as a tap: nobody was heard
+    ui_button_released();
+    // Held: what it opened is thrown away, also where an update has come over it.
+    for (int update = 0; update < 2; update++) {
+        after(2000); ui_button_pressed(false); assert(!strcmp(model_asked(room), "o"));
+        s.view = update ? OTA : HOME; now += 800; ui_button_held(); s.view = HOME;
+        assert(!model_talks(room) && !strcmp(model_asked(room), "x"));
+    }
+    // On a dark glass a press wakes, and that is all.
+    after(2000); ui_button_pressed(true); assert(!model_talks(room) && !*model_asked(room)); ui_button_released();
+    // The update's page has today's button; a press ends on the face it began on, or nowhere.
+    s.view = OTA; assert(!ui_button_quick()); ui_button_pressed(false); assert(boots == 1 && !model_talks(room)); ui_button_released(); assert(releases == 1);
+    ui_button_pressed(false); s.view = HOME; ui_button_released(); assert(boots == 2 && releases == 1 && !model_talks(room));
+    ui_button_pressed(false); s.view = OTA; ui_button_released(); s.view = HOME; assert(boots == 2 && releases == 1);
+    now += 1000; ui_button_pressed(false); ui_button_released(); (void)model_asked(room); assert(!model_talks(room));
+
     // He goes in the session, and then the cable: his face stays, and its light is off. It stops where it was, so it is not that first picture.
     model_chief(room, false); after(1000);
+    ui_button_pressed(false); ui_button_released(); assert(!model_talks(room) && !*model_asked(room)); after(1000);   // the light says that he is away
     assert(habitat_chief_shown() && draw(true) <= none);
-    model_chief(room, true); after(1000);
+    model_chief(room, true); after(1000); assert(!model_talks(room));   // and the press from before does not open it as he is back
     ui_chief_unlinked(); after(1000);
     assert(habitat_chief_shown() && !model_linked(room) && draw(true) <= none);
     habitat_chief_let_go(); assert(faces.room);
