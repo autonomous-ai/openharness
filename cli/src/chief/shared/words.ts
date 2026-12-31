@@ -342,7 +342,7 @@ export interface WordsDeps {
   forgotten(): string | undefined
   /** Another computer's words came in, or all that is new of how its agents stand. [tookBack]: the numbers of lines that were
    *  here as the person's and are not. */
-  changed(machine: string, tookBack?: number[]): void
+  changed(machine: string, tookBack?: number[], agents?: string[]): void
   /** A Pro is at one of the computers within 7 days, or no longer is: Chief listens here, or ends. */
   turned(isOn: boolean, alone: boolean): void
   saved?(last: number): void
@@ -433,6 +433,11 @@ export class Words {
   accounts(machine: string): AccountThere[] { return this.peers.get(machine)?.accounts ?? [] }
 
   states(machine: string): AgentRow[] { return [...this.peers.get(machine)?.rows.values() ?? []] }
+  /** An empty list counts once the first complete roster has arrived. */
+  hasTold(machine: string): boolean {
+    const peer = this.peers.get(machine)
+    return peer?.on !== undefined && !peer.coming
+  }
   get isOn(): boolean { return this.pro.isOn() }
 
   /** The person said forget, here or elsewhere, and all of Chief's was deleted here (book.ts). How far each computer's words
@@ -884,7 +889,7 @@ export class Words {
   private async hear(peer: Peer, said: Said, store: Store): Promise<boolean> {
     const first = !peer.isHeard || peer.isOld
     const tookBack: number[] = []
-    const { isMore, isNews } = await this.alone(async () => {
+    const { isMore, isNews, written } = await this.alone(async () => {
       if (this.isOver(store)) throw coded('CHANGED')
       peer.isHeard = true
       peer.isOld = false
@@ -902,14 +907,14 @@ export class Words {
       if (tookBack.length) this.deps.changed(peer.id, tookBack)
       throw error
     })
-    if (isNews) this.deps.changed(peer.id, tookBack.length ? tookBack : undefined)
+    if (isNews) this.deps.changed(peer.id, tookBack.length ? tookBack : undefined, written)
     else if (first) this.deps.reach?.(peer.id)
     return isMore
   }
 
   /** By the id the request came from: what a payload names is an agent of that computer, never of another. The lines that were
    *  put right are added to [tookBack] as they are, whatever fails after. */
-  private async take(peer: Peer, said: Said, store: Store, tookBack: number[]): Promise<{ isMore: boolean; isNews: boolean }> {
+  private async take(peer: Peer, said: Said, store: Store, tookBack: number[]): Promise<{ isMore: boolean; isNews: boolean; written: string[] }> {
     const { kept } = store, now = this.now()
     const opened = said.pack === undefined ? {} : object(JSON.parse((await unpack(Buffer.from(said.pack, 'base64'), { maxOutputLength: OPEN_BYTES })).toString('utf8')))
     const words = Object.entries(object(opened.words)), gone = list(opened.gone), rows = list(opened.states)
@@ -929,6 +934,7 @@ export class Words {
         next.purged = r
       }
     }
+    const written: string[] = []
     let came = 0, refused = 0, isFuller = false
     if (said.words && this.wants()) {
       const { run, from, newest } = said.words, to = Math.min(said.words.to, newest)
@@ -943,7 +949,6 @@ export class Words {
           // First of all: once some of it is written, nobody could tell it from what was there before.
           await this.save(store, peer, { ...next, purged: had.purged })
         } else if (had.before) next.before = { ...had.before, agents: new Map(had.before.agents) }
-        const written: string[] = []
         for (const [agent, its] of words) {
           const all = (isFileName(agent) ? list(its) : []).map((one) => messageIn(one, now)).filter((one) => one !== null)
           refused += list(its).length - all.length
@@ -979,7 +984,7 @@ export class Words {
     this.came += came
     if (refused) this.deps.log(`[chief] words: ${refused} from another computer are no messages`)
     const isStanding = this.wants() && this.stand(peer, said.states, rows, gone, opened.accounts)
-    return { isMore: isMore || isStanding, isNews: isNews || came > 0 || (isStanding && !peer.coming) }
+    return { isMore: isMore || isStanding, isNews: isNews || came > 0 || (isStanding && !peer.coming), written }
   }
 
   private async save(store: Store, peer: Peer, next: Had): Promise<void> {

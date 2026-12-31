@@ -57,8 +57,9 @@ export function openOthers({ folder, log, tookBack, moved }: {
         if (gone.size > FILES_MOST) gone.delete(gone.keys().next().value!)
         agents.gone(agent.id)
       }
-      // A row may arrive after the words. Only the changed computer needs its files checked.
-      const tops = !news || news.words === id ? kept.newest(id, (_, error) => log(`[chief] listen: a peer's words could not be read · ${errorKind(error)}`)) : undefined
+      // Only a new stream or an older sender lacks a list of the files written by this page.
+      const written = news?.words === id && news.agents ? new Set(news.agents) : undefined
+      const tops = !news || (news.words === id && !written) ? kept.newest(id, (_, error) => log(`[chief] listen: a peer's words could not be read · ${errorKind(error)}`)) : undefined
       // On opening, a peer's rows can still be on their way. Its committed history is already known.
       if (!news && tops?.size) {
         gone = new Map([...tops].slice(-FILES_MOST).map(([agent, { n }]) => [agent, n]))
@@ -67,9 +68,12 @@ export function openOthers({ folder, log, tookBack, moved }: {
       for (const row of rows) {
         const agent = agents.get(row.id), last = tops?.get(row.id)?.n
         const after = agent?.last ?? gone?.get(row.id) ?? 0
-        if (last !== undefined && last > after) {
-          const messages = kept.read(id, row.id, { after, limit: 16_384 })
-          agents.words(row.id, messages, news?.tookBack)
+        // The first row can arrive after its words, even on a different page.
+        if (written?.has(row.id) || (news && !agent && !tops) || (last !== undefined && last > after)) {
+          try {
+            const messages = kept.read(id, row.id, { after, limit: 16_384 })
+            if (messages.length) agents.words(row.id, messages, news?.tookBack)
+          } catch (error) { log(`[chief] listen: a peer's words could not be read · ${errorKind(error)}`) }
         }
         gone?.delete(row.id)
         agents.row(row)

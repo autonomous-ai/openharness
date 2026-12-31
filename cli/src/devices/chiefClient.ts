@@ -85,7 +85,13 @@ function lineOf(text: string): ChiefLine | null {
   if (typeof thinks === 'boolean') return { thinks, ...(typeof from === 'string' && { from }) }
   if (typeof plugged === 'boolean') return { plugged }
   if (shared === true) return { shared }
-  if (typeof words === 'string') return { words, ...(Array.isArray(tookBack) && { tookBack: tookBack.filter((n): n is number => typeof n === 'number') }) }
+  if (typeof words === 'string') {
+    const { agents } = value
+    return {
+      words, ...(Array.isArray(tookBack) && { tookBack: tookBack.filter((n): n is number => typeof n === 'number') }),
+      ...(Array.isArray(agents) && agents.every((id) => typeof id === 'string') && { agents }),
+    }
+  }
   if (typeof taken === 'string') return { taken }
   if (typeof talks === 'boolean') return { talks }
   if (typeof out === 'string') return { out }
