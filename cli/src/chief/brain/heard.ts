@@ -1277,6 +1277,8 @@ const OF_WHAT = /(?:^| )(?:is|are|was|were|does|do|did|has|have|will|can) (?:the
 const OF_WHICH = /(?:^| )(?:which|what) (?!(?:is|are|was|were|does|do|did|has|have|will|can|s) )(\p{L}+)(?: (\p{L}+))?/u
 /** What an agent makes, under any name, or nothing named at all: "Is the app ready?", "Is everything tested?" */
 const OF_WORK = /^(?:apps?|sites?|website|pages?|tests?|builds?|versions?|release|code|everything|everyone|anything|anyone|all|there|we|i|you)$/u
+/** How any thing may be, by what it begins with (content): a pharmacy is open or closed as a beta is. */
+const HOW_IT_IS = /^(?:open|close?|ready|done|pass|free|finis|late|live|start|stop)$/u
 /** What they asked shares no more with [d] than a word that anything has, and neither has the answer: "Is the shop open?" "It is open until nine."
  *  "Yes." had opened the beta. "Is the page ready?" "All 31 checks pass." is of it. */
 export function sharesByChance(words: string, answer: string, d: Parameters<typeof asksOfIt>[1], agent: string): boolean {
@@ -1284,8 +1286,11 @@ export function sharesByChance(words: string, answer: string, d: Parameters<type
   const its = `${d.question} ${d.spoken} ${d.options.join(' ')} ${d.topic ?? ''} ${d.facts.join(' ')}`, known = new Set(content(its.replace(OF_A_DAY, ' ')))
   if (!shares(words, its)) return false
   const both = new Set(content(`${words} ${answer}`.replace(OF_A_DAY, ' ')).filter((word) => known.has(word))), [, of, next = ''] = OF_WHICH.exec(plain(words)) ?? OF_WHAT.exec(plain(words)) ?? []
-  return both.size === 0 || (both.size === 1 && of !== undefined && !OF_WORK.test(of) && !OF_WORK.test(next) && !shares(of, `${its} ${agent}`))
+  return both.size === 0 || ((both.size === 1 || [...both].every((word) => HOW_IT_IS.test(word))) && of !== undefined && !OF_WORK.test(of) && !OF_WORK.test(next) && !shares(of, `${its} ${agent}`))
 }
+/** They only ask something, of the day or of another matter, and nothing of [d]: "What if we skip it?" and "That is too expensive." may be of it. Nor
+ *  do they chat with Chief of itself: a "No." behind "Did you watch the game?" goes on with that. */
+export const asksElsewhere = (words: string, d: Parameters<typeof asksOfIt>[1]): boolean => isQuestion(words) && !proposes(plain(words)) && !/^(?:did|do|have|would) you /u.test(plain(words)) && (OF_THE_DAY.test(plain(words)) || !maybeOfIt(words, d))
 /** They speak of [d], or of what may be it: "can we take them back?" */
 export const maybeOfIt = (words: string, d: Parameters<typeof asksOfIt>[1]): boolean => asksOfIt(words, d) || OF_IT.test(plain(words)) || shares(words, `${d.question} ${d.spoken} ${d.options.join(' ')} ${d.topic ?? ''}`)
 const PUTS_FORWARD = /^(?:how about|what about|what if|why (?:not|don t|can t|shouldn t)|sao không)(?= |$)/u

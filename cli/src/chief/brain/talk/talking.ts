@@ -161,6 +161,8 @@ export interface Answering extends Turn {
   broke?: true
   /** Something else came in between since they were asked what is before them: a yes, or a no, is to it no more. */
   isFar?: true
+  /** "Ừ." behind what asked them nothing, with a question of before still there: it is to that, or a nod. */
+  isNod?: true
   /** They name an agent, or what waits. */
   isNamed?: boolean
   /** Others are about, and this may be to them. Before it asks back or says that nothing went, Chief asks the judge: it has to be sure (much), or not against it (little). */
