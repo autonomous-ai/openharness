@@ -1003,6 +1003,16 @@ describe('what the person does', () => {
       expect(isNear()).toBe(false)
     })
 
+    it('the log has when that changes, once, and nothing of what was said', async () => {
+      const { plug } = nearOf(), pro = plug()
+      pro.control('voices', { by: 'on' })
+      await greets(pro, 3, true)
+      pro.control('voices', { by: 'off' })
+      pro.control('voices', { by: 'on' })
+      await greets(pro, 4, false)
+      expect(pro.logged.filter((line) => /near/.test(line))).toEqual(['chief: voices near it on', 'chief: voices near it off', 'chief: voices near it on', 'chief: voices near it off'])
+    })
+
     it('the word that they are through got lost', async () => {
       const { plug, isNear } = nearOf(), pro = plug()
       pro.control('voices', { by: 'on' })

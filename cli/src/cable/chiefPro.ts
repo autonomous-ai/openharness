@@ -1350,6 +1350,7 @@ export class ChiefPro {
   }
 
   private near(is: boolean): void {
+    if (is !== this.hasNear) this.port.log(`chief: voices near it ${is ? 'on' : 'off'}`)
     clearTimeout(this.nearEnd)
     this.nearEnd = is ? setTimeout(() => this.near(false), NEAR_MS).unref() : undefined
     this.desk.near()
