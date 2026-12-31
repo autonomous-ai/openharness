@@ -291,6 +291,8 @@ describe('the notice lane (#5597)', () => {
     lane.rpc.mockRejectedValueOnce(new Error('UNSUPPORTED'))
     expect(await fleet.laneAsk('other', 'notice_close', { ids: ['c1'] }, 15_000)).toEqual({ ok: false, error: 'UNSUPPORTED' })
     expect(lane.rpc).toHaveBeenCalledTimes(2)
+    lane.rpc.mockRejectedValueOnce(Object.assign(new Error('notice_close timed out'), { code: 'REQUEST_TIMEOUT' }))
+    expect(await fleet.laneAsk('other', 'notice_close', { ids: ['c1'] }, 15_000)).toEqual({ ok: false, error: 'REQUEST_TIMEOUT' })
   })
 
   // The backend holds at most 16 machines on a lane and lets the one used longest ago go: the far machine then knows no

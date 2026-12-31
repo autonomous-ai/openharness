@@ -332,8 +332,10 @@ async function laneAsk(link: DeviceLink, machineId: string, type: LaneAskType, p
     try {
       return { ok: true, answer: await link.rpc(type, payload, machineId, { sealedOnly: true, timeoutMs: ms }) }
     } catch (error) {
-      // The lane fails a request with an Error whose message is a code or its own words, never the far side's.
-      return { ok: false, error: (error as Error).message }
+      // The lane fails a request with an Error whose message is a code or its own words, never the far side's. Of its own
+      // words the code goes on: a log line may name that alone.
+      const { message, code } = error as Error & { code?: string }
+      return { ok: false, error: code ?? message }
     }
   }
   const first = await ask(timeoutMs)
