@@ -730,8 +730,13 @@ Chief to devices:
   at another agent, or its agent may have taken it back. What the agent wrote since the looks read it is asked of as for one that is open (`tookBack`), with no model where its words are plain;
   what was said elsewhere since the check began is checked the same way, a "yes, go ahead" together with the question of the agent it was said to. Where nothing was said, nothing is asked. It waits as
   long for this as for the check, and opens then: asked once too often is better than never. **Right before it is said** what was said elsewhere since is held against it too (`elsewhere`).
-- **One question is looked at once.** Where they only ask back ("Why blue?") the look goes on, and their words are held against it as it opens (`tookBack`); it is taken anew only where nobody could tell
-  what they are. What an agent asks again in the very same words, with no step of its and no other word of theirs between, is not looked at while the first is or stands open (`askedBefore`), and of two
+- **Words that are caught up on are read once.** A computer that is heard again brings all that its agents wrote meanwhile: 13 agents that came back had the models asked 5,047 times in two minutes, 4,535
+  of them cancelled (2026-12-31). Words older than a minute as they come are held until they stand still for two seconds, 15 at most, and then judged together as live ones are: the agent's last words, and
+  up to three questions that nobody wrote to it after (`readOnce` in `brain/think.ts`). What someone answered since is not read.
+- **Four agents are read at once at most**, whatever happens (`READ_AT_ONCE`), and the fourth place is kept for one the person waits for: it asks, or they wrote to it in the last two hours. Behind them wait
+  those first, then the newest; of one agent only its last words and its three newest questions wait, and a step says which was left out. A computer whose clock is ahead brings old words that do not look old, and this bounds them.
+- **One question is looked at once.** A look goes on, whatever is said to its agent meanwhile, and that is held against it as it opens (`tookBack`); it is taken anew only where nobody could tell
+  what it was, or where it was said in the very moment of opening, three times at most (`lookAnew`). What an agent asks again in the very same words, with no step of its and no other word of theirs between, is not looked at while the first is or stands open (`askedBefore`), and of two
   messages of one moment that ask the same the last is. Where one agent asked another to put it to them, by a message that names it, and the check says it is the same, it stands at the one that puts it to
   them, and the other hears by that one (`passedOn`).
 - **Two agents, one question** (`brain/too.ts` isOne, `brain/bring.ts` join). Asked once only where both agents wrote the
