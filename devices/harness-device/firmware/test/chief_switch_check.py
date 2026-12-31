@@ -141,7 +141,8 @@ int main(void)
     const unsigned long rests = after(1000);
     assert(rests > none + none / 4);
     touches = 0; tap(233, 233);
-    assert(!touches && model_tapped()); model_talk();
+    assert(!touches && model_tapped() && !strcmp(chief_face_screen(), "chief")); model_talk();
+    assert(!strcmp(chief_face_screen(), "talk"));   // for the log
     after(100);
     void *was = room;
     ui_chief_welcome(true, false, false); ui_chief_welcome(true, true, false);

@@ -154,7 +154,9 @@ uint32_t chief_face_wake_ms(uint32_t now_ms)
 const char *chief_face_screen(void)
 {
     pro_app_lock();
-    const char *name = pod_ui_screen_name(pro_app_test_pod());
+    // A talk is on his light and has no screen of its own, but its memory and its times are others.
+    const pod_ui_t *ui = pro_app_test_pod();
+    const char *name = ui->model.chief.talk ? "talk" : pod_ui_screen_name(ui);
     pro_app_unlock();
     return name;
 }

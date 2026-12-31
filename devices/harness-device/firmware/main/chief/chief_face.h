@@ -23,7 +23,7 @@ void chief_face_touch_cancel(void);
 // The next picture, where one is due or the glass wants the whole. False: there is none.
 bool chief_face_take(uint32_t now_ms, bool whole);
 uint32_t chief_face_wake_ms(uint32_t now_ms);
-// For the log: the screen he is on, by a fixed name, and whether what his face needs is still being worked out.
+// For the log: the screen he is on, by a fixed name, or "talk" in one, and whether what his face needs is still being worked out.
 const char *chief_face_screen(void);
 bool chief_face_making(void);
 
