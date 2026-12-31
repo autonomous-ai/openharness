@@ -258,7 +258,7 @@ describe('a yes to what cannot be taken back, and a question behind it', () => {
   })
   it.each(["Didn't we pay that last week?", "Haven't we paid that already?", 'Did somebody pay that already?', 'Did we not pay that last week?'])('a question about what was done orders nothing, whatever the act: "Yes, %s"', async (asked) => {
     isWeighty = true; await reads(asks(shop, 'The printer bill of 80 euros is due. Pay it?', ['Yes, pay it', 'No, leave it']))
-    takes = 0; sure = 0.9; reply = asked.startsWith('Haven') ? 'Nothing has come from Shop saying it was paid.' : 'Nothing in my notes says it was paid.'; await say(`Yes, ${asked.charAt(0).toLowerCase()}${asked.slice(1)}`)
+    takes = 0; reply = asked.startsWith('Haven') ? 'Nothing has come from Shop saying it was paid.' : 'Nothing in my notes says it was paid.'; await say(`Yes, ${asked.charAt(0).toLowerCase()}${asked.slice(1)}`)
     expect(went()).toEqual([expect.stringContaining(asked.slice(3))])
     expect(went()[0]).toMatch(/^Shop: /)
     expect(went()[0]).not.toMatch(/yes/i)
