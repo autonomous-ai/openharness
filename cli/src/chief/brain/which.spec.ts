@@ -174,6 +174,23 @@ describe('in a talk', () => {
     expect(await say('Tell it to go on.')).toBe('Who should I tell?')
     expect(went()).toEqual([])
   })
+  it.each([['What are Cleaner, Docs and Shop doing?', 'Tell the other one to wait.', ['Docs'], 'Which one, Cleaner, Docs or Shop?'], ['Cleaner, Docs với Shop đang làm gì?', 'Bảo đứa kia chờ chút.', ['Docs'], 'Cleaner, Docs hay Shop?'], ['What are Cleaner, Docs and Shop doing?', 'Tell both to wait.', ['Docs', 'Shop'], 'Which two, Cleaner, Docs or Shop?'], ['Cleaner, Docs với Shop đang làm gì?', 'Bảo hai đứa nó chờ chút.', ['Docs', 'Shop'], 'Hai agent nào, Cleaner, Docs hay Shop?'],
+  ] as Array<[string, string, string[], string]>)('after "%s", "%s" is asked back with the names, and the name alone sends it', async (first, order, to, asks) => {
+    isOpen = false; mind = async () => '<say>Cleaner sorts, Docs writes, and Shop counts.</say>'; await say(first)
+    mind = tells(to, 'Wait.')
+    expect([await say(order), went()]).toEqual([asks, []])
+    mind = tells(['Cleaner'], 'Wait.')
+    await say('Cleaner.')
+    expect(went()).toEqual(['Cleaner: Wait.'])
+  })
+  it('of three the model is not told that "the other one" is clear, nor not to ask', async () => {
+    let told = ''
+    mind = async () => '<say>Cleaner sorts, Docs writes, and Shop counts.</say>'; await say('What are Cleaner, Docs and Shop doing?')
+    mind = async (text) => { told ||= text; return '<say>Which one?</say>' }
+    await say('Is the other one done?')
+    expect(told).toContain('in the order they came up: Cleaner, Docs, Shop.')
+    expect(told).not.toContain('"the other one" and "the two" are said of these')
+  })
   it('"it", after two were named, is still open', async () => {
     await say('Docs and Shop still have the old colours.')
     mind = tells(['Docs'], 'Take the new ones.')

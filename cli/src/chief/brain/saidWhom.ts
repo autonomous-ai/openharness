@@ -193,6 +193,27 @@ function placed(agents: ChiefAgent[], { before = '', talk = [] }: Pick<Picked, '
   const groups = from < 0 ? [[...new Set(lines.flat())]] : lines.slice(from).filter((ids) => ids.length > n)
   return groups.map((ids) => ids.filter((id) => !just.has(id))).find((others) => others.length === n)
 }
+/** "Bảo đứa kia chờ". "Use the other one" may be of a thing. */
+const TOLD_THAT = new RegExp(`(?:(?:^| )${TELL} |${HEAD}(?:cho )?)(?:đứa|con|agent|bên) kia(?= |$)`, 'u')
+/** Whom "the other one", "the two" and "both" may be, where more than so many of those just spoken of fit: only they can say which. Empty: it is clear, or nobody was spoken of. [n]: how many they want. */
+export function mayBe(agents: ChiefAgent[], picked: Pick<Picked, 'heard' | 'before' | 'talk'>): { agents: string[]; n: number } {
+  const said = plain(picked.heard), named = namesIn(agents, picked.heard).named, other = placeIn(said) ?? (OTHER_ONE.test(picked.heard) && (named.length || TOLD_THAT.test(said)) ? { at: 'other' as const, n: 1 } : undefined), none = { agents: [], n: 0 }
+  if (other?.at === 'other') {
+    if (!named.length && placed(agents, picked, other)) return none
+    // Of so many that they named themselves, what Chief told of others beside it makes no more.
+    const exchanges = [...(picked.talk ?? []).slice(-JUST), ...(picked.before && picked.talk?.at(-1)?.said !== picked.before ? [{ heard: '', said: picked.before }] : [])]
+    const alone = new Set(named)
+    const just = exchanges.reverse().map(({ heard, said: told }) => {
+      const own = inOrderIn(agents, heard), its = (own.length > other.n ? own : [...new Set([...own, ...inOrderIn(agents, told)])]).filter((id) => !alone.has(id))
+      if (own.length <= other.n) for (const id of own) alone.add(id)
+      return its.filter((id) => !alone.has(id))
+    }).find((ids) => ids.length > other.n)
+    return just ? { agents: just, n: other.n } : none
+  }
+  if (named.length || !TOLD_BOTH.test(said) || other) return none
+  const spoken = spokenOf(agents, { ...picked, to: [], isAll: false }, 2)
+  return spoken.length > 2 ? { agents: inOrderOf(agents, picked).filter((id) => spoken.includes(id)), n: 2 } : none
+}
 /** Whether it may go to all whom the model picked. "ask": only they can say whether all of these shall have it. Else those whom they do mean, and none where that is not known. */
 export function isToAll(agents: ChiefAgent[], picked: Picked): true | 'ask' | string[] {
   const { heard, earlier, to, isAll, who, before = '', talk = [], also = [], sent = [] } = picked, text = [earlier, heard].filter(Boolean).join(' '), its = plain(who ?? '')

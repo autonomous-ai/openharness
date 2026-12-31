@@ -1,5 +1,5 @@
 /** What only the model can answer, held to what was done: nothing of it is said that code did not see happen. */
-import { isUntold } from '../speech.js'
+import { whichSaid, isUntold } from '../speech.js'
 import { isAllTold } from '../thatOne.js'
 import { mayNotBeAlone } from '../quiet.js'
 import { codeLine, markIn, newCode, withoutCode, withoutOffers, withoutTags, type Marked } from '../offerMark.js'
@@ -208,11 +208,11 @@ export function openByModel(talk: Talking): ByModel {
         const besides = message.trimEnd().endsWith('?') ? undefined : asksWith()
         void talk.finish(turn, agents.length === 1 ? tellSaid(talk.nameOf(agents[0]), message, talk.tongue) : crowdSaid(agents.length, message, talk.tongue), { ...(agents.length === 1 ? { offer: { agent: agents[0], words: message, ...(besides && { besides }) } } : { crowd: { agents, message, words } }), heardBySession: true })
       }
-      turn.onWhich = (message) => {
+      turn.onWhich = (message, some) => {
         if (turn.spoken) return
         code.push('they left it open which agent they mean: nothing is sent, and they are asked which one')
         // Their order stands until they say: the name alone finishes it.
-        void talk.finish(turn, SAID[saysStop(message) ? 'whichStops' : 'whichOne'][talk.tongue], { heardBySession: true })
+        void talk.finish(turn, some ? whichSaid(some.agents.map(talk.nameOf), talk.tongue, some.n) : SAID[saysStop(message) ? 'whichStops' : 'whichOne'][talk.tongue], { heardBySession: true })
       }
       turn.onCrowd = (order) => {
         if (turn.spoken) return

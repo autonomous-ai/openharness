@@ -150,6 +150,33 @@ describe('"it" is one, and "them" are those just spoken of', () => {
     expect(await tell(heard, whom, 'Wait.', { turn: more })).toMatchObject({ ok: true })
     expect(went()).toEqual(whom)
   })
+  // Three were spoken of in one breath: it had gone to the one that the model picked.
+  const three: Array<[string, string]> = [['What are Lamp, Ribbon and Otter doing?', 'Lamp is at the gate, Ribbon cuts the cloth, and Otter counts.']]
+  it.each([['Tell the other one to wait.', ['Ribbon']], ['Tell the other one to wait.', ['Otter']], ['Bảo đứa kia chờ chút.', ['Ribbon']], ['Bảo đứa còn lại chờ đi.', ['Lamp']], ['Tell the two of them to wait.', ['Lamp', 'Ribbon']], ['Tell both to wait.', ['Ribbon', 'Otter']], ['Tell both to wait.', ['Ribbon']], ['Bảo hai đứa nó chờ.', ['Lamp', 'Ribbon']], ['Cả hai chờ nha.', ['Lamp', 'Otter']],
+  ] as Array<[string, string[]]>)('"%s", after three, fits more than that: to %j it goes to nobody, and they are asked with the names', async (heard, to) => {
+    wrote('Lamp', 'Ribbon', 'Otter')
+    const asked: string[][] = []
+    expect(await tell(heard, to, 'Wait.', { turn: { ...spoke(...three), onWhich: (_, some) => { asked.push(some?.agents.map((id) => reader.agent(id)!.name) ?? []) } } })).toMatchObject({ ok: false, why: expect.stringMatching(/Lamp.*Ribbon.*Otter/u) })
+    expect([went(), crowds, asked]).toEqual([[], [], [['Lamp', 'Ribbon', 'Otter']]])
+  })
+  it.each([['Tell Lamp to rest and the other one to wait.'], ['Bảo Lamp nghỉ chút, còn đứa kia chờ đi.']])('"%s", after three, tells Lamp, and of the other two nobody is guessed', async (heard) => {
+    const its = turn(heard, spoke(...three))
+    expect(await delivery.tell(its, { agents: ['Ribbon'], message: 'Wait.', words: heard })).toMatchObject({ ok: false, why: expect.stringMatching(/Ribbon.*Otter/u) })
+    expect(went()).toEqual([])
+    expect(await delivery.tell(its, { agents: ['Lamp'], message: 'Rest.', words: heard })).toMatchObject({ ok: true })
+  })
+  it.each(['Use the other one, it is wider.', 'Lấy cái kia đi, nó rộng hơn.', 'Both look good, publish the page.'])('"%s", after three, is of things: it goes to the one the model picked', async (heard) => {
+    expect(await tell(heard, ['Ribbon'], 'Use the wider one.', { turn: spoke(...three) })).toMatchObject({ ok: true })
+  })
+  it('nor is one that they have asked about alone since "the other one"', async () => {
+    const some: string[][] = []
+    await tell('Tell the other one to wait.', ['Ribbon'], 'Wait.', { turn: { ...spoke(...three, ['Is Lamp done?', 'Not yet.']), onWhich: (_, its) => { some.push(its?.agents.map((id) => reader.agent(id)!.name) ?? []) } } })
+    expect([went(), some]).toEqual([[], [['Ribbon', 'Otter']]])
+  })
+  it('of two spoken of in one breath "the other one" may be either', async () => {
+    expect(await tell('Tell the other one to wait.', ['Ribbon'], 'Wait.', { turn: spoke(two) })).toMatchObject({ ok: false, why: expect.stringMatching(/Lamp.*Ribbon/u) })
+    expect(await tell('Tell Lamp to rest and the other one to wait.', ['Ribbon'], 'Wait.', { turn: spoke(two) })).toMatchObject({ ok: true })
+  })
   it.each([['Tell Lamp to use the first two pictures.', 'Lamp'], ['Tell Lamp to use both pictures.', 'Lamp'], ['Bảo Lamp dùng hai hình đầu đi.', 'Lamp'], ['Tell it to keep the last two.', 'Otter']])('"%s" speaks of things: it goes to %s', async (heard, whom) => {
     expect(await tell(heard, [whom], 'Use them.', { turn: spoke(...listed, ['Is Otter done?', 'Not yet.']) })).toMatchObject({ ok: true })
   })
