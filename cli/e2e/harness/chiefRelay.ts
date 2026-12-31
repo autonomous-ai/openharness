@@ -183,6 +183,8 @@ export class ChiefRelay {
     if (path.endsWith('/chat/completions') && body.includes('They asked it to be quiet for a while, and it is.')) return this.word(['still', 'over'], 0.98, res)
     if (path.endsWith('/chat/completions') && body.includes('Tell whether they pick that one to do it')) return this.word(['yes', 'no'], /They said: [^\n]*(?:busy|\bnot\b|bận)/i.test(body) ? 0.02 : 0.98, res)
     if (path.endsWith('/chat/completions') && body.includes('Write one word: open or shown.')) return this.word(['shown', 'open'], 0.98, res)
+    // An agent is to hear at once of what they say (brain/settled.ts). With no word of that each order is asked about first.
+    if (path.endsWith('/chat/completions') && body.includes('Write one word: send, hold, later or open.')) return this.word(['send', 'hold'], 0.97, res)
     // What they said beside an order goes along with it (brain/needed.ts).
     if (path.endsWith('/chat/completions') && body.includes('Write one word: needed or beside.')) return this.word(['needed', 'beside'], 0.97, res)
     // A word that sounds like an agent's name is a word of their own (brain/nearName.ts).

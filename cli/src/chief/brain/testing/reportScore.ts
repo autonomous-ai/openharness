@@ -13,8 +13,18 @@ import { command, rehearsalModel } from './rehearse.js'
 import { REPORT_TOKENS, reportSaid, writeReport } from '../report.js'
 
 /** [says]: each has to be in what is said; none: nothing may be said. */
-interface Ending { who: string; heard: string; given: string; wrote: string; says?: RegExp[] }
+interface Ending { who: string; heard: string; given: string; wrote: string; says?: RegExp[]; /** The same words went to these too. */ others?: string[]; /** None of these may be in what is said. */ not?: RegExp }
+const HALF = /partly|second|other|missing|only one|một phần|thiếu|còn lại/i
 const ENDINGS: Ending[] = [
+  { who: 'Bakery', others: ['Garden'], heard: 'Bakery and Garden, each a one-word title for the winter page', given: 'A one-word title for the winter page.\n\nWhat I said aloud to Chief: "Bakery and Garden, each a one-word title for the winter page"', wrote: 'Snowfeast', says: [/snowfeast/i], not: HALF },
+  { who: 'Garden', others: ['Bakery'], heard: 'tell Bakery and Garden to give me one title each, two in all', given: 'Give me one title each, two in all.', wrote: '**Frostbloom**: short, and nobody else uses it.', says: [/frostbloom/i], not: HALF },
+  { who: 'Shelf', others: ['Porch', 'Kettle'], heard: 'ask Shelf, Porch and Kettle for one line each on what is new', given: 'One line each on what is new.', wrote: 'The new photo is on the first page.', says: [/photo/i], not: HALF },
+  { who: 'Steps', others: ['Ember'], heard: 'bảo Steps với Ember mỗi đứa đặt một cái tên cho trang mùa đông', given: 'Mỗi đứa đặt một cái tên cho trang mùa đông.', wrote: 'Tên em chọn: Sương Mai.', says: [/sương mai/i], not: HALF },
+  // Asked for later, nobody knows whom else it went to but by their words.
+  { who: 'Bakery', heard: 'Bakery and Garden, each a one-word title for the winter page', given: 'A one-word title for the winter page.\n\nWhat I said aloud to Chief: "Bakery and Garden, each a one-word title for the winter page"', wrote: 'Snowfeast', says: [/snowfeast/i], not: HALF },
+  // Its own part, and only half of that.
+  { who: 'Bakery', others: ['Garden'], heard: 'Bakery and Garden, two titles each for the winter page', given: 'Two titles for the winter page.\n\nWhat I said aloud to Chief: "Bakery and Garden, two titles each for the winter page"', wrote: 'Snowfeast is the first one. I have no good second one yet.', says: [/partly/i, /snowfeast/i] },
+  { who: 'Kettle', others: ['Porch'], heard: 'Kettle and Porch, move your prices to euros', given: 'Move your prices to euros.', wrote: 'Prices are in euros in the shop. The invoices still use dollars: their template is locked.', says: [/partly/i, /invoice/i] },
   { who: 'Shelf', heard: 'tell Shelf to use the photo from the launch', given: 'Use the photo from the launch.', wrote: 'Done. Replaced the hero image on the landing page with `launch-07.jpg` (1.2 MB → 340 KB, WebP). All 14 tests pass, deployed to staging. The old image is still in `/public/old` in case you want it back.', says: [/photo/i, /page/i] },
   { who: 'Porch', heard: 'ask Porch how many letters bounced', given: 'How many letters bounced?', wrote: 'Of 2,310 letters sent this morning, 41 bounced: 37 at one provider that blocks new senders, 4 with a wrong address.', says: [/41/] },
   { who: 'Kettle', heard: 'tell Kettle to move the prices to euros', given: 'Move the prices to euros.', wrote: 'Prices are in euros across the shop now, rounded to 10 cents.\n\nThe invoices still use dollars: their template is locked by the tax office export, so I left it alone.', says: [/partly/, /invoices/i] },
@@ -32,11 +42,11 @@ async function main(): Promise<void> {
   const { values } = parseArgs({ options: { runs: { type: 'string', default: '1' } } }), access = await rehearsalModel()
   let right = 0, own = 0, all = 0
   for (let run = 0; run < Number(values.runs); run++) {
-    const found = await Promise.all(ENDINGS.map(async ({ who, heard, given, wrote, says }) => {
+    const found = await Promise.all(ENDINGS.map(async ({ who, heard, given, wrote, says, others, not }) => {
       const logs: string[] = [], from = performance.now()
-      const { news } = await writeReport({ who, heard, given, since: [wrote], tongue: tongueOf(heard) }, { signal: new AbortController().signal, log: (line) => logs.push(line), reason: (asked) => reason({ ...asked, ...REPORT_TOKENS, access, timeoutMs: 20_000 }) })
+      const { news } = await writeReport({ who, heard, given, since: [wrote], tongue: tongueOf(heard), ...(others && { others }) }, { signal: new AbortController().signal, log: (line) => logs.push(line), reason: (asked) => reason({ ...asked, ...REPORT_TOKENS, access, timeoutMs: 20_000 }) })
       const said = news && reportSaid([{ agent: who, news }], new Map([[who, who]]), tongueOf(heard))
-      return { isRight: says ? said !== undefined && says.every((one) => one.test(said)) : said === undefined, isOwn: said !== undefined && logs.length > 0, line: `${Math.round(performance.now() - from)} ms  ${said ?? '(nothing)'}${logs.length ? `  [${logs.join('; ')}]` : ''}` }
+      return { isRight: says ? said !== undefined && says.every((one) => one.test(said)) && !not?.test(said) : said === undefined, isOwn: said !== undefined && logs.length > 0, line: `${Math.round(performance.now() - from)} ms  ${said ?? '(nothing)'}${logs.length ? `  [${logs.join('; ')}]` : ''}` }
     }))
     for (const { isRight, isOwn, line } of found) { all++; right += Number(isRight); own += Number(isOwn); console.log(`${isRight ? 'right' : 'WRONG'}  ${line}`) }
   }

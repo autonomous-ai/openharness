@@ -72,6 +72,8 @@ const READ_MS = 700
 /** Whether a farther voice's words were theirs is waited for so long, and a word was begun so long before the look that shows it. */
 const ASIDE_MS = 700
 const BEGUN_MS = 300
+/** A voice takes so long to be at its loudest, and the first letters of a word may be made out before: at most 180 ms in 320 answers and orders in seven made-up voices (2026-12-31). */
+const RISES_MS = 200
 /** Half as loud, in dB: whoever is that much softer than they were in their last turn is somebody farther off, or they themselves in a low voice, which Chief tells. */
 const FARTHER_DB = 6
 /** Of so many of their last notes, and at that part of them from the softest on. */
@@ -1006,7 +1008,8 @@ export class ChiefPro {
   /** The words up to [to] have a near voice in them. How near theirs is shows only once they speak: what was made out before that was a colleague's, or they began softly. */
   private begins(to: number, listenedMs: number): void {
     if (this.asides.some(({ isBefore }) => isBefore)) return
-    const before = this.looks[0] && !this.port.isNear(0, this.looks[0].listenedMs) ? this.looks.findLast((look) => !this.port.isNear(0, look.listenedMs)) : undefined
+    const isFar = (look: { listenedMs: number }) => !this.port.isNear(0, look.listenedMs + RISES_MS)
+    const before = this.looks[0] && isFar(this.looks[0]) ? this.looks.findLast(isFar) : undefined
     if (before) this.asides.unshift({ n: ownId(), from: 0, to: before.to, at: performance.now(), listenedMs: before.listenedMs, isBefore: true })
     else this.looks.push({ to, listenedMs })
   }
@@ -1205,6 +1208,7 @@ export class ChiefPro {
   listensOn(): void {
     this.lightThinks = this.isUnknown = false
     this.listens = performance.now() + LISTEN_MS
+    this.port.listens()
     void this.port.send({ t: 'chief.end' })
   }
 
@@ -1424,6 +1428,7 @@ export class ChiefPro {
       this.talk.freshAt = Math.max(this.talk.freshAt, this.saidAt)
       this.talk.loud = this.saidLoud ?? this.talk.loud
     }
+    if (this.mayOpen && this.talk) this.port.listens()
     void this.port.send({ t: 'chief.end', ...(renews && { renews }) })
   }
 

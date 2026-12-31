@@ -62,6 +62,9 @@ export interface Calls {
   whole: Promise<void>
   /** So many of them were run, or are. */
   begun: number
+  /** So many of them have their answer, and who waits for that is told of each. */
+  over?: number
+  onOver?: () => void
 }
 
 export interface AskOptions {

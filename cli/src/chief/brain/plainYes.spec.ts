@@ -93,6 +93,34 @@ describe('in a room of many', () => {
   })
 })
 
+// Two bare words from the next desk had the old photos deleted (2026-12-31).
+describe('what cannot be taken back, in a room of many', () => {
+  const SOFTER = NEAR - 6, photos = (): Promise<Decision> => ask('The old photos are still there. Delete them for good?', { options: ['Delete the old photos', 'Keep them'] })
+  const sure = async (): Promise<void> => { await others(); await say('the printer is out of paper again', -5); await photos(); expect([await say('Yes.', 7), sent()]).toEqual([expect.stringMatching(/delete the old photos\?$/i), []]) }
+  it.each([['Yes.', 0], ['Yeah.', -1.5], ['Go ahead.', -1], ['Okay.', 0.8]])('goes with their plain "%s", %d dB from how loud they mostly are', async (words, by) => {
+    await sure(); await say(words, 7, NEAR + by)
+    expect(sent()).toEqual(['Delete the old photos'])
+  })
+  it.each(['Yes.', 'Yeah.', 'Go ahead.'])('"%s" from 6 dB below that sends nothing, however often, and theirs after it does', async (words) => {
+    await sure()
+    for (let n = 0; n < 2; n++) expect([await say(words, 7, SOFTER), sent()]).toEqual([expect.stringMatching(/delete the old photos\?$/i), []])
+    await say('Yes.', 7)
+    expect(sent()).toEqual(['Delete the old photos'])
+  })
+  it.each(['Yes, delete the old photos.', 'Yes, Attic.'])('"%s" goes from there at once', async (words) => {
+    await sure(); await say(words, 7, SOFTER)
+    expect(sent()).toEqual(['Delete the old photos'])
+  })
+  it('what can be taken back goes with a plain yes from there', async () => {
+    await others(); await ask(); await say('Yes.', 7, SOFTER)
+    expect(sent()).toEqual(['Print it now'])
+  })
+  it('and so does all, where nobody else was heard', async () => {
+    await photos(); await say('Yes.', 7); await say('Yes.', 7, SOFTER)
+    expect(sent()).toEqual(['Delete the old photos'])
+  })
+})
+
 describe('the first words after a touch', () => {
   beforeEach(others)
   it('that woke it are answered where the judge leans a little to the room', async () => {

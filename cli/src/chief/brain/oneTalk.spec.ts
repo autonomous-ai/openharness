@@ -2123,6 +2123,63 @@ describe('Chief begins', () => {
       expect(last()).toBe('Welcome back. Docs is done. Docs says: The poster is ready.')
     })
     const gone = () => new Date(Date.now() - 25 * 60_000).toISOString()
+    // Harness starts anew while they are there, and still knows that they had been away: "Welcome back. Docs is done." came a second time (2026-12-31).
+    it.each([['what it had told as they came', false], ['what came of their order', true]])('says %s no second time as Harness starts anew', async (_, isThroughChief) => {
+      const wentAt = gone(), [, docs] = agents
+      if (isThroughChief) new Book(dir).write('talk', { t: new Date().toISOString(), heard: 'tell Docs to check the poster', said: 'Sent to Docs!', sent: [{ agent: docs!.id, ok: true }] }), talk.shared()
+      finished(docs!)
+      await back(wentAt)
+      const is = reader.presence()
+      await pass(isThroughChief ? 5 * 60_000 : 20_000)
+      expect(last()).toMatch(/Docs/)
+      talk.line({ over: 'silence' })
+      await talk.close(); await start()
+      const from = devices.clips.length
+      reader.goes(is)
+      await pass(15 * 60_000)
+      expect(devices.clips.slice(from).map(({ text }) => text)).toEqual([])
+      // Nor where they are taken to have come only now. What came of an order and got no word of theirs is told once more as they come, as ever.
+      if (isThroughChief) return
+      reader.goes({ ...is, since: new Date().toISOString() })
+      await pass(15 * 60_000)
+      expect(devices.clips.slice(from).map(({ text }) => text)).toEqual([])
+    })
+    it('but what they typed after an order of theirs that was told is news of its own', async () => {
+      const [, docs] = agents
+      new Book(dir).write('talk', { t: new Date().toISOString(), heard: 'tell Docs to check the poster', said: 'Sent to Docs!', sent: [{ agent: docs!.id, ok: true }] }); talk.shared()
+      finished(docs!); await pass(12 * 60_000); talk.line({ over: 'silence' }); await pass(12 * 60_000)
+      const wentAt = new Date().toISOString(); await pass(1_000)
+      reader.write(docs!, 'person', 'Check the map.', { state: 'working' }); reader.write(docs!, 'agent', 'The map is ready.', { state: 'idle' })
+      await pass(25 * 60_000)
+      const from = devices.clips.length
+      await back(wentAt); await pass(20_000)
+      expect(devices.clips.slice(from).map(({ text }) => text).join(' ')).toMatch(/Docs is done/)
+    })
+    // "timer is done", told and heard, came again with "Welcome back" after the next talk (2026-12-31).
+    it.each([['they spoke with Chief after it', true, 0], ['they gave no word at all', false, 1]])('what came of an order is told once more as they come only where they may have missed it: %s', async (_, speaks, times) => {
+      const [, docs] = agents
+      new Book(dir).write('talk', { t: new Date().toISOString(), heard: 'tell Docs to check the poster', said: 'Sent to Docs!', sent: [{ agent: docs!.id, ok: true }] }); talk.shared()
+      finished(docs!); await pass(12 * 60_000)
+      expect(last()).toMatch(/Docs says: The poster is ready/)
+      talk.line({ over: 'silence' }); await pass(60_000)
+      if (speaks) { await say('What does Site do?'); talk.line({ over: 'silence' }) }
+      const wentAt = new Date().toISOString()
+      await pass(3 * 60 * 60_000)
+      const from = devices.clips.length
+      await back(wentAt); await pass(5 * 60_000)
+      expect(devices.clips.slice(from).filter(({ text }) => /Docs/.test(text))).toHaveLength(times)
+    })
+    // An agent's name may be a word of the question too.
+    it.each(['Phone prices', 'Docs folder'])('but what is done is told where Chief has spoken only of something else since: %s', async (topic) => {
+      const wentAt = gone(), [site, docs] = agents
+      finished(docs!); await pass(1_000)
+      waits(topic, { agent: site!.id }); talk.changed(); await pass(60_000)
+      expect(last()).not.toMatch(/Docs is done/)
+      talk.line({ over: 'silence' }); await pass(12 * 60_000)
+      const from = devices.clips.length
+      await back(wentAt); await pass(20_000)
+      expect(devices.clips.slice(from).map(({ text }) => text).join(' ')).toMatch(/Docs is done/)
+    })
     // With a question beside it a finish had been left out, and it never came again (2026-12-31).
     it('tells of what is done beside a question, which alone a yes is for, and once', async () => {
       const wentAt = gone(), [site, docs] = agents
@@ -2385,7 +2442,7 @@ describe('Chief begins', () => {
     expect(await say('Chief?')).toBe(phone.spoken)
   })
 
-  it('and something of their own is done first, with the decision after it in the same clip', async () => {
+  it('and an order of their own is done first, with the decision after it in the same clip, and a question of theirs answered by itself', async () => {
     const phone = waits('Phone prices')
     await pass(20_100)
     expect(await say('tell Docs to wait until tomorrow')).toMatch(new RegExp(`Docs.* ${phone.spoken.replace(/[.?]/g, '\\$&')}$`))
@@ -2398,7 +2455,9 @@ describe('Chief begins', () => {
     const button = waits('Button edges')
     await pass(20_100)
     mind = () => '<say>[happy] The page is live since ten.</say>'
-    expect(await say('how is the page of Site')).toBe(`The page is live since ten. Docs asks: ${button.spoken}`)
+    // Not on the end of an answer: they may go on with it. It comes as they take note of it.
+    expect(await say('how is the page of Site')).toBe('The page is live since ten.')
+    expect(await say('Okay.')).toContain(button.spoken)
     talk.line({ over: 'silence' })
     await pass(15 * 60_000)
     const shop = waits('Shop colours')

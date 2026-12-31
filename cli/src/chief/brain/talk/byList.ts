@@ -1,7 +1,7 @@
 /** What waits, as they speak of it: which of it they want now, which not, and what is left as it is. */
 import { oneLine } from '../brief.js'
 import { isIdea } from '../check.js'
-import { asksAgain, asksElse, asksMore, isNo, letsItBe, shares } from '../heard.js'
+import { asksAgain, asksElse, asksMore, isNo, letsItBe, plain, shares } from '../heard.js'
 import { mentioned } from '../names.js'
 import { asksWhatSaid, asksWhichOnes, BUSY_MS, busyUntil, isBusy, isWait, opensIt, setsTime, wantsIt, whenIn, whoseSaid } from '../opening.js'
 import { laterSaid, moreWaits, offSaid, pick, restSaid, topicIn, whatWaits, whichTopicSaid } from '../picking.js'
@@ -20,6 +20,11 @@ export interface ByList {
   /** They were asked for a minute, or speak of what waits: which of it they want now, and which not. True once that is answered. */
   byList(turn: Answering, did: (line: string, doing: () => Promise<unknown>) => Promise<true>): Promise<boolean>
 }
+
+const OF_WHAT_WAS_SAID = /^(?:(?:and|so|ok|okay|but|what about|how about|còn|thế còn|vậy còn) )*(?:(?:the|that) other(?: one)?|(?:that|this) one|(?:cái|con|đứa) (?:kia|đó|còn lại))(?: (?:then|thì sao|sao|thế nào))?$/u
+/** Behind an answer to something of theirs "And the other one?" is of that: they name nothing, and it picks nothing that waits. */
+export const isOfAnswer = ({ heard, asked, before, stands: { opens, picks, rest, tells } }: Answering, queue: string[]): boolean =>
+  !asked && !opens && !picks && !rest && !tells && !queue.length && before !== '' && !before.includes('?') && OF_WHAT_WAS_SAID.test(plain(heard))
 
 export function openByList(talk: Talking): ByList {
   const saysOf = ({ asked, said }: Pick<Talking['finished'][number], 'asked' | 'said'>): string | undefined => ownReport({ order: asked.text.split('\n')[0], words: said.text, tongue: talk.tongue })?.what
@@ -47,6 +52,7 @@ export function openByList(talk: Talking): ByList {
   /** They were asked for a minute, or speak of what waits: which of it they want now, and which not. True once that is answered. */
   const byList = async (turn: Answering, did: (line: string, doing: () => Promise<unknown>) => Promise<true>): Promise<boolean> => {
     const { heard, asked, stands: { opens, picks, rest } } = turn
+    if (isOfAnswer(turn, talk.queue)) return false
     const all = talk.waits(), got = pick(heard, [...all, ...talk.ideaRows()], { offered: picks, asked, queue: talk.queue, about: rest ?? (opens && { ids: opens }) }, talk.now())
     const some = (n: number): string => (n === 1 ? 'one' : String(n))
     if (turn.stands.did && talk.finished.length) {
