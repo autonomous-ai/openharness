@@ -1797,6 +1797,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     fresh: tellAnew,
     async close() {
       talk.closed = true
+      talk.letBe()
       pause.over()
       cut()
       letGo()

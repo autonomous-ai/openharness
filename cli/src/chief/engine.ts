@@ -149,11 +149,13 @@ interface InstallOptions {
   signal: AbortSignal
   space?: (folder: string) => Promise<number>
   previous?: (file: string) => void
+  /** It is not here, or not whole: it has to be fetched. */
+  absent?: () => void
 }
 
 /** Keep the other version intact until the sessions using it have ended. The lock also
  *  covers a second start on the same computer and cleanup after a process was killed. */
-export async function ensureEngine(folder: string, pkg: EnginePackage, { signal, space = free, previous }: InstallOptions): Promise<string> {
+export async function ensureEngine(folder: string, pkg: EnginePackage, { signal, space = free, previous, absent }: InstallOptions): Promise<string> {
   const root = join(folder, 'engine'), stage = join(root, '.incoming')
   // Kept while it is not unpacked yet: it is the pinned one, and 160 MB.
   const archive = join(root, 'package.tgz'), forget = () => rm(archive, { force: true, maxRetries: 3, retryDelay: 50 })
@@ -180,6 +182,7 @@ export async function ensureEngine(folder: string, pkg: EnginePackage, { signal,
         const old = join(root, pkg.previous.version, pkg.binary)
         if (await lstat(dirname(old)).then((info) => info.isDirectory(), () => false) && await verified(old, pkg.previous, signal)) previous(old)
       }
+      absent?.()
       const isKept = await isPinned(archive, pkg, signal)
       if (await space(root) < pkg.bytes + (isKept ? 0 : MAX_ARCHIVE)) {
         await forget()
@@ -212,7 +215,8 @@ export async function ensureEngine(folder: string, pkg: EnginePackage, { signal,
   } catch (error) { throw failure(error, signal) }
 }
 
-export type EngineStatus = 'preparing' | 'ready' | Failure
+/** `checking`: whether it is here is not known yet. */
+export type EngineStatus = 'checking' | 'preparing' | 'ready' | Failure
 
 /** One owner for all three minds. A local Pro starts it, never a remote one.
  *  The caller may keep listening while an attempt is in flight. */
@@ -223,9 +227,9 @@ export function openEngine({ folder, log, package: pinned, install }: {
   install?: (signal: AbortSignal) => Promise<string>
 }) {
   const stop = new AbortController()
-  let state: EngineStatus = 'preparing', file: string | undefined
-  let release!: () => void
-  const ready = new Promise<void>((done) => { release = done })
+  let state: EngineStatus = 'checking', file: string | undefined
+  let release!: () => void, isAbsent!: () => void
+  const ready = new Promise<void>((done) => { release = done }), absent = new Promise<void>((done) => { isAbsent = done })
   let pending: Promise<void> | undefined, timer: NodeJS.Timeout | undefined, tries = 0, wrong = 0
   let previous: string | undefined, retiring: Promise<void> | undefined, held: NodeJS.Timeout | undefined, taken = false
   let users = 0
@@ -234,6 +238,9 @@ export function openEngine({ folder, log, package: pinned, install }: {
     if (pkg.previous && pkg.previous.version !== pkg.version) previous = join(folder, 'engine', pkg.previous.version, pkg.binary)
     return ensureEngine(folder, pkg, { signal, previous: (old) => {
       if (!signal.aborted) { file = old; release() }
+    }, absent: () => {
+      if (state === 'checking') state = 'preparing'
+      isAbsent()
     } })
   }
   // Chief holds the account folder for its lifetime. A new session must have taken the new
@@ -260,6 +267,7 @@ export function openEngine({ folder, log, package: pinned, install }: {
     }, (error: unknown) => {
       if (stop.signal.aborted) return
       state = (error as InstallFailed)?.kind ?? 'unavailable'
+      isAbsent()
       if (state === 'integrity') wrong++
       const wait = state === 'integrity' && wrong >= WRONG ? WRONG_MS : RETRY_MS[Math.min(tries++, RETRY_MS.length - 1)]!
       log(`[chief] engine: ${state}, retry in ${wait / 1000} s`)
@@ -269,6 +277,8 @@ export function openEngine({ folder, log, package: pinned, install }: {
   }
   return {
     start,
+    /** Once it is known that it has to be fetched, or could not be looked for. */
+    absent,
     ready,
     status: () => state,
     file: () => file,

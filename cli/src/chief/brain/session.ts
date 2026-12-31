@@ -41,7 +41,7 @@ export interface SessionOptions {
   folder: string
   log: Log
   /** The same private installation for all three minds. */
-  engine?: { file(): string | undefined; status(): EngineStatus; ready?: Promise<void>; using?(file: string): { answered(): void; close(): void } }
+  engine?: { file(): string | undefined; status(): EngineStatus; absent?: Promise<void>; ready?: Promise<void>; using?(file: string): { answered(): void; close(): void } }
   /** A new session has taken the place of one that was full or died: the next `ask` is the first thing it hears. */
   onFresh?: () => void
   /** Once its conversation is longer than this many tokens, a new one takes its place. */
@@ -128,6 +128,8 @@ export class SessionFailed extends Error {
 export interface Session {
   /** Setup may run alongside listening. The first usable version ends the wait. */
   setup?(): EngineStatus | undefined
+  /** It is not on this computer yet, and has to be fetched. */
+  absent?: Promise<void>
   ready?: Promise<void>
   /** One turn at a time, in the order asked. Rejects with SessionFailed. */
   ask(text: string, options?: AskOptions): Promise<Reply>
@@ -591,6 +593,7 @@ export function openSession(options: SessionOptions): Session {
 
   return {
     setup: () => options.engine?.file() ? undefined : options.engine?.status(),
+    absent: options.engine?.absent,
     ready: options.engine?.ready,
     between() { if ((full || changed()) && !turn && !closed) replace() },
     ask(text, { timeoutMs = ASK_MS, signal, onText, onWords, onCalls, begins } = {}) {

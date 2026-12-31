@@ -87,7 +87,7 @@ export interface Self {
   own(): Own | undefined
   /** It was said. */
   ownTold(id: string): void
-  /** They come first: what is asked for the time after that is left. */
+  /** They come first, or Chief ends: what is asked for the time after that is left. */
   letBe(): void
 }
 
@@ -161,11 +161,12 @@ export function openSelf(talk: Talking): Self {
         if (answer) { next.answer = answer; talk.opening.changed() }
         else if (answer === '' || (answer === undefined && ++next.tries >= MOST_TRIES)) drop((one) => one === next)
         // They came first, or the model failed: as that turn is over, or in a while.
-        else { later = setTimeout(() => { void answerWaiting() }, TRY_MS).unref(); return }
+        else { if (!talk.closed) later = setTimeout(() => { void answerWaiting() }, TRY_MS).unref(); return }
       }
     } finally { answersWaiting = false }
   }
   const drop = (is: (one: Waiting) => boolean): void => { for (const one of waiting.filter(is)) waiting.splice(waiting.indexOf(one), 1) }
+  void talk.session.absent?.then(() => { if (!talk.closed) talk.opening.changed() })
   void talk.session.ready?.then(() => { if (!talk.closed) { talk.opening.changed(); void answerWaiting() } })
 
   return {
@@ -204,9 +205,9 @@ export function openSelf(talk: Talking): Self {
     },
     turnOver() {
       tellPro()
-      // They asked it again themselves.
+      // They asked it again themselves, after it was kept: the turn that told them to wait is no answer to it.
       const last = talk.past.at(-1)
-      if (last?.said && !talk.session.setup?.()) drop((one) => one.heard === last.heard)
+      if (last?.said) drop((one) => one.heard === last.heard && Date.parse(last.t) > one.at)
       void answerWaiting()
     },
     heardIt,
@@ -251,7 +252,8 @@ export function openSelf(talk: Talking): Self {
     },
     own() {
       const setup = talk.session.setup?.()
-      if (setup && !toldSetup.size) return { id: SETUP, text: setupSaid(setup), stands: { tells: true }, ids: [], isFirst: true }
+      // It looks at each start whether the program is there: that is a second or two, and nothing to tell them.
+      if (setup && setup !== 'checking' && !toldSetup.size) return { id: SETUP, text: setupSaid(setup), stands: { tells: true }, ids: [], isFirst: true }
       const { asks, opens } = owed?.stands ?? {}, isOpen = (id: string): boolean => talk.decisions.open().some((d) => d.id === id)
       // What it asks was answered elsewhere meanwhile.
       if (owed && (talk.now() - owed.at > OLD_MS || (asks !== undefined && !isOpen(asks)) || (opens?.length && !opens.some(isOpen)))) owed = undefined
@@ -288,6 +290,9 @@ export function openSelf(talk: Talking): Self {
       else if (id === back) back = late = undefined
       else if (id === version?.id) { version.done(); version = undefined }
     },
-    letBe() { asking?.abort() },
+    letBe() {
+      asking?.abort()
+      if (talk.closed) clearTimeout(later)
+    },
   }
 }
