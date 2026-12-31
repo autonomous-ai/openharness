@@ -228,7 +228,7 @@ int main(void)
         bool changed;
         if (!strcmp(what, "link")) {
             const bool up = atoi(field(&rest, " "));
-            if (!up) *c = (struct pod_chief){.theirs = c->theirs};   // as chief_face_link
+            if (!up) *c = (struct pod_chief){.theirs = c->theirs, .louds = c->louds};   // as pro_app_link
             pod_ui_link(&ui, up);
         }
         else if (!strcmp(what, "chief")) {

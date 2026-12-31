@@ -12,6 +12,10 @@ enum { CHIEF_PARTS_MAX = 24 };
 size_t chief_face_size(void);
 // Starts on the light, with nobody there. `room`: chief_face_size() bytes, zero as it is taken, which may be those of the last time.
 void chief_face_begin(void *room);
+// He goes. On the cable's reader, which begins him too: no frame of his is looked into after it, his clip stops, and a recording is dropped.
+void chief_face_end(void);
+// After the end: true once the speaker and the recorder have let go of `room`, which may then be freed. Asked again until then.
+bool chief_face_ended(void);
 void chief_face_link(bool up);
 // True: something on the glass changes by it.
 bool chief_face_touch(bool down, int x, int y, uint32_t now_ms);

@@ -82,7 +82,8 @@ static void ui_set_connected(bool on) { disconnects += !on; }
 static void ui_glass_session(void) {}
 static unsigned chief_welcomes, chief_fresh, chief_unlinks;
 static bool chief_named;
-static void ui_chief_welcome(bool chief, bool fresh) { chief_welcomes++; chief_fresh += fresh; chief_named = chief; }
+static unsigned chief_moves;
+static void ui_chief_welcome(bool chief, bool fresh, bool moved) { chief_welcomes++; chief_fresh += fresh; chief_moves += moved; chief_named = chief; }
 static void ui_chief_unlinked(void) { chief_unlinks++; }
 static void ui_set_selected_machine(const char *id) { (void)id; }
 static void last_words_report(void) {}
@@ -463,7 +464,14 @@ static void chief(void) {
     say(WELCOME_CHIEF); assert(chief_welcomes == 2 && chief_fresh == 1 && chief_named);
     link_down("unplug"); assert(!chief_unlinks);
     say(WELCOME_CHIEF); assert(chief_welcomes == 3 && chief_fresh == 2 && !chief_unlinks);
+    // Another computer before the silence of the last one is over, with an unplug between or none; after that silence it is the first one.
+    assert(!chief_moves);
+    say("{\"t\":\"welcome\",\"machine\":{\"id\":\"another\"},\"features\":[\"chief\"]}"); assert(chief_moves == 1);
+    say("{\"t\":\"welcome\",\"machine\":{\"id\":\"another\"},\"features\":[\"chief\"]}"); assert(chief_moves == 1);
+    link_down("unplug"); say("{\"t\":\"welcome\",\"machine\":{\"id\":\"a third\"},\"features\":[\"chief\"]}"); assert(chief_moves == 2);
     session_down("test"); assert(chief_unlinks == 1);
+    say(WELCOME_CHIEF); assert(chief_moves == 2);
+    session_down("test");
 }
 int main(void) {
     cJSON_Hooks hooks = {.malloc_fn = allocate, .free_fn = deallocate}; cJSON_InitHooks(&hooks);

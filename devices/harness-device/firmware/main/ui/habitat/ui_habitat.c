@@ -4212,7 +4212,7 @@ static ht_faces_t faces;   // today's face or Chief's (faces.h), under the displ
 // PSRAM, and only once a computer has Chief: a dial without him has all of it free. Zero, as chief_face_begin wants it.
 static void *chief_room(void) { return heap_caps_calloc(1, chief_face_size(), MALLOC_CAP_SPIRAM); }
 bool habitat_chief_shown(void) { return ht_faces_shown(&faces, s.view == OTA) == HT_FACE_CHIEF; }
-void habitat_chief_let_go(void) { heap_caps_free(ht_faces_let_go(&faces)); }
+void habitat_chief_let_go(void) { if (!faces.chief && faces.room && chief_face_ended()) heap_caps_free(ht_faces_let_go(&faces)); }
 void habitat_face_touch_cancel(void)
 {
     ht_faces_touch_cancel(&faces);
@@ -4234,7 +4234,7 @@ void habitat_face_touch(bool down, int x, int y, uint32_t now)
         break;
     }
 }
-void ui_chief_welcome(bool chief, bool fresh)
+void ui_chief_welcome(bool chief, bool fresh, bool moved)
 {
     display_lock();
     switch (ht_faces_welcome(&faces, chief, fresh, chief_room)) {
@@ -4249,6 +4249,7 @@ void ui_chief_welcome(bool chief, bool fresh)
         ESP_LOGI("habitat", "face: Chief");
         break;
     case HT_FACES_TO_TODAY:
+        chief_face_end();
         glass.chief = false;
         glass_news();
         change();
@@ -4259,7 +4260,9 @@ void ui_chief_welcome(bool chief, bool fresh)
                  (unsigned)chief_face_size(), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
         break;
     case HT_FACES_STAY:
-        if (faces.chief) chief_face_link(true);   // the cable is back
+        if (!faces.chief) break;
+        if (moved) chief_face_link(false);   // another computer, with no silence between: nothing the last one told is its
+        chief_face_link(true);               // the cable is back
         break;
     }
     display_unlock();

@@ -142,9 +142,11 @@ static bool UNSENT;
 bool pro_settings_muted(void) { return MUTED; }
 bool audio_speak(const int16_t *samples, uint32_t count, bool whole) { (void)whole; return samples && count; }
 void audio_speak_more(uint32_t count, bool whole) { (void)count; (void)whole; }
-void audio_silence(void) {}
+static int SILENCED;
+void audio_silence(void) { SILENCED++; }
 void audio_speech_volume(unsigned percent) { (void)percent; }
-bool audio_speaking(void) { return false; }
+static bool SPEAKS;   // the speaker still reads the clip
+bool audio_speaking(void) { return SPEAKS; }
 bool audio_played(void) { return true; }
 bool audio_speech_waits(void) { return false; }
 static bool SETTLED = true;   // the supply stands still after the start
@@ -152,7 +154,8 @@ bool audio_speech_ready(void) { return SETTLED; }
 unsigned audio_speech_level(void) { return 0; }
 bool audio_beep_active(void) { return false; }
 bool pro_rec_recording(void) { return pro_voice_open() && !pro_voice_waiting(); }
-bool pro_rec_active(void) { return false; }
+static bool REC_SENDS;   // the recorder has not let go yet
+bool pro_rec_active(void) { return REC_SENDS; }
 static char TOLD[128];   // what Chief was told, in order
 bool pro_cable_chief(const char *op, const char *what) {
     CHECK(LOCK_DEPTH == 0);
@@ -2810,6 +2813,98 @@ static void a_room_again_is_a_start(void)
     pro_app_chief_ready(true, false);
     CHECK(pro_app_test_pod()->model.chief.ready);
 }
+
+static void *begun(void)
+{
+    void *room = calloc(1, pro_app_room_size());
+    CHECK(room);
+    pro_app_begin(room, NULL);
+    pro_app_link(true, "MacBook");
+    pro_app_chief_ready(true, false);
+    return room;
+}
+// Every call that another task may still be in, or make. With no room each of them would end the test.
+static void every_call(void)
+{
+    static ht_scene_t scene;
+    static const uint8_t pcm[4096];
+    static const pro_agent_row_t agent = {.id = "a1", .name = "one"};
+    static const ht_need_t need = {.id = "n1"};
+    static const decision_t decision = {.id = "d1"};
+    const char *const ids[] = {"a1"}, *over;
+    bool ok;
+    pro_app_link(true, "MacBook"); pro_app_relink(); pro_app_wall(1);
+    pro_app_chief_ready(true, true); pro_app_chief_list(1, 0, &decision, 1, NULL); pro_app_chief_keys(ids, 1); pro_app_chief_news(ids, 1);
+    pro_app_chief_say(7, false, "", false, "");
+    CHECK(pro_app_chief_audio(7, 0, sizeof pcm, pcm, sizeof pcm) == -1);
+    CHECK(!pro_app_chief_played(&ok, &over) && !over);
+    pro_app_chief_heard(true, false); pro_app_chief_sent("d1", "a1"); pro_app_chief_end("", false); pro_app_chief_over(); pro_app_chief_gone();
+    pro_app_chief_disconnect(false);
+    pro_app_agents(&agent, 1, false, true); pro_app_swarms(NULL, 0, NULL, "", NULL, 0); pro_app_apps(NULL, 0, ""); pro_app_apps_switch(true);
+    pro_app_library(NULL, 0, 0, 0); pro_app_context("a1", "m", "p", "b", "e"); pro_app_machines(NULL, 0, "");
+    pro_app_turn("a1", "started", "", 0); pro_app_turn_stats("a1", 1, 0, 0, 0, 0); pro_app_summary("a1", "t", "r", "f", false, 0);
+    pro_app_notif_replace(NULL, 0); pro_app_notif_seen("a1", "t"); pro_app_question("a1", "q", "t", false); pro_app_question_close("a1", "q");
+    CHECK(!pro_app_question_open("a1"));
+    pro_app_needs_on(true, true); pro_app_needs(&need, 1); pro_app_notice("n"); pro_app_toast("t"); pro_app_talk_over();
+    V.open = true; pro_app_voice_result(PRO_VOICE_ERROR, "no", NULL); V.open = false;
+    CHECK(!pro_app_touch(true, 200, 200)); pro_app_touch_cancel();
+    CHECK(!pro_app_sleep(PRO_SLEEP_BUTTON)); pro_app_wake(PRO_WAKE_TOUCH); pro_app_host_sleep(); pro_app_host_wake();
+    pro_app_button_press(); pro_app_button_hold();
+    pro_app_tick(); pro_app_glass_tick();
+    CHECK(pro_app_next_wake_ms() == 1000 && !pro_app_take_scene(&scene));
+    CHECK(!strcmp(pro_app_test_blocked("a1"), "Not connected"));
+    CHECK(LOCK_DEPTH == 0);
+}
+// He goes in the middle of a clip, or of a recording, or of both: the room is held until the speaker and the recorder have let go of it.
+static void the_room_goes_once_nobody_reads_it(void)
+{
+    static const uint8_t pcm[4096];
+    for (int way = 1; way < 4; way++) {
+        void *room = begun();
+        bool ok;
+        const char *over;
+        pro_app_chief_say(1, false, "", false, "");
+        CHECK(pro_app_chief_audio(1, 0, sizeof pcm, pcm, sizeof pcm) == (int)sizeof pcm);
+        pro_app_chief_played(&ok, &over);
+        CHECK(pro_app_test_pod()->model.chief.speaking);
+        SPEAKS = way & 1;
+        REC_SENDS = way & 2;
+        const int silenced = SILENCED, lost = V.lost;
+        CHECK(!pro_app_end() && SILENCED > silenced && V.lost == lost + 1);
+        every_call();   // refused already, though the room is there: no clip and no recording begins
+        CHECK(!pro_app_end() && V.lost == lost + 1 && pro_app_test_pod() == room);
+        SPEAKS = false;
+        CHECK(pro_app_end() == !(way & 2));
+        REC_SENDS = false;
+        CHECK(pro_app_end() && pro_app_end());
+        memset(room, 0xa5, pro_app_room_size());
+        free(room);
+        every_call();
+    }
+    // He is back before the speaker has let go: the same room, and the clip that follows waits for it.
+    void *room = begun();
+    SPEAKS = true;
+    CHECK(!pro_app_end());
+    pro_app_begin(room, NULL);
+    pro_app_link(true, "MacBook");
+    pro_app_chief_ready(true, false);
+    pro_app_chief_say(1, false, "", false, "");
+    CHECK(pro_app_chief_audio(1, 0, sizeof pcm, pcm, sizeof pcm) == 0);
+    SPEAKS = false;
+    CHECK(pro_app_chief_audio(1, 0, sizeof pcm, pcm, sizeof pcm) == (int)sizeof pcm);
+}
+// A list of DECISIONS of which half came is over with its session: the second half of the next one's makes no list with it.
+static void half_a_list_stays_with_its_session(void)
+{
+    static const decision_t row[2] = {{.id = "d1", .topic = "one"}, {.id = "d2", .topic = "two"}};
+    for (int again = 0; again < 2; again++) {
+        begun();
+        pro_app_chief_list(2, 0, &row[0], 1, NULL);
+        if (again) begun();
+        pro_app_chief_list(2, 1, &row[1], 1, NULL);
+        CHECK(pro_app_test_pod()->model.decisions.count == (again ? 0 : 2));
+    }
+}
 #endif
 
 int main(int argc, char **argv) {
@@ -2820,6 +2915,8 @@ int main(int argc, char **argv) {
     static const struct { const char *name; void (*run)(void); } tests[] = {
 #ifdef PRO_APP_ROOM
         {"a_room_again_is_a_start", a_room_again_is_a_start},
+        {"the_room_goes_once_nobody_reads_it", the_room_goes_once_nobody_reads_it},
+        {"half_a_list_stays_with_its_session", half_a_list_stays_with_its_session},
 #endif
         {"a_slow_voice_on_a_still_live", a_slow_voice_on_a_still_live},
         {"a_voice_waits_for_the_start", a_voice_waits_for_the_start},

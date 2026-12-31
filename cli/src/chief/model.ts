@@ -62,7 +62,9 @@ export class VoiceFailed extends Error {
 }
 
 const SIGNED_OUT = 'sign in to Harness on this computer (harness login)'
+const NOT_SET_UP = 'Chief is not set up on this Harness server', NO_CHIEF = 'this Harness server has no Chief yet'
 const KEY_FILE_WRONG = '~/.config/harness/pro-relay.key must be {"key":"…","url":"https://…"}, yours alone (chmod 600)'
+const NOES: ReadonlySet<string> = new Set([SIGNED_OUT, KEY_FILE_WRONG, NOT_SET_UP, NO_CHIEF])
 
 /** The person's own models as this computer has them now (shared/ownModel.ts): none with nobody signed in. */
 function ownNow(): OwnModels {
@@ -198,6 +200,9 @@ async function found<T>(what: 'model' | 'voice', log: Log, look: () => Promise<T
   }
 }
 
+/** Whether the last look for the model ended in a no that stands until somebody does something: not of a server that is away, or slow. */
+export const isModelRefused = (): boolean => NOES.has(said.get('model') ?? '')
+
 /** Fixed words, with an error's kind at most: they go to the log (`SAFE_HELPERS`, architecture.failureLogs.spec.ts). */
 function whyMissing(error: unknown, asked = 'the Harness server'): string {
   if (error instanceof NoKey) return error.message
@@ -289,7 +294,7 @@ function decideAccess(accessToken: AccessToken): DecideAccess {
 
 /** The codes of the backend's that say more than its status, each in our words: its own never reach a log. */
 const REFUSALS: Readonly<Record<string, string>> = {
-  CHIEF_NOT_CONFIGURED: 'Chief is not set up on this Harness server',
+  CHIEF_NOT_CONFIGURED: NOT_SET_UP,
   [NO_SESSION]: SIGNED_OUT,
   DAILY_SPEECH_LIMIT: 'the day\'s speech is used up, until midnight UTC',
   SPEECH_BUSY: 'it is speaking on the person\'s other computers',
@@ -307,7 +312,7 @@ async function refusal(answer: Response): Promise<{ code: string; why: string }>
   const code = `HTTP_${answer.status}`
   if (answer.status === 401 || answer.status === 403) return { code, why: SIGNED_OUT }
   // The CLI updates by itself and can be the first to have Chief.
-  if (answer.status === 404) return { code, why: 'this Harness server has no Chief yet' }
+  if (answer.status === 404) return { code, why: NO_CHIEF }
   return { code, why: `the server answered ${code}` }
 }
 

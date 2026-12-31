@@ -2169,7 +2169,11 @@ export class CableSession {
         // Named before the welcome, which advertises the library only to a device that asked for it.
         // A round dial that shows Chief runs the Pro's own screens on a computer that has Chief, and is told all a Pro is.
         // On any other it is the round dial of today, so its hello names what that one does.
-        this.roundChief = this.host.chief !== undefined && str('chief') === CHIEF_V5 && isRoundDial(str('hw'), str('board'))
+        // It has a face of today's too, so there he must be able to answer (chiefFace.ts).
+        const had = this.roundChief
+        this.roundChief = str('chief') === CHIEF_V5 && isRoundDial(str('hw'), str('board')) && this.host.chief?.roundAsks() === true
+        // He came or went on a dial that says all else as before: it shows its other face now, with nothing in it.
+        const turned = had !== this.roundChief
         const names = (key: string, value: string): boolean => this.roundChief || str(key) === value
         this.swarmMembers = names('swarms', 'members-v1')
         this.longRecap = names('recap', 'long-v1')
@@ -2197,7 +2201,7 @@ export class CableSession {
         // keeps the list it builds, the round dial's (cable_client.c session_up) and the Pro's alike, whose session_up returns
         // before it drops anything (pro_cable.c): its welcome every 15 s cut a Pro's list and sent it again (#5215). A Pro
         // rebooted with its port open greets as a keepalive too: its machines.list, below, is what cuts.
-        if (mac !== this.greetedMac || (str('fw') ?? '?') !== this.greetedFw) this.epoch++
+        if (turned || mac !== this.greetedMac || (str('fw') ?? '?') !== this.greetedFw) this.epoch++
         // Rule 1: every greeting is answered, but only an unfamiliar dial gets the full state.
         await this.send({
           t: 'welcome',
@@ -2261,7 +2265,7 @@ export class CableSession {
         const settingsChanged = JSON.stringify(settings) !== JSON.stringify(this.greetedSettings)
         this.greetedSettings = settings
         this.reported = new Set(reportedKeys(msg.settings))
-        const keepalive = mac === this.greetedMac && fw === this.greetedFw
+        const keepalive = !turned && mac === this.greetedMac && fw === this.greetedFw
         this.keptAlive = keepalive
         this.greetChief(msg, keepalive)
         // Asked for at once, though it is offered after the lists: Chief begins nothing until it is known whether one comes.
