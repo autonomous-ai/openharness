@@ -365,6 +365,9 @@ export class Share {
     this.exchangeAll()
   }
 
+  /** The same forgetting mark for the words and the book. */
+  get forgotten(): string | undefined { return this.book()?.forgot?.w }
+
   /** Once a day, on a computer that only has a copy too. */
   private prune(): void {
     if (this.now() - this.prunedAt < PRUNE_MS - HERE_MS) return

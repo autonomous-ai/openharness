@@ -9,6 +9,7 @@ import type { Collect, PastPage } from '../chief/decide/collect.js'
 import type { Pages } from '../chief/decide/pages.js'
 import { chiefFolder } from '../chief/folder.js'
 import type { Chosen, Mind } from '../chief/shared/ownModel.js'
+import type { Words } from '../chief/shared/words.js'
 import type { Share, ShareDeps } from '../chief/shared/share.js'
 import type { WatchDesk } from '../chief/watch/remote.js'
 import type { MachineListCache } from '../device/machineList.js'
@@ -22,6 +23,8 @@ const LIST_FRESH_MS = 45_000
 /** As Share is given them, and what tells it of the account's computers. */
 export interface ChiefSharingDeps extends Required<Pick<ShareDeps, 'ask' | 'tell' | 'without' | 'forgot' | 'changed' | 'volume' | 'over' | 'quiet' | 'log'>> {
   dataDir: string
+  /** Provided at the join with the new reader. A peer's Pro starts Listen alone. */
+  listen?(isOn: boolean, alone: boolean): void
   /** This computer's id in the account, empty while nobody is signed in or it is not known yet. */
   self(): string
   machines: Pick<MachineListCache, 'list' | 'find' | 'refresh'>
@@ -49,19 +52,37 @@ export interface ChiefSharing extends Pick<Share, 'resume' | 'proCame' | 'proWen
   alive(machineId: string): void
   /** Whether the lane is to be held for this, with no dial here or elsewhere. */
   isWaiting(): boolean
+  wordsWritten(): void
 }
 
 export function createChiefSharing(deps: ChiefSharingDeps): ChiefSharing {
   let loading: Promise<Share> | undefined, share: Share | undefined
   const lost = new Set<string>()
   const folder = (): string | null => chiefFolder(deps.self(), deps.dataDir)
-  const load = (): Promise<Share> => loading ??= import('../chief/shared/share.js').then(({ Share }) => share = new Share({
-    ...deps, folder,
-    computers: () => {
-      const { machines, source } = deps.machines.list()
-      return source === 'signed-out' ? null : linkedMachines(machines, deps.linked).map(({ machineId }) => ({ id: machineId, isOn: deps.machines.find(machineId)?.state !== 'offline' }))
-    },
-  }))
+  const computers = () => {
+    const { machines, source } = deps.machines.list()
+    return source === 'signed-out' ? null : linkedMachines(machines, deps.linked).map(({ machineId, name }) => ({
+      id: machineId, name, isOn: deps.machines.find(machineId)?.state !== 'offline',
+    }))
+  }
+  let words: Words | undefined, closeStates: (() => void) | undefined, publish: (() => void) | undefined
+  const load = (): Promise<Share> => loading ??= import('../chief/shared/share.js').then(async ({ Share }) => {
+    const book = new Share({ ...deps, folder, computers,
+      without: (body) => deps.without(async () => {
+        const value = await body()
+        await words?.forgotAll()
+        return value
+      }),
+    })
+    if (deps.listen) {
+      const { openChiefListen } = await import('./chiefListen.js')
+      const listen = openChiefListen({ ...deps, folder, computers, forgotten: () => book.forgotten, turned: deps.listen })
+      words = listen.words
+      closeStates = listen.close
+      publish = listen.publish
+    }
+    return share = book
+  })
   /** For the person who watches this computer's Chief from another (chief/watch/remote.ts): read at the first question. */
   let desk: Promise<WatchDesk> | undefined
   const loadDesk = (): Promise<WatchDesk> => desk ??= import('../chief/watch/remote.js').then(({ createWatchDesk }) => createWatchDesk(folder, (line) => deps.log(`[chief] watch: ${line}`)))
@@ -78,10 +99,14 @@ export function createChiefSharing(deps: ChiefSharingDeps): ChiefSharing {
   return {
     resume() {
       const at = folder()
-      if (at && existsSync(join(at, 'book.json'))) run((share) => share.resume())
+      if (at && (existsSync(join(at, 'book.json')) || deps.listen && existsSync(join(at, 'pro.json')))) run((share) => {
+        share.resume()
+        words?.listed()
+      })
     },
-    proCame: () => run((share) => share.proCame()),
-    proWent: () => there((share) => share.proWent()),
+    proCame: () => run((share) => { share.proCame(); words?.proCame() }),
+    proWent: () => there((share) => { share.proWent(); words?.proWent() }),
+    wordsWritten: () => there(() => words?.wrote('words')),
     chiefCame: () => run((share) => share.chiefCame()),
     chiefWent: () => there((share) => share.chiefWent()),
     wrote: (to) => run((share) => share.wrote(to)),
@@ -122,24 +147,29 @@ export function createChiefSharing(deps: ChiefSharingDeps): ChiefSharing {
     },
     heard: async (from, payload) => {
       if (typeof payload === 'object' && payload !== null) {
+        if ('words' in payload) {
+          if (!deps.listen || !computers()?.some(({ id }) => id === from)) return { error: 'BAD_REQUEST' }
+          await load()
+          return words!.heard(from, payload.words)
+        }
         if ('watch' in payload) return (await loadDesk()).heard(payload.watch)
         if ('past' in payload) return (await loadPages()).heard(payload.past)
       }
       return (await load()).heard(from, payload)
     },
-    listed: () => there((share) => share.listed()),
+    listed: () => there((share) => { share.listed(); words?.listed(); publish?.() }),
     back(machineId) {
       lost.delete(machineId)
-      there((share) => share.back(machineId))
+      there((share) => { share.back(machineId); words?.back(machineId) })
     },
-    alive(machineId) { if (lost.delete(machineId)) there((share) => share.back(machineId)) },
+    alive(machineId) { if (lost.delete(machineId)) there((share) => { share.back(machineId); words?.back(machineId) }) },
     gone(machineId) {
       lost.add(machineId)
       there((share) => share.gone(machineId))
     },
-    isWaiting: () => share?.isWaiting ?? false,
+    isWaiting: () => !!(share?.isWaiting || words?.isOn),
     stop() {
-      there((share) => share.stop())
+      there((share) => { share.stop(); closeStates?.() })
       void desk?.then((one) => one.close()).catch(() => {})
       void pages?.then((one) => one.close()).catch(() => {})
     },

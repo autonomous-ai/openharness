@@ -282,7 +282,7 @@ export interface DevicesDeps {
   /** For this service's tests: Chief's process, its voice, and the line to another computer (chief/host.ts, chief/model.ts,
    *  agentClient/daemon.ts by default). [listens] is given what is to be told whether Chief listens: nobody tells it yet, so it
    *  never does. */
-  chief?: { start(log: (line: string) => void): { stop(): void }; voice(): Promise<VoiceAccess | null>; standby?: readonly string[]; line?: ChiefLineDeps['open']
+  chief?: { start(log: (line: string) => void, alone?: boolean): { stop(): void; mode?(alone: boolean): void }; voice(): Promise<VoiceAccess | null>; standby?: readonly string[]; line?: ChiefLineDeps['open']
     listens?(turned: (isOn: boolean) => Promise<void>): void }
   /** For this service's tests: the transcriber of a dial's speech, handed to the dial's host in place of the backend's. */
   transcribe?: CableHostWiring['transcribe']
@@ -1997,14 +1997,17 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // By the name of his folder, a hash.
     face: chiefFace(join(core.dataDir, CHIEF_FACE_FILE), () => { const folder = chiefFolder(core.machine.id(), core.dataDir); return folder && basename(folder) }),
     voice: async () => keptVoice.voice,
-    start: () => {
-      if (deps.chief) return deps.chief.start(log)
+    start: (alone) => {
+      if (deps.chief) return deps.chief.start(log, alone)
       const running = (async () => {
         if (deps.faults?.has('chief.process')) throw new Error('injected fault: chief.process')
-        return (await import('../chief/host.js')).startChiefProcess({ log })
+        return (await import('../chief/host.js')).startChiefProcess({ log, alone })
       })()
       running.catch((error: unknown) => log(`[chief] not started · ${errorKind(error)}`))
-      return { stop: () => { void running.then((process) => process.stop(), () => {}) } }
+      return {
+        mode: (next) => { void running.then((process) => process.mode(next), () => {}) },
+        stop: () => { void running.then((process) => process.stop(), () => {}) },
+      }
     },
     connected: () => part.call('chief', () => {
       chiefWeek.came()
@@ -5846,6 +5849,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       },
       send: (words) => { chiefSending++; return chiefSend(words).finally(() => { chiefSending-- }) },
       wrote: (to) => chiefSharing.wrote(to),
+      wordsWritten: () => chiefSharing.wordsWritten(),
       model: (out) => chief.isOut('model', out),
       take: (id, forThem) => chiefSharing.take(id, forThem),
       past: (machine, ask) => chiefSharing.past(machine, ask),

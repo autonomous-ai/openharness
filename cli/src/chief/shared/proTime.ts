@@ -31,7 +31,7 @@ export interface ProTimeDeps {
   /** This computer's id in the account, empty while it is not known. */
   self(): string
   /** A Pro is there within 7 days somewhere, or no longer is. */
-  changed(isOn: boolean): void
+  changed(isOn: boolean, here: boolean): void
   log(line: string): void
   now(): number
 }
@@ -44,6 +44,7 @@ export class ProTime {
   private folder: string | null = null
   private isHere = false
   private wasOn = false
+  private wasHere = false
   private hasFailed = false
   private timer: NodeJS.Timeout | undefined
 
@@ -105,9 +106,11 @@ export class ProTime {
     this.timer ??= setInterval(() => { this.check() }, CHECK_MS)
     const isOn = this.isOn()
     if ([...this.times].some(([machine, time]) => time - (this.saved.get(machine) ?? -Infinity) >= SAVE_MS)) this.save()
-    if (isOn === this.wasOn) return
+    const here = this.isWithin(this.deps.self())
+    if (isOn === this.wasOn && here === this.wasHere) return
     this.wasOn = isOn
-    this.deps.changed(isOn)
+    this.wasHere = here
+    this.deps.changed(isOn, here)
   }
 
   stop(): void { clearInterval(this.timer) }

@@ -29,6 +29,9 @@ import { join } from 'node:path'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { gunzip, gzip } from 'node:zlib'
+import { isName } from '../../accounts/shared.js'
+import { QUOTA_LIMIT } from '../../cable/quotaStop.js'
+import type { AccountThere } from '../listen/accounts.js'
 import { cutText } from '../../lib/cleanText.js'
 import { errorKind } from '../../lib/log.js'
 import { atomicWriteFile, atomicWriteFileAsync, jsonObject, probeState, requireState } from '../../lib/secureState.js'
@@ -65,6 +68,7 @@ const SLACK_BYTES = 1024 * 1024
 const OTHERS_BYTES = KEPT_BYTES / 2
 /** More agents than run on one computer. */
 export const ROWS_MOST = 1_000
+export const LEAVE = 'It waits for leave to run a command.'
 /** The agents whose words are kept of one other computer: past it those silent longest go, as they do by their age. */
 export const FILES_MOST = 2_000
 /** The agents deleted last. */
@@ -88,7 +92,7 @@ const APART_MS = 5 * RETRY_MOST_MS
 const PASSING: ReadonlySet<unknown> = new Set(['ENOENT', 'MOVED', 'ENOSPC', 'EDQUOT', 'EROFS', 'EMFILE', 'ENFILE'])
 
 const pack = promisify(gzip), unpack = promisify(gunzip)
-const FROM: ReadonlySet<unknown> = new Set<ChiefMessage['from']>(['person', 'agent', 'other', 'tool', 'harness'])
+const FROM: ReadonlySet<unknown> = new Set<ChiefMessage['from']>(['person', 'agent', 'other', 'harness'])
 const STATES: ReadonlySet<unknown> = new Set<ChiefState>(['working', 'idle', 'asking', 'failed', 'stopped', 'gone'])
 const object = (value: unknown): Record<string, unknown> => (value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {})
 const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : [])
@@ -102,6 +106,22 @@ const iso = (time: number): string => new Date(time).toISOString()
 function timeIn(value: unknown, most = Infinity): string | null {
   const time = typeof value === 'string' && value.length <= 40 ? Math.min(Date.parse(value), most) : NaN
   return time >= 0 && time < 253_402_300_800_000 ? iso(time) : null
+}
+
+/** Only names and readings, never the login, path or credentials. */
+export function accountsInWords(value: unknown): AccountThere[] {
+  return list(value).slice(0, 64).flatMap((one): AccountThere[] => {
+    const { name, engine, limits, atLimit } = object(one)
+    if (typeof name !== 'string' || !isName(name) || name.includes('@') || (engine !== 'Codex' && engine !== 'Claude Code')) return []
+    const readings = list(limits).slice(0, 16).flatMap((entry): AccountThere['limits'] => {
+      const { window, model, used, at, resetsAt } = object(entry), read = timeIn(at), end = timeIn(resetsAt)
+      if ((window !== 'session' && window !== 'week') || !read || typeof used !== 'number' || !(used >= 0 && used <= 100)) return []
+      if (model !== undefined && (typeof model !== 'string' || !QUOTA_LIMIT.test(model))) return []
+      return [{ window, used, at: read, ...(typeof model === 'string' && { model }), ...(end && { resetsAt: end }) }]
+    })
+    const until = timeIn(atLimit)
+    return [{ name: redact(name), engine, limits: readings, ...(until && { atLimit: until }) }]
+  })
 }
 
 /** One of a computer's agents, as the others know it. */
@@ -128,7 +148,9 @@ export function rowIn(value: unknown, now: number): AgentRow | null {
     // Its name alone: a path never leaves its computer.
     folder: text(typeof folder === 'string' ? folder.split(/[\\/]/).filter(Boolean).at(-1) : ''),
     state: state as ChiefState, at: time,
-    ...(typeof asked.id === 'string' && typeof asked.text === 'string' && { question: { id: questionId(asked.id), text: text(asked.text, MESSAGE_MAX), options: list(asked.options).slice(0, OPTIONS_MOST).map((one) => text(one, OPTION_MOST)), ...(asked.isLeave === true && { isLeave: true as const }) } }),
+    ...(typeof asked.id === 'string' && typeof asked.text === 'string' && { question: asked.isLeave === true
+      ? { id: questionId(asked.id), text: LEAVE, options: [], isLeave: true as const }
+      : { id: questionId(asked.id), text: text(asked.text, MESSAGE_MAX), options: list(asked.options).slice(0, OPTIONS_MOST).map((one) => text(one, OPTION_MOST)) } }),
     ...(typeof startedBy === 'string' && { startedBy: text(startedBy) }),
     ...(isCount(count) && count > 0 && { background: { count, ...(waits === true && { waits }) } }),
     ...(isConversation(conversation) && { conversation }),
@@ -274,6 +296,7 @@ interface Peer {
   left?: { run: string; from: number; count: number }
   /** Its agents as it last told of them, and until which change. [coming]: as they will be, until all of that has come. */
   rows: Map<string, AgentRow>
+  accounts?: AccountThere[]
   coming?: Map<string, AgentRow>
   on?: string
   rev: number
@@ -311,13 +334,16 @@ export interface WordsDeps {
   ask(machineId: string, payload: Record<string, unknown>, timeoutMs: number): Promise<Record<string, unknown>>
   /** This computer's agents as they are now. */
   states(): AgentRow[]
+  accounts?(): AccountThere[]
   /** Until when the person had everything forgotten, as Chief's notes have it (book.ts `Forgot.w`). */
   forgotten(): string | undefined
   /** Another computer's words came in, or all that is new of how its agents stand. [tookBack]: the numbers of lines that were
    *  here as the person's and are not. */
   changed(machine: string, tookBack?: number[]): void
   /** A Pro is at one of the computers within 7 days, or no longer is: Chief listens here, or ends. */
-  turned(isOn: boolean): void
+  turned(isOn: boolean, alone: boolean): void
+  /** Reachability can change without any new messages. */
+  reach?(machine: string): void
   log(line: string): void
   now?(): number
 }
@@ -331,6 +357,8 @@ export class Words {
   private table = new Map<string, { raw: string; row: AgentRow | null; size: number; rev: number }>()
   private on = stamp()
   private rev = 0
+  private accountsHere: AccountThere[] = []
+  private accountsRev = 0
   /** Since when each file cannot be read or written, by its computer and agent. */
   private readonly faults = new Map<string, { since: number; last: number; tries: number; isOut: boolean }>()
   /** For what could not be deleted yet (`Store.unclean`). */
@@ -347,9 +375,9 @@ export class Words {
     this.now = deps.now ?? Date.now
     this.pro = new ProTime({
       folder: deps.folder, self: deps.self, log: deps.log, now: this.now,
-      changed: (isOn) => {
+      changed: (isOn, here) => {
         if (!isOn) this.rest()
-        deps.turned(isOn)
+        deps.turned(isOn, isOn && !here)
       },
     })
   }
@@ -397,7 +425,10 @@ export class Words {
   }
 
   /** [machine]'s agents, as it last told of them. */
+  accounts(machine: string): AccountThere[] { return this.peers.get(machine)?.accounts ?? [] }
+
   states(machine: string): AgentRow[] { return [...this.peers.get(machine)?.rows.values() ?? []] }
+  get isOn(): boolean { return this.pro.isOn() }
 
   /** The person said forget, here or elsewhere, and all of Chief's was deleted here (book.ts). How far each computer's words
    *  are had is no part of it, and is written anew at once: a restart would have them come again. */
@@ -614,6 +645,11 @@ export class Words {
 
   /** What of this computer's agents changed since they were last looked at. */
   private look(): void {
+    const accounts = accountsInWords(this.deps.accounts?.())
+    if (JSON.stringify(accounts) !== JSON.stringify(this.accountsHere)) {
+      this.accountsHere = accounts
+      this.accountsRev = ++this.rev
+    }
     const there = new Set<string>()
     for (const given of this.deps.states().slice(0, ROWS_MOST)) {
       const had = this.table.get(given.id), raw = JSON.stringify(given)
@@ -702,11 +738,12 @@ export class Words {
     const purged = store.purged.filter(({ r }) => r > (told > last ? 0 : told))
     if (has) this.look()
     const isAll = has !== undefined && has.on !== this.on
+    const accounts = has && (isAll || this.accountsRev > has.rev!) ? this.accountsHere : undefined
     const changes = has ? [...this.table].filter(([, { row, rev }]) => (isAll ? row : rev > has.rev!)).sort(([, a], [, b]) => a.rev - b.rev) : []
     const count = has ? this.count(store) : null, there = count ? Math.max(0, ...[...this.newest(store).values()].map(({ n }) => n)) : 0
     // The count as it was last written down may be past the last line there is, whose agent was deleted.
     const newest = Math.max(there, count?.n ?? 0), from = has && has.run === count?.run && has.n <= newest ? has.n : 0
-    if (!isAll && !changes.length && !purged.length && there <= from) return null
+    if (!isAll && !accounts && !changes.length && !purged.length && there <= from) return null
     const base = JSON.stringify([peer.has, told]), key = JSON.stringify([base, count?.run, there, this.on, this.rev, last, store.carried?.until])
     if (peer.given?.key === key) return peer.given.page
     let { behind } = peer
@@ -729,7 +766,7 @@ export class Words {
         const lines = await this.spare(self, agent, async () => {
           // Written anew since: where the lines stand is to be found again.
           peer.behind = undefined
-          const found = kept.lines(self, agent, its.filter((mark) => mark.agent === agent)).map((line) => ({ ...shared(line), ...(line.b && { b: line.b }) }))
+          const found = kept.lines(self, agent, its.filter((mark) => mark.agent === agent)).filter((line) => FROM.has(line.from)).map((line) => ({ ...shared(line), ...(line.b && { b: line.b }) }))
           peer.behind = behind
           await kept.keep(self, [agent])
           return found
@@ -737,7 +774,7 @@ export class Words {
         if (lines.length) words.push([agent, lines])
       }
       const some = changes.slice(0, until), rows = some.flatMap(([, { row }]) => row ?? []), gone = some.filter(([, { row }]) => !row).map(([id]) => id)
-      const body = { ...(words.length && { words: Object.fromEntries(words) }), ...(rows.length && { states: rows }), ...(gone.length && { gone }), ...(purged.length && { purged: purged.map(({ r, id }) => [r, id]) }) }
+      const body = { ...(accounts && { accounts }), ...(words.length && { words: Object.fromEntries(words) }), ...(rows.length && { states: rows }), ...(gone.length && { gone }), ...(purged.length && { purged: purged.map(({ r, id }) => [r, id]) }) }
       const packed = Object.keys(body).length ? (await pack(JSON.stringify(body))).toString('base64') : undefined
       if (packed && packed.length > PACK_BYTES && !isLeast) continue
       const left = (behind?.from === from ? behind.left : 0) + crowd, isPart = until < changes.length
@@ -745,7 +782,7 @@ export class Words {
       const page: Page = {
         base,
         ...(behind && { words: { run: behind.run, from, to: given + crowd < marks.length ? to! : behind.top, newest } }),
-        ...((isAll || some.length) && { states: { on: this.on, rev: isPart ? some.at(-1)![1].rev : this.rev, ...(!isAll && { from: has!.rev! }), ...(isPart && { more: true as const }) } }),
+        ...((isAll || some.length || accounts) && { states: { on: this.on, rev: isPart ? some.at(-1)![1].rev : this.rev, ...(!isAll && { from: has!.rev! }), ...(isPart && { more: true as const }) } }),
         ...(purged.length && { purges: last }), ...(packed !== undefined && { pack: packed }),
       }
       peer.given = { key, page }
@@ -821,6 +858,7 @@ export class Words {
         // The lane's own error says what it was in its message, as a code.
         const code = /^[A-Z][A-Z0-9_]{1,39}$/.exec((error as Error).message)?.[0], failed = code ? coded(code) : error
         peer.isOld = code === 'UNSUPPORTED' || code === 'BAD_REQUEST'
+        if (peer.isOld) this.deps.reach?.(peer.id)
         if (!peer.failures++) this.deps.log(peer.isOld ? '[chief] words: a computer has a Harness too old for them' : `[chief] words: an exchange with a computer failed (${errorKind(failed)})`)
         if (!peer.isOld) this.askAgain(peer)
       } finally {
@@ -839,6 +877,7 @@ export class Words {
 
   /** Takes what the other gave to [store], and tells whether this computer has more of it now. */
   private async hear(peer: Peer, said: Said, store: Store): Promise<boolean> {
+    const first = !peer.isHeard || peer.isOld
     const tookBack: number[] = []
     const { isMore, isNews } = await this.alone(async () => {
       if (this.isOver(store)) throw coded('CHANGED')
@@ -859,6 +898,7 @@ export class Words {
       throw error
     })
     if (isNews) this.deps.changed(peer.id, tookBack.length ? tookBack : undefined)
+    else if (first) this.deps.reach?.(peer.id)
     return isMore
   }
 
@@ -933,7 +973,7 @@ export class Words {
     if (isMore) await this.save(store, peer, next)
     this.came += came
     if (refused) this.deps.log(`[chief] words: ${refused} from another computer are no messages`)
-    const isStanding = this.wants() && this.stand(peer, said.states, rows, gone)
+    const isStanding = this.wants() && this.stand(peer, said.states, rows, gone, opened.accounts)
     return { isMore: isMore || isStanding, isNews: isNews || came > 0 || (isStanding && !peer.coming) }
   }
 
@@ -957,7 +997,7 @@ export class Words {
   }
 
   /** Its agents as they are now: all at once, when the last of a list that takes several pages has come. */
-  private stand(peer: Peer, states: Said['states'], rows: unknown[], gone: unknown[]): boolean {
+  private stand(peer: Peer, states: Said['states'], rows: unknown[], gone: unknown[], accounts: unknown): boolean {
     if (!states) return false
     const { on, rev, from, more } = states
     if (from === undefined ? on === peer.on && rev <= peer.rev : on !== peer.on || from > peer.rev || rev <= peer.rev) return false
@@ -968,7 +1008,11 @@ export class Words {
       if (row && (coming.has(row.id) || coming.size < ROWS_MOST)) coming.set(row.id, row)
     }
     if (more) peer.coming = coming
-    else { peer.rows = coming; peer.coming = undefined }
+    else {
+      peer.rows = coming
+      peer.coming = undefined
+      if (accounts !== undefined || from === undefined) peer.accounts = accountsInWords(accounts)
+    }
     peer.on = on
     peer.rev = rev
     return true

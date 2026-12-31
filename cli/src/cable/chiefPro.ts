@@ -173,7 +173,7 @@ export interface ChiefDeskDeps {
   /** Whether Chief may begin one here: they were last at this computer (chief/shared). */
   mayBegin(): boolean
   /** Starts Chief's process: once, with the first Pro, and again after `without`. */
-  start(): { stop(): void }
+  start(alone: boolean): { stop(): void; mode?(alone: boolean): void }
   /** Whether a round dial here shows him. */
   face: ChiefFace
   /** A Pro with Chief said hello. */
@@ -200,7 +200,8 @@ export interface Noted { note: { id: string; text: string; to: string; loud?: nu
 export class ChiefDesk {
   /** The one they touched last is the last, or the one that came last. */
   private readonly pros = new Set<ChiefPro>()
-  private process: { stop(): void } | undefined
+  private process: ReturnType<ChiefDeskDeps['start']> | undefined
+  private alone = false
   /** How many hold Chief's process down (`without`). */
   private down = 0
   private stopped = false
@@ -247,8 +248,11 @@ export class ChiefDesk {
   }
 
   /** Chief's process is there from now on: a Pro came, or one was here lately. */
-  run(): void {
-    if (!this.down && !this.stopped) this.process ??= this.deps.start()
+  run(alone = false): void {
+    this.alone = alone && !this.pros.size
+    if (this.down || this.stopped) return
+    if (this.process) this.process.mode?.(this.alone)
+    else this.process = this.deps.start(this.alone)
   }
 
   /** Runs [body] with Chief's process stopped, and starts it again where it ran, or a Pro came meanwhile: what it keeps is
@@ -260,7 +264,7 @@ export class ChiefDesk {
     this.down++
     try { return await body() } finally {
       this.down--
-      if (ran || this.pros.size) this.run()
+      if (ran || this.pros.size) this.run(this.alone)
     }
   }
 

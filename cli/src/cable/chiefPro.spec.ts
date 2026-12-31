@@ -157,7 +157,7 @@ function deskOf(over: Partial<Pick<ChiefDeskDeps, 'voice'>> = {}) {
   const deps = {
     lines: { isOpen: () => heard.open, pro: (state: { pro: boolean; quiet: boolean }) => { states.push(state) }, tell: (line: ChiefLine) => { if (heard.open) lines.push(line); return heard.open } },
     voice: vi.fn(async (): Promise<VoiceAccess | null> => voiceOf()),
-    start: vi.fn(() => ({ stop: stopped })),
+    start: vi.fn<ChiefDeskDeps['start']>(() => ({ stop: stopped })),
     connected: vi.fn(),
     asked: vi.fn(),
     left: vi.fn(),
@@ -326,6 +326,19 @@ describe('a Pro that says hello', () => {
     expect(stopped).toHaveBeenCalledOnce()
     // Each Pro's hello is told: the Chief that thinks is the one whose Pro came last.
     expect(deps.connected).toHaveBeenCalledTimes(2)
+  })
+
+  it('starts Listen alone for a remote Pro and upgrades it when a local Pro arrives', () => {
+    const { desk, deps, plug, stopped } = deskOf()
+    const mode = vi.fn()
+    deps.start.mockReturnValue({ stop: stopped, mode })
+    desk.run(true)
+    expect(deps.start).toHaveBeenCalledWith(true)
+    plug()
+    expect(mode).toHaveBeenCalledWith(false)
+    expect(deps.start).toHaveBeenCalledOnce()
+    expect(stopped).not.toHaveBeenCalled()
+    desk.stop()
   })
 
   it('rests after its week with no Pro: Chief\'s process stops, never while a Pro is here, and the next Pro starts it', () => {

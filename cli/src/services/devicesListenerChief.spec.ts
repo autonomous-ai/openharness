@@ -154,7 +154,7 @@ function acts() {
     list: vi.fn(), say: vi.fn(() => true), makes: vi.fn(), through: vi.fn(), end: vi.fn(), over: vi.fn(), keys: vi.fn(), news: vi.fn(),
     send: vi.fn<ChiefActs['send']>(async () => ({ ok: true, held: false })),
     volume: vi.fn<ChiefActs['volume']>((level) => level ?? 8),
-    wrote: vi.fn(), model: vi.fn(), take: vi.fn<ChiefActs['take']>(async (id) => id !== 'd2-bbb'), drop: vi.fn<ChiefActs['drop']>(async (id) => (id === 'w3' ? undefined : id === 'w1')),
+    wrote: vi.fn(), wordsWritten: vi.fn(), model: vi.fn(), take: vi.fn<ChiefActs['take']>(async (id) => id !== 'd2-bbb'), drop: vi.fn<ChiefActs['drop']>(async (id) => (id === 'w3' ? undefined : id === 'w1')),
     past: vi.fn<ChiefActs['past']>(async (machine) => (machine === 'm1' ? { answers: [], more: true } : null)),
     forget: vi.fn<ChiefActs['forget']>(async () => ({ ok: true, later: ['Laptop'] })),
     own: vi.fn<ChiefActs['own']>(async () => {}),
@@ -328,6 +328,13 @@ describe('Chief\'s messages', () => {
     for (const bad of [null, 'q1', {}, { ...about, screen: { id: '', words: 'c3d4' } }, { ...about, asked: 7 }, { ...about, option: 7 }, { ...about, option: 'a'.repeat(1_001) }]) {
       expect(handle(handlers.chiefSend, { type: 'chiefSend', agentId: 'a1', text: 'Ship it.', about: bad })).toBe(REFUSED)
     }
+  })
+
+  it('a local word notification carries no words or paths', () => {
+    const { did, handlers } = acts()
+    expect(handle(handlers.chiefWords, { type: 'chiefWords' })).toBeUndefined()
+    expect(handle(handlers.chiefWords, { type: 'chiefWords', text: 'a message' })).toBe(REFUSED)
+    expect(did.wordsWritten).toHaveBeenCalledOnce()
   })
 
   it('what Chief wrote is told with how far it has thought, a time or nothing', () => {
