@@ -339,6 +339,9 @@ export function yesWithMore(heard: string, was: string): string | undefined {
   if (all.length > 0 && all.every((word) => has.some((one) => one === word || `${one}s` === word || `${word}s` === one))) return 'Yes.'
   return sends ? `${yes}${more}` : undefined
 }
+const SENDS_IT = /^(?:(?:yes|yeah|yep|yup|sure|ok|okay|right)[\s,.!–—-]+)*(?:please )?(?:go ahead(?: and|,)? )?(?:send|pass) (?:it|that|this)(?: on| off| over)?(?: now| then)?(?:,? please)?[\s.!]*$|^(?:(?:ừ|ừa|ok|oke|okay|được|có|rồi)[\s,.!–—-]+)*gửi(?: (?:nó|cái đó|luôn))*(?: (?:đi|nha|nhé|luôn))+[\s.!]*$/iu
+/** "Yes, send it.", "Send it.", to what was read back: a yes, and "send it" is no more of the order. It was read back once more as that (2026-12-31). */
+export const sendsIt = (heard: string): boolean => SENDS_IT.test(heard.trim())
 /** "Yes, three tins, not four.", to "should I ask Painter to order three tins, not four?": it says no more than what goes, and is a plain yes. It was asked
  *  back in the same words, three times in a row (2026-12-31). [goes]: only what would go, never the question it is the answer to, as that names the other
  *  choice too. Each part of theirs stands in it in one piece: "three lists" is not in "two lists at three". What stands behind "not" or "except" is the other
