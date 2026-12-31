@@ -25,7 +25,7 @@ static int wide(const ht_pro_font_t *face, const char *t, size_t n)
 }
 
 // As many whole words of it as have room; where that is less than half of the room, as many letters: "shop-4f2a91c7" is no "shop". No dots (owner, 2026-12-30). Returns where the rest begins.
-static size_t fit_words(char *out, const char *t, const ht_pro_font_t *face, int w)
+size_t ph_fit_words(char *out, const char *t, const ht_pro_font_t *face, int w)
 {
     size_t best = 0, all = strlen(t);
     for (size_t i = 1; i <= all; i++) if (breaks(t, i) && wide(face, t, i) <= w) best = i;
@@ -43,7 +43,7 @@ static size_t fit_words(char *out, const char *t, const ht_pro_font_t *face, int
 }
 
 // In two lines, the longer one as short as can be; what two do not hold ends with its last whole word.
-static void two_lines(char up[DEC_TEXT_MAX], char low[DEC_TEXT_MAX], const char *t, const ht_pro_font_t *face, int w)
+void ph_two_lines(char up[DEC_TEXT_MAX], char low[DEC_TEXT_MAX], const char *t, const ht_pro_font_t *face, int w)
 {
     const size_t all = strlen(t);
     size_t best = 0, from = 0;
@@ -58,10 +58,10 @@ static void two_lines(char up[DEC_TEXT_MAX], char low[DEC_TEXT_MAX], const char 
         memcpy(up, t, best);
         up[best] = 0;
         strcpy(low, t + from);
-    } else fit_words(low, t + fit_words(up, t, face, w), face, w);
+    } else ph_fit_words(low, t + ph_fit_words(up, t, face, w), face, w);
 }
 
-static void plain(char *t) { for (; *t; t++) if (*t == '\n' || *t == '\r' || *t == '\t') *t = ' '; }
+void ph_plain(char *t) { for (; *t; t++) if (*t == '\n' || *t == '\r' || *t == '\t') *t = ' '; }
 
 static void row(pod_out_frame_t *f, const decision_t *told, const char *ago, bool green, bool lit, bool there, bool advice, int x, int y)
 {
@@ -69,9 +69,9 @@ static void row(pod_out_frame_t *f, const decision_t *told, const char *ago, boo
     ht_scene_t *s = f->scene;
     decision_t own = *told;
     const decision_t *const d = &own;
-    plain(own.topic);
-    plain(own.agent);
-    plain(own.pick);
+    ph_plain(own.topic);
+    ph_plain(own.agent);
+    ph_plain(own.pick);
     const unsigned rim = green ? 0x7DE6B0 : 0x88E7FF, fill = green ? 0x12332A : lit ? 0x19313F : there ? 0x101926 : 0x10121C;
     const int border = green || lit ? 3 : 0, left = x + PAD, w = WIDTH - 2 * PAD, logo = pod_logo_find(d->engine, LOGO) ? LOGO + 12 : 0;
     if (border) ht_pro_rect_aa(s, x, y, WIDTH, HEIGHT, 28, ht_rgb(rim));
@@ -88,7 +88,7 @@ static void row(pod_out_frame_t *f, const decision_t *told, const char *ago, boo
     const char *between = whose[0] && when[0] ? DOT : "";
     const int behind = ht_pro_width(&ph_rg_24, between) + ht_pro_width(&ph_rg_24, when), cy = y + (two ? pick ? 32 : 47 : pick ? 43 : 64);
     if (logo) pod_logo_draw_faded(s, left, cy - LOGO / 2, LOGO, d->engine, there ? 255 : 110);
-    (void)fit_words(line, whose, &ph_rg_24, w - logo - behind);
+    (void)ph_fit_words(line, whose, &ph_rg_24, w - logo - behind);
     strcat(line, between);
     if (dot) ph_text(s, left + logo + ht_pro_width(&ph_rg_24, line), cy, w, &ph_rg_24, there && !green ? PH_NOTICE1 : grey, when);
     else strcat(line, when);
@@ -96,18 +96,18 @@ static void row(pod_out_frame_t *f, const decision_t *told, const char *ago, boo
     const unsigned ink = there ? 0xF2F7FF : 0x7C8794;
     if (two) {
         char low[DEC_TEXT_MAX];
-        two_lines(line, low, d->topic, &ph_sb_32, w);
+        ph_two_lines(line, low, d->topic, &ph_sb_32, w);
         ph_text(s, left, cy + 40, w + 2, &ph_sb_32, ink, line);
         ph_text(s, left, cy + 76, w + 2, &ph_sb_32, ink, low);
     } else ph_text(s, left, cy + 46, w + 2, face, ink, d->topic);
     if (!pick) return;
     char theirs[DEC_PICK_MAX];
-    (void)fit_words(theirs, d->pick, &ph_rg_30, w);
+    (void)ph_fit_words(theirs, d->pick, &ph_rg_30, w);
     ph_text(s, left, cy + (two ? 118 : 93), w + 2, &ph_rg_30, 0x8FD9EE, theirs);
 }
 
 // "9m", "1h", "2d"; nothing while the Pro knows no time.
-static void ago(char out[8], const pod_wall_t *wall, const decision_t *d, uint32_t now)
+void ph_ago(char out[8], const pod_wall_t *wall, const decision_t *d, uint32_t now)
 {
     const int64_t secs = (int64_t)wall->epoch_s + (now - wall->at_ms) / 1000u - d->since;
     out[0] = 0;
@@ -134,7 +134,7 @@ void ph_decisions(pod_out_frame_t *f, const pod_model_t *m, uint32_t now)
         if (y < TOP && y + HEIGHT > TOP) over = TOP - y;
         if (y < END && y + HEIGHT > END) under = y + HEIGHT - END;
         char since[8];
-        ago(since, &m->wall, &r->d, now);
+        ph_ago(since, &m->wall, &r->d, now);
         if (y > TOP - DEC_PITCH && y < END) row(f, &r->d, since, r->green_ms, !strcmp(r->d.id, l->lit), c->ready, advice, LEFT + (no && !strcmp(r->d.id, c->refused) ? no : 0), y);
         const int from = seen < TOP ? TOP : seen, to = seen + HEIGHT < END ? seen + HEIGHT : END;   // what of it is in sight
         if (!r->green_ms && to - from > HEIGHT / 3) pod_hit_add_id(f, LEFT, from, WIDTH, to - from, POD_A_DECISION, i, r->d.id);

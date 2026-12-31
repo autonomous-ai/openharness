@@ -15,6 +15,11 @@ typedef struct {
     char app[CABLE_APP_ID_MAX];   // the app whose agents the grid shows, "" everyone
     int live_y, app_y;            // how far everyone's grid is scrolled, and that of the app
     int apps_x;                   // and the line of the apps over it
+    // The round dial, which shows one app at a time: the other apps to pick from are on the glass, and how far they are scrolled; and the app in front on the
+    // computer that it last followed.
+    bool picking;
+    int pick_y;
+    char front[CABLE_APP_ID_MAX];
     int away, apps_away;          // how far from there the grid and that line are drawn: they glide to their place, or are pulled past their end
 } pod_nav_t;
 
@@ -28,6 +33,9 @@ int pod_members(const pod_nav_t *, const pod_model_t *, const pod_agent_t **out)
 
 // Live's keys, three by three: where the first row begins, under the names, and how far it is from one to the next.
 // The round dial has pages: a row is a page's agents there, and one of them fills the glass.
+#ifndef POD_LIVE_BY_APP   // Live is of one app, and there is no All
+#define POD_LIVE_BY_APP 0
+#endif
 #ifndef POD_LIVE_TOP
 #define POD_LIVE_TOP 78
 #endif

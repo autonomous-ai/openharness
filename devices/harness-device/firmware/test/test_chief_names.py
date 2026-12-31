@@ -9,7 +9,7 @@ from pathlib import Path
 main = Path(__file__).resolve().parent / '../main'
 # What today's firmware defines, read from its sources, as most of them build for the board alone.
 DEFINES = re.compile(r'^(?!static|typedef|extern|return|else|#|//)(?:[A-Za-z_]\w*[\s*]+)+(\w+)\s*(?:\([^;]*$|\([^;]*\)\s*\{|(?:\[[^\]]*\])*\s*[=;])')
-today = {m[1] for p in main.rglob('*.c') if p.parent.name != 'chief' for line in p.read_text().splitlines() if (m := DEFINES.match(line))}
+today = {m[1] for p in main.rglob('*.c') if main / 'chief' not in p.parents for line in p.read_text().splitlines() if (m := DEFINES.match(line))}
 assert {'ht_raster', 'ht_pets', 'ht_needs_open', 'ui_init', 'app_main'} <= today
 
 listed = subprocess.run(['nm', '-g', *sys.argv[1:]], check=True, capture_output=True, text=True).stdout
