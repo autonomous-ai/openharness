@@ -7,8 +7,9 @@
  * Where its process alone tells whether a person is at it (personsRun.ts), what is so of one process is so of no other.
  */
 import { randomUUID } from 'node:crypto'
-import { mkdirSync } from 'node:fs'
-import { keepOutside, openOutsideFile, type OutsideRow, ROWS_MOST } from '../../chief/shared/outsideFile.js'
+import { mkdirSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import { keepOutside, openOutsideFile, OUTSIDE_FILE, type OutsideRow, ROWS_MOST } from '../../chief/shared/outsideFile.js'
 import { PROCESS_ENGINES, type ProcessEngine } from '../../engines/types.js'
 import { errorKind } from '../../lib/log.js'
 import { processAlive, processTtys } from '../../lib/sessionSearch/externals/support.js'
@@ -16,7 +17,7 @@ import type { RunningProcess } from '../../lib/sessionSearch/externals/types.js'
 import { conversations, type ConversationsDeps, type Verdict } from './conversation.js'
 import { agentPlaceName, hostDisplayName, UNKNOWN_APP } from './hostDetect.js'
 import { observedAgentId, type ObservedSource } from './observed.js'
-import { atTheirScreen, isToldByProcess, mayBePersons } from './personsRun.js'
+import { atTheirScreen, isProcessOf, isToldByProcess, mayBePersons } from './personsRun.js'
 import type { HostEntry } from './registry.js'
 import type { HostAgent } from './types.js'
 
@@ -32,6 +33,10 @@ const AGAIN_MOST_MS = 600_000
 /** A folder on a drive that went may never answer: the others wait this long for it, and for no more than two of them. */
 const HANGS_MS = 10_000
 const HANGING_MOST = 2
+/** From one read of the list of processes to the next, for those that began since the last scan. */
+const READ_MS = 5_000
+/** A hook tells of a prompt this long after it was written, at most. */
+const LATE_MS = 2_000
 
 const STATES: Record<HostAgent['state'], OutsideRow['state']> = { working: 'working', idle: 'idle', done: 'idle', 'needs-you': 'asking', error: 'failed' }
 /** Who is told of first where there are too many. */
@@ -47,6 +52,8 @@ export interface OutsideListDeps {
   observed: Pick<ObservedSource, 'transcriptOf' | 'waitsFor'>
   /** This computer's processes, as the last scan read them. */
   processes(): Promise<readonly RunningProcess[]> | null
+  /** The same, read now. */
+  readProcesses(): Promise<readonly RunningProcess[]>
   conversations: ConversationsDeps
 }
 
@@ -70,12 +77,15 @@ interface Held {
    *  known. */
   tty?: string | null
   isPersons?: boolean
-  /** By which another on the same number is told from it, and when it started, where a scan saw it. */
+  /** By which another on the same number is told from it, and when it started: undefined where that isn't known, or where it may have
+   *  come to this conversation long after. */
   generation?: string
   startedAt?: number
   /** When it was first seen to have this conversation, and until when others had it. */
   seenBy: number
   after: number
+  /** It ran as the file was last written before our start. */
+  ran: boolean
   /** How many processes had it: an answer that was asked for an earlier one is none for this. */
   nth: number
   /** Whether the dial's list has it now, and how often it came on it: its prompts are counted anew each time. */
@@ -94,6 +104,8 @@ interface Held {
 
 const iso = (ms: number): string => new Date(ms).toISOString()
 const keyOf = (engine: string, conversation: string): string => `${engine}\0${conversation}`
+type Table = ReadonlyMap<number, RunningProcess>
+const tableOf = (rows: readonly RunningProcess[] | null | undefined): Table => new Map(rows?.map((row) => [row.pid, row]))
 const isOurs = (engine: string): engine is ProcessEngine => PROCESS_ENGINES.some((one) => one === engine)
 
 export function openOutsideList(deps: OutsideListDeps): OutsideList {
@@ -104,15 +116,20 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
   let isScanned = false, isOver = false, isReadingTtys = false, hasFailed = false
   /** The one the others wait for, and how many have not answered. */
   let current: Held | undefined, hanging = 0
+  /** The list of processes that was read for an ask, kept no longer than until the next may be, as it has every command line; and when
+   *  one was read, by a scan too. */
+  let lately: Table | undefined, forgetting: NodeJS.Timeout | undefined, readAt = -Infinity
 
   // It is there before Chief is, whose folder this is.
   mkdirSync(deps.folder, { recursive: true, mode: 0o700 })
+  const writtenAt = statSync(join(deps.folder, OUTSIDE_FILE), { throwIfNoEntry: false })?.mtimeMs ?? 0
   const seen = openOutsideFile({ folder: deps.folder, changed: () => {} }), before = seen.rows() ?? []
   seen.close()
   const keeper = keepOutside({ folder: deps.folder, log: deps.log })
   for (const { path, store, clarifiedAt, from, ...row } of before) {
     held.set(row.id, {
-      row, path, seenBy: 0, after: from ? Date.parse(from) : 0, nth: 0, isListed: false, times: 0, isResting: false, seenAt: -Infinity, activeAt: Date.parse(row.since),
+      // What stands there with none of its words may have been a script's, whose words are no older than since when it stands so.
+      row, path, seenBy: 0, after: from ? Date.parse(path || store ? from : row.since) : 0, ran: row.state !== 'stopped', nth: 0, isListed: false, times: 0, isResting: false, seenAt: -Infinity, activeAt: Date.parse(row.since),
       verdict: { told: { folder: row.folder, path, store } }, dueAt: Infinity, wait: AGAIN_MS, isAsked: false,
     })
     if (clarifiedAt) clarifies.set(row.id, clarifiedAt)
@@ -125,7 +142,7 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
     const told = one.verdict?.told
     if (told && isToldByProcess(one.row.engine)) one.verdict = { ...one.verdict, told: { folder: told.folder } }
     one.row.hasTerminal = false
-    Object.assign(one, { tty: undefined, isPersons: undefined, generation: undefined, startedAt: undefined, seenBy: Date.now(), after: Math.max(one.after, after), nth: one.nth + 1 })
+    Object.assign(one, { tty: undefined, isPersons: undefined, generation: undefined, startedAt: undefined, seenBy: Date.now() - LATE_MS, ran: one.ran && !one.times, after: Math.max(one.after, after), nth: one.nth + 1 })
     due(one)
   }
 
@@ -136,14 +153,14 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
     if (!one && agent.ended) return
     one ??= {
       row: { id, engine, conversation, name: '', folder: '', app: '', state, since: iso(agent.lastActivityAt), hasTerminal: false },
-      seenBy: now, after: 0, nth: 0, isListed: false, times: 0, isResting: false, seenAt: now, activeAt: 0, dueAt: Infinity, wait: AGAIN_MS, isAsked: false,
+      seenBy: now, after: 0, ran: false, nth: 0, isListed: false, times: 0, isResting: false, seenAt: now, activeAt: 0, dueAt: Infinity, wait: AGAIN_MS, isAsked: false,
     }
     held.set(id, one)
     // A source may name no process for a while; one that is listed anew has none but the one it names.
     const pid = agent.callerPid ?? (one.isListed ? one.pid : undefined), isSame = pid === one.pid
     // Back after it was over, in the same process too: who had it meanwhile nobody saw.
     const isBack = !one.isListed && one.row.state === 'stopped'
-    if (!one.times || !isSame || isBack) takeUp(one, !one.times ? 0 : isSame ? now : one.activeAt)
+    if (!one.times || !isSame || isBack) takeUp(one, !one.times ? 0 : isSame ? now - LATE_MS : one.activeAt)
     if (!one.isListed) one.times++
     const path = deps.observed.transcriptOf(id) ?? one.path, folder = agent.cwd ?? one.folder
     if (!one.isListed || path !== one.path || folder !== one.folder || (state === 'working' && one.row.state !== 'working')) due(one)
@@ -288,7 +305,7 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
   async function verdictOf(one: Held): Promise<Verdict> {
     const { row: { engine, conversation }, path, folder, pid } = one
     try {
-      if (pid !== undefined) await lookAt([one])
+      if (pid !== undefined) await lookAt([one], true)
       return await whose({ engine, session: conversation, path, folder, hasTerminal: one.row.hasTerminal })
     } catch (error) {
       deps.log(`[device] outside list · whose · ${errorKind(error)}`)
@@ -296,25 +313,48 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
     }
   }
 
-  /** What the last scan's list of processes and their terminals say of each of [all] now. Returned are those of which it changed whether
-   *  they have a terminal, or one with a person at it where that is to tell. */
-  async function lookAt(all: readonly Held[]): Promise<Held[]> {
-    const rows = await deps.processes()?.catch(() => null), table = new Map(rows?.map((row) => [row.pid, row]))
-    const unread = all.filter(({ pid }) => table.get(pid!)?.tty === undefined).map(({ pid }) => pid!)
+  /** Reads the list of processes for [one], which began since the last. Too soon after another it is asked for again once it may be. */
+  async function readFor(one: Held): Promise<void> {
+    const now = Date.now()
+    if (now - readAt < READ_MS) { one.dueAt = Math.min(one.dueAt, readAt + READ_MS); return }
+    readAt = now
+    lately = tableOf(await deps.readProcesses().catch(() => null))
+    clearTimeout(forgetting)
+    if (!isOver) forgetting = setTimeout(() => { lately = undefined }, READ_MS)
+  }
+
+  /** Whether [one]'s process came to its conversation after it started, for all that is known: it had another before, or it ran as the
+   *  file was last written and didn't have this one. */
+  function isLate(one: Held, { generation, started = 0 }: RunningProcess): boolean {
+    const hadAnother = [...held.values()].some((other) => other !== one && other.pid === one.pid && (!other.generation || other.generation === generation))
+    return hadAnother || (!one.ran && started < writtenAt)
+  }
+
+  /** What the list of processes and their terminals say of each of [all] now; [isAsk]: of the one that is asked for. Returned are those
+   *  of which it changed whether they have a terminal, or one with a person at it where that is to tell. */
+  async function lookAt(all: readonly Held[], isAsk = false): Promise<Held[]> {
+    const scanned = tableOf(await deps.processes()?.catch(() => null))
+    const has = (table: Table, { row, pid }: Held): boolean => isProcessOf(row.engine, table.get(pid!))
+    const tableFor = (one: Held): Table => lately && !has(scanned, one) && has(lately, one) ? lately : scanned
+    const unread = all.filter((one) => tableFor(one).get(one.pid!)?.tty === undefined).map(({ pid }) => pid!)
     const ttys = unread.length ? await processTtys(unread) : new Map<number, string | null>()
     const had = all.map(({ row }) => row.hasTerminal), nths = new Map<Held, number>(), toLookAt = new Map<number, string>()
     for (const one of all) {
-      const pid = one.pid!, row = table.get(pid)
-      if (one.generation && row?.generation && row.generation !== one.generation) takeUp(one, one.activeAt)
-      one.generation = row?.generation ?? one.generation
+      const { row: { engine } } = one, isUnknown = (): boolean => isToldByProcess(engine) && one.isPersons === undefined
+      const pid = one.pid!, seen = tableFor(one).get(pid), tty = seen?.tty === undefined ? ttys.get(pid) : seen.tty && `/dev/${seen.tty}`
       // One that `ps` says nothing of keeps what is known of it.
-      const tty = row?.tty === undefined ? ttys.get(pid) : row.tty && `/dev/${row.tty}`
       if (!processAlive(pid)) one.tty = null
       else if (tty !== undefined) one.tty = tty
       nths.set(one, one.nth)
-      if (!isToldByProcess(one.row.engine) || one.isPersons !== undefined) continue
-      const mayBe = mayBePersons(one.row.engine, pid, table)
-      if (mayBe !== undefined) one.startedAt = row?.started
+      if (isAsk && isUnknown() && one.tty && !has(tableFor(one), one)) await readFor(one)
+      const table = tableFor(one), row = table.get(pid)
+      if (one.nth !== nths.get(one)) continue
+      if (one.generation && row?.generation && row.generation !== one.generation) { takeUp(one, one.activeAt); nths.set(one, one.nth) }
+      if (!has(table, one)) continue
+      one.generation = row!.generation
+      if (!isUnknown()) continue
+      const mayBe = mayBePersons(engine, pid, table)
+      if (mayBe !== undefined) one.startedAt = isLate(one, row!) ? undefined : row!.started
       if (mayBe === false) one.isPersons = false
       if (mayBe && one.tty) toLookAt.set(pid, one.tty)
     }
@@ -346,6 +386,8 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
       const { claude, codex } = deps.conversations.places, now = JSON.stringify([claude.roots(), codex.roots()])
       if (now !== homes) for (const one of held.values()) if (one.verdict?.again && one.row.state !== 'stopped') due(one)
       homes = now
+      lately = undefined
+      readAt = Date.now()
       look()
       void readTtys()
     },
@@ -360,6 +402,7 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
       clearTimeout(looking)
       clearTimeout(asking)
       clearTimeout(holding)
+      clearTimeout(forgetting)
       await keeper.close()
     },
   }

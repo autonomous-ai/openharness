@@ -1,19 +1,21 @@
 /**
  * Whether a person is at an agent's process, for the engines that mark a script's run in nothing they write, or not always
- * (conversation.ts `either`). A program with a person at its screen reads each key itself: its terminal is raw, and it is in front
- * there. A script's run leaves its terminal as it is, with its words by a pipe too. Its command line and who started it are looked at
- * as well, in a list of processes that is read already: what stands beside it at the screen may be raw. In doubt it is no person's.
+ * (conversation.ts `either`). A program with a person at its screen reads each key itself: its input is its terminal, that is raw,
+ * and it is in front there. Another at the same terminal may have made it raw, a shell or a pager, so its command line and who started
+ * it are looked at as well, in a list of processes that is read already. In doubt it is no person's.
  */
 import { execFile } from 'node:child_process'
+import { readlink } from 'node:fs/promises'
 import type { ProcessEngine } from '../../engines/types.js'
 import { PROCESS_ENGINES } from '../../engines/types.js'
 import { psEnv } from '../../lib/childLocale.js'
 import { patientExec } from '../../lib/patientExec.js'
-import { ambiguousAgentProcess, engineProcessMatch } from '../../lib/processTable.js'
+import { ambiguousAgentProcess, commandOf, engineProcessMatch } from '../../lib/processTable.js'
 import { SERVER_FLAGS as COPILOT_SERVES } from '../../lib/sessionSearch/externals/copilot.js'
 import { SERVERS as DEVIN_SERVES, VALUE_FLAGS as DEVIN_VALUES } from '../../lib/sessionSearch/externals/devin.js'
 import { SERVERS as HERMES_SERVES, SUBCOMMAND_FLAGS as HERMES_VALUES } from '../../lib/sessionSearch/externals/hermes.js'
 import { argvSubcommand, SERVERS as OPENCODE_SERVES, VALUE_FLAGS as OPENCODE_VALUES } from '../../lib/sessionSearch/externals/opencode.js'
+import { parseLsof } from '../../lib/sessionSearch/externals/support.js'
 import type { RunningProcess } from '../../lib/sessionSearch/externals/types.js'
 import { atScreen, NO_FILE_OWNERS } from './museOpen.js'
 import { parentChain } from './scannedApp.js'
@@ -49,13 +51,17 @@ const SCRIPTS: Partial<Record<ProcessEngine, readonly IsScripts[]>> = {
 export const isToldByProcess = (engine: ProcessEngine): boolean => Object.hasOwn(SCRIPTS, engine)
 
 const isA = (engine: ProcessEngine, row: RunningProcess): boolean => engineProcessMatch(row, engine, NO_FILE_OWNERS).score > 0
-const isAgent = (row: RunningProcess): boolean => PROCESS_ENGINES.some((one) => isA(one, row)) || ambiguousAgentProcess(row, NO_FILE_OWNERS)
+/** Whether [row] is a process of [engine]'s whose command line can be read. */
+export const isProcessOf = (engine: ProcessEngine, row: RunningProcess | undefined): row is RunningProcess => !!row && !row.other && isA(engine, row)
+/** An app's own program, by its name's capital: a person's terminal may be in it. Claude Code in its app is `claude.app/…/claude`. */
+const isApp = (row: RunningProcess): boolean => /\.app\/Contents\/MacOS\/[A-Z][^/]*$/.test(commandOf(row))
+const isAgent = (row: RunningProcess): boolean => !isApp(row) && (PROCESS_ENGINES.some((one) => isA(one, row)) || ambiguousAgentProcess(row, NO_FILE_OWNERS))
 
 /** False: a script or another agent started it. True: its terminal is to tell. Undefined: not known, as while [table] has it as the
  *  shell it was before, or not at all, and where not all that is above it can be seen. */
 export function mayBePersons(engine: ProcessEngine, pid: number, table: ReadonlyMap<number, RunningProcess>): boolean | undefined {
   const [row, ...parents] = parentChain(pid, table)
-  if (!row || row.other || !isA(engine, row)) return undefined
+  if (!isProcessOf(engine, row)) return undefined
   if (SCRIPTS[engine]?.some((isScripts) => isScripts(row.args.trim()))) return false
   // What is right above it and of its kind is its own launcher; past a shell it is an agent that ran it.
   const above = parents.findIndex((parent) => !isA(engine, parent))
@@ -66,22 +72,34 @@ export function mayBePersons(engine: ProcessEngine, pid: number, table: Readonly
 
 const ASK_MS = 2_000
 const ASKS_MOST = 4
-/** Empty where it fails, or doesn't answer in time. */
+/** What it said until it ended, or until it was ended: of each line it is certain. */
 const ask = (program: string, args: readonly string[]): Promise<string> => new Promise((resolve) => {
-  patientExec(execFile)(program, [...args], { timeout: ASK_MS, env: psEnv() }, (error, stdout) => resolve(error ? '' : stdout))
+  patientExec(execFile)(program, [...args], { timeout: ASK_MS, env: psEnv() }, (_error, stdout) => resolve(stdout))
 })
 
-/** Which of [terminals], by process, are in front at theirs while it is raw. One that doesn't answer is not. */
-export async function atTheirScreen(terminals: ReadonlyMap<number, string>, exec = ask): Promise<Set<number>> {
+/** What each of [pids] reads from. */
+async function inputs(pids: readonly number[], exec: typeof ask, platform: NodeJS.Platform, link: (path: string) => Promise<string>): Promise<Map<number, string | undefined>> {
+  if (platform === 'linux') return new Map(await Promise.all(pids.map(async (pid) => [pid, await link(`/proc/${pid}/fd/0`).catch(() => undefined)] as const)))
+  const files = parseLsof(await exec('lsof', ['-n', '-P', '-w', '-a', '-p', pids.join(','), '-d', '0', '-F', 'pn']))
+  return new Map([...files].map(([pid, [input]]) => [pid, input]))
+}
+
+/** Which of [terminals], by process, read from theirs, in front there, while it is raw. One that isn't known to is not. */
+export async function atTheirScreen(
+  terminals: ReadonlyMap<number, string>, exec = ask, platform = process.platform, link: (path: string) => Promise<string> = readlink,
+): Promise<Set<number>> {
   const ttys = [...new Set(terminals.values())].filter((tty) => /^\/dev\/(tty\w+|pts\/\d+)$/.test(tty)), raw = new Set<string>()
   for (let at = 0; at < ttys.length; at += ASKS_MOST) {
     await Promise.all(ttys.slice(at, at + ASKS_MOST).map(async (tty) => {
-      if (/(^|\s)-icanon\b/.test(await exec('stty', [process.platform === 'darwin' ? '-f' : '-F', tty, '-a']))) raw.add(tty)
+      if (/(^|\s)-icanon\b/.test(await exec('stty', [platform === 'darwin' ? '-f' : '-F', tty, '-a']))) raw.add(tty)
     }))
   }
   const pids = [...terminals].filter(([, tty]) => raw.has(tty)).map(([pid]) => pid)
   if (!pids.length) return new Set()
   // After its terminal: one that ended in between is not here, while the shell it left would have made its terminal raw.
-  const lines = (await exec('ps', ['-o', 'pid=,tty=,stat=', '-p', pids.join(',')])).split('\n').map((line) => line.trim().split(/\s+/))
-  return new Set(lines.flatMap(([pid, tty, stat]) => stat?.includes('+') && terminals.get(Number(pid)) === `/dev/${tty}` ? [Number(pid)] : []))
+  const lines = (await exec('ps', ['-o', 'pid=,stat=', '-p', pids.join(',')])).split('\n').map((line) => line.trim().split(/\s+/))
+  const front = lines.filter(([, stat]) => stat?.includes('+')).map(([pid]) => Number(pid))
+  if (!front.length) return new Set()
+  const input = await inputs(front, exec, platform, link)
+  return new Set(front.filter((pid) => input.get(pid) === terminals.get(pid)))
 }

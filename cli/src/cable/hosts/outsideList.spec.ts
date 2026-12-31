@@ -259,6 +259,7 @@ describe('whether a person is at it, where only its process tells', () => {
     const list = await begun()
     await soon(10_000)
     running = [SHELL, runs(1, 'pi'), runs(2, 'pi')]
+    world.ttys.set(2, '/dev/ttys002')
     listed.push(pi(2))
     list.changed()
     await soon()
@@ -305,6 +306,23 @@ describe('whether a person is at it, where only its process tells', () => {
     expect(asked.length - length).toBeLessThanOrEqual(1)
   })
 
+  it('none is read for one with no terminal, and what was read is kept for five seconds, and not past the close', async () => {
+    const list = await begun()
+    await soon(10_000)
+    listed.push(pi(7))
+    world.ttys.set(7, null)
+    list.changed()
+    await soon()
+    expect(reads).toBe(0)
+    listed.push(pi(8))
+    world.ttys.set(8, '/dev/ttys008')
+    list.changed()
+    await soon()
+    expect(reads).toBe(1)
+    await list.close()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it('a conversation opened in a process that had another: from when it was seen there', async () => {
     const list = await begun()
     expect(of(1)!.from).toBe(from(1))
@@ -317,9 +335,8 @@ describe('whether a person is at it, where only its process tells', () => {
     expect(Date.parse(of(2)!.from!)).toBeGreaterThanOrEqual(now - LATE)
     // Another process on that number had none before.
     processes = [SHELL, runs(1, 'pi', { started: now, generation: 'ps:again' })]
-    list.scanned()
     listed = [pi(3, { callerPid: 1, lastActivityAt: now })]
-    list.changed()
+    list.scanned()
     await soon()
     expect(shown(3)).toEqual({ ...WORDS, from: new Date(now).toISOString() })
   })

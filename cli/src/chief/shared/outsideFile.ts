@@ -15,7 +15,7 @@ import { atomicWriteFileAsync, jsonObject, probeState } from '../../lib/secureSt
 import { redact } from '../listen/redact.js'
 import type { ChiefState, Log } from '../types.js'
 
-const FILE = 'outside.json'
+export const OUTSIDE_FILE = 'outside.json'
 /** From one write to the next, for the rows of many agents at work; and after the file is another, for the reader. */
 const NEXT_MS = 250
 const SOON_MS = 50
@@ -123,7 +123,7 @@ export interface OutsideKeeper { tell(rows: readonly OutsideRow[]): void; close(
 /** The devices' half. Until it is first told, the rows of before stay, as ones that don't run: those who knew are gone. On Windows
  *  it is in the core's process, so no write holds that up. */
 export function keepOutside({ folder, log }: { folder: string; log: Log }): OutsideKeeper {
-  const path = join(folder, FILE), before = savedIn(path)
+  const path = join(folder, OUTSIDE_FILE), before = savedIn(path)
   /** Which file is there: another after every write, by whomever. */
   const placeNow = (): string => { try { const { ino, mtimeNs, size } = statSync(path, { bigint: true }); return `${ino} ${mtimeNs} ${size}` } catch { return '' } }
   let rows: readonly OutsideRow[] | undefined, written: string | undefined, place = '', writtenAt = -Infinity
@@ -181,7 +181,7 @@ export interface OutsideFile { rows(): OutsideRow[] | null; close(): void }
 
 /** Listen's half. [changed]: the rows are others. */
 export function openOutsideFile({ folder, changed }: { folder: string; changed(): void }): OutsideFile {
-  const path = join(folder, FILE)
+  const path = join(folder, OUTSIDE_FILE)
   let rows: OutsideRow[] | null = null, missing: NodeJS.Timeout | undefined
   const set = (next: OutsideRow[]): void => {
     if (JSON.stringify(next) === JSON.stringify(rows)) return

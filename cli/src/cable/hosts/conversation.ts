@@ -269,10 +269,10 @@ const agyHead = ({ agyHome }: ExternalPaths): HeadOf => async (_file, real, agen
     throw error
   })
   if (!lock) return { whose: 'nobody', again: true }
-  // A script's run opens no folder, so none has it as its last.
+  // A script's run opens no folder, so none has it as its last. A person's stays there while a script goes on with it.
   const last = await recordBeside(join(agyHome, 'cache', 'last_conversations.json'), [agyHome])
   const [folder] = Object.entries(last ?? {}).find(([, id]) => id === agent.session) ?? []
-  return folder === undefined ? { whose: 'either', again: true } : { whose: 'person', folder: absoluteFolder(folder) }
+  return folder === undefined ? { whose: 'either', again: true } : { whose: 'either', folder: absoluteFolder(folder) }
 }
 
 const read: SqlRead = (db, sql, params = []) => sqliteReadAll(db, sql, params, { maxValueBytes: HEAD_MAX })
