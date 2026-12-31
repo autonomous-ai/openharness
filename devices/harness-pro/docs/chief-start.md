@@ -79,8 +79,8 @@ began it. The border is small. Please tell them before you change one of these:
 
 What is open in a part, the worst first, stands on its page. Across them:
 
-- **Before it is anybody's but ours:** the server's part ([Behind the sign-in](chief.md#behind-the-sign-in)) is written and not deployed, and has
-  Qwen4 alone; a first start that asks for consent is not built; Windows is not proven; the branch has to go through a pull request.
+- **Before it is anybody's but ours:** the server's part ([Behind the sign-in](chief.md#behind-the-sign-in)) is live since
+  2026-12-31 and has Qwen4 alone, and no computer asks it for a [decision model](decision-model.md) of the person's own yet; a first start that asks for consent is not built; Windows is not proven; the branch has to go through a pull request.
 - **Two Pros within earshot:** one Chief can take the other's person for its own while both are in a talk at the same moment.
 - **Heard wrong:** in a loud office the transcriber makes other words of what was said. Chief asks back, and still not always the right thing.
 - **What it says with your words:** Talk and Ideas send Chief's notes and what the person says to DeepSeek, keys taken out. Consent and the privacy

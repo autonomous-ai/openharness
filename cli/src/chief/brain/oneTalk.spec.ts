@@ -4591,6 +4591,20 @@ describe('what they say while Chief still thinks about what they said a moment b
     expect(said).toBe('Do it?')
     expect([sent(), decisions.get(d.id)!.how]).toEqual([[], undefined])
   })
+  // The same the other way round: it is to what Chief had asked, which "Let me look." has not taken away (reviewSlow.spec.ts T3 on a busy Mac, 2026-12-31).
+  it.each([['Yes.', 0], ['Go ahead.', 0], ['Yes, do it.', 0], ['Do it.', 0]])('a question, and "%s" behind it: that is the answer to what Chief had asked, and the question is answered too', async (words, option) => {
+    for (const question of ['Is it tested?', ORDERS]) {
+      const { d, said } = await inARow([question, words]), its = decisions.get(d.id)!
+      expect([question, sent().length, its.how, its.call]).toEqual([question, 1, 'said', option])
+      expect(said).toContain(FOUR)
+      expect(asked.at(-1)).toContain(question)
+      devices.sends.length = 0
+    }
+  })
+  it.each(['Okay.', 'Thanks.', 'Yes, but not today.'])('a question, and "%s" behind it: nothing goes, and what Chief had asked is still open', async (words) => {
+    const { d } = await inARow([ORDERS, words])
+    expect([sent(), decisions.open().map(({ id }) => id)]).toEqual([[], [d.id]])
+  })
   it('an order, and a question behind it: the order goes once, and the model has both', async () => {
     const { said } = await inARow(['Tell Docs to use euros.', ORDERS])
     expect(sent()).toEqual([expect.stringMatching(/^Docs: Use euros/i)])

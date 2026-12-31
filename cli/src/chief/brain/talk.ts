@@ -1160,6 +1160,13 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     }
     talk.tongue = tongue
     if (!kept.length) return turn
+    // "How many checks?", and "yes" while that is looked up: no answer to their own question, so it is to what Chief had asked, as it is by itself. With the question before it
+    // the yes was the model's to find, and code let it send nothing (2026-12-31).
+    if (isTheirs && kept.every((one) => isQuestion(one.whole ?? one.heard)) && !turn.unsure?.length && talk.answersBehind(turn.heard, turn.asked)) {
+      turn.rest = kept.map((one) => one.whole ?? one.heard).join(' ')
+      turn.code.push('they answer what Chief had asked, behind a question that had no answer yet: that comes next')
+      return turn
+    }
     const { id, heard, whole, unsure, loud, from, isWhose } = turn, all: Ahead[] = isTheirs ? [...kept, { id, heard, from, ...(whole && { whole }), ...(unsure && { unsure }), ...(loud !== undefined && { loud }), ...(isWhose && { isWhose }), ...(turn.isByName && { isByName: true as const }) }] : kept
     const join = (some: Ahead[]): string => some.map((one, i) => { const words = one.whole ?? one.heard; return i < some.length - 1 && !/[.!?…]$/u.test(words) ? `${words}.` : words }).join(' ')
     const [first, ...more] = all as [Ahead, ...Ahead[]], doubted = all.flatMap((one) => one.unsure ?? []), rest = join(more), louds = all.flatMap((one) => one.loud ?? [])
