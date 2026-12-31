@@ -1,7 +1,6 @@
 /** What the parts of a talk share: a turn as it is answered, what changes as the talk goes on, and each other. */
 import type { Book } from '../../shared/book.js'
 import type { Advised } from '../../decide/advice.js'
-import type { Lasts } from '../effect.js'
 import type { Modes } from '../../decide/mode.js'
 import type { ChiefMessage, Decision, Devices, Log, NewSince, Reader, Trace } from '../../types.js'
 import type { Brief, Exchange, Stands } from '../brief.js'
@@ -263,8 +262,6 @@ export interface TalkOptions {
   claims?: (asked: Claimed, signal: AbortSignal) => Promise<string[]>
   /** Whether an order for an agent is in what they said, where nothing in the words shows it (orders.ts). Left out, nobody could say. */
   orders?: (asked: MaybeOrder, signal: AbortSignal) => Promise<boolean | undefined>
-  /** The same judge of a plan as of an order. */
-  lasts?: Lasts
   /** How Chief goes about what waits for them (decide/mode.ts). Left out, with the question alone. */
   modes?: Pick<Modes, 'get' | 'set'>
   /** What thinks up ideas of Chief's own (ideas.ts): asked for one, where none is open. Left out, there is none. */

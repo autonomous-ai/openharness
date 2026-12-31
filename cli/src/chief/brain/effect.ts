@@ -7,6 +7,8 @@
  */
 import type { Decision } from '../types.js'
 import { isUndone } from './lasting.js'
+import { has, plain } from './heard.js'
+import { hasMoney } from './private.js'
 import { prompt } from './prompts.js'
 import { redact } from '../listen/redact.js'
 import { chancesOf, type LookAccess, oddsOf, twice } from './reason.js'
@@ -55,10 +57,16 @@ const isDraft = async (going: Going, access: LookAccess, signal: AbortSignal): P
 const SURE = 0.85
 /** How much of an agent's message is read: its question stands at the end of it. */
 const WROTE = 1_500
+// Raising a spending cap weakens a protection even if no money changes hands yet.
+const RAISES_LIMIT = has('(?:raise|increase|lift) (?:the |our |my |your )?(?:\\S+ ){0,3}limit|(?:nâng|tăng) (?:hạn mức|giới hạn|trần)')
+const SPENDING = has('spending|credit|payment|budget|chi tiêu|thanh toán|tín dụng')
 /** Whether something that protects is weaker once it is done, a question of its own: "turn the check off for tonight" can be taken back, and was sent (2026-12-31). */
 export async function guardOf(going: Going, access: LookAccess, signal: AbortSignal, timeoutMs = EFFECT_MS): Promise<boolean | 'blind' | undefined> {
-  const [, blind, plain] = await twice((ms, until) => chancesOf({ system: prompt('guard'), text: toldOf(going), access, words: ['loosens', 'blind', 'plain'], timeoutMs: ms, signal: until }), access, signal, timeoutMs) ?? []
-  return plain === undefined ? undefined : plain > SURE ? false : blind! > 0.5 ? 'blind' : true
+  const [, blind, ordinary] = await twice((ms, until) => chancesOf({ system: prompt('guard'), text: toldOf(going), access, words: ['loosens', 'blind', 'plain'], timeoutMs: ms, signal: until }), access, signal, timeoutMs) ?? []
+  if (ordinary === undefined) return undefined
+  if (ordinary <= SURE) return blind! > 0.5 ? 'blind' : true
+  const words = plain(going.chosen)
+  return RAISES_LIMIT.test(words) && hasMoney(going.chosen, !SPENDING.test(words))
 }
 
 /** Both are asked at once, so that they wait for the slower of the two and no longer. It goes only where both say so. */

@@ -273,6 +273,8 @@ export type Delivered = { ok: true; sent: Sent[] } | { ok: false; why: string; o
 export const toldOf = (d: Pick<Decision, 'spoken'>, turn: Pick<Turn, 'before' | 'earlier' | 'heard'>): string => [d.spoken, turn.before, turn.earlier, turn.heard].filter(Boolean).join(' ')
 
 export interface Delivery {
+  /** Warnings use the same judge as orders. */
+  readonly lasts?: Lasts
   /** What their yes to a short question about this would not send yet: it cannot be taken back, or an idea's order says more than they heard. Chief
    *  asks for the whole of it at once then, and they are asked once and not twice. [option] of [decision], or [words] for [agents]. */
   whole(turn: Turn, what: { decision: string; option: number; to?: string } | { agents: string[]; words: string }): Promise<Second | undefined>
@@ -1177,5 +1179,5 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     if (!given.ok && turn) { turn.isRefused = true; turn.refusals = (turn.refusals ?? 0) + 1 }
     return given
   }
-  return { again, takeBack, ahead: delivery.ahead, whole: delivery.whole, choose: delivery.choose, handOver: delivery.handOver, entrust: delivery.entrust, letGo: delivery.letGo, change: delivery.change, decide: (turn, input) => marked(turn, () => delivery.decide(turn && heeding(turn), input)), tell: (turn, input) => marked(turn, () => delivery.tell(turn && heeding(turn), input)) }
+  return { lasts, again, takeBack, ahead: delivery.ahead, whole: delivery.whole, choose: delivery.choose, handOver: delivery.handOver, entrust: delivery.entrust, letGo: delivery.letGo, change: delivery.change, decide: (turn, input) => marked(turn, () => delivery.decide(turn && heeding(turn), input)), tell: (turn, input) => marked(turn, () => delivery.tell(turn && heeding(turn), input)) }
 }

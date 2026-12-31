@@ -152,7 +152,7 @@ const MOST_JUDGED = 12
 /** While it is put together. */
 type Mutable<T> = { -readonly [K in keyof T]: T[K] }
 
-export function openTalk({ book, reader, decisions, notes, delivery, devices, session, report, ordinary, standing, lasts, log, now = Date.now, limits = LIMITS, trace: write = untraced, about = () => undefined, behind = () => ({ agents: 0, starting: false }), still = async () => true, isUrgent = () => false, isOut = () => false, checkOut = async () => isOut(), whom = async () => undefined, through = async () => undefined, aside = async () => undefined, reads, bears, isDone, isWork, claims = async () => [], orders, ideas, isElsewhere = false, isTheirs, tryNow = () => {}, ended = () => {}, onLive = () => false, heardThere = () => false, modes = { get: () => 'ask', set: () => {} }, isMicHeld, watchMic = () => () => {} }: TalkOptions): Talk {
+export function openTalk({ book, reader, decisions, notes, delivery, devices, session, report, ordinary, standing, log, now = Date.now, limits = LIMITS, trace: write = untraced, about = () => undefined, behind = () => ({ agents: 0, starting: false }), still = async () => true, isUrgent = () => false, isOut = () => false, checkOut = async () => isOut(), whom = async () => undefined, through = async () => undefined, aside = async () => undefined, reads, bears, isDone, isWork, claims = async () => [], orders, ideas, isElsewhere = false, isTheirs, tryNow = () => {}, ended = () => {}, onLive = () => false, heardThere = () => false, modes = { get: () => 'ask', set: () => {} }, isMicHeld, watchMic = () => () => {} }: TalkOptions): Talk {
   const talk = {
     book, reader, decisions, notes, delivery, devices, session, report, standing, log, now, limits, write, about, behind, still, isUrgent, isOut, checkOut, whom, through, aside, reads, bears, isDone, claims, orders, ideas, isElsewhere, isTheirs, tryNow, ended, onLive, heardThere, modes,
     endedAt: 0,
@@ -923,7 +923,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const isShown = showing !== undefined && showing.until > now() && turn.stands.reads?.includes(showing.id) === true, reads = isOffered || isShown || turn.stands.byName ? turn.stands.reads : undefined
     const isAsked = isOffered || turn.isByName || turn.isNamedLate || turn.stands.byName !== undefined
     const sayWarning = async (d: Decision) => {
-      const { text, stands } = await warningOf(d, talk.nameOf(d.agent), talk.tongue, lasts, turn.signal)
+      const { text, stands } = await warningOf(d, talk.nameOf(d.agent), talk.tongue, delivery.lasts, turn.signal)
       if (turn.signal.aborted || talk.decisions.get(d.id)?.w !== d.w) return
       await talk.finish(turn, text, { ...stands, told: [isBreach(d) ? `deadline:${d.id}` : d.id] })
     }
@@ -1271,7 +1271,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         if (!waiting) return []
         const { d } = waiting
         const who = talk.nameOf(d.agent), tongue = talk.tongue
-        const notice = d.warning && !talk.covered(d) ? await warningOf(d, who, tongue, lasts, new AbortController().signal) : undefined
+        const notice = d.warning && !talk.covered(d) ? await warningOf(d, who, tongue, delivery.lasts, new AbortController().signal) : undefined
         if (notice && (talk.closed || talk.isLocked || talk.isQuiet() || !talk.pro?.pro || talk.talking || talk.speaking || talk.current || talk.onLive() ||
           talk.decisions.get(d.id)?.w !== d.w || (!d.warning?.did && d.due && Date.parse(d.due) <= talk.now()))) return []
         const hidden = talk.covered(d)

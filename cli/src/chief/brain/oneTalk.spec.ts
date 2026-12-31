@@ -35,15 +35,14 @@ let mics: Set<(isHeld: boolean) => void>
 const mic = (is: boolean): void => { isMicHeld = is; for (const told of mics) told(is) }
 
 const trace: Trace = (step) => { const id = step.id ?? `s${steps.size + 1}`; steps.set(id, { ...steps.get(id), ...step, id } as Step); return id }
-const start = async (book = new Book(dir)): Promise<Talk> => {
+const start = async (book = new Book(dir), lasts: Delivery['lasts'] = async ({ chosen, isNamed }) => isNamed === true || /gift cards|phone prices|backups/i.test(chosen)): Promise<Talk> => {
   notes = await openNotes({ book, log: () => {} })
-  delivery = openDelivery({ reader, decisions, devices, trace: (step) => { const on = talk.talking(); return trace({ ...(on && { talk: on }), ...step }) } })
+  delivery = openDelivery({ reader, decisions, devices, lasts, trace: (step) => { const on = talk.talking(); return trace({ ...(on && { talk: on }), ...step }) } })
   const answers = obeys(() => talk, delivery, () => reader.agents(), async (text, { signal } = { timeoutMs: 1 }) => { asked.push(text); const out = await Promise.race([mind(text), new Promise<never>((_, failed) => signal?.addEventListener('abort', () => failed(new SessionFailed('cancelled', true))))]); const wrote = coded(out, text); return { text: wrote, tokens: 1, run: { out: wrote, ms: 1 } } })
   /** It thinks so long before it calls a tool or says a word; who goes on meanwhile cuts that off. */
   const thinks = (signal?: AbortSignal): Promise<void> => new Promise((done, failed) => { setTimeout(done, thinksMs); signal?.addEventListener('abort', () => failed(new SessionFailed('cancelled', true))) })
   const session: Session = { ask: async (text, options) => { if (thinksMs) await thinks(options?.signal); return await answers(text, options) }, close: async () => {} }
   talk = openTalk({ book, reader, decisions, notes, delivery, devices, session, log: () => {}, trace,
-    lasts: async ({ chosen }) => /gift cards|phone prices|backups/i.test(chosen),
     isUrgent: (d) => isUrgent(d, (id) => reader.agent(id), Date.now()), ...(whom && { whom }), ...(still && { still }), through: readsHalf(halves), isDone: async (one) => { judged.push(one); if (judgesMs) await new Promise((done) => { setTimeout(done, judgesMs) }); return !/did not|waiting/.test(one.said) }, isMicHeld: async () => isMicHeld, watchMic: (told) => { mics.add(told); return () => { mics.delete(told) } } })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false })
@@ -1165,6 +1164,26 @@ describe('Chief begins', () => {
     const instruction = 'You said to keep them off until you’ve seen them.'
     const ask = 'Should I tell Shop to wait?'
 
+    it.each([
+      ['I will raise the monthly limit to 900 pounds.', true],
+      ['I will raise the monthly limit to 900 pounds.', undefined],
+      ['I will run the tests.', false],
+    ] as const)('uses the delivery judge for %s (%s), and sends nothing by itself', async (plan, verdict) => {
+      await talk.close()
+      const judge = vi.fn(async () => verdict)
+      await start(new Book(dir), judge)
+      const agent = reader.add('Walnut')
+      const message = reader.write(agent, 'agent', plan, { state: 'working' })
+      decisions.add({ kind: 'other', agent: agent.id, message: message.n, question: plan, spoken: plan, options: [], facts: [], pick: 0, why: '',
+        warning: { plan, against: 'Wait until I check it.' } })
+      await pass(21_000)
+      expect(judge).toHaveBeenCalledTimes(1)
+      expect(judge).toHaveBeenCalledWith(expect.objectContaining({ chosen: plan }), expect.any(AbortSignal))
+      expect(last()).toContain(plan)
+      expect(last().endsWith('Should I tell Walnut to wait?')).toBe(verdict !== false)
+      expect(devices.sends).toEqual([])
+    })
+
     it('tells an ordinary plan once, without offering to send anything on a yes', async () => {
       startDay()
       const agent = agents[1]!
@@ -1204,8 +1223,8 @@ describe('Chief begins', () => {
       const judge = vi.fn(async () => verdict)
       const result = await warningOf({ ...d, warning: { plan, against: 'Wait until I check it.' } }, 'Shop', 'en', judge, new AbortController().signal)
       expect(judge).toHaveBeenCalledWith(expect.objectContaining({ chosen: plan }), expect.any(AbortSignal))
-      expect(result.text.endsWith(ask)).toBe(verdict === true)
-      expect(result.stands.offer?.warning).toBe(verdict ? d.id : undefined)
+      expect(result.text.endsWith(ask)).toBe(verdict !== false)
+      expect(result.stands.offer?.warning).toBe(verdict === false ? undefined : d.id)
     })
 
     it('a plan to draft the letter has no offer, even if the look named a send', async () => {

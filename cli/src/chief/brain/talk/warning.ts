@@ -74,7 +74,7 @@ export function warningSaid(d: Decision, name: string, tongue: Tongue, ask = fal
 export async function warningOf(d: Decision, name: string, tongue: Tongue, lasts: Lasts | undefined, signal: AbortSignal): Promise<{ text: string; stands: Stands }> {
   const { did, plan } = d.warning!
   const named = plan !== undefined && lastingOf(plan) !== undefined
-  const ask = !did && !!plan && (lasts ? await lasts({ chosen: plan, isNamed: named }, signal) === true : named)
+  const ask = !did && !!plan && (lasts ? await lasts({ chosen: plan, isNamed: named }, signal) !== false : named)
   const stands: Stands = did ? { tells: true, replyTo: d.id } : ask
     ? { offer: { agent: d.agent, words: tongue === 'vi' ? 'Chờ' : 'Wait', warning: d.id } }
     : { tells: true }
