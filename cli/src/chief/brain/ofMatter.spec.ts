@@ -1,5 +1,5 @@
 /** While a matter is talked of, "the other one", "which one" and "it" are of that: with its card or without one, and whatever Chief put in behind an answer. No agent is asked for then. Made-up words only. */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
@@ -10,6 +10,8 @@ import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, gives: string, asks: string[], later: string[] = [], base = 0, voices = 0
 let garden: ChiefAgent, bakery: ChiefAgent, shop: ChiefAgent, delivery: ReturnType<typeof openDelivery>
+/** What the reader of claims takes for something said as done. */
+let takesOut: RegExp | undefined
 const ORDERS = /^(?:Tell|Bảo) shop (.+)$/u
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 beforeEach(async () => {
@@ -19,7 +21,7 @@ beforeEach(async () => {
   ;[bakery, garden, shop] = ['bakery', 'garden', 'shop'].map((name) => reader.add(name)) as [ChiefAgent, ChiefAgent, ChiefAgent]
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   talk = openTalk({
-    book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: delivery = openDelivery({ reader, decisions, devices }), devices, log: () => {}, reads: async ({ d, heard }) => { const at = d.options.findIndex((one) => heard.toLowerCase().includes(one.toLowerCase())); return { options: d.options.map((_, i) => (i === at ? 0.95 : 0.01)), ways: { own: 0.01, later: 0.01, over: 0.01, else: at < 0 ? 0.95 : 0.01 } } },
+    book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: delivery = openDelivery({ reader, decisions, devices }), devices, ...(takesOut && { claims: async ({ sentences }: { sentences: readonly string[] }) => sentences.filter((one) => !takesOut!.test(one)) }), log: () => {}, reads: async ({ d, heard }) => { const at = d.options.findIndex((one) => heard.toLowerCase().includes(one.toLowerCase())); return { options: d.options.map((_, i) => (i === at ? 0.95 : 0.01)), ways: { own: 0.01, later: 0.01, over: 0.01, else: at < 0 ? 0.95 : 0.01 } } },
     session: { ask: async (text) => { asks.push(text); if (later.length) gives = asks.length > base ? later.shift()! : gives; const turn = talk.turn(), order = ORDERS.exec(turn?.heard ?? ''); if (order && !turn!.sent.length) await delivery.tell(turn!, { agents: ['shop'], message: order[1]!, words: turn!.heard }); return { text: gives, tokens: 1 } }, close: async () => {} },
   })
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false })
@@ -153,3 +155,65 @@ describe('"And the other one?" to a question that has not said what there is to 
   it.each(['What else?', 'And the others?'])('and "%s" still asks what else waits', async (words) => { await put(tea()); expect(await say(words)).toMatch(/^Nothing else\./) })
 })
 
+describe('what is asked of one option is told of that one', () => {
+  const put = async (d: Decision): Promise<void> => { talk.changed(); talk.line({ touch: 'next', decision: d.id }); await pass(3_000); heardAll(); await pass(500) }
+  const menu = (is: 'en' | 'vi' = 'en'): Decision => (is === 'en' ? asked(shop, 'Folded or flat?', ['Folded', 'Flat'], 'Menu card: folded or flat?', 'menu card', { yes: undefined }) : asked(shop, 'Gấp đôi hay để phẳng?', ['Gấp đôi', 'Để phẳng'], 'Thực đơn: gấp đôi hay để phẳng?', 'thực đơn', { yes: undefined }))
+  // "The flat one is the other option, so is that your pick?": they had asked what there is to it (2026-12-31).
+  it.each(['And the flat one?', 'What about the flat one?', 'And flat?', 'How about the flat one?', 'So the flat one?'])('"%s" is no choice, and the model is told which one', async (words) => {
+    const d = menu(); await put(d)
+    expect(await say(words, '[calm] It needs no crease.')).toBe('It needs no crease.')
+    expect(asks.at(-1)).toContain(`With this they mean "Flat", of ${d.id}`)
+    expect([devices.sends, decisions.get(d.id)!.how]).toEqual([[], undefined])
+  })
+  it.each([['The flat one is the other option, so is that your pick for the menu card?', 'Nobody has said anything of it.'], ['So, flat?', 'Nobody has said anything of it.'], ['It needs no crease. Is that your pick?', 'It needs no crease.']])('and is not asked back whether they choose it: "%s"', async (answer, is) => {
+    const d = menu(); await put(d)
+    expect(await say('And the flat one?', `[calm] ${answer}`)).toBe(is)
+    expect(devices.sends).toEqual([])
+    // It still waits, and is chosen as before.
+    await say('The flat one.'); expect(devices.sends).toHaveLength(1)
+  })
+  // The reader of claims took that out as said done, twice, and they heard "I have no answer to that."
+  describe('that nobody has said anything of it', () => {
+    beforeAll(() => { takesOut = /^(?:Nobody has said|It is folded)/ }); afterAll(() => { takesOut = undefined })
+    it.each([['Nobody has said anything about the flat one.', "Nobody has said anything about the flat one. I'm asking shop."], ['It is folded now.', 'Nobody has said anything of it.']])('is heard: "%s"', async (answer, is) => { await put(menu()); expect((await say('And the flat one?', `[calm] ${answer}`)).replace('Let me look that up. ', '')).toBe(is) })
+  })
+  it('in Vietnamese', async () => {
+    const d = menu('vi'); await put(d)
+    expect(await say('Còn để phẳng thì sao?', '[calm] Vậy chọn để phẳng hả?')).toBe('Chưa ai nói gì về cái đó.')
+    expect(asks.at(-1)).toContain(`With this they mean "Để phẳng", of ${d.id}`)
+  })
+})
+describe('"And the other one?" is of what was just told, and never of what is settled', () => {
+  const seeds = (): Decision => {
+    const old = asked(garden, 'Bee or butterfly for the sign?', ['Bee', 'Butterfly'], 'Garden sign: bee or butterfly?', 'garden sign'); decisions.close(old.id, 'typed', { call: 1 })
+    asked(shop, 'Oak or steel?', ['Oak', 'Steel'], 'Shop sign: oak or steel?', 'shop sign')
+    const d = asked(garden, 'Sweet peas or marigolds?', ['Sweet peas', 'Marigolds'], 'School greenhouse seeds: sweet peas or marigolds?', 'greenhouse seeds', { yes: undefined }); talk.changed()
+    return d
+  }
+  it.each([['And the other one?', /^Do you mean the sweet peas, or the marigolds\?$/], ['the other one?', /^Do you mean the sweet peas, or the marigolds\?$/]])('"%s" behind the two that wait', async (words, back) => {
+    const d = seeds()
+    await say('So what are the two choices for garden?', '[calm] Sweet peas or marigolds for the school greenhouse seed packet, and garden needs your pick before 12:32.')
+    expect(await say(words, '[calm] The other one is bee or butterfly.')).toMatch(back)
+    expect([devices.sends, decisions.get(d.id)!.how]).toEqual([[], undefined])
+    expect(await say('The marigolds.', '[calm] They flower longer.')).toBe('They flower longer.')
+    expect(asks.at(-1)).toContain(`With this they mean "Marigolds", of ${d.id}`)
+  })
+  // Garden had only written of them, and no question of its was open: the model went back to a sign that was settled (2026-12-31).
+  it.each([
+    ['Sweet peas or marigolds for the school greenhouse seed packet, and garden needs your pick before 12:32.', 'Do you mean the sweet peas, or the marigolds?'],
+    ['Garden asks: sweet peas or marigolds?', 'Do you mean the sweet peas, or the marigolds?'],
+    ['It is about the seed packet: sweet peas, or marigolds.', 'Do you mean the sweet peas, or the marigolds?'],
+  ])('and where nothing of it is open, of the two in what it said: "%s"', async (told, back) => {
+    decisions.close(asked(garden, 'Bee or butterfly for the sign?', ['Bee', 'Butterfly'], 'Garden sign: bee or butterfly?', 'garden sign').id, 'typed', { call: 1 })
+    reader.write(garden, 'agent', 'Sweet peas or marigolds for the seed packet?'); talk.changed()
+    await say('So what are the two choices for garden?', `[calm] ${told}`)
+    expect(await say('And the other one?', '[calm] The other one is bee or butterfly, for the old choice. Which did you mean?')).toBe(back)
+    // Named now, it is of that one, and chooses nothing.
+    expect(await say('The marigolds.', '[calm] They flower longer.')).toBe('They flower longer.')
+    expect(devices.sends).toEqual([])
+  })
+  it('what tells of no two is the model\'s to answer', async () => {
+    await say('What is garden doing?', '[calm] Garden is at the seed packet, and whether it rains or not it goes on.')
+    expect(await say('And the other one?', '[calm] There is only the packet.')).toBe('There is only the packet.')
+  })
+})

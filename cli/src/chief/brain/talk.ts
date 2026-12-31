@@ -35,7 +35,7 @@ import { newCode } from './offerMark.js'
 import { isBareYes, isUnsure, type Again, type Turn } from './deliver.js'
 import { openFeelings } from './feeling.js'
 import { handsTo } from './hands.js'
-import { afterYes, clauses, isShaky, sendsOff, thinksAloud, asksAgain, asksAPerson, asksBackground, asksDecided, asksIfSo, asksPicture, asksStatus, asksView, asksWhatFor, asksWhy, beginsNo, breaksOff, content, doubts, hadEnough, isAnswer, isBegun, isForChief, isHum, isNo, isNoRetry, isNoise, isNote, isOrder, isQuestion, isRetry, isYes, isYesOrNo, letsItBe, namesThing, onlyAnswers, ordersIt, plain, readsAsAnswer, saysBye, shares, shortOf, type Tongue, tongueOf, wantsMore, wantsQuiet, namesAThing, asksForIt, stopsShort, saysStop, leavesAsIs } from './heard.js'
+import { asksThem, afterYes, clauses, isShaky, sendsOff, thinksAloud, asksAgain, asksAPerson, asksBackground, asksDecided, asksIfSo, asksPicture, asksStatus, asksView, asksWhatFor, asksWhy, beginsNo, breaksOff, content, doubts, hadEnough, isAnswer, isBegun, isForChief, isHum, isNo, isNoRetry, isNoise, isNote, isOrder, isQuestion, isRetry, isYes, isYesOrNo, letsItBe, namesThing, onlyAnswers, ordersIt, plain, readsAsAnswer, saysBye, shares, shortOf, type Tongue, tongueOf, wantsMore, wantsQuiet, namesAThing, asksForIt, stopsShort, saysStop, leavesAsIs } from './heard.js'
 import { asSaid, bareWords, callsChief, callsEm, withJoin } from './lead.js'
 import { agrees_, letsGo } from './letgo.js'
 import { EXACT, handles, mentioned, NAMED, named, namedIn, yourComputer } from './names.js'
@@ -1157,6 +1157,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   const asksRest = async (turn: Answering): Promise<boolean> => {
     // One word that nobody could make out is asked for again as it is.
     if (turn.isOneWord) return false
+    // "Ask them." is whole where Chief offered it, or where they have just said what.
+    if (asksThem(turn.heard) && !/(?:…|\.{2,})\s*$/u.test(turn.whole ?? turn.heard) && (turn.stands.offer || questionsIn(saidHere().findLast((one) => one.heard)?.heard ?? ''))) { talk.short = undefined; return false }
     const is = await isBroken(turn), words = turn.whole ?? turn.heard
     if (turn.signal.aborted) return turn.code.push(WENT_ON) > 0
     // Answered as it stands, what comes next is no rest of it: a clear yes behind it was read as one with it, and asked back.

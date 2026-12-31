@@ -3,8 +3,9 @@
  * pictures that Garden asks about had got the reason for a tea, as Bakery's question was still the last that was put to them; "And the other
  * one?" had got the list of all that waits, and once more where others were still to come behind that question (2026-12-31).
  */
-import { bareOption, sentences } from './speech.js'
-import { asksWhy, content, isQuestion, plain, within, type Tongue } from './heard.js'
+import { bareOption, INSIDE, sentences } from './speech.js'
+import { hasAll } from './second.js'
+import { asksWhy, content, isQuestion, isYesOrNo, plain, tongueOf, within, type Tongue } from './heard.js'
 import type { Decision } from '../types.js'
 
 const FIRST = '(?:(?:and|so|ok|okay|but|well|then|hmm|thế|vậy|mà|ủa|ơ|rồi) )*', LAST = '(?: (?:then|though|chief|vậy|thế|nhỉ|hả))*'
@@ -55,6 +56,22 @@ export function meantOf(d: Pick<Decision, 'options'>, heard: string, name: strin
   const told = toldIn(d.options, heard, name)
   return told.length === 1 && within(heard, `${d.options[told[0]!]} one mean meant please sorry cái`) ? told[0] : undefined
 }
+/** "And the flat one?", "What about flat?", to "Folded or flat?": they ask of that option, and choose nothing. "Flat?" alone may choose. */
+export function asksOfOne(d: Pick<Decision, 'options'>, heard: string, name: string): number | undefined {
+  const of = /^(?:(?:and|so|but|then|well|ok|okay) )*(?:(?:what|how) about |what of |and |so |but |then )(.+)$/u.exec(plain(heard))?.[1] ?? /^(?:(?:và|thế|vậy|mà) )*còn (.+?)(?: (?:thì sao|sao|thì thế nào|thế nào))?$/u.exec(plain(heard))?.[1]
+  return of === undefined || !/\?\s*$/u.test(heard) ? undefined : meantOf(d, of.replace(/^the /u, '').replace(/ then$/u, ''), name)
+}
+/** The two that Chief has just told them to choose from, "sweet peas or marigolds for the seed packet", where no question of an agent's is open that says so. */
+export function twoIn(said: string): [string, string] | undefined {
+  const all = said.replace(/^\[\w+\]\s*/u, '').replace(/,\s+(?=(?:or|hay|hoặc) )/giu, ' ').split(/[,.;:?!…–—]+/u).flatMap((part): Array<[string, string]> => {
+    const [one, two, ...more] = part.trim().split(/ (?:or|hay|hoặc) /iu)
+    const its = [one, two?.split(/ (?:for|in|on|at|to|by|from|with|as|and|before|cho|để|của|ở|và|trước) /iu)[0]].map((side) => side?.replace(/^(?:either|the|a|an) /iu, '').trim() ?? '')
+    return more.length || its.some((side) => side === '' || side.split(' ').length > MOST_SIDE) || /^(?:whether|if|liệu|nếu) /iu.test(its[0]!) || /^(?:not|no|không|chưa)(?= |$)/iu.test(its[1]!) ? [] : [[its[0]!, its[1]!]]
+  })
+  return all.length === 1 ? all[0] : undefined
+}
+/** So many words each of them has: more is no name of a thing. */
+const MOST_SIDE = 4
 /** Two are possible, and both are named. */
 export function whichOneSaid(options: readonly string[], tongue: Tongue): string {
   const each = options.map((one) => bareOption(one).replace(/^\p{Lu}(?=\p{Ll})/u, (first) => first.toLowerCase()))
@@ -62,3 +79,32 @@ export function whichOneSaid(options: readonly string[], tongue: Tongue): string
 }
 /** "Why?", behind an order that went: nobody but they wanted it. */
 export const askedForSaid = (name: string, tongue: Tongue): string => (tongue === 'vi' ? `[calm] Vì vừa được nhờ nói với ${name} như vậy.` : `[calm] Because you asked me to tell ${name} that.`)
+
+/** What makes a question whole: "does it take", "is it", "bao lâu". */
+const WHOLE_EN = /(?:^| )(?:is|are|was|were|am|do|does|did|can|could|will|would|shall|should|may|might|must|has|have|had|s|re|ll|isn|aren|don|doesn|didn|won|hasn)(?= |$)/u
+const WHOLE_VI = /(?:^| )(?:không|chưa|gì|ai|đâu|nào|mấy|bao|sao)(?= |$)/u
+/** "The flat one?", "A gold edge too?", "What about the flat one?", "How much?": whole only behind what was said before it. */
+function isHalf(question: string): boolean {
+  const said = plain(question)
+  if (tongueOf(question) === 'vi') return !WHOLE_VI.test(said.replace(/ (?:thì )?sao$/u, ''))
+  return /^(?:what|how) about /u.test(said) || (!WHOLE_EN.test(said) && (!/^(?:what|who|whom|whose|which|when|where|why|how)(?= |$)/u.test(said) || content(question).length === 0))
+}
+type OfWhat = Pick<Decision, 'question' | 'spoken' | 'options' | 'topic'>
+/** So many letters its ways may take, to be said in front of it. */
+const WAYS_LETTERS = 60
+/** Their question as [d]'s agent gets it: a half one with what it hangs on. Docs got "The flat one?", and nobody there knew of what (2026-12-31). */
+export function withWhatOf(question: string, d: OfWhat): string {
+  if (!isHalf(question) || (d.topic !== undefined && hasAll(question, d.topic))) return question
+  return `${whatOf(question, d)}${question.replace(INSIDE, (first) => first.toLowerCase())}`
+}
+/** [went] as they hear it back: without that again. */
+export function withoutWhatOf(went: string, d: OfWhat): string {
+  const of = whatOf(went, d)
+  return went.startsWith(of) ? went.slice(of.length).replace(/^\p{Ll}/u, (first) => first.toUpperCase()) : went
+}
+function whatOf(question: string, d: OfWhat): string {
+  const isVi = tongueOf(question) === 'vi', inside = (one: string): string => one.replace(INSIDE, (first) => first.toLowerCase()), { topic } = d
+  const ways = d.options.map((one) => inside(bareOption(one))).join(isVi ? ' hay ' : ' or '), has = d.options.length > 1 && ways.length <= WAYS_LETTERS && !d.options.some(isYesOrNo)
+  const of = topic === undefined ? `"${d.spoken}"` : `${isVi || /^(?:the|a|an|my|our|your) |['’]s /iu.test(topic) ? '' : 'the '}${topic}${has ? `, ${ways}` : ''}`
+  return `${isVi ? 'Về' : 'About'} ${of}: `
+}
