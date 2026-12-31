@@ -17,6 +17,8 @@ import { isAsking } from './standing.js'
 import type { Marked } from '../offerMark.js'
 import { askWhatSaid } from '../speech.js'
 import { passesOn as isPassedOn } from '../heard.js'
+import { limitNow } from '../limitNow.js'
+import { STANDS } from '../refused.js'
 import { narrows, wantsAll } from '../narrows.js'
 import { askedIn, asksNow, asTold, isRemark, yesSaid, yesTo, yesWords } from '../ownOffer.js'
 import { lastingOf } from '../lasting.js'
@@ -64,6 +66,8 @@ export interface AsksBack {
   heldOf(d: Decision): Exchange | undefined
   /** How it is asked instead of [words], where they had said more to it: as it was read back, or for the whole of it, where that has not all of it. */
   asBefore(turn: Answering, d: Decision, words: string): (() => Promise<void>) | undefined
+  /** [d] read back whole, with [words] of theirs as it is to be: "Yes, but only the ones from June". */
+  asLimited(turn: Answering, d: Decision, words: string): Promise<void>
   /** What it is read back as, and what a yes to that is to. */
   secondOf(turn: Answering, second: Second): { text: string; stands: Stands }
   askUnheard(turn: Answering, d: Decision, to?: string): Promise<boolean>
@@ -352,8 +356,8 @@ export function openAsksBack(talk: Talking): AsksBack {
     const isTold = isPassedOn(own) || named.some((one) => own.startsWith(`${plain(one.heard)} `) && !own.startsWith(`${plain(one.heard)} s `))
     return isTold && (named.length ? !named.some(({ agent }) => agent.id === d.agent) : !/^(?:tell|ask|have|let|bảo|nói|nhắn|kêu) (?:it|them|him|her|that one|nó|tụi nó|họ)(?= |$)/u.test(own))
   }
-  /** Whether [one] changes how [d] is to be. An order that went to another is none of it. */
-  const changes = (one: Exchange, d: Decision, before: Exchange | undefined): boolean => one.heard !== '' && !one.sent?.some(({ ok }) => ok) && !isToAnother(one.heard, d) && narrows(one.heard, matterOf_(d), before !== undefined && isReadBack(before, d))
+  /** Whether [one] changes how [d] is to be. An order that went to another is none of it. "Shouldn't Dana's stay?" went to its own agent as a question, and all forty were gone (2027-01-01). */
+  const changes = (one: Exchange, d: Decision, before: Exchange | undefined): boolean => one.heard !== '' && !one.sent?.some(({ ok, agent }) => ok && agent !== d.agent && agent !== talk.nameOf(d.agent)) && !isToAnother(one.heard, d) && narrows(one.heard, matterOf_(d), before !== undefined && isReadBack(before, d))
   const heldOf: AsksBack['heldOf'] = (d) => {
     const all = saidOf(d)
     for (const [at, one] of all.entries()) {
@@ -384,9 +388,36 @@ export function openAsksBack(talk: Talking): AsksBack {
     }
     return false
   }
+  /** All they said of [d] since it was asked, as one: a limit takes the place of the one before it. Undefined where that is not clear: "Can it go on Monday?". */
+  const madeOf = (d: Decision): string | undefined => {
+    const yes = talk.tongue === 'vi' ? 'Có' : 'Yes', all = saidOf(d)
+    // They have heard that their no stands, and say yes again: it is put to them as it was before that no.
+    const isAgain = STANDS.test(talk.past.at(-1)?.said ?? '')
+    let now: string | undefined, isClear = true, last: string | undefined
+    for (let at = all.length - 1; at >= 0; at--) {
+      const one = all[at]!, isBack = all[at + 1] !== undefined && isReadBack(all[at + 1]!, d)
+      if (wantsAll(one.heard) || (isNo(one.heard) && isYesOrNo(one.heard))) { last = now ?? last; now = undefined }
+      else if (changes(one, d, all[at + 1])) {
+        now = limitNow(now ?? yes, one.heard, matterOf_(d), isBack)
+        // They asked something, and what they say behind that is how it is to be.
+        isClear = now !== undefined
+      }
+      if (isReadBack(one, d)) { now = one.stands?.offer?.words ?? (one.stands?.put && changes(one, d, all[at + 1]) ? now : undefined); isClear = true }
+    }
+    return isClear ? now ?? (isAgain ? last : undefined) : undefined
+  }
+  const asLimited: AsksBack['asLimited'] = (turn, d, words) => {
+    const { text, stands } = secondOf(turn, { key: keyOf([d.agent], words, d.id), agents: [d.agent], words, decision: d.id })
+    return talk.finish(turn, text, { ...stands, heardBySession: true })
+  }
   const asBefore: AsksBack['asBefore'] = (turn, d, words) => {
     const held = heldOf(d)
     if (leftOut(d, held, words)) return () => {
+      const now = madeOf(d)
+      if (now !== undefined) {
+        turn.code.push('they had said how it is to be, and that is not in it: it is read back with that')
+        return asLimited(turn, d, now)
+      }
       turn.code.push('they had said how it is to be, and that is not in it: nothing is sent, and they are asked for all of it')
       return talk.finish(turn, askWhatSaid(talk.nameOf(d.agent), talk.tongue), { asks: d.id })
     }
@@ -518,5 +549,5 @@ export function openAsksBack(talk: Talking): AsksBack {
 
   const isTwice = ({ stands: { offer: now }, refused: offer = now }: Answering, agent: string, words: string): boolean => offer?.agent === agent && (plain(offer.words) === plain(words) || !(isOrder(words) || ordersIt(words, [talk.nameOf(agent)]) || ordersIt(words, [])))
 
-  return { isTwice, askOwn, askUnread, putIn, isItsQuestion, offerOf, unseen, sayBack, backOf, askWhole, sayNotIn, askHeld, askEnding, askOptions, askUnheard, askSecond, heldOf, asBefore, secondOf, askNeeded, askWhether, inOwnWords, notSent }
+  return { isTwice, askOwn, askUnread, putIn, isItsQuestion, offerOf, unseen, sayBack, backOf, askWhole, sayNotIn, askHeld, askEnding, askOptions, askUnheard, askSecond, heldOf, asBefore, asLimited, secondOf, askNeeded, askWhether, inOwnWords, notSent }
 }
