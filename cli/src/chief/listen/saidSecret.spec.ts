@@ -80,8 +80,93 @@ const STAYS = [
   'Mật khẩu là bắt buộc.', 'Mật khẩu là gì?', 'Mật khẩu quá ngắn.', 'Trường mật khẩu là màu xanh.', 'Đăng nhập bằng Google và Apple.', 'Mật khẩu đã đổi rồi.', 'Mã lỗi là 4040.',
 ]
 
+/** What opens something and is called a code, a key or a phrase. */
+const CODES: Array<[said: string, value: string]> = [
+  ['The staff code is blue-heron-six.', 'blue-heron-six'],
+  ['The staff code is blue heron six.', 'blue heron six'],
+  ['The gate code is now paper-moon-two.', 'paper-moon-two'],
+  ['The gate code is now paper moon two.', 'paper moon two'],
+  ['The alarm code: green-lamp-four.', 'green-lamp-four'],
+  ['The alarm code: green lamp four', 'green lamp four'],
+  ['The garage code is tulip.', 'tulip'],
+  ['The front door code is tulip.', 'tulip'],
+  ['The code for the side gate is paper-moon-two.', 'paper-moon-two'],
+  ['The code is paper-moon-two.', 'paper-moon-two'],
+  ['The code is paper moon two.', 'paper moon two'],
+  ['The studio code is 5528.', '5528'],
+  ['The locker code was changed to paper-moon.', 'paper-moon'],
+  ['I set the alarm code to tulip.', 'tulip'],
+  ['The access code is paper-moon-two.', 'paper-moon-two'],
+  ['The access code is tulip.', 'tulip'],
+  ['The staff code is bh6-plum-22x.', 'bh6-plum-22x'],
+  ['The key for the map service is rt-83-plum-44.', 'rt-83-plum-44'],
+  ['The key is rt-83-plum-44.', 'rt-83-plum-44'],
+  ['The API key is paper-moon-two-lamp.', 'paper-moon-two-lamp'],
+  ['The wifi key is paper moon two.', 'paper moon two'],
+  ['The secret is paper-moon-two.', 'paper-moon-two'],
+  ['The secret word is tulip.', 'tulip'],
+  ['The backup phrase is blue heron six stone.', 'blue heron six stone'],
+  ['The recovery phrase is lamp river open stone word moon paper tulip cloud garden seven bridge.', 'lamp river open stone word moon paper tulip cloud garden seven bridge'],
+  ['The recovery word is bluebird.', 'bluebird'],
+  ['The combination is 12-34-56.', '12-34-56'],
+  ['The wifi is blue-heron-six.', 'blue-heron-six'],
+  ['Use blue-heron-six as the staff code.', 'blue-heron-six'],
+  ['Use tulip as the gate code.', 'tulip'],
+  ['Blue-heron-six is the staff code.', 'Blue-heron-six'],
+  ['Mã nhân viên đang là meo-den-bay.', 'meo-den-bay'],
+  ['Mã nhân viên là 5528.', '5528'],
+  ['Mã nhân viên là bh6-plum-22x.', 'bh6-plum-22x'],
+  ['Mã cổng là mèo đen bảy.', 'mèo đen bảy'],
+  ['Mã cổng mới là hoa cúc.', 'hoa cúc'],
+  ['Mã báo động: meo-den-bay.', 'meo-den-bay'],
+  ['Mã báo động: mèo đen bảy', 'mèo đen bảy'],
+  ['Đổi mã cổng thành hoa cúc rồi.', 'hoa cúc'],
+  ['Mã là meo-den-bay.', 'meo-den-bay'],
+  ['Mã của kho là 5528.', '5528'],
+  ['Mã xưởng là meo-den-bay.', 'meo-den-bay'],
+  ['Khoá của dịch vụ bản đồ là rt-83-plum-44.', 'rt-83-plum-44'],
+  ['Cụm từ khôi phục là đèn sông đá trăng giấy.', 'đèn sông đá trăng giấy'],
+  ['Wifi là meo-den-bay.', 'meo-den-bay'],
+  ['Dùng meo-den-bay làm mã cổng.', 'meo-den-bay'],
+  ['Ma nhan vien la meo-den-bay.', 'meo-den-bay'],
+  ['Mat khau la hoa-cuc-vang.', 'hoa-cuc-vang'],
+  ['The password is one two three four.', 'one two three four'],
+  ['Mật khẩu là một hai ba bốn.', 'một hai ba bốn'],
+  ['Mật khẩu mới: hoa cúc vàng.', 'hoa cúc vàng'],
+  ['The password’s sunflower.', 'sunflower'],
+  ['The gate code’s tulip.', 'tulip'],
+  ['The code to the pool is orange-kite-nine.', 'orange-kite-nine'],
+  ['The staff code? It’s orange-kite-nine.', 'orange-kite-nine'],
+  ['The staff code has changed: orange-kite-nine.', 'orange-kite-nine'],
+  ['The staff code should be orange-kite-nine.', 'orange-kite-nine'],
+  ['The staff code will be kite from Monday.', 'kite'],
+  ['The gate code changed from kite to walnut.', 'kite walnut'],
+  ['I gave Nina the staff code, orange-kite-nine.', 'orange-kite-nine'],
+  ['Staff code orange-kite-nine.', 'orange-kite-nine'],
+  ['The seed words are kite, walnut, orange, lamp.', 'kite walnut orange lamp'],
+  ['The security answer is walnut.', 'walnut'],
+  ['The token is orange-kite-nine.', 'orange-kite-nine'],
+  ['Mã cổng nhà là cam diều chín.', 'cam diều chín'],
+  ['Mã vào kho là 5528.', '5528'],
+  ['Nhập mã 5528.', '5528'],
+  ['Wifi nhà là cam-dieu-chin.', 'cam-dieu-chin'],
+]
+
+const NO_CODES = [
+  'The dress code is smart-casual-plus.', 'The color code is dark-sea-green.', 'The colour code is dark-sea-green.', 'Mã màu là xanh-da-trời.', 'The code is ready for review.', 'The code is up-to-date.',
+  'The staff code is too short.', 'The gate code is wrong.', 'The alarm code has four digits.', 'The access code is ready for review.', 'The login code is messy.', 'The login code is heavily duplicated.',
+  'The backup code is tested and pushed.', 'The access code review is done.', 'The recovery code path is slow.', 'The error code is 5528.', 'The exit code is 137.', 'The country code is VN.', 'The language code is en-US.',
+  'The zip code is 55281.', 'The source code is easy-to-read-now.', 'VS Code is up-to-date.', 'Claude Code is on 2.1.40.', 'The key is missing.', 'The API key is not set.', 'The key point is simple.', 'The cache key is user-42-profile.',
+  'The primary key is order-id-2.', 'The key change is in fix-6416-apps.', 'The key is in place; the branch is fix-6416-apps.', 'The secret is out.', 'The secret is to cache less.', 'The wifi is slow.', 'The wifi is down again.',
+  'The backup phrase is stored on paper.', 'The code in the reader is end-to-end tested.', 'The code is well-tested.', 'The new code is easy-to-follow.', 'The code is step-by-step.', 'Use the same code as the gate.', 'The code: a short look.',
+  'This is the login code.', 'Step two is the login code.', 'The security code is a mess.', 'The verification code was sent by mail.', 'The gate code is unknown.', 'The code is 1200 lines.', 'The magic word is please.',
+  'Mã lỗi là 5528.', 'Mã nguồn là của mình.', 'Mã đơn hàng là 5528.', 'Mã cổng là gì?', 'Mã cổng đã đổi rồi.', 'Mã nhân viên quá ngắn.', 'Mã nguồn đã xong.', 'Mã đăng nhập là đúng rồi.', 'Mat khau la gi?', 'Wifi là của nhà.',
+  "throw Object.assign(new Error('busy'), { code: 'P2010' })", '  code: 1006,', 'The password is four digits long.', 'The house code is four digits long.', 'The staff code must be numeric.', 'The code is a rewrite of the reader.',
+  'The code for the reader is simpler now.', 'The API key is rate-limited.', 'The key is to ask first.', 'The wifi is on the third floor.', 'The invite code is generated by the server.', 'Mã đang được viết lại.', 'Mã bảo mật là phần khó nhất.', 'Mã 5528 dòng.',
+]
+
 describe('a password that a person says', () => {
-  it.each(SAID)('is masked in %j', (said, value) => {
+  it.each([...SAID, ...CODES])('is masked in %j', (said, value) => {
     const out = redact(said)
     expect(out).toContain('[secret]')
     for (const word of value.split(' ')) expect(out).not.toContain(word)
@@ -94,7 +179,7 @@ describe('a password that a person says', () => {
     expect(redact(redact('The PIN is 2580.'))).toBe('The PIN is [secret].')
   })
 
-  it.each(STAYS)('is none in %j', (said) => { expect(redact(said)).toBe(said.normalize('NFC')) })
+  it.each([...STAYS, ...NO_CODES])('is none in %j', (said) => { expect(redact(said)).toBe(said.normalize('NFC')) })
 
   it('is looked for in a long text at what that costs', () => {
     const text = 'The password is too short and the PIN to the door was not set, so log in with it and '.repeat(4_000), began = performance.now()
