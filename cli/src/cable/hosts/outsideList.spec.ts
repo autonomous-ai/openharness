@@ -26,6 +26,8 @@ const world = vi.hoisted(() => ({
   before: new Map<number, Before | null | undefined>(),
   /** What made a terminal there and isn't known. */
   unknown: [] as number[],
+  /** What a row's own id says of its conversation, where that has another id. */
+  joined: new Map<string, { path: string; nth: number }>(),
   asked: [] as number[],
   told: [] as OutsideRow[][],
 }))
@@ -86,7 +88,11 @@ const later = async (one: OutsideAgent): Promise<Verdict> => ({ told: { folder: 
 function open(): OutsideList {
   const registry = new HostRegistry([source('harness', () => harness), observed, source('herdr', () => listed)])
   const list = openOutsideList({
-    folder, log: (line) => { logged.push(line) }, entries: () => registry.entries(), own: () => own, observed, 
+    folder, log: (line) => { logged.push(line) }, entries: () => registry.entries(), own: () => own,
+    observed: {
+      transcriptOf: (id) => world.joined.get(id)?.path ?? observed.transcriptOf(id),
+      waitsFor: (id) => { const one = world.joined.get(id); return one ? { kind: 'leave', nth: one.nth } : observed.waitsFor(id) },
+    },
     processes: async () => { if (!processes) throw new RangeError('talk-1'); return processes },
     readProcesses: async () => { reads++; const now = running ?? processes; if (!now) throw new RangeError('talk-1'); return now },
     tmux: async () => ({ state: 'absent', reason: 'made up' }),
@@ -113,7 +119,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'Date'] })
   folder = mkdtempSync(join(tmpdir(), 'outside-list-'))
   logged = []; lists = []; asked = []; listed = []; harness = []; own = []; homes = ['/homes']; processes = []; running = null; reads = 0
-  world.ttys.clear(); world.isPsDown = false; world.gone.clear(); world.screens.clear(); world.before.clear(); world.unknown.length = 0; world.told.length = 0; world.looked.length = 0; world.asked.length = 0
+  world.ttys.clear(); world.isPsDown = false; world.gone.clear(); world.screens.clear(); world.before.clear(); world.unknown.length = 0; world.joined.clear(); world.told.length = 0; world.looked.length = 0; world.asked.length = 0
   world.ask = async (one) => { asked.push(one); return words(one) }
   observed = new ObservedSource({
     now: () => Date.now(), platform: 'darwin', processes: async () => [], alive: (pid: number) => !world.gone.has(pid),
@@ -763,6 +769,19 @@ describe('whether a person is at it, where only its process tells', () => {
 })
 
 describe('who is on it', () => {
+  it('a Muse Code nobody has prompted is not told of, and one row under its conversation once somebody has', async () => {
+    const muse = (over: Partial<HostAgent>): HostAgent => agent(1, { engine: 'muse', ...over })
+    listed = [muse({ sessionId: 'process:1:1767081600000' })]
+    const list = await begun()
+    expect(rows()).toEqual([])
+    world.joined.set('listed-1', { path: '/homes/session.jsonl', nth: 1 })
+    listed = [muse({ sessionId: 'talk-1', state: 'needs-you' })]
+    list.changed()
+    await soon()
+    expect(rows()).toMatchObject([{ id: observedAgentId('muse', 'talk-1'), conversation: 'talk-1', state: 'asking', question: { kind: 'leave' } }])
+    expect(asked.at(-1)!.path).toBe('/homes/session.jsonl')
+  })
+
   it('one that herdr lists and a hook told of is one row; one that only herdr lists is one too', async () => {
     await begun()
     listed = [agent(1), agent(2, { state: 'working' }), agent(3, { app: 'terminal' })]
