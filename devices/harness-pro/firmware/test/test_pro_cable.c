@@ -3459,9 +3459,31 @@ static void a_new_session_forgets_chief(void)
     CHECK(chief_drops == 2 && chief_restarts == restarts);
 }
 
+#ifdef PRO_CABLE_ROOM
+// The next room is a start: the session of the one before is over, and so is all it held.
+static void a_room_again_is_a_start(void *was)
+{
+    feed("{\"t\":\"welcome\",\"machine\":{\"id\":\"m1\",\"name\":\"Mac\"}}");
+    assert(pro_cable_connected());
+    void *next = calloc(1, pro_cable_room_size());
+    assert(next);
+    pro_cable_begin(next);
+    assert(!pro_cable_connected() && !pro_cable_library_supported());
+    free(was);
+    feed("{\"t\":\"welcome\",\"machine\":{\"id\":\"m1\",\"name\":\"Mac\"}}");
+    assert(pro_cable_connected());
+    pro_cable_begin(next);
+}
+#endif
+
 int main(void)
 {
-    pro_cable_start();   // the lock and the machine table; no tasks run on the host
+#ifdef PRO_CABLE_ROOM
+    void *room = calloc(1, pro_cable_room_size());
+    pro_cable_begin(room);
+    a_room_again_is_a_start(room);
+#endif
+    pro_cable_start();   // the lock and the machine table; no tasks run on the host. The round dial never calls it: here, for the hello's tests
     pro_cable_test_no_session();
     pro_cable_test_turn_activity();
     pro_cable_test_old_daemon();
