@@ -51,29 +51,33 @@ export function asTold(question: string, tongue: Tongue): string | undefined {
   return HAS_TO_TURN.test(plain(its)) || plain(its).split(' ').length < 2 ? undefined : `${its.charAt(0).toUpperCase()}${its.slice(1)}`
 }
 /** "Did you mean …?", also behind something else in the same sentence. */
-const MEANS: Record<Tongue, RegExp> = { en: /^.*?\b(?:(?:do|did) you (?:mean|want)|you mean)\b[,: ]*(?:that )?/iu, vi: /^.*?(?<!\p{L})ý (?:(?:bạn|anh|chị|em|mình) )?là[,: ]*(?:muốn )?/iu }
+const MEANS: Record<Tongue, RegExp> = { en: /^.*?\b(?:(?:do|did) you (?:mean|want)|you (?:mean|want))\b[,: ]*(?:that )?/iu, vi: /^.*?(?<!\p{L})ý (?:(?:bạn|anh|chị|em|mình) )?là[,: ]*(?:muốn )?/iu }
 /** Such a beginning says how something is, and asks for nothing. */
 const REMARKS = /^(?:that|this|it|there|these|those|they|he|she|i|we)(?: s| is| are| was| has| m| ve)(?= )|^(?:(?:cái|câu|chuyện|việc|phần) )?(?:đó|này|đấy|đây) /u
 const DOES: Record<Tongue, string> = { en: '(?:should|shall|must|can|could|to|has to)', vi: '(?:nên|sẽ|cần|phải|cứ|được)' }
 /** What is no question by itself, but the rest of what stands before it: "every five minutes, not every one?" */
 const GOES_ON = /^(?:not|and|but|or|instead|rather|không|chứ|mà|nhưng|và|hay|thay)(?= |$)/u
+const either = (names: readonly string[]): string => names.map((name) => name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')).join('|') || '(?!)'
 /** What a question of Chief's own asks for, without what it says beside that: "pay them", of "Harbor builds and tests, not the bills — did you mean Walnut should pay them?".
- *  [who]: the names, that of the agent that waits first. [acts]: how the options begin. [to]: who is to do it. An empty act: it says something beside it, and what it asks for is
- *  not clear. Undefined: it only asks. */
+ *  [who]: the names, that of the agent that waits first. [acts]: how the options begin. [to]: who is to do it. Undefined: it only asks. */
 export function askedIn(question: string, who: readonly string[], acts: readonly string[], tongue: Tongue): { act: string; to?: string } | undefined {
-  const bare = question.replace(/[\s?]+$/u, '').replace(TAGS[tongue], '').trim(), names = who.map((name) => name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')).join('|')
+  const names = either(who), bare = question.replace(/[\s?]+$/u, '').replace(TAGS[tongue], '').replace(new RegExp(`,? (?:and not|not|instead of|chứ không phải|không phải) (?:${names})$`, 'iu'), '').trim()
   // "Docs should pay them", "should it delete them", "Docs xoá chúng": who is to do it is no part of what is done.
   const subject = new RegExp(`^(?:so )?(?:${DOES[tongue]} )?(?:(${names})|it|they|nó)(?: ${DOES[tongue]})? (?=\\S)`, 'iu')
-  const actOf = (words: string): { act: string; to?: string } => { const its = subject.exec(words), act = words.slice(its?.[0].length ?? 0), to = who.find((name) => name.toLowerCase() === its?.[1]?.toLowerCase()); return { act: `${act.charAt(0).toUpperCase()}${act.slice(1)}`, ...(to !== undefined && { to }) } }
+  const known = (name: string | undefined): string | undefined => who.find((one) => one.toLowerCase() === name?.toLowerCase())
+  const actOf = (words: string, by?: string): { act: string; to?: string } => { const its = subject.exec(words), act = words.slice(its?.[0].length ?? 0), to = known(its?.[1]) ?? by; return { act: `${act.charAt(0).toUpperCase()}${act.slice(1)}`, ...(to !== undefined && { to }) } }
+  // "That was Magnet's question, should I tell Magnet to delete them?"
+  const tells = new RegExp(tongue === 'vi' ? `^.*(?<!\\p{L})(?:bảo|nhắn|nhờ|nói) (${names}) (?=\\S)` : `^.*\\bI (?:tell|ask|have|get|let) (?:(${names})|it|them) (?:to )?(?=\\S)`, 'iu').exec(bare)
+  if (tells) return actOf(bare.slice(tells[0].length), known(tells[1]))
   const meant = bare.replace(MEANS[tongue], '')
   if (meant !== bare) return actOf(meant)
-  const begins = (words: string): boolean => acts.includes(plain(words).split(' ')[0]!) || isOrder(words), named = (some: readonly string[], text: string): boolean => some.some((name) => ` ${plain(text)} `.includes(` ${plain(name)} `))
-  const isBeside = (says: string): boolean => !begins(says) && (REMARKS.test(plain(says)) || named(who.slice(1), says))
-  const parts = [...bare.matchAll(/\s[—–-]\s|[,;:]\s/gu)].map(({ index, 0: at }) => ({ says: bare.slice(0, index), asks: bare.slice(index + at.length), isBreak: !at.startsWith(',') })).filter(({ says }) => isBeside(says))
-  if (!parts.length) return undefined
+  const begins = (words: string): boolean => acts.includes(plain(words).split(' ')[0]!) || isOrder(words)
+  const parts = [...bare.matchAll(/\s[—–-]\s|[,;:]\s/gu)].map(({ index, 0: at }) => ({ says: bare.slice(0, index), asks: bare.slice(index + at.length), isBreak: !at.startsWith(',') })).filter(({ says }) => !begins(says) && isRemark(says, who))
   const its = parts.find(({ asks }) => begins(asks) || begins(actOf(asks).act)) ?? parts.find(({ asks, isBreak }) => isBreak && !GOES_ON.test(plain(asks)))
-  return its ? actOf(its.asks) : { act: '' }
+  return its && actOf(its.asks)
 }
+/** [words] of Chief's own speak of who does what, or of itself: no agent is told that. */
+export const isRemark = (words: string, who: readonly string[]): boolean => REMARKS.test(plain(words)) || /(?:^| )(?:i|me|my|you mean)(?= |$)/u.test(plain(words)) || new RegExp(`(?<!\\p{L})(?:${either(who)})(?!\\p{L})`, 'iu').test(words)
 /** The answer as it goes to that agent, and how it is read back before that: with its question whole where that asks for nothing to be done. */
 export const yesWords = (words: string, tongue: Tongue): string => {
   const isVi = tongue === 'vi'

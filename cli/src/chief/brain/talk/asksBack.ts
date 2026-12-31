@@ -19,7 +19,7 @@ import { limitOf } from '../second.js'
 import { saysWhen } from '../heard.js'
 import { asksElsewhere } from '../heard.js'
 import { askWhatSaid } from '../speech.js'
-import { askedIn, asksNow, asTold, yesSaid, yesTo, yesWords } from '../ownOffer.js'
+import { askedIn, asksNow, asTold, isRemark, yesSaid, yesTo, yesWords } from '../ownOffer.js'
 import { lastingOf } from '../lasting.js'
 import { isUnnamed, whichThingSaid } from '../thatOne.js'
 import { behindAnswer, blindSaid, goesOf, goesSaid, hasAll, isHeardWhole, isMore as saysMore, keyOf, limitsIt, limitToIdea, namesSaid, sureSaid, wholeSaid, yesInItsWords, type Second } from '../second.js'
@@ -260,19 +260,16 @@ export function openAsksBack(talk: Talking): AsksBack {
     const question = questionsIn(text), isLimited = turn.unclear !== undefined && limitsIt(turn.heard)
     const isOwn = sentences(question).length === 1 && !hasAll(turn.before, question) && !hasAll(d.spoken, question) && !isItsQuestion(d, question) && !putIn(d, question) && !offersToAsk(question) && takesYes(question) && shares(question, `${turn.heard} ${wordsOf(d)}`)
     // What Chief says beside it is no message, and "did you mean Walnut should pay them?" is the question that waits: Walnut had got that whole sentence (2027-01-01).
-    const its = !isLimited && sentences(question).length === 1 ? askedIn(question, [d.agent, ...talk.reader.agents().map(({ id }) => id).filter((id) => id !== d.agent)].map(talk.nameOf), d.options.map(beginsWith), talk.tongue) : undefined, option = its && meantOf(d, its.act)
-    if (its?.act === '' || (its?.to !== undefined && its.to !== talk.nameOf(d.agent))) {
-      turn.code.push('it asks whether another one is to do it, or something that is not clear: no yes to that is an answer to this one, and the question is put again')
-      return askWhether(turn, d, true)
-    }
+    const names = [d.agent, ...talk.reader.agents().map(({ id }) => id).filter((id) => id !== d.agent)].map(talk.nameOf), its = sentences(question).length === 1 && !asksEither(question) ? askedIn(question, names, d.options.map(beginsWith), talk.tongue) : undefined
+    const isToOther = its?.to !== undefined && its.to !== names[0], option = isLimited || !its || isToOther ? undefined : meantOf(d, its.act)
     if (option !== undefined) {
       turn.code.push(`it asks in its own words whether they mean "${d.options[option]}": that is said back by its name`)
       return sayBack(turn, d, { option, sure: false }, true)
     }
     if (!isOwn && !isLimited) return undefined
-    const words = isOwn ? asTold(its ? `${its.act}?` : question, talk.tongue) : undefined
-    if (its && words === undefined) {
-      turn.code.push('what it asks beside a remark cannot be told to anybody: the question is put again')
+    const own = isOwn && !isToOther ? asTold(its ? `${its.act}?` : question, talk.tongue) : undefined, words = own !== undefined && isRemark(own, names) ? undefined : own
+    if (words === undefined && !isLimited && (isToOther || isRemark(question, names))) {
+      turn.code.push('it asks about another one, or beside a remark, and no agent is told that: the question is put again')
       return askWhether(turn, d, true)
     }
     turn.code.push(words === undefined ? 'what they said is said back in their own words: a yes sends that' : 'it asks them back in its own words: a yes sends just that')

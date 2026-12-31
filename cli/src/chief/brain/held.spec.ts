@@ -5,7 +5,7 @@ import type { ChiefAgent, Decision } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes } from './notes.js'
-import { askedIn, asTold } from './ownOffer.js'
+import { askedIn, asTold, isRemark } from './ownOffer.js'
 import { limitsIt } from './second.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
@@ -213,6 +213,11 @@ describe('what Chief asks back is what their yes is to', () => {
     [DOUBLES, 'Yes, tell Shop.', "That's Docs's question, not Shop's — delete the forty doubles?", 'Delete the forty doubles.'],
     [DOUBLES, 'Yes, tell Shop.', "That's Docs's question, not Shop's, delete the forty doubles?", 'Delete the forty doubles.'],
     [DOUBLES, 'Yes, tell Shop.', 'It is Docs that asks: should it delete them?', 'Delete the forty doubles.'],
+    [DOUBLES, 'Yes, tell Shop.', "That question was Docs's, about the forty doubles — should I tell Docs to delete them?", 'Delete the forty doubles.'],
+    [DOUBLES, 'Yes, tell Shop.', "The doubles are Docs's to delete — shall I tell Docs to delete them?", 'Delete the forty doubles.'],
+    [DOUBLES, 'Yes, tell Shop.', 'Just to be sure, you mean Docs should delete the doubles, not Shop?', 'Delete the forty doubles.'],
+    [DOUBLES, 'Yes, tell Shop.', 'Docs has the doubles, not Shop. You want Docs to delete them, yes?', 'Delete the forty doubles.'],
+    [ANH, 'Ừ, bảo Shop đi.', 'Ảnh là việc của Docs — bảo Docs xoá chúng nhé?', 'Xoá bốn mươi ảnh trùng.'],
     [FONT, 'Yes, tell Shop.', "That's Docs's question, not Shop's — use the lighter font?", 'Use a lighter font for the menu.'],
     [FONT, 'Yes, ask Shop.', 'Shop builds and tests, not the menu — did you mean Docs should use it?', 'Use a lighter font for the menu.'],
     [ANH, 'Ừ, bảo Shop đi.', 'Đó là câu của Docs, không phải của Shop — xoá bốn mươi ảnh trùng nhé?', 'Xoá bốn mươi ảnh trùng.'],
@@ -254,12 +259,13 @@ describe('what Chief asks back is what their yes is to', () => {
     await say('Yes.'); await say('Yes.')
     expect(sent().filter((one) => /did you mean|builds and tests|question/i.test(one))).toEqual([])
   })
+  it.each([['Harbor builds and tests', true], ['Walnut pays only the small one', true], ["That's the other one", true], ['The one I told you of', true], ['Every five minutes, not every one', false], ['Only the big ones', false], ['Pay them on Friday', false]])('"%s" is a remark: %s', (words, is) => { expect(isRemark(words, ['Walnut', 'Harbor'])).toBe(is) })
   it.each([
     ['Harbor builds and tests, not the bills — did you mean Walnut should pay them?', { act: 'Pay them', to: 'Walnut' }],
     ["That's Walnut's question, not Harbor's, pay the two bills?", { act: 'Pay the two bills' }],
     ['Did you mean Harbor should pay them?', { act: 'Pay them', to: 'Harbor' }],
     ['Harbor builds and tests — the two open ones?', { act: 'The two open ones' }],
-    ['Harbor builds and tests, not the bills?', { act: '' }],
+    ['Harbor builds and tests, not the bills?', undefined], ['Shall I tell Walnut to pay them?', { act: 'Pay them', to: 'Walnut' }], ['You mean Walnut should pay both, not Harbor?', { act: 'Pay both', to: 'Walnut' }],
     ['Pay them on Friday, not today?', undefined], ['Every five minutes, not every one?', undefined], ['Walnut pays only the small one, not both?', undefined], ['Pay both bills — the small one first?', undefined],
   ])('what "%s" asks for is %j', (question, asks) => { expect(askedIn(question, ['Walnut', 'Harbor', 'Magnet'], ['pay', 'leave'], 'en')).toEqual(asks) })
   it.each(['No.', 'No, every ten.', 'Wait.'])('"%s" to it sends no yes to it', async (words) => {
