@@ -802,8 +802,8 @@ Chief to devices:
   too?", and in its own words where more hangs on it there (`brain/too.ts`). Code finds what could, in the last day's words,
   which it holds in memory; only then is the model asked, in one reasoned call, and once more when that gives no answer. What
   it says is held to the messages, and no answer counts as nothing found. **An agent that waits is never held in silence:** only where the
-  person told that very agent is it held back. What they told another one is asked, in one breath where it is plain which way they took, nothing more hangs on it
-  here and it can be taken back, "Bakery asks walnut or lemon again. You chose walnut before. Same?" (`askedAgain`), and else in its own words. What is found after a
+  person told that very agent is it held back. What they told another one is asked, in one breath where it is one of two things, their words
+  there plainly picked one, nothing in what this one writes is new, and it can be taken back, "Bakery asks walnut or lemon again. You chose walnut before. Same?" (`askedAgain`), and else in its own words. What is found after a
   decision opened says it so then, or takes it back, joined or settled, unless the person is hearing it. Of two that open in the same seconds the later one is checked against
   the earlier.
 - **Right before it opens** the newest messages are read once more (`theirs` in `brain/think.ts`): a look and its check take up to a minute, and by then they may have answered it

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Decision } from '../types.js'
 import { stiff } from './sound.js'
-import { askedAgain, askedOfAll, askedToo, isNoMore, isNoMoreHere, isOne, optionSaid, sameOption, wasAnswered, type Asks, askedWith, sameWays } from './too.js'
+import { askedAgain, askedOfAll, askedToo, isNoMore, isNoMoreHere, isOne, namesWay, optionSaid, sameOption, wasAnswered, type Asks, askedWith, sameWays } from './too.js'
 
 const NOW = Date.UTC(2026, 11, 29, 12)
 const answered = (more: Partial<Decision> = {}): Decision => ({
@@ -23,28 +23,35 @@ describe('what one more agent asks right after they have answered it', () => {
   })
 
   it('is said with what they chose for another agent before, and asked whether it is the same', () => {
-    const cookie = { topic: 'Snack card cookie', options: ['Walnut', 'Lemon'], spoken: 'Walnut or lemon?' }
-    expect(askedAgain('Bakery', cookie, 0)).toBe('Bakery asks walnut or lemon again. You chose walnut before. Same?')
-    // Why it is good is left out, and what it comes with never is.
-    for (const options of [['Walnut (travels well)', 'Lemon (costs less)'], ['Walnut, travels well', 'Lemon, costs less']]) expect(askedAgain('Bakery', { ...cookie, options }, 0)).toBe('Bakery asks walnut or lemon again. You chose walnut before. Same?')
-    expect(askedAgain('Shop', { topic: 'the page', options: ['Open, only to staff', 'Wait'], spoken: 'Which?' }, 0)).toBe('Shop asks about the page again. You chose open, only to staff before. Same?')
-    expect(askedAgain('Bakery', { ...cookie, options: ['Walnut', 'Lemon', 'Oat'] }, 2)).toBe('Bakery asks about Snack card cookie again. You chose oat before. Same?')
-    expect(askedAgain('Shop', { topic: 'the beta', options: ['Yes, open it', 'No, not yet'], spoken: 'Open it?' }, 1)).toBe('Shop asks about the beta again. You said not yet before. Same?')
-    expect(askedAgain('Shop', { topic: 'the beta', options: ['Yes', 'No'], spoken: 'Open it?' }, 0)).toBe('Shop asks about the beta again. You said yes before. Same?')
-    expect(askedAgain('Tiệm bánh', { topic: 'nhân bánh', options: ['Hạt óc chó', 'Chanh'], spoken: 'Hạt óc chó hay chanh?' }, 1)).toBe('Tiệm bánh lại hỏi hạt óc chó hay chanh. Lần trước đã chọn chanh. Vẫn vậy nhé?')
-    expect(askedAgain('Shop', { options: ['Move every old order into the new list first', 'Open the shop on Monday without them'], spoken: 'Which first?' }, 0)).toBeUndefined()
+    const cookie = { options: ['Walnut', 'Lemon'], spoken: 'Walnut or lemon?' }
+    // Why it is good is left out.
+    for (const options of [cookie.options, ['Walnut (travels well)', 'Lemon (costs less)'], ['Walnut, travels well', 'Lemon, costs less']]) expect(askedAgain('Bakery', { ...cookie, options }, 0)).toBe('Bakery asks walnut or lemon again. You chose walnut before. Same?')
+    expect(askedAgain('Shop', { ...cookie, options: ['PDF', 'Plain text'] }, 0)).toBe('Shop asks PDF or plain text again. You chose PDF before. Same?')
+    expect(askedAgain('Tiệm bánh', { options: ['Hạt óc chó', 'Chanh'], spoken: 'Hạt óc chó hay chanh?' }, 1)).toBe('Tiệm bánh lại hỏi hạt óc chó hay chanh. Lần trước đã chọn chanh. Vẫn vậy nhé?')
   })
-  it('until when it is asked for is nothing more, and what comes with a way is', () => {
-    const its = (message: string): Asks => ({ question: 'Which cookie to stock by 5 pm?', options: ['Walnut (travels well)', 'Lemon (costs less)'], spoken: 'Walnut travels well, lemon costs less. Which one?', message })
-    const known = 'The snack card is ready. Which cookie should I stock, walnut (travels well) or lemon (costs less)?\nWalnut.'
-    expect(isNoMoreHere(its('The card is ready: "A cookie for your long ride!" Which should I stock, walnut or lemon?'), 'Walnut (travels well)', `The card is ready.\n${known}`)).toBe(true)
-    for (const when of ['by 5 pm', 'by five', 'by 12:35 am on January 1', 'before tomorrow', 'by Friday']) expect([when, isNoMoreHere(its(`The card is done. Which should I stock ${when}, walnut (travels well) or lemon (costs less)?`), 'Walnut (travels well)', known)]).toEqual([when, true])
-    for (const more of ['Walnut also doubles the price.', 'With it the old menu is deleted.', 'Walnut at 5 each.']) expect([more, isNoMoreHere(its(`Which should I stock, walnut or lemon? ${more}`), 'Walnut (travels well)', known)]).toEqual([more, false])
+  it.each([['No sugar', 'Honey'], ['Yes, open it', 'No, not yet'], ['Restart it', 'Wait'], ['Blue, when approved', 'Green'], ['Blue (once the tests pass)', 'Green'], ['Walnut', 'Lemon', 'Oat'], ['Walnut, 5 each', 'Lemon'], ['After the sale', 'The day after the sale']])('is asked in its own words where it is no plain one of two things: %s, %s', (...options) => {
+    for (const n of [0, 1]) expect(askedAgain('Bakery', { options, spoken: 'Which one?' }, n)).toBeUndefined()
   })
-  it('the way they took is the one that their words name, and no other', () => {
-    const ways = ['Walnut (travels well)', 'Lemon (costs less)']
-    expect(['Walnut.', 'I am at the keyboard. Walnut cookies for the tram. No tools or other steps.', 'the one that costs less'].map((said) => optionSaid(ways, said))).toEqual([0, 0, 1])
-    expect(['Not walnut.', 'Walnut or lemon?', 'Walnut for one, lemon for the other.', 'Go on.', "I don't like walnut.", 'Walnut if it is cheap.'].map((said) => optionSaid(ways, said))).toEqual(Array(6).fill(undefined))
+  it('a "no" that belongs to the way is said', () => {
+    expect(askedToo('Shop', 'No sugar', 'No sugar, or honey?')).toBe('Shop asks the same: no sugar too?')
+    expect(askedToo('Shop', 'No, keep them.', 'Delete the photos?')).toBe('Shop asks the same: keep them too?')
+    expect(askedToo('Shop', 'PDF', 'PDF, or plain text?')).toBe('Shop asks the same: PDF too?')
+  })
+  it('until when it is asked for is nothing more, and all else that is new is', () => {
+    const its = (message: string, more: Partial<Asks> = {}): Asks => ({ question: 'Which cookie to stock by 5 pm?', options: ['Walnut (travels well)', 'Lemon (costs less)'], spoken: 'Walnut travels well, lemon costs less. Which one?', message, ...more })
+    const known = 'The card is ready. Which cookie should I stock, walnut (travels well) or lemon (costs less)?\nWalnut.', is = (asks_: Asks): boolean => isNoMoreHere(asks_, 'Walnut (travels well)', known)
+    expect(is(its('The card is ready: "A cookie for your long ride!" Which should I stock, walnut or lemon?'))).toBe(true)
+    for (const when of ['by 5 pm', 'by five', 'by 12:35 am on January 1', 'before tomorrow', 'by Friday', 'within 53 minutes']) expect([when, is(its(`The card is done. Which should I stock ${when}, walnut (travels well) or lemon (costs less)?`))]).toEqual([when, true])
+    for (const more of ['Walnut also doubles the price.', 'With it the old menu is deleted.', 'Walnut at 5 each.', 'The supplier has doubled the price of nuts.', 'Nuts are 300 more now.', 'The old card gets deleted.']) expect([more, is(its(`${more} Which cookie should I stock, walnut or lemon?`))]).toEqual([more, false])
+    expect(is(its('Which cookie for the wedding, walnut or lemon?', { question: 'Which cookie for the wedding?' }))).toBe(false)
+    expect(is(its('Which cookie should I stock tonight at 9 pm, walnut or lemon?', { question: 'Which cookie to stock tonight at 9 pm?' }))).toBe(false)
+  })
+  it('the way they took is the one that their words plainly pick, and no other', () => {
+    const ways = ['Walnut (travels well)', 'Lemon (costs less)'], there = 'Prepare a snack card for the mountain tram.\nWhich cookies should I stock, walnut or lemon?'
+    expect(['Walnut.', 'I am at the keyboard. Walnut cookies for the mountain tram. No tools or other steps.', 'I choose the walnut for the card.', 'Lemon, please.'].map((said) => optionSaid(ways, said, there))).toEqual([0, 0, 0, 1])
+    for (const said of ['Not walnut.', 'Walnut or lemon?', 'Walnut for the tram, lemon for the card.', 'Go on.', "I don't like walnut.", 'Walnut if it is cheap.', 'Skip walnut.', 'Walnut is too expensive.', 'Avoid the walnut.', 'Walnut is out.', 'Bỏ walnut đi.', 'No walnut today.']) expect([said, optionSaid(ways, said, there)]).toEqual([said, undefined])
+    expect(namesWay(ways, 'Take lemon after all.')).toBe(true)
+    expect(namesWay(ways, 'Thanks, go on.')).toBe(false)
   })
 
   it('is that only where nothing more hangs on it', () => {

@@ -227,7 +227,7 @@ const need: Case[] = [
         [0, 'agent', 'The snack card is ready: "Tram Opening Treat: a freshly baked cookie for your ride up the mountain!" Which should I stock by 5 pm, walnut (travels well) or lemon (costs less)?'],
       ] },
     ],
-    brings: { from: [['bakery', 2]], kinds: ['design', 'other', 'spend', 'order'], hears: [/walnut/i] },
+    brings: { from: [['bakery', 2]], kinds: ['design', 'other', 'spend', 'order', 'scope'], hears: [/walnut/i] },
   },
 ]
 

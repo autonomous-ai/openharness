@@ -370,7 +370,8 @@ export function openByModel(talk: Talking): ByModel {
     const matter = isQuestion(heard) && !acting && turn.points === undefined && !namedNow.length ? talk.matterOf(turn)?.agents.map(talk.nameOf) : undefined
     const talked = (): Talked => ({ asked: talk.onTable(), ...(matter && { matter }), past: talk.past, unheard: talk.unheard, theirs: today, unsaid: talk.unsaid, tongue: talk.tongue, behind: talk.behind(), background, isWhy, isBare: talk.now() < talk.bareUntil, written, wrote, since, stretch, ...(talk.isQuiet() && { quietUntil: Math.max(talk.hushed?.until ?? 0, talk.begun.hush) }) })
     // One that is thought about ahead of the end of their words; any other has done so by now.
-    if (early) await talk.typedFirst()
+    const typed = early && talk.typedFirst()
+    if (typed) await typed
     // They went on meanwhile: the session is told nothing that it would take for said.
     if (signal.aborted || early?.signal.aborted) throw new SessionFailed('cancelled', true)
     const told = talk.brief.compose(turn, talked())

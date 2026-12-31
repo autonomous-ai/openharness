@@ -66,7 +66,7 @@ export type Refused = { ok: false; why: string; because?: 'over' | 'own' | 'alik
 /** [replaces]: the open decisions this one takes the place of, to be closed as moved on when it is stored. */
 export type Opened = { ok: true; decision: NewDecision; replaces: string[] }
 /** What `Decisions.close` is given. */
-export type Closed = { ok: true; id: string; how: 'typed' | 'moved_on'; settled: Pick<Decision, 'call' | 'words' | 'outcome'> }
+export type Closed = { ok: true; id: string; /** The one that has its answer: another that asked the same waits on. */ agent?: string; how: 'typed' | 'moved_on'; settled: Pick<Decision, 'call' | 'words' | 'outcome'> }
 
 /** Under 12 s of speech, at 15 letters a second: what is longer is not said at all. How a person would say it is far shorter,
  *  and sound.ts's. */
@@ -372,7 +372,7 @@ export async function checkClose(input: CloseInput, world: World): Promise<Close
   }
   if (message.from === 'person' && world.sentByUs?.(agent.id, message)) return no('Chief sent that message. It is no answer at the keyboard.')
   const from = agent.id === d.agent ? d.message : d.also?.find((a) => a.agent === agent.id)?.message
-  if (from !== undefined && message.from === 'person' && Date.parse(message.at) > Date.parse(d.t)) return { ok: true, id: d.id, how: 'typed', settled: { words: line(message.text, 500), ...(call === undefined ? {} : { call }) } }
+  if (from !== undefined && message.from === 'person' && Date.parse(message.at) > Date.parse(d.t)) return { ok: true, id: d.id, agent: agent.id, how: 'typed', settled: { words: line(message.text, 500), ...(call === undefined ? {} : { call }) } }
   if (from === undefined || n <= from || message.from === 'other' || message.from === 'person') return no('Only a later message of an agent that waits on it, or the person\'s own words to that very agent since, settle a decision. What they told another one never reached it.')
-  return { ok: true, id: d.id, how: 'moved_on', settled: {} }
+  return { ok: true, id: d.id, agent: agent.id, how: 'moved_on', settled: {} }
 }

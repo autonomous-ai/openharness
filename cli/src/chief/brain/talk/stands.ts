@@ -31,7 +31,7 @@ export interface StandsOn {
   whichFor: Talking['whichFor']
   askWhichOpen: Talking['askWhichOpen']
   /** What they have just typed to an agent is read before Chief speaks of what that waits for. */
-  typedFirst(): Promise<void>
+  typedFirst(): Promise<unknown> | undefined
   /** The next of what they picked, while it still waits. */
   nextUp(): Promise<Decision | undefined>
   /** They have heard this one: a "yes" is about it. */
@@ -195,12 +195,13 @@ export function openStandsOn(talk: Talking): StandsOn {
 
   /** They have just written to an agent whose question waits, at its own keyboard. Whether that was the answer is known a moment later: "Read me Bakery's question." read out the one that they
    *  had settled there, and the next one was not told (2026-12-31). What Chief sent itself costs no moment. */
-  const typedFirst = async (): Promise<void> => {
+  const typedFirst = (): Promise<unknown> | undefined => {
     const wroteTo = (d: Decision, { agent, message }: { agent: string; message: number }): boolean => {
       const it = talk.reader.agent(agent)
       return it !== undefined && it.person > message && talk.now() - Date.parse(it.personAt) < TYPED_MS && (!d.still || it.personAt > d.still)
     }
-    await Promise.all(talk.decisions.open().filter((d) => !isIdea(d) && [d, ...(d.also ?? [])].some((side) => wroteTo(d, side))).map((d) => talk.still(d.id, TYPED_WAIT_MS)))
+    const just = talk.decisions.open().filter((d) => !isIdea(d) && [d, ...(d.also ?? [])].some((side) => wroteTo(d, side)))
+    return just.length ? Promise.all(just.map((d) => talk.still(d.id, TYPED_WAIT_MS))) : undefined
   }
   /** The next of what they picked, while it still waits. */
   const nextUp = async (): Promise<Decision | undefined> => {
