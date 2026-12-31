@@ -18,7 +18,7 @@ const QUESTION = new RegExp(`${HEAD}(?:${[
 ].join('|')})${TAIL}`, 'u')
 /** Of what Chief has just said that it has, or asked: "read it to me", "OK, what is it?", "what does Shop want?". */
 const IT = new RegExp(`${HEAD}(?:${[
-  '(?:read|say|tell|give|hear|play)(?: (?:me|us|it|that|this|out|about it|more|all of it))*', 'what(?: (?:is|was|s))? (?:it|that|this|up)(?: about)?', 'what (?:does|did|do) (?:@|it|they|he|she|you) (?:want|need|say|have)(?: to (?:know|ask))?', 'ask away', '(?:read|give|tell|let)(?: me)?(?: hear)? the one (?:from|of) @', '(?:tell me )?what @ (?:wants|needs|says|has)', 'shoot|fire away|i m listening|i m all ears',
+  '(?:read|say|tell|give|hear|play)(?: (?:me|us|it|that|this|out|about it|more|all of it))*', 'what(?: (?:is|was|s))? (?:it|that|this|up)(?: about)?', 'what (?:does|did|do) (?:@|it|they|he|she|you) (?:want|need|say|have)(?: to (?:know|ask))?(?: (?:from|of) (?:me|us))?', 'ask away', '(?:read|give|tell|let)(?: me)?(?: hear)? the one (?:from|of) @', '(?:tell me )?what @ (?:wants|needs|says|has)', 'shoot|fire away|i m listening|i m all ears',
   '(?:đọc|nói|kể|nghe)(?: (?:cho|anh|chị|em|tôi|mình|tui|nghe|xem|đi|lên|thử))*', '(?:cái |chuyện |việc |có )?(?:gì|chuyện gì|việc gì)', '@ (?:đang )?(?:cần|muốn(?: hỏi)?|nói)(?: (?:cái )?gì)?', '(?:có )?hỏi gì(?: (?:thì )?hỏi)?',
 ].join('|')})${TAIL}`, 'u')
 

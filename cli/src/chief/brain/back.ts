@@ -10,7 +10,7 @@ import { content, isQuestion, plain, wantsAnswer, type Tongue } from './heard.js
 import { bare, sectionsOf, type Left } from './page.js'
 import { saysUnseen, sentences } from './speech.js'
 
-const DAY_MS = 86_400_000
+const DAY_MS = 86_400_000, HOUR_MS = 3_600_000
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 const MONTH = `(?:${MONTHS.map((name) => `${name.slice(0, 3)}(?:${name.slice(3)})?`).join('|')})`.toLowerCase().replace('(?:)?', '')
 const WEEKDAY = '(?:mon|tues|wednes|thurs|fri|satur|sun)day', MANY = '(?:\\d+|an?|one|two|three|four|five|six|seven|eight|nine|ten|few|couple(?: of)?|several|some|many)'
@@ -83,6 +83,8 @@ export async function lookBack(book: Book, { words: said = '', from = 0, to = In
       all.push({ at: line.at, project, text, has })
     }
     if (all.length > 2 * POOL) all = best(all, POOL)
+    // A line is written after what it tells of: before one that was written here by then, every line is older still. A clock may be a little off.
+    if (lines.some((line) => line.on === book.me && Date.parse(line.w) < from - HOUR_MS)) break
   }
   return best(all, most).sort(newest).map(({ at, project, text }) => ({ at, project, text }))
 }

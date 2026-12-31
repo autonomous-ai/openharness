@@ -18,8 +18,8 @@ import { isOpenWhich } from '../which.js'
 import { bears } from '../borne.js'
 import { beside } from '../beside.js'
 import { openBrief } from '../brief.js'
-import { ordinaryDesk } from './fakes.js'
 import { unclaimed } from '../claims.js'
+import { openDecisions } from '../decisions.js'
 import { openDelivery } from '../deliver.js'
 import { openTalkDoor } from '../door.js'
 import { asksPicture, asksStuck, isQuestion, plain, wrongTongue } from '../heard.js'
@@ -132,7 +132,7 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
   const nameOf = (id: string): string => reader.agent(id)?.name ?? id
   const idOf = (name: string): string => reader.agents().find((agent) => agent.name === name)!.id
   const book = new Book(folder)
-  const decisions = await ordinaryDesk({ book, reader, model: model.model, log })
+  const decisions = await openDecisions({ book, reader, model: model.model, log })
   const notes = await openNotes({ book, log })
   for (const [project, lines] of [...PAGE, ...one.page ?? []]) {
     const page = writeSection(notes.page(), project, lines.map(([text, ago]) => `${text} (${stamp(now - ago * MINUTE)})`).join('\n'), now)

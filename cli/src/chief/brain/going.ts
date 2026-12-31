@@ -98,7 +98,7 @@ const whyOf = ({ near, isBroken: broken, hasFailed: failed, waits, isUrgent: urg
 const count = (n: number, tongue: Tongue): string => COUNTS[tongue][n] ?? String(n)
 const upper = (text: string): string => text.replace(/^./u, (first) => first.toUpperCase())
 /** How many things wait for them. */
-function waitSaid(n: number, isLess: boolean, still: boolean, tongue: Tongue): string {
+export function waitSaid(n: number, isLess: boolean, still: boolean, tongue: Tongue): string {
   if (tongue === 'vi') return n === 0 ? `${isLess ? 'Chưa' : 'Không'} có gì cần quyết.` : `${isLess ? 'Mới' : still ? 'Vẫn' : ''} có ${count(n, 'vi')} việc cần quyết.`.trim().replace(/^có/, 'Có')
   if (n === 0) return isLess ? 'Nothing waits so far.' : 'Nothing waits for you.'
   return `${upper(count(n, 'en'))} thing${n === 1 ? '' : 's'}${still ? ' still' : ''} wait${n === 1 ? 's' : ''} ${isLess ? 'so far' : 'for you'}.`
@@ -151,7 +151,7 @@ function withSince(text: string, section: Section, now: number, tongue: Tongue):
 
 const NAMES = /^(?:I|(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day|January|February|March|April|May|June|July|August|September|October|November|December)$/
 /** What they hear of a project names it: a word of its name, or the name before it. */
-function named(line: string, { project, lines }: Pick<Section, 'project' | 'lines'>): string {
+export function named(line: string, { project, lines }: Pick<Section, 'project' | 'lines'>): string {
   const names = new Set(content(project))
   if (content(line).some((word) => names.has(word)) || plain(line).includes(plain(project))) return line
   const first = /^\p{Lu}\p{Ll}*(?=$|[\s,;'’])/u.exec(line)?.[0]

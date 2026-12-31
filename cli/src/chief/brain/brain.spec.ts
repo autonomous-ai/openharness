@@ -244,6 +244,21 @@ describe('how Chief goes about them, and what it would choose', () => {
     // Nothing is said to a tap: the Pro shows the word itself.
     expect(devices.clips).toEqual([])
   })
+  // Nine of the twenty that Chief brought showed "Private" on the Pro and nothing else, and each was plain work (2026-12-31).
+  it.each([
+    ['Refund for Mary', 'Pay Mary the 340 dollars back?', ['Yes, pay it', 'No, wait'], ['Pay it', 'Wait']],
+    ['Lương của Hà', 'Tăng lương cho Hà lên 45 triệu nhé?', ['Ừ, tăng', 'Giữ như cũ'], ['Tăng', 'Giữ như cũ']],
+    ['Password field', 'Show the password as dots, or as stars?', ['Dots', 'Stars'], ['Dots', 'Stars']],
+  ])('with others about, money, a person or a password: the row has its topic and what Chief would do, "%s"', async (topic, question, options, ways) => {
+    // Others were heard beside this computer's own Pro.
+    new Book(at).write('talk', { t: new Date(START).toISOString(), heard: '', said: '', over: true, many: true })
+    await there((book) => { book.write('decisions', { ...decision(), topic, question, spoken: question, options }) })
+    await pass(20_100)
+    for (const mode of ['auto', 'advice'] as const) {
+      brain.line({ mode })
+      expect(devices.rows.at(-1)).toEqual([{ id: 'd1-bbb', topic, agent: 'Site', icon: 'ship', since: START / 1_000, options: ways, pick: ways[0] }])
+    }
+  })
   it('its choice is on the row as soon as it is there, and gone with the question alone', async () => {
     const d = decision(), other = new Book(folder('bbbbbbbb'))
     await there((book) => { book.write('decisions', d) }, other)
@@ -274,13 +289,28 @@ describe('the small questions of a talk', () => {
     })
     brain = await openBrain({ book: new Book(at), reader, devices, model: { ...model, minds: { word: { baseUrl: 'http://127.0.0.1:2', model: 'words' } } }, log: () => {} })
     const message = reader.write(site, 'agent', 'Print the new menu tomorrow?')
-    await there((book) => { book.write('decisions', { id: 'd1-bbb', t: new Date(START).toISOString(), kind: 'design', agent: site.id, machine: 'm1', message: message.n, saw: sawOf(message), question: 'Print the new menu tomorrow?', options: ['Yes, print it', 'No, wait with it'], facts: [], spoken: 'The new menu is done. Print it tomorrow?', pick: 0, why: 'x', by: 'm', isPrivate: false }) })
+    await there((book) => { book.write('decisions', { id: 'd1-bbb', t: new Date(START).toISOString(), kind: 'design', agent: site.id, machine: 'm1', message: message.n, saw: sawOf(message), question: 'Print the new menu tomorrow?', options: ['Yes, print it', 'No, wait with it'], facts: [], spoken: 'The new menu is done. Print it tomorrow?', pick: 0, why: 'x', by: 'm' }) })
     brain.line({ pro: true, quiet: false })
     brain.line({ touch: 'next', decision: 'd1-bbb' })
     await pass(500)
     for (const [i, text] of ['the painters would want to see it first', 'that will be a cold one then', 'maybe it was the other door after all'].entries()) { brain.line({ heard: { id: `v${i}`, text } }); await pass(3_000) }
     expect(new Set(asked.map(({ what }) => what))).toEqual(new Set(['whom', 'reads']))
     expect(asked.filter(({ url, model: name }) => !url.startsWith('http://127.0.0.1:2/') || name !== 'words')).toEqual([])
+  })
+  // For a minute or two nobody answered them, and orders were not sent (2026-12-31).
+  it("where the talk's own model says nothing to them, Chief's is asked the same", async () => {
+    await brain.close()
+    const asked: Array<{ url: string; model: string }> = []
+    vi.stubGlobal('fetch', async (url: string, { body, signal }: { body: string; signal: AbortSignal }) => {
+      asked.push({ url: String(url), model: (JSON.parse(body) as { model: string }).model })
+      if (url.startsWith('http://127.0.0.1:2/')) return await new Promise((_, failed) => { signal.addEventListener('abort', () => failed(signal.reason)) })
+      return new Response(JSON.stringify({ choices: [{ logprobs: { content: [{ top_logprobs: [{ token: 'chief', logprob: -0.01 }] }] } }] }))
+    })
+    brain = await openBrain({ book: new Book(at), reader, devices, model: { ...model, minds: { word: { baseUrl: 'http://127.0.0.1:2', model: 'words' } } }, log: () => {} })
+    brain.line({ pro: true, quiet: false })
+    brain.line({ heard: { id: 'v1', text: 'the painters would want to see it first' } })
+    await pass(3_000)
+    expect(new Set(asked.map(({ url, model: name }) => `${url} ${name}`))).toEqual(new Set(['http://127.0.0.1:2/v1/chat/completions words', `${model.baseUrl}/v1/chat/completions ${model.model}`]))
   })
   // Whom words were for needs its odds, which a model of theirs has none of: that is asked of nobody.
   it('on a model of theirs for the talk they are asked of that one, and none of Chief\'s', async () => {
@@ -368,7 +398,7 @@ describe('though this Mac slept in between', () => {
   const waits = async (more: Record<string, unknown> = {}): Promise<void> => {
     brain.line({ pro: true, quiet: false }); brain.line({ locked: false }); brain.line({ screen: 'light' })
     await pass(5 * 60_000); over(); await pass(5 * 60_000); over()
-    await there((book) => { book.write('decisions', { id: 'd1-bbb', t, kind: 'design', agent: site.id, machine: 'm1', message: 7, saw: sawOf(reader.write(site, 'agent', 'Blue or red?')), question: 'Blue or red?', options: ['Blue', 'Red'], facts: [], isPrivate: false, spoken: 'Blue, or red?', pick: 0, why: 'x', by: 'm', ...more }) })
+    await there((book) => { book.write('decisions', { id: 'd1-bbb', t, kind: 'design', agent: site.id, machine: 'm1', message: 7, saw: sawOf(reader.write(site, 'agent', 'Blue or red?')), question: 'Blue or red?', options: ['Blue', 'Red'], facts: [], spoken: 'Blue, or red?', pick: 0, why: 'x', by: 'm', ...more }) })
   }
   it('what they put off comes in time', async () => {
     await waits({ how: 'later', called: t, until: new Date(START + 2 * 60 * 60_000).toISOString() })

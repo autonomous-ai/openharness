@@ -42,7 +42,7 @@ const people = async (): Promise<void> => {
 }
 const touches = (): void => { talk.line({ over: 'silence' }); clock += 10 * 60_000; judged = []; talk.line({ touch: 'talk' }) }
 const asks = async (): Promise<void> => {
-  const d = decisions.add({ kind: 'other', agent: site.id, message: reader.write(site, 'agent', 'Open it tonight?').n, question: 'Open it tonight?', options: ['Yes, open it', 'No, keep it closed'], facts: [], spoken: 'Open it tonight?', pick: 0, why: '', isPrivate: false, yes: 0, no: 1 })
+  const d = decisions.add({ kind: 'other', agent: site.id, message: reader.write(site, 'agent', 'Open it tonight?').n, question: 'Open it tonight?', options: ['Yes, open it', 'No, keep it closed'], facts: [], spoken: 'Open it tonight?', pick: 0, why: '', yes: 0, no: 1 })
   const from = devices.clips.length
   talk.line({ touch: 'next', decision: d.id })
   await devices.until(() => devices.clips.length > from)
@@ -82,13 +82,15 @@ describe('where others are about', () => {
   it('a doubtful request with an agent waiting does not change the mode or send anything', async () => {
     await asks()
     odds = undefined
-    expect([await say('Go to auto.'), modes.get(), devices.sends]).toEqual(['', 'advice', []])
+    await say('Go to auto.')
+    expect([modes.get(), devices.sends]).toEqual(['advice', []])
   })
   it('in the middle of a talk too', async () => {
     odds = 4
     await say('how is Site')
     odds = undefined
-    expect([await say('Go to auto.'), modes.get()]).toEqual(['', 'advice'])
+    await say('Go to auto.')
+    expect(modes.get()).toBe('advice')
   })
   it('which one it is, is told with no verdict', async () => {
     odds = undefined

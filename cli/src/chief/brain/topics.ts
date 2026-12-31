@@ -33,9 +33,11 @@ export function openTopics(ask: ((asked: OtherTopic, signal: AbortSignal) => Pro
   return {
     /** What is there now. Where there is none it is asked for from here on. */
     of({ id, topic, question }, tongue) {
+      const key = `${id} ${tongue} ${topic}`, was = all.get(key)
+      if (was?.said !== undefined) return was.said
       if (!ask || topic === undefined || !isOtherTopic(topic, question, tongue)) return undefined
-      const key = `${id} ${tongue} ${topic}`, one = all.get(key) ?? { tries: 0, isAsked: false }
-      if (one.said !== undefined || one.isAsked || one.tries >= TRIES || over.signal.aborted) return one.said
+      const one = was ?? { tries: 0, isAsked: false }
+      if (one.isAsked || one.tries >= TRIES || over.signal.aborted) return undefined
       one.isAsked = true; one.tries++
       all.set(key, one)
       void ask({ topic, question, tongue }, over.signal).catch(() => undefined).then((said) => { one.isAsked = false; if (said !== undefined) one.said = said })

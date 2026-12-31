@@ -5,7 +5,7 @@
 import { doneBehind } from './behind.js'
 import { soundsLike } from './names.js'
 import type { Decision } from '../types.js'
-import { DOES_EN, DOES_VI, GLAD_WORDS, holdsBack, led, MAYBE_NO, MAYBE_YES, MERE_OKAYS, NO_WORDS, OF_AN_END, proposes, saysEnough, YES_WORDS } from './words.js'
+import { GLAD_WORDS, holdsBack, led, MAYBE_NO, MAYBE_YES, MERE_OKAYS, NO_WORDS, OF_AN_END, proposes, saysEnough, YES_WORDS } from './words.js'
 
 export type Tongue = 'en' | 'vi'
 
@@ -835,16 +835,6 @@ export function onlyAnswers(words: string, asks: string): boolean {
 const WITH_LIMIT = has('only|but|except|without|unless|until|first|instead|after|before|once|if|when|chỉ|trừ|nhưng|ngoại trừ|cho đến khi|đến khi|sau khi|trước khi|thay vì|nếu|khi')
 /** What is done with a thing. */
 const DOES_WITH = new Set([...BEGINS].filter((word) => !/^(?:but|if|when|once|until|unless|after|with|without|for|instead|rather|either|neither|both|all|none|half|except|yes|no|never|not|only|just|always|nhưng|nếu|khi|sau|trước|cho|cả|ừ|vâng|dạ|được|không|chỉ|đừng|cứ|thôi)$/u.test(word)))
-/** At a clause boundary these words take a capital even when nobody is named. */
-const OPENERS = set('shall whose where otherwise everyone everybody nobody somebody anybody each every other another '
-  + 'ready done mind accept decline reject agree book invite archive remind notify confirm message '
-  + 'afternoon midnight day yesterday later earlier soon next '
-  + 'ai bao lúc tại vì thế hay hoặc chưa mọi mỗi tất mấy vài '
-  + 'bây hôm ngày tuần tháng mai chiều sáng trưa tối đêm giờ phút qua nay lát chút sớm muộn '
-  + 'từ trong ngoài trên dưới giữa bằng riêng vẫn luôn giá xong theo '
-  + 'bảo nhắn nhờ gọi báo đưa thay ghép tiếp xem kiểm hỏi nói trả dặn hẹn chốt xác nhận')
-export const isClauseOpener = (word: string): boolean =>
-  BEGINS.has(word) || BARE.has(word) || DOES_EN.has(word) || DOES_VI.has(word) || TIME.test(word) || OPENERS.has(word)
 export function answersIt(words: string, d: Pick<Decision, 'question' | 'spoken' | 'options' | 'topic' | 'facts' | 'yes' | 'no'>): boolean | undefined {
   if (isAbout(words, `${d.question} ${d.spoken} ${d.options.join(' ')} ${d.topic ?? ''} ${d.facts.join(' ')}`)) return true
   if (tongueOf(words) !== tongueOf(d.spoken)) return undefined
@@ -1082,6 +1072,13 @@ const SENT = new RegExp(`^(?:so |and |ok |okay )*(?:${[
   '(?:is|was) (?:it|that|this|my (?:answer|message|decision)) (?:sent|delivered|there|through|out)(?: yet| already)?', 'sent(?: it| that)?(?: yet| already)?',
   '(?:(?:nó|em|chief) )?(?:(?:đã|có) )?(?:gửi|báo|nhắn|chuyển|nói)(?: (?:nó|cho nó|đi|được|rồi))* (?:chưa|không)', '(?:(?:nó|bên đó) )?(?:(?:đã|có) )?(?:nhận|tới|đến)(?: (?:được|nơi|rồi))* (?:chưa|không)',
 ].join('|')})$`, 'u')
+const AS_WRITTEN = new RegExp(`^(?:(?:ok|okay|so|and|yes|please|now|can you|could you|then|rồi|vậy|ừ) )*(?:${[
+  '(?:(?:read|say|tell|give) )(?:(?:me|us) )?(?:(?:it|that|this|the question|its question|their question) )?(?:to me |for me )?(?:exactly |just )?(?:as (?:it (?:is|was) |they |it |he |she |\\p{L}+ )?(?:written|wrote it|wrote that)|word for word|in (?:its|their|the) (?:own|original|exact) (?:words|language)|(?:in )?the original(?: (?:words|question|text))?|(?:its|their|the) (?:own|exact|original) words|what (?:it|they|he|she) wrote(?: word for word| exactly)?)',
+  'what (?:exactly )?(?:did|does|do) (?:it|they|he|she|\\p{L}+) (?:write|say|ask) (?:exactly|word for word)', 'what exactly did (?:it|they|he|she|\\p{L}+) write', "what (?:are|were|is|was) (?:its|their|the) (?:exact|own|original) words", 'word for word',
+  '(?:đọc|nói)(?: (?:lại|cho|giúp|\\p{L}+)){0,3} (?:nguyên văn|bản gốc|câu gốc|đúng như \\p{L}+ viết|y như \\p{L}+ viết)', '(?:nguyên văn|bản gốc|câu gốc)(?: (?:là gì|thế nào|viết gì|ra sao))?',
+].join('|')})(?: (?:please|now|again|đi|nhé|nha|giúp|với|xem|nào))*$`, 'u')
+/** They ask for the question as its agent wrote it, and not as Chief says it. */
+export const asksAsWritten = (text: string): boolean => AS_WRITTEN.test(plain(text))
 /** They ask whether their own last word arrived. [names]: how agents were named in it, as it was heard ("did sight get it"). */
 export function asksSent(text: string, names: string[]): { of?: string } | undefined {
   const said = plain(text)

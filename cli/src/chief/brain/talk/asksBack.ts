@@ -17,7 +17,7 @@ import { isAsking } from './standing.js'
 import type { Marked } from '../offerMark.js'
 import { asksNow, asTold, yesSaid, yesTo, yesWords } from '../ownOffer.js'
 import { lastingOf } from '../lasting.js'
-import { behindAnswer, blindSaid, hasAll, isMore as saysMore, keyOf, limitsIt, limitToIdea, namesSaid, sureSaid, wholeSaid, type Second } from '../second.js'
+import { behindAnswer, blindSaid, hasAll, isHeardWhole, isMore as saysMore, keyOf, limitsIt, limitToIdea, namesSaid, sureSaid, wholeSaid, type Second } from '../second.js'
 import { SessionFailed } from '../session.js'
 import { asksEither, askSaid, asksSaid, backSaid, bareOption, bothSaid, crowdSaid, few, hasThemDo, heardSaid, MOST_LETTERS, MOST_WHOLE, needlessSaid, notSentSaid, offerSaid, offersToAsk, optionsSaid, passesOn, questionsIn, SAID, sayable, sentences, takesYes, tellAsked, tellSaid, whatSaid } from '../speech.js'
 import { unsaidOfIdea } from '../unsaid.js'
@@ -238,7 +238,7 @@ export function openAsksBack(talk: Talking): AsksBack {
     // Of an idea they hear once more what it asks, as what they said to it goes with it anyway.
     const quote = turn.stands.quote, whole_ = idea ? sureSaid(asksIt!, talk.tongue) : quote && agents.length === 1 && agents[0] === quote.agent && words_ === yesWords(quote.words, talk.tongue) ? yesSaid(who, quote.words, talk.tongue) : read(words_, option_)
     // One short sentence, with what cannot be taken back in it: nobody listens to a page of it, and what goes are their own words.
-    const isLong = (text: string): boolean => text.length > MOST_WHOLE || sayable(text, MOST_WHOLE) !== sayable(text), said__ = d && option_ !== undefined ? bareOption(d.options[option_]!) : words_
+    const isLong = (text: string): boolean => !isHeardWhole(text), said__ = d && option_ !== undefined ? bareOption(d.options[option_]!) : words_
     const act = isLong(whole_) ? sentences(said__).find((one) => lastingOf(one) !== undefined) ?? sentences(said__)[0] ?? said__ : undefined
     const back = act === undefined ? whole_ : asksIt && !isLong(asksIt) && lastingOf(asksIt) !== undefined ? sureSaid(asksIt, talk.tongue) : wholeSaid(who, { heard: act.split(' ').reduce((some, word) => (`${some} ${word}`.length > MOST_ACT ? some : `${some} ${word}`)) }, talk.tongue)
     // What goes is what was read back. An option says nothing of what stands beside it: "delete the ones from May" had gone as "Yes".
@@ -330,9 +330,7 @@ export function openAsksBack(talk: Talking): AsksBack {
       return await talk.finish(turn, text, { offer, heardBySession: true })
     }
     if (turn.isAside) {
-      turn.code.push('they say nothing of what was asked, so it is not put to them again')
-      turn.spoken = true
-      return await talk.listenOn()
+      return await talk.leave(turn, { as: 'room', why: 'they say nothing of what was asked, so it is not put to them again' })
     }
     if (!doubts(heard) && !isQuestion(heard)) return await askOptions(turn, asked)
     const fact = asked.facts.find((one) => tongueOf(one, talk.tongue) === talk.tongue && one.length <= FACT_LETTERS)

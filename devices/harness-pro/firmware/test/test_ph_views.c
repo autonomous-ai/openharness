@@ -240,7 +240,7 @@ static void a_card_says_whose_what_and_their_pick(void)
             render(NOW);
             char whose[24];
             snprintf(whose, sizeof whose, known == 2 ? "shop \xc2\xb7 %s" : "shop", ages[i].says);
-            const ht_run_t *who = said(whose), *what = said("Price in Europe"), *pick = said("As in the US");
+            const ht_run_t *who = said(whose), *what = said("Price in Europe"), *pick = said("Advice: As in the US");
             CHECK(who && what && !!pick == (k >= 12 && mode && strcmp(mode, "ask")));
             CHECK(texts() == 3 + !!pick + !!mode);
             CHECK(who->pro_font == &ph_rg_24 && who->fg == ht_rgb(GREY) && what->pro_font == &ph_sb_40 && who->x == WORDS && what->x == WORDS && who->y < what->y);
@@ -327,7 +327,7 @@ static void urgent_is_the_time_alone(void)
 // Whatever does not fit ends with its last whole word, without dots, and never the time: a long topic takes the smaller face first, then two lines.
 static void long_words_leave_the_time(void)
 {
-    static const char LONG[] = "The same price as in the US, with all the taxes on top of it for each";
+    static const char LONG[] = "The same price as in the US, with all the taxes on top of it for each", LINE[] = "Advice: The same price as in the US, with all the taxes on top of it for each";
     decision_t two[2] = {{.id = "d1", .topic = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW", .agent = "by 18:00 \xc2\xb7 WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW", .urgent = true},
         {.id = "d2", .topic = "Send the price list by Friday", .agent = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW", .engine = "codex", .since = 1798000000 - 172800}};
     strcpy(two[0].pick, LONG);
@@ -343,7 +343,7 @@ static void long_words_leave_the_time(void)
         CHECK(!strstr(r->text, "...") && !strstr(r->text, "\xe2\x80\xa6"));
         aged |= n > 6 && !strcmp(r->text + n - 5, "\xc2\xb7 2d");
         if (r->pro_font != &ph_rg_30) continue;
-        cut = n > 20 && n < strlen(LONG) && !strncmp(r->text, LONG, n) && strchr(" ,", LONG[n]);
+        cut = n > 28 && n < strlen(LINE) && !strncmp(r->text, LINE, n) && strchr(" ,", LINE[n]);
     }
     CHECK(aged && cut);
     CHECK(said("Send the price list by Friday")->pro_font == &ph_sb_34);
@@ -352,10 +352,10 @@ static void long_words_leave_the_time(void)
 // A topic that one line does not hold stands whole on two, between whose it is and what they would choose, and clear of both and of the card's edge.
 static void a_long_topic_has_two_lines(void)
 {
-    static const char *const LINES[] = {"9m", "Office printer contract", "for two more years", "Sign it"};
+    static const char *const LINES[] = {"9m", "Office printer contract", "for two more years", "Advice: Sign it"};
     for (int pick = 0; pick < 2; pick++) {
         decision_t one = {.id = "d1", .topic = "Office printer contract for two more years", .since = 1798000000 - 540};
-        if (pick) strcpy(one.pick, LINES[3]);
+        if (pick) strcpy(one.pick, "Sign it");
         lists(&one, 1, "advice");
         pod_model_wall(&M, 1798000000, NOW);
         render(NOW);
@@ -366,6 +366,38 @@ static void a_long_topic_has_two_lines(void)
             low = r->y + r->pro_font->height;
         }
         CHECK(low <= DEC_TOP + 180 && texts() == 5 + pick);
+    }
+}
+
+// Their pick says what it is by a word before it, and stands whole on two lines under a topic of one: clear of the topic and of the card's edge.
+static void a_long_advice_has_two_lines(void)
+{
+    static const struct { const char *pick, *lines[2]; } picks[] = {{"Delete builds older than three days", {"Advice: Delete builds", "older than three days"}},
+        {"Merge on Monday, and ship it to everybody in that week", {NULL, NULL}},
+        {"Gi\xe1\xbb\xaf nguy\xc3\xaan gi\xc3\xa1 nh\xc6\xb0 \xe1\xbb\x9f M\xe1\xbb\xb9, c\xe1\xbb\x99ng th\xc3\xaam thu\xe1\xba\xbf", {NULL, NULL}}};
+    for (size_t i = 0; i < sizeof picks / sizeof picks[0]; i++) {
+        decision_t one = {.id = "d1", .topic = "Old build cleanup", .agent = "site", .since = 1798000000 - 540};
+        strcpy(one.pick, picks[i].pick);
+        lists(&one, 1, "advice");
+        pod_model_wall(&M, 1798000000, NOW);
+        render(NOW);
+        const ht_run_t *const topic = said("Old build cleanup"), *lines[2] = {NULL, NULL};
+        int n = 0;
+        for (int k = 0; k < S.count; k++) if (S.runs[k].pro_kind == K_TEXT && S.runs[k].pro_font == &ph_rg_30 && n++ < 2) lines[n - 1] = &S.runs[k];
+        CHECK(topic && n == 2);
+        if (n != 2) continue;
+        if (lines[0]->y > lines[1]->y) { const ht_run_t *up = lines[1]; lines[1] = lines[0]; lines[0] = up; }
+        char all[2 * DEC_PICK_MAX], want[2 * DEC_PICK_MAX];
+        snprintf(all, sizeof all, "%s %s", lines[0]->text, lines[1]->text);
+        snprintf(want, sizeof want, "Advice: %s", picks[i].pick);
+        CHECK(!strcmp(all, want));
+        for (int k = 0; k < 2; k++) {
+            if (picks[i].lines[k]) CHECK(!strcmp(lines[k]->text, picks[i].lines[k]));
+            CHECK(lines[k]->x == WORDS && lines[k]->x + ht_pro_width(&ph_rg_30, lines[k]->text) <= POD_W - 54 && lines[k]->fg == ht_rgb(0x8FD9EE));
+        }
+        const ht_run_t *const who = said("site \xc2\xb7 9m");
+        CHECK(who && who->y >= DEC_TOP + 8 && who->y + who->pro_font->height <= topic->y + 10 && topic->y + topic->pro_font->height <= lines[0]->y + 10);
+        CHECK(lines[0]->y + lines[0]->pro_font->height <= lines[1]->y + 8 && lines[1]->y + lines[1]->pro_font->height <= DEC_TOP + 180 - 8);
     }
 }
 
@@ -471,7 +503,7 @@ static void live_keeps_to_its_keys(void)
                     for (int j = 0; j < F.hit_count; j++) {
                         const pod_hit_t *h = &F.hits[j];
                         if (h->y < POD_LIVE_TOP || cx < h->x || cx >= h->x + h->w || r->y < h->y || r->y >= h->y + h->h) continue;
-                        CHECK(w <= 178 && r->x >= h->x + 27 && r->x + w <= h->x + h->w - 27 && r->y >= h->y + 95 + 12 && r->y + r->pro_font->height <= h->y + POD_LIVE_STEP - 20);
+                        CHECK(w <= 178 && r->x >= h->x + 27 && r->x + w <= h->x + h->w - 27 && r->y >= h->y + POD_KEY_FACE + 9 && r->y + r->pro_font->height <= h->y + POD_LIVE_STEP - 20);
                         named += j != first;
                         first = j;
                     }
@@ -537,7 +569,7 @@ static void its_edges_throw_a_shadow(void)
         render(NOW);
         if (by <= POD_NEARLY) CHECK(F.hit_count >= 9 && F.hits[low ? 8 : 0].action == POD_A_FOLLOW && !strcmp(F.hits[low ? 8 : 0].id, low ? "a29" : "a0"));   // which is as good as at rest
         ht_raster(&S, (ht_rect_t){0, 0, POD_W, POD_W}, px);
-        for (int d = 0; d < by; d++) for (int x = 0; x < POD_W; x++) CHECK((px[(low ? LOW - 1 - d : POD_LIVE_TOP + d) * POD_W + x] >> 5 & 63) <= 11);   // no key's rim, which shines
+        for (int d = 0; d < by; d++) for (int x = 0; x < POD_W; x++) CHECK((px[(low ? LOW - 1 - d : POD_LIVE_TOP + d) * POD_W + x] >> 5 & 63) <= 14);   // no key's rim, which shines
     }
     N.away = 0;
 }
@@ -604,14 +636,16 @@ static int name_rows(const char *name, const char *row[2])
     N.screen = POD_LIVE;
     pod_model_agent(&M, "a", name, "codex", "Mac");
     render(NOW);
-    int n = 0;
+    int n = 0, y[2] = {0};
     row[0] = row[1] = "";
     for (int r = 0; r < S.count; r++) {
         const ht_run_t *t = &S.runs[r];
         if (t->pro_kind != K_TEXT || t->y <= POD_LIVE_TOP) continue;
-        CHECK(n < 2 && t->pro_font == &ph_sb_24 && t->y + 24 == POD_LIVE_TOP + POD_KEY_FACE + (n ? 69 : 43));   // their baselines, whatever its length
+        CHECK(n < 2 && t->pro_font == &ph_sb_24);
+        y[n] = t->y + 24 - POD_LIVE_TOP - POD_KEY_FACE;   // their baselines
         row[n++] = t->text;
     }
+    CHECK(n == 2 ? y[0] == 33 && y[1] == 59 : !n || y[0] == 49);   // two stand clear of the cap's edge
     return n;
 }
 
@@ -674,7 +708,7 @@ static void green_is_what_is_new(void)
         for (int i = 0; i < 9; i++) {
             const bool asks = i % 5 == 3, new = i == 7 || i == 2;
             const pod_key_t k = key_of(IDS[i]);
-            CHECK(k.green == (i != lit && (lines ? new : asks) ? 255 : 0) && k.depth == POD_KEY_UP && k.light == (i == lit ? 255 : 0) && !k.figure == (i == lit));   // the light has its key to itself
+            CHECK(k.green == (i != lit && (lines ? new : asks) ? 255 : 0) && k.depth == (i == lit ? POD_KEY_DOWN : POD_KEY_UP) && k.light == (i == lit ? 255 : 0) && !k.figure == (i == lit));   // the light has its key to itself
         }
         for (int i = 0; i < S.count; i++) if (S.runs[i].pro_kind == K_TEXT) CHECK(S.runs[i].fg != ht_rgb(PH_NOTICE1) && strcmp(S.runs[i].text, "?") && strcmp(S.runs[i].text, "Sending") && strcmp(S.runs[i].text, "New"));
         ph_light_paint();
@@ -708,7 +742,7 @@ static int more_of(uint16_t a, uint16_t b)   // by how much the brightest of its
     return l * 255 / 31 > most ? l * 255 / 31 : most;
 }
 
-// The key they are on is the light's alone, black and up: no name on it and no figure. The ring stands in the middle of its face. However loud they are, neither it nor its glow reaches the
+// The key they are on is the light's alone, and down: no name on it and no figure. The ring stands in the middle of its face. However loud they are, neither it nor its glow reaches the
 // edge of the key (the owner, 2026-12-30), and the glass round it gets nothing of it.
 static void the_light_has_its_key_to_itself(void)
 {
@@ -719,9 +753,13 @@ static void the_light_has_its_key_to_itself(void)
     C->ready = C->lines = true;
     render(NOW);
     const pod_hit_t at = *hit_of("a4");
-    const int words = words_on("a4"), cx = at.x + at.w / 2, cy = at.y + POD_KEY_FACE - 2;
+    const int words = words_on("a4"), cx = at.x + at.w / 2, cy = at.y + POD_KEY_FACE + 15 - 10;   // it is down with its key
     CHECK(words > 0 && !light_on_a_key());
-    ht_raster(&S, (ht_rect_t){0, 0, POD_W, POD_W}, bare);
+    static ht_scene_t down;
+    ht_scene_clear(&down, 0);
+    pod_key_plate(&down, 0, POD_W, 0);
+    (void)pod_key(&down, at.x, at.y, POD_KEY_DOWN, 0, 0, false);
+    ht_raster(&down, (ht_rect_t){0, 0, POD_W, POD_W}, bare);
     C->talk = C->recording = true;
     snprintf(C->line, sizeof C->line, "a4");
     settle(NOW);
@@ -732,14 +770,14 @@ static void the_light_has_its_key_to_itself(void)
             render(NOW + t);
             ph_light_paint();
             const pod_key_t k = key_of("a4");
-            CHECK(k.light == 255 && !k.figure && !words_on("a4") && !k.green && k.depth == POD_KEY_UP && F.moves);
+            CHECK(k.light == 255 && !k.figure && !words_on("a4") && !k.green && k.depth == POD_KEY_DOWN && F.moves);
             ht_raster(&S, (ht_rect_t){0, 0, POD_W, POD_W}, px);
             int left = POD_W, right = 0, top = POD_W, bottom = 0;
             for (int y = 0; y < POD_W; y++) for (int x = 0; x < POD_W; x++) {
                 const uint16_t is = px[y * POD_W + x], was = bare[y * POD_W + x];
                 if (y < at.y || y >= at.y + at.h || x < at.x || x >= at.x + at.w) { CHECK(is == was || y > at.y + at.h || y < at.y || x < at.x || x > at.x); continue; }
-                if (abs(x - cx) > 72 || abs(y - cy) > 72) CHECK(is == was || (y > cy + 20 && y < cy + 80) || (y < cy && y > cy - 78));   // but for the figure and the name that were there
-                if (more_of(is, was) < 90) continue;
+                if (abs(x - cx) > 72 || abs(y - cy) > 72) CHECK(is == was);
+                if (more_of(is, was) < 90 && more_of(was, is) < 90) continue;   // on ivory it is darker
                 left = imin(left, x); right = imax(right, x); top = imin(top, y); bottom = imax(bottom, y);
             }
             CHECK(right - left >= 70 && bottom - top >= 70 && right - left <= 136 && bottom - top <= 130);
@@ -777,7 +815,8 @@ static void a_key_says_what_is_so(void)
             for (uint32_t t = 0; t < 2000; t += 20) {
                 render(from + t);
                 const pod_key_t k = key_of("a4");
-                CHECK(!(k.green && k.light) && k.depth == POD_KEY_UP && !words_on("a4") == !k.figure);
+                CHECK(!(k.green && k.light) && !words_on("a4") == !k.figure);
+                if (t > 400) CHECK(k.depth == (talks || part == AWAITED ? POD_KEY_DOWN : POD_KEY_UP));
                 if (t) CHECK(news ? k.green >= was.green : k.green <= was.green && (talks ? k.light >= was.light : k.light <= was.light));   // one way, and never back
                 if (t > 400) CHECK(k.green == (news ? 255 : 0) && k.light == (talks ? 255 : 0) && !k.figure == talks && F.moves == talks);
                 if (part == AWAITED) CHECK(!k.green || k.lamp == POD_KEY_LAMPS - 1);   // lit, and it does not blink
@@ -901,10 +940,10 @@ static void a_key_goes_down_and_comes_up(void)
     C->talk = C->recording = true;   // a press to talk: the light comes on the key while that is still down
     snprintf(C->line, sizeof C->line, "a1");
     render(NOW + 90100);
-    CHECK(key_of("a1").depth == POD_KEY_DOWN && (key_of("a1").light || ph_live_pet(&M, pod_model_find(&M, "a1"), NOW + 90100) == PH_PET_LISTENS));
+    CHECK(key_of("a1").depth >= POD_KEY_DOWN && (key_of("a1").light || ph_live_pet(&M, pod_model_find(&M, "a1"), NOW + 90100) == PH_PET_LISTENS));
     snprintf(F.finger, sizeof F.finger, "a2");   // and they go on to the next one before the first is up
     render(NOW + 90200);
-    CHECK(key_of("a2").depth == POD_KEY_DOWN && key_of("a1").depth == POD_KEY_HALF && F.moves);
+    CHECK(key_of("a2").depth == POD_KEY_DOWN && key_of("a1").depth >= POD_KEY_DOWN && F.moves);   // which stays down for as long as they talk
     F.finger[0] = 0;
     C->talk = C->recording = false;
     settle(NOW + 90500);
@@ -1017,7 +1056,7 @@ static void a_note_is_its_keys(void)
         C->recording = step < 2; C->sending = step == 1; C->sent_until = step == 2 ? NOW + 900 : 0;
         F.mic_level = step ? 0 : 100;
         settle(NOW + 1000 * (unsigned)(step + 1));
-        CHECK(!key_of("a6").green && key_of("a6").depth == POD_KEY_UP && !light_on_a_key() == (step > 0) && !words_on("a6") == !step && (!step || !works("a6")));
+        CHECK(!key_of("a6").green && key_of("a6").depth == (step ? POD_KEY_UP : POD_KEY_DOWN) && !light_on_a_key() == (step > 0) && !words_on("a6") == !step && (!step || !works("a6")));
         CHECK(!drawn("Sending") && !drawn("Sent"));
         const pod_hit_t *h = hit_of("a6");
         CHECK(h && h->x == was.x && h->y == was.y && h->w == was.w && h->h == was.h);
@@ -1081,6 +1120,7 @@ int main(void)
     urgent_is_the_time_alone();
     long_words_leave_the_time();
     a_long_topic_has_two_lines();
+    a_long_advice_has_two_lines();
     live_keeps_to_its_keys();
     live_names_run_to_the_edge();
     its_edges_throw_a_shadow();

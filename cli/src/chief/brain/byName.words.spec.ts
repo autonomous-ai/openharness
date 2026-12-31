@@ -26,7 +26,7 @@ it('"No, Shop." is left to what reads a no: it may be of another one', () => {
 describe('the name need not stand right behind the yes', () => {
   const [cau, nhan] = ['Cau', 'Nhãn'].map((name) => reader.add(name).id) as [string, string]
   const OFFER = 'Should I ask Shop to print it?', OFFER_VI = 'Để hỏi Cau in luôn nhé?'
-  const taken = (heard: string, whom: string, text: string, isToRead = false): string | undefined => takeByName(heard, { whom: [whom], text, ...(isToRead && { isToRead }) }, reader.agents())?.heard
+  const taken = (heard: string, whom: string, text: string): string | undefined => takeByName(heard, { whom: [whom], text }, reader.agents())?.heard
   it.each([
     'Yep, that one is for Shop.', 'Yes, tell Shop.', 'Sure, Shop can go.', 'Yeah, go ahead with Shop.', 'Let Shop do it, yes.', "That's right, send it to Shop.", 'I agree, Shop may do that.', "Okay, that's fine for Shop.",
     'Absolutely, please let Shop know.', 'Shop has my yes.', "Tell Shop it's a yes.", 'Yes. The Shop one.', 'Right, yes, give Shop the go-ahead.', 'You can tell Shop I said yes.', 'Yes to Shop, thanks.', "Shop's okay, go on.", 'For sure, Shop.', 'By all means, Shop.', "Let's do it, Shop.", 'That works, Shop.',
@@ -45,8 +45,7 @@ describe('the name need not stand right behind the yes', () => {
   it.each([
     ['Yes, read me the one from Shop.', shop], ["Read Shop's, please.", shop], ['Shop, okay, let me hear it.', shop], ['Go on, read it out, Shop.', shop], ['Ờ, Nhãn, đọc đi em.', nhan], ['Đọc của Nhãn cho anh nghe đi.', nhan], ['Nhãn đọc lên đi em.', nhan], ['Ừ đọc cái của Nhãn đi.', nhan],
     ["Yeah, let's hear Shop.", shop], ['Sure, what does Shop say?', shop], ["What's Shop asking?", shop], ['Okay, tell me what Shop wants.', shop], ['What is it, Shop?', shop], ['Ừ, đọc của Nhãn đi.', nhan], ['Có, Nhãn nói gì đấy?', nhan], ['Nhãn hỏi gì vậy em?', nhan], ['Cho nghe Nhãn cần gì đi.', nhan],
-  ])('"%s" reads a private one, and is no yes to another', (heard, whom) => {
-    expect(taken(heard, whom, 'This is private. Should I read it aloud?', true)).toMatch(/^(?:Yes|Ừ)\.$/)
+  ])('"%s" asks to hear it, and is no yes', (heard, whom) => {
     expect(taken(heard, whom, 'Print it?')).toBeUndefined()
   })
   it.each([
@@ -65,9 +64,9 @@ describe('the name need not stand right behind the yes', () => {
     expect(['Yes, tell Shop to wait until tomorrow.', 'Tell Shop to wait until tomorrow.', 'Yes, tell Shop to wait until Friday.', "Yes, tell Shop don't wait until tomorrow."].map(said)).toEqual(['Yes.', undefined, undefined, undefined])
   })
   it('"ờ" is a yes too where what was asked is said again, and "với" at the end is no broken sentence', () => {
-    const said = (heard: string, more: { does?: string; isToRead?: true }): string | undefined => takeByName(heard, { whom: [cau], text: 'Cau hỏi: Cắt ngắn nhé?', ...more }, reader.agents())?.heard
+    const said = (heard: string, more: { does?: string }): string | undefined => takeByName(heard, { whom: [cau], text: 'Cau hỏi: Cắt ngắn nhé?', ...more }, reader.agents())?.heard
     expect([said('ờ cau cắt đi em', { does: 'Cắt ngắn' }), said('Ờ, Cau cắt mai đi.', { does: 'Cắt ngắn' }), said('Cau cắt.', { does: 'Cắt ngắn' })]).toEqual(['Ừ.', undefined, undefined])
-    expect([said('Đọc của Cau cho chị nghe với.', { isToRead: true }), said('Ừ, để Cau làm với.', {}), said('Ừ, nói với', {})]).toEqual(['Ừ.', 'Ừ.', undefined])
+    expect([said('Ừ, để Cau làm với.', {}), said('Ừ, nói với', {})]).toEqual(['Ừ.', undefined])
   })
   it('a name that was heard a little wrong counts there too, and another word never as one', () => {
     expect([taken('Yep, that one is for harbour.', harbor, 'Harbor asks: Print it?'), taken('Yep, that one is for the garden.', harbor, 'Harbor asks: Print it?')]).toEqual(['Yes.', undefined])
@@ -75,5 +74,9 @@ describe('the name need not stand right behind the yes', () => {
   it('one called as an everyday word is goes by "agent One", and the word itself is none', () => {
     const one = reader.add('One').id
     expect([taken('Yes, that one is fine.', one, 'Print it?'), taken('Yep, that is for agent One.', one, 'Print it?')]).toEqual([undefined, 'Yes.'])
+  })
+  it('one called much as they ask to hear something is not named by that', () => {
+    const reed = reader.add('Reed').id, say = (heard: string): string | undefined => taken(heard, reed, 'Reed asks: Print it?')
+    expect(['Yes, read it.', 'Okay, read it to me.', 'Yes, read that one.', 'Yes, that one is for Reed.'].map(say)).toEqual([undefined, undefined, undefined, 'Yes.'])
   })
 })

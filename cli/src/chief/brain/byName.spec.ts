@@ -36,13 +36,12 @@ const say = async (text: string, after = 2_000, isOut = true): Promise<string> =
 }
 const people = async (): Promise<void> => { odds = -5; for (const one of ['they moved the desk over there', 'she is back on Thursday']) expect(await say(one)).toBe(''); odds = 4; talk.line({ over: 'silence' }) }
 const ask = async (question: string, more: Partial<Decision> = {}): Promise<Decision> => {
-  const d = decisions.add({ kind: 'ship', agent: shop.id, message: reader.write(shop, 'agent', question).n, question, options: ['Print it now', 'Wait with it'], facts: [], spoken: question, pick: 0, why: '', isPrivate: false, yes: 0, no: 1, ...more } as Parameters<Decisions['add']>[0])
+  const d = decisions.add({ kind: 'ship', agent: shop.id, message: reader.write(shop, 'agent', question).n, question, options: ['Print it now', 'Wait with it'], facts: [], spoken: question, pick: 0, why: '', yes: 0, no: 1, ...more } as Parameters<Decisions['add']>[0])
   const from = devices.clips.length
   talk.line({ touch: 'next', decision: d.id }); await devices.until(() => devices.clips.length > from)
   return d
 }
 const sent = (): string[] => devices.sends.map((one) => one.text.split('\n')[0]!)
-const SECRET = { isPrivate: true, topic: 'Pay review for Omar' }
 const VI = { options: ['In luôn', 'Khoan đã'] }, DEAR = { options: ['Yes', 'No'] }
 
 describe('alone, a yes is a yes', () => {
@@ -144,51 +143,20 @@ describe('where others are about it is one too, with the name and without', () =
   })
 })
 
-describe('a private one', () => {
-  const OUT = 'Raise his pay?'
-  it('is no secret at home: it is said at once', async () => {
-    await ask(OUT, SECRET)
-    expect(devices.clips.at(-1)!.text).toBe(OUT)
+// Its topic and its words were kept from them, and they were asked whether they wanted to hear it (2026-12-31).
+describe('a question about somebody, or money, where others are about', () => {
+  beforeEach(people)
+  const OUT = 'Raise his pay?', OF = { topic: 'Pay review for Omar', options: ['Raise it', 'Leave it'] }
+  it.each(['What is waiting?', 'What needs me?', 'Có gì cần quyết không?'])('is read out to "%s", and their yes to it goes', async (words) => {
+    await ask(OUT, OF); talk.line({ over: 'silence' }); talk.line({ touch: 'talk' })
+    expect(await say(words)).toContain(OUT)
+    await say('Yes, Shop.')
+    expect(sent()).toEqual(['Raise it'])
   })
-  describe('where others are about', () => {
-    beforeEach(people)
-    it.each(['Yes.', 'Sure.', 'Read it to me.', 'Yes, Shop.', 'Yes, Shop, read it.', 'Shop, read it to me.', 'Read it aloud, Shop.', 'Ờ, Shop, đọc đi em.'])('"%s" reads it out at once, and answers nothing', async (yes) => {
-      await ask(OUT, SECRET)
-      expect(devices.clips.at(-1)!.text).not.toContain('pay')
-      expect([await say(yes), sent()]).toEqual([expect.stringContaining(OUT), []])
-    })
-    it.each(['His pay, that is fine.', 'The pay, go ahead with it.'])('"%s": nothing is said of it as if it were done', async (words) => {
-      await ask('Raise his monthly pay in spring?', SECRET); reply = 'Then his monthly pay is raised in spring, Shop will do it.'
-      expect([await say(words), sent()]).toEqual([expect.not.stringContaining('will do it'), []])
-    })
-    it.each(['No.', 'Yes, Docs.'])('"%s" opens nothing', async (said) => {
-      await ask(OUT, SECRET)
-      expect([await say(said), sent()]).toEqual([expect.not.stringContaining('pay'), []])
-    })
-    it('what somebody else said opens nothing', async () => {
-      await ask(OUT, SECRET); odds = -5
-      expect([await say('Yes, Shop is open till six.'), sent()]).toEqual(['', []])
-    })
-    it.each(['What about Pay for Mina?', "What about Mina's pay?", 'Let me hear Pay for Mina.', 'Okay, read me the one about the pay for Mina.', 'Pay for Mina, đọc đi em.', 'Lương với Pay for Mina là sao?'])('its own topic is as good as the name for hearing it, and answers nothing: "%s"', async (words) => {
-      const d = await ask(OUT, { ...SECRET, topic: 'Pay for Mina', options: ['Raise it', 'Leave it'] }); talk.line({ over: 'silence' }); talk.line({ touch: 'talk' })
-      expect(await say('What is waiting?')).toBe('Shop has a question for you. Want to hear it?')
-      expect([await say(words), sent()]).toEqual([expect.stringContaining(OUT), []])
-      expect([sent(), decisions.get(d.id)!.call]).toEqual([[], undefined])
-    })
-    it.each([['Pay for Mina', 'What about the pay?'], ['Pay for Mina', 'What about Mina?'], ['Price', 'What about the price?'], ['Pay for Mina', "Don't read Pay for Mina out, okay?"], ['Pay for Mina', 'He asked what the pay was for Mina.'], ['Pay for Mina', 'I read about the pay for Mina.']])('a word of the topic "%s" is not, nor what only tells of it: "%s" opens nothing', async (topic, words) => {
-      await ask(OUT, { ...SECRET, topic }); talk.line({ over: 'silence' }); talk.line({ touch: 'talk' })
-      await say('What is waiting?')
-      expect([await say(words), sent()]).toEqual([expect.not.stringContaining(OUT), []])
-    })
-    it('nor is the topic where another one that waits may be meant', async () => {
-      await ask(OUT, { ...SECRET, topic: 'Pay for Mina' }); await ask('Send the list?', { topic: 'Pay for Mina in May' }); talk.line({ over: 'silence' }); talk.line({ touch: 'talk' })
-      expect([await say('What about Pay for Mina?'), sent()]).toEqual([expect.not.stringContaining(OUT), []])
-    })
-    it('what Chief offers aloud is heard at a yes, and only then', async () => {
-      const d = await ask(OUT, SECRET); talk.line({ over: 'silence' })
-      talk.line({ touch: 'talk' })
-      expect(await say('What needs me?')).toBe('Shop has a question for you. Want to hear it?')
-      expect([await say('Yes.'), sent()]).toEqual([expect.stringContaining(d.spoken), []])
-    })
+  it('is one of those that wait, by its topic', async () => {
+    await ask(OUT, OF); await ask('Send the list?', { topic: 'Order list' }); talk.line({ over: 'silence' }); talk.line({ touch: 'talk' })
+    expect(await say('What is waiting?')).toMatch(/pay review for Omar.*order list|order list.*pay review for Omar/i)
+    expect(await say('The pay review for Omar.')).toContain(OUT)
+    expect(sent()).toEqual([])
   })
 })

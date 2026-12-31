@@ -10,11 +10,13 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { redact } from '../listen/redact.js'
 import type { ModelAccess } from '../types.js'
 import type { Heard } from '../shared/ownModel.js'
+import { type Away, BESIDE_MS } from './away.js'
 
 /** Where the model is, and the key that is good now. [refused]: one that no longer is. [isTheirs]: a model the person chose ("Your own model",
  *  model.ts), which gives no odds and is told no key of an agent's. */
-/** [isTheirs]: the person's own model (part 9). [heard]: told how each call to it went; what watches ours (whenAsked) is not. */
-export type LookAccess = Pick<ModelAccess, 'baseUrl' | 'model' | 'key'> & { isTheirs?: true; heard?: (how: Heard) => void }
+/** [isTheirs]: the person's own model (part 9). [heard]: told how each call to it went; what watches ours (whenAsked) is not.
+ *  [instead]: who answers a question of one word where that one is slow or away (away.ts), with the same key. */
+export type LookAccess = Pick<ModelAccess, 'baseUrl' | 'model' | 'key'> & { isTheirs?: true; heard?: (how: Heard) => void; instead?: { baseUrl: string; model: string; away: Away } }
 
 /** Calls at once, over all that make one. */
 export const AT_ONCE = 24
@@ -207,7 +209,7 @@ async function sent(access: LookAccess, path: string, body: object, signal: Abor
   const ask = async (key: string) => fetch(`${access.baseUrl}${path}`, {
     method: 'POST', redirect: 'error', signal,
     headers: { 'content-type': 'application/json', 'anthropic-version': '2023-06-01', 'x-api-key': key, authorization: `Bearer ${key}` },
-    body: JSON.stringify({ model: access.model, ...(access.isTheirs ? masked(body) : body) }),
+    body: JSON.stringify({ model: access.model, ...masked(body) }),
   })
   // A key may have to be fetched first, which waits for ten seconds by itself.
   let key = await whileAsked(access.key(), signal)
@@ -230,7 +232,7 @@ async function sent(access: LookAccess, path: string, body: object, signal: Abor
   if (!access.isTheirs) for (const told of asked) told(true)
   return response
 }
-/** What goes to a model of theirs, with no key of an agent's in it: what it is told, and how it is told to answer. Ours is on our own servers. */
+/** What leaves this computer, with no key in it: what the model is told, and how it is told to answer. Whoever asks need not think of it. */
 function masked(body: object): object {
   const { system, messages } = body as { system?: unknown; messages?: Array<{ role: string; content: unknown }> }
   return {
@@ -240,6 +242,8 @@ function masked(body: object): object {
   }
 }
 
+/** Its time was up, and nobody stopped it. */
+const isTimeUp = ({ reason: why }: AbortSignal): boolean => why instanceof DOMException && why.name === 'TimeoutError'
 /** What became of a request that broke off. */
 const failed = (error: unknown, signal: AbortSignal): LookFailed => error instanceof LookFailed ? error
   : new LookFailed(!signal.aborted ? 'unreachable' : signal.reason instanceof DOMException && signal.reason.name === 'TimeoutError' ? 'timeout' : 'cancelled')
@@ -247,21 +251,48 @@ const failed = (error: unknown, signal: AbortSignal): LookFailed => error instan
 /** How likely each of [words] is, of these alone, where the model is asked for one of them: 0 to 1, in their order. For what the person
  *  waits for: it takes no place in the line. Ours and DeepSeek's are told in words of their own to think nothing, and each lets the other's be; at a
  *  temperature of 0 DeepSeek's tells no chances, only its word. Behind the sign-in the server takes the messages alone, and says the rest itself, as it is said
- *  here (backend/src/lib/chiefRelay.ts `ONE_WORD`). Rejects with LookFailed. */
-export async function chancesOf({ system, text, access, words, timeoutMs, signal }: Pick<Reasoned, 'system' | 'text' | 'access' | 'timeoutMs'> & { words: readonly string[]; signal: AbortSignal }): Promise<number[]> {
+ *  here (backend/src/lib/chiefRelay.ts `ONE_WORD`). [isToSend]: something goes to an agent by this word, or goes without a second yes, so the second's (`instead`) counts only where it is [SURE]. Rejects with LookFailed. */
+export async function chancesOf({ system, text, access, words, timeoutMs, signal, isToSend }: Pick<Reasoned, 'system' | 'text' | 'access' | 'timeoutMs'> & { words: readonly string[]; signal: AbortSignal; isToSend?: true }): Promise<number[]> {
   const until = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
   if (access.isTheirs) return await wordOf({ system, text, access, words }, until)
-  try {
-    const response = await send(access, '/v1/chat/completions', {
+  const ask = async (at: LookAccess, over: AbortSignal): Promise<number[]> => {
+    const response = await send(at, '/v1/chat/completions', {
       max_tokens: 1, temperature: 1, logprobs: true, top_logprobs: 12, chat_template_kwargs: { enable_thinking: false }, thinking: { type: 'disabled' }, messages: [{ role: 'system', content: system }, { role: 'user', content: text }],
-    }, until)
+    }, over)
     const { choices } = await response.json() as { choices?: Array<{ logprobs?: { content?: Array<{ top_logprobs?: Array<{ token: string; logprob: number }> }> } }> }
     // A word may be written in pieces: its first is enough.
     const first = choices?.[0]?.logprobs?.content?.[0]?.top_logprobs ?? []
     const each = words.map((word) => first.filter(({ token }) => { const piece = token.trim().toLowerCase(); return piece === word || (piece.length > 1 && word.startsWith(piece)) }).reduce((sum, { logprob }) => sum + Math.exp(logprob), 0)), all = each.reduce((a, b) => a + b, 0)
-    if (!all) throw new LookFailed('unreadable')
+    if (!all || (isToSend && at !== access && Math.max(...each) / all < SURE)) throw new LookFailed('unreadable')
     return each.map((one) => one / all)
-  } catch (error) { throw failed(error, until) }
+  }
+  try { return await (access.instead ? eitherOf(ask, access, access.instead, until, Math.min(BESIDE_MS, timeoutMs / 2)) : ask(access, until)) } catch (error) { throw failed(error, until) }
+}
+/** Ours judges worse than the first. Of 212 made-up messages that nobody wanted it held 63 to be right, and 2 when it was this sure, with 109 of 116 right ones still; of its 19 wrong
+ *  readings of an answer 1 is left (2026-12-31). */
+const SURE = 0.95
+/** The first answer to come: of [access], or of the one in its place, asked after [besideMs] or as soon as the first fails. */
+async function eitherOf<T>(ask: (at: LookAccess, over: AbortSignal) => Promise<T>, access: LookAccess, { away, ...its }: NonNullable<LookAccess['instead']>, until: AbortSignal, besideMs: number): Promise<T> {
+  const second = { ...access, ...its }, isUnread = (error: unknown): boolean => error instanceof LookFailed && error.kind === 'unreadable'
+  if (away.is()) return await ask(second, until)
+  // A key that has to be fetched is no silence of the server.
+  await whileAsked(access.key(), until)
+  const nth = away.asked(), stop = new AbortController(), over = AbortSignal.any([until, stop.signal])
+  let timer: NodeJS.Timeout | undefined, isKnown = false
+  const first = ask(access, over).then((found) => { isKnown = true; away.answered(); return found }, (error: unknown) => {
+    // Stopped is neither, and what could not be read was an answer.
+    if (!over.aborted) { isKnown = true; if (isUnread(error)) away.answered(); else away.failed() }
+    throw error
+  })
+  const beside = new Promise<void>((go, not) => { timer = setTimeout(go, besideMs); first.catch((error: unknown) => (isUnread(error) ? not(error) : go())) }).then(() => { over.throwIfAborted(); return ask(second, over) })
+  try {
+    return await Promise.any([first, beside])
+  } catch (error) { throw (error as AggregateError).errors[0] } finally {
+    clearTimeout(timer)
+    // Ours came first, or both had their time and said nothing.
+    if (!isKnown && (!until.aborted || isTimeUp(until))) away.silent(nth)
+    stop.abort()
+  }
 }
 /**
  * A model of theirs gives no odds, and an address of theirs may not have `/v1/chat/completions` at all: the one word is asked as text, and

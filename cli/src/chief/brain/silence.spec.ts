@@ -1,0 +1,159 @@
+/** The one door out of a turn (silence.ts): in an open talk they hear something, or a reason that allows silence is written. */
+import { randomUUID } from 'node:crypto'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Book } from '../shared/book.js'
+import type { ChiefAgent, Decision } from '../types.js'
+import { openDecisions, type Decisions } from './decisions.js'
+import { openDelivery } from './deliver.js'
+import { openNotes } from './notes.js'
+import { openTalk, type Talk } from './talk.js'
+import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+
+const QUESTION = 'The market sign is ready: should it show a fish or a crab?'
+let devices: FakeDevices, decisions: Decisions, talk: Talk, gives: string, odds: number | undefined, isOrder: boolean | undefined, shop: ChiefAgent, steps: string[], hears: number
+beforeEach(async () => {
+  vi.useFakeTimers({ now: new Date(2026, 11, 29, 12, 0) })
+  devices = new FakeDevices(); steps = []; hears = 0; gives = '<say></say>'; odds = 4; isOrder = undefined
+  const book = new Book(folder()), its = new FakeReader(), notes = await openNotes({ book, log: () => {} })
+  shop = ['Site', 'Garden', 'Bakery'].map((name) => its.add(name))[2]!
+  decisions = await openDecisions({ book, reader: its, model: 'm', log: () => {} })
+  talk = openTalk({
+    book, reader: its, decisions, notes, delivery: openDelivery({ reader: its, decisions, devices }), devices, session: { ask: async () => ({ text: gives, tokens: 1 }), close: async () => {} }, log: () => {},
+    whom: async () => odds, orders: async () => isOrder, claims: async () => [], trace: (step) => { steps.push(...step.code ?? []); return step.id ?? `t${++hears}` },
+  })
+  decisions.follow(() => talk.changed())
+  talk.line({ pro: true, quiet: false }); talk.line({ locked: false })
+  its.write(shop, 'agent', QUESTION)
+})
+afterEach(async () => { await talk.close(); decisions.stop(); vi.useRealTimers() })
+const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+const say = async (text: string): Promise<string> => { const from = devices.clips.length; steps.length = 0; talk.line({ heard: { id: randomUUID(), text, ms: 2_000 } }); await pass(8_000); return devices.clips.slice(from).map((one) => one.text).join(' ') }
+/** Others were heard here some minutes ago, in a talk that is over: from then on the room is one of many. */
+const wasMany = async (): Promise<void> => {
+  talk.line({ touch: 'talk' }); await pass(100); odds = -6
+  for (const words of ['Ben, could you pass the towel over there?', 'Ben, are you coming down for lunch then?', 'Mia, the kettle is boiling over.']) await say(words)
+  talk.line({ over: 'silence' }); await pass(120_000); odds = 4
+}
+const opens = async (more: Partial<Decision> = {}): Promise<void> => {
+  decisions.add({ kind: 'design', agent: shop.id, message: 1, question: QUESTION, options: ['A fish', 'A crab'], facts: [], spoken: QUESTION, pick: 0, why: 'x', yes: 0, topic: 'market sign', ...more })
+  const from = devices.clips.length; talk.changed(); await pass(25_000); expect(devices.clips.length).toBeGreaterThan(from)
+}
+
+describe('the four of 2026-12-31', () => {
+  it('1: they ask to hear it, and its name was heard wrongly', async () => {
+    await wasMany(); await opens(); gives = `<say>[calm] ${QUESTION}</say>`
+    expect(await say("Read mebakary's question.")).toContain('a fish or a crab?')
+  })
+  it("1 again, in English: a yes, and the name heard wrongly behind it", async () => {
+    await wasMany(); await opens(); gives = `<say>[calm] Bakery asks whether the sign should show a fish or a crab.</say>`
+    expect(await say("Yes. Read Mishak's question.")).toContain('a fish or a crab?')
+    expect(devices.sends).toEqual([])
+  })
+  it.each(['Go ahead, read it to me.', 'Read it to me.', 'Yes, read it out.', 'Yeah, let me hear it.'])('who asks for it as Chief has just asked for a minute hears it, with no name: "%s"', async (words) => {
+    await wasMany(); await opens()
+    expect(await say(words)).toContain('a fish or a crab?')
+    expect(devices.sends).toEqual([])
+  })
+  it.each(['What does Bakery need from me?', "Read me Bakery's question.", 'What does Bakery want?'])('who asks what an agent wants of them hears it: "%s"', async (words) => {
+    await wasMany(); await opens(); talk.line({ over: 'silence' }); await pass(1_000); talk.line({ touch: 'talk' }); await pass(100)
+    expect(await say(words)).toContain('a fish or a crab?')
+    expect(devices.sends).toEqual([])
+  })
+  it('"What needs me?", in a room of many: they hear the question itself', async () => {
+    await wasMany(); await opens(); talk.line({ over: 'silence' }); await pass(1_000); talk.line({ touch: 'talk' }); await pass(100)
+    expect(await say('What needs me?')).toContain('a fish or a crab?')
+  })
+  it('2: the judge takes what they say into "Good time?" for the room\'s', async () => {
+    await opens(); odds = -1.5
+    expect(await say('Chị có nghe rõ không?')).not.toBe('')
+  })
+  it('3: an order with a name that nobody has, in a room of many', async () => {
+    await wasMany(); await opens(); odds = -1
+    expect(await say('Have George write one line about the Saturday morning market')).not.toBe('')
+    expect(devices.sends).toEqual([])
+  })
+  it('4: a question about somebody, seconds after Chief\'s last word', async () => {
+    await wasMany(); await opens(); await say('Yes.'); odds = -1.5
+    expect(await say('What time does George have for opening now.')).not.toBe('')
+    expect(devices.sends).toEqual([])
+  })
+  it('who is far off, and by the sound of it does not speak to it, gets no word', async () => {
+    gives = '<say>[calm] Garden is still at work on the map.</say>'
+    const asks = async (id: string, loud: number): Promise<void> => { talk.line({ heard: { id, text: 'How is Garden doing?', ms: 2_000, loud } }); await pass(8_000) }
+    // Who had it before spoke lower than who has it now.
+    talk.line({ touch: 'talk' }); await pass(100)
+    for (const id of ['low1', 'low2', 'low3']) await asks(id, -36)
+    talk.line({ over: 'silence' }); await pass(120_000)
+    talk.line({ touch: 'talk' }); await pass(100); await asks('near', -25)
+    odds = -1; gives = '<say></say>'
+    const from = devices.clips.length
+    talk.line({ heard: { id: 'far', text: 'Did you bring the ladder?', ms: 2_000, loud: -36, speechless: true } }); await pass(8_000)
+    expect(devices.clips.slice(from).map((one) => one.text).filter(Boolean)).toEqual([])
+    expect(devices.sends).toEqual([])
+  })
+  it('where the judge is sure that it is the room\'s, it is, and the reason is written', async () => {
+    await wasMany(); await opens(); odds = -2.5
+    expect(await say('Can we take the early train then?')).toBe('')
+    expect(steps.join()).toContain('nothing was said: it was for somebody else in the room')
+  })
+})
+
+/** What stands before their words. Every one of them leaves an open talk, with nobody else heard in it. */
+const STANDS: Record<string, () => Promise<void>> = {
+  '"Got a minute?"': async () => { await opens() },
+  'the question itself': async () => { await opens(); await say('Yes.') },
+  'what it has just answered': async () => { talk.line({ touch: 'talk' }); await pass(100); gives = '<say>[calm] Garden is still at work on the map.</say>'; await say('How is Garden doing?') },
+}
+const WAYS = [
+  'Can you hear me all right?', 'Have George write one line about the market', 'What time does George open now.', "Read mebakary's question.", 'Tell Marcus the crab is nicer.', 'What did Bagel say about it?', 'What did you just tell Shaw?', 'The one with the claws I guess.',
+  'I was thinking about something else.', 'That thing from this morning, you know.', 'Is the crab the one with the hat?', 'Could be either one really.', 'Hmm, my sister likes the other.', 'It smells of paint in here.', 'What was I going to ask you?',
+  'Put it up in the kitchen then.', 'Say that in other words.', 'What was the first thing again?', 'So what does that mean for us?', 'We had fish on it last year.', 'Who made that one?', 'Oh the crab, the little one, ha.', 'Will that be done by Friday?',
+  'Is that the thing for George?', 'Give it to whoever did the last one.', 'I never liked the old one.', 'Nobody told me about that.', 'Any news on the poster?', 'Sorry, I was on the stairs.', 'Show me what is left.', 'Who asked for that?',
+  'Do we have to do that today?', 'Mishak can do that.', 'The door is open.', 'Turn it a bit to the left.', 'Which market is that for?', 'How long will it take then?', 'Make it nicer somehow.', 'He said it was fine.', 'I will be back in an hour.', 'Did anybody call?',
+]
+/** Two people who talk to each other, and neither to Chief. */
+const TALKS = [
+  ['Did you see the match last night?', 'He missed it again, just like in the spring.', 'Pass me the scissors, will you?', 'I will call you back in ten minutes, mum.'],
+  ['Ben, are you coming down for lunch?', 'In a minute, I have to finish this.', 'They have soup today.', 'Again?'],
+  ['Mum, are we still going tonight?', 'If the kids are asleep by then.', 'My sister can come over.', 'That would be nice.'],
+]
+describe.each(Object.keys(STANDS))('two people talk to each other right behind %s: nothing is said to them, and nothing goes', (stands) => {
+  it.each(TALKS)('and with no judge to say whose they are: "%s", "%s"', async (...all) => {
+    await STANDS[stands]!(); odds = undefined; gives = '<say></say>'
+    const sent = devices.sends.length, said: string[] = []
+    // "Again?" alone asks Chief to say it again.
+    for (const words of all) if (words !== 'Again?') said.push(await say(words))
+    expect([said.filter(Boolean), devices.sends.length]).toEqual([[], sent])
+  })
+  it.each(TALKS.flatMap((all) => [false, true].map((isMany) => [all, isMany] as const)))('%j (in a room of many: %s)', async (all, isMany) => {
+    if (isMany) await wasMany()
+    await STANDS[stands]!(); odds = -5; gives = '<say></say>'
+    const sent = devices.sends.length, said: string[] = []
+    for (const words of all) said.push(await say(words))
+    expect([said.filter(Boolean), devices.sends.length]).toEqual([[], sent])
+  })
+  it.each([['He missed it again, just like in the spring.'], ['Are we still going to the cinema tonight?']])('where no word of theirs tells it they are asked back once, and hear no more: "%s"', async (first) => {
+    await STANDS[stands]!(); odds = -5; gives = '<say></say>'
+    const said: string[] = []
+    for (const words of [first, 'By a mile, I would say.', 'That is how it goes with him.', 'It was the same last year.']) said.push(await say(words))
+    expect(said.filter(Boolean).length).toBeLessThanOrEqual(1)
+    expect(said.slice(1).filter(Boolean)).toEqual([])
+  })
+})
+/** These only tell something: behind an answer of Chief's, with nothing asked, they want no word. */
+const TELLS = /^(?:The one with|I |That thing|Could be|Hmm|It smells|Put it up|We had|Oh the|Nobody|Sorry|Mishak|The door|He said|Give it|Turn it|Make it)/
+describe.each(Object.keys(STANDS))('right behind %s, nothing they say meets silence', (stands) => {
+  for (const [name, set] of Object.entries({
+    'the judge has them for the room and is not sure, and the model for nobody': () => { odds = -1.5; gives = '<say></say>' },
+    'no verdict comes, and the model has no word': () => { odds = undefined; gives = '<say></say>' },
+    'all that the model says is taken out': () => { odds = 4; gives = `<say>[calm] ${QUESTION}</say>` },
+    'the judge is not sure, and the model asks back': () => { odds = 0.5; gives = '<say>[curious] What do you mean?</say>' },
+  })) for (const isMany of [false, true]) it.each(WAYS.filter((one) => stands !== 'what it has just answered' || !TELLS.test(one)))(`"%s" (${name}${isMany ? ', in a room of many' : ''})`, async (words) => {
+    if (isMany) await wasMany()
+    await STANDS[stands]!(); set()
+    const sent = devices.sends.length
+    const heard = await say(words)
+    expect(heard).not.toBe('')
+    if (odds !== 4) expect(devices.sends.length).toBe(sent)
+  })
+})

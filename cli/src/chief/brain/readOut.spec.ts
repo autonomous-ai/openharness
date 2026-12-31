@@ -52,7 +52,7 @@ describe.each(['en', 'vi'] as const)('in the talk (%s)', (tongue) => {
   })
   afterEach(async () => { await talk.close(); decisions.stop(); vi.useRealTimers() })
   const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
-  const comes = (): Decision => decisions.add({ kind: 'design', agent: shop.id, message: 1, question: ASKS[tongue], options: tongue === 'vi' ? ['Tám giờ', 'Chín giờ'] : ['Eight', 'Nine'], facts: [], spoken: ASKS[tongue], pick: 0, why: 'x', yes: 0, topic: tongue === 'vi' ? 'giờ trên biển chợ' : 'market sign time', isPrivate: false })
+  const comes = (): Decision => decisions.add({ kind: 'design', agent: shop.id, message: 1, question: ASKS[tongue], options: tongue === 'vi' ? ['Tám giờ', 'Chín giờ'] : ['Eight', 'Nine'], facts: [], spoken: ASKS[tongue], pick: 0, why: 'x', yes: 0, topic: tongue === 'vi' ? 'giờ trên biển chợ' : 'market sign time' })
   /** "Quick one on the market sign time. Got a minute?" They have not spoken yet, so it is in English: a topic that is not is left out. */
   const opens = async (): Promise<void> => { comes(); talk.changed(); await pass(25_000); expect(devices.clips.at(-1)?.text).toMatch(tongue === 'vi' ? /^(?:\[\w+\] )?Shop has a question for you\. / : /market sign time/) }
   const say = async (text: string): Promise<string> => { const from = devices.clips.length; talk.line({ heard: { id: randomUUID(), text } }); await pass(6_000); return devices.clips.slice(from).map((one) => one.text).join(' ') }

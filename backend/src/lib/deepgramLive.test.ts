@@ -44,9 +44,9 @@ afterEach(async () => {
   await fake.close()
 })
 
-async function opened(lang = 'en', sr = 16000) {
+async function opened(lang = 'en', sr = 16000, terms?: true) {
   const rec = recorder()
-  const live = openDeepgramLive({ apiKey: KEY, lang, sr, url: fake.url }, rec.handlers)
+  const live = openDeepgramLive({ apiKey: KEY, lang, sr, terms, url: fake.url }, rec.handlers)
   await rec.until('open')
   await fake.until(() => fake.peer !== undefined)
   return { rec, live }
@@ -86,7 +86,7 @@ describe('Deepgram live', () => {
     const says = (frame: object) => fake.peer!.send(JSON.stringify(frame))
 
     it('reach it once it is open, and are counted once it holds them', async () => {
-      const { rec, live } = await opened()
+      const { rec, live } = await opened('en', 16000, true)
       live.expect(['Phone prices', 'desk plants'])
       await fake.until(() => configured().length === 1)
       expect(fake.texts()).toEqual([{ type: 'Configure', keyterms: ['Phone prices', 'desk plants'] }])
@@ -101,7 +101,7 @@ describe('Deepgram live', () => {
     })
 
     it('are half as many where they were more than it takes, until it takes them', async () => {
-      const { rec, live } = await opened()
+      const { rec, live } = await opened('en', 16000, true)
       live.expect(['a1', 'b2', 'c3', 'd4', 'e5'])
       for (const n of [2, 3]) {
         await fake.until(() => configured().length === n - 1)
@@ -119,7 +119,7 @@ describe('Deepgram live', () => {
     })
 
     it('refused for any other reason are asked for no more', async () => {
-      const { rec, live } = await opened()
+      const { rec, live } = await opened('en', 16000, true)
       live.expect(['a1', 'b2'])
       await fake.until(() => configured().length === 1)
       says({ type: 'ConfigureFailure', request_id: 'r', code: 'CONFIGURE_INTERNAL_ERROR', description: 'x' })
@@ -130,8 +130,21 @@ describe('Deepgram live', () => {
     })
   })
 
-  it('says which words Deepgram doubts, as they stand in the text, with each answer and at the end', async () => {
+  it('is told no words, and doubts none, where none were to be named', async () => {
     const { rec, live } = await opened()
+    live.expect(['a1', 'b2'])
+    live.send(Buffer.alloc(32_000))
+    fake.results({ text: 'Trouble', isFinal: true, words: [{ word: 'trouble', confidence: 0.2, start: 0, end: 0.5 }] })
+    expect((await rec.until('result')).result).toEqual({ text: 'Trouble', final: true, start: 0, end: 1 })
+    live.finalize()
+    await fake.until(() => fake.texts().length === 1)
+    fake.results({ text: '', isFinal: true, fromFinalize: true })
+    expect(Object.keys((await rec.until('done')).done).sort()).toEqual(['ms', 'partial', 'text'])
+    expect(fake.texts()[0]).toEqual({ type: 'Finalize' })
+  })
+
+  it('says which words Deepgram doubts, as they stand in the text, with each answer and at the end', async () => {
+    const { rec, live } = await opened('en', 16000, true)
     live.send(Buffer.alloc(64_000))
     const word = (punctuated: string, confidence: unknown) => ({ word: punctuated.toLowerCase(), punctuated_word: punctuated, confidence, start: 0, end: 0.5 })
     fake.results({ text: 'Trouble label on clock.', isFinal: true, duration: 1, words: [word('Trouble', 0.41), word('label', 0.98), word('on', 0.65), word('clock.', 0.3)] })

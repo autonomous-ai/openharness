@@ -15,6 +15,6 @@ const LETTERS = 400
 
 /** False where it is not, or nobody could say: then it is quiet until its time. */
 export async function isQuietOver({ wish, heard }: OnQuiet, access: LookAccess, signal: AbortSignal): Promise<boolean> {
-  const text = redact(`${wish ? `They asked for it: "${wish.slice(0, LETTERS)}"\n` : ''}They say now: "${heard.slice(0, LETTERS)}"`)
+  const text = `${wish ? `They asked for it: "${redact(wish).slice(0, LETTERS)}"\n` : ''}They say now: "${redact(heard).slice(0, LETTERS)}"`
   return await oddsOf({ system: prompt('quiet-over'), text, access, of: 'over', against: 'still', timeoutMs: OVER_MS, signal }).then((odds) => odds >= 0, () => false)
 }

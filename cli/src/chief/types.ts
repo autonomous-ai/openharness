@@ -198,14 +198,15 @@ export type ChiefLine =
    *  are done. Nothing is sent, decided or kept on it. A `heard` under the same id: it was all, and what was begun stands.
    *  `speaking` again, or a `heard` under another id: it was not, and what was begun is dropped. [unsure], [loud]: as in `heard`,
    *  whose own hold. */
-  | { perhaps: { id: string; text: string; /** How long they had been silent by then. */ silentMs?: number; /** Their twenty seconds are over, and this voice alone holds the talk; or nobody as near as they are has said it. Whether it is the room's is asked now (`room`). */ late?: true; unsure?: string[]; loud?: number } }
+  | { perhaps: { id: string; text: string; /** How long they had been silent by then. */ silentMs?: number; /** Their twenty seconds are over, and this voice alone holds the talk; or nobody as near as they are has said it. Whether it is the room's is asked now (`room`). */ late?: true; unsure?: string[]; loud?: number; /** As in `heard`. */ speechless?: true } }
   /** Behind what `perhaps` [id] told somebody farther off is heard to say [text], or they do themselves, more softly: is it the same person going on? (`Devices.aside`) */
   | { aside: { id: string; n: number; text: string; /** It was heard before that, and not behind it: as they had not begun, or began softly. */ isBefore?: true } }
   /** [ms]: from the end of their words to the words read. [unsure]: words of [text] that the recognizer itself doubts. What
    *  rests on one is asked back, not sent. [loud]: how loud the voice in the recording was, in dB of full scale, to a tenth: who sits
    *  at the Pro is louder than the room, most of the time. [tooMany]: the recognizer gave too many words for the speech.
-   *  The words are discarded. Only the request to repeat may follow. */
-  | { heard: { id: string; text: string; ms?: number; unsure?: string[]; loud?: number; /** A note for that agent, and not to Chief (docs/live-talk.md). Without words nothing of it was made out, though somebody spoke. */ to?: string; /** Nobody ended that note: whether it was for that agent is asked. */ isLeft?: true; tooMany?: true } }
+   *  The words are discarded. Only the request to repeat may follow. [speechless]: words were made out, and nobody speaks in it by its sound
+   *  alone: far off, or in a very low voice. */
+  | { heard: { id: string; text: string; ms?: number; unsure?: string[]; loud?: number; /** A note for that agent, and not to Chief (docs/live-talk.md). Without words nothing of it was made out, though somebody spoke. */ to?: string; /** Nobody ended that note: whether it was for that agent is asked. */ isLeft?: true; tooMany?: true; speechless?: true } }
   /** `talk`: a light was tapped. They lead and the microphone is open, so Chief says nothing. `stop`: Chief was cut off, and
    *  listens. `shut`: they tapped as they spoke, which sends what they have said: before the `heard` of it, or after that where a pause
    *  had ended it a moment before. */
@@ -282,10 +283,9 @@ export type RowIcon = (typeof ROW_ICONS)[number]
 /** A row of DECISIONS. [topic]: two to four words. It is cut to what a row holds. [since]: when it opened, in seconds since 1970:
  *  the row says how long ago that is. [urgent]: the time that makes it so, as the row says it: "by 18:00". [options]: their own words, without a yes or
  *  no before them, so that the person is heard right when they say one: no Pro shows them. [pick]: the one that Chief would take, in the option's own words, 40
- *  letters at most: the very one that it says in `advice` (decide/advice.ts). Left out in `ask`, and while there is none yet.
- *  [cover]: what stands there in place of the topic while others may see it, until they tap it. [icon]: what kind of decision it is, before a word
+ *  letters at most: the very one that it says in `advice` (decide/advice.ts). Left out in `ask`, and while there is none yet. [icon]: what kind of decision it is, before a word
  *  of it is read; none is a question. */
-export interface ChiefRow { id: string; topic: string; agent: string; icon?: RowIcon; engine?: string; since?: number; urgent?: string; options?: string[]; pick?: string; cover?: string }
+export interface ChiefRow { id: string; topic: string; agent: string; icon?: RowIcon; engine?: string; since?: number; urgent?: string; options?: string[]; pick?: string }
 
 /** What Chief tells of words behind which they paused, each part as it is known: how likely it is, from 0 to 1, that they are through, again as their silence grows; that it has
  *  what comes next, and that they were a plain answer to its question; that they were for somebody else in the room, where that was asked (`late`). */
@@ -409,10 +409,6 @@ export interface Decision {
   question: string
   options: string[]
   facts: string[]
-  /** Whether the look found private details. An older or uncertain look may have no answer. */
-  isPrivate?: boolean
-  /** The look's second check found no private name in these exact words. */
-  checkedNames?: string
   /** What Chief says to bring it: who or what, the one thing that matters, the question, in five seconds (brain/sound.ts).
    *  Ready before it is asked, and never its own pick. */
   spoken: string
@@ -453,7 +449,7 @@ export interface Decision {
   /** What recalling picked, where their own model's pick took its place: which of the two is right more often is told by it (training/score.py). */
   recalled?: number
   /** Which text of the looks brought it (brain/look.ts): another one reads it anew at a start, as it does a 'circle', one that went in
-   *  circles. 'think' for what Think opened itself, 'again' for what a second look brought, 'them' for what they put off and want asked again, 'idea' for one of Chief's own: those are not read anew.
+   *  circles. 'think' for what Think opened itself, 'again' for what a second look brought, 'them' for what they put off and want asked again, 'idea' for one of Chief's own, 'asked' for one that they had asked it for: those are not read anew.
    *  'back': read anew it was not theirs, and it was taken back; another look may bring it again. */
   brought?: string
   /** How many of their own past calls were beside the question when [pick] was made (decide/recall.ts). None: the look's pick. */

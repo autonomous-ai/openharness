@@ -153,7 +153,7 @@ const NAME_MS = 1_500
 /** So sure that it is the name. One syllable sounds like many a word, two in a row like few and three like hardly any, and what is written as a name is one, of whomever. In English, where a first name is somebody they know, fewer words of its own are taken for one. */
 export const barOf = ({ parts, isWritten, isEnglish }: Pick<Near, 'parts' | 'isWritten' | 'isEnglish'>): number => (isEnglish ? (isWritten ? 0.45 : parts > 1 ? 0.6 : 0.7) : isWritten || parts > 2 ? 0.5 : parts === 2 ? 0.8 : 0.94)
 export async function nameOdds({ heard, word, names, isEnglish }: MaybeName, access: LookAccess, signal: AbortSignal): Promise<number> {
-  const [, name] = await chancesOf({ system: prompt(isEnglish ? 'near-name-english' : 'near-name'), text: redact([`As written: "${heard}"`, ...names.map((name) => `With the name: "${withName({ heard, word }, name)}"`), `In question: "${word}", or ${names.join(' or ')}`].join('\n')), access, words: ['word', 'name'], timeoutMs: NAME_MS, signal })
+  const [, name] = await chancesOf({ system: prompt(isEnglish ? 'near-name-english' : 'near-name'), text: redact([`As written: "${heard}"`, ...names.map((name) => `With the name: "${withName({ heard, word }, name)}"`), `In question: "${word}", or ${names.join(' or ')}`].join('\n')), access, words: ['word', 'name'], timeoutMs: NAME_MS, signal, isToSend: true })
   return name!
 }
 /** Undefined: nobody could say in time. */

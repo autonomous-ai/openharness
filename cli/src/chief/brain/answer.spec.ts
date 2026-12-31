@@ -46,7 +46,7 @@ const say = async (text: string): Promise<string> => {
 }
 const went = (): string[] => devices.sends.map(({ agentId, text }) => `${reader.agent(agentId)!.name}: ${text}`)
 const SPOKEN = "People film the oven greeting them. Owners could ask for it too. Should I have Kitchen add a 'good morning' command?"
-const idea = (more: Partial<Decision> = {}): Decision => decisions.add({ isPrivate: false, kind: 'idea', agent: kitchen.id, message: 0, order: 'Add a voice command "good morning" that plays the greeting tune, with a test and a line in the manual, on every oven since 2024.', question: "Should I have Kitchen add a 'good morning' command?", options: ['Yes, do it', 'No, leave it'], facts: ['Three films a week.'], spoken: SPOKEN, pick: 0, yes: 0, no: 1, why: 'They ask for it.', topic: 'Good morning', brought: 'idea', ...more })
+const idea = (more: Partial<Decision> = {}): Decision => decisions.add({ kind: 'idea', agent: kitchen.id, message: 0, order: 'Add a voice command "good morning" that plays the greeting tune, with a test and a line in the manual, on every oven since 2024.', question: "Should I have Kitchen add a 'good morning' command?", options: ['Yes, do it', 'No, leave it'], facts: ['Three films a week.'], spoken: SPOKEN, pick: 0, yes: 0, no: 1, why: 'They ask for it.', topic: 'Good morning', brought: 'idea', ...more })
 const asks = (question = 'The new menu is done. Print it tomorrow?', options = ['Yes, print it', 'No, wait with it']): Decision => decisions.add({ kind: 'ship', agent: kitchen.id, message: reader.write(kitchen, 'agent', question).n, question, options, facts: [], spoken: question, pick: 0, yes: 0, no: 1, why: 'x', topic: 'Menu' })
 const put = async (d: Decision): Promise<void> => { const from = devices.clips.length; talk.line({ touch: 'next', decision: d.id }); await devices.until(() => devices.clips.length > from) }
 /** It ends with no question of Chief's behind it. */
@@ -240,6 +240,14 @@ describe('what else they say to it', () => {
     table['Yes.'] = 'own'
     await say('Yes.')
     expect(went()).toEqual([expect.stringContaining('Chief said: "One key, yours, for both doors?"')])
+  })
+  it.each([['Garden starts at eight, I mean nine.', '"nine" counts'], ['Tell Garden to use tabs. Actually, spaces.', '"spaces" counts'], ['Garden takes the header, I mean the footer.', '"the footer" counts'], ['Garden, use tabs. Actually, spaces.', '"spaces" counts'], ['Garden starts at nine.', undefined], ['Garden started at eight, I mean nine.', undefined], ['Garden said it starts at eight, I mean nine.', undefined], ['Garden says eight, I mean nine.', undefined], ['Garden đã bắt đầu lúc tám giờ, ý anh là chín giờ.', undefined], ['Garden does the tests on Monday, actually Tuesday.', '"Tuesday" counts']])('the model is told what counts where they change their mind: "%s"', async (words, told) => {
+    let heard = ''
+    mind = async (text) => { heard += text; return '<say>[calm] Noted.</say>' }
+    await say(words)
+    expect(heard).toContain(words)
+    if (told) expect(heard).toContain(told)
+    else expect(heard).not.toContain('counts, in place of')
   })
   // "Có, nhưng ghi thuế ở dòng riêng." went as the option alone, and the "but" stood only in what they had said aloud (2026-12-31).
   it.each<[string[], string, number | Way, string]>([

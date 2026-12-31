@@ -893,8 +893,11 @@ Future<bool> discardPreparedWorktree(
   // From the common directory: `-C folder` would stand git inside the folder
   // it deletes, and Windows refuses to delete a process's current folder.
   // In turn with the repository's starts, as `worktree add` is.
+  // Named to Git, which takes no folder for a repository by its looks (_git).
+  final there = '--git-dir=$common';
   return _inTurn(await _realPath(common), () async {
     final removed = await git(common, [
+      there,
       'worktree',
       'remove',
       '--',
@@ -904,13 +907,19 @@ Future<bool> discardPreparedWorktree(
     if (made) {
       // The tip proven above; one that moved since is kept.
       final deleted = await git(common, [
+        there,
         'update-ref',
         '-d',
         ref!,
         head.output,
       ]);
       if (deleted.code == 0) {
-        await git(common, ['config', '--remove-section', 'branch.$branch']);
+        await git(common, [
+          there,
+          'config',
+          '--remove-section',
+          'branch.$branch',
+        ]);
       }
     }
     return true;
@@ -1035,7 +1044,18 @@ Future<({int code, String output, String errorOutput})> _git(
       'GIT_OPTIONAL_LOCKS': '0',
     });
   Process process;
-  final argv = ['--no-optional-locks', '-C', source, ...arguments];
+  // No file watcher, and Git only reads repositories by their own folder, as
+  // in the CLI's gitProject.ts.
+  final argv = [
+    '--no-optional-locks',
+    '-C',
+    source,
+    '-c',
+    'core.fsmonitor=false',
+    '-c',
+    'safe.bareRepository=explicit',
+    ...arguments,
+  ];
   try {
     process =
         await (startProcess?.call(argv, environment) ??

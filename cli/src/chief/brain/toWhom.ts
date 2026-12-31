@@ -89,7 +89,7 @@ const ROOM_MS = 10 * 60_000
 /** And that another Chief stands in it for a working day, as desks stay where they are. */
 const DESKS_MS = 8 * 60 * 60_000
 /** And that others work there for a week, over a long weekend too: their first two sentences of a day were taken for the person's, and what they agreed on among
- *  themselves went (2026-12-30). What is private (private.ts) goes by this. */
+ *  themselves went (2026-12-30). */
 const MANY_MS = 7 * 24 * 60 * 60_000
 /** What others said lately, as the judge is told it. */
 const TOLD_MS = 60_000, TOLD = 4
@@ -168,9 +168,14 @@ const PER_DB = 0.3
 /** Their voice is known by so many sentences. By fewer it says less: the first may have been a loud "Hello?". Nothing at all until then let
  *  a yes from the next table through in the first talk of whoever is new. */
 const KNOWN = 5
+/** Of 56 recordings in an office those said to Chief lay within 2.4 dB of each other, and the room's in which nobody speaks by the sound 9 and more below them. A soft "Yes."
+ *  has no speech in it either, by the sound, but is 6 below, or 8 (2026-12-31). */
+const FAR_BELOW = 9
+export const isFarBelow = (loud: number | undefined, theirs: readonly number[]): boolean => loud !== undefined && theirs.length > 0 && loud <= usualOf(theirs) - FAR_BELOW
+const usualOf = (theirs: readonly number[]): number => [...theirs].sort((a, b) => a - b)[Math.floor(theirs.length * MOSTLY)]!
 /** For Chief, or against it, by how loud it was against how loud they mostly are. Both in dB of full scale. */
 export function nearer(loud: number | undefined, theirs: readonly number[]): number {
   if (loud === undefined || !theirs.length) return 0
-  const usual = [...theirs].sort((a, b) => a - b)[Math.floor(theirs.length * MOSTLY)]!, n = Math.min(KNOWN, theirs.length)
+  const usual = usualOf(theirs), n = Math.min(KNOWN, theirs.length)
   return Math.max(-3, Math.min(3, n / (n + 1) * (KNOWN + 1) / KNOWN * PER_DB * (loud - usual + FURTHER)))
 }

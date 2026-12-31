@@ -33,6 +33,8 @@ their build. `os/` is not one of them: it [sets up Intern 3 computers](os/README
 - It just works, like magic. No switch to turn something on or off, no option, no "do you want this?": every one of them
   makes the magic disappear. Choose what is best for the person and build that, and add nothing that anh Dee did not ask
   for (anh Dee, 2026-12-31). Chief still asks, aloud, before something is deleted, paid or published.
+- No privacy rules in the product: Chief shows and says all that waits, with its advice, whoever is about. Nothing is
+  covered, held back or only offered (anh Dee, 2026-12-31).
 - Agents are the labs' own CLIs with their default settings.
 - Accept all stays off for subscriptions until Anthropic and OpenAI confirm in writing.
 - Talking to anh Dee: plain words, 1-3 short lines, more only when asked.

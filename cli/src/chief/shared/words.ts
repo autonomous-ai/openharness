@@ -118,7 +118,7 @@ const questionId = (id: string): string => (/^[\w:.-]{1,200}$/.test(id) ? id : c
 function rowIn(value: unknown, now: number): AgentRow | null {
   const { id, name, engine, folder, state, question, startedBy, at, background } = object(value), time = timeIn(at, now)
   if (typeof id !== 'string' || !isFileName(id) || !STATES.has(state) || time === null) return null
-  const text = (one: unknown, most = NAME_MOST): string => (typeof one === 'string' ? cutText(redact(cutText(one, most * 2)), most) : '')
+  const text = (one: unknown, most = NAME_MOST): string => (typeof one === 'string' ? cutText(redact(one), most) : '')
   const asked = object(question), { count, waits } = object(background)
   return {
     id, name: text(name), engine: text(engine),

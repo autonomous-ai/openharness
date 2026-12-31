@@ -13,22 +13,21 @@ describe('the words a recording is likely to hold', () => {
 
   it('that no one says are left out, and the rest goes on: none is worth losing the words for', () => {
     expect(checkedTerms(['', ' ', 'a', '42', 7, null, ['x'], 'a'.repeat(61), 'src/cable/voice.ts', 'https://x.y', 'kim@example.com', 'KEY=abc', 'term:0.15', 'one,two', 'a;b', '\u0007bell', 'plants'])).toEqual(['plants'])
-    for (const none of [undefined, null, 'plants', { 0: 'plants' }, 7]) expect(checkedTerms(none)).toEqual([])
+    expect(checkedTerms([])).toEqual([])
+    for (const none of [undefined, null, 'plants', { 0: 'plants' }, 7]) expect(checkedTerms(none)).toBeUndefined()
   })
 
-  it('are no more than Deepgram takes: a hundred, and what 500 tokens hold', () => {
-    const names = Array.from({ length: 300 }, (_, i) => `n${i}`)
-    expect(checkedTerms(names)).toEqual(names.slice(0, VOICE_TERMS_MAX))
-    // The likeliest come first, so the end of a long list goes.
+  it('are no list where they are more than a hundred, or more than the 500 tokens Deepgram takes', () => {
+    const names = Array.from({ length: VOICE_TERMS_MAX }, (_, i) => `n${i}`)
+    expect(checkedTerms([...names, 'N0', '42'])).toEqual(names)
+    expect(checkedTerms([...names, 'more'])).toBeUndefined()
     const long = Array.from({ length: 90 }, (_, i) => `Quyết định thứ ${i} về giá điện thoại`)
-    const kept = checkedTerms(long)
-    expect(kept.length).toBeGreaterThan(15)
-    expect(kept).toEqual(long.slice(0, kept.length))
-    expect(kept.length).toBeLessThan(40)
+    expect(checkedTerms(long.slice(0, 15))).toHaveLength(15)
+    expect(checkedTerms(long)).toBeUndefined()
   })
 
-  it('come in a header as JSON in base64url, and one that is not that holds none', () => {
+  it('of an upload come in a header as JSON in base64url, and one that is not that, or too long, holds none', () => {
     expect(termsFromHeader(header(['Giá điện thoại', 'desk plants']))).toEqual(['Giá điện thoại', 'desk plants'])
-    for (const none of [undefined, '', 'plants', header('plants'), header({ a: 1 }), '%%%', [header(['a b'])]]) expect(termsFromHeader(none)).toEqual([])
+    for (const none of [undefined, '', 'plants', header('plants'), header({ a: 1 }), '%%%', [header(['a b'])], header(Array.from({ length: VOICE_TERMS_MAX + 1 }, (_, i) => `n${i}`))]) expect(termsFromHeader(none)).toEqual([])
   })
 })
