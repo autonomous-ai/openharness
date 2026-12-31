@@ -147,7 +147,9 @@ void audio_silence(void) { SILENCED++; }
 void audio_speech_volume(unsigned percent) { (void)percent; }
 static bool SPEAKS;   // the speaker still reads the clip
 bool audio_speaking(void) { return SPEAKS; }
-bool audio_played(void) { return true; }
+static bool UNHEARD, FAILED;   // the clip ends unplayed: before its first sample, or in the middle
+bool audio_played(void) { return !UNHEARD && !FAILED; }
+bool audio_unheard(void) { return UNHEARD; }
 bool audio_speech_waits(void) { return false; }
 static bool SETTLED = true;   // the supply stands still after the start
 bool audio_speech_ready(void) { return SETTLED; }
@@ -2787,6 +2789,31 @@ static void a_voice_waits_for_the_start(void) {
     CHECK(U.model.chief.speaking);
 }
 
+// Nobody answers what they have not heard: after a clip that never left the speaker the talk is over, and no microphone opens. One that ran dry or was stopped in the middle is as any other.
+static void an_unheard_clip_asks_nothing(void) {
+    static uint8_t pcm[4096];
+    enum { HEARD, STOPPED, NOT_HEARD, WAYS };
+    for (int way = HEARD; way < WAYS; way++) {
+        setup();
+        pro_app_chief_ready(true, false);
+        struct pod_chief *c = &U.model.chief;
+        bool ok = true;
+        const char *over;
+        pro_app_chief_say(1, false, "", false, "");
+        CHECK(pro_app_chief_audio(1, 0, 4096, pcm, sizeof pcm) == 4096);
+        (void)pro_app_chief_played(&ok, &over);
+        CHECK(c->speaking && c->talk);
+        UNHEARD = way == NOT_HEARD;
+        FAILED = way == STOPPED;
+        now += 100;
+        pro_app_tick();
+        CHECK(!c->speaking && c->talk == (way != NOT_HEARD) && !c->listen_at == (way == NOT_HEARD));
+        CHECK(pro_app_chief_played(&ok, &over) == 1 && ok == (way == HEARD));
+        CHECK(way == NOT_HEARD ? over && !strcmp(over, "end") : !over);
+        UNHEARD = FAILED = false;
+    }
+}
+
 static void small_cable_stack(void) {
     on_live_for_a_while();
     size_t base = stack_used(idle_task);   // what the thread itself puts on it (TLS, start frames)
@@ -2920,6 +2947,7 @@ int main(int argc, char **argv) {
 #endif
         {"a_slow_voice_on_a_still_live", a_slow_voice_on_a_still_live},
         {"a_voice_waits_for_the_start", a_voice_waits_for_the_start},
+        {"an_unheard_clip_asks_nothing", an_unheard_clip_asks_nothing},
         {"live_wants_a_real_swipe", live_wants_a_real_swipe},
         {"a_tile_resolves_by_its_agent", a_tile_resolves_by_its_agent},
         {"notice_shows_three_seconds", notice_shows_three_seconds},

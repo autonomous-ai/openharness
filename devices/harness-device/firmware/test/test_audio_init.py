@@ -46,7 +46,7 @@ static void log_ignore(const char *fmt,...) { (void)fmt; }
 #define ESP_CODEC_DEV_TYPE_IN 1
 #define ESP_CODEC_DEV_TYPE_OUT 2
 typedef struct resource { int kind; bool enabled; struct resource *dependency; } resource;
-typedef struct { int dma_frame_num,dma_desc_num; } i2s_chan_config_t;
+typedef struct { int dma_frame_num,dma_desc_num; bool auto_clear; } i2s_chan_config_t;
 typedef struct { int clk_cfg,slot_cfg; struct { int mclk,bclk,ws,dout,din;struct{bool mclk_inv,bclk_inv,ws_inv;}invert_flags;}gpio_cfg; } i2s_std_config_t;
 typedef struct { bool (*on_recv_q_ovf)(void *,void *,void *); } i2s_event_callbacks_t;
 typedef struct { int port; resource *rx_handle,*tx_handle; } audio_codec_i2s_cfg_t;

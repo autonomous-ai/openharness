@@ -80,6 +80,8 @@ static unsigned pets_held, pet_offers, pet_aborts, pets_changed;
 static bool custom_pets=true;   // today's face is the dial's, and has them
 static bool ui_custom_pets(void) {return custom_pets;}
 static void ui_pets_changed(void) {pets_changed++;}
+static atomic_bool s_session;
+static bool ui_chief_may_name(bool session) {(void)session;return false;}   // with him: test_chief_wire.c
 static size_t pet_store_held(char ids[][17],size_t max) {assert(max>=pets_held);if(pets_held)strcpy(ids[0],"0102030405060708");return pets_held;}
 static bool pet_store_offer(const char *id,uint32_t size,uint32_t crc) {(void)id;(void)size;(void)crc;pet_offers++;return true;}
 static bool pet_store_slice(const uint8_t *data,size_t len) {(void)data;(void)len;return true;}

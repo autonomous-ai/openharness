@@ -28,8 +28,17 @@
 #define PRO_APP_ROOM 1        // the tables of pro_app.c and pro_cable.c are in the memory of Chief's face (chief_face.c): a dial without him has none
 #define PRO_CABLE_ROOM 1
 
+// ---- sound ---------------------------------------------------------------------------------------------------
+#define AUDIO_LENT 1          // the speaker and the microphone are today's driver's (chief_codecs.h)
+#define SPEECH_MOST 45        // 7.5 dB under the Pro's loudest: this dial cannot see its port weaken (chief_sound.c)
+
 // ---- names ---------------------------------------------------------------------------------------------------
 // The two firmwares grew from one, and these are in both. The Chief copy's have a prefix. test_chief_names.py holds the list to what is so.
+#define audio_capture_init chief_audio_capture_init
+#define audio_capture_overruns chief_audio_capture_overruns
+#define audio_capture_read chief_audio_capture_read
+#define audio_capture_start chief_audio_capture_start
+#define audio_capture_stop chief_audio_capture_stop
 #define cable_features_parse chief_cable_features_parse
 #define cable_json_guard chief_cable_json_guard
 #define cable_link_set_log_framing chief_cable_link_set_log_framing   // from here to last_words_report: chief_port.c says why

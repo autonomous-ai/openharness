@@ -74,14 +74,14 @@ function deskOf() {
   const voice: VoiceAccess = { async *speak() { yield sound } }
   const start = vi.fn(() => ({ stop: () => {} }))
   const face = { isSignedIn: vi.fn(() => true), isShown: vi.fn(() => true), came: vi.fn(), refused: vi.fn() }
-  const soon = vi.fn(), here = vi.fn()
+  const soon = vi.fn(), here = vi.fn(), asked = vi.fn()
   const volumes = { of: vi.fn((_mac: string) => 10), set: vi.fn() }
   const desk = new ChiefDesk({
     lines: { isOpen: () => true, pro: (state) => { states.push(state) }, tell: (line) => { lines.push(line); return true } },
-    voice: async () => voice, start, connected: vi.fn(), left: vi.fn(), wakeDisplay: vi.fn(), notes: { keep: vi.fn(), take: () => [] }, face, look: vi.fn(async () => {}), soon, here, talking: vi.fn(), mayBegin: () => true, volumes,
+    voice: async () => voice, start, connected: vi.fn(), asked, left: vi.fn(), wakeDisplay: vi.fn(), notes: { keep: vi.fn(), take: () => [] }, face, look: vi.fn(async () => {}), soon, here, talking: vi.fn(), mayBegin: () => true, volumes,
     quiet: { isQuiet: () => false, told: vi.fn() },
   })
-  return { desk, face, lines, states, sound, start, soon, here, volumes, notes: () => lines.flatMap((line) => 'heard' in line ? [line.heard.text] : []) }
+  return { desk, face, lines, states, sound, start, asked, soon, here, volumes, notes: () => lines.flatMap((line) => 'heard' in line ? [line.heard.text] : []) }
 }
 
 async function plugged(over: Partial<CableHost> = {}, chief: ReturnType<typeof deskOf> | null = deskOf()) {
@@ -116,6 +116,18 @@ async function plugged(over: Partial<CableHost> = {}, chief: ReturnType<typeof d
 }
 /** Every promise that waits on nothing has run, and the writes with them. */
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve)) }
+
+describe('what a Pro says of its port', () => {
+  it('0 is no voice, and anything over it is one; the log knows the message', async () => {
+    const { port, greet, states, logged } = await plugged()
+    await greet()
+    port.say({ t: 'supply', mv: 4_600, volume: 0 }); await settle()
+    expect(states.at(-1)).toEqual({ pro: false, quiet: false, isMute: true })
+    port.say({ t: 'supply', mv: 4_700, volume: 30 }); await settle()
+    expect(states.at(-1)).toEqual(awake)
+    expect(logged.filter((line) => /unhandled/.test(line))).toEqual([])
+  })
+})
 
 describe('which boards are told of Chief', () => {
   it('a Pro that says v4 is, right after its welcome, and Chief\'s process starts', async () => {
@@ -233,6 +245,35 @@ describe('which boards are told of Chief', () => {
       desk.face.isShown.mockReturnValue(false)
       desk.face.isSignedIn.mockReturnValue(false)
       expect((await run([ROUND], desk)).start).toBe(0)
+      expect(desk.asked).not.toHaveBeenCalled()
+    })
+
+    // Else nothing would ever stop a process that began for a dial he does not come up on.
+    it('is one that his process runs for, said with each hello, also while he has not come up', async () => {
+      const desk = deskOf()
+      desk.face.isShown.mockReturnValue(false)
+      await run([ROUND, ROUND], desk)
+      expect(desk.asked).toHaveBeenCalledTimes(2)
+    })
+
+    it('a recording to him that ends after he has gone here is over, with no fault', async () => {
+      const desk = deskOf(), { port, greet, host, notes } = await plugged(sees, desk)
+      await greet(ROUND)
+      port.say({ t: 'voice.begin', agentId: '@chief', lang: 'en', sr: 16_000, uploadId: 'u1' })
+      port.pcm(sentence())
+      await settle()
+      desk.face.isShown.mockReturnValue(false)
+      await greet(ROUND)
+      port.say({ t: 'voice.end', uploadId: 'u1' })
+      await settle()
+      expect(host.onFault).not.toHaveBeenCalled()
+      expect(notes()).toEqual([])
+      expect(host.sendTurn).not.toHaveBeenCalled()
+      // And the next one is taken: nothing of it is left open.
+      port.say({ t: 'voice.begin', agentId: 'a1', lang: 'en', sr: 16_000, uploadId: 'u2' })
+      port.pcm(sentence())
+      port.say({ t: 'voice.end', uploadId: 'u2' })
+      await vi.waitFor(() => expect(host.sendTurn).toHaveBeenCalledOnce())
     })
 
     it('has him with its next hello once he came up, and is told all as at a first one', async () => {

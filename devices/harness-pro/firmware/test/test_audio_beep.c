@@ -28,10 +28,13 @@ static int s_more_at;   // the block during whose write more of the clip comes (
 static unsigned s_more_have;
 static bool s_more_whole;
 static bool s_fail_open;
+static int64_t s_now_us;   // moves while the speaker waits, and by this much with each block that it plays
+static int s_block_us;
 static int s_stale;   // blocks that wait in the microphone's queue
 static int s_mic_amp, s_mic_blocks;   // how loud those are, on top of an offset; and how many more come with each block played
 static bool s_amp;   // the amplifier is on
 static int s_turned_at;   // the block after which a clip was turned down (0: it was not)
+static int s_turns, s_turns_ms[4];   // … how often, and when
 static int s_falls_to = -1;   // what it is turned down to
 static int s_volume = SPEECH_MOST;   // what the next clip must play at
 static int s_beeps_at = BEEP_VOLUME;   // … and a beep
@@ -52,7 +55,7 @@ static int s_levels_n;
 static int16_t s_heard[AUDIO_SAMPLE_RATE * 2];   // what reached the codec of a clip, its silent end included
 static size_t s_heard_n;
 // The supply, one entry a read, the last one held; and the read that gets no answer (1-based; 0: none).
-static struct { unsigned vbus, vsys; bool limited; } s_supply[40] = {{5000, 4900, false}};
+static struct { unsigned vbus, vsys; bool limited; } s_supply[320] = {{5000, 4900, false}};
 static int s_supply_n = 1, s_supply_reads, s_supply_fails_at;
 bool power_supply(unsigned *vbus_mv, unsigned *vsys_mv, bool *limited)
 {
@@ -224,6 +227,7 @@ int esp_codec_dev_open(esp_codec_dev_handle_t dev, esp_codec_dev_sample_info_t *
 int esp_codec_dev_set_out_vol(esp_codec_dev_handle_t dev, int volume)
 {
     CHECK(dev == &s_spk_tok && volume == (!audio_speaking() ? s_beeps_at : s_writes ? s_falls_to : s_volume));
+    if (audio_speaking() && s_writes && s_turns < 4) s_turns_ms[s_turns++] = (int)(s_now_us / 1000);
     if (audio_speaking() && s_writes) { s_turned_at = s_writes; s_falls_to = volume > 30 ? 30 : 0; }   // while it plays: the codec's volume alone, no other step
     else note("vol");
     codec_call();
@@ -235,6 +239,7 @@ int esp_codec_dev_write(esp_codec_dev_handle_t dev, void *data, int len)
     CHECK(dev == &s_spk_tok && data == s_tone && len > 0 && len <= (int)sizeof s_tone);
     if (!log_ends_with("write")) note("write");
     s_writes++;
+    s_now_us += s_block_us;
     if (audio_speaking() && s_writes==1) {
         CHECK(!audio_played());
         CHECK(atomic_load(&s_have) != 700 || audio_speech_level() > 0);   // the light is with the words from their first block
@@ -284,7 +289,6 @@ BaseType_t xTaskCreate(TaskFunction_t fn, const char *name, uint32_t stack, void
 }
 uint32_t ulTaskNotifyTake(BaseType_t clear_on_exit, TickType_t wait) { (void)clear_on_exit; CHECK(wait == pdMS_TO_TICKS(audio_speech_ready() ? 1000 : 100)); return 1; }
 BaseType_t xTaskNotifyGive(TaskHandle_t t) { (void)t; return pdPASS; }
-static int64_t s_now_us;   // moves only while the speaker waits
 int64_t esp_timer_get_time(void) { return s_now_us; }
 void vTaskDelay(TickType_t ticks)
 {
@@ -424,8 +428,7 @@ static void starts(uint64_t kept, int reason)   // the Pro, with this in its fla
 }
 
 // A clip under which the supply falls is turned down at that read, and those after it are no louder on this port, whatever the computer says, until three of them were heard whole.
-// Falling: 250 mV less at the input or 150 less inside than before the amplifier drew, or the chip holding the input current back. If it still falls 200 ms on it is turned down once
-// more, and 200 ms after that the clip ends with the amplifier off.
+// Falling: 250 mV less at the input or 150 less inside than before the amplifier drew, or the chip holding the input current back.
 static void a_falling_supply_turns_it_down(void)
 {
     static const struct { unsigned vbus, vsys; bool limited, falls; } to[] = {
@@ -447,19 +450,6 @@ static void a_falling_supply_turns_it_down(void)
             CHECK(audio_played() && !s_turned_at);
         }
     }
-    // It goes on falling: ten reads after each turn the next one, and then the end.
-    starts(0, ESP_RST_POWERON);
-    s_supply_n = 0;
-    s_falls_to = 45;
-    supply(2, 5000, 4900, false); supply(1, 4700, 4900, false);
-    say_half(60);
-    play_beep();
-    CHECK(!audio_played() && !audio_speaking() && s_turned_at == 12 && s_writes == 22 && log_ends_with("crumb:beep.done"));
-    CHECK(!strcmp(s_lines[s_nlines - 2], "W: chief stopped: the supply still falls"));
-    say_half(60);
-    s_supply_reads = 3;
-    play_beep();
-    CHECK(!audio_played() && !s_writes && !s_amp);   // there is no volume left that was borne here
     // One that stood low before the amplifier drew, or was held back already, has not fallen.
     starts(0, ESP_RST_POWERON);
     s_supply_n = 0;
@@ -471,6 +461,89 @@ static void a_falling_supply_turns_it_down(void)
     s_supply_n = 0;
     supply(1, 5000, 4900, false);
     starts(0, ESP_RST_POWERON);
+}
+
+// The chip measures each value once a second, and says the same one until then (seen on 31 December over 16 clips): a step down is judged by a value from after it. That it holds the
+// current back it says as it is. The Pro of that day, at 4.97 V: one value of 4753 inside, and the clip was over 0.4 s later, and Chief mute for good.
+static int16_t s_long[AUDIO_SAMPLE_RATE * 4];
+static void long_clip(int volume)
+{
+    clear();
+    s_turns = 0;
+    s_now_us = 0;
+    s_falls_to = 45;
+    s_volume = volume;
+    audio_speech_volume(60);
+    CHECK(audio_speak(s_long, AUDIO_SAMPLE_RATE * 4, true));
+    play_beep();
+}
+static void one_value_is_one_step(void)
+{
+    s_block_us = 20000;
+    starts(0, ESP_RST_POWERON);
+    s_supply_n = 0;
+    supply(20, 4971, 4957, false); supply(50, 4964, 4753, false); supply(1, 4964, 4892, false);
+    long_clip(60);
+    CHECK(audio_played() && s_turns == 1 && !strcmp(s_lines[2], "W: chief turned down to 45: the supply fell") && s_nlines == 4);
+    // It is as low in each value: a step for each, and the end.
+    starts(0, ESP_RST_POWERON);
+    s_supply_n = 0;
+    supply(20, 4971, 4957, false); supply(1, 4964, 4753, false);
+    long_clip(60);
+    CHECK(!audio_played() && s_turns == 2 && s_turns_ms[1] - s_turns_ms[0] >= 1150 && s_turns_ms[1] - s_turns_ms[0] <= 1300);
+    CHECK(s_now_us / 1000 - s_turns_ms[1] >= 1150 && s_now_us / 1000 - s_turns_ms[1] <= 1300);
+    CHECK(!strcmp(s_lines[s_nlines - 2], "W: chief stopped: the supply still falls") && log_ends_with("crumb:beep.done"));
+    // The next one is heard, and a chime.
+    s_supply_n = 0;
+    supply(1, 4971, 4957, false);
+    long_clip(30);
+    CHECK(audio_played() && !s_turns);
+    s_beeps_at = 30;
+    clear();
+    play_beep();
+    CHECK(!strcmp(s_log, BEEP));
+    s_beeps_at = BEEP_VOLUME;
+    // Held back it is at once, and a step is seen in it at once: 200 ms each.
+    starts(0, ESP_RST_POWERON);
+    s_supply_n = 0;
+    supply(20, 4971, 4957, false); supply(1, 4964, 4940, true);
+    long_clip(60);
+    CHECK(!audio_played() && s_turns == 2 && s_turns_ms[1] - s_turns_ms[0] == 200 && s_now_us / 1000 - s_turns_ms[1] >= 200 && s_now_us / 1000 - s_turns_ms[1] <= 240);
+    s_block_us = 0;
+    s_supply_n = 0;
+    supply(1, 5000, 4900, false);
+    starts(0, ESP_RST_POWERON);
+}
+
+// A clip of which nothing sounded is another matter than one that was cut in the middle (app/pro_app.c opens no microphone after it).
+static void an_unheard_clip_is_known(void)
+{
+    say_half(60);
+    play_beep();
+    CHECK(audio_played() && !audio_unheard());
+    say_half(60);
+    s_silence_at = 3;
+    play_beep();
+    CHECK(!audio_played() && !audio_unheard());
+    starts((uint64_t)3 << 16 | (uint64_t)4600 << 40, ESP_RST_POWERON);
+    s_supply_n = 0;
+    supply(1, 4600, 4600, false);
+    say_half(60);
+    CHECK(!audio_unheard());   // not known yet
+    play_beep();
+    CHECK(!audio_played() && !s_writes && audio_unheard());
+    starts(0, ESP_RST_POWERON);
+    s_supply_n = 0;
+    supply(1, 5000, 4900, false);
+    say_half(60);
+    s_fail_open = true;
+    s_spk_on = false;
+    play_beep();
+    CHECK(!audio_played() && audio_unheard());
+    clear();
+    say_half(60);
+    play_beep();
+    CHECK(audio_played() && !audio_unheard());
 }
 
 // On a weak port the codec gets the volume that it bears, and the sound comes up to it over 300 ms, from two fifths of it on. On a good one each sample is the clip's own after 10 ms.
@@ -834,6 +907,8 @@ int main(void)
     words_fade_in();
     words_say_what_they_drew();
     a_falling_supply_turns_it_down();
+    one_value_is_one_step();
+    an_unheard_clip_is_known();
     a_weak_port_is_spared();
     the_flash_knows_first();
     the_start_settles();

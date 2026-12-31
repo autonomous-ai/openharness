@@ -2,7 +2,6 @@
 // settings, cable_link_send, the machine table) is today's, and is not here. What only the Pro's own tasks call (pro_app_start, its render pass,
 // pro_cable_start) is not here either: nothing calls those, and the linker drops them.
 #include "app/pro_app.h"
-#include "audio/audio_capture.h"
 #include "board/power.h"
 #include "cable/cable_link.h"
 #include "sys/config_store.h"
@@ -40,19 +39,3 @@ void power_report(void) {}
 void config_store_tick(void) {}
 bool config_save_voicelang(const char *lang) { (void)lang; return false; }
 void pro_display_set_brightness(uint8_t level) { (void)level; }
-
-#ifdef ESP_PLATFORM
-// ---- the speaker: not there yet --------------------------------------------------------------------------------
-void audio_beep(void) {}
-bool audio_beep_active(void) { return false; }
-bool audio_speak(const int16_t *samples, uint32_t count, bool whole) { (void)samples; (void)count; (void)whole; return false; }
-void audio_speak_more(uint32_t count, bool whole) { (void)count; (void)whole; }
-void audio_speech_volume(unsigned percent) { (void)percent; }
-bool audio_speech_ready(void) { return false; }
-bool audio_supply(unsigned *mv, unsigned *volume, bool *took_power) { (void)mv; (void)volume; (void)took_power; return false; }
-bool audio_speaking(void) { return false; }
-bool audio_played(void) { return false; }
-bool audio_speech_waits(void) { return false; }
-unsigned audio_speech_level(void) { return 0; }
-void audio_silence(void) {}
-#endif

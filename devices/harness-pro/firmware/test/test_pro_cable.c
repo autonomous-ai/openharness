@@ -3366,6 +3366,16 @@ static void a_weak_port_is_told(void)
     CHECK(supply_for(1000) == 1 && !strcmp(told_supply, "{\"t\":\"supply\",\"mv\":4550,\"volume\":34}"));
     gives(4600, 44, true);
     CHECK(!supply_for(8000) && supply_for(3000) == 1);
+    // A Harness that began anew within the silence greets on a session that is up, and knows nothing: it is told, after its first welcome alone. One that goes on greets every
+    // 15 s, and hears it no more.
+    welcome();
+    feed("{\"t\":\"chief.ready\"}");
+    CHECK(!supply_for(30000));
+    for (int gone = 0; gone < 2; gone++) {
+        welcome();
+        feed(gone ? "{\"t\":\"chief.gone\"}" : "{\"t\":\"chief.over\"}");
+        CHECK(supply_for(1000) == 1 && !strcmp(told_supply, "{\"t\":\"supply\",\"mv\":4600,\"volume\":44}") && !supply_for(30000));
+    }
     gives(4790, 60, true);
     CHECK(supply_for(11000) == 1 && !strcmp(told_supply, "{\"t\":\"supply\",\"mv\":4790,\"volume\":60}"));
     CHECK(!supply_for(30000));
@@ -3485,12 +3495,36 @@ static void a_room_again_is_a_start(void *was)
 }
 #endif
 
+#ifdef PRO_CABLE_ROOM
+// What the round dial answers itself is only counted here: it is no gap in the numbers, a gap before it is found, and it is a sign of life.
+static void the_dials_own_frames_are_counted(void)
+{
+    feed("{\"t\":\"welcome\",\"seq\":7,\"features\":[\"resync\"],\"machine\":{\"id\":\"m1\",\"name\":\"Mac\"}}");
+    const uint32_t gaps = pro_cable_seq_gaps();
+    reset();
+    cJSON *ping = cJSON_Parse("{\"t\":\"ping\",\"seq\":8}");
+    pro_cable_passes(ping);
+    assert(!nsent && !nev && pro_cable_seq_gaps() == gaps);
+    feed("{\"t\":\"clock\",\"seq\":9}");
+    assert(pro_cable_seq_gaps() == gaps);
+    cJSON_SetNumberValue(cJSON_GetObjectItem(ping, "seq"), 11);
+    pro_cable_passes(ping);
+    assert(!nsent && pro_cable_seq_gaps() == gaps + 1);
+    pro_cable_end();
+    pro_cable_passes(ping);   // nobody there
+    assert(!nsent);
+    cJSON_Delete(ping);
+    pro_cable_begin(calloc(1, pro_cable_room_size()));
+}
+#endif
+
 int main(void)
 {
 #ifdef PRO_CABLE_ROOM
     void *room = calloc(1, pro_cable_room_size());
     pro_cable_begin(room);
     a_room_again_is_a_start(room);
+    the_dials_own_frames_are_counted();
 #endif
     pro_cable_start();   // the lock and the machine table; no tasks run on the host. The round dial never calls it: here, for the hello's tests
     pro_cable_test_no_session();

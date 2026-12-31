@@ -162,6 +162,13 @@ const STOP = /^(?:(?:no|nope|nah|oh|wait|hey|sorry|actually|please|ok|okay|chief
 /** So long after their own order a bare "Stop." is to that. */
 export const STOP_MS = 10_000
 export const stopsThat = (heard: string): boolean => !/\?\s*$/.test(heard) && STOP.test(plain(heard))
+const ENOUGH = /^(?:(?:no|oh|please|ok|okay|just|không|thôi|ơ|à) )*(?:leave (?:it|that)(?: (?:there|alone|be))?|(?:(?:that|it) (?:s|is) )?enough|để (?:đó|đấy|yên)|đủ|không cần)(?: (?:please|now|already|rồi|đi|em|nhé|nha|nữa|đã))*$/u
+/** So does "Dừng lại đi, đủ rồi." or "Leave it.": a stop in any words, with nothing to do instead. Only enough to ask by. */
+export const maybeStops = (heard: string): boolean => {
+  if (/\?\s*$/.test(heard)) return false
+  const parts = heard.split(/[,.!;…]+/u).filter((one) => plain(one)), others = parts.filter((one) => !stopsThat(one) && !ENOUGH.test(plain(one)))
+  return parts.length > others.length && !others.some((one) => isOrder(one))
+}
 /** In so many words they want back what went. A no is none: it may be to anything, and by a no nothing goes. */
 export const takesBack = (heard: string): boolean => { const words = plain(heard); return wantsBack(heard) || stopsThat(heard) || /^(?:(?:no|oh|wait|actually|please|ok|okay|sorry) )*(?:drop|scrap) (?:it|that|this)(?: (?:please|then|now))*$/u.test(words) }
 

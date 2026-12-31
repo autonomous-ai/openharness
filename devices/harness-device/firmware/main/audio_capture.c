@@ -1,4 +1,5 @@
 #include "audio_capture.h"
+#include "chief_codecs.h"
 #include "config_store.h"
 #include "audio_probe.h"
 #include "board_pins.h"
@@ -200,6 +201,7 @@ bool audio_capture_init(void)
     // Full-duplex I2S (BSP-exact): ES7210(ADC)+ES8311(codec) share BCLK/WS, so create both
     // tx+rx and enable them — RX-only setups leave the shared clocks misconfigured → silence.
     i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
+    chan_cfg.auto_clear = true;   // a ring that Chief's words leave dry plays silence
     chan_cfg.dma_frame_num = 160; // 10ms of mono PCM at 16kHz.
     chan_cfg.dma_desc_num = 12;   // 120ms of DMA headroom, independent of the USB sender.
     if (i2s_new_channel(&chan_cfg, &s_tx, &s_rx) != ESP_OK) return capture_init_failed("I2S allocation");
@@ -290,4 +292,21 @@ int audio_capture_read(uint8_t *buf, int len)
 void audio_capture_stop(void)
 {
     if (s_open) { esp_codec_dev_close(s_mic); s_open = false;atomic_store(&s_capture_requested,false);xSemaphoreGive(s_codec_lock); }
+}
+
+// As a recording holds them: a chime stops within its 20 ms, or is not begun.
+bool audio_codecs_lend(audio_codecs_t *out)
+{
+    if (!s_mic || !s_spk) return false;
+    atomic_store(&s_capture_requested, true);
+    xSemaphoreTake(s_codec_lock, portMAX_DELAY);
+    atomic_store(&s_capture_requested, true);   // again: the end of the recording before took it away
+    *out = (audio_codecs_t){.rx = s_rx, .mic = s_mic, .spk = s_spk, .amplifier = BSP_PA_IO, .overruns = &s_rx_overruns};
+    return true;
+}
+
+void audio_codecs_back(void)
+{
+    atomic_store(&s_capture_requested, false);
+    xSemaphoreGive(s_codec_lock);
 }

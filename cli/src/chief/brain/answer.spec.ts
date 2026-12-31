@@ -262,6 +262,72 @@ describe('what else they say to it', () => {
     expect(went()).toEqual([])
     expect(judged).toEqual(['Did they not call her yesterday?'])
   })
+  // "Ừ, bỏ đi.", to "Tôi bỏ nó đi nhé?", told its agent that it is not needed any more: the opposite of what they said.
+  const OFF: Array<[string, string]> = [...['Ừ, bỏ đi.', 'Được, bỏ đi em.', 'Bỏ đi.', 'Ok, bỏ nó đi.'].map((words): [string, string] => ['Bước hỏi mật khẩu làm kiểm thử chậm. Bỏ nó đi nhé?', words]),
+    ...['Yes, forget it.', 'Yes, drop it.', 'Drop it.', 'Yeah, scrap that.'].map((words): [string, string] => ['The password step makes the tests slow. Drop it?', words])]
+  it.each(OFF.flatMap(([question, words]) => ([0, 'over'] as const).map((is) => [question, words, is] as const)))('to a question that asks to drop something, such words are the yes: "%s" "%s", read as %s', async (question, words, is) => {
+    const d = asks(question, ['Yes', 'No'])
+    await put(d)
+    // Whom they speak to is left off before anybody reads it.
+    const read = words.replace(' em.', '.')
+    table[read] = is; gone[read] = 'gone'
+    await say(words)
+    expect(went()).toEqual([expect.stringMatching(/^Kitchen: Yes/)])
+    expect(decisions.get(d.id)!.how).not.toBe('over')
+  })
+  it('but not with another thing beside it, or none of the question', async () => {
+    const [question, words] = OFF[0]!
+    lasts = () => true
+    await put(asks(question, ['Yes', 'No']))
+    table[words] = 'over'; gone[words] = 'gone'
+    await say(words)
+    for (const other of ['Ừ, bỏ luôn bước hỏi tên.', 'Ừ, bỏ quên cái ô.']) { table[other] = 'over'; gone[other] = 'gone'; await say(other) }
+    expect(went()).toEqual([])
+  })
+  it.each([['open', 1], [undefined, 1], ['back', 0]] as const)('and nobody is asked whether that was a yes, unless they took it back: %s', async (is, times) => {
+    const [question, words] = OFF[0]!
+    await put(asks(question, ['Yes', 'No']))
+    table[words] = [0, 0.6]; gone[words] = is
+    await say(words)
+    expect(went()).toHaveLength(times)
+  })
+  it.each([[OFF[0]!, 'Ừ.'], [OFF[0]!, OFF[0]![1]], [OFF[5]!, 'Yes.'], [OFF[5]!, OFF[5]![1]]] as const)('and where that takes off what protects, it is read back first, and goes by the next yes: %s %s', async ([question, words], next) => {
+    const d = asks(question, ['Yes', 'No'])
+    lasts = () => true
+    await put(d)
+    table[words] = 'over'; gone[words] = 'gone'
+    expect(await say(words)).toMatch(/\?/)
+    expect([went(), decisions.open().some(({ id }) => id === d.id)]).toEqual([[], true])
+    table['Ừ.'] = 0
+    await say(next)
+    expect(went()).toEqual([expect.stringMatching(/^Kitchen: Yes/)])
+  })
+  it.each([0, 'over'] as const)('a yes at its head to any other question does not end it: it is asked once, read as %s', async (is) => {
+    const d = asks()
+    await put(d)
+    table['Yes, forget it.'] = is; gone['Yes, forget it.'] = 'gone'
+    expect(await say('Yes, forget it.')).toMatch(/\?/)
+    expect([went(), decisions.open().some(({ id }) => id === d.id)]).toEqual([[], true])
+  })
+  it.each([['The old step makes the tests slow. Drop it?', 'It is gone already.'], ['The old step makes the tests slow. Drop it?', 'Never mind.'], ['The new menu is done. Print it tomorrow?', 'Forget it.'], ['The new menu is done. Print it tomorrow?', 'Bỏ đi.']])('what ends it still does: "%s" "%s"', async (question, words) => {
+    const d = asks(question, ['Yes', 'No'])
+    await put(d)
+    table[words] = 'over'; gone[words] = 'gone'
+    await say(words)
+    expect([went().filter((one) => /^Kitchen: Yes/.test(one)), decisions.open().some(({ id }) => id === d.id)]).toEqual([[], false])
+  })
+  it.each([['Yes, drop it.', 1], ['Drop it.', 0]] as const)('to what Chief would tell an agent "%s" sends it %d times at once', async (words, times) => {
+    expect(await say('Garden could drop the password step.')).toMatch(/drop the password step/)
+    table[words] = 'over'; gone[words] = 'gone'
+    const said = await say(words)
+    expect([went().length, isDone(said)]).toEqual([times, times === 1])
+  })
+  it('and a yes that they take back in the same breath is none', async () => {
+    await put(asks('Bước hỏi mật khẩu làm kiểm thử chậm. Bỏ nó đi nhé?', ['Yes', 'No']))
+    table['Ừ, à khoan, bỏ câu đó đi.'] = 0; gone['Ừ, à khoan, bỏ câu đó đi.'] = 'back'
+    await say('Ừ, à khoan, bỏ câu đó đi.')
+    expect(went()).toEqual([])
+  })
   // "Có số rồi, khỏi cần." was read as the yes, five times of five.
   it.each(['Có sơn rồi, khỏi cần.', 'We have some, nobody needs more.'])('what says that it is not needed is no yes: "%s"', async (words) => {
     const one = asks('The gate is painted. Buy more paint?', ['Yes, buy it', 'No, we have some'])
