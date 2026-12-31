@@ -76,6 +76,17 @@ const SAME_AGAIN = 0.7
 interface Read { isSo?: boolean; word: Promise<boolean> }
 /** A question that asks one thing and no more. "I've told Shop, anything else?" says something as well. */
 const ONLY_ASKS = /^(?:(?![,;:] | [–—-] ).)*\?$/u
+/** So many letters take a second and a half to say, and the voice of what comes behind them is there by then. */
+const BEGINS_LETTERS = 24
+/** The first of [text] that is long enough to begin with: what is offered or asked at its end may still be left out. */
+const beginningOf = (text: string): string => {
+  let first = ''
+  for (const one of sentences(text)) {
+    first = [first, one].filter(Boolean).join(' ')
+    if (first.length >= BEGINS_LETTERS) break
+  }
+  return first
+}
 const IS_SO: Read = { isSo: true, word: Promise.resolve(true) }
 /** What one answer of its has written by now. */
 interface Written { soFar: string; besideTool: boolean; /** The sentence that would begin it, and is read. */ waitsFor?: Read; waitsForOrder?: true; waitsForWho?: true; isOver?: true }
@@ -372,7 +383,7 @@ export function openByModel(talk: Talking): ByModel {
       if (!first || !mayBegin(first)) return
       const its = readOf(first)
       // Its voice takes about as long as the word on it: one after the other, an answer began half a second later (measured with the real model, 2026-12-31).
-      if (made !== first && !(its.isSo && isTheirs)) {
+      if (made !== first && turn.likely === undefined && !(its.isSo && isTheirs)) {
         made = first
         talk.voice.make(first, turn.clip)
       }
@@ -525,6 +536,14 @@ export function openByModel(talk: Talking): ByModel {
     }
     // What is not for Chief, or has its answer from code, has none here.
     early?.comes()
+    // What is said only once it is whole has its voice made as well: they wait for the microphone, and not for that behind it.
+    if (early && !isTheirs && made === undefined && turn.likely === undefined && turn.hush === undefined && !talk.isQuiet()) {
+      const first = beginningOf(reply.text)
+      if (first && !isOfOpen(first)) {
+        made = first
+        talk.voice.make(first)
+      }
+    }
     if (early && !await early.isTheirs) return
     if (called && isBare()) {
       await read()

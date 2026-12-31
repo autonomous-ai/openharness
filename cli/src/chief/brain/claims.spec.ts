@@ -213,6 +213,14 @@ describe('what it says went, and did not', () => {
     expect(await say('How is the gate at the north end?')).toMatch(/gate is dry/)
     expect(devices.made.slice(1, 2)).toEqual([''])
   })
+  it.each([
+    ['Which gate, the north one or the south one?', 'Which gate, the north one or the south one?'], ['Which one? The north gate is dry. Shall I ask Site about the other?', 'Which one? The north gate is dry.'],
+  ])('nor do they wait for the voice of what is said only once it is whole: as they pause its beginning is made: "%s"', async (answer, made) => {
+    mind = [async () => `<say>${answer}</say>`]
+    talk.line({ perhaps: { id: 'p', text: 'How is the gate?' } })
+    await devices.until(() => devices.made.length > 0)
+    expect([devices.made, devices.pieces]).toEqual([[made], []])
+  })
   it('with no word at all they still get an answer', async () => {
     reads = async () => false
     mind = [says('Site wrote at ten that the gate is dry.')]
