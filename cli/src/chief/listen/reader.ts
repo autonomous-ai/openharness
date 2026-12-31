@@ -116,7 +116,7 @@ export async function createReader({ folder, log, past, forgotten, wrote, isAlon
     wrote()
   })
   const states = openStates({
-    open: deps.open, own, roster: deps.roster, remains: deps.remains, leftAlone: deps.leftAlone, gone: deps.gone, starterOf: deps.starterOf, ownFolder: folder, log, now, ...(deps.pace && { pace: deps.pace }),
+    open: deps.open, own, roster: deps.roster, remains: deps.remains, leftAlone: deps.leftAlone, gone: deps.gone, stood: (id) => here.get(id)?.state, starterOf: deps.starterOf, ownFolder: folder, log, now, ...(deps.pace && { pace: deps.pace }),
   })
   states.follow((news) => {
     if ('row' in news) here.row(news.row)

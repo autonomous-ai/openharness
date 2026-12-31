@@ -66,10 +66,13 @@ export interface StatesPace {
   /** How long a state waits for the words before it: a drive, or a messages service, that does not answer holds up no more than
    *  that. The service is asked again once `most` is over, and no state waits for it until then. */
   words: number
+  /** How long a daemon that has only started may take to know which agents are at work: its own evidence of that is as old at
+   *  most (lib/turnActivity.ts `WORK_EVIDENCE_MS`). */
+  known: number
   /** How often the accounts are read. */
   accounts: number
 }
-export const STATES_PACE: StatesPace = { soon: 50, ended: 3_000, how: 1_000, left: 60_000, list: 30_000, retry: 1_000, most: 60_000, gone: 60_000, answer: 20_000, words: 5_000, accounts: 300_000 }
+export const STATES_PACE: StatesPace = { soon: 50, ended: 3_000, how: 1_000, left: 60_000, list: 30_000, retry: 1_000, most: 60_000, gone: 60_000, answer: 20_000, words: 5_000, known: 30_000, accounts: 300_000 }
 
 /** An agent's row is another; or it was deleted, and its words here are gone already; or the accounts are others. */
 export type StatesNews = { row: AgentRow } | { purged: string } | { accounts: true }
@@ -98,6 +101,8 @@ export interface StatesOptions {
   leftAlone(agent: string): Pick<Conversation, 'engine' | 'session'> | null
   /** Tells of each agent whose record leaves the daemon's folder of those that stopped, until it is called off (../roster.ts). */
   gone(heard: (agent: string) => void): () => void
+  /** How an agent stood when Listen was last there, where that is known. */
+  stood?(agent: string): ChiefState | undefined
   /** The agent that started this one, by name, as this computer recorded it. */
   starterOf(agent: string): string | undefined
   /** Chief's own folder: a session that works there is Chief's. */
@@ -121,6 +126,8 @@ interface Followed {
   /** The last event that said how it stands, and the last that told of its screen, by their number. */
   heardAt: number
   screenAt: number
+  /** The daemon's run that last said how it stands. */
+  run?: string
   /** The question open on its screen; without `question` while its words are asked for. */
   screen?: Screen
   /** Its turn is over as far as is known: what its conversation still asks, nobody waits for. */
@@ -196,7 +203,7 @@ const statusesOf = ({ statuses }: Message & { statuses?: unknown }): Array<Parti
 const givenAt = (message: Message, agent?: string): number | undefined =>
   statusesOf(message).flatMap(({ via, state, agentId, at }) => (via === 'hook' && state === 'delivered' && (agent === undefined || agentId === agent) ? Number(at) || [] : []))[0]
 
-export function openStates({ open, own, roster: openRoster, remains, leftAlone, gone: watchGone, starterOf, ownFolder, log, now, pace = STATES_PACE }: StatesOptions): States {
+export function openStates({ open, own, roster: openRoster, remains, leftAlone, gone: watchGone, stood, starterOf, ownFolder, log, now, pace = STATES_PACE }: StatesOptions): States {
   const followed = new Map<string, Followed>(), followers = new Set<(news: StatesNews) => void>(), said = new Set<string>()
   const sayOnce = (line: string): void => { if (!said.has(line)) { said.add(line); log(line) } }
   let line: Daemon | null = null, watches: Array<{ line: Daemon; key: string }> = [], watched = new Set<string>()
@@ -204,11 +211,13 @@ export function openStates({ open, own, roster: openRoster, remains, leftAlone, 
   /** Which list is wanted, whether one is asked for now, and when the last was. */
   let wanted: 'live' | 'whole' | null = null, isPressing = false, isLooking = false, listedAt = -Infinity, wholeAt = -Infinity
   let isMet = false
+  /** The daemon's run that the last list was of, and until when it may not have read every conversation, by `tick`. */
+  let run: string | undefined, unreadTo = -Infinity
   /** How many looks there were at the list for a cloud agent that it lacks. */
   let looksAway = 0
   let accounts: AccountThere[] = [], accountsAt = -Infinity
   const waiting: Array<() => void> = []
-  const timers = new Map<'open' | 'list' | 'later' | 'gone' | 'words' | 'given' | 'accounts', NodeJS.Timeout>(), openings = new Set<Wait>()
+  const timers = new Map<'open' | 'list' | 'later' | 'gone' | 'words' | 'given' | 'known' | 'accounts', NodeJS.Timeout>(), openings = new Set<Wait>()
   /** The guests' agents, known as such also once the registry has them no more: an id for each that one starts while this runs. */
   const guests = new Set<string>()
   /** The agents whose words are here and that no whole list has nor any file of the daemon's, and since when. */
@@ -222,7 +231,7 @@ export function openStates({ open, own, roster: openRoster, remains, leftAlone, 
   /** When the messages service was last asked, and until when it is not, by `tick`. */
   let givenAskedAt = -Infinity, silentTo = -Infinity
 
-  const arm = (what: 'open' | 'list' | 'later' | 'gone' | 'words' | 'given' | 'accounts', ms: number, act: () => void): void => {
+  const arm = (what: 'open' | 'list' | 'later' | 'gone' | 'words' | 'given' | 'known' | 'accounts', ms: number, act: () => void): void => {
     clearTimeout(timers.get(what))
     if (!isClosed) timers.set(what, setTimeout(() => { timers.delete(what); act() }, ms))
   }
@@ -411,6 +420,7 @@ export function openStates({ open, own, roster: openRoster, remains, leftAlone, 
     if (type === 'user_message') { turn(one, false); return }
     if (type === 'agent_activity' || type === 'turn_ended') {
       one.heardAt = number
+      one.run = run
       // How its last turn went, and what that left, is of the turn before.
       const { lastTurn, background, ...frame } = one.frame, isNext = isWorking || type === 'turn_ended'
       one.frame = { ...(isNext ? frame : one.frame), activity: { state: state || 'idle' } }
@@ -514,7 +524,8 @@ export function openStates({ open, own, roster: openRoster, remains, leftAlone, 
     if (!Array.isArray(agents)) throw new AgentClientError(string(error) || 'NO_LIST', 'no list')
     if (line !== its) return
     if (isWhole) wholeAt = tick()
-    const listed = new Set<string>()
+    const listed = new Set<string>(), epoch = (agents as Frame[]).flatMap(({ activity }) => (activity as { epoch?: string } | undefined)?.epoch ?? [])[0] ?? ''
+    if (epoch !== run) { run = epoch; unreadTo = tick() + pace.known }
     for (const frame of (agents as Frame[]).filter((one) => isAgent(one) && isFileName(one.id))) {
       if (isAnothers(frame)) { if (followed.has(frame.id)) letGo(frame.id); continue }
       listed.add(frame.id)
@@ -531,9 +542,18 @@ export function openStates({ open, own, roster: openRoster, remains, leftAlone, 
     if (line === its) await watch(its)
     if (isUnread && line === its) { isUnread = false; askWords() }
   }
+  /** [frame] of [one], if it is known. A daemon that has only started lists each as at rest until it has read its conversation:
+   *  of one that was at work that is no end of its turn before an event says so, or a list once all are read. */
+  const asKnown = (frame: Frame, one: Followed | undefined): Frame => {
+    const left = unreadTo - tick(), before = one ? stateIn(one.frame) : stood?.(frame.id)
+    if (left <= 0 || isCloud(frame) || before !== 'working' || (one && one.run === run) || stateIn(frame) !== 'idle') return frame
+    if (!timers.has('known')) arm('known', left, () => ask('live'))
+    return { ...frame, activity: { state: 'unknown' } }
+  }
   /** What a list that was asked for after the event numbered [from] says of an agent. */
-  const take = (frame: Frame, from: number): void => {
-    const { id, sessionId, status, updatedAt } = frame, one = followed.get(id), state = stateIn(frame)
+  const take = (told: Frame, from: number): void => {
+    const one = followed.get(told.id), frame = asKnown(told, one), runs = frame === told ? run : one?.run
+    const { id, sessionId, status, updatedAt } = frame, state = stateIn(frame)
     // What a cloud agent asks is pushed to no tool.
     if (isCloud(frame) && state === 'asking' && (!one || stateIn(one.frame) !== 'asking')) isUnread = true
     if (!one) {
@@ -545,11 +565,12 @@ export function openStates({ open, own, roster: openRoster, remains, leftAlone, 
       if (status === 'stopped' && !(now() - Date.parse(string(updatedAt)) < DAY_MS)) return
       // As its conversation is, what it was told is gone back a day for.
       const met = now(), from = met - DAY_MS
-      followed.set(id, { id, frame, heardAt: 0, screenAt: 0, isOver: state === 'stopped' || frame.activity?.state === 'idle', metAt: met, endedAt: from, askedAt: from, toAsk: { from, after: tick() - HANDED_MS }, waits: new Map(), handed: new Set(), isRefused: false, isDue: false, isSettling: false })
+      followed.set(id, { id, frame, run: runs, heardAt: 0, screenAt: 0, isOver: state === 'stopped' || frame.activity?.state === 'idle', metAt: met, endedAt: from, askedAt: from, toAsk: { from, after: tick() - HANDED_MS }, waits: new Map(), handed: new Set(), isRefused: false, isDue: false, isSettling: false })
       return
     }
     one.missingSince = undefined
     one.isKnown = false
+    one.run = runs
     const before = stateIn(one.frame), hold = namedStateOf(one.frame)
     // An event that came after the list was asked for knows better.
     if (one.heardAt <= from) {
