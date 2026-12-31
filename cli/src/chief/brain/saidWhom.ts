@@ -128,7 +128,8 @@ function spokenOf(agents: ChiefAgent[], { earlier, before = '', talk = [] }: Pic
 const THEM_WORD = new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])(?:${BOTH}|${THEM})(?![\\p{L}\\p{M}\\p{N}])`, 'iu')
 /** Whom their "them" or "both" is, where more than one was just spoken of. */
 export function themIn(agents: ChiefAgent[], { heard, before, talk }: Pick<Picked, 'heard' | 'before' | 'talk'>): string[] {
-  const said = plain(heard), spoken = TOLD_THEM.test(said) || TOLD_BOTH.test(said) ? spokenOf(agents, { heard, before, talk, to: [], isAll: false }, 2) : []
+  // Of one alone they say "them" too: that is whom the last that was said is about.
+  const said = plain(heard), isOne = !TOLD_BOTH.test(said) && justOf(agents, { heard, before, talk }) !== undefined, spoken = !isOne && (TOLD_THEM.test(said) || TOLD_BOTH.test(said)) ? spokenOf(agents, { heard, before, talk, to: [], isAll: false }, 2) : []
   return spoken.length > 1 ? spoken : []
 }
 /** One whom they speak of beside those who got something, and who got nothing. [agent]: where it is known who that is. [heard]: their words, with its name in them. */

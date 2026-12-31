@@ -4,7 +4,7 @@ import type { ChiefAgent } from '../types.js'
 import { openDecisions } from './decisions.js'
 import { openDelivery, type Delivery, type Turn } from './deliver.js'
 import type { MaybePick } from './picks.js'
-import { mayName, saysWhom } from './saidWhom.js'
+import { missedIn, mayName, saysWhom } from './saidWhom.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 let picks: (asked: MaybePick) => Promise<boolean | undefined>, judged: MaybePick[]
@@ -367,4 +367,13 @@ describe('an agent that they name to "Which one?"', () => {
     expect(await to("Ribbon can't, so Otter.", 'Otter', three)).toMatchObject({ ok: true })
     expect(went()).toEqual(['Otter'])
   })
+})
+
+// Behind "Sent to Docs!" they were asked "What should I tell Shop?", as Shop had been spoken of a while before (2026-12-31).
+describe('"them" is the one just spoken of, though another one was spoken of before', () => {
+  const both = ['Shop', 'Docs'].map((name) => ({ id: name, name, state: 'idle', engine: 'claude', machine: 'Mac 1', last: 3 })) as unknown as ChiefAgent[]
+  const talk = [{ heard: 'How is Shop doing?', said: 'Shop has twelve prices ready.' }, { heard: 'And Docs?', said: 'Docs has three pages written.' }, { heard: 'How long are those?', said: "Nobody has said. Should I ask Docs, ‘how long are the pages’?" }]
+  const missed = (heard: string, got: string): string[] => missedIn(both, { heard, before: talk.at(-1)!.said, talk }, 'x', new Set([got])).map(({ name }) => name)
+  it('and nobody else is missed', () => { expect(missed('Ask them if the last page is done.', 'Docs')).toEqual([]) })
+  it.each(['Ask both of them if they are done.', 'Tell both to wait.'])('"%s" is still for the two', (heard) => { expect(missed(heard, 'Docs')).toEqual(['Shop']) })
 })
