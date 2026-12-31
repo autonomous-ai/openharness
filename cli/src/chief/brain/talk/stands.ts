@@ -5,11 +5,13 @@ import { redact } from '../../listen/redact.js'
 import type { Decision } from '../../types.js'
 import type { Exchange } from '../brief.js'
 import { isIdea, isOpen } from '../check.js'
-import { isHum, lastTongues, type Tongue } from '../heard.js'
+import { content, isHum, isYesOrNo, lastTongues, type Tongue } from '../heard.js'
 import { BUSY_MS, type Raised } from '../opening.js'
 import type { Waits } from '../picking.js'
-import { isUntold } from '../speech.js'
-import { STILL_MS, TABLE_MS, type Talking, type Before } from './talking.js'
+import { hasAll } from '../second.js'
+import { bareOption, isUntold } from '../speech.js'
+import { namedOf, saidTo, whichOf, whichOpenSaid } from '../whichOpen.js'
+import { putsOwn, STILL_MS, TABLE_MS, type Answering, type Talking, type Before } from './talking.js'
 
 /** What is remembered of the talk at once. The file keeps a month of it (shared/share.ts). */
 const PAST = 50
@@ -24,6 +26,8 @@ export interface StandsOn {
   breaks(): void
   /** Those of these that still wait, in this order. */
   openOf(ids: string[]): Decision[]
+  whichFor: Talking['whichFor']
+  askWhichOpen: Talking['askWhichOpen']
   /** The next of what they picked, while it still waits. */
   nextUp(): Promise<Decision | undefined>
   /** They have heard this one: a "yes" is about it. */
@@ -192,5 +196,25 @@ export function openStandsOn(talk: Talking): StandsOn {
   /** Those of these that still wait, in this order. */
   const openOf = (ids: string[]): Decision[] => { const open = talk.decisions.open(); return ids.flatMap((id) => open.filter((d) => d.id === id)) }
 
-  return { readOn, lastTongue, onTable, forget, breaks, openOf, nextUp, lay, keep, heed, row, waits, ideaRows, nextIdea, toldOf, recent }
+  const whichFor = (turn: Answering, agents?: string[]): Decision | Decision[] | undefined => {
+    const { stands, before, asked } = turn
+    if (turn.second || turn.put || putsOwn(stands) || (asked && isIdea(asked))) return undefined
+    const said = saidTo(talk.reader.agents(), turn.heard), isBare = isYesOrNo(said.rest), of = agents ?? (said.named.length ? said.named : asked ? [asked.agent] : [])
+    // A yes is to what Chief had just asked them, whatever else is open, and so is a place with no name in it: "Button edges, or button voices?" "The second one."
+    if ((isBare || (!agents && !said.named.length)) && [stands.whose, stands.leaves, stands.later, stands.left, stands.quote, stands.opens, stands.picks, stands.redo, stands.replyTo, stands.rest].some((one) => one !== undefined)) return undefined
+    const open = talk.decisions.open().filter((d) => !isIdea(d) && !isUntold(d)), isTheirs = (d: Decision): boolean => [d, ...d.also ?? []].some(({ agent }) => of.includes(agent))
+    // With no name in it, it may be to whatever Chief has just told of.
+    const its = open.filter((d) => isTheirs(d) || (!agents && !said.named.length && [d.topic ?? '', ...d.options].some((one) => content(one).length > 0 && hasAll(before, bareOption(one)))))
+    if (isBare && !said.named.length && namedOf(its, before).length < 2) return undefined
+    const is = whichOf(its, said, before, stands.asks)
+    return is === 'which' ? its : is
+  }
+
+  const askWhichOpen = async (turn: Answering, its: Decision[]): Promise<void> => {
+    turn.code.push('a place in a list, or a yes, and more than one question of that agent is open: nothing is sent, and they are asked which')
+    const { rest } = saidTo(talk.reader.agents(), turn.heard)
+    await talk.finish(turn, whichOpenSaid(its.map((d) => ({ spoken: d.spoken, ...(d.topic !== undefined && { topic: talk.topics.of(talk.asWritten(d), talk.tongue) ?? d.topic }) })), talk.tongue), { place: { ids: its.map(({ id }) => id), words: turn.heard, rest } })
+  }
+
+  return { whichFor, askWhichOpen, readOn, lastTongue, onTable, forget, breaks, openOf, nextUp, lay, keep, heed, row, waits, ideaRows, nextIdea, toldOf, recent }
 }

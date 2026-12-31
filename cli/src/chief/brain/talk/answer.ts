@@ -33,9 +33,9 @@ export function openAnswers(talk: Talking): Answers {
   /** What they were asked back already, in the talk that is on: the same is not asked twice. */
   const asked = new WeakMap<object, Set<string>>()
   const putTo: Answers['putTo'] = (turn) => {
-    const { offer, crowd, again, things, whose, leaves, later, left, quote, opens, picks, redo, replyTo } = turn.stands
+    const { offer, crowd, again, things, whose, leaves, later, left, quote, opens, picks, redo, replyTo, place } = turn.stands
     if (!talk.reads || turn.forRoom || turn.isWhose || turn.mayBeCall || turn.signal.aborted) return undefined
-    if ([things, whose, leaves, later, left, quote, opens, picks, redo, replyTo].some((one) => one !== undefined)) return undefined
+    if ([things, whose, leaves, later, left, quote, opens, picks, redo, replyTo, place].some((one) => one !== undefined)) return undefined
     const agents = offer ? [offer.agent] : crowd?.agents ?? again?.map(({ agent }) => agent) ?? (turn.second ? turn.second.agents : undefined)
     if (agents) {
       const question = questionsIn(turn.before) || turn.before, isVi = talk.tongue === 'vi'

@@ -1,0 +1,77 @@
+/**
+ * "Shop, go with the second option.", "the other one", "Shop, yes.": they say which place, and not of what. An agent that asks two things gets nothing by
+ * that: Chief asks once which of them is meant. Only what Chief has just read out alone is meant by itself, and who names the thing itself is never asked.
+ * It had gone to the older of two, as that one was still before them (2026-12-31).
+ */
+import type { ChiefAgent, Decision } from '../types.js'
+import { content, isYesOrNo, plain, understood, type Tongue } from './heard.js'
+import { handles, mentioned, NAMED } from './names.js'
+import { hasAll } from './second.js'
+import { list, questionsIn } from './speech.js'
+
+const ONE = '(?:(first|1st|đầu|thứ nhất)|(second|2nd|thứ hai)|(third|3rd|thứ ba)|(last|final|cuối)|(other|former|latter|kia|còn lại))'
+const COUNTED = '(?:option|number|choice|answer|phương án|lựa chọn|số|cách) (?:number |số )?(?:(one|1|a|một)|(two|2|b|hai)|(three|3|c|ba))'
+const PLACE = new RegExp(`(?:^| )(?:the |cái |câu |phương án |lựa chọn |cách )*(?:${ONE}(?: (?:tiên|cùng))?(?: (?:one|option|choice|answer|two))?|${COUNTED})(?= |$)`, 'u')
+/** A place that stands for the thing: "the second paragraph" is one of something else. */
+const STANDS = new RegExp(`(?:^| )(?:the |cái |câu |phương án |lựa chọn |cách )+(?:first|second|third|last|final|other|former|latter|đầu|cuối|kia|còn lại|thứ (?:nhất|hai|ba))(?: (?:tiên|cùng))?(?= (?:please|then|for|to|is|sounds|looks|seems|best|đi|nha|nhé|ạ|luôn|cho|thì|được)(?= |$)|$)|(?:^| )(?:first|second|third|last|final|other|đầu|thứ (?:nhất|hai|ba)|cuối) (?:one|option|choice|answer)(?= |$)|(?:^| )${COUNTED}(?= |$)`, 'u')
+const PLACED = ['the first one', 'the second one', 'the third one', 'the last one']
+
+/** What they said, without the names in it. */
+export type Said = { heard: string; /** With none of the agents' names. */ rest: string; named: string[] }
+export function saidTo(agents: ChiefAgent[], heard: string): Said {
+  const named = mentioned(agents, heard).filter(({ score }) => score >= NAMED), names = handles(agents)
+  const rest = named.reduce((text, { agent, heard: as }) => { const own = plain(names.get(agent.id) ?? ''); return text.replace(` ${own && ` ${plain(as)} `.includes(` ${own} `) ? own : plain(as)} `, ' ') }, ` ${plain(heard)} `)
+  return { heard, rest: rest.replace(/\s+/gu, ' ').trim(), named: named.map(({ agent }) => agent.id) }
+}
+const wordsOf = (d: Decision): string => `${d.topic ?? ''} ${d.question} ${d.spoken} ${d.options.join(' ')}`
+/** The words of [d] that none of the others has. */
+const ownOf = (d: Decision, all: readonly Decision[]): Set<string> => { const others = new Set(all.filter((one) => one !== d).flatMap((one) => content(wordsOf(one)))); return new Set(content(wordsOf(d)).filter((word) => !others.has(word))) }
+/** The ones of [all] that [text] names something of. */
+export const namedOf = (all: readonly Decision[], text: string): Decision[] => all.filter((d) => { const own = ownOf(d, all); return content(text).some((word) => own.has(word)) })
+
+/** They say a place, or a yes or a no, and nothing of what it is. */
+export const isPlaceOnly = ({ heard, rest }: Said): boolean => !heard.includes('?') && (isYesOrNo(rest) || STANDS.test(plain(rest)))
+/**
+ * Of an agent's open questions [its], the one that such words are to. [before]: what Chief said last, and [asks], the one that stands since: something else may have come behind it.
+ * 'which': nobody can tell. Undefined: there is but one, or their words say more than a place.
+ */
+export function whichOf(its: readonly Decision[], said: Said, before: string, asks: string | undefined): Decision | 'which' | undefined {
+  if (its.length < 2 || !isPlaceOnly(said)) return undefined
+  const named = namedOf(its, said.rest)
+  if (named.length) return named.length === 1 ? named[0] : 'which'
+  // The same question asked twice is the one that was put last.
+  const last = before.trimEnd().endsWith('?') ? its.filter(({ id }) => id === asks) : [], read = last.length ? last : its.filter((d) => hasAll(before, questionsIn(d.spoken) || d.spoken))
+  return read.length === 1 && namedOf(its, before).every((d) => d === read[0]) ? read[0] : 'which'
+}
+const FILLS = /(?:^| )(?:ok|okay|yes|yeah|please|then|go|going|goes|with|for|take|pick|choose|use|do|it|is|the|to|chọn|lấy|dùng|làm|theo|đi|nha|nhé|ạ|luôn)(?= |$)/gu
+/** Such a message answers one of these questions: an option of it, a place in it, or a yes. Undefined: it is an order of its own. */
+export function answeredBy(its: readonly Decision[], message: string): Decision | 'some' | undefined {
+  const words = content(message), of = words.length ? its.filter(({ options }) => options.some((option) => { const known = new Set(content(option)); return words.every((word) => known.has(word)) })) : []
+  if (of.length) return of.length === 1 ? of[0] : 'some'
+  return isYesOrNo(message) || (STANDS.test(plain(message)) && plain(message).replace(PLACE, ' ').replace(FILLS, '').trim() === '') ? 'some' : undefined
+}
+/** The option of [d] that their words have the place of. */
+export function optionAt(d: Decision, rest: string): number | undefined {
+  if (isYesOrNo(rest)) { const is = understood(d, rest); return typeof is === 'object' && is.sure ? is.option : undefined }
+  const [, ...at] = PLACE.exec(plain(rest)) ?? [], place = at.findIndex((one) => one !== undefined)
+  // Of "the other one" nobody knows what it is the other of, once it is asked which question it is to.
+  const word = place < 0 || place === 4 ? undefined : PLACED[place > 4 ? place - 5 : place], is = word === undefined ? undefined : understood(d, word)
+  return typeof is === 'object' && is.sure ? is.option : undefined
+}
+/** What may stand beside the name of the one they mean. Any other word says something else, or not surely: "the gate is broken", "the shelf, maybe". */
+const BESIDE = new Set('for the one ones i mean meant it s is that to of a an with go my question please oh um ah ok okay yes yeah well sorry then cho cái câu của ý là bên đó ấy đi nha nhé ạ à ừ dạ em chief'.split(' '))
+/** Asked "For the desk or the gate?", they say which, and nothing else: by its words, or by its place in that. */
+export function toldOf(all: readonly Decision[], { heard, rest, named }: Said): Decision | undefined {
+  if (heard.includes('?') || named.some((id) => !all.some((d) => d.agent === id))) return undefined
+  const its = namedOf(all, rest), [d] = its
+  if (d) { const known = new Set([...content(wordsOf(d)), ...plain(wordsOf(d)).split(' ')]); return its.length === 1 && plain(rest).split(' ').every((word) => BESIDE.has(word) || known.has(word) || content(word).some((one) => known.has(one))) ? d : undefined }
+  const words = plain(rest), [, ...at] = STANDS.test(words) ? PLACE.exec(words) ?? [] : [], place = at.findIndex((one) => one !== undefined)
+  if (place < 0 || place === 4 || !words.replace(PLACE, ' ').trim().split(/\s+/u).every((word) => !word || BESIDE.has(word))) return undefined
+  return place === 3 ? all.at(-1) : all[place > 4 ? place - 5 : place]
+}
+/** "For the desk or the gate?" Where one has no name of its own, the questions themselves. */
+export function whichOpenSaid(all: ReadonlyArray<{ topic?: string; spoken: string }>, tongue: Tongue): string {
+  const topics = all.map(({ topic = '' }) => topic.replace(/^the /iu, '').replace(/^\p{Lu}(?=\p{Ll})/u, (first) => first.toLowerCase()))
+  if (topics.some((one) => !one) || new Set(topics).size < topics.length) return `${tongue === 'vi' ? 'Cho câu nào?' : 'To which one?'} ${all.map(({ spoken }) => questionsIn(spoken) || spoken).join(tongue === 'vi' ? ' Hay: ' : ' Or: ')}`
+  return tongue === 'vi' ? `Cho ${list(topics, 'hay')}?` : `For ${list(topics.map((one) => `the ${one}`), 'or')}?`
+}

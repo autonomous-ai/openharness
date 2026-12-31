@@ -41,6 +41,7 @@ import { asksWhatWaits, inWords, leftSaid, moreWaits, offSaid, stillOpenSaid, st
 import { asksOfWork, asksWhether, openAskedFor, standsSaid } from '../askedFor.js'
 import { asksOwn, asksReady, sinceSaid, whetherDone } from '../plain.js'
 import { placeChosen, placeFor, wantsRead } from '../readOut.js'
+import { namedOf, optionAt, saidTo, toldOf } from '../whichOpen.js'
 import { besideYes } from '../room.js'
 import { toldThen, notToldSaid, asksRest, backSaid, MOST_LETTERS, asksHalf, awaySaid, anotherSaid, halfHeard, sentences, arrivedSaid, canceledSaid, notSentSaid, offerSaid, sendingSaid, stoppedSaid, toldSaid, neverWentSaid, saysUnsent, type Went, asksThemAgain, asksWhole, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, knowsSaid, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, saysWaits, takesYes, tellSaid, thatOneSaid, viewSaid, waitsSaid, waitsYet, whichSaid, whySaid, hadNoAnswer, saysUnknown } from '../speech.js'
 import { BYES } from '../../standby.js'
@@ -708,6 +709,28 @@ export function openByCode(talk: Talking): ByCode {
     if (isWait(heard)) return holdOff(turn, d, 'they want a moment', did)
     return wantsTime(heard, d) ? did('they want time for it', () => takeTime(turn, d)) : putOff(turn, d, did)
   }
+  /** "Shop, the second one.", of two questions that Shop has open: which of them it is to is asked, unless Chief has just read one of them alone (whichOpen.ts). */
+  const placedIn = async (turn: Answering, did: (line: string, doing: () => Promise<unknown>) => Promise<true>, isOver: (over: 'elsewhere' | 'changed') => Promise<true>): Promise<boolean> => {
+    const { heard, stands: { place } } = turn, said = saidTo(talk.reader.agents(), heard), { rest } = said
+    const goes = async (d: Decision, option: number | undefined, words: string): Promise<boolean> => {
+      if (option === undefined) return did('that is the one they mean, and which way is not said: it is put to them', () => talk.finish(turn, d.spoken, { asks: d.id }))
+      Object.assign(turn, { asked: d, table: d.id, isOf: d.id, whole: turn.whole ?? heard, heard: words, read: { of: words, is: option } })
+      const given = await talk.delivery.choose(turn, option)
+      if (turn.asking) { await turn.asking; return true }
+      if (given.ok) return sentThen(turn, `it is to the question they mean, and is "${d.options[option]}"`, turn.rest || undefined, did)
+      if (given.over) return isOver(given.over)
+      return did('it could not go: it is put to them', () => talk.finish(turn, d.spoken, { asks: d.id }))
+    }
+    if (place) {
+      // "The first one" is of the two questions there, and no option of either.
+      const all = talk.openOf(place.ids), d = toldOf(all, said), says = d && namedOf(all, rest).length ? understood(d, rest) : undefined
+      if (d) return goes(d, typeof says === 'object' && says.sure ? says.option : optionAt(d, place.rest), `${place.words.replace(/[\s.!…]+$/u, '')}. ${heard}`)
+      if (isNo(rest)) return did('they mean none of them: nothing goes', () => talk.finish(turn, SAID.okay[talk.tongue], {}))
+    }
+    const is = talk.whichFor(turn)
+    if (Array.isArray(is)) return did('it is not clear what that is to', () => talk.askWhichOpen(turn, is))
+    return is && is.id !== turn.table ? goes(is, optionAt(is, rest), heard) : false
+  }
   /** What they say to a question of Chief's is read, and what it reads is done (answer.ts). Undefined: nobody has to read it, or it is no answer. */
   /** The thing is to wait for some work, or for something to be there: "finish the text first". A wait of their own ("remind me at four", "let me look first") is none, whoever reads it so. */
   const waitsForWork = (words: string): boolean => /(?:^| )(?:first|until|till|cho xong|xong đã|xong hãy)(?= |$)/u.test(plain(words)) && !/(?:^| )(?:i|me|my|we|us|our|anh|chị|tôi|mình|tao|remind|nhắc)(?= |$)/u.test(plain(words))
@@ -955,6 +978,8 @@ export function openByCode(talk: Talking): ByCode {
       // What cannot be taken back goes only at a yes right behind the whole of it. And with nothing read back, "send it" does not say which.
       if (turn.isRecalled && turn.second) return did('what was read back still waits, and they want it to go: it cannot be taken back, so it is asked once more', () => talk.finish(turn, turn.before, { ...turn.stands, isAgain: true }))
       if (asked && !turn.forRoom && !turn.isWhose && !turn.isRecalled && !turn.second && !turn.put && !putsOwn(turn.stands) && !isIdea(asked) && sendsOff(turn.whole ?? turn.heard) && !speaksOfSending(asked)) return did('they want it to go, and have not said which: they are asked', () => talk.askOptions(turn, asked, true))
+      const placed = turn.forRoom || turn.isWhose ? undefined : await placedIn(turn, did, isOver)
+      if (placed) return true
       const pointed = turn.forRoom || turn.isWhose || pointsOf(turn) === undefined ? undefined : await pointsBack(turn, did)
       if (pointed !== undefined) return pointed
       const is = await answered(turn, did, isOver)

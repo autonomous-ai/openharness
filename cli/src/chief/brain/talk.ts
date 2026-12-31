@@ -1029,6 +1029,12 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       const its = new Set(content(`${offer.words} ${talk.nameOf(offer.agent)} tell ask do go bảo hỏi nhắn nói làm gửi`)), { heard } = turn
       return [message, heard].every((text) => content(text).every((word) => its.has(word))) && !isNo(heard) && !beginsNo(heard) && !isQuestion(heard) && !isUnsure(heard)
     }
+    turn.whichFor = (agents) => talk.whichFor(turn, agents)
+    turn.onWhichOpen = (its) => {
+      if (turn.spoken || turn.asking) return
+      turn.asking = talk.askWhichOpen(turn, its)
+      turn.asking.catch(() => { /* told where it is waited for */ })
+    }
     turn.onEither = (d) => {
       if (turn.spoken || turn.asking) return
       turn.code.push('that may be to the question, or to what Chief had said that it would do: nothing is sent, and they are asked which')
