@@ -53,3 +53,56 @@ describe('a yes where the question would have it done, and Chief would not', () 
     expect(went()).toEqual(['Shop: No, keep it closed'])
   })
 })
+
+/** What stands behind a yes and is a sentence of its own: the yes does its thing, and the rest is heard as if it had been said alone, whatever the recognizer put between them. */
+describe('a yes and a sentence of its own in one breath', () => {
+  const ROW = 'Should the search box move to the top of the page?', YES = 'Shop: Yes, move it up'
+  const between = (yes: string, rest: string): string[] => [`${yes}. ${rest[0]!.toUpperCase()}${rest.slice(1)}`, `${yes}, ${rest}`, `${yes} ${rest}`, `${yes} and ${rest}`]
+  /** What the model was given to answer, behind what code did itself. */
+  const left = async (words: string): Promise<{ said: string; left?: string }> => { let its: string | undefined; model = async () => { its = talk.turn()?.heard }; return { said: await say(words), left: its } }
+  const QUESTIONS = ['how is Garden doing?', 'is Docs done yet?', 'thanks how is Garden doing?'].flatMap((rest) => between('Yes', rest))
+  it.each([...QUESTIONS, 'Yep and is Docs done yet?', 'Yes move it up and how is Garden doing?'])('to a question of an agent: "%s"', async (words) => {
+    await reads(asks(shop, ROW, ['Yes, move it up', 'No, leave it']))
+    const { said, left: its } = await left(words)
+    expect(went()).toEqual([YES])
+    expect(said).toMatch(/^Move it up, sent to Shop\./)
+    expect(its).toMatch(/Garden doing|Docs done/)
+  })
+  it.each([...QUESTIONS, ...between('Yes', 'how long will that take?'), ...between('Yes', 'what else is waiting?')])('to an offer: "%s"', async (words) => {
+    await say('Shop could use the short title.')
+    await say(words)
+    expect(went()).toEqual(['Shop: use the short title'])
+  })
+  it.each(['tell Garden to stop.', 'ask Garden how far it is.', 'have Garden start on the summer hours.'].flatMap((rest) => between('Yes', rest)))('an order for another: "%s"', async (words) => {
+    await reads(asks(shop, ROW, ['Yes, move it up', 'No, leave it']))
+    const { left: its } = await left(words)
+    expect(went()).toEqual([YES])
+    expect(its).toMatch(/^(?:tell|ask|have) Garden/i)
+  })
+  it.each(between('Yes', 'Garden can start on the summer hours.'))('what another could do is asked about by itself: "%s"', async (words) => {
+    await reads(asks(shop, ROW, ['Yes, move it up', 'No, leave it']))
+    expect(await say(words)).toMatch(/^Move it up, sent to Shop\. Shall I tell Garden: start on the summer hours\?$/)
+    expect(went()).toEqual([YES])
+    await say('Yes.')
+    expect(went()).toEqual([YES, 'Garden: start on the summer hours'])
+  })
+  it.each(['Ừ dời lên đi xong bảo Garden nghỉ.', 'Ừ, dời lên đi, rồi bảo Garden nghỉ.', 'Ừ. Bảo Garden nghỉ.', 'Ừ bảo Garden nghỉ.'])('in Vietnamese: "%s"', async (words) => {
+    await reads(asks(shop, 'Ô tìm kiếm dời lên đầu trang nhé?', ['Có, dời lên', 'Không, để đó']))
+    const { left: its } = await left(words)
+    expect(went()).toEqual(['Shop: Có, dời lên'])
+    expect(its).toMatch(/^bảo Garden nghỉ/i)
+  })
+  it.each([['Yes.', ['Shop: Yes, switch it']], ['No.', []]])('what is read back first keeps the rest until their "%s"', async (answer, gone) => {
+    isWeighty = true
+    await reads(asks(shop, 'Shall I switch the shop to the new till?', ['Yes, switch it', 'Not yet']))
+    expect(await say('Yes and how is Garden doing?')).toMatch(/^Should I ask Shop to switch/)
+    expect(went()).toEqual([])
+    const { left: its } = await left(answer)
+    expect([went(), its]).toEqual([gone, expect.stringMatching(/how is Garden doing/i)])
+  })
+  it.each(['Yes but keep the ones from March.', 'Yes, only for the team.', 'Yes no wait leave it.', 'Yes and is that safe?', 'Yes, but how is Garden doing with it?', 'Yes, if Garden is done.', "Yes and when it's done tell Garden.", 'Yes, but tell Garden to stop first.'])('what belongs to the yes, or turns it, is not parted from it: "%s"', async (words) => {
+    await reads(asks(shop, ROW, ['Yes, move it up', 'No, leave it']))
+    await say(words)
+    expect(went()).not.toContain(YES)
+  })
+})
