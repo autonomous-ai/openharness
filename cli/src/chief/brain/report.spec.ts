@@ -65,6 +65,20 @@ describe('what came of an order', () => {
     expect(asked).toHaveLength(1)
   })
 
+  // "Bakery is partly done: snowfeast is one title, but the second is not in": the second was the other agent's (2026-12-31).
+  it('is judged by its own part where the order went to others too', async () => {
+    const [bakery, garden, porch] = ['Bakery', 'Garden', 'Porch'].map((name) => reader.add(name)), heard = 'Bakery, Garden and Porch, each a one-word title for the winter page'
+    tell({ t: iso(), heard, sent: [{ agent: bakery.id, ok: true }, { agent: garden.id, ok: true }, { agent: porch.id, ok: false }] })
+    for (const one of [bakery, garden]) reader.write(one, 'person', `A one-word title for the winter page\n\nWhat I said aloud to Chief: "${heard}"`, { state: 'working' })
+    ends(bakery, 'Snowfeast.'); await pass(10_000)
+    expect(asked).toHaveLength(1)
+    expect(asked[0]).toContain('It went to Garden too, which does its own part. Only what Bakery was given is judged here.')
+    ends(garden, 'Frostbloom.'); await pass(10_000)
+    expect(asked[1]).toContain('It went to Bakery too, which does its own part. Only what Garden was given is judged here.')
+    order(porch, 'tell Porch to count the cups'); ends(porch, 'There are 40 cups.'); await pass(10_000)
+    expect(asked[2]).not.toContain('It went to')
+  })
+
   it('is told of an answer to its question too, and of a yes to what Chief had offered', async () => {
     const [porch, kettle, brush] = ['Porch', 'Kettle', 'Brush'].map((name) => reader.add(name))
     mind = () => done('the new list is on the page')

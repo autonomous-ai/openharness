@@ -15,6 +15,8 @@ Set isPrivate to true for names of people, customers or deals, sums of money, pa
 - "cannot": the agent tried or looked, and it could not be done. Nothing more comes of it by itself.
 - "no": it is not done yet. The agent waits for something, goes on later or asks them something. Then "said" is empty.
 
+Where they told several agents at once ("both of you, each one title"), this agent has only its own share: one title from it is "yes", and another's share is never missing. What it left out of its own share is "part", as with any order: one title from it, where each was to give two.
+
 What the agent leaves open beside their order ("the old one is still there, if you want it gone") does not make it "part".
 
 # said
