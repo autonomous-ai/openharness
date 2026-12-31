@@ -171,16 +171,17 @@ export function openSelf(talk: Talking): Self {
     } finally { answersWaiting = false }
   }
   const drop = (is: (one: Waiting) => boolean): void => { for (const one of waiting.filter(is)) waiting.splice(waiting.indexOf(one), 1) }
+  const keepsWaiting = (heard: string): void => {
+    drop((one) => one.heard === heard)
+    waiting.push({ id: `waited:${++asks}`, heard, at: talk.now(), tongue: talk.tongue, tries: 0 })
+    if (waiting.length > MOST_WAITING) waiting.shift()
+  }
   void talk.session.absent?.then(() => { if (!talk.closed) talk.opening.changed() })
   void talk.session.ready?.then(() => { if (!talk.closed) { talk.opening.changed(); void answerWaiting() } })
 
   return {
     async preparing(turn, state, order) {
-      if (!order && !turn.forRoom && isQuestion(turn.heard)) {
-        drop((one) => one.heard === turn.heard)
-        waiting.push({ id: `waited:${++asks}`, heard: turn.heard, at: talk.now(), tongue: talk.tongue, tries: 0 })
-        if (waiting.length > MOST_WAITING) waiting.shift()
-      }
+      if (!order && !turn.forRoom && isQuestion(turn.heard)) keepsWaiting(turn.heard)
       const setup = setupSaid(state), text = [...(order ? [talk.tongue === 'vi' ? 'Chưa gửi gì cả.' : 'Nothing was sent.'] : []), ...(toldSetup.has(setup) ? [] : [setup])].join(' ')
       toldSetup.add(setup)
       if (text) return await talk.finish(turn, text)
@@ -193,7 +194,9 @@ export function openSelf(talk: Talking): Self {
       const { heard } = turn, isOrder = turn.acting || turn.maybe
       const isAsked = !isOrder && (isQuestion(heard) || isForChief(heard) || asksStatus(heard) || asksPicture(heard))
       noticed = true
-      if (isAsked) { asked = { heard, at: talk.now(), tongue: talk.tongue }; late = undefined }
+      // The model may be back before the program is there. And one that waits already goes on waiting: only the newest is kept as [asked].
+      if (isAsked && (talk.session.setup?.() || waiting.some((one) => one.heard === heard))) keepsWaiting(heard)
+      else if (isAsked) { asked = { heard, at: talk.now(), tongue: talk.tongue }; late = undefined }
       turn.code.push('the model server refuses us, so it is not asked, and the talk is over', ...(isAsked ? ['what they asked is kept, and answered once it is back'] : []))
       const said = turn.sent.length ? '' : until !== undefined ? usedUpSaid(talk.tongue, { until, isUnsent: isOrder }) : (isOrder ? SAID.unsentAway : isAsked ? SAID.away : SAID.down)[talk.tongue]
       // The devices say nothing more once they are told.

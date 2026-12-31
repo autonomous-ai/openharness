@@ -447,7 +447,7 @@ describe('Chief’s own engine', () => {
   it('rests for a day after three packages that were not the pinned one', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     let kind = 'integrity', during: string | undefined
-    const install = vi.fn(async () => { during = engine.status(); throw Object.assign(new Error('wrong'), { kind }) })
+    const install = vi.fn(async (): Promise<string> => { during = engine.status(); throw Object.assign(new Error('wrong'), { kind }) })
     const engine = openEngine({ folder, log: () => {}, install })
     try {
       engine.start()

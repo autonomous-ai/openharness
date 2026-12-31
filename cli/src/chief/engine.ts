@@ -267,6 +267,8 @@ export function openEngine({ folder, log, package: pinned, install }: {
   }
   const start = (): void => {
     if (pending || timer || state === 'ready' || stop.signal.aborted) return
+    // Its day is over, and it is fetched again.
+    if (state === 'resting') state = 'preparing'
     pending = (install ?? fetchOne)(stop.signal).then((path) => {
       if (stop.signal.aborted) return
       file = path
