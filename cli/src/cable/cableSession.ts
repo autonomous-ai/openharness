@@ -3048,7 +3048,8 @@ export class CableSession {
       case 'voice.end':
         // One to Chief is over once: here already, where its sound had stopped and this came late.
         if (str('uploadId') && (str('uploadId') !== this.voiceUploadId || str('uploadId') === this.chiefEnded)) return
-        if (this.voice?.chief) this.chief!.recorded(typeof msg.heard === 'boolean' ? msg.heard : undefined, msg.by === 'time')
+        // He may have gone meanwhile, on a dial that greeted again.
+        if (this.voice?.chief) this.chief?.recorded(typeof msg.heard === 'boolean' ? msg.heard : undefined, msg.by === 'time')
         await this.finishVoice(msg.review === true)
         return
       case 'voice.confirm':

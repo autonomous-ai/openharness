@@ -28,6 +28,8 @@ export interface ChiefWeekDeps {
 export class ChiefWeek {
   private timer: NodeJS.Timeout | undefined
   private readonly now: () => number
+  /** When a round dial last asked for him: it starts his process before he comes up there, and so before it is a Pro to the desk. */
+  private askedAt = 0
 
   constructor(private readonly deps: ChiefWeekDeps) {
     this.now = deps.now ?? Date.now
@@ -37,6 +39,11 @@ export class ChiefWeek {
   started(): void { this.wait() }
   /** A Pro is here: nothing is counted while it is. */
   came(): void { this.clear() }
+  /** A round dial that can show Chief said hello. */
+  asked(): void {
+    this.askedAt = this.now()
+    this.wait()
+  }
   /** The last Pro here left. */
   left(): void { this.wait() }
   close(): void { this.clear() }
@@ -44,7 +51,7 @@ export class ChiefWeek {
   private wait(): void {
     this.clear()
     if (this.deps.hasPro()) return
-    const left = this.deps.lastPro() + WEEK_MS - this.now()
+    const left = Math.max(this.deps.lastPro(), this.askedAt) + WEEK_MS - this.now()
     if (left > 0) return this.again(Math.min(left, LOOK_MS))
     if (this.deps.isBusy()) return this.again(BUSY_MS)
     this.deps.rest()
