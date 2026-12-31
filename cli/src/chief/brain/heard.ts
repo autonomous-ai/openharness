@@ -1084,6 +1084,16 @@ const STATUS = [
   /(?:^| )what(?: s| is) (?:new|the latest|happening|going on|the status|the state) (?:with|on|in|of) \p{L}/u, /^how far (?:is|are|along|did) /u, /\p{L} (?:tới|đến) đâu(?: rồi)?$/u, /\p{L} (?:sao|thế nào|ra sao) rồi$/u, /(?:^| )(?:tình hình|tiến độ|cập nhật)(?: về)? \p{L}/u, /\p{L} có gì mới(?: không)?$/u,
 ]
 /** They ask how one piece of work stands, as its owner: what is new, what comes next, what is stuck. */
+const THEIR_WISH = /(?:^| )(?:(?:i|we) (?:(?:also|just|really) )?(?:want|need)|(?:i|we) (?:d|would) (?:also )?like|(?:i|we) could use|(?:can|could|may) (?:i|we)(?: (?:please|also|just))* (?:have|get)|(?:can|could|would|will) you(?: (?:please|also|just))* (?:(?:get|send|bring|give) (?:me|us)|ask for)|(?:get|give|send|bring) (?:me|us)|cần|muốn|xin|lấy|cho (?:anh|chị|em|tôi|mình|tao))(?= |$)/u, ASKS_NICELY = /(?:^| )(?:(?:can|could|may) (?:i|we)|(?:can|could|would|will) you)(?= )|(?:^| )(?:được không|nhé|nha)$/u
+/** What is only told or read to them, how it stands, what is new, what one wrote; and what is to go away from one. */
+const NOT_A_THING = /(?:^| )(?:latest|news|new|anything|something|nothing|word|updates?|status|progress|know|hear|see|read|show|tell|gì|tin|cập nhật|tình hình|tiến độ|biết|nghe|xem|đọc|kể|removed?|gone|hide|hidden|keep|deleted?|dropped|bỏ|gỡ|xoá|xóa|giấu)(?= |$)/u
+/** They want to have a thing from one of [names], or from all of them: "I want a summary from Harbor", "cho anh một câu từ mỗi đứa". Of "tell Shop to get the logo from Harbor" it is Shop's. */
+export function wantsFrom(words: string, names: string[]): boolean {
+  const said = plain(words), all = names.map(plain).filter(Boolean)
+  const from = new RegExp(`(?:^| )(?:from|từ) (?:the |con |bên )?(?:${[...all, 'everyone', 'everybody', '(?:each|every one|all|both) of them', 'them all', '(?:all|each of) (?:the|my) agents', 'mọi người', 'tất cả', '(?:mỗi|từng|mấy|cả mấy) (?:đứa|agent|bên)', 'cả nhóm'].join('|')})(?= |$)`, 'u').exec(said)
+  if (from === null || (isQuestion(words) && !ASKS_NICELY.test(said))) return false
+  return (THEIR_WISH.test(said.slice(0, from.index)) || /^(?:an?|one|two|three) .* please$/u.test(said)) && !NOT_A_THING.test(said) && !all.some((name) => ` ${said.slice(0, from.index)} `.includes(` ${name} `))
+}
 export const asksStatus = (text: string): boolean => !asksPicture(text) && STATUS.some((one) => one.test(plain(text)))
 const MORE = whole([
   '(?:(?:can|could) you )?(?:tell|give|say)(?: me)?(?: a (?:bit|little))? more(?: (?:about|on|of) (?:it|that|this))?', '(?:(?:some|a (?:bit|little)|any) )?more(?: (?:details?|info|information|about (?:it|that|this)|on (?:it|that|this)))?', 'more please', '(?:the )?details', '(?:go|carry) on', 'go into (?:more )?detail', 'what else(?: is there)?', '(?:and )?anything else', 'and(?: then)?', 'continue',
