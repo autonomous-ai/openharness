@@ -298,10 +298,11 @@ describe.skipIf(!REAL_CLAUDE)('Chief with a bad model', () => {
     // A thousand tokens, seventy a second.
     Object.assign(relay.pace, { firstMs: 300, lettersMs: 77 })
     try {
-      const since = Date.now(), heard = await say('How does the garden look today?', (look) => { told.push(look.asked); return [/No more thoughts/.test(look.asked) ? '[calm] The beds are planted.' : thoughts] })
+      const since = Date.now(), heard = await say('How does the garden look today?', (look) => { if (!look.isElsewhere) told.push(look.asked); return [/No more thoughts/.test(look.asked) ? '[calm] The beds are planted.' : thoughts] })
       const took = Date.now() - since
       expect(heard).toContain('The beds are planted.')
       expect(heard).not.toMatch(/too late|I was given|my tools/)
+      // Two model servers are asked each time, at once (brain/door.ts): what one of them was asked is counted.
       expect(told).toHaveLength(2)
       expect(took, `it took ${took} ms`).toBeLessThan(7_000)
       console.log(`heard after ${took} ms: ${heard}`)
