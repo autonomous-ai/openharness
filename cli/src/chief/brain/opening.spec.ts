@@ -538,6 +538,31 @@ describe('Chief begins a talk', () => {
       await pass(63_000)
       expect(said).toEqual([{ ids: ['a'], back: { finished: 0, isQuiet: true } }])
     })
+    it('and a minute after a talk that a call cut off, once the call is over', async () => {
+      opening.close()
+      moment = openMoment()
+      start()
+      opens('a')
+      moment.back()
+      await pass(20_100)
+      expect(said).toHaveLength(1)
+      answered('a', { due: Date.now() })
+      around.endedAt = Date.now()
+      micHeld = async () => true
+      opening.taken()
+      await pass(63_000)
+      expect(said).toHaveLength(1)
+      micHeld = async () => false
+      await pass(63_000)
+      expect(said.at(-1)).toEqual({ ids: ['a'], back: { finished: 0, isQuiet: true } })
+      expect(said).toHaveLength(2)
+      // It was over before Chief could begin anew: that is a moment then, too.
+      answered('a', { due: Date.now() })
+      around.endedAt = Date.now()
+      opening.taken()
+      await pass(63_000)
+      expect(said).toHaveLength(3)
+    })
     it('and not to who types on after the call, nor is the microphone looked at with each key', async () => {
       micHeld = async () => true
       opens('a')

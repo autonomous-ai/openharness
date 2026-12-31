@@ -407,6 +407,8 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
       wait(BACK_MS)
     },
     taken() {
+      // Whether it is free by the time Chief may begin again, only a look tells.
+      wasMicHeld = true
       comesBack({ finished: 0, isQuiet: true })
       wait(BACK_MS)
     },
