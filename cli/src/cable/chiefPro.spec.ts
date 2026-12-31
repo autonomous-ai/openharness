@@ -661,6 +661,18 @@ describe('voice notes', () => {
     ends(pro, records(pro), '', how)
     expect(heardOf(lines)).toEqual(expected)
   })
+  it('one that is over while Chief\'s process is not there waits for it, and goes once', async () => {
+    const { desk, heard, lines, pro } = lineOf()
+    const note = records(pro)
+    heard.open = false
+    ends(pro, note, 'Make it blue.')
+    expect(heardOf(lines)).toEqual([])
+    await pass(4_000)
+    heard.open = true
+    for (const _ of [1, 2]) desk.came()
+    // It says how long ago that was: what its agent asks since is not answered by it.
+    expect(heardOf(lines)).toEqual([{ id: expect.any(String), text: 'Make it blue.', ms: 4_300, to: 'site' }])
+  })
   it('one that they throw away is none, and the cable is free again', () => {
     const { lines, pro } = lineOf()
     records(pro)
