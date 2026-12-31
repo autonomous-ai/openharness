@@ -30,7 +30,7 @@ import { bareWords } from '../lead.js'
 import { LIKELY } from '../toWhom.js'
 import { placeChosen } from '../readOut.js'
 import { restOf } from '../saidWhom.js'
-import { askSaid, hasThemDo, offersToAsk, passesOn, saysUntold, endsUntold, answerSaid, chosenSaid, isBareNoted, waitsSaid, asksThemAgain, behindSaid, askedSaid, askingSaid, bothSaid, few, hardToSay, isUntold, MOST_LETTERS, nothingSaid, notSentSaid, offersLater, once, optionsSaid, othersWaitSaid, outcomeSaid, questionsIn, SAID, sayable, sentences, takesYes, promisedAsk, untoldWhat } from '../speech.js'
+import { askSaid, hasThemDo, offersToAsk, passesOn, saysUntold, endsUntold, answerSaid, wentSaid, chosenSaid, isBareNoted, waitsSaid, asksThemAgain, behindSaid, askedSaid, askingSaid, bothSaid, few, hardToSay, isUntold, MOST_LETTERS, nothingSaid, notSentSaid, offersLater, once, optionsSaid, othersWaitSaid, outcomeSaid, questionsIn, SAID, sayable, sentences, takesYes, promisedAsk, untoldWhat } from '../speech.js'
 import { OF_THAT } from './asksBack.js'
 import { GOT, MOMENTS } from '../../standby.js'
 import type { Clip } from '../voice.js'
@@ -370,10 +370,13 @@ export function openSays(talk: Talking): Says {
     const its = told[0]?.decision === undefined ? undefined : talk.decisions.get(told[0].decision), went = told[0]?.text?.split('\n')[0] ?? ''
     const isOneAnswer = its !== undefined && !isIdea(its) && told.every((one) => one.ok && !one.held && !one.asks && one.decision === its.id && one.text?.split('\n')[0] === went)
     const answer = isOneAnswer && !took ? answerSaid(went, told.map((one) => names.get(one.agent) ?? 'it'), talk.tongue) : undefined, isForAloud = answer !== undefined && !unsayable(answer)
+    // "Told Shop: use navy.": whom, and what, so that a wrong one is heard and can be taken back.
+    const order = !answer && !took && told.length > 0 && went !== '' && told.every((one) => one.ok && !one.held && !one.asks && one.text?.split('\n')[0] === went) ? wentSaid(went, told.map((one) => names.get(one.agent) ?? 'it'), talk.tongue) : undefined
     const became = isTheirQuestion ? askingSaid(told.map((one) => names.get(one.agent) ?? 'it'), talk.tongue)
       : took && told.every((one) => !one.held) ? took
       : turn.others && told.length && told.every((one) => one.ok && !one.held) ? othersWaitSaid(told.map((one) => names.get(one.agent) ?? 'it'), turn.others.ids.map(talk.nameOf), talk.tongue)
       : isForAloud ? answer
+      : order !== undefined && !unsayable(order) ? order
       : told.length ? (took && `${took} `) + outcomeSaid(told.map((one) => ({ ...one, who: names.get(one.agent) ?? 'it' })), talk.tongue, talk.way++, isBrought, first)
       // An idea they want none of: nobody was told, and they hear no more of it.
       : turn.declined ? (dropsForNow(turn.heard) ? IDEA_SAID.dropped : SAID.leave)[talk.tongue] : ''
@@ -698,7 +701,8 @@ export function openSays(talk: Talking): Says {
     if (took) Object.assign(its, { took: took.ids, tells: true })
     const isAlone = its.asks !== undefined && !ends && [its.put, its.offer, its.again, its.isBack, its.later, its.leaves, its.crowd, its.opens].every((one) => !one)
     const advice = isAlone && !asksToHear(turn.whole ?? turn.heard) ? adviceTo(talk.decisions.get(its.asks!), text, (on?.text.length ?? 0) + rest.length) : undefined
-    const stands_ = advice ?? (its.asks !== undefined && its.asks === turn.asked?.id && !text.endsWith('?') ? turn.asked.advice : undefined), comes = text.endsWith('?') ? stands.second?.comes : undefined
+    // What Chief would do stands with the words that said it, and is not laid on anew with every answer behind them: a yes to "It is nine." had taken it (2026-12-31).
+    const stands_ = advice, comes = text.endsWith('?') ? stands.second?.comes : undefined
     // What Chief took, what it would do and what comes of it are said behind the question, and what they answer is that question.
     const behind = (said: string): string => [said, took?.said, advice?.said, comes, bye].filter(Boolean).join(' ')
     if (stands_) its.advice = stands_

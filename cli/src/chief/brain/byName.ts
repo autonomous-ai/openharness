@@ -124,6 +124,9 @@ export interface Asked {
 export interface Taken { heard: string; only?: string[]; isBare?: true }
 export function takeByName(heard: string, asked: Asked | undefined, agents: ChiefAgent[]): Taken | undefined {
   if (!asked) return undefined
+  // "Mill, yes.", to what Mill Two asks, is of the one that is called just that.
+  const called = mentioned(agents, heard).filter((one) => one.score >= NAMED && plain(one.heard) === plain(one.agent.name)).map(({ agent }) => agent.id)
+  if (called.length && !called.some((id) => asked.whom.includes(id) || agents.some((one) => asked.whom.includes(one.id) && plain(one.name) === plain(agents.find((its) => its.id === id)!.name)))) return undefined
   const fewer = fewerOf(heard, asked, agents)
   if (fewer === 'thing') return undefined
   const named = fewer ? 'yes' : answerByName(heard, asked.whom, agents) ?? (yesAround(heard, asked, agents) ? 'yes' : undefined)

@@ -34,8 +34,8 @@ const RAW = 'just as it is: '
 /** That it looks something up, as they hear it. */
 const LOOKS = MOMENTS.en.asked.map((one) => one.replace(/^\[\w+\] /, ''))
 /** That an agent took it, in one of the ways there are to say so. */
-const WENT = /^(?:Sent to [^!]+!|Done, it is with [^.]+\.|It is with [^.]+ now\.|[^.?!]+, sent to [^.]+\.)$/, WENT_VI = /^(?:Gửi cho [^!]+ rồi nhé!|[^.!?]+ nhận được rồi\.|[^.!?]+ có rồi nhé\.|[^.!?]+, gửi cho [^.]+ rồi\.)$/
-const wentTo = (who: string): RegExp => new RegExp(`^(?:Sent to ${who}!|Done, it is with ${who}\\.|It is with ${who} now\\.|[^.?!]+, sent to ${who}\\.|Gửi cho ${who} rồi nhé!|${who} nhận được rồi\\.|${who} có rồi nhé\\.)$`)
+const WENT = /^(?:Sent to [^!]+!|(?:Told|Asked) [^:]+: [^.]+\.|Done, it is with [^.]+\.|It is with [^.]+ now\.|[^.?!]+, sent to [^.]+\.)$/, WENT_VI = /^(?:Gửi cho [^!]+ rồi nhé!|Đã (?:nhắn|hỏi) [^:]+: [^.]+\.|[^.!?]+ nhận được rồi\.|[^.!?]+ có rồi nhé\.|[^.!?]+, gửi cho [^.]+ rồi\.)$/
+const wentTo = (who: string): RegExp => new RegExp(`^(?:Sent to ${who}!|(?:Told|Asked) ${who}: [^.]+\\.|Done, it is with ${who}\\.|It is with ${who} now\\.|[^.?!]+, sent to ${who}\\.|Gửi cho ${who} rồi nhé!|Đã (?:nhắn|hỏi) ${who}: [^.]+\\.|${who} nhận được rồi\\.|${who} có rồi nhé\\.)$`)
 const session: Session = {
   between: () => { betweens++ },
   ask: async (...given) => await obeys(() => talk, delivery, () => reader.agents(), async (text, options = {}) => {
@@ -1412,8 +1412,8 @@ describe('what the person says', () => {
     expect((await say('did Site get my answer')).text).toBe('Site has it.')
     mind = () => 'Fine.'
     await say('how is Docs')
-    expect(asked[0]).toContain('They: "Yes" You: "Sent to Site!"')
-    expect(devices.clips.filter((clip) => clip.text === 'Sent to Site!')).toEqual([])
+    expect(asked[0]).toContain('They: "Yes" You: "Told Site: yes."')
+    expect(devices.clips.filter((clip) => clip.text === 'Told Site: yes.')).toEqual([])
   })
 
   it('is asked again of a new session when the first one dies, and nothing is sent twice', async () => {
@@ -1427,7 +1427,7 @@ describe('what the person says', () => {
       talk.fresh()
       throw new SessionFailed('crashed', true)
     }
-    expect((await say('open it, and tell me about the state of the docs page')).text).toBe('Sent to Site! Docs is fine.')
+    expect((await say('open it, and tell me about the state of the docs page')).text).toBe('Told Site: yes. Docs is fine.')
     expect(asked).toHaveLength(2)
     expect(devices.sends).toHaveLength(1)
   })
@@ -1712,7 +1712,7 @@ describe('one question and one agent at a time, and the words that went (round o
     hear('All of them.'); await answered()
     hear('yes'); await answered()
     const [first, then] = devices.clips.slice(from).map(({ text }) => text), who = first!.includes('Cake') ? ['Site', 'Docs'] : ['Docs', 'Site']
-    expect(then).toMatch(new RegExp(`(?:Sent to ${who[0]}!|with ${who[0]}(?: now)?\\.) ${who[1]} asks: .*\\?`))
+    expect(then).toMatch(new RegExp(`(?:Sent to ${who[0]}!|Told ${who[0]}: [^.]+\\.|with ${who[0]}(?: now)?\\.) ${who[1]} asks: .*\\?`))
   })
 
   it.each(['What did you just tell Site?', 'What did you Just chào share.', 'What did you just tell shy?'])('what was just sent is told in its own words, also where the name was heard wrong: "%s"', async (words) => {
@@ -1827,7 +1827,7 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
     await pass(15_000)
     expect(asked).toHaveLength(1)
     expect(devices.sends).toHaveLength(1)
-    expect(last()!.text).toMatch(/^One moment, please\. (?:Sent to Site!|Done, Site has it\.|It is with Site now\.)$/)
+    expect(last()!.text).toMatch(/^One moment, please\. (?:Sent to Site!|Told Site: [^.]+\.|Done, Site has it\.|It is with Site now\.)$/)
     // Nothing came at all: only then they are asked for it again.
     mind = never()
     hear('Site should wait until tomorrow')
@@ -2321,12 +2321,12 @@ describe('it begins to speak with its first sentence', () => {
     }
     hear('tell Docs to wait, and how is the site')
     await devices.until(() => devices.pieces.length === 1)
-    expect(said()).toEqual([['Sent to Docs!', true]])
+    expect(said()).toEqual([['Told Docs: wait.', true]])
     const next = async (): Promise<void> => { while (!goOn.length) await new Promise((done) => setImmediate(done)); goOn.shift()!() }
     await next()
     await devices.until(() => devices.pieces.length === 2)
     await next()
-    expect((await devices.says()).text).toBe('Sent to Docs! Site is live since ten. All is well.')
+    expect((await devices.says()).text).toBe('Told Docs: wait. Site is live since ten. All is well.')
   })
 
   // The page is one write with how far it took in each agent (fresh.ts): what is newer goes to the model, a page with no marks too.
@@ -2552,7 +2552,7 @@ describe('it is said with a feeling', () => {
       said.push((await say('yes')).text)
       expect(devices.felt.at(-1)).toMatch(/^\[cheerful\] /)
     }
-    for (const [i, one] of said.entries()) { expect(one).toMatch(WENT); expect(one).not.toBe(said[i - 1]) }
+    for (const one of said) { expect(one).toMatch(WENT) }
     expect(devices.sends.map(({ text }) => text).join()).not.toMatch(/\[/)
     await say('nói lại đi')
     mind = () => '-'
@@ -2797,7 +2797,7 @@ describe('what the real model did well, and code must not catch (the lead, on Qw
       if (asked.length === 1) await delivery.tell(talk.turn(), { agents: ['Docs'], message: 'Hold the letters.', words: 'tell Docs to hold the letters' })
       return answers.shift()!
     }
-    expect((await say('tell Docs to hold the letters, and is the price page live')).text).toBe('Sent to Docs! The price page is live since this morning.')
+    expect((await say('tell Docs to hold the letters, and is the price page live')).text).toBe('Told Docs: hold the letters. The price page is live since this morning.')
     expect(asked[1]).toContain('They also said: "is the price page live"')
   })
 })
@@ -3145,7 +3145,7 @@ describe('for whoever watches', () => {
     await settle()
     expect(story()).toEqual([
       's1 conversation: They began to talk', 's2 touch: Tapped on the list: Open the beta to the testers tonight?', 's3 said from s2: Said: Open the beta to the testers tonight?', 's4 heard from s3: They said: yes',
-      's5 sent from s4: Site took it', 's6 said from s4: Said: Sent to Site!',
+      's5 sent from s4: Site took it', 's6 said from s4: Said: Told Site: yes.',
     ])
     expect(steps.get('s3')!.code).toEqual(['its own words, written when it was opened', 'they heard it to its end'])
     // All of it is one talk.

@@ -171,7 +171,7 @@ describe('in a talk', () => {
     mind = async () => '<say>Shop has the list.</say>'
     await say('How is Shop?')
     mind = tells(['Docs'], 'Go on.')
-    expect(await say('Tell it to go on.')).toBe('Who should I tell?')
+    expect(await say('Tell it to go on.')).toBe('Which one, Shop or Docs?')
     expect(went()).toEqual([])
   })
   it.each([['What are Cleaner, Docs and Shop doing?', 'Tell the other one to wait.', ['Docs'], 'Which one, Cleaner, Docs or Shop?'], ['Cleaner, Docs với Shop đang làm gì?', 'Bảo đứa kia chờ chút.', ['Docs'], 'Cleaner, Docs hay Shop?'], ['What are Cleaner, Docs and Shop doing?', 'Tell both to wait.', ['Docs', 'Shop'], 'Which two, Cleaner, Docs or Shop?'], ['Cleaner, Docs với Shop đang làm gì?', 'Bảo hai đứa nó chờ chút.', ['Docs', 'Shop'], 'Hai agent nào, Cleaner, Docs hay Shop?'],

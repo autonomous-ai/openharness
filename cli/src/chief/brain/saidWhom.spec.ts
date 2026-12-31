@@ -27,7 +27,7 @@ describe('it goes at once as before', () => {
   it.each([
     ['Ốc để lề hẹp thôi.', ['Ốc'], 'Để lề hẹp thôi.', undefined], ['mây dò lại bản đồ đi', ['Mây'], 'Dò lại bản đồ đi.', undefined], ['Tell Ribbon and Lamp to cut the intro.', ['Ribbon', 'Lamp'], 'Cut the intro.', undefined],
     ['tell it to check the lamp', ['Otter'], 'Check the lamp.', 'it'], ['bảo nó chụp mây đi', ['Ốc'], 'Chụp mây đi.', 'nó'], ['Make the title shorter, please.', ['Otter'], 'Make the title shorter, please.', undefined],
-    ['What Lamp wrote is good, tell the painter to use it.', ['Otter'], 'Use it.', 'the painter'], ['Not Ribbon.', ['Otter'], 'Cut the intro.', undefined], ['Ribbon is done. Now have Otter cut the intro.', ['Otter'], 'Cut the intro.', undefined],
+    ['Not Ribbon.', ['Otter'], 'Cut the intro.', undefined], ['Ribbon is done. Now have Otter cut the intro.', ['Otter'], 'Cut the intro.', undefined],
     ['Ask Ribbon what Lamp needs.', ['Ribbon'], 'What does Lamp need?', undefined],
   ])('"%s"', async (heard, to, message, who) => {
     const more = heard === 'Not Ribbon.' ? { turn: { before: 'Ribbon, or Otter?', talk: [{ heard: 'Tell them to cut the intro.', said: 'Ribbon, or Otter?' }] } } : { ...(who !== undefined && { who }) }

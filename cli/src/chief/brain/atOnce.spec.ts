@@ -141,7 +141,7 @@ describe('a no to what would be added takes nothing away', () => {
     for (const option of [1, undefined]) {
       const d = await ask(asks, yes, no), before = sent().length
       isWeighty = true; takes = 'else'; picks(d, option)
-      expect(await say(says)).toMatch(/^(?:Gửi|Sent|Got|Okay|Done|\S+ (?:has|got|nhận)|[^.?!]+, (?:sent to|gửi cho) )/)
+      expect(await say(says)).toMatch(/^(?:Gửi|Sent|Told|Đã nhắn|Got|Okay|Done|\S+ (?:has|got|nhận)|[^.?!]+, (?:sent to|gửi cho) )/)
       expect(sent()).toHaveLength(before + 1)
     }
   })

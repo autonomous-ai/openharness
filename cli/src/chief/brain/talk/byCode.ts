@@ -1259,9 +1259,9 @@ export function openByCode(talk: Talking): ByCode {
         return did('one agent has a different plan: ask once about their words', () => talk.finish(turn, plan.text, { offer: plan.offer }))
       }
     }
-    // They were asked about these very words, and say them again: that is what they mean, whoever else reads it. But somebody else says "No, wait." too.
+    // They were asked about these very words, and say them again: that is what they mean, whoever else reads it. A question said again is no yes. But somebody else says "No, wait." too.
     const before = talk.past.at(-1)
-    if (before?.heard && questionsIn(turn.before) && plain(before.heard) === plain(heard) && !isYesOrNo(heard) && !turn.isWhose && !isGarbled && asksWhether(heard) === undefined) {
+    if (before?.heard && questionsIn(turn.before) && plain(before.heard) === plain(heard) && !isYesOrNo(heard) && !isQuestion(heard) && !turn.isWhose && !isGarbled && asksWhether(heard) === undefined) {
       turn.saidTwice = true
       turn.stands = { ...turn.stands, later: undefined }
     }
@@ -1968,6 +1968,8 @@ export function openByCode(talk: Talking): ByCode {
       if (typeof choice === 'object') {
         const option = asked.options[choice.option]
         const wasBack = turn.put !== undefined && turn.put.how !== 'view' && turn.put.option === choice.option
+        // "No, Shop.", to what was said back of it, is a no to that, and no "No" for its agent.
+        if ((turn.second || (turn.put && turn.put.how !== 'view')) && !wasBack && isNo(saidTo(talk.reader.agents(), heard).rest)) return did('that is a no to what was said back: nothing goes', () => talk.finish(turn, SAID.unsaid[talk.tongue], { asks: asked.id }))
         const isAdvice = !turn.put && asked.advice?.option === choice.option
         const knows = wasBack || lastingIn(asked, choice.option, ours) !== undefined || isTold(asked, choice, `${asked.spoken} ${turn.before} ${isAdvice ? asked.advice!.said : ''} ${heard}`)
         turn.code.push(`that is the option "${option}" of what they were just asked${turn.put?.option === choice.option ? turn.put.how === 'view' ? ': it was Chief\'s own view' : ': it was just said back to them' : isAdvice ? ', and what Chief had said that it would do' : ''}`)
@@ -2176,7 +2178,7 @@ export function openByCode(talk: Talking): ByCode {
     const saidLast = talk.before?.full ?? talk.before?.text ?? talk.past.at(-1)?.said
     // That an order waits is said again only while it does.
     const said_ = saidLast && waitsYet(saidLast, [...talk.underWay.values()].filter(({ asks }) => asks).map(({ agent }) => talk.nameOf(agent)), talk.tongue, turn.unsent ?? talk.talking?.canceled)
-    // "Later." "I'll ask again in two hours." "What was it?" is of what was put off.
+    // "Later." "I'll ask again in an hour." "What was it?" is of what was put off.
     const theirLast = asksWhatItWas(heard) && !said_?.includes('?') ? talk.past.findLast((one) => one.heard !== '') : undefined
     const putOff = theirLast && talk.decisions.all().findLast((d) => d.how === 'later' && isOpen(d) && Date.parse(d.called ?? d.t) >= Date.parse(theirLast.t))
     if (putOff) return did('they ask what it was that they had put off: it is put to them again', () => talk.askWhether(turn, putOff, true))

@@ -160,7 +160,7 @@ describe('in the talk', () => {
   // Read back wherever this word was no, 18 plain orders of 290 were asked about once more (2026-12-31).
   it.each([['says no', async () => false], ['fails', async () => undefined], ['is slow', () => new Promise<undefined>(() => {})]])('what the model does send goes at once, also where the word for it %s', async (_, none) => {
     verdict = none; asks = 1; tells = { agents: ['Otter'], message: 'Slower.' }
-    expect(await say('Otter a bit slower.')).toMatch(/^Sent to Otter/)
+    expect(await say('Otter a bit slower.')).toMatch(/^Told Otter: /)
     expect(devices.sends).toHaveLength(1)
   })
   it('whether they want that is told by the one question of every message: what they only tell of an agent does not go to it', async () => {
@@ -365,7 +365,7 @@ describe('in the talk', () => {
     ['Tell Otter to sweep the yard.', 'Should I tell Otter to sweep the yard?', 'Sweep the yard.', 'Otter', 1],
   ])('an order is not asked back whether it is one: "%s"', async (heard, asksBack, message, to, count) => {
     says = [asksBack]; tells = { agents: [to], message }
-    expect(await say(heard)).toMatch(/^(?:Sent|Gửi)/)
+    expect(await say(heard)).toMatch(/^(?:Sent|Told|Gửi|Đã nhắn)/)
     expect(devices.sends).toHaveLength(count)
   })
   // "Ask Garden and Bakery each for a one word title." reached both as "Ask for a one word title": they were to go and ask (2026-12-31).

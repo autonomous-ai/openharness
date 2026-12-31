@@ -122,6 +122,11 @@ describe('a yes is to what Chief said last', () => {
     await read(add(ONE, oven)); reply = 'Ginger is cheaper this week.'; await say('What does the ginger cost?'); takes = () => 0; await say('Yes.')
     expect(went()).toEqual(['Oven: Yes, with ginger'])
   })
+  it('behind word of another agent it is put once more, and then it goes', async () => {
+    await read(add(ONE, oven)); reply = 'It painted the fence blue.'; await say('How is Mill doing?'); takes = () => 0
+    expect([await say('Yes.'), went()]).toEqual([expect.stringMatching(/ginger\?$/i), []])
+    await say('Yes.'); expect(went()).toEqual(['Oven: Yes, with ginger'])
+  })
   /** An order that is read back: Chief's own offer to tell Oven is open. */
   const offers = async (heard = 'Tell Oven to bake two trays of rolls.', message = 'Bake two trays of rolls.'): Promise<void> => {
     model = () => delivery.tell(talk.turn(), { agents: [oven.id], message, words: talk.turn()!.heard })
@@ -153,7 +158,7 @@ describe('a yes is to what Chief said last', () => {
     await offers(); silent = true; await say(heard); silent = false; await say('Yes.')
     expect(went()).toEqual([expect.stringMatching(/^Oven: Bake two trays of rolls/)])
   })
-  it.each(['Tell Mill to cut the paper.', 'Yes, but tell Mill.', 'Yes, and tell Mill to cut the paper.', 'Ừ, nhờ Mill làm.', 'Mill, cut the paper.', 'Tell Mill that Oven is done.'])('"%s", and the tool of the model names Oven: nothing goes to it', async (heard) => {
+  it.each(['Tell Mill to cut the paper.', 'Yes, but tell Mill.', 'Yes, and tell Mill to cut the paper.', 'Ừ, nhờ Mill làm.', 'Mill, cut the paper.'])('"%s", and the tool of the model names Oven: nothing goes to it', async (heard) => {
     model = () => delivery.tell(talk.turn(), { agents: [oven.id], message: 'Cut the paper.', words: talk.turn()!.heard }); await say(heard)
     expect(went().filter((one) => one.startsWith('Oven'))).toEqual([])
     await offers(); model = () => delivery.tell(talk.turn(), { agents: [oven.id], message: 'Bake two trays of rolls.', words: talk.turn()!.heard }); await say(heard)

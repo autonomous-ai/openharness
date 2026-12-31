@@ -51,11 +51,11 @@ describe('what the words do not show', () => {
     await ask('The attic list is full of old names. Let them go?')
     expect(await say('Yes.')).toBe('Docs: the attic list is full of old names. Let them go?')
     expect(sent()).toEqual([])
-    expect(await say('Yes.')).toMatch(/^Sent/)
+    expect(await say('Yes.')).toMatch(/^(?:Sent|Told)/)
     expect([sent(), asked.length]).toEqual([['Yes'], 1])
   })
   it('one that can be taken back goes at once', async () => {
-    await ask('Use the blue one?'); expect(await say('Yes.')).toMatch(/^Sent/)
+    await ask('Use the blue one?'); expect(await say('Yes.')).toMatch(/^(?:Sent|Told)/)
     expect([sent(), asked.map((one) => [one.d?.question, one.chosen])]).toEqual([['Yes'], [['Use the blue one?', 'Yes']]])
   })
   it('an order too', async () => {
@@ -135,7 +135,7 @@ describe('what may protect less', () => {
     await say(words); expect(asked.map((one) => one.chosen.replace(/\.$/u, ''))).toEqual([chosen.replace(/\.$/u, '')])
   })
   it('the same words after another message are another question', async () => {
-    await ask('The page has a blue title now. Shall I go ahead?', { question: 'Shall I go ahead?' }); expect(await say('Yes.')).toMatch(/^Sent/)
+    await ask('The page has a blue title now. Shall I go ahead?', { question: 'Shall I go ahead?' }); expect(await say('Yes.')).toMatch(/^(?:Sent|Told)/)
     lasts = async () => true
     await ask('I would switch the sign-in check off. Shall I go ahead?', { question: 'Shall I go ahead?' }); await say('Yes.')
     expect([sent(), asked.length]).toEqual([['Yes'], 2])
@@ -219,7 +219,7 @@ it('what a word names is said whole to an agent that cannot see it', async () =>
 it('what an idea has in mind beside what they heard does not go, and is not asked about', async () => {
   lasts = async () => false
   const d = await ask('Shall I have Docs tidy up its draft?', { kind: 'idea', order: 'Delete the draft and the old guide.' })
-  expect(await say('Yes.')).toMatch(/^Sent/); expect(devices.sends.map(({ text }) => /old guide/.test(text))).toEqual([false]); expect(d.kind).toBe('idea')
+  expect(await say('Yes.')).toMatch(/^(?:Sent|Told)/); expect(devices.sends.map(({ text }) => /old guide/.test(text))).toEqual([false]); expect(d.kind).toBe('idea')
 })
 
 it.each([['Đổi nền nhé?', 'Đổi nền trong'], ['Đăng tin nhé?', 'Đăng tin tức']])('a word that changes it is no small word: %s, %s', (asks, option) => {

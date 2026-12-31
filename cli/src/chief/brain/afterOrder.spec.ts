@@ -55,7 +55,7 @@ describe('behind an order that went', () => {
   ])('"%s" leaves no promise and no broken piece: "%s"', async (reply, left) => {
     tells = 'Use the old font again.'; says = reply
     const said = await say('Tell Wren to use the old font again. What was that font called?')
-    expect(said.replace(/\[\w+\] /g, '')).toBe(`Sent to Wren! ${left || 'I have no answer to that.'}`)
+    expect(said.replace(/\[\w+\] /g, '')).toBe(`Told Wren: use the old font again. ${left || 'I have no answer to that.'}`)
   })
   it.each(['Do you mean Harbor?', 'Should Harbor wait as well?'])('"%s" asks about somebody who got nothing: it is asked', async (reply) => {
     tells = 'Use the old font again.'; says = reply

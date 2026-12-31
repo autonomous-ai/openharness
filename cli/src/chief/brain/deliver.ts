@@ -18,7 +18,7 @@ import { endingIn, endsUnasked } from './ending.js'
 import type { Going, Lasts } from './effect.js'
 import { isFree, isNotAdded, isResting, lastingIn, lastingOf, lastingOfIdea, toAgents } from './lasting.js'
 import { isSameOrder } from './sameOrder.js'
-import { forgets, hasAll, holdsLimit, isHeardWhole, isNoToIt, namesSaid, wholeSaid, isYesAlone, leavesOut, otherAct, repeatsLimit, stands, keyOf, type ReadBack, type Second, limitOf, limitsIt, withLimit } from './second.js'
+import { isCondition, forgets, hasAll, holdsLimit, isHeardWhole, isNoToIt, namesSaid, wholeSaid, isYesAlone, leavesOut, otherAct, repeatsLimit, stands, keyOf, type ReadBack, type Second, limitOf, limitsIt, withLimit } from './second.js'
 import { afterYes, against, agrees, answersIt, asksAFact, asksMore, asksOfChief, asksWhy, asksWhyNot, asSpoken, beforeDoubt, beginsNo, chooses, clauses, content, handsOver, leavesIt, doubts, endsAsking, isAbout, isAllDoubted, isBare, isHalf, isLimitAlone, isNo, isOrder, isQuestion, isRetry, isShaky, isTold as knowsOf, isYes, isYesOrNo, misheard, namesThing, optionOf, plain, type PutOf, readsAsAnswer, readsAsWish, restates, saidOfIt, saysAll, saysNot, saysThere, saysWhat, saysWhen, shares, takenBack, tellsOfOthers, theirWords, tongueOf, unasked, understood, wantsForMe, within, yesAndWhen, saysTheOther } from './heard.js'
 import { asksFirst } from './picking.js'
 import { asSaid, bareWords } from './lead.js'
@@ -34,8 +34,9 @@ import { OTHERS, type Picked } from './which.js'
 import { figures } from './when.js'
 import { namesOther, theirPart, whomTold, answeredLately } from './other.js'
 import { placeFor } from './readOut.js'
-import { isAllForOthers, isForOthers } from './spokenTo.js'
-import { answeredBy, hasNameOf, isAnothers, isStale, saidTo } from './whichOpen.js'
+import { drops } from './words.js'
+import { isFor } from './spokenTo.js'
+import { answeredBy, hasNameOf, isAnothers, isAskedIn, saidTo } from './whichOpen.js'
 import { askedOf, bareOption, isUntold, offersToAsk, questionsIn, saidIt, sentences, takesYes } from './speech.js'
 import type { Calls } from './session.js'
 import { type Needs, shownOf } from './needed.js'
@@ -257,6 +258,8 @@ export interface Turn {
   isAskedBack?: (agents: string[], message: string) => boolean
   /** Which of an agent's open questions a place in a list or a yes of theirs is to (whichOpen.ts): those it may be, where nobody can tell. */
   whichFor?: (agents: string[]) => Decision | Decision[] | undefined
+  /** Whose matter is being talked of (matter.ts). */
+  matter?: () => string[] | undefined
   /** They were asked which, and it is this one. */
   isOf?: string
   /** Told of those: nothing is sent, and they are asked which. */
@@ -786,14 +789,19 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
    *  what they said that made it. */
   /** "The second one", with two questions of that agent open, and this one not the last that they heard: nothing goes by that. */
   const isOfAnother = (turn: Turn, d: Decision): Delivered | undefined => {
+    // "Mill, yes." is heard as "yes", with whom they call in all of it.
+    const all = saidTo(reader.agents(), turn.whole ?? turn.heard), of = all.named.length && all.rest === plain(turn.heard) ? all.heard : turn.heard
+    // "Yes, when Mill is done.", "open it, and how is Mill?": that name is in a limit, or in a question of its own.
+    const limit = isLimitAlone(of) ? of : limitOf(of) ?? '', heard = of.replace(isCondition(limit) ? limit : '', ' ').split(/[,;]\s*(?=(?:and|và) )/iu).filter((one, at) => !at || !isQuestion(one.replace(/^\S+ /u, ''))).join(', ')
     // "Mill.", to "Does it go to Mill, or to Docs?", is an option of it.
-    if (turn.isOf !== d.id && !isIdea(d) && !hasNameOf(d, reader.agents(), turn.heard) && ![d.agent, ...(d.also ?? []).map(({ agent }) => agent)].some((id) => !isAllForOthers(turn.heard, reader.agents(), id))) return no(NOT_TO_THEM(turn.heard, [reader.agent(d.agent)?.name ?? '']))
-    const said = saidTo(reader.agents(), turn.heard)
-    if (turn.isOf !== d.id && !isIdea(d) && !hasNameOf(d, reader.agents(), turn.heard) && isAnothers(d, said)) {
+    const said = saidTo(reader.agents(), heard), theirs = [d.agent, ...(d.also ?? []).map(({ agent }) => agent)]
+    // "Mill can wait. Honey.": what has no name in it says it by itself.
+    const saysIts = !isAnothers(d, said) && sentences(turn.heard).some((one) => !namesIn(reader.agents(), one).named.length && shares(one, d.options.join(' ')))
+    if (turn.isOf !== d.id && !isIdea(d) && !hasNameOf(d, reader.agents(), heard) && !saysIts && theirs.every((id) => isFor(said.heard, reader.agents(), id) === false)) {
       turn.onWhichOpen?.([...decisions.open().filter((one) => said.named.includes(one.agent) && !isIdea(one) && !isUntold(one)), d])
       return no(NAMES_ANOTHER(turn.heard, d.id))
     }
-    if (turn.isOf !== d.id && !turn.isOffered && !turn.put && !isIdea(d) && isStale(d, said, turn.before, reader.agents())) {
+    if (turn.isOf !== d.id && !turn.isOffered && turn.put?.of !== d.id && !turn.second && !turn.isBack && !isIdea(d) && isYesOrNo(said.rest) && turn.before && !advisedTo(turn, d) && !isAskedIn(d, turn.before, turn.matter?.(), turn.talk?.at(-1)?.heard)) {
       turn.onWhichOpen?.([d])
       return no(NAMES_ANOTHER(turn.heard, d.id))
     }
@@ -1218,8 +1226,18 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
         const say = (ids: string[], and: string): string => ids.map((id) => names.get(id) ?? id).join(and)
         return no(`They say that it is not for ${say(picked.out, ' or ')}. Nothing was sent. ${theOther !== undefined ? `Of those you asked about ${say([theOther], '')} is left: tell that one now.` : `Ask in one short question which of the others it is for${picked.left.length ? `: ${say(picked.left, ' or ')}` : ''}.`}`)
       }
-      const wrong = goesTo.filter((id) => id !== theOther && isForOthers(heard, reader.agents(), id))
-      if (wrong.length) return no(NOT_TO_THEM(heard, wrong.map((id) => names.get(id) ?? id)))
+      // "Never mind.", "no, Mill": a no sends no order, whatever the model takes up again.
+      const only = saidTo(reader.agents(), heard).rest
+      if (!isOffered && !input.isById && !input.isSure && !earlier && (isNo(only) || drops(only)) && !plain(input.message).startsWith(only)) return no(`"${heard}" is a no. Nothing was sent.`)
+      // "Yes, Oven.", to what is offered for Mill. "Yes. And tell Oven to wait." is a yes, and an order behind it.
+      const whole = said.turn.whole ?? heard, names_ = isOffered && isYesOrNo(saidTo(reader.agents(), whole).rest) ? whole : heard
+      const wrong = isAll || ((input.isById || input.isSure) && !isOffered) ? [] : goesTo.filter((id) => id !== theOther && isFor(names_, reader.agents(), id, earlier || isOffered ? [] : said.turn.matter && (said.turn.matter() ?? [])) === false)
+      if (wrong.length) {
+        // "For Shop, or for Docs?": whom they named, or are talking of, and whom it was to go to.
+        const { named } = namesIn(reader.agents(), names_), its = named.length ? named : said.turn.matter?.() ?? []
+        said.turn.onWhich?.(input.message, { agents: [...new Set([...its, ...wrong])], n: 1 })
+        return no(NOT_TO_THEM(heard, wrong.map((id) => names.get(id) ?? id)))
+      }
       // "Tell the other one to wait.", after three: it had gone to the one that the model picked.
       const are = isGiven || theOther !== undefined ? undefined : whomTheyMean(reader.agents(), { heard, earlier, ...talkOfWhom(said.turn), who: input.who })
       if (are?.agents.length) {

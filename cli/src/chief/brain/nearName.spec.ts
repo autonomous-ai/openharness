@@ -371,7 +371,7 @@ describe('a name that sounds like one of theirs costs one question at most', () 
     ['Yes, Garden.', 'nobody can tell whether it is so', { fits: late }], ['Yes, please.', 'all of them are late', { settles: unsure, fits: late }]])('"%s" to it sends the order, where %s', async (yes, _, its) => {
     await four(); expect(await say('Tell Gordon to move the pots to the shed.')).toBe('Garden?')
     judges = its; wrote = '<say></say>'; ordered('Garden', 'Move the pots to the shed.')
-    expect(await say(yes)).toBe('Sent to Garden!')
+    expect(await say(yes)).toMatch(/^Told Garden: [^.]+\.$/)
     expect([got(), devices.sends.length]).toEqual([['Garden'], 1]); expect(devices.sends[0]!.text).toMatch(/move the pots to the shed/i)
   })
   it.each(['Garden, but tomorrow.', 'Yes, but not today.', 'Yes, Garden, but tomorrow.', 'Yes, only the red ones.', 'Garden, not today.', 'Garden tomorrow.'])('"%s" to it loses none of what they add', async (words) => {
@@ -398,7 +398,7 @@ describe('a name that sounds like one of theirs costs one question at most', () 
   })
   it('in a talk about that one it goes at once, and the name is said', async () => {
     await spokenOf(); ordered('Garden', 'Move the pots to the shed.')
-    expect(await say('Tell Gordon to move the pots to the shed.')).toBe('Sent to Garden!')
+    expect(await say('Tell Gordon to move the pots to the shed.')).toMatch(/^Told Garden: [^.]+\.$/)
     expect([got(), devices.sends.length]).toEqual([['Garden'], 1])
   })
   it('and what cannot be taken back is read back there, once', async () => {

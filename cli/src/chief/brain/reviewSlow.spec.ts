@@ -23,8 +23,8 @@ let limits: Limits = LIMITS
 
 const RAW = 'just as it is: '
 /** That an agent took it, in one of the ways there are to say so. */
-const WENT = /^(?:Sent to [^!]+!|Done, it is with [^.]+\.|It is with [^.]+ now\.|[^.?!]+, sent to [^.]+\.)$/, WENT_VI = /^(?:Gửi cho [^!]+ rồi nhé!|[^.!?]+ nhận được rồi\.|[^.!?]+ có rồi nhé\.|[^.!?]+, gửi cho [^.]+ rồi\.)$/
-const wentTo = (who: string): RegExp => new RegExp(`^(?:Sent to ${who}!|Done, it is with ${who}\\.|It is with ${who} now\\.|Gửi cho ${who} rồi nhé!|Xong, ${who} nhận rồi\\.|${who} có rồi nhé\\.)$`)
+const WENT = /^(?:Sent to [^!]+!|(?:Told|Asked) [^:]+: [^.]+\.|Done, it is with [^.]+\.|It is with [^.]+ now\.|[^.?!]+, sent to [^.]+\.)$/, WENT_VI = /^(?:Gửi cho [^!]+ rồi nhé!|Đã (?:nhắn|hỏi) [^:]+: [^.]+\.|[^.!?]+ nhận được rồi\.|[^.!?]+ có rồi nhé\.|[^.!?]+, gửi cho [^.]+ rồi\.)$/
+const wentTo = (who: string): RegExp => new RegExp(`^(?:Sent to ${who}!|(?:Told|Asked) ${who}: [^.]+\\.|Done, it is with ${who}\\.|It is with ${who} now\\.|Gửi cho ${who} rồi nhé!|Xong, ${who} nhận rồi\\.|${who} có rồi nhé\\.)$`)
 const session: Session = {
   ask: async (text, options = {}) => {
     asked.push(text)
@@ -289,7 +289,7 @@ it('T10 an agent that takes longer than the whole clock: told once, and the deci
   expect(devices.sends).toHaveLength(1)
   expect(decisions.get(d.id)!.how).toBe('said')
   const said = devices.clips.map((one) => one.text)
-  expect(said.filter((text) => /Sent to|have it|has it|it is with/i.test(text))).toHaveLength(1)
+  expect(said.filter((text) => /Sent to|Told|have it|has it|it is with/i.test(text))).toHaveLength(1)
 })
 it('T11 the talk is over while an agent takes it: nothing is said into the room, and it is known at the next question', async () => {
   open(site, 'Open it tonight?')

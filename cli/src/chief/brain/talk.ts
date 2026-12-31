@@ -677,7 +677,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     if (!silent) return
     // Its offer is over with the next other thing that is said, though Chief says nothing to it: "It is cold today.", and "Yes." sent it (2026-12-31).
     const { before } = talk
-    if (before && !signal.aborted && !turn.isGuess && (putsOwn(before) || before.second || before.put) && content(turn.heard).length > 0 && !isHum(turn.heard) && !isWait(turn.heard) && !thinksAloud(turn.heard)) talk.before = { ...before, isPast: true }
+    if (before && !signal.aborted && !turn.isGuess && (putsOwn(before) || before.second || before.put) && !(silent.as === 'room' && before.second) && content(turn.heard).length > 0 && !isHum(turn.heard) && !isWait(turn.heard) && !thinksAloud(turn.heard)) talk.before = { ...before, isPast: true }
     if (silent.as === 'room' && !signal.aborted) its!.passedAt = talk.now()
     talk.trace({ id: turn.step, code: [...turn.code, `nothing was said: ${may}`] })
     if (signal.aborted) return
@@ -1055,6 +1055,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       return [message, heard].every((text) => content(text).every((word) => its.has(word))) && !isNo(heard) && !beginsNo(heard) && !isQuestion(heard) && !isUnsure(heard)
     }
     turn.whichFor = (agents) => talk.whichFor(turn, agents)
+    turn.matter = () => talk.matterOf({ heard: '' })?.agents
     turn.onWhichOpen = (its) => {
       if (turn.spoken || turn.asking) return
       turn.asking = talk.askWhichOpen(turn, its)

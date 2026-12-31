@@ -4,7 +4,7 @@
  * It had gone to the older of two, as that one was still before them (2026-12-31).
  */
 import type { ChiefAgent, Decision } from '../types.js'
-import { content, isYesOrNo, plain, understood, type Tongue } from './heard.js'
+import { content, isQuestion, isYesOrNo, plain, understood, type Tongue } from './heard.js'
 import { handles, mentioned, NAMED } from './names.js'
 import { hasAll } from './second.js'
 import { list, questionsIn } from './speech.js'
@@ -86,12 +86,16 @@ export function isAnothers(d: Decision, { rest, named, heard }: Said): boolean {
 }
 /** A name in [heard] is one that [d] speaks of itself: "Does it go to Mill, or to Docs?" */
 export const hasNameOf = (d: Decision, agents: ChiefAgent[], heard: string): boolean => mentioned(agents, heard).some(({ agent, score }) => score >= NAMED && agent.id !== d.agent && mentioned(agents, wordsOf(d)).some((one) => one.agent.id === agent.id && one.score >= NAMED))
-/** A yes or a no with no name in it, right behind what Chief said of another agent and of nothing in [d]: that is to what it said last. */
-export function isStale(d: Decision, { rest, named }: Said, before: string, agents: ChiefAgent[]): boolean {
-  if (named.length || !isYesOrNo(rest) || !before || before.trimEnd().endsWith('?')) return false
-  const its = new Set(content(wordsOf(d))), whose = mentioned(agents, before).filter(({ score }) => score >= NAMED).map(({ agent }) => agent.id)
-  return whose.length > 0 && !whose.includes(d.agent) && !content(before).some((word) => its.has(word))
+/** What is being talked of is [d]: Chief has just asked it, or it is the agent of [d] that the talk is about ([matter], matter.ts). A bare yes goes nowhere else: behind word of another
+ *  agent's fence, and "Want to hear the rest?", one had answered what stood before them since long (2026-12-31). */
+export function isAskedIn(d: Decision, before: string, matter: readonly string[] | undefined, asked = ''): boolean {
+  if (plain(before).endsWith(plain(questionsIn(d.spoken) || d.spoken))) return true
+  // They had asked of a thing that [d] does not speak of, and nor does the answer.
+  const its = new Set(content(wordsOf(d))), ofIt = (text: string): boolean => content(text).some((word) => its.has(word))
+  if (isQuestion(asked) && !isYesOrNo(asked.replace(/\s+(?:chưa|không)\s*\??\s*$/iu, '')) && content(asked).length && !POINTS.test(plain(asked)) && !ofIt(asked) && !ofIt(before)) return false
+  return !matter?.length || [d.agent, ...(d.also ?? []).map(({ agent }) => agent)].some((id) => matter.includes(id))
 }
+const POINTS = /(?:^| )(?:it|its|that|this|they|them|those|these|nó|đó|này|kia|vậy|thế|chúng|tụi)(?= |$)/u
 const FIRST = { en: ['First', 'Second', 'Third'], vi: ['Thứ nhất', 'Thứ hai', 'Thứ ba'] }
 const within = (text: string): string => text.replace(/^\p{Lu}(?=\p{Ll})/u, (first) => first.toLowerCase())
 /** "And one more, about the gate." Where one has no name of its own, how many. */

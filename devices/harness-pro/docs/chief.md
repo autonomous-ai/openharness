@@ -777,7 +777,7 @@ Chief to devices:
   left out. A computer whose clock is ahead brings old words that do not look old, and this bounds them.
 - **Whom a request is put to** (`brain/think.ts` othersAbout, `brain/describe.ts`). A look sees one agent, and took "Harbor, please run it as well" for the person's to do. It is told the names of the
   other agents that run, 40 at most and names alone, behind what is known of its own, and says first to whom the request is put. Where only other agents wrote to it for two hours or more, that stands
-  behind its words too: what it asks to be run or checked is theirs, and a choice in what the person gave it stays the person's. `testing/casesFor.ts` holds the scenes, eight for others and twelve for the person.
+  behind its words too: what it asks to be run or checked is theirs, and a choice in what the person gave it stays the person's. `testing/casesFor.ts` holds the scenes, fifteen that ask the person nothing and sixteen that do.
 - **The looks decide, and one call finds the words.** A look says whether a message needs the person, what for, and which ways it leaves open (`prompts/think-look.md`). As soon as the first would bring it,
   one call finds what is said and offered (`prompts/think-words.md`), without thinking first: for each need once, for all looks of that need. It is told the language the person writes to that agent in (the message's own
   where they never wrote to it) and every way found, and is asked once more where one is left out. Where it fails twice the question opens with what the looks found. Each look drafted and wrote the words by itself before:
@@ -1154,8 +1154,8 @@ Chief to devices:
   to stop?", or of anything but a stop "Who should I tell?", once, and the order goes to the one they name. It is not asked where they mean all of them, stand on that agent's question, or answer "Which one?".
 - **An offer for one agent, and they say more of them** ("tell both", "kêu tụi nó …"): that is no yes to it but an order of its own (`isForMore` in `brain/saidWhom.ts`), and the offer is off.
 - **An answer that went is said with what and to whom** (`answerSaid`, `brain/speech.ts`), in one breath: "Navy, sent to Shop.", so that a wrong one can be taken back. It is said whole or not at all: no more than
-  six words, twelve in Vietnamese, and none with a limit in it ("all of it but the prices"), else it is "Sent to Shop!". A bare yes is said by what it is a yes to ("Print it, sent to Shop."), for that is what went.
-  Where the words that went would be another thing out of Chief's mouth ("I'll do it", "Wait", "Tomorrow"), are no more than a yes, hide a secret or are in the other language, it is "Sent to Shop!", as it is of an order, which they said themselves.
+  six words, twelve in Vietnamese, and none with a limit in it ("all of it but the prices"), else it is "Told Shop: all of it but the prices." A bare yes is said by what it is a yes to ("Print it, sent to Shop."), for that is what went.
+  Where the words that went would be another thing out of Chief's mouth ("I'll do it", "Wait", "Tomorrow"), or are no more than a yes, it is "Told Shop: tomorrow.", as it is of an order. Words that hide a secret, or are in the other language, are not said: "Sent to Shop!".
 - **Nothing goes that they do not want told now** (`brain/settled.ts`). What they choose is one thing, and whether its agent is to hear it now another: "Circles, but keep that between us." chooses, "I'm
   leaning towards circles." does not yet. The small judge is asked for one word beside what else is asked, of every answer that says more than an option or a yes, of what they say to an offer or an idea of
   Chief's, and of every order, at the one door that all of them leave by (`give` and `tell` in `brain/deliver.ts`). `hold`: nothing goes, no question is put that a yes would send, Chief says "I won't tell
@@ -1598,12 +1598,17 @@ An answer goes to the question it was given to, or nowhere. It never goes into a
 - **More than one of one agent** (`brain/whichOpen.ts`): "both of Shop's questions" reads each of them, as many as fit, "First, … Second, …", and says of
   what the rest is; the model's own answer that tells all of them stands as it is, and one that it leaves out is named behind it. "The second option"
   behind that is asked: it may be of either, or be the second question. It goes at once only where one was read alone, as they had asked for one.
-- **To whom** (`brain/spokenTo.ts`, held in `brain/deliver.ts` for every way there, by code and by the model's tool): where their words speak to an
-  agent, it goes to that one or nowhere. "Yes. Shop." never answers what Bakery asks; "tell Shop that Bakery is done" is for Shop alone. "Yes, and tell Shop
-  to wait" has a yes for whoever asked, and an order for Shop.
-- **To what Chief said last:** what it says back of an answer carries the question that it is of (`PutOf`, by its type), and that one is before them from
-  then on. A bare yes behind word of another agent has the question put once more. What Chief had offered to send is over with the next other thing that
-  is put or said, also where Chief says nothing to it: a yes then has it asked once more. "Hm" and "let me think" leave it standing.
+- **To whom** (`brain/spokenTo.ts`, held in `brain/deliver.ts` for every way there, by code and by the model's tool): the names in what they just said are
+  held against whom it would go to, and nothing of how they say it, as that list never ends. They name an agent and not that one: nothing goes, and Chief
+  asks with both, "Which one, Shop or Docs?". Of several that they name it is as the model has it, and what is said behind it tells whom it went to. "Tell
+  it to update the docs" is for whom the talk is about (`brain/matter.ts`), and the name in it is a word of the order. "Everybody", "the others" and "both"
+  are none of this: they are for all of those. A name in a limit ("yes, when Shop is done") or in a question behind it is not whom it is for. A no, or
+  "never mind", sends no order, and a question that is asked again is no yes.
+- **To what Chief asked last:** a bare yes, or a no, answers a question only while the talk is about that: Chief's last word was the question, or what was
+  said since is of its agent. Behind anything else nothing goes and the question is put once more; the yes to that goes. What Chief had offered is over with
+  the next other thing that is said, also where Chief says nothing to it. "Hm" and "let me think" leave it standing.
+- **What is said behind it** (`wentSaid` in `brain/speech.ts`): whom, and what: "Told Shop: use navy." At most eight words of it, sixteen in Vietnamese, where a
+  word is written in two, and of a longer one that there is more. So a wrong one is heard, and can be taken back.
 - **Where it is held to it:** on the agent's own computer, right before a key is typed (`cable/chiefAnswer.ts`), with its agents, its
   conversation and its screen read again there. That computer needs no Pro, no dial and no open window: its devices process starts as the
   first one comes.

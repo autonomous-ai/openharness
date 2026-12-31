@@ -10,7 +10,7 @@ import { openTalk, type Talk } from './talk.js'
 import { openTools } from './tools.js'
 import { FakeDevices, FakeReader, folder, obeys } from './testing/fakes.js'
 
-const WENT = /^(?:Sent to [^!]+!|Done, it is with [^.]+\.|It is with [^.]+ now\.|[^.?!]+, sent to [^.]+\.)/
+const WENT = /^(?:Sent to [^!]+!|(?:Told|Asked) [^:]+: [^.]+\.|Done, it is with [^.]+\.|It is with [^.]+ now\.|[^.?!]+, sent to [^.]+\.)/
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, delivery: Delivery, dir: string
 let agents: ChiefAgent[], steps: Map<string, Step>, asked: string[], mind: (text: string) => string
 let voices: number
@@ -118,7 +118,7 @@ it.each([
   'tell Site to use light green for the whole box', 'tell Site to remove the whole label', 'tell Site to stop the video at the end', 'tell Docs to finish the whole page today', 'tell Docs to read everything before noon', 'tell Site to close all the small windows', 'tell Docs to drop the comma in the title', 'tell Site to put everything on one page', 'tell Docs to end each line with a full stop', 'tell Site to start over with the second photo', 'bảo Site dùng xanh nhạt cho hết các hộp', 'bảo Docs bỏ dấu phẩy ở tiêu đề',
 ])('E5 nor is an order for a part of it: "%s"', async (words) => {
   talk.line({ touch: 'talk' }); await say(words)
-  expect(last()).not.toMatch(/whole/i)
+  expect(last().replace(/^(?:Told|Đã nhắn) [^.]+/u, '')).not.toMatch(/whole/i)
 })
 it('E6 their yes sends it, once, to its own agent', async () => {
   await put(); const text = await say('scrap the whole project')

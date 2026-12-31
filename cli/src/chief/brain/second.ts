@@ -65,6 +65,8 @@ const LEADS_IN = /^(?:(?:and|but|only|just|yes|no|và|nhưng|mà|chỉ)(?: |$))*
 /** Behind these a whole sentence comes, or one of [SHORTLY]: "if possible". Behind [OF_TIME] a time or a thing may come as well: "after lunch". */
 const OF_SENTENCE = /^(?:when|whenever|if|once|unless|while|as long as|as soon as|provided|chừng nào|khi nào|khi|nếu|miễn là|miễn)(?= |$) ?/u
 const OF_TIME = /^(?:not )?(?:until|till|after|before|except|without|cho đến khi|đến khi|cho đến|tới khi|sau khi|trước khi|sau|trước|trừ khi|trừ)(?= |$) ?/u
+/** "when Shop is done", "if Docs agrees": until when it waits, or on what. */
+export const isCondition = (limit: string): boolean => { const said = plain(limit).replace(/^(?:but|only|nhưng|chỉ) /u, ''); return OF_SENTENCE.test(said) || OF_TIME.test(said) }
 const SHORTLY = /^(?:possible|needed|necessary|ready|done|finished|free|able|asked|quiet|safe|open|closed|approved|tested|so|not|xong|rảnh|được|cần|tiện|kịp|ổn)$/u
 const A_THING = /^(?:(?:the|a|an|my|your|our|their|his|her|its|this|that|these|those|all|cái|con|mấy|những|các) )?\S+$/u
 /** It breaks off: "when shop" of "when Shop is done", which nobody can keep to. It had been read back, and garden did it at once (2026-12-30). [names]: the agents'. */

@@ -6,7 +6,7 @@ import type { ChiefState, Decision, Over, Reader } from '../types.js'
 import { FEELINGS } from './feeling.js'
 import { blockedSaid } from '../blocked.js'
 import { AWAY, SHORT } from '../standby.js'
-import { afterYes, buildersWords, content, isYesOrNo, plain, tongueOf, onlyWhen, wrongTongue, type Tongue } from './heard.js'
+import { afterYes, buildersWords, content, isYesOrNo, plain, tongueOf, onlyWhen, wrongTongue, type Tongue, isQuestion } from './heard.js'
 import { MASK, redact } from '../listen/redact.js'
 import { DOES_VI } from './words.js'
 import { thenSaid, wasSaid } from './when.js'
@@ -190,6 +190,19 @@ export function answerSaid(went: string, to: string[], tongue: Tongue): string |
   if (!said || said.split(' ').length > ANSWER_WORDS[tongue] || plain(said) !== plain(bareOption(went)) || LIMITED.test(plain(said))) return undefined
   if (/[?"“”‘]/u.test(went) || isYesOrNo(said) || onlyWhen(said) || afterYes(said) !== said || OF_THEIRS.test(plain(said)) || tongueOf(said, tongue) !== tongue || redact(went) !== went) return undefined
   return isVi ? `${said}, gửi cho ${who} rồi.` : `${said}, sent to ${who}.`
+}
+/** So many words of what went are said. Vietnamese writes a word in two. */
+const WENT_WORDS: Record<Tongue, number> = { en: 8, vi: 16 }
+const LOOSE = /^(?:the|a|an|to|of|for|and|or|but|with|in|on|at|by|from|that|if|your|its|và|hay|nhưng|với|cho|của|ở|để|là|mà|thì|nếu|cái)$/iu
+/** What went and to whom, so that who hears a wrong one can take it back: "Told Shop: use navy." Of a longer one its beginning, and that there is more. Undefined where it cannot be said aloud. */
+export function wentSaid(went: string, to: string[], tongue: Tongue): string | undefined {
+  const isVi = tongue === 'vi', who = some([...new Set(to)], isVi ? 'và' : 'and', (n) => `${n} ${isVi ? 'agent khác' : 'others'}`), said = sayable(went, 1_000).replace(/["“”]/gu, '').trim(), all = said.split(/\s+/u).filter(Boolean)
+  if (!all.length || tongueOf(said, tongue) !== tongue || redact(went) !== went) return undefined
+  const some_ = all.slice(0, WENT_WORDS[tongue])
+  while (some_.length < all.length && some_.length > 1 && LOOSE.test(some_.at(-1)!)) some_.pop()
+  const what = some_.join(' ').replace(INSIDE, (first) => first.toLowerCase()).replace(/[\s.,;:!?…]+$/u, '').replace(/[.!?…]+(?=\s)/gu, ',')
+  const isAsked = isQuestion(went)
+  return `${isVi ? (isAsked ? 'Đã hỏi' : 'Đã nhắn') : isAsked ? 'Asked' : 'Told'} ${who}: ${what}${some_.length < all.length ? (isVi ? ', và còn nữa' : ', and more') : ''}.`
 }
 /** What was asked for in [words] did not go, and nobody knows what else to do with it. It says whose words it means: "That is not sent yet", behind an order
  *  that had just gone, was heard of that one, and who says it again sends it twice. */
