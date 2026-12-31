@@ -9,9 +9,8 @@
  * From v5 on it holds one talk, as the firmware does: a touch or Chief begins it, the microphone is open after every clip and
  * sends the room, and twenty seconds in which nobody speaks end it. DECISIONS is there row by row, still under a finger.
  *
- * On LIVE each tile is a line to its agent (`lines`, devices/harness-pro/docs/live-talk.md): a talk with the agent's id on it, back and forth, that nobody saying a word for
- * twenty seconds ends. Each turn of theirs is a recording of its own, and the next begins as that ends: the light never thinks there. A tile with news is green, and what an agent
- * says is taken on its own open line alone.
+ * On LIVE each key is a voice note (`lines`, devices/harness-pro/docs/live-talk.md): a press on a black one records, and the next press sends it; a press on a green one plays what its agent has for
+ * them. One key at a time, no microphone behind either, and nothing speaks there that they did not press for.
  *
  * It takes a firmware update too (`fw`), as the board does: none while a voice is open, each slice in its place, the whole image by
  * its sha256, and its own version inside it held to the offer's (firmware/main/sys/fw_update.c), then it starts again on the new
@@ -31,7 +30,7 @@ import { wordsIn } from './chiefRelay.js'
 /** What a Pro with Chief greets with (devices/harness-pro/docs/cable.md section 1), and Chief's own key. */
 const PRO = {
   board: 'pro', swarms: 'members-v1', recap: 'long-v1', activity: 'steps-v1', stats: 'turn-v1', player: 'library-v1', appFilter: 'v1',
-  questionTier: 'v1', appCards: 'v1', needs: 'v1', clock: 'v1', wake: 'v1', glass: 'v1', chief: 'v5', lines: 'v3',
+  questionTier: 'v1', appCards: 'v1', needs: 'v1', clock: 'v1', wake: 'v1', glass: 'v1', chief: 'v5', lines: 'v4',
 }
 /** Whether this Pro holds one talk (v5): the stories of it wait for a daemon that does too. */
 export const HAS_TALKS = !['v3', 'v4'].includes(PRO.chief)
@@ -51,10 +50,10 @@ const PAUSED_MS = Number(process.env.CHIEF_PAUSE ?? 0)
 const HUSH_MS = 450
 /** A green tile that was pressed is at rest again after so long with nothing said; and two taps on one so soon after each other are one. */
 const NEWS_MS = 10_000, TILE_TWICE_MS = 350
-/** A line that ended by itself so soon before the finger came down: they meant to hang up, and it opens none. */
-const HUNG_UP_MS = 400
-/** What was on its way as a line began, or ended, comes so long after that. */
-const LINE_LATE_MS = 1_500
+/** A note or a clip that ended by itself so soon before the finger came down: it was meant for that, and begins nothing. */
+const MEANT_MS = 400
+/** A note with no word as near as theirs for so long is over, and so is the longest there is; and a voice at least half as loud as theirs is near. */
+const NOTE_QUIET_MS = 20_000, NOTE_MS = 600_000, NEAR = 0.5
 /** The most green tiles there are. */
 const MOST_NEWS = 100
 /** A talk in which nobody speaks for so long is over; and a light was tapped so long ago with no word since, that Chief may begin. */
@@ -80,7 +79,7 @@ export interface Mouth { readonly speech: string | null; textNumber(): number }
 export interface Heard {
   id: number
   text: string
-  /** The agent that said it, on its line of LIVE. Chief's own have none. */
+  /** The agent that said it, on its key of LIVE. Chief's own have none. */
   to?: string
   answer: boolean
   listen: boolean
@@ -101,8 +100,8 @@ const MODE_TWICE_MS = 350, MODE_STANDS_MS = 3_000
 export type Over = 'silence' | 'tap' | 'end'
 /** Every Pro that a story has. `real` is the firmware's own, built for this computer (devices/harness-pro/firmware/test/pro_sim.c). */
 export const MACS = { first: 'e2:e0:00:00:00:0c', another: 'e2:e0:00:00:00:0d', updated: 'e2:e0:00:00:00:0e', real: '02:00:00:00:00:01' }
-/** A talk, from its first moment: who began it, and what ended it, when. [to]: it is the line of that agent. */
-export interface Talk { by: 'tap' | 'row' | 'chief' | 'agent'; to?: string; at: number; over?: Over | 'lost' | 'elsewhere'; overAt?: number }
+/** A talk with Chief, from its first moment: who began it, and what ended it, when. */
+export interface Talk { by: 'tap' | 'row' | 'chief'; at: number; over?: Over | 'lost' | 'elsewhere'; overAt?: number }
 
 interface Clip {
   id: number
@@ -147,10 +146,15 @@ export class ChiefPro {
   private tappedMode = 0
   private standing?: NodeJS.Timeout
   lit: string | null = null
-  /** The agents whose tiles are green, and who had their words: "Sent" on its tile. */
+  /** The agents whose keys are green, and all others in the order that the computer last told. */
   news: string[] = []
-  readonly sentTo: Array<{ to: string; at: number }> = []
-  private isNews?: NodeJS.Timeout
+  keys: string[] = []
+  /** The one key of LIVE that they are at: it records, waits for its clip, or plays it. None is at rest. */
+  private key: { to: string; is: 'records' | 'waits' | 'plays' } | null = null
+  /** What ends that by itself, and when it last did. */
+  private keyOver?: NodeJS.Timeout
+  private longest?: NodeJS.Timeout
+  private endedAt = 0
   /** The computer has it listen on until then. */
   private heldUntilThen = 0
   readonly decided: string[] = []
@@ -210,8 +214,8 @@ export class ChiefPro {
   private constructor(private readonly mac: string, private readonly greeting: Record<string, string>, private readonly backend: Mouth) {}
 
   /** `chief: null` is a Pro of before Chief. `fw`: the release it runs, and so it takes updates. */
-  /** `lines: null`: one from before a tile was a line, and `v2` from when the microphone was open there from press to press. */
-  static async open(options: { backend: Mouth; mac?: string; chief?: string | null; lines?: null | 'v1' | 'v2'; fw?: string }): Promise<ChiefPro> {
+  /** `lines: null`: one from before a key was more than a note, and `v3` from when it was a phone call: both record a note the old way until they are updated. */
+  static async open(options: { backend: Mouth; mac?: string; chief?: string | null; lines?: null | 'v3'; fw?: string }): Promise<ChiefPro> {
     const { chief, lines, ...board } = PRO
     const pro = new ChiefPro(options.mac ?? MACS.first, {
       ...board, ...(options.chief === null ? {} : { chief: options.chief ?? chief, ...(options.lines !== null && { lines: options.lines ?? lines }) }),
@@ -258,9 +262,13 @@ export class ChiefPro {
     return last && !last.over ? last : null
   }
   get isListening(): boolean { return this.mic !== null && !this.isPausing }
-  /** The agent they are on the line with. */
-  get line(): string | null { return this.talk?.to ?? null }
-  /** Both sides know lines. */
+  /** The agent whose key records, the one whose key waits for its clip, and the one whose key plays. */
+  get records(): string | null { return this.key?.is === 'records' ? this.key.to : null }
+  get waitsFor(): string | null { return this.key?.is === 'waits' ? this.key.to : null }
+  get plays(): string | null { return this.key?.is === 'plays' ? this.key.to : null }
+  /** The keys as they stand on LIVE once they have taken their places: the green ones first. */
+  get order(): string[] { return [...this.news, ...this.keys.filter((id) => !this.news.includes(id))] }
+  /** Both sides know voice notes. */
   get hasLines(): boolean { return this.greeting.lines !== undefined && this.dial.messages.findLast((m) => m.t === 'chief.ready' || m.t === 'chief.gone')?.lines === true }
 
   /** They want to hear what waits: the first, or the one at [light]. Before v5, a touch of a light that waits: 0 the big one, 1 to
@@ -303,91 +311,68 @@ export class ChiefPro {
   private tiled = { agentId: '', at: 0 }
   /** A press on that tile now would be the second of two quick ones, and is taken for one. */
   isByHabit(agentId: string): boolean { return this.tiled.agentId === agentId && Date.now() - this.tiled.at < TILE_TWICE_MS }
-  /** A press on the tile of [agentId] on LIVE. They are on its line then, and the microphone is open, also where that one speaks, or is about to; a green one says first
-   *  what is new. On the line that is on already it sends what they have said, at once, and that was it. Any other that was on is left: what they had said there goes. */
+  /** A press on the key of [agentId] on LIVE. Whatever another key was at is over with it: a note goes, a clip counts as heard. The key that records sends, the one that plays or waits is at
+   *  rest; else a green one plays, and a black one records. */
   tile(agentId: string): void {
     if (this.image) return
     if (this.screen !== 'live') this.swipe('live')
     if (this.wishes()) return
-    if (!this.hasLines) throw new Error('no lines here: a press on a tile records a note')
-    const now = Date.now()
-    if (this.isByHabit(agentId)) return
+    if (!this.hasLines) throw new Error('no voice notes here: a press on a key records a note the old way')
+    const now = Date.now(), was = this.key
+    if (this.isByHabit(agentId) || (!was && now - this.endedAt < MEANT_MS)) return
     this.tiled = { agentId, at: now }
     this.seen()
-    const isOn = this.line === agentId
-    // Like a phone: the one key picks up and hangs up, whatever it does. What they were saying goes; what it was saying they have heard enough of; and a green one that had not begun
-    // keeps its news.
-    if (isOn) {
-      if (this.isOpen) return this.closes()
+    if (this.talk) {
+      if (this.mic) this.shut(this.mic.isHeard ? 'voice.end' : 'voice.abort')
       if (this.clip?.began) this.dial.send({ t: 'chief.played', id: this.clip.id, ok: false })
-      return this.ends('tap')
+      this.ends('tap')
     }
-    const last = this.talks.at(-1)
-    if (last?.to === agentId && last.over === 'silence' && now - last.overAt! < HUNG_UP_MS) return
-    const isNew = this.news.includes(agentId)
-    const tells = (): void => this.dial.send({ t: 'chief.control', op: isNew ? 'next' : 'talk', id: 0, to: agentId })
-    // On the board the last of what they said to the one before may still be on its way as the press is told.
-    const isBefore = this.isSlow && this.line !== null && this.mic !== null
-    if (isBefore) tells()
-    if (this.talk) this.leaves()
-    this.begins('tap', agentId)
-    if (!isBefore) tells()
-    if (isNew) {
-      this.thinks('touch')
-      const { talk } = this
-      this.isNews = setTimeout(() => { if (this.talk === talk && !this.clip?.began) this.ends('silence') }, NEWS_MS)
+    this.leavesKey()
+    if (was?.to === agentId) return
+    if (this.news.includes(agentId)) {
+      this.key = { to: agentId, is: 'waits' }
+      this.dial.send({ t: 'chief.control', op: 'next', id: 0, to: agentId })
+      this.keyOver = setTimeout(() => this.rests(), NEWS_MS)
       return
     }
-    this.open(TALK_MS)
+    const uploadId = `chief-${++this.uploads}`
+    this.key = { to: agentId, is: 'records' }
+    this.opened.push(now)
+    this.hasWords = false
+    this.dial.send({ t: 'voice.begin', agentId: '@chief', lang: 'en', sr: 16_000, uploadId, to: agentId })
+    this.mic = { uploadId, isHeard: false, goes: 0, room: setInterval(() => this.dial.audio(Buffer.alloc(200 * 32)), 200) }
+    this.waitsForWord()
+    this.longest = setTimeout(() => this.sends('time'), NOTE_MS)
   }
-  /** A press on another tile is told before the end of the recording on the line that was open. */
-  isSlow = false
-  /** When the speaker said its last word. */
-  /** They press the tile of the open line, or leave LIVE: what they have said goes at once, and the line is over with that. Their own ear may have missed a low yes, so
-   *  that with nothing said is for the computer to tell. */
-  private closes(): void {
-    this.dial.send({ t: 'chief.control', op: 'last', id: 0, by: 'tap' })
-    this.shut('voice.end')
-    this.ends('tap')
+  /** The twenty seconds of a note begin: with the press, and anew with each word as near as theirs. */
+  private waitsForWord(): void {
+    clearTimeout(this.keyOver)
+    this.keyOver = setTimeout(() => this.sends('time'), NOTE_QUIET_MS)
   }
-  /** A turn of theirs on a line is over, and the next recording begins in the same moment: nobody thinks there, and the twenty seconds begin anew. */
-  private turns(last: number): void {
-    this.owed.push(this.until)
-    this.shut('voice.end')
-    this.hasSpoken = true
-    this.asked = last
-    this.open(TALK_MS)
+  /** The note is over: what was said in it goes, but for one that ended by the clock with nothing of theirs in it, which the computer tells. */
+  private sends(by: 'tap' | 'time'): void {
+    this.shut('voice.end', by)
+    this.rests()
+    if (by === 'time') this.endedAt = Date.now()
   }
-  /** What was left of the twenty seconds before each turn of theirs on this line, of which it is not known yet whose words they were. */
-  private owed: number[] = []
-  /** The computer has made out one of them: words that were not theirs give nobody more time. */
-  private turned(renews: boolean): void {
-    const left = this.owed.shift()
-    if (left === undefined || renews || !this.mic || this.mic.isHeard) return
-    this.until = Math.min(this.until, left)
-    if (this.until <= Date.now()) this.ends('silence')
-    else this.forgets(this.until - Date.now())
+  private rests(): void {
+    clearTimeout(this.keyOver)
+    clearTimeout(this.longest)
+    this.key = null
   }
-  /** They pressed another tile: what they were saying goes to whom they said it, and what was being said stops. Only a talk with Chief is told to be over. */
-  private leaves(): void {
-    const { talk, clip } = this
-    if (this.mic) this.shut(talk!.to || this.mic.isHeard ? 'voice.end' : 'voice.abort')
-    if (clip?.began) this.dial.send({ t: 'chief.played', id: clip.id, ok: false })
-    if (!talk!.to) return this.ends('tap')
+  /** They press another key, or the same, or leave LIVE. */
+  private leavesKey(): void {
+    if (this.records) return this.sends('tap')
+    if (!this.key) return
+    if (this.clip?.began) this.dial.send({ t: 'chief.played', id: this.clip.id, ok: false, ms: Date.now() - this.clip.began })
     this.drop()
-    clearTimeout(this.silence)
-    clearTimeout(this.isNews)
-    this.thinking = this.shutBy = null
-    this.hasSpoken = false
-    this.owed = []
-    talk!.over = 'tap'
-    talk!.overAt = Date.now()
+    this.rests()
   }
-  /** A stroke up on the tile: what they are saying is thrown away, and the line with it. */
+  /** A stroke up on the key that records, or the side button: the note is thrown away. */
   strokeUp(): void {
-    if (!this.line || !this.mic) return
+    if (!this.records) return
     this.shut('voice.abort')
-    this.ends('tap')
+    this.rests()
   }
   private get isOpen(): boolean { return this.mic !== null }
   private shutsIt(): void { if (this.mic?.isHeard) this.last('tap'); else this.ends('tap') }
@@ -481,13 +466,8 @@ export class ChiefPro {
     this.screen = screen
     this.seen()
     if (isElsewhere && this.hasLines) this.dial.send({ t: 'chief.control', op: 'screen', id: 0, screen })
-    // Off LIVE the line is closed: what they had said goes, and what the agent was saying stops.
-    if (this.line && screen !== 'live') {
-      if (this.clip?.began) this.dial.send({ t: 'chief.played', id: this.clip.id, ok: false })
-      if (this.mic) this.closes()
-      else this.ends('tap')
-      return
-    }
+    // Off LIVE a note goes, and a clip stops.
+    if (screen !== 'live') this.leavesKey()
     if (isLeft) this.cameFrom = null
     // Chief hears them on the light alone. What they said until then is answered.
     if (isLeft && this.mic) this.shutsIt()
@@ -516,20 +496,17 @@ export class ChiefPro {
     this.dial.send({ t: 'chief.control', op: 'seen', id: 0 })
   }
 
-  private begins(by: Talk['by'], to?: string): void {
-    this.talks.push({ by, at: Date.now(), ...(to !== undefined && { to }) })
-    this.cameFrom = by === 'tap' || to !== undefined ? null : by === 'row' ? 'decisions' : this.screen
-    if (to === undefined) this.screen = 'light'
+  private begins(by: Talk['by']): void {
+    this.talks.push({ by, at: Date.now() })
+    this.cameFrom = by === 'tap' ? null : by === 'row' ? 'decisions' : this.screen
+    this.screen = 'light'
   }
   /** The talk is over; [by] is told, but for one that is lost or went on at another Pro, as the computer knows of that itself. */
   private ends(by: Over | 'lost' | 'elsewhere'): void {
     const { talk } = this
     if (by === 'elsewhere' && this.clip?.began) this.dial.send({ t: 'chief.played', id: this.clip.id, ok: false })
-    // On a line a low word that its own ear missed may still be made out: it goes to whom it was said.
-    this.shut(talk?.to && by === 'silence' ? 'voice.end' : 'voice.abort')
+    this.shut('voice.abort')
     clearTimeout(this.silence)
-    clearTimeout(this.isNews)
-    this.owed = []
     this.thinking = this.lit = this.shutBy = null
     this.drop()
     if (!talk) return
@@ -546,7 +523,7 @@ export class ChiefPro {
     this.until = Date.now() + ms
     this.hasWords = false
     this.opened.push(Date.now())
-    this.dial.send({ t: 'voice.begin', agentId: '@chief', lang: 'en', sr: 16_000, uploadId, ...(this.line && { to: this.line }) })
+    this.dial.send({ t: 'voice.begin', agentId: '@chief', lang: 'en', sr: 16_000, uploadId })
     this.mic = { uploadId, isHeard: false, goes: 0, room: setInterval(() => this.dial.audio(Buffer.alloc(200 * 32)), 200) }
     this.forgets(ms)
   }
@@ -555,13 +532,13 @@ export class ChiefPro {
     clearTimeout(this.silence)
     this.silence = setTimeout(() => this.ends('silence'), ms)
   }
-  private shut(how: 'voice.end' | 'voice.abort'): void {
+  private shut(how: 'voice.end' | 'voice.abort', by?: 'tap' | 'time'): void {
     const { mic } = this
     if (!mic) return
     clearInterval(mic.room)
     clearTimeout(mic.lead)
     this.mic = null
-    this.dial.send({ t: how, uploadId: mic.uploadId, ...(how === 'voice.end' && { heard: mic.isHeard }) })
+    this.dial.send({ t: how, uploadId: mic.uploadId, ...(how === 'voice.end' && { heard: mic.isHeard, ...(by && { by }) }) })
   }
 
   /** Puts it down that Chief is to be quiet, or no more (chiefWorld.ts): the stories in which he is to begin nothing by himself. */
@@ -600,6 +577,8 @@ export class ChiefPro {
    *  is lower from further off. */
   speak(gain = 1): string {
     const uploadId = this.press(false, gain), last = Date.now(), { mic } = this
+    // A note goes on through every pause.
+    if (this.records) return uploadId
     const ends = (): void => { this.pausing = null; this.release(uploadId, last); this.paused = Date.now() }
     if (!PAUSED_MS || !this.isTalker) { ends(); return uploadId }
     this.pausing = mic
@@ -660,18 +639,20 @@ export class ChiefPro {
    *  touch the light first. [isLoud]: the room goes on after their words, and this Pro hears no pause in it. */
   press(isLoud = false, gain = 1): string {
     if (this.isTalker) {
-      if (!this.mic && this.screen === 'live') throw new Error('no microphone to speak into: nobody pressed a tile')
+      if (!this.mic && this.screen === 'live') throw new Error('no microphone to speak into: no key records')
       if (!this.mic) this.touch()
       const { mic } = this
       if (!mic || this.isPausing) throw new Error('no microphone to speak into: the light thinks')
-      mic.isHeard = true
+      // On a key only a voice as near as theirs is one; what others say goes out with it.
+      if (!this.records || gain >= NEAR) mic.isHeard = true
       clearInterval(mic.room)
       clearTimeout(mic.lead)
-      clearTimeout(this.silence)
+      if (this.records && gain >= NEAR) this.waitsForWord()
+      else if (!this.records) clearTimeout(this.silence)
       // Chief was about to speak: the person comes first.
       if (this.clip && !this.clip.began) this.drop()
       for (const frame of this.voice()) this.dial.audio(this.numbered(gain === 1 ? frame : raised(frame, gain)))
-      if (isLoud) mic.room = setInterval(() => this.dial.audio(Buffer.alloc(200 * 32)), 200)
+      if (isLoud || this.records) mic.room = setInterval(() => this.dial.audio(Buffer.alloc(200 * 32)), 200)
       return mic.uploadId
     }
     const uploadId = `chief-${++this.uploads}`
@@ -684,7 +665,6 @@ export class ChiefPro {
   release(uploadId = this.mic?.uploadId, last = Date.now()): void {
     // Ended by the computer a moment before.
     if (this.isTalker && !this.mic) return
-    if (this.line) return this.turns(last)
     this.recording = false
     this.thinking = 'voice'
     this.hasSpoken = true
@@ -714,9 +694,13 @@ export class ChiefPro {
     this.image = null
     // A computer's Chief counts its clips from the start again (firmware/main/app/pro_app.c pro_app_chief_ready).
     this.over.clear()
+    // Nothing is told on a cable that is out.
+    if (this.records && this.mic) { clearInterval(this.mic.room); this.mic = null }
+    this.rests()
     if (this.isTalker) this.ends('lost')
     this.isNoting = this.isTouched = false
     this.news = []
+    this.keys = []
     this.drop()
     this.recording = false
     this.thinking = null
@@ -754,10 +738,14 @@ export class ChiefPro {
     if (message.t === 'chief.list') this.listed(message)
     if (message.t === 'chief.over' && this.talk) this.ends('elsewhere')
     if (message.t === 'chief.news') this.turnsGreen(message.ids)
-    if (message.t === 'chief.sent' && message.to !== undefined) {
-      if (typeof message.to !== 'string') this.broken.push(`chief.sent ${JSON.stringify(message)}`)
-      else this.sentTo.push({ to: message.to, at: Date.now() })
-    } else if (message.t === 'chief.sent' && this.isTalker && typeof message.id === 'string') {
+    if (message.t === 'chief.keys') {
+      const ids = message.ids as unknown
+      if (!Array.isArray(ids) || ids.length > MOST_NEWS || new Set(ids).size < ids.length || !ids.every((id) => typeof id === 'string' && id !== '')) this.broken.push(`chief.keys ${JSON.stringify(ids)}`)
+      else this.keys = ids as string[]
+    }
+    // Of a key nothing is told but its color, its place and its clip.
+    if (['chief.sent', 'chief.end'].includes(String(message.t)) && message.to !== undefined) this.broken.push(`${message.t} of a key`)
+    if (message.t === 'chief.sent' && this.isTalker && typeof message.id === 'string') {
       this.decided.push(message.id)
       this.draw(this.rows.filter(({ id }) => id !== message.id))
     }
@@ -780,20 +768,20 @@ export class ChiefPro {
     if (message.t === 'chief.end') {
       this.ended++
       if (this.isTalker ? message.renews !== true : message.missed === true) this.missed++
-      // Of a line it says whose: the microphone is open by now, and only how long it stays so is told. One that is late for a line that is over means nothing.
-      if (message.to !== undefined && message.to !== this.line) return
-      if (this.line && message.to === undefined) this.broken.push('chief.end on a line, and not whose')
-      if (this.line && this.thinking === null) return this.turned(message.renews === true)
       const isDue = this.isTalker && this.thinking !== null && this.talk !== null
       this.thinking = null
       const by = this.shutBy
       this.shutBy = null
       // Twenty seconds anew, where a word was made out, or what is left of them.
       if (isDue && by) this.ends(by)
-      // A green one that has nothing to say after all listens.
-      else if (isDue) this.goesOn(this.line || (message.renews === true && this.hasWords) ? TALK_MS : this.until - Date.now())
+      else if (isDue) this.goesOn(message.renews === true && this.hasWords ? TALK_MS : this.until - Date.now())
     }
-    if (message.t === 'chief.heard' && message.hold === true) {
+    if (message.t === 'chief.heard' && this.records) {
+      // Nothing that anybody reads of their words ends a note, or holds it.
+      if ('hold' in message || 'over' in message) this.broken.push(`chief.heard ${JSON.stringify(message)} while a key records`)
+      this.hasWords = true
+      this.waitsForWord()
+    } else if (message.t === 'chief.heard' && message.hold === true) {
       // No word: their sentence is not finished, and the pause begins anew.
       if (!this.hasWords) this.broken.push('chief.heard hold, and no word of theirs was made out in this recording')
       else if (this.mic) this.heldUntilThen = Date.now() + HELD_MS
@@ -823,15 +811,12 @@ export class ChiefPro {
     }
     if (this.over.has(id as number)) return refuse('that clip is over')
     const to = message.to as string | undefined
-    if (to !== undefined && (typeof to !== 'string' || !this.hasLines)) this.broken.push(`chief.say to ${JSON.stringify(to)}, and ${this.hasLines ? 'that is no agent' : 'no line is known here'}`)
-    if (to !== undefined && this.screen !== 'live') return refuse('they are not on LIVE')
-    // An agent speaks on its own open line alone. Of one that was closed just now it may have been on its way.
-    if (to !== undefined && this.line !== to) {
-      const was = this.talks.findLast((one) => one.to === to)
-      if (!was || Date.now() - (was.overAt ?? 0) > LINE_LATE_MS) this.broken.push(`chief.say to ${to}, whose line is not open`)
-      return refuse(this.line ? 'they are on another line' : 'its line is not open')
-    }
-    if (this.talk && (this.line ?? undefined) !== to) return refuse('they are on a line')
+    if (to !== undefined && (typeof to !== 'string' || !this.hasLines)) this.broken.push(`chief.say to ${JSON.stringify(to)}, and ${this.hasLines ? 'that is no agent' : 'no voice notes are known here'}`)
+    // An agent speaks where they pressed its green key, and nowhere else.
+    if (to !== undefined) {
+      if (message.ends !== true) this.broken.push('chief.say of a key, and a microphone behind it')
+      if (this.waitsFor !== to) return refuse('no key waits for it')
+    } else if (this.key) return refuse('they are at a key')
     if (this.isTalker && !this.isThere) {
       if (answer || message.ends !== true || Date.now() > this.wish) return refuse('Chief is away')
       this.wish = this.early = 0
@@ -876,14 +861,14 @@ export class ChiefPro {
   /** The green keys, whole each time. They make no sound. */
   private turnsGreen(ids: unknown): void {
     if (!Array.isArray(ids) || ids.length > MOST_NEWS || new Set(ids).size < ids.length || !ids.every((id) => typeof id === 'string' && id !== '')) { this.broken.push(`chief.news ${JSON.stringify(ids)}`); return }
-    const { talk } = this
-    if (talk?.to && ids.includes(talk.to) && Date.now() - talk.at > LINE_LATE_MS) this.broken.push(`chief.news has ${talk.to}, whose line is open`)
     this.news = ids
+    // Nothing is new after all.
+    if (this.waitsFor && !ids.includes(this.waitsFor) && !this.clip) this.rests()
   }
   /** Chief has said it, or has nothing to say: the microphone opens, for [ms] with nobody speaking. */
   private goesOn(ms: number): void {
     // Who went elsewhere has heard it out.
-    if (this.screen !== (this.line ? 'live' : 'light')) this.ends('tap')
+    if (this.screen !== 'light') this.ends('tap')
     else if (ms <= 0) this.ends('silence')
     else this.open(ms)
   }
@@ -992,8 +977,10 @@ export class ChiefPro {
         clearTimeout(this.silence)
         this.thinking = null
         this.lit = clip.about ?? null
-        clearTimeout(this.isNews)
-        if (!this.talk && this.isThere) this.begins(clip.to === undefined ? 'chief' : 'agent', clip.to)
+        if (clip.to !== undefined) {
+          clearTimeout(this.keyOver)
+          this.key = { to: clip.to, is: 'plays' }
+        } else if (!this.talk && this.isThere) this.begins('chief')
       }
     }
     clip.still += Math.max(0, now - clip.lasts)
@@ -1004,7 +991,8 @@ export class ChiefPro {
       this.drop()
       this.refused.push({ id: clip.id, why: 'nothing more of it came' })
       this.dial.send({ t: 'chief.played', id: clip.id, ok: false })
-      if (this.isTalker) this.goesOn(TALK_MS)
+      if (clip.to !== undefined) this.rests()
+      else if (this.isTalker) this.goesOn(TALK_MS)
     }, clip.lasts - now + DRY_MS)
   }
 
@@ -1017,7 +1005,12 @@ export class ChiefPro {
     const sound = Buffer.concat(clip.parts)
     // With no sound in it, it only opens the microphone.
     if (sound.some((byte) => byte !== 0)) this.heard.push({ id: clip.id, text: wordsIn(sound), ...(clip.to !== undefined && { to: clip.to }), answer, listen: clip.listen, bytes: clip.total, began: clip.began, still: Math.round(clip.still) })
-    this.dial.send({ t: 'chief.played', id: clip.id, ok: true })
+    this.dial.send({ t: 'chief.played', id: clip.id, ok: true, ...(clip.to !== undefined && { ms: Math.round(clip.total / 32) }) })
+    if (clip.to !== undefined) {
+      this.rests()
+      this.endedAt = Date.now()
+      return
+    }
     if (!this.isTalker || !this.talk) return
     if (clip.listen) this.goesOn(TALK_MS)
     else this.ends('end')
