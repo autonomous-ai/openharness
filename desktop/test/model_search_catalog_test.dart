@@ -290,6 +290,7 @@ void main() {
         const ApiConnection({'id': 'custom', 'name': 'Custom API'}),
       ];
       await app.modelManager.refresh();
+      await pumpEventQueue();
       expect(search.rows.map((row) => row.title), [
         'OpenAI',
         'Custom API',
@@ -403,6 +404,7 @@ void main() {
         }),
       ];
       await app.modelManager.refresh();
+      await pumpEventQueue();
       SwarmDestination row(bool Function(SwarmDestination) test) =>
           search.rows.singleWhere(test);
       final subscription = row((r) => r.title == 'OpenAI');

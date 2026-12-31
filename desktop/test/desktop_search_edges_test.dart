@@ -596,6 +596,7 @@ void main() {
       app.localReply = reply;
       final pending = app.modelManager.refresh(force: true);
       await tester.pump();
+      await tester.pump();
       expect(find.text('Finding model controls…'), findsOneWidget);
       reply.complete({
         'models': [
