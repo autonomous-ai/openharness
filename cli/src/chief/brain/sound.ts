@@ -20,11 +20,11 @@ const sentences = (text: string): string[] => text.trim().split(/(?<=[.!?…])\s
 export const questionOf = (spoken: string): string => sentences(spoken).findLast((one) => one.endsWith('?')) ?? ''
 
 /** A sentence that says what is asked cannot be taken back: "This deletes the old orders for good." */
-const NO_WAY_BACK = /\b(?:for good|forever|permanent(?:ly)?|irreversibl[ey]|(?:can ?not|can['’]t|won['’]t|will not|is not|isn['’]t) be (?:undone|reversed|restored|recovered|taken back|brought back)|no (?:way back|undo|going back)|gone for good)\b|vĩnh viễn|mất hẳn|không (?:hoàn tác|khôi phục|lấy lại|phục hồi)(?: lại)? được/iu
+export const NO_WAY_BACK = /\b(?:for good|forever|permanent(?:ly)?|irreversibl[ey]|(?:can ?not|can['’]t|won['’]t|will not|is not|isn['’]t) be (?:undone|reversed|restored|recovered|taken back|brought back)|no (?:way back|undo|going back)|gone for good)\b|vĩnh viễn|mất hẳn|không (?:hoàn tác|khôi phục|lấy lại|phục hồi)(?: lại)? được/iu
 
 /** A sentence that says why they are asked at all: whose rights it touches, whom it could hurt, what they had said themselves. "Move them aside?" alone
  *  had left out that children were in the photos, and that nobody had agreed (2026-12-30). */
-const WEIGHS = new RegExp(`\\b(?:${[
+export const WEIGHS = new RegExp(`\\b(?:${[
   'consent(?:ed)?', 'permission', 'allowed', 'agreed to', '(?:never|not|nobody|none|no one|n[\'’]t)(?: \\w+){0,3} agreed?', 'legal(?:ly)?', 'law(?:yers?|suits?|s)?', '(?:in|to) court', 'su(?:e[ds]?|ing)', 'fine[ds]? (?:us|you)', "child(?:ren)?(?!['’]s (?!voice|face|photo|picture|name|data))", 'kids?(?! (?:menu|page|section|club|corner))', 'bab(?:y|ies)', 'allerg(?:y|ies|ic)', 'phone numbers?', 'minors?', 'privacy', 'private(?:ly)? (?:data|messages?|photos?|chats?|details?|notes?|life|numbers?)',
   'personal (?:data|details?|information|photos?|numbers?|messages?)', '(?:home|private|email) address(?:es)?', 'passwords?', 'leak(?:s|ed|ing)?', 'exposed', 'complain(?:s|ed|t|ts)?', 'injur(?:y|ed|ies)', 'unsafe', 'danger(?:ous)?', '(?:not|un|never) ?tested', '(?:no|without(?: a)?) backup',
   "you(?:['’]ve| have| had)? (?:said|asked|told|wanted)", "you (?:did not|didn['’]t|do not|don['’]t|never) (?:want|ask|agree|say)", 'your (?:word|instruction|rule)s?',
@@ -34,6 +34,14 @@ const WEIGHS = new RegExp(`\\b(?:${[
 ].join('|')})(?=$|[^\\p{L}])`, 'iu')
 /** Beside these a question has words of its own. */
 const HELPS = /^(?:shall|should|could|would|can|want)$/u
+/** It speaks of what stood before it: "as soon as I start, they go out", "this deletes it". "The spare list after it" says only when. */
+const POINTS = /(?:^| )(?<!(?:^| )(?:after|before|sau|trước) )(?:it|they|them|these|those|nó|chúng|cái đó|cái này)(?= |$)|^(?:this|that)(?= )/u
+/** Where to begin in [told] so that whoever hears the sentence [at] knows what its "they" is: two before it at most, or a tap would say the whole message. */
+export function startOf(told: string[], at: number): number {
+  let from = at
+  while (from > 0 && at - from < 2 && POINTS.test(plain(told[from]!))) from--
+  return from
+}
 /** What a tap on a row says: they have just read its topic, and hear the question alone, with the topic before it where it names nothing ("The
  *  new price page: Put it up tonight?"). Twenty words before they could answer was too many (chief-brain.md, open 2). Never `question` in its
  *  place: a yes to that may mean the opposite of the spoken one. "Okay?" and "Try it?" say nothing by themselves, and nobody is sent to the screen for the rest: with
@@ -45,7 +53,7 @@ export function tappedSaid(spoken: string, topic = '', does = ''): string {
   const final = sentences(spoken).filter((one) => one !== asks && (NO_WAY_BACK.test(one) || WEIGHS.test(one)))
   if (!topic && content(asks).filter((word) => !HELPS.test(word)).length < 2) {
     const before = sentences(spoken).slice(0, sentences(spoken).lastIndexOf(asks)), its = new Set(content(does)), near = before.map((one) => content(one).filter((word) => its.has(word)).length), most = Math.max(...near)
-    const from = most > 0 ? near.lastIndexOf(most) : before.length - 1
+    const from = startOf(before, most > 0 ? near.lastIndexOf(most) : before.length - 1)
     return [...before.filter((one, at) => at >= from || final.includes(one)), asks].join(' ')
   }
   if (final.length) return [...final, asks].join(' ')

@@ -81,23 +81,40 @@ it('keeps no address it cannot use', () => {
   }
 })
 
-it('turns Chief\'s log of its steps on by being run, and off ends that; both are said to every computer of theirs', async () => {
+it('opens the log by looking, and cannot turn it off by command', async () => {
   const steps = join(made.folder, 'steps'), kept = () => { const all: unknown[] = []; new Book(made.folder).news('settings', (line) => all.push(line.steps)); return all }
-  let told = 0
-  const tell = async () => { told++; return true }
+  const tell = vi.fn(async () => true)
   rmSync(steps, { recursive: true })
-  writeFileSync(join(made.folder, 'marks.jsonl'), '{}\n')
   const running = run([], { tell })
   await vi.waitFor(() => expect(said[0]).toMatch(/http:\S+/))
-  expect([existsSync(steps), kept(), told]).toEqual([true, [true], 1])
+  expect([existsSync(steps), kept(), tell.mock.calls.length]).toEqual([true, [true], 1])
   over.abort()
   await running
-  expect(await run(['off'], { tell })).toBe(0)
-  expect([existsSync(steps), existsSync(join(made.folder, 'marks.jsonl')), kept(), told]).toEqual([false, true, [true, false], 2])
-  expect(said.at(-1)).toBe('Chief keeps no log of its steps any more. What there was is deleted here, and on your other computers as they hear of it: one that is off, once it is back. The steps you marked stay, with what was said in them; `harness chief forget` deletes those too.')
-  // With no Harness here to tell them.
-  expect(await run(['off'], { tell: async () => false })).toBe(0)
-  expect([wrong.at(-1), kept()]).toEqual(['Harness is not running here: your other computers hear of it once it is.', [true, false, false]])
+  expect(await run(['off'], { tell })).toBe(2)
+  expect([existsSync(steps), kept(), tell.mock.calls.length]).toEqual([true, [true], 1])
+  expect(said.at(-1)).not.toContain('watch off')
+})
+
+it('renews the last look on the existing heartbeat of an open page', async () => {
+  const tell = vi.fn(async () => true)
+  const running = run([], { tell, open: () => false })
+  await vi.waitFor(() => expect(said[0]).toMatch(/http:\S+/))
+  const url = /http:\S+/.exec(said[0]!)![0]
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  const page = await fetch(url + 'events')
+  const now = Date.now()
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 6 * 86_400_000)
+  try {
+    // The server already has a heartbeat. Advance its clock without waking a second timer.
+    await vi.advanceTimersByTimeAsync(25_000)
+    expect(tell).toHaveBeenCalledTimes(2)
+  } finally {
+    clock.mockRestore()
+    vi.useRealTimers()
+    over.abort()
+    await page.body?.cancel()
+    await running
+  }
 })
 
 it('refuses what it does not know', async () => {

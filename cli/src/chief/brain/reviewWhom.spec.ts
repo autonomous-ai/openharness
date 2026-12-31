@@ -328,11 +328,11 @@ describe('a judge that is wrong as it can be', () => {
     expect(await say('tell Site to wait', -34)).toMatch(/^Shall I tell Site/)
     await say('tell Site to wait', -34); expect(whose()).toHaveLength(2)
   })
-  // "Not yet." and "Yes.", both said to the other Chief three metres away: the first was asked back, and the second sent it (chiefBeside.e2e.ts, 1 of 5).
+  // "Cancel that." and "Yes.", both said to the other Chief three metres away: the first was asked back, and the second sent it (chiefBeside.e2e.ts, 1 of 5).
   const doubted = async (): Promise<void> => {
     await known(false); odds = -6; expect(await say('they sat there for an hour', -33)).toBe(''); odds = 6
     await puts(); await say('Yes, open it.', -20); expect(whose()).toHaveLength(1)
-    expect(await say('Not yet.', -34)).toMatch(/Should I ask Site to stop\?$/)
+    expect(await say('Cancel that.', -34)).toBe('Stop Site?')
   }
   it.each(['Yes.', 'Okay.', 'Exactly.', 'Yes, that is what I mean.'])('N13 "%s" from there is not enough for what was doubted from there', async (words) => {
     await doubted()
@@ -342,11 +342,12 @@ describe('a judge that is wrong as it can be', () => {
   it.each([['Yes.', -22], ['Yes, ask Site to stop.', -34], ['Tell Site to wait.', -34]])('N14 "%s" at %d dB is: beside the Pro, or with what it is to', async (words, loud) => {
     await doubted(); await say(words, loud); expect(whose()).toEqual(['Site: Yes, open it', expect.stringMatching(/^Site: .*(?:wait|stop)/i)])
   })
-  // They said "Wait, no.", and were asked whether Site is told to wait. "No, wait." three metres away, to the other Chief, was theirs said twice.
-  it.each([['No, wait.', -34, 1], ['No, wait.', -21, 2]] as const)('N17 "%s" at %d dB, after the same of theirs was asked back', async (words, loud, sent) => {
+  // Beside the Pro a "Cancel that." is their order to stop, and goes. The same three metres away, to the other Chief, is no second one, nor is theirs said twice.
+  it.each([['Cancel that.', -34], ['Cancel that.', -21]] as const)('N17 "%s" at %d dB, after the same of theirs went', async (words, loud) => {
     await known(false); odds = -6; expect(await say('they sat there for an hour', -33)).toBe(''); odds = 6
-    await puts(); await say('Yes, open it.', -20); expect(await say('No, wait.', -20)).toMatch(/Should I ask Site to stop\?$/)
-    await say(words, loud); expect(whose()).toHaveLength(sent)
+    await puts(); await say('Yes, open it.', -20); expect(await say('Cancel that.', -20)).toMatch(/I told Site to stop\.$/)
+    expect(whose()).toHaveLength(2)
+    await say(words, loud); expect(whose()).toHaveLength(2)
   })
   it('N15 and a no from there ends it, as nothing is sent for that', async () => {
     await doubted(); await say('No.', -34); await say('No.', -34); expect(await say('Yes.', -20)).not.toMatch(/Sent|Done/); expect(whose()).toHaveLength(1)
@@ -397,11 +398,11 @@ describe('a judge that is wrong as it can be', () => {
     await puts(); await say('What waits?', -34)
     expect(await say('No, wait.', -34)).toMatch(/\?$/); expect(whose()).toEqual([])
   })
-  // Nobody else had been heard there yet. "Not yet." three metres away, right after "Sent!", was asked back as any change of mind is, and the "Yes." from
+  // Nobody else had been heard there yet. "Cancel that." three metres away, right after "Sent!", was asked back as any change of mind is, and the "Yes." from
   // there went (chiefBeside.e2e.ts, 1 of 8). At home one more yes is enough, from wherever they are.
   it('N19 what is asked back of words from far away is not sent by the first yes from there, also where nobody else was heard', async () => {
     await known(false); await puts(); await say('Yes, open it.', -20)
-    for (const words of ['Not yet.', 'Yes.']) expect(await say(words, -34)).toMatch(/Should I ask Site to stop\?$/)
+    for (const words of ['Cancel that.', 'Yes.']) expect(await say(words, -34)).toBe('Stop Site?')
     expect(whose()).toEqual(['Site: Yes, open it']); await say('Yes.', -34); expect(whose()).toHaveLength(2)
   })
   it('N20 and at home a yes from there goes at once where it is to what Chief asked by itself', async () => {

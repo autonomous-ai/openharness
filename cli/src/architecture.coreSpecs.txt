@@ -55,6 +55,7 @@ backendSocket.toolWatch.spec.ts
 cable/cableHost.spec.ts
 cable/cableVoice.spec.ts
 cable/cableVoiceStream.spec.ts
+cable/chiefSend.spec.ts
 cable/devWatch.spec.ts
 cable/dialCodexPluginSetup.spec.ts
 cable/dialSetup.spec.ts
@@ -119,6 +120,7 @@ core/agents/closeCleanup.spec.ts
 core/agents/cloud.spec.ts
 core/agents/conversationOwners.spec.ts
 core/agents/create.spec.ts
+core/agents/deadParentPid.spec.ts
 core/agents/discovery.spec.ts
 core/agents/dshThrough.spec.ts
 core/agents/events.spec.ts

@@ -631,6 +631,17 @@ describe('voice notes', () => {
     ends(pro, second, 'And print it.')
     expect(heardOf(lines).map(({ to, text }) => [to, text])).toEqual([['site', 'Make it blue.'], ['docs', 'And print it.']])
   })
+  it.each(['Make it blue.', 'Make it blue, please, and print it.', ''])('one goes once: broken off, its agent has what was made out until then, and nothing of it that comes later: "%s"', (later) => {
+    const { lines, pro } = lineOf(), note = records(pro)
+    says(pro, 'Make it blue', 2)
+    pro.pro.dropped()
+    pro.talks = undefined
+    for (let n = 0; n < 2; n++) pro.pro.noteSaid(note, later, { ms: 300, spokenMs: 2_000, isHeard: true })
+    expect(heardOf(lines).map(({ to, text }) => [to, text])).toEqual([['site', 'Make it blue…']])
+    // The very same words in a note of their own go again.
+    ends(pro, records(pro), 'Make it blue.')
+    expect(heardOf(lines).map(({ text }) => text)).toEqual(['Make it blue…', 'Make it blue.'])
+  })
   it('one that nobody ended goes where a word of it was as near as theirs, which their earlier notes tell; one that they ended goes always', () => {
     const { lines, pro } = lineOf()
     ends(pro, records(pro), 'Make it blue.', { loud: -20 })
@@ -2082,6 +2093,29 @@ describe('how loud what they said was', () => {
     pro.pro.heard('', 300, undefined, [], false, -30)
     expect(lines.flatMap((line) => 'heard' in line ? [line.heard] : [])).toEqual([
       { id: expect.any(String), text: 'Yes.', ms: 0, loud: -21 }, { id: expect.any(String), text: 'No.', ms: 300 }, { id: expect.any(String), text: '', ms: 300 }])
+  })
+
+  // One "Yes." said, then made out as "Yes. Yes.": the order that it let go went to its agent twice (2026-12-31).
+  it('is told no second time of words that were known and are only made out over again; of any other it is, by the same id', () => {
+    const { lines, plug } = deskOf()
+    const pro = plug()
+    /** What Chief hears of one recording: known as it ended, then made out. */
+    const hears = (sure: string, text: string): string[] => {
+      lines.length = 0
+      pro.pro.begun()
+      pro.words = { text: sure, behindMs: 100, listenedMs: 0, isFinal: true, unsure: [] }
+      pro.control('pause')
+      pro.pro.recorded(true)
+      pro.pro.heard(text, 300, pro.pro.ended())
+      return lines.flatMap((line) => 'heard' in line ? [line.heard.text] : [])
+    }
+    expect(hears('Yes.', 'Yes. Yes.')).toEqual(['Yes.'])
+    expect(hears('Yes, please.', 'Yes please, yes, please. Yes please')).toEqual(['Yes, please.'])
+    expect(hears('Yes.', 'Yes. But not today.')).toEqual(['Yes.', 'Yes. But not today.'])
+    // By the same id: Chief knows by that what it did already.
+    expect(new Set(lines.flatMap((line) => 'heard' in line ? [line.heard.id] : [])).size).toBe(1)
+    expect(hears('Yes.', 'Yesterday.')).toEqual(['Yes.', 'Yesterday.'])
+    expect(hears('Yes.', 'Yes. No.')).toEqual(['Yes.', 'Yes. No.'])
   })
 
   it('is each recording\'s own: a word made out late has not the next one\'s', () => {

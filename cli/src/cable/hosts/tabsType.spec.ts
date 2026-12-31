@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { lstartGeneration } from '../../lib/lstart.js'
 import type { Pane } from './adapter.js'
 import type { ProcessName } from './scannedApp.js'
-import type { RunPs } from './tabs.js'
+import { PTS_TTY, type RunPs } from './tabs.js'
 import { TYPE_ANSWER_MS, type TabsLine, type TabsWrite, type WroteAnswer } from './tabsLines.js'
 import {
   READERS_TIMEOUT_MS, readTabProcess, readTtyReaders, tabsTyping, type RunLsof, type TabProcess, type TabsTypeDeps,
@@ -158,6 +158,12 @@ describe('readTabProcess', () => {
     })
     expect(run).toHaveBeenCalledTimes(1)
     expect(run).toHaveBeenCalledWith(['-o', 'tty=,pgid=,tpgid=,lstart=', '-p', '4101'], { timeout: 1_000, maxBuffer: 256 })
+  })
+
+  it("takes Linux's tty in the form asked for, and none of another form", async () => {
+    const run: RunPs = async () => `pts/2  4101  4101 ${START}\n`
+    expect(await readTabProcess(4101, run, PTS_TTY)).toMatchObject({ tty: '/dev/pts/2' })
+    expect(await readTabProcess(4101, run)).toBeUndefined()
   })
 
   it('reads a start that does not parse as none', async () => {

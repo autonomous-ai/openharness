@@ -71,7 +71,8 @@ export interface AsksBack {
    *  asked again; else that with its options. */
   inOwnWords(turn: Answering): Promise<void>
   /** Nothing of what they said went: whose words that is said of. Right behind a sending, a remark that orders nothing is only noted. */
-  notSent(turn: Answering): string
+  /** [isCutOff]: the model was not reached at all. Where it answered, and did nothing, they may well say it again. */
+  notSent(turn: Answering, isCutOff?: boolean): string
 }
 
 /** So many letters of an act are enough to know it by. */
@@ -127,6 +128,8 @@ export function openAsksBack(talk: Talking): AsksBack {
     if (!mine.length) return { text }
     turn.code.push('it asked in words alone whether to tell an agent: that is not said, and no yes can be to it')
     const question = mine.at(-1)!, whom = agents.filter(({ id }) => passesOn(question, talk.nameOf(id))), its = whom.length ? whom : namedIn(agents, question), to = its.length === 1 ? its[0] : undefined
+    // They only thought aloud about what they were asked, and its reader found no answer in it: that is no message to anybody, and nobody asks them for one.
+    if (asked && turn.read?.of === turn.heard && turn.read.is === 'else' && !turn.isFound && !isQuestion(turn.heard) && shares(turn.heard, wordsOf(asked))) return { text: left }
     // "Shall I pass that on to Docs?": what they said themselves is what goes, and they hear it whole.
     const own = to && isLoose(question) ? ownWords(turn.heard) : undefined
     if (to && own !== undefined && own.length <= MOST_WHOLE) return putTo(to, own)
@@ -339,9 +342,11 @@ export function openAsksBack(talk: Talking): AsksBack {
 
   /** What code says when the model may not: to one in doubt a fact and an offer to wait; to a question a fact and what they were
    *  asked again; else that with its options. */
-  const notSent = (turn: Answering): string => {
+  const notSent = (turn: Answering, isCutOff = false): string => {
     const words = turn.whole ?? turn.heard, last = talk.past.at(-1), hasGone = last?.sent?.some((one) => one.ok) && turn.since - Date.parse(last.t) < CHANGE_MS
     const isOne = turn.acting || isOrder(words) || wishesForWork(words)
+    // Right after a sending "nothing was sent" would sound as if that had not gone: what did not is named.
+    if (isCutOff) return !hasGone ? SAID.offlineUnsent[talk.tongue] : isOne ? notSentSaid(words, talk.tongue, true) : SAID.offline[talk.tongue]
     return hasGone && !isOne ? SAID.okay[talk.tongue] : notSentSaid(words, talk.tongue)
   }
   const inOwnWords = async (turn: Answering): Promise<void> => {

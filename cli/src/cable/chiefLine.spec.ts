@@ -165,9 +165,9 @@ describe('a look at an agent on another computer', () => {
     const { open, state } = there()
     const { line } = lineTo(open)
     state.isComing = true
-    expect(await line.look('m2', 'a1', Date.now())).toEqual({ state: 'rests', coming: true, asked: [] })
+    expect(await line.look('m2', 'a1', Date.now())).toEqual({ state: 'rests', coming: true, asked: [], isPart: true })
     state.isComing = false
-    expect(await line.look('m2', 'a1', Date.now())).toEqual({ state: 'rests', asked: [] })
+    expect(await line.look('m2', 'a1', Date.now())).toEqual({ state: 'rests', asked: [], isPart: true })
   })
 
   it('reads back to the time the words were sent, a page at a time, and no further than it may', async () => {
@@ -179,7 +179,8 @@ describe('a look at an agent on another computer', () => {
     expect(asked.filter((type) => type === 'session_tail')).toHaveLength(3)
     asked.length = 0
     rowsOf(state, Array.from({ length: 400 }, () => [1_000, '', long]))
-    expect((await line.look('m2', 'a1', Date.now() - 60_000))!.asked).toEqual([])
+    // It did not come to where they were sent: what isn't in it may be before that.
+    expect(await line.look('m2', 'a1', Date.now() - 60_000)).toMatchObject({ asked: [], isPart: true })
     expect(asked.filter((type) => type === 'session_tail')).toHaveLength(8)
   })
 
@@ -187,7 +188,7 @@ describe('a look at an agent on another computer', () => {
     const { open, state } = there()
     const { line } = lineTo(open)
     rowsOf(state, [[null, 'Yes.']])
-    expect(await line.look('m2', 'a1', Date.now())).toEqual({ state: 'rests', asked: [{ ask: 'Yes.' }] })
+    expect(await line.look('m2', 'a1', Date.now())).toEqual({ state: 'rests', asked: [{ ask: 'Yes.' }], isPart: true })
     state.isIndexed = false
     expect(await line.look('m2', 'a1', Date.now())).toEqual({ state: 'rests' })
   })

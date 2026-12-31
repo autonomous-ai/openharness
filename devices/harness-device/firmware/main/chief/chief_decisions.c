@@ -119,7 +119,7 @@ void chief_decisions(pod_out_frame_t *f, const pod_model_t *m, uint32_t now)
         chief_middle(s, MIDDLE, 215, &ph_sb_40, PH_ROOM_INK, "Well done");
         chief_middle(s, MIDDLE, 261, &ph_rg_24, PH_MUTED, "No outstanding decisions");
     }
-    chief_dots(s, l->rows, (l->offset + DEC_PITCH / 2) / DEC_PITCH, c->ready);
+    chief_dots(s, l->rows, (l->offset + DEC_PITCH / 2) / DEC_PITCH, c->ready, CHIEF_DOTS, 0);
     chief_middle(s, MIDDLE, 49, &ph_sb_24, PH_ROOM_INK, "Decisions");
     static const char *const MODE[] = {[DEC_MODE_NONE] = "", [DEC_MODE_ADVICE] = "Advice", [DEC_MODE_AUTO] = "Auto", [DEC_MODE_ASK] = "Ask"};
     if (l->mode == DEC_MODE_NONE) return;

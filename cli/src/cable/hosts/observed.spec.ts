@@ -12065,7 +12065,8 @@ describe('ObservedSource and Clarify\'s turn', () => {
     if (text !== undefined) writeFileSync(record, text)
     const claude = new OpenSessions({ providers: [claudeProvider({ projectsDir: join(home, 'projects'), home })] })
     const owner = { pid, engine: 'claude', record, tty: null }
-    return { openSessions: { owners: async () => new Map([[SESSION, owner]]), owner: async () => owner, busy: (of) => claude.busy(of) } as ObservedDeps['openSessions'] }
+    const owners = async () => new Map([[SESSION, owner]])
+    return { openSessions: { owners, ownersNow: owners, owner: async () => owner, busy: (of) => claude.busy(of) } as ObservedDeps['openSessions'] }
   }
 
   describe('begins at its own start', () => {

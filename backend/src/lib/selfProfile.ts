@@ -59,7 +59,7 @@ export function frameKind(prefix: string, type: unknown, known: ReadonlySet<stri
 }
 
 /** Every kind of channel the bus subscribes to (lib/bus.ts), the name before its first `:`; a test keeps the two in step. */
-export const BUS_CHANNEL_KINDS: ReadonlySet<string> = new Set(['amsg', 'amsg-share', 'appdown', 'appup', 'connvault', 'desk', 'devctl', 'deve2eepair',
+export const BUS_CHANNEL_KINDS: ReadonlySet<string> = new Set(['amsg', 'amsg-share', 'appdown', 'appup', 'chiefdecide', 'connvault', 'desk', 'devctl', 'deve2eepair',
   'devkeys', 'devmachines', 'devstatus', 'down', 'harness-share', 'machine-share', 'mgr', 'mgrreply', 'status', 'termdown', 'termpod', 'termup',
   'tui', 'up', 'uppod', 'zoo'])
 

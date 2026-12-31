@@ -385,6 +385,22 @@ describe('the page', () => {
 
 describe('how loud a Pro speaks', () => {
   const pro = 'ab'.repeat(8)
+  it('expires the log on a peer seven days after the last look, and keeps marks', async () => {
+    const desk = await new Computer('desk').plug(), laptop = await new Computer('laptop').plug()
+    const steps = join(laptop.folder, 'steps')
+    new Book(desk.folder).write('settings', { steps: true })
+    desk.share.wrote()
+    await pass(2 * SOON_MS)
+    expect(existsSync(steps)).toBe(true)
+    writeFileSync(join(steps, '2026-12-29.jsonl'), 'private')
+    writeFileSync(join(laptop.folder, 'marks.jsonl'), 'kept')
+    vi.setSystemTime(Date.now() + 7 * 86_400_000)
+    await laptop.restart()
+    await pass(2 * SOON_MS)
+    expect(existsSync(steps)).toBe(false)
+    expect(readFileSync(join(laptop.folder, 'marks.jsonl'), 'utf8')).toBe('kept')
+  })
+
   it('keeps the log of the steps at each of their computers or at none, by their newest word; one that was off deletes its own once it is back', async () => {
     const desk = await new Computer('desk').plug(), laptop = await new Computer('laptop').plug(), away = await new Computer('away').plug()
     const has = (): boolean[] => [desk, laptop, away].map(({ folder }) => existsSync(join(folder, 'steps')))

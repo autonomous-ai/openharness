@@ -191,7 +191,7 @@ export interface ObservedDeps {
   /** Whether a pid is running: for a session whose process has no generation to read (a start the table could not give), and
    *  for a session's process when a hook other than its session-start comes from another (ingest). */
   alive(pid: number): boolean
-  openSessions: Pick<OpenSessions, 'owners' | 'owner' | 'busy'>
+  openSessions: Pick<OpenSessions, 'owners' | 'ownersNow' | 'owner' | 'busy'>
   sessionRows: Pick<SessionRows, 'find'>
   /** The last answer in a transcript (lastAnswer.ts), asked only for the engines answerEngine names. */
   lastAnswer(engine: AnswerEngine, path: string): Promise<string | undefined>
@@ -601,6 +601,9 @@ interface Stop {
 export class ObservedSource implements HostSource {
   readonly id = 'observed'
   private readonly entries = new Map<string, Entry>()
+  /** The rows of Muses never prompted that their first conversation joined (museOpen.ts unpromptedId): that conversation's
+   *  agent id, and the row's, kept for the row. At most one a row. */
+  private readonly joined = new Map<string, string>()
   /** When `tick` last read the machine's processes. */
   private tableAt = -Infinity
   /** The agents that died mid-turn, unlisted, by agent id, oldest first: kept until their place closes or a session
@@ -611,6 +614,8 @@ export class ObservedSource implements HostSource {
    *  with none of that adapter's at, by agent id. */
   private readonly paneNames = new Map<string, { names: ReadonlyMap<string, PaneName>; placed: ReadonlyMap<string, string> }>()
   private scanning: Promise<void> | null = null
+  /** The scan asked for by scanAfter that has not begun. */
+  private next: Promise<void> | null = null
   /** The Muse Code conversations a hook told of that are not listed: the hooks that wait for the look, or the
    *  process a look that found none was for. */
   private readonly museLooks = new Map<string, ObservedHookEvent[] | number>()
@@ -1478,6 +1483,8 @@ export class ObservedSource implements HostSource {
 
   /** What a tap opens: its app, and the first of its panes the opener brings forward. Asked at each look, as a rest's.
    *  An agent placed by its caller, or found by the scan, has had no hook to name its app: its pane's adapter names it.
+   *  Muse Code's hooks never do: with no such pane it is the app the scan read from its parents. For any other that app
+   *  is a guess where its place is not clear, and opens nothing.
    *  A nested agent's placed tab in another app that switches first is not the target: focus switches to it before the
    *  open (placedTab). */
   private target(e: Entry): OpenTarget {
@@ -1488,7 +1495,7 @@ export class ObservedSource implements HostSource {
     const near = panes.find(({ adapter, pane }) => adapter.id === e.ptyOwner && tapped(adapter, pane))
       ?? panes.find(({ adapter, pane }) => !pane.held && tapped(adapter, pane))
       ?? panes.find(({ adapter, pane }) => tapped(adapter, pane))
-    const bundle = e.bundle ?? near?.adapter.bundle
+    const bundle = e.bundle ?? (near ? near.adapter.bundle : e.agent.engine === 'muse' ? APP_BUNDLES[e.agent.app] : undefined)
     return { ...(bundle ? { bundle } : {}), ...(near ? { pane: near.pane } : {}) }
   }
 
@@ -1714,7 +1721,7 @@ export class ObservedSource implements HostSource {
 
   /**
    * The host that made its caller's terminal (Place.ptyOwner), read once per process in the background, as its tty is,
-   * and only for a caller whose hints name a pane that asks it (PTY_HINTS): until it lands, a terminal's or a
+   * and only for a Muse Code or a caller whose hints name a pane that asks it (PTY_HINTS): until it lands, a terminal's or a
    * multiplexer's pane only holds the agent, and takes no words. An answer lands only while that process is still its
    * caller, null when it named no host: placed again, its adapters know the read landed, and may say so. A host named is
    * told; none is told only when a held pane's key goes, as the list showed it while the read ran (list), and every pane
@@ -1722,7 +1729,9 @@ export class ObservedSource implements HostSource {
    * TTY_RETRY_MS.
    */
   private learnPtyOwner(entry: Entry, pid: number): void {
-    if (!this.deps.ptyOwner || !PTY_HINTS.some((key) => entry.hints[key] !== undefined)) return
+    // Muse Code's hooks carry none of its terminal's variables; on Windows its words need no terminal (museConsole.ts).
+    const asks = entry.agent.engine === 'muse' ? this.deps.platform !== 'win32' : PTY_HINTS.some((key) => entry.hints[key] !== undefined)
+    if (!this.deps.ptyOwner || !asks) return
     const now = this.deps.now()
     if (entry.ptyPid === pid && (entry.ptyFailedAt === undefined || now - entry.ptyFailedAt < TTY_RETRY_MS)) return
     entry.ptyPid = pid
@@ -2225,7 +2234,7 @@ export class ObservedSource implements HostSource {
       waiting.push(e)
       return true
     }
-    const entry = this.entries.get(id)
+    const entry = this.bySession('muse', e.sessionId)
     // Taken up again in another process (`muse resume`): where that one runs is the look's to say.
     if (entry && e.callerPid !== entry.pid && (e.event === 'session-start' || !this.deps.alive(entry.pid))) this.remove(entry)
     else if (entry) return false
@@ -2233,7 +2242,7 @@ export class ObservedSource implements HostSource {
     const heard = [e]
     this.museLooks.set(id, heard)
     void this.lookFor(e.sessionId).then(() => {
-      const listed = this.entries.has(id)
+      const listed = this.bySession('muse', e.sessionId) !== undefined
       this.museLooks.delete(id)
       if (listed) for (const each of heard) this.ingest(each, true)
       else {
@@ -2265,7 +2274,7 @@ export class ObservedSource implements HostSource {
     // TERM_PROGRAM and pane ids.
     e = { ...e, hostHints: ownHints(e.hostHints, this.deps.platform) }
     if (e.engine === 'muse' && !looked && this.museHeard(e)) return
-    const known = this.entries.get(observedAgentId(e.engine, e.sessionId))
+    const known = this.bySession(e.engine, e.sessionId)
     // The look alone says which process a Muse Code runs in: on Windows a hook can name one that ends with it.
     if (e.engine === 'muse' && known) e = { ...e, callerPid: known.pid }
     // The end of a session never listed (one of the 50 dropped when full, or ended before the devices started) lists none.
@@ -2284,6 +2293,8 @@ export class ObservedSource implements HostSource {
     // A Muse Code whose hook says nothing of where it runs, as Muse gives it none of its terminal's variables, stays where
     // the look placed it; SSH's is for the counts alone. On Windows the hook reads the app from its parents.
     const placed = (e.engine !== 'muse' || Object.keys(e.hostHints).some((hint) => hint !== 'SSH_CONNECTION')) && this.placeByHook(entry, e)
+    // No hint names its terminal's maker: one that was not read is asked again here.
+    if (e.engine === 'muse' && !placed) this.learnPtyOwner(entry, e.callerPid)
     // Before locate: learnTty returns early for a caller it already read, so nothing places the session again at this
     // hook, and a pane by folder must see the one this hook names.
     if (e.cwd) {
@@ -2596,7 +2607,14 @@ export class ObservedSource implements HostSource {
   }
 
   /** No longer listed: a Stop it held is told of nothing. */
+  /** The row of [engine]'s [sessionId]: its own, or the one of its process that it joined. */
+  private bySession(engine: string, sessionId: string): Entry | undefined {
+    const id = observedAgentId(engine, sessionId)
+    return this.entries.get(id) ?? this.entries.get(this.joined.get(id) ?? '')
+  }
+
   private remove(entry: Entry): void {
+    for (const [from, to] of this.joined) if (to === entry.agent.id) this.joined.delete(from)
     this.dropStop(entry)
     this.dropRested(entry.agent.id)
     this.clarifyTurns.over(entry.agent.id)
@@ -2625,7 +2643,7 @@ export class ObservedSource implements HostSource {
    * of where a session runs.
    */
   private asked(e: ObservedAsked): void {
-    const entry = this.entries.get(observedAgentId(e.engine, e.sessionId))
+    const entry = this.bySession(e.engine, e.sessionId)
     if (!entry || !this.live(entry)) return
     if (this.codexAskedBefore(entry, e)) return
     // The first question queued keeps its place, as in a pane (#5583): one queued after it in the turn changes nothing,
@@ -2716,7 +2734,7 @@ export class ObservedSource implements HostSource {
     const id = observedAgentId(engine, sessionId)
     // Harness's own session (the voice router's Claude Code runs in the data folder, outside a pane) is never an agent
     // outside it: one first heard of without its folder (a hook cut to its bound) goes once the folder is known.
-    const have = this.entries.get(id)
+    const have = this.bySession(engine, sessionId)
     if (init.cwd && this.deps.excluded.some((dir) => within(dir, init.cwd!))) {
       if (have) {
         this.remove(have)
@@ -2798,29 +2816,44 @@ export class ObservedSource implements HostSource {
     await this.scanOpen()
   }
 
+  /** A scan of its own for a process that just started, which one under way, or its answer, may be from before. The starts
+   *  told until it begins share it. */
+  scanAfter(): Promise<void> {
+    this.next ??= (async () => {
+      do {
+        await this.scanning?.catch(() => {})
+      } while (this.scanning)
+      this.next = null
+      this.scanning = this.scanOnce(true).finally(() => { this.scanning = null })
+      await this.scanning
+    })()
+    return this.next
+  }
+
   /** Adds the sessions found open in a terminal or app, idle or in a turn, until their next hook event. One look at a time. */
   scanOpen(): Promise<void> {
     this.scanning ??= this.scanOnce().finally(() => { this.scanning = null })
     return this.scanning
   }
 
-  private async scanOnce(): Promise<void> {
+  private async scanOnce(anew = false): Promise<void> {
     // One fresh look at the machine's processes for every session, each of its reads under a timeout
     // (externals/support.ts): the cached answer is empty before the first look, so the scan a dial's attach runs would
     // find nothing until the next one, 60 s later. Then the rows of only the sessions it found, from their own stores.
-    const owners = await this.deps.openSessions.owners()
+    const { openSessions } = this.deps
+    const owners = await (anew ? openSessions.ownersNow() : openSessions.owners())
     // Before any filter: an owner with no row, or Harness's own, still holds its session.
     this.deps.scanned?.(owners)
     const open = new Map<string, ExternalEngine>()
     for (const [sessionId, owner] of owners) {
-      if (!owner.harness && !this.entries.has(observedAgentId(owner.engine, sessionId))) open.set(sessionId, owner.engine)
+      if (!owner.harness && !this.bySession(owner.engine, sessionId)) open.set(sessionId, owner.engine)
     }
     if (!open.size) return
     const rows = await this.deps.sessionRows.find(open)
     // The sessions this look lists, each read once as it is first listed: a listed session is never looked at again, and
     // its next hook is the next word on where it runs and what it is called. No row, no folder to tell Harness's own from a
     // person's (the voice router's transcript is a program's, in the data folder) or to name it by.
-    const listing = [...open].filter(([sessionId, engine]) => rows.has(sessionId) && !this.entries.has(observedAgentId(engine, sessionId)))
+    const listing = [...open].filter(([sessionId, engine]) => rows.has(sessionId) && !this.bySession(engine, sessionId))
       .slice(0, MAX_SESSIONS)
     // Every read of the look runs before any session of it is listed, and nothing is awaited from the first entry to the
     // emit: the dial reads list() every second and its restore marks an agent restored before reading its recap, so a
@@ -2848,9 +2881,21 @@ export class ObservedSource implements HostSource {
     const now = this.deps.now()
     for (const [sessionId, engine] of listing) {
       // A hook may have told of it while the reads ran: it said more.
-      if (this.entries.has(observedAgentId(engine, sessionId))) continue
+      if (this.bySession(engine, sessionId)) continue
       const row = rows.get(sessionId)!
       const owner = owners.get(sessionId)!
+      // The first conversation of a Muse listed by its process before any prompt: that row, under its id.
+      const unprompted = engine === 'muse'
+        ? [...this.entries.values()].find((old) => old.agent.engine === 'muse' && old.pid === owner.pid && old.agent.sessionId?.startsWith('process:'))
+        : undefined
+      if (unprompted) {
+        this.joined.set(observedAgentId(engine, sessionId), unprompted.agent.id)
+        unprompted.agent.sessionId = sessionId
+        unprompted.transcriptPath = row.transcriptPath ?? undefined
+        if (busy.has(sessionId)) this.setState(unprompted, 'working', now)
+        listed++
+        continue
+      }
       const entry = this.entry(engine, sessionId, now, { cwd: row.cwd, transcriptPath: row.transcriptPath, pid: owner.pid })
       if (!entry) continue
       listed++
@@ -2882,6 +2927,8 @@ export class ObservedSource implements HostSource {
       // prompt's follow reads its app as the hook lands (devices.ts followPrompt).
       if (engine === 'codex' && this.deps.served && !unread) entry.served = { pid: owner.pid, is: serving !== undefined }
       const nest = nests.get(owner.pid)
+      // No hook of a Muse Code's says where it runs.
+      if (engine === 'muse') this.learnPtyOwner(entry, owner.pid)
       if (serving) {
         this.placeServed(entry, serving)
       // Its tty is the multiplexer pane's pty, which on macOS has a tab's form: never read, as askOuter never reads a

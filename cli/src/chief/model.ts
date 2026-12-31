@@ -14,7 +14,7 @@ import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import { accountHome } from '../lib/accountHome.js'
-import { AuthSessionManager } from '../lib/authRefresh.js'
+import { AuthSessionManager, renewalReason } from '../lib/authRefresh.js'
 import { AuthSessionError, type TokenOptions } from '../lib/authSession.js'
 import { backendHttpBase } from '../lib/backendHttpBase.js'
 import { baseNode } from '../harnessd/baseNode.js'
@@ -179,7 +179,8 @@ function heldToken(accessToken: AccessToken, first: ChiefToken): ModelAccess['ke
     } catch (error) {
       // It could not be renewed just now, and is still good.
       if (Date.now() < held.endsAt) return held.token
-      throw new NoKey(whyMissing(error))
+      // With the code of why: a talk that has no way to the server says so (brain/reason.ts).
+      throw Object.assign(new NoKey(whyMissing(error)), { code: renewalReason(error).split(' ').at(-1) })
     }
   }
 }

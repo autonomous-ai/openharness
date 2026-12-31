@@ -62,7 +62,7 @@ export function doorOf({ port, secret }: Address): string {
 }
 
 /** [at]: where it was served before. Rejects when that port is another's. */
-export async function serve(watched: Watched, at?: Address, build = pageBuild()): Promise<Served> {
+export async function serve(watched: Watched, at?: Address, build = pageBuild(), looked?: () => void): Promise<Served> {
   const secret = at?.secret ?? randomBytes(24).toString('base64url')
   /** The doors gone through, with when. */
   const used = new Map<string, number>()
@@ -99,7 +99,8 @@ export async function serve(watched: Watched, at?: Address, build = pageBuild())
         response.writeHead(200, { ...HEADERS, 'content-type': 'text/event-stream; charset=utf-8' })
         const send = (news: unknown): void => { if (response.writableLength > BEHIND_BYTES) response.destroy(); else response.write(`data: ${JSON.stringify(news)}\n\n`) }
         const unfollow = watched.follow(send)
-        const beat = setInterval(() => response.write(':\n\n'), BEAT_MS)
+        // A page already open renews its last look on the existing heartbeat.
+        const beat = setInterval(() => { looked?.(); response.write(':\n\n') }, BEAT_MS)
         streams.add(response)
         response.on('close', () => { clearInterval(beat); unfollow(); streams.delete(response) })
         response.write(`data: ${JSON.stringify({ build })}\n\n`)

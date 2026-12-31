@@ -19,6 +19,7 @@ typedef struct {
     // The round dial, which shows one app at a time: the other apps to pick from are on the glass, and how far they are scrolled; and the app in front on the
     // computer that it last followed.
     bool picking;
+    bool held;                    // a key does something: the app in front is followed as that is over
     int pick_y;
     char front[CABLE_APP_ID_MAX];
     int away, apps_away;          // how far from there the grid and that line are drawn: they glide to their place, or are pulled past their end

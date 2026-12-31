@@ -53,6 +53,11 @@ describe('where others are about', () => {
     await say(named, 14_000)
     expect(sent()).toEqual([goes])
   })
+  it('what they ask of an agent is asked of it only once they say so: it may be a colleague that they ask', async () => {
+    reply = '<say>Nobody has said that yet.</say>'
+    for (const sure of [0.2, 1.5]) { odds = sure; expect(await say(`How many ${sure < 1 ? 'posters' : 'cards'} does Shop have left?`)).not.toContain("I'm asking"); talk.line({ over: 'silence' }) }
+    expect(sent()).toEqual([])
+  })
   it('nor is the cue said again after somebody else spoke in between', async () => {
     await ask(POSTER); await say('Yes.')
     odds = -5; expect(await say('the printer is out of paper again')).toBe(''); odds = 4
@@ -199,7 +204,7 @@ describe('where others are about', () => {
     await say('Tell Shop to print the poster.'); odds = -3
     expect(await say(words)).toBe('')
   })
-  it.each(['Cancel that.', "Don't send that.", 'No, wait.', 'Take that back.', 'Hủy đi.', 'Đừng gửi.'])('"%s", right after something went, never meets silence', async (words) => {
+  it.each(['Cancel that.', "Don't send that.", 'Take that back.', 'Hủy đi.', 'Đừng gửi.'])('"%s", right after something went, never meets silence', async (words) => {
     await say('Tell Shop to print the poster.'); expect(sent()).toHaveLength(1)
     odds = 0.6
     expect(await say(words)).not.toBe('')
@@ -236,4 +241,15 @@ describe('alone nothing changes', () => {
     expect(await say(words)).not.toBe('')
   })
   it('a yes is a yes', async () => { await ask(POSTER); await say('Yes.'); expect(sent()).toEqual(['Print it now']) })
+})
+
+describe.each([['heard before', true], ['nobody heard yet', false]] as const)('what takes back, said to somebody else (%s): nobody is stopped', (_, isPeople) => {
+  it.each(['Never mind.', 'Cancel that.'].flatMap((words) => [-5, -1].map((sure) => [words, sure] as const)))('"%s" %s', async (words, sure) => {
+    if (isPeople) await people()
+    odds = 4; await say('tell Shop to print the poster'); if (!sent().length) await say('Yes, Shop.')
+    expect(sent()).toHaveLength(1)
+    odds = sure as number
+    const next = await say(words, 20_000)
+    expect([next, sent().slice(1)]).toEqual([next, []])
+  })
 })

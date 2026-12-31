@@ -1,0 +1,40 @@
+{
+  "columns": 100,
+  "rows": [
+    "",
+    "  Muse Code 1.5.5",
+    "",
+    "  Terminal background not detected, so colors assume a dark background. If text is hard to read,",
+    "  open /theme and set Terminal background to light.",
+    "",
+    "────────────────────────────────────────────────────────────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────────────────────────────────────────────────────────────",
+    "  echo · /tmp/p2 · Auto-review",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    ""
+  ],
+  "cursor": {"row": 7, "column": 2, "shown": true},
+  "box": {"text": ""},
+  "changed": [
+    {"why": "A question open hides the cursor; the box under it still looks empty.", "cursor": {"row": 7, "column": 2, "shown": false}, "box": {"refused": "unread"}}
+  ]
+}

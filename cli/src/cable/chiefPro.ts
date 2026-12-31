@@ -7,6 +7,7 @@
  * What Chief says is the person's and their agents' business: no line here holds a word of it, only lengths and times.
  */
 import { randomInt, randomUUID } from 'node:crypto'
+import { isSame, moreIn } from '../chief/shared/toldAgain.js'
 import { OUT } from '../chief/standby.js'
 import { MODES, type ChiefClip, type ChiefLine, type ChiefRead, type ChiefRow, type Mode, type VoiceAccess } from '../chief/types.js'
 import { errorKind } from '../lib/log.js'
@@ -525,7 +526,7 @@ interface Clip {
 interface Aside { n: number; from: number; to: number; at: number; listenedMs: number; askedAt?: number; timer?: NodeJS.Timeout; isTheirs?: boolean; /** It came before they had begun, and is theirs where nobody tells. */ isBefore?: true }
 
 /** A note for an agent, from their press on its key. [letters]: so many are made out of it, [lookedMs]: so far into it. */
-interface Note { to: string; at: number; letters: number; lookedMs: number; /** So many of its words reach to the last of theirs. */ theirs?: number; isByTime?: boolean; /** It broke off. */ isCut?: true }
+interface Note { to: string; at: number; letters: number; lookedMs: number; /** So many of its words reach to the last of theirs. */ theirs?: number; isByTime?: boolean; /** It broke off. */ isCut?: true; /** Its agent has it: whatever is made out of it later goes nowhere. */ isSaid?: true }
 interface Talk { /** Their twenty seconds run from here: the touch it began with, their last word that was for it, the end of the last clip. */ freshAt: number; began: 'they' | 'Chief'; at: number; turns: number;
   /** How loud they were in their last turn that was for it. */ loud?: number; still?: NodeJS.Timeout; about?: string; isLed?: true; /** Its microphone was open. */ hasRecorded?: true }
 
@@ -568,6 +569,8 @@ export class ChiefPro {
   /** The note that they record for an agent, and the green key whose clip they wait for. */
   private note: Note | undefined
   private wants: { to: string; timer: NodeJS.Timeout } | undefined
+  /** What [ended] said of the last recording, and the id it was told by. */
+  private told?: { id: string; text: string }
   /** The number of the recording under way. */
   private recording = 0
   /** The Pro shut it by itself. */
@@ -1131,7 +1134,8 @@ export class ChiefPro {
   ended(): string | undefined {
     this.paused = undefined
     if (!this.perhaps?.isFinal) return undefined
-    const { text, unsure, loud } = this.perhaps
+    const { id, text, unsure, loud } = this.perhaps
+    this.told = { id, text }
     this.heard(text, 0, undefined, unsure, false, loud)
     return text
   }
@@ -1175,7 +1179,9 @@ export class ChiefPro {
    *  [loud]: how loud the voice in it was, in dB of full scale. [of]: the talk it was recorded in.
    *  [tooMany]: the recording was rejected by the speech rate check, so Chief may ask again without seeing the words. */
   heard(text: string, ms?: number, known?: string, unsure: string[] = [], isLate = false, loud?: number, of: object | null = this.current, tooMany = false): void {
-    if (!tooMany && known !== undefined && isSame(text, known)) return
+    // What was told as it ended is acted on by now, and said over again it is nothing new. Chief is told all of any other under the same id, and
+    // knows by that what it did already (talk.ts).
+    if (!tooMany && known !== undefined && moreIn(text, known) === '') return
     // That nothing was made out in the talk before says nothing to this one: it had brought what waits over their first words.
     if (!text && this.isPast(of)) {
       if (!this.talk!.hasRecorded) this.speaks(false)
@@ -1194,7 +1200,7 @@ export class ChiefPro {
     if (text) this.speaking = false
     else this.speaks(false)
     if (!isBeside) this.listens = 0
-    const note = isAll ? perhaps.id : randomUUID()
+    const note = isAll ? perhaps.id : known !== undefined && this.told?.text === known ? this.told.id : randomUUID()
     const told = this.desk.tell({ heard: { id: note, text, ...(ms !== undefined && { ms: Math.round(ms) }), ...doubts(unsure), ...(text && loudness(loud)), ...(tooMany && { tooMany: true as const }) } })
     // Made out after their talk was over: Chief has them, and no talk begins with them that the Pro knows nothing of.
     if (text && !this.talk && of) return
@@ -1219,8 +1225,10 @@ export class ChiefPro {
   /** What a note for an agent says, [ms] after its end, [note] as `current` was then: '' where nothing was made out of it. [spokenMs]: so long somebody spoke in it. One that nobody ended goes as
    *  far as a word of it was as near as theirs; one that they ended goes always, and whole. */
   noteSaid(note: object | null, text: string, { ms, loud, spokenMs, isHeard }: { ms: number; loud?: number; spokenMs: number; isHeard: boolean }): void {
-    const { to, isByTime, theirs, isCut } = note as Note, isFar = this.isFar(loud)
+    const its = note as Note, { to, isByTime, theirs, isCut } = its, isFar = this.isFar(loud)
     if (text ? isByTime && theirs === undefined && isFar : isFar || !isHeard || spokenMs < SPOKE_MS) return
+    if (its.isSaid) return
+    its.isSaid = true
     // What the room said since, while nobody ended it, is none of theirs.
     if (isByTime && theirs !== undefined) text = wordsOf(text).slice(0, theirs).join(' ')
     if (!isByTime && text && loud !== undefined) this.louds = [...this.louds, loud].slice(-LOUDS)
@@ -1650,12 +1658,6 @@ function cutToRow(text: string, most = ROW_BYTES): string {
 const lettersOf = (text: string): number => text.replace(/[^\p{L}\p{N}]+/gu, '').length
 const wordsOf = (text: string): string[] => text.split(/\s+/).filter(Boolean)
 const isMiddle = ({ chance }: ChiefRead): boolean => chance === undefined || chance < EVEN
-
-/** The same words: how a transcriber writes them may change as it hears the rest. */
-function isSame(a: string, b: string): boolean {
-  const plain = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim()
-  return plain(a) === plain(b)
-}
 
 /** `u32 id, u32 offset, u32 total`, 0 while that is not known, then the sound from [offset]. */
 function frameOf(id: number, offset: number, total: number, sound: Buffer): Buffer {
