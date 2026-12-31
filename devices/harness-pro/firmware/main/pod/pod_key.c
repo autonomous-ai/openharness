@@ -13,6 +13,7 @@
 
 static EXT_RAM_BSS_ATTR live_art_t s_art;
 enum { TILE = LIVE_TILE_W * LIVE_TILE_H, DIMMED = POD_KEY_LAMPS - 1 };
+static EXT_RAM_BSS_ATTR uint16_t s_black[TILE];   // a black key at rest, as it stands in the plate: for one that is on its way to another place
 static EXT_RAM_BSS_ATTR uint16_t s_lamp[DIMMED * TILE];   // a green key at rest, a tile for each step of its lamp but the last, which is s_art.lit
 static atomic_bool s_ready;
 
@@ -47,6 +48,8 @@ void pod_key_unpack(void)
 #undef MIXED
         }
     }
+    enum { FIRST_X = 12 + (POD_KEY_W - LIVE_TILE_W) / 2, FIRST_Y = 78 + (POD_KEY_W - LIVE_TILE_W) / 2 };   // of the first key in the plate
+    for (int y = 0; y < LIVE_TILE_H; y++) memcpy(&s_black[y * LIVE_TILE_W], &s_art.plate[(size_t)(FIRST_Y + y) * HT_WIDTH + FIRST_X], LIVE_TILE_W * sizeof s_black[0]);
     atomic_store(&s_ready, true);
 }
 
@@ -60,14 +63,52 @@ static void picture(ht_scene_t *s, int x, int y, int w, int h, const uint16_t *p
     else pod_key_nothing(s);
 }
 
+static inline uint16_t between(uint16_t over, uint16_t under, unsigned much)   // much, of 255, of the one
+{
+    const uint32_t a = (over | (uint32_t)over << 16) & 0x07E0F81F, b = (under | (uint32_t)under << 16) & 0x07E0F81F, k = (much + 4) >> 3, m = (b + ((a - b) * k >> 5)) & 0x07E0F81F;
+    return (uint16_t)(m | m >> 16);
+}
+// A key that is on its way to another place: its own shape, without the corners of the plate that a tile has around it.
+static void moving_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
+{
+    enum { ROUND = 48, RIM = 2 };
+    const unsigned much = r->radius ? r->radius : 255;
+    for (int y = clip.y > r->y ? clip.y : r->y; y < clip.y + clip.h && y < r->y + r->pro_height; y++) {
+        const int down = y - r->y, up = LIVE_TILE_H - 1 - down, from = (down < up ? down : up) - RIM;
+        if (from < 0) continue;
+        int in = RIM;
+        if (from < ROUND) while (in < RIM + ROUND && (ROUND - from) * (ROUND - from) + (RIM + ROUND - in) * (RIM + ROUND - in) > ROUND * ROUND) in++;
+        const int x0 = clip.x > r->x + in ? clip.x : r->x + in, x1 = clip.x + clip.w < r->x + LIVE_TILE_W - in ? clip.x + clip.w : r->x + LIVE_TILE_W - in;
+        if (x0 >= x1) continue;
+        uint16_t *d = out + (y - clip.y) * clip.w - clip.x;
+        const uint16_t *px = r->bitmap.pixels + down * LIVE_TILE_W - r->x;
+        if (much == 255) memcpy(d + x0, px + x0, (size_t)(x1 - x0) * sizeof *d);
+        else for (int x = x0; x < x1; x++) d[x] = between(px[x], d[x], much);
+    }
+}
+static const pod_own_t MOVING = {moving_raster};
+static void moving(ht_scene_t *s, int x, int y, const uint16_t *px, unsigned much)
+{
+    ht_run_t *r = much ? pod_own(s, x, y, LIVE_TILE_W, LIVE_TILE_H, &MOVING) : NULL;
+    if (!much) pod_key_nothing(s);
+    if (!r) return;
+    r->bitmap.pixels = px;
+    r->radius = (uint8_t)(much < 255 ? much : 0);
+}
+
 void pod_key_plate(ht_scene_t *s, int y, int h, int from) { picture(s, 0, y, HT_WIDTH, h, s_art.plate + (size_t)from * HT_WIDTH, h > 0 ? 255 : 0); }
 
-int pod_key(ht_scene_t *s, int x, int y, pod_key_depth_t depth, unsigned green, unsigned lamp)
+int pod_key(ht_scene_t *s, int x, int y, pod_key_depth_t depth, unsigned green, unsigned lamp, bool moves)
 {
     enum { RIM = (POD_KEY_W - LIVE_TILE_W) / 2 };
     static const uint8_t DOWN[] = {[POD_KEY_UP] = 0, [POD_KEY_HALF] = 5, [POD_KEY_DOWN] = 11};
-    const uint16_t *black = depth == POD_KEY_DOWN ? s_art.down : s_art.half;
+    const uint16_t *black = depth == POD_KEY_DOWN ? s_art.down : depth == POD_KEY_HALF ? s_art.half : s_black;
     const uint16_t *lit = depth == POD_KEY_DOWN ? s_art.lit_down : depth == POD_KEY_HALF ? s_art.lit_half : lamp < DIMMED ? s_lamp + lamp * TILE : s_art.lit;   // under a finger its lamp is full
+    if (moves) {
+        moving(s, x + RIM, y + RIM, black, green < 255 ? 255 : 0);
+        moving(s, x + RIM, y + RIM, lit, green);
+        return DOWN[depth];
+    }
     picture(s, x + RIM, y + RIM, LIVE_TILE_W, LIVE_TILE_H, black, depth != POD_KEY_UP && green < 255 ? 255 : 0);
     picture(s, x + RIM, y + RIM, LIVE_TILE_W, LIVE_TILE_H, lit, green);
     return DOWN[depth];

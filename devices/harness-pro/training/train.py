@@ -18,8 +18,6 @@ from trl import DPOConfig, DPOTrainer, GRPOConfig, GRPOTrainer, SFTConfig, SFTTr
 
 from dataset import orders, read, split
 
-# A night is bounded: the newest are what they are like now. So many take a card of 24 GB a quarter of an hour, a Mac Studio four.
-NEWEST = 2500
 # Each decision is shown once, and where there are fewer than this, twice or three times, its options laid out another way each time.
 LESSONS = 1000
 RATE = 1e-4
@@ -36,7 +34,8 @@ def rows(tokenizer, questions, zone, shown):
     laid = []
     for turn in range(shown):
         for place, question in enumerate(questions):
-            order = orders(question)[(turn + place) % len(question.asked["options"])]
+            ways = orders(question)
+            order = ways[(turn + place) % len(ways)]
             right = ascii_uppercase[order.index(question.call)]
             wrong = [letter for letter in ascii_uppercase[: len(order)] if letter != right]
             laid.append({"prompt": prompt(tokenizer, question.asked, zone, order), "right": right, "wrong": wrong[turn % len(wrong)]})
@@ -64,7 +63,7 @@ METHODS = {
 
 
 def train(questions, zone, out, base=BASE, method="sft", rate=RATE, shown=None):
-    questions, began = questions[-NEWEST:], time.monotonic()
+    began = time.monotonic()
     model, tokenizer = load(base)
     trainer, reads, settings = METHODS[method]
     same = {

@@ -2528,6 +2528,20 @@ check(not sim.screen()["news"], "and where none is told any more, none is green"
 check(not sim.screen()["beeps"], "nothing of all this was heard")
 ends("answers")
 
+lines_on("from Chief to a key")   # he still speaks as they swipe to Live and press one: with the note his talk is over, and nothing is told of it after that
+slide(1500, False)
+check(say(2000, 1, ms=6000), "he speaks")
+sim.cmd({"at": 2600})
+slide(2700, True)
+before = len(sim.sent)
+dial(3300, "w1")
+sound(3500, 4300, 3000)
+check(wire(before) in ([("chief.played", False), ("voice.begin", "w1")], [("voice.begin", "w1"), ("chief.played", False)]) and mic() and on_line() == "w1" and not overs(), f"he stops, and the note begins: {wire(before)}")
+dial(4500, "w1")
+sim.cmd({"at": 4800})
+check(ended() == [(True, "tap")] and not overs(), f"and goes: {ended()}, {overs()}")
+ends("from Chief to a key")
+
 # Live stands still, and so does the Pro: it wakes once a second. A voice that comes in slowly begins all the same as soon as there is enough of it, whenever that is.
 for at in (7110, 7440, 7770):
     lines_on("a slow voice", dict(t="chief.news", ids=["w1"]))

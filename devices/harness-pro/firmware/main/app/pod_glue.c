@@ -68,6 +68,7 @@ static void glide(pod_ui_t *u, uint32_t now)
     u->moved |= u->grid.from != 0;
     if (u->grid.takes && now - u->grid.at >= u->grid.takes) u->grid = (pod_glide_t){0};
     if (u->apps.takes && now - u->apps.at >= u->apps.takes) u->apps = (pod_glide_t){0};
+    if (u->nav.slides_at && now - u->nav.slides_at >= POD_SLIDE_MS) u->nav.slides_at = 0;
     u->nav.away = pod_glide(&u->grid, now);
     u->nav.apps_away = pod_glide(&u->apps, now);
 }
@@ -89,7 +90,7 @@ static void draw(pod_ui_t *u, uint32_t now_ms)
     set_id(u->frame.finger, on_key(u) ? u->hit.id : "");
     u->frame.strokes = u->dragging || u->sideways || (u->down && !u->cancelled && !u->hit_valid);
     ph_render(&u->frame, &u->nav, &u->model, now_ms);
-    if (live) u->frame.moves |= u->grid.takes || u->apps.takes;
+    if (live) u->frame.moves |= u->grid.takes || u->apps.takes || u->nav.slides_at;
     u->tiles = live ? u->frame.hit_count : 0;
     for (int i = 0; i < u->frame.hit_count && i < u->was.count; i++) {
         const pod_hit_t *a = &u->was.hits[i], *b = &u->frame.hits[i];
@@ -631,6 +632,7 @@ void pod_ui_live_enter(pod_ui_t *u)
     if (u->model.chief.lines) u->nav.live_y = u->nav.app_y = 0;   // what is new stands first, then whom they had to do with last, and is seen
     u->unsettled = false;
     u->grid = u->apps = (pod_glide_t){0};
+    u->nav.slides_at = 0;
     u->dirty = true;
 }
 
@@ -850,6 +852,7 @@ static void tapped(pod_ui_t *u, uint32_t now, bool *changed)
         u->moved = true;
         pod_copy_str(u->nav.app, sizeof u->nav.app, h->id);
         u->nav.app_y = 0;
+        u->nav.slides_at = 0;
         u->grid = (pod_glide_t){0};
         if (h->arg) {   // the whole name is seen
             const int from = u->nav.apps_x + u->nav.apps_away, to = from + h->arg;
@@ -858,7 +861,8 @@ static void tapped(pod_ui_t *u, uint32_t now, bool *changed)
         }
         pod_nav_sync(&u->nav, &u->model);   // it may have gone under the finger
         if (on_line(c) && !shown(u, c->line)) closes(u, now);
-        if (c->lines) pod_live_arrange(&u->model);
+        if (c->lines && !on_line(c)) pod_live_arrange(&u->model);
+        u->unsettled |= on_line(c);   // then once its key is at rest
         break;
     default:
         break;
@@ -897,7 +901,7 @@ static void touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bool *c
         memset(&u->hit, 0, sizeof u->hit);
         u->start_x = x;
         u->start_y = y;
-        if (u->settled_ms && now_ms - u->settled_ms < POD_SETTLE_MS && u->nav.screen == POD_LIVE) u->cancelled = true;   // the keys have just changed places: it was on its way to one that stood there
+        if (u->nav.slides_at && u->nav.screen == POD_LIVE) u->cancelled = true;   // the keys are on their way to other places: none is pressed
         const travels_t t = travels(u);
         // A finger on what moves holds it, and presses nothing.
         const int away = u->nav.screen == POD_LIVE && t.glide == (y < POD_LIVE_TOP ? &u->apps : &u->grid) ? pod_glide(t.glide, now_ms) : 0, at = *t.at + away;
@@ -1056,9 +1060,11 @@ static bool live_settles(pod_ui_t *u, uint32_t now)
     if (sender && ph_live_pet(&u->model, sender, now) == PH_PET_SENDS) return false;
     u->unsettled = false;
     const int n = pod_members(&u->nav, &u->model, before);
+    for (int i = 0; i < u->model.agent_count; i++) u->model.agents[i].live_was = 0;
+    for (int i = 0; i < n; i++) u->model.agents[before[i] - u->model.agents].live_was = (uint8_t)(i + 1);
     pod_live_arrange(&u->model);
     if (pod_members(&u->nav, &u->model, after) == n && !memcmp(before, after, (size_t)n * sizeof before[0])) return false;
-    u->settled_ms = now ? now : 1;
+    u->nav.slides_at = now ? now : 1;
     u->dirty = u->moved = true;
     return true;
 }

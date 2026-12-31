@@ -199,8 +199,6 @@ class Log {
   }
 }
 
-/** The key of their own model (decide/key.ts), as its server takes one. */
-export const OWN_KEY = /^[\w-]{43}$/
 const isDate = (value: unknown): value is string => typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value) && Number.isFinite(Date.parse(value))
 /** Whether a line of another computer's, read as [record], is one of these files': the words in it are for whoever reads the file. */
 function isOne(kind: Kind, line: string, record: Line): boolean {
@@ -212,7 +210,6 @@ function isOne(kind: Kind, line: string, record: Line): boolean {
     && (record.until === undefined || (typeof record.until === 'string' && ISO.test(record.until)))
   if (kind === 'journal') return isDate(record.at) && typeof record.project === 'string' && typeof record.text === 'string'
   if (typeof record.agent === 'string' && typeof record.voice === 'string') return /^[\w-]{1,80}$/.test(record.voice)
-  if (typeof record.own === 'string') return OWN_KEY.test(record.own)
   // Else a line of the settings says whether the log of Chief's steps is kept (watch/store.ts), the mode, or how loud a Pro speaks.
   return typeof record.steps === 'boolean' || (MODES as readonly unknown[]).includes(record.mode) || (typeof record.pro === 'string' && /^[0-9a-f]{16}$/.test(record.pro) && isLevel(record.volume))
 }

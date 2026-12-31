@@ -26,7 +26,6 @@ typedef enum { POD_LIGHT_RESTS, POD_LIGHT_LISTENS, POD_LIGHT_THINKS, POD_LIGHT_S
 
 enum { POD_SAW_MS = 400, POD_SPOKE_MS = 700 };   // from the eye to the finger on the glass; and from Chief's last word, as the light listens 0.3 s later
 enum { POD_TWICE_MS = 700, POD_TWICE_SOON_MS = 350 };   // two taps in quick succession are one; at the mode they read the word and tap on, and on a key of Live a short note ends so soon
-enum { POD_SETTLE_MS = 300 };   // as Live's keys have changed places no finger presses one for so long
 enum { POD_TILE_SENT_MS = 1800, POD_TILE_SEEN_MS = 1000 };   // a note's tile shows that it is sent; and is seen to, before a talk begins
 
 typedef struct {
@@ -93,7 +92,6 @@ typedef struct {
     int ota_pct;
     char ota_from[24], ota_to[24];
     bool unsettled;              // Live's order is another by now: its keys take their places as soon as nothing holds them
-    uint32_t settled_ms;         // when they last did, 0 never
     bool voice_out;              // a note to an agent is recorded, or waits for its result (pod_ui_voice_out)
 } pod_ui_t;
 

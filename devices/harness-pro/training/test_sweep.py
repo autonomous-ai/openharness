@@ -6,6 +6,8 @@ import io
 import json
 import os
 import signal
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -14,6 +16,7 @@ from pathlib import Path
 from unittest import mock
 
 import made_up
+import model
 import nightly
 import sweep
 from dataset import read, split
@@ -158,6 +161,32 @@ class Sweep(unittest.TestCase):
         for started in self.root.glob("started *"):
             with self.assertRaises(ProcessLookupError):
                 os.kill(int(started.name.split()[1]), 0)
+
+
+
+class WithoutTheNetwork(unittest.TestCase):
+    """On 2026-12-30 bitsandbytes fetched a compiled kernel as it was loaded, whichever was newest: the whole sweep was let out for its models."""
+
+    def test_all_that_it_loads_is_offline_and_reaches_nothing_whatever_the_environment_says(self):
+        look = """
+import os, sys
+reached = []
+sys.addaudithook(lambda what, _: reached.append(what) if what in ("socket.connect", "socket.getaddrinfo") else None)
+import sweep
+print(os.environ["HF_HUB_OFFLINE"], reached)
+"""
+        with tempfile.TemporaryDirectory() as cache:
+            env = {**os.environ, "HF_HOME": cache, "HF_HUB_OFFLINE": "0"}
+            told = subprocess.run([sys.executable, "-c", look], cwd=Path(__file__).parent, env=env, capture_output=True, text=True)
+        self.assertEqual((told.returncode, told.stdout.strip()), (0, "1 []"), told.stderr[-2000:])
+
+    def test_a_model_is_fetched_by_a_process_that_loads_nothing_else(self):
+        with mock.patch.object(model.subprocess, "run") as ran:
+            model.fetch(model.NINE + model.IN_4_BITS)
+        (_, how, code, *named), options = ran.call_args.args[0], ran.call_args.kwargs
+        self.assertEqual((how, named), ("-c", model.NINE.split("@")))
+        self.assertEqual((options["env"]["HF_HUB_OFFLINE"], options["check"], os.environ["HF_HUB_OFFLINE"]), ("0", True, "1"))
+        self.assertEqual([line for line in code.splitlines() if "import" in line], ["import sys", "from huggingface_hub import snapshot_download"])
 
 
 if __name__ == "__main__":

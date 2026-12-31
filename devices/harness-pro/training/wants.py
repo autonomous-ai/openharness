@@ -19,7 +19,7 @@ import re
 import sys
 
 from ask import Here, Relay
-from dataset import clip, moments, split, understood
+from dataset import clip, is_own_way, moments, split, understood
 from score import said
 
 # Asked for at least so often, and in this share of the past answers of its kind; and how many things are tried for a kind.
@@ -99,7 +99,7 @@ def usual(model, calls):
 def learn(model, older, newest):
     """What is usual by the older calls, and of the newer: for each kind whether they asked for its usual thing, each time;
     whether they asked for the most usual of all, whatever the kind; and with how many they asked for anything."""
-    older, newest = ([one for one in part if one.words] for part in (older, newest))
+    older, newest = ([one for one in part if one.words and not is_own_way(one)] for part in (older, newest))
     found = usual(model, older)
     later = {kind: did(model, of_kind, found[kind][0]) for kind in found if (of_kind := [one for one in newest if one.asked["kind"] == kind])}
     most = max(found.values(), key=lambda one: one[1], default=None)
