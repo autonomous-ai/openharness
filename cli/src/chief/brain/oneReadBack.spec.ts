@@ -74,8 +74,14 @@ describe('and it is asked a second time', () => {
     const says = await say(yes, ...how); expect([sent(), says]).toEqual([[], expect.stringMatching(/\?$/)])
     await say(isVi ? 'Ừ.' : 'Yes.'); expect(sent()).toEqual([`Docs: ${words}`])
   }
-  it.each(['Pay the March hosting bill.', 'Pay it now, 40 dollars.', 'Delete it.', 'Delete all of them.', 'Delete that branch.', 'Publish it.'])('where the thing or the sum was not in it: "%s"', async (words) => { await offers(words); await twice(words, 'Yes.') })
-  it.each(['Thanh toán hoá đơn tháng ba.', 'Xoá nó đi.', 'Xoá hết đi.'])('the same: "%s"', async (words) => { await offers(words, true); await twice(words, 'Ừ.', [], true) })
+  it.each(['Pay the March hosting bill.', 'Delete that branch.'])('where the thing or the sum was not in it: "%s"', async (words) => { await offers(words); await twice(words, 'Yes.') })
+  it.each(['Thanh toán hoá đơn tháng ba.', 'Xoá hết đi.'])('the same: "%s"', async (words) => { await offers(words, true); await twice(words, 'Ừ.', [], true) })
+  // A yes to "Should I tell Docs to delete it?" is to a thing that nobody named: they are asked what, and a yes to that sends nothing either (2027-01-01).
+  it.each([['Pay it now, 40 dollars.', 'Pay what?'], ['Delete it.', 'Delete what?'], ['Delete all of them.', 'Delete all of what?'], ['Publish it.', 'Publish what?'], ['Xoá nó đi.', 'Xoá cái gì?']])('but where nothing names the thing they are asked what it is: "%s"', async (words, what) => {
+    const isVi = words.startsWith('Xoá'), yes = isVi ? 'Ừ.' : 'Yes.'
+    await offers(words, isVi); expect([await say(yes), sent()]).toEqual([expect.stringContaining(what), []])
+    await say(yes); expect(sent()).toEqual([])
+  })
   it('where the yes comes from far', async () => { await offers(PAY); await twice(PAY, 'Yes.', [-34]) })
   it('where the yes may have been heard wrong', async () => { await offers(PAY); expect([await say('Yes.', -20, ['yes']), sent()]).toEqual([expect.stringMatching(/\?$/), []]) })
   it('where somebody else has just spoken', async () => {
