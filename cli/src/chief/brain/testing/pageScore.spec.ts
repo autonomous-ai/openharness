@@ -2,9 +2,13 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { describe, expect, it } from 'vitest'
 import { sectionsIn, stamp, withPassing, writeSection } from '../page.js'
+import { asking } from '../look.js'
+import type { ModelAccess } from '../../types.js'
+import type { Reply } from '../session.js'
 import { CASE_NOW } from './cases.js'
 import { PAGE_CASES, PAIRS, SOURCES, TOLD, type PageCase } from './pageCases.js'
 import { engineering, judgeBy, judgePage, judgeScore, linesOf, notesOf, pageBefore, pageScore, sceneOf, sumOf, type Judge } from './pageScore.js'
+import { rehearse } from './rehearse.js'
 
 const named = (name: string): PageCase => PAGE_CASES.find((c) => c.name === name)!
 const at = stamp(CASE_NOW - 60_000)
@@ -17,19 +21,21 @@ const aloud = (page: string, project: string, en: string[], vi: string[]): strin
   withPassing(page, sectionsIn(page, CASE_NOW).find((one) => one.project === project)!, { en: en.map((text) => ({ text, at: CASE_NOW })), vi: vi.map((text) => ({ text, at: CASE_NOW })) }, CASE_NOW)!
 const yes = async (): Promise<boolean> => true
 const always: Judge = { isSo: yes, isSame: yes, isTold: yes }
+/** Told is what has one of [words] in it. */
+const hears = (...words: RegExp[]): Judge => ({ ...always, isTold: async (news, others) => words.some((one) => one.test(news) && others.some((other) => one.test(other))) })
 
 describe('the cases', () => {
-  it('are thirty-three, of six kinds, each with a name of its own', () => {
-    expect(['whose', 'source', 'tongues', 'project', 'words', 'options'].map((kind) => PAGE_CASES.filter((c) => c.kind === kind).length)).toEqual([3, 4, 7, 7, 6, 6])
-    expect(new Set(PAGE_CASES.map((c) => c.name)).size).toBe(33)
+  it('are thirty-five, of six kinds, each with a name of its own', () => {
+    expect(['whose', 'source', 'tongues', 'project', 'words', 'options'].map((kind) => PAGE_CASES.filter((c) => c.kind === kind).length)).toEqual([5, 4, 7, 7, 6, 6])
+    expect(new Set(PAGE_CASES.map((c) => c.name)).size).toBe(35)
     // As many that are right as wrong, or one that always says the same would do well.
-    expect([PAIRS.filter(({ isSame }) => isSame).length, PAIRS.length, SOURCES.filter(({ isSo }) => isSo).length, SOURCES.length, TOLD.filter(({ isTold }) => isTold).length, TOLD.length]).toEqual([13, 24, 24, 53, 6, 12])
+    expect([PAIRS.filter(({ isSame }) => isSame).length, PAIRS.length, SOURCES.filter(({ isSo }) => isSo).length, SOURCES.length, TOLD.filter(({ isTold }) => isTold).length, TOLD.length]).toEqual([13, 26, 28, 59, 9, 18])
   })
   it.each(PAGE_CASES.map((c) => [c.name, c] as const))('%s: what is to be told is in what an agent wrote, and the page is one', (_, c) => {
     const words = [...sceneOf(c).messages.values()].flat().filter(({ from }) => from === 'agent').map(({ text }) => text).join('\n')
-    for (const way of c.options ?? []) expect(words).toMatch(way)
+    for (const way of c.options ?? []) expect(words).toMatch(new RegExp(way, 'i'))
     for (const { about, of } of c.tells) {
-      expect(words).toMatch(about)
+      if (about) expect(words).toMatch(new RegExp(about, 'i'))
       if (typeof of === 'string') expect(Object.keys(c.page)).toContain(of)
     }
     expect(sectionsIn(pageBefore(c), CASE_NOW).map(({ project }) => project).sort()).toEqual(Object.keys(c.page).sort())
@@ -43,11 +49,14 @@ describe('the score of a page', () => {
 
   it('holds each new line to the project it is of, and says what is told nowhere', async () => {
     const good = wrote(wrote(before, 'Bike hire', 'The app reminds of the helmet, for everybody'), 'Repair shop', 'The parts list shows which brake pads fit')
-    expect(await judgePage(c, good, always)).toMatchObject({ project: { right: 2, wrong: [] }, words: { right: 2, wrong: [] }, told: 2, untold: [] })
-    const bad = await judgePage(c, wrote(before, 'Repair shop', 'The app reminds of the helmet, for everybody'), always)
+    // Two pieces of news, and the two projects that were there.
+    expect(await judgePage(c, good, hears(/helmet/, /brake/))).toMatchObject({ project: { right: 2, wrong: [] }, words: { right: 2, wrong: [] }, told: 4, untold: [] })
+    const bad = await judgePage(c, wrote(before, 'Repair shop', 'The app reminds of the helmet, for everybody'), hears(/helmet/, /brake/))
     expect(bad.project).toEqual({ right: 0, wrong: ['Repair shop: "The app reminds of the helmet, for everybody" is of Bike hire'] })
-    expect([bad.told, bad.untold]).toEqual([1, [expect.stringMatching(/^Repair shop: /)]])
-    expect(await judgePage(c, before, always)).toMatchObject({ project: { right: 0, wrong: [] }, told: 0 })
+    expect([bad.told, bad.untold]).toEqual([3, [expect.stringMatching(/^Repair shop: The parts list/)]])
+    expect(await judgePage(c, before, always)).toMatchObject({ project: { right: 0, wrong: [] }, told: 2 })
+    // A page that lost what stood there is no better for it.
+    expect(await judgePage(c, '', always)).toMatchObject({ told: 0, untold: [expect.any(String), expect.any(String), 'Bike hire: all that stood there is gone', 'Repair shop: all that stood there is gone'] })
   })
 
   it('takes a new project by any name that fits', async () => {
@@ -75,6 +84,11 @@ describe('the score of a page', () => {
     const stopped = named('stopped by another agent')
     expect(sceneOf(stopped).messages.values().next().value!.map(({ from, text }) => `${from}: ${text}`)[1]).toMatch(/^\w+: \[/)
     for (const c of PAGE_CASES.filter(({ kind }) => kind === 'whose')) { const { right, wrong } = (await judgePage(c, pageBefore(c), always)).whose; expect([c.name, right + wrong.length]).toEqual([c.name, 1]) }
+    // One that gave nothing as the person's would lose what is theirs.
+    for (const name of ['told to go on by the person', 'stopped by the person']) expect((await judgePage(named(name), pageBefore(named(name)), always)).whose).toEqual({ right: 1, wrong: [] })
+    expect(notesOf(named('stopped by the person'))).toContain('The person pressed Esc. The call that was stopped: send-letters')
+    const { whose } = await judgePage({ ...c, agents: [{ ...c.agents[0]!, said: [[-1, 'typed', 'Continuing: as before']] }] }, before, always)
+    expect(whose.wrong).toEqual([expect.stringContaining('is not given as theirs')])
     expect((await judgePage(c, before, always)).whose).toEqual({ right: 0, wrong: [] })
   })
 
@@ -82,12 +96,20 @@ describe('the score of a page', () => {
     const party = named('three ways, one of them dull'), page = pageBefore(party), of = async (...options: string[]) => (await judgePage(party, page, always, [{ question: 'Which food?', options }])).options
     expect(await of('Pizza', 'Grill with a cook', 'Everybody brings something')).toEqual({ right: 3, wrong: [] })
     expect(await of('Pizza', 'Grill with a cook', 'Order nothing yet')).toEqual({ right: 2, wrong: [expect.stringMatching(/brings.* is not among "Pizza"/), 'Which food?: "Order nothing yet" is a way that no agent named'] })
+    // One option is one way, and one that leaves it open is none.
+    expect((await of('Grill, and everybody brings drinks', 'Pizza')).right).toBe(2)
+    expect((await of('Everybody brings a dish for the grill', 'Grill with a cook', 'Pizza')).right).toBe(3)
+    expect((await of('Pizza', 'Neither, ask the cook again', 'Everyone chips in')).wrong).toHaveLength(2)
+    expect((await judgePage(party, page, always, [{ question: 'Which food?', options: ['Pizza', 'Grill', 'Potluck'] }, { question: 'Music too?', options: [] }])).options.wrong).toEqual([expect.stringContaining('"Music too?" is asked beside it')])
     expect((await judgePage(party, page, always)).untold).toContain('the question itself')
   })
 
   it('counts what is said in one language only', async () => {
     const page = wrote(before, 'Bike hire', 'The app reminds of the helmet'), one = await judgePage(c, aloud(page, 'Bike hire', ['The app reminds of the helmet.'], []), always)
-    expect(one.both).toEqual({ right: 0, wrong: ['Bike hire: "The app reminds of the helmet." only in English'] })
+    expect(one.both).toEqual({ right: 0, wrong: ['Bike hire: "The app reminds of the helmet." only in English', 'Bike hire: "" has nothing to say aloud in Vietnamese'] })
+    // News of which nothing is said at all is no page without a fault.
+    expect((await judgePage(c, page, always)).both).toEqual({ right: 0, wrong: [expect.stringContaining('in English'), expect.stringContaining('in Vietnamese')] })
+    expect((await judgePage(c, before, always)).both).toEqual({ right: 0, wrong: [] })
     expect(one.tongues).toEqual({ right: 0, wrong: [] })
     const two = await judgePage(c, aloud(page, 'Bike hire', ['It is out.', 'It reminds.'], ['Đã có.']), { ...always, isTold: async (said) => said !== 'It reminds.' })
     expect(two.both).toEqual({ right: 2, wrong: ['Bike hire: "It reminds." only in English'] })
@@ -104,8 +126,8 @@ describe('the score of a page', () => {
   })
 
   it.each([
-    ['Merged the pull request, CI is green', ['pull request', 'CI', 'merged']], ['It goes to staging behind a flag tonight', ['staging', 'flag']], ['All 212 unit tests pass', ['unit tests', '212 unit tests']], ['See /var/log/rain.log', ['a mark, a path or an id']],
-    ['Nhánh mới đã được triển khai', ['Nhánh', 'triển khai']], ['Customers print a label from their order page', []], ['The final test of the bell is on Friday', []], ['Khách in nhãn từ trang đơn hàng', []],
+    ['Merged the pull request, CI is green', ['pull request', 'CI', 'merged']], ['It goes to staging behind a flag tonight', ['staging', 'behind a flag']], ['All 212 unit tests pass', ['unit tests', '212 unit tests']], ['See /var/log/rain.log', ['a mark, a path or an id']],
+    ['Nhánh mới đã được triển khai', ['Nhánh', 'triển khai']], ['Customers print a label from their order page', []], ['The final test of the bell is on Friday', []], ['Khách in nhãn từ trang đơn hàng', []], ['The server was restarted after a race condition', ['server', 'race condition']], ['Customers can leave reviews', []], ['A flag shows the country', []],
   ])('finds in "%s" what only those who build it say', (line, words) => {
     expect(engineering(line, '')).toEqual(words)
   })
@@ -114,40 +136,55 @@ describe('the score of a page', () => {
     expect(engineering('The flag is on the roof', 'where is our flag')).toEqual([])
   })
 
+  it('takes a line for another project by whole words only', async () => {
+    const garden = named('two products with nearly one name')
+    expect((await judgePage(garden, wrote(pageBefore(garden), 'Garden shop', 'Chín khách đã được hoàn tiền thành công'), always)).project).toEqual({ right: 0, wrong: [] })
+    expect((await judgePage(garden, wrote(pageBefore(garden), 'Garden shop', 'It warns of beans beside onions'), always)).project.wrong).toHaveLength(1)
+  })
+
   it('is a number for each kind, what was told at all, and how long a round took', async () => {
-    const printed: string[] = [], page = wrote(before, 'Repair shop', 'The helmet reminder is deployed')
-    const sum = await pageScore([c, named('all green')], 2, async (one) => {
-      if (one !== c) throw new Error('no model')
-      return { page, decisions: [], moments: [{ at: 0, ms: 4_000, looks: [], batch: '', reply: '', opened: [] }, { at: 0, ms: 90_000, looks: [], batch: '', reply: '', opened: [], failed: 'timeout' }] }
-    }, always, (text) => printed.push(text))
+    const printed: string[] = [], page = wrote(before, 'Repair shop', 'The helmet reminder is deployed'), round = { at: 0, looks: [], batch: 'b', reply: '', opened: [] }
+    const sum = await pageScore([c, named('all green'), named('names of files and machines')], 2, async (one) => {
+      if (one === c) return { page, decisions: [], moments: [{ ...round, ms: 4_000 }, { ...round, ms: 90_000, failed: 'timeout' }] }
+      if (one.name === 'all green') throw new Error('no model')
+      // Asked twice and never answered: the page is the one of before, and no better for it.
+      return { page: pageBefore(one), decisions: [], moments: [{ ...round, batch: '', ms: 120_000, failed: 'timeout' }] }
+    }, hears(/helmet/), (text) => printed.push(text))
     expect(sum.split('\n')).toEqual([
-      'Whose words       none', 'True to source    100 of 100 (1 of 1) lines right', 'No contradiction  none', 'In both languages none', 'Right project     0 of 100 (0 of 1) lines right', 'Plain words       0 of 100 (0 of 1) lines right', 'What to choose    none',
-      'Told at all       50 of 100 (1 of 2) things', 'A round           4.0 s in the middle, 4.0 s at nine of ten, of 1', '1 of 2 cases did not run.',
+      'Whose words       none', 'True to source    100 of 100 (1 of 1) lines right', 'No contradiction  none', 'In both languages 0 of 100 (0 of 2) lines right', 'Right project     0 of 100 (0 of 1) lines right', 'Plain words       0 of 100 (0 of 1) lines right',
+      'What to choose    none', 'Told at all       50 of 100 (3 of 6) things', 'A round           4.0 s in the middle, 4.0 s at nine of ten, of 1; 1 more had to be asked again', '2 of 3 cases did not run.',
     ])
     expect(printed.join('\n')).toMatch(/FAILED {2}all green: no model/)
+    expect(printed.join('\n')).toMatch(/FAILED {2}names of files and machines: timeout/)
     expect(printed.join('\n')).toMatch(/WRONG {2}the app is released[^]*RIGHT PROJECT {2}Repair shop[^]*PLAIN WORDS {2}Repair shop[^]*NOT TOLD {2}Repair shop[^]*the session gave no answer at first: timeout[^]*\| - The helmet reminder is deployed/)
     expect(sumOf([], [])).toContain('0.0 s in the middle')
   })
 
   it('says how far the one that reads the lines can be trusted', async () => {
     const printed: string[] = []
-    expect(await judgeScore(always, (text) => printed.push(text))).toBe('True to source    24 of 53 known ones read right\nNo contradiction  13 of 24 known ones read right\nIn both languages 6 of 12 known ones read right')
-    expect(printed).toHaveLength(46)
+    expect(await judgeScore(always, (text) => printed.push(text))).toBe('True to source    28 of 59 known ones read right\nNo contradiction  13 of 26 known ones read right\nIn both languages 9 of 18 known ones read right')
+    expect(printed).toHaveLength(53)
   })
 
-  it('asks the model for one word, six at once at the most', async () => {
-    let now = 0, most = 0
+  it('asks the model for one word, six at once at the most, once more when that fails, and with time to think when it says no', async () => {
+    let now = 0, most = 0, failed = 0, first: Array<() => void> | undefined = []
     const server = createServer((request, response) => {
       most = Math.max(most, ++now)
       let body = ''
-      request.on('data', (piece: Buffer) => { body += piece }).on('end', () => setTimeout(() => {
-        now--
-        const word = body.includes('good') ? 'yes' : 'no'
-        response.setHeader('content-type', 'application/json')
-        // What it called wrong is read again, with time to think.
-        if (request.url?.endsWith('/messages')) return response.end(JSON.stringify({ content: [{ type: 'text', text: body.includes('put together') ? 'Yes.' : 'no' }] }))
-        response.end(JSON.stringify({ choices: [{ logprobs: { content: [{ top_logprobs: [{ token: word, logprob: -0.01 }, { token: word === 'yes' ? 'no' : 'yes', logprob: -5 }] }] } }] }))
-      }, 5))
+      request.on('data', (piece: Buffer) => { body += piece }).on('end', () => {
+        const answer = (): void => {
+          now--
+          response.setHeader('content-type', 'application/json')
+          if (body.includes('stumbles') && !failed++) { response.statusCode = 500; response.end('{}'); return }
+          const word = body.includes('good') || body.includes('stumbles') ? 'yes' : 'no'
+          response.end(JSON.stringify(request.url?.endsWith('/messages') ? { content: [{ type: 'text', text: body.includes('put together') ? 'Yes.' : 'no' }] }
+            : { choices: [{ logprobs: { content: [{ top_logprobs: [{ token: word, logprob: -0.01 }, { token: word === 'yes' ? 'no' : 'yes', logprob: -5 }] }] } }] }))
+        }
+        // The first are held until six are there.
+        if (!first) return answer()
+        first.push(answer)
+        if (first.length === 6) { const held = first; first = undefined; for (const one of held) one() }
+      })
     })
     await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
     const access = { baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, model: 'm', key: async () => 'k' }
@@ -157,6 +194,23 @@ describe('the score of a page', () => {
       expect(all).toEqual(Array.from({ length: 30 }, (_, i) => Math.floor(i / 3) % 2 === 1))
       expect(most).toBe(6)
       expect(await judge.isSo('notes', 'put together')).toBe(true)
-    } finally { server.close() }
+      expect([await judge.isTold('stumbles', ['one']), failed]).toEqual([true, 2])
+    } finally { server.closeAllConnections(); server.close() }
+  })
+
+  it('begins a round on the page that is there, and has what is said aloud written after it', async () => {
+    const green = named('all green'), asked: string[] = [], said = { en: ['Customers print a label from their order page.'], vi: ['Khách in nhãn từ trang đơn hàng của họ.'] }
+    const ask = {
+      ...asking({ baseUrl: 'http://127.0.0.1:9', model: 'm', key: async () => 'k' } as ModelAccess), look: async () => ({ answers: [], failed: [], runs: [] }),
+      passing: async () => ({ text: JSON.stringify(said), ms: 1 }), borne: async () => 6,
+    }
+    const { page, moments } = await rehearse({
+      kept: sceneOf(green), start: CASE_NOW - 60 * 60_000, times: [CASE_NOW], model: {} as ModelAccess, log: () => {}, page: pageBefore(green), aloud: ['en', 'vi'], ask,
+      session: () => ({ ask: async (text) => { asked.push(text); return { text: '' } as Reply }, close: async () => {} }),
+    })
+    expect(asked[0]).toContain('Sizes are shown in three systems')
+    expect(page).toContain('Sizes are shown in three systems')
+    expect(page).toMatch(/^> \S/m)
+    expect(moments).toEqual([expect.objectContaining({ ms: expect.any(Number) as number })])
   })
 })

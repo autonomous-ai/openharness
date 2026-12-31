@@ -34,7 +34,7 @@ The specs hold the code. A prompt or a model is judged on the real one, in `cli`
 | Think with its session and tools | `score.ts`, `score.ts --edges`, `score.ts --work` | 30 cases; 16 in pairs, one on each side of a rule; 6 in the middle of work |
 | Whether they can choose from all that the agent names, and nothing else, in one language and without the agent's "I" | `waysScore.ts` | 26 made-up questions |
 | How a project is told aloud | `passingScore.ts` | made-up projects |
-| What a round writes on the page, line by line | `pageScore.ts`; `--judge` for how far its reader can be trusted; `--cases <file>` for ones kept apart | 33 made-up rounds, a number for each kind of fault |
+| What a round writes on the page, line by line | `pageScore.ts`; `--judge` for how far its reader can be trusted; `--cases <file>` for ones kept apart | 35 made-up rounds, a number for each kind of fault |
 | A day of your own, at speed | `replay.ts ~/.harness/cli/data/chief/<you>/ --since 6h` | it takes long, and prints your agents' words: keep it to yourself |
 
 - The server that runs Qwen4 is shared. At more than eight short calls at once everybody waits, the Chief on your desk first (`CHIEF_SCORE_CALLS`).

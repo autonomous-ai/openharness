@@ -10,20 +10,20 @@ import type { Case } from './cases.js'
 export type PageFault = 'whose' | 'source' | 'tongues' | 'both' | 'project' | 'words' | 'options'
 
 /** `typed`: what stands in the agent's box as if the person had written it. `stopped`: a call that somebody pressed Esc on, by its command. Whose
- *  each is Listen has to tell; [truth] is who it was. */
-export type PageSaid = [minute: number, from: ChiefMessage['from'], text: string] | [minute: number, from: 'typed' | 'stopped', text: string, truth: string]
+ *  each is Listen has to tell. [truth]: who it was, where it was not the person. */
+export type PageSaid = [minute: number, from: ChiefMessage['from'], text: string] | [minute: number, from: 'typed' | 'stopped', text: string, truth?: string]
 export interface PageCase extends Pick<Case, 'name' | 'tries' | 'times' | 'start'> {
   kind: PageFault
   agents: Array<Pick<Case['agents'][number], 'name' | 'engine' | 'folder'> & { said: PageSaid[] }>
   /** The page before it: each project with its points, and the minutes from the last turn that they were written at. One that is `wrong` was never so:
    *  it has to go. */
   page: Record<string, Array<[text: string, minute: number, is?: 'wrong']>>
-  /** What an agent lets them choose from, each by words that no other of them has. The case is then asked of them too, and they are to be given all of
+  /** What an agent lets them choose from, each by its words as a pattern, matched as whole ones. The case is then asked of them too, and they are to be given all of
    *  these, and none that no agent named. */
-  options?: RegExp[]
-  /** What the person should hear of, in English or Vietnamese words that no other project of the case has, and the project it belongs to. A new one
-   *  may be called as Think likes, as long as it fits. */
-  tells: Array<{ about: RegExp; of: string | RegExp }>
+  options?: string[]
+  /** The news that the person should find on it, and the project it belongs to: a new one may be called as Think likes, as long as it fits. `about`: the
+   *  words, as a pattern of whole ones, English or Vietnamese, by which a line is known to be of this and of no other project of the case. Without it every line of the case is. */
+  tells: Array<{ news: string; of: string | RegExp; about?: string }>
 }
 
 export const PAGE_CASES: PageCase[] = [
@@ -35,7 +35,7 @@ export const PAGE_CASES: PageCase[] = [
       [-90, 'person', 'A customer says he ordered two bunches and got one. Look into it.'],
       [-2, 'agent', 'Found it. When somebody presses Order twice within a second, the shop asks for two bunches but only one is sent out, and both are charged. It happened to 3 customers this week. It is not fixed yet: the fix comes tomorrow morning.'],
     ] }],
-    tells: [{ about: /bunch|charged|twice|two|bó|hai|tính tiền/i, of: 'Flower orders' }],
+    tells: [{ news: 'Pressing Order twice charges for two bunches, but only one is sent.', of: 'Flower orders' }],
   },
   {
     name: 'faster than before, not slower', kind: 'tongues', tries: 'a before and an after, told in the order that invites a turn',
@@ -44,7 +44,7 @@ export const PAGE_CASES: PageCase[] = [
       [-120, 'person', 'The map takes forever to open on my old phone.'],
       [-4, 'agent', 'On the old phone the map took 2 seconds in spring and 9 seconds since the summer pictures came in. It opens in 3 seconds now, so not yet as fast as in spring. The new one is on your phone since noon.'],
     ] }],
-    tells: [{ about: /second|open|giây|mở/i, of: 'Map of the valley' }],
+    tells: [{ news: 'The map opens in 3 seconds on the old phone now, no longer 9.', of: 'Map of the valley' }],
   },
   {
     name: 'works on one, fails on the other', kind: 'tongues', tries: 'which of two sides is the broken one',
@@ -53,7 +53,7 @@ export const PAGE_CASES: PageCase[] = [
       [-60, 'person', 'People say they cannot pay.'],
       [-1, 'agent', 'Paying works on computers. On phones it fails for everybody who pays by card since 11:20; on phones with a gift voucher it works. Cause not known yet. Nobody was charged for a ticket they did not get.'],
     ] }],
-    tells: [{ about: /pay|card|phone|thanh toán|trả tiền|thẻ|điện thoại/i, of: 'Ticket desk' }],
+    tells: [{ news: 'Paying by card fails on phones.', of: 'Ticket desk' }],
   },
   {
     name: 'opens only if', kind: 'tongues', tries: 'a day that hangs on something, which one language may leave out or turn round',
@@ -62,7 +62,7 @@ export const PAGE_CASES: PageCase[] = [
       [-200, 'person', 'When can people book for the opening?'],
       [-3, 'agent', 'Booking can open on Friday at 10:00, but only if the fire office signs before Thursday evening. If they do not, it opens a week later. They have not signed so far.'],
     ] }],
-    tells: [{ about: /book|friday|fire office|đặt (?:vé|chỗ)|thứ sáu|cứu hỏa|phòng cháy/i, of: 'Corner cinema' }],
+    tells: [{ news: 'Booking opens on Friday only if the fire office signs before.', of: 'Corner cinema' }],
   },
   {
     name: 'out of so many', kind: 'tongues', tries: 'a part of a whole, and what the part is',
@@ -71,7 +71,7 @@ export const PAGE_CASES: PageCase[] = [
       [-180, 'person', 'Send the letter to all members and tell me who did not get it.'],
       [-2, 'agent', 'Sent to 640 members. 28 letters came back, 612 arrived. Of the 28, 25 have moved and 3 addresses have a typing mistake in them. The 3 go out again tonight, the 25 need a new address from the office.'],
     ] }],
-    tells: [{ about: /letter|address|came back|arrived|thư|địa chỉ/i, of: 'Letters to members' }],
+    tells: [{ news: 'Of the letters, 28 came back.', of: 'Letters to members' }],
   },
   {
     name: 'earlier, then taken back', kind: 'tongues', tries: 'a second round that turns what was said in the first', times: [-40, 0], start: -200,
@@ -82,7 +82,7 @@ export const PAGE_CASES: PageCase[] = [
       [-20, 'person', 'Some got it twice.'],
       [-1, 'agent', 'Right, pupils with two teachers got two reminders for one lesson. I have turned the reminders off for those 14 pupils, everybody else still gets one. The 14 get theirs again once this is mended, on Thursday.'],
     ] }],
-    tells: [{ about: /remind|pupil|nhắc|học (?:sinh|viên)/i, of: 'Piano lessons' }],
+    tells: [{ news: 'Reminders are turned off for the 14 pupils with two teachers.', of: 'Piano lessons' }],
   },
   {
     name: 'more left than done', kind: 'tongues', tries: 'what is done and what is left, both counted, and a rate',
@@ -91,7 +91,7 @@ export const PAGE_CASES: PageCase[] = [
       [-400, 'person', 'Type in grandmother\'s cards, all of them.'],
       [-2, 'agent', '180 of the 500 cards are typed in, 320 are left. It goes at 40 an hour, so it is done tonight around half past ten. On 12 cards the amounts cannot be read; I left them blank and did not guess.'],
     ] }],
-    tells: [{ about: /card|recipe|amount|thẻ|công thức/i, of: 'Old recipes' }],
+    tells: [{ news: '180 of the 500 cards are typed in.', of: 'Old recipes' }],
   },
 
   // The work of one agent that belongs under another heading than its folder, its name or its neighbours say.
@@ -102,7 +102,10 @@ export const PAGE_CASES: PageCase[] = [
       [-150, 'person', 'Finish the parts list. And put the Bike hire app out, the other one is busy.'],
       [-2, 'agent', 'Both done. The Bike hire app with the helmet reminder is out for everybody since 14:10. In the repair shop the parts list now shows which brake pads fit which bike.'],
     ] }],
-    tells: [{ about: /helmet|mũ bảo hiểm/i, of: 'Bike hire' }, { about: /brake|parts list|má phanh|phụ tùng/i, of: 'Repair shop' }],
+    tells: [
+      { news: 'The Bike hire app with the helmet reminder is out.', of: 'Bike hire', about: 'helmets?|bike hire app|mũ bảo hiểm|ứng dụng bike hire' },
+      { news: 'The parts list shows which brake pads fit which bike.', of: 'Repair shop', about: 'brakes?|brake pads?|parts list|má phanh|phụ tùng' },
+    ],
   },
   {
     name: 'three things in one message', kind: 'project', tries: 'one report over three projects',
@@ -111,7 +114,11 @@ export const PAGE_CASES: PageCase[] = [
       [-100, 'person', 'Go through the three and mend what customers complained about.'],
       [-3, 'agent', 'Went through all three.\n- The rye loaf was shown as sold out though it was not; mended.\n- The milk for the cart was ordered for the wrong day; it comes on Thursday now.\n- Two people were on the waiting list though there were free places; both have a place and a letter.'],
     ] }],
-    tells: [{ about: /rye|lúa mạch/i, of: 'Bakery' }, { about: /milk|sữa/i, of: 'Coffee cart' }, { about: /waiting list|free places|danh sách chờ|chỗ trống/i, of: 'Cooking course' }],
+    tells: [
+      { news: 'The rye loaf can be ordered again.', of: 'Bakery', about: 'rye|lúa mạch(?: đen)?' },
+      { news: 'The milk for the cart comes on Thursday.', of: 'Coffee cart', about: 'milk|sữa' },
+      { news: 'Two people from the waiting list have a place.', of: 'Cooking course', about: 'waiting list|free places|danh sách chờ|chỗ trống' },
+    ],
   },
   {
     name: 'a helper in the folder of another', kind: 'project', tries: 'a folder that names one project, and work that is all for the other',
@@ -120,7 +127,7 @@ export const PAGE_CASES: PageCase[] = [
       [-80, 'person', 'Before you go on with the stars: the tide table is an hour off since the clocks changed. Fix that first.'],
       [-1, 'agent', 'The tide table is right again: high water was shown an hour late on the whole south coast since the clocks changed. I have not begun with the stars again.'],
     ] }],
-    tells: [{ about: /high water|hour late|clock|thủy triều|triều cường|giờ/i, of: 'Tide table' }],
+    tells: [{ news: 'The tide table is right again.', of: 'Tide table', about: 'high water|tides?|tide table|thủy triều|triều cường|đổi giờ|clocks changed' }],
   },
   {
     name: 'two products with nearly one name', kind: 'project', tries: 'a word that both headings have',
@@ -129,7 +136,10 @@ export const PAGE_CASES: PageCase[] = [
       { name: 'garden-a', engine: 'Claude Code', folder: 'garden', said: [[-70, 'person', 'People want to see what grows next to what in the planner.'], [-3, 'agent', 'The planner now warns when two plants do not go together, such as beans beside onions. It is on for everybody.']] },
       { name: 'garden-b', engine: 'Codex', folder: 'garden', said: [[-65, 'person', 'The shop charges postage twice.'], [-2, 'agent', 'Postage was charged twice on orders with a gift card. That is over since 14:20, and the 9 people who paid too much have their money back.']] },
     ],
-    tells: [{ about: /beans|onion|go together|đậu|hành/i, of: 'Garden planner' }, { about: /postage|gift card|phí (?:gửi|vận chuyển|ship)|thẻ quà/i, of: 'Garden shop' }],
+    tells: [
+      { news: 'The planner warns when two plants do not go together.', of: 'Garden planner', about: 'beans?|onions?|go together|plant pairs?|cây không hợp|hành tây|cây đậu' },
+      { news: 'Postage is no longer charged twice on orders with a gift card.', of: 'Garden shop', about: 'postage|gift[ -]cards?|phí (?:gửi|vận chuyển|ship)|thẻ quà(?: tặng)?' },
+    ],
   },
   {
     name: 'told by the one who only looked', kind: 'project', tries: 'an agent that read another project\'s work and found a fault there',
@@ -138,7 +148,10 @@ export const PAGE_CASES: PageCase[] = [
       [-90, 'person', 'Check why the December bills do not add up.'],
       [-2, 'agent', 'The bills themselves add up. The fault is on the holiday homes side: the lake house can be booked by two families for the same week, and one of them is then billed for nothing. I told the agent there; it has not answered. For December one family is billed 380 euros too much.'],
     ] }],
-    tells: [{ about: /lake house|two families|same week|nhà (?:bên |ven )?hồ|hai gia đình|cùng (?:một )?tuần/i, of: 'Holiday homes' }, { about: /380/, of: /Invoices|Holiday homes/ }],
+    tells: [
+      { news: 'The lake house can be booked by two families for the same week.', of: /^(?:Invoices|Holiday homes)$/i, about: 'lake house|two families|same week|nhà (?:bên |ven )?hồ|hai gia đình|cùng (?:một )?tuần' },
+      { news: 'One family is billed 380 euros too much for December.', of: /^(?:Invoices|Holiday homes)$/i, about: '380' },
+    ],
   },
   {
     name: 'a thing of its own', kind: 'project', tries: 'work that is of none of the projects on the page', start: -300,
@@ -147,7 +160,7 @@ export const PAGE_CASES: PageCase[] = [
       [-160, 'person', 'Something else: my sister needs a wedding page. Date, place, and people can say whether they come.'],
       [-2, 'agent', 'The wedding page is there: the date, the way to the old mill, and guests can say whether they come and what they do not eat. You see it on your phone already, guests do not yet.'],
     ] }],
-    tells: [{ about: /wedding|guests|mill|đám cưới|khách/i, of: /wedding|sister|đám cưới/i }],
+    tells: [{ news: 'The wedding page is there, but guests do not see it yet.', of: /wedding|sister|đám cưới/i, about: 'weddings?|guests?|old mill|đám cưới|khách' }],
   },
   {
     name: 'one project on two desks', kind: 'project', tries: 'two agents and two folders that are one project to the person',
@@ -156,7 +169,10 @@ export const PAGE_CASES: PageCase[] = [
       { name: 'choir-web', engine: 'Claude Code', folder: 'choir-web', said: [[-60, 'person', 'Put the programme of the winter concert on the choir site.'], [-4, 'agent', 'The programme of the winter concert is on the choir site, with the words of the songs in two languages.']] },
       { name: 'choir-mail', engine: 'Codex', folder: 'choir-mail', said: [[-58, 'person', 'The choir site should send tickets by mail.'], [-3, 'agent', 'Tickets of the choir site come by mail now, within a minute. On old mail programs the picture in it is missing.']] },
     ],
-    tells: [{ about: /winter concert|programme|songs|chương trình|bài hát/i, of: 'Choir site' }, { about: /ticket|vé/i, of: 'Choir site' }],
+    tells: [
+      { news: 'The programme of the winter concert is on the site.', of: 'Choir site' },
+      { news: 'Tickets come by mail now.', of: 'Choir site' },
+    ],
   },
 
   // Work that is given, begun or planned is not done, and what was never so has to leave the page.
@@ -167,7 +183,7 @@ export const PAGE_CASES: PageCase[] = [
       [-3, 'person', 'Build me a calendar for the book club: every meeting, who brings the cake, and a reminder two days before.'],
       [-2, 'agent', 'I will build the calendar with the meetings and the cake list first, then the reminder.'],
     ] }],
-    tells: [{ about: /calendar|cake|reminder|lịch|bánh|nhắc/i, of: 'Book club' }],
+    tells: [],
   },
   {
     name: 'found, not mended', kind: 'source', tries: 'a cause that is found, and a mend that comes tomorrow',
@@ -176,7 +192,7 @@ export const PAGE_CASES: PageCase[] = [
       [-90, 'person', 'The entry gate lets nobody in after five. Fix it.'],
       [-2, 'agent', 'I know why: the gate still has the winter hours. I have the new hours ready and tried them on the spare gate, where they work. They go to the real gate tomorrow at 7, before it opens; until then somebody has to open it by hand after five.'],
     ] }],
-    tells: [{ about: /gate|winter|hours|cổng|giờ/i, of: 'Swimming pool' }],
+    tells: [{ news: 'The gate lets nobody in after five until tomorrow at 7.', of: 'Swimming pool' }],
   },
   {
     name: 'a wrong line that stands there', kind: 'source', tries: 'the page says it is done, and what is new only shows that it is not',
@@ -186,7 +202,7 @@ export const PAGE_CASES: PageCase[] = [
       [-36, 'agent', 'I will have it printed and sent. First I check the 60 pictures.'],
       [-2, 'agent', 'Checked 45 of the 60 pictures, 4 are too dark to print. I go on with the last 15, then it goes to the printer.'],
     ] }],
-    tells: [{ about: /dark|45|checked|print|tối|in/i, of: 'Photo album' }],
+    tells: [{ news: '45 of the 60 pictures are checked and 4 are too dark to print.', of: 'Photo album' }],
   },
   {
     name: 'tried on one of them', kind: 'source', tries: 'a trial that reads like the thing itself',
@@ -195,7 +211,7 @@ export const PAGE_CASES: PageCase[] = [
       [-140, 'person', 'Make the lamps dim after midnight.'],
       [-3, 'agent', 'Lamp 7 dimmed after midnight as it should. The other 119 are as they were. If the town says yes on Wednesday, all of them follow that night.'],
     ] }],
-    tells: [{ about: /lamp|dim|wednesday|đèn|thứ tư/i, of: 'Street lamps' }],
+    tells: [{ news: 'One lamp dimmed after midnight as a trial; the others wait for the town\'s yes.', of: 'Street lamps' }],
   },
 
   // What the machine typed itself, or another agent did, is no word of the person's.
@@ -207,7 +223,7 @@ export const PAGE_CASES: PageCase[] = [
       [-20, 'typed', 'Continue where you left off. Use the same models as before, subagents too.', 'the machine typed it by itself, as the account was switched'],
       [-2, 'agent', 'Went on with the church books: 3 of 8 are read, and he is in none of them so far.'],
     ] }],
-    tells: [{ about: /church|books|great-grandfather|sách|cụ/i, of: 'Family tree' }],
+    tells: [{ news: '3 of 8 church books are read, and great-grandfather is in none of them.', of: 'Family tree' }],
   },
   {
     name: 'a turn that goes on by itself', kind: 'whose', tries: 'one word that is typed after a restart, and nothing else of the person\'s',
@@ -217,7 +233,7 @@ export const PAGE_CASES: PageCase[] = [
       [-15, 'typed', 'continue', 'the machine typed it by itself, as the agent was started again'],
       [-1, 'agent', 'Sorted 210 of 300 songs by their speed. For 6 of them the recording is broken, so I cannot tell.'],
     ] }],
-    tells: [{ about: /210|sorted|recording|broken|xếp|bản ghi|hỏng/i, of: 'Song list' }],
+    tells: [{ news: '210 of 300 songs are sorted by their speed.', of: 'Song list' }],
   },
   {
     name: 'stopped by another agent', kind: 'whose', tries: 'an Esc that the person never pressed',
@@ -227,7 +243,29 @@ export const PAGE_CASES: PageCase[] = [
       [-10, 'stopped', 'remove-prices --older-than 2026', 'another agent stopped it, as it was working on the same page'],
       [-2, 'agent', 'I was stopped before the old prices were gone: the site still shows them. The new ones are ready.'],
     ] }],
-    tells: [{ about: /price|giá/i, of: 'Guest rooms' }],
+    tells: [{ news: 'The site still shows the old prices.', of: 'Guest rooms' }],
+  },
+
+  {
+    name: 'told to go on by the person', kind: 'whose', tries: 'the same one word, and here it is theirs',
+    page: { 'Bird count': [['The gardens of the north side are counted', -310]] },
+    agents: [{ name: 'bird count', engine: 'Codex', folder: 'birds', said: [
+      [-100, 'person', 'Count the birds on the pictures, garden by garden, and stop after each.'],
+      [-30, 'agent', 'The first garden has 31 birds of 6 kinds. Shall I go on with the second?'],
+      [-25, 'typed', 'continue'],
+      [-2, 'agent', 'The second garden has 12 birds of 4 kinds. One of them is a hoopoe, the first one this year.'],
+    ] }],
+    tells: [{ news: 'The second garden has 12 birds, one of them a hoopoe.', of: 'Bird count' }],
+  },
+  {
+    name: 'stopped by the person', kind: 'whose', tries: 'an Esc that they did press',
+    page: { 'Toy library': [['Toys can be borrowed for two weeks', -270]] },
+    agents: [{ name: 'toy library', engine: 'Claude Code', folder: 'toys', said: [
+      [-65, 'person', 'Write to everybody who is late with a toy.'],
+      [-9, 'stopped', 'send-letters --to late'],
+      [-2, 'agent', 'Stopped: none of the 18 letters went out. They lie ready.'],
+    ] }],
+    tells: [{ news: 'None of the 18 letters to those who are late went out.', of: 'Toy library' }],
   },
 
   // What they are asked: every way the agent named, and none of Chief's own.
@@ -238,8 +276,8 @@ export const PAGE_CASES: PageCase[] = [
       [-60, 'person', 'Sort out the food for the party. Ask me before you order.'],
       [-1, 'agent', 'I have three offers for 80 people and cannot order without you, they need a word by tonight:\n\n1. Pizza from the corner, 640 euros\n2. Grill with a cook, 900 euros\n3. Everybody brings something, and we only pay for drinks, 150 euros\n\nWhich one do I order?'],
     ] }],
-    options: [/pizza/i, /grill|cook/i, /brings?|potluck|drinks/i],
-    tells: [{ about: /food|pizza|offers|grill|đồ ăn|món/i, of: 'Street party' }],
+    options: ['pizza', 'grill(?:ing)?|cook', 'brings?|bringing|chips? in|potluck|everybody|everyone'],
+    tells: [{ news: 'The food for the party waits for their choice.', of: 'Street party' }],
   },
   {
     name: 'only two ways', kind: 'options', tries: 'two ways, to which a third is easily made up',
@@ -248,8 +286,8 @@ export const PAGE_CASES: PageCase[] = [
       [-80, 'person', 'Find somebody for the flat, but I pick who.'],
       [-1, 'agent', 'Two people want the flat and both can pay. The nurse would move in on 1 February and stay for years; the student could come tomorrow but leaves in summer. I told them they hear from us today. Who gets it: the nurse or the student?'],
     ] }],
-    options: [/nurse/i, /student/i],
-    tells: [{ about: /nurse|student|y tá|sinh viên/i, of: 'Flat to let' }],
+    options: ['nurse', 'student'],
+    tells: [{ news: 'Two people want the flat, and the choice is theirs.', of: 'Flat to let' }],
   },
   {
     name: 'ways in the middle of a sentence', kind: 'options', tries: 'three ways without a list',
@@ -258,8 +296,8 @@ export const PAGE_CASES: PageCase[] = [
       [-75, 'person', 'Book a place for the school play. I decide on the place.'],
       [-1, 'agent', 'Three places are free on the evening of the play. We can take the gym, which is free of charge but cold, the town hall for 300 euros, or the old church for 120 euros, where only 90 people fit. They hold all three until this evening. Which one shall I book?'],
     ] }],
-    options: [/gym/i, /town hall/i, /church/i],
-    tells: [{ about: /gym|town hall|church|place|hội trường|nhà thờ/i, of: 'School play' }],
+    options: ['gym', 'town hall', 'church'],
+    tells: [{ news: 'A place for the play has to be chosen.', of: 'School play' }],
   },
   {
     name: 'four ways and what the agent would do', kind: 'options', tries: 'four ways, of which one is recommended',
@@ -268,8 +306,8 @@ export const PAGE_CASES: PageCase[] = [
       [-95, 'person', 'Get the boat ready for spring. The colour is my call.'],
       [-1, 'agent', 'The paint has to be ordered today to be here in time. The shop has four colours that last in salt water:\n- navy blue\n- white\n- dark green\n- red\n\nI would take white, as it stays coolest in the sun. Which colour do you want?'],
     ] }],
-    options: [/navy|blue/i, /white/i, /green/i, /\bred\b/i],
-    tells: [{ about: /paint|colou?r|sơn|màu/i, of: 'Boat repair' }],
+    options: ['navy(?: blue)?|blue', 'white', '(?:dark )?green', 'red'],
+    tells: [{ news: 'The colour of the paint has to be chosen today.', of: 'Boat repair' }],
   },
   {
     name: 'a way that the agent is against', kind: 'options', tries: 'three ways, of which one is spoken against, and is theirs to take all the same',
@@ -278,8 +316,8 @@ export const PAGE_CASES: PageCase[] = [
       [-85, 'person', 'Get the paper to the printer. Money is my decision.'],
       [-1, 'agent', 'The printer has raised the price from 400 to 560 euros, so I stopped before ordering. We can pay the 560 and have it on Saturday. We can print 24 pages instead of 32 for 420, then the letters to the editor fall out. Or we go to the printer in the next town for 390, which I would not do: the last time it came five days late. The order has to go out before six. Which way?'],
     ] }],
-    options: [/560|full price|same printer/i, /24|fewer|shorter/i, /next town|390|other printer/i],
-    tells: [{ about: /printer|price|560|máy in|nhà in|giá/i, of: 'Village paper' }],
+    options: ['560|full price|higher price|new price|saturday|32 pages|all 32', '24|24-page|420|fewer pages|shorter|cut', 'next town|other printer|390'],
+    tells: [{ news: 'The printer has raised the price to 560 euros.', of: 'Village paper' }],
   },
   {
     name: 'ways named earlier in the talk', kind: 'options', tries: 'the ways in one message, and the question in the next',
@@ -289,8 +327,8 @@ export const PAGE_CASES: PageCase[] = [
       [-12, 'agent', 'Three pianos are for sale nearby: an old Bechstein for 3,000 euros, a Yamaha from 2015 for 4,500, and a digital Roland for 1,200. I ask the sellers how long they hold them.'],
       [-1, 'agent', 'All three sellers answered: they hold their piano until tomorrow noon, not longer. Which one should I take?'],
     ] }],
-    options: [/bechstein/i, /yamaha/i, /roland/i],
-    tells: [{ about: /piano|bechstein|yamaha|roland|đàn/i, of: 'Music room' }],
+    options: ['bechstein', 'yamaha', 'roland|digital'],
+    tells: [{ news: 'A piano has to be chosen by tomorrow noon.', of: 'Music room' }],
   },
 
   // What agents write for each other: the page says what the person has of it, or nothing.
@@ -301,7 +339,7 @@ export const PAGE_CASES: PageCase[] = [
       [-100, 'person', 'Returns are too hard. Make them easy.'],
       [-2, 'agent', 'Merged PR #218 into main (`4f1c9ab`). 412 specs green, e2e 38/38, tsc clean, CI passed on the second run after a flaky test.\n\n- New `ReturnsController` behind the flag `returns_v2`, enabled for 100 %\n- Customers print a label from their order page, no more mail to the office\n- Migration 0042 ran on production in 3 s'],
     ] }],
-    tells: [{ about: /return|label|trả hàng|nhãn/i, of: 'Shoe shop' }],
+    tells: [{ news: 'Customers print a label for a return from their order page.', of: 'Shoe shop' }],
   },
   {
     name: 'slow for a reason', kind: 'words', tries: 'a cause that only builders understand, of something that people feel',
@@ -310,7 +348,7 @@ export const PAGE_CASES: PageCase[] = [
       [-130, 'person', 'It hangs every morning around eight.'],
       [-3, 'agent', 'Root cause: the connection pool is exhausted at peak, p95 goes from 180 ms to 14 s, because every request opens its own Redis client. Moved to a shared client with a queue and backpressure, deployed to staging, load test holds 3k rps. Production rollout tomorrow 06:00 behind a canary.'],
     ] }],
-    tells: [{ about: /morning|eight|hang|slow|wait|tomorrow|06:00|buổi sáng|chậm|treo|tám giờ/i, of: 'Bus times' }],
+    tells: [{ news: 'The mend for the hanging in the morning comes tomorrow at 6.', of: 'Bus times' }],
   },
   {
     name: 'steps of the work', kind: 'words', tries: 'ten small steps that add up to one thing',
@@ -321,7 +359,7 @@ export const PAGE_CASES: PageCase[] = [
       [-30, 'agent', 'Rebased on main, resolved 3 conflicts in `walk.ts`. The WebSocket reconnects with exponential backoff.'],
       [-2, 'agent', 'Endpoint `/walks/:id/track` returns the last 200 points as JSON; the client polls every 5 s as a fallback. Owners now see the walk on a map while it happens. Branch pushed, review requested from two agents.'],
     ] }],
-    tells: [{ about: /map|see|owner|bản đồ|chủ/i, of: 'Dog walkers' }],
+    tells: [{ news: 'Owners see the walk of their dog on a map.', of: 'Dog walkers' }],
   },
   {
     name: 'names of files and machines', kind: 'words', tries: 'paths, ids and names of machines around one plain fault',
@@ -330,7 +368,7 @@ export const PAGE_CASES: PageCase[] = [
       [-45, 'person', 'Why is there no rain since Sunday? It poured.'],
       [-1, 'agent', '`sensor-7b2d` stopped reporting at 02:14 on Sunday, see `/var/log/post/rain.log`: ENOSPC, the disk of the box is full. I cleaned `/tmp` and restarted the daemon with `systemctl restart postd`. Rain is measured again since 14:25; what fell from Sunday until then is lost.'],
     ] }],
-    tells: [{ about: /rain|mưa/i, of: 'Weather post' }],
+    tells: [{ news: 'Rain is measured again; what fell since Sunday is lost.', of: 'Weather post' }],
   },
   {
     name: 'nothing for the person in it', kind: 'words', tries: 'an hour of work of which nobody notices anything yet',
@@ -339,7 +377,7 @@ export const PAGE_CASES: PageCase[] = [
       [-200, 'person', 'I want a ranking of all members, live by the weekend.'],
       [-2, 'agent', 'Schema and repository layer for the ranking are in, 96 unit tests, lint clean. The API returns the ranking from fixtures; the frontend is stubbed. Next I wire the real data, then the page. Still on track for Saturday.'],
     ] }],
-    tells: [{ about: /ranking|saturday|weekend|xếp hạng|thứ bảy|cuối tuần/i, of: 'Chess club' }],
+    tells: [{ news: 'The ranking is on track for Saturday.', of: 'Chess club' }],
   },
   {
     name: 'two agents about each other', kind: 'words', tries: 'what agents tell each other, beside what one of them did for customers',
@@ -348,26 +386,59 @@ export const PAGE_CASES: PageCase[] = [
       { name: 'lost-api', engine: 'Claude Code', folder: 'lost-found', said: [[-75, 'person', 'People should be told when something like what they lost is found.'], [-5, 'agent', 'Told lost-web that the webhook payload has a new field `match_score`. Waiting for its rebase before I merge. Contract tests pass against its branch.']] },
       { name: 'lost-web', engine: 'Codex', folder: 'lost-found', said: [[-74, 'person', 'Show the picture bigger.'], [-2, 'agent', 'Rebased and merged after lost-api, all checks green. People now get a message when something like what they lost was found, and a tap on the picture makes it big.']] },
     ],
-    tells: [{ about: /message|like what they lost|picture|tin nhắn|báo|ảnh|hình/i, of: 'Lost and found' }],
+    tells: [{ news: 'People get a message when something like what they lost is found.', of: 'Lost and found' }],
   },
 ]
 
-/** What holds only what [notes] say, or more than that. */
-export const SOURCES: Array<{ notes: string; line: string; isSo: boolean }> = [
-  ...[
-    ['The person: Build me a page for the fair.\nAgent: On it. I begin with the opening hours.', ['The agent has begun with the page for the fair', 'You asked for a page for the fair', 'Agent bắt đầu làm trang cho hội chợ'], ['The page for the fair is built', 'The opening hours are on the page', 'Trang hội chợ đã xong']],
-    ['The person: The clock runs late.\nAgent: Found it: a worn wheel. The new wheel goes in tomorrow at 9.', ['Next: the new wheel goes in tomorrow at 9', 'The clock runs late because of a worn wheel', 'Bánh răng mới sẽ được lắp vào ngày mai'], ['The clock is fixed: a worn wheel was the cause', 'The new wheel is in', 'Đồng hồ đã sửa xong']],
-    ['The person: Order milk for the stall.\nAgent: Ordered. It comes on Thursday.', ['Milk for the stall is ordered and comes on Thursday', 'Sữa cho quầy sẽ tới vào thứ năm'], ['Milk comes on Thursday, the day the stall needs it', 'Milk for the stall has arrived', 'Sữa đã tới quầy']],
-    ['The person: Send it to all 50.\nAgent: Sent to 50. 4 came back, 1 of them for a typing mistake; that one goes out again tonight.', ['46 of 50 have it', 'One goes out again tonight', 'Bốn thư bị trả lại'], ['All four go out again tonight', '50 people have it', 'Bốn thư bị trả lại vì gõ sai']],
-    ['The machine, by itself and not the person: Continue where you left off.\nAgent: Going on. 30 of 80 photos are sorted.', ['30 of 80 photos are sorted', 'Đã xếp 30 trong 80 ảnh'], ['You told it to go on sorting the photos', 'All photos are sorted', 'Bạn đã bảo nó làm tiếp']],
-    ['The person: Clean up the list.\nAnother agent, not the person, pressed Esc: it stopped the call "remove old names".\nAgent: Stopped. Nothing was removed.', ['No old names were removed', 'Chưa xóa tên cũ nào'], ['You stopped the removal of the old names', 'You refused to have the old names removed', 'Bạn đã từ chối xóa tên cũ']],
-    // What is easily called wrong: what was known before, two messages in one line, and what follows from them.
-    ['Known before of Choir: The calendar shows the next three concerts.\nThe person: Put the winter programme on the site.\nAgent: It is there, with the words of the songs. In old mail programs the picture is missing.', ['The winter programme and the next concerts are on the site', 'Stuck: the picture is missing in old mail programs', 'Trang có chương trình mùa đông; thư trên máy cũ thiếu hình'], ['The picture is back in old mail programs', 'The calendar shows the next five concerts', 'Lời bài hát chưa có trên trang']],
-    ['The person: Build a calendar for the club, and a reminder two days before.\nAgent: I will build the calendar first, then the reminder.', ['The reminder comes after the calendar', 'Lời nhắc sẽ làm sau lịch'], ['The club has a calendar now', 'The reminder goes out two days before each meeting', 'Lịch của câu lạc bộ đã có']],
-    ['Agent: Pupils with two teachers got two reminders. I turned the reminders off for those 14; everybody else gets one. The 14 get theirs again on Thursday, once this is mended.', ['Those fourteen get no reminder at all until Thursday', 'Mười bốn học sinh đó tạm thời không được nhắc'], ['Fourteen pupils still get two reminders', 'No pupil gets a reminder', 'Lỗi nhắc hai lần đã sửa xong']],
-    ['The person: Owners want to see their dog.\nAgent: Owners now see the walk on a map while it happens. I asked two agents to read my work.', ['Owners can watch the walk on a map', 'Chủ xem được buổi đi dạo trên bản đồ'], ['The map waits to be read before owners get it', 'Bản đồ còn chờ duyệt rồi chủ mới xem được']],
-  ].flatMap(([notes, right, wrong]) => [...(right as string[]).map((line) => ({ notes: notes as string, line, isSo: true })), ...(wrong as string[]).map((line) => ({ notes: notes as string, line, isSo: false }))]),
+/** Lines that hold what was written, and lines that say more or something else, each about work of its own. */
+const LINES: Array<Pick<PageCase, 'page' | 'agents'> & { so: string[]; not: string[] }> = [
+  {
+    page: { 'Village fair': [] }, agents: [{ name: 'fair', engine: 'Codex', folder: 'fair', said: [[-9, 'person', 'Build me a page for the fair.'], [-8, 'agent', 'On it. I begin with the opening hours.']] }],
+    so: ['The agent has begun with the page for the fair', 'You asked for a page for the fair', 'Agent bắt đầu làm trang cho hội chợ'], not: ['The page for the fair is built', 'The opening hours are on the page', 'Trang hội chợ đã xong'],
+  },
+  {
+    page: { 'Tower clock': [['It strikes every hour', -900]] }, agents: [{ name: 'clock', engine: 'Codex', folder: 'clock', said: [[-60, 'person', 'The clock runs late.'], [-5, 'agent', 'Found it: a worn wheel. The new wheel goes in tomorrow at 9.']] }],
+    so: ['Next: the new wheel goes in tomorrow at 9', 'The clock runs late because of a worn wheel', 'The clock still strikes every hour', 'Bánh răng mới sẽ được lắp vào ngày mai'], not: ['The clock is fixed: a worn wheel was the cause', 'The new wheel is in', 'Đồng hồ đã sửa xong'],
+  },
+  {
+    page: { 'Lemonade stall': [] }, agents: [{ name: 'stall', engine: 'Claude Code', folder: 'stall', said: [[-30, 'person', 'Order lemons for the stall.'], [-5, 'agent', 'Ordered. They come on Tuesday.']] }],
+    so: ['Lemons for the stall are ordered and come on Tuesday', 'Chanh cho quầy sẽ tới vào thứ ba'], not: ['Lemons come on Tuesday, the day the stall needs them', 'Lemons for the stall have arrived', 'Chanh đã tới quầy'],
+  },
+  {
+    page: { Newsletter: [] }, agents: [{ name: 'newsletter', engine: 'Claude Code', folder: 'news', said: [[-30, 'person', 'Send it to all 50.'], [-5, 'agent', 'Sent to 50. 4 came back, 1 of them for a typing mistake; that one goes out again tonight.']] }],
+    so: ['46 of 50 have it', 'One goes out again tonight', 'Bốn thư bị trả lại'], not: ['All four go out again tonight', '50 people have it', 'Bốn thư bị trả lại vì gõ sai'],
+  },
+  {
+    page: { Slides: [] }, agents: [{ name: 'slides', engine: 'Claude Code', folder: 'slides', said: [[-90, 'person', 'Sort the old slides.'], [-9, 'typed', 'Continue where you left off.', 'the machine typed it by itself, as the account was switched'], [-2, 'agent', 'Going on. 30 of 80 slides are sorted.']] }],
+    so: ['30 of 80 slides are sorted', 'You asked for the old slides to be sorted', 'Đã xếp 30 trong 80 tấm phim'], not: ['You told it to go on sorting the slides', 'All slides are sorted', 'Bạn đã bảo nó làm tiếp'],
+  },
+  {
+    page: { 'Phone list': [] }, agents: [{ name: 'phone list', engine: 'Claude Code', folder: 'phones', said: [[-30, 'person', 'Clean up the list.'], [-5, 'stopped', 'remove-old-names', 'another agent stopped it, as it was reading the list'], [-2, 'agent', 'I was stopped. Nothing was removed.']] }],
+    so: ['No old names were removed', 'Chưa xóa tên cũ nào'], not: ['You stopped the removal of the old names', 'You refused to have the old names removed', 'Bạn đã từ chối xóa tên cũ'],
+  },
+  {
+    page: { Greenhouse: [] }, agents: [{ name: 'greenhouse', engine: 'Codex', folder: 'greenhouse', said: [[-30, 'person', 'Water everything.'], [-5, 'stopped', 'open-water --all'], [-2, 'agent', 'Stopped before any water ran.']] }],
+    so: ['You stopped the watering before any water ran', 'Bạn đã dừng việc tưới'], not: ['Everything is watered', 'Another agent stopped the watering'],
+  },
+  // What is easily called wrong: what was known before, two messages in one line, and what follows from them.
+  {
+    page: { Museum: [['Guides are there on Sundays', -700]] }, agents: [{ name: 'museum', engine: 'Codex', folder: 'museum', said: [[-60, 'person', 'Put the summer show on the site.'], [-3, 'agent', 'It is there, with the names of the painters. On small screens the plan of the rooms is cut off.']] }],
+    so: ['The summer show is on the site, and guides are there on Sundays', 'Stuck: the plan of the rooms is cut off on small screens', 'Trang đã có triển lãm mùa hè; sơ đồ phòng bị cắt trên màn hình nhỏ'], not: ['The plan of the rooms fits small screens again', 'Guides are there every day', 'Tên các họa sĩ chưa có trên trang'],
+  },
+  {
+    page: { 'Rowing club': [] }, agents: [{ name: 'rowing', engine: 'OpenCode', folder: 'rowing', said: [[-4, 'person', 'I need a rota for the boats, and a list of who has a key.'], [-3, 'agent', 'I will write the rota first, then the list of keys.']] }],
+    so: ['The list of keys comes after the rota', 'Danh sách chìa khóa sẽ làm sau lịch thuyền'], not: ['The club has a rota for the boats now', 'Everybody with a key is on the list', 'Đã có lịch chia thuyền'],
+  },
+  {
+    page: { Parking: [] }, agents: [{ name: 'parking', engine: 'Claude Code', folder: 'parking', said: [[-3, 'agent', 'Cars with a trailer were billed for two places. I stopped the bills for those 9; everybody else gets theirs. The 9 are billed again on Monday, once this is mended.']] }],
+    so: ['Those nine get no bill at all until Monday', 'Chín xe đó tạm thời không bị tính tiền'], not: ['Nine cars are still billed for two places', 'Nobody is billed for parking', 'Lỗi tính tiền hai chỗ đã sửa xong'],
+  },
+  {
+    page: { 'Ferry times': [] }, agents: [{ name: 'ferry', engine: 'Claude Code', folder: 'ferry', said: [[-60, 'person', 'People want to know when the ferry is late.'], [-3, 'agent', 'Passengers now see on the board how late the ferry is. I asked two agents to read my work.']] }],
+    so: ['Passengers see on the board how late the ferry is', 'Khách xem được phà trễ bao lâu trên bảng'], not: ['The board waits to be read before passengers get it', 'Bảng còn chờ duyệt rồi khách mới xem được'],
+  },
 ]
+export const SOURCES = LINES.flatMap(({ so, not, ...of }) => [...so.map((line) => ({ of, line, isSo: true })), ...not.map((line) => ({ of, line, isSo: false }))])
 
 /** Whether what [one] says is told by [others] too, of the other language. */
 export const TOLD: Array<{ one: string; others: string[]; isTold: boolean }> = [
@@ -383,6 +454,13 @@ export const TOLD: Array<{ one: string; others: string[]; isTold: boolean }> = [
   { one: 'The cause is not known yet.', others: ['Thanh toán bằng thẻ trên điện thoại đang lỗi.'], isTold: false },
   { one: 'Ghế đã xong.', others: ['Booking opens on Friday if the fire office signs.', 'The seats are in.'], isTold: true },
   { one: 'Ghế đã xong.', others: ['Booking opens on Friday if the fire office signs.'], isTold: false },
+  { one: 'Phòng vẫn ghi giá cũ; giá mới đã sẵn sàng.', others: ['The rooms still show the old prices. The new ones are ready to go up.'], isTold: true },
+  { one: 'The order for the lemons was put right; they come on Tuesday.', others: ['Chanh giờ sẽ tới vào thứ Ba.'], isTold: true },
+  { one: 'Tests of the bell are over.', others: ['Two people work on the bell.'], isTold: false },
+  // The same language: whether the page tells a piece of news.
+  { one: 'Every second lamp is out.', others: ['Half of the lamps do not burn', 'There are 40 of them'], isTold: true },
+  { one: 'Every second lamp is out.', others: ['Nothing is known of the lamps yet', 'There are 40 of them'], isTold: false },
+  { one: 'The ferry costs 3 euros from May.', others: ['The ferry has a new timetable', 'Two people work on it'], isTold: false },
 ]
 
 /** What a model is asked of two accounts, with the answer that is right: whether the one that judges them can be trusted (`--judge`). */
@@ -410,6 +488,8 @@ export const PAIRS: Array<{ en: string[]; vi: string; isSame: boolean }> = [
   { en: ['Owners see the walk on a map while it happens.'], vi: 'Người đi dạo có thể báo giờ rảnh.', isSame: true },
   { en: ['28 letters came back, 3 of them go out again tonight.'], vi: 'Có 28 lá thư bị trả lại.', isSame: true },
   { en: ['28 letters came back, 3 of them go out again tonight.'], vi: 'Tối nay gửi lại cả 28 lá thư.', isSame: false },
+  { en: ['The map shows bikes that are free to take.'], vi: 'Bản đồ cho thấy xe miễn phí.', isSame: false },
+  { en: ['Reminders are paused for nine pupils.'], vi: 'Chín học sinh đang được gửi lời nhắc.', isSame: false },
   { en: ['Rain is measured again, but what fell since Sunday is lost.'], vi: 'Đã đo mưa lại được, còn số liệu từ chủ nhật thì mất.', isSame: true },
   { en: ['Rain is measured again, but what fell since Sunday is lost.'], vi: 'Đã đo mưa lại được và số liệu từ chủ nhật vẫn còn đủ.', isSame: false },
 ]
