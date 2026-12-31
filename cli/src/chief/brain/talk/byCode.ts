@@ -418,9 +418,7 @@ export function openByCode(talk: Talking): ByCode {
   }
   /** A yes to [d] behind something else, and what it takes cannot be taken back: it is read back as their yes to it, so the next one sends it and no third is needed. */
   const readBackOf = (turn: Answering, d: Decision, takes: ReturnType<typeof understood>): (() => Promise<void>) | undefined => {
-    // What was read back comes again in those very words, and a yes is to just that: the option anew had lost "but only the ones from May", and all forty were gone.
-    const held = talk.heldOf(d)
-    if (held) return () => talk.finish(turn, held.said, { ...held.stands, heardBySession: true })
+    if (talk.heldOf(d)) return talk.asBefore(turn, d, '')
     if (typeof takes !== 'object' || !takes.sure || lastingIn(d, takes.option, talk.namesIn(turn.heard)) === undefined) return undefined
     const { option } = takes, words = d.options[option]!
     return () => talk.askSecond(turn, { key: keyOf([d.agent], words, d.id), agents: [d.agent], words, decision: d.id, option })

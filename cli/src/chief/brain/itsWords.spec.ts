@@ -611,6 +611,20 @@ describe('a yes or a no alone behind something small they had asked is never met
       await then(two)
       expect(wentNow()).toEqual([expect.stringMatching(limit)])
     })
+    it.each([
+      ['Yes, but only the ones from May.', 'No, June.'], ['Yes, but only the ones from May.', 'No, only the ones from June.'], ['Yes, but only the ones from May.', "And not Dana's."],
+      ['Yes.', 'Only the ones from May.'], ['Only the ones from May.'], ['Can we only take the ones from May?'], ['I only want the ones from May gone.'], ['Tomorrow morning.'],
+    ].map((said) => [said.join(' / '), said] as const))('"%s", something small, and yes on yes: nothing goes without the last of it', async (_, said) => {
+      await asked(DRAFTS)
+      for (const words of said) { says = ['All right.']; await then(words) }
+      says = ['Lamp is working on the guide.']
+      await say('What is Lamp doing?')
+      reading = reads
+      const heard: string[] = []
+      for (const words of ['Yes.', 'Yes.', 'Yes.']) heard.push(await then(words))
+      const last = /June|Dana|May|Tomorrow/i.exec(said.at(-1)!)![0]
+      expect([heard, wentNow().filter((one) => !new RegExp(last, 'i').test(one.split('That is my answer')[0]!))]).toEqual([expect.anything(), []])
+    })
     it('their no to it closes nothing, and has nothing sent', async () => {
       await asked(DRAFTS)
       await then('Yes, but only the ones from May.')
