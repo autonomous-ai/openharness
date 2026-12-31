@@ -128,6 +128,8 @@ function apart(agents: ChiefAgent[], name: string): Map<string, string> {
   }))
 }
 
+/** Those of [agents] that run and have the very name of [agent], itself left out. */
+export const twinsOf = (agent: ChiefAgent, agents: ChiefAgent[]): ChiefAgent[] => { const its = letters(shorten(full(agent))); return agents.filter((one) => one.id !== agent.id && runs(one) && letters(shorten(full(one))) === its) }
 /** Each agent's name, by id. The ones that run have the plain names; one that is closed is "the old" one of them. */
 export function namesOf(agents: ChiefAgent[]): Map<string, Name> {
   const names = new Map<string, Name>()

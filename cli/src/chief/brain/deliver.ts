@@ -29,6 +29,7 @@ import { findAgent, handles, mentioned, NAMED } from './names.js'
 import { byEar } from './nearName.js'
 import { holdsBoth } from './withChange.js'
 import { waitsInApp } from '../blocked.js'
+import { otherMeant } from './behindIt.js'
 import { isToAll, justOf, leftOut, whomTheyMean, type Missed, missedIn, namesIn, pickedIn, saysAllDo, themIn, withoutAll, withoutWhom, partFor, asksOnlyWhom, talkOfWhom, saysMany } from './saidWhom.js'
 import { isGiven, isSame, mostly, readingSaid, type Reading, type Way } from './reads.js'
 import { agrees_, leaving, letsGo, saysDone, saysDoneBySelf } from './letgo.js'
@@ -587,6 +588,8 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       const its = withoutWhom(turn.last!), own = (words: string): string => plain(words).replace(/(?:^| )(?:their|they|them|its|it|your|you)(?= |$)/gu, ' ').trim()
       if (stands(own(goes.words), own(its), ours()) && !leavesOut(its, goes.words, ours())) return true
     }
+    // "No, the other one.": whom it is for, and that stands in it by its name.
+    if (!d && turn.last !== undefined && goes.agents.length === 1 && reader.agents().some(({ id }) => otherMeant(turn.last!, id, reader.agents()) === goes.agents[0])) return true
     // "Oh no, sorry." says nothing that would have to stand in it.
     if (turn.last !== undefined && !startles(turn.last) && leavesOut(turn.last, question, [...ours(), ...handles(reader.agents()).values()])) { turn.onAsked?.(undefined, d); return false }
     if (forgetsLimit(turn, d && option !== undefined && !isIdea(d) ? option : d ? `${goes.words} ${turn.earlier ?? ''}` : goes.words, d, goes.agents)) return false
