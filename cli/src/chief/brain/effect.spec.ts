@@ -92,7 +92,7 @@ describe('what may protect less', () => {
   })
   it('it goes at once where nothing does', async () => {
     await ask('Two pictures are missing. Skip them?', { options: ['Skip them', 'Wait for them'], yes: undefined, no: undefined })
-    expect(await say('Skip them.')).toMatch(/^Sent/)
+    expect(await say('Skip them.')).toMatch(/^Skip them, sent to /)
   })
   it.each([
     ['Press yes?', ['Yes', 'No'], "Docs can't see what it is saying yes to. Say yes anyway?", 'Yes', 'Yes.'],

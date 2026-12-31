@@ -6,7 +6,7 @@ import type { ChiefState, Decision, Over, Reader } from '../types.js'
 import { FEELINGS } from './feeling.js'
 import { blockedSaid } from '../blocked.js'
 import { AWAY, SHORT } from '../standby.js'
-import { afterYes, buildersWords, content, isYesOrNo, plain, tongueOf, WITH_LIMIT, wrongTongue, type Tongue } from './heard.js'
+import { afterYes, buildersWords, content, isYesOrNo, plain, tongueOf, WITH_LIMIT, onlyWhen, wrongTongue, type Tongue } from './heard.js'
 import { MASK, redact } from '../listen/redact.js'
 import { DOES_VI } from './words.js'
 import { withoutOffers } from './offerMark.js'
@@ -187,7 +187,7 @@ export function answerSaid(went: string, to: string[], tongue: Tongue): string |
   const isVi = tongue === 'vi', who = some([...new Set(to)], isVi ? 'và' : 'and', (n) => `${n} ${isVi ? 'agent khác' : 'others'}`)
   const all = bareOption(sayable(went, 1_000)), first = all.split(/[,;:.!?…] | [–—-] | \(| (?:and|then|và|rồi) /u)[0]!.split(' ')
   const said = all.split(' ').length <= ANSWER_WORDS ? all : first.slice(0, ANSWER_WORDS).join(' ').replace(first.length > ANSWER_WORDS ? /(?<= .*) (?:of|on|in|at|to|for|with|by|from|của|cho|với|ở|vào)(?: (?!(?:of|on|in|at|to|for|with|by|from|của|cho|với|ở|vào)(?: |$))\S+)*$/u : /$/u, ''), rest = all.slice(said.length)
-  if (!said || /[?"“”‘]/u.test(went) || isYesOrNo(said) || afterYes(said) !== said || OF_THEIRS.test(plain(said)) || tongueOf(said, tongue) !== tongue || WITH_LIMIT.test(plain(rest)) || redact(went) !== went) return undefined
+  if (!said || /[?"“”‘]/u.test(went) || isYesOrNo(said) || onlyWhen(said) || afterYes(said) !== said || OF_THEIRS.test(plain(said)) || tongueOf(said, tongue) !== tongue || WITH_LIMIT.test(plain(rest)) || redact(went) !== went) return undefined
   return isVi ? `${said}, gửi cho ${who} rồi.` : `${said}, sent to ${who}.`
 }
 /** What was asked for in [words] did not go, and nobody knows what else to do with it. It says whose words it means: "That is not sent yet", behind an order
@@ -511,6 +511,12 @@ export const onlyThisSaid = (question: string, tongue: Tongue): string => tongue
 export function partOf(words: string, who: string): string {
   const name = who.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), own = words.trim().replace(new RegExp(`^(?:please )?(?:(?:tell|ask|have|get) ${name}(?: to |: ?)|(?:nhờ |bảo |nhắn |nói (?:với )?)${name}(?:: ?| ))(?=\\S)`, 'iu'), '')
   return own.replace(/[.!…]+,\s+(\p{L})/gu, (_, first: string) => `, ${first.toLowerCase()}`)
+}
+/** "Remember to ask Kite for the bill": what Kite is asked or told, and nothing of the asking, for it is not to ask itself. Undefined: they said it another way. */
+export function remindedOf(words: string, who: string): string | undefined {
+  const name = who.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), one = words.trim().replace(/[.!…]+$/u, '').replace(/\s+(?:nha|nhé|nhe|please)$/iu, '')
+  const [, isAsked, rest] = new RegExp(`^(?:please )?(?:(?:remember|(?:don['’]?t|do not|never) forget) to|nhớ|đừng quên) (?:(ask ${name}(?! to )(?: for| about)?|hỏi ${name})|(?:tell|ask) ${name}(?: to)?|(?:nhờ|bảo|kêu|nhắn|nhắc|nói(?: với)?) ${name})(?::|,)? (\\S.*)$`, 'iu').exec(one) ?? []
+  return rest === undefined ? undefined : `${rest.replace(/^\p{Ll}/u, (first) => first.toUpperCase()).replace(/\?+$/u, '')}${isAsked || rest.endsWith('?') ? '?' : '.'}`
 }
 /** All of [words] stands in what they said themselves ([theirs], a line for each time), piece by piece as they said it. */
 export function saidIt(words: string, theirs: string): boolean {

@@ -97,7 +97,7 @@ describe('in a talk', () => {
   const PRINTS = 'print the new menu tomorrow'
   it('what both read the same goes', async () => {
     reads = async () => reading(0)
-    expect(await say(PRINTS)).toMatch(/Sent|Done|have it/)
+    expect(await say(PRINTS)).toMatch(/[Ss]ent|Done|have it/)
     expect([sends(), readOf]).toEqual([['Yes, print it'], [PRINTS]])
   })
   it('one that is not sure of it is said back first', async () => {
@@ -124,11 +124,11 @@ describe('in a talk', () => {
   })
   it.each(['yes', 'No.', 'Yes, print it', 'wait with it', 'okay'])('a plain answer goes also where the reader gives no word: "%s"', async (words) => {
     reads = async () => undefined
-    expect(await say(words)).toMatch(/Sent|Done|have it/)
+    expect(await say(words)).toMatch(/[Ss]ent|Done|have it/)
     expect(sends()).toHaveLength(1)
   })
   it('and with no word from the second reader it is as before', async () => {
-    expect(await say(PRINTS)).toMatch(/Sent|Done|have it/)
+    expect(await say(PRINTS)).toMatch(/[Ss]ent|Done|have it/)
     expect(sends()).toEqual(['Yes, print it'])
   })
   // The second reader takes each of these for a plain yes (measured with the real model): the how in it reaches the agent all the same.

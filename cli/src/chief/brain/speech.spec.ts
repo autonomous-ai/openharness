@@ -65,7 +65,7 @@ describe('an answer that went is said by its first words', () => {
     ['Yes', undefined], ['No.', undefined], ['Which one is cheaper?', undefined], ['', undefined],
     // Said by Chief these would be of itself, or point at nothing.
     ["I'll add the key tonight", undefined], ['We take the blue one', undefined], ['My own draft', undefined], ["Let's use topics", undefined], ['Here it is', undefined], ['Wait', undefined], ['Hold on', undefined], ['That one', undefined], ['Dùng màu xanh', undefined],
-    ['Open it', 'Open it, sent to Site.'], ['Only for the US', 'Only for the US, sent to Site.'], ['Use my photo', undefined], ['Send it now', undefined], ['Not now', undefined], ['Not blue', 'Not blue, sent to Site.'], ['But not on a Friday', undefined], ['"For the US only?" yes', undefined],
+    ['Open it', 'Open it, sent to Site.'], ['Only for the US', 'Only for the US, sent to Site.'], ['Use my photo', undefined], ['Send it now', undefined], ['Not now', undefined], ['Tomorrow', undefined], ['Tonight', undefined], ['In five minutes', undefined], ['Tối nay', undefined], ['Open it tomorrow', 'Open it tomorrow, sent to Site.'], ['Not blue', 'Not blue, sent to Site.'], ['But not on a Friday', undefined], ['"For the US only?" yes', undefined],
   ])('"%s": %s', (went, said) => { expect(answerSaid(went, ['Site'], 'en')).toBe(said) })
   it('to each of them, in Vietnamese too', () => {
     expect(answerSaid('Navy', ['Site', 'Docs', 'Site'], 'en')).toBe('Navy, sent to Site and Docs.')

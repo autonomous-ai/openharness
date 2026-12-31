@@ -73,7 +73,7 @@ describe('Chief says who it is, once', () => {
     await pass(21_000)
     expect(last()).toBe(`${INTRO} Three things need you.`)
     expect(await say('the first one')).toBe('The phone prices are ready. Take them?')
-    expect(await say('yes')).toMatch(/Sent|is there|have your/)
+    expect(await say('yes')).toMatch(/[Ss]ent|is there|have your/)
   })
   it.each(['clock', 'soon', 'done'] as const)('names a %s warning even when nobody answered the introduction', async (how) => {
     await pass(25_000)
@@ -321,7 +321,7 @@ describe('and at once', () => {
     await pass(3_100)
     expect(texts()).toEqual([HELLO, 'Three things need you.'])
     expect(await say('the first one')).toBe('The phone prices are ready. Take them?')
-    expect(await say('yes')).toMatch(/Sent|Done|They have/)
+    expect(await say('yes')).toMatch(/[Ss]ent|Done|They have/)
   })
   // "I'm still reading.", and none was read for twenty seconds, as the looks give way to a talk that is on.
   it('and it does read them, whatever talk is on meanwhile', async () => {
@@ -591,7 +591,7 @@ describe('and where they come first', () => {
     await pass(100)
     expect(last()).toBe(`${INTRO} Two things need you.`)
     expect(await say('the first one')).toBe('The phone prices are ready. Take them?')
-    expect(await say('yes')).toMatch(/Sent|is there|have your/)
+    expect(await say('yes')).toMatch(/[Ss]ent|is there|have your/)
   })
   it('a tap and no word, with nothing that waits: who it is all the same', async () => {
     talk.line({ touch: 'talk' })

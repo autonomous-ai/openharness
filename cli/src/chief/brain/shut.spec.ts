@@ -76,7 +76,7 @@ it('sends their answer to a question, and the talk goes on', async () => {
   sends('yes, open it')
   await answered(clips)
   expect(devices.sends).toHaveLength(1)
-  expect(last()).toEqual({ text: expect.stringMatching(/^Sent/) })
+  expect(last()).toEqual({ text: 'Open it, sent to Site.' })
 })
 it('takes half a sentence for all they say, and of the next one, that a pause ends, it waits for the rest', async () => {
   sends('tell me about the')

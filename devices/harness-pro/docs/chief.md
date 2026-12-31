@@ -947,7 +947,8 @@ Chief to devices:
 - **Words for somebody in the room are no limit** (`besideYes` in `brain/room.ts`). "Yes, the coffee is in the kitchen.", to an order read back: the
   same question comes once more, without them. Only where the words themselves tell of the room; "Yes, the bus is here." does not.
 - **What goes is what the question said**, to a crowd too, and not what they had said around it. Whom an order is for is said once, though
-  their words say it as well (`partOf` in `brain/speech.ts`). "Đừng kèm" is in "mà không kèm": what they held back is asked for once.
+  their words say it as well (`partOf` in `brain/speech.ts`). One to remember it (`remindedOf`), "Remember to ask
+  Shop for the bill.", asks Shop just that, and never to ask itself. "Đừng kèm" is in "mà không kèm": what they held back is asked for once.
 - **What wants nothing sent is no order that did not go** (`leavesAsIs`). "Nothing. Let's leave it there.", "No thanks. I'll read the draft
   before I decide." get "Noted.", and a question of an agent waits on. So does "No." to Chief's own "Which one did you mean?": code ends it there,
   no model reads it, and nobody is asked to say their "No." again. A no to what was read back hears "Nothing sent.". "Cancel it" in an offer of Chief's own goes at their yes only to the agent
@@ -1066,7 +1067,8 @@ Chief to devices:
   to stop?", or of anything but a stop "Who should I tell?", once, and the order goes to the one they name. It is not asked where they mean all of them, stand on that agent's question, or answer "Which one?".
 - **An offer for one agent, and they say more of them** ("tell both", "kêu tụi nó …"): that is no yes to it but an order of its own (`isForMore` in `brain/saidWhom.ts`), and the offer is off.
 - **An answer that went is said with what and to whom** (`answerSaid`, `brain/speech.ts`), in one breath: "Navy, sent to Shop.", so that a wrong one can be taken back. A long option is said by its first words, and never cut where that would make it another
-  one ("Publish all of it but the prices"). Where the words would be another thing out of Chief's mouth ("I'll do it", "Wait"), are a bare yes, hide a secret or are in the other language, it is "Sent to Shop!", as it is of an order, which they said themselves.
+  one ("Publish all of it but the prices"). A bare yes is said by what it is a yes to ("Print it, sent to Shop."), for that is what went.
+  Where the words that went would be another thing out of Chief's mouth ("I'll do it", "Wait", "Tomorrow"), are no more than a yes, hide a secret or are in the other language, it is "Sent to Shop!", as it is of an order, which they said themselves.
 - **Nothing goes that they do not want told now** (`brain/settled.ts`). What they choose is one thing, and whether its agent is to hear it now another: "Circles, but keep that between us." chooses, "I'm
   leaning towards circles." does not yet. The small judge is asked for one word beside what else is asked, of every answer that says more than an option or a yes, of what they say to an offer or an idea of
   Chief's, and of every order, at the one door that all of them leave by (`give` and `tell` in `brain/deliver.ts`). `hold`: nothing goes, no question is put that a yes would send, Chief says "I won't tell
