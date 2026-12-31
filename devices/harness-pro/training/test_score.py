@@ -11,7 +11,7 @@ from pathlib import Path
 
 import made_up
 from dataset import read, split
-from score import ALONE, CHIEF, ENOUGH, MANY, READ, alone, beside, interval, luck, marks, right, said, table, unseen, without_a_model
+from score import CHIEF, ENOUGH, READ, alone, beside, interval, luck, marks, right, said, table, unseen, without_a_model
 
 
 class Score(unittest.TestCase):
@@ -85,17 +85,24 @@ class Score(unittest.TestCase):
                 answers.append((1 if place < theirs else 0, sure))
         return held, answers
 
-    def test_chief_decides_alone_from_where_on_nine_in_ten_were_theirs(self):
-        self.assertEqual(alone(*self.calls((60, 0.97, 58), (40, 0.8, 34), (30, 0.6, 15))), {"sure": 0.8, "share": 0.77, "right": 0.92})
-        self.assertIsNone(alone(*self.calls((60, 0.97, 50), (40, 0.8, 34))))
+    def test_chief_decides_alone_as_deep_as_nine_in_ten_is_sure_to_hold(self):
+        """Not where nine in ten of those judged were right: of many such bars the luckiest won, and did not hold for the calls after it."""
+        self.assertEqual(alone(*self.calls((95, 0.8, 95), (5, 0.8, 0), (30, 0.6, 15))), {"sure": 0.8, "share": 0.77, "right": 0.95})
+        self.assertIsNone(alone(*self.calls((100, 0.8, 92))))
 
-    def test_of_few_calls_nothing_is_said(self):
-        self.assertIsNone(alone(*self.calls((MANY - 1, 0.97, MANY - 1))))
-        self.assertEqual(alone(*self.calls((MANY, 0.97, MANY)))["right"], 1)
+    def test_of_few_calls_all_have_to_be_theirs_and_fifteen_are_the_least(self):
+        self.assertEqual(alone(*self.calls((15, 0.97, 15))), {"sure": 0.97, "share": 1.0, "right": 1.0})
+        self.assertIsNone(alone(*self.calls((14, 0.97, 14))))
+        self.assertIsNone(alone(*self.calls((30, 0.97, 29))))
+
+    def test_the_deepest_bar_that_holds_is_taken_also_behind_one_that_does_not(self):
+        """The surest one was wrong, and 20 of 21 are not enough."""
+        self.assertIsNone(alone(*self.calls((1, 0.99, 0), (20, 0.9, 20))))
+        self.assertEqual(alone(*self.calls((1, 0.99, 0), (20, 0.9, 20), (79, 0.7, 79), (40, 0.5, 20)))["sure"], 0.7)
 
     def test_those_as_sure_as_each_other_are_taken_together(self):
-        """Ten right ones of sixty stand first only because they were sorted so."""
-        self.assertIsNone(alone(*self.calls((60, 0.9, 60 * ALONE - 1))))
+        """Fifty right ones of sixty stand first only because they were sorted so."""
+        self.assertIsNone(alone(*self.calls((60, 0.9, 50))))
 
     def test_what_it_would_choose_against_its_agent_or_cannot_be_undone_is_never_taken(self):
         held, answers = self.calls((60, 0.97, 60))
@@ -105,6 +112,43 @@ class Score(unittest.TestCase):
     def test_a_call_that_was_read_unsurely_does_not_judge_it(self):
         sure, unsure = self.calls((60, 0.97, 60)), self.calls((60, 0.97, 0), read=READ - 0.01)
         self.assertEqual(alone(sure[0] + unsure[0], sure[1] + unsure[1]), {"sure": 0.97, "share": 1.0, "right": 1.0})
+
+    def test_a_call_that_was_made_after_they_heard_the_pick_does_not_judge_it(self):
+        alone_, heard = self.calls((60, 0.8, 40)), self.calls((200, 0.97, 200), seen=True)
+        self.assertIsNone(alone(alone_[0] + heard[0], alone_[1] + heard[1]))
+        good = self.calls((60, 0.8, 58), (20, 0.3, 0))
+        self.assertEqual(alone(good[0] + heard[0], good[1] + heard[1]), alone(*good))
+
+    def their_own(self, questions):
+        return [replace(question, call=len(question.asked["options"])) for question in questions]
+
+    def test_a_call_in_their_own_way_is_a_wrong_pick_for_the_bar(self):
+        """That is what the bar is for: Chief would have taken one of the options for them."""
+        held, answers = self.calls((60, 0.97, 60))
+        self.assertEqual(alone(held, answers), {"sure": 0.97, "share": 1.0, "right": 1.0})
+        self.assertEqual(alone(self.their_own(held[:2]) + held[2:], answers)["right"], 0.97)
+        self.assertIsNone(alone(self.their_own(held[:4]) + held[4:], answers))
+        # Where it is not sure of any option it is not taken, and spoils nothing.
+        unsure, said_ = self.calls((40, 0.3, 40))
+        self.assertEqual(alone(held + self.their_own(unsure), answers + said_), {"sure": 0.97, "share": 0.6, "right": 1.0})
+
+    def test_no_pick_has_a_call_in_their_own_way_right_and_it_has_its_digit(self):
+        held = self.their_own(self.held[:2]) + self.held[2:]
+        for name, answers in without_a_model(self.train, held).items():
+            self.assertEqual(marks(held, answers)[:2], "00", name)
+        self.assertEqual(marks(held, [question.call for question in self.held]), "00" + "1" * (len(held) - 2))
+
+    def test_the_most_common_is_that_of_the_calls_with_an_option(self):
+        def question(call, options):
+            return replace(self.held[0], call=call, asked={**self.held[0].asked, "options": options})
+
+        older = [question(2, ["Yes", "No"])] * 5 + [question(1, ["Now", "Later", "Never"])]
+        self.assertEqual(without_a_model(older, [question(0, ["Now", "Later", "Never"])])["the most common"], [1])
+
+    def test_the_table_for_people_is_of_the_calls_with_an_option(self):
+        picks = {CHIEF: [question.pick for question in self.held], "trained": [question.call for question in self.held]}
+        rest = {name: answers[10:] for name, answers in picks.items()}
+        self.assertEqual(table(self.their_own(self.held[:10]) + self.held[10:], picks), table(self.held[10:], rest))
 
     def test_no_pick_is_a_wrong_pick(self):
         self.assertEqual(right(self.held, [None for _ in self.held]), 0)

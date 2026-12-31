@@ -42,6 +42,11 @@ export const THROUGH_CASES: ThroughCase[] = [
   ...all('whole', 'Cedar would remove the side menu. Remove it?', 'yeah take it out but keep the search feeled', 'only on the fone leave the rest'),
   ...all('middle', 'Tre muốn xóa các ảnh trùng. Xóa nhé?', 'xóa hết trừ', 'xóa đi nhưng', 'Để anh nghĩ đã.'),
   ...all('middle', 'Cedar would remove the side menu. Remove it?', 'yeah take it out but keep the', 'only on the', 'Give me a moment.'),
+  // One word is a whole wish or question too, with or without its mark.
+  ...all('whole', undefined, 'Louder.', 'louder', 'Quieter please', 'Slower.', 'Stop.', 'stop', 'Again.', 'again', 'Next.', 'next', 'Skip it.', 'Nothing.', 'Cancel.', 'Goodbye.', 'Hello?', 'Huh?', 'huh', 'What?', 'what', 'Hm?', 'Sorry?', 'Why?', 'Really?', 'To hơn.', 'nhỏ lại', 'Dừng.', 'Tiếp.', 'tiếp đi', 'Hả?', 'hả', 'Gì?', 'gì', 'Sao?', 'Lại đi.'),
+  ...all('whole', 'The map is ready. Open it to everyone tonight?', 'Louder.', 'louder', 'Slower.', 'Again.', 'again', 'Huh?', 'huh', 'What?', 'what', 'Hm?', 'Which map?', 'Why?', 'why', 'Later.', 'later', 'Skip.', 'Whatever.', 'To hơn.', 'Hả?', 'hả', 'Gì?', 'Sao?', 'Để sau.'),
+  ...all('whole', NEWS, 'Louder.', 'louder', 'Again.', 'Huh?', 'huh', 'What?', 'what', 'Next.', 'next', 'Which bakery?', 'Who?', 'Hả?', 'gì'),
+  ...all('whole', 'Which one, the painter or the planner?', 'Painter.', 'planner', 'the painter'),
   ...all('telling', undefined, 'The site needs a new header.', 'I looked at the numbers this morning.', 'The kitchen called me yesterday.', 'So we had the meeting with the school today.', 'I tried the new version last night.', 'There were two people in the shop who complained.',
     'The printer in the back is broken again.', "I've been thinking about the garden project.", 'We have three weeks until the opening.', 'Docs wrote me a long answer.', 'The colors are too dark on the phone.', 'I spoke with the baker.', 'The test failed twice yesterday.',
     'The customers want it in red.', "I don't like how the start page looks.", 'Okay so the ferry is late again.', 'The painter sent me two pictures.', 'Yesterday I walked through the whole shop.', 'The menu is too long.', 'My daughter tried the game on Sunday.',

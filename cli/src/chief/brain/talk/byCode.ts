@@ -657,7 +657,7 @@ export function openByCode(talk: Talking): ByCode {
       if (is === 'own' && words !== undefined) turn.earlier = words
       return undefined
     }
-    const d = asked!, yes = d.yes ?? 0
+    const d = asked!
     if (asks) {
       if (is === 'own') return did('nobody is sure of it: what they said is said back once', () => talk.askWhether(turn, d, false))
       const option = d.options[is as number]!, isShort = tongueOf(option) === talk.tongue && bareOption(option).length <= BACK_LETTERS
@@ -1777,7 +1777,7 @@ export function openByCode(talk: Talking): ByCode {
       })
     }
     if (asksDecided(heard) || asksChanged(heard) || asksApproval(heard)) {
-      const answer = callsSaid(heard, [...talk.decisions.all(), ...talk.decisions.past()], talk.tongue, talk.past, talk.now())
+      const answer = callsSaid(heard, [...talk.decisions.all(), ...talk.decisions.past().filter(({ call }) => call !== null)], talk.tongue, talk.past, talk.now())
       if (answer) return did('they ask what they decided on this subject', () => talk.finish(turn, answer, { asks: asked?.id }))
     }
     if (asksDecided(heard) && !content(heard.replace(/[\p{L}]*(?:decid|quyết|answer|order)\p{L}*/giu, '')).length) {

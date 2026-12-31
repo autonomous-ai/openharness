@@ -311,6 +311,14 @@ describe('what else they say to it', () => {
     expect(await say('That menu looks lovely tomorrow and the day after.')).toBe('It does look nice.')
     expect(went()).toEqual([])
   })
+  // "Yes." to "this, or that?" got silence, three times of three (2026-12-31).
+  it('a question that is all the model says to them is heard, each time', async () => {
+    await put(asks('Keep the old video, or use pictures only?', ['Keep the old video', 'Use pictures only']))
+    mind = async () => '<say>[curious] Keep the old video, or use pictures only?</say>'
+    Object.assign(table, { 'Yes.': 'else', 'Okay, do that.': 'else' })
+    for (const words of ['Yes.', 'Okay, do that.', 'Yes.']) expect(await say(words)).toBe('Keep the old video, or use pictures only?')
+    expect(went()).toEqual([])
+  })
   it('sure of nothing, Chief asks once, short, and does what is likeliest then', async () => {
     const d = idea()
     await put(d)

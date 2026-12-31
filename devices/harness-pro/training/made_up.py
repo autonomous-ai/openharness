@@ -3,7 +3,8 @@
 The plain one never releases on a Friday, deletes nothing without a copy, pays for little, gives read access only, fixes
 before they build and takes the plainer design. One with ways of their own (`own`) has a choice for each thing instead, some
 thirty in all, drawn from the seed: nothing general tells them, so they are learned one by one, as a real person's are. Both
-go against their habit now and then (`against`), and ask for something with some of what they take (WANTS).
+go against their habit now and then (`against`), and ask for something with some of what they take (WANTS). One who goes
+`elsewhere` never takes an option with one kind of thing, drawn from the seed, and says what they want in its place (ELSEWHERE).
 
 Chief knows none of it, and picks what most people would. The projects of the newest decisions are not in the older ones.
 """
@@ -33,6 +34,8 @@ WANTS = {
     "access": ["take it away again on Friday", "but only for this week", "end it when the week is over", "no longer than this week"],
     "order": ["tell me when the first one is done", "and let me know once that is finished", "ping me after the first", "say so when it is through"],
 }
+# What someone wants who takes none of the options.
+ELSEWHERE = ["neither, ask me again on Monday", "none of these, I do it myself", "something else: let Birch decide", "no, start over with half of it"]
 # Asked for once, by anyone.
 ONCE = ["keep it short", "ask Birch as well", "use the blue one", "do it after lunch", "write down why"]
 
@@ -93,8 +96,11 @@ def wants(seed):
     return set(random.Random(f"{seed} wants").sample(sorted(WANTS), len(WANTS) // 2))
 
 
-def decisions(count=200, seed=1, own=False, against=0.05, newest=None):
+def decisions(count=200, seed=1, own=False, against=0.05, newest=None, elsewhere=False):
     dice, theirs_too = random.Random(seed), wants(seed)
+    # Dice of its own: all else of this person is as it is without it.
+    other = random.Random(f"{seed} elsewhere")
+    never = other.choice(sorted(KINDS)) if elsewhere else None
     at, times = datetime(2026, 9, 1, tzinfo=timezone.utc), []
     for _ in range(count):
         at += timedelta(hours=dice.uniform(4, 16))
@@ -123,11 +129,12 @@ def decisions(count=200, seed=1, own=False, against=0.05, newest=None):
             "why": "It is what most people would do.", "by": "made-up",
         }
         yield asked
-        yield {
+        answered = {
             **asked, "call": call, "words": f"{options[call].lower()}, {want or 'please'}", "how": "said",
             "called": (opened + timedelta(minutes=dice.randint(1, 50))).isoformat().replace("+00:00", "Z"),
             "sent": [{"agent": asked["agent"], "ok": True}], "outcome": f"done: {options[call].lower()}",
         }
+        yield {**answered, "call": None, "words": other.choice(ELSEWHERE), "outcome": "done"} if kind == never else answered
 
 
 def write(path, count=200, seed=1, skip=0, **ways):
@@ -145,5 +152,6 @@ if __name__ == "__main__":
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--own", action="store_true", help="with a choice of their own for each thing, some thirty")
     parser.add_argument("--against", type=float, default=0.05, help="how often they go against it")
+    parser.add_argument("--elsewhere", action="store_true", help="one who never takes an option with one kind of thing")
     given = parser.parse_args()
-    write(given.decisions, given.count, given.seed, own=given.own, against=given.against)
+    write(given.decisions, given.count, given.seed, own=given.own, against=given.against, elsewhere=given.elsewhere)

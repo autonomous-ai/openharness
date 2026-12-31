@@ -463,7 +463,7 @@ export interface Decision {
   outcome?: string
   /** From before Chief, brought in: it trains the person's model, and is never what that is scored on. */
   imported?: true
-  /** How sure it is that they chose [call], where a model read that out of what they had typed (decide/read.ts), 0 to 1. */
+  /** How sure it is that they chose [call], or with null what they want in its place, where a model read that out of what they had typed (decide/read.ts), 0 to 1. */
   read?: number
   /** Where and when this line was written (shared/book.ts). */
   on?: string
@@ -494,17 +494,16 @@ export interface ModelAccess {
    *  chose, through its own relay, with this one's key: only such a one falls back to this one where it fails. [isTheirs]: one the person chose
    *  ("Your own model"), with its own key, which stops there instead: nothing goes where they did not choose. */
   minds?: Partial<Record<'talk' | 'word' | 'ideas' | 'think', OtherMind>>
-  /** Where the model of the person's own is, asked each time it is needed: it may be there from today on, with no new start of Chief. */
-  own?(): OwnPlace | undefined
+  /** The way to the model that learns from what this person decides. None where they set Think to a model of their own: then nothing goes where they did not choose. */
+  decide?: DecideAccess
 }
 
 /** One of Chief's minds on another model than Chief's own (`ModelAccess.minds`). */
 export type OtherMind = Pick<ModelAccess, 'baseUrl' | 'model'> & ({ isOurs?: true; isTheirs?: never } | (Pick<ModelAccess, 'keyHelper' | 'key'> & { isTheirs: true; isOurs?: never }))
 
-/** Where the models of people's own are (decide/own.ts). [pass]: the relay's key, where it is the relay that leads there. */
-export interface OwnPlace { url: string; pass?: string }
-/** One of them, with the key that opens this person's and no other (decide/key.ts). */
-export interface OwnAccess extends OwnPlace { key: string }
+/** One request to the server that has that model, and its answer (decide/own.ts, decide/trainer.ts). It goes by this computer's sign-in, which says whose model is
+ *  meant. It rejects where there is no answer, with what a log may say of that (`errorKind`). A [body] that is a Buffer is packed already. */
+export type DecideAccess = (what: 'state' | 'calls' | 'pick' | 'forget', body: object | undefined, signal: AbortSignal) => Promise<unknown>
 
 /** Chief's voice (chief/model.ts `voiceAccess`). */
 export interface VoiceAccess {

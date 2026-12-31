@@ -24,8 +24,6 @@ const MOST_SINCE = 6
 /** They wait for no longer than this, twice. */
 const READS_MS = 2_000
 export async function readsAs({ d, since, heard, advice }: Heard, access: LookAccess, signal: AbortSignal): Promise<Reading | undefined> {
-  // One of theirs gives no odds of each: code's own rules tell.
-  if (access.isTheirs) return undefined
   // The talk first, to its last words, and the ways behind it: a small "okay" is to what Chief said last ("So no chairs?" "Yes." is the no).
   const line = (who: string, words: string): string => `${who}: "${words}"`
   const text = [

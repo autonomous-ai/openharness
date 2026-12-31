@@ -3,25 +3,26 @@
  * is found, once, in the sessions that lie on their computer: the devices process reads the files as the engine wrote them, and Chief reads what was
  * decided. The model is a fake one here: what the real one makes of real words is not shown.
  */
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
 import { prompt } from '../src/chief/brain/prompts.js'
 import { StoryMind } from './harness/chiefMind.js'
 import type { Look } from './harness/chiefRelay.js'
 import { ChiefWorld, REAL_CLAUDE } from './harness/chiefWorld.js'
 import { until } from './harness/daemon.js'
 
-const ASK = prompt('past-ask')
+const ASK = prompt('past-ask'), OWN = prompt('past-own')
 const QUESTION = 'Which settings page is built?'
 
-/** The model of [world] reads what they typed: [its] answer settles which page is built, and any other nothing. What it was asked for one word is kept in [words]. */
+/** The model of [world] reads what they typed: [its] answer settles which page is built, where it begins with "Neither" in a way of their own, and any other nothing. What it was asked for one word is kept in [words]. */
 function reads(world: ChiefWorld, its: RegExp, words: string[]): void {
   const story = new StoryMind()
   world.relay.mind = (look) => look.request.system === ASK
-    ? [JSON.stringify({ question: QUESTION, options: ['One page', 'Three tabs'], agent: 0, facts: ['Tabs read quicker on a phone'], kind: 'design' })] : story.mind(look)
+    ? [JSON.stringify({ question: QUESTION, options: ['One page', 'Three tabs'], agent: 0, facts: ['Tabs read quicker on a phone'], kind: 'design' })]
+    : look.request.system === OWN ? [JSON.stringify({ proposal: 'builds one page', decided: 'no settings page at all', word: 'wrong' })] : story.mind(look)
   world.relay.says = (system, told) => {
     const step = (['past-who', 'past-settles', 'past-which', 'past-so', 'think-proposes'] as const).find((name) => prompt(name) === system)
     if (step) words.push(`${step}: ${told}`)
-    return step && { 'past-who': 'person', 'past-settles': its.test(told) ? 'decides' : 'other', 'past-which': 'a', 'past-so': 'yes', 'think-proposes': '0' }[step]
+    return step && { 'past-who': 'person', 'past-settles': its.test(told) ? 'decides' : 'other', 'past-which': /\n\| Neither/.test(told) ? '0' : 'a', 'past-so': 'yes', 'think-proposes': '0' }[step]
   }
 }
 
@@ -35,15 +36,18 @@ describe.skipIf(!REAL_CLAUDE)('Chief\'s first day', () => {
 
   beforeAll(async () => {
     world = await ChiefWorld.start()
-    reads(world, /One page, because/, words)
+    reads(world, /One page, because|Neither, leave it out/, words)
     site = await world.agent('site')
   }, 180_000)
   afterAll(async () => { await world?.close() })
 
   it('is not begun without them: Chief knows a call they made by typing before it was there, and asks nothing about it', async () => {
     const { window } = world.desk
+    onTestFailed(() => { console.log(world.log.split('\n').filter((line) => /\[chief\]/.test(line)).slice(-15).join('\n')) })
     await world.says(site, 'I made two versions: one page with everything on it, and three tabs. Which one should I build?')
     await window.turn(site, 'One page, because people print it')
+    await world.says(site, 'The panel for the clock is drawn, as a page and as tabs. Which one goes in?')
+    await window.turn(site, 'Neither, leave it out')
     // Another agent's answer to a question, and an end that leaves nothing to settle.
     await world.says(site, 'The page is there. Should the print button be green or grey?')
     await window.turn(site, '[m1234567 from Lead · Claude Code · Desk] Grey, as the others are')
@@ -52,23 +56,27 @@ describe.skipIf(!REAL_CLAUDE)('Chief\'s first day', () => {
 
     // Only now does Chief start, for the first time.
     await world.plug()
-    const found = await until('the call they made before', () => world.decisions().find(({ imported }) => imported) ?? null, 150_000, 250)
+    const found = await until('the call they made before', () => world.decisions().find(({ imported, call }) => imported && call !== null) ?? null, 150_000, 250)
     expect(found).toMatchObject({ how: 'typed', kind: 'design', question: QUESTION, options: ['One page', 'Three tabs'], call: 0, words: 'One page, because people print it', pick: -1 })
     expect(found.id).toMatch(/^p\d+-[0-9a-f]{10}$/)
     // With what tells the agent of this story what to say.
-    await until('the end of it', () => /past: looked back, 4 answers looked at, 1 kept, 1 settles nothing, 2 /.test(world.log) || null, 30_000, 250)
-    expect(world.decisions()).toHaveLength(1)
+    await until('the end of it', () => /past: looked back, 6 answers looked at, 2 kept, 1 settles nothing, 3 /.test(world.log) || null, 30_000, 250)
+    expect(world.decisions()).toHaveLength(2)
+    // And the one that took none of the options, in their words.
+    expect(world.decisions().find(({ call }) => call === null)).toMatchObject({ how: 'typed', imported: true, question: QUESTION, options: ['One page', 'Three tabs'], words: 'Neither, leave it out' })
 
-    // The question was written by one who had not seen the answer, and another agent's words were not asked about at all.
-    expect(asked()).toHaveLength(1)
-    expect(asked()[0]!.asked).toContain('| I made two versions: one page with everything on it, and three tabs.')
-    expect(asked()[0]!.asked).not.toMatch(/print|grey|Anything else/i)
-    expect(words.filter((told) => told.startsWith('past-who'))).toHaveLength(2)
+    // The questions were written by one who had not seen the answer, the newest first, and another agent's words were not asked about at all.
+    expect(asked()).toHaveLength(2)
+    expect(asked()[0]!.asked).toContain('| The panel for the clock is drawn')
+    expect(asked()[0]!.asked).not.toMatch(/leave it out/)
+    expect(asked()[1]!.asked).toContain('| I made two versions: one page with everything on it, and three tabs.')
+    expect(asked()[1]!.asked).not.toMatch(/print|grey|Anything else/i)
+    expect(words.filter((told) => told.startsWith('past-who'))).toHaveLength(3)
     expect(words.join('\n')).not.toMatch(/as the others are/)
     // The person sees one line of it on the page, and nothing on the Pro.
-    expect(steps()).toContain('Looked back: 1 call you made before')
+    expect(steps()).toContain('Looked back: 2 calls you made before')
     expect(world.pro.waiting).toBe(0)
-    expect(world.log).not.toMatch(/two versions|people print/)
+    expect(world.log).not.toMatch(/two versions|people print|leave it out/)
   }, 300_000)
 
   it('is once: Chief starts again, and asks nothing of it', async () => {
@@ -77,8 +85,8 @@ describe.skipIf(!REAL_CLAUDE)('Chief\'s first day', () => {
     await until('Chief again, and that it thinks', () => thinks() > had || null, 90_000, 250)
     // Longer than the quiet that it would wait for.
     await new Promise((done) => setTimeout(done, 10_000))
-    expect([asked().length, words.length]).toEqual([1, before.words])
-    expect(world.decisions()).toHaveLength(1)
+    expect([asked().length, words.length]).toEqual([2, before.words])
+    expect(world.decisions()).toHaveLength(2)
   }, 150_000)
 })
 
