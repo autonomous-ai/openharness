@@ -13,6 +13,7 @@ import { openDelivery, type Delivery } from './deliver.js'
 import { opensIt } from './opening.js'
 import { isUrgent, rowsOf } from './list.js'
 import { openNotes, type Notes } from './notes.js'
+import type { OnQuiet } from './quietOver.js'
 import { OTHERS_LETTERS } from './outward.js'
 import { stamp } from './page.js'
 import { SessionFailed, type Session } from './session.js'
@@ -29,6 +30,8 @@ let agents: ChiefAgent[], steps: Map<string, Step>, asked: string[], mind: (text
 let voices: number, thinksMs: number, whom: ((its: Overheard) => Promise<number>) | undefined, still: ((id: string) => Promise<boolean>) | undefined
 /** What was asked of whether it is done (done.ts), and how long that takes. */
 let judged: Array<{ asked: string; said: string }>, judgesMs: number
+/** What was asked while it is quiet, whether that is over (quietOver.ts), and what comes of it. */
+let quietly: OnQuiet[], isOver: (said: OnQuiet) => Promise<boolean>
 /** Another app has the computer's microphone. */
 let isMicHeld: boolean
 /** What each watch of it that is on is told: one while a talk is on, none else. */
@@ -43,7 +46,7 @@ const start = async (book = new Book(dir)): Promise<Talk> => {
   /** It thinks so long before it calls a tool or says a word; who goes on meanwhile cuts that off. */
   const thinks = (signal?: AbortSignal): Promise<void> => new Promise((done, failed) => { setTimeout(done, thinksMs); signal?.addEventListener('abort', () => failed(new SessionFailed('cancelled', true))) })
   const session: Session = { ask: async (text, options) => { if (thinksMs) await thinks(options?.signal); return await answers(text, options) }, close: async () => {} }
-  talk = openTalk({ book, reader, decisions, notes, delivery, devices, session, log: () => {}, trace, isUrgent: (d) => isUrgent(d, (id) => reader.agent(id), Date.now()), ...(whom && { whom }), ...(still && { still }), through: readsHalf(halves), claims: readsSent((one, said) => /^(?:Okay|I will do that)\.$/.test(one) || (one === 'It is fine.' && said.startsWith('tell '))), isDone: async (one) => { judged.push(one); if (judgesMs) await new Promise((done) => { setTimeout(done, judgesMs) }); return !/did not|waiting/.test(one.said) }, isMicHeld: async () => isMicHeld, watchMic: (told) => { mics.add(told); return () => { mics.delete(told) } } })
+  talk = openTalk({ book, reader, decisions, notes, delivery, devices, session, log: () => {}, trace, isUrgent: (d) => isUrgent(d, (id) => reader.agent(id), Date.now()), ...(whom && { whom }), ...(still && { still }), isQuietOver: async (said) => { quietly.push(said); return await isOver(said) }, through: readsHalf(halves), claims: readsSent((one, said) => /^(?:Okay|I will do that)\.$/.test(one) || (one === 'It is fine.' && said.startsWith('tell '))), isDone: async (one) => { judged.push(one); if (judgesMs) await new Promise((done) => { setTimeout(done, judgesMs) }); return !/did not|waiting/.test(one.said) }, isMicHeld: async () => isMicHeld, watchMic: (told) => { mics.add(told); return () => { mics.delete(told) } } })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false })
   talk.line({ locked: false })
@@ -86,6 +89,7 @@ const last = (): string => devices.clips.at(-1)?.text ?? ''
 beforeEach(async () => {
   vi.useFakeTimers({ now: new Date(2026, 11, 29, 12, 0) })
   judged = []; judgesMs = 0
+  quietly = []; isOver = async () => false
   dir = folder()
   reader = new FakeReader()
   devices = new FakeDevices()
@@ -811,6 +815,152 @@ describe('with somebody there, nothing but what became of their word and the qui
     talk.line({ touch: 'talk' })
     mind = async () => { talk.turn()!.hush = Date.now() + 3_600_000; return PRIVATE }
     ends(await say('My mother in law came over and sits right by the desk.'))
+  })
+})
+describe('what they asked for aloud they take back aloud', () => {
+  const HOUR = 3_600_000
+  /** They want quiet for an hour, and something begins to wait meanwhile. The devices set it so once that was said. */
+  const quiet = async (): Promise<Decision> => {
+    talk.line({ touch: 'talk' })
+    expect(await say('Please stay quiet for the next hour.')).toBe('Quiet for an hour.')
+    talk.line({ said: { id: devices.clips.at(-1)!.id, ok: true } }); talk.line({ over: 'end' }); talk.line({ pro: true, quiet: true })
+    const d = waits('Page order')
+    talk.changed(); await pass(5 * 60_000)
+    asked = []
+    return d
+  }
+  /** As the devices do once that was said: it is over at every computer. */
+  const ends = (): void => { talk.line({ pro: true, quiet: false }) }
+  const say_ = (text: string) => async (): Promise<string> => `<say>[calm] ${text}</say>`
+  it.each([['You can talk again.', 'Speaking up again.'], ['Okay, my call is over.', 'Good, back with you.'], ['Nói lại được rồi.', 'Nói lại đây.']])('“%s” ends the quiet with its answer, and what waited is brought up', async (words, answer) => {
+    const d = await quiet()
+    isOver = async () => true; mind = say_(answer)
+    talk.line({ touch: 'talk' })
+    expect(await say(words)).toContain(answer)
+    expect(quietly).toEqual([{ wish: 'Please stay quiet for the next hour.', heard: words }])
+    expect(asked[0]).toContain('You were quiet, as they asked, and with this that is over.')
+    expect(asked[0]).not.toContain('You are quiet')
+    expect(Date.parse(devices.clips.at(-1)!.quiet!)).toBeLessThanOrEqual(Date.now())
+    ends(); talk.line({ over: 'silence' })
+    await pass(2 * 60_000)
+    expect(devices.clips.some(({ about }) => about === d.id)).toBe(true)
+  })
+  it('what they ask with it is answered whole', async () => {
+    const d = await quiet()
+    isOver = async () => true
+    talk.line({ touch: 'talk' })
+    const said = await say('What is waiting?')
+    expect(said).toContain(d.spoken)
+    expect(devices.clips.at(-1)!.quiet).toBeDefined()
+  })
+  it('an order that ends none goes, and it stays quiet', async () => {
+    const until = stamp(Date.now() + HOUR), docs = reader.add('Docs')
+    await quiet()
+    talk.line({ touch: 'talk' })
+    await say('Tell Docs it can go on again.')
+    expect(quietly).toHaveLength(1)
+    expect(devices.sends).toMatchObject([{ agentId: docs.id, text: expect.stringMatching(/go on again/i) }])
+    expect(devices.clips.at(-1)).not.toHaveProperty('quiet')
+    mind = say_('Mail has two letters left.')
+    await say('And what is Mail doing?')
+    expect(asked.at(-1)).toContain(`You are quiet until ${until}, as they asked.`)
+  })
+  it('with no word in time it stays quiet, and they hear their answer', async () => {
+    await quiet()
+    isOver = async () => { throw new Error('timeout') }
+    mind = say_('Good to hear.')
+    talk.line({ touch: 'talk' })
+    expect(await say('Okay, my call is over.')).toBe('Good to hear.')
+    expect(devices.clips.at(-1)).not.toHaveProperty('quiet')
+  })
+  it('an answer begun at their pause, as one that is quiet, is not said', async () => {
+    await quiet()
+    isOver = async () => true
+    mind = async (text) => `<say>[calm] ${text.includes('You are quiet') ? 'I stay quiet until one.' : 'Mail has two letters left.'}</say>`
+    const words = "I'm free again, what is Mail doing?"
+    talk.line({ touch: 'talk' })
+    talk.line({ perhaps: { id: `v${voices + 1}`, text: words } }); await pass(600)
+    expect(asked.some((text) => text.includes('You are quiet'))).toBe(true)
+    const said = await say(words)
+    expect(said).toContain('Mail has two letters left.')
+    expect(devices.clips.map(({ text }) => text).join(' ')).not.toContain('I stay quiet')
+  })
+  it('where they went on before a word of it was said it is quiet still, and asked anew', async () => {
+    await quiet()
+    isOver = async () => true
+    mind = async () => await new Promise<string>(() => {})
+    talk.line({ touch: 'talk' })
+    void say('Okay, my call is over.'); await pass(20)
+    isOver = async () => false; mind = say_('Mail has two letters left.')
+    await say('And what is Mail doing?')
+    expect(devices.clips.at(-1)).not.toHaveProperty('quiet')
+    expect(asked.at(-1)).toContain('You are quiet until')
+  })
+  // The devices end it once the clip was heard, and their word on it comes after that.
+  it('from its clip on it is over, though the devices have not said so yet: what they say into that is not to one that is quiet', async () => {
+    await quiet()
+    isOver = async () => true; mind = say_('Back with you.')
+    talk.line({ touch: 'talk' })
+    await say('Okay, my call is over.')
+    // A word from before it.
+    talk.line({ pro: true, quiet: true })
+    isOver = async () => false; mind = say_('Mail has two letters left.')
+    await say('What is Mail doing?')
+    expect(quietly).toHaveLength(1)
+    expect(asked.at(-1)).not.toContain('quiet')
+    ends()
+    // And the next wish, at another computer, counts.
+    talk.line({ pro: true, quiet: true })
+    await say('What is Mail doing now?')
+    expect(quietly).toHaveLength(2)
+  })
+  it('where the devices went before they heard of it, it is as they say when they are back', async () => {
+    await quiet()
+    isOver = async () => true; mind = say_('Back with you.')
+    talk.line({ touch: 'talk' })
+    await say('Okay, my call is over.')
+    talk.line({ pro: false, quiet: true }); talk.line({ pro: true, quiet: true })
+    isOver = async () => false
+    talk.line({ touch: 'talk' })
+    await say('What is Mail doing?')
+    expect(quietly).toHaveLength(2)
+  })
+  it('where the Pro took no word of it, it is quiet still', async () => {
+    await quiet()
+    isOver = async () => true; mind = say_('Back with you.')
+    devices.takes = () => false
+    talk.line({ touch: 'talk' })
+    await say('Okay, my call is over.'); await pass(5_000)
+    isOver = async () => false; devices.takes = () => true
+    await say('What is Mail doing?')
+    expect(quietly).toHaveLength(2)
+  })
+  it('is known at a computer where they did not ask for it', async () => {
+    const until = stamp(Date.now() + HOUR)
+    const other = new Book(folder()), here = new Book(dir), base = here.have()
+    other.write('talk', { t: new Date().toISOString(), heard: 'Be quiet for an hour.', said: 'Quiet for an hour.', busy: new Date(Date.now() + HOUR).toISOString(), hush: true })
+    here.take(other.after(base, 1e6).lines, base); talk.shared(); talk.line({ pro: true, quiet: true })
+    mind = say_('Mail has two letters left.')
+    talk.line({ touch: 'talk' })
+    await say('What is Mail doing?')
+    expect(quietly).toEqual([{ wish: 'Be quiet for an hour.', heard: 'What is Mail doing?' }])
+    expect(asked.at(-1)).toContain(`You are quiet until ${until}, as they asked.`)
+  })
+  it('with no quiet on nothing is asked, and it is an answer like any', async () => {
+    mind = say_('I can hear you.')
+    talk.line({ touch: 'talk' })
+    expect(await say('You can talk again.')).toBe('I can hear you.')
+    expect(quietly).toEqual([])
+    expect(asked.at(-1)).not.toContain('quiet, as they asked')
+    expect(devices.clips.at(-1)).not.toHaveProperty('quiet')
+  })
+  it('a new wish for quiet asks nothing, and sets its own time', async () => {
+    await quiet()
+    isOver = async () => true
+    talk.line({ touch: 'talk' })
+    expect(await say('Please stay quiet for two hours.')).toMatch(/^Quiet /)
+    expect(quietly).toEqual([])
+    expect(Date.parse(devices.clips.at(-1)!.quiet!)).toBeGreaterThan(Date.now() + HOUR)
   })
 })
 // "Nothing aloud till they open it again" (2026-12-30): asked for by voice or by a hold, and the four things that had to stand.

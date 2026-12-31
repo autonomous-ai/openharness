@@ -258,7 +258,7 @@ export function openByModel(talk: Talking): ByModel {
       unread: fresh.unread.map((agent) => talk.nameOf(agent.id)),
     } : undefined
     const today = talk.brief.isFresh() ? talk.theirs : []
-    const talked = (): Talked => ({ asked: talk.onTable(), past: talk.past, unheard: talk.unheard, theirs: today, unsaid: talk.unsaid, tongue: talk.tongue, behind: talk.behind(), background, isWhy, isBare: talk.now() < talk.bareUntil, written, since })
+    const talked = (): Talked => ({ asked: talk.onTable(), past: talk.past, unheard: talk.unheard, theirs: today, unsaid: talk.unsaid, tongue: talk.tongue, behind: talk.behind(), background, isWhy, isBare: talk.now() < talk.bareUntil, written, since, ...(talk.isQuiet() && { quietUntil: Math.max(talk.hushed?.until ?? 0, talk.begun.hush) }) })
     // They went on meanwhile: the session is told nothing that it would take for said.
     if (signal.aborted || early?.signal.aborted) throw new SessionFailed('cancelled', true)
     const told = talk.brief.compose(turn, talked())

@@ -135,7 +135,12 @@ export function openSays(talk: Talking): Says {
       // It is before them, and they did not hear it: as after a line that broke.
       if (laid) talk.table = laid = { ...laid, broke: true }
     }
-    if (words.quiet !== undefined) talk.hushed = { until: Date.parse(words.quiet), isTold: true }
+    // They took it back with this: every clip carries the end, whichever of them is the first that the Pro takes.
+    if (turn?.speaksUp && words.quiet === undefined) words = { ...words, quiet: talk.iso(talk.now()) }
+    if (words.quiet !== undefined) {
+      const until = Date.parse(words.quiet), isOver = until <= talk.now()
+      talk.hushed = isOver && !talk.pro?.quiet ? undefined : { until, isTold: true, ...(isOver && { isOver }) }
+    }
     if (laid && hush !== undefined) laid = talk.table = undefined
     const { clip, taken } = talk.voice.say(words, on), was = heardBefore(clip.step)
     if (laid) {
@@ -168,6 +173,8 @@ export function openSays(talk: Talking): Says {
         return id
       }
     }
+    // Nor is the quiet over by it, unless the devices say so.
+    if (talk.hushed?.isOver) talk.hushed = undefined
     talk.log(`talk: the Pro did not take what Chief had to say (${clip.text.length} letters)`)
     takeOff(clip.step)
     return undefined

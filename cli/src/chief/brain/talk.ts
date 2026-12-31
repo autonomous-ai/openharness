@@ -152,11 +152,11 @@ const MOST_JUDGED = 12
 /** While it is put together. */
 type Mutable<T> = { -readonly [K in keyof T]: T[K] }
 
-export function openTalk({ book, reader, decisions, notes, delivery, devices, session, report, ordinary, standing, log, now = Date.now, limits = LIMITS, trace: write = untraced, about = () => undefined, behind = () => ({ agents: 0, starting: false }), still = async () => true, isUrgent = () => false, isOut = () => false, checkOut = async () => isOut(), whom = async () => undefined, through = async () => undefined, aside = async () => undefined, reads, bears, isDone, claims, orders, ideas, isElsewhere = false, isTheirs, tryNow = () => {}, ended = () => {}, onLive = () => false, heardThere = () => false, modes = { get: () => 'ask', set: () => {} }, isMicHeld, watchMic = () => () => {} }: TalkOptions): Talk {
+export function openTalk({ book, reader, decisions, notes, delivery, devices, session, report, ordinary, standing, log, now = Date.now, limits = LIMITS, trace: write = untraced, about = () => undefined, behind = () => ({ agents: 0, starting: false }), still = async () => true, isUrgent = () => false, isOut = () => false, checkOut = async () => isOut(), whom = async () => undefined, through = async () => undefined, aside = async () => undefined, reads, bears, isDone, isQuietOver, claims, orders, ideas, isElsewhere = false, isTheirs, tryNow = () => {}, ended = () => {}, onLive = () => false, heardThere = () => false, modes = { get: () => 'ask', set: () => {} }, isMicHeld, watchMic = () => () => {} }: TalkOptions): Talk {
   const talk = {
-    book, reader, decisions, notes, delivery, devices, session, report, standing, log, now, limits, write, about, behind, still, isUrgent, isOut, checkOut, whom, through, aside, reads, bears, isDone, claims, orders, ideas, isElsewhere, isTheirs, tryNow, ended, onLive, heardThere, modes,
+    book, reader, decisions, notes, delivery, devices, session, report, standing, log, now, limits, write, about, behind, still, isUrgent, isOut, checkOut, whom, through, aside, reads, bears, isDone, isQuietOver, claims, orders, ideas, isElsewhere, isTheirs, tryNow, ended, onLive, heardThere, modes,
     endedAt: 0,
-    isQuiet: (): boolean => talk.pro?.quiet === true || (talk.hushed !== undefined && now() < talk.hushed.until),
+    isQuiet: (): boolean => !talk.current?.speaksUp && !talk.hushed?.isOver && (talk.pro?.quiet === true || (talk.hushed !== undefined && now() < talk.hushed.until)),
     toldTheirs: false,
     past: [],
     tongue: 'en',
@@ -856,6 +856,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       // Its clock speaks from then on: "Let me look." had been said to the room, while the model was still asked whose words those were.
       if (!turn.isRooms && !turn.signal.aborted) talk.watch(turn)
       if (turn.asked && talk.isAt(turn, turn.asked) === undefined) turn.isFar = true
+      await speaksUp(turn)
       if (turn.signal.aborted) turn.code.push(WENT_ON)
       else if (turn.isHalf && !turn.forRoom && !(turn.asked && breaksOff(turn.heard) !== undefined)) await asksRest(turn)
       else if (!await readPrivate(turn) && !await talk.byCode(turn)) {
@@ -911,6 +912,19 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     turn.needsName = true
     await talk.askName(turn, agentsOf(ids), { reads: ids })
     return true
+  }
+  /** While it is quiet their words are asked first whether that is over with them: from then on this turn is one like any. */
+  const speaksUp = async (turn: Answering): Promise<void> => {
+    const heard = turn.whole ?? turn.heard
+    if (!turn.isOnQuiet || turn.isHalf || turn.forRoom || turn.signal.aborted || quietWish(heard, talk.now()) !== undefined) return
+    const wish = talk.past.findLast((one) => one.hush)?.heard
+    if (!await talk.isQuietOver?.({ ...(wish && { wish }), heard }, turn.signal).catch(() => false) || turn.signal.aborted) return
+    turn.code.push('they take the quiet back: it is over')
+    turn.speaksUp = true
+    delete turn.isOnQuiet
+    // What the model had begun to write it wrote as one that is quiet.
+    turn.early?.drop()
+    turn.early = undefined
   }
   const readPrivate = async (turn: Answering): Promise<boolean> => {
     const isQuiet = talk.isQuiet()
@@ -1429,6 +1443,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
           talk.begun.hush = 0
           if (hush > at) for (const [id, one] of talk.begun.raised) if (one.isTheirs && one.due === hush) talk.begun.raised.set(id, { ...one, due: at })
         }
+        // Its end was said, and nobody is there to take it: it is as the devices have it.
+        if (!line.pro && talk.hushed?.isOver) talk.hushed = undefined
         talk.pro = { pro: line.pro, quiet: line.quiet }
         if (!line.pro || line.quiet) {
           showing = undefined
