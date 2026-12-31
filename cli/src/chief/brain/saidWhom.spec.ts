@@ -162,7 +162,7 @@ describe('"it" is one, and "them" are those just spoken of', () => {
     expect(await tell(heard, ['everyone'], message, { who })).toMatchObject({ ok: false })
     expect([went(), crowds]).toEqual([[], [6]])
   })
-  it.each([['Fix all three titles.'], ['Message all clients about the delay.'], ['Kiểm tra mọi con số.'], ['Đứa nào rảnh làm trang chủ đi.'], ['Giữ cả ba màu.'], ['Make each one shorter.'], ['Xem con nào lỗi thì sửa.']])('"%s" is of things, or of one: it goes to nobody at once', async (heard) => {
+  it.each([['Fix all three titles.'], ['Message all clients about the delay.'], ['Kiểm tra mọi con số.'], ['Đứa nào rảnh làm trang chủ đi.'], ['Giữ cả ba màu.'], ['Make each one shorter.'], ['Xem con nào lỗi thì sửa.'], ['Giữ nguyên đám mây trong hình.']])('"%s" is of things, or of one: it goes to nobody at once', async (heard) => {
     expect(await tell(heard, ['everyone'], heard)).toMatchObject({ ok: false })
     expect(went()).toEqual([])
   })
@@ -192,6 +192,7 @@ describe('"it" is one, and "them" are those just spoken of', () => {
   it.each([
     ["It's late, everyone stop.", 'Stop.'], ["It's Friday, everybody save your work.", 'Save your work.'], ['Everyone keeps both files.', 'Keep both files.'], ['Mọi người giữ cả hai màu nha.', 'Giữ cả hai màu nha.'], ['All stop.', 'Stop.'], ['Stop all.', 'Stop.'],
     ['The agents should all stop.', 'Stop.'], ['Cả team nghỉ tay đi.', 'Nghỉ tay đi.'], ['Cho tất cả nghỉ tay đi.', 'Nghỉ tay đi.'], ['Thôi, tất cả dừng lại.', 'Dừng lại.'], ['Hôm nay tất cả nghỉ sớm.', 'Hôm nay nghỉ sớm.'], ['Have them all rest.', 'Rest.'],
+    ['Kêu nguyên đám nghỉ tay đi.', 'Nghỉ tay đi.'], ['Nguyên bọn chờ tới trưa nha.', 'Chờ tới trưa nha.'], ['Nói cả lũ chờ tới trưa.', 'Chờ tới trưa.'], ['Kêu hết mấy đứa chờ tới trưa.', 'Chờ tới trưa.'],
   ])('"%s" is for all, at once', async (heard, message) => {
     expect(await tell(heard, ['everyone'], message)).toMatchObject({ ok: true })
     expect([went().length, crowds]).toEqual([6, []])
