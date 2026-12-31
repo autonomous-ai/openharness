@@ -5,11 +5,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Kept } from '../listen/kept.js'
+import { openOutside, type Outside } from '../listen/own/outside.js'
 import { openOwn, type Conversation, type Own } from '../listen/own/own.js'
 import { openStates, STATES_PACE, type States } from '../listen/own/states.js'
 import { redact } from '../listen/redact.js'
 import { FakeComputer } from '../listen/testing/fakeHarness.js'
 import { KEYS } from '../listen/testing/keys.js'
+import { outsideId, outsideRow, putOutside } from '../listen/testing/outsideRows.js'
 import type { ChiefMessage } from '../types.js'
 import { keepStates, openStatesFile, type StatesFile } from './statesFile.js'
 import { Words } from './words.js'
@@ -34,6 +36,8 @@ class Computer {
   /** Its daemon, how its agents stand by that, and the file of it as each process has it. */
   readonly daemon: FakeComputer
   states: States
+  /** The agents outside Harness, by the file of them; with none there Harness's own are as they are alone. */
+  private outside: Outside
   private keeping: { close(): void }
   private file: StatesFile
   private talks: Conversation[] = []
@@ -44,6 +48,7 @@ class Computer {
     this.daemon = new FakeComputer(id)
     this.words = this.openWords()
     this.file = this.openFile()
+    this.outside = this.openOutside()
     this.own = this.openOwn()
     this.states = this.openStates()
     this.keeping = keepStates(this.states, { folder: this.folder, log: (line) => { logged.push(line) } })
@@ -64,16 +69,22 @@ class Computer {
   }
   readonly told: Array<{ id: string; state: string; at: number }> = []
   private openFile(): StatesFile { return openStatesFile({ folder: this.folder, changed: () => this.words.wrote('states'), purged: (agent) => this.words.forgot(this.id, agent) }) }
+  private openOutside(): Outside {
+    return openOutside({
+      folder: this.folder, log: (line) => { logged.push(line) },
+      harness: { list: async () => this.talks, held: () => [], follow: (changed) => { this.changed = changed; return () => {} } },
+    })
+  }
   private openStates(): States {
-    return openStates({
+    return this.outside.states(openStates({
       open: (asked) => this.daemon.open(asked), own: this.own, roster: () => ({ knows: () => true, isGuest: (agent) => this.daemon.guests.has(agent), clouds: () => new Set<string>(), close: () => {} }),
       remains: () => new Set(this.daemon.agents.keys()), leftAlone: () => null, gone: () => () => {}, starterOf: () => undefined, ownFolder: this.folder, log: (line) => { logged.push(line) }, now: Date.now, pace: { ...STATES_PACE, gone: 100 },
-    })
+    }), this.own)
   }
   private openOwn(): Own {
     const own = openOwn({
       folder: this.folder, data: join(root, 'data'), machine: this.id, log: (line) => { logged.push(line) }, now: Date.now, forgotten: () => this.forgotten,
-      source: { list: async () => this.talks, follow: (changed) => { this.changed = changed; return () => {} } }, stores: () => ({ follow() {}, leave() {}, async caughtUp() {}, async close() {} }),
+      source: this.outside.source, stores: () => ({ follow() {}, leave() {}, async caughtUp() {}, async close() {} }),
     })
     own.follow(({ messages }) => { if (messages.length) this.words.wrote('words') })
     return own
@@ -84,12 +95,13 @@ class Computer {
     meanwhile()
     this.words = this.openWords()
     this.file = this.openFile()
+    this.outside = this.openOutside()
     this.own = this.openOwn()
     this.states = this.openStates()
     this.keeping = keepStates(this.states, { folder: this.folder, log: (line) => { logged.push(line) } })
     this.words.listed()
   }
-  async close(): Promise<void> { this.keeping.close(); this.states.close(); this.file.close(); this.words.stop(); await this.own.close() }
+  async close(): Promise<void> { this.keeping.close(); this.states.close(); this.file.close(); this.words.stop(); await this.own.close(); this.outside.close() }
 
   /** What [agent] says goes to its conversation's file. */
   say(agent: string, ...texts: string[]): void { this.put(agent, 'assistant', ...texts.map((text) => [{ type: 'text', text }])) }
@@ -333,5 +345,33 @@ describe('a key', () => {
     const pieces = all.flatMap(({ name, key }) => Array.from({ length: key.length - 11 }, (_, i) => ({ name, piece: key.slice(i, i + 12) }))).filter(({ piece }) => !marks.includes(piece))
     expect(new Set(pieces.map(({ name }) => name)).size).toBe(KEYS.length)
     expect([...new Set(Object.entries(ways).flatMap(([way, text]) => pieces.filter(({ piece }) => text.includes(piece)).map(({ name, piece }) => `${name}: ${way} · ${text.slice(Math.max(0, text.indexOf(piece) - 60), text.indexOf(piece) + 20)}`)))]).toEqual([])
+  }, 120_000)
+
+  it('goes no way out of what is heard of an agent outside Harness either: its words, its question, its name, its folder and its app', async () => {
+    const [desk, laptop] = await pair()
+    const all = KEYS.map(([name, key], i) => ({ name, key, mask: redact(key), id: outsideId(i), path: join(root, `outside-${i}.jsonl`) }))
+    const line = (role: string, content: unknown): string => `${JSON.stringify({ type: role, uuid: `u${++clock}`, timestamp: new Date(clock = Math.max(clock, Date.now())).toISOString(), message: { role, content } })}\n`
+    const from = new Date(Date.now() - 60_000).toISOString()
+    for (const { key, path } of all) {
+      appendFileSync(path, line('user', `Paint with ${key} now.`) + line('assistant', [{ type: 'text', text: `It took ${key}.` }])
+        + line('assistant', [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: `paint --with ${key}` } }]) + line('user', [{ type: 'tool_result', tool_use_id: 't1', content: `Painted with ${key}` }])
+        + line('assistant', [{ type: 'tool_use', id: 't2', name: 'AskUserQuestion', input: { questions: [{ question: `Is ${key} the one?`, options: [{ label: `Yes, ${key}`, description: key }, { label: 'No' }] }] } }]))
+    }
+    // The devices' process masks what it writes: here as one that doesn't would.
+    putOutside(laptop.folder, ...all.map(({ key, id, path }, i) => outsideRow(i, { id, path, from, name: `Shed ${key}`, folder: key.includes('/') ? 'barn' : `barn ${key}`, app: `App ${key}`, state: 'asking', question: { id: `ask ${key}`, kind: i % 2 ? 'leave' : 'question' } })))
+    const at = (id: string): ReturnType<Words['states']>[number] | undefined => desk.words.states('laptop').find((row) => row.id === id)
+    await until(() => { for (const [i, { name, id, mask }] of all.entries()) expect(at(id)?.question, name).toMatchObject(i % 2 ? { text: 'It waits for leave to run a command.', options: [], isLeave: true } : { text: `Is ${mask} the one?`, options: [`Yes, ${mask}`, 'No'], isLeave: true }) })
+    await until(() => { for (const [i, { name, id, mask }] of all.entries()) expect(desk.texts('laptop')[id], name).toEqual([`Paint with ${mask} now.`, `It took ${mask}.`, expect.stringContaining(`Is ${mask} the one?`), ...(i % 2 ? ['It waits for leave to run a command.'] : [])]) })
+    // Its name, its folder and its app are there, and no key in them.
+    for (const { name, id, key } of all) {
+      const { name: its, folder, app } = at(id)!
+      expect([its.startsWith('Shed'), folder.startsWith('barn'), app?.startsWith('App') ?? key.includes('/')], name).toEqual([true, true, true])
+    }
+    // But for the file between its own two processes, which has where each conversation is, and which this spec wrote.
+    const files = net.flatMap((one) => readdirSync(one.folder, { recursive: true, withFileTypes: true }).filter((file) => file.isFile() && file.name !== 'outside.json').map((file) => readFileSync(join(file.parentPath, file.name), 'utf8')))
+    const marks = all.map(({ mask }) => mask).join('\n'), ways = { folders: files.join('\n'), computers: JSON.stringify(given), told: JSON.stringify([desk.told, desk.words.states('laptop'), laptop.states.rows()]), log: logged.join('\n') }
+    const pieces = all.flatMap(({ name, key }) => Array.from({ length: key.length - 11 }, (_, i) => ({ name, piece: key.slice(i, i + 12) }))).filter(({ piece }) => !marks.includes(piece))
+    expect([...new Set(Object.entries(ways).flatMap(([way, text]) => pieces.filter(({ piece }) => text.includes(piece)).map(({ name }) => `${name}: ${way}`)))]).toEqual([])
+    expect(Object.values(ways).filter((text) => text.includes(root))).toEqual([])
   }, 120_000)
 })

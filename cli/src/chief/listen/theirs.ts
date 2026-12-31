@@ -54,6 +54,6 @@ export function shortened<L extends Line>(line: L): L {
 
 /** [line], taken for the person's until [by] told that it is not: an answer that another agent pressed, or a program's words.
  *  They stay whole: that they are not the person's may be the mistake. */
-export function takenBack<L extends Line>(line: L, by: Pick<KeptLine, 'text'>): L {
-  return line.from === 'person' ? { ...line, from: 'other', ...(by.text === PRESSED ? {} : { program: true }) } : line
+export function takenBack<L extends Line>(line: L, by: Pick<KeptLine, 'text' | 'd'>): L {
+  return line.from === 'person' ? { ...line, from: 'other', ...(by.text === PRESSED ? {} : { program: true }), ...(by.d && { d: true }) } : line
 }

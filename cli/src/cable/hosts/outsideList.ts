@@ -94,6 +94,8 @@ interface Held {
   thereAt?: number
   awayAt?: number
   until?: number
+  /** Since when they were away before what is typed was theirs again, or another process had it. */
+  awaySince?: number
   /** By which another on the same number is told from it, and when it started: undefined where that isn't known, or where it may have
    *  come to this conversation long after. */
   generation?: string
@@ -159,11 +161,11 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
   const seen = openOutsideFile({ folder: deps.folder, changed: () => {} }), before = seen.rows() ?? []
   seen.close()
   const keeper = keepOutside({ folder: deps.folder, log: deps.log })
-  for (const { path, store, clarifiedAt, from, until, process: had, ...row } of before) {
+  for (const { path, store, clarifiedAt, from, until, awaySince, process: had, ...row } of before) {
     const theirs = had && from && (path || store) ? { process: had, from: Date.parse(from) } : undefined
     held.set(row.id, {
       // What stands there with none of its words may have been a script's until we stopped.
-      row, path, until: until ? Date.parse(until) : undefined, inTerminal: from !== undefined, isServed: false, others: [], heldAt: 0, takenAt: 0, seenBy: 0,
+      row, path, until: until ? Date.parse(until) : undefined, awaySince: awaySince ? Date.parse(awaySince) : undefined, inTerminal: from !== undefined, isServed: false, others: [], heldAt: 0, takenAt: 0, seenBy: 0,
       was: theirs && { process: theirs.process, after: theirs.from, until: until ? Date.parse(until) : undefined },
       gone: theirs && { ...theirs, until: until ? Date.parse(until) : writtenAt },
       after: !path && !store ? writtenAt : from ? Date.parse(from) : 0, ran: row.state !== 'stopped', nth: 0, isListed: false, times: 0, isResting: false, seenAt: -Infinity, activeAt: Date.parse(row.since),
@@ -177,11 +179,14 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
   const isGone = ({ pid, gone }: Held): boolean => pid === undefined && gone !== undefined
   const fromOf = ({ after, startedAt, seenBy }: Held): number => Math.max(after, startedAt ?? seenBy)
   const processNow = ({ pid, generation }: Held): string | undefined => pid === undefined || !generation ? undefined : processOf(pid, generation)
+  /** Until when what was typed to [one] was the person's who has it, were it over now. */
+  const endOf = ({ until, canLeave, thereAt, heldAt }: Held): number => until ?? (canLeave ? thereAt : undefined) ?? heldAt
   /** Another process has [one] now, and others had it until [after]: nothing that was known of those holds for it. */
   function takeUp(one: Held, after: number): void {
     const told = one.verdict?.told
     if (told && !isGone(one) && (one.pid !== undefined || one.isServed || isToldByProcess(one.row.engine))) one.verdict = { ...one.verdict, told: { folder: told.folder } }
     one.row.hasTerminal = false
+    if (one.isPersons) one.awaySince = endOf(one)
     Object.assign(one, { tty: undefined, hadTty: undefined, isUnderApp: undefined, isPersons: undefined, canLeave: undefined, thereAt: undefined, awayAt: undefined, until: undefined, generation: undefined, startedAt: undefined, seenBy: Date.now() - LATE_MS, ran: one.ran && !one.times, after: Math.max(one.after, after), takenAt: one.heldAt, nth: one.nth + 1 })
     due(one)
   }
@@ -208,9 +213,9 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
     const isSame = pid === undefined ? !had.length : isKept || (isIn && !isFewer)
     // It ran, and only now is it known where: since it is listed no other had it.
     const isFound = one.isServed && !had.length && one.isListed && !one.isResting && now - one.seenBy < FOUND_MS
-    if (!isSame) one.gone = pid === undefined && one.isPersons ? { process: processNow(one), from: fromOf(one), until: one.until ?? (one.canLeave ? one.thereAt : undefined) ?? one.heldAt } : undefined
+    if (!isSame) one.gone = pid === undefined && one.isPersons ? { process: processNow(one), from: fromOf(one), until: endOf(one) } : undefined
     // Another had it since our start: what it wrote is not of the one of before.
-    if (!isSame && had.length) one.was = undefined
+    if (!isSame && had.length && one.was) wasAnothers(one, one.was)
     if (isSame && pid !== one.pid) one.generation = undefined
     // Back after it was over, in the same process too: who had it meanwhile nobody saw.
     const isBack = !one.isListed && one.row.state === 'stopped'
@@ -255,7 +260,7 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
   /** The clock was set back: they had it until no later than now, or what a script types until then would be theirs. */
   function setBack(one: Held, now: number): void {
     const upTo = (at: number | undefined): number | undefined => at === undefined ? undefined : Math.min(at, now)
-    Object.assign(one, { heldAt: Math.min(one.heldAt, now), thereAt: upTo(one.thereAt), until: upTo(one.until) })
+    Object.assign(one, { heldAt: Math.min(one.heldAt, now), thereAt: upTo(one.thereAt), until: upTo(one.until), awaySince: upTo(one.awaySince) })
     if (one.gone) one.gone.until = Math.min(one.gone.until, now)
   }
 
@@ -301,6 +306,8 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
     const { process: had, from, until } = isGone(one) ? one.gone! : { process: one.isPersons ? processNow(one) : undefined, from: fromOf(one), until: one.until }
     return { ...row, folder, ...(path && { path }), ...(store && { store }), hasTerminal: row.hasTerminal && row.state !== 'stopped',
       ...((isGone(one) || one.isPersons || one.inTerminal || isToldByProcess(row.engine)) && { from: iso(from) }), ...(until !== undefined && { until: iso(until) }),
+      // While it isn't known whether it is that process still, `from` is of none of its times.
+      ...(one.awaySince !== undefined && (!one.was || isGone(one)) && { awaySince: iso(one.awaySince) }),
       ...(had && { process: had }), ...(clarifiedAt && { clarifiedAt }) }
   }
 
@@ -430,8 +437,10 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
     // they typed a moment ago is why it is looked at.
     const isUnseen = before.canLeave && (one.isPersons ? now - last > UNSEEN_MS : one.awayAt === undefined && (one.startedAt ?? one.seenBy) < openedAt)
     if (isUnseen) one.awayAt = now - LATE_MS
+    const from = fromOf(one)
     // They came, or left and came back, one of those between two looks too.
     if (!one.isPersons || isUnseen || one.until !== undefined || before.came > last) one.after = Math.max(one.after, before.from, one.awayAt ?? 0)
+    if (one.isPersons && fromOf(one) > from) one.awaySince = one.until ?? last
     Object.assign(one, { isPersons: true, canLeave: before.canLeave, thereAt: now, until: undefined })
   }
 
@@ -442,13 +451,23 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
     return hadAnother || started < one.takenAt || (!one.ran && started < writtenAt)
   }
 
+  /** What a person had before our start another process has now. */
+  function wasAnothers(one: Held, { until = writtenAt }: NonNullable<Held['was']>): void {
+    one.awaySince = until
+    one.was = undefined
+  }
+
   /** [one] is of before our start, and it is known which process has it now: the one that a person had is theirs still. */
   function takeBack(one: Held): void {
     if (!one.was || !one.generation) return
     const { process: had, after, until } = one.was
     one.was = undefined
     // Another has it, or it isn't known which: it is of the one of before until we stopped.
-    if (one.others.length || had !== processOf(one.pid!, one.generation)) { one.after = Math.max(one.after, writtenAt); return }
+    if (one.others.length || had !== processOf(one.pid!, one.generation)) {
+      one.after = Math.max(one.after, writtenAt)
+      wasAnothers(one, { process: had, after, until })
+      return
+    }
     // They were away: if they are back, nobody saw when.
     Object.assign(one, { isPersons: true, canLeave: true, seenBy: after, after, until, awayAt: until === undefined ? undefined : Date.now() - LATE_MS })
   }

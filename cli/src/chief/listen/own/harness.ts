@@ -6,10 +6,15 @@ import { env } from '../../../config/env.js'
 import { hermesDbPath } from '../../../engines/hermes/contract.js'
 import { STORE_ENGINES } from '../../../engines/otherEngines.js'
 import { watchReplaced } from '../../../lib/replacedFile.js'
-import type { Conversation, Source } from './own.js'
+import type { Conversation, Held, Source } from './own.js'
 
 /** The registry is written at every hook of every agent: it is read again once so long at most (listen/roster.ts). */
 const AGAIN_MS = 1_000
+
+export interface HarnessAgents extends Source {
+  /** The conversations that Harness has now, a guest's too and one that has no file yet. */
+  held(): Held[]
+}
 
 type Row = Record<string, unknown>
 const string = (value: unknown): string => (typeof value === 'string' ? value : '')
@@ -33,8 +38,12 @@ async function conversationOf(row: Row): Promise<Conversation[]> {
   return store ? [{ agent, engine, session, store }] : []
 }
 
+/** Not one of a year that no order by letters holds for. */
+const heldIn = ({ engine, sessionId, boundAt }: Row): Held[] => (string(sessionId)
+  ? [{ engine: string(engine), session: string(sessionId), ...(typeof boundAt === 'number' && boundAt >= 0 && boundAt < 253_402_300_800_000 && { bound: new Date(boundAt).toISOString() }) }] : [])
+
 /** [dataDir]: the daemon's. */
-export function harnessAgents(dataDir: string): Source {
+export function harnessAgents(dataDir: string): HarnessAgents {
   const path = join(dataDir, 'registry.json')
   let known: Row[] = []
   /** The rows as they are; those of the last time while the file cannot be read, or every agent would be left. */
@@ -47,8 +56,9 @@ export function harnessAgents(dataDir: string): Source {
   }
   return {
     list: async () => (await Promise.all(rows().map(conversationOf))).flat(),
+    held: () => rows().flatMap(heldIn),
     follow(changed) {
-      const now = (): string => JSON.stringify(rows().map((row) => [row.agentId, row.engine, row.sessionId, row.transcriptPath, row.guest, row.hermesHome, row.openclawStateDir]))
+      const now = (): string => JSON.stringify(rows().map((row) => [row.agentId, row.engine, row.sessionId, row.transcriptPath, row.guest, row.hermesHome, row.openclawStateDir, row.boundAt]))
       let seen = now()
       return watchReplaced(path, AGAIN_MS, () => { const is = now(); if (is !== seen) { seen = is; changed() } })
     },
