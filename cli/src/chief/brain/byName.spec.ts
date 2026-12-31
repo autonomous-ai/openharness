@@ -18,7 +18,7 @@ beforeEach(async () => {
   ;[shop] = ['Shop', 'Docs'].map((name) => reader.add(name)) as [ChiefAgent]
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {}, now })
   const delivery = openDelivery({ reader, decisions, devices })
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: obeys(() => talk, delivery, () => reader.agents(), async () => ({ text: `<say>${reply}</say>`, tokens: 1 })), close: async () => {} }, log: () => {}, whom: async () => odds, now })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: obeys(() => talk, delivery, () => reader.agents(), async (_, options) => { const text = `<say>${reply}</say>`; options?.onText?.(text, false); return { text, tokens: 1 } }), close: async () => {} }, log: () => {}, whom: async () => odds, now })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false }); talk.line({ touch: 'talk' })
   for (let n = 0; n < 6; n++) await say('how is Shop')
@@ -105,7 +105,7 @@ describe('where others are about', () => {
     expect(sent()).toEqual([expect.stringMatching(new RegExp(limit, 'i'))])
   })
   it.each(['Ừ, nhưng để thứ Hai.', 'Ừ, nhưng bảo Shop để đến thứ Hai.', 'Ừ Shop, mà chỉ in một tấm thôi.', 'Được, chiều mai nha.', 'Ừ, mai nha.'])('"%s" too', async (heard) => {
-    await ask('Xong tấm áp phích rồi. In luôn nhé?', VI)
+    await ask('Xong tấm áp phích rồi. In luôn nhé?', { ...VI, topic: 'Áp phích' })
     const said = await say(heard), limit = heard.replace(/^\p{L}+(?: Shop)?, |(?: nha)?\.$/gu, '')
     expect([said, sent()]).toEqual([expect.stringContaining(limit), []])
     await say('Ừ, Shop.')
@@ -136,7 +136,7 @@ describe('where others are about', () => {
   })
   it('the question says whose it is', async () => {
     await ask('The poster is ready. Print it?')
-    expect(devices.clips.at(-1)!.text).toBe('Shop asks: Print it?')
+    expect(devices.clips.at(-1)!.text).toBe('Shop asks: The poster is ready. Print it?')
     talk.line({ over: 'silence' }); await ask('Print it for Shop?')
     expect(devices.clips.at(-1)!.text).toBe('Print it for Shop?')
   })
@@ -206,7 +206,7 @@ describe('where others are about', () => {
   })
   it('and a yes, as a no was, is no yes to the question', async () => {
     await ask('The poster is ready. Print it?'); await say('No.')
-    expect([await say('Yes, Shop.'), sent()]).toEqual(['Shop asks: Print it?', []])
+    expect([await say('Yes, Shop.'), sent()]).toEqual(['Shop asks: The poster is ready. Print it?', []])
     await say('Yes, Shop.')
     expect(sent()).toEqual(['Print it now'])
   })
@@ -275,6 +275,15 @@ describe('a private one', () => {
       expect(await say('Read it to me.')).toBe(CUE)
       expect(await say('Read it to me.')).toBe('')
       expect([await say('Yes, Shop.'), sent()]).toEqual([expect.stringContaining(OUT), []])
+    })
+    it.each(['Yes, the pay.', 'Yes, raise it.', 'Sure, his pay.'])('"%s", a yes with a word of its own: it hears how to confirm, and then it is read out', async (yes) => {
+      await ask(OUT, SECRET); reply = 'Then his pay goes up, Shop will do it.'
+      expect([await say(yes), sent()]).toEqual([CUE, []])
+      expect([await say('Yes, Shop.'), sent()]).toEqual([expect.stringContaining(OUT), []])
+    })
+    it.each(['His pay, that is fine.', 'The pay, go ahead with it.'])('"%s": nothing is said of it as if it were done', async (words) => {
+      await ask('Raise his monthly pay in spring?', SECRET); reply = 'Then his monthly pay is raised in spring, Shop will do it.'
+      expect([await say(words), sent()]).toEqual([expect.not.stringContaining('will do it'), []])
     })
     it.each(['Yes.', 'Yes, Docs.', 'No.', 'No, Shop.', 'Yes, Shop is open till six.'])('"%s" opens nothing', async (said) => {
       await ask(OUT, SECRET)

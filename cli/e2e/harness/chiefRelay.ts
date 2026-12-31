@@ -169,6 +169,8 @@ export class ChiefRelay {
       if (word !== undefined) return this.word([word, word === '0' ? 'a' : '0'], 0.95, res)
     }
     if (path.endsWith('/chat/completions') && body.includes('The person, since they began: ')) return this.through(body, res)
+    // What they said beside an order goes along with it (brain/needed.ts).
+    if (path.endsWith('/chat/completions') && body.includes('Write one word: needed or beside.')) return this.word(['needed', 'beside'], 0.97, res)
     if (path.endsWith('/chat/completions') && this.whom && body.includes('Heard now: ')) return this.judge(body, res)
     if (path.endsWith('/chat/completions') && this.reads && body.includes('The ways to answer it:')) return this.read(body, res)
     if (path.endsWith('/chat/completions') && this.bears && body.includes('The sentence: ')) return this.bear(body, res)
@@ -255,6 +257,10 @@ export class ChiefRelay {
   private weigh(body: string, res: ServerResponse): void {
     const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }, is = this.lasts(/(?:It is told|The agent is told to do this): "([^]*)"\s*$/.exec(messages.at(-1)!.content)?.[1] ?? '')
     if (is === undefined) { res.writeHead(404).end('{}'); return }
+    // Whether what a word names as grave is only a draft: never here.
+    if (/^small: /mu.test(messages[0]!.content)) return this.word(['small', 'grave'], 0.01, res)
+    // Whether something protects less after it, the question beside that one: of nothing in these stories.
+    if (/^loosens: /mu.test(messages[0]!.content)) return this.words({ plain: 0.98, loosens: 0.01, blind: 0.01 }, res)
     this.word(['never', 'undo'], is ? 0.98 : 0.02, res)
   }
   /** The letter that its option has in this order. */

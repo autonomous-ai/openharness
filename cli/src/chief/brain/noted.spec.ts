@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Book } from '../shared/book.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { asksForIt } from './heard.js'
+import { remindsOf } from './when.js'
 import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
@@ -95,3 +96,51 @@ describe.each([
     expect(devices.sends).toEqual([])
   })
 })
+
+// Chief has no clock but for a question that waits: "Nine o'clock, I'll remind you." was heard, and nothing came.
+describe.each([
+  ['en', "I can't set reminders yet.", "Sure, I'll remind you at nine.", ['Remind me at nine to take my pills.', 'Can you remind me to buy milk?', 'Remind me in ten minutes to call the bank.', 'Wake me at six.', 'Set a timer for ten minutes.']],
+  ['vi', 'Hiện chưa đặt được lời nhắc.', 'Chín giờ nhắc uống thuốc nhé.', ['Chín giờ nhắc anh uống thuốc nhé.', 'Mười phút nữa nhắc mình tắt bếp nha.', 'Nhắc anh mua sữa nhé.', 'Lát nữa nhắc mình gọi cho mẹ.', 'Sáu giờ sáng mai gọi anh dậy nhé.']],
+] as const)('a reminder of something of their own is not promised (%s)', (tongue, cannot, promise, all) => {
+  const waits = async (): Promise<string> => {
+    const [docs] = reader.agents(), question = tongue === 'en' ? 'Paint the door red?' : 'Sơn cửa màu đỏ nhé?'
+    const { id } = decisions.add({ kind: 'design', agent: docs!.id, message: reader.write(docs!, 'agent', question).n, question, options: ['Yes', 'No'], facts: [], spoken: question, pick: 0, yes: 0, no: 1, why: 'x' })
+    talk.line({ over: 'silence' }); await pass(50); talk.line({ touch: 'next', decision: id }); await pass(50)
+    return id
+  }
+  it.each(all)('"%s"', async (words) => {
+    odds = 2; mind = () => `<say>${promise}</say>`
+    expect(await say(words)).toBe(cannot)
+  })
+  it.each(all)('"%s" puts off no question that is before them', async (words) => {
+    odds = 2; mind = () => `<say>${promise}</say>`
+    const id = await waits()
+    expect(await say(words)).toBe(cannot)
+    expect(decisions.open().map((one) => one.id)).toEqual([id])
+    expect(devices.sends).toEqual([])
+  })
+  it.each(tongue === 'en' ? ['Remind me in an hour.', 'Remind me after lunch, around two.', 'In an hour, remind me.', 'At two ask me again.'] : ['Nhắc anh lúc hai giờ.', 'Một tiếng nữa nhắc anh.', 'Hai giờ chiều nhắc anh nha.', 'Một tiếng nữa hỏi lại nhé.'])('and the question that is before them comes again at "%s"', async (words) => {
+    odds = 2; const id = await waits()
+    expect(await say(words)).toMatch(tongue === 'en' ? /I will ask you/ : /sẽ hỏi lại/)
+    expect(decisions.get(id)).toMatchObject({ how: 'later' })
+  })
+  it('nor by the model, in words of theirs that code does not know', async () => {
+    odds = 2; mind = () => `<say>${tongue === 'en' ? "Sure, I'll remind you at nine." : 'Dạ, chín giờ em sẽ nhắc anh.'}</say>`
+    expect(await say(tongue === 'en' ? 'My pills are at nine, do not let me forget them.' : 'Chín giờ anh phải uống thuốc, đừng để anh quên.')).toBe(cannot)
+  })
+  it('and an order beside it is not lost: the model reads both', async () => {
+    odds = 2; let asked = 0; mind = () => { asked++; return `<say>${tongue === 'en' ? "I'll remind you at nine." : 'Chín giờ em sẽ nhắc anh.'}</say>` }
+    const said = await say(tongue === 'en' ? 'Remind me at nine to take my pills, and tell Docs to stop.' : 'Chín giờ nhắc anh uống thuốc, và bảo Docs dừng lại.')
+    expect(asked).toBeGreaterThan(0)
+    expect(said).not.toMatch(/I'll remind|sẽ nhắc/)
+  })
+  it('nor that it will ask then', async () => {
+    odds = 2; mind = () => `<say>${tongue === 'en' ? "I can't set reminders yet, but at nine I'll ask you." : 'Hiện chưa đặt được lời nhắc, nhưng đến chín giờ tôi sẽ hỏi lại.'}</say>`
+    expect(await say(tongue === 'en' ? 'My pills are at nine, do not let me forget them.' : 'Chín giờ anh phải uống thuốc, đừng để anh quên.')).toBe(cannot)
+  })
+  it('nor in a promise with nobody in it', async () => {
+    odds = 2; mind = () => `<say>${tongue === 'en' ? 'Nine it is, a reminder for your pills.' : 'Chín giờ tối uống thuốc nha, mười phút nữa nhắc.'}</say>`
+    expect(await say(tongue === 'en' ? 'My pills are at nine, do not let me forget them.' : 'Chín giờ anh phải uống thuốc, đừng để anh quên.')).toBe(cannot)
+  })
+})
+it.each(['Remind me what Docs did last week.', 'Remind me about the lamp.', 'Remind Docs to close the shop.', 'Nhắc Docs đóng trang shop nhé.', 'Nhắc lại cho anh nghe đi.', 'Nhắc anh vụ cái đèn đi.', 'Tell Docs to wait and remind me at two.', 'The lamp is to remind me of home.', 'Remind me when Docs is done.', 'Docs nhắc anh hôm qua rồi.', 'Set the timer on the page to ten minutes.', 'Set a timer on the kitchen page.', 'Đặt hẹn giờ trên trang là mười phút nhé.', 'Sửa cái nút hẹn giờ giúp mình.'])('"%s" sets no reminder', (words) => { expect(remindsOf(words)).toBeUndefined() })

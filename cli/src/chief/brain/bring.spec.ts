@@ -140,6 +140,18 @@ describe('a name in a choice the looks marked public', () => {
     expect(calls).toEqual([])
     expect(privateRow(d, agents)).toBe(true)
   })
+  it.each([
+    ['Should the password field use a lock icon?', 'no', false],
+    ['Mật khẩu hiển thị bằng dấu chấm hay dấu sao?', 'no', false],
+    ['Copy the password into the note?', 'yes', true],
+    ['Keep the password in the shared file?', 'unsure', true],
+    ['Show the password in the log?', 'failed', true],
+  ] as const)('checks what the words disclose when the look marked "%s" private', async (text, answer, hidden) => {
+    const { d, calls, agents } = await open(text, answer, true)
+    expect(calls[0]).toContain(text)
+    expect(privateRow(d, agents)).toBe(hidden)
+    if (!hidden) expect(privateRow({ ...d, facts: ['The value is included.'] }, agents)).toBe(true)
+  })
   it('does not ask a name question for a private look or a known agent', async () => {
     expect((await open('Print this for Mira?', 'no', true)).calls).toEqual([])
     expect((await open('Let Shop choose?', 'no')).calls).toEqual([])

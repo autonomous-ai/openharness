@@ -10,13 +10,8 @@
  */
 type Said = Record<'en' | 'vi', string>
 
-/** What the devices say by themselves (cable/chiefPro.ts). */
-export const DEVICES = {
-  /** With its voice service away: from the sound this computer keeps. */
-  out: { en: "[sorry] I've lost my connection. I'll tell you when I'm back.", vi: '[sorry] Mất kết nối rồi. Có lại là báo ngay nhé.' },
-  /** Its cable was gone for a moment, in a talk. */
-  back: { en: '[sorry] Sorry, I dropped out for a second. Go on.', vi: '[sorry] Xin lỗi, vừa mất kết nối một chút. Nói tiếp nhé.' },
-} as const satisfies Record<string, Said>
+/** What the devices say by themselves, with Chief's voice service away: from the sound this computer keeps (cable/chiefPro.ts). */
+export const OUT: Said = { en: "[sorry] I've lost my connection. I'll tell you when I'm back.", vi: '[sorry] Mất kết nối rồi. Có lại là báo ngay nhé.' }
 
 /** When there is no thinking. */
 export const AWAY = {
@@ -73,13 +68,13 @@ export const BYES: Record<'en' | 'vi', string[]> = { en: ["[cheerful] I'm here i
 export const STANDBY: Record<'en' | 'vi', readonly string[]> = { en: all('en'), vi: all('vi') }
 function all(tongue: 'en' | 'vi'): string[] {
   const { asked, told } = MOMENTS[tongue]
-  return [...new Set([...[...Object.values(DEVICES), ...Object.values(AWAY), ...Object.values(SHORT)].map((one) => one[tongue]), ...GOT[tongue], ...asked, ...told, ...BYES[tongue]])]
+  return [...new Set([...[OUT, ...Object.values(AWAY), ...Object.values(SHORT)].map((one) => one[tongue]), ...GOT[tongue], ...asked, ...told, ...BYES[tongue]])]
 }
 /** Of those, what a person may say as well: asked to tell somebody or to look something up, where they did not hear Chief, or have no time for
  *  it. By itself it tells of no other Chief, until one was heard there (brain/room.ts). */
 export const ANYBODYS: readonly string[] = [
   "I'm passing that on.", "They'll have it in a second.", "I'll get that to them.", 'Let me look that up.', "I'll find that out.", "I'm seeing to it.", 'That was the last one.', 'That one has its answer.',
-  "I couldn't make that out. Once more?", "I can't think right now. Ask me again in a minute.", "I can't think right now. I'll tell you once I'm back.", 'Sorry, I dropped out for a second. Go on.', "Take your time, I'm here.", "I'm here when you're ready.", "I'm here if you need me.", 'Talk to you later.',
+  "I couldn't make that out. Once more?", "I can't think right now. Ask me again in a minute.", "I can't think right now. I'll tell you once I'm back.", "Take your time, I'm here.", "I'm here when you're ready.", "I'm here if you need me.", 'Talk to you later.',
   'Để chuyển lời ngay.', 'Đang chuyển lời đây.', 'Để báo ngay cho.', 'Đang tìm giúp đây.', 'Đang kiểm tra giúp đây.', 'Rất sẵn lòng.', 'Ghi nhận rồi.', 'Việc đó có câu trả lời rồi.',
-  'Chưa nghe ra câu đó. Nói lại giúp nhé?', 'Giờ chưa trả lời được. Một phút nữa hỏi lại nhé.', 'Giờ chưa trả lời được. Có lại là báo ngay nhé.', 'Mất kết nối rồi. Có lại là báo ngay nhé.', 'Xin lỗi, vừa mất kết nối một chút. Nói tiếp nhé.', 'Cứ từ từ nghĩ nhé, không vội.', 'Cứ thong thả nhé.', 'Hẹn gặp lại nhé.',
+  'Chưa nghe ra câu đó. Nói lại giúp nhé?', 'Giờ chưa trả lời được. Một phút nữa hỏi lại nhé.', 'Giờ chưa trả lời được. Có lại là báo ngay nhé.', 'Mất kết nối rồi. Có lại là báo ngay nhé.', 'Cứ từ từ nghĩ nhé, không vội.', 'Cứ thong thả nhé.', 'Hẹn gặp lại nhé.',
 ]

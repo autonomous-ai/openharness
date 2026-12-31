@@ -294,6 +294,14 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
   const orderOf = (input: Input): Parameters<Delivery['tell']>[1] => ({
     agents: (Array.isArray(input.agents) ? input.agents : [input.agents ?? input.agent]).map(text).filter(Boolean), message: text(input.message), who: text(input.who), words: text(input.words),
   })
+  /** All orders of the message that the model writes now. */
+  const ordersOf = (turn: Turn | undefined): Array<ReturnType<typeof orderOf>> => { const tell = talking.find(({ name }) => name === 'tell')!; return (turn?.calls?.all ?? []).flatMap((one) => (one.name === 'tell' ? orderOf(asMeant(tell, one.input)) : [])) }
+  /** One call for each of them is one order for all of them: it goes to all at once, and is asked first where that is many. */
+  const inOne = (turn: Turn | undefined, input: Input): ReturnType<typeof orderOf> => {
+    const its = orderOf(input)
+    return { ...its, agents: [...new Set([...its.agents, ...ordersOf(turn).flatMap(({ message, agents }) => (plain(message) === plain(its.message) ? agents : []))])] }
+  }
+  const asksAhead = (turn: Turn | undefined): void => { for (const its of ordersOf(turn)) talk?.delivery.ahead(turn, inOne(turn, { ...its })) }
   const delivered = async (doing: ReturnType<Delivery['decide']> | undefined): Promise<string> => {
     const answer = await (doing ?? Promise.resolve({ ok: false as const, why: 'Nobody is talking to you now, so nothing was sent.' }))
     if (!answer.ok) throw new Refused(answer.why)
@@ -325,11 +333,9 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
       },
       required: ['agents', 'message', 'words'],
       run(input) {
-        const turn = talk?.turn(), its = orderOf(input)
-        // One call for each of them is one order for all of them: it goes to all at once, and is asked first where that is many.
-        const alike = (turn?.calls?.all ?? []).filter(({ name }) => name === 'tell').map((one) => orderOf(asMeant(this, one.input))).filter(({ message }) => plain(message) === plain(its.message))
-        const beside = (turn?.calls?.all ?? []).filter(({ name }) => name === 'tell').flatMap((one) => orderOf(asMeant(this, one.input)).agents)
-        return delivered(talk?.delivery.tell(turn, { ...its, beside, agents: [...new Set([...its.agents, ...alike.flatMap(({ agents }) => agents)])] }))
+        const turn = talk?.turn()
+        const beside = ordersOf(turn).flatMap(({ agents }) => agents)
+        return delivered(talk?.delivery.tell(turn, { ...inOne(turn, input), beside }))
       },
     },
     {
@@ -385,7 +391,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
         // A quote can miss a limit, or the words that take the whole thing back.
         const dropping = drop && words && /(?:^| )(?:forget|drop|remove|delete|cancel|stop|bỏ|xóa|xoá|quên|thôi)(?: |$)/u.test(plain(words))
         const rule = words && !dropping ? readRule(heard, turn.since ?? now(), reader.agents(), turn.unsure) : undefined
-        if (words && !dropping && (!rule || 'question' in rule)) throw new Refused('Nothing was kept. Only keep a rule with a clear duration in their own words.')
+        if (words && !dropping && (!rule || 'question' in rule)) throw new Refused('Nothing was kept. If it is what one of their agents or all of them are to do, it is an order and needs no duration: call tell now, with "everyone" for all. Only a rule for you is kept, with a clear duration in their own words.')
         const gone = drop ? notes.dropRule(drop) : undefined
         if (drop && gone === undefined) throw new Refused(`There is no rule ${drop}.`)
         const kept = rule && 'words' in rule && notes.addRule(rule.words, rule.until)
@@ -447,6 +453,8 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
     // The model has none for a question (door.ts). Of one that calls one all the same, or a server between that does not hold to it, nothing comes.
     if (session === 'talk' && talk?.turn()?.isPlain) return say(`They only asked something, and nothing is done for that. ${ANSWER_NOW}`, true)
     const mayAct = tool && talking.includes(tool) ? talk?.turn()?.mayAct : undefined
+    // Each order of this message, also one that it still writes: they wait for the slowest check alone, and most of that while their microphone is open.
+    if (tool?.name === 'tell' && mayAct) { const turn = talk?.turn(); asksAhead(turn); void turn?.calls?.whole.then(() => asksAhead(turn)) }
     if (mayAct && !await mayAct) return say('Not done: they went on speaking, or had their answer already. Do nothing more for it.', true)
     if (session === 'ideas' && looks-- < 1) return say(isFree ? 'Not yet. Write down your ten ideas first, from the notes alone: nothing is looked up in step one.' : 'That was the last look. Write down what stands by what you have seen.', true)
     if (!tool) return say(`No tool is called that. There are: ${sets[session].map((one) => one.name).join(', ')}.`, true)

@@ -157,7 +157,6 @@ export class RealPro {
     if (!hit) throw new Error(`nothing on ${this.screen.page} does ${action} ${id ?? ''}: ${JSON.stringify(this.screen.hits)}`)
     this.tap(hit.x + (hit.w >> 1), hit.y + (hit.h >> 1))
   }
-  hold(ms = 1_400): void { this.note('> a hold'); this.touch(1, 360, 354, 0); this.touch(1, 363, 355, 600); this.touch(0, 362, 353, ms) }
   /** DECISIONS lies left of the light, LIVE right of it: a finger that goes left brings what lies right. */
   swipe(to: 'left' | 'right'): void {
     this.note(`> a swipe ${to}`)

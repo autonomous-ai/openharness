@@ -1,6 +1,2 @@
-look:be 229 195 490 463
-look:cli 253 195 463 463
-look:be:offline 279 270 441 461
-look:docs 164 195 437 459
 live 553 103 631 185
 live:rest 94 315 162 396

@@ -30,6 +30,9 @@ their build. `os/` is not one of them: it [sets up Intern 3 computers](os/README
 - Voice messages play only.
 - Chief is talked to like a person, never used like a device: always voice, never UI. It asks aloud, and what they say is the
   answer, a yes too. It never asks for a tap, a button or a look at a screen (anh Dee, 2026-12-30).
+- It just works, like magic. No switch to turn something on or off, no option, no "do you want this?": every one of them
+  makes the magic disappear. Choose what is best for the person and build that, and add nothing that anh Dee did not ask
+  for (anh Dee, 2026-12-31). Chief still asks, aloud, before something is deleted, paid or published.
 - Agents are the labs' own CLIs with their default settings.
 - Accept all stays off for subscriptions until Anthropic and OpenAI confirm in writing.
 - Talking to anh Dee: plain words, 1-3 short lines, more only when asked.

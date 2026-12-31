@@ -10,7 +10,7 @@ swipe apart, and starts on the one in the middle.
 
 - **The light** is where you talk with Chief. Bright blue, it moves with whoever talks, Chief or you: when Chief stops, it is your
   turn. Say nothing and it sinks as your time runs out. Dim blue with one bright head running round: Chief thinks. Small and dim:
-  nobody talks, and the microphone is shut (silver: quiet; grey: this computer has no Chief).
+  nobody talks, and the microphone is shut (grey: this computer has no Chief).
 - **Decisions**, a swipe right, is what waits for you, the most pressing first, and since when. Tap one to talk about it.
 - **Live**, a swipe left, is your agents.
 
@@ -22,8 +22,7 @@ while you talk and what you said is sent, swipe away while Chief speaks and you 
 - Tap while you talk and what you said is sent at once: Chief answers, and listens again. Tap with nothing said, or while Chief thinks, and
   it rests. Tap while Chief speaks and it stops to listen.
 - In a loud office Chief goes by your voice, the nearest one, and answers when you are done.
-- Hold the light for more than a second for quiet, and again to end it. Chief says each time what that does, and begins nothing while it
-  is quiet.
+- Say "Be quiet" and Chief begins nothing until that is over. A tap may last as long as you like: it is a tap.
 - Try "What's waiting?", "Why?", "Tell Docs to wait until Monday", "Just the first two", "The rest tomorrow" and "Louder".
 
 Chief says "Sent" once the agent has your words, and not before.
@@ -34,7 +33,6 @@ A swipe left from the light: a tile for each agent. What you say to one goes to 
 
 - Tap a tile and speak; tap it again and the note is sent. A swipe up discards it. The same light fills the tile meanwhile and
   moves with your voice. A pause ends nothing: a note may be ten minutes long.
-- Hold a tile for a closer look, and tap there to speak. A swipe right goes back.
 - The names over the tiles choose a team or an app, **All** is everyone. The grid icon goes through 3×3, 2×2 and 1×1, and the
   Pro keeps that size.
 - Whoever you wrote to last comes first, on the Pro or at the computer. The tiles hold still while you scroll, touch or speak.
@@ -44,7 +42,7 @@ While Chief is away the light and the decisions are grey, and Live works in full
 See any screen without a board, from `firmware/`:
 
 ```sh
-python3 test/pod_render.py chief:listen:loud decisions decisions:none decisions:viet live live:note look:desk --now 118340
+python3 test/pod_render.py chief:listen:loud decisions decisions:none decisions:viet live live:note --now 118340
 PRO_REVIEW_DIR=/tmp/pro-review bash test/test_pro_sim.sh   # the frames of the whole walk
 ```
 
@@ -135,7 +133,7 @@ never plays (the alert scenes, the small working and done loops) and Codex's row
 
 Codex is HD and is not imported: `firmware/scripts/upscale_codex.py` upscales the art into `firmware/assets/codex/hd`,
 `firmware/scripts/gen_pro_codex.py` turns that into `firmware/main/pod/pets_codex.c` (`pod_codex_pet`), and
-`pod_pet_for("codex")` returns it ahead of `ht_pets`. It is drawn at zoom 8 in the closer look; Live's tiles draw it below 1x, in sixteenths.
+`pod_pet_for("codex")` returns it ahead of `ht_pets`. Live's tiles draw it below 1x, in sixteenths.
 The generator copies the round's Codex timings and geometry as literals, so a retime on the round does not propagate: update them by hand.
 `test/codex_size.py` holds its on-screen size.
 

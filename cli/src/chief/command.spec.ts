@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { runChiefCommand, type ChiefCommandDeps } from './command.js'
+import { Book } from './shared/book.js'
 
 let root: string
 let said: string[]
@@ -18,6 +19,12 @@ const keep = (...names: string[]) => {
 const left = (name: string) => readdirSync(join(root, 'chief', name)).filter((file) => file !== 'book.json')
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'chief-forget-')); said = [] })
 afterEach(() => rmSync(root, { recursive: true, force: true }))
+
+it('does not offer a separate history switch', async () => {
+  expect(await run(['history', 'on'])).toBe(2)
+  expect(said.join(' ')).not.toContain('chief history')
+  expect(existsSync(join(root, 'chief', 'a', 'settings.jsonl'))).toBe(false)
+})
 
 it('asks the devices, says it once it is done, and names a computer that is told later', async () => {
   keep('a')

@@ -117,7 +117,8 @@ describe('at work', () => {
   let calls: Decision[], isOver: boolean, changed: () => void, logs: string[], steps: Array<Partial<Step>>, trainer: Trainer | undefined
   /** When they had everything forgotten. */
   let forgot: string | undefined
-  const decide: DecideAccess = async (what, body) => {
+  let decide: DecideAccess
+  const answers: DecideAccess = async (what, body) => {
     asked.push({ what, ...(body && { body: JSON.parse(gunzipSync(body as Buffer).toString('utf8')) as { zone: string; knew: number; calls: Decision[] } }) })
     if (fails) throw fails
     if (what === 'forget') state = { ready: false, learning: false }
@@ -126,7 +127,7 @@ describe('at work', () => {
   }
   beforeEach(() => {
     folder = mkdtempSync(join(tmpdir(), 'chief-trainer-'))
-    asked = []; fails = undefined; forgot = undefined; state = { ready: false, learning: false }; calls = []; isOver = false; logs = []; steps = []; trainer = undefined; changed = () => {}
+    decide = answers; asked = []; fails = undefined; forgot = undefined; state = { ready: false, learning: false }; calls = []; isOver = false; logs = []; steps = []; trainer = undefined; changed = () => {}
   })
   afterEach(async () => { await trainer?.close(); rmSync(folder, { recursive: true, force: true }); vi.useRealTimers() })
   const has = (more: Decision[]): void => { calls = more; writeFileSync(join(folder, 'decisions.jsonl'), calls.map((one, n) => `${JSON.stringify({ on: 'aaaaaaaa', n: n + 1, w: one.t, ...one })}\n`).join('')); changed() }
@@ -134,6 +135,18 @@ describe('at work', () => {
     trainer = openTrainer({ book: { folder, forgot: forgot === undefined ? undefined : { w: forgot, have: none() } }, decisions: { all: () => [], past: () => calls, follow: (told) => { changed = () => told([]); return () => { changed = () => {} } } }, past: { isOver: () => isOver }, decide, log: (line) => logs.push(line), trace: ((step) => { steps.push(step); return 's' }) as Trace, now, againMs })
   }
   const sent = () => asked.filter(({ what }) => what === 'calls')
+
+  it('sends nothing where it was stopped before the server has said how it stands', async () => {
+    let reply!: (state: object) => void
+    decide = async (what) => { asked.push({ what }); return new Promise((done) => { reply = done }) }
+    has(many(300))
+    open()
+    await until(() => asked.length === 1)
+    const stopped = trainer!.close()
+    reply({ ready: false, learning: false })
+    await stopped
+    expect(asked.map(({ what }) => what)).toEqual(['state'])
+  })
 
   it('learns as soon as there is enough, says what came of it, and asks nobody anything', async () => {
     open(10_000)

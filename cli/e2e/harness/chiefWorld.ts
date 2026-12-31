@@ -37,6 +37,9 @@ let stories = 0
 export const isMine = (): boolean => stories++ % OF === MINE - 1
 export const ONE_BY_ONE = process.env.E2E_STORIES !== undefined
 
+/** No clip of Chief's counts so far. */
+const QUIET_CLIP = 2 ** 31 - 1
+
 const person = (letter: string, name: string) => ({
   machineId: `${letter}1`.repeat(16), computerId: `e2e-computer-0000-0000-00000000000${letter}`, name: `${name}-mac`, token: `e2e-token-machine-${letter}`,
   account: name, email: `${name}@acme.example`, identity: newIdentity(),
@@ -126,7 +129,7 @@ export class ChiefWorld {
   private constructor(
     readonly backend: FakeBackend, readonly relay: ChiefRelay, readonly pro: ChiefPro,
     readonly desk: Desk, readonly second: Desk | null, private readonly own: string, private readonly fleet: Fleet | null,
-  ) {}
+  ) { pro.quiets = (is) => this.setQuiet(is) }
 
   static async start(options: WorldOptions = {}): Promise<ChiefWorld> {
     const folder = mkdtempSync(join(tmpdir(), 'chief-'))
@@ -210,6 +213,7 @@ export class ChiefWorld {
   /** The person has another Pro. */
   async anotherPro(): Promise<ChiefPro> {
     const pro = await ChiefPro.open({ mac: MACS.another, backend: this.backend })
+    pro.quiets = (is) => this.setQuiet(is)
     this.more.push(pro)
     return pro
   }
@@ -334,7 +338,18 @@ export class ChiefWorld {
     this.said = { at: Date.now(), heard: pro.heard.length }
     return pro.speak(gain)
   }
-  /** The light is held, and Chief says nothing of its own from here. It reaches Chief a moment later and ends the talk that is on: what is begun
+  /** They told Chief to be quiet, for a year, or that time is over: as the devices have it from him, with no clip that would be heard. */
+  setQuiet(is: boolean): void {
+    const { daemon } = this.desk, until = new Date(is ? Date.now() + 365 * 86_400_000 : 0).toISOString()
+    if (!is) {
+      const book = new Book(this.folder)
+      let q = 0
+      book.news('quiet', (line) => { q = Math.max(q, Number(line.q)) })
+      book.write('quiet', { q: q + 1, is: true, until, by: 'said' })
+    }
+    void tellDevices(daemon.dataDir, { type: 'chiefSay', id: QUIET_CLIP, text: 'Okay.', answers: 'nobody', quiet: until }, { timeoutMs: 10_000 })
+  }
+  /** Chief says nothing of its own from here. It reaches Chief a moment later and ends the talk that is on: what is begun
    *  before that would be cut by it. */
   async quiets(pro = this.pro): Promise<void> {
     const words = (): number => { try { return readFileSync(join(this.folderOn(this.desk), 'quiet.jsonl'), 'utf8').split('\n').length } catch { return 0 } }, before = words()

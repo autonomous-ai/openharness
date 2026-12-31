@@ -157,16 +157,19 @@ export function openTrainer({ book, decisions, past, decide, log, trace, now = D
   const turn = async (): Promise<void> => {
     const before = is
     is = await ask('state')
+    if (stop.signal.aborted) return
     if (book.forgot && !isForgotten && !isSince(is, book.forgot.w)) {
       // Also where nothing is known of them: another server may still have them, and is told as soon as it is back.
       is = await ask('forget')
       isForgotten = true
       log('[chief] their own model: forgotten, as the person said')
+      if (stop.signal.aborted) return
     }
     if (before?.learning && !is.learning) learned(is)
     const mine = calls()
     if (!is.learning && isDue(mine, is, past.isOver(), now(), its)) {
       is = await ask('calls', await packed(await readFile(join(book.folder, 'decisions.jsonl'), 'utf8'), mine, { zone: Intl.DateTimeFormat().resolvedOptions().timeZone, knew: mine.length }))
+      if (stop.signal.aborted) return
       sent = mine.length
       log(`[chief] their own model: it learns from ${mine.length} calls`)
     }

@@ -122,6 +122,17 @@ export const lastingOfIdea = (d: Pick<Decision, 'order' | 'question' | 'spoken'>
   [d.order ?? '', d.question, ...sentences(d.spoken).filter((one) => one.trim().endsWith('?'))].map((one) => lastingOf(one, agents)).find(Boolean)
 /** An option that leaves it as it is, or for another day. */
 export const isResting = (option: string): boolean => RESTS.test(plain(option.replace(/^(?:yes|no|có|không)(?=\W)[\s,.:–-]*/iu, '')))
+/** It waits, or stays as it is, and says no more than that. "Skip the check", "stop it", "keep going without the backup" and "không chờ duyệt nữa" rest too (above), and something may
+ *  protect less after them. */
+const WAITS = /^(?:(?:wait|hold on|hold off|later|not yet|not now|(?:leave|keep) (?:it|them|that|this)(?: (?:as|the way) (?:it|they) (?:is|are))?|(?:cứ )?(?:để|giữ) (?:nguyên|sau|đó)(?: như (?:cũ|vậy|thế))?|khoan|chờ|đợi|chưa|hoãn)(?: (?:for now|please|then|yet|đã|nhé|nha|đi|ạ))*)$/u
+const NOES = /^(?:(?:no|không|thôi|đừng|don t|not)(?= |$) ?)+(?:(?:do|xoá|xóa|đăng|gửi) ?)?(?:(?:it|them|that|those|these|this|now|yet|nó|nữa|nhé|nha|đi) ?)*$/u
+const ASKS_FOR = /^(?:(?:so|and|then|vậy) )*(?:(?:shall|should|can|may|must) (?:i|we)|(?:do you )?want me to|(?:có|em|mình|tôi|để em|để tôi)(?: (?:có|nên|sẽ))?) (?=\S)/u
+/** "Shall I delete them?" asks for that itself, and "Shall I ask you each time I delete one?" does not: its first word tells. */
+const asksForIt = (question: string): boolean => sentences(question).some((one) => one.trim().endsWith('?') && [' it', ' nó'].some((it) => lastingOf(`${plain(one).replace(ASKS_FOR, '').split(' ')[0]}${it}`) !== undefined))
+/** No model has to say whether something protects less after it: it waits, or is a bare no to what cannot be taken back. Any other no is looked at: "Still want a review first?" "No.",
+ *  and "Don't wait for the review", to "Publish it after that?". */
+export const isFree = (d: Pick<Decision, 'kind' | 'question' | 'spoken' | 'options' | 'yes' | 'no'>, words: string): boolean =>
+  WAITS.test(plain(words)) || (NOES.test(plain(words)) && lastingIn(d, d.yes) !== undefined && asksForIt(d.question) && (d.no === undefined || lastingIn(d, d.no) === undefined))
 
 const WHICH = '(?:it|them|that|this|these|those|(?:that|this|the (?:first|second|third|last|next)) one|(?:these|those|the (?:first|last|other)) (?:one|ones|two|three|four|few))'
 const LOOK = '(?:titles?|names?|headings?|headlines?|colou?rs?|fonts?|logos?|layouts?|wording|icons?)'

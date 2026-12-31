@@ -47,6 +47,7 @@ export function openPages({ collect, self, ask, waitMs = WAIT_MS }: {
   ask(machine: string, payload: Json, timeoutMs: number): Promise<Json>
   waitMs?: number
 }): Pages {
+  let closed = false
   const there = async (machine: string, its: Ask): Promise<PastPage | 'reads' | null> => {
     try {
       const { ok, gz } = await ask(machine, { chief: { past: its } }, ASK_MS)
@@ -56,24 +57,27 @@ export function openPages({ collect, self, ask, waitMs = WAIT_MS }: {
   }
   return {
     async page(machine, its) {
-      for (const until = performance.now() + waitMs; ;) {
+      for (const until = performance.now() + waitMs; !closed;) {
         const page = machine === self() ? await collect.page(its) ?? 'reads' : await there(machine, its)
+        if (closed) return null
         if (page !== 'reads') return page
         if (performance.now() > until) return null
       }
+      return null
     },
     async heard(past) {
       const its = askIn(past)
       if (!its) return { ok: false, error: 'BAD_REQUEST' }
-      for (let page = await collect.page(its); page;) {
+      for (let page = await collect.page(its); page && !closed;) {
         const gz = (await pack(JSON.stringify(page))).toString('base64'), middle = page.answers[page.answers.length >> 1]?.at ?? ''
+        if (closed) return { ok: false }
         // Half as much where it packs badly. What came at the moment of the first left out is left out with it.
         const newer = page.answers.filter(({ at }) => at > middle)
         if (gz.length <= PACK_BYTES || !newer.length) return { ok: true, gz }
         page = { answers: newer, more: true }
       }
-      return { ok: true }
+      return { ok: !closed }
     },
-    close: () => collect.close(),
+    close() { closed = true; collect.close() },
   }
 }

@@ -201,6 +201,17 @@ describe('what is new since they went', () => {
     expect(news.finished.map(({ agent: { name }, asked, said: last }) => [name, asked.text, last.text])).toEqual([['web', 'new button', 'It is there.'], ['api', 'fix the login', 'Fixed, and tested.']])
   })
 
+  it('is what stopped on an error meanwhile, and not on a limit', async () => {
+    const news = await newSince(reader([
+      [agent('broken', { state: 'failed', at: at(-5) }), said([1, -20, 'person', 'x'], [3, -5, 'harness', 'API Error: 500'])],
+      [agent('earlier', { state: 'failed', at: at(-15) }), said([1, -20, 'person', 'x'], [3, -15, 'harness', 'API Error: 500'])],
+      [agent('limit', { state: 'failed', at: at(-5) }), said([1, -20, 'person', 'x'], [3, -5, 'harness', "You've hit your session limit · resets 3pm"])],
+      [agent('held', { state: 'failed', at: at(-5), last: 1 }), said([1, -20, 'person', 'x'])],
+      [agent('helper', { state: 'failed', at: at(-5), answered: 2 }), said([1, -20, 'person', 'x'], [2, -9, 'other', 'and this'], [3, -5, 'harness', 'API Error: 500'])],
+    ]), [], at(-10))
+    expect([news.finished, news.broken.map(({ agent: { name } }) => name)]).toEqual([[], ['broken']])
+  })
+
   it('is what opened and waits, and what ended without them', async () => {
     const news = await newSince(reader([]), [
       decision('before', { t: at(-30) }),

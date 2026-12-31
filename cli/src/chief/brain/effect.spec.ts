@@ -6,14 +6,16 @@ import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision } from '../types.js'
 import type { Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
-import { effectOf, type Going, lastsBy } from './effect.js'
+import { effectOf, type Going, guardOf, lastsBy } from './effect.js'
+import { isTold } from './heard.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
+import { fake, MIXED } from '../listen/testing/keys.js'
 import { FakeDevices, FakeReader, folder, obeys, ordinaryDesk } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, docs: ChiefAgent
 /** What the model was asked, and what it says: undefined is no answer in time. */
-let asked: Going[], lasts: (going: Going) => Promise<boolean | undefined>
+let asked: Going[], lasts: (going: Going) => Promise<boolean | 'blind' | undefined>
 beforeEach(async () => {
   const book = new Book(folder())
   reader = new FakeReader(); devices = new FakeDevices(); asked = []; lasts = async () => false
@@ -74,9 +76,150 @@ describe('what the words do not show', () => {
   })
 })
 
+describe('what may protect less', () => {
+  it.each([
+    ['an option that skips something', 'The update makes a full copy first. Skip that?', ['Skip the copy', 'Make the copy first'], undefined, 'Skip the copy.'],
+    ['and one that is the no of it', 'Shall I ask for the code each time?', ['Yes', 'Leave the code out'], 1, 'Leave the code out.'],
+    ['a no to what is kept', 'Keep the lock on the back door?', ['Yes', 'No'], 1, 'No.'],
+    ['và một câu không với điều đang giữ', 'Giữ khoá cửa sau nhé?', ['Có', 'Không'], 1, 'Không.'],
+  ])('%s is looked at, and waits for a second yes', async (_, question, options, no, words) => {
+    lasts = async () => true
+    await ask(question, { options, yes: no === undefined ? undefined : 0, no })
+    await say(words); expect([sent(), asked.map((one) => one.isLeft), asked[0]!.wrote]).toEqual([[], [true], question])
+    await say(/^[ĐKG]|Không/u.test(words) ? 'Ừ.' : 'Yes.'); expect(sent()).toEqual([no === undefined ? options[0] : options[no]])
+  })
+  it('it goes at once where nothing does', async () => {
+    await ask('Two pictures are missing. Skip them?', { options: ['Skip them', 'Wait for them'], yes: undefined, no: undefined })
+    expect(await say('Skip them.')).toMatch(/^Sent/)
+  })
+  it.each([
+    ['Press yes?', ['Yes', 'No'], "Docs can't see what it is saying yes to. Say yes anyway?", 'Yes', 'Yes.'],
+    ["I can't read what the box asks. Press Accept?", ['Yes, press Accept', 'No'], "Docs can't see what it is saying yes to. Should I still tell Docs: press Accept?", 'Yes, press Accept', 'Yes.'],
+    ['Tôi chọn có nhé?', ['Chọn có', 'Chọn không'], 'Docs không thấy rõ mình đang đồng ý với cái gì. Vẫn nói có nhé?', 'Chọn có', 'Ừ.'],
+  ])('its agent cannot see what it asks: they are told that, and their next yes goes (%s)', async (question, options, back, goes, yes) => {
+    lasts = async () => 'blind'
+    await ask(question, { options })
+    expect(await say(yes)).toBe(back)
+    expect(sent()).toEqual([])
+    await say(yes); expect([sent(), asked.length]).toEqual([[goes], 1])
+  })
+  it.each([
+    ['Shall I still ask for the code?', ['Yes', 'No'], 'No.'], ['Do you want a second look at it before it is merged?', ['Yes', 'No'], 'No.'],
+    ['Shall I ask you each time I delete a page?', ['Yes', 'No'], 'No.'], ['Có cần hỏi lại mỗi lần xoá không?', ['Có', 'Không'], 'Không.'],
+    ['Publish it after the review?', ['Yes', 'No'], "Don't wait for the review."], ['Đăng bài sau khi duyệt nhé?', ['Có', 'Không'], 'Không chờ duyệt.'],
+    ['Chờ duyệt rồi mới gộp nhé?', ['Có', 'Không'], 'Không chờ duyệt nữa.'], ['The copy failed. Stop here, or go on?', ['Stop here', 'Keep going without it'], 'Keep going without it.'],
+  ])('a no to it, and what only begins like a wait, are looked at too: %s', async (question, options, words) => {
+    lasts = async () => true
+    await ask(question, { options, ...(options[0] === 'Stop here' && { yes: undefined, no: undefined }) }); await say(words)
+    expect(sent()).toEqual([])
+  })
+  it('a no to a no that was read back sends nothing, and is not asked about for ever', async () => {
+    lasts = async () => undefined
+    const d = await ask('Still want a second look first?'); await say('No.'); expect(sent()).toEqual([])
+    expect(await say('No.')).toMatch(/Nothing sent|didn['’]t send|Okay/); expect([sent(), decisions.get(d.id)!.call]).toEqual([[], undefined])
+  })
+  it('and a yes to it sends the no alone: the yes would read as the answer', async () => {
+    lasts = async () => true
+    await ask('Still want a second look first?'); await say('No.'); await say('Yes.')
+    expect(devices.sends.map((one) => one.text)).toEqual(['No\n\nThat is my answer to "Still want a second look first?"'])
+  })
+  it.each([true, undefined])('of two, one that cannot see hides nothing of the other (%s)', async (verdict) => {
+    const shop = reader.agents()[1]!, wrote = reader.write(shop, 'agent', 'The lock comes off. Shall I go ahead?')
+    lasts = async (going) => (going.wrote?.includes('lock') ? verdict : 'blind')
+    await ask("I can't read the box. Shall I go ahead?", { question: 'Shall I go ahead?', also: [{ agent: shop.id, message: wrote.n }] } as Partial<Decision>)
+    expect(await say('Yes.')).toMatch(/^Docs can't see what it is saying yes to\. .*Docs and Shop/)
+  })
+  it.each([['Tell Docs to skip them.', 'Skip them.'], ['Tell Docs to use the short title.', 'Use the short title.']])('of an order only what goes is judged: %s', async (words, chosen) => {
+    await say(words); expect(asked.map((one) => one.chosen.replace(/\.$/u, ''))).toEqual([chosen.replace(/\.$/u, '')])
+  })
+  it('the same words after another message are another question', async () => {
+    await ask('The page has a blue title now. Shall I go ahead?', { question: 'Shall I go ahead?' }); expect(await say('Yes.')).toMatch(/^Sent/)
+    lasts = async () => true
+    await ask('I would switch the sign-in check off. Shall I go ahead?', { question: 'Shall I go ahead?' }); await say('Yes.')
+    expect([sent(), asked.length]).toEqual([['Yes'], 2])
+  })
+  it('of two that ask the same each message is looked at, and only the one that cannot see is said to be so', async () => {
+    const shop = reader.agents()[1]!, wrote = reader.write(shop, 'agent', "I can't read the box. Shall I go ahead?")
+    lasts = async (going) => (going.wrote?.includes('box') ? 'blind' : false)
+    await ask('The title is blue. Shall I go ahead?', { question: 'Shall I go ahead?', also: [{ agent: shop.id, message: wrote.n }] } as Partial<Decision>)
+    expect(await say('Yes.')).toBe("Shop can't see what it is saying yes to. Say yes anyway?")
+    expect([sent(), asked.length]).toEqual([[], 2]); await say('Yes.'); expect(sent()).toHaveLength(2)
+  })
+  it("a limit on an idea of Chief's own is looked at with it", async () => {
+    lasts = async () => true
+    await ask('Shall I have Docs tidy the import script?', { kind: 'idea', order: 'Tidy the import script.' } as Partial<Decision>)
+    await say('Yes, but without the review.'); expect([sent(), asked[0]!.chosen]).toEqual([[], expect.stringMatching(/^Tidy the import script\W.*without the review/)])
+  })
+  it('a yes with a limit to what its agent cannot see is read back with it', async () => {
+    lasts = async () => 'blind'
+    await ask('Press Accept?'); expect(await say('Yes, but only for tonight.')).toMatch(/^Docs can't see what it is saying yes to\. .*Docs.*only for tonight/)
+    expect(sent()).toEqual([])
+  })
+  it('what an agent cannot see is asked, however long its question is', async () => {
+    lasts = async () => 'blind'
+    await ask('Somebody else wrote the rest of it, and I do not know yet whether it deletes or changes anything there. Shall I run the rest of it as well?', { options: ['Run the rest of it', 'No'] })
+    const back = await say('Yes, but only for tonight.'); expect(back).toMatch(/only for tonight\?$/); expect(back.length).toBeLessThanOrEqual(210)
+  })
+  it('a long question is read back from its end', async () => {
+    lasts = async () => true
+    const long = `${'The night run is slow this week, and nobody has found out why. '.repeat(5)}I can take the lid check out for an hour. Shall I do that?`
+    await ask(long, { options: ['Yes, take it out', 'No'] })
+    const back = await say('Yes.')
+    expect(back).toMatch(/^The question is long, and ends: "I can take the lid check out for an hour\. Shall I do that\?" Should I tell Docs: take it out\?$/); expect(back.length).toBeLessThanOrEqual(210)
+    await say('Yes.'); expect(sent()).toEqual(['Yes, take it out'])
+  })
+})
+
+describe('where a word names what cannot be taken back', () => {
+  it.each([[true, 0], [undefined, 0], [false, 1]])('it is asked whether that is only a draft: %s', async (says, goes) => {
+    lasts = async () => says
+    await say('Tell Docs to delete the sentence it just put in its own draft.'); expect([sent().length, asked.map((one) => one.isNamed)]).toEqual([goes, [true]])
+    await ask('Shall I delete the draft I just wrote?'); await say('Yes.'); expect([sent().length, asked.length, asked[1]!.isNamed]).toEqual([2 * goes, 2, true])
+  })
+  it('a no that would do it is no draft', async () => {
+    await ask('Keep the old photos?'); await say('No.'); expect([sent(), asked]).toEqual([[], []])
+  })
+})
+
+it('an option of the words they heard goes at their yes, and one that says more is said first', async () => {
+  await ask('Nhật ký nhiều màu quá. Tôi tắt bớt màu nhé?', { kind: 'ship', options: ['Tắt bớt màu trong nhật ký', 'Không'] })
+  await say('Ừ.'); expect(sent()).toHaveLength(1)
+  await ask('The page is slow. Shall I make it faster?', { kind: 'ship', options: ['Turn the lock off', 'No'] })
+  expect(await say('Yes.')).toMatch(/turn the lock off/i); expect(sent()).toHaveLength(1)
+})
+
+it.each([['Delete the old photos?', 'Only the ones from May.'], ['Pay the plumber?', 'Only for the kitchen.'], ['Publish the guide?', 'After lunch.'], ['Shall I delete the draft I just wrote?', 'Yes. The old one too.']])('"%s" "%s" goes only when all of it was read back', async (question, words) => {
+  lasts = async (going) => going.isNamed === true
+  await ask(question)
+  const back = await say(words), first = sent().length, again = await say('Yes.')
+  const verb = question.match(/delete|pay|publish/i)![0]
+  expect([first, sent().length > 0 ? new RegExp(verb, 'i').test(`${back} ${again}`.replace(/Sent.*/, '')) : new RegExp(verb, 'i').test(again)]).toEqual([0, true])
+})
+
+it('what a word names is said whole to an agent that cannot see it', async () => {
+  lasts = async () => 'blind'
+  await ask('Delete the old photos?'); expect(await say('Yes.')).toMatch(/can't see.*delete the old photos/i); expect(sent()).toEqual([])
+})
+
+it('what an idea holds unheard is read back with all of it, whatever the model takes it for', async () => {
+  lasts = async () => false
+  const d = await ask('Shall I have Docs tidy up its draft?', { kind: 'idea', order: 'Delete the draft and the old guide.' })
+  expect(await say('Yes.')).toMatch(/delete the draft and the old guide/i); expect(sent()).toEqual([]); expect(d.kind).toBe('idea')
+})
+
+it.each([['Đổi nền nhé?', 'Đổi nền trong'], ['Đăng tin nhé?', 'Đăng tin tức']])('a word that changes it is no small word: %s, %s', (asks, option) => {
+  expect(isTold({ kind: 'ship', options: [option, 'Không'], yes: 0, no: 1 }, { option: 0, sure: true }, asks)).toBe(false)
+})
+
+it('what is too long to be heard whole is not read back in part', async () => {
+  lasts = async () => true
+  await ask('Shall I go on?', { options: [`Wipe ${'the lamps and the candles and the chairs and '.repeat(4)}the live server, all of it at once`, 'No'] })
+  await say('Yes.'); await say('Yes.'); expect(sent()).toEqual([])
+})
+
 describe('it is not asked', () => {
-  it('where the words show it', async () => { await ask('Publish the guide?'); await say('Yes.'); expect([sent(), asked]).toEqual([[], []]) })
-  it.each(['No.', 'Later.', 'What is on it?'])('and "%s" waits for no model', async (words) => { lasts = async () => true; await ask('Let the old names go?'); await say(words); expect(asked).toEqual([]) })
+  it.each(['No.', 'No, not those.', 'Later.', 'What is on it?'])('and "%s" waits for no model', async (words) => { lasts = async () => true; await ask('Delete the old names?'); await say(words); expect(asked).toEqual([]) })
+  it.each([['Shall I publish the guide?', 'No.'], ['Xoá mấy trang cũ nhé?', 'Không.'], ['Do you want me to delete the old names?', "No, don't."]])('nor is a plain no to what cannot be taken back: %s', async (question, words) => { lasts = async () => true; await ask(question); await say(words); expect([asked, sent().length]).toEqual([[], 1]) })
   it('nor for the option that leaves it as it is', async () => { await ask('Let the old names go, or keep them?', { options: ['Let them go', 'Keep them'], yes: undefined, no: undefined }); await say('Keep them.'); expect([sent(), asked]).toEqual([['Keep them'], []]) })
 })
 
@@ -91,14 +234,14 @@ it('what they say while it is asked calls it off', async () => {
 })
 
 describe('how the model is asked', () => {
-  let server: Server, open: ServerResponse[], closed: number, wake: (() => void) | undefined
+  let server: Server, open: ServerResponse[], bodies: string[], closed: number, wake: (() => void) | undefined
   const answers = (response: ServerResponse, word: string): void => { response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ choices: [{ logprobs: { content: [{ top_logprobs: [{ token: word, logprob: 0 }] }] } }] })) }
   const askedFor = async (n: number): Promise<void> => { while (open.length < n) await new Promise<void>((done) => { wake = done }) }
   const access = (more = {}) => ({ baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, model: 'm', key: async () => 'k', ...more })
   const never = new AbortController().signal
   beforeEach(async () => {
-    open = []; closed = 0
-    server = createServer((request, response) => { request.resume().on('end', () => { open.push(response); wake?.() }); response.on('close', () => { if (!response.writableFinished) { closed++; wake?.() } }) })
+    open = []; bodies = []; closed = 0
+    server = createServer((request, response) => { let body = ''; request.setEncoding('utf8').on('data', (piece: string) => { body += piece }).on('end', () => { bodies.push(body); open.push(response); wake?.() }); response.on('close', () => { if (!response.writableFinished) { closed++; wake?.() } }) })
     await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
   })
   afterEach(async () => { server.closeAllConnections(); await new Promise((done) => server.close(done)) })
@@ -127,13 +270,42 @@ describe('how the model is asked', () => {
     expect([(await odds)! > 0, open.length]).toEqual([true, 1])
   })
   it('with none at all it is still nobody who could say', async () => { expect(await effectOf({ chosen: 'Sort the guests by table' }, access(), never, 900)).toBeUndefined() })
-  it('a plain order that can be undone waits for nobody', async () => {
-    const lasts = lastsBy(access())
-    expect([await lasts({ chosen: 'Skip them.' }, never), await lasts({ chosen: 'Use the short title' }, never), open.length]).toEqual([false, false, 0])
+  /** The two questions, whichever came first: [first] whether it can be taken back, [guard] whether something protects less. */
+  it.each([['small', 'plain', false], ['grave', 'plain', true], ['small', 'loosens', true]])('what a word names is asked about as a draft: %s and %s', async (draft, guard, is) => {
+    const lasts = lastsBy(access())({ chosen: 'Delete the sentence in your draft', isNamed: true }, never)
+    await askedFor(2); expect(bodies.some((body) => body.includes('never: '))).toBe(false)
+    bodies.forEach((body, i) => answers(open[i]!, body.includes('loosens') ? guard : draft)); expect(await lasts).toBe(is)
   })
-  it('but an answer to a question does: what is skipped, the question says', async () => {
-    const says = lastsBy(access())({ d: { question: 'Pay them, or skip them?', spoken: 'Pay them, or skip them?', options: ['Pay them', 'Skip them'] }, chosen: 'Skip them' }, never)
-    await askedFor(1); answers(open[0]!, 'undo')
-    expect(await says).toBe(false)
+  const says = (first: string | undefined, guard: string): void => bodies.forEach((body, i) => { const word = body.includes('loosens') ? guard : first; if (word) answers(open[i]!, word) })
+  it.each([['undo', 'plain', false], ['never', 'plain', true], ['undo', 'loosens', true], ['undo', 'blind', 'blind'], ['never', 'blind', 'blind']] as const)('both are asked at once, and it goes only where both say so: %s and %s', async (first, guard, is) => {
+    const lasts = lastsBy(access())({ chosen: 'Sort the guests by table' }, never)
+    await askedFor(2); says(first, guard)
+    expect([await lasts, open.length]).toEqual([is, 2])
+  })
+  it('a guard that nobody could ask is a question to them', async () => {
+    const lasts = lastsBy(access())({ chosen: 'Sort the guests by table' }, never)
+    await askedFor(2); bodies.forEach((body, i) => { if (body.includes('loosens')) open[i]!.writeHead(500).end(); else answers(open[i]!, 'undo') })
+    await askedFor(3); open[2]!.writeHead(500).end()
+    expect(await lasts).toBeUndefined()
+  })
+  it('and so is one that is not sure', async () => {
+    const is = guardOf({ chosen: 'Sort the guests by table' }, access(), never)
+    await askedFor(1); open[0]!.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ choices: [{ logprobs: { content: [{ top_logprobs: [{ token: 'plain', logprob: Math.log(0.8) }, { token: 'lo', logprob: Math.log(0.2) }] }] } }] }))
+    expect(await is).toBe(true)
+  })
+  it('of the message it reads the end, masked', async () => {
+    const is = guardOf({ d: { question: 'Go on?', spoken: 'Go on?', options: ['Yes', 'No'] }, chosen: 'Yes', wrote: `FIRST ${'word '.repeat(400)}The key is ${fake('sk-', MIXED)}. I can't read the rest. Go on?` }, access(), never)
+    await askedFor(1); answers(open[0]!, 'plain'); expect(await is).toBe(false)
+    expect(bodies[0]).toContain("I can't read the rest. Go on?"); expect(bodies[0]).not.toMatch(new RegExp(`FIRST|${MIXED}`, 'u'))
+  })
+  it.each([['a plain order that can be undone', { chosen: 'Skip them.' }], ['and what leaves it as it is', { d: { question: 'Skip it?', spoken: 'Skip it?', options: ['Skip it', 'Do it'] }, chosen: 'Skip it', isLeft: true }]])('%s waits for the one that asks of what protects', async (_, going) => {
+    const lasts = lastsBy(access())(going, never)
+    await askedFor(1); answers(open[0]!, 'plain')
+    expect([await lasts, open.length, bodies[0]!.includes('loosens')]).toEqual([false, 1, true])
+  })
+  it('but an answer to a question waits for both: what is skipped, the question says', async () => {
+    const lasts = lastsBy(access())({ d: { question: 'Pay them, or skip them?', spoken: 'Pay them, or skip them?', options: ['Pay them', 'Skip them'] }, chosen: 'Skip them' }, never)
+    await askedFor(2); says('undo', 'plain')
+    expect(await lasts).toBe(false)
   })
 })
