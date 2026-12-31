@@ -6,7 +6,7 @@ import { asksIn, OTHERS_LETTERS, outward } from '../outward.js'
 import type { Decision } from '../../types.js'
 import { EVERYDAY, EXCHANGES, LATELY_MS, oneLine, took, type Since, type Stands, type Talked } from '../brief.js'
 import { alike, isBreach, isIdea } from '../check.js'
-import { answersIt, asksForIt, asksBackground, asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, asksWhatFor, asksWhy, content, doubts, echoes, hasMoreParts, isAnswer, isForChief, isNote, isOrder, isQuestion, isYesOrNo, ordersIt, passesOn, plain, type Put, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, turnsAway, viewOf, wantsAnswer, wantsMore, wantsFrom, wishesForWork, within, wrongTongue, afterYes, isYes, optionOf, namesAThing } from '../heard.js'
+import { answersIt, asksForIt, asksBackground, asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, asksWhatFor, asksWhy, content, doubts, echoes, hasMoreParts, isAnswer, isForChief, isNote, isOrder, isQuestion, isYesOrNo, ordersIt, passesOn, plain, type Put, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, turnsAway, viewOf, wantsAnswer, wantsMore, wantsFrom, wishesForWork, within, wrongTongue, afterYes, isYes, optionOf, namesAThing, saysStop } from '../heard.js'
 import { callsChief, asSaid } from '../lead.js'
 import { mentioned, NAMED } from '../names.js'
 import { asksPast, dated, followsPast, missingTime, namesPast } from '../back.js'
@@ -185,11 +185,11 @@ export function openByModel(talk: Talking): ByModel {
         const besides = message.trimEnd().endsWith('?') ? undefined : asksWith()
         void talk.finish(turn, agents.length === 1 ? tellSaid(talk.nameOf(agents[0]), message, talk.tongue) : crowdSaid(agents.length, message, talk.tongue), { ...(agents.length === 1 ? { offer: { agent: agents[0], words: message, ...(besides && { besides }) } } : { crowd: { agents, message, words } }), heardBySession: true })
       }
-      turn.onWhich = () => {
+      turn.onWhich = (message) => {
         if (turn.spoken) return
         code.push('they left it open which agent they mean: nothing is sent, and they are asked which one')
         // Their order stands until they say: the name alone finishes it.
-        void talk.finish(turn, SAID.whichOne[talk.tongue], { heardBySession: true })
+        void talk.finish(turn, SAID[saysStop(message) ? 'whichStops' : 'whichOne'][talk.tongue], { heardBySession: true })
       }
       turn.onCrowd = (order) => {
         if (turn.spoken) return

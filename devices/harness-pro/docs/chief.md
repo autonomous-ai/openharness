@@ -177,7 +177,7 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    - A yes that names fewer than were asked about is for those alone (`fewerOf` in `brain/byName.ts`): "Yes, only for Shop.", "Yes, give it to Shop.", "Yes, all but
      Docs.", "Ừ, chỉ Shop thôi.", "Ừ, trừ Docs.", to an order for several and to a question that several ask. The others get nothing, and their question waits on. What
      cannot be taken back is read back once more, with just these names, and goes with their next yes. Where others are about, "Yes, Shop." with nothing else in it tells only whose yes it is. To what
-     was read back it goes to Shop alone, at once: "Shop does it. The other three wait." It stands before them for those three, and their yes to that sends it.
+     was read back it goes to Shop alone, at once: "Only Shop has your go-ahead. The other three are still waiting." It stands before them for those three, and their yes to that sends it.
    - A private one is read to whoever asks to hear it by the name: "Let's hear Shop.", "What does Shop say?", "Shop nói gì đấy?".
    - What names its agent goes at once ("Tell Shop to print it"), and so does an answer in words of its own that only fits that
      question ("Yes, print it", "the short one").
@@ -345,7 +345,8 @@ agent to agent to see what waits, is what it is there for (owner, 2026-12-29). `
   agent still needs answered can begin a talk. Chief checks again before asking and says how long it has waited where
   that is known. If the agent says it chose A, Chief says so once. If the outcome is unclear, Chief says that once.
   Both come with other news on return or when asked. Chief never repeats the expired promise as though the time were ahead.
-- Again, for as long as an ordinary question waits: an hour after it was last put to them, then two, four and so on up to a day. With one that is
+- Again, for as long as an ordinary question waits: an hour after it was last put to them, then two, four and so on up to a day. One question alone comes back as
+  "Site's still waiting for an answer. Want to hear the question again?", and a yes tells it. With one that is
   brought again come all that are brought again within the hour: of several, one opening, never one each. "Later" and
   "not now" are an hour, a time they say is that time ("one second" is two minutes, "next month" the 1st, `brain/when.ts`): then it comes
   back by itself. Of several that they gave a minute for, "later" is to the one before them, and the next comes with it.
@@ -1000,14 +1001,14 @@ Chief to devices:
 - **Whom an order is for is the model's alone to tell** (`brain/saidWhom.ts`), as they call an agent whatever they like. Code holds the border. "It" is one agent, however many the model
   calls. "Them" and "both" are those just spoken of: the two that they named last, else those that Chief told of, and of one that has written nothing Chief has no news, so that counts for
   nobody. "The first two", "the last one", "the other one", "hai đứa đầu" are those who stand there in what was said last of several, and "the other one" is whom they did not speak of last.
-  A yes to a question with names in it is for these, whatever they had called them before. Another gets nothing, and the model hears whom they mean. With nobody just spoken of, "both" lacks which two, and "them" is asked once: "All eight?", or, of one that the model picked, "Which one should I tell?". Words that say all of them
+  A yes to a question with names in it is for these, whatever they had called them before. Another gets nothing, and the model hears whom they mean. With nobody just spoken of, "both" lacks which two, and "them" is asked once: "All eight?", or, of one that the model picked, "Who should I tell?". Words that say all of them
   ("everyone", "all of you", "cả nhóm", "đứa nào cũng") go to all at once, without those they leave out ("all but Lamp"). Else they are asked which one. A name that stands there as any other
   word may, in small letters or at the head of a sentence, is told to the model with what they said. Where they spoke of another too and it got nothing,
   by its name or as "the other one" of two just spoken of, the model hears that once the order went, and has the time to call `tell` for that one. Where it does not, another reader is asked
   whether an order for that one is in their words (`brain/orders.ts`), and if so Chief asks: "What should I tell Shop?" Orders for two in one breath are never told of as if all went.
 - **An order that names nobody goes to nobody** (`brain/which.ts`). "Tell them to stop.", with no agent spoken of before, went to one at random. "Them" code tells by itself, as above. Of any other words, in the moment in which the message is read it is
-  asked, by itself, whether they left open which one they mean: with the agent that was picked, what was said last by and to it, and the names of others. Then they hear "Which one should I
-  tell?", once, and the order goes to the one they name. It is not asked where they mean all of them, stand on that agent's question, or answer "Which one?".
+  asked, by itself, whether they left open which one they mean: with the agent that was picked, what was said last by and to it, and the names of others. Then they hear "Who should I tell
+  to stop?", or of anything but a stop "Who should I tell?", once, and the order goes to the one they name. It is not asked where they mean all of them, stand on that agent's question, or answer "Which one?".
 - **An offer for one agent, and they say more of them** ("tell both", "kêu tụi nó …"): that is no yes to it but an order of its own (`isForMore` in `brain/saidWhom.ts`), and the offer is off.
 - **Every message for an agent is read before it goes** (`brain/fits.ts`): whether it is what they want that agent to get now. The model that holds the talk is asked for one word, with the last
   eight lines of the talk and what went to whom then: it is so, says more than they did, is against it, is an order from before, or says nothing to do. It goes where that is likely enough (`LEAST`).
@@ -1114,8 +1115,9 @@ Chief to devices:
   another computer they hear that nobody knows, and it is dropped there once that computer reads of it.
 - **What never got to its agent** goes once more by itself, word for word, as soon as nobody speaks, and they hear nothing of it. Where
   that does not arrive either they are told once, "Your answer to Docs did not arrive. Send it again?", and it goes with their yes.
-  By itself goes only what surely never got there and may the next time (`again`, `cable/chiefHeld.ts`). Asked first is also: what cannot be taken back; where nobody knows whether it arrived, and
-  that is said; where something of theirs was for that agent since, or the next they said was a no or a wait, also while that is
+  By itself goes only what surely never got there and may the next time (`again`, `cable/chiefHeld.ts`). Where nobody knows whether it arrived that is said, and nothing is asked: "I can't tell whether Docs got your message."
+  "Send it again" or a plain yes right after it sends it once more, once; "okay" does not (`saysUnknown` in `brain/speech.ts`).
+  Asked first is also: what cannot be taken back; where something of theirs was for that agent since, or the next they said was a no or a wait, also while that is
   looked at; where so much was said since that nobody knows; and a word to stop. "Never mind." is to what went last: an older order, or one to another agent, is not taken back by it. The same order
   said twice, and nobody knew of either: the later one alone goes again.
 - **The way it is said** (`brain/feeling.ts`). Each answer begins with a feeling in brackets, one of nine, that the voice

@@ -115,9 +115,9 @@ it.each([[2, []], [4, NAMES.slice(0, 4)]])('where people are about "Yes, Garden.
 const DELETE = ['The old drafts are in the way. Delete them?', ['Yes, delete them', 'No, keep them']] as const
 describe('where people are about, and it cannot be taken back, "Yes, Garden." goes to Garden alone, at once, and the others wait', () => {
   const SAYS: Array<[string, number, string[], string]> = [
-    ['Yes, Garden.', 2, ['Garden'], 'Garden does it. Kitchen waits.'], ['Yes, Garden.', 3, ['Garden'], 'Garden does it. The other two wait.'], ['Yes, Garden.', 4, ['Garden'], 'Garden does it. The other three wait.'], ['Yes, Garden.', 6, ['Garden'], 'Garden does it. The other five wait.'],
-    ['Yes, Garden and Shop.', 4, ['Garden', 'Shop'], 'Garden and Shop do it. The other two wait.'],
-    ['Ừ, Garden.', 2, ['Garden'], 'Garden làm nhé. Kitchen chờ.'], ['Ừ, Garden.', 4, ['Garden'], 'Garden làm nhé. Ba agent còn lại chờ.'],
+    ['Yes, Garden.', 2, ['Garden'], 'Only Garden has your go-ahead. Kitchen is still waiting.'], ['Yes, Garden.', 3, ['Garden'], 'Only Garden has your go-ahead. The other two are still waiting.'], ['Yes, Garden.', 4, ['Garden'], 'Only Garden has your go-ahead. The other three are still waiting.'], ['Yes, Garden.', 6, ['Garden'], 'Only Garden has your go-ahead. The other five are still waiting.'],
+    ['Yes, Garden and Shop.', 4, ['Garden', 'Shop'], 'Only Garden and Shop have your go-ahead. The other two are still waiting.'],
+    ['Ừ, Garden.', 2, ['Garden'], 'Mới xác nhận cho Garden thôi. Kitchen vẫn chờ.'], ['Ừ, Garden.', 4, ['Garden'], 'Mới xác nhận cho Garden thôi. Ba agent còn lại vẫn chờ.'],
   ]
   it.each(SAYS)('an order: "%s", for %i of them, goes to %j: "%s"', async (words, n, whom, says) => {
     await again(n); await people(); await KINDS.gone()
@@ -131,7 +131,7 @@ describe('where people are about, and it cannot be taken back, "Yes, Garden." go
   })
   it('an order waits for the others: the next names one of them, or all that are left, and none gets it twice', async () => {
     await again(4); await people(); await KINDS.gone(); await say('Yes, Garden.')
-    expect([await say('Yes, Shop.'), got()]).toEqual(['Shop does it. The other two wait.', ['Garden', 'Shop']])
+    expect([await say('Yes, Shop.'), got()]).toEqual(['Only Shop has your go-ahead. The other two are still waiting.', ['Garden', 'Shop']])
     await say('Yes, Kitchen and Attic.')
     expect(devices.sends.map(({ agentId }) => reader.agent(agentId)!.name).sort()).toEqual(['Attic', 'Garden', 'Kitchen', 'Shop'])
   })
