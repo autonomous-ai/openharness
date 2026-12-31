@@ -1489,6 +1489,30 @@ describe('a wait answered by the dial\'s words', () => {
     expect(waits()).toEqual(DIAL)
   })
 
+  it('only a wait of an agent whose words went by Codex\'s queue is held for them, 20 s; another\'s is counted after 10 s', () => {
+    const { usage, waits } = waiting()
+    usage.waitOpened('k2', 'b')
+    usage.voiceEnded({ ...sent(Date.now(), 'b'), late: true })
+    vi.advanceTimersByTime(1)
+    usage.waitEnded('k', 'answered')
+    vi.advanceTimersByTime(10_000)
+    expect(waits()).toEqual(ELSEWHERE)
+    usage.waitEnded('k2', 'answered')
+    vi.advanceTimersByTime(9_998)
+    expect(waits()).toEqual(ELSEWHERE)
+  })
+
+  // Words Codex's queue took reach a working agent's notice only as their 20 s end (LATE_MS).
+  it.each([['sent', sent], ['draft_sent', draft]] as const)('%s by Codex\'s queue: a notice closed while its words still wait is dial', (_, words) => {
+    const { usage, waits, working } = waiting(true)
+    working.add('a')
+    usage.voiceEnded({ ...words(), late: true })
+    vi.advanceTimersByTime(5_000)
+    usage.waitEnded('k', 'answered')
+    vi.advanceTimersByTime(15_000)
+    expect(waits()).toEqual(DIAL)
+  })
+
   it.each([['sent', sent], ['draft_sent', draft]] as const)('%s: a wait opened as the send began is dial', (_, words) => {
     const { usage, waits } = waiting()
     usage.voiceEnded(words())

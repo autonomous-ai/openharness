@@ -23988,7 +23988,7 @@ describe("the ChatGPT app's threads, from its metadata (docs/plans/2026-11-19-di
       expect(orcaRuns).toEqual([opened(THREAD)])
       expect(codexRuns).toEqual([])
       fake.linked.shift()!()
-      expect(await sent).toEqual({ ok: true })
+      expect(await sent).toEqual({ ok: true, late: true })
       // The link alone: no bare `open -b` of the app.
       expect(orcaRuns).toEqual([opened(THREAD)])
       expect(codexRuns).toEqual([queued('run the tests')])
@@ -24052,7 +24052,7 @@ describe("the ChatGPT app's threads, from its metadata (docs/plans/2026-11-19-di
       const { live } = withThreads({ orca: { ...orca, platform: 'win32' }, windowsRaise: windows.raise, storePackageFolder: storePackage(dataDir).query })
       await live()
       expect(await listed()).toEqual([ROW])
-      expect(await host().sendTurn(ID, 'run the tests')).toEqual({ ok: true })
+      expect(await host().sendTurn(ID, 'run the tests')).toEqual({ ok: true, late: true })
       expect(windows.links).toEqual([[`codex://threads/${THREAD}`, BUNDLE]])
       expect(orcaRuns).toEqual([])
       expect(codexRuns).toEqual([queued('run the tests')])
@@ -24076,7 +24076,7 @@ describe("the ChatGPT app's threads, from its metadata (docs/plans/2026-11-19-di
       const { id } = listener.notice({ text: 'Waiting · Merge it?', ...who }) as { id: string }
       await wait(NOTICE_AGENT_MS)
       listener.notice({ text: 'Proceeding · Ship it · Doing: the tests', ...who })
-      expect(await speak(id)).toEqual({ ok: true })
+      expect(await speak(id)).toEqual({ ok: true, late: true })
       expect(orcaRuns).toEqual([opened(THREAD)])
       expect(codexRuns.map(([, args]) => args.at(-1))).toEqual([expect.stringMatching(/^--message=run the tests/)])
       port.observed(hook('turn-start'))
@@ -24108,7 +24108,7 @@ describe("the ChatGPT app's threads, from its metadata (docs/plans/2026-11-19-di
       expect(logs).toContain('[devices] app-wake failed · Error')
       expect(logs.filter((line) => line.startsWith('[devices] claude-app'))).toEqual([])
       fake.linked.shift()!()
-      expect(await sent).toEqual({ ok: true })
+      expect(await sent).toEqual({ ok: true, late: true })
     })
 
     // Before its words reach the queue, the live copy's own `codex queue` would put the next words ahead of them.
@@ -24125,7 +24125,7 @@ describe("the ChatGPT app's threads, from its metadata (docs/plans/2026-11-19-di
       expect(await host().sendTurn(ID, 'second')).toEqual(refused('Fix the build has not taken your last words yet.'))
       expect(codexRuns).toEqual([])
       fake.linked.shift()!()
-      expect(await first).toEqual({ ok: true })
+      expect(await first).toEqual({ ok: true, late: true })
       expect(codexRuns).toEqual([queued('first')])
       // Its words queued, the live copy takes the next ones.
       expect(await host().sendTurn(ID, 'second')).toEqual({ ok: true, late: true })
@@ -24155,7 +24155,7 @@ describe("the ChatGPT app's threads, from its metadata (docs/plans/2026-11-19-di
       await flush()
       expect(await host().sendTurn(ID, 'second')).toEqual(refused('Fix the build has not taken your last words yet.'))
       release()
-      expect(await first).toEqual({ ok: true })
+      expect(await first).toEqual({ ok: true, late: true })
       expect(codexRuns).toHaveLength(1)
     })
   })
@@ -24305,7 +24305,7 @@ describe("the ChatGPT app's threads, from its metadata (docs/plans/2026-11-19-di
       fake.names = new Map([[THREAD, TITLE], [SECOND, 'Ship it']])
       await live()
       await front('codex')
-      expect(await host().sendTurn(ID, 'run the tests')).toEqual({ ok: true })
+      expect(await host().sendTurn(ID, 'run the tests')).toEqual({ ok: true, late: true })
       expect(orcaRuns).toEqual([opened(THREAD)])
       report('Ship it')
       await wait(1_000)
