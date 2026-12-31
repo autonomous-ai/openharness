@@ -176,7 +176,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
         trainer: model.decide && openTrainer({ book, decisions, past, decide: model.decide, log, trace }),
         // The third mind: a Claude Code of its own for each round, on a smarter model where there is one. It waits for nobody, and nobody for it.
         ideas: openIdeas({
-          folder, reader, decisions, notes, ask: asking(accessFor('ideas')), log, trace, wished, tongues: () => talk?.tongues() ?? [], isPlugged: () => isPlugged && !!engine.file(),
+          folder, reader, decisions, notes, ask: asking(accessFor('ideas')), log, trace, wished, tongues: () => talk?.tongues() ?? [], isPlugged: () => isPlugged && !!engine.file(), starting: () => think?.think.behind().starting !== false,
           looks: tools.looks,
           open: () => openSession({ name: 'ideas', engine, system: prompt('ideas'), tools: tools.access('ideas'), model: ideasDoor.model, folder, log, thinks: IDEAS_THINKS, trace }),
         }),
