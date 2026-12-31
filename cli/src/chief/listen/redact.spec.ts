@@ -12,6 +12,12 @@ describe('a key by its own shape', () => {
     }
   })
 
+  it.each(KEYS)('%s, joined to the word before it', (_name, key) => {
+    const clean = redact(`the folder fence-${key} is new`)
+    expect(clean).toContain('[secret]')
+    expect(clean).not.toContain(key.slice(-12))
+  })
+
   it('a private key, whole or cut', () => {
     const body = `${MIXED}\n${MIXED}`
     expect(redact(fake('see\n-----BEGIN OPENSSH ', `PRIVATE KEY-----\n${body}\n-----END OPENSSH `, 'PRIVATE KEY-----\nthen'))).toBe('see\n[secret]\nthen')
@@ -47,7 +53,7 @@ describe('a value under a name that says what it is', () => {
     ['curl -u me:s3cret https://x', 'curl -u me:[secret] https://x'],
     ['login --password hunter2 --verbose', 'login --password [secret] --verbose'],
     ["CREATE USER app WITH PASSWORD 'abc123'", "CREATE USER app WITH PASSWORD '[secret]'"],
-    ['the password is hunter2, tell nobody', 'the password is [secret] tell nobody'],
+    ['the password is hunter2, tell nobody', 'the password is [secret], tell nobody'],
     ['mật khẩu là abc123', 'mật khẩu là [secret]'],
     [`here is the new key ${HEX}`, 'here is the new key [secret]'],
     [`the key is ${HEX}. try it`, 'the key is [secret]. try it'],
@@ -97,7 +103,7 @@ it.each([
   'secretName: my-app-secret-1', 'password: the field is empty', 'Password is required', 'Fix the password reset flow', 'needsPassword => \'Needs password\'',
   'harness remote-password status', 'const TOKEN_FLAG = \'--token-file\'', 'sig: Uint8Array): boolean', 'password=$DB_PASSWORD', 'password: ${{ secrets.DB }}',
   'if (user.password == null) return', 'tokenize=\'unicode61\'', 'signature: (a: string) => void', 'x.password = record', 'password: same ? old : next',
-  'commit 28f23a7ce4e1b0c55aa1f0e4c3a9d1b2c3d4e5f6 is on the branch', `the agent shop-${HEX} is idle`, 'the key to it is internationalization-of-names', 'the key is in src/lib/brand-new-secret-store.ts', 'id 0b9c1f7e-2f64-4c1e-9a3b-0d5c7e8f9a10', '/var/folders/7x/abcdefgh/T/run.log',
+  'commit 28f23a7ce4e1b0c55aa1f0e4c3a9d1b2c3d4e5f6 is on the branch', `the agent shop-${HEX} is idle`, `the image web-${HEX.repeat(2).slice(0, 40)} is up`, 'the key to it is internationalization-of-names', 'the key is in src/lib/brand-new-secret-store.ts', 'id 0b9c1f7e-2f64-4c1e-9a3b-0d5c7e8f9a10', '/var/folders/7x/abcdefgh/T/run.log',
   '31 of 31 checks pass: ship it tonight?', 'https://user@host.example/x', 'http://localhost:8080/path/@scope/pkg', 'https://registry.example:443/@types/node', 'git@github.com:me/x.git', 'ssh://git@host/x',
   'SORT_KEY=name', 'CACHE_KEY=users:list', 'TESTS_PASS=31', 'PRIMARY_KEY=id', 'FIRST_PASS=true', 'password: >-', '<password>required</password>', '| password | string |', '| Password | Reset flow |', '| token | what it is |', 'Basic information', 'basic knowledge of it',
   'docker login -u me --password-stdin', 'redis-cli -h host ping', 'mật khẩu: để trống', 'the password is: whatever you like', 'machine learning login page', String.raw`{\"password\":\"\"}`, 'const { data, error } = await fetch(`/api/keys/${id}`)', 'Merge gate: 31/31 xanh, em đẩy bản mới lên nhé anh.',
