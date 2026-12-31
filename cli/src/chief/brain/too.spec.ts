@@ -58,7 +58,7 @@ describe('what one more agent asks right after they have answered it', () => {
     expect(['Walnut.', 'I am at the keyboard. Walnut cookies for the mountain tram. No tools or other steps.', 'I choose the walnut for the card.', 'Lemon, please.'].map((said) => optionSaid(ways, said, there))).toEqual([0, 0, 0, 1])
     for (const said of ['Not walnut.', 'Walnut or lemon?', 'Walnut for the tram, lemon for the card.', 'Go on.', "I don't like walnut.", 'Walnut if it is cheap.', 'Skip walnut.', 'Walnut is too expensive.', 'Avoid the walnut.', 'Walnut is out.', 'Bỏ walnut đi.', 'No walnut today.']) expect([said, optionSaid(ways, said, there)]).toEqual([said, undefined])
     // Also where the other agent had that word itself, and where they think again a sentence later.
-    for (const said of ['Skip walnut.', 'Drop walnut.', 'Walnut is wrong.', 'Walnut. No, the other one.', 'Walnut. Never mind.', 'Walnut. No.', 'Walnut. Hold on.', 'Walnut. Not that one.', 'Remove walnut.', 'Reject walnut.', 'Walnut. Actually, wait.']) expect([said, optionSaid(ways, said, `3 tests were skipped, one was wrong, and I drop it.\n${there}`)]).toEqual([said, undefined])
+    for (const said of ['Skip walnut.', 'Drop walnut.', 'Walnut is wrong.', 'Walnut. No, the other one.', 'Walnut. Never mind.', 'Walnut. No.', 'Walnut. Hold on.', 'Walnut. Not that one.', 'Remove walnut.', 'Reject walnut.', 'Walnut. I take that back.', 'Walnut. Hmm, hang on.', 'Walnut. Let me think.', 'Walnut is gone.', 'Walnut. Actually, wait.']) expect([said, optionSaid(ways, said, `3 tests were skipped, one was wrong, and I drop it.\n${there}`)]).toEqual([said, undefined])
   })
 
   it('is that only where nothing more hangs on it', () => {

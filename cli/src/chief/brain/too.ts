@@ -122,7 +122,7 @@ const DENIES = /\b(?:not|no|never|without|except|instead|but|rather|neither|nor|
 /** What one says as one picks. With any other word that the other agent had not written it is no plain pick: "Skip walnut.", "Walnut is too expensive." */
 const PICKS = words('please choose chose pick picked take took want like prefer select use using say go with definitely final sure great perfect chọn lấy dùng muốn thích')
 /** They turn it down, or think again, also in words that the other agent had used itself. */
-const TURNS = /\b(?:skip|drop|leave|stop|remov|reject|hold|wrong|bad|avoid|forget|against|actually|mind|scratch|undo|wait|later|sorry|cancel)\w*|\bthe (?:other|second|first|last)\b|(?:^|[.!?;]\s+)(?:no|nope|nah|not)(?=[\s,]*(?:[.!?,;]|$)|\s+(?:that|this|it)\b)|(?<!\p{L})(?:bỏ|thôi|sai|khoan|đợi|kia|huỷ|hủy|đổi)(?!\p{L})/iu
+const TURNS = /\b(?:skip|drop|leave|stop|remov|reject|hold|hang|back|think|delet|gone|wrong|bad|avoid|forget|against|actually|mind|scratch|undo|wait|later|sorry|cancel)\w*|\bthe (?:other|second|first|last)\b|(?:^|[.!?;]\s+)(?:no|nope|nah|not)(?=[\s,]*(?:[.!?,;]|$)|\s+(?:that|this|it)\b)|(?<!\p{L})(?:bỏ|thôi|sai|khoan|đợi|kia|huỷ|hủy|đổi)(?!\p{L})/iu
 /** Which of [options] they took by [said], what they told another agent, [known] being what was said there before: by a word or a number that is of that way alone. Undefined where they
  *  name none or two, say more of it than that, or think again anywhere in it. */
 export function optionSaid(options: string[], said: string, known: string): number | undefined {
