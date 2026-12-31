@@ -79,6 +79,37 @@ describe('far off in the room', () => {
   })
 })
 
+// Somebody in the room, right behind a talk: five words, 11 dB under the voice Chief had just talked with, were answered, as the judge had them for Chief's (2026-12-31).
+describe('a much softer voice right behind a talk', () => {
+  const near = async (): Promise<void> => { for (const words of ['how is Falcon', 'is Falcon done', 'how is Shelf', 'what did Falcon say', 'how is Falcon now']) await say(words) }
+  const theirs = async (text: string, loud = -36): Promise<string> => { odds = 3.3; const said = await say(text, undefined, loud); odds = 5; return said }
+  it.each(['Did you bring the ladder?', 'We can meet at three.', 'Is the soup still warm?'])('"%s" is for the room, whatever its words are taken for', async (words) => {
+    await near()
+    expect(await theirs(words)).toBe('')
+    expect(codes.join('\n')).toMatch(/for the room, the model says: its words \+3\.3, .*the voice -3\.0 \(much softer than who Chief had just talked with\)/)
+  })
+  it('but not once more in the same words, nor as near as before', async () => {
+    await near()
+    expect(await theirs('Is the soup still warm?')).toBe('')
+    expect(await theirs('Is the soup still warm?')).not.toBe('')
+    expect(await theirs('Did you bring the ladder?', -27)).not.toBe('')
+  })
+  it.each(['Chief, what is next?', 'And how is Shelf?', 'Stop.', 'Say that again.'])('nor "%s", which is to Chief or about an agent', async (words) => {
+    await near()
+    expect(await theirs(words)).not.toBe('')
+  })
+  it.each(['Yes.', 'No, wait.'])('nor "%s" to what it has just asked', async (words) => {
+    await near()
+    await asks()
+    expect(await theirs(words)).not.toBe('')
+  })
+  it('nor the first after a touch', async () => {
+    await near()
+    talk.line({ touch: 'stop' })
+    expect(await theirs('We can meet at three.')).not.toBe('')
+  })
+})
+
 describe('who talks with Chief is heard, however softly', () => {
   it.each(['What is up? Let me know. Please', 'We can meet at three.'])('"%s" as near as before is answered', async (words) => {
     expect(await say(words)).not.toBe('')
