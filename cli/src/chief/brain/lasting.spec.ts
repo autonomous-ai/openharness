@@ -134,8 +134,13 @@ describe('to put it on a page that others see is publishing', () => {
 })
 
 describe('to put something of the work before others is publishing too', () => {
-  it.each(['Put the new prices on the home page.', 'Put our summer photos on the shop page.', 'Tell Harbor to put the new hours on the front page.', 'Put the letter up on our blog.', 'Put the new photo on Facebook.',
+  it.each(['Put the new prices on the home page.', 'Put our summer photos on the shop page.', 'Tell Harbor to put the new hours on the front page.', 'Put the letter up on our blog.', 'Put the new photo on Facebook.', 'Put the summer photos on our Instagram.', 'Share it on my Facebook.', "Post the photo to the shop's Instagram.", 'Upload it to our YouTube.', 'Đưa ảnh mới lên Instagram của shop.',
     'Đưa ảnh mới lên Facebook.', 'Để cái đó lên trang chính.', 'Đưa bảng giá mới lên trang chủ.', 'Bỏ hình đó lên Instagram đi.', 'Bảo Harbor cho giờ mở cửa lên trang web.'])('"%s" is read back', (words) => { expect(lastingOf(words, ['Harbor', 'Docs'])).toBe('publish') })
   it.each(['Put the new prices on the draft page.', 'Put the new prices on page two.', 'Put the new prices in the table.', 'Put the button on the home page on the left.', 'Put the logo on the home page in the middle.', 'Put the new menu on the start page.', 'Put the photo above the title.', 'Put the new prices on staging.', 'Put the dates on the settings page.', 'Put the map on the left of the front page.', "Don't put the new prices on the home page yet.",
     'Đưa ảnh mới lên trang nháp.', 'Đưa ảnh mới lên đầu trang.', 'Để cái đó lên trên.', 'Đưa nút đó lên trang chủ.', 'Để ảnh đó lên bàn.', 'Đừng đưa ảnh mới lên Facebook.'])('"%s" goes at once', (words) => { expect(lastingOf(words, ['Harbor', 'Docs'])).toBeUndefined() })
+})
+
+describe('a letter that is only written goes to nobody yet', () => {
+  it.each(['Viết thư cảm ơn ngắn.', 'Nhờ Docs viết thư cảm ơn ngắn.', 'Viết cái email ngắn thôi.', 'Viết thư cho ngắn gọn hơn.', 'Write a short thank-you letter.', 'Put it on our Facebook draft.', 'Put the photos in our Instagram folder.'])('"%s" goes at once', (words) => { expect(lastingOf(words, ['Docs'])).toBeUndefined() })
+  it.each(['Viết thư cho khách.', 'Viết thư cảm ơn cho Lan.', 'Viết email gửi nhà in.', 'Gửi thư cảm ơn ngắn.', 'Viết thư rồi gửi cho khách.', 'Nhắn tin cho mọi người.'])('"%s" is read back', (words) => { expect(lastingOf(words, ['Docs'])).toBe('write') })
 })
