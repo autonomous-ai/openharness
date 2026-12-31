@@ -48,6 +48,18 @@ it('marks a conditional plan without a conflict, but leaves a question with a de
   expect(rowsOf([timed, plain], reader, NOW).map((row) => row.topic)).toEqual(['Menu planned for 11:45', 'Menu prices'])
 })
 
+// "Menu planned for 09:00" was read as today's (2026-12-31).
+it('says which day, where that is not today', () => {
+  const next = (hour: number, minute = 0): string => new Date(Date.parse(at(hour, minute)) + 86_400_000).toISOString(), before = new Date(Date.parse(at(21, 40)) - 86_400_000).toISOString()
+  const plan = (topic: string, due: string): string => rowsOf([decision('plan', 'working', at(10), { topic, due, warning: { against: 'Wait.' } })], reader, NOW)[0]!.topic
+  expect([plan('Menu deployed', next(9)), plan('Thẻ quà đã bật', next(9)), plan('Menu deployed', at(16, 30))]).toEqual(['Menu planned for 9 am tomorrow', 'Thẻ quà: dự định 9 giờ sáng mai', 'Menu planned for 16:30'])
+  const long = plan('The new checkout confirmation page published', new Date(Date.parse(at(21, 30)) + 3 * 86_400_000).toISOString())
+  expect(long).toMatch(/ planned for \w+day at 9:30 pm$/)
+  expect(Buffer.byteLength(long)).toBeLessThanOrEqual(48)
+  const did = decision('report', 'idle', at(9), { topic: 'Gift cards switched on', warning: { did: 'I switched the gift cards on.', against: 'Wait.' }, saw: { at: before, text: 'message' } })
+  expect(rowsOf([did], reader, NOW)[0]!.topic).toBe('Gift cards · Went against instructions')
+})
+
 it('does not invent a time or cut the time off a long row', () => {
   const d = decision('plan', 'working', at(10), { topic: 'The new checkout confirmation page published', warning: { against: 'Wait.' } })
   const rows = rowsOf([d, { ...d, due: at(16, 30) }], reader, NOW)

@@ -12,7 +12,7 @@ import { handles } from './names.js'
 import { stamp } from './page.js'
 import { tongueOf } from './heard.js'
 import { DOES_EN, DOES_VI } from './words.js'
-import { reportTime } from './talk/warning.js'
+import { onItsDay, reportTime } from './talk/warning.js'
 
 /** A time that has passed presses on for so long. */
 const LATE_MS = 60 * 60_000
@@ -51,12 +51,14 @@ export function inOrder(open: Decision[], agentOf: AgentOf, now: number): Decisi
 }
 
 /** A topic can describe an outcome even while the agent only plans it. Keep the subject and reserve space for the time. */
-function rowTopic(d: Decision, agent: string): string {
+function rowTopic(d: Decision, agent: string, now: number): string {
   const topic = topicFor(d, agent)
   if (!d.isPlan && !d.warning) return topic
   const vi = tongueOf(topic, tongueOf(d.spoken)) === 'vi'
   const done = !!d.warning?.did
-  const time = done ? reportTime(d) : d.due ? stamp(d.due).slice(-5) : ''
+  const clock = done ? reportTime(d) : d.due ? stamp(d.due).slice(-5) : '', tongue = vi ? 'vi' : 'en'
+  // The clock alone reads as today's. What was done on another day has no room for it.
+  const onDay = onItsDay(clock, done ? d.saw?.at : d.due, now, done, tongue), time = onDay === undefined ? clock : done ? '' : onDay.replace(/^(?:at|on|lúc) /u, '')
   const tail = done
     ? vi ? ` · Đã làm trái lời dặn${time ? ', ' + time : ''}` : ` · Went against instructions${time ? ' at ' + time : ''}`
     : vi ? `: dự định${time ? ' ' + time : ''}` : ` planned${time ? ' for ' + time : ''}`
@@ -92,6 +94,6 @@ export function rowsOf(open: Decision[], reader: Pick<Reader, 'agents' | 'agent'
     const urgent = isUrgent(d, agentOf, now)
     const why = isIdea(d) ? "an idea of Chief's own: no agent waits for it" : urgent ? `its agent stands still, and it has to be settled by ${stamp(d.due!)}` : standsStill(d, agentOf) ? 'its agent stands still on it' : 'its agent works on beside it'
     const its = reader.agent(d.agent), agent = names.get(d.agent) ?? its?.name ?? '', pick = rowAdvice(d, mode, now), icon = iconOf(d)
-    return { id: d.id, topic: rowTopic(d, agent), agent: isIdea(d) ? 'Chief' : agent, ...(icon && { icon }), ...(!isIdea(d) && its?.engineId && { engine: its.engineId }), since: Math.floor((askedBefore(d) ?? Date.parse(d.t)) / 1_000), ...(urgent && { urgent: byWhen(Date.parse(d.due!), now) }), ...(pick && { pick }), why: `${why}, open since ${stamp(d.t)}` }
+    return { id: d.id, topic: rowTopic(d, agent, now), agent: isIdea(d) ? 'Chief' : agent, ...(icon && { icon }), ...(!isIdea(d) && its?.engineId && { engine: its.engineId }), since: Math.floor((askedBefore(d) ?? Date.parse(d.t)) / 1_000), ...(urgent && { urgent: byWhen(Date.parse(d.due!), now) }), ...(pick && { pick }), why: `${why}, open since ${stamp(d.t)}` }
   })
 }
