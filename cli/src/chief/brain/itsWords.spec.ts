@@ -737,11 +737,21 @@ describe('a yes or a no alone behind something small they had asked is never met
       expect([await then('Yes.'), wentNow().length]).toEqual([stands, went])
       expect([await then('Yes.'), wentNow().length]).toEqual(['', went])
     })
+    it.each(['Maybe leave the newest.', "Shouldn't the wedding stay?", 'Skip the wedding.', 'Half of them.', 'I want to keep the ones with the dog.', "Keep Dana's.", 'The first two only.', 'Only the ones Lamp wrote.'])('said while Chief heard no more of it, "%s" is not lost behind two bare yeses', async (words) => {
+      await asked(DRAFTS)
+      says = ['All right.']
+      await then(words)
+      says = ['Lamp is working on the guide.']
+      await say('What is Lamp doing?')
+      const heard = [await then('Yes.')]
+      if (heard[0] !== 'What should I ask Otter?') await then('Yes.')
+      expect(wentNow().filter((one) => !/newest|wedding|half|dog|Dana|first two|Lamp wrote/i.test(one))).toEqual([])
+    })
     it('what they say behind a question of theirs is how it is to be, whatever Chief made of it', async () => {
       await asked(DRAFTS)
       says = ['Nobody has said when it could go.']
       await then('Can it go on Monday?')
-      says = ["Delete all of them except Dana's?"]
+      says = ['All right.']
       await then("All but Dana's.")
       expect([await then('Yes.'), wentNow()]).toEqual([expect.stringMatching(/all but Dana's\?$/), []])
       await then('Yes.')

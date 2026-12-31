@@ -16,7 +16,7 @@ const ONLY = /^(?:only|just|chỉ)(?= )/iu, FRAME = /^(?:(?:only|just|chỉ) )?(
 /** Beside what they had said, and not in its place: "Keep Dana's.", "Not the last one." */
 const BESIDE = /^(?:keep|leave|skip|spare|not|except|without|don['’]?t|do not|also|giữ|chừa|trừ|đừng|không)(?= )/iu, MOST = /^(?:all|everything|tất cả|hết)(?= |$)/iu
 const FRAMES = /^(?:only|just|the|a|ones?|from|of|in|on|with|without|not|except|keep|leave|skip|spare|don|t|do|s|all|but|out|chỉ|trừ|giữ|đừng|không|thôi)$/u
-const SENTENCE = /^(?:i|i m|i d|we|we d|you|let s|it s|that s|the ones? \p{L}+ \p{L}+$)(?= |$)/u
+const SENTENCE = /^(?:i|i m|i d|we|we d|you|let s|it s|that s|the ones? \p{L}+ \p{L}+$|(?:the|those|these|\p{L}+ s) .*(?:stays?|be kept|remains?)$)(?= |$)/u
 type Kind = 'when' | 'sum' | 'which'
 const kindOf = (part: string): Kind => (saysWhen(part.replace(/^(?:but|nhưng) /iu, '').replace(ONLY, '').trim()) ? 'when' : part.match(SUM) && !/(?:^| )(?:first|last|of (?:them|those|these))(?= |$)/iu.test(part) ? 'sum' : 'which')
 const oneOf = (text: string, of: RegExp): string | undefined => { const all = text.match(of) ?? []; return all.length === 1 ? all[0] : undefined }
@@ -39,9 +39,10 @@ function swapped(part: string, own: string): string | undefined {
  * back. Undefined: they say nothing of how it is to be, or it is not clear.
  */
 export function limitNow(was: string, heard: string, of: string, isBack = false): string | undefined {
-  const all = heard.trim().replace(/[\s.!…,;]+$/u, ''), own = all.replace(LEAD, '').replace(/^(?:maybe |perhaps |(?:please )?(?:tell|ask) (?:it|them|him|her|\p{Lu}\p{L}+) (?:to )?)+(?=\S)/iu, '').replace(/^(?:Only|Just|The|Keep|Leave|Skip|Spare|Not|Except|Without|Don['’]?t|Do not|All|Everything|On|In|From|To|For|Tomorrow|Chỉ|Giữ|Chừa|Trừ|Đừng|Tất cả|Hết)(?!\p{L})/u, (one) => one.toLowerCase()), isVi = /^(?:có|ừ)(?!\p{L})/iu.test(was) || /(?:^| )(?:chỉ|nhưng)(?= )/iu.test(was)
+  const all = heard.trim().replace(/[\s.!…,;]+$/u, ''), own = all.replace(LEAD, '').replace(/^(?:maybe |perhaps |(?:please )?(?:tell|ask) (?:it|them|him|her|\p{Lu}\p{L}+) (?:to )?)+(?=\S)/iu, '').replace(/^(?:Only|Just|The|Keep|Leave|Skip|Spare|Not|Except|Without|Don['’]?t|Do not|All|Everything|On|In|From|To|For|Tomorrow|Chỉ|Giữ|Chừa|Trừ|Đừng|Tất cả|Hết|Mấy|Những|Các|Riêng)(?!\p{L})/u, (one) => one.toLowerCase()), isVi = /^(?:có|ừ)(?!\p{L})/iu.test(was) || /(?:^| )(?:chỉ|nhưng)(?= )/iu.test(was)
   const old = was.replace(/[\s.!…]+$/u, ''), at = old.search(/[.!…]?, /u), head = at < 0 ? old : old.slice(0, at), rest = at < 0 ? '' : old.slice(at).replace(/^[.!…]?, /u, '')
-  if (!own || isQuestion(heard)) return undefined
+  // "Mấy tấm mờ thôi." asks nothing: "mấy" is also how many.
+  if (!own || (isQuestion(heard) && !/ thôi$/iu.test(own))) return undefined
   // "June.", by itself, is one only where a month stood.
   const parts = rest ? rest.replace(/^(?:but|nhưng) /iu, '').split(/, (?:but |nhưng )?/iu) : [], isOf = narrows(heard, of, isBack)
   if (!isOf && !(isBack && (parts.length ? parts : [head]).some((part) => swapped(part, own) !== undefined))) return undefined

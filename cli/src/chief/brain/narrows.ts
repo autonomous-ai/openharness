@@ -15,6 +15,8 @@ const HALF = /^(?:(?:no|yes|only|just|but|make it|pay|delete|do) )*half(?: of (?
 /** "Keep Dana's.", "Can you leave out the newest?", "Everything but the newest." "Keep them." is their no. */
 const NOT_ALL = /^(?:(?:yes|no|but|and|please|can we|could we|can you|could you) )*(?:not all(?: of (?:it|them|those|these))?|leave (?!(?:it|them|that|this|me) out).+ out)$/u
 const SPARES = /^(?:(?:yes|no|but|and|please|just|can you|could you|can we|could we|let s|is it (?:ok|okay|possible) to|(?:do|would) you mind|aren t we) )*(?:(?:keep(?:ing)?|leave out|skip|spare|(?:don t|do not) (?:delete|remove|pay|publish|send|touch))|(?:everything|all|all of them|all of it) (?:but|except)|(?:giữ|chừa|bỏ qua|đừng xo[áa]|đừng xóa)(?: lại)?) (?!(?:it|them|that|this|those|these|all|both|everything|going|on|me|up|in|lại|nó|hết|yet|now|please|anything|you|calm|quiet)(?= |$))\p{L}/u
+/** "Maybe leave the newest.", "Shouldn't the wedding stay?", "The wedding stays.", "Mấy tấm mờ thôi." Who can stay with them is somebody of theirs. */
+const STAYS = /^(?:(?:yes|no|but|and|maybe|perhaps|please|just) )*(?:leave (?:(?:the|my|our|those|these) )?(?:\p{L}+ )?(?:newest|latest|oldest|biggest|smallest|(?:last|first)(?: \p{L}+)?|rest|\p{L}+ (?:s|ones?))(?: (?:in|alone|there|out|please))?|(?:(?:should|shouldn|can|can t|could|couldn)(?: t)? )?(?:the|those|these|\p{L}+ s) (?:\p{L}+ ){0,4}?(?:(?:should|must|can|has to|have to|needs? to) )?(?:stays?|be kept|remains?)(?: please)?|(?:(?:ừ|không|à|có) )*(?:mấy|những|các|riêng) (?!giờ|bữa|hôm|người|đứa)\p{L}+ .*thôi(?: (?:nhé|nha|ạ))?)$/u
 /** It is of them, of the day, or of what was just said. */
 const CHAT = /^(?:(?:oh|well|hmm?|but|and|so|yeah|yes|no) )*(?:i|i m|it s|it is|it was|that s|that is|that was|this is|we|we re|you|you re|he|he s|she|she s|they|they re|there|there s|who|why|what|how|let|let s|maybe|perhaps) /u
 const LED = /(?:^| )(?:only|except|without|not|chỉ|trừ) (.+)$/u, FOR = /^(?!at all(?: |$))(?:for|to|in|from|on|at|cho|ở|từ|của|tháng|ngày) /u
@@ -38,8 +40,8 @@ const wantsThen = (said: string, of: string): boolean => {
 export function narrows(heard: string, of: string, isBack = false): boolean {
   // "Tell them to keep Dana's.": what they are told is what it is.
   const said = plain(heard).replace(/^(?:(?:please|and|but|yes|no) )*(?:tell|ask) \p{L}+ (?:to )?(?=\p{L})/u, '')
-  if (isQuestion(heard) && !ASKS_FOR.test(said) && !wantsThen(said, of)) return false
-  if (wantsThen(said, of) || (WHICH.test(said) && !/(?:^| )(?:only|just) one (?!of |from |in |on |with |for |please)/u.test(said) && !TELLS.test(said) && (isQuestion(heard) || WANTS.test(said) || !CHAT.test(said))) || HALF.test(said) || SPARES.test(said) || NOT_ALL.test(said) || (HAS_NUMBER.test(plain(of)) && (SO_MUCH.test(said) || IN_ALL.test(said)))) return true
+  if (isQuestion(heard) && !ASKS_FOR.test(said) && !STAYS.test(said) && !wantsThen(said, of)) return false
+  if (wantsThen(said, of) || (WHICH.test(said) && !/(?:^| )(?:only|just) one (?!of |from |in |on |with |for |please)/u.test(said) && !TELLS.test(said) && (isQuestion(heard) || WANTS.test(said) || !CHAT.test(said))) || HALF.test(said) || SPARES.test(said) || NOT_ALL.test(said) || STAYS.test(said) || (HAS_NUMBER.test(plain(of)) && (SO_MUCH.test(said) || IN_ALL.test(said)))) return true
   if (isQuestion(heard) || CHAT.test(said)) return false
   if (onlyWhen(heard) && !NOW.test(said)) return true
   const rest = LED.exec(said)?.[1], [head = '', ...more] = heard.split(/[,.;]\s*/u), instead = plain(more.join(' '))
