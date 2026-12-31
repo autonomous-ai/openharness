@@ -122,9 +122,7 @@ static void reveal(pod_ui_t *u, const char *id)
         u->nav.app[0] = 0;   // not among these: all of them, or where Live is of one app, its own
         if (POD_LIVE_BY_APP) {
             const pod_agent_t *a = pod_model_find(&u->model, id);
-            uint8_t rows[POD_APPS_MAX];
-            for (int i = a ? pod_line(&u->model, rows) - 1 : -1; i >= 0; i--)
-                if (pod_in_app(a, u->model.apps[rows[i]].id)) pod_copy_str(u->nav.app, sizeof u->nav.app, u->model.apps[rows[i]].id);
+            if (a) pod_copy_str(u->nav.app, sizeof u->nav.app, a->host[0] ? a->host : POD_APP_HARNESS);
         }
         u->nav.apps_x = 0;
     }
@@ -152,7 +150,8 @@ void pod_ui_render(pod_ui_t *u, ht_scene_t *scene, uint32_t now_ms)
     // Preserve targets during a gesture, a recording or a receipt. Rank as soon as Live settles; where the computer knows voice notes live_settles does.
     struct pod_chief *c = &u->model.chief;
     if (u->nav.screen == POD_LIVE && on_line(c)) reveal(u, c->line);
-    if (u->nav.screen == POD_LIVE && !u->down && !c->lines && !(c->recording && c->direct[0]) && !c->sent_until && pod_ui_at_top(u)) {
+    if (u->nav.screen == POD_LIVE && !u->down && !c->lines && !(c->recording && c->direct[0]) && !c->sent_until && pod_ui_at_top(u) &&
+        (!POD_LIVE_BY_APP || u->model.linked)) {   // there the keys stay as they were while the cable is out
         for (int i = 0; i < u->model.agent_count; i++) {
             pod_agent_t *a = &u->model.agents[i];
             a->live_question = pod_model_eff(&u->model, a) == POD_ASKING || pod_home_request(&u->model, a);
@@ -1100,7 +1099,7 @@ static bool live_settles(pod_ui_t *u, uint32_t now)
     for (int i = 0; i < n; i++) u->model.agents[before[i] - u->model.agents].live_was = (uint8_t)(i + 1);
     pod_live_arrange(&u->model);
     if (pod_members(&u->nav, &u->model, after) == n && !memcmp(before, after, (size_t)n * sizeof before[0])) return false;
-    u->nav.slides_at = now ? now : 1;
+    if (!u->nav.picking) u->nav.slides_at = now ? now : 1;   // out of sight none is on its way, and a finger is for an app
     u->dirty = u->moved = true;
     return true;
 }

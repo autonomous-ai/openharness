@@ -7,7 +7,7 @@
 #include "chief_views.h"
 #include "pod/pod_key.h"
 
-enum { MIDDLE = POD_W / 2, AROUND = 151, PAGE = POD_LIVE_COLS };   // AROUND: six keys of 150 touch neither each other nor the edge
+enum { MIDDLE = POD_W / 2, AROUND = 151, PAGE = POD_LIVE_COLS, EDGE = POD_KEY_H / 2 };   // AROUND: six keys of 150 touch neither each other nor the edge
 
 // The middle of key `i` of the `n` on a page at rest. paged: the app has more pages than one, and their dots stand at the right.
 static void place(int n, bool paged, int i, int *x, int *y)
@@ -48,15 +48,16 @@ int chief_live_seen(const pod_nav_t *nav, const pod_model_t *m, uint32_t now, ch
     const uint32_t since = now - nav->slides_at;
     bool slides = nav->slides_at && since < POD_SLIDE_MS && scroll % POD_LIVE_STEP == 0;
     const float t = (float)since / POD_SLIDE_MS, part = t * t * (3 - 2 * t);
+    int pass = 0;
     for (int i = 0; i < n && slides; i++) {   // each straight to its new place, from another page too
-        const int was = list[i]->live_was ? list[i]->live_was - 1 : i;
+        const int was = list[i]->live_was && list[i]->live_was <= n ? list[i]->live_was - 1 : i;   // some may have left since, and their places with them
         int x0, y0, x1, y1;
         stands(n, was, scroll, &x0, &y0);
         stands(n, i, scroll, &x1, &y1);
+        if ((y0 <= -EDGE && y1 <= -EDGE) || (y0 >= HT_HEIGHT + EDGE && y1 >= HT_HEIGHT + EDGE)) continue;
+        if (++pass > CHIEF_LIVE_SEEN) slides = false;   // more come by than can be drawn: they stand at their new places in one picture
         const int x = x0 + (int)lroundf((float)(x1 - x0) * part), y = y0 + (int)lroundf((float)(y1 - y0) * part);
-        if (y <= -POD_KEY_H / 2 || y >= HT_HEIGHT + POD_KEY_H / 2) continue;
-        if (count == CHIEF_LIVE_SEEN) slides = false;   // more than can be drawn: they stand at their new places in one picture
-        else out[count++] = (chief_live_key_t){list[i], x, y, was == i ? 0 : was < i ? 1 : 2};
+        if (slides && y > -EDGE && y < HT_HEIGHT + EDGE) out[count++] = (chief_live_key_t){list[i], x, y, was == i ? 0 : was < i ? 1 : 2};
     }
     if (slides) return count;
     count = 0;
@@ -71,10 +72,7 @@ int chief_live_seen(const pod_nav_t *nav, const pod_model_t *m, uint32_t now, ch
 
 void chief_live_keys(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m, uint32_t now)
 {
-    if (!pod_key_ready()) {   // the first moment after Chief came
-        f->moves = true;
-        return;
-    }
+    if (!pod_key_ready()) return;   // the first moment after Chief came: chief_face.c draws anew once they are
     const pod_agent_t *list[POD_AGENTS_MAX];
     chief_live_key_t seen[CHIEF_LIVE_SEEN];
     const int n = pod_members(nav, m, list), pages = (n + PAGE - 1) / PAGE, count = chief_live_seen(nav, m, now, seen);
