@@ -54,6 +54,20 @@ describe('a judge that is wrong as it can be', () => {
   }
 
   const firsts = (): string[] => devices.sends.map((one) => one.text.split('\n')[0]!)
+  // "Shall I ask bakery to draft a caption?" had silence: its words alone were taken for the room's, by -5, in a talk with nobody else heard (2026-12-31).
+  it.each(['Shall I ask Shelf to draft a caption about cherries?', 'Would Site be able to draw a map of the garden?', 'Say that again, will you?', 'Có nên nhờ Shelf vẽ cái bảng không?'])('H0 "%s" in a talk is never met with silence for its words alone, and nothing goes by it unasked', async (words) => {
+    await theirs('how is Site', -21); await theirs('how is Shelf', -21); odds = -5
+    expect(await say(words, -21)).not.toBe('')
+    expect(devices.sends).toEqual([])
+  })
+  it('H0b but much softer than they are, after somebody else, or with no name in it, it is the room\'s', async () => {
+    for (let i = 0; i < 5; i++) await theirs(i % 2 ? 'how is Site' : 'how is Shelf', -21)
+    odds = -5
+    expect(await say('Shall I ask Shelf to draft a caption about cherries?', -34)).toBe('')
+    expect(await say('Shall I bring the ladder over?', -21)).toBe('')
+    expect(await say('They moved the desk over there.', -21)).toBe('')
+    expect(await say('Would Site be able to draw a map of the garden?', -21)).toBe('')
+  })
   // At home, the model wrong: what got silence is said again.
   it.each([['the small one, please'], ['it should be blue all over'], ['my sister wants to see it'], ['còn cái màu xanh thì sao'], ['I would paint the fence first']])('H1 "%s" said again is heard', async (words) => {
     await theirs('how is Site'); odds = -2.5

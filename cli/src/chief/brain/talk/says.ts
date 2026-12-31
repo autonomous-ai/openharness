@@ -126,6 +126,9 @@ const A_SECOND = 15
 /** Nobody says these aloud. */
 const A_PATH = /\S*(?:https?:|[\\/]\w|\w_\w)\S*/gu
 
+/** Of the time a clip stays open with nothing to say: so long the microphone is theirs behind it. A sentence of 2.5 s that they begin at once is known by its pause then. */
+const MAY_BEGIN = 3 / 4
+
 export function openSays(talk: Talking): Says {
   /** What Chief had said before the clip of this step. */
   const heardBefore = (step: string): Before | undefined => { const last = talk.before; return last?.step === step ? last.was : last && { ...last, was: undefined } }
@@ -301,6 +304,7 @@ export function openSays(talk: Talking): Says {
       const told = turn.sent.slice(turn.told), isThrough = told.length > 0 && told.every((one) => one.ok && !one.asks)
       if (!begin(turn, isThrough ? outcome(turn) : '', {}, true)) return
       if (isThrough) turn.told = turn.sent.length
+      void opens(turn)
       turn.code.push('the rest is not there yet: this clip is over, and what comes of the rest is said by itself')
     }, talk.limits.still + letters / A_SECOND * 1_000)))
   }
@@ -357,6 +361,23 @@ export function openSays(talk: Talking): Says {
     let late: NodeJS.Timeout | undefined
     await Promise.race([clip.ended, new Promise<void>((done) => { late = setTimeout(done, clip.text.length / A_SECOND * 1_000 + HEARD_MS) })])
     clearTimeout(late)
+  }
+  /** The clip of [turn] ends and its orders do not: from then on the microphone is open. */
+  const opens = (turn: Answering): Promise<number> => turn.opened ??= untilHeard(turn).then(() => talk.now())
+  /** What came of an order took the microphone back after 0.9 s, and what they had begun to say was lost (2026-12-31). It waits for as long as they mostly begin in, and where they
+   *  did, until they are through. What they said ends the turn: then it is told with the next answer. */
+  const untilTheyAreThrough = async (turn: Answering): Promise<void> => {
+    const left = await opens(turn) + talk.limits.still * MAY_BEGIN - talk.now(), { signal } = turn
+    if (signal.aborted || (left <= 0 && !talk.hasBegun)) return
+    let late: NodeJS.Timeout | undefined, isOver = (): void => {}
+    const over = new Promise<void>((done) => { isOver = done })
+    signal.addEventListener('abort', isOver, { once: true })
+    talk.isThrough = isOver
+    await Promise.race([over, new Promise<void>((done) => { late = setTimeout(done, Math.max(0, left)) })])
+    if (talk.hasBegun) await over
+    clearTimeout(late)
+    signal.removeEventListener('abort', isOver)
+    if (talk.isThrough === isOver) talk.isThrough = undefined
   }
   /** What of its answer is in the clip. */
   const saidIn = (turn: Answering): string => (turn.clip?.text ?? '').slice(turn.held?.length ?? 0).trim()
@@ -794,16 +815,25 @@ export function openSays(talk: Talking): Says {
       if (await speak({ text: behind(text), answers: turn.id, ...more }, undefined, laid) === undefined) notTaken()
       return
     }
+    const saysRest = async (): Promise<void> => {
+      const clip = isApart && (rest || on?.isWhole) ? await speak({ text: behind(turn.isUnheard ? text : rest), ...more }, undefined, laid) : await speak({ text: behind(on ? rest : text), answers: turn.id, ...more }, on, laid)
+      if (clip === undefined) notTaken()
+      if (clip === undefined && isApart && on?.isWhole) notHeard(turn, behind(rest), its)
+      if (clip === undefined && mends && talk.table?.id === mends.id) talk.table = { ...talk.table, broke: true }
+    }
     if (on?.isWhole && isApart) {
       // All of it was told in that clip.
       if (!behind(rest) && !laid) return
-      await untilHeard(turn)
-      if (turn.signal.aborted) { turn.also ??= also; return notHeard(turn, behind(rest), its) }
+      // The clock may have ended the turn's own work: it is theirs to end until this is said, and what is not is kept with it.
+      let isSaidNow = (): void => {}
+      turn.saying = new Promise((done) => { isSaidNow = done })
+      try {
+        await untilTheyAreThrough(turn)
+        if (turn.signal.aborted) { turn.also ??= also; return notHeard(turn, behind(rest), its) }
+        return await saysRest()
+      } finally { isSaidNow() }
     }
-    const clip = isApart && (rest || on?.isWhole) ? await speak({ text: behind(turn.isUnheard ? text : rest), ...more }, undefined, laid) : await speak({ text: behind(on ? rest : text), answers: turn.id, ...more }, on, laid)
-    if (clip === undefined) notTaken()
-    if (clip === undefined && isApart && on?.isWhole) notHeard(turn, behind(rest), its)
-    if (clip === undefined && mends && talk.table?.id === mends.id) talk.table = { ...talk.table, broke: true }
+    await saysRest()
   }
   /** A few words by code before the answer, which goes on in the same clip. No microphone opens in between. */
   const early = (turn: Answering, text: string, why: string): void => {
@@ -847,6 +877,7 @@ export function openSays(talk: Talking): Says {
     if (turn.clip?.isWhole && turn.hush === undefined) { /* they heard that it goes, and are listened to */ }
     else if (turn.hush !== undefined) await speak({ text: [turn.clip ? '' : SAID.underway[talk.tongue], hushSaid(turn.hush, talk.now(), talk.tongue)].filter(Boolean).join(' '), answers: turn.id, from: [turn.step], ends: true, quiet: talk.iso(turn.hush) }, turn.clip)
     else if (!isShutSince(turn)) await speak({ text: turn.clip ? '' : SAID.underway[talk.tongue], answers: turn.id, keeps: talk.before, from: [turn.step] }, turn.clip)
+    void opens(turn)
     await Promise.allSettled(turn.done.values())
     turn.over.abort()
     const isShut = isShutSince(turn), again = missed(turn), became = [outcome(turn), again.length ? SAID.again[talk.tongue] : ''].filter(Boolean).join(' '), its = standsOf({ again: again.length && !isShut ? again : undefined, cameFor: stillFor(turn) })
@@ -854,7 +885,7 @@ export function openSays(talk: Talking): Says {
     // It is quiet by now: that it got there is seen on the screen, and what did not is asked once Chief may speak.
     if (isShut) keepsMissed(turn)
     else if (became && !talk.closed) {
-      if (!turn.signal.aborted) await untilHeard(turn)
+      if (!turn.signal.aborted) await untilTheyAreThrough(turn)
       // They went on: only what did not get there is still to be told.
       if (turn.signal.aborted ? again.length > 0 : await speak({ text: became, ...its, from: [turn.step] }) === undefined) notHeard(turn, became, its)
     }

@@ -115,6 +115,7 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    question stands before them; a yes alone to that hears once that it takes the whole of it (`SAID.whole`), and "Okay." is about to say
    it. What is for the room gets silence.
    An order behind a word to somebody who wants them just now ("Greta, one second. Tell Pixel to make the button round.") is read without that word (`orderBehind` in `brain/room.ts`).
+   In a talk with nobody else heard, words that name an agent of theirs or steer Chief are never met with silence for the words alone: they are for Chief, and what they would send is asked first.
    A voice 9 dB or more under the one Chief had talked with in the last 30 seconds, since the last touch, is the room's whatever its words are taken for, but where it names Chief or an
    agent, steers Chief, begins with a yes or a no, or says the same once more. Behind another Chief's words an order to an agent of theirs that stands whole is as sure as the
    recognizer is of it; anything else that is left there is doubted, and the step says why (`doubtedBeside` in `brain/room.ts`).
@@ -1039,7 +1040,7 @@ Chief to devices:
   answer's clip, so no microphone opens in between, and only where the words were surely for Chief. An agent takes about three
   seconds to take their word: a send that is not over in a quarter of one is told by "I'm passing that on." at once, and by what came of it, in one clip.
   While orders go no clip is open for longer than six seconds with nothing to say (`staysOpen` in `brain/talk/says.ts`): it ends with those that are through, the microphone opens, and what comes
-  of the rest is said in a clip of its own. An order that has not gone by then goes with what they say next, and also where they say nothing. Where that takes it back, or the order leans on one that went ("hang it up", a limit behind both), it goes to nobody and they hear "The rest isn't done yet."; one that went and did not get there
+  of the rest is said in a clip of its own: 4.5 s after the microphone opened at the soonest, and where they have begun by then behind what they say (`untilTheyAreThrough`), with the next answer. An order that has not gone by then goes with what they say next, and also where they say nothing. Where that takes it back, or the order leans on one that went ("hang it up", a limit behind both), it goes to nobody and they hear "The rest isn't done yet."; one that went and did not get there
   is asked about. Nothing else is said in between, however long it takes: one order had been told three times. By the tenth, what code
   knows of the agent they ask about, or, where the model has looked, that nobody has said it and whom it could ask. No look after the eighth, and two at most
   (`read_agent`, `search`): asked for the token limit it once searched 45 times and never answered. What it tries to

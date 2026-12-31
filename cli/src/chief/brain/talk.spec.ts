@@ -1929,9 +1929,10 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
     await pass(10)
     hear('yes, but without the video')
     await pass(9_000)
+    talk.line({ said: { id: last()!.id!, ok: true } })
     landed({ ok: false, reason: 'It has stopped.' })
     await pass(5_000)
-    // By itself: a clip is open for six seconds of silence, and no longer.
+    // By itself: a clip is open for six seconds of silence, and no longer. And once they had time to begin, as the microphone is open.
     expect(last()).toMatchObject({ text: 'That did not reach Docs. It has stopped. Send it again?' })
     expect(last()).not.toHaveProperty('answers')
     // The very same words go again with their yes, and never by themselves.
