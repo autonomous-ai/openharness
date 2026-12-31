@@ -147,8 +147,9 @@ describe('no key leaves this computer', () => {
     const sources = (folder: string): string[] => readdirSync(folder, { withFileTypes: true }).flatMap((one) => one.isDirectory() ? (['testing', 'page'].includes(one.name) ? [] : sources(join(folder, one.name)))
       : /(?<!\.spec)\.ts$/.test(one.name) ? [join(folder, one.name)] : [])
     const asks = sources(import.meta.dirname).filter((file) => /\bfetch\(|\bnew WebSocket\(|\bhttps?\.request\(|\bconnect\(\{? ?host/.test(readFileSync(file, 'utf8'))).map((file) => relative(import.meta.dirname, file).split(sep).join('/'))
-    // modelCommand.ts asks a model of theirs for one word that is its own; watch/serve.ts asks this computer whether its page is there.
-    expect(asks.sort()).toEqual(['brain/door.ts', 'brain/reason.ts', 'model.ts', 'modelCommand.ts', 'watch/serve.ts'])
+    // modelCommand.ts asks a model of theirs for one word that is its own; watch/serve.ts asks this computer whether its page is there;
+    // engine.ts fetches Chief's own program from npm by a fixed address, and sends nothing with it.
+    expect(asks.sort()).toEqual(['brain/door.ts', 'brain/reason.ts', 'engine.ts', 'model.ts', 'modelCommand.ts', 'watch/serve.ts'])
   })
 })
 

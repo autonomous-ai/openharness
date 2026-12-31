@@ -1,12 +1,16 @@
+import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { EngineStatus } from '../engine.js'
 import { type Calls, openSession, SessionFailed, type Session, type SessionOptions } from './session.js'
 import { strays } from './speech.js'
 import { folder } from './testing/fakes.js'
 
 const CLAUDE = fileURLToPath(new URL('./testing/fakeClaude.mjs', import.meta.url))
+const nearby = vi.hoisted(() => vi.fn())
+vi.mock('../../lib/engineBin.js', async (real) => ({ ...await real<object>(), engineNearby: nearby }))
 const model = { baseUrl: 'https://models.example/qwen', model: 'qwen/qwen4', keyHelper: 'print-key', key: async () => 'k' }
 let session: Session, dir: string, fresh: number, logged: string[]
 
@@ -29,6 +33,110 @@ afterEach(async () => {
 
 // A script is started by its first line, which Windows does not read; its own start is lib/windows/program.ts's.
 describe.skipIf(process.platform === 'win32')('a session', () => {
+  it('waits for its own program, never looking for the person’s, and takes the next turn when ready', async () => {
+    vi.stubEnv('HARNESSD_TEST_CHIEF_CLAUDE', undefined)
+    nearby.mockReturnValue(CLAUDE)
+    let file: string | undefined
+    const engine = { file: () => file, status: () => file ? 'ready' as const : 'disk' as const }
+    open({ engine })
+    expect(await failure(session.ask('say before'))).toMatchObject({ kind: 'missing', setup: 'disk', given: false })
+    file = CLAUDE
+    expect((await session.ask('count')).text).toBe('1')
+    expect(nearby).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['is there', (): string | undefined => CLAUDE, '1'],
+    ['has to be fetched', (): string | undefined => undefined, 'missing: preparing'],
+  ])('has a turn wait while it is looked for: the program %s', async (_, found, gives) => {
+    let file: string | undefined, status: EngineStatus = 'checking', ready!: () => void, absent!: () => void
+    open({ engine: { file: () => file, status: () => status, ready: new Promise((done) => { ready = done }), absent: new Promise((done) => { absent = done }) } })
+    const asked = session.ask('count').then(({ text }) => text, ({ kind, setup }: SessionFailed) => `${kind}: ${setup}`)
+    await Promise.resolve()
+    file = found()
+    status = file ? 'ready' : 'preparing'
+    if (file) ready()
+    else absent()
+    expect(await asked).toBe(gives)
+  })
+
+  it('ends as the look for its program does, and keeps no turn', async () => {
+    let ready!: () => void
+    open({ engine: { file: () => undefined, status: () => 'checking', ready: new Promise((done) => { ready = done }), absent: new Promise(() => {}) } })
+    const asked = [failure(session.ask('one')), failure(session.ask('two'))]
+    ready()
+    expect((await Promise.all(asked)).map(({ kind }) => kind)).toEqual(['missing', 'missing'])
+  })
+
+  it('uses only the supplied private program even with another on PATH', async () => {
+    vi.stubEnv('HARNESSD_TEST_CHIEF_CLAUDE', undefined)
+    const own = join(dir, 'own program.mjs'), bin = join(dir, 'bin'), theirs = join(bin, 'claude')
+    mkdirSync(bin)
+    writeFileSync(own, readFileSync(CLAUDE), { mode: 0o700 })
+    writeFileSync(theirs, 'broken', { mode: 0o700 })
+    nearby.mockReturnValue(theirs)
+    vi.stubEnv('PATH', bin + ':' + process.env.PATH)
+    open({ engine: { file: () => own, status: () => 'ready' } })
+    expect((await session.ask('say mine')).text).toBe('mine')
+    expect(readFileSync(theirs, 'utf8')).toBe('broken')
+    expect(nearby).not.toHaveBeenCalled()
+  })
+
+  it('has a home of its own, so it leaves nothing in theirs, and only the key\'s helper is told of theirs', async () => {
+    const theirs = join(dir, "the person's home")
+    vi.stubEnv('HOME', theirs)
+    const set = ['XDG_CACHE_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME']
+    for (const name of set) vi.stubEnv(name, join(theirs, name))
+    open()
+    const own = join(dir, 'claude', 'talk')
+    expect((await session.ask('env HOME')).text).toBe(own)
+    for (const name of set) expect((await session.ask(`env ${name}`)).text).not.toContain(theirs)
+    const args = JSON.parse((await session.ask('args')).text) as string[], { apiKeyHelper } = JSON.parse(args[args.indexOf('--settings') + 1]!) as { apiKeyHelper: string }
+    expect(apiKeyHelper).toMatch(/ print-key$/)
+    for (const name of set) vi.stubEnv(name, undefined)
+    const told = execFileSync('/bin/sh', ['-c', apiKeyHelper.replace('print-key', 'env')], { encoding: 'utf8' }).split('\n')
+    expect(told).toEqual(expect.arrayContaining([`HOME=${theirs}`, ...set.map((name) => `${name}=${join(theirs, name)}`)]))
+  })
+
+  it('takes its program\'s old logs away after a week', async () => {
+    const own = join(dir, 'claude', 'talk'), old = join(own, 'Library', 'Caches', 'a', 'old.txt'), now = join(own, 'Library', 'Caches', 'now.txt')
+    for (const file of [old, now]) { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, 'a line') }
+    utimesSync(old, new Date(0), new Date(0))
+    open()
+    expect([existsSync(old), existsSync(now)]).toEqual([false, true])
+  })
+
+  it('keeps the old conversation through the talk and takes the new file between talks', async () => {
+    const next = join(dir, 'updated.mjs')
+    writeFileSync(next, readFileSync(CLAUDE), { mode: 0o700 })
+    let file = CLAUDE, inTalk = true
+    const answered = vi.fn(), using = vi.fn(() => ({ answered, close: () => {} }))
+    open({ midway: () => inTalk, engine: { file: () => file, status: () => 'ready', using } })
+    expect((await session.ask('count')).text).toBe('1')
+    file = next
+    expect((await session.ask('count')).text).toBe('2')
+    inTalk = false
+    session.between!()
+    expect(answered).toHaveBeenCalledTimes(2)
+    expect((await failure(session.ask('fail'))).kind).toBe('model')
+    expect(answered).toHaveBeenCalledTimes(2)
+    expect((await session.ask('count')).text).toBe('2')
+    expect(answered).toHaveBeenCalledTimes(3)
+    expect(using.mock.calls).toEqual([[CLAUDE], [next]])
+    expect(fresh).toBe(1)
+  })
+
+  it('takes a newer program after a turn, not under one that was written for the conversation before it', async () => {
+    const next = join(dir, 'updated.mjs')
+    writeFileSync(next, readFileSync(CLAUDE), { mode: 0o700 })
+    let file = CLAUDE
+    open({ engine: { file: () => file, status: () => 'ready' } })
+    expect((await session.ask('count')).text).toBe('1')
+    file = next
+    expect([(await session.ask('count')).text, fresh]).toEqual(['2', 1])
+    expect((await session.ask('count')).text).toBe('1')
+  })
+
   it('answers in one conversation, one at a time, and tells what it writes as it writes it', async () => {
     open()
     const parts: string[] = []
@@ -158,7 +266,7 @@ describe.skipIf(process.platform === 'win32')('a session', () => {
     expect(after('--setting-sources')).toBe('')
     expect(after('--tools')).toBe('')
     expect(after('--allowedTools')).toBe('mcp__chief')
-    expect(JSON.parse(after('--settings'))).toEqual({ apiKeyHelper: 'print-key' })
+    expect(JSON.parse(after('--settings'))).toEqual({ apiKeyHelper: expect.stringMatching(/^HOME='.+' print-key$/) })
     expect(after('--model')).toBe('qwen/qwen4')
     expect(readFileSync(after('--system-prompt-file'), 'utf8')).toBe('You are Chief.')
   })

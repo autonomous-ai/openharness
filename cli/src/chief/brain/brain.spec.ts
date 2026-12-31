@@ -11,6 +11,8 @@ import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 /** Each session that is open, by its name. */
 const { sessions, opened } = vi.hoisted(() => ({ sessions: [] as string[], opened: [] as string[] }))
+const engine = vi.hoisted(() => ({ start: vi.fn(), close: vi.fn(), file: () => 'own', status: () => 'ready', ready: Promise.resolve() }))
+vi.mock('../engine.js', () => ({ openEngine: () => engine }))
 // This computer's own microphone tells nothing here.
 vi.mock('./microphone.js', async (real) => ({ ...await real<object>(), isMicHeld: async () => false, watchMic: () => () => {} }))
 vi.mock('./session.js', async (original) => ({
@@ -29,6 +31,8 @@ let wrote: Array<string | undefined>
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 
 beforeEach(async () => {
+  engine.start.mockClear()
+  engine.close.mockClear()
   vi.useFakeTimers({ now: START, toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
   sessions.length = opened.length = 0
   at = folder()
@@ -41,6 +45,25 @@ beforeEach(async () => {
   brain = await openBrain({ book: new Book(at), reader, devices, model, log: (line) => logged.push(line) })
 })
 afterEach(async () => { await brain.close(); vi.useRealTimers() })
+
+it('only a Pro here starts the installer, even asleep; a listener and a remote Pro never do', async () => {
+  brain.line({ plugged: true })
+  brain.line({ pro: false, quiet: false })
+  brain.line({ thinks: true })
+  await pass(30_000)
+  expect(engine.start).not.toHaveBeenCalled()
+  brain.line({ localPro: true })
+  expect(engine.start).toHaveBeenCalledOnce()
+  await pass(0)
+  expect(devices.clips).toEqual([])
+  await brain.close()
+  expect(engine.close).toHaveBeenCalledOnce()
+})
+
+it('an awake local Pro starts the installer too, before the account’s presence is known', () => {
+  brain.line({ pro: true, quiet: true })
+  expect(engine.start).toHaveBeenCalledOnce()
+})
 
 /** What another computer wrote is put in this one's files, and Chief is told so. */
 const there = async (write: (book: Book) => void, on: string | Book = 'bbbbbbbb'): Promise<void> => {
