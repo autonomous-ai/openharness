@@ -220,12 +220,20 @@ it('takes the profile as the home on Windows, which sets no HOME of its own', as
 // A full /tmp, or a TMPDIR whose folder is gone, held every launch: a launch needs no more than Harness's data folder.
 it.skipIf(process.platform === 'win32')('reads the launch environment with no temporary folder to write in, and leaves nothing of it', async () => {
   const { launchEnvironment } = await fixture()
+  process.execPath = execPath // the shell runs a real Node
   vi.stubEnv('TMPDIR', join(root, 'gone'))
   const { env } = await import('../../config/env.js')
   const folder = join(env.ADAPTER_DATA_DIR, 'launch'), files = () => existsSync(folder) ? readdirSync(folder) : []
   const before = files()
   expect(await launchEnvironment('/bin/sh')).toMatchObject({ HOME: root })
   expect(files()).toEqual(before)
+})
+
+it.skipIf(!existsSync('/bin/tcsh'))('reads the launch environment of a shell that is not POSIX, as its startup file left it', async () => {
+  const { launchEnvironment } = await fixture()
+  process.execPath = execPath
+  writeFileSync(join(root, '.tcshrc'), 'echo chatter\nsetenv CODEX_HOME "/it\'s here"\n')
+  expect(await launchEnvironment('/bin/tcsh')).toMatchObject({ HOME: root, CODEX_HOME: "/it's here" })
 })
 
 // A login shell whose startup file leaves a program running with no redirect: the shell answers in a moment and exits 0,
