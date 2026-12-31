@@ -62,7 +62,7 @@ export function heardAs(a: string, b: string): number {
 const NEAR = 0.72, NEAR_ENGLISH = 0.66, CLEAR = 0.08
 
 /** Whom or what one speaks of, and no agent by any sound: people of a Vietnamese house, and what English points with. */
-const KIN = new Set('that this these those anh chị em cô chú bác cậu dì ông bà mẹ má ba bố con cháu vợ chồng bạn sếp khách ai họ nó tụi bọn mấy đứa hai cả tất mọi hết'.split(' '))
+const KIN = new Set('that this these those anh chị em cô chú bác cậu dì ông bà mẹ má ba bố con cháu vợ chồng bạn sếp khách ai họ nó tụi bọn mấy đứa bé thằng cái hai cả tất mọi hết'.split(' '))
 /** One word to three: "ga đơn". */
 const words = (n: number): string => `([\\p{L}\\p{M}\\p{N}]+${' [\\p{L}\\p{M}\\p{N}]+'.repeat(n - 1)})`
 /** A place in a sentence, before and behind what stands there. */
@@ -87,11 +87,12 @@ export function nearIn(agents: ChiefAgent[], heard: string): Near | undefined {
   if (mentioned(agents, heard, () => true).some(({ score }) => score >= SURE)) return undefined
   const running = agents.filter(({ state }) => state !== 'gone' && state !== 'stopped'), names = namesOf(agents)
   // Of a longer name each word may be what they said, but not one that others have too.
-  const wordsOf = ({ id }: ChiefAgent): string[] => names.get(id)!.say.split(' ').filter((one) => /\p{L}{2}/u.test(one)), lower = (one: string): string => one.toLowerCase()
+  const wordsOf = ({ id }: ChiefAgent): string[] => names.get(id)!.say.split(' ').filter((one) => /\p{L}{2}/u.test(one)), lower = (one: string): string => one.normalize('NFC').toLowerCase()
   const own = new Map(running.map((agent) => [agent.id, wordsOf(agent).filter((one) => !isEveryday(lower(one)) && !running.some((other) => other !== agent && wordsOf(other).includes(one)))]))
   const found = (ways: readonly RegExp[]): string[] => ways.flatMap((way) => way.exec(heard)?.slice(1) ?? []), english = found(ENGLISH)
-  // "Read me shops question" has the name.
-  const all = [...english, ...found(VIETNAMESE)].filter((word) => !KIN.has(lower(word)) && !agents.some((agent) => wordsOf(agent).some((one) => [lower(one), `${lower(one)}s`].includes(lower(word)))))
+  // A name that stands there right is no other one: "Read me shops question" has it, and so has "nói Sóng", which sounds like Nhãn.
+  const isTheirs = (word: string): boolean => agents.some((agent) => wordsOf(agent).some((one) => [lower(one), `${lower(one)}s`].includes(lower(word))))
+  const all = [...english, ...found(VIETNAMESE)].filter((word) => !KIN.has(lower(word)) && !word.split(' ').some(isTheirs))
   // "Docs, wait for Jorge." calls one of them: whoever else is in it is theirs.
   if (agents.some((agent) => wordsOf(agent).some((one) => lower(heard).startsWith(`${lower(one)}, `)))) return undefined
   const least = (word: string): number => (english.includes(word) ? NEAR_ENGLISH : NEAR)
