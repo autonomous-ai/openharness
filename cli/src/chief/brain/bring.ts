@@ -12,7 +12,7 @@ import { content, tongueOf, wrongTongue, type Tongue } from './heard.js'
 import { lastingIn, lastingOf } from './lasting.js'
 import { namesTwoWays, needsWays, NO_WAY_BACK, questionOf, reasonOf, stiff, toneOf, WEIGHS } from './sound.js'
 import { findAgent, handles } from './names.js'
-import { bothSaid, isUntold, optionsSaid, waitsOnlySaid } from './speech.js'
+import { bothSaid, isUntold, optionsSaid, sentences, waitsOnlySaid } from './speech.js'
 import { onItsScreen, shownIn } from './still.js'
 import { askedOfAll, isOne } from './too.js'
 import { areIts, topicAgain, type Words } from './unlike.js'
@@ -112,25 +112,29 @@ const YES_OR_NO = /^(?:yes|no|có|không)(?=[\s,.:;–-]|$)/iu
 /**
  * [spoken] with all the ways in it, where it names one of those its look says the agent asks about: "Should it be round, or square?" had come as
  * "Make it round?" beside "Round" and "Square". Its yes answered what nobody had asked, and a no said nothing. Undefined where it stays: beside
- * options that begin with yes and no, or where the "or" in the question is not between the options.
+ * options that begin with yes and no, or where the "or" in the question is not between the options. [wrote]: the agent's message, for where the look
+ * lost the other way in its own question as well.
  */
-function allWays({ question, topic, need, options }: Answer, spoken: string, { theirs, tongue }: Pick<Seen, 'theirs' | 'tongue'>): string | undefined {
+function allWays({ question, topic, need, options }: Answer, spoken: string, { theirs, tongue, wrote }: Pick<Seen, 'theirs' | 'tongue'> & { wrote?: string }): string | undefined {
   const put = questionOf(spoken), asks = questionOf(question), its = tongueOf(spoken)
-  if (need === 'forbidden' || !put || namesTwoWays(spoken) || !namesTwoWays(asks) || tongueOf(asks) !== its || options.length < 2 || options.some((option) => YES_OR_NO.test(option))) return undefined
+  if (need === 'forbidden' || !put || namesTwoWays(spoken) || options.length < 2 || options.some((option) => YES_OR_NO.test(option))) return undefined
   // What sets each apart from the others is what the question must have, and what [spoken] has of one alone.
   const each = options.map(content), own = each.map((all, n) => all.filter((word) => !each.some((other, at) => at !== n && other.includes(word)))), names = (text: string): number => { const known = new Set(content(text)); return own.filter((all) => all.some((word) => known.has(word))).length }
   // "Archive the old or broken orders, and keep the rest?" has its "or" elsewhere: right behind it one of them has to begin.
-  const next = content(asks.split(/[\s,](?:or|hay|hoặc)\s/iu).at(-1)!)[0]
-  if (names(asks) !== options.length || names(spoken) !== 1 || next === undefined || !own.flat().includes(next)) return undefined
+  const isIt = (one: string): boolean => namesTwoWays(one) && tongueOf(one) === its && names(one) === options.length && own.flat().includes(content(one.split(/[\s,](?:or|hay|hoặc)\s/iu).at(-1)!)[0] ?? '')
+  // Of what the agent wrote only its last question is the one it asks now. Its words are not said for it, as its "I" is not Chief's, so what must be heard whole stays as it is.
+  const last = (wrote ?? '').split('\n').flatMap(sentences).findLast((one) => one.endsWith('?'))
+  const isAsked = isIt(asks), isWritten = !isAsked && !!topic && last !== undefined && isIt(last) && lastingOf(spoken) === undefined
+  if (names(spoken) !== 1 || !(isAsked || isWritten)) return undefined
   // "Pay the plumber 400 euros now?" is not answered by "now" where only "now, or on Friday?" was heard.
   const keeps = (said: string): boolean => invented(spoken, [said]) === undefined && [NO_WAY_BACK, WEIGHS].every((one) => { const has = one.exec(spoken)?.[0]; return has === undefined || said.toLowerCase().includes(has.trim().toLowerCase()) })
   const both = (options.length === 2 ? bothSaid(options, its) : undefined) ?? optionsSaid(options, its), before = spoken.slice(0, spoken.lastIndexOf(put)), about = topic ? `${topic}: ` : ''
-  return [asks, `${about}${asks}`, `${about}${both}`].map((said) => `${before}${said}`).find((said) => keeps(said) && !unspeakable(said) && !stiff(said, { options, theirs, tongue, topic }))
+  return [...(isAsked ? [asks, `${about}${asks}`] : []), `${about}${both}`].map((said) => `${before}${said}`).find((said) => keeps(said) && !unspeakable(said) && !stiff(said, { options, theirs, tongue, topic }))
 }
 
 /** The looks' words for it, the best first: what a person would say so, then what a yes answers, then what the others would
  *  say too. With none a person would say, the shortest, until it is said better. */
-export function wordings({ name, answers: looks, numbers, theirs, tongue, screen = [] }: Pick<Seen, 'name' | 'answers' | 'numbers' | 'theirs' | 'tongue'> & { screen?: string[] }): Array<Omit<OpenInput, 'agent' | 'message'> & { by: string }> {
+export function wordings({ name, answers: looks, numbers, theirs, tongue, screen = [], wrote }: Pick<Seen, 'name' | 'answers' | 'numbers' | 'theirs' | 'tongue'> & { screen?: string[]; wrote?: string }): Array<Omit<OpenInput, 'agent' | 'message'> & { by: string }> {
   const would = looks.filter((a) => a.bring)
   const near = new Map(would.map((a) => [a, would.reduce((sum, b) => sum + (a === b ? 0 : alike(choice(a), choice(b))), 0)]))
   const rank = (a: Answer) => (unspeakable(a.spoken) ? 2 : stiff(a.spoken, { options: a.options, theirs, tongue, topic: a.topic }) ? 1 : 0)
@@ -150,7 +154,7 @@ export function wordings({ name, answers: looks, numbers, theirs, tongue, screen
   // On its screen only what stands there can be chosen: beside a yes and a no it has to be a question that these answer.
   const hasWays = (a: Answer): boolean => { if (screen.length < 2) return true; const { at } = onScreen(screen, a.options); return !screen.some((option) => YES_OR_NO.test(option)) && a.options.every((_, n) => at(n) >= 0) }
   const whole = say.flatMap((one) => {
-    const [a, spoken, by] = one, all = hasWays(a) ? allWays(a, spoken, { theirs, tongue }) : undefined
+    const [a, spoken, by] = one, all = hasWays(a) ? allWays(a, spoken, { theirs, tongue, wrote }) : undefined
     return all === undefined ? [one] : [[a, all, `${by} It named one of the ways its agent asks about, so all of them are said.`] as const, one]
   })
   return whole.filter(([, spoken]) => !unspeakable(spoken)).map(([a, spoken, by]) => {
@@ -230,11 +234,14 @@ async function openIt(seen: Seen, desk: Desk): Promise<Brought> {
   const despite = new Set<string>(), beside = new Set<string>()
   const read = seen.upTo?.n ?? message
   const shown = await shownIn(reader, agent, message), screen = shown?.options
+  // Its message is read once more only where a look has two ways and no "or" between them.
+  const namesOne = (a: Answer): boolean => a.bring && a.options.length > 1 && !a.options.some((option) => YES_OR_NO.test(option)) && !namesTwoWays(a.spoken) && !namesTwoWays(a.question)
+  const wrote = seen.answers.some(namesOne) ? (await reader.read(agent.id, { before: message + 1, limit: 1 })).find((m) => m.n === message)?.text : undefined
   for (const [i, a] of seen.answers.entries()) {
     const why = a.bring && unspeakable(a.spoken)
     if (why) code.push(`The words of look ${seen.numbers?.[i] ?? i + 1} cannot be said aloud: ${why}`)
   }
-  for (const { by, ...words } of wordings({ ...seen, screen })) {
+  for (const { by, ...words } of wordings({ ...seen, screen, wrote })) {
     for (;;) {
       const checked = await checkOpen({ agent: agent.id, message, ...words, despite: [...despite], beside: [...beside], read }, { reader, decisions: decisions.all(), now: now() })
       if (checked.ok) {
