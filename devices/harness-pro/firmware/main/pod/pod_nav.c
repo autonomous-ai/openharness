@@ -4,8 +4,30 @@
 
 #include "pod/pod_apps.h"
 
+// The app in front on the computer, each time that is another one, until they pick one themselves; and where the app they were in has gone, that or the first.
+static void one_app(pod_nav_t *n, const pod_model_t *m)
+{
+    uint8_t rows[POD_APPS_MAX];
+    const int count = pod_line(m, rows), last = pod_live_max(count - 1);
+    bool there = false, front = false;
+    for (int i = 0; i < count; i++) {
+        there |= !strcmp(n->app, m->apps[rows[i]].id);
+        front |= !strcmp(m->app_shown, m->apps[rows[i]].id);
+    }
+    const bool goes = front && !n->picking && strcmp(n->front, m->app_shown);   // while they choose nothing moves
+    if (goes) pod_copy_str(n->front, sizeof n->front, m->app_shown);
+    if (count && (goes || !there)) {
+        const char *to = front ? m->app_shown : m->apps[rows[0]].id;
+        if (strcmp(n->app, to)) n->app_y = 0;
+        pod_copy_str(n->app, sizeof n->app, to);
+    }
+    if (count < 2) n->picking = false;
+    if (n->pick_y > last) n->pick_y = last;
+}
+
 void pod_nav_sync(pod_nav_t *n, const pod_model_t *m)
 {
+    if (POD_LIVE_BY_APP) one_app(n, m);
     const int most = pod_live_max(pod_home_keys(m));
     if (n->live_y > most) n->live_y = most;
     if (!n->app[0]) return;
@@ -21,7 +43,7 @@ void pod_nav_sync(pod_nav_t *n, const pod_model_t *m)
 int pod_line(const pod_model_t *m, uint8_t rows[POD_APPS_MAX])
 {
     const int n = pod_apps_cards(m, rows, POD_APPS_MAX);
-    return n > 1 ? n : 0;
+    return n > 1 || POD_LIVE_BY_APP ? n : 0;
 }
 
 int pod_members(const pod_nav_t *nav, const pod_model_t *m, const pod_agent_t **out)

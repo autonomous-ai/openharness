@@ -278,5 +278,156 @@ class Decisions(Glass):
             d('wait 1000')
 
 
+NAMES = {'harness': 'Tim', 'vscode': 'VS Code', 'codex': 'ChatGPT', 'claude': 'Claude', 'cursor': 'Cursor', 'terminal': 'Terminal'}
+MANY = ('harness orca herdr rex zellij tmux kitty wezterm iterm terminal-app ghostty cmux vscode cursor warp claude').split()   # as many as the cable has
+NEWS = 0x3FCB86
+
+
+class Apps(Glass):
+    def live(self, ids, front='', names=NAMES):
+        d = self.dial()
+        d(f'front {front}')
+        d('apps ' + ' '.join(f'{i}:{names.get(i, i).replace(" ", "_")}:1' for i in ids))
+        d('agents ' + ' '.join(f'{i}-agent:claude:{i}' for i in ids))
+        d.stroke(380, MIDDLE, 120, MIDDLE)
+        d('wait 1000')
+        self.assertEqual(d.now['screen'], 'live')
+        return d
+
+    def place(self, d, name):
+        """The middle of what a finger hits for that app."""
+        w = next(w for w in d.now['words'] if w['text'] == name)
+        return w['x'] + w['w'] // 2, w['y'] - 30
+
+    def test_the_middle_is_the_app_in_front(self):
+        d = self.live(NAMES, 'vscode')
+        self.assertEqual(lines(d.now), ['VS Code'])
+        self.assertEqual((d('front claude')['app'], lines(d.now)), ('claude', ['Claude']))
+        d = self.live(NAMES)   # nothing known is in front: our own
+        self.assertEqual(lines(d.now), ['Tim'])
+
+    def test_a_tap_has_the_others_stand_round_it(self):
+        d = self.live(NAMES, 'codex')
+        d.tap()
+        self.assertEqual(sorted(lines(d.now)), sorted(NAMES.values()))
+        self.assertEqual(lines(d.now, LIGHT), ['ChatGPT'])   # where they are
+        self.assertEqual(d.now['outside'], 0)
+        for name in NAMES.values():
+            x, y = self.place(d, name)
+            self.assertLess((x - MIDDLE) ** 2 + (y - MIDDLE) ** 2, 160 ** 2)
+
+    def test_they_pick_one_and_it_stays(self):
+        d = self.live(NAMES, 'codex')
+        d.tap()
+        d.tap(*self.place(d, 'Cursor'))
+        self.assertEqual((d.now['app'], lines(d.now), said(d.now)), ('cursor', ['Cursor'], []))   # the computer is asked for nothing
+        d('front codex')   # told again, and still in front
+        self.assertEqual(d.now['app'], 'cursor')
+        self.assertEqual(d('front vscode')['app'], 'vscode')   # they went on to another
+
+    def test_they_stay(self):
+        d = self.live(NAMES, 'codex')
+        for x, y in ((MIDDLE, MIDDLE), (60, 120)):   # the app they are in, or the dark
+            d.tap()
+            self.assertEqual(len(lines(d.now)), 6)
+            d.tap(x, y)
+            self.assertEqual((d.now['app'], lines(d.now)), ('codex', ['ChatGPT']))
+
+    def test_a_swipe_and_the_button_leave_it(self):
+        d = self.live(NAMES, 'codex')
+        d.tap()
+        d('wait 1000')
+        d.stroke(120, MIDDLE, 380, MIDDLE)
+        self.assertEqual((d.now['screen'], lines(d.now)), ('live', ['ChatGPT']))
+        d.tap()
+        self.assertEqual(d('button')['screen'], 'chief')
+        d('wait 1000')
+        d.stroke(380, MIDDLE, 120, MIDDLE)
+        self.assertEqual(lines(d.now), ['ChatGPT'])
+
+    def test_who_taps_twice_by_habit_opens_it_once(self):
+        d = self.live(NAMES, 'codex')
+        d.tap()
+        d('wait 150')
+        d(f'down {MIDDLE} {MIDDLE}')
+        d('wait 40')
+        d(f'up {MIDDLE} {MIDDLE}')
+        self.assertEqual(len(lines(d.now)), 6)
+
+    def test_nothing_moves_as_they_choose(self):
+        d = self.live(NAMES, 'codex')
+        d.tap()
+        before = d.now['words']
+        self.assertEqual(d('front claude')['words'], before)
+        d.tap()
+        self.assertEqual(d.now['app'], 'claude')   # they stayed, and it goes on following
+        d.tap()
+        d('front cursor')
+        d.tap(*self.place(d, 'VS Code'))
+        self.assertEqual(d.now['app'], 'vscode')   # what they picked comes before what went to the front meanwhile
+
+    def test_an_app_that_goes(self):
+        d = self.live(NAMES, 'codex')
+        d.tap()
+        d.tap(*self.place(d, 'Cursor'))
+        d('apps harness:Tim:1 codex:ChatGPT:1')
+        self.assertEqual(d.now['app'], 'codex')
+        d.tap()
+        self.assertEqual(len(lines(d.now)), 2)
+        d('apps harness:Tim:1')   # with one there is nothing to choose
+        self.assertEqual(lines(d.now), ['Tim'])
+        d.tap()
+        self.assertEqual(lines(d.now, LIGHT), [])
+        self.assertEqual(lines(d('link 0')), [])
+
+    def test_a_green_dot_where_news_waits(self):
+        def green(d):
+            px = d.picture()
+            return [(x, y) for y in range(SIDE) for x in range(SIDE) if ink(NEWS) == px[y * SIDE + x][0] >> 3 << 11 | px[y * SIDE + x][1] >> 2 << 5 | px[y * SIDE + x][2] >> 3]
+        d = self.live(NAMES, 'vscode')
+        d('news vscode-agent')
+        self.assertEqual(green(d), [])   # its key says so
+        d('news harness-agent')
+        dot = green(d)
+        self.assertGreater(len(dot), 200)
+        self.assertTrue(all(x > MIDDLE and y < MIDDLE for x, y in dot))
+        d.tap()
+        x, y = self.place(d, 'Tim')
+        dot = green(d)
+        self.assertTrue(dot and all(0 < at - x < 60 and -60 < up - y < 10 for at, up in dot))
+
+    def test_more_apps_than_go_round_are_a_stroke_further(self):
+        long = {i: f'{i} Workspace App'[:23] for i in MANY if i != 'harness'} | {'harness': 'Tim'}
+        for names in NAMES, long:
+            d = self.live(MANY, 'warp', names)
+            d.tap()
+            d('wait 1000')
+            seen = set()
+            for _ in range(3):
+                self.assertEqual(d.now['outside'], 0)
+                self.assertEqual(len(lines(d.now, LIGHT)), 1)   # where they are, on each
+                seen |= {h['id'] for h in d.now['hits']}
+                last = d.now
+                d.stroke(MIDDLE, 330, MIDDLE, 180)
+                d('wait 1000')
+            self.assertEqual(seen, set(MANY))
+            self.assertEqual(d.now['words'], last['words'])   # that was the last page
+            hit = next(h for h in d.now['hits'] if h['id'] == 'claude')
+            self.assertEqual(d.tap(hit['x'] + hit['w'] // 2, hit['y'] + hit['h'] // 2)['app'], 'claude')
+
+    def test_from_one_app_to_sixteen_all_stay_on_the_round(self):
+        for n in range(1, len(MANY) + 1):
+            with self.subTest(n):
+                d = self.live(MANY[:n], names={i: 'Mmmmmm Mmmmmm' for i in MANY})
+                self.assertEqual(d.now['outside'], 0)
+                d.tap()
+                self.assertEqual(d.now['outside'], 0)
+                boxes = [h for h in d.now['hits'] if h['w'] < SIDE]   # the one in the middle is of the whole glass, as is the dark
+                self.assertEqual(len(boxes), min(n - 1, 6))
+                for i, a in enumerate(boxes):   # their corners are bare, so those may meet
+                    for b in boxes[:i]:
+                        self.assertGreater((a['x'] - b['x']) ** 2 + (a['y'] - b['y']) ** 2, 145 ** 2)
+
+
 if __name__ == '__main__':
     unittest.main()
