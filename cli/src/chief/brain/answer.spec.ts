@@ -496,6 +496,14 @@ describe('an option in its own words answers the open question, whatever else Ch
     await say(words)
     expect(went().map((one) => one.split('\n')[0])).toEqual(goes)
   })
+  // "Leave that." is to what was offered just now, though an option is called "Leave it".
+  it.each([['Leave that.', 'Leave it'], ['No, leave it.', 'Leave it'], ['Skip it.', 'Skip it'], ['Skip.', 'Skip it'], ['Cancel.', 'Cancel it'], ['Drop them.', 'Drop them'], ['Thôi bỏ đi.', 'Bỏ đi'], ['Để đó.', 'Để đó']])('"%s" may be of the offer: "%s" is not chosen by it', async (words, option) => {
+    const isVi = /[^\x00-\x7f]/.test(option), d = isVi ? asks('Cánh cửa xong rồi. Sơn lại hay thôi?', ['Sơn lại', option]) : asks('The doors are ready. Paint them again or not?', ['Paint again', option])
+    await put(d); mind = async (text) => coded(EDGE, text)
+    expect(await say(isVi ? 'thêm viền vàng được không' : 'and a gold edge too')).toMatch(/\?$/)
+    table[words] = 1; await say(words)
+    expect([went(), decisions.get(d.id)!.how]).toEqual([[], undefined])
+  })
   it('and what they chose is never said as done where nothing went', async () => {
     const d = asks('The menu is ready. Folded or flat?', ['Folded', 'Flat'])
     await put(d); mind = async () => '<say>[calm] Folded it is, and did you want the gold edge asked about too?</say>'; table['it has to fit in a pocket'] = 'else'

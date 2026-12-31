@@ -750,6 +750,8 @@ export function openByCode(talk: Talking): ByCode {
   /** The thing is to wait for some work, or for something to be there: "finish the text first". A wait of their own ("remind me at four", "let me look first") is none, whoever reads it so. */
   const waitsForWork = (words: string): boolean => /(?:^| )(?:first|until|till|cho xong|xong đã|xong hãy)(?= |$)/u.test(plain(words)) && !/(?:^| )(?:i|me|my|we|us|our|anh|chị|tôi|mình|tao|remind|nhắc)(?= |$)/u.test(plain(words))
     && !isQuestion(words) && !isWait(words) && !hasNoTime(words) && !asksLater(words) && !wantsTime(words, { options: [], spoken: '' }) && timeIn(words, talk.now()) === undefined
+  /** "Leave that.", "skip it": as much of what Chief has just offered as of an option that is called so. */
+  const MAY_BE_EITHER = /(?:^| )(?:it|that|this|them|those|these|one of them|nó|đó|đi|vậy|cái này|cái đó|chúng)(?= |$)/u
   /** "Okay, folded then.", behind "Folded or flat?" and an offer about something else since: they had heard both, and said an option of the one. The offer had taken it for its yes,
    *  or no answer (2026-12-31). What the offer speaks of itself is to that, and what is read back to be sent has its own yes. */
   const ownOption = async (turn: Answering): Promise<{ d: Decision; option: number } | undefined> => {
@@ -760,6 +762,7 @@ export function openByCode(talk: Talking): ByCode {
     if (!d || isIdea(d) || isUntold(d) || d.options.length < 2) return undefined
     const its = (option: number): boolean => { const theirs = content(heard), offers = offer?.agent === d.agent && afterYes(heard) === heard ? [] : content(words); return content(bareOption(d.options[option]!)).some((word) => theirs.includes(word) && !offers.includes(word)) }
     if (!d.options.some((_, option) => its(option))) return undefined
+    if (isNo(heard) || turnsAway(heard) || letsItBe(heard) || d.options.some((one, option) => its(option) && MAY_BE_EITHER.test(plain(one)))) return undefined
     const plainly = [heard, afterYes(heard), heard.replace(/^(?:no|nope|nah|actually|không|thôi),\s*/iu, '')].map((one) => understood(d, one)).find((one) => typeof one === 'object' && one.sure && one.how !== 'other')
     // "Make it flat." is no form that code knows: who reads what they say to a question reads it to that one.
     const read = typeof plainly === 'object' ? undefined : await talk.said({ ...turn, asked: d, table: d.id, stands: { ...onlyCameFor(turn.stands), asks: d.id } }, { q: d })
