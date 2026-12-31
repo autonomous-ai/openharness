@@ -4392,6 +4392,19 @@ describe('half a sentence, and what they say after it', () => {
     await say('yes')
     expect(sent()).toEqual([expect.stringMatching(/^Docs: stop until tomorrow/i)])
   })
+  it.each([['Let me go through Docs, Site and Shop.', 'Tell the first two to stop until tomorrow.', 'What about them?'], ['Docs, Site and Shop are next on my list.', 'Tell the first two to stop until tomorrow.', 'What about them?'], ['Giờ bàn về Docs, Site với Shop đi.', 'Bảo hai đứa đầu dừng tới mai đi.', 'Ba agent đó sao?']])('"%s" is no half, though the pause read as one: it is answered, and "%s" is known to be for two', async (about, order, answer) => {
+    mind = async () => `<say>${answer}</say>`
+    expect(await breaksOff(about)).toBe(answer)
+    mind = async () => { const turn = talk.turn()!; await delivery.tell(turn, { agents: ['Docs', 'Site'], message: 'Stop until tomorrow.', words: turn.heard }); return '<say></say>' }
+    await say(order)
+    expect(sent()).toEqual([expect.stringMatching(/^Docs: Stop/), expect.stringMatching(/^Site: Stop/)])
+  })
+  it.each(['Let me look at what Docs did first.', 'I wonder if Docs should have waited.', 'I am still thinking about Docs and'])('"%s" is left as it is, as before', async (words) => {
+    const from = devices.clips.length; mind = async () => '<say>What about it?</say>'
+    halves.add(words); talk.line({ perhaps: { id: `v${voices + 1}`, text: words } }); await pass(5)
+    talk.line({ heard: { id: `v${++voices}`, text: words } }); await pass(200)
+    expect(devices.clips.length).toBe(from)
+  })
   it('and it is forgotten with the next thing they say, also where Chief had thought about that at a pause', async () => {
     await breaksOff('tell Docs to')
     talk.line({ perhaps: { id: 'p', text: 'how is Site' } })
