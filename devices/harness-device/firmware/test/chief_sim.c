@@ -1,7 +1,7 @@
 // Chief on the round dial, for the host: the Pro's own files as chief_build.h has them, with a finger, a computer and a clock that a test moves.
 // One command a line on stdin, and for each one line of JSON on stdout: what the dial shows, and what it asked of the app meanwhile.
 //   link 0|1                  chief 0|1 (he is there, and the computer knows lines)
-//   agents <id>:<engine>:<app> ...       apps <id>:<name>:<count> ...       news <id> ...
+//   agents <id>:<engine>:<app> ...       apps <id>:<name, _ for a space>:<count> ...       front <id>, the app in front on the computer       news <id> ...
 //   decisions <mode> [<id>|<topic>|<agent>|<engine>|<pick>|<0 or 1, urgent>[|<minutes since it opened>];...]       green <id>
 //   down|move|up <x> <y>      button      wait <ms>
 //   hears <0..100>  said      how loud they are at the open microphone; and they pause: what they said goes to him
@@ -72,16 +72,21 @@ static void agents(char *rest)
     pod_ui_roster(&ui, rows, n);
 }
 
+static struct { pod_app_t rows[POD_APPS_MAX]; int n; char front[CABLE_APP_ID_MAX]; } computer;
+
 static void apps(char *rest)
 {
-    pod_app_t rows[POD_APPS_MAX] = {0};
+    pod_app_t *const rows = computer.rows;
+    memset(rows, 0, sizeof computer.rows);
     int n = 0;
     for (char *row; n < POD_APPS_MAX && *(row = field(&rest, " ")); n++) {
         snprintf(rows[n].id, sizeof rows[n].id, "%s", field(&row, ":"));
         snprintf(rows[n].name, sizeof rows[n].name, "%s", field(&row, ":"));
+        for (char *p = rows[n].name; (p = strchr(p, '_'));) *p = ' ';
         rows[n].count = (uint8_t)atoi(field(&row, ":"));
     }
-    pod_ui_apps(&ui, rows, n, "", now);
+    computer.n = n;
+    pod_ui_apps(&ui, rows, n, computer.front, now);
 }
 
 static void news(char *rest)
@@ -157,8 +162,8 @@ static void tell(void)
     static const char *const FX[] = {[POD_FX_VOICE_BEGIN] = "voice.begin", [POD_FX_VOICE_NEXT] = "voice.next", [POD_FX_VOICE_END] = "voice.end",
         [POD_FX_VOICE_ABORT] = "voice.abort", [POD_FX_AGENT_OPEN] = "agent.open", [POD_FX_CHIEF] = "chief", [POD_FX_LINE] = "line"};
     const uint8_t *corner = (const uint8_t *)glass;   // as the panel gets them
-    printf("{\"now\":%u,\"screen\":\"%s\",\"page\":%d,\"decisions\":%u,\"decision\":%d,\"news\":%d,\"corner\":\"%02x%02x\",\"outside\":%d,\"hits\":[", (unsigned)now, pod_ui_screen_name(&ui),
-           ui.nav.live_y / POD_LIVE_STEP, ui.model.decisions.rows, ui.model.decisions.offset / DEC_PITCH, (int)ui.model.news_count, corner[0], corner[1], outside());
+    printf("{\"now\":%u,\"screen\":\"%s\",\"app\":\"%s\",\"page\":%d,\"decisions\":%u,\"decision\":%d,\"news\":%d,\"corner\":\"%02x%02x\",\"outside\":%d,\"hits\":[", (unsigned)now, pod_ui_screen_name(&ui),
+           ui.nav.app, (ui.nav.app[0] ? ui.nav.app_y : ui.nav.live_y) / POD_LIVE_STEP, ui.model.decisions.rows, ui.model.decisions.offset / DEC_PITCH, (int)ui.model.news_count, corner[0], corner[1], outside());
     for (int i = 0; i < ui.frame.hit_count; i++) {
         const pod_hit_t *h = &ui.frame.hits[i];
         printf("%s{\"action\":%d,\"id\":\"%s\",\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d}", i ? "," : "", h->action, h->id, h->x, h->y, h->w, h->h);
@@ -196,6 +201,10 @@ int main(void)
         } else if (!strcmp(what, "agents")) agents(rest);
         else if (!strcmp(what, "apps")) apps(rest);
         else if (!strcmp(what, "news")) news(rest);
+        else if (!strcmp(what, "front")) {
+            snprintf(computer.front, sizeof computer.front, "%s", field(&rest, " "));
+            pod_ui_apps(&ui, computer.rows, computer.n, computer.front, now);
+        }
         else if (!strcmp(what, "decisions")) decisions(rest);
         else if (!strcmp(what, "green")) decisions_green(&ui.model.decisions, field(&rest, " "), now);
         else if (!strcmp(what, "down") || !strcmp(what, "move") || !strcmp(what, "up")) {
