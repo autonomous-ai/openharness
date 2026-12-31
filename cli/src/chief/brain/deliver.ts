@@ -230,6 +230,8 @@ export interface Turn {
   settled?: Map<string, Promise<Settled>>
   /** That, of what stood before them: what they said to it is not asked of anew in the words that code makes of it. */
   toldNow?: Settled
+  /** What the reader made of their words to a question of Chief's own, where it had said nothing in time before. */
+  readLate?: Reading
   /** Told when an agent is not to hear of it now, or nobody can tell whether it is: nothing is sent. [option]: the way they may have meant. */
   onHeld?: (how: 'hold' | 'later' | 'unsure', held: { agents: string[]; decision?: string; option?: number; message?: string; words: string }) => void
   /** Told when they left it open which agent an order is for: they are asked. */
@@ -555,7 +557,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
   /** All that they said, without what code put to it. */
   const saidIn = (turn: Turn): string => aloudOf(turn.earlier, turn.whole ?? turn.heard)
   const settledIn = (turn: Turn, to: readonly string[], of: Pick<Wanting, 'asks' | 'message'>): Promise<Settled> => {
-    const { past, to: names } = writtenOf(turn, to.map((id) => reader.agent(id)!), ''), wanting = { past, said: saidIn(turn), to: names, ...of }, key = JSON.stringify(wanting), all = turn.settled ??= new Map(), known = all.get(key)
+    const { past, to: names } = writtenOf(turn, to.flatMap((id) => reader.agent(id) ?? []), ''), wanting = { past, said: saidIn(turn), to: names || 'that agent', ...of }, key = JSON.stringify(wanting), all = turn.settled ??= new Map(), known = all.get(key)
     if (known) return known
     const asked = settles(wanting, turn.signal).catch(() => 'unsure' as const)
     all.set(key, asked)

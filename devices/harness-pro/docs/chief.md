@@ -719,6 +719,10 @@ Chief to devices:
   at another agent, or its agent may have taken it back. What the agent wrote since the looks read it is asked of as for one that is open (`tookBack`), with no model where its words are plain;
   what was said elsewhere since the check began is checked the same way, a "yes, go ahead" together with the question of the agent it was said to. Where nothing was said, nothing is asked. It waits as
   long for this as for the check, and opens then: asked once too often is better than never. **Right before it is said** what was said elsewhere since is held against it too (`elsewhere`).
+- **One question is looked at once.** Where they only ask back ("Why blue?") the look goes on, and their words are held against it as it opens (`tookBack`); it is taken anew only where nobody could tell
+  what they are. What an agent asks again in the very same words, with no step of its and no other word of theirs between, is not looked at while the first is or stands open (`askedBefore`), and of two
+  messages of one moment that ask the same the last is. Where one agent asked another to put it to them, by a message that names it, and the check says it is the same, it stands at the one that puts it to
+  them, and the other hears by that one (`passedOn`).
 - **Two agents, one question** (`brain/too.ts` isOne, `brain/bring.ts` join). Asked once only where both agents wrote the
   very same, with one question in it, all that the looks made of it stands in that, and what was said from the person's last
   word up to it is the very same too: "Shall I put it there?" is of one thing here and of another there. No list of the words
@@ -985,7 +989,7 @@ Chief to devices:
 - **What Chief does not know and an agent would, it asks that agent** at once, in their own words (`asksIt` in `brain/talk/says.ts`): "I'm asking Shop." Only what they asked
   themselves, with a question mark, and nothing that has anything done. The same question goes to the same agent once in an hour: after that "I've asked it, and it has not
   answered yet." Whom to ask the model tells, or that it was asked for that very thing. Where code has a guess, that agent is named in the question or shares two words with it;
-  by one word alone it is offered: "Where do swallows go in winter?" is none for the winter catalogue. So is a question about what an agent asks them, "Start it tonight?"
+  by one word alone it is offered: "Where do swallows go in winter?" is none for the winter catalogue. Beside an order such an offer holds what they ask, and nothing else that they said. So is a question about what an agent asks them, "Start it tonight?"
   "How long does it take?": its own agent is asked, and the decision stays open. What looks right, is nicer or worth it (`asksTaste`) is theirs to weigh: it goes to nobody, and Chief talks on. "Why not turn it off?" has something done, and is offered. Who only thinks aloud ("or was it
   the other one.") hears nothing (`thinksAloud`, `brain/heard.ts`), and a plain no to what would be added goes at once (`isNotAdded`, `brain/lasting.ts`). The answer comes by itself. The "có" of "Có bản sao không?" is no yes (`asksIfAny`, `brain/heard.ts`);
   that of "Có, sao không" is one.
@@ -1002,7 +1006,7 @@ Chief to devices:
   something is deleted, paid or published it is asked once more, in one short question, and never a third time.
 - **How long they have, and when Chief asks again, are two times** (`brain/deadline.ts`). `due` is the agent's own: Chief moves it for nobody. `until` is Chief's own reminder, and is never past `due`, whoever puts it off
   (`decisions.close`): "Remind me at four." to what is needed by half past two gets "4 pm would be too late. Florist needs your answer by 2:30 pm. I'll remind you at 2:22 pm." A question puts nothing off: "How long do I have to decide?", "Why does it have to be
-  now?" and "Còn bao lâu để chọn?" are answered, whatever the small reader or the model takes them for (`asksOnly`); "Can we do this later?" and "How long have I got? Ask me later." do put it off. Code says how long they have and until
+  now?" and "Còn bao lâu để chọn?" are answered, whatever the small reader or the model takes them for (`asksOnly`), and so are "Can this wait until Friday?" and a bare "Tonight?", which had put off all that waited; "Can we do this later?" and "How long have I got? Ask me later." do put it off, and a time is the answer where Chief had asked when. Code says how long they have and until
   when: "About 24 minutes. Florist needs your answer by 2:30 pm.", or that the agent gave no deadline. "Who moved the deadline?" gets what is so of both times, and blames nobody. The model is told both times, each by whose it is.
 - **What goes on a yes to an idea is what they heard** (`ideaText` in `brain/initiative.ts`): the idea as Chief put it, what was said of it since, and what they said to it, word for word. The
   order that Chief had in mind stays in the record, and is not sent.
@@ -1022,7 +1026,7 @@ Chief to devices:
   leaning towards circles." does not yet. The small judge is asked for one word beside what else is asked, of every answer that says more than an option or a yes, of what they say to an offer or an idea of
   Chief's, and of every order, at the one door that all of them leave by (`give` and `tell` in `brain/deliver.ts`). `hold`: nothing goes, no question is put that a yes would send, Chief says "I won't tell
   Shop yet.", and the question stays open. `later`, an order for another time or on a word of theirs: "Tell Shop now?", as Chief cannot keep a time. `open`: the talk goes on. No surer than that, or no word
-  in time: "Send circles to Shop?". That the thing itself is to wait ("Not yet, finish the text first.") is the answer, and goes, where the reader of answers takes it for time that they want themselves too. Of 94 made-up sentences that must not go none went, and of 99 others 97 did
+  in time: "Send circles to Shop?". That the thing itself is to wait ("Not yet, finish the text first.") is the answer, and goes, where the reader of answers takes it for time that they want themselves too. What puts it off to Chief ("Remind me at 4.", "Not now.", "Let me look first.") never goes, whatever the judge says (`waitsForWork`, `brain/talk/byCode.ts`). And "No?" or "Yes?" may ask: it is asked back, as "Circles?" is. So is an answer to an offer of Chief's whose reader was late: read once more, "Yes, twice as big." goes, and is not asked for again. Of 99 made-up sentences that must not go none went, and of 104 others 101 did
   (`testing/settledScore.ts`).
 - **Every message for an agent is read before it goes** (`brain/fits.ts`): whether it is what they want that agent to get now. The model that holds the talk is asked for one word, with the last
   eight lines of the talk and what went to whom then: it is so, says more than they did, is against it, is an order from before, or says nothing to do. It goes where that is likely enough (`LEAST`).

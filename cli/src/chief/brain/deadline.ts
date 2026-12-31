@@ -3,19 +3,29 @@
  * decide?" was taken for a wish to wait: it was put off past the agent's time, that new hour was told as the agent's, and at "Who changed it?" they heard that they had (2026-12-31).
  */
 import type { Decision } from '../types.js'
-import { plain, type Tongue } from './heard.js'
+import { plain, saysWhen, type Tongue } from './heard.js'
 import { wantsTime } from './time.js'
 import { asksLater, dateSaid } from './when.js'
 import { led } from './words.js'
 
-const LED = `^${led(['sounds', 'joins', 'calls', 'okays', 'doubts'])}`
+const LED = `^${led(['sounds', 'joins', 'calls', 'okays'])}`
 /** They ask why, how long or whether, whatever word of time is in it. "What about later?" and "is it okay if we wait?" want it. */
 const ASKS = new RegExp(`${LED}(?:how (?!about)|what (?!about |if we )|what$|why(?! don t (?:we|you))(?= |$)|who |whose |which |where |when (?=(?:do|does|did|is|are|s|will|must|should|can|would) )|(?:do|am|have) (?=(?:i|we|you|they) )(?!you mind)|(?:does|did|is|are|was|were|has|had|must|should) (?!.*(?:ok|okay|fine|all right|alright|work|works|mind)(?: |$)))`, 'u')
 const ASKS_VI = /(?:^| )(?:bao lâu|bao nhiêu|mấy giờ|mấy phút|mấy tiếng|tại sao|vì sao|sao (?:phải|không|lại|cần)|có sao)(?= |$)|^sao |^(?:(?:bộ|vậy|thế|mà) )*(?:có|phải|còn|đã) (?!.*được (?:không|chưa)$).*(?:không|chưa)$/u
-const asks = (one: string): boolean => ASKS.test(plain(one)) || ASKS_VI.test(plain(one))
-/** All they do is ask: nothing is put off by that, whoever reads it so. "How long have I got? Ask me later." does both. */
-export function asksOnly(words: string): boolean {
+/** Whether it may wait: "Can this wait until Friday?", "I wonder if that can wait.". "Can we do it later?" and "Can you ask me again tonight?" want it. */
+const THING = '(?!(?:i|we|you) )(?:[^ ]+ ){1,4}?', MAY_WAIT = new RegExp(`${LED}(?:do you think |does that mean )?(?:can|could|may|will|would) (?:not )?${THING}(?:wait|keep|hold)(?= |$)`, 'u')
+const WONDERS = new RegExp(`${LED}(?:i (?:just |do |really )*wonder|i (?:m|am|was) (?:just )?wondering|do you (?:know|think)|any idea) (?:(?:if|whether) (?!(?:i|we|you) )|(?=(?:how|what|why|when|which|who|it|that|this) ))|(?:(?:i m )?not sure |(?:i )?don t know )?(?:if|whether) ${THING}(?:can|could|may|will) (?:wait|keep|hold)(?= |$)`, 'u')
+const MAY_WAIT_VI = /^(?:(?:vậy|thế|mà|liệu|không biết|chẳng biết) )*(?:(?:cái|việc|chuyện|câu|vụ) (?:này|đó|kia|ấy)|nó) .*(?:chờ|đợi|để).* được (?:không|chưa|ko|hông)$/u
+/** Nothing but a time, asked: "Tonight?". What it is to is not said, and all that waited was put off by it. */
+const ONLY_TIME = /^(?:(?:in|after) )?(?:an?|half an|[^ ]+) (?:minutes?|hours?|days?|weeks?)(?: from now)?$|^(?:this |tomorrow )?afternoon$|^(?:trưa|chiều) (?:nay|mai)$|^[^ ]+ (?:phút|tiếng|giờ|ngày|tuần) nữa$/u
+const onlyTime = (one: string): boolean => { const said = one.replace(/(?:[\s,]+(?:hả|à|ư|nhỉ|right|yeah))?[\s?!.]*$/iu, ''); return /\?\s*$/u.test(one) && (saysWhen(said) || ONLY_TIME.test(plain(said))) }
+const asks = (one: string): boolean => [ASKS, ASKS_VI, MAY_WAIT, WONDERS, MAY_WAIT_VI].some((way) => way.test(plain(one))) || onlyTime(one)
+/** Chief had asked them when: a time is the answer to that, however it is said. */
+const ASKED_WHEN = /(?:what time|when (?:should|shall|do|would)|how long|until when|mấy giờ|khi nào|lúc nào|bao lâu|bao giờ)[^.?!]*\?\s*$/iu
+/** All they do is ask: nothing is put off by that, whoever reads it so. "How long have I got? Ask me later." does both. [before]: what Chief had said. */
+export function asksOnly(words: string, before = ''): boolean {
   const all = words.split(/(?<=[.!?…])\s+/u).filter((one) => plain(one) !== '')
+  if (all.length === 1 && onlyTime(words) && ASKED_WHEN.test(before)) return false
   return all.some(asks) && !all.some((one) => !asks(one) && (asksLater(one) || wantsTime(one, { options: [], spoken: '' })))
 }
 
