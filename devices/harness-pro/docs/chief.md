@@ -224,7 +224,8 @@ that is whole: until then the door gives on none of it, and tells the talk only 
      to that sentence, has it read back for them first.
    - What cannot be taken back (19) is read back whole, once, and goes with their yes to that.
    - So is an order that they want to be asked about first ("Ask me to confirm before telling Bakery to use lemon.", `brain/confirmFirst.ts`): at once, and it
-     is no "not yet". "Tell Bakery to print it and ask me first." is Bakery's to ask. "Yes, send it." and "Send it.", to what was read back, are a yes.
+     is no "not yet". However they put that wish ("read it back before you send it", "let me hear it", "đọc lại đã"), the model copies it into `read_back` of `tell`: code reads the order back, before any judge of it, and
+     the wish is cut from what the agent gets. "Tell Bakery to print it and ask me first." is Bakery's to ask. "Yes, send it." and "Send it.", to what was read back, are a yes.
    - A wait to what was read back ("Khoan, Thông, để mai.", "Not now, tomorrow.") sends nothing: a question of an agent's waits until then, an order stays before them, and a
      yes after that hears it read back anew.
    - Who answers one before it was read out ("Buy more storage.") and is read back the whole of it has heard it: their yes to that sends it.

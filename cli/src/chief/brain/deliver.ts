@@ -10,6 +10,7 @@ import { aboutOf, askedDigest } from '../shared/saw.js'
 import { isIdea, isOpen } from './check.js'
 import { ideaText, saysToIdea, sinceSaid } from './initiative.js'
 import { goesAhead } from './choice.js'
+import { withoutWish } from './confirmFirst.js'
 import { forYou } from './forYou.js'
 import type { Left } from './page.js'
 import type { Decisions } from './decisions.js'
@@ -344,7 +345,7 @@ export interface Delivery {
   /** The same of [option] of [d], which is what they seem to choose: whether it can be taken back. */
   aheadOf(turn: Turn, d: Decision, option: number): Promise<void>
   /** An order of theirs, to whom the model of the talk says: it holds the whole talk, and code has no opinion on whom they mean. */
-  tell(turn: Turn | undefined, input: { agents: string[]; /** [agents] are ids, as code kept them: a name may be another's by now. */ isById?: true; message: string; words: string; /** Their own words for whom it is for. */ who?: string; /** The plan they just asked the agent to wait on. */ warning?: string; /** They said yes to how many get it. */ isSure?: true }): Promise<Delivered>
+  tell(turn: Turn | undefined, input: { agents: string[]; /** [agents] are ids, as code kept them: a name may be another's by now. */ isById?: true; message: string; words: string; /** Their own words for whom it is for. */ who?: string; /** Their own words that they want to hear it before it goes. */ readBack?: string; /** The plan they just asked the agent to wait on. */ warning?: string; /** They said yes to how many get it. */ isSure?: true }): Promise<Delivered>
   /** The same words once more, to those they did not reach: they said yes to that. */
   again(turn: Turn, all: Again[]): Promise<Delivered>
   /** They take back what [agents] have already, or put it right (Turn.corrects): that is their order, and these are told so in [words]. */
@@ -1366,7 +1367,8 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       if (to.length > MOST_OF_ALL) return no(`At most ${MOST_OF_ALL} agents at a time. Nothing was sent.`)
       // The order is as the model wrote it, and what they said stands beneath: the agent sees where the two are apart. Code changes no word of it, and another reader says first
       // whether it is what they want now. Where it is not the model hears why, and may say it again.
-      const message = input.message.trim(), lines = said.turn.talk ?? [], ids = to.map((agent) => agent.id), now = aloudOf(earlier, heard)
+      const isToHear = !isOffered && !input.isSure && input.readBack !== undefined && quotedIn(said.turn, input.readBack) !== undefined
+      const message = isToHear ? withoutWish(input.message.trim(), input.readBack!) : input.message.trim(), lines = said.turn.talk ?? [], ids = to.map((agent) => agent.id), now = aloudOf(earlier, heard)
       if (isAskedOf(said.turn, ids)) { said.turn.onWaits?.({ agents: ids, words: message }); return no(WAITS_FOR_THEM) }
       const had = isQuestion(heard) && !isOrder(heard) && !isOffered ? said.turn.hadQuestion?.(ids, message) ?? [] : []
       if (had.length) return no(`${had.map((id) => names.get(id) ?? id).join(' and ')} was asked just that within the hour, and has not answered yet. Nothing was sent. Say that, and call no tool for it again.`)
@@ -1384,6 +1386,11 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
         if (message.length > 2_000) return no('At most 2,000 letters. Nothing was sent.')
         // Said once: what is written so again is meant so.
         if (holdsBoth(message) && holdsBoth(heard) && !said.turn.putRight) { said.turn.putRight = true; return no('They put a word of it right in the same breath, and both stand in that message. Nothing was sent. Write it again as they want it now, with the last of the two alone, and send that.') }
+      }
+      // Before any judge of whether it is to go: that one had it for a "not yet", and nobody asked them anything.
+      if (isToHear) {
+        said.turn.onSecond?.({ key: keyOf(ids, message), agents: ids, words: message })
+        return no('They want to hear it before it goes. Nothing was sent: it is read back to them, and goes with their yes. Say nothing of it.')
       }
       // What the agent reads of their words is asked at the same time: nobody waits for one after the other.
       const showing = (async () => await early?.shown ?? await shownTo({ message, words, to }, [earlier ?? given, heard], asks, said.turn.signal))()

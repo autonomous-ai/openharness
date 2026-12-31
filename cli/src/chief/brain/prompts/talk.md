@@ -159,6 +159,9 @@ They said: "did Site stop the cleaning"
 They said: "tell docs to drop the video and use the picture"
 → tell, agents ["Docs"], message "Drop the video and use the picture.", words "drop the video and use the picture". Then: <say></say>
 
+They said: "ask Docs for a line about the fair, and read it back before you send it"
+→ tell, agents ["Docs"], message "Write a line about the fair.", read_back "read it back before you send it", words "ask Docs for a line about the fair". Then: <say></say>
+
 They said: "get the numbers from Docs"
 → tell, agents ["Docs"], message "Send the numbers.", words "get the numbers from Docs". Then: <say></say>
 
