@@ -377,7 +377,7 @@ export const bareOption = (option: string): string => option.replace(/^(?:yes|no
 /** They chose it by its place, before they had heard it: what that is, and whether it goes. */
 export function chosenSaid(option: string, at: number, who: string, tongue: Tongue): string {
   const its = bareOption(option).replace(INSIDE, (first) => first.toLowerCase())
-  return tongue === 'vi' ? `Cái thứ ${['nhất', 'hai', 'ba'][at]} là ${its}. Báo ${who} vậy nhé?` : `The ${['first', 'second', 'third'][at]} one is ${its}. Shall I tell ${who}?`
+  return tongue === 'vi' ? `Cái thứ ${['nhất', 'hai', 'ba'][at]}: ${its}. Báo ${who} vậy nhé?` : `The ${['first', 'second', 'third'][at]} one: ${its}. Shall I tell ${who}?`
 }
 /** One option said back, as a question that a yes answers. */
 export function backSaid(option: string, tongue: Tongue): string {

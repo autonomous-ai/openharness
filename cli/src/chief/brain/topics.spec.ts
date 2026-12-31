@@ -82,7 +82,7 @@ describe('what they hear', () => {
         else { decisions.add({ kind: 'design', agent: shop.id, message: 1, question: PRICES, options: ['Paper bags', 'Cloth bags'], facts: [], spoken: PRICES, pick: said === 'cloth bags' ? 0 : 1, why: 'x', topic: 'Bread bags' }); await opens(); talk.line({ heard: { id: 'n1', text: 'Not now.' } }); await vi.advanceTimersByTimeAsync(3_000) }
         const back = await hears(words)
         expect(back).toContain(PRICES)
-        expect(back!.slice(back!.indexOf(PRICES) + PRICES.length)).toMatch(new RegExp(`^ The (?:first|second) one is ${said}\\. Shall I tell Shop\\?$`))
+        expect(back!.slice(back!.indexOf(PRICES) + PRICES.length)).toMatch(new RegExp(`^ The (?:first|second) one: ${said}\\. Shall I tell Shop\\?$`))
         expect(devices.sends).toEqual([])
         await hears('Yes.')
         expect(devices.sends.map(({ text }) => text.split('\n')[0])).toEqual([expect.stringContaining(sends)])
