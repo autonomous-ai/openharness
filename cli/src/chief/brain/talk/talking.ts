@@ -143,6 +143,8 @@ export interface Answering extends Turn {
   isAfterTouch?: true
   /** Nobody can be sure that it was theirs at all: what it would send is asked first. */
   isWhose?: true
+  /** What was before them has had its answer (Talking.given): these words are to what goes, or went, by that. */
+  isGiven?: true
   /** They are for Chief, and nobody doubts it: they name it, or the model that is asked whose they are says so (toWhom.ts). What is for Chief
    *  never ends in silence. */
   isMine?: true
@@ -340,6 +342,9 @@ export interface State {
   current?: Answering
   /** The last one that was cut off while something of it was on its way. */
   stillSending?: Answering
+  /** The step of the question whose answer that turn was giving, or had given, as it was cut off: Chief had said nothing since, and it stood on.
+   *  It has its answer: one "Yes.", made out a second time, gave an order twice (2026-12-31). */
+  given?: string
   readonly feelings: Feelings
   readonly voice: Voice
   /** When what they did not hear to its end was said: that was not told. */

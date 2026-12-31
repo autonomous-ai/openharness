@@ -8,7 +8,7 @@ import { isGrave } from '../../decide/final.js'
 import { yesTo } from '../../decide/yesTo.js'
 import { asksMode, MODE_ASKED, MODE_SAID } from '../../decide/mode.js'
 import { type Exchange, LATELY_MS, type Stands, took } from '../brief.js'
-import { asksApproval, asksChanged, callsSaid, changeOf, isChange, isForNext, lastOf, stopping, wantsNone } from '../change.js'
+import { asksApproval, asksChanged, callsSaid, changeOf, meantSaid, isChange, isForNext, lastOf, stopping, wantsNone } from '../change.js'
 import { isBreach, isIdea, isOpen } from '../check.js'
 import { choiceOf, goesAhead } from '../choice.js'
 import { LATER_MS } from '../decisions.js'
@@ -34,7 +34,7 @@ import { asksWhatWaits, inWords, leftSaid, moreWaits, offSaid, stillOpenSaid, st
 import { asksWhether, openAskedFor, standsSaid } from '../askedFor.js'
 import { asksOwn, asksReady, sinceSaid, whetherDone } from '../plain.js'
 import { besideYes } from '../room.js'
-import { backSaid, MOST_LETTERS, asksHalf, awaySaid, anotherSaid, halfHeard, sentences, arrivedSaid, canceledSaid, notSentSaid, offerSaid, sendingSaid, toldSaid, asksThemAgain, asksWhole, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, knowsSaid, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, saysWaits, takesYes, tellSaid, thatOneSaid, viewSaid, waitsSaid, waitsYet, whichSaid, whySaid, hadNoAnswer } from '../speech.js'
+import { backSaid, stoppedSaid, MOST_LETTERS, asksHalf, awaySaid, anotherSaid, halfHeard, sentences, arrivedSaid, canceledSaid, notSentSaid, offerSaid, sendingSaid, toldSaid, asksThemAgain, asksWhole, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, knowsSaid, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, saysWaits, takesYes, tellSaid, thatOneSaid, viewSaid, waitsSaid, waitsYet, whichSaid, whySaid, hadNoAnswer } from '../speech.js'
 import { BYES } from '../../standby.js'
 import { otherThing, thingChosen, twoSaid } from '../otherThing.js'
 import { withChange } from '../withChange.js'
@@ -464,6 +464,35 @@ export function openByCode(talk: Talking): ByCode {
     if (lost.length) talk.unwant(lost.map(({ id }) => id))
     return all
   }
+  /** They took it back in the breath that they gave it in, and these have it: that goes to them, and what is still to arrive goes no more. */
+  const stopsNow = async (turn: Answering, agents: string[], ids: Array<string | undefined>): Promise<string> => {
+    const waits = ids.filter((id): id is string => id !== undefined && talk.underWay.has(id))
+    if (waits.length) talk.unwant(waits)
+    const given = await talk.delivery.putRight(turn, agents, stopping(namesSaid(agents.map(talk.nameOf), talk.tongue), talk.tongue).words)
+    turn.told = turn.sent.length
+    return given.ok ? stoppedSaid(given.sent.map((one) => ({ ...one, who: talk.nameOf(one.agent) })), talk.tongue) : ''
+  }
+  /** The same recording, made out otherwise once the first of it had gone. Behind the first, it goes to whoever has that, in full. True once it is answered:
+   *  what begins otherwise is an order of its own, and only its words say that it puts one right (deliver.ts). */
+  const corrects = async (turn: Answering, { first, rest, isOff }: NonNullable<Answering['corrects']>, did: (line: string, doing: () => Promise<unknown>) => Promise<true>): Promise<boolean> => {
+    await Promise.allSettled(first.done.values())
+    if (turn.signal.aborted) return true
+    const went = first.sent.filter((one) => (one.ok || one.unknown) && one.text), agents = [...new Set(went.map(({ agent }) => agent))]
+    if (!went.length) return false
+    const ids = went.map(({ id }) => id)
+    if (isOff) return await did('they took it back in the same breath, and the first of it had gone: that agent is told to stop', async () => talk.finish(turn, await stopsNow(turn, agents, ids)))
+    if (rest === undefined) {
+      const others = mentioned(talk.reader.agents(), turn.heard).flatMap(({ agent, score }) => (score >= NAMED ? agent.id : []))
+      if (others.length && !others.some((id) => agents.includes(id))) turn.unsent = await stopsNow(turn, agents, ids)
+      return false
+    }
+    const words = meantSaid(`${went[0]!.text!.split('\n\n')[0]!.replace(/[\s.!…,;]+$/u, '')}, ${rest.replace(/^\p{Lu}(?=\p{Ll})/u, (letter) => letter.toLowerCase())}`, talk.tongue)
+    if (!turn.unsure?.length && await talk.delivery.whole(turn, { agents, words }) === undefined) {
+      await talk.delivery.putRight(turn, agents, words)
+      return await did('the same recording has more behind what went: that agent is told in full, once', () => talk.finish(turn, ''))
+    }
+    return await did('the same recording has more behind what went: it is read back to them first', () => talk.finish(turn, tellSaid(namesSaid(agents.map(talk.nameOf), talk.tongue), words, talk.tongue, true), agents.length === 1 ? { offer: { agent: agents[0]!, words } } : { crowd: { agents, message: words, words } }))
+  }
   /** These have it: they are asked whether it is to stop. */
   const toldToStop = (agents: string[]): { said: string; stands: Stands } => {
     const { words, said } = stopping(namesSaid(agents.map(talk.nameOf), talk.tongue), talk.tongue)
@@ -602,6 +631,7 @@ export function openByCode(talk: Talking): ByCode {
       talk.tongue = turn.tongueWas ?? talk.tongue
       return did(`${turn.forRoom}: nothing is said, and they are not listened to for longer`, () => talk.listenOn())
     }
+    if (turn.corrects && await corrects(turn, turn.corrects, did)) return true
     // Before all else: somebody may be there who is not to hear what waits, or what the model would tell.
     if (talk.hushed && !talk.hushed.isTold && talk.isQuiet() && turn.quietAfter === undefined) {
       turn.hush ??= talk.hushed.until
@@ -676,12 +706,17 @@ export function openByCode(talk: Talking): ByCode {
       return did('a third time some of their words are missing: what waits stays on the screen, and they lead from now on', () => talk.finish(turn, SAID.loud[talk.tongue], { ends: true }))
     }
     const whole = turn.whole ?? heard, isForUs = !(turn.isGuess || turn.isWhose || turn.spoken || (turn.forRoom && !turn.isDoubt)), { stillSending } = talk
+    const isYesAgain = turn.isGiven === true && ((isYes(whole) && isYesOrNo(whole)) || agrees_(whole))
     // What they said before that is still on its way: whether it goes, or went, is known at its end alone.
-    if (stillSending && isForUs && !asked && (wantsNone(whole) || asksSent(whole, []) || asksTold(whole, []) || mentioned(talk.reader.agents(), whole).some((one) => asksSent(whole, [one.heard]) || asksTold(whole, [one.heard])))) {
+    if (stillSending && isForUs && !asked && (isYesAgain || wantsNone(whole) || asksSent(whole, []) || asksTold(whole, []) || mentioned(talk.reader.agents(), whole).some((one) => asksSent(whole, [one.heard]) || asksTold(whole, [one.heard])))) {
       let clock: NodeJS.Timeout | undefined
       const isKnown = await Promise.race([stillSending.ended!.then(() => true), new Promise<false>((done) => { clock = setTimeout(() => done(false), talk.limits.known) })])
       clearTimeout(clock)
       if (!isKnown && !turn.spoken && !turn.signal.aborted) return did('what they said before that is still on its way, and nobody knows yet: they are told so', () => talk.finish(turn, sendingSaid('going', '', talk.tongue)))
+      if (isYesAgain && !turn.spoken && !turn.signal.aborted) {
+        const again = talk.missed(stillSending)
+        return did('a yes to what has its answer already: nothing goes twice, and they hear what became of it', () => talk.finish(turn, talk.outcome(stillSending), { again: again.length ? again : undefined }))
+      }
     }
     const isTheirs = isForUs && !turn.spoken && !turn.signal.aborted
     const isNew = isTheirs && turn.unsent === undefined, alone = isNew ? unsentBy(turn, whole) : [], part = isNew && !alone.length ? unsentFirst(turn, whole) : undefined

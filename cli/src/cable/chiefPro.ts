@@ -7,6 +7,7 @@
  * What Chief says is the person's and their agents' business: no line here holds a word of it, only lengths and times.
  */
 import { randomInt, randomUUID } from 'node:crypto'
+import { isSame, moreIn } from '../chief/shared/toldAgain.js'
 import { OUT } from '../chief/standby.js'
 import { MODES, type ChiefClip, type ChiefLine, type ChiefRead, type ChiefRow, type Mode, type VoiceAccess } from '../chief/types.js'
 import { errorKind } from '../lib/log.js'
@@ -534,6 +535,8 @@ export class ChiefPro {
   private saidTo: string | undefined
   /** What Chief was told of the last one there, whose words may be made out once the next is under way. */
   private asked: ChiefPro['perhaps']
+  /** What [ended] said of the last recording, and the id it was told by. */
+  private told?: { id: string; text: string }
   /** The number of the recording under way. */
   private recording = 0
   /** The Pro shut it by itself. */
@@ -1057,7 +1060,8 @@ export class ChiefPro {
   ended(): string | undefined {
     this.paused = undefined
     if (!this.perhaps?.isFinal) return undefined
-    const { text, unsure, loud } = this.perhaps
+    const { id, text, unsure, loud } = this.perhaps
+    this.told = { id, text }
     this.heard(text, 0, undefined, unsure, false, loud, this.current, this.saidTo)
     return text
   }
@@ -1101,13 +1105,11 @@ export class ChiefPro {
    *  [loud]: how loud the voice in it was, in dB of full scale. [of]: the talk it was recorded in, and [to] the agent it was said to there.
    *  [tooMany]: the recording was rejected by the speech rate check, so Chief may ask again without seeing the words. */
   heard(text: string, ms?: number, known?: string, unsure: string[] = [], isLate = false, loud?: number, of: object | null = this.current, to?: string, tooMany = false): void {
-    if (!tooMany && known !== undefined && isSame(text, known)) return
-    // The agent has what was told as it ended, and nothing takes that back: only what was made out behind it goes there too.
-    const isTail = to !== undefined && known !== undefined && !tooMany
-    if (isTail) {
-      text = behind(text, known)
-      if (!text) return
-    }
+    // What was told as it ended is acted on by now, and said over again it is nothing new. Chief is told all of any other under the same id, and
+    // knows by that what it did already (talk.ts); an agent, which nothing takes the first from, only what was made out behind it.
+    const isTail = to !== undefined && known !== undefined && !tooMany, more = known === undefined || tooMany ? undefined : moreIn(text, known)
+    if (more === '' || (more === undefined && isTail)) return
+    if (isTail) text = more!
     if (to !== undefined) return this.heardOn(to, text, of, isTail, { ...(ms !== undefined && { ms: Math.round(ms) }), ...doubts(unsure), ...loudness(loud) })
     // That nothing was made out in the talk before says nothing to this one: it had brought what waits over their first words.
     if (!text && this.isPast(of)) {
@@ -1127,7 +1129,7 @@ export class ChiefPro {
     if (text) this.speaking = false
     else this.speaks(false)
     if (!isBeside) this.listens = 0
-    const note = isAll ? perhaps.id : randomUUID()
+    const note = isAll ? perhaps.id : known !== undefined && this.told?.text === known ? this.told.id : randomUUID()
     const told = this.desk.tell({ heard: { id: note, text, ...(ms !== undefined && { ms: Math.round(ms) }), ...doubts(unsure), ...(text && loudness(loud)), ...(tooMany && { tooMany: true as const }) } })
     // Made out after their talk was over: Chief has them, and no talk begins with them that the Pro knows nothing of.
     if (text && !this.talk && of) return
@@ -1613,19 +1615,6 @@ function cutToRow(text: string, most = ROW_BYTES): string {
 
 const wordsOf = (text: string): string[] => text.split(/\s+/).filter(Boolean)
 const isMiddle = ({ chance }: ChiefRead): boolean => chance === undefined || chance < EVEN
-
-/** The same words: how a transcriber writes them may change as it hears the rest. */
-function isSame(a: string, b: string): boolean {
-  const plain = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim()
-  return plain(a) === plain(b)
-}
-
-/** The words of [text] behind [known], '' where it does not begin with those. */
-function behind(text: string, known: string): string {
-  const words = text.trim().split(/\s+/)
-  for (let n = 1; n < words.length; n++) if (isSame(words.slice(0, n).join(' '), known)) return words.slice(n).join(' ')
-  return ''
-}
 
 /** `u32 id, u32 offset, u32 total`, 0 while that is not known, then the sound from [offset]. */
 function frameOf(id: number, offset: number, total: number, sound: Buffer): Buffer {

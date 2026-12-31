@@ -6,9 +6,10 @@
 import type { Decision } from '../types.js'
 import type { Exchange } from './brief.js'
 import { wasSaid } from './when.js'
-import { asksByNo, asksDecided, clauses, content, decidedOf, doubts, isAbout, isForChief, isGlad, isNo, isOrder, isQuestion, isYes, isYesOrNo, optionOf, plain, shares, understood, type Tongue } from './heard.js'
+import { meant, asksByNo, asksDecided, clauses, content, decidedOf, doubts, isAbout, isForChief, isGlad, isNo, isOrder, isQuestion, isYes, isYesOrNo, optionOf, plain, shares, understood, type Tongue } from './heard.js'
 import { CHANGE_MS, yesOrNoIn } from './other.js'
 import { bareOption, SAID, sayable, sendingSaid, sentences } from './speech.js'
+import { agrees_ } from './letgo.js'
 import { holdsBack, led } from './words.js'
 
 /** What was sent last, and the question it answered where it was an answer. */
@@ -147,6 +148,23 @@ export const halts = (heard: string): boolean => { const words = plain(heard); r
 /** A no with nothing else before them, right after a sending: "Don't.", "Later.", "Để sau." Of a question it would be the answer. */
 const NONE = /^(?:(?:no|nope|nah|oh|wait|actually|please|ok|okay|sorry|thôi|à|ơ|không|khoan) )*(?:(?:do not|don t|dont)(?: (?:send|do|tell|pass)(?: (?:it|that|this|them|him|her))?(?: on)?)?|later|not now|not yet|hold (?:it|on|off)|(?:cancel|drop|scrap) (?:it|that|this)|đừng(?: (?:gửi|nhắn|làm|báo))?(?: (?:nó|nữa|vội|đi))*|thôi|để sau|khoan(?: đã)?|hủy|huỷ)(?: (?:yet|now|please|then|for now|nhé|nha|đi|đã))*$/u
 export const wantsNone = (heard: string): boolean => !/\?\s*$/.test(heard) && (NONE.test(plain(heard)) || halts(heard))
+/** [words] without what is in them twice in a row: "to to", "Yes. Yes.". A figure may be: "1 1". */
+const once = (words: string[]): string[] => {
+  for (let n = 1; n <= words.length / 2; n++) for (let at = 0; at + 2 * n <= words.length; at++) {
+    const part = words.slice(at, at + n)
+    if (!part.some((word) => /\d/u.test(word)) && part.every((word, i) => words[at + n + i] === word)) return once(words.toSpliced(at, n))
+  }
+  return words
+}
+/** The same recording, made out as [text] once [known] of it was answered, brings nothing more: the same words with other signs, some of them
+ *  twice, with a "please" or a "đi", or fewer; or one yes for another. */
+export const bringsNothing = (text: string, known: string): boolean => {
+  const its = once(meant(text)), was = once(meant(known)), agrees = (words: string): boolean => (isYes(words) && isYesOrNo(words)) || agrees_(words)
+  return its.every((word, i) => word === was[i]) || (agrees(text) && agrees(known))
+}
+/** To an agent that has the first of it: what they meant, in full. */
+export const meantSaid = (words: string, tongue: Tongue): string => `${tongue === 'vi' ? 'Ý mình là' : 'I meant'}: ${words}`
+
 /** What tells an agent to stop what was just sent, and how they are asked. */
 export const stopping = (who: string, tongue: Tongue): { words: string; said: string } => ({ words: tongue === 'vi' ? 'Dừng việc vừa rồi nhé, đổi ý rồi.' : 'Please stop that: I changed my mind.', said: sendingSaid('gone', who, tongue) })
 

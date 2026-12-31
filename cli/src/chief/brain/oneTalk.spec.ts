@@ -4829,6 +4829,33 @@ describe('a question that did not get out any more, as they had spoken after all
     expect(decisions.get(d!.id)!.how).toBe(isPut ? 'said' : undefined)
     expect(devices.sends).toHaveLength(isPut ? 1 : 0)
   })
+  // One "Yes." was made out a second time as "Yes. Yes." while Chief said "I'll get that to them.", and the order went again (2026-12-31). An agent
+  // takes most of a second to take it, and the voice as long to be made.
+  it.each([1, 200, 690, 720, 900, 1_500, 3_000].flatMap((ms) => ['Yes. Yes.', 'Yes.', 'Go ahead.'].map((again) => [again, ms] as const)))('an order that a yes let go does not go again by another: "%s", %i ms after it', async (again, ms) => {
+    talk.line({ touch: 'talk' }); await pass(50)
+    const order = 'Mail could use the short title'
+    expect(await say(order)).toBe('Shall I tell Mail: use the short title?')
+    talk.line({ said: { id: devices.clips.at(-1)!.id, ok: true } }); await pass(20)
+    devices.taking = async () => { await new Promise((done) => setTimeout(done, 700)); return { ok: true } }
+    const says = devices.say.bind(devices)
+    devices.say = async (clip) => { await new Promise((done) => setTimeout(done, 300)); return await says(clip) }
+    // The model gives it as well, in each way that it can, as it did that morning.
+    mind = async () => {
+      for (const words of [again, order, `${order}. Yes. ${again}`]) await delivery.tell(talk.turn()!, { agents: ['Mail'], message: 'Use the short title.', words })
+      return '<say></say>'
+    }
+    talk.line({ heard: { id: 'y1', text: 'Yes.', ms: 0 } }); await pass(ms)
+    talk.line({ heard: { id: 'y2', text: again, ms: 300 } }); await pass(8_000)
+    expect(devices.sends).toMatchObject([{ text: 'use the short title' }])
+    // They hear what became of it, and the same order goes again once they give it again.
+    expect(devices.clips.slice(1).map(({ text }) => text).join(' ')).toMatch(/Sent to Mail!|it is with Mail|It is with Mail/i)
+    expect(await say(order)).toBe('')
+    await pass(1_000)
+    expect(devices.clips.at(-1)!.text).toBe('Shall I tell Mail: use the short title?')
+    talk.line({ said: { id: devices.clips.at(-1)!.id, ok: true } }); await pass(20)
+    await say('Yes.'); await pass(3_000)
+    expect(devices.sends).toHaveLength(2)
+  })
   it.each([['before a sound of it', undefined, 0], ['as they had heard what it asks', 3_000, 1]] as const)('nor does an offer stand that was cut off %s', async (_, heardFor, sent) => {
     await there('Doors'); talk.line({ touch: 'talk' }); await pass(50)
     expect(await say('Mail could use the short title')).toBe('Shall I tell Mail: use the short title?')
@@ -5493,5 +5520,109 @@ describe('where they were', () => {
     await talk.close()
     await start()
     expect(await say('where was I?')).toBe(said)
+  })
+})
+
+// The Pro has the words that are sure as a recording ends, and those that it was made out as in all a third of a second later: the same recording,
+// told once more. Each of twelve orders went twice by that (2026-12-31).
+describe('a recording that was answered is not answered again', () => {
+  /** An agent takes an order in [takes] ms, and the same recording is told once more [after] its first words. */
+  const twice = async (first: string, then: string, after = 300, takes = 700): Promise<void> => {
+    if (!devices.clips.length) { talk.line({ touch: 'talk' }); await pass(50) }
+    devices.taking = async () => { await new Promise((done) => setTimeout(done, takes)); return { ok: true } }
+    talk.line({ heard: { id: 'r1', text: first, ms: 0 } }); await pass(after)
+    talk.line({ heard: { id: 'r1', text: then, ms: 300 } }); await pass(6_000)
+  }
+  const went = (): Array<[string, string]> => devices.sends.map(({ agentId, text }) => [reader.agent(agentId)!.name, text.split('\n\n')[0]!])
+  const said = (): string => devices.clips.map(({ text }) => text).join(' ')
+
+  it.each([1, 300, 1_200, 4_000].flatMap((after) => [
+    ['Tell Site to run the tests.', 'Tell Site to run the tests.'], ['Tell Site to run the tests.', 'Tell Site to run the tests. Tell Site to run the tests.'], ['Tell Site to run the tests.', 'Tell Site to to run the tests'],
+    ['Tell Site to run the tests.', 'Tell Site, to run the tests!'], ['Tell Site to run the tests.', 'Tell Site to run the tests, please.'], ['Bảo Site chạy test.', 'Bảo Site chạy test đi.'], ['Tell Site to run the tests.', ''],
+  ].map(([first, then]) => [first!, then!, after] as const)))('"%s", then "%s" %i ms later: it goes once, and nothing is said of the second', async (first, then, after) => {
+    await twice(first, then, after)
+    expect(went()).toHaveLength(1)
+    expect(devices.clips.length).toBeLessThanOrEqual(2)
+    expect(said()).not.toMatch(/\?|didn't|chưa/u)
+    expect(asked).toEqual([])
+  })
+  it.each([[1, 700], [300, 700], [300, 0], [1_200, 700], [4_000, 0]])('what it brings behind the first goes once, as what they meant: %i ms later, taken in %i ms', async (after, takes) => {
+    await twice('Tell Site to write the post.', "Tell Site to write the post, but don't publish it.", after, takes)
+    expect(went()).toEqual([['Site', 'Write the post.'], ['Site', "I meant: Write the post, but don't publish it."]])
+  })
+  it('and in Vietnamese', async () => {
+    await twice('Bảo Site viết bài đó.', 'Bảo Site viết bài đó, nhưng đừng đăng.')
+    expect(went()).toEqual([['Site', 'Viết bài đó.'], ['Site', 'Ý mình là: Viết bài đó, nhưng đừng đăng.']])
+  })
+  it('what was made out otherwise goes once, as what they meant', async () => {
+    await twice('Tell Site to paint the door.', 'Tell Site to paint the floor.')
+    expect(went().map(([who]) => who)).toEqual(['Site', 'Site'])
+    expect(went()[1]![1]).toBe('I meant: Paint the floor.')
+  })
+  it('and where it was for another agent, that one gets it, and the first is to stop', async () => {
+    await twice('Tell Site to run the tests.', 'Tell Mail to run the tests.')
+    expect(went()).toEqual([['Site', 'Run the tests.'], ['Site', 'Please stop that: I changed my mind.'], ['Mail', 'Run the tests.']])
+  })
+  it.each(['No.', 'No, stop.', 'Cancel that.', 'No, never mind.', 'Never mind.'].flatMap((then) => [[then, 40], [then, 300], [then, 2_500]] as const))('a no or a stop in the same breath stops it, and they hear so: "%s", %i ms later', async (then, after) => {
+    await twice('Tell Site to run the tests.', `Tell Site to run the tests. ${then}`, after)
+    expect(went()).toEqual([['Site', 'Run the tests.'], ['Site', 'Please stop that: I changed my mind.']])
+    expect(said()).toMatch(/told Site to stop/)
+    expect(said()).not.toMatch(/Nothing sent|\?/)
+  })
+  it('and where it was for one more agent, that one alone gets it', async () => {
+    await twice('Tell Site to run the tests.', 'Tell Site and Mail to run the tests.')
+    expect(went()).toEqual([['Site', 'Run the tests.'], ['Mail', 'Run the tests.']])
+  })
+  it.each([40, 300, 690, 2_500])('a yes to what Chief read back goes on as it is, and nobody hears that it was not sent: %i ms later', async (after) => {
+    talk.line({ touch: 'talk' }); await pass(50)
+    await say('Tell Site to pay the invoice from the paper shop.')
+    expect(devices.sends).toEqual([])
+    talk.line({ said: { id: devices.clips.at(-1)!.id, ok: true } }); await pass(20)
+    const from = devices.clips.length
+    await twice('Yes.', 'Yes. Yes.', after)
+    expect(went()).toEqual([['Site', 'Pay the invoice from the paper shop.']])
+    expect(devices.clips.slice(from).map(({ text }) => text).join(' ')).toMatch(/(?:Sent to|It is with|Done, it is with) Site/)
+    expect(devices.clips.slice(from).map(({ text }) => text).join(' ')).not.toMatch(/didn't|again|\?/)
+  })
+  it('another order in it goes by itself', async () => {
+    await twice('Tell Site to run the tests.', 'Tell Site to run the tests. Tell Mail to use the short title.')
+    expect(went()).toEqual([['Site', 'Run the tests.'], ['Mail', 'Use the short title.']])
+  })
+  it('what cannot be taken back is read to them first, also there', async () => {
+    await twice('Tell Site to write the post.', 'Tell Site to write the post, and delete the old backups.')
+    expect(went()).toHaveLength(1)
+    expect(devices.clips.at(-1)!.text).toMatch(/delete the old backups.*\?$/)
+  })
+  it('before anything went, it takes the place of the first', async () => {
+    talk.line({ touch: 'talk' }); await pass(50)
+    talk.line({ heard: { id: 'r1', text: 'Mail could use the short title', ms: 0 } }); await pass(300)
+    talk.line({ heard: { id: 'r1', text: 'Mail could use the short title, but not today', ms: 300 } }); await pass(3_000)
+    expect(devices.sends).toEqual([])
+    expect(devices.clips.at(-1)!.text).toMatch(/Mail.*short title.*not today.*\?$/)
+  })
+  it('a yes to an agent that turns out to have a limit goes on to it with that', async () => {
+    const [d] = await there('Phone prices')
+    talk.line({ touch: 'next', decision: d!.id }); await pass(50)
+    talk.line({ said: { id: devices.clips.at(-1)!.id, ok: true } })
+    talk.line({ heard: { id: 'r1', text: 'Yes.', ms: 0 } }); await pass(300)
+    talk.line({ heard: { id: 'r1', text: 'Yes, but not today.', ms: 300 } }); await pass(6_000)
+    expect(devices.sends.map(({ agentId }) => agentId)).toEqual([d!.agent, d!.agent])
+    expect(devices.sends[1]!.text).toMatch(/^I meant: .*not today\.$/)
+  })
+  it.each(['Yes. Yes.', 'Yes!', 'Yes, please do.', 'Yes, yes, go ahead.'])('one yes to an agent is one, also made out as "%s", and nobody asks whom it was for', async (then) => {
+    const [d] = await there('Phone prices')
+    talk.line({ touch: 'next', decision: d!.id }); await pass(50)
+    talk.line({ said: { id: devices.clips.at(-1)!.id, ok: true } })
+    talk.line({ heard: { id: 'r1', text: 'Yes.', ms: 0 } }); await pass(300)
+    const from = devices.clips.length
+    talk.line({ heard: { id: 'r1', text: then, ms: 300 } }); await pass(6_000)
+    expect(devices.sends).toHaveLength(1)
+    expect(devices.clips.slice(from).map(({ text }) => text).join(' ')).not.toContain('?')
+  })
+  it('the same words in a recording of their own are said anew', async () => {
+    await twice('Tell Site to run the tests.', 'Tell Site to run the tests.', 300, 0)
+    await pass(60_000)
+    talk.line({ heard: { id: 'r2', text: 'Tell Site to run the tests again.', ms: 300 } }); await pass(3_000)
+    expect(went()).toHaveLength(2)
   })
 })
