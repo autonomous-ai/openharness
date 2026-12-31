@@ -99,6 +99,17 @@ describe.skipIf(process.platform === 'win32')('a session', () => {
     expect(fresh).toBe(1)
   })
 
+  it('takes a newer program after a turn, not under one that was written for the conversation before it', async () => {
+    const next = join(dir, 'updated.mjs')
+    writeFileSync(next, readFileSync(CLAUDE), { mode: 0o700 })
+    let file = CLAUDE
+    open({ engine: { file: () => file, status: () => 'ready' } })
+    expect((await session.ask('count')).text).toBe('1')
+    file = next
+    expect([(await session.ask('count')).text, fresh]).toEqual(['2', 1])
+    expect((await session.ask('count')).text).toBe('1')
+  })
+
   it('answers in one conversation, one at a time, and tells what it writes as it writes it', async () => {
     open()
     const parts: string[] = []
