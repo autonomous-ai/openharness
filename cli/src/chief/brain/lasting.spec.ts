@@ -196,6 +196,10 @@ describe('the everyday words of it', () => {
     ]
     expect(said.filter((words) => lastingOf(words) !== undefined)).toEqual([])
   })
+  it('nor is what is kept, beside what is called off, thrown away with it', () => {
+    expect(['Huỷ nó và giữ bản nháp.', 'Hủy buổi đó rồi giữ tài liệu.', 'Gỡ nó nhưng giữ dữ liệu.', 'Scrap it and keep the notes.', 'Drop it but keep the photos.'].filter((words) => lastingOf(words) !== undefined)).toEqual([])
+    expect(['Huỷ dữ liệu cũ và giữ bản nháp.', 'Scrap the old photos and keep the notes.', 'Remove the lines and the photos.'].map((words) => lastingOf(words))).toEqual(['delete', 'delete', 'delete'])
+  })
   it('nor is what they do not want, or want only once something is done', () => {
     expect(['Đừng trả hoá đơn.', 'Chưa đặt hàng vội.', 'Đừng tắt sao lưu.', 'Don\'t turn off the firewall.', 'Never throw the backups away.'].filter((words) => lastingOf(words) !== undefined)).toEqual([])
   })
