@@ -42,6 +42,30 @@ describe('the words for a decision', () => {
     for (const w of [first!, ...rest]) expect(unspeakable(w.spoken)).toBeUndefined()
   })
 
+  // Of three ways that the agent named two were left, or a fourth came that it had not named (2026-12-31).
+  const tent = (options: string[]): Answer => ({ ...yes, question: 'Where does the tent go?', options, spoken: 'The field is planned but for the tent. Where should it go?' })
+  it.each([
+    ['in a list', 'The field is drawn.\n\n1. On the hill\n2. By the lake\n3. Next to the car park\n\nWhich one shall I draw in?'],
+    ['in its question', 'The field is drawn. Does the tent go on the hill, by the lake, or next to the car park?'],
+    ['in dashes, behind what is done', '- Read the map\n- Drew the paths\n\nThe tent has three places:\n- on the hill\n- by the lake\n- next to the car park\n\nWhich one?'],
+  ])('are those of the look that has all the ways the agent names %s, and no other', (_, wrote) => {
+    const three = tent(['On the hill', 'By the lake', 'Next to the car park'])
+    for (const less of [['On the hill', 'By the lake'], ['On the hill', 'By the lake', 'Next to the car park', 'In the barn']]) {
+      expect(wordings({ name: 'field', answers: [tent(less), tent(less), three], wrote })[0]!.options).toEqual(three.options)
+    }
+  })
+  it.each([
+    ['- Fixed the login page\n- Drew the paths\n- Counted the guests\n\nShall I put the tent on the hill, or by the lake?', ['On the hill', 'By the lake'], ['On the hill', 'By the lake', 'After the guests']],
+    ['The plan is drawn but for the tent, shall I put it on the hill or by the lake?', ['On the hill', 'By the lake'], ['On the hill', 'By the lake', 'Draw a new plan']],
+    ['The tent is in the way. I can:\n- archive it\n- delete it\n- delete it with its pictures\nWhich one?', ['Archive it', 'Delete it', 'Delete it with its pictures'], ['Archive it', 'Delete it with its pictures']],
+  ])('and what stands beside the ways is none of them: %s', (wrote, right, other) => {
+    expect(wordings({ name: 'field', answers: [tent(other), tent(right)], wrote })[0]!.options).toEqual(right)
+  })
+  it('are as they were where the agent\'s list is no list of ways', () => {
+    const looks = [['On the hill', 'By the lake'], ['On the hill', 'By the lake', 'In the barn']].map(tent), of = (wrote?: string) => wordings({ name: 'field', answers: looks, wrote })[0]!.options
+    expect(of('- Read the map\n- Drew the paths\n- Counted the guests\n\nThe tent has no place yet. Where should it go?')).toEqual(of())
+  })
+
   it('are never missing: a choice nobody could put well is still brought', () => {
     const bad = { ...yes, spoken: 'Merge feat/checkout_v2', question: 'Merge `feat/checkout_v2`?', options: ['Merge'], pick: 4, pick_why: '', facts: [] }
     expect(wordings({ name: 'shop', answers: [bad] })).toMatchObject([{ spoken: 'shop waits for a decision only you can make. Do you want to hear it?', options: ['Yes', 'No'], pick: 0, why: 'It looks like the better way to me.', because: 'It\'s your call, and the work depends on it.' }])
@@ -77,6 +101,11 @@ describe('the words for a decision', () => {
     expect(answers(['Yes, tonight', 'No - after the sale'], 'Yes or no matters. Tonight, or after the sale?')).toEqual(['Tonight', 'After the sale'])
     expect(answers(['Yes', 'No'], 'Keep it or not?')).toEqual(['Yes', 'No'])
     expect(answers(['Có, mở', 'Không'], 'Mở tối nay?')).toEqual(['Có, mở', 'Không'])
+    // "Yes," stood before Vietnamese (2026-12-31).
+    expect(answers(['Yes, mở tối nay', 'No, đợi đến thứ Hai'], 'Trang giá xong rồi. Mở tối nay nhé?')).toEqual(['Có, mở tối nay', 'Không, đợi đến thứ Hai'])
+    expect(answers(['Có, tối nay', 'Không, sau đợt giảm giá'], 'Mở tối nay hay đợi hết giảm giá?')).toEqual(['Tối nay', 'Sau đợt giảm giá'])
+    expect(answers(['Yes', 'Yes'], 'Mở tối nay nhé?')).toEqual(['Có', 'Không'])
+    expect(answers(['Yes, send it tonight', 'No, wait'], 'The invoice for Hương is ready. Send it tonight?')).toEqual(['Yes, send it tonight', 'No, wait'])
     expect(answers(['A', 'a', 'B', 'C', 'D', 'E'], 'A or B?')).toEqual(['A', 'B', 'C', 'D'])
   })
 })

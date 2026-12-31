@@ -1373,7 +1373,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     return Number.isFinite(time) ? time : undefined
   }
   talk.opening = openOpening({
-    deadline, reminder,
+    deadline, reminder, isSet: (id) => talk.decisions.get(id)?.isSet === true,
     isWarning: (id) => {
       if (isLate(id)) return talk.late.breach(id)
       const d = talk.decisions.get(id)
