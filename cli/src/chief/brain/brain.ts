@@ -41,6 +41,7 @@ import { bears } from './borne.js'
 import { unclaimed } from './claims.js'
 import { mayBeAloud } from './aloud.js'
 import { isDone } from './done.js'
+import { endsOf } from './gone.js'
 import { isQuietOver } from './quietOver.js'
 import { needsBy } from './needed.js'
 import { isOrdered } from './orders.js'
@@ -207,6 +208,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     bears: (asked, signal) => bears(asked, accessFor('talk'), signal),
     isWork,
     isDone: (asked, signal) => isDone(asked, word, signal),
+    ends: (asked, signal) => endsOf(asked, word, signal),
     isQuietOver: (said, signal) => isQuietOver(said, word, signal),
     claims: (asked, signal) => unclaimed(asked, word, signal),
     orders: (asked, signal) => isOrdered(asked, word, signal),

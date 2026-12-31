@@ -53,7 +53,8 @@ import { drops, hasTime, holdsBack, passedOn, proposes } from '../words.js'
 import { asksLater, beforeDeadline, laterAt, putsOff, reminderClock, remindsOf, thenSaid, timeIn } from '../when.js'
 import { whoseWork } from '../whose.js'
 import { BACK_LETTERS, STILL_MS, TABLE_MS, type Talking, type Answering, putsOwn } from './talking.js'
-import { namesAnother } from './answer.js'
+import { soundsGone } from '../gone.js'
+import { namesAnother, type Said, type Standing } from './answer.js'
 
 /** Two times this near are the same: "tonight at ten" to "tonight?". */
 const SAME_TIME_MS = 3 * 60 * 60_000
@@ -162,6 +163,9 @@ const OF_SENDING = new Set(['send', 'tell', 'pass', 'ask', 'message', 'notify', 
 const NOT_IT = /^(?:(?:no|oh|actually|please|wait|hold on|ok|okay|thôi|à) )*(?:forget|never ?mind)(?: about)?$/u
 /** Said right after the order: of that. "No, leave it" is a no to the question. */
 const LET_GO = /^(?:(?:oh|actually|please|wait|ok|okay|thôi|à) )*(?:(?:cancel|drop|forget|scrap|undo) (?:it|that|this)|take (?:it|that|this) back|i (?:(?:ve|have) )?changed my mind|never ?mind(?: (?:it|that|this))?|(?:hủy|huỷ)(?: (?:đi|nó|nhé|nha))*)(?: (?:please|then|thanks|now))*$/u
+
+/** An option was read out of it: from the first on it is none all the same, and up to the second it is that. Between them they are asked. */
+const SURELY_GONE = 0.99, HARDLY = 0.1
 
 export function openByCode(talk: Talking): ByCode {
   /** Whether the judge (orders.ts) says that what they said is an order, in time. */
@@ -551,6 +555,22 @@ export function openByCode(talk: Talking): ByCode {
     const one = byTime().findLast(({ heard, sent }) => (neverMinds(words) ? !(saysThanks(heard) || agrees_(heard) || isHum(heard) || onlyNo(heard)) || sent?.length : heard && sent?.length))
     return one?.sent?.length ? one : undefined
   }
+  /** What closes a question for good is only what they state: who wonders whether it was done settles nothing, "Có rồi, khỏi cần." is no yes, and "Sure. Hmm, scrap that." is no no (gone.ts). */
+  const stated = async (turn: Answering, q: Standing['q'], said: Said): Promise<Said | 'back'> => {
+    const { heard } = turn, { is } = said, isOver = is === 'over'
+    if (!talk.ends || !(isOver || ((typeof is === 'number' || is === 'own') && soundsGone(heard)))) return said
+    if (letsGo(heard, q) === 'now') return { is: 'over' }
+    const ends = await talk.ends({ d: q, heard }, turn.signal)
+    if (ends && ends.back >= 0.5) return 'back'
+    // Where nobody could say nothing is closed on it, and an option is asked once.
+    if (isOver) return ends && ends.gone >= 0.5 ? said : { is: 'else' }
+    if (is === 'own') return said
+    if (ends && ends.gone >= SURELY_GONE) return { is: 'over' }
+    if (is === leaving(q)) return said
+    return (ends && ends.gone + ends.back <= HARDLY) || turn.put?.how === 'back' ? said : { is, asks: true }
+  }
+  /** That leaves what they were asked where it is. */
+  const setAside = (turn: Answering, text: string, asked = turn.asked): Promise<void> => { const left = asked?.id; talk.table = turn.asked = undefined; return talk.finish(turn, text, { left }) }
   /** What they say to a question of Chief's is read, and what it reads is done (answer.ts). Undefined: nobody has to read it, or it is no answer. */
   const answered = async (turn: Answering, did: (line: string, doing: () => Promise<unknown>) => Promise<true>, isOver: (over: 'elsewhere' | 'changed') => Promise<true>): Promise<boolean | undefined> => {
     if (turn.read?.of === turn.heard) return undefined
@@ -561,11 +581,12 @@ export function openByCode(talk: Talking): ByCode {
       looks(parts.first)
       Object.assign(turn, { whole: turn.whole ?? all, rest: parts.then })
     }
-    const said = await talk.said(turn, it)
+    const read = await talk.said(turn, it), said = read && await stated(turn, it.q, read)
     if (turn.signal.aborted) return true
     // Nor is the first of it an answer: the model has it whole.
-    if (parts && (!said || said.is === 'else' || said.is === 'later')) { looks(all); turn.rest = undefined }
+    if (parts && (!said || (said !== 'back' && (said.is === 'else' || said.is === 'later')))) { looks(all); turn.rest = undefined }
     if (!said) return undefined
+    if (said === 'back') return did('they took it back in the same breath: nothing is sent', () => setAside(turn, SAID.unsaid[talk.tongue]))
     const { is, asks } = said, { heard } = turn, { q, own } = it, rest = turn.rest || undefined
     turn.code.push(`to what they were asked, that is ${typeof is === 'number' ? `"${q.options[is]}"` : { own: 'an answer in their own words', later: 'that they want time for it', over: 'that it is not needed any more', else: 'no answer' }[is]}${asks ? ', and nobody is sure of it' : ''}`)
     turn.read = { of: heard, is }
@@ -1206,7 +1227,7 @@ export function openByCode(talk: Talking): ByCode {
     }
     const elsewhere = (): Promise<true> => did('they have answered it at another computer: nothing is sent', () => talk.finish(turn, SAID.elsewhere[talk.tongue]))
     /** Chief says that it is done with this. What they had been asked before it is not before them any more: a yes to that was one to the question. */
-    const aside = (text: string): Promise<void> => { const left = asked?.id; talk.table = turn.asked = undefined; return talk.finish(turn, text, { left }) }
+    const aside = (text: string): Promise<void> => setAside(turn, text, asked)
     // What they turn down is what Chief asked last, whatever that was, and what stood before it waits on and hears nothing. "Shall I tell Docs: …?"
     // "Never mind.", and the agent of the question before that was told that it is not needed any more (chiefWalk.e2e.ts, seed 214, 2026-12-29).
     const { offer: offered, crowd: many, whose: ofTheirs, again: lost, rest: others_, later: off, leaves: needed } = turn.stands, back = offered ?? many ?? ofTheirs ?? lost ?? others_ ?? off ?? needed

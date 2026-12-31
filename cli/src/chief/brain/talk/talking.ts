@@ -33,6 +33,7 @@ import type { Heard, Reading } from '../reads.js'
 import type { Stated } from '../borne.js'
 import type { Claimed } from '../claims.js'
 import type { Ending } from '../done.js'
+import type { Ends, MaybeGone } from '../gone.js'
 import type { OnQuiet } from '../quietOver.js'
 import type { MaybeOrder } from '../orders.js'
 import type { Ideas } from '../initiative.js'
@@ -264,6 +265,8 @@ export interface TalkOptions {
   bears?: (asked: Stated, signal: AbortSignal) => Promise<string[]>
   /** Whether what they had asked an agent for is done, by its last words (done.ts). Left out, nobody could say. */
   isDone?: (asked: Ending, signal: AbortSignal) => Promise<boolean>
+  /** Whether they state that what they were asked is done or not needed, or take their answer back (gone.ts). Left out, the reader's word is enough. */
+  ends?: (asked: MaybeGone, signal: AbortSignal) => Promise<Ends | undefined>
   /** Whether these words of an agent tell only of its work, so that others may hear them (aloud.ts). Left out, nobody could say. */
   isWork?: (words: string[], signal: AbortSignal) => Promise<boolean>
   /** Whether the quiet they asked for is over with what they say (quietOver.ts). Left out, nobody could say. */
