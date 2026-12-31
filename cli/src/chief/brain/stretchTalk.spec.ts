@@ -75,6 +75,13 @@ it('five things: three are told and "two more", those when they ask, and then no
   expect(asked).toEqual([])
 })
 
+it('a question with a topic in the other language is told by whose it is', async () => {
+  write('Docs', ['The guide is finished', 90])
+  open(shop, 'Giá điện thoại', 'Có tăng giá điện thoại không?')
+  notes.writePage(notes.page(), takenIn(reader, notes.page()))
+  expect(await say('Anything in the last hour?')).toBe('Shop waits for you.')
+})
+
 it('nothing new is said so', async () => {
   write('Docs', ['The guide is finished', 90])
   expect(await say('Anything in the last hour?')).toBe('Nothing new in the last hour.')
@@ -93,6 +100,19 @@ it('what an agent wrote since the page is for the model, with what code gathered
   // Heard from the model it is as old as from code.
   notes.writePage(notes.page(), takenIn(reader, notes.page()))
   expect(await say('Anything in the last hour?')).toBe('Nothing new in the last hour.')
+})
+
+it('a line whose clock is a little ahead is no less new', async () => {
+  write('Docs', ['The guide is finished', -3])
+  expect(await say('Anything in the last hour?')).toBe('Docs: the guide is finished.')
+})
+
+it('an order to tell somebody else what was new is none of this', async () => {
+  write('Docs', ['The guide is finished', 20])
+  mind = 'Whom shall I tell?'
+  await say('Can you tell the team what changed today?')
+  expect(asked.length).toBeGreaterThan(0)
+  expect(asked.join()).not.toMatch(/They ask what there was/)
 })
 
 it('a computer that is not heard from is named', async () => {

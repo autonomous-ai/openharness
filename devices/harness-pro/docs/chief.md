@@ -1522,7 +1522,8 @@ was done within the hour may have left the page already. No model works for it a
 - Three things at most are told: what needs the person, then what is done, then what is stuck; and how many more there are, which come when
   they ask what else.
 - What they have heard is not told again, and with nothing new Chief says so.
-- Out of the journal comes only what was done. What was stuck, waited or was under way there is not told: how that is now stands on the page.
+- Out of the journal comes only what was done, and only where no later line of that project says how the very same thing is since. What was
+  stuck, waited or was under way there is not told: how that is now stands on the page.
 - Where an agent wrote something in that time that the page has not taken in, or code has no words for the ear, the model tells it, from the same
   lines. In Vietnamese the model still answers from the page alone.
 

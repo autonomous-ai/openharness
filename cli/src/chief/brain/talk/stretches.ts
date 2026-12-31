@@ -1,7 +1,9 @@
 /** "Anything in the last hour?", in a talk (stretch.ts): what code gathers for it, and whether code tells it or the model does. */
+import type { Decision } from '../../types.js'
 import { isIdea } from '../check.js'
 import { unknownStates, type Fresh } from '../fresh.js'
 import type { Going } from '../going.js'
+import { topicIn } from '../picking.js'
 import { awaySaid } from '../speech.js'
 import { leftIn, moreOf, stretchIn, stretchLines, stretchSaid, type Stretch, type StretchAsked } from '../stretch.js'
 import type { Talking } from './talking.js'
@@ -18,10 +20,16 @@ export interface Stretches {
 }
 
 export function openStretches(talk: Talking): Stretches {
+  /** Its name, and none where it has one in the other language alone: then it is said whose question it is. */
+  const topicOf = (d: Decision): string | undefined => {
+    if (d.topic === undefined) return undefined
+    const row = talk.row(d), topic = topicIn(row, 'en')
+    return topic === row.topic || topic === row.said ? topic : undefined
+  }
   const heardOf = () => talk.past.filter((one) => !talk.halfHeard.has(one.t))
   const gather = async (stretch: Stretch): Promise<StretchAsked> => ({
     stretch, page: talk.notes.page(), left: await leftIn((asked) => talk.notes.lookBack(asked), stretch, talk.now()), open: talk.decisions.open().filter((d) => !isIdea(d)),
-    nameOf: talk.nameOf, isCovered: (d) => talk.covered(d), before: heardOf(), behind: talk.behind(), now: talk.now(),
+    nameOf: talk.nameOf, isCovered: (d) => talk.covered(d), topicOf, before: heardOf(), behind: talk.behind(), now: talk.now(),
   })
   const isStretchFresh: Stretches['isStretchFresh'] = ({ from }, fresh) => fresh !== undefined && (fresh.said === true || [...fresh.news, ...fresh.unread].some((agent) => Date.parse(agent.at) >= from))
   return {
