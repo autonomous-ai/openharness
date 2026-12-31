@@ -68,9 +68,14 @@ it('is told as it changes, and nothing is written of what is as it was', async (
   const { ino, mtimeNs } = statSync(path(), { bigint: true })
   keeper.tell([row(1), asks])
   await vi.advanceTimersByTimeAsync(1_000)
-  await keeper.close()
   const now = statSync(path(), { bigint: true })
   expect([now.ino, now.mtimeNs, changes]).toEqual([ino, mtimeNs, 2])
+  // As it ends, until when that was so, which is news to nobody who reads the rows.
+  const { at } = JSON.parse(readFileSync(path(), 'utf8')) as { at: string }
+  await keeper.close()
+  expect((JSON.parse(readFileSync(path(), 'utf8')) as { at: string }).at > at).toBe(true)
+  await vi.advanceTimersByTimeAsync(1_000)
+  expect([file.rows(), changes]).toEqual([[row(1), asks], 2])
 })
 
 it('is as it stands for a Listen that starts again, while the devices go on', async () => {
