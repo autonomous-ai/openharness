@@ -782,7 +782,8 @@ export function openByCode(talk: Talking): ByCode {
   const answered = async (turn: Answering, did: (line: string, doing: () => Promise<unknown>) => Promise<true>, isOver: (over: 'elsewhere' | 'changed') => Promise<true>): Promise<boolean | undefined> => {
     // "No?" may ask: the reader took it for the no, and it went. It is asked back below, as "Circles?" is.
     if (turn.read?.of === turn.heard || (endsAsking(turn.heard) && isYesOrNo(unasked(turn.heard)) && !asksByNo(turn.heard))) return undefined
-    const ofIts = talk.isOut() ? undefined : await ownOption(turn)
+    // Nothing is waited for where nothing was offered: an agent that was gone in that moment had them hear the model, and not that it has changed.
+    const ofIts = talk.isOut() || (turn.stands.offer ?? turn.stands.crowd) === undefined ? undefined : await ownOption(turn)
     if (turn.signal.aborted) return true
     if (ofIts) {
       turn.code.push('those are the words of an option of the open question: they answer that, and what Chief had offered since falls away')
