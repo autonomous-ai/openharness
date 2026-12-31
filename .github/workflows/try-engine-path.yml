@@ -1,0 +1,44 @@
+name: Claude Code from npm, found on the shell's PATH
+# A try of one branch; it never goes to main.
+on:
+  push:
+    branches: ['try/engine-on-shell-path']
+permissions:
+  contents: read
+jobs:
+  try:
+    name: ${{ matrix.which }} · ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04]
+        which: [before, after]
+        include:
+          - { which: before, ref: 00ccc41f603f1fa641e58a923934112719a6eab7 }
+          - { which: after, ref: 27aaba0d4c302ad6686e15fc0a9b3fd9d44c3534 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      SHELL: /bin/zsh
+      LANG: en_US.UTF-8
+      E2E_BUNDLE: '1'
+      TMPDIR: /tmp
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: '${{ matrix.ref }}' }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, path: rig }
+      - if: runner.os == 'Linux'
+        uses: ./.github/actions/cli-e2e-setup
+        with: { node-version: 24.22.3 }
+      - if: runner.os == 'macOS'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24.22.3, cache: npm, cache-dependency-path: cli/package-lock.json }
+      - if: runner.os == 'macOS'
+        run: |
+          curl -fsS --retry 2 -o "$RUNNER_TEMP/tmux.json" https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/runtime/tmux/metadata.json
+          python3 -I rig/.github/try/tmux.py "$RUNNER_TEMP"
+          cd cli && npm ci --no-audit --no-fund
+      - run: |
+          cp rig/.github/try/engineOnShellPath.e2e.ts cli/e2e/tryEngineOnShellPath.e2e.ts
+          cd cli && npx vitest run --config vitest.e2e.config.ts e2e/tryEngineOnShellPath.e2e.ts
