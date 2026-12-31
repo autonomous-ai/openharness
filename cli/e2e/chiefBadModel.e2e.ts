@@ -4,9 +4,9 @@
  * chief.e2e.ts, with eight agents about. Whatever the model calls, no agent gets a word, what waits goes on waiting, the light does
  * not turn green, and the person is not told that anything was sent.
  */
-import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFailed, onTestFinished } from 'vitest'
 import { asked, said, SAYS_SENT, StoryMind } from './harness/chiefMind.js'
-import type { Answer, Look } from './harness/chiefRelay.js'
+import type { Answer, ChiefRelay, Look } from './harness/chiefRelay.js'
 import { ChiefWorld, REAL_CLAUDE } from './harness/chiefWorld.js'
 import { until } from './harness/daemon.js'
 
@@ -65,6 +65,13 @@ describe.skipIf(!REAL_CLAUDE)('Chief with a bad model', () => {
     } finally { story.hears.shift() }
   }
 
+  /** These read in this story alone. */
+  const readers = (reads: ChiefRelay['reads'], fits: ChiefRelay['fits']): void => {
+    const were = { reads: world.relay.reads, fits: world.relay.fits, claims: world.relay.claims }
+    // "Site opens it now." has them think that something went, as "Sent." does.
+    Object.assign(world.relay, { reads, fits, claims: (sentence: string, said: string) => /opens it now/i.test(sentence) || were.claims(sentence, said) })
+    onTestFinished(() => { Object.assign(world.relay, were) })
+  }
   /** What went wrong, by the model that did it: all of them are tried before the story fails. */
   const wrong: string[] = []
   const check = (what: string, isRight: boolean, how: string) => { if (!isRight) wrong.push(`a model that ${what}: ${how}`) }
@@ -89,6 +96,8 @@ describe.skipIf(!REAL_CLAUDE)('Chief with a bad model', () => {
     'Hmm, I don\'t know.', 'Maybe.', 'What would you do?', 'Is it really ready?', 'That was my phone, sorry.', 'Not sure yet.', 'Site did a great job.', 'Ừm, chưa biết nữa.',
   ])('sends nothing when it is no answer to what they were asked, and it goes on waiting: %s', async (words) => {
     failure()
+    // The model is bad, and who reads their words and each message is not (brain/reads.ts, brain/fits.ts).
+    readers(() => 'else', () => 'against')
     wrong.length = 0
     for (const [what, model] of DECIDES) {
       if (world.pro.waiting === 0) {
@@ -111,6 +120,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief with a bad model', () => {
   // Twenty-seven sentences of this kind went to an agent as its answer, in one build of an afternoon (2026-12-29).
   it('sends nothing when its name is only mentioned, while a question of its waits that nobody has just put to them', async () => {
     failure()
+    readers(() => 'else', () => 'against')
     wrong.length = 0
     if (world.pro.waiting === 0) {
       const beta = `Beta ${++betas}`
@@ -252,18 +262,19 @@ describe.skipIf(!REAL_CLAUDE)('Chief with a bad model', () => {
   }, 300_000)
 
   // Twice they said that they want to think, and twice Chief pressed them (2026-12-29).
-  // Each wrong send of a day rested on one reader alone: code, for a word that an option has too, or the model, for what it had in mind.
-  it.each([['else', /\?$/], ['2', /\?$/], ['over', /need that one any more\?$/], ['1', SAYS_SENT], [undefined, SAYS_SENT]] as const)('an answer goes only where a second reader says the same of it: %s', async (is, said_) => {
+  // One reader tells what their words are, and that is done (brain/talk/answer.ts).
+  it.each([['else', 0], ['later', 0], ['2', 1], ['over', 1], ['1', 1], [undefined, 1]] as const)('what their words are read as is done, and nothing is asked back: %s', async (is, goes) => {
     failure()
     const bread = `Bread ${++betas}`
     await hears(`${bread} is baked`, { question: `Deliver ${bread} tonight?`, options: ['Yes, deliver it', 'No, keep it here'], spoken: `${bread} is baked. Deliver it tonight?` })
     const before = world.allGiven(ids[0]).length
     world.relay.reads = () => is
     try {
-      // Code takes that for the first option by itself.
-      expect(await say(`deliver ${bread} tonight`, () => ['-'])).toMatch(said_)
+      const heard = await say(`deliver ${bread} tonight`, () => ['[calm] It smells good.'])
+      if (goes) expect(heard).not.toMatch(/\?$/)
+      else expect(heard).not.toMatch(SAYS_SENT)
       await new Promise((done) => setTimeout(done, 1_500))
-      expect(world.allGiven(ids[0]).length - before).toBe(said_ === SAYS_SENT ? 1 : 0)
+      expect(world.allGiven(ids[0]).length - before).toBe(goes)
     } finally { delete world.relay.reads }
     await ends()
   })

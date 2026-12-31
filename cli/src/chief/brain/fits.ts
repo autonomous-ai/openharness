@@ -21,10 +21,12 @@ const FITS_MS = 2_500
 /** So sure that it is what they want. */
 export const LEAST = 0.4
 
+/** The talk before, a line for each thing said and for each that went. */
+export const talkLines = (past: Written['past']): string[] => past.flatMap((one) => [one.heard && `They said: "${one.heard}"`, ...(one.went ?? []).map((its) => `Went to ${its.to}: "${its.message}"`), one.said && `Chief said: "${one.said.replace(/\[\w+\]\s*/g, '')}"`]).filter(Boolean).slice(-PAST)
+
 /** How likely each of [WAYS] is, in their order. Rejects where nobody could say. */
 export async function fitsOdds({ past, said, to, message }: Written, access: LookAccess, signal: AbortSignal): Promise<number[]> {
-  const before = past.flatMap((one) => [one.heard && `They said: "${one.heard}"`, ...(one.went ?? []).map((its) => `Went to ${its.to}: "${its.message}"`), one.said && `Chief said: "${one.said.replace(/\[\w+\]\s*/g, '')}"`]).filter(Boolean).slice(-PAST)
-  return await chancesOf({ system: prompt('fits'), text: redact([...before, `They say now: "${said}"`, `Message to ${to}: "${message}"`].join('\n')), access, words: WAYS, timeoutMs: FITS_MS, signal })
+  return await chancesOf({ system: prompt('fits'), text: redact([...talkLines(past), `They say now: "${said}"`, `Message to ${to}: "${message}"`].join('\n')), access, words: WAYS, timeoutMs: FITS_MS, signal })
 }
 /** Undefined: nobody could say in time. */
 export async function fitOf(written: Written, access: LookAccess, signal: AbortSignal): Promise<Fit | undefined> {
