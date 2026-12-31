@@ -63,16 +63,14 @@ export function sayable(text: string, most = MOST_LETTERS): string {
     .replace(ID, nameless)
     .replace(/\s+/g, ' ').replace(/ (?=[.,!?;:](?:\s|$))/g, '').trim()
   if (bare.length <= most) return bare
-  // What they are asked comes last, and is what they answer: the rest is cut before it.
-  const all = sentences(bare)
-  const asks = all.at(-1)!.endsWith('?') && all.length > 1 && all.at(-1)!.length <= most * 0.7 ? all.pop()! : ''
-  let kept = ''
-  for (const one of all) {
-    if (kept.length + one.length + 1 + (asks ? asks.length + 1 : 0) > most) break
-    kept = kept ? `${kept} ${one}` : one
+  // What they are asked is what they answer: the rest is cut before it.
+  const all = sentences(bare), { needs, more } = askedIn(all), kept = new Set(fitting(all, [...needs, ...more], most))
+  for (const i of all.keys()) {
+    if (kept.has(i)) continue
+    if (lengthOf(all, [...kept, i]) > most) break
+    kept.add(i)
   }
-  if (asks) return kept ? `${kept} ${asks}` : asks
-  return kept || `${bare.slice(0, most - 1).replace(/\s+\S*$/, '')}…`
+  return all.filter((_, i) => kept.has(i)).join(' ') || `${bare.slice(0, most - 1).replace(/\s+\S*$/, '')}…`
 }
 
 /** Now and then it writes the marks with other brackets, "[say][calm] …": they heard "I couldn't make that out" for a good answer (2026-12-30). */
@@ -143,19 +141,44 @@ export function wholeSoFar(wrote: string): string[] {
 /** What they listen to: a sentence, two at most, and about so many letters together. More only when they ask for more. */
 export const FEW = { sentences: 2, letters: 110 }
 export const MORE = { sentences: 4, letters: MOST_LETTERS }
-/** What of [text] is said after [said]: its first sentence, others while there is room, and always the question it ends in. */
-export function few(text: string, most: typeof FEW, said = ''): string {
-  const before = sentences(said), all = sentences(text).filter((one) => !before.includes(one))
-  const asks = all.at(-1)?.endsWith('?') ? all.pop()! : ''
-  let count = before.length + (asks ? 1 : 0), letters = said.length + asks.length
-  const kept: string[] = []
-  for (const one of all) {
-    if ((before.length || kept.length) && (count >= most.sentences || letters + one.length + 1 > most.letters)) break
-    kept.push(one)
+/** It tells of a question without a mark: "Pottery asks whether to fire clay or glass." */
+const TELLS_ASK = /(?:^|[^\p{L}])(?:asks?|is asking|wants? to know|needs? (?:your|you to|an answer)|waits? for (?:your|an) (?:answer|word)|hỏi|muốn biết|(?:cần|chờ|đợi) (?:anh|chị|bạn|em|câu trả lời))(?![\p{L}])/iu
+const TIME = /\d{1,2}(?::\d\d| ?[ap]\.?m\b|h\d*| giờ)|\b(?:noon|midnight|tonight|today|tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day|o['’]clock|minutes?|hours?|(?:by|at|before|until|till) (?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve))\b|(?:^|[^\p{L}])(?:giờ|phút|trưa|tối nay|chiều nay|hôm nay|ngày mai|mai|thứ (?:hai|ba|tư|năm|sáu|bảy)|chủ nhật)(?![\p{L}])/iu
+/** Until when, and what happens then: the one with a time, the other without. */
+const UNTIL = /\b(?:by|before|until|till|deadline|within|needs?|goes? with|or (?:it|they|he|she|i|we)(?:['’]ll| will)?)\b|(?:^|[^\p{L}])(?:trước|hạn|chậm nhất|muộn nhất|đến|tới|cần)(?![\p{L}])/iu
+const ELSE = /\b(?:otherwise|without (?:an|your) answer|with no answer|if (?:you|i|it) (?:don['’]t|do not|say nothing|hear(?:s)? nothing))\b|(?:^|[^\p{L}])(?:nếu không|không thì|nếu anh không|nếu chị không)(?![\p{L}])/iu
+const WHICH = /\bwhich\b|(?<!(?:thế|khi|lúc|chừng) )(?<![\p{L}])nào(?![\p{L}])/iu, CHOICES = /\b(?:or|either|between)\b|(?:^|[^\p{L}])(?:hay|hoặc|giữa)(?![\p{L}])/iu, TWO = /\b(?:and|or|while|but|between)\b|(?:^|[^\p{L}])(?:và|còn|hay|hoặc|giữa|nhưng)(?![\p{L}])/iu
+/** Which of [all] are what they are asked, until when, and what there is to choose, the most needed first: what stands beside them goes before any of these. [more]: the other questions. */
+function askedIn(all: string[]): { needs: number[]; more: number[] } {
+  const isTime = (one: string): boolean => TIME.test(one) && UNTIL.test(one), keys = [...all.keys()], marked = keys.filter((i) => all[i]!.endsWith('?'))
+  // Told with no mark it is one where its time stands with it: a list of all that waits is no question.
+  const at = marked.at(-1) ?? keys.findLast((i) => TELLS_ASK.test(all[i]!) && !isTime(all[i]!) && all.slice(i + 1, i + 3).some((one) => isTime(one) || ELSE.test(one))) ?? keys.findLast((i) => TELLS_ASK.test(all[i]!) && isTime(all[i]!))
+  if (at === undefined) return { needs: [], more: [] }
+  // Elsewhere a time is of something else: "The release goes out by noon. Shall I tell Docs?".
+  const asks = marked.length ? marked : [at]
+  const until = keys.filter((i) => i !== at && !marked.includes(i) && (ELSE.test(all[i]!) || (isTime(all[i]!) && (TELLS_ASK.test(all[i]!) || asks.some((one) => i > one && i <= one + 2)))))
+  // "Which should it fire?" is nothing without the sentence beside it that names the two.
+  const names = marked.some((i) => WHICH.test(all[i]!)) && !marked.some((i) => CHOICES.test(all[i]!)) ? [at - 1, at + 1].find((i) => all[i] !== undefined && !until.includes(i) && !marked.includes(i) && TWO.test(all[i]!)) : undefined
+  return { needs: [at, ...until, ...(names === undefined ? [] : [names])], more: marked.slice(0, -1) }
+}
+const lengthOf = (all: string[], some: Iterable<number>): number => [...some].reduce((sum, i) => sum + all[i]!.length + 1, -1)
+/** Those of [needs] that fit in [most] letters. */
+const fitting = (all: string[], needs: number[], most: number): number[] => needs.reduce<number[]>((kept, i) => (lengthOf(all, [...kept, i]) <= most ? [...kept, i] : kept), [])
+/** What of [text] is said after [said]: what it asks them, whole, its first sentence, and others while there is room. [clip]: as much as there is room for at all. */
+export function few(text: string, most: { sentences: number; letters: number; clip?: number }, said = ''): string {
+  const before = sentences(said), all = sentences(text).filter((one) => !before.includes(one)), room = (most.clip ?? MOST_LETTERS) - (said ? said.length + 1 : 0)
+  const asked = askedIn([...before, ...all]), ofAll = (some: number[]): number[] => some.map((i) => i - before.length).filter((i) => i >= 0), needs = ofAll(asked.needs), first = before.length || !all.length ? [] : [0]
+  // The question itself is heard however long it is, and so is an answer with nothing but that behind it. Else what answers them comes before their other questions.
+  const kept = new Set([...needs.slice(0, 1), ...(needs.length < 2 && !asked.more.length ? first : []), ...fitting(all, [...new Set([...needs, ...first, ...ofAll(asked.more)])], room)])
+  let count = before.length + (needs.length ? 1 : 0) + (first.length && kept.has(0) && !needs.includes(0) ? 1 : 0), letters = said.length + Math.max(0, lengthOf(all, kept))
+  for (const [i, one] of all.entries()) {
+    if (kept.has(i)) continue
+    if (count >= most.sentences || letters + one.length + 1 > most.letters) break
+    kept.add(i)
     count++
     letters += one.length + 1
   }
-  return [...kept, asks].filter(Boolean).join(' ')
+  return all.filter((_, i) => kept.has(i)).join(' ')
 }
 
 /** "I'll remind you at nine", "I'll bring it back in two hours", "chín giờ em sẽ nhắc anh": only code can, of a question that waits. */
@@ -164,6 +187,12 @@ const SPEAKS_OF_REMINDING = /(?:^|[^\p{L}])(?:remind(?:er|ing)?|wake|alarm|timer
 /** [heard]: what they said, of which nobody is named. "Mười phút nữa nhắc nha." to a wish to be reminded promises it as well. */
 export const promisesReminder = (said: string, heard = ''): boolean => sentences(said).some((one) => !one.endsWith('?')
   && (REMINDER_SAID.test(one) || (SPEAKS_OF_REMINDING.test(heard) && (ASKS_THEN.test(one) || (SPEAKS_OF_REMINDING.test(one) && !DENIES.test(one))))))
+const OFFERS_TO_DO = /^(?:\[\w+\] )?(?:(?:should|shall|may|can|could) (?:i|we)|(?:do|would) you (?:want|like) me to|want me to|(?:để )?(?:hỏi|nhắn|báo|nhắc|bảo) )/iu
+/** The model offers to do something, though it names nobody: "Should I ask it why?" */
+export const offersToDo = (one: string): boolean => one.endsWith('?') && OFFERS_TO_DO.test(one)
+const OF_WAITING = /\b(?:wait|decide|urgent|hurry|rush|by when|(?:need|want) (?:it|that|this) (?:by|before))\b|\bby\?$|(?:^|[^\p{L}])(?:chờ|đợi|quyết|gấp|trước (?:ngày|giờ|thứ|khi|mấy))(?![\p{L}])/iu
+/** They are to choose what it shall be: "The short one, or the long one?", and not whether to wait or by when. */
+export const asksChoice = (one: string): boolean => one.endsWith('?') && (WHICH.test(one) || CHOICES.test(one)) && !OF_WAITING.test(one)
 /** Only what [text] asks them. */
 export const questionsIn = (text: string): string => sentences(text).filter((one) => one.endsWith('?')).join(' ')
 
@@ -761,11 +790,6 @@ export const saysUnseen = (text: string): boolean => UNSEEN.test(text) && !text.
 export function notPlain(text: string, heard: string): string | undefined {
   const builders = buildersWords(text, heard)
   return builders.length ? `They do not know what ${builders.slice(0, 3).map((word) => `"${word}"`).join(', ')} means.` : undefined
-}
-/** Its sentences that are plain, if any is; else all of them, when nothing was said yet. */
-export function plainest(text: string, heard: string, said = ''): string {
-  const plain = sentences(text).filter((one) => !buildersWords(one, heard).length).join(' ')
-  return plain || (said ? '' : text)
 }
 /** Those of its sentences that are in their language. */
 export const inTongue = (text: string, tongue: Tongue): string => sentences(text).filter((one) => !wrongTongue(one, tongue)).join(' ')

@@ -1,0 +1,238 @@
+/** What the model answered is what they hear: code cuts none of it for something else that waits, and puts no sentence of its own in its place. Made-up words only. */
+import { randomUUID } from 'node:crypto'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import type { Decision } from '../types.js'
+import { Book } from '../shared/book.js'
+import { openDecisions, type Decisions } from './decisions.js'
+import { openDelivery } from './deliver.js'
+import { openNotes } from './notes.js'
+import { openTalk, type Talk } from './talk.js'
+import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+
+let devices: FakeDevices, reader: FakeReader, decisions: Decisions, talk: Talk, says: string[], asks: number, isOrder: boolean | undefined, borne: (one: string) => boolean, found: boolean
+const begin = async (): Promise<void> => {
+  const book = new Book(folder())
+  ;[reader, devices, says, asks, isOrder, borne, found] = [new FakeReader(), new FakeDevices(), [], 0, false, () => true, false]
+  for (const name of ['Lamp', 'Otter', 'Ribbon']) reader.add(name)
+  decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
+  const session = { ask: async () => { asks++; if (found) Object.assign(talk.turn()!, { looks: ['read_agent'], hasFound: true }); return { text: `<say>${says.length > 1 ? says.shift()! : says[0]!}</say>`, tokens: 1 } }, close: async () => {} }
+  talk = openTalk({
+    book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices, fits: async () => 'so', settles: async () => 'send' }), devices, session, log: () => {},
+    orders: async () => isOrder, bears: async ({ sentences }) => sentences.filter(borne),
+  })
+}
+beforeEach(begin)
+afterEach(async () => { await talk.close(); decisions.stop() })
+const say = async (text: string): Promise<string> => {
+  const from = devices.clips.length
+  talk.line({ heard: { id: randomUUID(), text } })
+  await devices.until(() => devices.clips.length > from && !devices.clips.at(-1)!.more)
+  return devices.clips.slice(from).map(({ text: one }) => one.replace(/\[\w+\] ?/g, '')).join(' ')
+}
+const agent = (name: string) => reader.agents().find((one) => one.name === name)!
+const waits = (name: string, spoken: string, more: Partial<Decision> = {}): Decision => decisions.add({ kind: 'design', agent: agent(name).id, message: reader.write(agent(name), 'agent', spoken).n, question: spoken, options: ['Yes', 'No'], facts: [], spoken, pick: 0, why: 'x', ...more })
+
+it('a question that waits comes after their next word where there is no room for it behind the answer', async () => {
+  const d = waits('Ribbon', 'The ribbon for it is cut to length, and lies ready beside the two boxes in the hall. Tie the ribbon on the small box, or the tall one?', { options: ['The small box', 'The tall one'], topic: 'Market ribbon' })
+  const answer = 'Monday went well. Eleven stalls are booked, and the band is paid until late in the evening.'
+  says = [`${answer} Tie the ribbon on the small box, or the tall one?`]
+  expect(await say('how is the market going')).toBe(answer)
+  expect(decisions.get(d.id)!.how).toBeUndefined()
+  // It comes behind the next one.
+  says = ['Glad to hear it.']
+  expect(await say('good, thanks')).toContain('Tie the ribbon on the small box, or the tall one?')
+})
+it.each([['when did Otter send the crates', 'Nobody has said when the crates went.'], ['Otter gửi mấy cái thùng khi nào vậy', 'Chưa ai nói mấy cái thùng đi lúc nào.']])('that nobody has said it is said as the model says it: "%s"', async (heard, answer) => {
+  found = true
+  reader.write(agent('Otter'), 'agent', 'Four of the six crates are painted.', { state: 'working' })
+  says = [answer]
+  expect(await say(heard)).toContain(answer.replace(/[.]$/, ''))
+})
+it.each([['Otter, paint the gate red. How many crates are painted?', 'Four crates are painted.'], ['Otter sơn cổng màu đỏ nha. Sơn được mấy thùng rồi?', 'Bốn thùng sơn xong rồi.']])('beside an order that did not go the answer to their question is heard too: "%s"', async (heard, answer) => {
+  isOrder = true
+  says = [answer]
+  const heardNow = await say(heard)
+  expect(heardNow).toContain(answer)
+  expect(heardNow.replace(answer, '')).toMatch(/Otter/)
+  expect(devices.sends).toEqual([])
+  // What nothing bears out is not said, as before.
+  borne = () => false
+  expect(await say(heard)).not.toContain(answer)
+})
+it.each([
+  ['Otter, no more emojis on the page. How many crates are painted?', 'Four crates are painted, and the fifth one is drying in the yard since noon.', "I didn't send"],
+  ['Otter bỏ hết hình cười trên trang nha. Sơn được mấy thùng rồi?', 'Bốn thùng sơn xong rồi, còn thùng thứ năm đang phơi ngoài sân từ trưa tới giờ.', 'Chưa gửi'],
+])('and that it did not go is heard however long the answer is: "%s"', async (heard, answer, unsent) => {
+  isOrder = true
+  says = [answer]
+  const short = await say(heard)
+  expect(short).toContain(unsent)
+  expect(short).toContain(answer)
+  // A longer one gives way to it.
+  says = [`${answer} ${answer.replace(/^\S+/, 'Seven')} ${answer.replace(/^\S+/, 'Nine')}`]
+  expect(await say(heard.replace('emojis', 'smileys').replace('hình cười', 'mặt cười'))).toContain(unsent)
+})
+it.each([
+  ['Tell Otter to paint the gate red. How many crates are painted?', 'Four crates are painted.', "I didn't send"],
+  ['Bảo Otter sơn cổng màu đỏ. Sơn được mấy thùng rồi?', 'Bốn thùng sơn xong rồi.', 'Chưa gửi'],
+])('nor is an order in plain words lost behind the answer: "%s"', async (heard, answer, unsent) => {
+  says = [answer]
+  const all = await say(heard)
+  expect(all).toContain(answer)
+  expect(all).toMatch(new RegExp(`${unsent}|${unsent === 'Chưa gửi' ? 'Otter.*nhé' : 'Otter.*\\?'}`))
+  expect(devices.sends).toEqual([])
+})
+it('asked about the very agent whose question waits, they hear that question at once', async () => {
+  waits('Ribbon', 'The ribbon for it is cut to length, and lies ready beside the two boxes in the hall. Tie the ribbon on the small box, or the tall one?', { options: ['The small box', 'The tall one'], topic: 'Market boxes' })
+  says = ['Ribbon has finished the hall and swept the floor, and one thing is still open. Tie the ribbon on the small box, or the tall one?']
+  expect(await say('how is Ribbon doing')).toContain('Tie the ribbon on the small box, or the tall one?')
+})
+it.each(['is Otter done yet', 'what is Otter doing', 'did Otter finish the crates', 'is Otter stuck'])('whether one is at it or done is told by what code knows, where the model has seen nothing: "%s"', async (heard) => {
+  found = true
+  reader.write(agent('Otter'), 'agent', 'Four of the six crates are painted.', { state: 'working' })
+  says = ['Nobody has said whether Otter is done.']
+  expect(await say(heard)).toContain('Four of the six crates are painted')
+})
+it('of two that Chief came for the second still comes where the first had to wait', async () => {
+  vi.useFakeTimers({ now: new Date(2026, 11, 29, 12, 0) })
+  try {
+    await talk.close()
+    decisions.stop()
+    await begin()
+    decisions.follow(() => talk.changed())
+    talk.line({ pro: true, quiet: false })
+    talk.line({ locked: false })
+    waits('Ribbon', 'The ribbon for it is cut to length, and lies ready beside the two boxes in the hall. Tie the ribbon on the small box, or the tall one?', { options: ['The small box', 'The tall one'], topic: 'Market ribbon' })
+    waits('Lamp', 'The hall lamp flickers since this morning, and the shop shuts at noon. Buy the brass lamp, or the glass one?', { options: ['The brass lamp', 'The glass one'], topic: 'Hall lamp' })
+    await vi.advanceTimersByTimeAsync(20_100)
+    expect(devices.clips.at(-1)?.text).toMatch(/^(?:\[\w+\] )?Two things/)
+    const heard = async (text: string): Promise<string> => {
+      const from = devices.clips.length
+      talk.line({ heard: { id: randomUUID(), text } })
+      await vi.advanceTimersByTimeAsync(100)
+      return devices.clips.slice(from).map(({ text: one }) => one).join(' ')
+    }
+    says = ['Monday went well. Eleven stalls are booked, and the band is paid until late in the evening. Tie the ribbon on the small box, or the tall one?']
+    expect(await heard('how did the market go')).not.toContain('?')
+    says = ['Good.']
+    expect(await heard('good, thanks')).toContain('Tie the ribbon on the small box, or the tall one?')
+    expect(await heard('the small one')).toContain('Buy the brass lamp, or the glass one?')
+  } finally { vi.useRealTimers() }
+})
+it.each([
+  ['Thanks for that. Can you tell Otter to paint the fence?', 'The fence is still bare.', 'fence?'],
+  ['The gate looks great. Can Otter paint the fence too?', 'The fence is still bare.', 'Otter paint the fence'],
+  ['Cổng đẹp rồi đó. Bảo Otter sơn luôn hàng rào được không?', 'Hàng rào chưa sơn.', 'hàng rào'],
+])('what did not go is told by the order in it, and not by what stands before that: "%s"', async (heard, answer, order) => {
+  isOrder = true
+  says = [answer]
+  expect((await say(heard)).replace(answer, '')).toContain(order.replace('?', ''))
+})
+it.each([
+  ['I told Otter to paint the gate red. Is it done?', 'The gate is red since ten.'],
+  ['Otter is doing great. How many crates are painted?', 'Four crates are painted.'],
+  ['Never mind Otter. What is Lamp doing?', 'Lamp is on the hall light.'],
+  ['Hồi nãy có bảo Otter sơn cổng. Xong chưa vậy?', 'Cổng đỏ từ mười giờ rồi.'],
+])('where nobody can say whether an order is in it, none is said to be unsent: "%s"', async (heard, answer) => {
+  isOrder = undefined
+  says = [answer]
+  const all = await say(heard)
+  expect(all).toContain(answer)
+  expect(all).not.toMatch(/didn't send|Nothing went|Chưa gửi/)
+})
+it.each(['did Otter change the price on the page', 'does Otter have the key to the shed', 'has Otter told Ribbon about the gate'])('what one did, or has, is not answered by how it stands: "%s"', async (heard) => {
+  found = true
+  reader.write(agent('Otter'), 'agent', 'Four of the six crates are painted.', { state: 'working' })
+  says = ['Nobody has said that.']
+  const all = await say(heard)
+  expect(all).toContain('Nobody has said that')
+  expect(all).not.toContain('crates')
+})
+it.each([
+  ['Tell Otter to paint the gate red. How many crates are painted?', 'Four crates are painted.', 'how many', 'paint the gate red'],
+  ['Bảo Otter sơn cổng màu đỏ. Sơn được mấy thùng rồi?', 'Bốn thùng sơn xong rồi.', 'mấy thùng', 'sơn cổng màu đỏ'],
+])('the question that was answered is no part of the order that is offered: "%s"', async (heard, answer, question, order) => {
+  says = [answer]
+  expect((await say(heard)).replace(answer, '').toLowerCase()).not.toContain(question)
+  says = ['Good.']
+  await say(heard.startsWith('Tell') ? 'yes' : 'ừ')
+  expect(devices.sends.map((one) => one.text.split('\n')[0]!.toLowerCase().replace(/[.]$/, ''))).toEqual([order])
+})
+it.each([
+  ['Tell Otter to paint the gate. Use the red one. How many crates are painted?', 'Four crates are painted.', 'yes', 'paint the gate. use the red one'],
+  ['Bảo Otter sơn hàng rào. Dùng màu đỏ nha. Được mấy thùng rồi?', 'Bốn thùng sơn xong rồi.', 'ừ', 'sơn hàng rào. dùng màu đỏ nha'],
+])('an order of two sentences goes whole: "%s"', async (heard, answer, yes, order) => {
+  says = [answer]
+  await say(heard)
+  says = ['Good.']
+  await say(yes)
+  expect(devices.sends.map((one) => one.text.split('\n')[0]!.toLowerCase().replace(/[.]$/, ''))).toEqual([order])
+})
+it.each([
+  ['Otter did a great job. Can you have it paint the fence too?', 'The fence is still bare.', 'paint the fence'],
+  ['Otter painted the gate. Tell it to do the fence too. How many crates are done?', 'Four crates are done.', 'do the fence'],
+  ['Otter xong cổng rồi. Bảo nó sơn hàng rào luôn. Được mấy thùng rồi?', 'Bốn thùng xong rồi.', 'sơn hàng rào'],
+])('nor is what did not go told by a remark before it: "%s"', async (heard, answer, order) => {
+  isOrder = true
+  says = [answer]
+  expect((await say(heard)).replace(answer, '')).toContain(order)
+})
+it.each([
+  ['Thanks for that. Can you tell Otter to paint the fence?', 'The fence is still bare.', 'paint the fence'],
+  ['Cổng đẹp rồi đó. Bảo Otter sơn luôn hàng rào được không?', 'Hàng rào chưa sơn.', 'hàng rào'],
+])('a plain order behind a remark is not lost where nobody can say: "%s"', async (heard, answer, order) => {
+  isOrder = undefined
+  says = [answer]
+  expect((await say(heard)).replace(answer, '')).toContain(order)
+})
+it('a sentence with a word of those who build it is heard with the rest of the answer', async () => {
+  says = ['Two specs still fail on the branch. The price page is live.']
+  expect(await say('Give me an update on the price page that we are doing')).toBe(says[0])
+  expect(asks).toBe(1)
+})
+it.each([
+  ['what happened last week', 'Nobody has said anything of last week.'],
+  ['what happened last month', 'I have no notes from last month, only from this one.'],
+  ['tháng trước có gì', 'Chưa ai nói gì về tháng trước.'],
+])('that there is nothing from that time is heard as the model says it: "%s"', async (heard, answer) => {
+  says = [answer]
+  expect(await say(heard)).toBe(answer)
+})
+it.each([
+  ['how far is the gate, and wake me for it at nine', 'The gate is half painted.', "I'll remind you at nine.", "can't set reminders"],
+  ['cái cổng tới đâu rồi, chín giờ gọi dậy coi nha', 'Cổng sơn được một nửa.', 'Chín giờ em sẽ nhắc anh.', 'chưa đặt được lời nhắc'],
+])('of an answer that promises a reminder only the promise goes: "%s"', async (heard, answer, promise, none) => {
+  says = [`${answer} ${promise}`]
+  const all = await say(heard)
+  expect(all).toContain(answer)
+  expect(all).toContain(none)
+  expect(all).not.toContain(promise)
+})
+it.each([
+  ['did anything break last week', 'Nothing was broken last week.', 'I have no record of last week.'],
+  ['did we release anything last month', 'There was no release last month.', 'I have no record of last month.'],
+  ['what happened last month', 'I have no notes from last month, but the shop moved to a new server.', 'I have no record of last month.'],
+  ['tuần trước có gì hỏng không', 'Không có gì hỏng tuần trước.', 'Không có ghi chép tuần trước.'],
+  ['did anything break last week', 'I have no notes of anything breaking last week, so it was a quiet one.', 'I have no record of last week.'],
+  ['did anything break last week', 'I have no notes from last week, and nothing broke.', 'I have no record of last week.'],
+  ['tuần trước có gì hỏng không', 'Không có ghi chép nào, nên chắc không có gì hỏng.', 'Không có ghi chép tuần trước.'],
+])('but that nothing happened then is more than anybody knows: "%s"', async (heard, answer, none) => {
+  says = [answer]
+  expect(await say(heard)).toBe(none)
+})
+it.each([
+  ['Give me an update on the price page that we are doing', 'The refactor of the parser is merged to main. CI is red on two specs. The new prices are on the page now.', 'The new prices are on the page now.'],
+  ['how is Falcon doing', 'Three specs fail on the branch. You can use the new menu since noon. Want it on the phone too?', 'You can use the new menu since noon. Want it on the phone too?'],
+])('where there is no room for all of it what is plain comes first: "%s"', async (heard, answer, plain) => {
+  says = [answer]
+  expect(await say(heard)).toContain(plain)
+  expect(asks).toBe(1)
+})
+it('and the answer behind that word is heard', async () => {
+  says = ["Got it, the gate is half painted. I'll wake you then."]
+  expect(await say('how far is the gate, and wake me for it at nine')).toBe("The gate is half painted. I can't set reminders yet.")
+})
+it('nor does a word that it will be done stand before that it cannot be', async () => {
+  says = ["Will do, nine it is. The gate is half painted. I'll wake you then."]
+  expect(await say('how far is the gate, and wake me for it at nine')).toBe("The gate is half painted. I can't set reminders yet.")
+})
