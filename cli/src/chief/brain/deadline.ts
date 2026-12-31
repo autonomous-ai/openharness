@@ -63,13 +63,15 @@ const longSaid = (minutes: number, tongue: Tongue): string => {
   return vi ? `${hours} tiếng${isHalf ? ' rưỡi' : ''}` : `${hours}${isHalf ? ' and a half' : ''} hours`
 }
 /** The answer to that. The agent's time is only ever the agent's, and Chief's own reminder is said as Chief's. */
-export function deadlineSaid(of: OfDeadline, d: Pick<Decision, 'due' | 'how' | 'until'>, name: string, now: number, tongue: Tongue): string {
+export function deadlineSaid(of: OfDeadline, d: Pick<Decision, 'due' | 'how' | 'until' | 'isSet'>, name: string, now: number, tongue: Tongue): string {
   const vi = tongue === 'vi', due = d.due === undefined ? undefined : Date.parse(d.due), its = `${name}${/s$/iu.test(name) ? "'" : "'s"}`
   if (due === undefined) return vi ? `[calm] ${name} chưa cho biết hạn trả lời.` : `[calm] ${name} didn't give a deadline.`
   const time = clockSaid(due, now, tongue)
   if (due <= now) return vi ? `[calm] Đã quá hạn ${time} của ${name}.` : `[calm] ${its} ${time} deadline has passed.`
   if (of === 'who') {
     const again = d.how === 'later' && d.until !== undefined && Date.parse(d.until) > now ? clockSaid(Date.parse(d.until), now, tongue) : undefined
+    // The time was Chief's own choice: it says that it was Chief.
+    if (again && !d.isSet) return vi ? `[calm] Chief dời giờ nhắc sang ${again}. Hạn trả lời ${name} vẫn là ${time}.` : `[calm] I moved my reminder to ${again}. ${its} deadline is still ${time}.`
     if (again) return vi ? `[calm] Chỉ giờ nhắc thay đổi. Chief sẽ hỏi lại lúc ${again}. Hạn trả lời ${name} vẫn là ${time}.` : `[calm] Only the reminder changed. I'll ask again at ${again}. ${its} deadline is still ${time}.`
     return vi ? `[calm] Chưa thấy thay đổi gì. Hạn trả lời ${name} vẫn là ${time}.` : `[calm] I don't see a change. ${name} still needs your answer by ${time}.`
   }

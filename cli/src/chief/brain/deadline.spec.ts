@@ -129,6 +129,12 @@ describe('when Chief asks again is no time of the agent\'s', () => {
     decisions.close(id, 'later'); expect(decisions.get(id)!.isSet).toBeUndefined()
   })
   it('one that Chief moved before the deadline is its own', async () => { const id = await put(asks(at(14, 30))); await say('Remind me at 4.'); expect([decisions.get(id)!.how, decisions.get(id)!.isSet]).toEqual(['later', undefined]) })
+  // Nobody but Chief had put it off, and it said that nobody knew who (2026-12-31).
+  it.each([['Ask me again later.', at(20), 'Who changed that deadline?', /^I moved my reminder to [\d:]+ [ap]m\. Florist's deadline is still 8 pm\.$/], ['Remind me at 4.', at(14, 30), 'Who moved it?', /^I moved my reminder to 2:22 pm\. Florist's deadline is still 2:30 pm\.$/],
+    ['Để lát nữa đi.', at(20), 'Ai đổi hạn đó vậy?', /^Chief dời giờ nhắc sang .+\. Hạn trả lời Florist vẫn là 8 giờ tối\.$/]] as const)('where Chief chose the time it says that it was Chief: "%s"', async (heard, due, asked, says) => {
+    await put(asks(due, /[ăâđêôơưàảãáạ]/iu.test(heard))); await say(heard)
+    expect(await say(asked)).toMatch(says)
+  })
   it('nobody is told that they changed what nobody changed', async () => {
     await put(asks(at(14, 30)))
     expect(await say('Who moved the deadline?')).toBe("I don't see a change. Florist still needs your answer by 2:30 pm.")

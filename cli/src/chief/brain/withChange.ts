@@ -44,6 +44,13 @@ export const A_NUMBER = new RegExp(`^(?:\\d+|${N}|thirteen|fourteen|fifteen|twen
 /** What follows it is no more of whom it goes to. */
 export const PART = new RegExp(`^(?:with|without|on|at|by|before|after|until|if|when|and|but|in|except|kèm|vào|lúc|trước|sau|khi|nếu|và|nhưng|trừ|${DAY})$`, 'u')
 
+const PUT_RIGHT = /[\p{L}\p{N}][,.;–—-]?\s*[,.;–—-]\s*(?:(?:oh|no|wait|uh|um|à|ơ)[\s,]+)*(?:sorry|i mean|i meant|no wait|actually no|không|nhầm|ý (?:anh|chị|em|tôi|mình|tui|con|cô|chú|bác) là)(?=[\s,.;–—-])[\s,.;–—-]+(?!(?:and|but|for|that|we|i|to|về|vì|và|nhưng)(?=\s))[\p{L}\p{N}]/iu
+/** With no comma, as the ear often writes it: two numbers or two days, one in place of the other. */
+const ONE_OF = "(?:\\d[\\d:.]*|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|twenty|thirty|forty|fifty|sixty|half|noon|midnight|(?:mon|tues|wednes|thurs|fri|satur|sun)day|today|tomorrow|một|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười)(?: (?:giờ|am|pm|o'clock|cái|lớp|ngày))?"
+const TWO_OF = new RegExp(`(?<![\\p{L}\\p{N}])${ONE_OF} (?:(?:oh|no|wait|uh|um|à|ơ) )*(?:sorry|i mean|i meant|no wait|wait no|actually|à không|à nhầm|không phải|nhầm) (?:(?:at|for|on|lúc|thứ) )?${ONE_OF}(?![\\p{L}\\p{N}])`, 'iu')
+/** "Ten. Sorry. Eleven in the morning.": what they said first stands in it beside what they put in its place. */
+export const holdsBoth = (message: string): boolean => PUT_RIGHT.test(message) || TWO_OF.test(message)
+
 const CHANGES = /^(?:(?:change|turn|switch|set) (?:it|that|them)|đổi|chuyển|thay) /iu
 /** It says the same thing to do once more: what stands behind that. "To Jo", of "send it to Jo". */
 function behindAct(was: string, own: string): string | undefined {
