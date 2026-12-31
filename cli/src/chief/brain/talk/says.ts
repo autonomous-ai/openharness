@@ -14,7 +14,7 @@ import { onItsScreen } from '../still.js'
 import { isIdea, isOpen, unsayable, unspeakable } from '../check.js'
 import { dropsForNow, IDEA_SAID, ideaBack, ideaLead } from '../initiative.js'
 import type { Again, Sent } from '../deliver.js'
-import { asksHowMuch, asksPicture, asksToHear, clauses, content, isAllDoubted, isOrder, isQuestion, isShaky, plain, saysNot, shares, tongueOf, type Advice } from '../heard.js'
+import { asksTaste, asksHowMuch, asksPicture, asksToHear, clauses, content, isAllDoubted, isOrder, isQuestion, isShaky, plain, saysNot, shares, tongueOf, type Advice } from '../heard.js'
 import { enoughUntil, putOffBefore } from '../opening.js'
 import { whomTold } from '../other.js'
 import { asksChief, hushSaid, unsentSaid } from '../quiet.js'
@@ -429,7 +429,7 @@ export function openSays(talk: Talking): Says {
     if (turn.held) said_ = said_.replace(OKAY, (_, mark: string, first: string) => `${mark}${first.toUpperCase()}`)
     const first = await asksFirst(turn), isPlainQuiet = isQuiet && heardBySession && (isQuestion(turn.heard) || asksChief(turn.heard))
     // What the model offers is asked by code, and kept as it is asked.
-    const kept: Awaited<ReturnType<Talking['offerOf']>> = isModels && !stands.offer && !stands.quote && stands.second === undefined ? await talk.offerOf(turn, said_, mark, first === undefined && !isPlainQuiet) : { text: said_ }
+    const kept: Awaited<ReturnType<Talking['offerOf']>> = isModels && !stands.offer && !stands.quote && stands.second === undefined ? await talk.offerOf(turn, said_, turn.asked && ordersNothing(turn) && asksTaste(turn.heard) ? undefined : mark, first === undefined && !isPlainQuiet) : { text: said_ }
     if (turn.signal.aborted) return
     said_ = kept.text
     const asking = await asksIt(turn, said_, { offer: stands.offer ?? kept.offer, crowd: stands.crowd }, { offers: kept.asks, knows })

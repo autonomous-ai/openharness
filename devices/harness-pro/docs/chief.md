@@ -984,7 +984,7 @@ Chief to devices:
   themselves, with a question mark, and nothing that has anything done. The same question goes to the same agent once in an hour: after that "I've asked it, and it has not
   answered yet." Whom to ask the model tells, or that it was asked for that very thing. Where code has a guess, that agent is named in the question or shares two words with it;
   by one word alone it is offered: "Where do swallows go in winter?" is none for the winter catalogue. So is a question about what an agent asks them, "Start it tonight?"
-  "How long does it take?": its own agent is asked, and the decision stays open. "Why not turn it off?" has something done, and is offered. Who only thinks aloud ("or was it
+  "How long does it take?": its own agent is asked, and the decision stays open. What looks right, is nicer or worth it (`asksTaste`) is theirs to weigh: it goes to nobody, and Chief talks on. "Why not turn it off?" has something done, and is offered. Who only thinks aloud ("or was it
   the other one.") hears nothing (`thinksAloud`, `brain/heard.ts`), and a plain no to what would be added goes at once (`isNotAdded`, `brain/lasting.ts`). The answer comes by itself. The "có" of "Có bản sao không?" is no yes (`asksIfAny`, `brain/heard.ts`);
   that of "Có, sao không" is one.
 - **"Is it ready?" with nobody named** (`brain/whose.ts`): whose work that is code decides, and no model picks one. It is of the agent that was just spoken
@@ -1020,7 +1020,7 @@ Chief to devices:
   leaning towards circles." does not yet. The small judge is asked for one word beside what else is asked, of every answer that says more than an option or a yes, of what they say to an offer or an idea of
   Chief's, and of every order, at the one door that all of them leave by (`give` and `tell` in `brain/deliver.ts`). `hold`: nothing goes, no question is put that a yes would send, Chief says "I won't tell
   Shop yet.", and the question stays open. `later`, an order for another time or on a word of theirs: "Tell Shop now?", as Chief cannot keep a time. `open`: the talk goes on. No surer than that, or no word
-  in time: "Send circles to Shop?". That the thing itself is to wait ("Not yet, finish the text first.") is the answer, and goes. Of 78 made-up sentences that must not go none went, and of 98 others 96 did
+  in time: "Send circles to Shop?". That the thing itself is to wait ("Not yet, finish the text first.") is the answer, and goes, where the reader of answers takes it for time that they want themselves too. Of 94 made-up sentences that must not go none went, and of 99 others 97 did
   (`testing/settledScore.ts`).
 - **Every message for an agent is read before it goes** (`brain/fits.ts`): whether it is what they want that agent to get now. The model that holds the talk is asked for one word, with the last
   eight lines of the talk and what went to whom then: it is so, says more than they did, is against it, is an order from before, or says nothing to do. It goes where that is likely enough (`LEAST`).
