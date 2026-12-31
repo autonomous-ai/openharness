@@ -429,6 +429,7 @@ export function openByCode(talk: Talking): ByCode {
     if (turn.signal.aborted) return true
     if (whose === 'theirs') return goTo(turn, mode, did)
     talk.passesOver(turn)
+    turn.isToChief = undefined
     return did(`unclear who asked for ${mode}: nothing changes, and nothing is said`, () => talk.leave(turn, { as: 'room' }))
   }
   /** "Yes, tell Docs as well", said to what is for others. */
