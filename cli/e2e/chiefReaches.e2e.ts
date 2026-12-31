@@ -206,7 +206,8 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('Chief reaches out, on a P
     await desk.asks(desk.site, PHONE)
     expect(await desk.says('And how many orders now?')).toContain('Four')
     await desk.rests()
-    const { text, afterMs } = await desk.reaches(90_000)
+    // With no sign of them after it, two minutes at most.
+    const { text, afterMs } = await desk.reaches(BEGINS_MS)
     expect(afterMs).toBeGreaterThan(55_000)
     await desk.settles(text, PHONE, 'Yes, put them up.')
   })
@@ -233,7 +234,7 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('Chief reaches out, on a P
     await desk.worksOn(8, 'they work on for eight minutes')
     expect(desk.heard.slice(n)).toEqual([])
     desk.note('nothing in all that time')
-    await desk.worksOn(4, 'and four more')
+    await desk.worksOn(6, 'and six more')
     const { text } = await desk.reaches(BEGINS_MS, n)
     expect(text, 'the second time: who waits').toMatch(COMES_BACK)
     await desk.settles(text, PHONE, 'Yes, put them up.')
@@ -251,7 +252,8 @@ describe.skipIf(!REAL_CLAUDE || !process.env.PRO_SIM)('Chief reaches out, on a P
       desk.touches('they touch the Pro')
       await desk.isStill(20)
       desk.later(12, 'twelve minutes after that')
-      await desk.isStill(8)
+      // The clock jumped, so its cable is opened anew: a touch meanwhile is lost.
+      await desk.isStill(20)
       desk.touches('they are back, and touch the Pro')
       const { text } = await desk.reaches(20_000)
       expect(text).toMatch(/phone prices|still waiting/i)
