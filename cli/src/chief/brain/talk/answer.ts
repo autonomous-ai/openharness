@@ -34,7 +34,7 @@ export function openAnswers(talk: Talking): Answers {
   const asked = new WeakMap<object, Set<string>>()
   const putTo: Answers['putTo'] = (turn) => {
     const { offer, crowd, again, things, whose, leaves, later, left, quote, opens, reads, picks, redo, replyTo } = turn.stands
-    if (!talk.reads || turn.forRoom || turn.isWhose || turn.needsName || turn.mayBeCall || turn.signal.aborted) return undefined
+    if (!talk.reads || turn.forRoom || turn.isWhose || turn.mayBeCall || turn.signal.aborted) return undefined
     if ([things, whose, leaves, later, left, quote, opens, reads, picks, redo, replyTo].some((one) => one !== undefined)) return undefined
     const agents = offer ? [offer.agent] : crowd?.agents ?? again?.map(({ agent }) => agent) ?? (turn.second ? turn.second.agents : undefined)
     if (agents) {

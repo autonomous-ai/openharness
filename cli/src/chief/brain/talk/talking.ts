@@ -87,8 +87,6 @@ export interface Answering extends Turn {
   /** It is said that their words are on their way, and what came of them is to follow. */
   outlasts?: true
   id: string
-  /** It was read back for [all] of these, and their yes named some of them: [ids], the others, wait. */
-  others?: { ids: string[]; all: string[] }
   /** They said something of their own beside their answer: the next of what they picked comes after that. */
   goesOn?: true
   /** They asked for an idea, and there was no other. */
@@ -137,20 +135,14 @@ export interface Answering extends Turn {
   isFar?: true
   /** They name an agent, or what waits. */
   isNamed?: boolean
-  /** Others are about: a yes or a no counts with the agent's name (byName.ts). */
-  isAmong?: true
-  /** Others are about, and these words call neither Chief nor an agent, nor answer what it asked. */
-  isUncalled?: boolean
   /** Others are about, and this may be to them. Before it asks back or says that nothing went, Chief asks the judge: it has to be sure (much), or not against it (little). */
   vague?: 'little' | 'much'
-  /** With others about, a stop in any words right behind an order: they are asked, whoever said it. */
+  /** A stop right behind their own order: alone it goes to that agent, and with others about, in any words, they are asked, whoever said it. */
   isStop?: true
   /** They said it with the name. */
   isByName?: true
-  /** They did, and too long after the question: they are asked for it again, and never met with silence. */
-  isNamedLate?: true
-  /** It is Chief's own "yes, Shop", heard back. */
-  isEcho?: true
+  /** It was read back for [all] of these, and their yes named some of them: [ids], the others, wait. */
+  others?: { ids: string[]; all: string[] }
   /** It tells how loud they are: nobody else can have said it, or it came from as near as they mostly are. */
   isMeasure?: boolean
   /** Others are about, and that was more likely one of them, or nobody can be sure that it was not: counted where Chief speaks to it (talk.ts `counts`). */
@@ -170,9 +162,6 @@ export interface Answering extends Turn {
   isMine?: true
   /** The first they say after they stopped Chief with a touch. */
   isAfterStop?: boolean
-  /** They read as meant for Chief, though a colleague may say the same: "that's Tom's call" to what it asked, or "anything new?" in another
-   *  language than the talk's. */
-  isLikely?: boolean
   /** Lunch, the door, the weather: something in them is the room's, whatever else is in them. */
   isOfRoom?: true
   /** They are, and what makes that sure is that nobody else was heard here lately. */
@@ -241,13 +230,13 @@ export interface Answering extends Turn {
   release: Array<() => void>
 }
 /** What Chief said last. [was]: what it had said before that, while nobody knows yet whether the Pro takes this. */
-export interface Before extends Stands { text: string; /** With what Chief would do behind it, where that was said ([advice]). */ full?: string; at: number; step: string; /** When its last word was out. */ over?: number; was?: Before; /** The line to them broke since. */ broke?: true }
+export interface Before extends Stands { text: string; /** With what Chief would do behind it, where that was said ([advice]). */ full?: string; at: number; step: string; was?: Before; /** The line to them broke since. */ broke?: true }
 /** What Chief says, and what it comes from. [keeps]: their next words are to this, said before it, and not to these. */
 export interface Words extends Stands { text: string; answers?: string; from: string[]; decision?: string; code?: string[]; ends?: true; quiet?: string; /** It was looked at for what is not for aloud (finish). */ isLookedAt?: true; keeps?: Before }
 /** It put something of its own to them: a yes is to that, and not to the question before it. */
 export const putsOwn = ({ offer, crowd, things, again, leaves }: Stands = {}): boolean => [offer, crowd, things, again, leaves].some((one) => one !== undefined)
 /** What of a line stands for their next words. */
-export const standsOf = ({ went, put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, did, cameFor, picks, rest, queue, reads, replyTo, byName, near }: Stands): Stands => Object.fromEntries(Object.entries({ went, put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, did, cameFor, picks, rest, queue, reads, replyTo, byName, near }).filter(([, one]) => one !== undefined))
+export const standsOf = ({ went, put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, did, cameFor, picks, rest, queue, reads, replyTo, near }: Stands): Stands => Object.fromEntries(Object.entries({ went, put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, did, cameFor, picks, rest, queue, reads, replyTo, near }).filter(([, one]) => one !== undefined))
 
 /** What a talk is opened with. */
 export interface TalkOptions {
@@ -339,7 +328,7 @@ export interface Given extends Required<Omit<TalkOptions, 'trace'>> {
 /** What changes as a talk goes on. */
 export interface State {
   /** The talk that is on, a block of all that happens in it for whoever watches. */
-  talking?: { step: string; at: number; /** What an offer of the model's has in this talk alone (offerMark.ts). */ offerCode: string; isLater?: true; /** An idea of Chief's own came in it: one in a talk. */ hadIdea?: true; /** They heard in it what Chief took for them. */ hasTook?: true; /** They tapped, and have said nothing yet: their first words are for Chief. */ isFresh: boolean; /** They stopped it with a touch, mostly to speak themselves. */ isStopped?: boolean; /** They sent what they were saying with a tap, so that is all of it. Until the microphone is open again. */ isSent?: true; /** Its last answer was no more than which, or what, they meant. */ hasAsked?: true; /** What came of orders they took back, not said yet. */ canceled?: string }
+  talking?: { step: string; at: number; /** What an offer of the model's has in this talk alone (offerMark.ts). */ offerCode: string; isLater?: true; /** An idea of Chief's own came in it: one in a talk. */ hadIdea?: true; /** They heard in it what Chief took for them. */ hasTook?: true; /** They tapped, and have said nothing yet: their first words are for Chief. */ isFresh: boolean; /** They stopped it with a touch, mostly to speak themselves. */ isStopped?: boolean; /** They sent what they were saying with a tap, so that is all of it. Until the microphone is open again. */ isSent?: true; /** Its last answer was no more than which, or what, they meant. */ hasAsked?: true; /** What came of orders they took back, not said yet. */ canceled?: string; /** Words that sound like an agent's name, and were asked about (nearName.ts). */ maybeNames?: string[] }
   /** What thinks gives way while they talk, a minute past the last word at most: a talk whose end was never told holds nothing. */
   holding?: { release: () => void; idle: NodeJS.Timeout }
   endedAt: number
@@ -474,8 +463,6 @@ export interface Turns {
   passesOver(turn: Answering): void
   /** Others speak here, so many that what makes no sense is theirs. */
   isCrowded(): boolean
-  /** This Pro has heard somebody else within seven days. */
-  isAmong(): boolean
   /** A new Pro, or a place where others may hear. */
   mayBeHeard(): boolean
   /** Private by a look, by its words or by a name, whoever is about. */
@@ -487,7 +474,7 @@ export interface Turns {
   wasOfMany(at: number): void
   /** Others were heard in this talk: written with each line of it, as Chief may stop before its end. */
   withOthers(): { many?: true }
-  looksLike(heard: string, asked: Decision | undefined, earlier: string | undefined): Pick<Answering, 'acting' | 'maybe' | 'isOurs' | 'isSure' | 'isNamed' | 'isLikely' | 'isOfRoom' | 'isHome' | 'forRoom' | 'isDoubt' | 'isCall' | 'isChiefs' | 'mayBeCall'>
+  looksLike(heard: string, asked: Decision | undefined, earlier: string | undefined): Pick<Answering, 'acting' | 'maybe' | 'isOurs' | 'isSure' | 'isNamed' | 'isOfRoom' | 'isHome' | 'forRoom' | 'isDoubt' | 'isCall' | 'isChiefs' | 'mayBeCall'>
   /** Their order that Chief asked back about, when these words answer that. */
   unfinished(): string | undefined
   /** What answers [heard] from now on. [whole]: what they said, where something only led up to that (lead.ts). */

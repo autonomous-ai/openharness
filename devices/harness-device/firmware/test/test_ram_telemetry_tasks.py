@@ -9,6 +9,9 @@ for path in main.rglob('*.c'):
     text = path.read_text()
     for m in re.finditer(r'\bxTaskCreate(?:PinnedToCore)?\(\s*[^,]+,\s*"([^"]+)"', text):
         created.add(m.group(1))
+# Chief's own in the Pro's files, which run beside this dial's: those have a name with his in it.
+for path in (main / '../../../harness-pro/firmware/main').rglob('*.c'):
+    created |= set(re.findall(r'\bxTaskCreate(?:PinnedToCore)?\(\s*[^,]+,\s*"(chief_[^"]+)"', path.read_text()))
 assert created, 'no task creations found'
 
 source = (main / 'ram_telemetry.c').read_text()

@@ -476,6 +476,14 @@ describe('what Chief shows', () => {
     for (const text of Object.values(items[0]!)) expect(Buffer.byteLength(String(text))).toBeLessThanOrEqual(48)
   })
 
+  it('the icon of a row goes with it, covered or not', async () => {
+    const { desk, plug } = deskOf()
+    const pro = plug()
+    desk.list([{ id: 'd1', topic: 'Old photos', agent: 'desk plants', icon: 'care' }, { id: 'd2', topic: 'Shop page', agent: 'desk plants', icon: 'ship', cover: 'Private' }, { id: 'd3', topic: 'Phone prices', agent: 'desk plants' }])
+    await settled()
+    expect((pro.sentOf('chief.list')[0]!.items as ChiefRow[]).map((row) => row.icon)).toEqual(['care', 'ship', undefined])
+  })
+
   it('what Chief would take is on its row, and the mode on each frame, with nothing open too', async () => {
     const { desk, plug } = deskOf()
     const pro = plug(), open = rows(13).map((row, i) => (i ? row : { ...row, pick: 'Giữ cái cũ' }))
@@ -2650,6 +2658,32 @@ describe('others are heard farther off', () => {
     adds(pro, 'it can wait.', 3_400)
     await pass(750)
     expect(perhapsIn(lines).at(-1)!.text).toBe('And tell her that it can wait.')
+  })
+
+  // Two streams hear them, each in one language: where a word stood in the one says nothing of the other (voiceEars.ts).
+  it('what is made out in the other language takes the place of all of it, and no word is cut out by where one stood before', async () => {
+    const all = deskOf(), { desk, lines } = all, pro = all.plug()
+    const says = (text: string, listenedMs: number, isOther: boolean) => { pro.words = { text, behindMs: 200, listenedMs, isFinal: true, unsure: [], isOther }; pro.pro.listened() }
+    pro.control('talk')
+    pro.talks = 'chief'
+    pro.pro.begun()
+    says('He plays the old trombone', 1_800, true)
+    pro.nearFromMs = 2_200
+    says('He plays the old trombone. Get a whole band there', 3_500, true)
+    await pass(450)
+    pro.control('pause')
+    const first = perhapsIn(lines).at(-1)!
+    expect(asidesIn(lines).at(-1)).toMatchObject({ id: first.id, isBefore: true })
+    // Nor where the end alone is in the other language.
+    desk.through(first.id, { aside: { n: asidesIn(lines).at(-1)!.n, isTheirs: false } })
+    expect([false, true].map((isOther) => pro.pro.theirs(true)('M\u1ed9t hai ba b\u1ed1n n\u0103m s\u00e1u', isOther))).toEqual(['M\u1ed9t hai ba b\u1ed1n n\u0103m s\u00e1u', 's\u00e1u'])
+    // Fewer letters than those, and new all the same.
+    says('G\u1eedi b\u1ea3ng gi\u00e1 cho kh\u00e1ch', 3_600, false)
+    const second = perhapsIn(lines).at(-1)!
+    expect([second.text, second.id === first.id]).toEqual(['G\u1eedi b\u1ea3ng gi\u00e1 cho kh\u00e1ch', false])
+    await pass(750)
+    desk.through(first.id, { chance: 1, ready: true })
+    expect(pro.pro.theirs(true)(pro.words!.text)).toBe('G\u1eedi b\u1ea3ng gi\u00e1 cho kh\u00e1ch')
   })
 
   // "Cousin plays the trombone. The red boat is painted": a colleague's words stood before theirs, in each turn (2026-12-30).

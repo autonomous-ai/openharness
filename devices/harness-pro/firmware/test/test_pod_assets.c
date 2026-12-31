@@ -27,13 +27,13 @@ int main(void) {
         for (unsigned k = 0; k < sizeof light / sizeof *light; k++) want |= !strcmp(pod_marks[i].engine, light[k]);
         assert(pod_marks[i].light == want);
     }
-    // Every size Pod draws a mark at exists for all 14 engines, with both arrays: the small line of a card in DECISIONS (34), the notice logo (44) and the one cover
+    // Every size Pod draws a mark at exists for all 14 engines, with both arrays: the notice logo (44) and the one cover
     // size (72) for the cover sides the views use (Recap 132, Agent 270 and 230 asking, Talking 260).
     static const int cover_sides[] = {132, 270, 230, 260};
     for (unsigned i = 0; i < pod_mark_count; i++) {
         const char *e = pod_marks[i].engine;
         assert(pod_logo_find(e, 44) && pod_logo_find(e, 44)->px && pod_logo_find(e, 44)->a);
-        assert(pod_logo_find(e, 34) && pod_logo_find(e, 34)->px && pod_logo_find(e, 34)->a);
+        assert(!pod_logo_find(e, 34));   // the round dial's alone: this build does not carry it
         for (unsigned k = 0; k < sizeof cover_sides / sizeof *cover_sides; k++) {
             int sz = pod_logo_cover_size(cover_sides[k]);
             const pod_logo_t *l = pod_logo_find(e, sz);

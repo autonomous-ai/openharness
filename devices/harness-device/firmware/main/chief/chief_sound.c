@@ -1,5 +1,6 @@
-// What Chief's speaker knows of this dial's port. The dial has no chip that reads its supply, so nobody can see the port weaken: he is never louder than
-// SPEECH_MOST (chief_build.h), and a loss of power while he speaks is kept in the flash, which the next start reads (audio/speech_power.h).
+// What Chief's speaker knows of this dial's port. The dial has no chip that reads its supply, so nobody can see the port weaken: a loss of
+// power while he speaks is kept in the flash, and the next start is quieter (audio/speech_power.h). His loudest is the Pro's, 60. This board bears more every
+// day: today's chime is a square wave at volume 100 (main/audio_capture.c), 5 dB over the highest peak of a clip at 60.
 #include "audio/speech_power.h"
 #include "board/power.h"
 #include "sys/config_store.h"
@@ -40,12 +41,7 @@ bool power_supply(unsigned *vbus_mv, unsigned *vsys_mv, bool *limited)
 static uint64_t s_kept;   // the speaker's task alone
 uint64_t config_load_speech(void)
 {
-    s_kept = kept();
-    const unsigned most = (uint8_t)(s_kept >> 8);
-    // The Pro is silent on a port that did not bear the least volume, until one gives more. Here none ever seems to, and a cable pulled as he speaks looks
-    // the same: so each start may try the least again.
-    if (s_kept >> 40 && most < SPEECH_LEAST) return (s_kept & ~0xFF00ULL) | (uint64_t)SPEECH_LEAST << 8;
-    return s_kept;
+    return s_kept = kept();
 }
 void config_save_speech(uint64_t v)
 {

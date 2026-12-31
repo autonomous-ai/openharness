@@ -3,23 +3,26 @@
  * of 2026-12-29), and one short word said in that time was made out late, or by the second transcriber alone. The microphone opens
  * after what Chief says, so that is when one is opened, and as a Pro is plugged in.
  */
-import type { VoiceStream } from './voiceStream.js'
+import type { VoiceRecording } from './voiceSegments.js'
 
 /** The server lets a stream without a sound go after 15 s. */
 const WAITS_MS = 13_000
 
+/** [waits]: it takes sound still. */
+export type AheadRecording = VoiceRecording & { readonly waits: boolean }
+
 export class VoiceAhead {
-  private held?: { key: string; stream: VoiceStream; late: NodeJS.Timeout }
+  private held?: { key: string; stream: AheadRecording; late: NodeJS.Timeout }
 
   /** Makes one for a recording of this [key], its language and rate, in place of an older one: it has its whole time to wait. */
-  open(key: string, make: () => VoiceStream | undefined): void {
+  open(key: string, make: () => AheadRecording | undefined): void {
     this.drop()
     const stream = make()
     if (stream) this.held = { key, stream, late: setTimeout(() => this.drop(), WAITS_MS).unref() }
   }
 
   /** It, for such a recording, unless it failed meanwhile. */
-  take(key: string): VoiceStream | undefined {
+  take(key: string): AheadRecording | undefined {
     const { held } = this
     this.held = undefined
     clearTimeout(held?.late)

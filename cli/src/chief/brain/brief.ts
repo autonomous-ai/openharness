@@ -12,7 +12,7 @@ import type { Was } from './whereWas.js'
 import { asksIn, outward } from './outward.js'
 import { asksPast, followsPast } from './back.js'
 import { errorKind } from '../../lib/log.js'
-import type { Advised } from '../decide/advice.js'
+import { heedful, type Advised } from '../decide/advice.js'
 import type { ChiefAgent, ChiefMessage, Decision, Log, Reader } from '../types.js'
 import { naming } from './beside.js'
 import { clash, type Plan } from './plans.js'
@@ -140,8 +140,6 @@ export interface Stands {
     /** The last of that agent's messages that had an answer, as it was asked: one that got another word since has gone on. */ answered?: number }
   /** It told what an agent asked, and that is before them: a yes is the answer to that agent, read back first (ownOffer.ts). */
   quote?: Quote
-  /** It asked for that word with the agent's name (byName.ts). */
-  byName?: 'yes' | 'no'
   /** It asked the decision's options back. */
   isBack?: boolean
   /** The same question a second time, as they had answered it in words that only the second reader knew (talk/standing.ts). */
@@ -472,7 +470,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
         if (named.length === 1 && named[0]!.brief !== named[0]!.text) text += `Your page on it:\n${named[0]!.text}\n`
       }
       // Its own pick is in nothing the model reads until they ask for it.
-      const viewed = asked && (asksView(turn.heard) || leavesIt(turn.heard)) ? [asked] : asksView(turn.heard) ? waiting.slice(0, 3) : []
+      const viewed = asked && (asksView(turn.heard) || leavesIt(turn.heard)) ? [asked] : asksView(turn.heard) ? waiting.slice(0, 3).map(heedful) : []
       if (viewed.length) text += `They ask what you would do. ${viewed.map((d) => `On ${d.id} your own view is "${d.options[d.pick]}"${d.why ? `: ${d.why}` : '. It goes by what they chose before, with ones like it, and you know no other reason: name none.'}`).join(' ')}\n`
       if (isWhy) text += `They ask why you would do that. They have heard: "${turn.before}" In one short sentence say what is behind it: only what is known about it, as a statement and never as a question with its answer, and nothing they have heard. Where nothing more is known, say so. No tool.\n`
       if (asksPicture(turn.heard)) {

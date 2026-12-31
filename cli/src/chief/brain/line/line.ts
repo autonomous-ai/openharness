@@ -285,6 +285,9 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
     look()
   }
 
+  /** That their words wait there is news no more, and stood before its answer to them. */
+  const waitsNoMore = (to: string): void => { if (WAITS.includes(news.of(to)?.text ?? '')) news.lost(to) }
+
   const changed = (change: ChiefChange): void => {
     news.change(change)
     const { agent, messages, ended, older } = change, isThere = news.stands(agent.id)
@@ -293,7 +296,7 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
     const was = asked.get(agent.id)
     if (was && !older) {
       // Their words stand in its conversation now: what it writes from there on answers them, also in the middle of a turn. What was there before may be of words they typed.
-      if (was.p === undefined && isThere && agent.person > was.n) { was.p = agent.person; was.first = undefined }
+      if (was.p === undefined && isThere && agent.person > was.n) { was.p = agent.person; was.first = undefined; waitsNoMore(agent.id) }
       const from = was.p ?? (ended ? was.n : Infinity), newest = ended ? news.last(agent.id) : undefined
       const first = was.first === undefined ? messages.find((one) => one.from === 'agent' && one.n > from && !saysNothingYet(one.text)) : undefined
       if (first) {
@@ -379,7 +382,7 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
         underway.delete(id)
         // They are there, and wait no more.
         if (![...underway.values()].includes(to)) waitsSaid.delete(to)
-        if (ok) { if (WAITS.includes(news.of(to)?.text ?? '')) news.lost(to) }
+        if (ok) waitsNoMore(to)
         else { asked.delete(to); news.nowhere(to); news.lost(to, whyNot({ reason }, tongueWith(to), !reader.agent(to))) }
         look()
         return true

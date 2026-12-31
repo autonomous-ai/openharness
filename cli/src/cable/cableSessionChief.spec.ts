@@ -749,7 +749,7 @@ async function streamed(over: Partial<CableHost> = {}, to?: string) {
   })
   await new Promise((resolve) => server.once('listening', resolve))
   const all = await plugged({ voiceStreamDial: () => ({ url: `ws://127.0.0.1:${(server.address() as AddressInfo).port}`, token: async () => 'token' }), ...over })
-  await all.greet({ ...PRO, ...(to && { lines: 'v2' }) })
+  await all.greet({ ...PRO, ...(to && { lines: 'v4' }) })
   all.port.say({ t: 'voice.begin', agentId: '@chief', lang: 'en', sr: 16_000, uploadId: 'u1', ...(to && { to }) })
   const backend = await transcriber
   const got: Buffer[] = []
@@ -898,6 +898,155 @@ describe('a note to Chief with far more speech in it than words', () => {
   })
 })
 
+// English to a Pro on Vietnamese: the stream shows a word and takes it back, 4 sentences of 12 (2026-12-31).
+describe('a note to Chief of which the stream has no word', () => {
+  const whole = Buffer.concat([spoken('a sentence with pauses', { rms: 2_400, room: 270 }), unspoken(450, 270)]), words = 'What does it need from me?'
+  const paused = async () => {
+    const answers: Array<(text: string) => void> = []
+    const transcribe = vi.fn((_pcm: Buffer, _rate: number, _lang: string, _signal?: AbortSignal, _options?: TranscribeOptions) =>
+      new Promise<Transcription>((resolve) => { answers.push((text) => resolve(says(text))) }))
+    const all = await streamed({ transcribe })
+    await all.sound(whole)
+    all.say({ type: 'partial', text: 'H\u00e0o', final: false, start: 0, end: 0.4 })
+    await vi.waitFor(() => expect(all.port.of('chief.heard')).toHaveLength(1))
+    all.port.say({ t: 'chief.control', op: 'pause' })
+    return { ...all, answers, transcribe }
+  }
+
+  it('is heard by the second transcriber while the microphone is still open, and Chief has it as that shuts', async () => {
+    const { answers, lines, logged, notes, over, port, say, transcribe } = await paused()
+    await vi.waitFor(() => expect(answers).toHaveLength(1))
+    expect([port.of('voice.'), notes()]).toEqual([[], []])
+    answers[0]!(words)
+    await settle()
+    // Not before its end: they may go on.
+    expect(notes()).toEqual([])
+    over()
+    say({ type: 'done', text: '' })
+    await vi.waitFor(() => expect(notes()).toEqual([words]))
+    expect(lines.flatMap((line) => 'heard' in line ? [line.heard.unsure] : [])).toEqual([undefined])
+    expect(transcribe.mock.calls.map(([pcm, , , , options]) => [pcm.equals(whole), options?.fallback])).toEqual([[true, true]])
+    expect(logged.join('\n')).not.toContain('need')
+  })
+
+  it('is asked for whole where they went on after the pause', async () => {
+    const { answers, notes, over, port, say, transcribe } = await paused()
+    await vi.waitFor(() => expect(answers).toHaveLength(1))
+    port.say({ t: 'chief.control', op: 'resume' })
+    port.pcm(whole)
+    await settle()
+    answers[0]!('What does it need')
+    over()
+    say({ type: 'done', text: '' })
+    await vi.waitFor(() => expect(answers).toHaveLength(2))
+    answers[1]!(words)
+    await vi.waitFor(() => expect(notes()).toEqual([words]))
+    expect(transcribe.mock.calls.map(([pcm]) => pcm.length)).toEqual([whole.length, 2 * whole.length])
+  })
+})
+
+// People change between Vietnamese and English from one sentence to the next, and a stream keeps to one language (voiceEars.ts).
+describe('what is said to Chief on a dial whose language is Vietnamese', () => {
+  const sound = Buffer.concat([spoken('a sentence with pauses', { rms: 2_400, room: 270 }), unspoken(450, 270)])
+  /** They say it: what each stream makes of it, by its language. [isLate]: neither says that it is through. */
+  const said = async (made: Record<string, string>, lang = 'vi', to?: string, isLate = false) => {
+    const server = new WebSocketServer({ port: 0, host: '127.0.0.1' }), opened: string[] = [], streams = new Map<string, ServerSocket>(), got = new Map<string, number>()
+    onTestFinished(() => new Promise<void>((resolve) => { for (const client of server.clients) client.terminate(); server.close(() => resolve()) }))
+    await new Promise((resolve) => server.once('listening', resolve))
+    server.on('connection', (socket, request) => {
+      const language = new URL(request.url!, 'ws://x').searchParams.get('lang')!, text = made[language] ?? ''
+      opened.push(language)
+      if (!streams.has(language)) streams.set(language, socket)
+      socket.send(JSON.stringify({ type: 'ready' }))
+      socket.on('message', (data: Buffer, isBinary: boolean) => {
+        if (isBinary) {
+          got.set(language, (got.get(language) ?? 0) + data.length)
+          if (got.get(language) === sound.length && text) socket.send(JSON.stringify({ type: 'partial', text, final: true, start: 0, end: sound.length / 32_000 }))
+        } else if (JSON.parse(data.toString()).type === 'finalize' && !isLate) socket.send(JSON.stringify({ type: 'done', text }))
+      })
+    })
+    const url = (language: string) => `ws://127.0.0.1:${(server.address() as AddressInfo).port}?lang=${language}`
+    const all = await plugged({ voiceStreamDial: (language) => ({ url: url(language), token: async () => 'token' }), voiceLang: () => lang })
+    await all.greet({ ...PRO, ...(to && { lines: 'v2' }) })
+    all.port.say({ t: 'voice.begin', agentId: '@chief', lang, sr: 16_000, uploadId: 'u1', ...(to && { to }) })
+    all.port.pcm(sound)
+    await vi.waitFor(() => expect(got.get(lang)).toBe(sound.length))
+    return { ...all, opened, streams, over: () => all.port.say({ t: 'voice.end', uploadId: 'u1' }) }
+  }
+
+  it.each([
+    ['English is heard by a stream for it, and nobody is asked again', { en: 'What do they need from us?' }, 'What do they need from us?'],
+    ['Vietnamese by its own, whatever the other one makes of it', { vi: 'Nh\u1edd in l\u1ea1i b\u1ea3ng gi\u00e1.', en: 'Now you in light bang yeah and some more.' }, 'Nh\u1edd in l\u1ea1i b\u1ea3ng gi\u00e1.'],
+  ])('%s', async (_name, made, words) => {
+    const { host, logged, notes, over, opened } = await said(made)
+    expect(opened.slice(0, 2).sort()).toEqual(['en', 'vi'])
+    over()
+    await vi.waitFor(() => expect(notes()).toEqual([words]))
+    expect(host.transcribe).not.toHaveBeenCalled()
+    expect(logged.join('\n')).not.toMatch(/need|b\u1ea3ng/)
+  })
+
+  it('acts on no English while its own stream may still have the say, and on that alone once it has', async () => {
+    const { lines, logged, notes, over, port, streams } = await said({ en: 'Come on, do go in and get it.' }, 'vi', undefined, true)
+    port.say({ t: 'chief.control', op: 'pause' })
+    // Chief may think about it meanwhile.
+    await vi.waitFor(() => expect(lines.flatMap((line) => 'perhaps' in line ? [line.perhaps.text] : [])).toEqual(['Come on, do go in and get it.']))
+    over()
+    await settle()
+    expect(notes()).toEqual([])
+    streams.get('vi')!.send(JSON.stringify({ type: 'done', text: 'Kh\u00f4ng, \u0111\u1eebng g\u1eedi.' }))
+    await vi.waitFor(() => expect(notes()).toEqual(['Kh\u00f4ng, \u0111\u1eebng g\u1eedi.']))
+    expect(logged.join('\n')).not.toMatch(/get it|g\u1eedi/)
+  })
+
+  it('nor on wrong words that its own is sure of', async () => {
+    const garbled = 'Read mebacory list for all.', en = 'Read me the whole bakery list for all of them.', { lines, notes, over, port, streams } = await said({ vi: garbled, en }, 'vi', undefined, true)
+    port.say({ t: 'chief.control', op: 'pause' })
+    await vi.waitFor(() => expect(lines.flatMap((line) => 'perhaps' in line ? [line.perhaps.text] : []).at(-1)).toBe(en))
+    over()
+    await settle()
+    expect(notes()).toEqual([])
+    for (const [language, text] of [['vi', garbled], ['en', en]] as const) streams.get(language)!.send(JSON.stringify({ type: 'done', text }))
+    await vi.waitFor(() => expect(notes()).toEqual([en]))
+  })
+
+  it('leaves no Vietnamese word out by where a colleague stood in the English', async () => {
+    const { desk, lines, notes, over, port, streams } = await said({ en: 'Now you in light bang' }, 'vi', undefined, true)
+    port.say({ t: 'chief.control', op: 'pause' })
+    await vi.waitFor(() => expect(lines.some((line) => 'perhaps' in line)).toBe(true))
+    // Behind the key that opens each clip, and before the next look of a second.
+    const farther = spoken('a sentence with pauses', { rms: 700, room: 270 }).subarray(300 * 32, 1_500 * 32)
+    port.pcm(farther)
+    streams.get('en')!.send(JSON.stringify({ type: 'partial', text: 'my hope yeah', final: true, start: 0, end: (sound.length + farther.length) / 32_000 }))
+    await vi.waitFor(() => expect(lines.some((line) => 'aside' in line)).toBe(true))
+    const { id, n } = lines.flatMap((line) => 'aside' in line ? [line.aside] : [])[0]!
+    desk.through(id, { aside: { n, isTheirs: false } })
+    port.say({ t: 'chief.control', op: 'resume' })
+    port.pcm(sound)
+    over()
+    await settle()
+    streams.get('vi')!.send(JSON.stringify({ type: 'done', text: 'Nh\u1edd in l\u1ea1i b\u1ea3ng gi\u00e1 cho kh\u00e1ch \u0111i nh\u00e9' }))
+    await vi.waitFor(() => expect(notes()).toEqual(['Nh\u1edd in l\u1ea1i b\u1ea3ng gi\u00e1 cho kh\u00e1ch \u0111i nh\u00e9']))
+  })
+
+  it('sends nothing up for the English stream that breaks off behind the end', async () => {
+    const { host, notes, over, streams } = await said({}, 'vi', undefined, true)
+    over()
+    await settle()
+    streams.get('en')!.terminate()
+    await settle()
+    streams.get('vi')!.send(JSON.stringify({ type: 'done', text: 'Xong ch\u01b0a?' }))
+    await vi.waitFor(() => expect(notes()).toEqual(['Xong ch\u01b0a?']))
+    expect(host.transcribe).not.toHaveBeenCalled()
+  })
+
+  it('has one stream where the dial\'s language is another, and for a note to an agent', async () => {
+    expect((await said({ en: 'What is new?' }, 'en')).opened).toEqual(['en'])
+    // The two are the talk's, open before its microphone is.
+    expect((await said({ vi: 'Xong ch\u01b0a?' }, 'vi', 'a1')).opened.filter((lang) => lang === 'vi')).toHaveLength(2)
+  })
+})
+
 // "Yes, … but not today." again: the Pro's ear took what came after the pause for nothing, and ended the recording inside of it (2026-12-30).
 describe('a note to Chief that the Pro ended while they still spoke', () => {
   // So little more that the words are not too few for it.
@@ -927,6 +1076,19 @@ describe('a note to Chief that the Pro ended while they still spoke', () => {
     expect([early, heard.text, heard.unsure]).toEqual([0, 'Yes.', ['Yes.']])
   })
 
+  // The agent got four words of a colleague's in place of theirs (2026-12-31).
+  it.each([['has them', 'Yes.'], ['has none in the end', '']])('for an agent, that nobody ended, goes as it was followed, and by the count of no other transcriber: the first %s', async (_, first) => {
+    const transcribe = vi.fn(async () => says('Grandma bakes on Sundays.')), all = await streamed({ transcribe }, 'a1')
+    await all.sound(yes)
+    all.say({ type: 'partial', text: 'Yes.', final: true, start: 0, end: yes.length / 32_000 })
+    await vi.waitFor(() => expect(all.port.of('chief.heard')).toHaveLength(1))
+    all.port.pcm(Buffer.concat([more, more, more, more]))
+    all.port.say({ t: 'voice.end', uploadId: 'u1', heard: true, by: 'time' })
+    await settle()
+    all.say({ type: 'done', text: first })
+    await vi.waitFor(() => expect(noted(all.lines)).toMatchObject([{ text: 'Yes.', to: 'a1' }]))
+    expect(transcribe).not.toHaveBeenCalled()
+  })
   it('and so is what another transcriber makes of it', async () => {
     const { greet, lines, note, port } = await plugged({ transcribe: async () => says('Yes.') })
     await greet()

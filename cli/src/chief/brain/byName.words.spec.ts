@@ -1,6 +1,6 @@
 /** Which words are a yes with the agent's name, and which only have both in them. */
 import { describe, expect, it } from 'vitest'
-import { answerByName, isBareAnswer, nameCue, needsName, takeByName } from './byName.js'
+import { answerByName, takeByName } from './byName.js'
 import { FakeReader } from './testing/fakes.js'
 import { isNo, isYes } from './heard.js'
 
@@ -19,38 +19,14 @@ it('a yes for two has both their names, and for more all of them', () => {
   expect([by('Yes, Shop and Docs.', shop, docs), by('Yes, Shop.', shop, docs), by('Yes, all of them.', shop, docs, harbor), by('Ừ, tất cả.', shop, docs, harbor), by('Yes.', shop, docs, harbor)]).toEqual(['yes', undefined, 'yes', 'yes', undefined])
 })
 
-it.each(['Yes.', 'Yeah.', 'Sure.', 'Okay.', 'Go ahead.', 'Mm-hm.', 'No.', 'Ừ.', 'Được luôn.', 'Chốt vậy.', 'Không.', 'Thôi.', 'Yes, yes, yes, it is.', 'Yes, mum.', "No, that's mine."])('"%s" needs the name', (heard) => {
-  expect(needsName(heard, 'The poster is ready. Print it? Print it now Wait with it', reader.agents())).toBe(true)
-})
-it.each(['Print it.', 'Yes, print it.', 'Tell Shop to print it.', 'The short one.', 'Friday.', 'Wait with it.', 'In đi.'])('"%s" does not', (heard) => {
-  expect(needsName(heard, 'The poster is ready. Print it? Print it now Wait with it', reader.agents())).toBe(false)
-  expect(isBareAnswer(heard)).toBe(false)
-})
-
-it('the cue names whom it is for', () => {
-  expect([nameCue(['Shop'], 'en'), nameCue(['Shop'], 'vi'), nameCue(['Shop', 'Docs'], 'en'), nameCue(['Shop', 'Docs', 'Harbor'], 'en')])
-    .toEqual(['To confirm, say “yes, Shop.”', 'Để xác nhận, nói “ừ, Shop”.', 'To confirm, say “yes, Shop and Docs.”', 'To confirm, say “yes, all of them.”'])
-})
-const cue = (over?: number) => ({ whom: [shop], text: 'Should I ask Shop to print it?', hasCue: true, ...(over !== undefined && { over }) })
-it("Chief's own cue, heard back, is no yes, whatever of it the microphone caught", () => {
-  for (const said of ['Yes, Shop.', 'yes shop']) expect([takeByName(said, 1_000, cue(), reader.agents()), takeByName(said, 1_200, cue(1_000), reader.agents())]).toEqual([{ isEcho: true }, { isEcho: true }])
-  expect(takeByName('To confirm, say yes, Shop.', 1_100, cue(1_000), reader.agents()) ?? {}).not.toHaveProperty('heard')
-})
-it.each([[600, { heard: 'Yes.' }], [8_500, { heard: 'Yes.' }], [9_500, { heard: 'Yes.', needsName: true, isLate: true }]])('the name counts for that question alone: %i ms after it', (after, taken) => {
-  expect(takeByName('Yes, Shop.', 1_000 + after, { ...cue(1_000), hasCue: false }, reader.agents())).toEqual(taken)
-})
-it('once it was asked for it counts however late, but for what is private', () => {
-  expect(takeByName('Yes, Shop.', 30_000, cue(1_000), reader.agents())).toEqual({ heard: 'Yes.' })
-  expect(takeByName('Yes, Shop.', 30_000, { ...cue(1_000), isToRead: true }, reader.agents())).toMatchObject({ needsName: true })
-})
-it('and behind a question with no cue in it, also where they come in early', () => {
-  expect(takeByName('Yes, Shop.', 1_000, { ...cue(), hasCue: false }, reader.agents())).toEqual({ heard: 'Yes.' })
+it('"No, Shop." is left to what reads a no: it may be of another one', () => {
+  expect(takeByName('No, Shop.', { whom: [shop], text: 'Print it?' }, reader.agents())).toBeUndefined()
 })
 
 describe('the name need not stand right behind the yes', () => {
   const [cau, nhan] = ['Cau', 'Nhãn'].map((name) => reader.add(name).id) as [string, string]
   const OFFER = 'Should I ask Shop to print it?', OFFER_VI = 'Để hỏi Cau in luôn nhé?'
-  const taken = (heard: string, whom: string, text: string, isToRead = false): string | undefined => takeByName(heard, 3_000, { whom: [whom], text, over: 1_000, hasCue: false, ...(isToRead && { isToRead }) }, reader.agents())?.heard
+  const taken = (heard: string, whom: string, text: string, isToRead = false): string | undefined => takeByName(heard, { whom: [whom], text, ...(isToRead && { isToRead }) }, reader.agents())?.heard
   it.each([
     'Yep, that one is for Shop.', 'Yes, tell Shop.', 'Sure, Shop can go.', 'Yeah, go ahead with Shop.', 'Let Shop do it, yes.', "That's right, send it to Shop.", 'I agree, Shop may do that.', "Okay, that's fine for Shop.",
     'Absolutely, please let Shop know.', 'Shop has my yes.', "Tell Shop it's a yes.", 'Yes. The Shop one.', 'Right, yes, give Shop the go-ahead.', 'You can tell Shop I said yes.', 'Yes to Shop, thanks.', "Shop's okay, go on.", 'For sure, Shop.', 'By all means, Shop.', "Let's do it, Shop.", 'That works, Shop.',
@@ -85,11 +61,11 @@ describe('the name need not stand right behind the yes', () => {
     expect([taken(heard, cau, OFFER_VI), taken(heard, cau, 'Cau hỏi: In luôn nhé?')]).toEqual([undefined, undefined])
   })
   it('what was asked, said again, is a yes with one before it, and else the order that it is', () => {
-    const does = 'Should I ask Shop to wait until tomorrow?', said = (heard: string): string | undefined => takeByName(heard, 3_000, { whom: [shop], text: does, does, over: 1_000, hasCue: false }, reader.agents())?.heard
+    const does = 'Should I ask Shop to wait until tomorrow?', said = (heard: string): string | undefined => takeByName(heard, { whom: [shop], text: does, does }, reader.agents())?.heard
     expect(['Yes, tell Shop to wait until tomorrow.', 'Tell Shop to wait until tomorrow.', 'Yes, tell Shop to wait until Friday.', "Yes, tell Shop don't wait until tomorrow."].map(said)).toEqual(['Yes.', undefined, undefined, undefined])
   })
   it('"ờ" is a yes too where what was asked is said again, and "với" at the end is no broken sentence', () => {
-    const said = (heard: string, more: { does?: string; isToRead?: true }): string | undefined => takeByName(heard, 3_000, { whom: [cau], text: 'Cau hỏi: Cắt ngắn nhé?', over: 1_000, hasCue: false, ...more }, reader.agents())?.heard
+    const said = (heard: string, more: { does?: string; isToRead?: true }): string | undefined => takeByName(heard, { whom: [cau], text: 'Cau hỏi: Cắt ngắn nhé?', ...more }, reader.agents())?.heard
     expect([said('ờ cau cắt đi em', { does: 'Cắt ngắn' }), said('Ờ, Cau cắt mai đi.', { does: 'Cắt ngắn' }), said('Cau cắt.', { does: 'Cắt ngắn' })]).toEqual(['Ừ.', undefined, undefined])
     expect([said('Đọc của Cau cho chị nghe với.', { isToRead: true }), said('Ừ, để Cau làm với.', {}), said('Ừ, nói với', {})]).toEqual(['Ừ.', 'Ừ.', undefined])
   })

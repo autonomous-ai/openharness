@@ -119,6 +119,34 @@ it('a question is asked of the model at once, and its answer is said once it was
   expect([...steps.values()].map((one) => one.title)).toContain('They said: How is Site?')
 })
 
+it.each(['What did I decide about the price list?', 'How far is Site?', 'What does Site need from me?'])('"%s" is asked as early, as code finds nothing on it', async (words) => {
+  talk.line({ perhaps: { id: 'v1', text: words } })
+  await settle()
+  expect(asked).toHaveLength(1)
+  write('Site is at the third page.')
+  await settle()
+  talk.line({ heard: { id: 'v1', text: words, ms: 300 } })
+  await settle()
+  expect([asked.length, stopped, devices.clips.map(({ text }) => text)]).toEqual([1, 0, ['Site is at the third page.']])
+})
+
+it.each([['Tell Docs to use the smaller logo.', 1], ['Tell them yes.', 0]])('with a question before them "%s" is thought about from the pause on only where another agent is to get it', async (words, times) => {
+  await tap(beta())
+  talk.line({ perhaps: { id: 'v1', text: words } })
+  await settle()
+  expect(asked).toHaveLength(times)
+})
+
+it('what they decided is said by code where it stands there, and no model is asked', async () => {
+  const d = beta()
+  decisions.called(d.id, { call: 0, words: 'Yes, open it', sent: [{ agent: site.id, ok: true }] })
+  talk.line({ perhaps: { id: 'v1', text: 'What did I decide?' } })
+  await settle()
+  talk.line({ heard: { id: 'v1', text: 'What did I decide?', ms: 300 } })
+  await settle()
+  expect([asked, devices.clips.map(({ text }) => text)]).toEqual([[], [expect.stringContaining('open it')]])
+})
+
 it('also when they are done before the model is', async () => {
   talk.line({ perhaps: { id: 'v1', text: 'how is Site' } })
   await settle()
@@ -217,14 +245,13 @@ it.each(['Chief, who are you?', 'Chief, what can you do?', 'Chief, are you alway
 })
 
 const news = async (): Promise<void> => {
-  // Somebody else was heard here: code alone does not know whose a question is.
-  isJudged = true
   talk.line({ touch: 'talk' })
   talk.line({ heard: { id: 'v0', text: 'how is Site', ms: 200 } })
   await settle()
   write('Site is live since ten.')
   await settle()
   devices.clips.length = asked.length = judged.length = 0
+  isJudged = true
 }
 const OPEN = 'and how many people came to the shop today'
 
@@ -283,8 +310,12 @@ it('what was somebody else\'s has no answer, and the model is told so before it 
   expect([...steps.values()].findLast((one) => one.kind === 'talk')).toMatchObject({ early: 'dropped' })
   talk.line({ heard: { id: 'v2', text: 'how is Docs', ms: 200 } })
   await settle()
+  whose!(4)
+  await settle()
   expect(asked.at(-1)).toContain(`Nobody heard what you wrote to "${OPEN}"`)
   talk.line({ heard: { id: 'v3', text: 'how is Site', ms: 200 } })
+  await settle()
+  whose!(4)
   await settle()
   expect(asked.at(-1)).not.toContain('Nobody heard what you wrote to "and how many')
 })

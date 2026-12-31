@@ -228,8 +228,13 @@ bool pro_rec_init(void)
         return false;
     }
     voice_buffer_init(&s_buffer, s_storage, BUFFER_BYTES);
+#ifdef AUDIO_LENT   // beside the round dial's own two, which have these names there
+    const BaseType_t a = xTaskCreatePinnedToCore(capture, "chief_capture", STACK_VOICE, NULL, 6, &s_capture_task, 0);
+    const BaseType_t b = xTaskCreatePinnedToCore(sender, "chief_send", STACK_VOICE, NULL, 4, &s_sender_task, 0);
+#else
     const BaseType_t a = xTaskCreatePinnedToCore(capture, "voice_capture", STACK_VOICE, NULL, 6, &s_capture_task, 0);
     const BaseType_t b = xTaskCreatePinnedToCore(sender, "voice_send", STACK_VOICE, NULL, 4, &s_sender_task, 0);
+#endif
     if (a != pdPASS || b != pdPASS) {
         if (s_capture_task) vTaskDelete(s_capture_task);
         if (s_sender_task) vTaskDelete(s_sender_task);

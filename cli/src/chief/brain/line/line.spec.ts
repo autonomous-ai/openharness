@@ -106,6 +106,16 @@ describe('what they say', () => {
       expect(await hear(site)).toBe("I'm not running any more.")
       expect(green()).toEqual([])
     })
+    it('and does get there: with a press they hear its answer, also before the devices tell that it has them', async () => {
+      await press(site)
+      await says(site, 'Ship it tonight.')
+      has(site, 'Ship it tonight.')
+      await pass()
+      expect(green()).toEqual([])
+      await writesTo(site, 'It is shipped.')
+      expect(await hear(site)).toBe('It is shipped.')
+      expect(green()).toEqual([])
+    })
     it('and does get there: its key is black again by itself; and what Chief itself had sent is Chief\'s', async () => {
       await press(site)
       await says(site, 'Ship it tonight.')
@@ -857,6 +867,53 @@ describe('what is news', () => {
     await heard()
     expect(devices.green.at(-1)).toEqual([])
   })
+  describe('what it wrote behind its answer', () => {
+    // The model says all that it is given.
+    beforeEach(() => { writes = (text) => text.split('It wrote:\n')[1]!.split('\n\nSpeak')[0]!.replaceAll('\n\n', ' ') })
+    const answers = async (): Promise<void> => { await press(site); await tells(site, 'Is the fence done?'); has(site, 'Is the fence done?'); await writesTo(site, 'The fence is done.') }
+    it('is told behind that, where they have not heard that yet, and then all of it is heard', async () => {
+      await answers()
+      await writesTo(site, 'The brushes are clean too.')
+      // Read once more it is the same.
+      reader.change(site, {})
+      await pass()
+      expect(await hear(site)).toBe('The fence is done. The brushes are clean too.')
+      expect(green()).toEqual([])
+      await writesTo(site, 'The ladder is back.')
+      expect(await hear(site)).toBe('The ladder is back.')
+    })
+    it('is told alone once they have heard the answer', async () => {
+      await answers()
+      expect(await hear(site)).toBe('The fence is done.')
+      await writesTo(site, 'The brushes are clean too.')
+      expect(await hear(site)).toBe('The brushes are clean too.')
+    })
+    it('and a word of theirs begins anew: what came before that is told no more', async () => {
+      await answers()
+      await press(site)
+      await tells(site, 'And the gate?')
+      has(site, 'And the gate?')
+      await writesTo(site, 'The gate is next.')
+      expect(await hear(site)).toBe('The gate is next.')
+    })
+    it('alone, where what they had not heard was told in passing: its answer is what it ended with', async () => {
+      await press(site)
+      await tells(site, 'Is the fence done?')
+      has(site, 'Is the fence done?')
+      const n = reader.agent(site.id)!.last + 1
+      reader.change(site, { state: 'working', last: n }, [{ n, at: new Date().toISOString(), from: 'agent', text: 'Two boards are left.', update: true }])
+      await pass()
+      expect(green()).toEqual([site.id])
+      reader.write(site, 'agent', 'The fence is done.', { state: 'idle' })
+      await pass()
+      expect(await hear(site)).toBe('The fence is done.')
+    })
+    it('the newest three alone', async () => {
+      await answers()
+      for (const text of ['One is dry.', 'Two are dry.', 'Three are dry.']) await writesTo(site, text)
+      expect(await hear(site)).toBe('One is dry. Two are dry. Three are dry.')
+    })
+  })
   it('what it asked is no news once they wrote to it since, whatever it writes at its work', async () => {
     const { n, at } = reader.write(docs, 'agent', 'Blue, or red?')
     open = [{ id: 'd1-aaa', agent: docs.id, message: n, t: new Date().toISOString(), saw: { at, text: 'x' }, options: ['Blue', 'Red'], spoken: 'Blue, or red?' } as Decision]
@@ -944,7 +1001,19 @@ describe('what a message sounds like', () => {
   it.each([
     ['The head is named, `81fe2c0a`. How far did the run get?', 'How far did the run get?'], ['The oven is fixed in `src/oven.ts`. It heats again. Shall I ship it?', 'It heats again. Shall I ship it?'],
     ['Only small mends from here on. My three days:', 'Only small mends from here on.'], ['Pushed `81fe2c0a`.', 'Pushed.'], ['It is done. All three are there.', 'It is done. All three are there.'],
+    // All of it, in its order, where a clip has room: what the question is about stood in the middle.
+    ['The garden plan is settled. Two new benches go under the oak. Build them?', 'The garden plan is settled. Two new benches go under the oak. Build them?'],
+    [`The hall is painted. ${'The long wall took a day more than the others did. '.repeat(6)}Shall I do the stairs?`, `The hall is painted. ${'The long wall took a day more than the others did. '.repeat(3)}Shall I do the stairs?`],
   ])('by code: %s', (text, said) => expect(byCode(text)).toBe(said))
+  // Past the sixteen seconds that a clip has room for its end is not said, and that is the question.
+  it('is never longer than a clip has room for, by the model too', async () => {
+    writes = () => `${'The long wall took a day more than the others did. '.repeat(4)}Nobody minds it at all. Shall I do the stairs?`
+    calls(site, 'Is the hall done?')
+    await writesTo(site, `The hall is painted. ${'The long wall took a day more. '.repeat(20)}`)
+    const text = await hear(site)
+    expect(text).toMatch(/Shall I do the stairs\?$/)
+    expect(text.length).toBeLessThan(16 * 15)
+  })
   // The talk's model is one of others (brain/outward.ts).
   it('is made by the model from its words: none of its code goes there', async () => {
     calls(site, 'Does the counter work?')

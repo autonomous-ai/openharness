@@ -3284,6 +3284,14 @@ static void chief_list_in(void)
     CHECK(!strcmp(chief_rows[0].id, "d142-k3f") && !strcmp(chief_rows[0].topic, "Open the beta") && !strcmp(chief_rows[0].agent, "site") && chief_rows[0].urgent && chief_rows[0].since == 1798000000);
     CHECK(!strcmp(chief_rows[0].pick, "Open it now") && !chief_rows[1].pick[0]);
     CHECK(!strcmp(chief_rows[0].engine, "claude") && !chief_rows[1].engine[0]);   // an older computer names none
+    CHECK(chief_rows[0].icon == DEC_ICON_ASK && chief_rows[1].icon == DEC_ICON_ASK);   // none named: a question
+    feed("{\"t\":\"chief.list\",\"total\":6,\"at\":0,\"items\":[{\"id\":\"a\",\"topic\":\"x\",\"icon\":\"idea\"},{\"id\":\"b\",\"topic\":\"x\",\"icon\":\"ship\"},{\"id\":\"c\",\"topic\":\"x\",\"icon\":\"care\"},"
+         "{\"id\":\"d\",\"topic\":\"x\",\"icon\":\"moon\"},{\"id\":\"e\",\"topic\":\"x\",\"icon\":7},{\"id\":\"f\",\"topic\":\"x\",\"icon\":\"\"}]}");
+    static const dec_icon_t icons[] = {DEC_ICON_IDEA, DEC_ICON_SHIP, DEC_ICON_CARE, DEC_ICON_ASK, DEC_ICON_ASK, DEC_ICON_ASK};   // … and for a word this Pro does not know
+    CHECK(nev == 2 && evs[1].n3 == 6);
+    for (int i = 0; i < 6; i++) CHECK(chief_rows[i].icon == icons[i]);
+    reset();
+    feed("{\"t\":\"chief.list\",\"total\":14,\"at\":12,\"items\":[{\"id\":\"d142-k3f\",\"topic\":\"Open the beta\"},{\"id\":\"123456789012345678901234\",\"topic\":\"x\",\"since\":\"9m\"}]}");
     CHECK(!strcmp(chief_rows[1].id, "123456789012345678901234") && !chief_rows[1].agent[0] && !chief_rows[1].urgent && !chief_rows[1].since);
     feed("{\"t\":\"chief.list\",\"total\":1,\"at\":0,\"items\":[{\"id\":\"v\",\"topic\":\"\u0110\u1eb7t ph\u00f2ng kh\u00e1ch s\u1ea1n \u0110\u00e0 N\u1eb5ng cho c\u1ea3 nh\u00e0\",\"agent\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}]}");
     CHECK(nev == 2 && strlen(chief_rows[0].topic) <= 48 && strlen(chief_rows[0].topic) >= 45 && strlen(chief_rows[0].agent) == 48);

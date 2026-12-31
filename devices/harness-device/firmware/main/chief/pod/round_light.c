@@ -13,45 +13,56 @@
 #include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-static void *take(size_t bytes, bool inside) { return heap_caps_malloc(bytes, inside ? MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT : MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); }
+static void *take(size_t bytes, bool chip) { return heap_caps_malloc(bytes, chip ? MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT : MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); }
 static void breathe(void) { vTaskDelay(1); }   // the core's idle task has its turn, or the watchdog takes the dial for hung
 #else
-extern bool round_light_test_no_block;
-bool round_light_test_no_block;
-static void *take(size_t bytes, bool inside) { return inside && round_light_test_no_block ? NULL : malloc(bytes); }
+extern size_t round_light_test_blocks[4];
+size_t round_light_test_blocks[4] = {SIZE_MAX, SIZE_MAX, SIZE_MAX, SIZE_MAX};   // what is free inside the chip, for a test
+static void *take(size_t bytes, bool chip)
+{
+    for (int i = 0; chip && i < 4; i++) if (round_light_test_blocks[i] >= bytes) { round_light_test_blocks[i] -= bytes; return malloc(bytes); }
+    return chip ? NULL : malloc(bytes);
+}
 static void breathe(void) {}
 #endif
 
-enum { HALF = SPOKES / 2, SPUN = (HALF + 1) * ALONG + 1 };   // half a ring with the spoke that the other half begins with, and a last point that is only read
-static uint32_t *spun;
+// Half a ring in pieces of 17 KB: the chip has that much free, but not in one block, once Chief's sound has its stacks. Each piece has the spoke that the next one begins
+// with, and a last point that is only read.
+enum { HALF = SPOKES / 2, PIECES = LIGHT_PIECES, PIECE = HALF / PIECES, SPUN = (PIECE + 1) * ALONG + 1 };
+static uint32_t *spun[PIECES];
 typedef struct { uint16_t map[LARGE * LARGE], key_map[KEY * KEY]; span_t spans[LARGE], key_spans[KEY]; } maps_t;   // as map_ring() makes them
 static maps_t *maps;
-static bool fast;
+static int inside;
 static atomic_bool ready;
 
 bool round_light_take(void)
 {
-    if (spun) return true;
+    if (maps) return true;
     strands = take(sizeof *strands * THEMES * SPOKES * ALONG, false);
     maps = take(sizeof *maps, false);
-    uint32_t *block = take(sizeof *block * SPUN, true);
-    fast = block != NULL;
-    if (!block) block = take(sizeof *block * SPUN, false);
-    if (!strands || !maps || !block) {
-        free(strands); free(maps); free(block);
+    bool all = strands && maps;
+    inside = 0;
+    for (int i = 0; i < PIECES; i++) {
+        spun[i] = take(sizeof **spun * SPUN, true);
+        if (spun[i]) inside++;
+        else spun[i] = take(sizeof **spun * SPUN, false);
+        all = all && spun[i];
+    }
+    if (!all) {
+        free(strands); free(maps);
+        for (int i = 0; i < PIECES; i++) { free(spun[i]); spun[i] = NULL; }
         strands = NULL; maps = NULL;
         return false;
     }
     memset(maps, 0, sizeof *maps);
-    spun = block;
     return true;
 }
-bool round_light_fast(void) { return fast; }
+int round_light_inside(void) { return inside; }
 bool round_light_ready(void) { return atomic_load(&ready); }
 
 void round_light_make(void)
 {
-    if (!spun || round_light_ready()) return;
+    if (!maps || round_light_ready()) return;
     for (int theme = 0; theme < THEMES; theme++) { bake(theme); breathe(); }
     map_ring(maps->map, maps->spans, LARGE);
     breathe();
@@ -113,9 +124,9 @@ enum { STRANDS_END = 108 };   // a texture's row is dark from here on
 static void spin(int half)
 {
     for (int n = 0; n <= HALF; n++) {
-        const int i = (half * HALF + n) % SPOKES;
+        const int i = (half * HALF + n) % SPOKES, piece = n < HALF ? n / PIECE : PIECES - 1;
         const spoke_t *p = &spokes[i];
-        uint32_t *row = spun + n * ALONG;
+        uint32_t *row = spun[piece] + (n - piece * PIECE) * ALONG;
         const int whole = p->shift >> 5, from = whole < 0 ? 1 : whole + 1, to = whole + STRANDS_END < ALONG - 1 ? whole + STRANDS_END + 1 : ALONG;
         const unsigned part = (unsigned)(p->shift & 31) * 8;
         for (int r = 0; r < from; r++) row[r] = GROUND;
@@ -135,8 +146,9 @@ static void spin(int half)
             }
         }
         for (int r = ALONG - 22; r < ALONG; r++) row[r] = mix(row[r], GROUND, now_on.ends[r]);
+        if (piece && n == piece * PIECE) memcpy(spun[piece - 1] + PIECE * ALONG, row, sizeof *row * ALONG);
     }
-    spun[SPUN - 1] = GROUND;
+    for (int i = 0; i < PIECES; i++) spun[i][SPUN - 1] = GROUND;
     now_on.half = half;
 }
 
@@ -160,7 +172,7 @@ static void points(uint16_t *out, int side, int y, int from, int to, unsigned mu
     const uint32_t *grain = GRAIN[y & 3];
     for (int part = 0; part < 2; part++) for (int x = within(part ? s.on : s.from, from, to), end = within(part ? s.to : s.hole, from, to); x < end; x++) {
         const unsigned a = at[x];
-        const uint32_t *p = spun + (a >> 9) * ALONG + (a >> 1 & 127);
+        const uint32_t *p = spun[(a >> 9) / PIECE] + (a >> 9 & (PIECE - 1)) * ALONG + (a >> 1 & 127);
         uint32_t v = a & 1 ? mean(p[0], p[1]) : p[0];
         if (a & 256) v = mean(v, a & 1 ? mean(p[ALONG], p[ALONG + 1]) : p[ALONG]);
         if (much < 256) v = mix(v, GROUND, much);

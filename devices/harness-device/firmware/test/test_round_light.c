@@ -15,7 +15,7 @@ const uint16_t *pro_picture(uint32_t now, ph_motion_t, int energy, int open);   
 const uint16_t *pro_key_picture(uint32_t now, ph_motion_t, int energy);         // KEY x KEY
 void pro_sent(uint32_t now);
 const uint16_t *pro_sent_picture(uint32_t now);
-extern bool round_light_test_no_block;
+extern size_t round_light_test_blocks[4];
 
 uint16_t ht_rgb(unsigned c) { return (uint16_t)((c >> 8 & 0xF800) | (c >> 5 & 0x7E0) | (c >> 3 & 0x1F)); }
 
@@ -84,7 +84,7 @@ static void near_key(const char *name, uint32_t now, const uint16_t *pro)
     assert(!memcmp(some + 31, key + 90 * KEY + 31, (77 - 31) * sizeof *some));
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     static const struct { const char *name; ph_motion_t motion; int energy, open; uint32_t ms; } TALK[] = {
         {"rest", PH_LIGHT_IDLE, 0, 0, 900}, {"they speak", PH_LIGHT_LISTEN, 95, 100, 700}, {"their time runs out", PH_LIGHT_LISTEN, 0, 30, 700},
@@ -92,9 +92,13 @@ int main(void)
     ph_light(&S, 1000, PH_LIGHT_IDLE, 0, 0);
     ph_light_paint();
     assert(!round_light_ready() && !S.runs[0].w);   // not there yet, and nothing is drawn
-    round_light_test_no_block = getenv("NO_BLOCK") != NULL;
+    // What is free inside the chip: as the round dial had it with Chief's sound (31 Dec: 140 KB, no more than 57,344 in one block), too little, or nothing.
+    static const struct { const char *name; size_t blocks[4]; int inside; } FREE[] = {
+        {"as on the board", {57344, 31744, 20480, 16384}, 4}, {"with one piece outside", {57344, 8192, 0, 0}, 3}, {"all outside", {0}, 0}};
+    const int inside = argc > 1 ? atoi(argv[1]) : 0;
+    memcpy(round_light_test_blocks, FREE[inside].blocks, sizeof FREE[inside].blocks);
     assert(round_light_take() && round_light_take());
-    assert(round_light_fast() == !round_light_test_no_block);
+    assert(round_light_inside() == FREE[inside].inside);
     round_light_make();
     assert(round_light_ready());
 
@@ -165,6 +169,6 @@ int main(void)
     near_glass("sent", now, pro_sent_picture(now));
     ph_sent_light(&S, now += CHIEF_SENT_MS - 161, CHIEF_SENT_MS - 1);
     assert(S.runs[0].y + SIDE < 0);
-    printf("round light: ok%s\n", round_light_test_no_block ? ", without its block" : "");
+    printf("round light: ok, %s\n", FREE[inside].name);
     return 0;
 }

@@ -15,7 +15,7 @@
 
 static int checks;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); abort(); } checks++; } while (0)
-enum { K_TEXT = 1, NOW = 100000 };
+enum { K_TEXT = 1, NOW = 100000, WORDS = 24 + 30 + 72 };   // WORDS: where all text of a card begins
 
 static pod_model_t M;
 static pod_nav_t N;
@@ -117,7 +117,7 @@ static void decisions_keep_to_their_rows(void)
             snprintf(list[i].topic, sizeof list[i].topic, "%s", words[i % 5]);
             snprintf(list[i].agent, sizeof list[i].agent, "%s%s", i % 6 ? "" : "by 18:00 \xc2\xb7 ", words[(i + 2) % 5]);
             snprintf(list[i].pick, sizeof list[i].pick, "%s", words[(i + 3) % 5]);
-            snprintf(list[i].engine, sizeof list[i].engine, "%s", i % 4 ? pod_marks[i % pod_mark_count].engine : "");
+            list[i].icon = (dec_icon_t)(i % 4);
             list[i].urgent = i % 3 == 0;
             list[i].since = 1798000000 - (uint32_t)i * 4000;
         }
@@ -148,6 +148,7 @@ static void decisions_keep_to_their_rows(void)
             CHECK(drawn(more) == (below >= DEC_PITCH / 2));
             for (int i = 0; i < S.count; i++) {
                 const ht_run_t *r = &S.runs[i];
+                if (r->pro_kind == POD_OWN) CHECK(r->x >= 24 && r->x + r->w < WORDS);
                 if (r->pro_kind == K_TEXT) CHECK(r->x >= 24 + 20 && r->x + ht_pro_width(r->pro_font, r->text) <= POD_W - 24 - 20);
             }
         }
@@ -242,45 +243,62 @@ static void a_card_says_whose_what_and_their_pick(void)
             const ht_run_t *who = said(whose), *what = said("Price in Europe"), *pick = said("As in the US");
             CHECK(who && what && !!pick == (k >= 12 && mode && strcmp(mode, "ask")));
             CHECK(texts() == 3 + !!pick + !!mode);
-            CHECK(who->pro_font == &ph_rg_24 && who->fg == ht_rgb(GREY) && what->pro_font == &ph_sb_40 && who->x == 54 && what->x == 54 && who->y < what->y);
+            CHECK(who->pro_font == &ph_rg_24 && who->fg == ht_rgb(GREY) && what->pro_font == &ph_sb_40 && who->x == WORDS && what->x == WORDS && who->y < what->y);
             const int top = who->y, bottom = pick ? pick->y + pick->pro_font->height : what->y + what->pro_font->height;
             CHECK(abs(top - 84 - (84 + 180 - bottom)) <= 12);   // in the middle, by the faces' own heights
-            if (pick) CHECK(pick->pro_font == &ph_rg_30 && pick->fg == ht_rgb(BLUE) && pick->x == 54 && pick->y > what->y);
+            if (pick) CHECK(pick->pro_font == &ph_rg_30 && pick->fg == ht_rgb(BLUE) && pick->x == WORDS && pick->y > what->y);
         }
     }
 }
 
-// The logo of the agent's engine stands before its name, for every engine there is one of. A row that names none, as an older computer
-// sends it, or one that has no logo, begins with the name; and no line moves for it.
-static void a_card_has_its_engines_logo(void)
+// Its icon stands before its words, one of four shapes, in the middle of the card's height whatever the card holds: a question where the row
+// says nothing. Grey with the words while Chief is gone, green once it is decided. The widest of them begins under the title's first letter, and
+// all have one axis. The logo of the agent's engine is not on this screen.
+static void a_card_has_its_icon(void)
 {
-    static const char *const none[] = {"", "nope", "devin-cloud"};
-    for (unsigned k = 0; k < pod_mark_count + 3; k++) {
-        for (int state = 0; state < 8; state++) {
-            const char *engine = k < pod_mark_count ? pod_marks[k].engine : none[k - pod_mark_count];
-            decision_t one = {.id = "d1", .topic = "Open the beta", .agent = "by 18:00 \xc2\xb7 site", .urgent = true};
-            snprintf(one.engine, sizeof one.engine, "%s", engine);
-            if (state & 1) strcpy(one.pick, "Open it now");
-            lists(&one, 1, "advice");
-            C->ready = !(state & 2);
-            if (state & 4) M.decisions.row[0].green_ms = NOW - 100;
-            render(NOW);
-            const pod_logo_t *logo = pod_logo_find(engine, 34);
-            const ht_run_t *who = said("site \xc2\xb7 "), *what = said("Open the beta");
-            CHECK(!!logo == (k < pod_mark_count) && who && what && what->x == 54 && who->x == (logo ? 54 + 34 + 12 : 54));
-            int logos = 0;
-            for (int i = 0; i < S.count; i++) {
-                const ht_run_t *r = &S.runs[i];
-                if (r->pro_kind == K_TEXT || !logo || r->bitmap.pixels != logo->px) continue;
-                logos++;
-                CHECK(r->x == 54 && r->y + 17 == who->y + who->pro_font->height * 15 / 32);
-            }
-            CHECK(logos == !!logo);
-            static int top;
-            if (!k && !state) top = who->y;
-            if (!state) CHECK(who->y == top);
+    enum { INK = 0xC9D6E8, GREY = 0x7C8794, GREEN = 0x7DE6B0, SIDE = 48, TITLE = 54, AXIS = 74 };
+    static const char *const topics[] = {"Open the beta", "Office printer contract for two more years"};
+    static uint16_t glass[SIDE * SIDE];
+    const uint8_t *shape[4];
+    int first = POD_W;
+    for (int k = 0; k < 4 * 32; k++) {
+        const dec_icon_t icon = (dec_icon_t)(k / 32);
+        const bool two = k & 1, pick = k & 2, gone = k & 4, green = k & 8, lit = k & 16;
+        decision_t one = {.id = "d1", .agent = "site", .engine = "claude", .icon = icon};
+        strcpy(one.topic, topics[two]);
+        if (pick) strcpy(one.pick, "Open it now");
+        lists(&one, 1, "advice");
+        C->ready = !gone;
+        if (green) M.decisions.row[0].green_ms = NOW - 100;
+        if (lit) strcpy(M.decisions.lit, "d1");
+        render(NOW);
+        const ht_run_t *drawn_by = NULL;
+        for (int i = 0; i < S.count; i++) {
+            CHECK(S.runs[i].pro_kind != 3);   // no picture with a colour of its own
+            if (S.runs[i].pro_kind != POD_OWN) continue;
+            CHECK(!drawn_by);
+            drawn_by = &S.runs[i];
         }
+        CHECK(drawn_by && drawn_by->w == SIDE && drawn_by->pro_height == SIDE && drawn_by->x + SIDE / 2 == AXIS && drawn_by->y + SIDE / 2 == DEC_TOP + 90);
+        CHECK(drawn_by->fg == ht_rgb(green ? GREEN : gone ? GREY : INK));
+        // What it paints: that ink alone, over what is there, and the same shape in each state.
+        memset(glass, 0, sizeof glass);
+        ht_pro_raster(drawn_by, (ht_rect_t){drawn_by->x, drawn_by->y, SIDE, SIDE}, glass);
+        int full = 0;
+        for (int i = 0; i < SIDE * SIDE; i++) {
+            full += glass[i] == drawn_by->fg;
+            if (glass[i] && drawn_by->x + i % SIDE < first) first = drawn_by->x + i % SIDE;
+            CHECK(glass[i] == ht_pro_over(drawn_by->fg, 0, drawn_by->bitmap.alpha[i]));
+        }
+        if (k % 32 == 0) shape[icon] = drawn_by->bitmap.alpha;
+        CHECK(drawn_by->bitmap.alpha == shape[icon] && full > 100 && full < SIDE * SIDE / 3);
+        // A part of it is the part of the whole, as the glass is drawn in strips.
+        uint16_t strip[SIDE * 5] = {0};
+        ht_pro_raster(drawn_by, (ht_rect_t){drawn_by->x + 7, drawn_by->y + 20, SIDE, 5}, strip);
+        for (int y = 0; y < 5; y++) for (int x = 0; x < SIDE; x++) CHECK(strip[y * SIDE + x] == (x + 7 < SIDE ? glass[(y + 20) * SIDE + x + 7] : 0));
     }
+    CHECK(abs(first - TITLE) <= 1);
+    for (int a = 0; a < 4; a++) for (int b = 0; b < a; b++) CHECK(memcmp(shape[a], shape[b], SIDE * SIDE));
 }
 
 // Urgent: the time alone is amber, behind whose it is, and stands for how long ago it is. A computer that says no time leaves the text as
@@ -311,7 +329,7 @@ static void long_words_leave_the_time(void)
 {
     static const char LONG[] = "The same price as in the US, with all the taxes on top of it for each";
     decision_t two[2] = {{.id = "d1", .topic = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW", .agent = "by 18:00 \xc2\xb7 WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW", .urgent = true},
-        {.id = "d2", .topic = "Send the new price list before Friday", .agent = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW", .engine = "codex", .since = 1798000000 - 172800}};
+        {.id = "d2", .topic = "Send the price list by Friday", .agent = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW", .engine = "codex", .since = 1798000000 - 172800}};
     strcpy(two[0].pick, LONG);
     lists(two, 2, "advice");
     pod_model_wall(&M, 1798000000, NOW);
@@ -328,7 +346,7 @@ static void long_words_leave_the_time(void)
         cut = n > 20 && n < strlen(LONG) && !strncmp(r->text, LONG, n) && strchr(" ,", LONG[n]);
     }
     CHECK(aged && cut);
-    CHECK(said("Send the new price list before Friday")->pro_font == &ph_sb_34);
+    CHECK(said("Send the price list by Friday")->pro_font == &ph_sb_34);
 }
 
 // A topic that one line does not hold stands whole on two, between whose it is and what they would choose, and clear of both and of the card's edge.
@@ -344,7 +362,7 @@ static void a_long_topic_has_two_lines(void)
         int low = DEC_TOP;
         for (int i = 0; i < 3 + pick; i++) {
             const ht_run_t *r = said(LINES[i]);
-            CHECK(r && r->x == 54 && r->y + 8 >= low && (i == 1 || i == 2) == (r->pro_font == &ph_sb_32));
+            CHECK(r && r->x == WORDS && r->x + ht_pro_width(r->pro_font, r->text) <= POD_W - 54 && r->y + 8 >= low && (i == 1 || i == 2) == (r->pro_font == &ph_sb_32));
             low = r->y + r->pro_font->height;
         }
         CHECK(low <= DEC_TOP + 180 && texts() == 5 + pick);
@@ -1059,7 +1077,7 @@ int main(void)
     decisions_say_when_none_waits();
     three_cards_stand_whole();
     a_card_says_whose_what_and_their_pick();
-    a_card_has_its_engines_logo();
+    a_card_has_its_icon();
     urgent_is_the_time_alone();
     long_words_leave_the_time();
     a_long_topic_has_two_lines();
