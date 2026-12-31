@@ -6,13 +6,14 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { States, StatesNews } from '../listen/own/states.js'
 import { keepStates, openStatesFile, type StatesFile } from './statesFile.js'
+import type { AccountThere } from '../listen/accounts.js'
 import type { AgentRow } from './words.js'
 
 const row = (id: string, state: AgentRow['state'] = 'working'): AgentRow => ({ id, name: 'shed', engine: 'Claude Code', folder: 'garden', state, at: '2026-12-30T09:00:00.000Z' })
 let folder: string, logged: string[], rows: AgentRow[], tell: (news: StatesNews) => void, met: () => void, open: Array<{ close(): void }>
-let changes: number, purged: string[], canTake: boolean
+let accounts: AccountThere[], changes: number, purged: string[], canTake: boolean
 
-beforeEach(() => { folder = mkdtempSync(join(tmpdir(), 'listen-states-file-')); logged = []; rows = []; open = []; changes = 0; purged = []; canTake = true })
+beforeEach(() => { folder = mkdtempSync(join(tmpdir(), 'listen-states-file-')); logged = []; rows = []; accounts = []; open = []; changes = 0; purged = []; canTake = true })
 afterEach(() => {
   for (const one of open) one.close()
   rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
@@ -22,7 +23,7 @@ afterEach(() => {
 /** [end]: without a word, as when its process is gone. */
 function listen(): { close(): void; end(): void } {
   const followers = new Set<(news: StatesNews) => void>(), wait = new Promise<void>((done) => { met = done })
-  const states: Pick<States, 'rows' | 'follow' | 'met'> = { rows: () => rows, follow: (told) => { followers.add(told); return () => { followers.delete(told) } }, met: () => wait }
+  const states: Pick<States, 'rows' | 'accounts' | 'follow' | 'met'> = { rows: () => rows, accounts: () => accounts, follow: (told) => { followers.add(told); return () => { followers.delete(told) } }, met: () => wait }
   tell = (news) => { for (const told of followers) told(news) }
   const kept = keepStates(states, { folder, log: (line) => { logged.push(line) } })
   open.push(kept)
@@ -177,6 +178,17 @@ it('is written at once, and then four times a second at most', async () => {
     expect(seen.size).toBeGreaterThan(2)
     expect(seen.size).toBeLessThanOrEqual(5)
   } finally { vi.useRealTimers() }
+})
+
+it('has how much of the accounts here is used, told as it is another', async () => {
+  const file = (listen(), devices())
+  met()
+  await until(() => expect(saved().rows).toEqual([]))
+  expect(file.accounts()).toEqual([])
+  accounts = [{ name: 'Work', engine: 'Claude Code', limits: [{ window: 'week', used: 40, at: '2026-12-30T09:00:00.000Z' }] }]
+  tell({ accounts: true })
+  await until(() => expect(file.accounts()).toEqual(accounts))
+  expect(changes).toBe(1)
 })
 
 it('has nothing in it that is no row', () => {

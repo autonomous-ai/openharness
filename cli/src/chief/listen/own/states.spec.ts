@@ -1696,3 +1696,38 @@ it('has an agent\'s last words written before it is told done, and no command of
     vi.useFakeTimers()
   }
 })
+
+describe('the accounts here', () => {
+  const used = (week: number): Record<string, unknown> => ({ labels: true, engines: [{ engine: 'claude', accounts: [{ label: 'Work', state: 'ready', week: { usedPercent: week }, readAt: NOW }] }] })
+  const weeks = (): number[] => states!.accounts().flatMap(({ limits }) => limits.map((one) => one.used))
+  const asked = (): number => computer.asked('accounts_list').length
+
+  it('are read as the line opens and every five minutes, and told of as they are others', async () => {
+    computer.accounts = used(40)
+    await start()
+    expect(states!.accounts()).toEqual([{ name: 'Work', engine: 'Claude Code', limits: [{ window: 'week', used: 40, at: new Date(NOW).toISOString() }] }])
+    expect(news).toEqual([{ accounts: true }])
+    await pass(5 * MINUTE)
+    expect([asked(), news.length]).toEqual([2, 1])
+    computer.accounts = used(41)
+    await pass(5 * MINUTE)
+    expect([weeks(), news.length]).toEqual([[41], 2])
+    // They could not be read: what was said last has its time.
+    computer.accounts = {}
+    await pass(5 * MINUTE)
+    expect([weeks(), news.length]).toEqual([[41], 2])
+  })
+
+  it('and once an agent stops at a limit or fails', async () => {
+    const [shed, door] = [computer.agent('shed'), computer.agent('door')]
+    await start()
+    const before = asked()
+    stand(shed, 'working')
+    end(shed, { lastTurn: 'failed' })
+    await pass(5_000)
+    expect(asked()).toBe(before + 1)
+    own.tell(door.id, { messages: [{ n: 1, at: new Date(NOW).toISOString(), from: 'harness', text: "You've hit your session limit · resets 11:30am" }] })
+    await pass(5_000)
+    expect(asked()).toBe(before + 2)
+  })
+})
