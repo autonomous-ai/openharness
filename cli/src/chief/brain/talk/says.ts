@@ -31,7 +31,7 @@ import { bareWords } from '../lead.js'
 import { LIKELY } from '../toWhom.js'
 import { placeChosen } from '../readOut.js'
 import { restOf } from '../saidWhom.js'
-import { askSaid, hasThemDo, offersToAsk, passesOn, saysUntold, endsUntold, answerSaid, wentSaid, chosenSaid, isBareNoted, waitsSaid, asksThemAgain, behindSaid, askedSaid, askingSaid, bothSaid, few, hardToSay, isUntold, MOST_LETTERS, nothingSaid, notSentSaid, offersLater, once, optionsSaid, othersWaitSaid, outcomeSaid, questionsIn, SAID, sayable, sentences, takesYes, promisedAsk, untoldWhat } from '../speech.js'
+import { askSaid, hasThemDo, offersToAsk, passesOn, saysUntold, endsUntold, answerSaid, wentSaid, chosenSaid, isBareNoted, waitsSaid, asksThemAgain, behindSaid, askedSaid, askingSaid, bothSaid, few, hardToSay, isUntold, MORE, MOST_LETTERS, nothingSaid, notSentSaid, offersLater, once, optionsSaid, othersWaitSaid, outcomeSaid, questionsIn, SAID, sayable, sentences, takesYes, promisedAsk, untoldWhat } from '../speech.js'
 import { OF_THAT } from './asksBack.js'
 import { GOT, MOMENTS } from '../../standby.js'
 import type { Clip } from '../voice.js'
@@ -708,12 +708,19 @@ export function openSays(talk: Talking): Says {
       if (left.length) stands.opens = [left[0]!.id]
       talk.some = undefined
     }
+    // What the model answered them is not cut for another one that waits: where there is no room for both that one comes after their next word. What they asked to hear is no other one.
+    if (up && goesOn && heardBySession && !first && !isTold && said_ && !asksToHear(turn.whole ?? turn.heard) && [saidIn(turn), became, said_, words(up)].join(' ').length > MOST_LETTERS) {
+      turn.code.push(`"${up.topic ?? up.question}" has no room behind the answer: it comes after their next word`)
+      talk.queue = [up.id, ...talk.queue.filter((id) => id !== up!.id)]
+      stands.cameFor = [...talk.queue]
+      up = undefined
+    }
     const its_ = up && (isIdea(up) && !isTold ? asIdea(up) : ofAgent(up, isTold ? questionsIn(up.spoken) || up.spoken : words(up), turn.asked?.agent, turn.whole ?? turn.heard))
     // What is put to them is said whole: their own answer gives way to it.
     // Of what went, and of nothing else: what they take back next is that.
     if (became && !said_ && !its_ && turn.sent.some((one) => one.ok)) stands.went = true
     const mine = also ? [sayable(few(said_.slice(0, -also.text.length), { sentences: 3, letters: MOST_LETTERS }), Math.max(40, MOST_LETTERS - also.text.length - became.length - saidIn(turn).length - 2)), also.text].filter(Boolean).join(' ')
-      : its_ && [saidIn(turn), became, said_, its_].join(' ').length > MOST_LETTERS ? few(said_, { sentences: 1, letters: Math.max(40, MOST_LETTERS - its_.length - became.length - saidIn(turn).length) }) : said_
+      : its_ && [saidIn(turn), became, said_, its_].join(' ').length > MOST_LETTERS ? few(said_, { sentences: MORE.sentences, letters: Math.max(40, MOST_LETTERS - its_.length - became.length - saidIn(turn).length) }) : said_
     // Asked whether to send it again, their yes is to that: a yes to the question itself could be the other answer.
     const again = up || said_.includes('?') ? [] : missed(turn)
     const all = once(talk.feelings.words([became, mine, its_, again.length ? SAID.again[talk.tongue] : ''].filter(Boolean).join(' ')), saidIn(turn))
