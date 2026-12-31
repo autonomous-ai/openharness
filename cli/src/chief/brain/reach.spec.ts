@@ -62,17 +62,31 @@ it('holds nothing once it is closed', async () => {
   expect(untilFree()).toBeUndefined()
 })
 
-it('is not asked before its day is over, at no touch either, and then at once', async () => {
+it('is not asked by itself before its day is over, and then at once', async () => {
   const until = Date.now() + 13 * 3_600_000
   answers = { until }
   reach.took(false)
   expect(await reach.check()).toBe(true)
   expect([changes, probes, reach.until()]).toEqual([[true], 1, until])
-  for (let hour = 0; hour < 12; hour++) { await pass(3_600_000); reach.took(false); expect(await reach.tryNow()).toBe(false) }
+  for (let hour = 0; hour < 12; hour++) { await pass(3_600_000); reach.took(false); expect(await reach.check()).toBe(true) }
   expect(probes).toBe(1)
   answers = 'took'
   await pass(3_600_000)
   expect([changes, probes, reach.isOut(), reach.until()]).toEqual([[true, false], 2, false, undefined])
+})
+
+// On 2026-12-31 the day's allowance was raised two minutes after it was used up.
+it('is asked at a touch while its day is used up, once a minute at most, and is back at once where it answers', async () => {
+  answers = { until: Date.now() + 13 * 3_600_000 }
+  reach.took(false)
+  await reach.check()
+  expect([await reach.tryNow(), probes]).toEqual([false, 1])
+  await pass(61_000)
+  expect(await Promise.all([reach.tryNow(), reach.tryNow()])).toEqual([false, false])
+  expect([await reach.tryNow(), probes]).toEqual([false, 2])
+  await pass(61_000)
+  answers = 'took'
+  expect([await reach.tryNow(), probes, changes, reach.until()]).toEqual([true, 3, [true, false], undefined])
 })
 
 it('is asked as soon as a computer that slept past that hour is awake', async () => {

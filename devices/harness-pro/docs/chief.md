@@ -992,8 +992,8 @@ Chief to devices:
   "I'm back. You asked about the shop: …" with the answer, else "I'm back. Two things wait, the van colour first."; and nothing
   where it was away for less than a minute and nobody had touched it. A model that is only slow is not out.
   A day that is used up (`usedUp.ts`: 429, with a `retry-after` of ten minutes or more) says until when. They hear that at once, in one
-  sentence with the hour, and of an order in the same breath that it is not sent. Nothing is asked before that hour, at no touch either, so an
-  allowance that is raised meanwhile is found out only then, or as Chief starts again.
+  sentence with the hour, and of an order in the same breath that it is not sent. Nothing is asked before that hour but one plain
+  word at a touch, once a minute at most: an allowance may be raised meanwhile, and Chief is back at once.
 - **A new version**, in a test build (`-dev`), says once that it runs, as soon as it can think and is heard: "The new version is
   on. Ready when you are." To a "What's new?" right after that, and to whoever asks what this version brings, code says it: a thing or two
   that they see or hear. That is one constant, `WHATS_NEW` in `brain/opening.ts`, **set anew with each release**, in both languages.

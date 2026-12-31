@@ -4,7 +4,7 @@
  * asked. Where that is refused too all of Chief knows it: no look begins, Think waits, and nothing is asked for the person. It
  * is tried again after 5, 10 and 20 s, then every 30 s, and at each touch. Where the word is answered it was that one text: what
  * stands before a server may refuse what an agent wrote ("drop table"), and that call has failed as any other.
- * A day that is used up says until when: it is not asked before that, at no touch either.
+ * A day that is used up says until when: it is not asked before that but at a touch, once a minute at most: the day may be made longer meanwhile.
  */
 import type { Log, Trace } from '../types.js'
 import { holdLooks, type Taken } from './reason.js'
@@ -12,6 +12,8 @@ import { holdLooks, type Taken } from './reason.js'
 const TRIES = [5_000, 10_000, 20_000, 30_000]
 /** The clock is looked at so often: a timer does not count the time that this computer slept. */
 const CLOCK_MS = 60_000
+/** At a touch, where its day is used up. */
+const TOUCH_MS = 60_000
 
 export interface Reach {
   isOut(): boolean
@@ -31,6 +33,7 @@ export function openReach({ probe, changed, log, trace, now = Date.now }: { prob
   let since: number | undefined, until: number | undefined, tries = 0, timer: NodeJS.Timeout | undefined, release: (() => void) | undefined, step = '', isClosed = false
   let asking: Promise<boolean> | undefined
 
+  let askedAt = -Infinity
   const isUsedUp = (): boolean => until !== undefined && now() < until
   const next = (): void => {
     clearTimeout(timer)
@@ -51,11 +54,12 @@ export function openReach({ probe, changed, log, trace, now = Date.now }: { prob
     tries = 0
     const at = until !== undefined && new Date(until).toISOString()
     log(at ? `the model's day is used up: nothing is asked of it until ${at}` : 'the model server refuses our key: nothing is asked of it until it answers')
-    step = trace({ kind: 'fault', title: at ? 'The day of the model is used up' : 'The model server refuses us', code: ['no look begins and Think waits', at ? `it is not asked before ${at}` : 'it is tried again after 5, 10 and 20 s, then every 30 s, and at each touch'] })
+    step = trace({ kind: 'fault', title: at ? 'The day of the model is used up' : 'The model server refuses us', code: ['no look begins and Think waits', at ? `it is not asked before ${at} but at a touch, once a minute at most` : 'it is tried again after 5, 10 and 20 s, then every 30 s, and at each touch'] })
     release = holdLooks()
     changed(true)
   }
-  const tryNow = (): Promise<boolean> => isUsedUp() ? Promise.resolve(false) : asking ??= probe().then((said) => {
+  const tryNow = (): Promise<boolean> => asking ?? (isUsedUp() && now() - askedAt < TOUCH_MS ? Promise.resolve(false) : asks())
+  const asks = (): Promise<boolean> => (askedAt = now(), asking = probe().then((said) => {
     asking = undefined
     if (isClosed) return true
     if (typeof said === 'object') { until = said.until; if (since === undefined) out() }
@@ -63,7 +67,7 @@ export function openReach({ probe, changed, log, trace, now = Date.now }: { prob
     else if (said === 'took' && since !== undefined) back()
     if (since !== undefined) next()
     return since === undefined
-  })
+  }))
   return {
     isOut: () => since !== undefined,
     until: () => since === undefined ? undefined : until,
