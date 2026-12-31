@@ -592,6 +592,9 @@ export const asksViewOf = (words: string, about: string): boolean => asksView(wo
 const RETRY = has('again|retry|resend|once more|gửi lại|thử lại|lần nữa')
 /** Told that it did not arrive, they say so in fewer words, and nothing beside it. */
 const SENDS_IT = /^(?:(?:yes|yeah|ok|okay|well|then|so|please|and|ừ|thì|vậy|rồi) )*(?:(?:just )?send (?:it|that|them|both)|gửi(?: nó)?(?: (?:đi|luôn|giúp|nhé))+)(?: (?:then|now|please|nhé|đi))*$/u
+const SENDS_OFF = /^(?:(?:yes|yeah|ok|okay|well|then|so|please|and|now|ừ|thì|vậy|rồi) )*(?:(?:just |go ahead and )*send (?:it|that)(?: (?:through|off|over|out|along))?|gửi(?: nó)?(?: (?:đi|luôn|giúp|nhé|nha))+)(?: (?:then|now|please|nhé|nha|đi|luôn))*$/u
+/** "Send it through, then.": what waits for their yes is to go, and they do not say what that is. Something else may come behind it. */
+export const sendsOff = (words: string): boolean => SENDS_OFF.test(plain(words.trim().split(/[.!?…;]+\s+|\s[—–-]\s/u)[0]!))
 /** They want what did not arrive tried again, or do not: "don't send it again" had sent it again (2026-12-29). */
 export const isRetry = (words: string): boolean => (RETRY.test(plain(words)) || SENDS_IT.test(plain(words))) && !isQuestion(words) && !saysNot(words)
 export const isNoRetry = (words: string): boolean => isNo(words) || (RETRY.test(plain(words)) && !isQuestion(words) && saysNot(words))

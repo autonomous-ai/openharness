@@ -1065,6 +1065,9 @@ Chief to devices:
   way round, and where more than one thing goes, or one in place of another, a part of it is asked about. Without a yes it may be Chief's own voice, heard again:
   "Friday." is asked about in short, "On Friday, yes?" (`goesSaid`), and sends nothing. An option chosen by its place, "the second one", is read back alone:
   "should I tell Ledger: on Monday?" (`placeOf`). A place that is not its own is still heard.
+- **What was read back waits for their yes, whatever they only ask in between** (`brain/stillWaits.ts`). "What exactly did you tell them?" "Nothing yet." "Send it through, then." is to the read-back, and never to
+  what they had put aside before it, which had gone (2026-12-31). What cannot be taken back is read back once more before it goes. The model is told what waits, so that it does not tell it wrong.
+  With nothing read back, "send it" does not say which, and they are asked.
   Where it is not, it is one thing more, and only that is put to the order.
   Of two options it is the same (`understood` in `brain/heard.ts`): "The other one." is the one that Chief did not just speak of, "the first" and "the second" go by the order they were said in, and "Not that one, the other." is an answer, and no refusal.
 - **In a talk about an agent a question with a name that sounds like its own is about it** (`ofTalk` in `brain/nearName.ts`): "What did you just tell Shaw?", in a talk about Shop. Nobody is asked "Shop?" first, as nothing goes to anybody by it. An order goes there at once

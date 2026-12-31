@@ -95,6 +95,9 @@ export interface Turn {
   isFar?: true
   /** They only point, and choose nothing (thatOne.ts): at these options of what they were asked, or at what Chief said last. */
   points?: number[] | 'last'
+  /** What was read back to them before, and still waits for their yes (stillWaits.ts). [isRecalled]: what they say now is to that. */
+  waits?: string
+  isRecalled?: true
   /** Of those that ask the same they said yes to these alone (byName.ts). */
   only?: string[]
   /** They want quiet until then, or somebody is there (quiet.ts): nothing of Chief's own is said any more. */
