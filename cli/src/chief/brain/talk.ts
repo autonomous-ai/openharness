@@ -512,10 +512,11 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   }
   /** What was said in it until now, and by Chief last. */
   const saidBefore = (): Pick<Overheard, 'past' | 'before'> => { const { before } = talk; return { past: saidHere(), ...(before && { before: { text: before.full ?? before.text, ago: talk.now() - before.at } }) } }
-  talk.oddsOf = (turn) => {
+  talk.whomOf = (turn) => {
     const others = room.said().filter((one) => !isSame(turn.heard, one) && !isWordForWord(turn.heard, one))
-    return turn.odds ??= talk.whom({ heard: turn.whole ?? turn.heard, ...saidBefore(), ...(others.length && { room: others }), agents: calledOf(talk.reader.agents()), ...(turn.isAfterTouch && { isTouched: true as const }) }, turn.signal)
+    return turn.whom ??= talk.whom({ heard: turn.whole ?? turn.heard, ...saidBefore(), ...(others.length && { room: others }), agents: calledOf(talk.reader.agents()), ...(turn.isAfterTouch && { isTouched: true as const }) }, turn.signal)
   }
+  talk.oddsOf = (turn) => turn.odds ??= talk.whomOf(turn)
   const pause = openPause(talk.through, talk.devices, talk.aside)
   /** Half a sentence belongs to the question and the talk that it was said in: "yes, but" to one, and "until six" to the next, was "yes, but until six". */
   const saidTo = (): string => `${talk.talking?.step} ${talk.before?.step}`
