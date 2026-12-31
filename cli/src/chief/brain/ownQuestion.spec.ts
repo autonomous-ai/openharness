@@ -58,6 +58,45 @@ describe('what they ask of a question that waits', () => {
     // It is no answer: the question is as open as it was.
     expect(decisions.get(d.id)?.how).toBeUndefined()
   })
+  // The model says that nobody has said it, and offers nothing, or asks in words alone. Code knows whose question it is.
+  it.each([
+    [TEST, 'How long does it take?', "Falcon hasn't said how long it takes.", "I'm asking it."],
+    [TEST, 'How long does it take?', "Falcon has not said how long that takes. Start it tonight?", "I'm asking it."],
+    [TEST, 'How long does it take?', "Falcon hasn't said. Should I ask Falcon?", "I'm asking it."],
+    [TEST, 'How long does it take?', "It hasn't said how long it takes.", "I'm asking Falcon."],
+    [TEST, 'What happens if it fails?', 'Nobody has said yet. Start it tonight?', "I'm asking Falcon."],
+    [TEST, 'Why at night?', 'Should I ask it why?', "I'm asking Falcon."],
+    [GRAMS, 'what does it right them in now', "Falcon hasn't said what it uses now.", "I'm asking it."],
+    [FILES, 'Viết lại thì mất bao lâu?', 'Falcon chưa nói mất bao lâu.', 'Để hỏi Falcon.'],
+    [FILES, 'Viết lại thì mất bao lâu?', 'Falcon chưa nói mất bao lâu. Viết lại phần đọc tệp nhé?', 'Để hỏi Falcon.'],
+    [FILES, 'Sao phải viết lại?', 'Falcon chưa nói vì sao.', 'Để hỏi Falcon.'],
+    [FILES, 'Sao phải đổi?', 'Hỏi Falcon nhé?', 'Để hỏi Falcon.'],
+    [FILES, 'Sao phải đổi?', 'Hỏi Falcon xem sao phải đổi nhé?', 'Để hỏi Falcon.'],
+    [FILES, 'Thế bây giờ nó đang đọc kiểu gì?', 'Chưa ai nói nó đang đọc kiểu gì. Viết lại nhé?', 'Để hỏi Falcon.'],
+    [FILES, 'phần đó bây dờ đọc mất mấy giây', 'Hỏi Falcon xem bây giờ mất mấy giây nhé?', 'Để hỏi Falcon.'],
+  ])('goes to its agent where the model offers nothing: "%s" "%s" "%s"', async (question, heard, only, last) => {
+    const d = await put(question, question === FILES ? ['Viết lại', 'Để vậy'] : ['Yes', 'No'])
+    says = only
+    const said = await say(heard)
+    expect(sent()).toEqual([`Falcon: ${heard[0]!.toUpperCase()}${heard.slice(1).replace(/\?$/, '')}?`])
+    expect([said.endsWith(last), said.includes('?')]).toEqual([true, false])
+    expect(decisions.get(d.id)?.how).toBeUndefined()
+  })
+  it.each([
+    [TEST, 'How long does it take?', 'It takes about an hour.'], [TEST, 'Would you do it?', "Falcon hasn't said, but I would."], [TEST, 'Is that a good idea?', "Falcon hasn't said. I think so."],
+    [TEST, 'What did it tell you about the lamp?', "Falcon hasn't said anything new."], [TEST, 'When does the bakery close?', 'Nobody has said when the bakery closes.'], [FILES, 'Viết lại thì mất bao lâu?', 'Mất chừng một giờ.'], [FILES, 'Cái nào đẹp hơn?', 'Falcon chưa nói, mà để vậy đẹp hơn.'],
+  ])('and what is answered, theirs to weigh or of something else goes to nobody: "%s" "%s" "%s"', async (question, heard, only) => {
+    await put(question, question === FILES ? ['Viết lại', 'Để vậy'] : ['Yes', 'No'])
+    says = only
+    await say(heard)
+    expect(sent()).toEqual([])
+  })
+  // With nothing open: whom the talk is about is asked too.
+  it.each([['How long does Falcon need for that?', "Falcon hasn't said how long it needs.", "I'm asking it."], ['Falcon cần bao lâu cho việc đó?', 'Falcon chưa nói cần bao lâu.', 'Để hỏi Falcon.']])('with no question open: "%s" "%s"', async (heard, only, last) => {
+    says = only
+    const said = await say(heard)
+    expect([sent(), said.endsWith(last)]).toEqual([[`Falcon: ${heard}`], true])
+  })
   // What is right, nicer or worth it is theirs to weigh: its agent has no answer to that, and Chief talks on with them (2026-12-31).
   it.each(['Would whole numbers even look right?', 'Is that really the better way?', 'Does it feel too busy?', 'Is it worth the wait?', 'Which one is nicer?', 'Would you do it?', 'Is that a good idea?', 'Như vậy nhìn có ổn không?', 'Cái nào đẹp hơn?', 'Có đáng không?', 'Làm vậy có kỳ không?'].flatMap((one) => ['<offer to="Falcon">…</offer>', ' Should I ask Falcon?'].map((mark) => [one, mark] as const)))('one of taste goes to nobody, and nobody offers it: "%s" "%s"', async (heard, mark) => {
     const d = await put(TEST, ['Yes', 'No'])

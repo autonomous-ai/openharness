@@ -637,6 +637,12 @@ const DOES = /\b(?:shall|should|can|could|may) (?:I|we)\b|\b(?:want|like) me to\
 /** [question] asks only what they meant: "Which one, the door or the lamp?" What it offers to do for them is an answer to them. */
 export const asksMeaning = (question: string): boolean => MEANING.test(question) && !DOES.test(question)
 const UNSEEN = /^(?:(?:I|we) (?:have not|haven['’]t|have) (?:seen|heard|read) (?:anything|nothing)|(?:nobody|no one) has (?:said|told|written)|(?:em |tôi |mình )?(?:chưa|không) (?:thấy|nghe) (?:gì|ai|có gì)|chưa (?:có )?ai (?:nói|báo|viết))/iu
+/** "Falcon hasn't said how long it takes.", "Nobody has said yet.", "Falcon chưa nói mất bao lâu.": what they ask nobody has told. "Falcon hasn't said anything new." is how it stands. */
+export const saysUntold = (text: string, names: string[]): boolean => {
+  const who = ['it', 'they', ...names.map(plain).filter(Boolean)].join('|'), ai = ['nó', 'bên đó', ...names.map(plain).filter(Boolean)].join('|')
+  const said = '(?:said|say|told|tell|mentioned|mention|written|given)', noi = '(?:nói|báo|viết|kể|cho biết|ghi|nhắc)'
+  return new RegExp(`^(?:(?:but|so|and|well|mà|thì|à) )*(?:(?:nobody|no one|none of them) (?:has |have )?(?:yet )?${said}|(?:${who}) (?:(?:has|have) (?:not|never)|hasn t|haven t|did not|didn t|does not|doesn t)(?: (?:yet|really|actually))? ${said}|(?:(?:${ai}) (?:vẫn |cũng )?)?chưa (?:có )?(?:ai |thấy ai )?${noi})(?= |$)(?! (?:anything|a word|much|more|gì)(?:$| (?:yet|new|more|else|since|to you|today|cả|thêm|mới|hết|nữa)))`, 'u').test(plain(text))
+}
 /** [text] is that nobody has said it, and asks nothing. */
 export const saysUnseen = (text: string): boolean => UNSEEN.test(text) && !text.includes('?')
 

@@ -210,6 +210,14 @@ describe('an order in which they put a word right', () => {
     await say('Hello.')
     return await delivery.tell({ heard, before: '', step: '', since: Date.now(), signal: new AbortController().signal, sent: [], done: new Map() } as unknown as Turn, { agents: ['Attic'], message, words: heard })
   }
+  // The model wrote both in one message, and by the question in it nothing was decided: the order went to nobody, one time of five (2026-12-31).
+  it.each([
+    ['Have Attic use the old letters again. What were they called?', 'Use the old letters again. What were they called?', 'Use the old letters again.'],
+    ['Cho Attic dùng lại phông cũ. Phông đó tên gì nhỉ?', 'Dùng lại phông cũ nhé. Phông đó tên gì?', 'Dùng lại phông cũ nhé.'],
+  ])('an order with a question behind it is judged by the order, and both go: "%s"', async (heard, message, order) => {
+    settles = ({ message: is }) => (is!.includes('?') ? 'open' : 'send')
+    expect([await told(heard, message), asked.map((one) => one.message), sent()]).toEqual([expect.objectContaining({ ok: true }), expect.arrayContaining([order]), [message]])
+  })
   it.each([
     ['Tell Attic to draft an invitation for ten. Sorry. Eleven in the morning.', 'Draft an invitation for ten. Sorry — eleven in the morning.'],
     ['Tell Attic to draft an invitation for ten, sorry, eleven.', 'Draft an invitation for ten, sorry, eleven.'],

@@ -80,7 +80,7 @@ const LEANS = /^(?:if|when|once|unless|since|as|because|before|until|nếu|khi|h
 const MOST_ACT = 90
 
 /** They speak of what was just said. */
-const OF_THAT = /(?:^| )(?:that|this|it|those|these|đó|này|nó|vậy)(?= |$)/u
+export const OF_THAT = /(?:^| )(?:that|this|it|those|these|đó|này|nó|vậy)(?= |$)/u
 
 export function openAsksBack(talk: Talking): AsksBack {
   /** The one option that what Chief asks names whole: a yes to it is to that. */

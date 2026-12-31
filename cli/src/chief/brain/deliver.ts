@@ -575,6 +575,8 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     all.set(key, asked)
     return asked
   }
+  /** "Dùng lại phông cũ nhé. Phông đó tên gì?": by the question in it the whole was taken for undecided, and the order went to nobody (2026-12-31). */
+  const orderIn = (message: string): string => sentences(message).filter((one) => !one.endsWith('?')).join(' ') || message
   const asksOf = ({ question, options }: { question: string; options: readonly string[] }): Pick<Wanting, 'asks'> => ({ asks: { question, options } })
   /** They said one of its options and nothing beside it, or a yes or a no: there is nothing in that about whom to tell. */
   const isAlone = (turn: Turn, options: readonly string[] = []): boolean => { const said = plain(turn.whole ?? turn.heard); return isYesOrNo(said) || isBareYes(said) || options.some((one) => plain(one) === said || plain(bareOption(one)) === said) }
@@ -1186,13 +1188,13 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       }
       // "Yes, but don't tell Shop yet.", to what Chief offered.
       if ((isOffered || input.isSure) && turn && !isAlone(said.turn)) {
-        const why = heldBy(said.turn.toldNow ?? await settledIn(said.turn, ids, { message }))
+        const why = heldBy(said.turn.toldNow ?? await settledIn(said.turn, ids, { message: orderIn(message) }))
         if (said.turn.signal.aborted) return no('They went on speaking, so nothing was sent.')
         if (why) return why
       }
       if (!isOffered && !input.isSure) {
         // Asked beside the others, so nobody waits for one after the other.
-        const wants = isAlone(said.turn) ? 'send' : settledIn(said.turn, ids, { message })
+        const wants = isAlone(said.turn) ? 'send' : settledIn(said.turn, ids, { message: orderIn(message) })
         // It counts for the very same question alone.
         const isSame = early?.weighed.of === weighedBy(writtenOf(said.turn, to, message), to, isShown), weighed = isSame ? early.weighed : weigh(said.turn, to, message, isShown), how = await weighed.how
         if (said.turn.signal.aborted) return no('They went on speaking, so nothing was sent.')
