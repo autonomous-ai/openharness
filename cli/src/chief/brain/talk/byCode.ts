@@ -750,9 +750,36 @@ export function openByCode(talk: Talking): ByCode {
   /** The thing is to wait for some work, or for something to be there: "finish the text first". A wait of their own ("remind me at four", "let me look first") is none, whoever reads it so. */
   const waitsForWork = (words: string): boolean => /(?:^| )(?:first|until|till|cho xong|xong đã|xong hãy)(?= |$)/u.test(plain(words)) && !/(?:^| )(?:i|me|my|we|us|our|anh|chị|tôi|mình|tao|remind|nhắc)(?= |$)/u.test(plain(words))
     && !isQuestion(words) && !isWait(words) && !hasNoTime(words) && !asksLater(words) && !wantsTime(words, { options: [], spoken: '' }) && timeIn(words, talk.now()) === undefined
+  /** "Okay, folded then.", behind "Folded or flat?" and an offer about something else since: they had heard both, and said an option of the one. The offer had taken it for its yes,
+   *  or no answer (2026-12-31). What the offer speaks of itself is to that, and what is read back to be sent has its own yes. */
+  const ownOption = async (turn: Answering): Promise<{ d: Decision; option: number } | undefined> => {
+    const { heard, whole, stands: { offer, crowd } } = turn, words = offer?.words ?? crowd?.message
+    if (words === undefined || turn.second || turn.forRoom || turn.isWhose || turn.mayBeCall || offer?.decision !== undefined || isQuestion(heard) || isYesOrNo(heard) || isShaky(heard, turn.unsure) || isUnsure(whole ?? heard) || /(?:[?…]|\.{2,})\s*$/u.test(heard) || mentioned(talk.reader.agents(), heard).length) return undefined
+    // The newest question of an agent that was put to them in this talk.
+    const of = turn.asked?.id ?? talk.past.findLast((line) => Date.parse(line.t) >= (talk.talking?.at ?? 0) && line.stands?.asks !== undefined)?.stands?.asks, d = of === undefined ? undefined : talk.openOf([of])[0]
+    if (!d || isIdea(d) || isUntold(d) || d.options.length < 2) return undefined
+    const its = (option: number): boolean => { const theirs = content(heard), offers = content(words); return content(bareOption(d.options[option]!)).some((word) => theirs.includes(word) && !offers.includes(word)) }
+    if (!d.options.some((_, option) => its(option))) return undefined
+    const plainly = [heard, afterYes(heard), heard.replace(/^(?:no|nope|nah|actually|không|thôi),\s*/iu, '')].map((one) => understood(d, one)).find((one) => typeof one === 'object' && one.sure && one.how !== 'other')
+    // "Make it flat." is no form that code knows: who reads what they say to a question reads it to that one.
+    const read = typeof plainly === 'object' ? undefined : await talk.said({ ...turn, asked: d, table: d.id, stands: { ...onlyCameFor(turn.stands), asks: d.id } }, { q: d })
+    const option = typeof plainly === 'object' ? plainly.option : read && !read.asks && typeof read.is === 'number' ? read.is : undefined
+    return option !== undefined && its(option) ? { d, option } : undefined
+  }
   const answered = async (turn: Answering, did: (line: string, doing: () => Promise<unknown>) => Promise<true>, isOver: (over: 'elsewhere' | 'changed') => Promise<true>): Promise<boolean | undefined> => {
     // "No?" may ask: the reader took it for the no, and it went. It is asked back below, as "Circles?" is.
     if (turn.read?.of === turn.heard || (endsAsking(turn.heard) && isYesOrNo(unasked(turn.heard)) && !asksByNo(turn.heard))) return undefined
+    const ofIts = talk.isOut() ? undefined : await ownOption(turn)
+    if (turn.signal.aborted) return true
+    if (ofIts) {
+      turn.code.push('those are the words of an option of the open question: they answer that, and what Chief had offered since falls away')
+      Object.assign(turn, { asked: ofIts.d, table: ofIts.d.id, isOf: ofIts.d.id, stands: { ...onlyCameFor(turn.stands), asks: ofIts.d.id }, whole: turn.whole ?? turn.heard, heard: ofIts.d.options[ofIts.option]!, read: { of: ofIts.d.options[ofIts.option]!, is: ofIts.option, isSure: true } })
+      const given = await talk.delivery.choose(turn, ofIts.option)
+      if (turn.asking) { await turn.asking; return true }
+      if (given.ok) return sentThen(turn, `that is "${ofIts.d.options[ofIts.option]}"`, turn.rest || undefined, did)
+      if (given.over) return isOver(given.over)
+      return did('it could not go: it is put to them', () => talk.finish(turn, ofIts.d.spoken, { asks: ofIts.d.id }))
+    }
     const it = talk.isOut() ? undefined : talk.putTo(turn)
     if (!it) return undefined
     // "Kêu tụi nó …", to what Chief offered for one of them, had gone to that one alone (2026-12-31). It is an order of its own.

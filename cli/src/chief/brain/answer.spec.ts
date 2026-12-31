@@ -8,7 +8,7 @@ import { openNotes } from './notes.js'
 import type { Heard, Reading, Way } from './reads.js'
 import { openTalk, type Talk } from './talk.js'
 import { openAnswers } from './talk/answer.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { coded, FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, kitchen: ChiefAgent, garden: ChiefAgent, voices: number, asked: Heard[], lasts: (chosen: string) => boolean
 /** How the reader reads these words, and how sure it is; what is not in it is no answer. What only led up to them is off by then, but for a word that joins them to what was just said (lead.ts). */
@@ -469,3 +469,35 @@ describe('a word that joins it to what was just said', () => {
     expect(given.some((text) => text.includes('They ask of days that are over'))).toBe(is)
   })
 })
+
+// "Okay, folded then." behind "Should I ask Docs, 'can it have a gold edge too?'": the gold edge went, and folded was lost (2026-12-31).
+describe('an option in its own words answers the open question, whatever else Chief has offered since', () => {
+  const EDGE = '<say>[calm] Nobody has said that.</say><offer to="Kitchen">Can the menu have a gold edge too?</offer>', RIBBON = '<say>[calm] That is for Garden.</say><offer to="Garden">Tie a ribbon round the gate.</offer>'
+  const stands = async (offer: string, isVi = false): Promise<Decision> => {
+    const d = isVi ? asks('Thực đơn xong rồi. Gấp đôi hay để phẳng?', ['Gấp đôi', 'Để phẳng']) : asks('The menu is ready. Folded or flat?', ['Folded', 'Flat'])
+    await put(d); mind = async (text) => coded(offer, text)
+    expect(await say(isVi ? 'thêm viền vàng được không' : 'and a gold edge too')).toMatch(/\?$/); expect(went()).toEqual([])
+    asked.length = 0; mind = async () => '<say>[calm] Folded it is.</say>'
+    return d
+  }
+  it.each([EDGE, RIBBON].flatMap((offer) => [['Okay, folded then.', 'Folded'], ['Folded.', 'Folded'], ['Folded, please.', 'Folded'], ['The flat one.', 'Flat'], ["Let's go flat.", 'Flat'], ['Let us go flat.', 'Flat'], ["I'll take the folded one.", 'Folded'], ['Make it flat.', 'Flat'], ['So flat.', 'Flat'], ['Go with folded.', 'Folded'], ['No, folded.', 'Folded']].map(([words, is]) => [words!, is!, offer] as const)))('"%s" is %s, behind %s', async (words, is, offer) => {
+    const d = await stands(offer); Object.assign(table, { "I'll take the folded one.": 0, 'Make it flat.': 1 })
+    await say(words)
+    expect(went().map((one) => one.split('\n')[0])).toEqual([`Kitchen: ${is}`])
+    expect(went()[0]).not.toMatch(/gold edge|ribbon/)
+    expect(decisions.get(d.id)!.how).toBe('said')
+    // And the offer is over: a yes behind it sends nothing.
+    await say('Yes.'); expect(went()).toHaveLength(1)
+  })
+  it.each([['Ừ, gấp đôi đi.', 'Gấp đôi'], ['Gấp đôi nhé.', 'Gấp đôi'], ['Để phẳng.', 'Để phẳng']])('in Vietnamese: "%s"', async (words, is) => {
+    await stands(EDGE, true); await say(words)
+    expect(went().map((one) => one.split('\n')[0])).toEqual([`Kitchen: ${is}`])
+  })
+  it.each([['Yes.', 1], ['Go ahead.', 1], ['No.', 0], ['And the flat one?', 0], ['Flat?', 0], ['Not folded.', 0]])('and "%s" is no choice between them', async (words, n) => {
+    const d = await stands(EDGE); table[words] = n ? 0 : words === 'No.' ? 1 : 'else'
+    await say(words)
+    expect(went().filter((one) => /: (?:Folded|Flat)/.test(one))).toEqual([])
+    expect(went()).toHaveLength(n); expect(decisions.get(d.id)!.how).toBeUndefined()
+  })
+})
+
