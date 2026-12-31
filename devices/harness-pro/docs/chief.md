@@ -166,14 +166,14 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    says so (`brain/ideas.ts`). What goes is what they
    heard, with what they said to it, so whatever else stands in the order alone goes nowhere and is not asked about. On
    a no nobody hears of it.
-19. What cannot be taken back goes at a second, fresh yes: what deletes, pays, publishes, writes to people outside or gives access
+19. What cannot be taken back goes at a second, fresh yes: what deletes, pays, publishes, writes to people outside, gives access or turns off what protects
    (`brain/lasting.ts`, by the effect that is told; an ordinary merge or push is none). Whatever is thrown away whole is a delete, in any word for it: a file, a
    note, a draft, an old version, also the agent's own ("Bin the March photos", "Vứt mấy bài cũ đi"). A part taken out of what stays, a step left out, a start
    without something, and what a machine here prints, cuts or plays go at once (`prompts/lasting.md`); said with "delete" or "xoá" a part does so only in the agent's
    own draft. A start without a check, a backup or a review is none of these: that is something that protects. So does what has something protect less than before,
-   a check, a sign-in, a firewall, a backup, a limit, a lock, a review, also for one night only: no list of words tells it, the talk's model is asked just that beside
-   the other question (`brain/effect.ts`, `prompts/guard.md`), and where it is not sure, is late or says nothing it is read back too. Where a word names such a thing ("delete", "đăng") it is read back,
-   and no model takes that back; a line or a sentence that its agent "just wrote" is a part, and none of these. Nor is a part of the work with such a word in its
+   a check, a sign-in, a firewall, a backup, a limit, a lock, a review, also for one night only: words tell the plain ones ("turn off the firewall", "tắt sao lưu"), and for the rest the talk's model is asked just that beside
+   the other question (`brain/effect.ts`, `prompts/guard.md`), and where it is not sure, is late or says nothing it is read back too. Where a word names such a thing ("delete", "đăng", "trả" before what is owed) it is read back,
+   and no model takes that back: alone, it had "Trả hoá đơn." go at once each time, and so each everyday word for it is a row of `lasting.spec.ts`, with as many that only sound so; a line or a sentence that its agent "just wrote" is a part, and none of these. Nor is a part of the work with such a word in its
    name ("the login page", "run only the payment tests", "change the button text to buy now"), nor what stays on a draft page: where nothing follows that, or only what is known to do no harm ("and tell me", "not the real one"); any other rest is read back once. "Everyone", as whom Chief is to tell, are the agents; whom an agent is to tell are people outside. An agent that writes that it cannot see
    what it asks is told of as that: "Docs can't see what it is saying yes to. Say yes anyway?" Chief reads the whole of it back, with whom it goes to,
    "Should I ask Docs to publish the guide, but without the video?", and just that goes at a plain yes (`brain/second.ts`). It is one sentence that can be followed by ear: an option that says all of it is said alone, what
