@@ -45,7 +45,7 @@ describe('between Talk and the model', () => {
     // And its own is taken as before, after all of those.
     answers = (_, response) => { response.writeHead(200).end('theirs') }
     expect(await (await fetch(`${one.url}/v1/messages`, { method: 'POST', headers: { [PASS]: one.pass }, body: JSON.stringify(asked) })).text()).toBe('theirs')
-    expect([asks, heard]).toEqual([[], ['took']])
+    await expect.poll(() => [asks, heard]).toEqual([['/v1/messages'], ['took']])
     await one.close(); ours.closeAllConnections(); await new Promise((done) => ours.close(done))
   })
 
@@ -140,11 +140,11 @@ describe('between Talk and the model', () => {
     })
     afterEach(async () => { await two.close(); ours.closeAllConnections(); await new Promise((done) => ours.close(done)) })
 
-    it('asks only the first while that answers, also where the request itself is wrong', async () => {
+    it('gives on what the first says while that answers, also where the request itself is wrong', async () => {
       expect(await say()).toBe('theirs')
       answers = (_, response) => { response.writeHead(400).end('too long') }
       expect(await say()).toBe('too long')
-      expect([asks, logged]).toEqual([[], []])
+      expect(logged).toEqual([])
     })
 
     it.each<[string, () => void, string]>([
@@ -194,14 +194,14 @@ describe('between Talk and the model', () => {
       ['a mark that is closed', TEXT + says('<say>Yes</say>')],
       ['a tool that it calls', event('content_block_start', { content_block: { type: 'tool_use', name: 'send' } })],
       ['more than it should think aloud', TEXT + says(`I look at this first, ${'and at that, '.repeat(16)}`)],
-    ])('gives on what there is with %s, and what breaks off after that is no more asked of ours', async (_, some) => {
+    ])('gives on what there is with %s, and what breaks off after that is no more taken from ours', async (_, some) => {
       let breaks = (): void => {}
       answers = (_request, response) => { response.writeHead(200, { 'content-type': 'text/event-stream' }); response.write(BEGINS + some); breaks = () => response.destroy() }
       const response = await fetch(`${two.url}/v1/messages`, { method: 'POST', headers: { [PASS]: two.pass }, body: JSON.stringify(asked) }), reader = response.body!.getReader()
       expect(new TextDecoder().decode((await reader.read()).value)).toBe(BEGINS + some)
       breaks()
       await expect(reader.read()).rejects.toThrow()
-      expect(asks).toEqual([])
+      expect(logged).toEqual([])
     })
 
     it('waits for the first sentence as long as it goes on, word by word, however its pieces are cut', async () => {
@@ -211,7 +211,7 @@ describe('between Talk and the model', () => {
         for (let n = 0; n < 9; n++) setTimeout(() => { response.write(bytes.subarray(n * size, (n + 1) * size)); if (n === 8) response.end() }, n * 60)
       }
       expect(await say()).toBe(all)
-      expect([asks, logged]).toEqual([[], []])
+      expect(logged).toEqual([])
     })
 
     describe('where that one is slow', () => {
@@ -221,12 +221,12 @@ describe('between Talk and the model', () => {
       beforeEach(async () => {
         stops = 0; late = []
         const at = (server: Server): string => `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-        soon = await openDoor({ baseUrl: at(model), instead: { baseUrl: at(ours), model: 'our own' }, isPlain: () => false, log: (line) => logged.push(line), now: () => time, lateMs: 5_000, besideMs: 100 })
+        soon = await openDoor({ baseUrl: at(model), instead: { baseUrl: at(ours), model: 'our own' }, isPlain: () => false, log: (line) => logged.push(line), now: () => time, lateMs: 400, besideMs: 100 })
         answers = (_, response) => { response.writeHead(200, STREAM); response.write(BEGINS); response.once('close', () => { stops++ }); late.push((text) => response.end(TEXT + says(`<say>${text}</say>`) + ENDS)) }
       })
       afterEach(() => soon.close())
 
-      it('ours is asked beside it, what comes first is given on whole, and the other is stopped', async () => {
+      it('ours is given on whole once it counts, and that one is stopped once its own time is over', async () => {
         expect(await ask()).toBe('ours')
         expect([asks.length, got.length]).toEqual([1, 1])
         await expect.poll(() => stops).toBe(1)
@@ -234,16 +234,79 @@ describe('between Talk and the model', () => {
         // It was slow and not away: the next turn is its own again.
         answers = (_, response) => { response.writeHead(200, STREAM).end(whole('The lamp is on.')) }
         expect(await ask()).toBe(whole('The lamp is on.'))
-        expect(asks).toHaveLength(1)
+        expect(logged).toHaveLength(1)
+      })
+
+      // Asked only after that second, it had to read the whole talk first: 2 to 3.8 s more, in 8 of 60 answers (2026-12-31).
+      it('ours has heard each turn by then: it is asked at once, and its answer is there as soon as it counts', async () => {
+        ours.removeAllListeners('request')
+        ours.on('request', (request, response) => { request.resume(); asks.push('asked'); setTimeout(() => response.writeHead(200).end('ours'), 90) })
+        const at = performance.now()
+        expect(await ask()).toBe('ours')
+        expect(performance.now() - at).toBeLessThan(170)
+        expect(performance.now() - at).toBeGreaterThanOrEqual(99)
+      })
+
+      it('and is not given on before, however soon it is there, nor stopped before it has read all of it', async () => {
+        let isRead = false, isStopped = false
+        ours.removeAllListeners('request')
+        ours.on('request', (request, response) => { request.resume(); asks.push('asked'); response.writeHead(200, STREAM); response.write(BEGINS); response.once('close', () => { isStopped = true }); setTimeout(() => { isRead = true; response.write(TEXT + says('<say>Ours. It')) }, 80) })
+        answers = (_, response) => { response.writeHead(200, STREAM).end(whole('The lamp is on.')) }
+        expect(await ask()).toBe(whole('The lamp is on.'))
+        expect([isRead, isStopped]).toEqual([false, false])
+        await expect.poll(() => isStopped).toBe(true)
+        expect(isRead).toBe(true)
+        expect(logged.join()).not.toContain('slow to its first word')
+      })
+
+      it.each([['where nobody waits for it', true], ['but not where it answers', false]])('ours is given its time, and is stopped after that %s', async (_, isElse) => {
+        const at = (server: Server): string => `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+        const brief = await openDoor({ baseUrl: at(model), instead: { baseUrl: at(ours), model: 'our own' }, isPlain: () => false, log: () => {}, besideMs: 50, lateMs: 80 })
+        let isStopped = false
+        ours.removeAllListeners('request')
+        ours.on('request', (request, response) => { request.resume(); response.once('close', () => { isStopped = !response.writableEnded }); if (isElse) return; response.writeHead(200, STREAM); response.write(BEGINS + TEXT + says('<say>One. Two')); setTimeout(() => response.end(says(' three.</say>') + ENDS), 250) })
+        if (isElse) answers = (_, response) => { response.writeHead(200, STREAM).end(whole('The lamp is on.')) }
+        const text = await (await fetch(`${brief.url}/v1/messages`, { method: 'POST', headers: { [PASS]: brief.pass }, body: JSON.stringify(asked) })).text()
+        expect(text).toBe(isElse ? whole('The lamp is on.') : BEGINS + TEXT + says('<say>One. Two') + says(' three.</say>') + ENDS)
+        if (isElse) await expect.poll(() => isStopped).toBe(true)
+        else expect(isStopped).toBe(false)
+        await brief.close()
       })
 
       it('that one is left alone for a minute once it had not a word twice in a row', async () => {
-        for (let n = 0; n < 2; n++) expect(await ask()).toBe('ours')
+        for (let n = 1; n < 3; n++) {
+          expect(await ask()).toBe('ours')
+          await expect.poll(() => stops).toBe(n)
+        }
+        await expect.poll(() => logged.filter((line) => line.includes('for a minute')).length).toBe(1)
         expect(await ask()).toBe('ours')
         expect([asks.length, got.length]).toEqual([3, 2])
         time += 60_000
         answers = (_, response) => { response.writeHead(200, STREAM).end(whole('The lamp is on.')) }
         expect(await ask()).toBe(whole('The lamp is on.'))
+      })
+
+      // Ours comes a moment after it counts, as it has read all of it: who was only a little later is not away for that (2026-12-31).
+      it('but not where its first word came behind ours, each time', async () => {
+        answers = (_, response) => { response.writeHead(200, STREAM); response.write(BEGINS); response.once('close', () => { stops++ }); setTimeout(() => response.write(TEXT + says('<say>The')), 200) }
+        for (let n = 1; n < 5; n++) {
+          expect(await ask()).toBe('ours')
+          await expect.poll(() => stops).toBe(n)
+        }
+        expect(got).toHaveLength(4)
+        expect(logged.join()).not.toContain('for a minute')
+      })
+
+      it('and ours that breaks off behind its first sentence, where that one was sooner, is nobody else\'s matter', async () => {
+        const failed: unknown[] = [], tell = (error: unknown): void => { failed.push(error) }
+        process.on('unhandledRejection', tell)
+        ours.removeAllListeners('request')
+        ours.on('request', (request, response) => { request.resume(); response.writeHead(200, STREAM); response.write(BEGINS + TEXT + says('<say>Ours. It')); setTimeout(() => response.destroy(), 20) })
+        answers = (_, response) => { response.writeHead(200, STREAM); setTimeout(() => response.end(whole('The lamp is on.')), 60) }
+        expect(await ask()).toBe(whole('The lamp is on.'))
+        await new Promise((done) => setTimeout(done, 50))
+        process.off('unhandledRejection', tell)
+        expect(failed).toEqual([])
       })
 
       it('but not where it answered in between', async () => {
@@ -258,9 +321,8 @@ describe('between Talk and the model', () => {
 
       it('nor where it has begun to write when ours is sooner', async () => {
         ours.removeAllListeners('request')
-        ours.on('request', (request, response) => { request.resume(); asks.push('asked'); void expect.poll(() => begun).toBe(asks.length).then(() => setTimeout(() => response.writeHead(200).end('ours'), 50)) })
-        let begun = 0
-        answers = (_, response) => { response.writeHead(200, STREAM); response.write(BEGINS); void expect.poll(() => asks.length).toBe(got.length).then(() => { response.write(TEXT + says('<say>The')); begun++ }) }
+        ours.on('request', (request, response) => { request.resume(); asks.push('asked'); setTimeout(() => response.writeHead(200).end('ours'), 250) })
+        answers = (_, response) => { response.writeHead(200, STREAM); response.write(BEGINS); setTimeout(() => response.write(TEXT + says('<say>The')), 160) }
         for (let n = 0; n < 3; n++) expect(await ask()).toBe('ours')
         expect(got).toHaveLength(3)
       })
@@ -273,15 +335,14 @@ describe('between Talk and the model', () => {
         await expect.poll(() => asks.length).toBe(1)
         late[0]!('The lamp is on.')
         expect(await said).toBe(whole('The lamp is on.'))
-        await expect.poll(() => stops).toBe(2)
         ours.removeAllListeners('request').on('request', handler!)
         expect(logged).toEqual([])
       })
 
-      it('nobody else is asked once its first word is there', async () => {
+      it('nobody else counts once its first word is there', async () => {
         answers = (_, response) => { response.writeHead(200, STREAM); response.write(BEGINS + TEXT + says('<say>The lamp')); setTimeout(() => response.end(says(' is on.</say>') + ENDS), 250) }
         expect(await ask()).toBe(BEGINS + TEXT + says('<say>The lamp') + says(' is on.</say>') + ENDS)
-        expect(asks).toEqual([])
+        expect(logged).toEqual([])
       })
 
       it.each([['refuses', 503], ['breaks off', 0]])('and where ours %s, that one is still waited for', async (_, status) => {
@@ -323,14 +384,14 @@ describe('between Talk and the model', () => {
       const all = BEGINS + TEXT + event('content_block_delta', { delta: { type: 'text_delta', text: '<say>The lamp\u2028is on.</say>' } }) + ENDS
       answers = (_, response) => { response.writeHead(200, { 'content-type': 'text/event-stream' }); response.end(all) }
       expect(await say()).toBe(all)
-      expect(asks).toEqual([])
+      expect(logged).toEqual([])
     })
 
     it('gives on an answer that ends with no mark and no full stop', async () => {
       const all = BEGINS + TEXT + says('fine') + ENDS
       answers = (_, response) => { response.writeHead(200, { 'content-type': 'text/event-stream' }); response.end(all) }
       expect(await say()).toBe(all)
-      expect(asks).toEqual([])
+      expect(logged).toEqual([])
     })
 
     it('gives on all of an answer that has begun, piece by piece, however long it takes from there', async () => {
@@ -344,17 +405,19 @@ describe('between Talk and the model', () => {
       more()
       for (let part = await reader.read(); !part.done; part = await reader.read()) text += decoder.decode(part.value)
       expect(text).toBe(BEGINS + WORD + event('message_stop'))
-      expect([asks, logged]).toEqual([[], []])
+      expect(logged).toEqual([])
     })
 
-    it('asks nobody else where Claude Code itself stopped the turn', async () => {
-      const over = new AbortController(), came = new Promise<void>((done) => { answers = () => done() })
+    it('stops both where Claude Code itself stopped the turn, and says of neither that it did not answer', async () => {
+      let stopped_ = 0
+      ours.removeAllListeners('request')
+      const over = new AbortController(), came = Promise.all([new Promise<void>((done) => { answers = (_, response) => { response.once('close', () => { stopped_++ }); done() } }), new Promise<void>((done) => { ours.on('request', (request, response) => { request.resume(); response.once('close', () => { stopped_++ }); done() }) })])
       const stopped = fetch(`${two.url}/v1/messages`, { method: 'POST', headers: { [PASS]: two.pass }, body: JSON.stringify(asked), signal: over.signal }).catch(() => 'stopped')
       await came
       over.abort()
       expect(await stopped).toBe('stopped')
-      await two.close()
-      expect(asks).toEqual([])
+      await expect.poll(() => stopped_).toBe(2)
+      expect(logged).toEqual([])
     })
   })
 
@@ -369,7 +432,7 @@ describe('between Talk and the model', () => {
     const statuses: number[] = []
     for (const { model: { baseUrl, pass, model: name } } of doors) statuses.push((await fetch(`${baseUrl}/v1/messages`, { method: 'POST', headers: { [PASS]: pass }, body: JSON.stringify({ ...asked, model: name }) })).status)
     expect(statuses).toEqual([200, 200, 503])
-    expect(got.map(({ url, body }) => [url, JSON.parse(body).model])).toEqual([['/ours/v1/messages', 'our own'], ['/relay/v1/messages', 'our other'], ['/ours/v1/messages', 'our own'], ['/theirs/v1/messages', 'their own']])
+    expect(got.map(({ url, body }) => [url, JSON.parse(body).model].join(' ')).sort()).toEqual(['/ours/v1/messages our own', '/ours/v1/messages our own', '/relay/v1/messages our other', '/theirs/v1/messages their own'])
     await Promise.all(doors.map((one) => one.close()))
   })
 

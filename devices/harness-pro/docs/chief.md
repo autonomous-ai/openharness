@@ -53,7 +53,7 @@ a model that is paid for by the word are given what Think has made of it. The sm
 words were for Chief, whether they are through, and how a second reader takes an answer. Qwen4 checks beside Ideas whether one is so. Where the key file's relay is not used, all
 three run on Qwen4. And where DeepSeek has no first word for Talk within 5 s, refuses, or breaks off or falls silent for 5 s in its first
 sentence, Qwen4 answers that very request and the next ones for a minute (`brain/door.ts`): the person hears nothing of it. Where no word is
-there after 1 s Qwen4 is asked beside it, for that request alone: what has its first sentence first is given on, and the other is stopped. Without a word by then twice in a row, it is away for that minute too. The small
+there after 1.3 s Qwen4 counts beside it, for that request alone: what has its first sentence first is given on. Qwen4 is given each request of Talk as it is made, and is stopped behind its own first sentence: asked only then it had the whole talk to read, up to 34,000 tokens, and was there after 2 to 3.8 s more (8 of 60 answers, 2026-12-31). DeepSeek that is only slower is let on to its first word; without one in its 5 s twice in a row, it is away for that minute too. The small
 questions have the same second one by the same rule (`brain/away.ts`). It judges a little worse: where something goes to an agent by its word, it counts only where it is sure, and else they
 are asked. And where neither can say in time that an order is what they want, the order is not lost: the whole of it is read back at once ("Should I ask Docs to draft a sign?"), and their yes sends it; two orders in one
 breath, or one too long to be heard whole, they are asked to say again. That is only

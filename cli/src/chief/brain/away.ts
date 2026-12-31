@@ -1,13 +1,13 @@
 /**
- * The second model server beside the first, one rule for the talk (door.ts) and for its small questions (reason.ts). Where the first has no word after [BESIDE_MS] the second
- * is asked too, and the answer that comes first counts. A first that said nothing twice in a row, or that fails, is left alone for a minute: the second answers by itself.
+ * The second model server beside the first, one rule for the talk (door.ts) and for its small questions (reason.ts). Where the first has no word
+ * after a second or a little more the second counts too, and the answer that comes first is given on: of a small question it is asked only then, of the talk from the beginning, as it
+ * has to have read all of it by then. A first that said nothing twice in a row, or that fails, is left alone for a minute: the second answers by itself.
  *
  * For a minute or two on 2026-12-31 the small questions got no answer at all. Each was waited for to its end, answers that were true were taken out, as nobody could say whether they
  * were, and orders were not sent.
  */
 
-/** Till then the person waited five seconds for it (2026-12-31). The first word of a talk's request was there within 0.8 s for 13 of 16, and within 1.05 for one more; a small question is
- *  answered in 0.4. */
+/** A small question is answered in 0.4 s. Till then the person waited five seconds for it (2026-12-31). The talk's own is in door.ts. */
 export const BESIDE_MS = 1_000
 /** So long the first is left alone. */
 const REST_MS = 60_000
