@@ -84,6 +84,16 @@ describe('what they answered in old sessions', () => {
 describe('Listen on the devices side', () => {
   const at = (): string => new Date().toISOString()
   const news = () => ({ v: 1, t: at(), told: 0, pro: { b: at() }, have: { n: 0 } })
+  it('tells the new stream to look again if a peer answered before the stream opened', async () => {
+    const { sharing, told } = setup({ listen: vi.fn() }, [row('here', { local: true }), row('b')])
+    try {
+      await sharing.heard('b', { words: news() })
+      told.length = 0
+      sharing.chiefCame()
+      await vi.waitFor(() => expect(told).toContainEqual({ words: 'b' }))
+    } finally { sharing.stop() }
+  })
+
   it('keeps the age of a remote Pro for startup without giving it another week', async () => {
     const { sharing } = setup({ listen: vi.fn() })
     const remote = new Date(Date.now() - 5 * 86_400_000)
