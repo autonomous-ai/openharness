@@ -537,9 +537,8 @@ bool audio_beep_active(void) { return atomic_load(&s_beep_active); }
 static void play_beep(void)
 {
     atomic_store(&s_beep_active, true);
-    const bool chimes = atomic_exchange(&s_chimes, false);
     if (!audio_speaking()) {
-        if (chimes && !s_open) play_tone();
+        if (!s_open) play_tone();
     } else {
         const bool played = !words_cut() && play_words();
         atomic_store(&s_speech_level, 0);
@@ -616,8 +615,9 @@ static void beep_task(void *arg)
 #ifdef AUDIO_LENT
         if (!codecs_here()) continue;
 #endif
-        if (told) play_beep();
-        else supply_rests();
+        const bool chimes = atomic_exchange(&s_chimes, false);
+        if (!told) supply_rests();
+        else if (chimes || audio_speaking()) play_beep();
     }
 }
 
