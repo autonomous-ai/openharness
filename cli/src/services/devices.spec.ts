@@ -384,12 +384,16 @@ const recorded = (says: 'idle' | 'busy'): void => {
 }
 // The list of the agents outside Harness that Chief is told of, the real one unless a spec gives its own; and whether its code was
 // ever read.
-const outsideLists = vi.hoisted(() => ({ isRead: false, open: vi.fn<typeof import('../cable/hosts/outsideList.js')['openOutsideList']>() }))
+const outsideLists = vi.hoisted(() => ({ isRead: false, opened: undefined as (() => void) | undefined, open: vi.fn<typeof import('../cable/hosts/outsideList.js')['openOutsideList']>() }))
 vi.mock('../cable/hosts/outsideList.js', async (real) => {
   outsideLists.isRead = true
   const actual = await real<typeof import('../cable/hosts/outsideList.js')>()
   if (!outsideLists.open.getMockImplementation()) outsideLists.open.mockImplementation(actual.openOutsideList)
-  return { ...actual, openOutsideList: outsideLists.open }
+  return { ...actual, openOutsideList: (...given: Parameters<typeof actual.openOutsideList>) => {
+    const list = outsideLists.open(...given)
+    outsideLists.opened?.()
+    return list
+  } }
 })
 // Chief's process and the tools' own way to a computer, where a test stands in for neither.
 vi.mock('../chief/host.js', () => ({ startChiefProcess: vi.fn() }))
@@ -39429,18 +39433,20 @@ describe('the agents outside Harness, written down while Chief listens (cable/ho
   })
 
   it('opens the outside list only once the person has been told, without a test switch', async () => {
-    const listener = fakeListener(), began = vi.fn(() => ({ stop: vi.fn() }))
-    let first = (): void => {}
-    start({ listen: listener.listen, onFirstView: (run) => { first = run }, chief: { start: began, voice: async () => null } })
+    // Both load code as they begin, which took over a second on a loaded machine: heard of, not waited for by the clock.
+    const listener = fakeListener()
+    let first = (): void => {}, begun = (): void => {}
+    const hasBegun = new Promise<void>((done) => { begun = done }), isOpened = new Promise<void>((done) => { outsideLists.opened = done })
+    start({ listen: listener.listen, onFirstView: (run) => { first = run }, chief: { start: () => { begun(); return { stop: vi.fn() } }, voice: async () => null } })
     const folder = chiefFolder('machine-1', dataDir)!
     mkdirSync(folder, { recursive: true })
     writeFileSync(join(folder, 'pro.json'), JSON.stringify({ 'machine-1': new Date().toISOString() }))
     first()
-    await eventually(() => expect(began).toHaveBeenCalled())
+    await hasBegun
     expect(outsideLists.open).not.toHaveBeenCalled()
     const tell = () => (listener.given[0]!.handlers.chiefReadsApps as ListenerHandler).handle({ type: 'chiefReadsApps' }, never)
     tell()
-    await eventually(() => expect(outsideLists.open).toHaveBeenCalledOnce())
+    await isOpened
     tell()
     expect(outsideLists.open).toHaveBeenCalledOnce()
   })
