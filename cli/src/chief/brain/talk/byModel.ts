@@ -30,7 +30,7 @@ import { limitsIt } from '../second.js'
 import { questionOf } from '../sound.js'
 import { wantsAll, wantsRead } from '../readOut.js'
 import { leftOutSaid, namedOf } from '../whichOpen.js'
-import { asksOnlyWhom, aloud, askingSaid, asksMeaning, askSaid, nothingWentSaid, untoldSaid, offerSaid, partOf, saysUntold, bareOption, bothSaid, countSaid, crowdSaid, FEW, few, heardSaid, inTongue, isAnswerAlone, isBareNoted, MORE, MOST_LETTERS, noQuestionSaid, notPlain, notSentSaid, offersToAsk, once, optionsSaid, plainest, promisesReminder, questionsIn, SAID, sayable, saysAgain, saysUnseen, sentences, takesYes, tellSaid, tellsNothingNew, wholeSoFar, withoutAnswer, whatSaid, promisedAsk } from '../speech.js'
+import { asksOnlyWhom, aloud, askingSaid, asksMeaning, askSaid, nothingWentSaid, untoldSaid, offerSaid, partOf, saysUntold, bareOption, bothSaid, countSaid, crowdSaid, FEW, few, heardSaid, inTongue, isAnswerAlone, isBareNoted, MORE, MOST_LETTERS, noQuestionSaid, notPlain, notSentSaid, offersToAsk, once, optionsSaid, promisesReminder, questionsIn, SAID, sayable, saysAgain, saysUnseen, sentences, takesYes, tellSaid, tellsNothingNew, wholeSoFar, withoutAnswer, whatSaid, promisedAsk } from '../speech.js'
 import { speaksOfIt } from '../could.js'
 import { inTime, ORDER_WAIT_MS } from '../orders.js'
 import type { Missed } from '../saidWhom.js'
@@ -803,8 +803,8 @@ export function openByModel(talk: Talking): ByModel {
       code.push('what stood beside the order was for somebody in the room: nothing is said to that')
       reply.text = ''
     }
-    // What was not begun is asked for again when it cannot be said as it is. What was is over, but for what comes after it.
-    const why = turn.spoken || turn.words || !reply.text ? undefined : isOwners ? notPlain(reply.text, heard) : undefined
+    // What was not begun is asked for again when it cannot be said as it is: it is too long, or there is no plain sentence in it. What was is over, but for what comes after it.
+    const why = turn.spoken || turn.words || !reply.text ? undefined : isOwners && sentences(reply.text).every((one) => notPlain(one, heard)) ? notPlain(reply.text, heard) : undefined
     if (why || (!turn.spoken && !turn.words && few(reply.text, FEW).length > MOST_LETTERS)) {
       code.push(`${why ?? 'That is too long to listen to.'} It is asked for once more, shorter`)
       // They wait, and have an answer: over the same in other words it looked up more, for as long as they listened (2026-12-30).
@@ -837,10 +837,6 @@ export function openByModel(talk: Talking): ByModel {
       if (without?.text && !without.claimed) reply = without
     }
     if (hasPair(reply.text)) reply.text = withoutPair(reply.text)
-    if (isOwners && notPlain(reply.text, heard)) {
-      code.push('some of it is in the words of those who build it: that is left out')
-      reply.text = plainest(reply.text, heard, turn.words)
-    }
     if (turn.words) reply.text = inTongue(reply.text, talk.tongue)
     // An agent that did not do what they had ordered: that is Chief's own open work, and no issue to report.
     const undone = did() || turn.spoken || !reply.text ? undefined : sentences(reply.text).map((one) => undoneIn(one, talk.ordered())).find(Boolean)

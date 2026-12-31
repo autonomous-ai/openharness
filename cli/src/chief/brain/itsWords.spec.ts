@@ -185,3 +185,8 @@ it.each([
   says = [answer]
   expect((await say(heard)).replace(answer, '')).toContain(order)
 })
+it('a sentence with a word of those who build it is heard with the rest of the answer', async () => {
+  says = ['Two specs still fail on the branch. The price page is live.']
+  expect(await say('Give me an update on the price page that we are doing')).toBe(says[0])
+  expect(asks).toBe(1)
+})

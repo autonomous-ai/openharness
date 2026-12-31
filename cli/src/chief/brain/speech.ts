@@ -780,11 +780,6 @@ export function notPlain(text: string, heard: string): string | undefined {
   const builders = buildersWords(text, heard)
   return builders.length ? `They do not know what ${builders.slice(0, 3).map((word) => `"${word}"`).join(', ')} means.` : undefined
 }
-/** Its sentences that are plain, if any is; else all of them, when nothing was said yet. */
-export function plainest(text: string, heard: string, said = ''): string {
-  const plain = sentences(text).filter((one) => !buildersWords(one, heard).length).join(' ')
-  return plain || (said ? '' : text)
-}
 /** Those of its sentences that are in their language. */
 export const inTongue = (text: string, tongue: Tongue): string => sentences(text).filter((one) => !wrongTongue(one, tongue)).join(' ')
 /** All that [text] tells beside its question was in [heard] already, or it tells nothing. */
