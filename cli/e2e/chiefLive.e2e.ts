@@ -190,6 +190,8 @@ describe.skipIf(!REAL_CLAUDE)('LIVE as voice notes', () => {
 
   it('people farther off hold no note open, and are none: with only them in it nothing goes, and behind their words it goes', async () => {
     failure()
+    // How loud they are is known by the note before.
+    await live.notes(harbor, 'Count the boats, please.')
     await live.clears(harbor, docs, mill)
     for (const isTheirs of [false, true]) {
       const had = live.given(docs).length, turns = world.log.split('voice turn').length

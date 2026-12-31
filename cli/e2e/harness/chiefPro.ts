@@ -765,8 +765,10 @@ export class ChiefPro {
     if (message.t === 'chief.over' && this.records) this.sends('time')
     // A note records on: the devices live on, and have its words. A clip is over with whom it came from.
     if (message.t === 'chief.gone') {
-      if (!this.records) this.rests()
-      if (this.isTalker) this.ends('lost')
+      if (!this.records) {
+        this.rests()
+        if (this.isTalker) this.ends('lost')
+      }
       this.thinking = null
       this.drop()
     }
