@@ -8,16 +8,18 @@ import type { ChiefAgent, ChiefMessage, Decision, Log, Reader, Trace } from '../
 import { isIdea, isOpen } from './check.js'
 import type { Decisions } from './decisions.js'
 import { flat } from './describe.js'
-import { isBare, isYesOrNo, optionOf } from './heard.js'
+import { isBare, isYesOrNo, optionOf, plain, shares } from './heard.js'
 import { STILL_PROMPT, type Asking } from './look.js'
 import { failureOf } from './reason.js'
-import { givenToAnother, PART, readStill, settledItself, stillText, writtenSince } from './still.js'
+import { closesAll, givenToAnother, PART, readStill, settledItself, stillText, writtenSince } from './still.js'
 
 /** It is asked soon after someone wrote to its agent, and else once in a minute. */
 const WEIGH_SOON_MS = 300
 const WEIGH_MS = 60_000
 /** With each part of what was said, so many messages before that are known to answer nothing. */
 const BEFORE = 3
+/** So few words drop one question, and more may drop all. */
+const SHORT = 4
 
 export interface Waits {
   /** More was said to [agent], whose question [id] waits, or by it. [isSoon]: someone wrote to it, or it stopped. */
@@ -91,8 +93,18 @@ export function openWaits({ reader, decisions, ask, nameOf, isLooking, trace, lo
       const message = d.agent === agent ? d.message : d.also?.find((a) => a.agent === agent)?.message
       if (!message) return true
       // A delivery settles only the question it was sent for, in called(). Never offer it as a keyboard answer here.
-      const said = (await writtenSince(reader, agent, message, isFresh)).filter((m) =>
-        m.from !== 'harness' && !decisions.sentByUs(agent, m))
+      const all = await writtenSince(reader, agent, message, isFresh)
+      // To the agent itself or through Chief: it is of all that was asked before it.
+      const end = all.find((m) => m.from === 'person' && !m.program && closesAll(m.text))
+      if (end) {
+        if (decisions.busy(id, isFresh)) return false
+        const it = reader.agent(agent), why = `They closed all that ${it ? nameOf(it) : 'the agent'} had asked before, in #${end.n}.`
+        decisions.settled(id, agent, 'moved_on', { outcome: why })
+        trace({ kind: 'decision', title: `No longer waits: ${d.question}`, agent, decision: id, code: [`${why} "${flat(end.text, 400)}"`] })
+        log(`[chief] think: ${id} no longer waits`)
+        return true
+      }
+      const said = all.filter((m) => m.from !== 'harness' && !decisions.sentByUs(agent, m))
       const from = said.findIndex((m) => (read ? m.n > read : !d.still || m.at > d.still))
       if (from < 0 || said.slice(from).every((m) => isAnothers(d, m))) return true
       const part = said.slice(from, from + PART)
@@ -107,9 +119,11 @@ export function openWaits({ reader, decisions, ask, nameOf, isLooking, trace, lo
 
   /** The newer question of the same agent that [words] are for, by its message: brought by itself, and they fit it as well. A bare
    *  yes at the keyboard is for what was asked last, and the older one still waits. */
-  const askedAfter = (d: Decision, agent: string, message: number, words: ChiefMessage): number | undefined => {
+  const askedAfter = (d: Decision, agent: string, message: number, words: ChiefMessage, isEnd = false): number | undefined => {
     const at = (o: Decision) => (o.agent === agent ? o.message : o.also?.find((side) => side.agent === agent)?.message) ?? 0
     const newer = decisions.all().filter((o) => o.id !== d.id && at(o) > message && at(o) < words.n).sort((a, b) => at(b) - at(a))[0]
+    // "Never mind" says nothing of either, and is for what was asked last.
+    if (newer && isEnd) return plain(words.text).split(' ').length > SHORT || shares(words.text, `${d.question} ${d.options.join(' ')}`) ? undefined : at(newer)
     return newer && ((isYesOrNo(words.text) && isBare(words.text)) || optionOf(newer.options, words.text) !== undefined) ? at(newer) : undefined
   }
 
@@ -122,11 +136,11 @@ export function openWaits({ reader, decisions, ask, nameOf, isLooking, trace, lo
     const it = reader.agent(agent)
     const name = it ? nameOf(it) : 'the agent'
     const text = stillText({ name, decision: d, asked, since: near, left, isAnothers: (m) => isAnothers(d, m) })
-    const plain = settledItself(d.options, part)
-    if (plain) {
-      const why = `${name} settled it itself, in #${plain.by.n}: ${plain.why}`
+    const own = settledItself(d.options, part)
+    if (own) {
+      const why = `${name} settled it itself, in #${own.by.n}: ${own.why}`
       decisions.settled(id, agent, 'moved_on', { outcome: flat(why, 400) })
-      trace({ kind: 'decision', title: `No longer waits: ${d.question}`, agent, decision: id, code: [`${why}. "${flat(plain.by.text, 400)}"`] })
+      trace({ kind: 'decision', title: `No longer waits: ${d.question}`, agent, decision: id, code: [`${why}. "${flat(own.by.text, 400)}"`] })
       log(`[chief] think: ${id} no longer waits`)
       return 'over'
     }
@@ -135,7 +149,7 @@ export function openWaits({ reader, decisions, ask, nameOf, isLooking, trace, lo
     try {
       const { text: out, ...ran } = await ask.still(text, signal, trace.words?.(step), isTheirs)
       const read = readStill(out, near, d.options)
-      const said = read?.still.is === 'answered' && read.still.by.from === 'person' ? read.still.by : undefined
+      const isEnd = read?.still.is === 'moot', said = read && read.still.is !== 'open' && read.still.by.from === 'person' ? read.still.by : undefined
       // The model took the answer to another question for this one's. What else they wrote is judged without it, as they may have answered in that.
       const isOthers = said !== undefined && isAnothers(d, said)
       if (isOthers && part.some((m) => !isAnothers(d, m))) {
@@ -143,7 +157,7 @@ export function openWaits({ reader, decisions, ask, nameOf, isLooking, trace, lo
         return await stillOpen(d, agent, message, near.filter((m) => !isAnothers(d, m)), part, left, isTheirs)
       }
       if (read && isOthers) Object.assign(read, { still: { is: 'open' }, why: `"${flat(said.text, 100)}" in #${said.n} was given to another question of ${name}, so it stays on the light.` })
-      const newer = said && !isOthers ? askedAfter(d, agent, message, said) : undefined
+      const newer = said && !isOthers ? askedAfter(d, agent, message, said, isEnd) : undefined
       if (said && !isOthers && newer === undefined && isBare(said.text) && isLooking(agent, message, said.n)) {
         trace({ id: step, title: `${id} still waits: ${d.question}`, ms: Date.now() - began, runs: [{ ...ran, out }], code: [`${name} asked something after it that is being looked at, and "${flat(said.text, 100)}" may be for that. It is asked again once that is known.`] })
         return 'unknown'
@@ -161,7 +175,7 @@ export function openWaits({ reader, decisions, ask, nameOf, isLooking, trace, lo
         return 'open'
       }
       const isAnswer = still.is === 'answered' && still.by.from === 'person'
-      const why = isAnswer ? `they answered it in ${name} #${still.by.n}` : still.is === 'answered' ? `another agent answered it, in ${name} #${still.by.n}` : `${name} settled it itself, in #${still.by.n}`
+      const why = isAnswer ? `they answered it in ${name} #${still.by.n}` : still.is === 'answered' ? `another agent answered it, in ${name} #${still.by.n}` : still.by.from === 'person' ? `they closed it, in ${name} #${still.by.n}` : `${name} settled it itself, in #${still.by.n}`
       decisions.settled(id, agent, isAnswer ? 'typed' : 'moved_on', isAnswer ? { words: flat(still.by.text, 500), ...(still.option !== undefined && { call: still.option }) } : { outcome: flat(`${why}: ${read.why}`, 400) })
       trace({ kind: 'decision', title: `${isAnswer ? 'Answered' : 'No longer waits'}: ${d.question}`, agent, decision: id, from: [step], code: [`${why}: "${flat(still.by.text, 400)}"`, ...(isAnswer && still.is === 'answered' ? [still.option === undefined ? 'It is none of the options: their own words are the answer.' : `That is the option "${d.options[still.option]}".`] : [])] })
       log(`[chief] think: ${id} ${isAnswer ? 'was answered at the keyboard' : 'no longer waits'}`)

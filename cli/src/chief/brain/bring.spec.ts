@@ -92,8 +92,15 @@ describe('the words for a decision', () => {
 
   it('are never missing: a choice nobody could put well is still brought', () => {
     const bad = { ...yes, spoken: 'Merge feat/checkout_v2', question: 'Merge `feat/checkout_v2`?', options: ['Merge'], pick: 4, pick_why: '', facts: [] }
-    expect(wordings({ name: 'shop', answers: [bad] })).toMatchObject([{ spoken: 'shop waits for a decision only you can make. Do you want to hear it?', options: ['Yes', 'No'], pick: 0, why: 'It looks like the better way to me.', because: 'It\'s your call, and the work depends on it.' }])
+    expect(wordings({ name: 'shop', answers: [bad] })).toMatchObject([{ spoken: 'shop waits for a decision only you can make. Do you want to hear it?', options: ['Yes', 'No'], pick: -1, why: '', because: 'It\'s your call, and the work depends on it.' }])
     expect(wordings({ name: 'fix/shop_v2', answers: [bad] })[0]!.spoken).toBe('One of your agents waits for a decision only you can make. Do you want to hear it?')
+  })
+
+  it('have no advice where no look picked one of the ways, and it opens without', async () => {
+    const none = { ...yes, pick: -1, pick_why: '' }
+    expect(wordings({ name: 'shop', answers: [none] })[0]).toMatchObject({ options: yes.options, pick: -1, why: '' })
+    // One that picked and has no reason that can be said still picked.
+    expect(wordings({ name: 'shop', answers: [{ ...yes, pick_why: '' }] })[0]).toMatchObject({ pick: yes.pick, why: 'It looks like the better way to me.' })
   })
 
   it('say whose they are, by the look\'s place among the three', () => {

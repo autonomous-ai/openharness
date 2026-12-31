@@ -246,6 +246,35 @@ export async function asksOnceMore(reader: Pick<Reader, 'read'>, agent: string, 
 
 const NEEDS_NOT = /\b(?:no longer (?:need|needs|needed|matters?|relevant|open)|never ?mind|(?:my|the|that|this) question (?:is|was|has been) (?:settled|answered|closed|moot|gone)|(?:ignore|forget|skip) (?:my|the|that) (?:last |earlier )?question|(?:do not|don['’]t) need (?:your|an) (?:answer|word|decision|yes) any ?more)\b/i
 const TOOK = /\b(?:I(?:['’]ve| have|['’]ll| will)? (?:just |now )?(?:went|go|going|gone|took|take|taken|chose|choose|chosen|picked|pick|used|use|decided)|(?:went|going) with)\b/i
+// Only words for what they and the agent have before them: the orders, tickets and requests of a shop's customers are its work.
+const MATTERS = '(?:(?:mock|test|trial|practice|demo|open|pending) )*(?:tasks|questions|things|topics|matters|to-?dos|work|stuff)', BEFORE = '(?:previous|earlier|prior|old|older|past|former)', OVER = '(?:closed|done|finished|over|complete|completed|cancell?ed|dropped|settled|off|void|obsolete|no longer (?:needed|relevant|open))'
+const ALL_BEFORE = `(?:(?:all |all of )?(?:(?:the|my|your|our|those|these) )?${BEFORE} ${MATTERS}|(?:every|any)thing (?:(?:that )?(?:i|we) (?:asked|said|gave|told)(?: you)?(?: for| to do)? )?(?:(?:from )?before(?: this| that| now)?|earlier|so far|until now|up to now)|all requests (?:i|we) made (?:before|earlier))`
+const ALL_VI = '(?:(?:tất cả|mọi|toàn bộ|hết|các|mấy|những) )+(?:việc|câu hỏi|chuyện|thứ|yêu cầu)(?: thử)? (?:trước đó|trước đây|trước giờ|từ trước|trước|cũ)'
+const CLOSES = [
+  new RegExp(`^${ALL_BEFORE} (?:is|are|was|were|has been|have been|counts? as)(?: (?:all|now|already))* ${OVER}(?<rest>.*)$`, 'u'),
+  new RegExp(`^(?:please |just |now )*(?:close|drop|forget|ignore|cancel|discard|scrap|disregard|skip)(?: about)? ${ALL_BEFORE.replace('all requests', '(?:all )?requests')}(?<rest>.*)$`, 'u'),
+  new RegExp(`^(?:please |just |now )*(?:close|drop|forget|ignore|cancel|discard|scrap|disregard|skip)(?: about)? all (?:the |my |our )?${BEFORE} requests(?<rest>.*)$`, 'u'),
+  new RegExp(`^(?:we(?:'re| are)|i(?:'m| am)) (?:all )?(?:done|finished|through) with ${ALL_BEFORE}(?<rest>.*)$`, 'u'),
+  new RegExp(`^${ALL_VI}(?: (?:đã|đều|coi như|thì|là|giờ|được))* (?:xong|đóng|bỏ|hủy|huỷ|khép|kết thúc|dừng|không cần nữa)(?<rest>.*)$`, 'u'),
+  new RegExp(`^(?:bỏ|quên|đóng|khép|hủy|huỷ|dẹp)(?: (?:qua|luôn))* ${ALL_VI}(?<rest>.*)$`, 'u'),
+]
+/** What may follow: another part of the sentence, or a word that adds nothing. */
+const GOES_ON = /^(?: (?:now|already|for good|today|then|thanks|please|rồi|hết|luôn|cả|đi|nhé|nha|ạ))*(?:$|\s*[,;:–—(-]| (?:so|and|then|now) )/u
+/** All but one, or not all: which one is for the model. */
+const EXCEPT = /(?:^|[^\p{L}])(?:except|excepting|but|apart|aside|besides|unless|until|other than|only|not|still|trừ|ngoại|nhưng|riêng|chưa|không phải|vẫn)(?=$|[^\p{L}])/u
+/** Something is kept of it, in whichever sentence: "The desk still waits, though." */
+const KEEPS_SOME = /(?<!\p{L})(?:but|except|besides|still|though|however|only|apart|keep|keeps|trừ|nhưng|vẫn|ngoài|riêng|giữ|còn)(?!\p{L})/iu
+/** They tell an agent that all it had before is closed: "All previous tasks are closed." It answers no question of those, and one of them was read out as waiting and took an order
+ *  four minutes later (2026-12-31). Said of some of it, asked, or hung on something, it is for the model: what is closed here is never heard of again. */
+export function closesAll(text: string): boolean {
+  if (TO.test(text) || KEEPS_SOME.test([...sentences(text)].join(' '))) return false
+  return [...sentences(text)].filter(Boolean).slice(0, 4).some((said) => {
+    if (/\?$/.test(said)) return false
+    const own = said.toLowerCase().replaceAll('’', "'").replace(/[.!…\s]+$/u, '').replace(/^(?:ok|okay|so|hi|hey|hello|well|right|note|fyi|by the way|à|ok rồi|này)[,:]? /u, '').replace(/^\p{L}+, /u, '')
+    return CLOSES.some((one) => { const rest = one.exec(own)?.groups?.rest; return rest !== undefined && GOES_ON.test(rest) && !EXCEPT.test(rest) })
+  })
+}
+
 const letters = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
 /** Words of an option that do not tell it from another. */
 const ANY = new Set('and for from now off out the this that with use take keep put make let get have not yes'.split(' '))
@@ -283,7 +312,7 @@ export type Still = { is: 'open' } | { is: 'answered'; by: ChiefMessage; option?
 
 /**
  * What the model says of it, held to the messages: an answer is a message someone wrote to the agent since, and what makes
- * it moot is the agent's own. Whatever else it says, the question is open. Undefined when it says nothing that can be read.
+ * it moot is the agent's own, or the person's, who may close a matter without an answer. Whatever else it says, the question is open. Undefined when it says nothing that can be read.
  */
 export function readStill(text: string, since: ChiefMessage[], options: string[]): { still: Still; why: string } | undefined {
   const said = jsonIn(text)
@@ -297,6 +326,6 @@ export function readStill(text: string, since: ChiefMessage[], options: string[]
     const option = named >= 0 ? named : /^\d+$/.test(String(said.option ?? '').trim()) ? Number(said.option) : -1
     return { still: { is: 'answered', by, ...(option >= 0 && option < options.length && { option }) }, why }
   }
-  if (is === 'moot' && by?.from === 'agent') return { still: { is: 'moot', by }, why }
+  if (is === 'moot' && by && (by.from === 'agent' || (by.from === 'person' && !by.program))) return { still: { is: 'moot', by }, why }
   return { still: { is: 'open' }, why }
 }

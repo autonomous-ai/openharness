@@ -45,13 +45,13 @@ describe('the score of the looks alone', () => {
   })
 
   it('counts a question that is called over and still waits by itself', async () => {
-    expect(STILL).toHaveLength(17)
+    expect(STILL).toHaveLength(21)
     const printed: string[] = []
     const say = (answers: (text: string) => string) => stillScore(async (text) => answers(text), { runs: 1, atOnce: 4, print: (line) => printed.push(line) })
-    // Nine of the seventeen are open.
-    expect(await say(() => '{"is": "open"}')).toMatch(/^9 of 17 right, 0 questions lost that still wait\. 17 calls, 4 at once, \d+ s\.$/)
+    // Eleven of the twenty-one are open.
+    expect(await say(() => '{"is": "open"}')).toMatch(/^11 of 21 right, 0 questions lost that still wait\. 21 calls, 4 at once, \d+ s\.$/)
     printed.length = 0
-    expect(await say(() => '{"is": "answered", "message": 11, "option": 0, "why": "they wrote to it"}')).toMatch(/^\d of 17 right, 5 questions lost that still wait/)
+    expect(await say(() => '{"is": "answered", "message": 11, "option": 0, "why": "they wrote to it"}')).toMatch(/^\d of 21 right, 7 questions lost that still wait/)
     expect(printed).toContain('LOST  they ask about something else: answered with option 0, not open. they wrote to it')
     expect(printed).toContain('WRONG said in other words: answered with option 0, not answered with option 1. they wrote to it')
   })

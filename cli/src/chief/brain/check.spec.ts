@@ -194,6 +194,8 @@ describe('opening a decision', () => {
     expect(await why(checkOpen(input({ options: ['Yes', 'yes'] }), world([shop()])))).toContain('2 to 4')
     expect(await why(checkOpen(input({ pick: 2 }), world([shop()])))).toContain('0 to 1')
     expect(await why(checkOpen(input({ kind: 'release' }), world([shop()])))).toContain('ship')
+    expect(await checkOpen(input({ pick: -1, why: '' }), world([shop()]))).toMatchObject({ ok: true })
+    expect(await why(checkOpen(input({ pick: -2 }), world([shop()])))).toContain('0 to 1')
     expect(await why(checkOpen(input({ why: ' ' }), world([shop()])))).toContain('why is empty')
     expect(await why(checkOpen(input({ question: '' }), world([shop()])))).toContain('question is empty')
   })

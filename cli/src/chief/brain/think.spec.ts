@@ -1307,6 +1307,41 @@ describe('a question that nobody answered', () => {
     expect(plain.weighed).toEqual([])
   })
 
+  const settled = async () => { for (let i = 0; i < 20; i++) await new Promise(setImmediate) }
+  // "All previous mock tasks are closed." left one of them open, which was read out and took an order four minutes later (2026-12-31).
+  describe('where they close it without an answer', () => {
+    const lamp = 'Which lamp, the tall one or the round one?', both = (more: Said[]): Said[] => [[-9, 'person', 'Go'], [0, 'agent', ask], [2, 'person', 'later'], [2.5, 'agent', 'Fine.'], ...more]
+    const second = { ...change, question: lamp, spoken: `The hall needs a lamp. ${lamp}`, options: ['The tall one', 'The round one'], topic: 'Lamp' }
+    const asksIt = (text: string) => (text.includes('| Fine.') && /to judge is #4/.test(text) ? three(0) : text.includes(`| ${lamp}`) && !/to judge is #2/.test(text) ? [second, second, second] : [change, change, change])
+    it('all that its agent had asked before goes, with no model, and what it asks after that waits', async () => {
+      const it_ = open(kept({ lead: both([[4, 'person', 'All previous mock tasks are closed. Now the lamp.'], [5, 'agent', lamp]]), site: [[-9, 'person', 'Go'], [1, 'agent', 'Put the page up tonight?']] }), { looks: asksIt, still: () => '{"is": "open", "why": "it answers no question"}' })
+      for (const minute of [1, 4]) await it_.turn(minute)
+      const asked = it_.weighed.length
+      for (const minute of [5, 7]) await it_.turn(minute)
+      expect(it_.made.map((d) => [d.agent, d.message, d.how])).toEqual([['lead', 2, 'moved_on'], ['site', 2, undefined], ['lead', 6, undefined]])
+      expect(it_.made[0]).toMatchObject({ outcome: 'They closed all that lead had asked before, in #5.' })
+      expect(it_.weighed.slice(asked)).toEqual([])
+    })
+    it.each([
+      ['by the model\'s word', [[4, 'person', 'the rule is off the table, we drop that']], '{"is": "moot", "message": 5, "why": "they dropped it"}', ['moved_on']],
+      ['a "never mind" is for what was asked last', [[3, 'agent', lamp], [4, 'person', 'never mind']], '{"is": "moot", "message": 6, "why": "never mind"}', [undefined, 'moved_on']],
+      ['one that drops all of it, in many words, is for the older one too', [[3, 'agent', lamp], [4, 'person', 'I am through with all of that from last week, none of it matters to me any more']], '{"is": "moot", "message": 6, "why": "they drop all"}', ['moved_on', 'moved_on']],
+      ['and one that names it is for it', [[3, 'agent', lamp], [4, 'person', 'forget about the rule']], '{"is": "moot", "message": 6, "why": "they drop the rule"}', ['moved_on']],
+    ] as Array<[string, Said[], string, Array<string | undefined>]>)('%s', async (_, more, says, how) => {
+      const it_ = open(kept({ lead: both(more) }), { looks: asksIt, still: (text) => (text.includes('| later') && !text.includes('#6') && more.length > 1 ? '{"is": "open"}' : says) })
+      for (const minute of [1, 2.6, 3.2, 5, 7]) await it_.turn(minute)
+      expect(it_.made.map((d) => d.how).slice(0, how.length)).toEqual(how)
+    })
+    it('and what is still being looked at does not open', async () => {
+      let go = () => {}
+      const slowly = new Promise<void>((done) => { go = done })
+      const it_ = open(kept({ lead: [[-9, 'person', 'Go'], [0, 'agent', ask], [1, 'person', 'All previous tasks are closed.']] }), { looks: async (text) => { await slowly; return looks(text) }, still: () => '{"is": "open"}' })
+      for (const minute of [0, 1]) { it_.go(minute); await settled() }
+      go(); await it_.turn(1)
+      expect(it_.made).toEqual([])
+    })
+  })
+
   // Listen gives the first messages past a number, so the 41st, the 101st and the 161st were never read (2026-12-29).
   describe('with hundreds of steps after it', () => {
     const steps = (count: number, from: number): Said[] => Array.from({ length: count }, (_, i): Said => [from + i / 5, 'agent', `Step ${i + 1} is done.`])

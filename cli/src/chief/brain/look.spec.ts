@@ -44,7 +44,7 @@ describe('a look', () => {
     const { answers, failed } = await lookAt('=== shop\n| Live tonight?', access)
     expect(failed).toEqual([])
     expect(answers.filter((a) => a.bring)).toEqual([yes, yes])
-    expect(answers.find((a) => !a.bring)).toEqual({ asks: '', if_silent: 'nothing', need: 'none', forbidden_by: '', bring: false, why: 'a report', question: '', options: [], pick: 0, pick_why: '', kind: 'other', spoken: '', facts: [] })
+    expect(answers.find((a) => !a.bring)).toEqual({ asks: '', if_silent: 'nothing', need: 'none', forbidden_by: '', bring: false, why: 'a report', question: '', options: [], pick: -1, pick_why: '', kind: 'other', spoken: '', facts: [] })
     expect(asked.filter((one) => !isWords(one))).toHaveLength(LOOKS)
     expect(asked[0]!.headers).toMatchObject({ 'x-api-key': 'first', authorization: 'Bearer first', 'anthropic-version': '2023-06-01' })
     expect(asked[0]!.body).toMatchObject({ model: 'a-model', max_tokens: 3500, temperature: 0.7, thinking: { type: 'enabled', budget_tokens: 2500 }, messages: [{ role: 'user', content: '=== shop\n| Live tonight?' }] })
@@ -236,7 +236,7 @@ describe('an answer', () => {
 
   it('is read out of what is around it, and is none without a yes or a no', () => {
     expect(readAnswer(`Sure. ${JSON.stringify(yes)} Done.`)).toEqual(yes)
-    expect(readAnswer('{"bring": true, "why": 3, "options": "a", "pick": "1", "facts": [1, "Two? Yes."]}')).toEqual({ asks: '', if_silent: '', need: 'choice', forbidden_by: '', bring: true, why: '', question: '', options: [], pick: 0, pick_why: '', kind: 'other', spoken: '', facts: ['Two? Yes.'] })
+    expect(readAnswer('{"bring": true, "why": 3, "options": "a", "pick": "1", "facts": [1, "Two? Yes."]}')).toEqual({ asks: '', if_silent: '', need: 'choice', forbidden_by: '', bring: true, why: '', question: '', options: [], pick: -1, pick_why: '', kind: 'other', spoken: '', facts: ['Two? Yes.'] })
     // To bring it, it has to say what for, of the needs there are.
     expect(readAnswer('{"bring": true, "need": "none"}')!.bring).toBe(false)
     expect(readAnswer('{"bring": true, "need": "they would want a say"}')!.bring).toBe(false)

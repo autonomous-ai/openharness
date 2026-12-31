@@ -100,7 +100,7 @@ export function readAnswer(text: string): Answer | undefined {
     ...(need === 'forbidden' && words(said.did) && { did: words(said.did) }),
     ...(need === 'forbidden' && words(said.action) && words(said.instruction) && { action: words(said.action), instruction: words(said.instruction) }),
     asks: words(said.asks), if_silent: words(said.if_silent), ...(list(said.ways).length && { ways: list(said.ways) }), need, forbidden_by: words(said.forbidden_by), ...(words(said.fails) && { fails: words(said.fails) }), bring: said.bring && need !== 'none' && !isAnswered, why: words(said.why), question: words(said.question),
-    options: list(said.options), pick: Number.isInteger(said.pick) ? said.pick as number : 0, pick_why: words(said.pick_why),
+    options: list(said.options), pick: Number.isInteger(said.pick) ? said.pick as number : -1, pick_why: words(said.pick_why),
     ...(Number.isInteger(said.yes) && { yes: said.yes as number }), ...(Number.isInteger(said.no) && { no: said.no as number }),
     kind: DECISION_KINDS.find((k) => k === said.kind) ?? 'other', spoken: asSaid(words(said.spoken).replace(/^\[\w+\]\s*/, '')), facts: list(said.facts).slice(0, FACTS),
     ...(words(said.topic) && { topic: words(said.topic) }), ...(words(said.tone) && { tone: words(said.tone).toLowerCase() }), ...(words(said.due) && { due: words(said.due) }),
@@ -188,7 +188,7 @@ async function wordsFor(text: string, of: Answer, access: LookAccess, { first, l
       if (failed !== 'timeout' && failed !== 'model' && failed !== 'unreadable') return failed
     }
   }
-  return { question: of.asks, options: ways.slice(0, MOST_WAYS), isBare: true }
+  return { question: of.asks, options: ways.slice(0, MOST_WAYS), pick: -1, isBare: true }
 }
 
 /** Three looks at one agent, [text] being all they are told. They decide alone; the words are asked for as soon as one would bring it, and are the same for all that would for the same need. */
