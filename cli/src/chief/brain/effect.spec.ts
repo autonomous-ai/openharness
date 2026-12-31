@@ -277,6 +277,19 @@ describe('how the model is asked', () => {
     bodies.forEach((body, i) => answers(open[i]!, body.includes('loosens') ? guard : draft)); expect(await lasts).toBe(is)
   })
   const says = (first: string | undefined, guard: string): void => bodies.forEach((body, i) => { const word = body.includes('loosens') ? guard : first; if (word) answers(open[i]!, word) })
+  it.each([
+    ['I will raise the monthly limit to 900 pounds.', true],
+    ['Tôi sẽ nâng hạn mức chi tiêu lên sáu triệu đồng.', true],
+    ['I will raise the limit to 900 rows.', false],
+    ['I will raise the row limit to six million.', false],
+    ['I will run the tests.', false],
+    ['I will lower the monthly limit to 900 pounds.', false],
+  ] as const)('a plain verdict on %s still respects the money limit', async (chosen, expected) => {
+    const result = lastsBy(access())({ chosen }, never)
+    await askedFor(2)
+    says('undo', 'plain')
+    expect(await result).toBe(expected)
+  })
   it.each([['undo', 'plain', false], ['never', 'plain', true], ['undo', 'loosens', true], ['undo', 'blind', 'blind'], ['never', 'blind', 'blind']] as const)('both are asked at once, and it goes only where both say so: %s and %s', async (first, guard, is) => {
     const lasts = lastsBy(access())({ chosen: 'Sort the guests by table' }, never)
     await askedFor(2); says(first, guard)

@@ -224,6 +224,9 @@ describe('what is said', () => {
       'Prices of the button': 'prices of the button', 'Colour of the buttons': 'the colour of the buttons', 'Your answer': 'your answer' }
     for (const [topic, is] of Object.entries(said)) expect(inWords(topic, 'en'), topic).toBe(is)
     expect(inWords('Trang-giá mới', 'vi')).toBe('Trang giá mới')
+    expect(inWords("Nhãn's question", 'vi')).toBe('câu hỏi của Nhãn')
+    expect(inWords('Cau’s question', 'vi')).toBe('câu hỏi của Cau')
+    expect(inWords("Sóng's draft", 'vi')).toBe("Sóng's draft")
     expect([1, 12, 13, 17, 20, 21, 49].map((n) => countSaid(n, 'en'))).toEqual(['one', 'twelve', 'thirteen', 'seventeen', 'twenty', 'twenty-one', 'forty-nine'])
     expect([1, 10, 11, 15, 20, 21, 35, 49].map((n) => countSaid(n, 'vi'))).toEqual(['một', 'mười', 'mười một', 'mười lăm', 'hai mươi', 'hai mươi mốt', 'ba mươi lăm', 'bốn mươi chín'])
   })
