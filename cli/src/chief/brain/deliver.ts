@@ -24,7 +24,7 @@ import { asksFirst } from './picking.js'
 import { asSaid, bareWords } from './lead.js'
 import { findAgent, handles, mentioned, NAMED } from './names.js'
 import { byEar } from './nearName.js'
-import { isToAll, leftOut, type Missed, missedIn, namesIn, pickedIn, saysAllDo, themIn, withoutAll, withoutWhom, partFor } from './saidWhom.js'
+import { isToAll, justOf, leftOut, type Missed, missedIn, namesIn, pickedIn, saysAllDo, themIn, withoutAll, withoutWhom, partFor } from './saidWhom.js'
 import { isGiven, isSame, mostly, readingSaid, type Reading, type Way } from './reads.js'
 import { agrees_, leaving, letsGo, saysDone, saysDoneBySelf } from './letgo.js'
 import type { Fit, Written } from './fits.js'
@@ -407,10 +407,14 @@ const SURE = 0.98, SURE_SAID = 0.9
 const SHRUGS = /(?:^| )(?:whatever(?! (?:it|they|he|she|we|happens|is in))|(?:as|do what|what) you (?:think|like|want|wish|prefer)|if you (?:want|like|must|insist|think so|say so)|your pick|you know best|meh|(?<=^ ?)why not|(?:sao|gì|thế nào|kiểu nào) cũng (?:được|ok|tốt)|(?:tùy|tuỳ)(?! (?:chỉnh|chọn|biến))|theo (?:ý )?(?:em|chief|bạn|cậu))(?= |$)/u
 export const isUnsure = (words: string): boolean => doubts(words) || SHRUGS.test(plain(words)) || leavesIt(words) || handsOver(words)
 const BESIDE = /(?:^| )(?:and|then|và|rồi) (.+)$|^(.+) (?:too|also|as well|nữa)$/u, NOT_BESIDE = /^(?:then |and )*(?:thanks?(?: you)?|cảm ơn|cám ơn|be quick|hurry(?: up)?|quickly|do it|go ahead|that s (?:it|all)|xong)(?= |$)/u
+/** "Make it three tins, not four." puts something in the place of what was read back, and had got "That wasn't a clear yes". "Make it so." is a yes. */
+const MAKES_IT = /^(?:(?:no|yes|yeah|ok|okay|oh|wait|sorry|actually|well|then|please|không|à|ờ|thôi) )*(?:(?:make|change) (?:it|that|them|this)(?: to)?|(?:đổi|sửa)(?: lại)?(?: thành)?|(?:let s |we ll )?(?:make|do) (?:only|just)) (?!(?:so|happen|quick|fast|now|snappy)(?: |$))\S/u
+const NOT_WHAT = /(?:^| )(?:not|instead of|rather than|không phải|chứ không(?: phải)?|thay vì) (?:the |a |an )?(\S+)/u
+const amends = (words: string, question: string): boolean => MAKES_IT.test(plain(words)) || (saysWhat(words) && hasAll(question, NOT_WHAT.exec(plain(words))?.[1] ?? '\u0000'))
 /** Their answer to what was read back in [question] is more than a yes or a no: a limit to it, another time, or another act beside it or in its place. */
 export const changesIt = (words: string, question = ''): boolean => {
   const rest = limitOf(words) ?? '', [, behind, before] = BESIDE.exec(plain(rest)) ?? [], beside = behind ?? before ?? ''
-  return limitsIt(words) || (saysWhen(words) && !isBareYes(words) && !hasAll(question, afterYes(words))) || otherAct(words, question) || (beside !== '' && !NOT_BESIDE.test(beside) && !hasAll(question, beside))
+  return limitsIt(words) || amends(words, question) || (saysWhen(words) && !isBareYes(words) && !hasAll(question, afterYes(words))) || otherAct(words, question) || (beside !== '' && !NOT_BESIDE.test(beside) && !hasAll(question, beside))
 }
 /** Whether [words] are a yes that nobody can doubt, to what was read back to them in [question] and cannot be taken back: nothing else sends that. [chance]: how sure the reader is that they are one. */
 export const isSureYes = (words: string, question = '', chance = 0): boolean => !isUnsure(words) && !changesIt(words, question) && (isBareYes(words) || chance >= (isYes(words.split(/[\s,.!]/u)[0]!) || lastingOf(words) !== undefined ? SURE_SAID : SURE))
@@ -553,6 +557,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
   /** Where Chief had asked which one, they stand on that agent's question, or mean those just spoken of, nobody asks them which. */
   const isPointed = (turn: Turn, to: readonly string[]): boolean => {
     if (turn.earlier !== undefined || (turn.asked !== undefined && to.includes(turn.asked.agent))) return true
+    if (to.length === 1 && justOf(reader.agents(), turn) === to[0]) return true
     const them = themIn(reader.agents(), turn)
     return to.length > 0 && to.every((id) => them.includes(id))
   }

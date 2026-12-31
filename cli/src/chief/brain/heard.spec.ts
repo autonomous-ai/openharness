@@ -43,7 +43,7 @@ describe('the language', () => {
     expect([tongueOf(words), tongueOf(words, 'vi'), wrongTongue(words, 'en') || words.split(' ').length < 2]).toEqual(['vi', 'vi', true])
   })
   it.each([
-    'Can you ban him from the site?', 'The ban on the van is a no.', 'Go to the bay and hang the sign.', 'Do you want it to go in the den?', 'Hang on, can the man do it?', 'Our ROI is up, so go on.', 'Minh and Lan are in Da Nang.',
+    'yeah, in ten minutes', 'ten to nine', 'in ten', 'mind the gap', 'Can you ban him from the site?', 'The ban on the van is a no.', 'Go to the bay and hang the sign.', 'Do you want it to go in the den?', 'Hang on, can the man do it?', 'Our ROI is up, so go on.', 'Minh and Lan are in Da Nang.',
     'Tell Minh the page is done.', 'Tell Khong to go on.', 'Nha Trang, then Hoi An.', 'La la la.', 'Hai, how are you?', 'So the cho file is in lib/di.ts', 'Long tong and thin pan, or a hot bun?', 'Go on.', 'Yes.', 'Chua is a place in the list.',
   ])('English is not taken for it: %s', (words) => {
     expect([tongueOf(words), tongueOf(words, 'vi'), wrongTongue(words, 'en')]).toEqual(['en', 'en', false])
@@ -480,8 +480,8 @@ describe('"have", of an order and of a question', () => {
 
 // "I'm good, thanks. Bye." got "I have not seen anything about that.": only a few words were allowed to stand beside a goodbye (2026-12-30).
 describe('a goodbye, with what people say around it', () => {
-  it.each(["I'm good, thanks. Bye.", 'Thanks, talk to you later.', "Okay, that's all, thank you.", 'Cool, see you.', 'Got it, bye.', 'Nice. Bye bye.', 'Okay Chief, good night.', "That's it for now, thanks.", 'Bye for now.', "We're good, thanks. Bye.", 'Nothing else, thanks. Bye.', 'All right then, bye.', "That's all I need, thanks.", "That's everything, thank you.", 'Okay, bye for today.', 'Thanks for your help, bye.', 'Thank you very much, goodbye.', 'See you at lunch.', 'See you on Monday.', 'Have a nice evening.', 'Cảm ơn, chào nhé.', 'Ok em, thế thôi nhé.', 'Anh đi đây, chào.', 'Thôi nhé, chào Chief.'])('"%s" is one', (words) => { expect(saysBye(words)).toBe(true) })
-  it.each(['Tell them bye from me', 'say goodbye to the old page', 'The goodbye letter is ready', "I'm good with that", 'that is all wrong', 'see you later is the title', 'nothing else works', 'Nothing else.', "I'm done with the page", "I'm good, thanks.", 'Thanks for the help.', 'Okay, good.', 'chào em', 'All of it, thanks.'])('"%s" is none', (words) => { expect(saysBye(words)).toBe(false) })
+  it.each(["I'm good, thanks. Bye.", "Thanks, I'll be back later.", "Thanks, Chief. I'll check back later.", "Okay, I'll be back in a bit.", 'Cảm ơn, lát quay lại nhé.', 'Thanks, talk to you later.', "Okay, that's all, thank you.", 'Cool, see you.', 'Got it, bye.', 'Nice. Bye bye.', 'Okay Chief, good night.', "That's it for now, thanks.", 'Bye for now.', "We're good, thanks. Bye.", 'Nothing else, thanks. Bye.', 'All right then, bye.', "That's all I need, thanks.", "That's everything, thank you.", 'Okay, bye for today.', 'Thanks for your help, bye.', 'Thank you very much, goodbye.', 'See you at lunch.', 'See you on Monday.', 'Have a nice evening.', 'Cảm ơn, chào nhé.', 'Ok em, thế thôi nhé.', 'Anh đi đây, chào.', 'Thôi nhé, chào Chief.'])('"%s" is one', (words) => { expect(saysBye(words)).toBe(true) })
+  it.each(['Tell them bye from me', 'Will it be back later?', 'It will be back tomorrow.', 'Tell Shop to check back later.', 'say goodbye to the old page', 'The goodbye letter is ready', "I'm good with that", 'that is all wrong', 'see you later is the title', 'nothing else works', 'Nothing else.', "I'm done with the page", "I'm good, thanks.", 'Thanks for the help.', 'Okay, good.', 'chào em', 'All of it, thanks.'])('"%s" is none', (words) => { expect(saysBye(words)).toBe(false) })
 })
 
 // "Say it." after "Shall I tell Van …?" had the offer again: it was read as "say it again" (2026-12-30).

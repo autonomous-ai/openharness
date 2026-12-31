@@ -75,6 +75,15 @@ describe('a question of Chief\'s own, answered in words code does not know', () 
     await say('Yes.')
     expect(sent()).toEqual([])
   })
+  it.each(['Make it ten guests, not all.', 'Actually, make that ten guests.', 'Ten guests, not all of them.', 'Change it to ten guests.'])('"%s" changes it: that is read back in its place, and their yes sends that', async (words) => {
+    await say('tell Docs to send the letter to all guests')
+    takes[words] = 'own'
+    mind = async () => { await delivery.tell(talk.turn(), { agents: ['Docs'], message: 'Send the letter to ten guests.', words: talk.turn()!.heard }); return '<say></say>' }
+    expect(await say(words)).toMatch(/^Should I ask Docs to send the letter to ten guests/)
+    expect(sent()).toEqual([])
+    await say('Yes.')
+    expect(sent()).toEqual([expect.stringMatching(/^Docs: Send the letter to ten guests/)])
+  })
   it.each(['else', 'over', undefined] as const)('what the reader takes for none of these is the model\'s, as before: %s', async (is) => {
     await say('tell Docs to send the letter to all guests')
     asked = []

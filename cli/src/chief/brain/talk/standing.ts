@@ -3,6 +3,7 @@
  * (reads.ts) says what they are to just that question, before the model that talks is asked: that one made a new order of them, or spoke as if it
  * were done. Nothing goes to an agent from here. A yes has the same question put once more, unchanged, and their plain yes to that sends it.
  */
+import { changesIt } from '../deliver.js'
 import { isIdea } from '../check.js'
 import { afterYes, isNo, isOrder, isYes, leavesAsIs, optionOf } from '../heard.js'
 import { isSame, mostly, type Way } from '../reads.js'
@@ -92,7 +93,7 @@ export function openStanding(talk: Talking): Standing {
       const whole = stands.second || offer?.decision ? undefined : await talk.delivery.whole(turn, crowd ? { agents: crowd.agents, words: crowd.message } : { agents: [offer!.agent], words: offer!.words })
       if (whole) await talk.askSecond(turn, whole)
       else await talk.finish(turn, question, { ...stands, isAgain: true })
-    } else if (is === 'own' && isMore(heard)) await talk.finish(turn, SAID.notIn[talk.tongue], { heardBySession: true })
+    } else if (is === 'own' && isMore(heard) && !changesIt(heard, before)) await talk.finish(turn, SAID.notIn[talk.tongue], { heardBySession: true })
     else return false
     return true
   }
