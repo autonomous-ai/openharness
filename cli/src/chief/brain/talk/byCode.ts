@@ -901,7 +901,8 @@ export function openByCode(talk: Talking): ByCode {
     if (typeof turn.points === 'object') return turn.points
     const chain = pointed && pointed.talking === talk.talking && pointed.heard === last?.heard ? pointed : undefined
     const asked = turn.asked && (chain?.of === turn.asked.id || isAt(turn, turn.asked) !== undefined || talk.matterOf(turn)?.decision === turn.asked.id) ? turn.asked : undefined
-    const isThat = stands.means && asked ? meantOf(asked, turn.heard, talk.nameOf(asked.agent)) : undefined
+    // "So steel.", to "Do you mean the oak, or the steel?": that chooses, where "steel" alone says which they mean.
+    const isThat = stands.means && asked && !(/^(?:so|then|vậy|thế)(?= )/u.test(plain(heard)) && !/\?\s*$/u.test(heard)) ? meantOf(asked, turn.heard, talk.nameOf(asked.agent)) : undefined
     if (isThat !== undefined) return [isThat]
     // Of what Chief took for them it knows itself why (tooks.ts).
     if (!isOfLast(heard) || !before || stands.picks || stands.took) return undefined

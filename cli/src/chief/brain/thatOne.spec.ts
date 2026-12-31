@@ -85,6 +85,13 @@ describe('what they point at is what Chief said last, beside an old choice and o
     await say('What does garden need from me?', `${CARD} ${one}`)
     expect(await say('Why that one?')).toMatch(/^Do you mean the white orchid close-up, or the wide garden view\?$/)
   })
+  // Asked which they mean, "So the wide garden view." was only told of, and nobody could choose any more (2026-12-31).
+  it.each([['So the wide garden view.', 1], ['Then the wide garden view.', 1], ['So, the wide garden view?', 0], ['And the wide garden view?', 0], ['The wide garden view.', 0]])('and asked which they mean, "%s" chooses: %s', async (words, n) => {
+    await scene()
+    await say('What does garden need from me?', CARD); await say('Why that one?')
+    await say(words, '[calm] It shows all four ponds.')
+    expect(devices.sends.map(({ agentId, text }) => `${reader.agent(agentId)!.name}: ${text.split('\n')[0]}`)).toEqual(n ? ['garden: Wide garden view'] : [])
+  })
   it('of the one it has just spoken of the other is known, and nothing is asked', async () => {
     await scene()
     await say('What does garden need from me?', CARD)
