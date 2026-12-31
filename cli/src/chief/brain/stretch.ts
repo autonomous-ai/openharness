@@ -4,7 +4,8 @@
  * more, and the page alone had nothing to say of it.
  *
  * Three things at most are told: what needs them, then what is done, then what is stuck; and how many more there are. What they have heard is not
- * told again. Of what left the page only what was done is told: how anything is now stands on the page alone.
+ * told again. Of what left the page only what was done is told: how anything is now stands on the page alone. Where code is not sure that it was
+ * done, or that it is so still, the model tells it from the same lines: "nothing new" is never said of what code could not read.
  */
 import type { Decision } from '../types.js'
 import type { Asked } from './back.js'
@@ -39,7 +40,7 @@ const backBy = (now: number, minutes: number, said: string): Found => (minutes >
 /** The last time that a clock said so: "since nine". */
 function clockBefore(now: number, hour: number, minute: number, half: string | undefined): number | undefined {
   if (hour > 23 || minute > 59) return undefined
-  const hours = half ? [(hour % 12) + (half.startsWith('p') ? 12 : 0)] : hour <= 12 ? [hour % 12, (hour % 12) + 12] : [hour]
+  const hours = half ? [(hour % 12) + (half.startsWith('p') ? 12 : 0)] : hour > 0 && hour <= 12 ? [hour % 12, (hour % 12) + 12] : [hour]
   return Math.max(...[0, 1].flatMap((days) => hours.map((h) => atHour(now, h + minute / 60, days))).filter((time) => time <= now))
 }
 const PARTS: Record<string, [from: number, to: number]> = { morning: [0, 12], afternoon: [12, 18], evening: [17, 24] }
@@ -72,15 +73,19 @@ const THEY = '(?:they|everyone|everybody|anyone|anybody|(?:all )?(?:of )?(?:the|
 const DID = '(?:happened|changed|finished|done|shipped|completed|moved)', DO = '(?:happen|change|finish|ship|move|come (?:up|in)|get (?:done|finished|shipped))', WENT = '(?:(?:got|came|went) (?:done|finished|shipped|completed|changed|in|up|on|out))'
 /** What stands beside it where they ask for all there was, and for nothing by name. What they did themselves, or have to do, is none of it, nor what somebody
  *  else is to be told. */
+const SUMMARY = '(?:(?:1|an|the) )?(?:(?:quick|short|brief) )?(?:summary|overview|rundown|recap|updates?|news|highlights?)', TELL = '(?:tell (?:me|us)|let (?:me|us) know)'
 const ASKS = whole(
-  `(?:(?:is|are|was|were) there |has there been |do (?:you|we) have |got )?any(?:thing|one)?(?: (?:${NEW}|news|updates?|changes?))*(?: (?:happen|${DID}|${WENT}|(?:that )?(?:i|we) (?:missed|(?:should|need to|must|have to) know(?: about)?)|worth knowing))?`,
-  `did any(?:thing|one)(?: ${NEW})* ${DO}`, `(?:did|has|have) ${THEY} (?:do|done|finish(?:ed)?|ship(?:ped)?|complete[d]?|get|got|gotten) anything(?: done)?`,
+  `(?:(?:is|are|was|were) there |(?:has|have) there been |do (?:you|we) have |got )?any(?:thing|one)?(?: (?:${NEW}|news|updates?|changes?))*(?: (?:happen|${DID}|${WENT}|(?:that )?(?:i|we) (?:missed|(?:should|need to|must|have to) know(?: about)?)|worth knowing))?`,
+  `did any(?:thing|one)(?: ${NEW})* ${DO}`, `(?:has|have|is|was) any(?:thing|one)(?: ${NEW})*(?: been)? (?:${NEW}|${DID}|${WENT}|come (?:up|in))`, `(?:did|has|have) ${THEY} (?:do|done|finish(?:ed)?|ship(?:ped)?|complete[d]?|get|got|gotten) anything(?: done)?`,
   `what(?: all| else)?(?: (?:s|is|was|has|have|ve))?(?: been)? (?:new|${DID})`, 'what(?: (?:s|has|have|ve))? been (?:going on|happening|up)', `what(?: all| else)? ${WENT}`,
-  'what (?:did|do|have) (?:i|we) miss(?:ed)?', 'what (?:i|we) missed', `what (?:did|have|has|ve) ${THEY} (?:all )?(?:do|done|get done|got done|finish(?:ed)?|ship(?:ped)?|complete[d]?|been (?:doing|up to|working on))`,
-  'what (?:should (?:i|we)|do (?:i|we) need to) know(?: about)?', 'what (?:are|is|s) the (?:news|updates?|latest)', '(?:the |any )?(?:news|updates?)',
-  `(?:give|get|tell) (?:me|us) (?:(?:1|an|the) )?(?:(?:quick|short|brief) )?(?:summary|overview|rundown|recap|updates?|news|highlights?)`, `tell (?:me|us) (?:about )?what (?:(?:s|is|was) )?(?:new|${DID}|${WENT}|(?:i|we) missed)`,
-  '(?:catch|fill|bring) (?:me|us) (?:up|in)(?: to (?:speed|date))?', 'update (?:me|us)', '(?:1 )?(?:(?:quick|short|brief) )?(?:summary|overview|rundown|recap)',
+  'what (?:did|do|have) (?:i|we) miss(?:ed)?', 'what (?:i|we) missed', `(?:did|have) (?:i|we) miss(?:ed)? any(?:thing|one)(?: ${NEW})*`,
+  `what (?:did|have|has|ve) ${THEY} (?:all )?(?:do|done|get done|got done|finish(?:ed)?|ship(?:ped)?|complete[d]?|been (?:doing|up to|working on))`, 'what did we (?:all )?(?:get (?:done|finished|shipped)|finish|ship|complete)',
+  'what (?:should (?:i|we)|do (?:i|we) need to) know(?: about)?', 'what (?:are|is|s) the (?:news|updates?|latest)', '(?:the |any )?(?:news|updates?)', '(?:what|how) about',
+  `(?:give|get|tell) (?:me|us) ${SUMMARY}(?: (?:of|on|from))?`, `(?:can|could|may) (?:i|we) (?:get|have) ${SUMMARY}`, `${TELL} (?:about )?(?:what|everything|anything)(?: that)? (?:(?:s|is|was) )?(?:new|${DID}|${WENT}|(?:i|we) missed)`,
+  '(?:catch|fill|bring) (?:me|us) (?:up|in)(?: to (?:speed|date))?(?: on)?', 'update (?:me|us)(?: on)?', '(?:1 )?(?:(?:quick|short|brief) )?(?:summary|overview|rundown|recap)',
 )
+/** With "this afternoon" bare behind it, it may be a wish for then: "Update me this afternoon." */
+const FOR_THEN = /^(?:give|get|catch|fill|bring|update|(?:can|could|may) (?:i|we)) /u, BARE_PART = /^ ?(?:so far |earlier )?(?:this|today)\b/u
 
 /** The stretch of time that they ask about, where they want to know what there was in it and nothing by name. */
 export function stretchIn(heard: string, now: number): Stretch | undefined {
@@ -89,8 +94,9 @@ export function stretchIn(heard: string, now: number): Stretch | undefined {
   for (const [way, read] of WAYS) {
     const m = new RegExp(`(?:^| )(?:${way.source})(?= |$)`, 'u').exec(said)
     if (!m) continue
-    const rest = said.replace(m[0], ' ').replace(/\s+/gu, ' ').trim().replace(LEAD, '').replace(/^(?:can|could|would|will) you (?:please )?(?=give|tell|catch|fill|bring|update)/u, '')
-    if (!ASKS.test(rest)) return undefined
+    // "What has been going on this morning?": the word before it may be the question's own.
+    const [rest, kept] = [' ', ` ${/^ ?(in|on)\b/u.exec(m[0])?.[1] ?? ''} `].map((held) => said.replace(m[0], held).replace(/\s+/gu, ' ').trim().replace(LEAD, '').replace(/^(?:can|could|would|will) you (?:please )?(?=give|tell|let|catch|fill|bring|update)/u, '')) as [string, string]
+    if (!(ASKS.test(rest) || ASKS.test(kept)) || (FOR_THEN.test(rest) && BARE_PART.test(m[0]))) return undefined
     const its = read(m, now)
     return its && its.from < now ? { from: its.from, ...(its.to !== undefined && its.to <= now && { to: its.to }), said: its.said } : undefined
   }
@@ -133,24 +139,35 @@ export interface StretchAsked {
   now: number
 }
 
-const KINDS = ['needs them', 'done', 'stuck', 'under way'] as const
-/** One thing there was. [line]: as it is said aloud, where code has words for it; [own]: without its project's name. */
+const KINDS = ['needs them', 'done', 'stuck', 'gone from the page', 'under way'] as const
+/** One thing there was; 'gone from the page': whether it was done, and is so still, is not for code to say. [line]: as it is said aloud, where code has words for it; [own]: without its project's name. */
 interface Thing { is: (typeof KINDS)[number]; project: string; text: string; at: number; line?: string; own?: string; decision?: string }
-const DONE = new RegExp(`\\b(?:done|finished|completed?|shipped|delivered|published|ready|live|works?|merged|sent|built|made|written|drawn|printed|released|deployed|launched|fixed|mended|solved|resolved|repaired|pass(?:es|ed)?|went (?:out|live|up)|(?:is|are|was|were|has|have|been) (?:(?:now|all|been) )*(?!blocked|stalled|delayed|planned|needed|paused|stopped|limited|supposed|expected|scheduled|based|required|allowed|related|interested|asked|wanted|closed|opened|reopened|removed|dropped|cancel)\\p{L}{3,}ed)\\b`, 'iu')
-const UNDER_WAY = /\b(?:not?|never|yet|still|next|will|when|if|until|only|being|begun|began|starts|started|planned|plans? to|needs?|to do|under way|half|almost|nearly|partly|mostly|works? on|(?:is|are|now) \p{L}+ing)\b|n['’]t\b/iu
-/** What comes after it, which takes nothing back: "Next: pictures for the guide" of a guide that is finished. */
-const FOLLOWS = /^(?:next|then|later|planned|to do|still to)\b|\b(?:will|planned|being|starts|started|begun|began)\b/iu
+const NOT_DONE = 'blocked|stalled|delayed|planned|needed|paused|stopped|limited|supposed|expected|scheduled|based|required|allowed|related|interested|asked|wanted|closed|opened|reopened|removed|dropped|cancel|queued|postponed|reverted|rolled|failed|disabled|rejected|refused|assigned|reserved|estimated|started'
+const DONE = new RegExp(`\\b(?:done|finished|completed?|shipped|delivered|published|ready|live|works?|merged|sent|built|made|written|drawn|printed|released|deployed|launched|fixed|mended|solved|resolved|repaired|pass(?:es|ed)?|went (?:out|live|up)|(?:is|are|was|were|has|have|been) (?:(?:now|all|been) )*(?:up|out|found|gone|green|(?!${NOT_DONE})\\p{L}{3,}ed))\\b|^(?!${NOT_DONE})\\p{L}{3,}ed\\b`, 'iu')
+/** It may go on, or be still to come. */
+const UNDER_WAY = /\b(?:not?|never|yet|still|next|will|would|should|can|could|may|might|must|when|if|until|only|but|except|being|begun|began|starts|started|planned|plans? to|needs?|to (?:do|be)|(?:has|have) to|under way|half|almost|nearly|partly|mostly|percent|\p{L}+ of (?:\d+|two|three|four|five|six|seven|eight|nine|ten)|\d+ of \d+|works? on|working on|(?:is|are|now) \p{L}+ing)\b|%|n['’]t\b/iu
+/** Work on something else that comes after: "Next: pictures for the guide" of a guide that is finished. */
+const FOLLOWS = /^(?:next|then|later|planned|to do)\b/iu
+/** It takes back something that was done. */
+const UNDOES = /\b(?:taken (?:down|off|out|back)|offline|roll(?:ed|s|ing)? back|pulled|(?:down|off|back)\b.{0,12}\bagain|undone|reverted|removed|deleted|cancell?ed|reopened|rebuilt|withdrawn|broken)\b/iu
+const isAllDone = (text: string): boolean => DONE.test(text) && !UNDER_WAY.test(text) && !hasFailed(text) && !waitsForThem(text)
 
 /** The numbers in it, in figures: "part two". */
 const numbersIn = (text: string): string[] => figures(text).flatMap(({ word, is }) => (is === undefined || word === 'a' || word === 'an' ? [] : [String(is)]))
 const wordsOf = (text: string): Set<string> => new Set([...content(text), ...numbersIn(text)])
 /** What [text] is of, without how that is: "the menu page" of "the menu page is live". */
 const subjectOf = (text: string): string[] => [...wordsOf(text.replace(new RegExp(DONE.source, 'giu'), ' '))]
-/** What [other] says later is of the very same: then that is how it is. "The menu page is live in French" is of another than what is so of the Spanish one. */
-function isOver(text: string, other: string): boolean {
-  if (plain(text) === plain(other)) return true
-  const its = subjectOf(text), said = wordsOf(other)
-  return its.length > 0 && !FOLLOWS.test(other) && its.every((word) => said.has(word))
+const holds = (words: ReadonlySet<string>, its: string[]): boolean => its.length > 0 && its.every((word) => words.has(word))
+/** "Order" and "orders". */
+const isNear = (a: string, b: string): boolean => a === b || (Math.min(a.length, b.length) >= 4 && (a.startsWith(b) || b.startsWith(a)))
+/** What [other], a later line of the same project, makes of [text]: it says the same or says how that is now ('over'); it may ('unsure'); or it is of
+ *  something else (undefined). */
+function madeOf(text: string, other: string): 'over' | 'unsure' | undefined {
+  const its = subjectOf(text), theirs = wordsOf(other)
+  if (plain(text) === plain(other) || holds(theirs, [...wordsOf(text)])) return subjectOf(other).every((word) => its.includes(word)) || !isAllDone(other) ? 'over' : undefined
+  if (UNDOES.test(other) || hasFailed(other)) return holds(theirs, its) ? 'over' : its.some((word) => [...theirs].some((one) => isNear(word, one))) || /\b(?:everything|all|it|both)\b/iu.test(other) ? 'unsure' : undefined
+  if (isAllDone(other)) return holds(theirs, its) && holds(new Set(its), subjectOf(other)) ? 'over' : undefined
+  return !FOLLOWS.test(other) && holds(theirs, its) ? 'unsure' : undefined
 }
 /** A line as it is said: its own words where they are for the ear, else the sentence that was written for them of it. */
 function lineOf(section: Section, line: string, now: number): Pick<Thing, 'line' | 'own'> {
@@ -158,23 +175,28 @@ function lineOf(section: Section, line: string, now: number): Pick<Thing, 'line'
   const said = own ?? saidOf(section, 'en', now).find(({ text }) => content(text).filter((word) => words.has(word)).length >= 2)?.text
   return said ? { line: named(said, section), own: said } : {}
 }
-const isDone = (text: string): boolean => DONE.test(text) && !UNDER_WAY.test(text) && !hasFailed(text) && !waitsForThem(text)
-const DENIES = /\b(?:not?|never|yet)\b|n['’]t\b/iu
+const DENIES = /\b(?:not?|never|yet|will|almost|nearly|half|partly|mostly)\b|n['’]t\b/iu
 /** They have heard it since, said of this project: the tests of another one passing is no word of these. What is stuck is held to its very words, as "the gate works"
  *  has all the words of "the gate does not work". */
-const wasTold = ({ is, project, line, own, text, at, decision }: Thing, before: readonly Before[]): boolean => before.some((one) => {
-  if (Date.parse(one.t) < at) return false
-  if (decision !== undefined && (one.table === decision || one.began?.includes(decision))) return true
-  const names = content(project), its = [...wordsOf(text)], has = (said: string, what?: string): boolean => what !== undefined && ` ${plain(said)} `.includes(` ${plain(what)} `)
-  const isOf = (said: string): boolean => has(said, project) || (names.length > 0 && names.every((name) => content(said).includes(name)))
-  return sentences(one.said).some((said) => {
-    if (has(said, line)) return true
-    // One that names nobody is of whom they had asked about.
-    if (is === 'needs them' || !(isOf(said) || (isOf(one.heard) && !/^[^:]{1,40}: /u.test(said)))) return false
-    const known = wordsOf(said)
-    return has(said, own) || (is !== 'stuck' && !DENIES.test(said) && its.length > 0 && its.filter((word) => known.has(word)).length / its.length > 0.75)
+function wasTold({ is, project, line, own, text, at, decision }: Thing, before: readonly Before[], projects: readonly string[]): boolean {
+  const has = (said: string, what?: string): boolean => what !== undefined && ` ${plain(said)} `.includes(` ${plain(what)} `)
+  const namedIn = (said: string): string[] => projects.filter((name) => has(said, name) || holds(new Set(content(said)), content(name)))
+  const its = [...wordsOf(text)], subject = subjectOf(text)
+  return before.some((one) => {
+    if (Date.parse(one.t) < at) return false
+    if (decision !== undefined && (one.table === decision || one.began?.includes(decision))) return true
+    // A sentence that names nobody is of whom the one before it was, the first of whom they had asked about.
+    let of = namedIn(one.heard)
+    return sentences(one.said).some((said) => {
+      if (has(said, line)) return true
+      const names = namedIn(said)
+      if (names.length) of = names
+      if (is === 'needs them' || !of.includes(project)) return false
+      const known = wordsOf(said)
+      return has(said, own) || (is !== 'stuck' && !DENIES.test(said) && its.length > 0 && subject.every((word) => known.has(word)) && its.filter((word) => known.has(word)).length / its.length >= 0.75)
+    })
   })
-})
+}
 
 /** All that falls in it and they have not heard, each once: what needs them first, then what is done, then what is stuck, then what goes on; the newest first. */
 export function gathered({ stretch: { from, to = Infinity }, page, left, open, nameOf, isCovered, topicOf, before, now }: StretchAsked): Thing[] {
@@ -184,19 +206,21 @@ export function gathered({ stretch: { from, to = Infinity }, page, left, open, n
     return { is: 'needs them', project: who, text: isHidden ? 'it waits for their answer' : d.question, at: Date.parse(d.t), line: topic === undefined ? `${who} waits for you.` : `${who} asks about ${inWords(topic, 'en')} and waits for you.`, decision: d.id }
   })
   const onPage = sections.flatMap((section) => section.lines.map((line): Thing => {
-    const text = bare(line), is = hasFailed(text) ? 'stuck' : waitsForThem(text) ? 'needs them' : isDone(text) ? 'done' : 'under way'
+    const text = bare(line), is = hasFailed(text) ? 'stuck' : waitsForThem(text) ? 'needs them' : isAllDone(text) ? 'done' : 'under way'
     return { is, project: section.project, text, at: lineTime(line, now) ?? 0, ...(is !== 'needs them' && lineOf(section, line, now)) }
   }))
   // A question that is open tells of it, and is counted as one that waits.
   const now_ = onPage.filter((one) => isIn(one.at) && !(one.is === 'needs them' && open.some((d) => shares(one.project, `${nameOf(d.agent)} ${d.topic ?? ''}`))))
-  // Of what left the page only what was done is told, and only where nothing says otherwise since, or the same in other words.
+  // Of what left the page only what was done is told, and only where no later line says otherwise, or the same.
   const was = left.map((one) => ({ ...one, time: Date.parse(one.at) }))
   const gone = was.flatMap(({ project, text, time }, i): Thing[] => {
     const later = [...onPage.filter(({ at }) => at >= minuteOf(time)), ...was.filter((one, j) => one.time > time || (one.time === time && j < i))].filter((one) => plain(one.project) === plain(project))
-    if (!isIn(time) || !isDone(text) || later.some((one) => isOver(text, one.text))) return []
-    return [{ is: 'done', project, text, at: time, ...lineOf({ project, lines: [text], passing: {} }, text, now) }]
+    const made = later.map((one) => madeOf(text, one.text))
+    if (!isIn(time) || made.includes('over') || (!DONE.test(text.replace(/\bbeing \p{L}+/giu, 'being')) && (UNDER_WAY.test(text) || hasFailed(text) || waitsForThem(text)))) return []
+    return [{ is: isAllDone(text) && !made.includes('unsure') ? 'done' : 'gone from the page', project, text, at: time, ...lineOf({ project, lines: [text], passing: {} }, text, now) }]
   })
-  return [...needs, ...now_, ...gone].filter((one) => !wasTold(one, before)).sort((a, b) => KINDS.indexOf(a.is) - KINDS.indexOf(b.is) || b.at - a.at)
+  const all = [...needs, ...now_, ...gone], projects = [...new Set([...sections.map(({ project }) => project), ...all.map(({ project }) => project)])]
+  return all.filter((one) => !wasTold(one, before, projects)).sort((a, b) => KINDS.indexOf(a.is) - KINDS.indexOf(b.is) || b.at - a.at)
 }
 
 const upper = (text: string): string => text.replace(/^./u, (first) => first.toUpperCase())
@@ -208,10 +232,10 @@ function moreSaid(rest: Thing[]): string {
   return bad === n ? `${upper(counted(n))} more ${n === 1 ? 'has' : 'have'} trouble.` : `${upper(counted(n))} more, and ${counted(bad)} of those ${bad === 1 ? 'has' : 'have'} trouble.`
 }
 
-/** The answer. Undefined where one of the first has no words for the ear: the model tells it then, from the same lines. */
+/** The answer. Undefined where code is not sure of one, or one of the first has no words for the ear: the model tells it then, from the same lines. */
 export function stretchSaid(asked: StretchAsked): Going | undefined {
   const { stretch, open, behind } = asked, all = gathered(asked), first = all.slice(0, TOLD)
-  if (first.some(({ line }) => !line)) return undefined
+  if (all.some(({ is }) => is === 'gone from the page') || first.some(({ line }) => !line)) return undefined
   const waits = open.filter(({ id }) => !all.some(({ decision }) => decision === id)).length, still = behindSaid(behind, 'en')
   const also = [stretch.isMore || !waits ? '' : waitSaid(waits, false, true, 'en'), still].filter(Boolean)
   const code = [`Gathered by code, from the page and from what left it: ${all.length} things ${stretch.said} that they have not heard.`]

@@ -102,6 +102,15 @@ it('what an agent wrote since the page is for the model, with what code gathered
   expect(await say('Anything in the last hour?')).toBe('Nothing new in the last hour.')
 })
 
+it('what left the page and is not surely done is for the model, beside what the page has now', async () => {
+  write('Docs', ['The guide went to the printer', 20])
+  write('Docs', ['The next book is being planned', 200])
+  mind = 'The guide went to the printer.'
+  expect(await say('Anything in the last hour?')).toBe('The guide went to the printer.')
+  expect(asked[0]).toMatch(/- Docs, gone from the page, at \d\d:\d\d: The guide went to the printer\n/)
+  expect(asked[0]).toMatch(/may be so no more/)
+})
+
 it('a line whose clock is a little ahead is no less new', async () => {
   write('Docs', ['The guide is finished', -3])
   expect(await say('Anything in the last hour?')).toBe('Docs: the guide is finished.')

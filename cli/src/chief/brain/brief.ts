@@ -477,7 +477,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       if (isWhy) text += `They ask why you would do that. They have heard: "${turn.before}" In one short sentence say what is behind it: only what is known about it, as a statement and never as a question with its answer, and nothing they have heard. Where nothing more is known, say so. No tool.\n`
       if (stretch) {
         text += `They ask what there was ${stretch.said}. This is all that your page and what left it have of that, and that they have not heard:\n${stretch.lines.map((line) => `- ${line}`).join('\n') || '- Nothing.'}\n`
-          + `What stands in <since> counts too, where it is from that time. Tell three things at most, a short sentence each: what needs them first, then what is done, then what is stuck. Where there are more, end with how many, as in "Two more besides." With nothing at all, say that there is nothing new ${stretch.said}. ${EVERYDAY} No tool.\n`
+          + `One that is gone from the page may be so no more, or was never done: say it only as it stands there, and where another line says otherwise, that is how it is. What stands in <since> counts too, where it is from that time. Tell three things at most, a short sentence each: what needs them first, then what is done, then what is stuck. Where there are more, end with how many, as in "Two more besides." With nothing at all, say that there is nothing new ${stretch.said}. ${EVERYDAY} No tool.\n`
       } else if (asksPicture(turn.heard)) {
         const from = lastTalked(past)
         const order: Partial<Record<ChiefAgent['state'], [rank: number, did: string]>> = { failed: [0, 'failed'], asking: [1, 'asks'], idle: [2, 'finished'] }
