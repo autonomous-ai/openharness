@@ -28,6 +28,7 @@ export async function openOneAnswer({ baseUrl, key, log }: { baseUrl: string; ke
       response.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: why } }))
     }
     void (async () => {
+      if (request.headers.origin !== undefined) return no('refused here: a page in a browser asks', 403)
       const { pathname, search } = new URL(request.url ?? '/', 'http://127.0.0.1')
       if (request.method !== 'POST' || pathname !== `${WAY}/v1/messages` || (search && search !== '?beta=true')) return no('refused here: another request than the one question', 404)
       const came = await textOf(request), body = came === undefined ? undefined : theQuestion(came)

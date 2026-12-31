@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as fsp from 'node:fs/promises'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -39,20 +39,28 @@ function archive(bytes: Buffer, name = 'package/claude'): Buffer {
 
 describe('Chief’s own engine', () => {
   let folder: string, server: Server, pkg: EnginePackage, packed: Buffer
-  let requests: string[], reply: (response: ServerResponse) => void
+  let requests: string[], ranges: Array<string | undefined>, reply: (response: ServerResponse) => void
   const space = async () => 1024 ** 3
   const install = (options: Partial<Parameters<typeof ensureEngine>[2]> = {}) =>
     ensureEngine(folder, pkg, { space, signal: new AbortController().signal, ...options })
   const files = () => readdirSync(join(folder, 'engine'), { recursive: true }).map(String)
   const send = (response: ServerResponse) => response.end(packed)
+  /** As npm does: from where it was asked. */
+  const sendRest = (response: ServerResponse) => {
+    const from = Number(/^bytes=(\d+)-$/.exec(response.req.headers.range ?? '')?.[1] ?? 0)
+    response.writeHead(from ? 206 : 200, { 'content-length': packed.length - from, ...(from && { 'content-range': `bytes ${from}-${packed.length - 1}/${packed.length}` }) }).end(packed.subarray(from))
+  }
+  const part = () => join(folder, 'engine', '2.1.358.part')
 
   beforeEach(async () => {
     folder = mkdtempSync(join(tmpdir(), 'chief engine-'))
     packed = archive(shipped)
     requests = []
+    ranges = []
     reply = send
     server = createServer((request, response) => {
       requests.push(request.url!)
+      ranges.push(request.headers.range)
       reply(response)
     })
     await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
@@ -90,17 +98,116 @@ describe('Chief’s own engine', () => {
     expect(enginePackage('freebsd', 'x64', false)).toBeUndefined()
   })
 
-  it('does not publish a cut download and can start again from an empty staging area', async () => {
+  it('does not publish a cut download and starts anew where the registry gives no part', async () => {
     reply = (response) => {
       response.writeHead(200, { 'content-length': packed.length })
       response.write(packed.subarray(0, 20), () => response.destroy())
     }
     await expect(install()).rejects.toMatchObject({ kind: 'network' })
-    expect(files()).toEqual([])
+    expect(files()).toEqual(['2.1.358.part'])
     reply = send
     const path = await install()
     expect(readFileSync(path)).toEqual(shipped)
     expect(requests).toEqual(['/package.tgz', '/package.tgz'])
+  })
+
+  it('goes on where a cut fetch stopped, also after a restart', async () => {
+    packed = archive(randomBytes(400_000))
+    pkg = { ...pkg, integrity: integrity(packed) }
+    reply = (response) => {
+      response.writeHead(200, { 'content-length': packed.length })
+      response.write(packed.subarray(0, 300_000), () => setTimeout(() => response.destroy(), 50))
+    }
+    await expect(install()).rejects.toMatchObject({ kind: 'network' })
+    const had = statSync(part()).size
+    expect(had).toBeGreaterThan(0)
+    reply = sendRest
+    let got = 0
+    // The bytes inside are not the pinned ones, which is told only once the whole archive was right.
+    await expect(install({ got: (bytes) => { got += bytes } })).rejects.toMatchObject({ kind: 'integrity' })
+    expect([ranges, got, files()]).toEqual([[undefined, `bytes=${had}-`], packed.length - had, ['package.tgz']])
+  })
+
+  it('takes a part that is whole already, and starts anew after one that is not of this package', async () => {
+    mkdirSync(join(folder, 'engine'), { recursive: true, mode: 0o700 })
+    writeFileSync(part(), packed)
+    writeFileSync(join(folder, 'engine', '2.1.357.part'), 'of the version before')
+    await install()
+    expect([requests, files().sort()]).toEqual([[], ['2.1.358', join('2.1.358', 'claude')]])
+    rmSync(join(folder, 'engine', '2.1.358'), { recursive: true })
+    writeFileSync(part(), 'of something else')
+    reply = sendRest
+    await expect(install()).rejects.toMatchObject({ kind: 'integrity' })
+    expect(files()).toEqual([])
+    writeFileSync(part(), Buffer.alloc(packed.length + 9))
+    reply = (response) => response.writeHead(416).end()
+    await expect(install()).rejects.toMatchObject({ kind: 'network' })
+    expect(files()).toEqual([])
+    reply = sendRest
+    expect(readFileSync(await install())).toEqual(shipped)
+  })
+
+  it('asks for the whole one where the rest is refused, and keeps the part where that is refused too', async () => {
+    mkdirSync(join(folder, 'engine'), { recursive: true, mode: 0o700 })
+    writeFileSync(part(), packed.subarray(0, 20))
+    reply = (response) => response.writeHead(403).end('no')
+    await expect(install()).rejects.toMatchObject({ kind: 'network' })
+    expect([ranges, readFileSync(part())]).toEqual([['bytes=20-', undefined], packed.subarray(0, 20)])
+    reply = (response) => { if (response.req.headers.range) response.writeHead(403).end('no'); else send(response) }
+    expect(readFileSync(await install())).toEqual(shipped)
+  })
+
+  it('takes no rest from elsewhere, and starts anew after it', async () => {
+    mkdirSync(join(folder, 'engine'), { recursive: true, mode: 0o700 })
+    writeFileSync(part(), packed.subarray(0, 20))
+    reply = (response) => response.writeHead(206, { 'content-range': `bytes 2-${packed.length - 1}/${packed.length}` }).end(packed.subarray(2))
+    await expect(install()).rejects.toMatchObject({ kind: 'network' })
+    expect(files()).toEqual([])
+    reply = sendRest
+    expect(readFileSync(await install())).toEqual(shipped)
+    expect(ranges).toEqual(['bytes=20-', undefined])
+  })
+
+  it('does not count the look at the part as a line that stands still', async () => {
+    mkdirSync(join(folder, 'engine'), { recursive: true, mode: 0o700 })
+    writeFileSync(part(), packed.subarray(0, 20))
+    reply = sendRest
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const read = fs.createReadStream
+    vi.spyOn(fs, 'createReadStream').mockImplementationOnce((file, options) => {
+      vi.advanceTimersByTime(61_000)
+      return read(file, options)
+    })
+    expect(readFileSync(await install())).toEqual(shipped)
+    expect(ranges).toEqual(['bytes=20-'])
+  })
+
+  it.skipIf(process.platform === 'win32')('writes nothing through a link in the place of the part', async () => {
+    mkdirSync(join(folder, 'engine'), { recursive: true, mode: 0o700 })
+    writeFileSync(join(folder, 'theirs'), 'theirs')
+    fs.symlinkSync(join(folder, 'theirs'), part())
+    expect(readFileSync(await install())).toEqual(shipped)
+    expect(readFileSync(join(folder, 'theirs'), 'utf8')).toBe('theirs')
+  })
+
+  it('leaves no part on a disk so full that not even the lock can be written', async () => {
+    mkdirSync(join(folder, 'engine'), { recursive: true, mode: 0o700 })
+    writeFileSync(part(), packed.subarray(0, 20))
+    vi.spyOn(fs, 'writeFileSync').mockImplementationOnce(() => { throw Object.assign(new Error('disk full'), { code: 'ENOSPC' }) })
+    await expect(install()).rejects.toMatchObject({ kind: 'disk' })
+    expect([requests, files()]).toEqual([[], []])
+  })
+
+  // 160 MB in a quarter of an hour is 1.4 Mbit/s: on less it began anew for ever, 9 GB a day.
+  it('is not cut by the clock while it moves', async () => {
+    const timeout = AbortSignal.timeout.bind(AbortSignal)
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => timeout(ms > 2 * 60_000 ? 60 : ms))
+    reply = (response) => {
+      response.writeHead(200, { 'content-length': packed.length })
+      response.write(packed.subarray(0, 20))
+      setTimeout(() => response.end(packed.subarray(20)), 200)
+    }
+    expect(readFileSync(await install())).toEqual(shipped)
   })
 
   it('two starts share one download and a later start reads the complete file without the registry', async () => {
@@ -195,7 +302,7 @@ describe('Chief’s own engine', () => {
     await started
     stop.abort()
     await expect(pending).rejects.toMatchObject({ kind: 'cancelled' })
-    expect(files()).toEqual([])
+    expect(files().filter((name) => name !== '2.1.358.part')).toEqual([])
   })
 
   it('waits for extraction to stop before it removes the stage', async () => {
@@ -463,6 +570,23 @@ describe('Chief’s own engine', () => {
       expect([install.mock.calls.length, during]).toEqual([4, 'preparing'])
       await vi.advanceTimersByTimeAsync(30_000)
       expect(install).toHaveBeenCalledTimes(5)
+    } finally { await engine.close() }
+  })
+
+  it('goes on soon after a fetch that moved, and rests for a day once 600 MB of them came to nothing', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const install = vi.fn(async (_signal: AbortSignal, got: (bytes: number) => void): Promise<string> => { got(100 * 1024 ** 2); throw Object.assign(new Error('cut'), { kind: 'network' }) })
+    const engine = openEngine({ folder, log: () => {}, install })
+    try {
+      engine.start()
+      await vi.advanceTimersByTimeAsync(4 * 5_000)
+      expect([install.mock.calls.length, engine.status()]).toEqual([5, 'network'])
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect([install.mock.calls.length, engine.status()]).toEqual([6, 'resting'])
+      await vi.advanceTimersByTimeAsync(24 * 60 * 60_000 - 1)
+      expect(install).toHaveBeenCalledTimes(6)
+      await vi.advanceTimersByTimeAsync(1 + 5_000)
+      expect([install.mock.calls.length, engine.status()]).toEqual([8, 'network'])
     } finally { await engine.close() }
   })
 
