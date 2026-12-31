@@ -5,6 +5,7 @@
 #include "app/pod_glue.h"
 #include "chief_panel.h"
 #include "pod/home/ph.h"
+#include "pod/round_light.h"
 
 static pod_ui_t ui;
 static ht_scene_t scene;
@@ -13,7 +14,11 @@ static uint16_t px[HT_WIDTH * HT_HEIGHT];
 // One picture of the light with a pet of Chief's copy on it, and a turn of its Needs you rows.
 void beside_draw(unsigned n)
 {
-    if (!n) pod_ui_init(&ui);
+    if (!n) {
+        pod_ui_init(&ui);
+        if (!round_light_take()) abort();
+        round_light_make();
+    }
     static ht_need_t row;
     row.id[0] = (char)('a' + n % 26);
     pod_ui_needs_on(&ui, true);

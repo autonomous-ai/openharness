@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """The pictures of Live's keys and of the figures on them -> main/pod/live_art.{c,h}, which pod_key.c unpacks into PSRAM.
 
-    python3 scripts/gen_live_art.py [--check]
+    python3 scripts/gen_live_art.py [--round] [--check]
 
 The keys and their plate are assets/live/*.png, path-traced on 2026-12-30: 5, 6 and 5 bits a colour with the
 grain that pod_key.c puts on what it mixes, so they must stay as they are. The figures are cut from the firmware's own
 pets by scripts/live_figures.c: a change of a pet changes them too. An engine without a pet has its logo
 (.github/assets/engines), all of them on one and the same rounded square. All of it is one DEFLATE stream (pod_inflate).
+--round makes the round dial's (harness-device, main/chief/pod/live_art.{c,h}): the same figures, smaller, and the keys of round_keys.py.
 --check writes nothing and fails where the committed files are stale. The figures are cut with this computer's own
 rounding, so a colour of theirs may be off by one of 255 there, and what they hide by one of 127.
 """
@@ -20,8 +21,12 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
+import round_keys
+
 root = Path(__file__).resolve().parents[1]
-OUT = root / 'main/pod/live_art'
+ROUND_DIAL = '--round' in sys.argv
+OUT = root.parents[1] / 'harness-device/firmware/main/chief/pod/live_art' if ROUND_DIAL else root / 'main/pod/live_art'
+SIZE = 116 / 144 if ROUND_DIAL else 1   # of a figure, beside the Pro's
 TILES = ('black-half', 'black-down', 'green-lit-half', 'green-lit-down', 'green', 'green-lit')
 RIM = 5                       # a key's picture is laid without its outermost points: the plate goes on there
 GRAIN = (0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5)   # pod_key.c's
@@ -55,7 +60,7 @@ def figures():
         pod = [p for p in sorted((root / 'main/pod').glob('*.c')) if p.stem not in ('pod_key', 'live_art')]
         sources = [root / 'scripts/live_figures.c', *pod, root / 'main/display/pro_canvas.c', root / 'main/display/terminal.c', tmp / 'pro_fonts.c']
         subprocess.run([*os.environ.get('CC', 'cc').split(), '-std=c11', '-D_DEFAULT_SOURCE', '-O2', f'-I{root}/main', f'-I{root}/main/display', '-o', tmp / 'cut', *sources, '-lm'], check=True)
-        said = subprocess.run([tmp / 'cut', tmp / 'points'], check=True, capture_output=True, text=True).stdout
+        said = subprocess.run([tmp / 'cut', tmp / 'points', str(SIZE)], check=True, capture_output=True, text=True).stdout
         points, at, sets = (tmp / 'points').read_bytes(), 0, {}
     for row in said.splitlines():
         engine, *rest = row.split()
@@ -70,7 +75,7 @@ def figures():
     return [(*key, *value) for key, value in sets.items()]
 
 
-SIDE, ROUND, FEET = 72, 18, 10    # of a mark's square, its corners, and how far under the middle of the face it stands
+SIDE, ROUND, FEET = (round(n * SIZE) for n in (72, 18, 10))   # of a mark's square, its corners, and how far under the middle of the face it stands
 GROUND = (42, 44, 50)             # of that square. What is black in a logo is this: on black glass it would not be seen
 # Engines without a pet, and how much of the square their logo takes. No square is a bright one: that would call as a green key does.
 MARKS = {'agy': .66, 'amp': 1, 'commandcode': 1, 'copilot': 1, 'cursor': .64, 'devin': 1, 'grok': 1, 'hermes': 1, 'kilo': .84, 'opencode': .62, 'pi': 1, '': 1}
@@ -145,13 +150,31 @@ def table(kind, name, values, wide=16):
     return f'const {kind} {name} = {{\n' + ',\n'.join(rows) + '};\n'
 
 
-def generate():
+STRUCT = f'''enum {{ LIVE_TILE_W = 222, LIVE_TILE_H = 200 }};
+typedef uint16_t live_tile_t[LIVE_TILE_W * LIVE_TILE_H];   // a key without its outermost {RIM} points
+typedef struct {{
+    uint16_t plate[720 * 720];      // with nine black keys, at rest
+    live_tile_t half, down;         // black
+    live_tile_t lit_half, lit_down; // green, its lamp full
+    live_tile_t out, lit;           // green, at rest: its lamp out, and full
+'''
+
+
+def keys():
+    """(their pictures, the part of live_art_t that says them)"""
+    if ROUND_DIAL:
+        return round_keys.art(lin, srgb, GRAIN), round_keys.STRUCT
     (w, h), art = picture('plate')
     assert (w, h) == (720, 720)
     for name in TILES:
         tile, px = picture(name, RIM)
         assert tile == (222, 200)
         art += px
+    return art, STRUCT
+
+
+def generate():
+    art, struct = keys()
     pictures, rows, loops, words = [], [], [], bytearray()
     for engine, works, step_ms, nods, steps, kept in figures() + marks():
         first = len(pictures)
@@ -160,6 +183,8 @@ def generate():
             loops += steps
             continue
         for x, y, fw, fh, points in kept:
+            if ROUND_DIAL:
+                round_keys.fits(x, y, fw, fh)
             pictures.append(f'{{{x},{y},{fw},{fh},{len(words) // 4}}}')
             words += points
         if works:
@@ -179,14 +204,7 @@ def generate():
 
 enum {{ LIVE_ART_BYTES = {size}, LIVE_ART_PACKED = {len(packed)}, LIVE_FIGURES = {len(rows)}, LIVE_STEPS = {len(loops)} }};
 extern const uint8_t live_art[LIVE_ART_PACKED];   // DEFLATE: live_art_t, whole
-enum {{ LIVE_TILE_W = 222, LIVE_TILE_H = 200 }};
-typedef uint16_t live_tile_t[LIVE_TILE_W * LIVE_TILE_H];   // a key without its outermost {RIM} points
-typedef struct {{
-    uint16_t plate[720 * 720];      // with nine black keys, at rest
-    live_tile_t half, down;         // black
-    live_tile_t lit_half, lit_down; // green, its lamp full
-    live_tile_t out, lit;           // green, at rest: its lamp out, and full
-    // The figures, 0xAABBGGRR: the light that comes through the glass, and how much of the lamp behind it it hides. The lowest bit of that: a dark edge, which hides half of it.
+{struct}    // The figures, 0xAABBGGRR: the light that comes through the glass, and how much of the lamp behind it it hides. The lowest bit of that: a dark edge, which hides half of it.
     uint32_t points[{len(words) // 4}];
 }} live_art_t;
 _Static_assert(sizeof(live_art_t) == LIVE_ART_BYTES, "live_art_t");
@@ -227,14 +245,14 @@ def stale(header, source):
     if size.sub('', was[0]) != size.sub('', header) or packed.sub('', was[1]) != packed.sub('', source):
         return True
     a, b = (zlib.decompress(bytes(map(int, packed.search(s).group(1).split(','))), -15) for s in (was[1], source))
-    keys = 2 * (720 * 720 + len(TILES) * 222 * 200)
-    return a[:keys] != b[:keys] or any(abs(p - q) > (3 if i % 4 == 3 else 1) for i, (p, q) in enumerate(zip(a[keys:], b[keys:])) if p != q)
+    art = len(keys()[0])
+    return a[:art] != b[:art] or any(abs(p - q) > (3 if i % 4 == 3 else 1) for i, (p, q) in enumerate(zip(a[art:], b[art:])) if p != q)
 
 
 def main():
     header, source = generate()
     if '--check' in sys.argv:
-        sys.exit('main/pod/live_art.c is stale: run scripts/gen_live_art.py' if stale(header, source) else 0)
+        sys.exit(f'{OUT}.c is stale: run scripts/gen_live_art.py' + ' --round' * ROUND_DIAL if stale(header, source) else 0)
     OUT.with_suffix('.h').write_text(header)
     OUT.with_suffix('.c').write_text(source)
     print(re.search(r'enum \{ (LIVE_ART_BYTES.*?) \}', header).group(1))

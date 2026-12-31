@@ -122,7 +122,7 @@ static void task(void *arg)
             // Neither a stale ACK, a malformed coordinate nor a failed read is a tap release.
             // Do not re-arm on the next DOWN from the same still-held finger.
             display_lock();
-            habitat_touch_cancel();
+            habitat_face_touch_cancel();
             display_unlock();
             swallow = swallow || prev || count > 0;
         }
@@ -134,7 +134,7 @@ static void task(void *arg)
             atomic_store(&last_press, (uint32_t)(now / 1000));
             if (display_is_asleep()) {
                 display_lock();
-                habitat_touch_cancel();
+                habitat_face_touch_cancel();
                 display_wake();
                 display_unlock();
                 swallow = true;
@@ -149,10 +149,10 @@ static void task(void *arg)
             // while this task waits for the UI lock. Cancel under that same lock
             // and consume the rest of the contact, including after a PWR wake.
             if (display_is_asleep()) {
-                habitat_touch_cancel();
+                habitat_face_touch_cancel();
                 swallow = true;
             } else {
-                habitat_touch(down, x, y, (uint32_t)(now / 1000));
+                habitat_face_touch(down, x, y, (uint32_t)(now / 1000));
             }
             display_unlock();
         }
