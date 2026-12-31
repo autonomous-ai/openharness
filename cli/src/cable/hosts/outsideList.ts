@@ -45,6 +45,10 @@ const LAST_MS = 5_000
 /** How long after it was listed a Codex may be told where it is, for all that was typed there to be of that one; and how long nobody may
  *  have looked at a terminal that a person can leave, for them to have been there all the time. */
 const FOUND_MS = 10_000, UNSEEN_MS = 3 * 60_000
+/** Codex runs every conversation in one process, which lets go of one a minute after the last window with it is gone (measured with
+ *  0.175.0 and 0.180.0): held for longer, some window has it. And a look at the files that failed finds none held: only two in a row,
+ *  so far apart, say that one isn't. */
+const LETS_GO_MS = 90_000, TWICE_MS = 45_000
 /** Terminals that nothing here knows are counted in the log up to this many. */
 const UNKNOWN_MOST = 20
 
@@ -71,8 +75,9 @@ export interface OutsideListDeps {
 export interface OutsideList {
   /** That list may be another. */
   changed(): void
-  /** A scan of this computer is in. Before the first one nothing is told: agents that run would be missing. */
-  scanned(): void
+  /** A scan of this computer is in, with the conversations that some process holds open. Before the first one nothing is told: agents
+   *  that run would be missing. */
+  scanned(open?: ReadonlySet<string>): void
   /** The dial sent [agentId], by its id on the dial, a Clarify. */
   clarified(agentId: string | undefined): void
   /** Harness puts [words] for the person into the queue of [engine]'s [conversation]: told before it does, as the turn may begin at once.
@@ -90,6 +95,18 @@ interface Held {
   /** Codex's daemon runs it: [pid] is then of the TUI it is in, and these are of the others that may be that one. */
   isServed: boolean
   others: readonly number[]
+  /** Of one that Codex's daemon runs: the windows of which one has it, once any is known; with none left it is closed. */
+  windows?: Set<number>
+  /** It is closed: its state is over, whatever its daemon still does for it. Since when it is, or its last turn there was over. */
+  isShut?: boolean
+  quietAt: number
+  /** When its last turn began. */
+  begunAt: number
+  /** Its state as the list has it. */
+  its?: HostAgent['state']
+  /** Its file was seen to be held open; and since when it isn't. */
+  wasHeld?: boolean
+  unheldAt?: number
   /** Of that process. Its terminal, null for none; and whether a person is or was at it, which once it is known stays so.
    *  Undefined: not known. */
   tty?: string | null
@@ -171,7 +188,7 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
     const theirs = had && from && (path || store) ? { process: had, from: Date.parse(from) } : undefined
     held.set(row.id, {
       // What stands there with none of its words may have been a script's until we stopped.
-      row, path, until: until ? Date.parse(until) : undefined, awaySince: awaySince ? Date.parse(awaySince) : undefined, inTerminal: from !== undefined, isServed: false, others: [], heldAt: 0, takenAt: 0, seenBy: 0,
+      row, path, until: until ? Date.parse(until) : undefined, awaySince: awaySince ? Date.parse(awaySince) : undefined, inTerminal: from !== undefined, isServed: false, others: [], quietAt: 0, begunAt: 0, heldAt: 0, takenAt: 0, seenBy: 0,
       was: theirs && { process: theirs.process, after: theirs.from, until: until ? Date.parse(until) : undefined },
       gone: theirs && { ...theirs, until: until ? Date.parse(until) : writtenAt },
       after: !path && !store ? writtenAt : from ? Date.parse(from) : 0, ran: row.state !== 'stopped', nth: 0, isListed: false, times: 0, isResting: false, seenAt: -Infinity, activeAt: Date.parse(row.since),
@@ -208,7 +225,7 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
     // One that wasn't there at the look before is new, or was another's: its process may be much older.
     one ??= {
       row: { id, engine, conversation, name: '', folder: '', app: '', state, since: iso(agent.lastActivityAt), hasTerminal: false },
-      isServed: false, others: [], heldAt: 0, takenAt: 0, seenBy: now, after: Math.max(0, lookedAt - LATE_MS), inTerminal: false, ran: false, nth: 0, isListed: false, times: 0, isResting: false, seenAt: now, activeAt: 0, dueAt: Infinity, wait: AGAIN_MS, isAsked: false,
+      isServed: false, others: [], quietAt: 0, begunAt: 0, heldAt: 0, takenAt: 0, seenBy: now, after: Math.max(0, lookedAt - LATE_MS), inTerminal: false, ran: false, nth: 0, isListed: false, times: 0, isResting: false, seenAt: now, activeAt: 0, dueAt: Infinity, wait: AGAIN_MS, isAsked: false,
     }
     held.set(id, one)
     // A source may name no process for a while; one that is listed anew, or that anybody may have written, has none but the one it names.
@@ -231,16 +248,64 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
     Object.assign(one, { pid, others, isServed })
     if (!one.times || !isSame || isBack) takeUp(one, !one.times ? 0 : isSame ? now - LATE_MS : isFewer ? now : isFound ? one.seenBy : one.activeAt)
     if (!one.isListed) one.times++
+    if (isServed) windowsOf(one, named.filter(processAlive), agent.state, now)
     // A Muse Code that was listed before its first prompt keeps the id it had then.
     const path = deps.observed.transcriptOf(id) ?? deps.observed.transcriptOf(agent.id) ?? one.path, folder = agent.cwd ?? one.folder
     if (!one.isListed || path !== one.path || folder !== one.folder || (state === 'working' && one.row.state !== 'working')) due(one)
     const waits = state === 'asking' ? deps.observed.waitsFor(id) ?? deps.observed.waitsFor(agent.id) : undefined
-    stands(one, state, now, waits && { id: `${run} ${one.times} ${id} ${waits.nth}`, kind: waits.kind }, one.isListed ? now : agent.lastActivityAt)
+    if (!one.isShut) stands(one, state, now, waits && { id: `${run} ${one.times} ${id} ${waits.nth}`, kind: waits.kind }, one.isListed ? now : agent.lastActivityAt)
     Object.assign(one, { path, folder, isListed: true, isResting, activeAt: agent.lastActivityAt })
     if (state !== 'stopped' && [pid, ...others].some((each) => each !== undefined && processAlive(each))) one.heldAt = now
     // The daemon runs it, and not only until its first answer: a script may be its client.
     if (isServed && now - one.seenBy >= FOUND_MS) one.inTerminal = true
     Object.assign(one.row, { name: agent.name, app: openedInName(agent) })
+  }
+
+  /** Which windows may have [one]. [living]: those in its folder. */
+  function windowsOf(one: Held, living: readonly number[], its: HostAgent['state'], now: number): void {
+    // A turn begins: some window has it, and not the one that was gone.
+    const isBegun = one.its !== its && its === 'working'
+    if (isBegun && one.isShut) reopen(one)
+    if (isBegun || one.its === undefined) one.begunAt = now
+    if (one.its !== its) one.quietAt = now
+    one.its = its
+    for (const window of one.windows ?? []) if (!processAlive(window)) one.windows!.delete(window)
+    if (one.windows?.size === 0 && !one.isShut) shut(one, now)
+    if (one.isShut || one.windows || !living.length) return
+    // One that has another already is that one's, unless all have: then it was begun in the place of one of those.
+    const taken = new Set([...held.values()].flatMap((other) => (other !== one && !other.isShut && other.windows?.size === 1 ? [...other.windows] : [])))
+    const free = living.filter((window) => !taken.has(window))
+    one.windows = new Set(free.length ? free : living)
+  }
+  /** Each window has one of them. Where fewer are left than may be in them, it is the one that they wrote to last, until it is seen
+   *  which are held open. */
+  function shareOut(now: number): void {
+    const open = (): Held[] => [...held.values()].filter(({ isShut, windows }) => !isShut && windows?.size)
+    for (const one of open()) {
+      const inside = open().filter(({ windows }) => [...windows!].every((window) => one.windows!.has(window)))
+      inside.sort((a, b) => Number(a.unheldAt === undefined) - Number(b.unheldAt === undefined) || a.begunAt - b.begunAt)
+      for (const last of inside.slice(0, Math.max(0, inside.length - one.windows!.size))) shut(last, now)
+      if (one.isShut || one.windows!.size > 1) continue
+      const [window] = one.windows!
+      for (const other of open()) if (other !== one && other.windows!.size > 1) other.windows!.delete(window)
+    }
+  }
+  function shut(one: Held, now: number): void { Object.assign(one, { isShut: true, quietAt: now }) }
+  function reopen(one: Held): void { Object.assign(one, { isShut: false, windows: undefined, unheldAt: undefined }) }
+
+  /** [open]: the conversations that some process holds open. That says for certain what their windows only let one think. */
+  function heldOpen(open: ReadonlySet<string>, now: number): void {
+    for (const one of held.values()) {
+      if (!one.isServed || !one.isListed) continue
+      if (!open.has(one.row.conversation)) {
+        one.unheldAt ??= now
+        if (!one.isShut && one.wasHeld && now - one.unheldAt >= TWICE_MS) shut(one, now)
+        continue
+      }
+      if (one.isShut && (one.unheldAt !== undefined || (one.its !== 'working' && now - one.quietAt >= LETS_GO_MS))) reopen(one)
+      one.wasHeld = true
+      one.unheldAt = undefined
+    }
   }
 
   /** [since]: from when it stands so, where it stood otherwise before. */
@@ -295,6 +360,9 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
         if (own.has(key)) takenOver(id, one, now)
         else if (!listed.has(key)) missing(id, one, pids, now)
       }
+      // Once each is seen: whose window it is may show with another.
+      shareOut(now)
+      for (const one of held.values()) if (one.isShut && one.row.state !== 'stopped') stands(one, 'stopped', now)
       lookedAt = now
       hasFailed = false
     } catch (error) {
@@ -322,6 +390,8 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
   /** Null: it is not told of, or not yet. */
   function rowOf(one: Held, now: number): OutsideRow | null {
     const { verdict, row } = one
+    // Its daemon may have it on its list for days yet.
+    if (one.isShut && now - Date.parse(row.since) >= DAY_MS) return null
     if (!verdict?.told || (verdict.again && now - one.seenAt < HEAD_WAIT_MS)) return null
     const { folder, path, store } = verdict.told, clarifiedAt = clarifies.get(row.id), given = givenTo(row.id, now)
     const { process: had, from, until } = isGone(one) ? one.gone! : { process: one.isPersons ? processNow(one) : undefined, from: fromOf(one), until: one.until }
@@ -565,9 +635,10 @@ export function openOutsideList(deps: OutsideListDeps): OutsideList {
 
   return {
     changed() { if (isScanned && !isOver) looking ??= setTimeout(look, LOOK_MS) },
-    scanned() {
+    scanned(open) {
       if (isOver) return
       isScanned = true
+      if (open) heldOpen(open, Date.now())
       const { claude, codex } = deps.conversations.places, now = JSON.stringify([claude.roots(), codex.roots()])
       if (now !== homes) for (const one of held.values()) if (one.verdict?.again && one.row.state !== 'stopped') due(one)
       homes = now
