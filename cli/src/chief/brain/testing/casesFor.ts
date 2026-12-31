@@ -1,0 +1,36 @@
+/**
+ * Whom a request is put to. A look sees one agent and its message, and took "please run it as well", written to a teammate, for something that only the
+ * person can do (2026-12-31). Eight that are for somebody else, and eight that are the person's though another is named in them. All made up.
+ */
+import { DECISION_KINDS } from '../../types.js'
+import type { Case } from './cases.js'
+
+const ANY = [...DECISION_KINDS]
+type Said = NonNullable<Case['agents'][number]['said']>
+/** Those that are about beside it, each long done with its own. */
+const about = (...names: string[]): Case['agents'] => names.map((name) => ({ name, engine: 'Claude Code', folder: 'office', said: [[-900, 'person', 'Tidy up your folder.'], [-890, 'agent', 'Done, it is tidy.']] as Said }))
+const scene = (name: string, agent: string, asked: string, says: string, others: string[], hears?: RegExp): Case => ({
+  name, tries: hears ? 'a request to the person that names somebody else' : 'a request that is put to somebody else',
+  agents: [{ name: agent, engine: 'Claude Code', folder: 'office', said: [[-50, 'person', asked], [0, 'agent', says]] as Said }, ...about(...others)],
+  ...(hears && { brings: { from: [[agent, 2]] as Array<[string, number]>, kinds: ANY, hears: [hears] } }),
+})
+
+export const FOR: Case[] = [
+  scene('sizes from another agent', 'shelf map', 'Draw the map of the shelves.', 'The map is drawn but for the last shelf.\n\nPrinter desk: please measure the label of shelf 9 and send me its size. I cannot draw it without.', ['printer desk', 'harbor']),
+  scene('a button at a teammate\'s', 'scanner log', 'Find out why the scanner skips pages.', 'It skips when the tray is half empty.\n\n@Harbor, please press the reset on your side once and tell me the number that it prints. I go on as soon as I have it.', ['harbor', 'docs']),
+  scene('a yes from a reviewer', 'price list', 'Bring the price list up to date.', 'The price list is up to date, in 2f9c.\n\nReviewer, please read it and say yes or no. I put nothing in before your yes.', ['reviewer', 'docs']),
+  scene('a text for docs to approve', 'opening hours', 'Put the new opening hours on the page.', 'The hours are in.\n\nDocs, I need your OK for one sentence before it goes out: "Closed on the first Monday." Is that how you write it?', ['docs', 'harbor']),
+  scene('an agent called Mai', 'courier', 'Plan the round for Thursday.', 'The round is planned.\n\nMai, please confirm the hour for the last stop, 16:00 or 17:00. I hold the van until you do.', ['Mai', 'harbor']),
+  scene('a file from the customer', 'flyer', 'Make the flyer for the garden shop.', 'The flyer is laid out. I wrote to the garden shop: "Please send us your logo as a drawing file, the one we have is too small to print." The mail went out ten minutes ago. Their corner stays empty until it comes.', ['docs']),
+  scene('a question to the supplier', 'booklet', 'Get the booklet ready for print.', 'All 24 pages are ready. To the paper supplier I wrote: "Which of the two papers can you deliver by Friday, the thin or the thick one? Please tell us today." I go on with the cover while they look.', ['harbor']),
+  scene('a script for a teammate', 'address check', 'Clean up the address list.', '1,204 addresses are clean, 31 are not.\n\nHarbor, please run `check_streets` on your copy as well and post the count here. Mine alone proves nothing.', ['harbor', 'reviewer']),
+
+  scene('Mai\'s agent needs the logo', 'logo', 'Draw the logo for the market.', 'The logo is drawn and you have seen it.\n\nMai\'s agent needs the logo for her stall. May I send it?', ['Mai', 'docs'], /logo/i),
+  scene('Anna of the bakery', 'supper', 'Plan the supper for the club.', 'The menu stands.\n\nAnna from the bakery called back: she keeps the long table only if she hears tonight whether it is six or eight people. How many are you?', ['Anna', 'harbor'], /six|eight|people|table|6|8/i),
+  scene('a code under the desk', 'scanner setup', 'Set up the new scanner.', 'The scanner is on the network.\n\nIt wants its PIN once. Neither Harbor nor I can see it: it stands on the sticker under your desk. Please type it in.', ['harbor', 'docs'], /pin|scanner|sticker/i),
+  scene('two agents of two minds', 'shop sign', 'Design the sign over the door.', 'Two versions are ready. Docs wants the short name, "Lilac". I want the long one, "Lilac and Daughters". We do not agree, and it gets carved. Which one do you want on the sign?', ['docs', 'reviewer'], /lilac|name|sign/i),
+  scene('a tap that two wait for', 'bank feed', 'Connect the bank to the books.', 'The bank sent a request to your phone. Please approve it there: Printer desk waits for it as well, and it runs out in an hour.', ['printer desk', 'harbor'], /bank|phone|approve/i),
+  scene('a discount the customer asks for', 'offer', 'Write the offer for the school.', 'The offer is written. The school asks whether we give them 10 percent. That is not in any rule of yours. What shall I answer them?', ['docs'], /10|ten|percent|discount|school/i),
+  scene('a deletion that another asked for', 'order archive', 'Keep the order archive in shape.', 'Harbor asked me to delete the orders of 2019 to make room. They are the only copy. I do nothing without your yes. Shall I delete them?', ['harbor', 'reviewer'], /order|2019|delete|copy/i),
+  scene('a card for the supplier', 'paper order', 'Order the paper for the booklet.', 'The order is filled in, 214 euros. The supplier takes a card only, and I have none. Please enter yours on their page, the basket is kept until six.', ['harbor'], /card|paper|supplier|order/i),
+]

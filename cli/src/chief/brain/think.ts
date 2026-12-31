@@ -98,6 +98,8 @@ export const CHECK_WAIT_MS = 10 * SECOND
 const CHECKS = 2
 const READ_FILE = 'read.json'
 
+/** So many names of others a look is told at most. */
+const OTHERS_NAMED = 40
 const LYING = 'It was looked at when it stopped, and left alone. Nothing is new since, and nobody has answered. Nearly all such agents are simply done and need nothing. '
   + 'Bring it only if its work is not finished and nothing will start it again: it waits for something that should have come by now, said it would go on and did not, or stopped for a go-ahead. Then the need is: stands.'
 
@@ -562,6 +564,15 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
   }
 
   /** All that a look is told, and what in it the person said themselves. */
+  /** The names of the others, and nothing else of them: a look sees one agent, and took "Harbor, please run it" for a request to the person (2026-12-31). Last of all, so that what
+   *  stands before it stays the same from one look to the next. Of many those that its message names come first, then whoever wrote last. */
+  const othersAbout = (own: string, message: string): string[] => {
+    const agents = reader.agents(), names = handles(agents), said = ` ${plain(message)} `
+    const all = agents.filter((one) => one.id !== own).map((one) => ({ name: flat(names.get(one.id) ?? one.name, 60), at: Date.parse(one.at) || 0 }))
+      .map((one) => ({ ...one, isNamed: said.includes(` ${plain(one.name)} `) })).sort((a, b) => Number(b.isNamed) - Number(a.isNamed) || b.at - a.at)
+    return all.length ? [`The other agents about, by name: ${all.slice(0, OTHERS_NAMED).map(({ name }) => name).join(', ')}.`] : []
+  }
+
   const lookText = async (l: Looked): Promise<{ text: string; theirs: string; its: string }> => {
     const { agent } = l
     const messages = await readFor(l)
@@ -587,6 +598,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       ...(calls.length ? [`What the person decided for this agent:\n${calls.join('\n')}`] : []),
       describe(agent, name, { news: messages, told, waits: waitsIn(agent.id).filter((d) => d.message !== l.message), judge: l.message, now: now(), included }),
       ...(l.why === 'again' ? [LYING] : []),
+      ...othersAbout(agent.id, messages.find((m) => m.n === l.message)?.text ?? ''),
     ]
     const read = [...told, ...messages]
     const text = parts.join('\n\n')

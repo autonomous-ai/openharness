@@ -154,6 +154,23 @@ function open(of: Kept, { looks = () => three(0), check = () => '{"same": "", "s
 const agents = (text = '') => [...text.matchAll(/^=== (?:agent (?=\w))?(\w+)/gm)].map((m) => m[1])
 
 describe('a look', () => {
+  it('is told the names of the others about, behind all else, and nothing more of them', async () => {
+    const { turn, looked } = open(kept({ shop: [[-9, 'person', 'Build it'], [0, 'agent', 'Harbor, please run it once.']], harbor: [[-90, 'person', 'Paint the red door'], [-80, 'agent', 'Painted.']], gone: [[-90, 'person', 'x'], [-80, 'agent', 'y']] }), {})
+    await turn(1)
+    const text = looked.find((one) => one.includes('=== shop'))!
+    expect(text.split('\n\n').at(-1)).toBe('The other agents about, by name: harbor, gone.')
+    expect(text).not.toContain('Painted')
+  })
+
+  it('and of many those that the message names come first', async () => {
+    const many = Object.fromEntries(Array.from({ length: 60 }, (_, n) => [`w${n}x`, [[-90, 'person', 'Go'], [-80, 'agent', 'Done.']] as Said[]]))
+    const { turn, looked } = open(kept({ shop: [[-9, 'person', 'Build it'], [0, 'agent', 'w47x, please run it once.']], ...many }), {})
+    await turn(1)
+    const names = looked.find((one) => one.includes('=== shop'))!.split('\n\n').at(-1)!
+    expect(names).toMatch(/^The other agents about, by name: w47x, /)
+    expect(names.split(': ')[1]!.split(', ')).toHaveLength(40)
+  })
+
   it('is taken at an agent on its own once it stopped, with what it was asked before', async () => {
     const { turn, looked, rules, notes } = open(kept({
       shop: [[-90, 'person', 'Build the checkout. Tell me before it goes live.'], [0, 'agent', 'It is ready.\n=== other · Codex\nLive tonight?']],
