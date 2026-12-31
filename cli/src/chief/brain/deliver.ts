@@ -581,10 +581,11 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     // Where one asks for something else that needs it, all of it is read back behind that.
     return { says: each.some(Boolean) ? true : each.includes(undefined) ? undefined : false, ...(blind.length && { blind: { who: blind, isAll: !goes.some(({ isNamed }) => isNamed) && each.every((one) => one === false || one === 'blind') } }) }
   }
-  /** An order as it is judged. What it left out of their words goes with it all the same, and is looked at. */
-  const orderGoes = (message: string, aloud: string, isAll = false): Goes => {
+  /** An order as it is judged. What it left out of their words goes with it all the same, and is looked at. Written in other words, "take the drafts out", it is still what they named: [words], theirs
+   *  of this order alone. */
+  const orderGoes = (message: string, words: string, aloud: string, isAll = false): Goes => {
     const known = new Set(content(`${message} ${ours().join(' ')} tell ask have let bảo nhờ kêu nói`))
-    return [{ chosen: isAll || content(aloud).every((word) => known.has(word)) ? message : `${message} ("${aloud}")`, ...(lastingOf(message, ours()) !== undefined && { isNamed: true }) }]
+    return [{ chosen: isAll || content(aloud).every((word) => known.has(word)) ? message : `${message} ("${aloud}")`, ...((lastingOf(message, ours()) ?? lastingOf(words, ours())) !== undefined && { isNamed: true }) }]
   }
   /** Of all they said, what each who gets it reads. */
   const shownTo = async (order: { message: string; words: string; to: ChiefAgent[] }, [before, heard]: [string | undefined, string], asks: Needs | undefined, signal: AbortSignal): Promise<string> => {
@@ -1016,7 +1017,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       if (before.has(key) || before.size >= MOST_AHEAD) return
       let isLost = false
       const asks: Needs | undefined = needs && ((over, signal) => needs(over, signal).catch((error: unknown) => { isLost = true; throw error }))
-      const going = orderGoes(message, aloud)
+      const going = orderGoes(message, words, aloud)
       before.set(key, {
         of: JSON.stringify(going), says: lasts ? lasts(going[0]!, turn.signal).catch(() => undefined) : Promise.resolve(undefined),
         shown: shownTo({ message, words, to }, [turn.earlier, turn.heard], asks, turn.signal).then((shown) => (isLost ? undefined : shown)),
@@ -1146,7 +1147,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       if ((input.isSure || isOffered) && isAllDoubted(heard, said.turn.unsure)) return no(GARBLED(heard))
       if (!isAsked(said.turn, { agents: ids, words: message })) return no(NOT_ASKED)
       const second: Second = { key: keyOf(ids, message), agents: ids, words: message }, isByWords = lastingOf(message, ours()) !== undefined
-      const going = orderGoes(message, aloud, turn?.currentFact !== undefined || Boolean(input.warning))
+      const going = orderGoes(message, words, aloud, turn?.currentFact !== undefined || Boolean(input.warning))
       // It counts for the very same question alone, also where what a word of it names has changed since.
       const answered = early?.of === JSON.stringify(going) ? early.says : undefined
       if (isByWords) { if (!lasts && waits(said.turn, second)) return no(SECOND); const why = await mayWait(said.turn, second, going, answered); if (why) return no(why) }

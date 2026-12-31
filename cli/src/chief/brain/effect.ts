@@ -48,15 +48,6 @@ function toldOf({ d, chosen, wrote = '' }: Going): string {
   return redact(asked ?? ordered(chosen))
 }
 
-/** How sure it has to be that it is only a draft: of 200 plays of such orders all were surer, and of 380 of grave ones, "send the draft out" among them, none was (2026-12-31). */
-const IS_DRAFT = 0.9
-/** Whether what a word names as grave stays with the agent and them: "delete the sentence you just put in your own draft" was read back each time. Asked in the place of the first
- *  question, which takes "overwrite it" for a thing that can be undone. */
-const isDraft = async (going: Going, access: LookAccess, signal: AbortSignal): Promise<boolean | undefined> => {
-  const [small] = await twice((ms, until) => chancesOf({ system: prompt('draft'), text: toldOf(going), access, words: ['small', 'grave'], timeoutMs: ms, signal: until, isToSend: true }), access, signal, EFFECT_MS) ?? []
-  return small === undefined ? undefined : small > IS_DRAFT
-}
-
 /** How sure it has to be that nothing protects less, and that its agent knows what it asks: of 632 ordinary ones none was less sure, and none of 110 others was as sure (2026-12-31). */
 const SURE = 0.85
 /** How much of an agent's message is read: its question stands at the end of it. */
@@ -76,7 +67,8 @@ export async function guardOf(going: Going, access: LookAccess, signal: AbortSig
 /** Both are asked at once, so that they wait for the slower of the two and no longer. It goes only where both say so. */
 export const lastsBy = (access: LookAccess, agents: () => string[] = () => []): Lasts => async (going, signal) => {
   const first = async (): Promise<boolean | undefined> => {
-    if (going.isNamed) { const is = await isDraft(going, access, signal); return is === undefined ? undefined : !is }
+    // What code knows by its words no model takes back: "delete the drafts at six" was taken for a draft of the agent's own, and went (2026-12-31).
+    if (going.isNamed) return true
     if (going.isLeft || (!going.d && isUndone(going.chosen))) return false
     const odds = await effectOf(going, access, signal, EFFECT_MS, agents())
     return odds === undefined ? undefined : odds > IS_GRAVE
