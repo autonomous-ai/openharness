@@ -800,6 +800,13 @@ describe('every message is read before it goes', () => {
     expect(await tell(heard, message)).toMatchObject({ ok: false, why: expect.stringMatching(why) })
     expect(went()).toEqual([])
   })
+  it('what they only tell of an agent does not go back to it, and what they tell the agent does', async () => {
+    reader.add('Planner')
+    how = async () => (/says/.test(read.at(-1)!.said) ? 'against' : 'so')
+    expect(await tell('The planner says the total is wrong.', 'The total is wrong.', {}, ['Planner'])).toMatchObject({ ok: false })
+    expect(await tell('Docs, the total is wrong.', 'The total is wrong.')).toMatchObject({ ok: true })
+    expect(went()).toEqual(['Docs: The total is wrong.'])
+  })
   it('a number that nobody said is refused by code, and nobody is asked of that', async () => {
     expect(await tell('Tell Docs to print them.', 'Print 40 of them.')).toMatchObject({ ok: false })
     expect(await tell('Tell Docs to print them.', 'Print forty of them.')).toMatchObject({ ok: false })

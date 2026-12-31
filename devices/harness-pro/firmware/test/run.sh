@@ -98,8 +98,6 @@ cc "${cflags[@]}" -o "$out/test_frame_stats" "$here/test_frame_stats.c" "${objs[
 "$out/test_frame_stats"
 cc "${cflags[@]}" -o "$out/test_needs" "$here/test_needs.c" "${objs[@]}"
 "$out/test_needs"
-cc "${cflags[@]}" -o "$out/test_ph_need" "$here/test_ph_need.c" "${objs[@]}"
-"$out/test_ph_need"
 # touch_edge.c (#5567): the GT911's edge stretch on the Pro's module undone, for its measured config alone.
 cc "${cflags[@]}" -o "$out/test_touch_edge" "$here/test_touch_edge.c" "${objs[@]}"
 "$out/test_touch_edge"

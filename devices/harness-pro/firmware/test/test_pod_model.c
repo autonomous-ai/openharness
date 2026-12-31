@@ -1065,7 +1065,7 @@ static void pod_model_test_unread(void) {
     CHECK(M.unread_count == POD_UNREAD_MAX && !strcmp(M.unread[0].agent, "g18") && !strcmp(M.unread[POD_UNREAD_MAX - 1].agent, "g3"));
     CHECK(pod_model_unread_find(&M, "g2") == NULL && pod_model_unread_find(&M, "g3") != NULL);
 
-    // Remove: seen (elsewhere) queues nothing; read (here) queues a notif.read only for an entry with a token.
+    // Remove: seen elsewhere, or read here.
     pod_model_reset(&M);
     pod_model_unread_clear(&M);
     pod_model_unread_append(&M, "a1", "Alpha", "tok1", "one", 500);
@@ -1074,16 +1074,13 @@ static void pod_model_test_unread(void) {
     pod_model_unread_append(&M, "", "none", "", "none", 500);
     CHECK(M.unread_count == 2 && !strcmp(M.unread[0].agent, "a1") && !strcmp(M.unread[0].token, "tok1") && M.unread[0].elapsed_s == -1);
     CHECK(!pod_model_unread_seen(&M, "a1", "other") && M.unread_count == 2);   // another occurrence of the same agent
-    CHECK(pod_model_unread_seen(&M, "a1", "tok1") && M.unread_count == 1 && M.read_count == 0);
+    CHECK(pod_model_unread_seen(&M, "a1", "tok1") && M.unread_count == 1);
     CHECK(!pod_model_unread_seen(&M, "a1", NULL) && !pod_model_unread_read(&M, "zz"));
     CHECK(!pod_model_unread_seen(&M, "a2", "tokOld") && M.unread_count == 1);   // a live entry has no token: an old occurrence's seen keeps it
-    CHECK(pod_model_unread_read(&M, "a2") && M.unread_count == 0 && M.read_count == 0);   // no token: nothing to send
+    CHECK(pod_model_unread_read(&M, "a2") && M.unread_count == 0);
     pod_model_unread_append(&M, "a1", "Alpha", "tokA", "one", 600);
     pod_model_unread_append(&M, "a3", "Gamma", "tokC", "three", 600);
     CHECK(pod_model_unread_read(&M, "a3") && pod_model_unread_seen(&M, "a1", NULL) && M.unread_count == 0);   // a token-less seen drops any
-    pod_read_out_t out[4];
-    CHECK(pod_model_take_reads(&M, out, 4) == 1 && !strcmp(out[0].agent, "a3") && !strcmp(out[0].token, "tokC"));
-    CHECK(pod_model_take_reads(&M, out, 4) == 0);
 
     // Replace-all: the list is exactly what was sent (in order), over what was there.
     pod_model_unread_add(&M, "old", "Old", "stale", 0, 1);
@@ -1095,15 +1092,6 @@ static void pod_model_test_unread(void) {
         pod_model_unread_append(&M, id, id, "t", "x", 7000);
     }
     CHECK(M.unread_count == POD_UNREAD_MAX && !strcmp(M.unread[0].agent, "r0") && M.unread[0].at_ms == 7000);
-    // The queue of reads loses its oldest when full.
-    pod_model_reset(&M);
-    for (int i = 0; i < POD_READS_MAX + 2; i++) {
-        char id[8];
-        snprintf(id, sizeof id, "q%d", i);
-        pod_model_unread_append(&M, id, id, "tk", "x", 1);
-        pod_model_unread_read(&M, id);
-    }
-    CHECK(M.read_count == POD_READS_MAX && !strcmp(M.reads[0].agent, "q2"));
 }
 
 // Pets's data: step times, six steps, a failed turn, the unread kind, and the turn stats.
@@ -1360,40 +1348,29 @@ static void pod_model_test_host_names(void) {
 }
 
 // Chef or builder (owner, 2026-10-16): a turn draws once as it starts (pod_model_random) and keeps it to its end, through
-// activity, steps and a question; the room and the Home card play the same scene. No source (host default): always the chef.
+// activity, steps and a question. The Max plays it. No source (host default): always the chef.
 static uint32_t rnd_n;
 static uint32_t rnd_count(void) { return rnd_n++; }
 static void pod_model_test_work_alt(void) {
     fresh();
     const pod_agent_t *a = pod_model_find(&M, "a1");
     pod_model_turn(&M, "a1", "started", "", 0, 1000);
-    CHECK(a->state == POD_WORKING && !a->work_alt && ph_room_scene(&M, a) == POD_SCENE_WORK);
+    CHECK(a->state == POD_WORKING && !a->work_alt);
     pod_model_turn(&M, "a1", "done", "", 3, 1500);
     pod_model_random(rnd_count);
     rnd_n = 1;
     pod_model_turn(&M, "a1", "started", "", 0, 2000);
-    CHECK(a->work_alt && rnd_n == 2 && ph_room_scene(&M, a) == POD_SCENE_WORK_ALT);
+    CHECK(a->work_alt && rnd_n == 2);
     pod_model_turn(&M, "a1", "activity", "Reading files", 2, 2100);
     pod_model_turn(&M, "a1", "verb", "Infusing", 2, 2200);
     pod_model_turn(&M, "a1", "step", "Read · a.c", 3, 2300);
     pod_model_question(&M, "a1", "Delete the build folder?");
-    CHECK(ph_room_scene(&M, a) == POD_SCENE_ASK);
     pod_model_question_close(&M, "a1");
     pod_model_turn(&M, "a1", "activity", "Writing", 4, 2400);
-    CHECK(a->work_alt && rnd_n == 2 && ph_room_scene(&M, a) == POD_SCENE_WORK_ALT);   // one draw for the whole turn
+    CHECK(a->work_alt && rnd_n == 2);   // one draw for the whole turn
     pod_model_turn(&M, "a1", "done", "", 5, 2500);
     pod_model_turn(&M, "a1", "started", "", 0, 3000);
     CHECK(!a->work_alt && rnd_n == 3);   // the next turn draws again: both come up
-    rnd_n = 1;
-    pod_model_turn(&M, "a2", "started", "", 0, 3000);   // Codex has no builder: a drawn builder plays its one WORK
-    const pod_agent_t *b = pod_model_find(&M, "a2");
-    CHECK(b->work_alt && ph_room_scene(&M, b) == POD_SCENE_WORK);
-    // The room draws the builder at exactly 2x, as the chef (its 273 px gets the wider square).
-    for (int k = 0; k < 2; k++) {
-        ht_scene_t s; ht_scene_clear(&s, 0);
-        ph_room_pet(&s, &M, a, k ? POD_SCENE_WORK_ALT : POD_SCENE_WORK, 380, 566, 0, 0);
-        CHECK(s.count == 2 && s.runs[0].radius == 16 && s.runs[1].radius == 16);
-    }
     pod_model_random(NULL);
 }
 

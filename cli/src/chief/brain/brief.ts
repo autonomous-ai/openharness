@@ -23,6 +23,7 @@ import { asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, co
 import { asSaid } from './lead.js'
 import { mentioned, NAMED, named, namesOf, type Name } from './names.js'
 import { mayName } from './saidWhom.js'
+import { slipOf } from './slip.js'
 import type { Notes } from './notes.js'
 import { isBehind, type Behind } from './speech.js'
 import { makeRoom, sectionsOf, stamp, type Left, type Section } from './page.js'
@@ -154,8 +155,6 @@ export interface Stands {
   leaves?: string
   /** It asked whether to go to this one from now on, as nobody could tell that they had said so (decide/mode.ts). */
   mode?: Mode
-  /** They were asked for permission to learn from their old sessions. */
-  history?: true
   /** It asked for their words once more, and they would not: what they had been asked before that is not before them any more, and a yes has it put again. */
   left?: string
   /** It asked for a minute, for these. */
@@ -485,6 +484,8 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       if (turn.means?.length) text += `By "${turn.means.length > 1 ? 'they' : 'it'}" they mean ${turn.means.map(nameOf).join(' and ')}: do not ask whether they do, and say the name.\n`
       const maybe = mayName(reader.agents(), turn.heard)
       if (maybe) text += `${maybe}\n`
+      const slip = slipOf(turn.heard)
+      if (slip) text += `They put themselves right as they spoke: "${slip.now}" stands in place of "${slip.was}". Only that counts, and it is clear: it is no "not", and no choice between the two.\n`
       return { text: `${text}They said: "${asSaid(turn)}"\nAnswer in ${tongue === 'vi' ? 'Vietnamese' : 'English'}, ${wantsMore(turn.heard) ? 'in up to four short sentences' : background ? 'in three short sentences' : isStatus ? 'in two short sentences' : 'in one short sentence'}, as <say>[feeling] …</say>.`, view: viewed.length > 0 }
     },
     sources(asked) {

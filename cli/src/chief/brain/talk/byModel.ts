@@ -197,10 +197,10 @@ export function openByModel(talk: Talking): ByModel {
     const isNamed = mentioned(talk.reader.agents(), heard).some(({ score }) => score >= NAMED)
     // None of their words shows an order, and there may be one all the same: "Otter, no more emojis." Another reader (orders.ts) is asked while the model answers, and waited for
     // where that called no tool and is about to state something: "Got it, no more emojis." was heard of an order that nobody got.
-    let isRead = !talk.orders || acting || maybe || turn.mayBeCall === true || isYesOrNo(heard) || (isQuestion(heard) && !(isNamed && !heard.trimEnd().endsWith('?'))) || isForChief(heard) || !(isStated || isNamed), verdict: boolean | undefined
+    let isRead = !talk.orders || acting || maybe || turn.mayBeCall === true || isYesOrNo(heard) || (isQuestion(heard) && !(isNamed && !heard.trimEnd().endsWith('?'))) || isForChief(heard) || !(isStated || isNamed)
     const takeFor = (is: boolean | undefined): void => {
       if (isRead) return
-      [isRead, verdict] = [true, is]
+      isRead = true
       // Nobody could say: an agent's name in it is enough to ask the model once more, and nothing sounds as if it was done.
       if (!(is ?? isNamed)) return
       maybe = strict = isOwnWish = turn.maybe = true
@@ -544,7 +544,7 @@ export function openByModel(talk: Talking): ByModel {
           // of a yes to nothing, after which the model said that something went, they are asked who is to hear what.
           if (!isOwnWish && (isSo || turn.words || isQuestion(heard))) reply.text ||= isSo || (turn.words ? '' : SAID.noAnswer[talk.tongue])
           // What they only told of an agent was no order that did not go.
-          else reply.text ||= verdict === false && isNamed && isStated ? SAID.okay[talk.tongue] : acting || maybe || asked || mentioned(talk.reader.agents(), heard).length ? talk.notSent(turn) : SAID[isOfReminder || reply.isReminder ? 'noReminders' : (claimed || reply.claimed) && !reply.isNoted && (isYesOrNo(heard) || afterYes(heard) !== heard) ? 'whom' : !reply.isNoted ? 'cannot' : isQuestion(heard) ? 'noAnswer' : asksForIt(heard) ? 'notDone' : 'okay'][talk.tongue]
+          else reply.text ||= acting || maybe || asked || mentioned(talk.reader.agents(), heard).length ? talk.notSent(turn) : SAID[isOfReminder || reply.isReminder ? 'noReminders' : (claimed || reply.claimed) && !reply.isNoted && (isYesOrNo(heard) || afterYes(heard) !== heard) ? 'whom' : !reply.isNoted ? 'cannot' : isQuestion(heard) ? 'noAnswer' : asksForIt(heard) ? 'notDone' : 'okay'][talk.tongue]
         }
       }
     }

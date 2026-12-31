@@ -1877,6 +1877,15 @@ describe('Chief begins', () => {
       await pass(20 * 60_000)
       expect(devices.clips.slice(before).map(({ text }) => text.replace('Site and Docs', 'Docs and Site').replace(/^(?!Welcome back\. )/, 'Welcome back. '))).toEqual(then ? [then] : [])
     })
+    // Its agent asked nothing, and "Site asks about" was not so (2026-12-31).
+    it.each([['The clinic has the new times.', 'Welcome back. Site has news about clinic times. Want to hear it?'], ['The clinic has the new times. Which one suits you?', 'Welcome back. Site has a question about clinic times. Want to hear it?']])('who only told something has asked nothing: "%s"', async (wrote, words) => {
+      const wentAt = gone(), message = reader.write(agents[0]!, 'agent', wrote).n
+      waits('Clinic times', { agent: agents[0]!.id, message })
+      await back(wentAt)
+      await pass(5_000)
+      expect(last()).toBe(words)
+      expect(await say('yes')).toContain('The clinic times are ready.')
+    })
     it('nor speaks over who speaks up meanwhile', async () => {
       const wentAt = gone()
       judgesMs = 2_800

@@ -131,10 +131,14 @@ describe('in the talk', () => {
     expect(await say('Otter says the count is off.')).toBe('Shall Otter count them again?')
     expect(devices.sends).toEqual([])
   })
-  it('and where it says that again they hear that Chief has heard them, and no more', async () => {
+  // "Noted." was heard then of what had been an order all the same, and nobody had it.
+  it('and where it says that again they hear that nothing went', async () => {
     verdict = async () => false
     says = ['Got it, Otter counts them again now.']
-    expect(await say('Otter says the count is off.')).toMatch(/^(?:Okay|Noted)\.$/)
+    const said = await say('Otter says the count is off.')
+    expect(said).toMatch(/Otter/)
+    expect(said).not.toMatch(/^(?:Okay|Noted|Got it)/)
+    expect(devices.sends).toEqual([])
   })
   it('what claims nothing is said as it is, and nobody is asked twice', async () => {
     verdict = async () => false

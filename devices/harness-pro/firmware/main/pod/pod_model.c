@@ -1080,15 +1080,6 @@ bool pod_model_unread_seen(pod_model_t *m, const char *agent, const char *token)
 bool pod_model_unread_read(pod_model_t *m, const char *agent) {
     int i = unread_idx(m, agent);
     if (i < 0) return false;
-    if (m->unread[i].token[0]) {
-        if (m->read_count >= POD_READS_MAX) {   // a full queue loses its oldest
-            memmove(&m->reads[0], &m->reads[1], (POD_READS_MAX - 1) * sizeof m->reads[0]);
-            m->read_count--;
-        }
-        pod_read_out_t *r = &m->reads[m->read_count++];
-        pod_copy_str(r->agent, sizeof r->agent, m->unread[i].agent);
-        pod_copy_str(r->token, sizeof r->token, m->unread[i].token);
-    }
     unread_drop(m, i);
     return true;
 }
@@ -1139,14 +1130,6 @@ bool pod_model_needs(pod_model_t *m, const ht_need_t *rows, int count, uint32_t 
     return ht_needs_replace(&m->needs, rows, count, now_ms);
 }
 
-int pod_model_take_reads(pod_model_t *m, pod_read_out_t out[], int max) {
-    int n = m->read_count < max ? m->read_count : max;
-    memcpy(out, m->reads, (size_t)n * sizeof out[0]);
-    memmove(&m->reads[0], &m->reads[n], (size_t)(m->read_count - n) * sizeof m->reads[0]);
-    m->read_count = (uint8_t)(m->read_count - n);
-    return n;
-}
-
 const ht_need_t *pod_home_request(const pod_model_t *m, const pod_agent_t *a)
 {
     if (!m->needs_on) return NULL;
@@ -1192,13 +1175,12 @@ bool pod_has_news(const pod_model_t *m, const char *id)
     return false;
 }
 
-bool pod_model_news(pod_model_t *m, const char *const ids[], int n)
+void pod_model_news(pod_model_t *m, const char *const ids[], int n)
 {
     static EXT_RAM_BSS_ATTR char was[POD_NEWS_MAX][ID_MAX];   // under the app's lock, as the model is
     const int had = m->news_count;
     memcpy(was, m->news, sizeof was);
     int count = 0;
-    bool fresh = false;
     for (int old = 0; old < 2; old++) {   // those that were none before, then the others in their order
         for (int i = 0; i < (old ? had : n); i++) {
             const char *id = old ? was[i] : ids[i];
@@ -1206,12 +1188,10 @@ bool pod_model_news(pod_model_t *m, const char *const ids[], int n)
             for (int k = 0; k < (old ? n : had) && !stays; k++) stays = !strcmp(old ? ids[k] : was[k], id);
             if (stays != old || count == POD_NEWS_MAX) continue;
             pod_copy_str(m->news[count++], ID_MAX, id);
-            fresh |= !old;
         }
     }
     m->news_count = (uint8_t)count;
     m->revision++;
-    return fresh;
 }
 
 bool pod_is_green(const pod_model_t *m, const pod_agent_t *a)

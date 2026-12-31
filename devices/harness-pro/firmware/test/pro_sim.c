@@ -360,8 +360,8 @@ unsigned pro_rec_loudness(void) { return g_rec.activity.loudness; }
 bool audio_capture_init(void) { return true; }
 // Only the simulated clock advances the speaker: how much of the clip there is, how far it is, and for how long it has been
 // dry. No PCM leaves the simulator.
-static int64_t g_chime_end;
-static unsigned g_chimes;
+static int64_t g_beep_end;
+static unsigned g_beeps;
 static bool g_speaker = true;
 static struct { bool on, whole, played; int64_t have, at, ms, dry, cut; } g_say;   // cut: when it was silenced, 0 not
 static void say_run(void)   // up to now
@@ -404,19 +404,13 @@ bool audio_speech_ready(void) { return !g_settling; }
 bool audio_supply(unsigned *mv, unsigned *volume, bool *took_power) { *mv = g_supply.mv; *volume = g_supply.volume; *took_power = g_supply.took; return g_supply.mv && !g_settling; }
 static unsigned g_volume = 60;
 void audio_speech_volume(unsigned percent) { g_volume = percent > 60 ? 60 : percent; }   // audio_capture.c's most
-bool audio_beep_active(void) { return audio_speaking() || g_now_ms < g_chime_end; }
+bool audio_beep_active(void) { return audio_speaking() || g_now_ms < g_beep_end; }
 void audio_beep(void)
 {
     if (audio_beep_active() || g_rec.recording) return;
-    g_chime_end = g_now_ms + beep_tone_samples() * 1000LL / AUDIO_SAMPLE_RATE;
+    g_beeps++;
+    g_beep_end = g_now_ms + beep_tone_samples() * 1000LL / AUDIO_SAMPLE_RATE;
 }
-void audio_chime(void)
-{
-    if (audio_beep_active() || g_rec.recording) return;
-    g_chimes++;
-    g_chime_end = g_now_ms + chime_tone_samples() * 1000LL / AUDIO_SAMPLE_RATE;
-}
-
 static void rec_pcm(const uint8_t *pcm, size_t n)
 {
     // The same 10 ms blocks as the ES7210's.
@@ -766,7 +760,7 @@ static void put_keys(const pod_ui_t *u)
     fputs(",\"keys\":{", g_out);
     for (int h = 0; h < u->frame.hit_count; h++) {
         const pod_hit_t *hit = &u->frame.hits[h];
-        if (hit->action != POD_A_FOLLOW || u->nav.agent[0]) continue;
+        if (hit->action != POD_A_FOLLOW) continue;
         const pod_key_t k = pod_key_read(&g_scene, hit->x, hit->y);
         if (!first) fputc(',', g_out);
         first = false;
@@ -790,7 +784,7 @@ static void put_screen(void)
     const pod_model_t *m = &u->model;
     const struct pod_chief *c = &m->chief;
     const bool mic = c->recording && !c->sending;
-    // What Chief's light does, the large one or the small one, and the screen. `note` and `look` are Live's.
+    // What Chief's light does, the large one or the small one, and the screen. `note` is Live's.
     fprintf(g_out, "{\"dark\":%s,\"mic\":%s,\"light\":\"%s\",\"page\":\"%s\",\"talk\":%s,\"volume\":%u,\"note\":",
             pro_app_asleep() ? "true" : "false", mic ? "true" : "false",
             c->recording && !c->direct[0] ? "listens" : c->thinking || (c->speaking && c->gap) ? "thinks" : c->speaking ? "speaks" : "rests",
@@ -807,9 +801,7 @@ static void put_screen(void)
     put_keys(u);
     fputs(",\"app\":", g_out);   // the one chosen in the line over Live
     put_str(u->nav.app, sizeof u->nav.app);
-    fprintf(g_out, ",\"chimes\":%u,\"look\":", g_chimes);
-    put_str(u->nav.agent, sizeof u->nav.agent);
-    fputs(",\"lit\":", g_out);
+    fprintf(g_out, ",\"beeps\":%u,\"lit\":", g_beeps);
     put_str(m->decisions.lit, sizeof m->decisions.lit);
     fputs(",\"rows\":[", g_out);
     for (int i = 0; i < m->decisions.rows; i++) {

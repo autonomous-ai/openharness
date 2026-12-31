@@ -12,7 +12,7 @@ voice. Then the next one. Chief around it: [chief.md](chief.md).
    voice, and they go on: back and forth, as with anybody.
 3. **It ends by itself** once nobody has said a word for twenty seconds, whatever noise the room makes. Nothing has to be pressed. The agent goes on working, and what it has for them
    later is green.
-4. **Green is for them.** What an agent has for them that is on no line with them turns its key green, with one soft chime: it answers their call, waits for their decision, or did not
+4. **Green is for them.** What an agent has for them that is on no line with them turns its key green, without a sound: it answers their call, waits for their decision, or did not
    get their words. That an agent is done with work that they did not give it here never is: with a hundred at work every tile would be green. On LIVE they drive; the rest Chief
    follows for them. Nobody speaks here but the one whose line is open.
 5. **They press a green one, and it says what is new**, in one to three short sentences. Then they are on its line, as after 1: they answer, or leave it.
@@ -152,7 +152,7 @@ A clip of the line's agent is taken as long as they are saying nothing, whatever
 | `chief.control {op:"last", by:"tap"}` | A press on the tile whose line is open, or a swipe away, while they are heard: `voice.end` comes with it, and `over` by `tap` right behind, without waiting for anything. While its agent speaks: `chief.played {ok:false}`, and `over`. Before its first sound: `over` alone; what is still sent of that clip gets -1. |
 | `chief.control {op:"screen", screen:"live"\|"light"\|"decisions"}` | They went there. Also after each `chief.ready`. |
 | `chief.say {…, to}` | That agent speaks: after a `next`, or on its own line. Taken on LIVE alone and of an agent that has a tile, else refused (-1); and so it is while they say something: a voice as near as theirs was heard and a word was made out, or one was heard within the last second or two. The words of others farther off keep no agent from speaking. How near that is the Pro knows by how loud their own words were, after a press or in a turn that `renews`; until then any voice may be theirs for its first 1.5 s. A colleague, or an office that hums, keeps no agent from speaking. Where no word came of what it was refused for, the Pro begins the next recording by itself, and the clip is offered with that. |
-| `chief.news {ids}` | The green tiles, whole each time, nine at most, as many as one screen has: who asks them first, then the newest. The next one is among them once they have heard one. One that was not in the last list chimes, where they are on LIVE and nobody talks. The key whose line is open is in none until its `over`: how that looks is the Pro's own. With none told 1.5 s after a `chief.ready` none is green. |
+| `chief.news {ids}` | The green tiles, whole each time, nine at most, as many as one screen has: who asks them first, then the newest. The next one is among them once they have heard one. The key whose line is open is in none until its `over`: how that looks is the Pro's own. With none told 1.5 s after a `chief.ready` none is green. |
 | `chief.sent {id, to}` | `to` has their words. The key shows nothing of it. |
 
 A press on another tile while a recording is under way ends that with `voice.end`; a talk with Chief is over (`over` by `tap`). The tile of the line is always on the glass: a grid that

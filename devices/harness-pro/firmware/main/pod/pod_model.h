@@ -117,9 +117,6 @@ typedef struct {
     int32_t elapsed_s;                   // the turn's length, -1 unknown
     uint16_t turn;                       // the agent's turn it was filed in (pod_agent_t.turn)
 } pod_unread_t;
-// An entry read here whose token the host must hear about (notif.read); pro_app drains these.
-typedef struct { char agent[ID_MAX], token[POD_TOKEN_MAX]; } pod_read_out_t;
-#define POD_READS_MAX 4
 
 // What the first screen tells a person while no session is up (pro_cable's, as the round dial's wordmark hint): no USB
 // host on the cable, or a host no daemon has answered for 5 s.
@@ -144,7 +141,6 @@ typedef struct {
     // Chief (docs/chief.md), as his light shows it.
     struct pod_chief {
         bool ready;                      // Chief is there: the light is lit, else grey and still (Live needs none of it)
-        bool quiet;                      // held: Chief never speaks first
         bool talk;                       // a talk is on, from its first tap or clip until it is over
         bool overs;                      // the computer says of each recording to Chief when it is over
         bool lines;                      // the computer knows lines (docs/live-talk.md): a tile of Live is pressed to talk with its agent, else for a note
@@ -188,7 +184,7 @@ typedef struct {
         uint32_t early_at;               // a tap on the light that he has not answered: it waits a little for one who is not there yet, or for the next as Harness starts again
         uint32_t refused_at;             // when a touch found nobody there: the small "no" of the light, or of the row `refused`
         char refused[DEC_ID_MAX];
-        uint32_t asked_at;               // when a touch asked for one sentence: why he is not there, or what a hold has done
+        uint32_t asked_at;               // when a touch asked for one sentence: why he is not there
     } chief;
     decisions_t decisions;               // the screen left of the light
     pod_wall_t wall;
@@ -198,8 +194,6 @@ typedef struct {
     bool clock_set;
     pod_unread_t unread[POD_UNREAD_MAX];
     uint8_t unread_count;
-    pod_read_out_t reads[POD_READS_MAX];
-    uint8_t read_count;
     pod_app_t apps[POD_APPS_MAX];        // the last `apps` frame's list, in its order; rows past app_count are zero
     uint8_t app_count;
     char app_shown[CABLE_APP_ID_MAX];    // `shown`: the app whose ring the daemon sends ("" none)
@@ -346,7 +340,7 @@ void pod_model_unread_clear(pod_model_t *);
 void pod_model_unread_append(pod_model_t *, const char *agent, const char *name, const char *token, const char *text, uint32_t now_ms);
 // Read elsewhere (notif.seen): drop the agent's entry. With a token, only an entry that has that token or none. True if dropped.
 bool pod_model_unread_seen(pod_model_t *, const char *agent, const char *token);
-// Read here: the same, and an entry that had a token is queued in reads[] for notif.read.
+// Read here (the Max's screens).
 bool pod_model_unread_read(pod_model_t *, const char *agent);
 const pod_unread_t *pod_model_unread_find(const pod_model_t *, const char *agent);
 // Whether the turn the agent's screens show failed: its flag, or an unread FAILED entry filed in this same turn. An entry
@@ -369,8 +363,6 @@ bool pod_model_holds_row(const pod_model_t *, const char *agent_id);
 void pod_model_need_who(const pod_model_t *, const ht_need_t *row, const char **name, const char **engine);
 // The entry of a question that was just asked (the toast needs one): like pod_model_unread_add, marked `ask`.
 void pod_model_unread_ask(pod_model_t *, const char *agent, const char *name, const char *text, uint32_t now_ms);
-// Take the queued notif.read frames (at most max); returns the count.
-int pod_model_take_reads(pod_model_t *, pod_read_out_t out[], int max);
 
 // "now", "3m", "1h", "2d" for an age in seconds (pod_shared.c), at most "99d": never more than 3 characters.
 enum { POD_AGE_DAYS_MAX = 99 };
@@ -391,8 +383,8 @@ bool pod_has_tile(const pod_model_t *m, const char *id);
 bool pod_has_news(const pod_model_t *m, const char *id);
 // Its key is green: it has something for them. Which those are the computer tells; where it does not know lines, they are who asks.
 bool pod_is_green(const pod_model_t *m, const pod_agent_t *);
-// The agents with news, whole each time. True: one of them had none before.
-bool pod_model_news(pod_model_t *m, const char *const ids[], int n);
+// The agents with news, whole each time.
+void pod_model_news(pod_model_t *m, const char *const ids[], int n);
 // Somebody talks there: they, on its line or in a note to it, or that agent on its line.
 bool pod_talks_on(const pod_model_t *m, const char *id);
 // They pressed its green key, and it has not begun to speak yet.

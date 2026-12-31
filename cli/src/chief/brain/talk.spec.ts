@@ -868,6 +868,12 @@ describe('a decision', () => {
     expect(devices.sends).toEqual([])
   })
 
+  it.each([['Site thì cắt đoạn cuối à không đoạn đầu', true], ['Site thì cắt đoạn cuối, chừa đoạn đầu', false]])('is told what stands in place of what where they put themselves right: "%s"', async (words, isSlip) => {
+    mind = () => 'Dạ.'
+    await say(words)
+    expect(asked.find((one) => one.includes('They said: "'))!.includes('"đoạn đầu" stands in place of "đoạn cuối"')).toBe(isSlip)
+  })
+
   // Design part 5, rule 3: with the agent's words beside theirs the model asked in 8 of 10 where they clash, against 5 without.
   it.each([
     ['By the way, the old video was made for the fair.', 'Good to know, the fair is soon.', true],
