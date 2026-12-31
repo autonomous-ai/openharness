@@ -49,6 +49,7 @@ import { keyOf, takesIt } from './second.js'
 import { aloud, asksHalf, asksWhole, leaveSaid, MOST_LETTERS, questionsIn, restSaid, SAID, whatSaid, sentences, bareOption, crowdSaid, notToldSaid, sendsSaid, tellNowSaid, tellSaid } from './speech.js'
 import { untraced } from './steps.js'
 import { openVoice } from './voice.js'
+import { asksOnly } from './deadline.js'
 import { wantsTime } from './time.js'
 import { steers } from './steers.js'
 import { calledOf, isFarBelow, nearer, openRoom, SURELY, type Overheard } from './toWhom.js'
@@ -818,6 +819,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const read = async (): Promise<Reading | undefined> => await talk.reads!({ d: q, since, heard: turn.heard, ...(advice && { advice }) }, turn.signal).catch(() => undefined)
     // No answer in time is asked for once more by itself.
     const reading = read().then((one) => one ?? (turn.signal.aborted ? undefined : read()))
+      // A question puts nothing off: "How long do I have to decide?" was read as a wish to wait, and moved it by an hour (2026-12-31).
+      .then((one) => (one && one.ways.later > 0 && asksOnly(turn.heard) ? { ...one, ways: { ...one.ways, later: 0, else: one.ways.else + one.ways.later } } : one))
     all.set(key, reading)
     return reading
   }

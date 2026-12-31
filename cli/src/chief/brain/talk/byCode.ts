@@ -46,6 +46,7 @@ import { otherThing, thingChosen, twoSaid } from '../otherThing.js'
 import { withChange } from '../withChange.js'
 import { yesWords } from '../ownOffer.js'
 import { hasAll, insteadSaid, isHalfLimit, isWrongOne, isOnlyNo, NO_LIMIT, keyOf, limitOf, limitsIt, limitToIdea, namesSaid, repeatsLimit, saysWhole, withLimit, otherAct, yesFirst } from '../second.js'
+import { asksDeadline, asksWho, deadlineSaid, tooLateSaid } from '../deadline.js'
 import { againAt, dueSaid, offersToKeep, wantsTime } from '../time.js'
 import { questionOf } from '../sound.js'
 import { asksChief, quietWish, takesBack } from '../quiet.js'
@@ -371,20 +372,28 @@ export function openByCode(talk: Talking): ByCode {
     await talk.finish(turn, saysDone(turn.heard) && turn.sent.length ? knowsSaid(talk.nameOf(turn.sent[0]!.agent), talk.tongue) : SAID.leave[talk.tongue], { goesOn: true })
   }
 
+  /** Chief asks it again then, or before the time its agent has for it: that is said instead, where it is sooner. */
+  const askThen = (turn: Answering, d: Decision, theirs: number | undefined, why: string, said: (until: number) => string): string => {
+    const now = talk.now(), { until, due } = againAt(d, theirs, now, LATER_MS)
+    talk.decisions.close(d.id, 'later', { until: talk.iso(until) }, why)
+    return due === undefined ? said(until) : beforeIt(turn, d, theirs, until, due)
+  }
+  const beforeIt = (turn: Answering, d: Decision, theirs: number | undefined, until: number, due: number): string =>
+    theirs !== undefined && theirs >= due && whenIn(turn.heard, talk.now()) !== undefined ? tooLateSaid({ theirs, due, until }, talk.nameOf(d.agent), talk.now(), talk.tongue) : dueSaid(due, talk.now(), talk.tongue)
   /** It is put off, for as long as they said or an hour, and stays before them: they may have it in a moment. */
   const takeTime = async (turn: Answering, d: Decision): Promise<void> => {
-    const now = talk.now(), { until, due } = againAt(d, timeIn(turn.heard, now), now)
+    const now = talk.now(), theirs = timeIn(turn.heard, now), { until, due } = againAt(d, theirs, now)
     talk.decisions.close(d.id, 'later', { until: talk.iso(until) }, 'they want time for it')
-    await talk.finish(turn, due === undefined ? SAID.time[talk.tongue] : dueSaid(due, now, talk.tongue), { asks: d.id })
+    await talk.finish(turn, due === undefined ? SAID.time[talk.tongue] : beforeIt(turn, d, theirs, until, due), { asks: d.id })
     talk.table = { id: d.id, at: now, kept: talk.before?.text ?? '' }
   }
 
   /** Busy now, or in so many minutes. A no is one, and a time alone ("tomorrow") may be the answer. */
   const isBusyNow = (heard: string): boolean => hasNoTime(heard) && !beginsNo(heard) && lastOf(heard) === undefined && !letsItBe(heard) && !asksLater(heard) && !saysWhen(heard) && !yesAndWhen(heard)
   const holdOff = async (turn: Answering, d: Decision, line: string, did: (line: string, doing: () => Promise<unknown>) => Promise<true>): Promise<boolean> => {
-    const now = talk.now(), until = busyUntil(turn.heard, now), isMoment = isWait(turn.heard), isAlone = !turn.rest
-    talk.decisions.close(d.id, 'later', { until: talk.iso(until) }, 'they are busy, or want a moment')
-    const isDone = await offThen(turn, isMoment ? SAID.sure[talk.tongue] : whenIn(turn.heard, now) === undefined ? SAID.later[talk.tongue] : thenSaid(until, now, talk.tongue), { asks: d.id }, line, did)
+    const now = talk.now(), isMoment = isWait(turn.heard), isAlone = !turn.rest
+    const said = askThen(turn, d, busyUntil(turn.heard, now), 'they are busy, or want a moment', (until) => (whenIn(turn.heard, now) === undefined ? SAID.later[talk.tongue] : thenSaid(until, now, talk.tongue)))
+    const isDone = await offThen(turn, isMoment ? SAID.sure[talk.tongue] : said, { asks: d.id }, line, did)
     // It is theirs to come back to, once what they said beside that is answered.
     const keep = (): void => { if (isAlone || !talk.table) talk.table = { id: d.id, at: now, kept: talk.before?.text ?? '' } }
     if (isDone) keep()
@@ -660,9 +669,9 @@ export function openByCode(talk: Talking): ByCode {
   /** They want it another time: until then it waits. */
   const putOff = (turn: Answering, d: Decision, did: (line: string, doing: () => Promise<unknown>) => Promise<true>): Promise<true> => {
     const { heard } = turn, now = talk.now(), until = seasonIn(heard, now) ?? laterAt(heard, now, LATER_MS, true) ?? enoughUntil(heard, now), isNamed = whenIn(heard, now) !== undefined || until - now > 2 * 60 * 60_000
-    talk.decisions.close(d.id, 'later', { until: talk.iso(until) }, 'they want it another time')
+    const said = askThen(turn, d, until, 'they want it another time', () => (isNamed ? thenSaid(until, now, talk.tongue) : SAID.later[talk.tongue]))
     talk.table = undefined
-    return did('they want it another time: it is put off', () => talk.finish(turn, isNamed ? thenSaid(until, now, talk.tongue) : SAID.later[talk.tongue], { goesOn: true }))
+    return did('they want it another time: it is put off', () => talk.finish(turn, said, { goesOn: true }))
   }
   /** What they said to [agents] by name, without the name. */
   const unnamed = (words: string, agents: readonly string[]): string => { const names = new Set(agents.flatMap((id) => plain(talk.nameOf(id)).split(' '))); return words.split(/\s+/u).filter((word) => !names.has(plain(word))).join(' ') }
@@ -789,6 +798,15 @@ export function openByCode(talk: Talking): ByCode {
     if (is === 'later' && !isWait(heard) && !wantsTime(heard, d) && !doubts(heard)) return putOff(turn, d, did)
     return undefined
   }
+  /** How long they have for it, by its agent's own time: of what is before them, of the one agent they name, or of what was just put off. */
+  const ofDeadline = (turn: Answering): { d: Decision; said: string } | undefined => {
+    const { heard } = turn, of = asksDeadline(heard) ?? (asksWho(heard, turn.before) ? 'who' : undefined), now = talk.now()
+    if (of === undefined) return undefined
+    const all = talk.decisions.all().filter((d) => isOpen(d) && !isIdea(d)), named = [...new Set(mentioned(talk.reader.agents(), heard).filter(({ score }) => score >= NAMED).map(({ agent }) => agent.id))]
+    const lately = all.filter((d) => d.how === 'later' && now - Date.parse(d.called ?? d.t) < TABLE_MS), its = named.length ? all.filter((d) => [d.agent, ...(d.also ?? []).map(({ agent }) => agent)].some((id) => named.includes(id))) : undefined
+    const asked = turn.asked && !isIdea(turn.asked) ? turn.asked : undefined, d = its ? (its.find((one) => one.id === asked?.id) ?? (its.length === 1 ? its[0] : undefined)) : asked ?? lately.at(-1)
+    return d && { d, said: deadlineSaid(of, d, talk.nameOf(d.agent), now, talk.tongue) }
+  }
   /** What needs no model. True once the turn is answered. */
   const byCode = async (turn: Answering): Promise<boolean> => {
     // Told that something did not arrive, and asked nothing: "okay" is no order to send it again, and "try again" is. So is a plain yes where nobody knows whether it did.
@@ -842,6 +860,8 @@ export function openByCode(talk: Talking): ByCode {
       // "Read it as written.": to who hears it in their own language, that is its agent's (inTheirs.ts). No reader is asked: one took it for a wish of theirs beside a yes.
       const { asked: put } = turn
       if (put && asksAsWritten(turn.heard)) return did('they ask for it as its agent wrote it', () => talk.finish(turn, talk.asWritten(put).spoken, { asks: put.id }))
+      const time = turn.forRoom || turn.isWhose ? undefined : ofDeadline(turn)
+      if (time) return did("they ask how long they have, or who moved that: the time is its agent's, and nothing is put off", () => talk.finish(turn, time.said, turn.asked?.id === time.d.id ? { asks: time.d.id } : {}))
       const is = await answered(turn, did, isOver)
       if (is !== undefined) return is
       // A yes or a no that was read is heard as one.
@@ -1652,8 +1672,8 @@ export function openByCode(talk: Talking): ByCode {
       return did('what they had said may have been heard wrong: it is said back before it goes', () => talk.finish(turn, tellSaid(offer.decision ? talk.whoHas(offer.decision) : talk.nameOf(offer.agent), offer.words, talk.tongue), { offer: { ...offer, isSaid: true } }))
     }
     if (later && isYes(heard)) {
-      talk.decisions.close(later, 'later', {}, 'they said yes to that')
-      return did('they want it put off, as Chief had offered', () => talk.finish(turn, SAID.later[talk.tongue], { goesOn: true }))
+      const off = talk.decisions.get(later), said = off ? askThen(turn, off, undefined, 'they said yes to that', () => SAID.later[talk.tongue]) : SAID.later[talk.tongue]
+      return did('they want it put off, as Chief had offered', () => talk.finish(turn, said, { goesOn: true }))
     }
     // Not later: "no, wait with it" had been sent for that no.
     if (later && asked && (isNo(heard) || (AFTER_NO.test(heard) && !content(heard.replace(AFTER_NO, '')).length))) return did('they do not want it put off: it is put to them again', () => talk.finish(turn, questionsIn(asked.spoken) || asked.spoken, { asks: asked.id }))
@@ -1736,9 +1756,8 @@ export function openByCode(talk: Talking): ByCode {
     if (asked && !isForOther) {
       const at = laterAt(heard, talk.now(), LATER_MS, turn.stands.later !== undefined)
       if (at !== undefined && !isOption) {
-        talk.decisions.close(asked.id, 'later', { until: talk.iso(at) }, 'they said when')
         const asksToRemind = /^(?:remind me|nhắc)(?= |$)/u.test(plain(heard))
-        return offThen(turn, !asksToRemind && whenIn(heard, talk.now()) === undefined ? SAID.later[talk.tongue] : thenSaid(at, talk.now(), talk.tongue), { goesOn: true }, 'they want it brought again then', did)
+        return offThen(turn, askThen(turn, asked, at, 'they said when', () => (!asksToRemind && whenIn(heard, talk.now()) === undefined ? SAID.later[talk.tongue] : thenSaid(at, talk.now(), talk.tongue))), { goesOn: true }, 'they want it brought again then', did)
       }
       if (!turn.question && !turn.forRoom && !turn.stands.offer && !shaky && isOnlyLimit(asked, heard)) {
         await talk.delivery.decide(turn, { decision: asked.id, words: heard })
@@ -1982,8 +2001,7 @@ export function openByCode(talk: Talking): ByCode {
     const short = shortOf(heard)
     if (short === 'next') { turn.spoken = true; return did('they ask for the next one', () => talk.next(turn)) }
     if (short === 'later' && asked) {
-      talk.decisions.close(asked.id, 'later', {}, 'they said so')
-      return offThen(turn, SAID.later[talk.tongue], { goesOn: true }, 'what they were just asked is put off', did)
+      return offThen(turn, askThen(turn, asked, undefined, 'they said so', () => SAID.later[talk.tongue]), { goesOn: true }, 'what they were just asked is put off', did)
     }
     // In a new talk too: only what it asked is over with the one before.
     const saidLast = talk.before?.full ?? talk.before?.text ?? talk.past.at(-1)?.said
@@ -2032,8 +2050,8 @@ export function openByCode(talk: Talking): ByCode {
     if (!d && remindsOf(heard)) return did('they want to be reminded of something of their own: there is no clock for that, and nothing is promised', () => talk.finish(turn, SAID.noReminders[talk.tongue]))
     if (!d) return did('they want Chief back then, and nothing waits', () => talk.finish(turn, `${nothingSaid(talk.behind(), talk.tongue)} ${SAID.speaksUp[talk.tongue]}`))
     const rows = talk.waits()
-    talk.decisions.close(d.id, 'later', { until: talk.iso(at) }, 'they said when')
-    return did('they want it brought again then', () => talk.finish(turn, off ? thenSaid(at, now, talk.tongue) : offSaid([d.id], at, rows, now, talk.tongue)))
+    const said = askThen(turn, d, at, 'they said when', () => (off ? thenSaid(at, now, talk.tongue) : offSaid([d.id], at, rows, now, talk.tongue)))
+    return did('they want it brought again then', () => talk.finish(turn, said))
   }
 
   /** As loud as they want it. What they were asked stays before them, and what they could not hear is said again. */

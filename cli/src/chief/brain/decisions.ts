@@ -11,6 +11,7 @@ import type { ChiefAgent, ChiefMessage, Decision, Log, Reader, Saw } from '../ty
 import { isBreach, isIdea, isOpen } from './check.js'
 import { namesThing, plain, understood } from './heard.js'
 import { inOrder } from './list.js'
+import { againAt } from './time.js'
 import { atItsComputer, handles } from './names.js'
 import { askedOfAll, askedToo, saysOf } from './too.js'
 import { asks, asksSame, namesAnother, writtenSince } from './still.js'
@@ -316,7 +317,8 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
     if (!d) return undefined
     if (!isOpen(d) && !(isBreach(d) && (settled.words || settled.outcome) && how !== 'later')) return d.how === 'typed' && d.call === undefined && settled.call !== undefined ? save({ ...d, call: settled.call }) : undefined
     const { until: _, ...rest } = d
-    const until = how === 'later' ? { until: settled.until ?? new Date(now() + LATER_MS).toISOString() } : {}
+    // Never past the time its agent has for it, whoever puts it off.
+    const until = how === 'later' ? { until: new Date(againAt(d, settled.until === undefined ? undefined : Date.parse(settled.until), now(), LATER_MS).until).toISOString() } : {}
     const closed = save({ ...rest, ...settled, how, called: new Date(now()).toISOString(), ...until }, why)
     if (how === 'later') bringBack()
     tell()

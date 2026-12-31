@@ -231,6 +231,11 @@ export function whenSaid(time: number, now: number, tongue: Tongue): string {
   if (seconds < 55) return tongue === 'vi' ? `${seconds} giây nữa` : `in ${seconds} seconds`
   if (minutes === 1 && tongue === 'en') return 'in a minute'
   if (minutes < 90) return tongue === 'vi' ? (minutes >= 45 ? 'một tiếng nữa' : `${Math.max(1, minutes)} phút nữa`) : minutes >= 45 ? 'in an hour' : `in ${minutes} minutes`
+  return dateSaid(time, now, tongue)
+}
+/** The same by the clock alone, however near it is: "today at 4:14". */
+export function dateSaid(time: number, now: number, tongue: Tongue): string {
+  const then = new Date(time)
   const days = Math.round((at(then, 0) - at(new Date(now), 0)) / (24 * HOUR)), hour = then.getHours(), minute = then.getMinutes()
   if (tongue === 'vi') {
     const of = hour < 11 ? 'sáng' : hour < 14 ? 'trưa' : hour < 18 ? 'chiều' : 'tối', clock = `${hour > 12 ? hour - 12 : hour} giờ${minute ? ` ${minute}` : ''}`

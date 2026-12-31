@@ -922,7 +922,7 @@ Chief to devices:
   their words say it as well (`partOf` in `brain/speech.ts`). "Đừng kèm" is in "mà không kèm": what they held back is asked for once.
 - **What wants nothing sent is no order that did not go** (`leavesAsIs`). "Nothing. Let's leave it there.", "No thanks. I'll read the draft
   before I decide." get "Noted.", and a question of an agent waits on. So does "No." to Chief's own "Which one did you mean?": code ends it there,
-  no model reads it, and nobody is asked to say their "No." again. "Cancel it" in an offer of Chief's own goes at their yes only to the agent
+  no model reads it, and nobody is asked to say their "No." again. A no to what was read back hears "Nothing sent.". "Cancel it" in an offer of Chief's own goes at their yes only to the agent
   that knows what "it" is: the one that waits for an answer, or that has just got something of theirs. "Yes, ask Numbers." is a yes to
   "Shall I ask Numbers?".
 - **"I settled that already"** (`brain/letgo.ts`) closes a question at once, and its agent is told that it is settled, where "we do not
@@ -998,6 +998,10 @@ Chief to devices:
   To a question that asks to drop something, "Ừ, bỏ đi.", "Yes, forget it." and "Drop it." are the yes and never its end (`yesToDrop`), and are read back like any other yes where it cannot be taken back. What is no answer sends nothing, and is answered as if nothing had been asked. Sure of nothing, Chief asks once, short
   ("Do it, yes?"), and does what is likeliest then. No rule of words weighs it again: on 2026-12-31 an idea got six yeses and never went, as each time another rule asked back. Before
   something is deleted, paid or published it is asked once more, in one short question, and never a third time.
+- **How long they have, and when Chief asks again, are two times** (`brain/deadline.ts`). `due` is the agent's own: Chief moves it for nobody. `until` is Chief's own reminder, and is never past `due`, whoever puts it off
+  (`decisions.close`): "Remind me at four." to what is needed by half past two gets "4 pm would be too late. Florist needs your answer by 2:30 pm. I'll remind you at 2:22 pm." A question puts nothing off: "How long do I have to decide?", "Why does it have to be
+  now?" and "Còn bao lâu để chọn?" are answered, whatever the small reader or the model takes them for (`asksOnly`); "Can we do this later?" and "How long have I got? Ask me later." do put it off. Code says how long they have and until
+  when: "About 24 minutes. Florist needs your answer by 2:30 pm.", or that the agent gave no deadline. "Who moved the deadline?" gets what is so of both times, and blames nobody. The model is told both times, each by whose it is.
 - **What goes on a yes to an idea is what they heard** (`ideaText` in `brain/initiative.ts`): the idea as Chief put it, what was said of it since, and what they said to it, word for word. The
   order that Chief had in mind stays in the record, and is not sent.
 - **Whom an order is for is the model's alone to tell** (`brain/saidWhom.ts`), as they call an agent whatever they like. Code holds the border. "It" is one agent, however many the model
@@ -1862,7 +1866,7 @@ that wrote the line, 0 where it had not read it; `saw` is the same message for e
 `order` is there only on an idea of Chief's own (`kind` `idea`): what `agent` is asked to do on a yes.
 
 `how` is `said` (to Chief), `typed` (to the agent), `later` or `moved_on`. One put off comes back at `until`, two hours on
-unless they said when. `also` names the other agents that wait on the same answer, `[{"agent":"<id>","message":88}]`: the
+unless they said when, and always before `due`. `also` names the other agents that wait on the same answer, `[{"agent":"<id>","message":88}]`: the
 person is asked once, and the answer goes to each. `screen` is the question open on the agent's screen it is about, and
 once that is gone the decision is too. `yes` and `no`: the option a bare yes or no to `spoken` takes, left out when that names
 two ways. `still`: nothing said until then answers it. `brought`: which text of the looks opened it, or `think` where none did.
