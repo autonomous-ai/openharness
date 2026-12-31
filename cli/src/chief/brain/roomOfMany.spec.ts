@@ -115,6 +115,10 @@ describe('people beside the Pro', () => {
     })
   })
 
+  it('the judge has more time once others are about, as no word of it is silence there', async () => {
+    await say('why is that'); await others(...CHAT); await say('why is that then')
+    expect([overheard[0]!.isMany, overheard.at(-1)!.isMany]).toEqual([undefined, true])
+  })
   it('the judge is told what others said in the last minute, the newest last, and four at most', async () => {
     await others('one was late', ...CHAT, 'who does the numbers', 'Peter does')
     await say('why is that')
@@ -178,10 +182,10 @@ describe('people beside the Pro', () => {
     await say('Docs.')
     expect(devices.sends.map(({ agentId }) => agentId)).toEqual([docs.id])
   })
-  it('a yes right after somebody else has asked something is asked first', async () => {
+  it('a yes right after somebody else has asked something is asked back once, in a few words, and the next one sends', async () => {
     await others(...CHAT); await puts('poster'); await others('did you find it')
-    await say('Yes.')
-    expect(devices.sends).toEqual([])
+    expect([await say('Yes.'), devices.sends]).toEqual(['Print it now, yes?', []])
+    expect([await say('Yes.'), devices.sends.length]).toEqual(['Sent to Site!', 1])
   })
   it.each(['how was the soup', 'Can you hear me?', 'it is over there'])('"%s" between talks, and no verdict: silence', async (words) => {
     await others(...CHAT); later(10_000); odds = undefined

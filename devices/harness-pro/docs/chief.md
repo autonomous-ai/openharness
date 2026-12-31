@@ -1040,7 +1040,7 @@ Chief to devices:
   had got silence; 2 for the first words after such a touch, with nobody else heard since and not from far away; how loud the voice was against how loud theirs mostly is (`loud` of
   the exchanges that surely were theirs at this desk; a number and no sound), from their first sentence on and in full from the fifth; and what else was heard within ten minutes, so that at
   home most is for Chief, and in a full office little. Under 0.5 it is the room's: no answer, and no 20 s anew. Until it has answered nothing is said, no "Let me look that up." either.
-  With no word in time there is silence in a room of many, but for who touched the Pro, called Chief or says it again; at home code tells by itself (`brain/room.ts`), and they get an answer.
+  It has 2.5 s for that word, and 5 in a room of many: with no word in time there is silence there, but for who touched the Pro, called Chief or says it again; at home code tells by itself (`brain/room.ts`), and they get an answer.
   A yes or an order from much farther away than theirs mostly come from is said back before it sends anything, as soon as anybody else
   was heard within those ten minutes, and in a full office so is the first of somebody whose voice is not known yet. From there the
   yes to that has to say what it is to ("Yes, open it.", "Yes, Shop."), or to come louder: two sentences in a row from the next desk were one order.
