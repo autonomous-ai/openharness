@@ -1,7 +1,7 @@
 // Chief on the round dial, for the host: the Pro's own files as chief_build.h has them, with a finger, a computer and a clock that a test moves.
 // One command a line on stdin, and for each one line of JSON on stdout: what the dial shows, and what it asked of the app meanwhile.
-//   link 0|1                  chief 0|1 (he is there, and the computer knows lines)
-//   agents <id>:<engine>:<app>[:<name, _ for a space>] ...       turn <id> <kind> ...       apps <id>:<name, _ for a space>:<count> ...       front <id>, the app in front on the computer       news <id> ...       order <id> ..., whom they had to do with last
+//   link 0|1, the cable (chief 0 comes with it)                  chief 0|1 (he is there, and the computer knows lines)
+//   agents <id>:<engine>:<app>[:<name, _ for a space>] ...       turn <id> <kind> ...       asks <id>, on its screen       apps <id>:<name, _ for a space>:<count> ...       front <id>, the app in front on the computer       news <id> ...       order <id> ..., whom they had to do with last
 //   decisions <mode> [<id>|<topic>|<agent>|<engine>|<pick>|<0 or 1, urgent>[|<minutes since it opened>];...]       green <id>
 //   down|move|up <x> <y>      button      wait <ms>
 //   hears <0..100>  said      how loud they are at the open microphone; and they pause: what they said goes to him
@@ -226,7 +226,11 @@ int main(void)
         struct pod_chief *c = &ui.model.chief;
         int x = 0, y = 0;
         bool changed;
-        if (!strcmp(what, "link")) pod_ui_link(&ui, atoi(field(&rest, " ")));
+        if (!strcmp(what, "link")) {
+            const bool up = atoi(field(&rest, " "));
+            if (!up) *c = (struct pod_chief){.theirs = c->theirs};   // as chief_face_link
+            pod_ui_link(&ui, up);
+        }
         else if (!strcmp(what, "chief")) {
             const bool there = atoi(field(&rest, " "));
             if (!there) pod_ui_talk_over(&ui, NULL);
@@ -241,6 +245,10 @@ int main(void)
         else if (!strcmp(what, "front")) {
             snprintf(computer.front, sizeof computer.front, "%s", field(&rest, " "));
             pod_ui_apps(&ui, computer.rows, computer.n, computer.front, now);
+        }
+        else if (!strcmp(what, "asks")) {
+            pod_ui_needs_on(&ui, true);
+            pod_ui_question(&ui, field(&rest, " "), "Which one?");
         }
         else if (!strcmp(what, "turn")) {
             const char *id = field(&rest, " ");

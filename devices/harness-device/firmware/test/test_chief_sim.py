@@ -684,9 +684,13 @@ class Live(Glass):
         at = {k['id']: (k['x'], k['y']) for k in d.now['keys']}
         d('order cli docs')   # one of this page, and one of the next
         d('wait 20')
-        way = []
+        way, drawn = [], []
         while d.now['moving'] and len(way) < 40:
             way.append({k['id']: (k['x'], k['y']) for k in d.now['keys']})
+            words = {w['text']: w for w in d.now['words']}
+            drawn += [abs(words[name]['x'] + words[name]['w'] / 2 - way[-1][of][0]) < 3 and 0 < words[name]['y'] - way[-1][of][1] < 25   # its name goes with it
+                      for of, name in (('cli', 'harness-cli'), ('be', 'backend'), ('web', 'website'))]
+            drawn.append([*words].index('backend') < [*words].index('harness-cli'))   # who comes up lies over who goes down
             for x, y in at['fw'], (MIDDLE, MIDDLE):   # no finger presses one meanwhile, nor the app in the middle
                 d(f'down {x} {y}')
                 self.assertEqual((said(d(f'up {x} {y}')), len(d.now['keys']) > 4), ([], True))
@@ -695,6 +699,7 @@ class Live(Glass):
         now = {k['id']: (k['x'], k['y']) for k in d.now['keys']}
         self.assertEqual([*now], ['cli', 'docs', 'fw', 'ota', 'be', 'web'])
         self.assertEqual(now['cli'], at['fw'])
+        self.assertTrue(all(drawn))
         for of in 'cli', 'fw', 'docs', 'desk':   # each straight, on and on, and none jumps
             steps = [w[of] for w in way if of in w]
             self.assertGreater(len(steps), 4, of)
@@ -707,6 +712,39 @@ class Live(Glass):
         d('order vault')
         d('wait 1000')
         self.assertEqual({k['id']: (k['x'], k['y']) for k in d.now['keys']}, now)   # not while one records
+
+    def test_more_than_a_picture_holds_change_places_in_one(self):
+        d = self.many(96)
+        for _ in range(7):
+            self.next_page(d)
+        places = [(k['x'], k['y']) for k in d.now['keys']]
+        d('order ' + ' '.join(f'a{i:02}' for i in reversed(range(96))))
+        for _ in range(20):
+            d('wait 20')
+            self.assertEqual([(k['x'], k['y']) for k in d.now['keys']], places)
+        self.assertEqual(d.now['keys'][0]['id'], 'a53')
+
+    def test_one_leaves_as_they_glide(self):
+        d = self.many(7)
+        d('news a06')
+        d('wait 100')
+        self.assertTrue(d.now['moving'])
+        d('agents ' + ' '.join(f'a{i:02}:codex:harness' for i in range(1, 7)))   # and the page that a06 comes from is no more
+        self.assertEqual((d.now['moving'], sorted(k['id'] for k in d.now['keys'])), (1, [f'a{i:02}' for i in range(1, 7)]))
+        for _ in range(20):
+            d('wait 20')
+        self.assertEqual((d.now['moving'], d.now['keys'][0]['id']), (0, 'a06'))
+
+    def test_the_apps_to_pick_from_take_a_finger_whatever_comes(self):
+        d = self.live(TIM)
+        d.tap()
+        w = next(w for w in d.now['words'] if w['text'] == 'VS Code')
+        d('wait 1000')
+        d('order cli docs')   # of the keys that are out of sight
+        d('wait 50')
+        x, y = w['x'] + w['w'] // 2, w['y'] - 30
+        d(f'down {x} {y}')
+        self.assertEqual(d(f'up {x} {y}')['app'], 'vscode')
 
     def test_however_many_change_places(self):
         d = self.many(96)
@@ -751,11 +789,29 @@ class Live(Glass):
         d('wait 1000')
         self.assertEqual([k['id'] for k in d.now['keys']], before)
         d('link 1')
+        d('chief 1')
         d('agents ' + ' '.join([*TIM, SHOP]))
         self.assertEqual([k['id'] for k in d.now['keys']], before)
         d('front vscode')
         d('wait 1000')
         self.assertEqual((d.now['app'], [k['id'] for k in d.now['keys']]), ('harness', before))
+
+    def test_none_changes_places_as_the_cable_goes_out(self):
+        d = self.live(TIM)
+        d('asks cli')
+        before = [k['id'] for k in d.now['keys']]
+        d('link 0')
+        d('wait 1000')
+        self.assertEqual([k['id'] for k in d.now['keys']], before)
+
+    def test_a_key_that_records_as_the_cable_goes_out(self):
+        d = self.live(TIM)
+        self.press(d, 'ota')
+        d('hears 80')
+        d('wait 600')
+        d('link 0')
+        d('wait 1000')
+        self.assertEqual([(k['id'], k['much'], k['light']) for k in d.now['keys']], [(a.split(':')[0], 96, 0) for a in TIM[:6]])
 
     def test_an_open_note_stays_in_sight(self):   # Chief is away, and what they say goes as a note
         d = self.live(TIM)
@@ -773,6 +829,8 @@ class Live(Glass):
         self.assertEqual(said(d.now), [])   # and it goes on
         d('agents ' + ' '.join([a for a in TIM if a[:3] != 'ota'] + ['ota:claude:vscode', SHOP]))   # its agent is in the other app now
         self.assertEqual((d.now['app'], self.key(d, 'ota')['much']), ('vscode', 0))
+        d('agents ' + ' '.join([a for a in TIM if a[:3] != 'ota'] + ['ota:claude:cursor', SHOP]))   # an app that the computer has not told of yet
+        self.assertEqual((d.now['app'], [k['id'] for k in d.now['keys']]), ('cursor', ['ota']))
         d = self.live(TIM)
         self.next_page(d)
         self.press(d, 'docs')

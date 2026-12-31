@@ -16,7 +16,8 @@ flags=(-std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g -fsanitize="${SAN
        -include "$chief/chief_build.h" -I"$chief" -I"$p/display" -I"$p")
 for src in "$p"/pod/{pod_model,pod_nav,decisions,pod_apps,pod_time,pod_shared,needs,pod_draw,pod_pet,pod_key,pod_inflate,engine_logos}.c \
            "$p"/pod/home/{ph_chief,ph_decisions,ph_overview,ph_ink}.c "$p"/display/{terminal,pro_canvas}.c "$p/app/pod_glue.c" "$out/pro_fonts.c" "$chief"/*.c "$chief"/pod/*.c "$@"; do
-    cc "${flags[@]}" -c -o "$out/chief/$(basename "$src" .c).o" "$src"
+    [[ $src == "$chief"/* ]] && strict=-fsanitize=float-divide-by-zero || strict=-g   # the dial's own: what comes of it is another place on the board's chip
+    cc "${flags[@]}" "$strict" -c -o "$out/chief/$(basename "$src" .c).o" "$src"
 done
 # Its pets are today's dial's, built as they are there.
 cc -std=c11 -Wall -Wextra -Werror -O1 -g -I"$here/../main" -c -o "$out/pets.o" "$here/../main/ui/habitat/pets.c"
