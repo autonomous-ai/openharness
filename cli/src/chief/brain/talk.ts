@@ -85,6 +85,7 @@ import { asks as mayAsk } from './still.js'
 import { BACK_LETTERS, onlyCameFor, putsOwn, LIMITS, standsOf, type Ahead, type Answering, type Before, type Talking, type TalkOptions } from './talk/talking.js'
 import { dayOf, theirWords, toldToday } from './toldChief.js'
 import { openLate } from './talk/late.js'
+import { isKeptFrom, wantsItAsked } from './ownMind.js'
 import { sentByChief, wasNow, type Was } from './whereWas.js'
 import { turnsDown } from './whichOpen.js'
 
@@ -1057,6 +1058,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       // An order that waits on whom Chief asked for is of those in that question.
       ...(earlier === undefined && remarkNow() !== undefined && { remark: remarkNow()! }),
       talk: talk.past.filter((one, i, all) => i >= all.length - EXCHANGES || saidHere().includes(one)),
+      isKept: (agent) => { const names = [talk.nameOf(agent), talk.reader.agent(agent)?.name ?? ''], now = whole ?? heard; return !wantsItAsked(now, names) && isKeptFrom([...talk.past, { heard: now, said: '' }], names, { others: talk.reader.agents().map(({ id }) => talk.nameOf(id)), agent }) },
       hadQuestion: talk.hadQuestion, signal: abort.signal, abort, sent: [], done: new Map(), spoken: false, words: '', told: 0, code: whyDoubted?.id === id && unsure?.length ? [whyDoubted.why] : [], runs: [], release: [], ...(isGuess && { isGuess }), ...(notThem && { notThem }),
       ...(speechless?.id === id && speechless.loud === loud && { isSpeechless: true as const }),
       ...(by && { isByName: true as const }), ...(by?.only && { only: by.only }), ...(others && { others }),

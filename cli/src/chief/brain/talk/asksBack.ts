@@ -20,6 +20,7 @@ import { lastingOf } from '../lasting.js'
 import { behindAnswer, blindSaid, goesOf, goesSaid, hasAll, isHeardWhole, isMore as saysMore, keyOf, limitsIt, limitToIdea, namesSaid, sureSaid, wholeSaid, yesInItsWords, type Second } from '../second.js'
 import { SessionFailed } from '../session.js'
 import { laterSaid, asksEither, askSaid, asksSaid, backSaid, bareOption, bothSaid, crowdSaid, few, hasThemDo, heardSaid, MOST_LETTERS, MOST_WHOLE, needlessSaid, notSentSaid, offerSaid, remindedOf, offersToAsk, optionsSaid, passesOn, questionsIn, SAID, sayable, sentences, takesYes, tellAsked, tellSaid, whatSaid } from '../speech.js'
+import { asksOwnMind } from '../ownMind.js'
 import { unsaidOfIdea } from '../unsaid.js'
 import { BACK_LETTERS, heardFirst, inSay, type Talking, type Answering } from './talking.js'
 
@@ -175,6 +176,7 @@ export function openAsksBack(talk: Talking): AsksBack {
   }
   /** That nobody has said it, and an offer to ask the agent that may know, when there is one. */
   const unseen = (heard: string, words: string = SAID.unseen[talk.tongue], turn?: Answering): { text: string; offer?: Stands['offer'] } => {
+    if (asksOwnMind(heard)) return { text: SAID.notToldMe[talk.tongue] }
     const who = talk.brief.near(heard)
     return who && !(turn && isBesideIt(turn, who)) ? { text: `${words} ${askSaid(talk.nameOf(who.id), talk.tongue)}`, offer: { agent: who.id, words: heard } } : { text: words }
   }

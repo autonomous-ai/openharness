@@ -868,6 +868,8 @@ export const SAID = {
   noReminders: { en: "[sorry] I can't set reminders yet.", vi: '[sorry] Hiện chưa đặt được lời nhắc.' },
   cannot: { en: '[sorry] I cannot do that yet.', vi: '[sorry] Việc đó chưa làm được.' },
   unseen: { en: '[sorry] I have not seen anything about that.', vi: '[sorry] Chưa thấy gì về việc đó.' },
+  /** Of their own mind, where nothing in the talk tells it. */
+  notToldMe: { en: '[calm] You have not told me that yet.', vi: '[calm] Chuyện đó chưa nghe nói tới.' },
   noAnswer: { en: '[sorry] I have no answer to that.', vi: '[sorry] Câu này chưa trả lời được.' },
   /** Twice nothing could be made of what was heard, where others speak: they lead from here. */
   loud: { en: "[calm] It's too noisy for me to hear clearly. I'll pause here.", vi: '[calm] Ở đây ồn quá, nghe không rõ. Tạm dừng nhé.' },

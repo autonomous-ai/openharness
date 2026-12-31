@@ -1127,6 +1127,9 @@ Chief to devices:
   that of "Có, sao không" is one.
   Who says that an agent is asked has asked it (`promisedAsk` in `brain/speech.ts`): and where there is none to ask, that is not said.
   An order and a question in one breath both go, the question to who would know: "Sent to Docs! I'm asking Shop what it is called."
+  What they lean to, want, chose or said themselves goes to no agent, and Chief does not offer to ask (`asksOwnMind` in `brain/ownMind.ts`): it answers from the talk, or says "You have not told me that yet." Nor is it a gap in an
+  answer that they have not told an agent something (`saysTheyKeptIt`). After "Don't tell Shop yet" no question goes to Shop by itself, however long ago that was: Chief offers to ask, and it goes with their yes, or as an order of
+  theirs (`isKeptFrom`), until they lift it ("You can tell Shop now.") or tell Shop the thing themselves.
 - **"Is it ready?" with nobody named** (`brain/whose.ts`): whose work that is code decides, and no model picks one. It is of the agent that was just spoken
   of, else of the one they asked for something in the last hour, themselves or through Chief, else of the one Chief sent something to last. Where two or
   more fit they are asked, "Which one, Docs or Site?", and the name they say then is the answer to that alone: it sends nothing. With a question just

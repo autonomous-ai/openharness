@@ -15,6 +15,7 @@ import { nearAsked } from '../nearName.js'
 import { asksPast, dated, followsPast, missingTime, tellsOfNone, namesPast } from '../back.js'
 import { beside, further, lastOf } from '../beside.js'
 import { leavesUntold } from '../untold.js'
+import { asksOwnMind } from '../ownMind.js'
 import { asksForHands, byVoice } from '../byVoice.js'
 import { saysPair, withoutPair } from '../pronouns.js'
 import { bringsUp, nearTo } from '../near.js'
@@ -1077,6 +1078,7 @@ export function openByModel(talk: Talking): ByModel {
 
   /** When Shop last changed the prices is no question of how it stands: "Shop finished at nine." answers nothing. That Shop has not said it, and Shop is asked (`whoKnows`). */
   const untoldBy = ({ heard, asked }: Answering): string | undefined => {
+    if (!asked && asksOwnMind(heard)) return SAID.notToldMe[talk.tongue]
     const [of, ...more] = !asked && asksFact(heard) ? mentioned(talk.reader.agents(), heard) : []
     return of && !more.length ? untoldSaid(talk.nameOf(of.agent.id), talk.tongue) : undefined
   }
