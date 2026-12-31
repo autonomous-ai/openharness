@@ -65,6 +65,8 @@ const NEAR = 0.72, NEAR_ENGLISH = 0.66, CLEAR = 0.08
 const KIN = new Set('that this these those anh chị em cô chú bác cậu dì ông bà mẹ má ba bố con cháu vợ chồng bạn sếp khách ai họ nó tụi bọn mấy đứa hai cả tất mọi hết'.split(' '))
 /** What stands between that and a name: "nhắn lại Sóng", "bảo bé Sóng". With no name behind it, it may be one that was misheard. */
 const BEFORE_NAME = new Set('bé cái lại xem thử'.split(' '))
+/** "Don't ask me again.", "tell us later": whoever is told there is no agent, whatever stands behind it. */
+const ONE_OF_US = /^(?:me|us|you|him|her|it|them)(?= |$)/iu
 /** One word to three: "ga đơn". */
 const words = (n: number): string => `([\\p{L}\\p{M}\\p{N}]+${' [\\p{L}\\p{M}\\p{N}]+'.repeat(n - 1)})`
 /** A place in a sentence, before and behind what stands there. */
@@ -135,7 +137,7 @@ function nearest(agents: ChiefAgent[], heard: string): Near | undefined {
     const behind = heard.slice(heard.search(new RegExp(`${START}${word} `, 'u'))).trim().split(/[^\p{L}\p{M}\p{N}]+/u).slice(1)
     return isTheirs(behind.find((one) => !BEFORE_NAME.has(lower(one)) && !KIN.has(lower(one))) ?? '')
   }
-  const stands = [...english, ...found(VIETNAMESE)], all = stands.filter((word) => !KIN.has(lower(word)) && !word.split(' ').some(isTheirs) && !isBefore(word))
+  const stands = [...english, ...found(VIETNAMESE)], all = stands.filter((word) => !KIN.has(lower(word)) && !ONE_OF_US.test(word) && !word.split(' ').some(isTheirs) && !isBefore(word))
   // "Docs, wait for Jorge." and "Have Docs ask Jorge" call one of them: whoever else is in it is theirs.
   if (stands.some(isTheirs) || agents.some((agent) => wordsOf(agent).some((one) => lower(heard).startsWith(`${lower(one)}, `)))) return undefined
   const least = (word: string): number => (english.includes(word) ? NEAR_ENGLISH : NEAR)

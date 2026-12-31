@@ -2028,6 +2028,49 @@ describe('Chief begins', () => {
     expect(mics.size).toBe(0)
   })
 
+  describe('at an empty desk, where the keyboard and the mouse tell', () => {
+    const MINUTE = 60_000, iso = (ago = 0): string => new Date(Date.now() - ago).toISOString()
+    const comes = (left: string): void => { reader.goes({ there: true, since: iso(), lastWord: reader.is.lastWord, deskAt: iso(), wentAt: left }); reader.touches() }
+
+    it('says nothing, whatever they write from elsewhere, and all of it at their first touch', async () => {
+      const left = iso(25 * MINUTE)
+      reader.goes({ there: false, since: left, lastWord: left, deskAt: left })
+      waits('Phone prices'); talk.changed(); await pass(25_000)
+      reader.is = { ...reader.is, lastWord: iso() }
+      reader.write(agents[1]!, 'person', 'Check the poster.', { state: 'working' })
+      reader.write(agents[1]!, 'agent', 'The poster is ready.', { state: 'idle' })
+      await pass(60 * MINUTE)
+      expect(devices.clips).toEqual([])
+      comes(left)
+      await pass(2_100)
+      expect(devices.clips).toHaveLength(1)
+      expect(last()).toMatch(/^Welcome back\. Docs is done\. .*phone prices/i)
+    })
+
+    it('waits for the next touch of whoever sits there and reads', async () => {
+      const read = iso(2 * MINUTE)
+      reader.goes({ there: true, since: iso(30 * MINUTE), lastWord: iso(30 * MINUTE), deskAt: read })
+      waits('Phone prices'); talk.changed(); await pass(5 * MINUTE)
+      expect(devices.clips).toEqual([])
+      reader.touches()
+      await pass(2_100)
+      expect(last()).toMatch(/phone prices/i)
+    })
+
+    it('a reminder too waits for them, and is said to whoever sits there and touches nothing', async () => {
+      const remind = async (ago: number, there: boolean): Promise<void> => {
+        reader.goes({ there, since: iso(ago), lastWord: iso(ago), deskAt: iso(ago) })
+        waits('Phone prices', { brought: 'them', until: iso(-10 * MINUTE) }); talk.changed()
+        await pass(10 * MINUTE + 100)
+      }
+      await remind(15 * MINUTE, false)
+      expect(devices.clips).toEqual([])
+      comes(iso(25 * MINUTE))
+      await pass(2_100)
+      expect(last()).toMatch(/phone prices/i)
+    })
+  })
+
   describe('what still stands at a welcome', () => {
     const back = async (wentAt: string) => {
       const at = new Date().toISOString()
@@ -2377,7 +2420,7 @@ describe('Chief begins', () => {
     expect(await say('Chief?')).toBe(phone.spoken)
   })
 
-  it('and something of their own is done first, with the decision after it in the same clip', async () => {
+  it('and an order of their own is done first, with the decision after it in the same clip, and a question of theirs answered by itself', async () => {
     const phone = waits('Phone prices')
     await pass(20_100)
     expect(await say('tell Docs to wait until tomorrow')).toMatch(new RegExp(`Docs.* ${phone.spoken.replace(/[.?]/g, '\\$&')}$`))
@@ -2390,7 +2433,9 @@ describe('Chief begins', () => {
     const button = waits('Button edges')
     await pass(20_100)
     mind = () => '<say>[happy] The page is live since ten.</say>'
-    expect(await say('how is the page of Site')).toBe(`The page is live since ten. Docs asks: ${button.spoken}`)
+    // Not on the end of an answer: they may go on with it. It comes as they take note of it.
+    expect(await say('how is the page of Site')).toBe('The page is live since ten.')
+    expect(await say('Okay.')).toContain(button.spoken)
     talk.line({ over: 'silence' })
     await pass(15 * 60_000)
     const shop = waits('Shop colours')
@@ -2620,6 +2665,9 @@ describe('Chief reports back', () => {
     talk.line({ over: 'silence' })
     const heard = devices.clips.length
     await pass(3 * 60_000)
+    expect(devices.clips.slice(heard)).toEqual([])
+    reader.touches()
+    await pass(2_100)
     expect(devices.clips.slice(heard).map((clip) => clip.text)).toEqual(['Docs is done. Site has stopped. Site says: I did not touch the launch photo. Docs says: The title reads Winter glaze now.'])
   })
 

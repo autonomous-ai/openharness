@@ -71,7 +71,7 @@ export const HARNESS_PATH_SETTINGS: Readonly<Record<string, 'path' | 'program'>>
   // The XDG folders: on Windows no OS's, but OpenCode, Kilo and the rest read them there too (config/env.ts).
   XDG_CONFIG_HOME: 'path', XDG_DATA_HOME: 'path', XDG_STATE_HOME: 'path', XDG_RUNTIME_DIR: 'path',
   // The daemon's own hand-offs and test files (leanEntry.ts, leanCoreEntry.ts, lib/machineNames.ts).
-  HARNESSD_BUNDLE: 'path', HARNESSD_CORE_SCRIPT: 'path', HARNESSD_TEST_HOSTNAME_FILE: 'path', HARNESSD_TEST_MICROPHONE_FILE: 'path',
+  HARNESSD_BUNDLE: 'path', HARNESSD_CORE_SCRIPT: 'path', HARNESSD_TEST_HOSTNAME_FILE: 'path', HARNESSD_TEST_MICROPHONE_FILE: 'path', HARNESSD_TEST_DESK_FILE: 'path',
   // The Desktop launcher's test folders (pty/src/desktop/mod.rs, refused there too).
   HARNESS_DESKTOP_INSTALL_ROOT: 'path', HARNESS_DESKTOP_PROGRAMS_DIR: 'path',
   // The programs Harness runs as given (config/env.ts, lib/engineBin.ts, and the HARNESS_*_BIN overrides).

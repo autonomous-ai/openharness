@@ -33,6 +33,12 @@ describe('what was measured', () => {
 describe('the past calls beside a question', () => {
   const last = waiting(all.at(-1)!)
 
+  it('are none that only handed over a password: no model reads that, and none learns from it', () => {
+    const its: Decision = { ...known(last, all)[0]!, question: 'What is the password?', call: null, words: 'sunflower', reason: undefined, how: 'typed' }
+    expect(known(last, [its])).toEqual([])
+    expect(known(last, [{ ...its, words: 'keep the one we have, and tell nobody' }])).toHaveLength(1)
+    expect(known(last, [{ ...its, call: 0, words: its.options[0] }])).toHaveLength(1)
+  })
   it('are those they had answered with an option when it was opened', () => {
     const past = known(last, all)
     expect(past.length).toBeGreaterThan(30)

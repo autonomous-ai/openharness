@@ -41,6 +41,10 @@ it('has no idea where the model tells nothing, and where it takes longer than an
   expect(Date.now() - since).toBeLessThan(4_000)
 })
 
+it('is told what still waits for their answer, where Chief has gone on to something else since', async () => {
+  await through({ said: 'The other one.', silentMs: 500, talk: { past: [], before: { text: 'It stays cool there.', ago: 4_000 }, open: { question: 'Where does the bench go?', options: ['Under the tree', 'At the gate'] } } }, access, new AbortController().signal)
+  expect(sent[0]!.body.messages[1]!.content).toBe('Chief said last: "It stays cool there."\n\nStill open, and theirs to answer: "Where does the bench go?" One of: Under the tree; At the gate.\n\nThe person, since they began: "The other one."\n\nThey have been silent for half a second.')
+})
 it('is told how long they have been silent', async () => {
   for (const silentMs of [1_500, 12_000]) await through({ said: 'Paint the', silentMs, talk: { past: [] } }, access, new AbortController().signal)
   expect(sent.map(({ body }) => body.messages[1]!.content.split('\n').at(-1))).toEqual(['They have been silent for 1.5 seconds.', 'They have been silent for 12 seconds.'])

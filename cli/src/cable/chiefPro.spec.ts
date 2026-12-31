@@ -2788,6 +2788,41 @@ describe('others are heard farther off', () => {
     expect(overAt(pro, at)).toEqual([1_950])
   })
 
+  // "Why?" was their whole answer. Its first letters were made out while their voice still rose, and all of it was taken for somebody else's word before
+  // theirs: Chief was told of no word, their microphone stayed open for 12 s, and the talk was over (2026-12-31).
+  it.each([['Wh', 'Why?'], ['Ye', 'Yes, tell Shop.']])('a word whose first letters came before their voice was at its loudest is theirs: %s, %s', async (first, all) => {
+    const { desk, lines, plug } = deskOf(), pro = plug(), says = (text: string, listenedMs: number) => { pro.words = { text, behindMs: 200, listenedMs, isFinal: true, unsure: [] }; pro.pro.listened() }
+    pro.control('talk')
+    pro.talks = 'chief'
+    pro.pro.begun()
+    says(first, 700)
+    pro.nearFromMs = 800
+    says(all.split(' ')[0]!.replace(',', ''), 1_000)
+    says(all, 1_400)
+    await pass(450)
+    const at = performance.now() - 450
+    pro.control('pause')
+    const told = perhapsIn(lines).at(-1)!
+    expect([told.text, asidesIn(lines)]).toEqual([all, []])
+    desk.through(told.id, { chance: 1, ready: true })
+    await pass(4_000)
+    expect(overAt(pro, at)).toEqual([1_950])
+    expect(pro.pro.theirs(true)(pro.words!.text)).toBe(all)
+  })
+
+  it('and what a colleague had said until a quarter of a second before they spoke is asked about', async () => {
+    const { lines, plug } = deskOf(), pro = plug(), says = (text: string, listenedMs: number) => { pro.words = { text, behindMs: 200, listenedMs, isFinal: true, unsure: [] }; pro.pro.listened() }
+    pro.control('talk')
+    pro.talks = 'chief'
+    pro.pro.begun()
+    says('He plays the trombone.', 1_800)
+    pro.nearFromMs = 2_020
+    says('He plays the trombone. Is the boat painted?', 2_900)
+    await pass(450)
+    pro.control('pause')
+    expect([perhapsIn(lines).at(-1)!.text, asidesIn(lines).map(({ text }) => text)]).toEqual(['Is the boat painted?', ['He plays the trombone.']])
+  })
+
   it('their own word before the pause that is made out late is none of it', async () => {
     const { lines, pro } = await asked('Is the page')
     pro.isNear = true

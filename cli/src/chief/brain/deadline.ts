@@ -1,0 +1,74 @@
+/**
+ * How long they have for a question, and when Chief asks it again, are two times. The first is the agent's, and nobody here moves it; the second is Chief's own reminder. "How long do I have to
+ * decide?" was taken for a wish to wait: it was put off past the agent's time, that new hour was told as the agent's, and at "Who changed it?" they heard that they had (2026-12-31).
+ */
+import type { Decision } from '../types.js'
+import { plain, type Tongue } from './heard.js'
+import { wantsTime } from './time.js'
+import { asksLater, dateSaid } from './when.js'
+import { led } from './words.js'
+
+const LED = `^${led(['sounds', 'joins', 'calls', 'okays', 'doubts'])}`
+/** They ask why, how long or whether, whatever word of time is in it. "What about later?" and "is it okay if we wait?" want it. */
+const ASKS = new RegExp(`${LED}(?:how (?!about)|what (?!about |if we )|what$|why(?! don t (?:we|you))(?= |$)|who |whose |which |where |when (?=(?:do|does|did|is|are|s|will|must|should|can|would) )|(?:do|am|have) (?=(?:i|we|you|they) )(?!you mind)|(?:does|did|is|are|was|were|has|had|must|should) (?!.*(?:ok|okay|fine|all right|alright|work|works|mind)(?: |$)))`, 'u')
+const ASKS_VI = /(?:^| )(?:bao lâu|bao nhiêu|mấy giờ|mấy phút|mấy tiếng|tại sao|vì sao|sao (?:phải|không|lại|cần)|có sao)(?= |$)|^sao |^(?:(?:bộ|vậy|thế|mà) )*(?:có|phải|còn|đã) (?!.*được (?:không|chưa)$).*(?:không|chưa)$/u
+const asks = (one: string): boolean => ASKS.test(plain(one)) || ASKS_VI.test(plain(one))
+/** All they do is ask: nothing is put off by that, whoever reads it so. "How long have I got? Ask me later." does both. */
+export function asksOnly(words: string): boolean {
+  const all = words.split(/(?<=[.!?…])\s+/u).filter((one) => plain(one) !== '')
+  return all.some(asks) && !all.some((one) => !asks(one) && (asksLater(one) || wantsTime(one, { options: [], spoken: '' })))
+}
+
+const TO_ANSWER = '(?:decide|choose|answer|reply|respond|pick|settle|make up my mind|(?:make|give|take) (?:a|an|the|that|this|my) (?:decision|choice|answer))', ITS = '(?:(?:my|the|an|a|this|that|its|your) )?(?:answer|decision|reply|choice|response)', TIME = '(?:deadline|cut ?off|time limit|due (?:time|date))'
+const LEFT = '(?:left|still|exactly|here|for (?:it|this|that)|on (?:it|this|that))'
+const LONG = new RegExp(`${LED}(?:how (?:long|much (?:more )?time|many (?:more )?(?:minutes|hours)) (?:(?:do|have) (?:i|we)(?: still)?(?: have| got)?|is(?: there)?)(?: ${LEFT})*(?: (?:to|until i (?:have to|must)|before i (?:have to|must)) ${TO_ANSWER}(?: .*)?)?)$`, 'u')
+const WHEN = new RegExp(`${LED}(?:(?:what time|when|by when|by what time|until when|how soon) (?:(?:do|must|should) (?:i|we) (?:(?:have|need) to |got to )?${TO_ANSWER}(?: .*)?|(?:does|did) (?:\\S+ ){1,3}?(?:need|want) (?:${ITS}|it|this|that)(?: by)?|(?:is|s) (?:it|this|that) due)|(?:what|when) (?:s|is|was) (?:the|its|their|that|\\S+(?: s)?) ${TIME}|what ${TIME} did (?:\\S+ ){1,4}(?:give|set|have)(?: (?:me|us))?|is there (?:a|any) ${TIME})$`, 'u')
+const WHO = new RegExp(`${LED}(?:who (?:has |had )?(?:changed|moved|shifted|extended|pushed(?: back)?|put off|postponed) (?:the|that|this|its|my) ${TIME}|did (?:i|you|we|\\S+) (?:change|move|shift|extend|push|put off|postpone) (?:the|that|this|its|my) ${TIME}|(?:has|was|is) (?:the|that|this|its|my) ${TIME} (?:been )?(?:changed|moved|shifted|extended|put off))$`, 'u')
+const TO_VI = '(?:quyết(?: định)?|trả lời|chọn|chốt|nghĩ)', LONG_VI = new RegExp(`^(?:(?:anh|em|chị|tôi|mình|vậy|thế|mà|giờ) )*(?:còn|có|được) (?:được )?(?:bao lâu|bao nhiêu (?:thời gian|phút|tiếng|lâu)|mấy (?:phút|tiếng))(?: nữa)?(?: (?:để|thì phải|là phải|mới phải) ${TO_VI}(?: .*)?)?$`, 'u')
+const WHEN_VI = new RegExp(`^(?:(?:anh|em|chị|tôi|mình|vậy|thế|mà) )*(?:(?:trước |tới |đến )?(?:mấy giờ|khi nào|lúc nào|bao giờ|chừng nào) (?:thì |là )?(?:(?:anh|em|chị|tôi|mình) )?(?:phải|cần|hết hạn)(?: ${TO_VI}(?: .*)?)?|(?:cái )?hạn(?: chót)? (?:là |tới |đến )*(?:mấy giờ|khi nào|lúc nào|bao giờ)|(?:\\S+ ){1,3}cần (?:câu )?trả lời (?:lúc |trước )?(?:mấy giờ|khi nào|lúc nào))$`, 'u')
+const WHO_VI = /^(?:(?:vậy|thế|mà) )*ai (?:đã )?(?:đổi|dời|hoãn|thay đổi|lùi) (?:cái )?(?:hạn|giờ hạn)(?: chót)?(?: (?:đó|này|vậy|thế))*$/u
+export type OfDeadline = 'long' | 'when' | 'who'
+/** They ask how long they have, until when, or who moved that. */
+export function asksDeadline(words: string): OfDeadline | undefined {
+  const said = plain(words)
+  return LONG.test(said) || LONG_VI.test(said) ? 'long' : WHEN.test(said) || WHEN_VI.test(said) ? 'when' : WHO.test(said) || WHO_VI.test(said) ? 'who' : undefined
+}
+
+/** "Who changed it?", right after Chief spoke of when that is needed, or asked again. */
+export const asksWho = (words: string, before: string): boolean => /needs your answer by |deadline|ask (?:you )?(?:again|before)|remind you|has to be settled|hạn |hỏi lại|nhắc/u.test(before)
+  && /^(?:(?:and|so|but|wait|vậy|thế|mà) )*(?:who (?:has )?(?:changed|moved|shifted|pushed|put) (?:it|that|this)(?: (?:back|off))?|did i (?:change|move|put) (?:it|that)(?: off)?|ai (?:đã )?(?:đổi|dời|hoãn|lùi)(?: (?:nó|cái đó|giờ|lại|vậy|thế|đó))*)$/u.test(plain(words))
+
+const MINUTE = 60_000
+/** "4:14 pm", "9 am tomorrow", "Friday at 9 am": with its half of the day, as one says a time that counts. No dots: a sentence would end there. */
+const clockSaid = (time: number, now: number, tongue: Tongue): string => {
+  const said = dateSaid(time, now, tongue), half = new Date(time).getHours() < 12 ? 'am' : 'pm'
+  if (tongue === 'vi') return said.replace(/ nay$/u, '')
+  return said.replace(/(?<=at )(\d{1,2}(?::\d{2})?)$/u, `$1 ${half}`).replace(/^(?:today|tonight) at |^on /u, '').replace(/^(tomorrow)(?: night)? at (.+)$/u, '$2 $1')
+}
+const longSaid = (minutes: number, tongue: Tongue): string => {
+  const vi = tongue === 'vi'
+  if (minutes < 60) return vi ? `${Math.max(1, minutes)} phút` : minutes <= 1 ? 'a minute' : `${minutes} minutes`
+  if (minutes < 118) { const rest = Math.round((minutes - 60) / 5) * 5; return `${vi ? 'một tiếng' : 'an hour'}${rest ? (vi ? ` ${rest} phút` : ` and ${rest} minutes`) : ''}` }
+  const halves = Math.round(minutes / 30), hours = Math.floor(halves / 2), isHalf = halves % 2 === 1
+  return vi ? `${hours} tiếng${isHalf ? ' rưỡi' : ''}` : `${hours}${isHalf ? ' and a half' : ''} hours`
+}
+/** The answer to that. The agent's time is only ever the agent's, and Chief's own reminder is said as Chief's. */
+export function deadlineSaid(of: OfDeadline, d: Pick<Decision, 'due' | 'how' | 'until'>, name: string, now: number, tongue: Tongue): string {
+  const vi = tongue === 'vi', due = d.due === undefined ? undefined : Date.parse(d.due), its = `${name}${/s$/iu.test(name) ? "'" : "'s"}`
+  if (due === undefined) return vi ? `[calm] ${name} chưa cho biết hạn trả lời.` : `[calm] ${name} didn't give a deadline.`
+  const time = clockSaid(due, now, tongue)
+  if (due <= now) return vi ? `[calm] Đã quá hạn ${time} của ${name}.` : `[calm] ${its} ${time} deadline has passed.`
+  if (of === 'who') {
+    const again = d.how === 'later' && d.until !== undefined && Date.parse(d.until) > now ? clockSaid(Date.parse(d.until), now, tongue) : undefined
+    if (again) return vi ? `[calm] Chỉ giờ nhắc thay đổi. Chief sẽ hỏi lại lúc ${again}. Hạn trả lời ${name} vẫn là ${time}.` : `[calm] Only the reminder changed. I'll ask again at ${again}. ${its} deadline is still ${time}.`
+    return vi ? `[calm] Chưa thấy thay đổi gì. Hạn trả lời ${name} vẫn là ${time}.` : `[calm] I don't see a change. ${name} still needs your answer by ${time}.`
+  }
+  const isToday = new Date(due).toDateString() === new Date(now).toDateString()
+  return `[calm] ${of === 'long' && isToday ? `${vi ? 'Còn khoảng' : 'About'} ${longSaid(Math.round((due - now) / MINUTE), tongue)}. ` : ''}${needsSaid(name, time, vi)}`
+}
+const needsSaid = (name: string, time: string, vi: boolean): string => (vi ? `Hạn trả lời ${name} là ${time}.` : `${name} needs your answer by ${time}.`)
+/** The time they named for a reminder is past the agent's own: they hear both, and when Chief asks. */
+export const tooLateSaid = ({ theirs, due, until }: { theirs: number; due: number; until: number }, name: string, now: number, tongue: Tongue): string => {
+  const [late, time, again] = [theirs, due, until].map((one) => clockSaid(one, now, tongue)) as [string, string, string]
+  return tongue === 'vi' ? `[calm] ${late.charAt(0).toUpperCase()}${late.slice(1)} thì muộn quá. ${needsSaid(name, time, true)} Chief sẽ nhắc lúc ${again}.` : `[calm] ${late} would be too late. ${needsSaid(name, time, false)} I'll remind you at ${again}.`
+}

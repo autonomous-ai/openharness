@@ -1239,7 +1239,7 @@ export interface ChiefActs {
   send(words: { agentId: string; text: string; machine?: string; decision?: string; about?: About; rests?: true }): Promise<{ ok: true; held: boolean; asks?: true; id?: string } | { ok: false; reason: string; unknown?: true; id?: string }>
   /** Chief wrote in its files. [to]: it has thought about everything until then. */
   wrote(to?: string): void
-  wordsWritten(): void
+  wordsWritten(deskAt?: number): void
   /** Its model is refused, or answers again. */
   model(out: boolean): void
   /** Whether the person's words for a decision may go from here, or they answered it at another computer. [forThem]: Chief's own, in Auto. */
@@ -1346,7 +1346,12 @@ export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefNews
     },
     chiefWords: {
       maxBytes: 64, perSecond,
-      handle: (message) => Object.keys(message).every((key) => key === 'type') ? chief.wordsWritten() : REFUSED,
+      handle: (message) => {
+        if (!Object.keys(message).every((key) => key === 'type' || key === 'deskAt')) return REFUSED
+        const { deskAt } = message
+        if (deskAt === undefined) return chief.wordsWritten()
+        return typeof deskAt === 'number' && Number.isSafeInteger(deskAt) && deskAt > 0 ? chief.wordsWritten(deskAt) : REFUSED
+      },
     },
     chiefWrote: {
       maxBytes: 128,

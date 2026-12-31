@@ -4,7 +4,7 @@ import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
-import { barOf, heardAs, type MaybeName, nearIn } from './nearName.js'
+import { barOf, byEar, heardAs, type MaybeName, nearIn } from './nearName.js'
 import { openNotes } from './notes.js'
 import type { Heard, Reading } from './reads.js'
 import { openTalk, type Talk } from './talk.js'
@@ -101,6 +101,10 @@ describe('an order for a name that is none here, and sounds like one', () => {
     })
     it.each(['Get Pine going to write it.', 'Get Tower going to write it.', 'Get Wave done for today.', 'Have old Pine to write it.'])('"%s"', async (heard) => {
       expect(nearIn(await team('Wave', 'Pine', 'Tower', 'Nine', 'Flower', 'Paint'), heard)).toBeUndefined()
+    })
+    it.each([["Paint it blue, and don't ask me again.", 'Megagon'], ["Paint it blue, and don't ask me again.", 'Magician'], ["Don't remind me again.", 'Muggin'], ["Yes. Don't tell them again.", 'Demigan']])('nor is whoever is told there: "%s", with %s', async (heard, name) => {
+      const all = await team(name, 'Tower')
+      expect([nearIn(all, heard), byEar(all, heard)]).toEqual([undefined, []])
     })
     it('however its letters are written', async () => { expect(nearIn(await team('Sóng', 'Nhãn'), 'Nói Sóng xong chưa?'.normalize('NFD'))).toBeUndefined() })
     it('also one that has stopped', async () => {

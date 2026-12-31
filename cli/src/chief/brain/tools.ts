@@ -28,6 +28,8 @@ import { sectionsOf, stamp, writeSection, type Section } from './page.js'
 import { readRule } from './rules.js'
 import { untraced } from './steps.js'
 import type { Mind } from './session.js'
+import { asksOnly } from './deadline.js'
+import { againAt } from './time.js'
 import { putsOff, timeIn } from './when.js'
 import { tellsUndone } from './undone.js'
 
@@ -357,12 +359,13 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
         const named = decisions.get(text(input.decision)), d = named && isOpen(named) ? named : decisions.get(turn.table ?? '')
         if (!d || !isOpen(d)) throw new Refused('That is not a waiting decision. Give the id of one that is.')
         if (!putsOff(turn.heard, now())) throw new Refused(`They said nothing of putting it off: "${turn.heard}". Nothing was changed. Answer what they said.`)
+        if (asksOnly(turn.heard)) throw new Refused(`They only ask something, and put nothing off: "${turn.heard}". Nothing was changed. Answer that.`)
         const ahead = (time: number | undefined): time is number => time !== undefined && time > now() && time < now() + 60 * 24 * 3_600_000
         // Their own time first: what code can read of it is what they said.
-        const until = [timeIn(turn.heard, now()), timeIn(text(input.until), now())].find(ahead) ?? now() + LATER_MS
+        const { until, due } = againAt(d, [timeIn(turn.heard, now()), timeIn(text(input.until), now())].find(ahead), now(), LATER_MS)
         decisions.close(d.id, 'later', { until: new Date(until).toISOString() })
         turn.did = true
-        return `Put off until ${stamp(until)}. Say so in a few words.`
+        return `You ask them again at ${stamp(until)}.${due === undefined ? '' : ` That is before ${stamp(due)}, when its agent needs the answer: say that you ask before that.`} Say so in a few words.`
       },
     },
     {
@@ -448,7 +451,11 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
   /** What the round of ideas has left. */
   let looks = 0, isFree = true
   const call = async (session: Mind, params: Input): Promise<unknown> => {
-    const tool = sets[session].find((one) => one.name === params.name), calls = session === 'talk' ? talk?.turn()?.calls : undefined
+    const calls = session === 'talk' ? talk?.turn()?.calls : undefined
+    try { return await answerTo(session, params, calls) } finally { if (calls) { calls.over = (calls.over ?? 0) + 1; calls.onOver?.() } }
+  }
+  const answerTo = async (session: Mind, params: Input, calls: Turn['calls']): Promise<unknown> => {
+    const tool = sets[session].find((one) => one.name === params.name)
     const since = Date.now()
     if (calls) calls.begun++
     const say = (words: string, isError = false) => {

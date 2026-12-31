@@ -106,6 +106,10 @@ export class FakeReader implements Reader {
   presence(): ReturnType<Reader['presence']> { return this.is }
   followPresence(told: Parameters<Reader['followPresence']>[0]): () => void { this.watchers.add(told); return () => { this.watchers.delete(told) } }
   goes(is: ReturnType<Reader['presence']>): void { this.is = is; for (const told of this.watchers) told(is) }
+  private readonly atDesk = new Set<() => void>()
+  followDesk(touched: () => void): () => void { this.atDesk.add(touched); return () => { this.atDesk.delete(touched) } }
+  /** Something at the desk is touched, after so long without. */
+  touches(): void { this.is = { ...this.is, deskAt: new Date(this.now()).toISOString() }; for (const touched of this.atDesk) touched() }
   line(): void {}
   used: ChiefAccount[] = []
   accounts(): ChiefAccount[] { return this.used }

@@ -14,7 +14,7 @@ import { onItsScreen } from '../still.js'
 import { isIdea, isOpen, unsayable, unspeakable } from '../check.js'
 import { dropsForNow, IDEA_SAID, ideaBack, ideaLead } from '../initiative.js'
 import type { Again, Sent } from '../deliver.js'
-import { asksHowMuch, asksPicture, asksToHear, clauses, content, isAllDoubted, isOrder, isQuestion, isShaky, plain, saysNot, shares, tongueOf, type Advice } from '../heard.js'
+import { asksTaste, asksHowMuch, asksPicture, asksToHear, clauses, content, isAllDoubted, isOrder, isQuestion, isShaky, plain, saysNot, shares, tongueOf, type Advice, saysThanks } from '../heard.js'
 import { enoughUntil, putOffBefore } from '../opening.js'
 import { whomTold } from '../other.js'
 import { asksChief, hushSaid, unsentSaid } from '../quiet.js'
@@ -25,7 +25,7 @@ import { hasAll } from '../second.js'
 import type { Marked } from '../offerMark.js'
 import { bareWords } from '../lead.js'
 import { LIKELY } from '../toWhom.js'
-import { waitsSaid, asksThemAgain, behindSaid, askedSaid, askingSaid, bothSaid, few, hardToSay, isUntold, MOST_LETTERS, nothingSaid, notSentSaid, offersLater, once, optionsSaid, othersWaitSaid, outcomeSaid, questionsIn, SAID, sayable, sentences } from '../speech.js'
+import { isBareNoted, waitsSaid, asksThemAgain, behindSaid, askedSaid, askingSaid, bothSaid, few, hardToSay, isUntold, MOST_LETTERS, nothingSaid, notSentSaid, offersLater, once, optionsSaid, othersWaitSaid, outcomeSaid, questionsIn, SAID, sayable, sentences } from '../speech.js'
 import { GOT, MOMENTS } from '../../standby.js'
 import type { Clip } from '../voice.js'
 import { type Answering, type Before, standsOf, STILL_MS, type Talking, type Words } from './talking.js'
@@ -429,7 +429,7 @@ export function openSays(talk: Talking): Says {
     if (turn.held) said_ = said_.replace(OKAY, (_, mark: string, first: string) => `${mark}${first.toUpperCase()}`)
     const first = await asksFirst(turn), isPlainQuiet = isQuiet && heardBySession && (isQuestion(turn.heard) || asksChief(turn.heard))
     // What the model offers is asked by code, and kept as it is asked.
-    const kept: Awaited<ReturnType<Talking['offerOf']>> = isModels && !stands.offer && !stands.quote && stands.second === undefined ? await talk.offerOf(turn, said_, mark, first === undefined && !isPlainQuiet) : { text: said_ }
+    const kept: Awaited<ReturnType<Talking['offerOf']>> = isModels && !stands.offer && !stands.quote && stands.second === undefined ? await talk.offerOf(turn, said_, turn.asked && ordersNothing(turn) && asksTaste(turn.heard) ? undefined : mark, first === undefined && !isPlainQuiet) : { text: said_ }
     if (turn.signal.aborted) return
     said_ = kept.text
     const asking = await asksIt(turn, said_, { offer: stands.offer ?? kept.offer, crowd: stands.crowd }, { offers: kept.asks, knows })
@@ -465,7 +465,9 @@ export function openSays(talk: Talking): Says {
     if (for_) busy ??= putOffBefore(turn.whole ?? turn.heard, talk.now())
     const came = for_ && !stands.opens && !ends && !busy ? talk.openOf(for_) : [], cameFor = came.map((d) => d.id)
     // Not while Chief asks something else first. Nor is what they asked for cut for its sake: it comes after their next word.
-    const isTurn = came.length > 0 && !said_.includes('?') && [saidIn(turn), became, said_, came[0]!.spoken].join(' ').length <= MOST_LETTERS
+    // Nor on the end of an answer: they are at something, and may go on with it. It comes once an order of theirs went, or they take note of what they heard, or thank for it; what is urgent at once.
+    const isDone = said_ === '' || isBareNoted(talk.feelings.words(said_)) || saysThanks(turn.whole ?? turn.heard) || turn.sent.some((one) => one.ok) || (came[0] !== undefined && (came[0].warning !== undefined || talk.isUrgent(came[0])))
+    const isTurn = came.length > 0 && isDone && !said_.includes('?') && [saidIn(turn), became, said_, came[0]!.spoken].join(' ').length <= MOST_LETTERS
     if (isTurn) talk.queue = [...talk.queue, ...cameFor.filter((id) => !talk.queue.includes(id))]
     else if (came.length) stands.cameFor = cameFor
     // They want none of an idea of Chief's own: what an agent waits for comes after it.

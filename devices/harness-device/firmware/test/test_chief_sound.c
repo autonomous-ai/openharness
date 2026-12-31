@@ -84,7 +84,7 @@ BaseType_t xSemaphoreGive(SemaphoreHandle_t m) { (void)m; assert(s_locked); s_lo
 // ---- the codecs ----
 static int k_mic, k_spk, k_rx, k_tx, k_any;
 static bool s_mic_open, s_spk_open, s_amp;
-static int s_vol, s_blocks, s_silence_after;
+static int s_vol, s_blocks, s_silence_after, s_highest, s_first, s_light;   // the highest sample that was written; what the light had to go by
 static bool s_ring_clears;
 esp_err_t i2s_new_channel(const i2s_chan_config_t *cfg, i2s_chan_handle_t *tx, i2s_chan_handle_t *rx)
 {
@@ -137,10 +137,12 @@ int esp_codec_dev_set_out_vol(esp_codec_dev_handle_t d, int v) { (void)d; s_vol 
 int esp_codec_dev_set_in_gain(esp_codec_dev_handle_t d, float g) { (void)d; (void)g; return ESP_CODEC_DEV_OK; }
 int esp_codec_dev_write(esp_codec_dev_handle_t d, void *data, int len)
 {
-    (void)data; (void)len;
+    for (int i = 0; i < len / 2; i++) if (abs(((int16_t *)data)[i]) > s_highest) s_highest = abs(((int16_t *)data)[i]);
+    if (audio_speech_level() && s_blocks > 0) s_light = (int)audio_speech_level();
     CHECK(d == &k_spk && s_spk_open && s_amp && s_locked);
     s_us += 20000;
     if (++s_blocks == s_silence_after) audio_silence();
+    if (!s_first && s_highest) s_first = s_blocks;
     note("sound");
     return ESP_CODEC_DEV_OK;
 }
@@ -230,8 +232,13 @@ int main(void)
 
     comes();
     chime("");   // not beside him
-    says(60, "vol60 sound", true);
-    says(33, "vol33 sound", true);
+    s_highest = s_first = s_blocks = 0;
+    says(60, "vol90 sound", true);
+    CHECK(s_highest > 15000 && s_highest <= 26029);   // made loud for the small speaker (small_speaker.c) …
+    CHECK(s_first == 11);   // the amplifier has 200 ms to come up: at once, the first word was not heard …
+    CHECK(s_light == 60);   // … and the light goes by the words as they came: a clip as loud all through is 60
+    says(33, "vol49 sound", true);   // level 1; and 2.2 dB a level
+    says(57, "vol85 sound", true);
     // A chime is one that was asked for. As he comes back before the codecs were given back they are his still, and nothing sounds.
     s_us += 2000000;
     clear();
@@ -254,15 +261,15 @@ int main(void)
     chief_audio_capture_stop();
     CHECK(!s_log[0] && s_mic_open);
     s_blocks = 0;
-    s_silence_after = 5;
-    says(60, "vol60 sound", false);   // a touch
-    CHECK(s_blocks == 5);
+    s_silence_after = 15;
+    says(60, "vol90 sound", false);   // a touch
+    CHECK(s_blocks == 15);
     s_silence_after = 0;
     goes();
     chime(CHIME);
     today_records();
     comes();
-    says(60, "vol60 sound", true);
+    says(60, "vol90 sound", true);
     goes();
     s_us += 2000000;
     audio_beep();   // asked for while he has no speaker: it is not made up for as he comes
@@ -276,12 +283,14 @@ int main(void)
     CHECK(s_locked);
 
     // The power went as he spoke: what the flash holds then. The next start is quieter, and none of them is silent.
-    for (unsigned tries = 60, i = 0; i < 4; i++, tries = i < 2 ? 45 : SPEECH_LEAST) {
+    static const unsigned falls[][2] = {{90, 80}, {80, 60}, {60, 45}, {45, SPEECH_LEAST}, {SPEECH_LEAST, SPEECH_LEAST}};
+    for (int i = 0; i < 5; i++) {
+        const unsigned tries = falls[i][0];
         chief_sound_flash = (chief_sound_flash & ~0xFFULL) | tries | (uint64_t)SUPPLY_GOOD_MV << 24;
         for (int start = 0; start < 2; start++) {   // the one after it, and the next, which nothing took
             s_reset = start ? ESP_RST_SW : ESP_RST_POWERON;
             supply_starts();
-            CHECK(speech_power_volume(&s_power, 60, SUPPLY_GOOD_MV) == (tries == 60 ? 45 : SPEECH_LEAST));
+            CHECK(speech_power_volume(&s_power, 90, SUPPLY_GOOD_MV) == falls[i][1]);
         }
     }
     puts("chief sound: PASS (both drivers on one set of codecs: lent, given back, today's chime and recording as before)");

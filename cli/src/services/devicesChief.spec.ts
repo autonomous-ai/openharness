@@ -85,6 +85,22 @@ describe('what they answered in old sessions', () => {
 describe('Listen on the devices side', () => {
   const at = (): string => new Date().toISOString()
   const news = () => ({ v: 1, t: at(), told: 0, pro: { b: at() }, have: { n: 0 } })
+  it('hands on a peer’s recent touch once and ignores a future or expired time', async () => {
+    const { sharing, told } = setup({ listen: vi.fn() })
+    try {
+      sharing.proCame()
+      await sharing.heard('b', { words: news() })
+      const now = Date.now(), t = new Date(now).toISOString()
+      for (const deskAt of [now + 1, now - 60_000, now - 1_000, now - 1_000]) {
+        await sharing.heard('b', { words: { ...news(), t, deskAt } })
+      }
+      const times = told.flatMap((line) => line && typeof line === 'object' && 'deskAt' in line ? [line.deskAt] : [])
+      expect(times).toHaveLength(1)
+      expect(times[0]).toBeGreaterThanOrEqual(now - 1_000)
+      expect(times[0]).toBeLessThanOrEqual(Date.now() - 1_000)
+    } finally { sharing.stop() }
+  })
+
   const roster = () => ({
     ...news(), words: { run: 'r1', from: 0, to: 1, newest: 1 }, states: { on: '0123456789abcdef', rev: 1 },
     pack: gzipSync(JSON.stringify({

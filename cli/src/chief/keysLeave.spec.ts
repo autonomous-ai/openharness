@@ -16,7 +16,7 @@ import { ownPick } from './decide/own.js'
 import { packed } from './decide/trainer.js'
 import { keptText, MESSAGE_MAX, saidIn } from './listen/history.js'
 import { historyOf } from './listen/own/lines.js'
-import { fake, KEYS as SHORT, MIXED } from './listen/testing/keys.js'
+import { fake, HEX, KEYS as SHORT, MIXED } from './listen/testing/keys.js'
 import { voiceAccess } from './model.js'
 import type { Decision, ModelAccess } from './types.js'
 
@@ -33,6 +33,8 @@ const WAYS: ReadonlyArray<readonly [way: string, written: (key: string) => strin
   ['in code', (key) => `Done:\n\`\`\`ts\nconst cart = open('${key}')\n\`\`\`\nShall I ship it?`],
   ['at the end', (key) => `Here is the key: ${key}`],
 ]
+/** In Vietnamese and in a connection's line, where no key has a shape of its own. */
+const SAID = ['pass là hunter22x', 'mk: 123456', 'mật khẩu wifi là hunter22x', 'mật khẩu máy chủ: hunter22x', 'ssid=Home psk=examplepass', 'host=db user=me password=examplepass dbname=x', `key đây ${HEX}`, `token của anh đây: ${HEX}`]
 /** So many letters of one in a row, past the first that say only whose it is. */
 const BEGIN = 4, PART = 12
 /** Which keys [text] has so much of that it is one, or a half of one. Many are made of the same letters: where one of them is there, all of these are named. */
@@ -120,6 +122,12 @@ describe('no key leaves this computer', () => {
       expect(bodies.length, 'something was sent at all').toBeGreaterThan(0)
       expect(bodies.join('\n')).toContain('[secret]')
       expect(keysIn(bodies.join('\n'))).toEqual([])
+    })
+    it('nor a password or a PIN, as people say it', async () => {
+      await send(SAID.join('\n'))
+      const sent = got.filter(({ url }) => !url.endsWith('/token')).map(({ body }) => body).join('\n')
+      expect(sent).toContain('[secret]')
+      expect(sent).not.toMatch(/hunter22x|123456|examplepass|8f14e45f/)
     })
   })
 

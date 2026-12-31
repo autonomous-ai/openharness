@@ -335,6 +335,11 @@ describe('Chief\'s messages', () => {
     expect(handle(handlers.chiefWords, { type: 'chiefWords' })).toBeUndefined()
     expect(handle(handlers.chiefWords, { type: 'chiefWords', text: 'a message' })).toBe(REFUSED)
     expect(did.wordsWritten).toHaveBeenCalledOnce()
+    const deskAt = Date.now()
+    expect(handle(handlers.chiefWords, { type: 'chiefWords', deskAt })).toBeUndefined()
+    expect(did.wordsWritten).toHaveBeenLastCalledWith(deskAt)
+    expect(handle(handlers.chiefWords, { type: 'chiefWords', deskAt: -1 })).toBe(REFUSED)
+    expect(handle(handlers.chiefWords, { type: 'chiefWords', deskAt, machine: 'another' })).toBe(REFUSED)
   })
 
   it('what Chief wrote is told with how far it has thought, a time or nothing', () => {

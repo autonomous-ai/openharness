@@ -52,6 +52,7 @@ export const HELPERS: readonly Helper[] = [
   { name: 'done', given: 'what they asked an agent for and what it wrote last, masked, whether that is done (one word)', where: 'talk' },
   { name: 'claims', given: 'what they said, and one sentence that Chief wants to say to it, masked: whether they would think that something went (one word)', where: 'talk' },
   { name: 'fits', given: 'the last eight lines of the talk with what went to whom, what they said, and the message about to go to an agent, masked: whether that is what they want it to get (one word)', where: 'talk' },
+  { name: 'settled', given: 'the last eight lines of the talk with what went to whom, what they said, the question of the agent with its options or the message about to go to it, masked: whether they want that agent told now (one word)', where: 'talk' },
   { name: 'near-name', given: 'what was just heard, as it was written and with the name of an agent that a word of it sounds like, masked: whether that word is the name (one word)', where: 'talk' },
   { name: 'near-name-english', given: 'the same of a sentence in English, where a first name is mostly somebody they know (one word)', where: 'talk' },
   { name: 'which', given: 'the last eight lines of the talk with what went to whom, what they said, the agent that an order is about to go to with what was said last by and to it, and the names of others, masked: whether they left open which one they mean (one word)', where: 'talk' },

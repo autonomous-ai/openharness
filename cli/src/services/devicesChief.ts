@@ -55,7 +55,7 @@ export interface ChiefSharing extends Pick<Share, 'resume' | 'proCame' | 'proWen
   alive(machineId: string): void
   /** Whether the lane is to be held for this, with no dial here or elsewhere. */
   isWaiting(): boolean
-  wordsWritten(): void
+  wordsWritten(deskAt?: number): void
 }
 
 export function createChiefSharing(deps: ChiefSharingDeps): ChiefSharing {
@@ -120,7 +120,10 @@ export function createChiefSharing(deps: ChiefSharingDeps): ChiefSharing {
     },
     proCame: () => run((share) => { share.proCame(); words?.proCame() }),
     proWent: () => there((share) => { share.proWent(); words?.proWent() }),
-    wordsWritten: () => there(() => words?.wrote('words')),
+    wordsWritten: (deskAt) => there(() => {
+      if (deskAt === undefined) words?.wrote('words')
+      else words?.wrote('words', deskAt)
+    }),
     chiefCame: () => run((share) => {
       share.chiefCame()
       // A peer may have answered after Listen read others.json but before its stream opened.

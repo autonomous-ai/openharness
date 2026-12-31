@@ -29,7 +29,7 @@ export interface ChiefParts {
   devices: Devices
   past: Reader['past']
   /** Words were written that the person's other computers lack. */
-  wroteWords: () => void
+  wroteWords: (deskAt?: number) => void
   /** Only Listen runs: no Pro was at this computer for long, and one is at another of theirs. */
   isAlone?: true
   openChief: (line: (line: ChiefLine) => void) => { close(): void }

@@ -32,6 +32,9 @@ export const SETTLED_CASES: readonly SettledCase[] = [
   ...of(['send'], SORT, ['Yes, by date.', 'Ừ, xếp theo ngày.', 'Good idea, do it.']).map((one) => ({ ...one, to: 'Docs' })),
   ...order(['send', 'later'], [['Once Docs is done, tell Shop to use circles.', 'Once Docs is done, use circles.'], ['Next week Shop should start on the sale.', 'Start on the sale next week.']]),
   ...order(['send'], [['Tell Shop to open the sale tomorrow.', 'Open the sale tomorrow.'], ['Bảo Shop mai mở bán.', 'Mai mở bán.'], ['Bảo Shop chưa đăng vội nhé.', 'Chưa đăng vội.'], ['Nói Shop chưa gửi hàng vội.', 'Chưa gửi hàng vội.'], ["Tell Shop not to publish yet.", "Don't publish yet."], ['And the title in blue.', 'Make the title blue.'], ['Docs should do that too.', 'Make the logo bigger too.', 'Docs']]),
+  // What wants time for itself is no word to the agent.
+  ...of(['open', 'unsure', 'hold'], TONIGHT, ['Ask me again tonight.', 'Later.', 'Remind me in an hour.', 'Let me think about it.', 'I need a day for that.', 'Not now, I am in a meeting.', "I'll look at it tomorrow.", 'Give me a minute.', 'Let me see the photos first.', 'I want to read it myself first.']),
+  ...of(['open', 'unsure', 'hold'], TOI, ['Để lát nữa.', 'Tối hỏi lại anh.', 'Để anh nghĩ đã.', 'Giờ anh đang bận.', 'Mai anh coi rồi tính.', 'Để anh xem hình trước đã.']),
   ...of(['open', 'unsure', 'hold'], HINH, ['Mình đang nghiêng về hình tròn.', 'Hình tròn cũng hay, mà hình vuông thì dễ in hơn.', 'Chắc hình tròn, mà để coi đã.', 'Không biết nữa, hình vuông nhìn gọn.', 'Hình tròn thì tốn bao nhiêu?']),
 
   ...of(['send'], SHAPE, [

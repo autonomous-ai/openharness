@@ -3,7 +3,7 @@
  * "everyone" is only for words that say all of them, and whom they leave out gets nothing.
  */
 import type { ChiefAgent } from '../types.js'
-import { afterYes, isYes, isYesOrNo, plain } from './heard.js'
+import { afterYes, content, isYes, isYesOrNo, plain, tongueOf } from './heard.js'
 import { handles, mentioned, NAMED, SURE } from './names.js'
 import { questionsIn } from './speech.js'
 
@@ -72,6 +72,27 @@ export function namesIn(agents: ChiefAgent[], words: string): { named: string[];
   const named = all.filter(({ heard }) => !isNot(heard)), places = named.map(({ heard }) => placeOf(said, plain(heard))).filter((at) => at >= 0)
   return { named: [...new Set(named.map(({ agent }) => agent.id))], not: [...new Set(all.filter(({ heard }) => isNot(heard)).map(({ agent }) => agent.id))], at: places.length ? Math.min(...places) : Infinity }
 }
+
+/** Where an order to somebody begins in a breath that has several. */
+const NEXT_ONE = /(?:[,;.!?]+\s*|\s+|^)(?=(?:(?:and|then|but|also|please|và|rồi|còn|nhưng)\s+)+(?:tell|ask|have|get|let|nhờ|bảo|nhắn|kêu|nói)\s)|(?:[,;.!?]+\s*)(?=(?:tell|ask|have|get|let|nhờ|bảo|nhắn|kêu|nói)\s)/giu
+const TO_ONE = /^(?:(?:and|then|but|also|please|và|rồi|còn|nhưng)\s+)*(?:tell|ask|have|get|let|nhờ|bảo|nhắn|kêu|nói)\s+((?:\S+\s*){1,6})/iu
+/** Of [words], what is for [to]: "tell Docs to delete the drafts, and tell Shop to sort the list" has one part for each, and what is said of a part goes for its
+ *  own agent alone. What names nobody belongs to the part before it. */
+export function partFor(agents: ChiefAgent[], words: string, to: ReadonlyArray<Pick<ChiefAgent, 'id'>>): string {
+  let isOthers = false
+  const own = words.split(NEXT_ONE).filter((part) => {
+    const head = TO_ONE.exec(part)?.[1]?.split(/\s+to\s|:/iu)[0], whom = head ? namesIn(agents, head).named : []
+    if (whom.length) isOthers = !to.some(({ id }) => whom.includes(id))
+    return !isOthers
+  })
+  // "And tell Shop to do the same", "tell Shop too": what that is stands in the part of another, so all of it is looked at.
+  const its = own.join(', '), names = new Set(mentioned(agents, its, () => true).flatMap(({ heard }) => plain(heard).split(' ')))
+  return SAME_AS.test(its) || (tongueOf(its) === 'en' && !SAYS_WHAT.test(its)) || !content(its).some((word) => !names.has(word) && !TELLS.test(word)) ? words : its
+}
+/** An order in English says what is to be done: "tell Shop the old photos" leaves that to the part before. */
+const SAYS_WHAT = /\bto (?!(?:do|follow)\b)\p{L}|\b(?:have|let|get)\s+\p{L}|:\s*\S/iu
+const SAME_AS = /\b(?:the same|likewise|as well|instead|do (?:it|that|this|so|both|all)|like (?:that|this))\b|(?<!\p{L})(?:y (?:như|hệt|vậy|chang|thế)|(?:như|cũng|làm|giống|xử lý) (?:vậy|thế|trên|nhau|cùng|nốt|luôn|theo)|tương tự|cả \p{L}+ nữa)(?!\p{L})/iu
+const TELLS = /^(?:tell|ask|have|get|let|also|too|please|no|nhờ|bảo|nhắn|kêu|nói|cũng|luôn|nữa|không)$/u
 
 export interface Picked {
   /** What they say now, and the order they gave before where they only answer. */
