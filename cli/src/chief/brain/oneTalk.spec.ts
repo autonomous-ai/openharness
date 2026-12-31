@@ -297,9 +297,10 @@ describe('an agent takes two or three seconds to take their word', () => {
   it('and nothing more while it goes: one line then, and one when it is there', async () => {
     const [d] = await there('Beta'); talk.line({ touch: 'next', decision: d!.id }); await pass(50)
     talk.line({ heard: { id: 'theirs', text: 'yes, do it' } }); await pass(20_000)
-    expect(devices.pieces.at(-1)).toMatchObject({ text: expect.stringMatching(HEARD), more: true })
-    took(true); await pass(50)
-    expect(last()).toMatch(/^(?:I'm passing that on|They'll have it in a second|I'll get that to them)\. (?:Sent to [^!]+!|Done, it is with [^.]+\.|It is with [^.]+ now\.|[^.?!]+, sent to [^.]+\.)$/)
+    // The clip of that line is over after six seconds of silence, and the microphone is open.
+    expect(last()).toMatch(HEARD)
+    took(true); await pass(5_000)
+    expect(last()).toMatch(/^(?:Sent to [^!]+!|Done, it is with [^.]+\.|It is with [^.]+ now\.|[^.?!]+, sent to [^.]+\.)$/)
   })
   it('and no second "okay" comes after the first', async () => {
     const [d] = await there('Beta'); talk.line({ touch: 'next', decision: d!.id }); await pass(50)

@@ -167,6 +167,7 @@ export function openByModel(talk: Talking): ByModel {
         if (missed.length && !turn.left) wantsMissed = findMissed(missed)
         // What the model would add is only that it was sent.
         if (!turn.left && !missed.length && !ordersIt(other, mentioned(talk.reader.agents(), other).map((one) => one.heard))) return void talk.finish(turn, '', { heardBySession: true })
+        if (talk.isClosed(turn)) return
         const became = talk.outcome(turn)
         turn.told = turn.sent.length
         talk.begin(turn, became)

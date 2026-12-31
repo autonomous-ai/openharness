@@ -1,4 +1,5 @@
 /** What the parts of a talk share: a turn as it is answered, what changes as the talk goes on, and each other. */
+import type { CalledOff } from '../callsOff.js'
 import type { MaybeName } from '../nearName.js'
 import type { OtherTopic, Topics } from '../topics.js'
 import type { Book } from '../../shared/book.js'
@@ -23,7 +24,7 @@ import type { StandsOn } from './stands.js'
 import type { Silent } from '../silence.js'
 import type { Late } from './late.js'
 import type { Order } from '../undone.js'
-import type { Says } from './says.js'
+import type { Says, Unsent } from './says.js'
 import type { AsksBack } from './asksBack.js'
 import type { ByList } from './byList.js'
 import type { ByCode } from './byCode.js'
@@ -65,8 +66,10 @@ export interface Limits {
   judged: number
   /** A few words of the model's that code has its own for. */
   quick: number
+  /** While orders go, a clip has nothing to say for no longer than this: then it is over, and what comes after it is said by itself. */
+  still: number
 }
-export const LIMITS: Limits = { word: 4_000, known: 10_000, looks: 8_000, answer: 25_000, judged: 5_000, quick: 2_500 }
+export const LIMITS: Limits = { word: 4_000, known: 10_000, looks: 8_000, answer: 25_000, judged: 5_000, quick: 2_500, still: 6_000 }
 /** What every ask of the model ends in: nothing else of what it writes is spoken. */
 export const inSay = (tongue: Tongue): string => `in ${tongue === 'vi' ? 'Vietnamese' : 'English'}, as <say>[feeling] …</say>.`
 /** What it writes begins with what they hear, or with a tool. Its thoughts are stopped, and it is told [what] to write instead. */
@@ -92,6 +95,14 @@ export interface Answering extends Turn {
   isUnheard?: true
   /** It is said that their words are on their way, and what came of them is to follow. */
   outlasts?: true
+  /** They had heard that it goes, could speak, and went on to something else: where it does not get there they are told. */
+  isLeftGoing?: true
+  /** They call off what they had said in [was], before it went. [waiting]: whom that was for. */
+  off?: CalledOff & { was: Answering; waiting: Unsent[] }
+  /** Their words alone, where an order that is written down already is heard once more with them: the record has it once. */
+  saidAs?: string
+  /** Code has all of the answer to it. */
+  codes?: { text: string; stands?: Stands }
   id: string
   /** They said something of their own beside their answer: the next of what they picked comes after that. */
   goesOn?: true

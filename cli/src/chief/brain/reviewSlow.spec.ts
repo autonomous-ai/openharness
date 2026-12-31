@@ -56,6 +56,15 @@ const hear = (text: string): string => {
   talk.line({ heard: { id, text } })
   return id
 }
+/** A Pro that says at once that it has played a clip: what comes behind one waits for that. */
+const plays = (): void => {
+  const say = devices.say.bind(devices)
+  devices.say = async (clip) => {
+    const isTaken = await say(clip)
+    if (isTaken && !clip.more) setImmediate(() => talk.line({ said: { id: clip.id, ok: true } }))
+    return isTaken
+  }
+}
 /** Until the turn is over, whatever is said. */
 const answered = async (): Promise<void> => { while (talk.turn()) await new Promise((done) => setImmediate(done)) }
 const settle = async (): Promise<void> => { for (let i = 0; i < 20; i++) await new Promise((done) => setImmediate(done)) }
@@ -94,7 +103,7 @@ afterEach(async () => {
 })
 
 
-const FAST: Limits = { word: 40, known: 100, looks: 120, answer: 250, judged: 10_000, quick: 25 }
+const FAST: Limits = { word: 40, known: 100, looks: 120, answer: 250, judged: 10_000, quick: 25, still: 60 }
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms))
 beforeEach(() => { limits = FAST; talk = start() })
 afterEach(() => { limits = LIMITS })
@@ -156,6 +165,7 @@ describe('T4c an order that is still being judged as the time is up', () => {
   const tells = (agent: string, message: string) => delivery.tell(talk.turn(), { agents: [agent], message, words: talk.turn()!.heard })
   const clips = (): string => devices.clips.map((one) => one.text).join(' ')
   it('goes once, and they hear that', async () => {
+    plays()
     const goes = judges('pictures')
     mind = async (text) => { if (!text.includes('They said')) return '-'; await tells('Docs', 'Use the pictures.'); return 'Sent.' }
     hear('tell Docs to use the pictures')
@@ -166,6 +176,7 @@ describe('T4c an order that is still being judged as the time is up', () => {
     expect(clips()).not.toMatch(/didn't send/)
   })
   it('beside another one that went: both go, and they hear of both', async () => {
+    plays()
     const goes = judges('lamps')
     mind = async (text) => { if (!text.includes('They said')) return '-'; await Promise.all([tells('Docs', 'Use the pictures.'), tells('Site', 'Use the lamps.')]); return 'Sent.' }
     hear('tell Docs to use the pictures and tell Site to use the lamps')
@@ -269,6 +280,7 @@ it('T9 a yes in the first four seconds of a slow delivery is not sent twice, and
   expect(devices.clips.map((one) => one.text).filter((text) => /Sent to|have it|has it|it is with/i.test(text)).length).toBeLessThanOrEqual(1)
 })
 it('T10 an agent that takes longer than the whole clock: told once, and the decision is closed', async () => {
+  plays()
   const d = open(site, 'Open it tonight?')
   await tap()
   devices.taking = async () => { await wait(400); return { ok: true } }

@@ -120,7 +120,7 @@ describe('what Chief came for is not lost behind an order of theirs', () => {
     tells = MESSAGE
     const from = devices.clips.length
     talk.line({ heard: { id: randomUUID(), text: ORDER, ms: 2_000 } }); await pass(32_000)
-    landed({ ok: true }); await pass(100)
+    landed({ ok: true }); await pass(5_000)
     expect(devices.clips.slice(from).map((one) => one.text)).toEqual([expect.stringMatching(/^[^.]+\.$/), expect.stringMatching(/Site/)])
     expect(await say('Okay, thanks.')).toMatch(ASKS)
   })
@@ -147,7 +147,7 @@ describe('what Chief came for is not lost behind an order of theirs', () => {
     devices.taking = ({ agentId }) => (agentId === site!.id ? Promise.resolve({ ok: true }) : new Promise((done) => { landed = done }))
     tells = MESSAGE; tellsNext = 'Water the roses.'
     talk.line({ heard: { id: randomUUID(), text: `${ORDER} And tell Garden to water the roses.` } }); await pass(32_000)
-    landed({ ok: true }); await pass(100)
+    landed({ ok: true }); await pass(5_000)
     const heard = devices.clips.map((one) => one.text).slice(1).join(' '), kept: string[] = []
     new Book(dir).news('talk', (line) => { const { said, sent } = line as unknown as { said: string; sent?: unknown }; if (sent) kept.push(said) })
     expect(kept).toEqual([heard])

@@ -12,6 +12,21 @@ export function whomTold(words: string, agents: ChiefAgent[]): string[] {
   const said = plain(words), named = mentioned(agents, words).filter(({ score }) => score >= NAMED)
   return (passesOn(said.replace(/^(?:(?:and|then|also|but|và|rồi|còn) )+/u, '')) ? named : named.filter(({ heard }) => new RegExp(`(?:^| )have (?:the )?${heard} `, 'u').test(said))).map(({ agent }) => agent.id)
 }
+/** Of those, whom it is told to: "tell Site to ask Garden for the list" is Site's alone. */
+export function toldTo(words: string, agents: ChiefAgent[]): string[] {
+  const to = whomTold(words, agents)
+  if (to.length < 2) return to
+  const said = ` ${plain(words)} `, all = mentioned(agents, words).filter(({ agent }) => to.includes(agent.id)).map(({ agent, heard }) => ({ id: agent.id, from: said.indexOf(` ${plain(heard)} `), length: plain(heard).length + 1 })).sort((a, b) => a.from - b.from)
+  let end = 0, isTold = true
+  return all.filter(({ from, length }, i) => {
+    const between = said.slice(end, from).trim()
+    if (i > 0 && !JOINS.test(between)) isTold = NEXT.test(between)
+    end = from + length
+    return isTold
+  }).map(({ id }) => id)
+}
+/** "Tell Site and Garden", and "tell Site to wait, and Garden to go on". */
+const JOINS = /^(?:(?:and|or|both|also|too|then|the|to|và|với|cùng|cả|cho|con|bên)(?: |$))*$/u, NEXT = /(?:^| )(?:and|và)(?: (?:also|then|tell|ask|have|the|nhắn|bảo|cho|con|bên))*$/u
 /** What of [heard] can be an answer: not what they ask Chief, nor an order for an agent it names. */
 const answering = (heard: string, agents: ChiefAgent[]): string[] => clauses(heard).filter((one) => !whomTold(one, agents).length)
 
