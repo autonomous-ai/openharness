@@ -73,7 +73,7 @@ describe('it goes at once as before', () => {
 
 describe('everyone is for words that say all of them', () => {
   it.each<[string, string, number?]>([
-    ['All of you save your work.', 'Save your work.', 6], ['Nobody touches the map.', 'Nobody touches the map.'], ['tell them to save the work', 'Save the work.'], ['Tụi nó nghỉ tay đi.', 'Nghỉ tay đi.'], ['Tất cả nghỉ tay đi.', 'Tất cả nghỉ tay đi.'], ['No one touches the map.', 'No one touches the map.'], ['No more emojis, all of you.', 'No more emojis.'], ['Đứa nào cũng lưu lại nha.', 'Lưu lại nha.'],
+    ['All of you save your work.', 'Save your work.', 6], ['Nobody touches the map.', 'Nobody touches the map.'], ['Tell them all to save the work.', 'Save the work.'], ['Tell every agent to save the work.', 'Save the work.'], ['Have all of them save the work.', 'Save the work.'], ['Save the work, everybody.', 'Save the work.'], ['Bảo cả nhóm lưu lại.', 'Lưu lại.'], ['Cả tụi nó nghỉ tay đi.', 'Nghỉ tay đi.'], ['Tất cả nghỉ tay đi.', 'Tất cả nghỉ tay đi.'], ['No one touches the map.', 'No one touches the map.'], ['No more emojis, all of you.', 'No more emojis.'], ['Đứa nào cũng lưu lại nha.', 'Lưu lại nha.'],
     ['kêu hết tụi nó lưu lại', 'Lưu lại.'], ['Mọi agent lưu lại.', 'Lưu lại.'], ['Everyone but Lamp saves the work.', 'Save the work.', 5],
   ])('"%s": it goes to each of them at once, and nobody is asked', async (heard, message, n = 6) => {
     expect(await tell(heard, ['everyone'], message)).toMatchObject({ ok: true })
@@ -101,6 +101,59 @@ describe('everyone is for words that say all of them', () => {
   it.each([['dò lại bản đồ thôi khoan vẽ gì hết', 'Dò lại bản đồ thôi, khoan vẽ gì hết.'], ['paint the door green', 'Paint the door green.'], ['Để lề vừa nha.', 'Để lề vừa nha.']])('"%s" does not: nobody gets it, and nobody is asked whether all shall', async (heard, message) => {
     for (const agents of [['everyone'], reader.agents().map(({ name }) => name)]) expect(await tell(heard, agents, message)).toMatchObject({ ok: false, why: expect.stringMatching(/which one/u) })
     expect([crowds, back, went()]).toEqual([[], [], []])
+  })
+})
+
+describe('"it" is one, and "them" are those just spoken of', () => {
+  const all = (): string[] => reader.agents().map(({ name }) => name), before = 'I only follow your agents.'
+  /** However the model names all of them: in one word, by their names, or one by one. */
+  const ways = async (heard: string, message: string, more: Partial<Turn> = {}): Promise<Array<Awaited<ReturnType<Delivery['tell']>>>> => {
+    const its = [await tell(heard, ['everyone'], message, { turn: { before, ...more } }), await tell(heard, all(), message, { turn: { before, ...more } })], one = turn(heard, { before, ...more })
+    for (const agent of all()) its.push(await delivery.tell(one, { agents: [agent], message, words: heard }))
+    return its
+  }
+  it.each([['Tell it to go on.', 'Go on.'], ['Bảo nó làm tiếp đi.', 'Làm tiếp đi.'], ['It should go on with all the pictures.', 'Go on with all the pictures.'], ['Nó nghỉ tay đi.', 'Nghỉ tay đi.'], ['Tell it to shorten all the titles.', 'Shorten all the titles.'], ['Ask it to write to everybody.', 'Write to everybody.'], ['Nhắc nó gom tất cả hình lại.', 'Gom tất cả hình lại.']])('"%s" never goes to more than one', async (heard, message) => {
+    const [everyone, named] = await ways(heard, message)
+    expect([everyone!.ok, named!.ok, crowds]).toEqual([false, false, []])
+    expect(went().length).toBeLessThanOrEqual(1)
+  })
+  it.each([['Tell them to rest until Monday.', 'Rest until Monday.'], ['Bảo tụi nó nghỉ tới thứ hai.', 'Nghỉ tới thứ hai.'], ['Tell them to shorten all the titles.', 'Shorten all the titles.'], ['Nhắn bọn nó gom tất cả hình lại.', 'Gom tất cả hình lại.'], ['Tụi nó nghỉ tay đi.', 'Nghỉ tay đi.']])('"%s", with nobody just spoken of: they are asked whether all shall', async (heard, message) => {
+    const its = await ways(heard, message)
+    expect([its.some(({ ok }) => ok), went(), crowds.slice(0, 2)]).toEqual([false, [], [6, 6]])
+  })
+  it('"them" are the two they had just named, and nobody else', async () => {
+    const talk = [{ heard: 'How far are Ribbon and Lamp?', said: 'Both are at the intro.' }]
+    expect(await tell('Tell them to cut the intro.', ['everyone'], 'Cut the intro.', { turn: { before: 'Both are at the intro.', talk } })).toMatchObject({ ok: false, why: expect.stringMatching(/Ribbon.*Lamp|Lamp.*Ribbon/u) })
+    expect([went(), crowds]).toEqual([[], []])
+    expect(await tell('Tell them to cut the intro.', ['Ribbon', 'Lamp'], 'Cut the intro.', { turn: { before: 'Both are at the intro.', talk } })).toMatchObject({ ok: true })
+    expect(went().sort()).toEqual(['Lamp', 'Ribbon'])
+  })
+  it('and the one Chief had just told of', async () => {
+    expect(await tell('Tell them to go on.', ['Otter'], 'Go on.', { turn: { before: 'Otter waits for the colours.' } })).toMatchObject({ ok: true })
+    expect(went()).toEqual(['Otter'])
+  })
+  it.each([['Tell both to wait.', 'Wait.'], ['Bảo cả hai chờ.', 'Chờ.']])('"%s" goes to two at once, and to six it is asked', async (heard, message) => {
+    expect(await tell(heard, ['everyone'], message)).toMatchObject({ ok: false }); expect([went(), crowds]).toEqual([[], [6]])
+    expect(await tell(heard, ['Ribbon', 'Lamp'], message)).toMatchObject({ ok: true }); expect(went()).toHaveLength(2)
+  })
+  it.each([['Tell it to rest.', 'All of them.', 'Which one do you mean?'], ['Tell them to rest.', 'All six.', 'Which ones?'], ['Bảo nó nghỉ đi.', 'Tất cả.', 'Đứa nào?']])('"%s", and "%s" to which one: then it is all', async (earlier, heard, asked) => {
+    const message = asked.startsWith('W') ? 'Rest.' : 'Nghỉ đi.'
+    expect(await tell(heard, ['everyone'], message, { turn: { before: asked, earlier, talk: [{ heard: earlier, said: asked }] } })).toMatchObject({ ok: true })
+    expect(went()).toHaveLength(6)
+  })
+  it('with one alone running, "it" is that one, whatever the model calls it', async () => {
+    for (const one of reader.agents().slice(1)) one.state = 'stopped'
+    expect(await tell('Tell it to rest.', ['everyone'], 'Rest.')).toMatchObject({ ok: true })
+    expect(went()).toEqual(['Mây'])
+  })
+  it('"both", told one by one, are two and no third', async () => {
+    const its = turn('Tell both to wait.')
+    for (const agent of all()) await delivery.tell(its, { agents: [agent], message: 'Wait.', words: its.heard })
+    expect([went(), crowds]).toEqual([['Mây', 'Ốc'], []])
+  })
+  it('whom the model says they called is no word for all where it is none for anybody', async () => {
+    for (const who of ['it', 'until Monday']) expect(await tell('Tell it to rest until Monday.', ['everyone'], 'Rest until Monday.', { who })).toMatchObject({ ok: false })
+    expect(went()).toEqual([])
   })
 })
 

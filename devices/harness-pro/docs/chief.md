@@ -960,7 +960,8 @@ Chief to devices:
   put to them it is of that, and nothing is asked back.
 - **Whom an order is for is the model's to tell, and a name in their words is the border** (`brain/saidWhom.ts`). Where an agent's own name stands in them, the order goes to
   no other: it is read back with the one they named. "Tell it to check the lamp" is for "it", though one is called Lamp, as they say so before the name. "Everyone" is only for words that
-  say all of them, without those they leave out ("all but Lamp"). A name that stands there as any other word may, in small letters or at the head of a sentence, is told to the model
+  say all of them, without those they leave out ("all but Lamp"). "It" is one agent and never more, however the model puts it, and one by one in the same
+  turn counts as many. "Them" are those named or told something in the last three exchanges; with none, they are asked whether all shall, with how many. A name that stands there as any other word may, in small letters or at the head of a sentence, is told to the model
   with what they said. Where they have something for each of two and it tells only one of them, it hears of the other, once, before anything goes.
   So it does where they give it to all ("nobody touches the price list", "ai cũng phải …") and it tells one alone.
 - **An order that the model did nothing with is found** (`brain/orders.ts`). "Every agent writes its tests first." shows none by its words, and "Got it, tests first." would be
