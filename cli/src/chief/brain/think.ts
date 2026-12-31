@@ -15,7 +15,7 @@ import { errorKind } from '../../lib/log.js'
 import { atomicWriteJson, jsonObject, readState } from '../../lib/secureState.js'
 import { sawOf } from '../shared/saw.js'
 import type { ChiefAgent, ChiefChange, ChiefMessage, ChiefState, Decision, Log, Reader, Trace } from '../types.js'
-import { bring, join, openFor, settles, type Seen } from './bring.js'
+import { bring, join, openFor, settles, type SaidBy, type Seen } from './bring.js'
 import { openBetter, type OwnAsk, type Proposes, type Recall } from './better.js'
 import { alike, isBreach, isIdea, isOpen } from './check.js'
 import type { Decisions, NewDecision } from './decisions.js'
@@ -37,7 +37,7 @@ import { leaveSaid } from './speech.js'
 import { restriction } from './talk/warning.js'
 import { LEAVE } from '../shared/words.js'
 import { lastingIn, lastingOf } from './lasting.js'
-import { askedToo, askedWith, isNoMore, LATELY_MS, sameOption, sameWays, wasAnswered } from './too.js'
+import { askedAgain, askedToo, askedWith, isNoMore, isNoMoreHere, LATELY_MS, optionSaid, sameOption, sameWays, wasAnswered } from './too.js'
 import { oneMatter } from './oneMatter.js'
 import { areIts, firstSaid, mayBeSame, readUnlike, takenFor, unlikeText, type Taken, type Unlike } from './unlike.js'
 import type { ToldChief } from './toldChief.js'
@@ -1003,7 +1003,12 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       if (!cover) return
       const settled = cover.is === 'settled' ? await settles(cover, { agent: it!, name: nameOf(it!) }, new Set(), desk) : undefined
       heldTo.set(id, upTo)
-      if (!settled?.ok || !isOpen(decisions.get(id) ?? d) || decisions.busy(id, true)) return
+      if (!settled?.by || !isOpen(decisions.get(id) ?? d) || decisions.busy(id, true)) return
+      if (!settled.by.isOwn) {
+        const { asks, code } = await saidElsewhere({ agent: it!, name: nameOf(it!), message: d.message }, [d], settled.by, settled.code)
+        if (asks) decisions.better(id, { spoken: asks.spoken, yes: asks.yes })
+        return void trace({ kind: 'decision', title: `${id} stays open`, agent: d.agent, decision: id, ...from(step), code })
+      }
       decisions.close(id, 'moved_on', { outcome: flat(settled.code, 400) })
       trace({ kind: 'decision', title: `No longer waits: ${d.question}`, agent: d.agent, decision: id, ...from(step), code: [settled.code] })
       log(`[chief] think: ${id} no longer waits, settled elsewhere`)
@@ -1191,6 +1196,18 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     }
   }
 
+  /** They told another agent, or another agent knows it. This one never got that and waits, so it is asked: two cards were held back for what they had told an agent that was closed
+   *  (2026-12-31). Short where it is plain which of its ways they took, and nothing more hangs on it here. */
+  const saidElsewhere = async (its: { agent: ChiefAgent; name: string; message: number }, answers: Array<Pick<Answer, 'question' | 'options' | 'spoken' | 'topic' | 'kind'>>, { agent, message: said }: SaidBy, settled: string): Promise<{ code: string[]; asks?: NonNullable<Seen['asks']>; at?: number }> => {
+    const [here, there] = said.from === 'person' ? await Promise.all([reader.read(its.agent.id, { before: its.message + 1, limit: 10 }), reader.read(agent, { before: said.n + 1, limit: 10 })]) : [[], []]
+    const message = here.find((m) => m.n === its.message)?.text, known = [...there, ...here.filter((m) => m.from === 'person')].map((m) => m.text).join('\n')
+    for (const [at, a] of message === undefined || lastingOf(message) ? [] : answers.entries()) {
+      const yes = optionSaid(a.options, said.text), spoken = yes === undefined || lastingIn(a) || !isNoMoreHere({ ...a, message: message! }, a.options[yes]!, known) ? undefined : askedAgain(its.name, a, yes)
+      if (spoken) return { at, asks: { spoken, yes: yes!, fact: `What did they say to ${handles(reader.agents()).get(agent) ?? 'the other agent'}? "${flat(said.text, 200)}"` }, code: [`${settled}. ${its.name} never got that and waits, so they are asked whether it is the same here.`] }
+    }
+    return { code: [`${settled}. ${its.name} never got that and waits, so it is asked in its own words.`] }
+  }
+
   /** One of the two asked the other to put it to them, by a message to it that names the first and asks something: `it`, the one that is open asks for [it]; `open`, the other way round. */
   const passedOn = async (it: Seen, d: Decision): Promise<'it' | 'open' | undefined> => {
     if (d.also?.length) return undefined
@@ -1207,7 +1224,11 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
   const cover = async (it: Seen, found: Cover, shown: Set<number>, own?: string): Promise<{ near?: string; title?: string; id?: string; code: string[]; asks?: Seen['asks']; by?: Answer }> => {
     if (found.is === 'none') return { code: [] }
     if (found.is === 'settled') {
-      const { ok, code } = await settles(found, it, shown, desk)
+      const { ok, code, by } = await settles(found, it, shown, desk)
+      if (by && !by.isOwn) {
+        const all = it.answers.filter((a) => a.bring), { at, ...asked } = await saidElsewhere(it, all, by, code)
+        return { ...asked, ...(at !== undefined && { by: all[at] }) }
+      }
       if (ok && own) decisions.close(own, 'moved_on', { outcome: flat(code, 400) })
       if (ok) log('[chief] think: one held back, settled elsewhere')
       return { ...(ok && { title: `${own ? `Took ${own} back` : `Held back for ${it.name}`}: it is settled already`, id: own }), code: [code] }

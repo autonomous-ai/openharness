@@ -261,7 +261,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
       description: 'A decision that needs the person no longer, or which option they chose at the keyboard. Name the message that settled it.',
       properties: {
         id: { type: 'string', description: 'The decision, such as d12.' },
-        agent: { type: 'string', description: 'The agent whose conversation has the message that settled it.' },
+        agent: { type: 'string', description: 'The agent that waits on it, whose conversation has the message that settled it.' },
         message: { type: 'integer', description: 'That message\'s number.' },
         call: { type: 'integer', description: 'The option the person chose, 0 for the first, when their words say so.' },
       },

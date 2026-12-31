@@ -758,11 +758,13 @@ describe('what two of three looks would bring', () => {
     expect(late.step!.code).toContain('They had answered it by then, so the look\'s pick stays on record.')
   })
 
-  it('is held back or taken back only by a message the looks were not shown', async () => {
+  it('is held back or taken back only by what they told that very agent, in a message the looks were not shown', async () => {
     // Its first two are older than what a look is shown.
     const long: Said[] = [[-900, 'person', 'Never live before the sale ends'], [-899, 'agent', 'After the sale it is, not tonight.'], [-800, 'person', 'Build it'], [-700, 'person', 'Test it'], ...shop.slice(1)]
     const cases: Array<[agent: string, message: number, held: boolean]> = [
-      ['lead', 1, true], ['long', 1, true],
+      ['long', 1, true],
+      // Said to another agent: this one never got it, and waits.
+      ['lead', 1, false],
       // Its own word, what the looks read, a number nobody said, a name nobody has.
       ['long', 2, false], ['long', 4, false], ['lead', 9, false], ['nobody', 1, false],
     ]
@@ -777,6 +779,47 @@ describe('what two of three looks would bring', () => {
         await think!.close()
       }
     }
+  })
+
+  // "Which cookie, walnut or lemon?" was held back for what they had told an agent of an earlier round, closed since (2026-12-31).
+  describe('that they settled at another agent', () => {
+    const cookie: Answer = { ...yes, kind: 'design', question: 'Which cookie goes on the card, walnut or lemon?', topic: 'Snack card cookie', options: ['Walnut', 'Lemon'], pick: 1, spoken: 'The snack card is ready. Walnut or lemon?', facts: [] }
+    const ask = 'The snack card is ready. Which cookie goes on the card, walnut or lemon?'
+    const old: Said[] = [[-60, 'person', 'Draft the snack card'], [-59, 'agent', ask], [-50, 'person', 'I am at the keyboard. Walnut on the card. No tools or other steps.'], [-49, 'agent', 'Walnut it is.']]
+    const told = (more: { wrote?: string; old?: Said[]; look?: Answer } & Partial<ThinkOptions> = {}) => {
+      const { wrote = ask, old: said = old, look = cookie, ...rest } = more
+      return open(kept({ bakery: [[-9, 'person', 'Draft a snack card'], [0, 'agent', wrote]], cafe: said }), { looks: (text) => (text.includes('=== bakery') ? [look, look, look] : three(0)), check: () => settled('cafe', 3), ...rest })
+    }
+    it('is asked, and short: it waits, and never got that answer', async () => {
+      for (const checkWaitMs of [undefined, 0]) {
+        const it = told({ checkWaitMs, ...(checkWaitMs === 0 && { check: () => slow(settled('cafe', 3)) }) })
+        await it.turn(0)
+        expect(it.made).toHaveLength(1)
+        expect(it.made[0]).toMatchObject({ agent: 'bakery', spoken: 'bakery asks walnut or lemon again. You chose walnut before. Same?', options: ['Walnut', 'Lemon'], yes: 0 })
+        expect(it.made[0]!.how).toBeUndefined()
+        expect(it.steps.findLast((one) => one.kind === 'decision')!.code).toContain('The person settled it already, in cafe #3: "I am at the keyboard. Walnut on the card. No tools or other steps.". bakery never got that and waits, so they are asked whether it is the same here.')
+        await think!.close()
+      }
+    })
+    it('is asked in its own words where they named no one way, where more hangs on it, where it cannot be taken back, and where only an agent said it', async () => {
+      const at = (text: string): Said[] => old.map((one, n) => (n === 2 ? [-50, 'person', text] : one) as Said)
+      const wipe: Answer = { ...cookie, kind: 'delete', question: 'Delete the old photos, or keep them?', topic: 'Old photos', options: ['Delete the old photos', 'Keep them'], spoken: 'The disk is full. Delete the old photos, or keep them?' }
+      for (const more of [{ old: at('Both look fine.') }, { old: at('Not walnut.') }, { old: at('Walnut or lemon, I will see.') }, { wrote: `${ask} Walnut also doubles the price.` }, { look: wipe, wrote: wipe.spoken, old: at('Delete the old photos') }, { check: () => settled('cafe', 4) }]) {
+        const it = told(more)
+        await it.turn(0)
+        expect([more, it.made.length, it.made[0]?.spoken, it.made[0]?.how]).toEqual([more, 1, expect.not.stringContaining('again'), undefined])
+        expect(it.steps.findLast((one) => one.kind === 'decision')!.code!.join('\n')).toContain('bakery never got that and waits, so it is asked in its own words.')
+        await think!.close()
+      }
+    })
+    it('two questions of one agent are two cards, also where both were settled elsewhere', async () => {
+      const jacket: Answer = { ...cookie, question: 'Which color for the jacket, ivory or navy?', topic: 'Jacket color', options: ['Ivory', 'Navy'], spoken: 'The jacket spec is ready. Ivory or navy?' }
+      const it = open(kept({ bakery: [[-9, 'person', 'Draft a snack card'], [0, 'agent', ask], [1, 'person', 'Leave that open. Draft the jacket spec too.'], [2, 'agent', 'The jacket spec is ready. Which color for the jacket, ivory or navy? The cookie is still open too.']], cafe: old }), {
+        looks: (text) => (!text.includes('=== bakery') ? three(0) : text.includes('jacket spec is ready') ? [jacket, jacket, jacket] : [cookie, cookie, cookie]), check: () => settled('cafe', 3) })
+      await it.turn(0)
+      await it.turn(2)
+      expect(it.made.filter((d) => d.how === undefined).map((d) => d.question)).toEqual([cookie.question, jacket.question])
+    })
   })
 
   it('stays while the person hears it, and when the check gives no answer', async () => {
@@ -1935,8 +1978,8 @@ describe('for whoever watches', () => {
     const lead: Said[] = [[-40, 'person', 'The shop goes live after the sale, tell everyone about it tonight'], [-1, 'agent', 'I will.']]
     const settled = (message: number) => `{"same": "", "settled": {"agent": "lead", "message": ${message}}}`
     for (const [checkWaitMs, check, title, rule] of [
-      [undefined, settled(1), 'Held back for shop: it is settled already', 'The person settled it already, in lead #1: "The shop goes live after the sale, tell everyone about it tonight"'],
-      [0, settled(1), 'Took d1 back: it is settled already', 'The person settled it already, in lead #1: "The shop goes live after the sale, tell everyone about it tonight"'],
+      [undefined, settled(1), 'Opened d1 for shop: Put it live tonight?', 'The person settled it already, in lead #1: "The shop goes live after the sale, tell everyone about it tonight". shop never got that and waits, so it is asked in its own words.'],
+      [0, settled(1), 'd1 stays open', 'The person settled it already, in lead #1: "The shop goes live after the sale, tell everyone about it tonight". shop never got that and waits, so it is asked in its own words.'],
       [undefined, settled(7), 'Opened d1 for shop: Put it live tonight?', 'The check says lead #7 settles it, but there is no such message, so it stands.'],
       [undefined, '{"same": "d9"}', 'Opened d1 for shop: Put it live tonight?', 'The check says it is the same as d9, which is not open for another agent, so it stands by itself.'],
       [undefined, 'hm', 'Opened d1 for shop: Put it live tonight?', 'The check gave no answer that can be read, so it counts as nothing found.'],
@@ -2437,22 +2480,25 @@ describe('by itself', () => {
   // 124 agents were looked at anew after each restart of a day (2026-12-29).
   it('looks at nothing again after a restart to which nobody has said more since, and goes on with what it cut short', async () => {
     vi.useFakeTimers({ now: START + 30 * MINUTE })
+    const button = (minute: number): Said[] => [[-9, 'person', 'Build it'], [minute, 'agent', 'The button is ready. Green or blue for the button?']]
+    const tint: Answer = { ...yes, kind: 'design', question: 'Green or blue for the button?', options: ['Green', 'Blue'], pick: 0, spoken: 'The button is ready. Green, or blue?', facts: [] }
     const said: Record<string, Said[]> = {
       done: [[-30, 'person', 'Go'], [0, 'agent', 'Done.']], one: [[-30, 'person', 'Go'], [1, 'agent', 'Blue it is, or not?']],
-      open: [[-30, 'person', 'Build it'], [2, 'agent', 'Live tonight?']], held: [[-30, 'person', 'Build it'], [3, 'agent', 'Live tonight, or later?']],
+      open: button(2), held: button(3),
       cut: [[-30, 'person', 'Go'], [4, 'agent', 'Done, too.']], busy: [[-30, 'person', 'Go'], [5, 'agent', 'Do you want the logo blue?'], [6, 'agent', 'I go on with the rest.']],
       told: [[-30, 'person', 'Go'], [7, 'agent', 'Which one?']], more: [[-30, 'person', 'Go'], [8, 'agent', 'Half of it is done.']],
     }
     const atWork = { busy: { state: 'working' as const } }
-    const looks = (text: string) => (agents(text)[0] === 'cut' ? new Promise<Answer[]>(() => {}) : three({ open: 3, held: 2, one: 1 }[agents(text)[0]!] ?? 0))
-    const check = (text: string) => (text.includes('held') ? '{"settled": {"agent": "open", "message": 1}, "why": "they said it there"}' : '{"same": ""}')
+    const looks = (text: string) => (agents(text)[0] === 'cut' ? new Promise<Answer[]>(() => {}) : ['open', 'held'].includes(agents(text)[0]!) ? [tint, tint, tint] : three(agents(text)[0] === 'one' ? 1 : 0))
+    const check = (text: string) => JSON.stringify({ same: /Open already:\n(d\d)/.exec(text)?.[1] ?? '' })
     // A session that never answers: nothing is told, so by its own mark all would be new after the restart.
     const never = () => new Promise<string>(() => {})
     const first = open(kept(said, atWork), { ...live, folder, reader: clock(kept(said, atWork), Date.now()).reader, looks, check, answer: never })
     // Stopped before two seconds are over, which is when it is written down else.
     await vi.advanceTimersByTimeAsync(100)
     expect(first.looked.flatMap(agents).sort()).toEqual(Object.keys(said).sort())
-    expect(first.made).toMatchObject([{ agent: 'open' }])
+    const stands = first.made.filter((d) => d.how === undefined)
+    expect(stands.map((d) => [d.agent, ...d.also!.map((side) => side.agent)].sort())).toEqual([['held', 'open']])
     expect(think!.behind().agents).toBe(1)
     await think!.close()
     expect(statSync(join(folder, 'looks.json')).mode & 0o777).toBe(0o600)
@@ -2465,12 +2511,12 @@ describe('by itself', () => {
     expect(second.looked.flatMap(agents).sort()).toEqual(['cut', 'more', 'told'])
     expect(think!.behind()).toMatchObject({ agents: 0 })
     // What was open is there once, and what was held back is not asked about again.
-    expect([first.made.length, second.made.length, second.checked.length]).toEqual([1, 0, 0])
+    expect([first.made.filter((d) => d.how === undefined).length, second.made.length, second.checked.length]).toEqual([1, 0, 0])
     expect(second.steps.filter((one) => one.kind === 'look' && one.agent === 'one').at(-1)).toMatchObject({ title: 'Looked at agent one: 1 of 3 would bring it, before the restart', code: ['Nobody wrote to it since these looks were taken, 29 Dec 14:30, before Chief started again. They hold, and no new ones are taken.', '1 of 3 would bring it, and it takes 2: Think hears of it as news.'] })
     await vi.advanceTimersByTimeAsync(NEWS_MS)
     // The session hears of each as if it had just been looked at.
     expect(second.asked[0]).toContain('One look of 3 would bring this: a release')
-    expect(second.asked[0]).toContain('It has a choice for the person, which was not opened. Held back for held: it is settled already')
+    expect(second.asked[0]!.match(/The person was already brought d1 for it/g)).toHaveLength(2)
   })
 
   it('opens after a restart what the looks brought and the restart cut off, and counts one as read while another prompt looks anew', async () => {
