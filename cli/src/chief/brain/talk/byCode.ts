@@ -865,6 +865,8 @@ export function openByCode(talk: Talking): ByCode {
     if (turn.broke && it.own && isYesTo({ ...turn.stands, text: turn.before }, turn.heard)) return undefined
     // Read as no answer, the open question was gone from before them, and every yes behind it met silence.
     if (!it.own && turn.asked && isYesPastNod(turn.asked, turn.heard, talk)) return undefined
+    // Whatever a reader makes of it: what was asked has just gone to another agent, and a yes to that is none to this.
+    if (turn.asked && !turn.second && !turn.put && isPlainYes(turn.heard) && isWithAnother(turn.asked, talk)) return undefined
     // "Kêu tụi nó …", to what Chief offered for one of them, had gone to that one alone (2026-12-31). It is an order of its own.
     if (it.own?.agents.length === 1 && isForMore(talk.reader.agents(), turn.heard, turn.before, turn.talk)) {
       turn.code.push('that is for more of them than it was offered for: it is no yes to that')
