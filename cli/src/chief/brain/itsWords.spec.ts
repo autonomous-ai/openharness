@@ -593,6 +593,47 @@ describe('a yes or a no alone behind something small they had asked is never met
     await then('Yes.')
     expect(wentNow()).toEqual([expect.stringMatching(/^Delete the 40 old drafts/)])
   })
+  const DRAFTS = { question: 'Delete the 40 old drafts?', spoken: 'There are 40 old drafts, and no copy of them. Delete them?', options: ['Delete the 40 old drafts.', 'Keep them.'], topic: 'Old drafts' }
+  const BILL = { question: 'Pay the printer bill?', spoken: 'The printer bill is here, 80 dollars. Pay it?', options: ['Pay the printer bill of 80 dollars.', 'Leave it.'], topic: 'Printer bill' }
+  const LOGIN = { question: "Delete Dana's folder?", spoken: "Dana's folder has not been opened for a year. Delete it?", options: ["Delete Dana's folder.", 'Keep it.'], topic: 'Old folder' }
+  describe.each([['else'], [undefined]] as const)('what was read back with a limit of theirs (the reader says %s)', (reads) => {
+    it.each(([
+      [DRAFTS, 'Yes, but only the ones from May.', /from May/], [DRAFTS, 'Yes, but on Monday.', /Monday/], [BILL, 'Yes, but only 50 dollars.', /50/], [LOGIN, "Yes, but Erin's, not Dana's.", /Erin/],
+    ] as const).flatMap(([d, words, limit]) => [['Yes.', 'Yes.'], ['Do it.', 'Yes.'], ['Ừ.', 'Yes.']].map(([one, two]) => [words, one!, two!, d, limit] as const)))('"%s", something small, "%s": it is put again as it was, and "%s" sends it so', async (words, one, two, d, limit) => {
+      await asked(d)
+      const back = await then(words)
+      expect([back, wentNow()]).toEqual([expect.stringMatching(limit), []])
+      says = ['Lamp is working on the guide.']
+      await say('What is Lamp doing?')
+      // That reader knows an order when it hears one.
+      reading = one === 'Do it.' ? undefined : reads
+      expect([await then(one), wentNow()]).toEqual([back, []])
+      reading = undefined
+      await then(two)
+      expect(wentNow()).toEqual([expect.stringMatching(limit)])
+    })
+    it('their no to it closes nothing, and has nothing sent', async () => {
+      await asked(DRAFTS)
+      await then('Yes, but only the ones from May.')
+      says = ['Lamp is working on the guide.']
+      await say('What is Lamp doing?')
+      reading = reads
+      await then('No.')
+      expect([wentNow(), decisions.open().length]).toEqual([[], 1])
+    })
+    it.each(['Thanks.', 'My boss is here.'])('and with "%s" in between as well nothing goes without it', async (between) => {
+      await asked(DRAFTS)
+      await then('Yes, but only the ones from May.')
+      says = ['Lamp is working on the guide.']
+      await say('What is Lamp doing?')
+      says = ['I hear you.']
+      await then(between)
+      reading = reads
+      const heard = await then('Yes.')
+      await then('Yes.')
+      expect([heard, wentNow().filter((one) => !/from May/.test(one))]).toEqual([expect.not.stringMatching(/drafts\?$/), []])
+    })
+  })
   it('with nothing open that stands before them, "Ừ." and "Yes." get nothing', async () => {
     says = ['Just past eight in the morning.']
     await say('What time is it?')
