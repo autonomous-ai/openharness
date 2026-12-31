@@ -9,6 +9,7 @@ import { basename, dirname, join } from 'node:path'
 import type { AgentEngine } from '../../../engines/types.js'
 import { errorKind } from '../../../lib/log.js'
 import { atomicWriteJson, jsonObject, pauseSync, requireState } from '../../../lib/secureState.js'
+import { isOutsideId } from '../../shared/outsideFile.js'
 import type { ChiefMessage, Log } from '../../types.js'
 import type { Said, Standing } from '../history.js'
 import { isFileName, Kept, KEPT_BYTES, shared, type KeptLine, type Reached } from '../kept.js'
@@ -16,16 +17,20 @@ import { BACK_MAX, Files, type FileNews, type FilePlace, type FilesDeps } from '
 import { agentWords, BACK_MOST, messageIn, PRESSED, programWords, PROGRAMS } from '../theirs.js'
 import { historyOf, Lines, timeOf } from './lines.js'
 import type { OpenStores, Place, StoreNews } from './types.js'
-import { isMarked, isPressed, PRESSED_MS, promptDigest, Whose, type About, type Decided, type Line, type Waiting } from './whose.js'
+import { isMarked, isPressed, isUnsure, PRESSED_MS, promptDigest, Whose, type About, type Decided, type Line, type Typed, type Waiting } from './whose.js'
 
-/** An agent's conversation: in a file of its own, or in a store with others. */
-export interface Conversation { agent: string; engine: string; session: string; path?: string; store?: string }
+/** An agent's conversation: in a file of its own, or in a store with others; with neither, its words may not be read now. [bound]: since when
+ *  its agent of Harness has it, ISO. */
+export interface Conversation { agent: string; engine: string; session: string; path?: string; store?: string; bound?: string }
 
 /** Whose conversations are read. Harness's own agents come first in the list: of two with one conversation the first is it. */
 export interface Source {
   list(): Promise<Conversation[]>
   /** Calls [changed] when the list may be another, until the returned function is called. */
   follow(changed: () => void): () => void
+  /** When what is typed to [agent], one outside Harness, is the person's, as it is known now. Null: its engine's marks alone tell.
+   *  Undefined for any other. */
+  typed?(agent: string): Typed | null | undefined
 }
 
 /** What an agent's turn stands at. Never the call itself: a command it may still ask leave for is told to nobody. */
@@ -108,6 +113,9 @@ const SCHEDULERS_MAX = 200
 /** How long an answer waits, with all that comes after it, for keys another agent may have pressed to be written down; and what
  *  the person may have written, for a file of the daemon's that can't be read. */
 const KEYS_MS = 1_000
+/** The same of what was typed after its agent outside Harness was last known to run: as the devices' process starts it knows of none
+ *  whether it does until its first scan of this computer is in, some seconds later. */
+const RUNS_MS = 30_000
 
 /** How far a conversation was read, and when that was said. */
 interface Since { to?: Reached; at: string }
@@ -149,8 +157,11 @@ interface Reading extends Conversation {
   /** While above 0, what there was before its words were forgotten is still being read: of lines that tell no time. */
   passingOver: number
   waiting: Waiting[]
-  /** While something waits before it is told whose it is: ends that. */
+  /** When what is typed to it is the person's, as was last known: also once it is no agent outside any more. */
+  typed?: Typed | null
+  /** While something waits before it is told whose it is: ends that. [holdsFor]: how long it waits. */
   stopHolding?: () => void
+  holdsFor?: number
   /** Called once nothing waits so. */
   released: Array<() => void>
   /** When the question that stands, or the first of several, was asked, in ms. */
@@ -216,7 +227,11 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
   /** Answers that are the person's as far as is known, by their numbers, and are looked at once more. */
   const looks = new Map<number, Look>()
   const failures = new Map<string, { times: number; stop: () => void }>()
-  let keys = 0, isClosed = false, isAsked = false, work = Promise.resolve(), pruning = Promise.resolve(), stopPruning = (): void => {}
+  /** Until when what is kept of each agent outside was last gone through (`takeBackLate`). */
+  const wentThrough = new Map<string, string>()
+  /** Since when Harness has a conversation that was an agent's outside as this ended before. */
+  const movedAt = new Map<string, string>()
+  let keys = 0, isClosed = false, isAsked = false, hasLooked = false, work = Promise.resolve(), pruning = Promise.resolve(), stopPruning = (): void => {}
 
   /** The time so many ms before now. */
   const timeBefore = (ms: number): string => new Date(now() - ms).toISOString()
@@ -297,6 +312,8 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
       line: { at, from, text, ...(cut ? { cut } : {}), ...(program ? { program } : {}), p, ...(update ? { update } : {}) }, hasTime,
       // Now: only a schedule that was set before it can have asked it.
       ...(prompt === undefined ? {} : { prompt, isMarked: marked() || [...agentsOf(one)].some((agent) => saved.asks?.[agent]?.includes(promptDigest(text))) }),
+      // Outside, while nothing here read it: whose terminal that was then nobody can tell any more.
+      ...(hasTime && at < (movedAt.get(one.talk) ?? '') ? { isMarked: true } : {}),
       ...(answers ? { asked: one.asked ?? (Date.parse(one.waiting.at(-1)?.line.at ?? kept.find(machine, one.agent, ({ aside }) => !aside)?.at ?? '') || 0) } : {}),
     })
   }
@@ -326,20 +343,28 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
   const flush = (one: Reading, isLast = false): void => {
     if (one.isUncut) return
     let about: About | undefined
-    const at = isLast ? -1 : one.waiting.findIndex((waiting) => waiting.line.from === 'person' && !waiting.isLooked && isHeld(waiting, about ??= whose.about(agentsOf(one))))
+    const typed = typedOf(one)
+    const at = isLast ? -1 : one.waiting.findIndex((waiting) => waiting.line.from === 'person' && !waiting.isLooked && (isUnsure(waiting, typed) || isHeld(waiting, about ??= whose.about(agentsOf(one)))))
     // They may have been forgotten since they were read.
     const waiting = one.waiting.splice(0, at < 0 ? Infinity : at).filter(({ line }) => !isForgotten(one, line.at))
     if (at < 0) release(one)
-    else hold(one)
+    else hold(one, isUnsure(one.waiting[0]!, typed) ? RUNS_MS : KEYS_MS)
     put({ agent: one.agent, one, waiting })
   }
   const put = (debt: Debt): void => { try { write(debt) } catch (error) { owe(debt, error); if (debt.one) letGo(debt.one) } }
   /** Whether it can't be told yet whose it is: of an answer of just now the keys may still be written down. */
   const isHeld = ({ line, asked }: Waiting, about: About): boolean => about.unread.length > 0
     || (asked !== undefined && now() - Date.parse(line.at) < KEYS_MS && !isPressed(about.given!, asked, Date.parse(line.at)))
-  const hold = (one: Reading): void => {
-    // All that waits by then was waited for: each for a time of its own would add up.
-    one.stopHolding ??= after(KEYS_MS, () => { one.stopHolding = undefined; for (const waiting of one.waiting) waiting.isLooked = true; flush(one) })
+  const hold = (one: Reading, ms: number): void => {
+    if (one.stopHolding && one.holdsFor === ms) return
+    one.stopHolding?.()
+    one.holdsFor = ms
+    // All that waits by then was waited for: each for a time of its own would add up. But not for as long as the longer wait is.
+    one.stopHolding = after(ms, () => { one.stopHolding = undefined; for (const waiting of one.waiting) waiting.isLooked ||= ms === RUNS_MS || !isUnsure(waiting, typedOf(one)); flush(one) })
+  }
+  const typedOf = (one: Reading): Typed | null | undefined => {
+    const typed = source.typed?.(one.agent)
+    return typed === undefined ? one.typed : one.typed = typed
   }
   const release = (one: Reading): void => {
     one.stopHolding?.()
@@ -393,6 +418,21 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
   const lookLater = (agent: string, answer: KeptLine): void => {
     if (!looks.has(answer.n)) looks.set(answer.n, { agent, stop: after(PRESSED_MS, () => { looks.delete(answer.n); lookAt(agent, answer) }) })
   }
+  /** That the person had left the terminal of [one] is seen up to a minute later: what was told as theirs and was typed since is not. */
+  const takeBackLate = (one: Conversation): void => {
+    const { agent } = one, typed = source.typed?.(agent), until = typed?.until
+    // What could not be written yet is first.
+    if (until === undefined || wentThrough.get(agent) === until || debts.has(agent)) return
+    const talk = talkOf(one), lines: Line[] = []
+    let b: number[]
+    try { b = kept.findAll(machine, agent, ({ from, at, p }) => from === 'person' && p?.s === talk && at > until, talk, Infinity, typed!.from, true).map(({ n }) => n).reverse() } catch (error) {
+      sayOnce(`[chief] listen: an agent's words could not be read · ${errorKind(error)}`)
+      return again(agent, refresh)
+    }
+    wentThrough.set(agent, until)
+    while (b.length) lines.push(tellsOf(PROGRAMS, b.splice(0, BACK_MOST)))
+    if (lines.length) put({ agent, one: readings.get(agent), waiting: [], decided: { lines, others: [] } })
+  }
   /** A line of its own that tells of lines before it, where no message does. */
   const tellsOf = (text: string, b: number[]): Line => ({ at: timeBefore(0), from: 'other', text, program: true, b })
   /** The last number given before so [many] more, which nothing else gets. */
@@ -413,7 +453,7 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
   }
   /** Writes [debt]'s lines, and tells them. Throws with what is left to do in it. */
   const write = (debt: Debt): void => {
-    const { agent, one } = debt, { lines, others } = debt.decided ??= whose.decide(agent, one ? agentsOf(one) : new Set([agent]), debt.waiting)
+    const { agent, one } = debt, { lines, others } = debt.decided ??= whose.decide(agent, one ? agentsOf(one) : new Set([agent]), debt.waiting, one && typedOf(one))
     // First: were it to end before its own words are written, those would be read again and find these put right.
     for (; others.length; others.shift()) {
       const { agent: other, b } = others[0]!
@@ -609,8 +649,11 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
     if (one.path !== undefined) files.leave(one.key)
     else stores.leave(one.key)
   }
-  /** It has another conversation, or is gone: what it stood at is over. */
+  /** It has another conversation, or is gone: what it stood at is over. What can't be told yet of one outside is left to whoever has
+   *  that conversation next. */
   const leave = (one: Reading): void => {
+    const typed = typedOf(one), at = one.waiting.findIndex((waiting) => waiting.line.from === 'person' && isUnsure(waiting, typed))
+    if (at >= 0) one.waiting.splice(at)
     flush(one, true)
     letGo(one)
     one.standing = undefined
@@ -633,7 +676,9 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
     const wanted = new Map<string, Conversation>(), known = new Set<string>(), byPath = new Map<string, string>()
     const listed = await source.list()
     recovered('')
+    const shut = new Set<string>()
     for (const one of listed) {
+      if (!one.path && !one.store) shut.add(one.agent)
       const talk = talkOf(one)
       if (known.has(talk) || wanted.has(one.agent) || !isFileName(one.agent) || !one.session || !(one.path ? historyOf(one.engine) : one.store)) continue
       known.add(talk)
@@ -644,15 +689,21 @@ export function openOwn({ folder, data, machine, source, stores: openStores, log
       wanted.set(one.agent, one)
     }
     if (isClosed) return
+    if (!hasLooked) for (const one of wanted.values()) if (one.bound && isOutsideId(saved.talks[talkOf(one)]?.at(-1) ?? '')) movedAt.set(talkOf(one), one.bound)
+    hasLooked = true
+    for (const one of listed) takeBackLate(one)
+    // Before one is left: its last words may be typed by, or to, whoever has its conversation now.
+    remember([...wanted.values()])
+    // It may be known by now whose they are that waited for that.
+    for (const one of [...readings.values()]) if (one.stopHolding && one.typed) flush(one)
     for (const one of [...readings.values()]) {
       const to = wanted.get(one.agent)
       if (to?.session !== one.session || to.engine !== one.engine || to.path !== one.path || to.store !== one.store) {
-        await readLast(one)
+        if (!shut.has(one.agent)) await readLast(one)
         if (isClosed) return
         leave(one)
       }
     }
-    remember([...wanted.values()])
     for (const { agent, engine, session, path, store } of wanted.values()) {
       if (readings.has(agent) || debts.has(agent)) continue
       const one: Reading = { agent, engine, session, ...(path ? { path } : { store }), key: `k${++keys}`, talk: talkOf({ engine, session }), at: '', isUncut: false, isMet: false, catchingUp: 0, passingOver: 0, waiting: [], released: [], hasCalled: false, isDue: false }

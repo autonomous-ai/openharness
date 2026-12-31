@@ -779,7 +779,7 @@ describe('how the agents stand', () => {
     await desk.words.heard('mini', { v: 1, t: new Date(NOW).toISOString(), pro: {}, told: 0, states: { on: '0123456789abcdef', rev: 1 }, pack: gzipSync(JSON.stringify({ states: apps })).toString('base64') })
     for (const machine of ['laptop', 'mini']) {
       const rows = desk.words.states(machine)
-      expect(rows.slice(0, 4)).toEqual([row('agent-a', { app: 'VS Code' }), row('agent-b', { app: 'iTerm' }), row('agent-c'), row('agent-d')])
+      expect(rows.slice(0, 4)).toEqual([row('agent-a', { app: 'VS Code' }), row('agent-b'), row('agent-c'), row('agent-d')])
       expect(rows[4]!.app).toMatch(/^x /)
       expect([rows[4]!.app!.includes(key), rows[5]!.app!.length]).toEqual([false, 200])
     }

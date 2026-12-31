@@ -15,6 +15,10 @@ import { BACK_MOST, programWords, shortened } from '../theirs.js'
 
 export type Line = Omit<KeptLine, 'n'>
 
+/** When what is typed to an agent outside Harness, in a terminal, is the person's (shared/outsideFile.ts): from the first to the second,
+ *  ISO. [over]: since then it isn't known to run. [isShut]: its words may not be read now, and whose they are nobody can tell. */
+export interface Typed { from: string; until?: string; over?: string; isShut?: true }
+
 /** A message that waits to be written, with what only tells whose it is. */
 export interface Waiting {
   line: Line
@@ -127,6 +131,14 @@ function spansIn(text: string): Map<string, Span[]> {
   }))
 }
 
+/** Whether it may be the person's still, as nobody knows yet whether that process ran on. */
+export const isUnsure = ({ line, hasTime }: Waiting, typed: Typed | null | undefined): boolean =>
+  typed?.isShut === true || (typed?.over !== undefined && typed.until === undefined && hasTime && line.at >= typed.from && line.at > typed.over)
+
+/** Whether it was typed while the person was at that terminal. One whose line tells no time may have been typed at any. */
+const isAtTheirs = ({ line, hasTime }: Waiting, typed: Typed | null | undefined): boolean =>
+  !typed || (!typed.isShut && hasTime && line.at >= typed.from && line.at <= (typed.until ?? typed.over ?? line.at))
+
 export class Whose {
   /** The daemon's files as they were last read; null for one that couldn't be, at that time. */
   private readonly read = new Map<string, { as: string; value: unknown; at: number }>()
@@ -136,9 +148,9 @@ export class Whose {
   /** [data]: the daemon's folder. */
   constructor(private readonly data: string, private readonly kept: Kept, private readonly machine: string, private readonly log: Log, private readonly now: () => number) {}
 
-  /** [waiting] of [agent] as it is to be written, in a conversation that [agents] had, it among them. Throws when what is kept
-   *  of one can't be read. */
-  decide(agent: string, agents: ReadonlySet<string>, waiting: readonly Waiting[]): Decided {
+  /** [waiting] of [agent] as it is to be written, in a conversation that [agents] had, it among them. [typed]: of one outside
+   *  Harness. Throws when what is kept of one can't be read. */
+  decide(agent: string, agents: ReadonlySet<string>, waiting: readonly Waiting[], typed?: Typed | null): Decided {
     const all = waiting.map((one) => ({ ...one, line: { ...one.line } })), theirs = all.filter(({ line }) => line.from === 'person'), others = new Map<string, number[]>()
     const isTheirs = ({ line }: Waiting): boolean => line.from === 'person', notTheirs = ({ line }: Waiting): void => { line.from = 'other'; line.program = true }
     // It is told now and for good: by the files as they are, not by a failure of just before.
@@ -150,7 +162,7 @@ export class Whose {
     }
     for (const one of theirs) if (one.isMarked || isProgram !== false || (given ? isReply(one, given) : one.prompt !== undefined)) notTheirs(one)
     if (theirs.some(isTheirs)) this.settleAgain(agent, agents, all.filter(({ prompt }) => prompt !== undefined), isTheirs, notTheirs, others)
-    for (const one of theirs) if (isTheirs(one) && isGuests(one, spans)) notTheirs(one)
+    for (const one of theirs) if (isTheirs(one) && (isGuests(one, spans) || !isAtTheirs(one, typed))) notTheirs(one)
     const lines = all.map(({ line, asked }): Line => {
       if (line.from !== 'person' || asked === undefined) return line.from === 'other' ? shortened(line) : line
       const answered = Date.parse(line.at)

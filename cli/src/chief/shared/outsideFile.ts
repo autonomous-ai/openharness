@@ -64,6 +64,7 @@ export interface OutsideRow {
 
 /** A UUID of version 5 and nothing else: a file's name on every system, and never the id of an agent of Harness, which is of version 4. */
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+export const isOutsideId = (id: string): boolean => ID.test(id)
 /** An engine's own id: no path. */
 const PLAIN = /^[\w:.-]{1,200}$/
 const DIGEST = /^[0-9a-f]{32}$/

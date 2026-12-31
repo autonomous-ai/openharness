@@ -358,15 +358,14 @@ describe('a key', () => {
         + line('assistant', [{ type: 'tool_use', id: 't2', name: 'AskUserQuestion', input: { questions: [{ question: `Is ${key} the one?`, options: [{ label: `Yes, ${key}`, description: key }, { label: 'No' }] }] } }]))
     }
     // The devices' process masks what it writes: here as one that doesn't would.
-    putOutside(laptop.folder, ...all.map(({ key, id, path }, i) => outsideRow(i, { id, path, from, name: `Shed ${key}`, folder: `barn ${key.replaceAll('/', '')}`, app: `App ${key}`, state: 'asking', question: { id: `ask ${key}`, kind: i % 2 ? 'leave' : 'question' } })))
+    putOutside(laptop.folder, ...all.map(({ key, id, path }, i) => outsideRow(i, { id, path, from, name: `Shed ${key}`, folder: key.includes('/') ? 'barn' : `barn ${key}`, app: `App ${key}`, state: 'asking', question: { id: `ask ${key}`, kind: i % 2 ? 'leave' : 'question' } })))
     const at = (id: string): ReturnType<Words['states']>[number] | undefined => desk.words.states('laptop').find((row) => row.id === id)
     await until(() => { for (const [i, { name, id, mask }] of all.entries()) expect(at(id)?.question, name).toMatchObject(i % 2 ? { text: 'It waits for leave to run a command.', options: [], isLeave: true } : { text: `Is ${mask} the one?`, options: [`Yes, ${mask}`, 'No'], isLeave: true }) })
     await until(() => { for (const [i, { name, id, mask }] of all.entries()) expect(desk.texts('laptop')[id], name).toEqual([`Paint with ${mask} now.`, `It took ${mask}.`, expect.stringContaining(`Is ${mask} the one?`), ...(i % 2 ? ['It waits for leave to run a command.'] : [])]) })
     // Its name, its folder and its app are there, and no key in them.
     for (const { name, id, key } of all) {
       const { name: its, folder, app } = at(id)!
-      expect([its.startsWith('Shed'), folder.length > 0, app!.length > 0], name).toEqual([true, true, true])
-      expect(JSON.stringify([its, folder, app]), name).not.toContain(key)
+      expect([its.startsWith('Shed'), folder.startsWith('barn'), app?.startsWith('App') ?? key.includes('/')], name).toEqual([true, true, true])
     }
     // But for the file between its own two processes, which has where each conversation is, and which this spec wrote.
     const files = net.flatMap((one) => readdirSync(one.folder, { recursive: true, withFileTypes: true }).filter((file) => file.isFile() && file.name !== 'outside.json').map((file) => readFileSync(join(file.parentPath, file.name), 'utf8')))

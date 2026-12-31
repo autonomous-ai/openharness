@@ -108,6 +108,8 @@ function timeIn(value: unknown, most = Infinity): string | null {
 export interface AgentRow extends Pick<ChiefAgent, 'id' | 'name' | 'engine' | 'folder' | 'state' | 'question' | 'startedBy' | 'at' | 'conversation'> {
   /** Commands that still run once its turn is over. `waits`: it goes on when they end. */
   background?: { count: number; waits?: true }
+  /** Of an agent outside Harness: the app it is in, by name. */
+  app?: string
 }
 
 /** A question's id, which only has to be the same each time. One read off a screen is made of its words (`screen:…`,
@@ -119,7 +121,7 @@ const isConversation = (value: unknown): value is string => typeof value === 'st
 
 /** [value] with what an agent's row may hold and nothing else: before it is sent, and as it comes. */
 export function rowIn(value: unknown, now: number): AgentRow | null {
-  const { id, name, engine, folder, state, question, startedBy, at, background, conversation } = object(value), time = timeIn(at, now)
+  const { id, name, engine, folder, state, question, startedBy, at, background, conversation, app } = object(value), time = timeIn(at, now)
   if (typeof id !== 'string' || !isFileName(id) || !STATES.has(state) || time === null) return null
   const text = (one: unknown, most = NAME_MOST): string => (typeof one === 'string' ? cutText(redact(cutText(one, most * 2)), most) : '')
   const asked = object(question), { count, waits } = object(background)
@@ -132,6 +134,8 @@ export function rowIn(value: unknown, now: number): AgentRow | null {
     ...(typeof startedBy === 'string' && { startedBy: text(startedBy) }),
     ...(isCount(count) && count > 0 && { background: { count, ...(waits === true && { waits }) } }),
     ...(isConversation(conversation) && { conversation }),
+    // No app's name is a path.
+    ...(typeof app === 'string' && app && !/[\\/]/.test(app) && { app: text(app) }),
   }
 }
 

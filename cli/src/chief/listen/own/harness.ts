@@ -11,6 +11,12 @@ import type { Conversation, Source } from './own.js'
 /** The registry is written at every hook of every agent: it is read again once so long at most (listen/roster.ts). */
 const AGAIN_MS = 1_000
 
+export interface HarnessAgents extends Source {
+  /** The conversations that Harness has now (`talkKey`), a guest's too and one that has no file yet. */
+  held(): Set<string>
+}
+export const talkKey = (engine: string, session: string): string => `${engine}\n${session}`
+
 type Row = Record<string, unknown>
 const string = (value: unknown): string => (typeof value === 'string' ? value : '')
 
@@ -28,13 +34,14 @@ async function storeOf(row: Row): Promise<string | null> {
 async function conversationOf(row: Row): Promise<Conversation[]> {
   const agent = string(row.agentId), engine = string(row.engine), session = string(row.sessionId), path = string(row.transcriptPath)
   if (!agent || !session || row.guest) return []
-  if (!(STORE_ENGINES as readonly string[]).includes(engine)) return path ? [{ agent, engine, session, path }] : []
+  const bound = typeof row.boundAt === 'number' && { bound: new Date(row.boundAt).toISOString() }
+  if (!(STORE_ENGINES as readonly string[]).includes(engine)) return path ? [{ agent, engine, session, path, ...bound }] : []
   const store = await storeOf(row)
-  return store ? [{ agent, engine, session, store }] : []
+  return store ? [{ agent, engine, session, store, ...bound }] : []
 }
 
 /** [dataDir]: the daemon's. */
-export function harnessAgents(dataDir: string): Source {
+export function harnessAgents(dataDir: string): HarnessAgents {
   const path = join(dataDir, 'registry.json')
   let known: Row[] = []
   /** The rows as they are; those of the last time while the file cannot be read, or every agent would be left. */
@@ -47,6 +54,7 @@ export function harnessAgents(dataDir: string): Source {
   }
   return {
     list: async () => (await Promise.all(rows().map(conversationOf))).flat(),
+    held: () => new Set(rows().flatMap(({ engine, sessionId }) => (string(sessionId) ? [talkKey(string(engine), string(sessionId))] : []))),
     follow(changed) {
       const now = (): string => JSON.stringify(rows().map((row) => [row.agentId, row.engine, row.sessionId, row.transcriptPath, row.guest, row.hermesHome, row.openclawStateDir]))
       let seen = now()

@@ -41,7 +41,7 @@ const AWAY_MOST = 3
 /** A record that left the daemon's folder is seen to be gone so much later at most. */
 const GONE_MS = 10_000
 /** What stands for a question whose words could not be had. */
-const WAITS = 'It waits on you.'
+export const WAITS = 'It waits on you.'
 /** A guest's own folder on a computer shared with other accounts (lib/guestAccounts.ts `guestHomeRoot`, `guestUserFor`). */
 const GUEST_FOLDER = /[\\/](?:HarnessGuests|harness-guests)[\\/]|[\\/]hg_[0-9a-f]{12}(?:[\\/]|$)/
 
@@ -159,7 +159,7 @@ const iso = (at: number): string => new Date(at).toISOString()
 /** For how long ago, on a clock that nobody sets. */
 const tick = (): number => performance.now()
 const isCloud = ({ location }: Frame): boolean => location === 'cloud'
-const waitFor = (ms: number): Wait => {
+export const waitFor = (ms: number): Wait => {
   let done = (): void => {}
   const until = new Promise<void>((over) => { const timer = setTimeout(over, ms); done = () => { clearTimeout(timer); over() } })
   return { until, done }

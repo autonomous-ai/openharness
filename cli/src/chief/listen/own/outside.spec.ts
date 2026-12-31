@@ -101,7 +101,8 @@ describe('how one stands', () => {
     write(asks())
     put(inTerminal({ state: 'asking', since: iso(NOW), question: { id: 'ab'.repeat(16), kind: 'question' } }))
     await until(() => expect(row()).toMatchObject({ state: 'asking', at: iso(NOW), question: { id: 'ab'.repeat(16), text: 'Which colour?', options: ['Red', 'Blue'], isLeave: true } }))
-    write(answers())
+    // Of one of just now the keys may still be written down (own.ts).
+    write(answers(NOW - MINUTE))
     put(inTerminal())
     await until(() => expect(row()!.state).toBe('working'))
     expect(row()!.question).toBeUndefined()
@@ -128,6 +129,14 @@ describe('how one stands', () => {
     }
     expect(JSON.stringify([words, news, states.rows(), logged])).not.toContain(COMMAND)
     for (const name of readdirSync(folder, { recursive: true, withFileTypes: true }).filter((file) => file.isFile())) expect(readFileSync(join(name.parentPath, name.name), 'utf8')).not.toContain(COMMAND)
+  })
+
+  it('that asks leave has those words also where its conversation asks something', async () => {
+    writeFileSync(path(), asks())
+    put(inTerminal({ state: 'asking', question: { id: 'cd'.repeat(16), kind: 'leave' } }))
+    start()
+    await states.met()
+    expect(row()!.question).toMatchObject({ text: LEAVE, options: [] })
   })
 
   it('whose words may not be read has its state alone, asking too', async () => {
@@ -157,10 +166,10 @@ describe('how one stands', () => {
 
 describe('whose a prompt is', () => {
   const EACH: Array<[text: string, at: number | undefined, isTheirs: boolean]> = [
-    ['before', FROM - 1, false], ['as they came', FROM, true], ['between', FROM + MINUTE, true], ['as they left', UNTIL, true], ['after', UNTIL + 1, false], ['at no time', undefined, false],
+    ['before', FROM - 1, false], ['as they came', FROM, true], ['between', FROM + MINUTE, true], ['at no time', undefined, false], ['as they left', UNTIL, true], ['after', UNTIL + 1, false],
   ]
   it('in a terminal, by when they were at it; the others are told as a program\'s', async () => {
-    writeFileSync(path(), EACH.map(([text, at]) => typed(text, at) + says(`To ${text}.`, at ?? NOW)).join(''))
+    writeFileSync(path(), EACH.map(([text, at]) => typed(text, at) + says(`To ${text}.`, at ?? FROM + 2 * MINUTE)).join(''))
     put(inTerminal({ until: iso(UNTIL) }))
     start()
     await states.met()
@@ -219,6 +228,16 @@ describe('whose a prompt is', () => {
       expect(kept()).toHaveLength(lines)
     })
 
+    it('that they had left is told late of more prompts than one line can take back', async () => {
+      writeFileSync(path(), Array.from({ length: 25 }, (_, i) => typed(`script ${i}`, UNTIL + 1 + i)).join(''))
+      put(inTerminal())
+      start()
+      await states.met()
+      expect(said().filter((one) => one.startsWith('person'))).toHaveLength(25)
+      await then(inTerminal({ until: iso(UNTIL) }))
+      await until(() => expect(said()).toEqual(Array.from({ length: 25 }, (_, i) => `program: script ${i}`)))
+    })
+
     it('that they went and came back: what was told as theirs stays so, and what was typed meanwhile is not', async () => {
       writeFileSync(path(), typed('mine', FROM + 1))
       put(inTerminal())
@@ -252,6 +271,23 @@ describe('whose a prompt is', () => {
     })
   })
 
+  it('what was not read yet as its words may not be any more is not told then, but as they may be again, by what is known then', async () => {
+    writeFileSync(path(), says('One wall.', FROM + 1))
+    put(inTerminal())
+    start()
+    await states.met()
+    // It is at work: after this one the next is read two seconds later.
+    write(says('Two walls.', FROM + 2))
+    await until(() => expect(said()).toHaveLength(2))
+    write(says('Three walls.', FROM + 3), typed('And the door', FROM + 4))
+    put(outsideRow(1, { from: iso(NOW), state: 'idle' }))
+    await until(() => expect(row()?.state).toBe('idle'))
+    await own.settled()
+    expect(said()).toHaveLength(2)
+    put(inTerminal())
+    await until(() => expect(said()).toEqual(['agent: One wall.', 'agent: Two walls.', 'agent: Three walls.', 'person: And the door']))
+  })
+
   describe('typed after it was last known to run', () => {
     const stopped = (more: Partial<OutsideRow> = {}): OutsideRow => inTerminal({ state: 'stopped', since: iso(UNTIL), ...more })
     beforeEach(async () => {
@@ -263,6 +299,15 @@ describe('whose a prompt is', () => {
     })
 
     it('is theirs once the same process is known to run on, as after a start of the devices\' process', async () => {
+      put(inTerminal())
+      await until(() => expect(said()).toEqual(['person: mine', 'agent: One wall.', 'person: whose', 'agent: Two walls.']))
+    })
+
+    it('is theirs also where its words could not be read for a while in between', async () => {
+      put(outsideRow(1, { from: iso(NOW), state: 'idle' }))
+      await until(() => expect(row()?.state).toBe('idle'))
+      await own.settled()
+      expect(said()).toEqual(['person: mine', 'agent: One wall.'])
       put(inTerminal())
       await until(() => expect(said()).toEqual(['person: mine', 'agent: One wall.', 'person: whose', 'agent: Two walls.']))
     })
@@ -297,6 +342,7 @@ describe('one conversation, outside and in Harness', () => {
     // The devices' list still has it.
     await then(() => { inHarness({ ...HARNESS, path: path() }); stands(standing('working')) })
     await until(() => expect(states.rows().map(({ id }) => id)).toEqual(['agent-h']))
+    await own.settled()
     write(typed('And the door', NOW - 5 * MINUTE), says('Two walls.', NOW - 4 * MINUTE))
     await until(() => expect(said('agent-h')).toEqual(['person: And the door', 'agent: Two walls.']))
     await then(() => { put(inTerminal({ from: iso(NOW - 3 * MINUTE) })); inHarness(); stands(standing('stopped')) })
