@@ -254,8 +254,9 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     await world.daemon.microphone(true)
     try {
       await asks(site, 'The shelf is full. Order one more?', { ...BETA, kind: 'spend', question: 'Order one more shelf?', options: ['Yes', 'Not now'], spoken: 'The shelf is full. Order one more?' })
-      // It would have begun, after two minutes without a sign of them, and sees that the microphone is taken.
-      await until('Chief to look at the microphone', () => world.why().includes("another app has the computer's microphone") || null, 200_000, 500)
+      // They send a prompt to another agent: it would have begun then, and sees that the microphone is taken.
+      await world.elsewhere()
+      await until('Chief to look at the microphone', () => world.why().includes("another app has the computer's microphone") || null, 90_000, 500)
       await new Promise((done) => setTimeout(done, 5_000))
       expect(world.pro.heard).toHaveLength(since)
     } finally { await world.daemon.microphone(false) }
