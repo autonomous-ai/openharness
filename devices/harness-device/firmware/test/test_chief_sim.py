@@ -188,12 +188,12 @@ class Decisions(Glass):
 
     def test_one_fills_the_glass(self):
         d = self.screen(f'{DATABASE};{PRICE}')
-        self.assertEqual(lines(d.now), ['Decisions', 'backend \u00b7 9m', 'Which database', 'Take Postgres', 'Advice'])
+        self.assertEqual(lines(d.now), ['Decisions', 'backend \u00b7 ', '9m', 'Which database', 'Take Postgres', 'Advice'])
         self.assertEqual(lines(d.now, BLUE), ['Take Postgres'])
         self.assertEqual([(h['id'], h['x'], h['y'], h['w'], h['h']) for h in d.now['hits'] if h['id']], [('d1', 0, 0, SIDE, SIDE)])
         d.stroke(MIDDLE, 330, MIDDLE, 180)
         d('wait 1000')
-        self.assertEqual(lines(d.now), ['Decisions', 'website \u00b7 ', 'by 18:00', 'The price in', 'Europe', 'Advice'])
+        self.assertEqual(lines(d.now), ['Decisions', 'website \u00b7 ', 'by 18:00', 'The price', 'in Europe', 'Advice'])
         self.assertEqual(lines(d.now, AMBER), ['by 18:00'])
         d.stroke(MIDDLE, 180, MIDDLE, 330)
         d('wait 1000')
@@ -201,9 +201,9 @@ class Decisions(Glass):
 
     def test_words_stand_in_the_middle(self):
         words = self.screen(DATABASE).now['words']
-        self.assertEqual(len(words), 5)
+        self.assertEqual(len(words), 6)
         for w in words:
-            if w['text'] != 'backend \u00b7 9m':   # its logo stands before it
+            if w['text'] not in ('backend \u00b7 ', '9m'):   # a logo stands before them
                 self.assertAlmostEqual(w['x'] + w['w'] / 2, MIDDLE, delta=3, msg=w['text'])
 
     def test_a_tap_has_chief_speak_of_it(self):
@@ -222,11 +222,11 @@ class Decisions(Glass):
     def test_a_settled_one_is_green_and_goes(self):
         d = self.screen(f'{DATABASE};{PRICE}')
         d('green d1')
-        self.assertEqual(lines(d.now, GREEN), ['backend \u00b7 9m', 'Which database'])
+        self.assertEqual(lines(d.now, GREEN), ['backend \u00b7 ', '9m', 'Which database'])
         self.assertNotIn('Take Postgres', lines(d.now))   # they may have settled it otherwise
         self.assertEqual(said(d.tap()), [])
         d('wait 1500')
-        self.assertIn('Europe', lines(d.now))
+        self.assertIn('in Europe', lines(d.now))
         d('green d2')
         d('wait 1500')
         self.assertEqual(lines(d.now), ['Decisions', 'Well done', 'No outstanding decisions', 'Advice'])
