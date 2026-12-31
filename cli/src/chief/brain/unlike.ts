@@ -1,7 +1,7 @@
 /**
  * A new question that looks like one they settled. At three they had given one of their agents a key; at half past four it asked for
- * another one, for something else, and they took it for the first, long settled (2026-12-29). So what is different is
- * said first, by what Chief says and by what it is called on the list. One of an agent's own that brings nothing new is not brought.
+ * another one, for something else, and they took it for the first, long settled (2026-12-29). So it is named by what is
+ * different, by what Chief says and on the list, and what they settled is told only where it changes this one: "You picked navy for the train cover. This is the badge." was no help (2026-12-31). One of an agent's own that brings nothing new is not brought.
  */
 import type { Decision } from '../types.js'
 import { alike, invented, unspeakable, yesAndNo } from './check.js'
@@ -10,7 +10,7 @@ import { plain, tongueOf, wrongTongue, type Tongue } from './heard.js'
 import type { Answer } from './look.js'
 import { stamp } from './page.js'
 import { COUNTS } from './speech.js'
-import { asSaid, asksToLeave } from './sound.js'
+import { asSaid, asksToLeave, namesOneOfTwo } from './sound.js'
 
 /** They have it in mind for some days. */
 const DAYS_MS = 3 * 24 * 60 * 60_000
@@ -78,9 +78,12 @@ function wrongHour(spoken: string, at: string, known: string): string | undefine
   return undefined
 }
 
+/** "You chose green for the front door.", "as you said". */
+const TELLS_SETTLED = /\b(?:you(?:['’]ve| have)? (?:already |just )?(?:picked|chose|chosen|settled|decided|gave|given|said|took|taken|went (?:for|with))|as you (?:said|asked|wanted))\b|(?:^|[\s,])(?:đã (?:chọn|chốt|quyết|đưa|duyệt|đồng ý)|như đã (?:nói|dặn))(?=[\s,.!?]|$)/iu
+
 /** What the model said, held to what can be heard and to what is known; or why not. */
 export function readUnlike(text: string, its: Asks, settled: Decision, message: string, tongue: Tongue): Unlike | { bad: string } {
-  let said: { new?: unknown; spoken?: unknown; topic?: unknown; what_for?: unknown; yes?: unknown; no?: unknown }
+  let said: { new?: unknown; changes?: unknown; spoken?: unknown; topic?: unknown; what_for?: unknown; yes?: unknown; no?: unknown }
   try { said = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)) as typeof said } catch { return { bad: 'it gave nothing that can be read' } }
   if (typeof said?.new !== 'string') return { bad: 'it did not say what is new' }
   if (!said.new.trim()) return { same: true }
@@ -91,6 +94,7 @@ export function readUnlike(text: string, its: Asks, settled: Decision, message: 
   const isOld = settled.topic !== undefined && alike(topic, settled.topic) === 1 && topic.split(/\s+/).length <= settled.topic.split(/\s+/).length
   const unknown = invented(spoken, known) ?? wrongHour(spoken, at, [its.question, its.spoken, ...its.options, ...its.facts, message].join('\n'))
   const bad = unspeakable(spoken) ?? (spoken.length > MOST ? `it is ${spoken.length} letters long, ${MOST} at most` : wrongTongue(spoken, tongue) ? 'it is in the other language' : asksToLeave(spoken) ? 'a yes to it would leave things as they are'
+    : TELLS_SETTLED.test(spoken) && !(typeof said.changes === 'string' && said.changes.trim()) ? 'it tells of what they settled, which changes nothing here' : namesOneOfTwo(spoken, its.options) ? 'it names one of two ways, and a no does not say the other'
     : unknown ? `it says ${unknown}, which nothing says` : !topic || isOld ? 'it is called as the other one was' : undefined)
   if (bad) return { bad }
   const index = (one: unknown): number | undefined => (Number.isInteger(one) && its.options[one as number] !== undefined ? one as number : undefined)

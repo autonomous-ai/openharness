@@ -654,7 +654,9 @@ describe('what two of three looks would bring', () => {
         it.answer(1, 'nine', call)
         await it.turn(5)
         if (minute > 5) { await think!.close(); continue }
-        expect(it.made[1]).toMatchObject({ agent: 'pay', spoken: second.spoken })
+        // Of two prices both are named: a no to "Go with nine?" does not say twelve.
+        expect(it.made[1]).toMatchObject({ agent: 'pay', spoken: second === theirs ? expect.stringMatching(/nine or twelve dollars\?$/) : second.spoken })
+        expect(it.made[1]!.yes).toBe(second === theirs ? undefined : second.yes)
         await think!.close()
       }
     })
@@ -804,7 +806,7 @@ describe('what two of three looks would bring', () => {
   describe('that looks like one they settled', () => {
     const KEY = { question: 'Give the shop its key?', options: ['Yes, here it is', 'No, later'], spoken: 'The shop needs its key. Give it now?', topic: 'Shop key', yes: 0, no: 1, kind: 'access' as const }
     const first: Answer = { ...yes, ...KEY, facts: [] }, second: Answer = { ...first, question: 'Give the shop another key, for the tests?', spoken: 'The key was refused all afternoon. Get another one?' }
-    const NEW = { new: 'for the tests', spoken: 'You gave the shop its key. This is a second one, for the tests. Give it one more?', topic: 'Second key, for tests', what_for: 'The tests cannot run without one of their own.', yes: 0, no: 1 }
+    const NEW = { new: 'for the tests', spoken: 'The shop needs a second key, for the tests. Give it one more?', topic: 'Second key, for tests', what_for: 'The tests cannot run without one of their own.', yes: 0, no: 1 }
     const settled = async (unlike: () => string | Promise<string>, { looks = [second, second, second], answer = 'Here it is', ...more }: { looks?: Answer[]; answer?: string } & Partial<ThinkOptions> = {}) => {
       const it = open(kept({ shop: [[-9, 'person', 'Build it'], [0, 'agent', 'I need the key for the shop. Can you give it to me?'], [2, 'person', 'Here it is'], [3, 'agent', 'The key works, the shop is open.'], [60, 'agent', 'I need a second key, for the tests: they cannot use the one of the shop. Can you give me one?']] }), {
         looks: (text) => (text.includes('second key') ? looks : text.includes('Can you give it to me') && !text.includes('works') ? [first, first, first] : three(0)), unlike, ...more,

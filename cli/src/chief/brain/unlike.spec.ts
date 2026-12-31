@@ -28,7 +28,7 @@ it('keeps one from them only where their answer has reached that agent, is no "w
   expect(mayBeSame({ ...taken, d: { ...door, words: '', options: ['Yes', 'Not yet'], call: 1 } })).toBe(false)
 })
 
-const good = { new: 'the back door', spoken: 'The front door is green, as you said. This is about the back door. Green as well?', topic: 'Back door colour', what_for: 'It is the one to the yard.', yes: 0, no: 1 }
+const good = { new: 'the back door', spoken: 'The back door is bare too. Green as well?', topic: 'Back door colour', what_for: 'It is the one to the yard.', yes: 0, no: 1 }
 const read = (said: object, of: Partial<Decision> = {}) => readUnlike(JSON.stringify(said), back, { ...door, ...of }, 'The back door is bare.', 'en')
 it('holds what a model says to what can be heard, and to what is known', () => {
   expect(read(good)).toEqual({ same: false, spoken: good.spoken, topic: 'Back door colour', fact: 'What is it for? It is the one to the yard.', yes: 0, no: 1, options: back.options })
@@ -40,6 +40,22 @@ it('holds what a model says to what can be heard, and to what is known', () => {
   ] as const) expect(read({ ...good, ...more }), JSON.stringify(more)).toEqual({ bad: expect.stringMatching(bad) })
   expect(readUnlike('hm', back, door, '', 'en')).toEqual({ bad: 'it gave nothing that can be read' })
   expect(read({ spoken: good.spoken })).toEqual({ bad: 'it did not say what is new' })
+})
+
+it('tells of what they settled only where that changes this one', () => {
+  for (const spoken of ['You chose green for the front door. This is the back door. Green as well?', 'The front door is green, as you said. This is about the back door. Green as well?', "You've settled the front door. The back door is bare. Green as well?"]) {
+    expect(read({ ...good, spoken }), spoken).toEqual({ bad: expect.stringMatching(/changes nothing/) })
+    expect(read({ ...good, spoken, changes: ' ' }), spoken).toEqual({ bad: expect.stringMatching(/changes nothing/) })
+    expect(read({ ...good, spoken, changes: 'the same tin of paint is left' }), spoken).toMatchObject({ same: false, spoken })
+  }
+  const vi = { ...back, question: 'Sơn cửa sau màu xanh?', options: ['Ừ, xanh', 'Không'], spoken: 'Cửa sau còn trống. Sơn xanh nhé?' }
+  for (const spoken of ['Cửa trước đã chốt màu xanh. Còn đây là cửa sau. Xanh luôn nhé?', 'Đã chọn xanh cho cửa trước. Còn đây là cửa sau. Xanh luôn nhé?']) expect(readUnlike(JSON.stringify({ ...good, topic: 'Màu cửa sau', spoken }), vi, door, '', 'vi'), spoken).toEqual({ bad: expect.stringMatching(/changes nothing/) })
+})
+it('keeps a choice of two a choice: a yes to one of them says nothing of the other', () => {
+  const badge = { question: 'Harbour badge: heron or gull?', options: ['Heron', 'Gull'], spoken: 'Harbour badge: heron or gull?', topic: 'Harbour badge bird', facts: [] }
+  const say = (spoken: string) => readUnlike(JSON.stringify({ ...good, spoken, topic: 'Harbour badge', yes: 0, no: 1 }), badge, door, '', 'en')
+  expect(say('This is the harbour badge. Heron on it?')).toEqual({ bad: expect.stringMatching(/one of two ways/) })
+  expect(say('This is the harbour badge. Heron, or gull?')).toMatchObject({ same: false, spoken: 'This is the harbour badge. Heron, or gull?' })
 })
 
 it('may say when that was, and that this is a second one', () => {
