@@ -11,16 +11,18 @@ import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder, written } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, falcon: ChiefAgent, says: string, asked: number, delivery: Delivery, order: string | undefined
+/** The model writes its words as they come, and the first sentence is said while the rest is written. */
+let isStreamed: boolean
 beforeEach(async () => {
   vi.useFakeTimers({ now: new Date(2026, 11, 31, 14, 0) })
   const book = new Book(folder())
-  reader = new FakeReader(); devices = new FakeDevices(); asked = 0; says = ''; order = undefined
+  reader = new FakeReader(); devices = new FakeDevices(); asked = 0; says = ''; isStreamed = false; order = undefined
   falcon = reader.add('Falcon'); reader.add('Harbor')
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   delivery = openDelivery({ reader, decisions, devices })
   talk = openTalk({
     book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, log: () => {},
-    session: { ask: async (text) => { asked++; if (order) { const message = order; order = undefined; await delivery.tell(talk.turn(), { agents: [falcon.id], isById: true, message, words: message }) } return { text: written(says, text), tokens: 1 } }, close: async () => {} },
+    session: { ask: async (text, options) => { asked++; if (isStreamed) { options?.onText?.(`<say>${says}</say>`, false); await new Promise((done) => setTimeout(done, 400)) } if (order) { const message = order; order = undefined; await delivery.tell(talk.turn(), { agents: [falcon.id], isById: true, message, words: message }) } return { text: written(says, text), tokens: 1 } }, close: async () => {} },
   })
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false })
 })
@@ -219,9 +221,30 @@ describe('a fact of an agent\'s matter that nobody has told', () => {
   it.each([
     ['How many pages does Falcon have in the guide now?', 'Falcon has only said it is working on the guide, but it hasn\'t said how many pages.', "I'm asking Falcon."],
     ['Sách của Falcon bây giờ có bao nhiêu trang?', 'Falcon mới chỉ nói là đang làm sách và thư, chưa nói bao nhiêu trang.', 'Để hỏi Falcon.'],
+    // Each of these was all they heard, and Falcon was not asked (2026-12-31).
+    ['How many pages does Falcon have in the guide now?', 'Falcon has only said it is working on the guide and the letters, not how many pages.', "I'm asking Falcon."],
+    ['Which day did Falcon write the invitation?', "Falcon hasn't said which day; it only said it was working on the letters.", "I'm asking Falcon."],
+    ['Sách của Falcon bây giờ có bao nhiêu trang?', 'Falcon chưa nói gì về số trang, mới chỉ báo là đang làm sách và thư.', 'Để hỏi Falcon.'],
+    ['How many pages does Falcon have in the guide now?', 'Nothing from Falcon gives a page count yet.', "I'm asking Falcon."],
+    ['When did Falcon last change the price list?', "I don't know when Falcon last changed it.", "I'm asking Falcon."],
+    ['Falcon có bao nhiêu trang rồi?', 'Falcon không nói rõ số trang.', 'Để hỏi Falcon.'],
   ])('goes to it where that stands behind what it did say: "%s"', async (heard, says_, last) => {
     says = says_
     expect([(await say(heard)).endsWith(last), sent()]).toEqual([true, [`Falcon: ${heard}`]])
+  })
+  it('also where that sentence was on its way to them while the rest was written', async () => {
+    isStreamed = true
+    says = "Falcon hasn't said which day; it only said it was working on the letters."
+    expect([await say('Which day did Falcon write the invitation?'), sent()]).toEqual([`${says} I'm asking Falcon.`, ['Falcon: Which day did Falcon write the invitation?']])
+  })
+  // What tells it is an answer, whatever else it says.
+  it.each([
+    ['How many letters did Falcon send?', 'Falcon said that none went out.'], ['How many letters did Falcon send?', 'Falcon said three, and not one more.'], ['Which day did Falcon write the invitation?', 'Falcon wrote it on Monday, not on Tuesday.'],
+    ['When does Falcon start?', 'Not before Friday, Falcon said.'], ['Where did Falcon put the photos?', 'Falcon said they are in the attic folder, not on the page.'], ['Falcon gửi bao nhiêu lá thư rồi?', 'Falcon báo là chưa gửi lá nào.'], ['Falcon viết hôm nào?', 'Falcon nói là viết hôm thứ Ba, không phải thứ Hai.'],
+  ])('and what answers it goes to nobody: "%s" "%s"', async (heard, says_) => {
+    says = says_
+    await say(heard)
+    expect(sent()).toEqual([])
   })
   it.each(['How is Falcon doing?', 'What is Falcon doing?', 'Falcon sao rồi?'])('and how it stands is told as before: "%s"', async (heard) => {
     reader.write(falcon, 'agent', 'I am working on the price list.')

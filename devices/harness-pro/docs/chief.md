@@ -422,7 +422,7 @@ terminal to see.
   answered first; quiet, a talk they tapped shut and an empty desk hold it back as they do anything. An order that went to that agent since takes nothing from it, for an
   hour. A short answer is said as it stands, a longer one in the model's one sentence. "What did Falcon say?" gives it, and what they heard is not told again.
 - **A fact of an agent's matter that nobody has told** ("When did Falcon last change the prices?", "How many pages does it have?") is asked of that agent at once, in their
-  own words: also where the model had nothing to say, or offers to ask in other words. How an agent stands is still told from what Chief knows. A question for a number
+  own words (`brain/untold.ts`): also where the model had nothing to say, offers to ask in other words, or only says that it was not told, and that is being said already. How an agent stands is still told from what Chief knows. A question for a number
   changes nothing, so the letters named in it have nobody asked whether it may go.
 - It begins a talk under the rules above, together with what opened meanwhile: "Shelf is done: the new photo is up. And the
   logo needs you. Got a minute?" It asks for nothing, so it is told once, and once more as they come back where nobody had
