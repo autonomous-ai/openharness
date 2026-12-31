@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Watcher } from '../../../watcher/watcher.js'
-import { Files, LOOK_MS, type FileNews, type FilesDeps } from './files.js'
+import { Files, LOOK_MS, REST_LOOKS, type FileNews, type FilesDeps } from './files.js'
 
 /** What is asked of a conversation's file from its opening to its closing, as it was done, with how much a read asked for. A
  *  test that steps between two of them has [then] act once the one numbered [at] is done, 0 for the opening and -1 for
@@ -47,16 +47,20 @@ vi.mock('../../../engines/kit/transcriptOpen.js', async (original) => {
 
 const NOW = Date.parse('2026-12-29T09:00:00.000Z'), HOUR = 3_600_000
 let folder: string, path: string, files: Files, told: FileNews[], old: FileNews[], anew: string[], logged: string[], opened: number, look: () => void
+/** As long as an agent at rest waits for its look. */
+const lookAtRest = (): void => { for (let n = 0; n < REST_LOOKS; n++) look() }
 /** Once, as the follower opens a file: it knows by then how much it will read. */
 let onOpen: (() => void) | undefined
 /** Every line the follower itself writes to the log. */
 let printed: ReturnType<typeof vi.spyOn>[]
 
+/** So long from one look by its size to the next. */
+const SIZE_MS = 1_000
 /** [isDeaf]: it hears of no write, as where no watch can be had. [followBySize]: Windows' way. */
 const open = ({ isDeaf = false, followBySize = false } = {}): Files => new Files({
   told: (news) => { if (news.isOld) old.push(news); else told.push(news) }, anew: (key) => anew.push(key), log: (line) => logged.push(line), now: () => NOW,
   every: (ms, act) => { expect(ms).toBe(LOOK_MS); look = act; return () => {} },
-  followBySize,
+  followBySize, sizeMs: SIZE_MS,
   watcher: (options) => {
     const watcher = new Watcher({ ...options, openFile: (one) => { opened++; onOpen?.(); onOpen = undefined; return options.openFile(one) } })
     if (isDeaf) watcher.start = () => {}
@@ -469,6 +473,9 @@ const said = (): string[] => logged.filter((one) => one.startsWith('[chief]'))
 
 describe.each([['heard of', {}], ['looked at by its size', BY_SIZE]])('a file that is %s, of an agent the events tell of', (_, how) => {
   let one: Asked
+  /** The longest that a word waits: while it is gathered, or for the next look. */
+  const most = 'isDeaf' in how ? SIZE_MS : 2_000
+  const soon = 'isDeaf' in how ? SIZE_MS + 300 : 1_300
   /** At work, with nothing read since. */
   const atWork = async (): Promise<void> => {
     files = open(how)
@@ -486,9 +493,9 @@ describe.each([['heard of', {}], ['looked at by its size', BY_SIZE]])('a file th
   }
   const add = (text: string) => (): void => appendFileSync(path, line(text))
 
-  it('is told the first line at once, and gathers the next for 2 s at most', async () => {
+  it('is told the first line at once where it is heard of, and gathers the next for some seconds at most', async () => {
     await atWork()
-    expect(await lateness(add('first'), 'first')).toBeLessThan(1_300)
+    expect(await lateness(add('first'), 'first')).toBeLessThan(soon)
     const before = opened, written: number[] = [], late: number[] = []
     for (let n = 0; n < 30 || late.length < 30;) {
       if (n < 30) { add(`more ${n++}`)(); written.push(performance.now()) }
@@ -496,8 +503,9 @@ describe.each([['heard of', {}], ['looked at by its size', BY_SIZE]])('a file th
       while (late.length < told.length - 1) late.push(performance.now() - written[late.length])
     }
     expect(words()).toEqual(['first', ...Array.from({ length: 30 }, (_, n) => `more ${n}`)])
-    expect(Math.max(...late)).toBeLessThan(2_400)
-    expect(opened - before).toBeLessThanOrEqual(3)
+    expect(Math.max(...late)).toBeLessThan(most + 400)
+    // Over three seconds and what is still gathered then: once in each time that a word waits.
+    expect(opened - before).toBeLessThanOrEqual(Math.ceil((3_000 + most) / most) + 1)
   }, 20_000)
 
   it('is read at once when it is asked for, and once more a moment later', async () => {
@@ -510,16 +518,16 @@ describe.each([['heard of', {}], ['looked at by its size', BY_SIZE]])('a file th
     // Its state came before this line was there.
     await lateness(add('last'), 'last')
     expect(performance.now() - at).toBeLessThan(1_300)
-    // With nothing new at that look, what comes is still told within the 2 s.
+    // With nothing new at that look, what comes is still told as soon as any other.
     await files.readNow(KEY)
     const looks = one.looks!
     await until(() => expect(one.looks).toBeGreaterThan(looks))
-    expect(await lateness(add('and on'), 'and on')).toBeLessThan(2_400)
+    expect(await lateness(add('and on'), 'and on')).toBeLessThan(most + 400)
   })
 
   it('is told whole at once when it was cut short after a quiet', async () => {
     await atWork()
-    expect(await lateness(() => writeFileSync(path, line('cut') + line('to these')), 'to these')).toBeLessThan(1_300)
+    expect(await lateness(() => writeFileSync(path, line('cut') + line('to these')), 'to these')).toBeLessThan(soon)
     expect(words()).toEqual(['cut', 'to these'])
   })
 
@@ -568,6 +576,7 @@ const canShut = process.platform !== 'win32' && process.getuid?.() !== 0
 
 describe.skipIf(!canShut).each([['heard of', {}], ['looked at by its size', BY_SIZE]])('a file that is %s and cannot be opened', (_, how) => {
   const isUnlooked = (stands: string): boolean => stands === 'rest' && 'isDeaf' in how
+  const looksAt = (stands: string): void => { if (stands === 'rest') lookAtRest(); else look() }
   let one: Asked
   /** Followed, then shut, with a line more in it. */
   const shut = async (stands: 'untold' | 'work' | 'rest'): Promise<void> => {
@@ -578,7 +587,7 @@ describe.skipIf(!canShut).each([['heard of', {}], ['looked at by its size', BY_S
     asked.set(path, one = { calls: [], longest: 0, tries: 0 })
     chmodSync(path, 0o200)
     appendFileSync(path, line('two'))
-    if (isUnlooked(stands)) look()
+    if (isUnlooked(stands)) looksAt(stands)
   }
   const its = (): string[] => wordsOf(told.filter(({ key }) => key === KEY).map((news) => news.line))
 
@@ -647,16 +656,16 @@ describe.skipIf(!canShut).each([['heard of', {}], ['looked at by its size', BY_S
     // The one that heard of it is the follower's.
     expect(few).toBeLessThanOrEqual('isDeaf' in how ? 3 : 4)
     // Heard of no more, it is watched anew, which tries it twice.
-    look()
+    looksAt(stands)
     expect(await triesMore()).toBeLessThanOrEqual('isDeaf' in how ? 1 : 2)
     await files.readNow(KEY)
     expect(await triesMore()).toBe(1)
     // Another state of it is tried as the first was. macOS cannot watch anew what cannot be opened: a look finds this one.
     appendFileSync(path, line('three'))
-    if (isUnlooked(stands) || !('isDeaf' in how)) look()
+    if (isUnlooked(stands) || !('isDeaf' in how)) looksAt(stands)
     expect(await triesMore()).toBeLessThanOrEqual('isDeaf' in how ? 3 : 4)
     chmodSync(path, 0o600)
-    look()
+    looksAt(stands)
     await until(() => expect(its()).toEqual(['one', 'two', 'three']))
   }, 30_000)
 })
@@ -668,7 +677,7 @@ it('is not read again and again for half a line that stands in it, looked at by 
   const read = vi.spyOn(files as unknown as { read(): Promise<void> }, 'read'), one: Asked = { calls: [], longest: 0, looks: 0 }
   asked.set(path, one)
   appendFileSync(path, line('two').slice(0, 40))
-  await until(() => expect(one.looks).toBeGreaterThan(12))
+  await until(() => expect(one.looks).toBeGreaterThanOrEqual(3))
   // It grew, and is then as it was.
   expect(read.mock.calls.length).toBeLessThanOrEqual(3)
   appendFileSync(path, line('two').slice(40))
@@ -717,16 +726,16 @@ describe('files looked at by their size', () => {
     await until(() => expect(words().at(-1)).toBe('to the untold'))
     files.standsAt('rest', 'rest')
     files.standsAt('work', 'work')
-    // Past the look that was to come as it came to rest, a second after at most.
+    // Past the look that was to come as it came to rest.
     await until(() => expect(work.one.looks).toBeGreaterThanOrEqual(3))
-    const before = [rest, work, untold, quiet].map(({ one }) => one.looks!)
-    await until(() => expect(work.one.looks! - before[1]).toBeGreaterThanOrEqual(3))
-    // Four times a second for one that was written to within 10 s and may be at work for all that is known.
-    expect(untold.one.looks! - before[2]).toBeGreaterThanOrEqual(8)
-    expect(quiet.one.looks! - before[3]).toBeLessThanOrEqual(4)
+    const before = [rest, work, untold, quiet].map(({ one }) => one.looks!), from = performance.now()
+    await until(() => expect(work.one.looks! - before[1]).toBeGreaterThanOrEqual(2))
+    // Once in some seconds, written to or not.
+    expect(performance.now() - from).toBeGreaterThan(SIZE_MS)
+    for (const [i, { one }] of [[2, untold], [3, quiet]] as const) expect(one.looks! - before[i]).toBeLessThanOrEqual(3)
     expect(rest.one.looks! - before[0]).toBe(0)
     appendFileSync(rest.path, line('at rest'))
-    look()
+    lookAtRest()
     await until(() => expect(words().at(-1)).toBe('at rest'))
     // The events stop coming.
     files.standsAt('rest', 'untold')
@@ -750,7 +759,7 @@ describe('files looked at by their size', () => {
     const own = files as unknown as { tick(): void; lookAt(): Promise<void> }, looked = vi.spyOn(own, 'lookAt'), tick = own.tick.bind(files), each: Array<{ at: number; looks: number }> = []
     own.tick = () => { const at = performance.now(), before = looked.mock.calls.length; tick(); each.push({ at, looks: looked.mock.calls.length - before }) }
     const before = all.map(({ one }) => one.looks!)
-    await until(() => { for (const [i, { one }] of all.entries()) expect(one.looks! - before[i]).toBeGreaterThanOrEqual(3) })
+    await until(() => { for (const [i, { one }] of all.entries()) expect(one.looks! - before[i]).toBeGreaterThanOrEqual(2) })
     expect(Math.max(...each.map(({ looks }) => looks))).toBe(64)
     // More than one tick takes: the next comes no sooner than any other.
     each.forEach(({ at, looks }, i) => { if (looks === 64 && i + 1 < each.length) expect(each[i + 1].at - at).toBeGreaterThan(245) })
@@ -783,6 +792,25 @@ describe('a file nobody tells of', () => {
     onOpen = () => appendFileSync(path, line('three'))
     look()
     await untilTold(['one', 'two', 'three'])
+  })
+
+  // The daemon tells of a turn that begins, and its words are read as it ends: only a file at work can lose words for long (2026-12-31).
+  it('is looked at every 10 s while its agent is at work, and every five minutes at rest', async () => {
+    writeFileSync(path, line('one'))
+    await follow()
+    const one: Asked = { calls: [], longest: 0, looks: 0 }
+    asked.set(path, one)
+    files.standsAt(KEY, 'rest')
+    for (let n = 1; n < REST_LOOKS; n++) look()
+    expect(one.looks).toBe(0)
+    look()
+    await until(() => expect(one.looks).toBe(1))
+    expect(REST_LOOKS * LOOK_MS).toBe(300_000)
+    files.standsAt(KEY, 'work')
+    appendFileSync(path, line('two'))
+    old()
+    look()
+    await untilTold(['one', 'two'])
   })
 
   it('is watched anew, and heard from then on', async () => {

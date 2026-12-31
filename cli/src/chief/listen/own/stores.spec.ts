@@ -296,7 +296,7 @@ describe.each(APPS)('%s', (_name, make) => {
     expect(queries()).toBe(after)
   })
 
-  it('by size: hears each write within 250 ms while busy, and runs no query while nothing changes', { timeout: WAITS }, async () => {
+  it('by size: finds each write within some seconds, and runs no query while nothing changes', { timeout: WAITS }, async () => {
     const app = made(make), [one] = app.sessions
     app.person(one, 'Paint the shed')
     vi.useFakeTimers()
@@ -304,14 +304,29 @@ describe.each(APPS)('%s', (_name, make) => {
     await vi.advanceTimersByTimeAsync(100)
     expect(told()).toHaveLength(1)
     app.says(one, 'The shed is painted.')
-    await vi.advanceTimersByTimeAsync(250)
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(told()).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(1_100)
     expect(told()).toHaveLength(2)
     const before = queries()
     await vi.advanceTimersByTimeAsync(600_000)
     expect(queries()).toBe(before)
     app.person(one, 'And the door')
-    await vi.advanceTimersByTimeAsync(1_000)
+    await vi.advanceTimersByTimeAsync(4_100)
     expect(told()).toHaveLength(3)
+  })
+
+  it('by size: is read at once where a turn is over', { timeout: WAITS }, async () => {
+    const app = made(make), [one] = app.sessions, stores = start(true)
+    app.person(one, 'Paint the shed')
+    const its = talk(app)
+    stores.follow(its)
+    await until(() => expect(told()).toHaveLength(1))
+    app.says(one, 'It is painted.')
+    const at = performance.now()
+    await stores.caughtUp(its.key)
+    expect(told()).toHaveLength(2)
+    expect(performance.now() - at).toBeLessThan(1_000)
   })
 
   it('asks only the conversation that changed, of ten', { timeout: WAITS }, async () => {
@@ -325,10 +340,10 @@ describe.each(APPS)('%s', (_name, make) => {
     expect(told('idle 9')).toHaveLength(1)
     // The first may still have to learn the store's tables.
     app.says(one, 'With what?')
-    await vi.advanceTimersByTimeAsync(1_000)
+    await vi.advanceTimersByTimeAsync(4_100)
     const before = queries()
     app.says(one, 'With paint?')
-    await vi.advanceTimersByTimeAsync(1_000)
+    await vi.advanceTimersByTimeAsync(4_100)
     expect(told()).toHaveLength(3)
     expect(queries() - before).toBeLessThanOrEqual(6)
   })
@@ -430,7 +445,8 @@ describe.each<[string, (dir: string) => Opencode]>([['OpenCode', (at) => new Ope
     const app = made(make), [one] = app.sessions
     vi.useFakeTimers({ now: NOW })
     start(true, Date.now).follow(talk(app))
-    await vi.advanceTimersByTimeAsync(300)
+    // Just before the next look.
+    await vi.advanceTimersByTimeAsync(3_900)
     // Its row has the time it was begun: its files were read before it was written.
     const message = app.message(one, 'user', NOW - 5_000)
     app.part(message, one, Date.now(), { type: 'text', text: 'Paint the shed' })
@@ -438,7 +454,7 @@ describe.each<[string, (dir: string) => Opencode]>([['OpenCode', (at) => new Ope
     await vi.advanceTimersByTimeAsync(260)
     expect(queries()).toBeGreaterThan(before)
     app.part(message, one, Date.now(), { type: 'text', text: 'and the door' })
-    await vi.advanceTimersByTimeAsync(1_000)
+    await vi.advanceTimersByTimeAsync(4_100)
     expect(told()).toEqual(['person: Paint the shed\nand the door'])
     const after = queries()
     await vi.advanceTimersByTimeAsync(60_000)

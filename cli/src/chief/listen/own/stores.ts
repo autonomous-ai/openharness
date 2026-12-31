@@ -22,9 +22,8 @@ type Deps = Parameters<OpenStores>[0]
 const DEBOUNCE_MS = 40
 /** A busy store is looked at this often at most. */
 const LOOK_MS = 250
-/** By size, on Windows, whose watch hears no write to a file another process holds open: the Watcher's own times too. */
-const QUIET_LOOK_MS = 1_000
-const HOT_MS = 10_000
+/** By size, on Windows, whose watch hears no write to a file another process holds open: as the files are (files.ts). */
+const SIZE_MS = 4_000
 /** Where they are watched, too: a watch can go silent with no error, and a folder can be missing still. */
 const WATCHED_LOOK_MS = 10_000
 /** A store that does not answer: each try can hold this thread for the 250 ms a read waits on a lock (sqliteRead.ts). */
@@ -95,8 +94,6 @@ class Store {
   private stamp: string | null = null
   private seen: string | null = null
   private lookedAt = -Infinity
-  /** One that is new here is busy: its agent has just written. */
-  private changedAt = performance.now()
 
   constructor({ engine, store }: StoreConversation, private readonly deps: Deps) {
     this.engine = engine
@@ -170,17 +167,15 @@ class Store {
 
   /** Looks at the files' size and time again and again. */
   private lookLater(): void {
-    const every = !this.bySize ? WATCHED_LOOK_MS : performance.now() - this.changedAt < HOT_MS ? LOOK_MS : QUIET_LOOK_MS
     this.later = setTimeout(() => {
       const now = stampOf(this.path)
       if (now !== this.seen) {
         this.seen = now
-        this.changedAt = performance.now()
         // No watch told of it: they are put on anew.
         if (now !== this.stamp && !this.soon) { this.unwatch(); this.arm(); this.look() }
       }
       this.lookLater()
-    }, every)
+    }, this.bySize ? SIZE_MS : WATCHED_LOOK_MS)
     this.later.unref()
   }
 

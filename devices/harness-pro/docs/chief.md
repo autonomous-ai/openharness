@@ -675,7 +675,9 @@ Chief to devices:
 - **Listen** (no model). Each computer listens to its own agents, and gives their words and states to the person's other
   computers (`shared/words.ts`), so nobody asks another computer for a conversation. The words are read from the agent's own
   conversation, a file or its engine's store, as they are written (`listen/own/own.ts`): what an agent says inside a turn is
-  there within a second too. The daemon is not asked for them. It tells the states, as they change (`listen/own/states.ts`): one
+  there in some seconds: gathered for 2 s, and as long again on its way to another computer. As a turn ends or an agent asks, its words are read and
+  go out at once. Nothing is looked for by the clock but where no write is heard: on Windows once in 4 s, and elsewhere once in 10 s for a write that
+  got lost; of an agent at rest once in 5 minutes. The daemon is not asked for them. It tells the states, as they change (`listen/own/states.ts`): one
   that ended is told as such once its last words are here. At the first start the last day of every conversation is read: all
   before the newest turn comes as a change marked `older`, and is no news. Of those outside Harness, whom a computer may have a hundred of, a start
   reads the last 2 MB each, the newest first, and 60 MB all together; nothing long is begun while they talk with Chief. Of the others it hears
@@ -754,6 +756,8 @@ Chief to devices:
   both are done, or 10 s after the second. One opens at a time, held against all that is open by then. Code opens it in the
   best of the looks' words, held to `brain/check.ts`: the agent's own message, unanswered; no number that is in no message;
   nothing that cannot be said aloud; the screen's own options where a question is open there. No session stands in the way.
+- **An agent that waits at its own screen**, for leave to run a command or in another app for anything, is told of by itself once it has waited two minutes, and once: the ten
+  minutes behind a talk that Chief began do not hold it, as they hold no new question, but where nobody took up the last one that still waits.
 - **Leave to run a command** is answered on that computer and never through Chief: a yes misheard in a loud room would run what
   nobody read. Its command is neither kept nor said; Listen keeps "It waits for leave to run a command." (`listen/own/states.ts`). Think opens its row by code, with no look and no model's words, and with nothing to choose
   (`isAtKeyboard`): "Shop needs permission to run a command on your MacBook. I can't approve it by voice.", and for several

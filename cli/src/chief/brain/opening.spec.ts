@@ -80,6 +80,23 @@ describe('Chief begins a talk', () => {
     expect(said).toHaveLength(1)
   })
 
+  it('tells of one that waits at its own screen though it began a talk of late, and not of each while nobody takes one up', async () => {
+    const leave = (id: string): void => { news.add(id); leaves.add(id); opens(id) }
+    news.add('n'); opens('n')
+    await pass(20_100)
+    expect(said).toEqual([{ ids: ['n'] }])
+    news.add('n2'); opens('n2')
+    leave('l1')
+    await pass(2 * MINUTE + 100)
+    // What came of an order goes with it, and by itself it waits.
+    expect(said.slice(1)).toEqual([{ ids: ['n2', 'l1'] }])
+    leave('l2')
+    await pass(5 * MINUTE)
+    expect(said).toHaveLength(2)
+    await pass(HOUR)
+    expect(said.slice(2)).toEqual([{ ids: ['l2'] }])
+  })
+
   it('as a decision opens, once for all that open within twenty seconds', async () => {
     opens('a')
     await pass(15_000)
