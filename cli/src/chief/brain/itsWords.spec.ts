@@ -647,7 +647,7 @@ describe('a yes or a no alone behind something small they had asked is never met
       expect(await then('Yes.')).toBe(back)
     })
     // Small talk narrows nothing: two yeses, and it goes.
-    it.each(["I'm not sure yet.", 'I just had lunch.', "That's not bad.", 'Not bad at all.', 'I only asked.', "I'm just thinking.", 'It was just a test.', "I'm not home yet.", 'But who knows.', 'Why not, let me look first.', 'Yes, ask Lamp.', 'Could you do that today?']
+    it.each(["I'm not sure yet.", 'I just had lunch.', "That's not bad.", 'Not bad at all.', 'I only asked.', "I'm just thinking.", 'It was just a test.', "I'm not home yet.", 'But who knows.', 'Why not, let me look first.', 'Yes, ask Lamp about it.', 'Could you do that today?']
       .flatMap((words) => [DRAFTS, BILL].map((d) => [words, d.topic, d] as const)))('"%s" (%s) holds nothing up', async (words, _, d) => {
       await asked(d)
       says = ['All right.']

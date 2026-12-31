@@ -331,7 +331,9 @@ export function openAsksBack(talk: Talking): AsksBack {
     return { text, stands: all }
   }
   const matterOf_ = (d: Decision): string => `${d.question} ${d.spoken} ${d.options.join(' ')}`
-  const isReadBack = ({ stands }: Exchange, d: Decision): boolean => stands !== undefined && (stands.asks === d.id || stands.put?.of === d.id || stands.offer?.decision === d.id) && (stands.second ?? stands.offer ?? stands.crowd) !== undefined || (stands?.put?.of === d.id && stands.put.how !== 'view')
+  /** To [d]'s own agent. What was read back for another, and went there, had come again at the next yes, and gone twice (2027-01-01). */
+  const isToIts = (stands: NonNullable<Exchange['stands']>, d: Decision): boolean => { const to = stands.second?.agents ?? (stands.offer ? [stands.offer.agent] : stands.crowd?.agents); return to === undefined || to.includes(d.agent) || d.also?.some(({ agent }) => to.includes(agent)) === true }
+  const isReadBack = ({ stands }: Exchange, d: Decision): boolean => stands !== undefined && isToIts(stands, d) && (stands !== undefined && (stands.asks === d.id || stands.put?.of === d.id || stands.offer?.decision === d.id) && (stands.second ?? stands.offer ?? stands.crowd) !== undefined || (stands?.put?.of === d.id && stands.put.how !== 'view'))
   /** What they said of [d] since it was asked, the newest first, until Chief asked them for the whole of it: what they say to that is all of it. */
   const saidOf = (d: Decision): Exchange[] => {
     const past = [...talk.past].reverse().filter((one) => talk.now() - Date.parse(one.t) <= TABLE_MS), whole = plain(askWhatSaid(talk.nameOf(d.agent), talk.tongue).replace(/\[\w+\] ?/gu, '')), at = past.findIndex((one) => plain(one.said.replace(/\[\w+\] ?/gu, '')) === whole)

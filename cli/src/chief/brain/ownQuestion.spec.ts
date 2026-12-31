@@ -449,7 +449,7 @@ describe('an order that only points goes with what Chief had just told them', ()
     order = 'Delete that.'; expect(await say('Tell Falcon to delete that.')).toBe('Delete what?'); await say('Yes.'); expect(sent()).toHaveLength(1)
   })
   // "Bảo Thông xoá mấy bản nháp cũ." read back, "Sóng đang làm gì?", its answer, "Ừ.": nothing was said, four times (2027-01-01).
-  it.each(['Yes.', 'Yeah.', 'Ừ.', 'Vâng.', 'Dạ.', 'Có.'])('behind something else they had asked, "%s" has what was read back asked anew, and the next one sends it, once', async (yes) => {
+  it.each(['Yes.', 'Yeah.', 'Yeah, yeah.', 'Ừ.', 'Vâng.', 'Vâng ạ.', 'Dạ.', 'Ừ em.', 'Có.'])('behind something else they had asked, "%s" has what was read back asked anew, and the next one sends it, once', async (yes) => {
     const isVi = !yes.startsWith('Y')
     order = isVi ? 'Xoá mấy bản nháp cũ.' : 'Delete the old drafts.'
     const back = await say(isVi ? 'Bảo Falcon xoá mấy bản nháp cũ.' : 'Tell Falcon to delete the old drafts.'); expect(back).toMatch(/\?$/)

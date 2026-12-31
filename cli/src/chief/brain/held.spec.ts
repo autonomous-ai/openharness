@@ -239,10 +239,25 @@ describe('what Chief asks back is what their yes is to', () => {
   it.each([
     [BILLS, 'Yes, ask Shop.', 'Should I ask Shop to pay the two open bills?', 'Pay the two open bills.'],
     [BILLS, 'Yes, tell Shop to do it.', 'Should I ask Shop to pay the two open bills?', 'Pay the two open bills.'],
+    [BILLS, 'Yes, but ask Shop.', 'Should I ask Shop to pay the two open bills?', 'Pay the two open bills.'],
+    [BILLS, 'Yes, let Shop handle it.', 'Should I ask Shop to pay the two open bills?', 'Pay the two open bills.'],
+    [BILLS, 'Yes, let Shop take care of it.', 'Should I ask Shop to pay the two open bills?', 'Pay the two open bills.'],
+    [BILLS, 'Yes, ask Shop to pay them.', 'Should I ask Shop to pay the two open bills?', 'Pay the two open bills.'],
+    [BILLS, 'Ask Shop to do it.', 'Should I ask Shop to pay the two open bills?', 'Pay the two open bills.'],
+    [BILLS, 'Let Shop do it.', 'Should I ask Shop to pay the two open bills?', 'Pay the two open bills.'],
+    [BILLS, 'No, let Shop do it.', 'Should I ask Shop to pay the two open bills?', 'Pay the two open bills.'],
+    [BILLS, 'Go ahead, ask Shop.', 'Should I ask Shop to pay the two open bills?', 'Pay the two open bills.'],
+    [BILLS, 'Yes, Shop can do it.', 'Should I ask Shop to pay the two open bills?', 'Pay the two open bills.'],
     [BILLS, 'Okay, have Shop do that, please.', 'Should I ask Shop to pay the two open bills?', 'Pay the two open bills.'],
     [DOUBLES, 'Yes, let Shop do it instead.', 'Should I ask Shop to delete the forty doubles?', 'Delete the forty doubles.'],
     [FONT, 'Yes, ask Shop.', 'Should I ask Shop to use a lighter font for the menu?', 'Use a lighter font for the menu.'],
     [ANH, 'Ừ, bảo Shop đi.', 'Bảo Shop xoá bốn mươi ảnh trùng, đúng không?', 'Xoá bốn mươi ảnh trùng.'],
+    [ANH, 'Ừ, để Shop làm đi em.', 'Bảo Shop xoá bốn mươi ảnh trùng, đúng không?', 'Xoá bốn mươi ảnh trùng.'],
+    [ANH, 'Để Shop làm đi.', 'Bảo Shop xoá bốn mươi ảnh trùng, đúng không?', 'Xoá bốn mươi ảnh trùng.'],
+    [ANH, 'Không, để Shop làm.', 'Bảo Shop xoá bốn mươi ảnh trùng, đúng không?', 'Xoá bốn mươi ảnh trùng.'],
+    [ANH, 'Ừ, để Shop lo.', 'Bảo Shop xoá bốn mươi ảnh trùng, đúng không?', 'Xoá bốn mươi ảnh trùng.'],
+    [ANH, 'Vâng, bảo Shop làm ạ.', 'Bảo Shop xoá bốn mươi ảnh trùng, đúng không?', 'Xoá bốn mươi ảnh trùng.'],
+    [ANH, 'Ừ, bảo Shop xoá đi.', 'Bảo Shop xoá bốn mươi ảnh trùng, đúng không?', 'Xoá bốn mươi ảnh trùng.'],
     [ANH, 'Ừ, để Shop làm nhé.', 'Bảo Shop xoá bốn mươi ảnh trùng, đúng không?', 'Xoá bốn mươi ảnh trùng.'],
   ] as const)('%j "%s": it is read back for the one they name, and goes there with the next yes, once', async ([spoken, yes, no], words, back, goes) => {
     const d = await ask(spoken, yes, no), isVi = goes.startsWith('Xoá'); reply = 'Who?'
@@ -252,11 +267,25 @@ describe('what Chief asks back is what their yes is to', () => {
     // The one that asked has no answer by it.
     expect(decisions.get(d.id)?.how).toBeUndefined()
   })
+  it('and whatever yes comes after it, it goes there no second time', async () => {
+    await ask(...BILLS); await say('Yes, ask Shop.'); await say('Yes.'); reply = 'Okay.'
+    for (let i = 0; i < 5; i++) await say('Yes.')
+    expect(devices.sends.filter(({ agentId }) => reader.agent(agentId)!.name === 'Shop')).toHaveLength(1)
+  })
+  // To ask it something, or to have it get the thing, is not to have it done.
+  it.each(['Ừ, hỏi Shop đi.', 'Yes, ask Shop about it.', 'Yes, tell Shop about it.', 'Yes, give it to Shop.', 'Yes, get it to Shop.'])('"%s" does not have Shop do it', async (words) => {
+    const isVi = words.startsWith('Ừ'); if (isVi) await ask(...ANH); else await ask('Docs has the price list ready. Send it?', 'Send the price list.', 'Keep it.'); reply = 'I see.'
+    expect(await say(words)).not.toMatch(/Should I ask Shop to send|Bảo Shop xoá/)
+  })
+  it.each(["I'll write the summary myself.", 'Push my branch to main.', 'Let Docs open the folder.'])('nor is "%s" for anybody but the one that asks', async (option) => {
+    await ask('Docs is through with the summary. Go on?', option, 'Leave it.'); reply = 'I see.'
+    expect(await say('Yes, ask Shop.')).not.toMatch(/Should I ask Shop/)
+  })
   it('a no to that sends nothing, to nobody', async () => {
     await ask(...BILLS); await say('Yes, ask Shop.'); await say('No.')
     expect(sent().filter((one) => /pay/i.test(one))).toEqual([])
   })
-  it.each(['Yes, ask Docs.', 'Yes, ask Shop when it closes.', 'Ask Shop how it did that.', 'No, ask Shop.', 'Yes, but not Shop.'])('"%s" is not read back as that', async (words) => {
+  it.each(['Yes, ask Docs.', 'Yes, ask Shop when it closes.', 'Ask Shop how it did that.', 'Ask Shop.', 'Yes, ask Shop first.', 'No, ask Shop.', 'Yes, but not Shop.'])('"%s" is not read back as that', async (words) => {
     await ask(...BILLS); reply = 'I see.'
     expect(await say(words)).not.toMatch(/ask Shop to pay/i); expect(sent().filter((one) => /pay the two/i.test(one))).toEqual([])
   })

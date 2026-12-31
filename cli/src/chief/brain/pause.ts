@@ -4,7 +4,7 @@
  * said last (cable/chiefPro.ts). Whatever else is begun at a pause (talk/early.ts) goes on beside it.
  */
 import type { Decision, Devices } from '../types.js'
-import { isHum, isNoise, plain } from './heard.js'
+import { endsInThat, isHum, isNoise, plain } from './heard.js'
 import { type HeardThere, isTheirs } from './line/whose.js'
 import { withoutMachines } from './room.js'
 import type { Overheard } from './toWhom.js'
@@ -58,7 +58,9 @@ export function openPause(read: (asked: Paused, signal: AbortSignal) => Promise<
     read({ ...asked, silentMs: SILENCES[n]! }, its.stop.signal).then((is) => {
       // One that comes behind a later one says less than that.
       if (is === undefined || now !== its || n < (its.last?.at ?? 0)) return
-      const whole = is.through + is.telling, chance = SILENCES[n]! < TELLS_MS ? is.through : whole
+      // The reader took "My boss has to say that." for a half: they waited 12 s, and were asked "… what?" (2027-01-01).
+      const least = endsInThat(its.said) ? EVEN : 0
+      const whole = Math.max(least, is.through + is.telling), chance = SILENCES[n]! < TELLS_MS ? Math.max(least, is.through) : whole
       its.last = { at: n, chance }
       if (SILENCES[n]! <= EARLY_MS && (early?.said !== its.said || n >= early.at)) early = { said: its.said, at: n, chance: whole }
       const isTold = chance < EVEN && SILENCES[n] === TOLD.ms && whole >= TOLD.sure, left = its.since + TELLS_MS - performance.now()

@@ -6,7 +6,7 @@ import { orderAskedWhy, theirReasonSaid, type TheirOrder } from '../whyTheirs.js
 import { asksOfOne, askedForSaid, isAllTold, isOfLast, meantOf, pointedAt, pointsAt, whichOneSaid, twoIn } from '../thatOne.js'
 import type { Decision, Mode } from '../../types.js'
 import { asHeard, takes } from '../../decide/advice.js'
-import { isYesTo } from '../anew.js'
+import { isPlainYes, isYesTo } from '../anew.js'
 import { isGrave } from '../../decide/final.js'
 import { yesTo } from '../../decide/yesTo.js'
 import { asksMode, MODE_SAID } from '../../decide/mode.js'
@@ -79,6 +79,8 @@ const LIMIT = 'but|only|except|unless|until|till|as long as|nhưng|chỉ|trừ|m
 const HANGS = /^(?:(?:if|when|once|after|before|without|nếu|khi|sau khi|sau|trước khi|trước)(?= ))(?! (?:you (?:like|want|can|think so|wish|say so|are ready|re ready|have time)|that s (?:ok|okay|fine|all right)|possible|em (?:muốn|thích|rảnh)|được|có thể)(?: |$))/u
 /** Less of it than was asked for. */
 const NARROWS = /(?:^| )(?:only|just|chỉ|mấy|những) | thôi$/u
+/** Its own words of itself: "I will write it", "my branch". */
+const OF_ITSELF = /(?:^| )(?:i|my|me|myself|mine|we|our|us|ourselves|tôi|tao|mình)(?= |$)/u
 const hangs = (rest: string): boolean => HANGS.test(plain(rest)) && !/\?\s*$/u.test(rest) && !/^when (?:is|are|was|were|will|would|can|could|should|do|does|did|s|has|have) /u.test(plain(rest))
 const HAS_LIMIT = new RegExp(`(?<!\\p{L})(?:${LIMIT})(?!\\p{L})`, 'giu'), LIMIT_WORDS = new RegExp(`(?<=^| )(?:${LIMIT})(?= |$)`, 'gu')
 /** The limit that they put to a yes, in their words, whether it stands apart from it, and '' where it is no whole one: nothing, a yes again, or
@@ -873,8 +875,9 @@ export function openByCode(talk: Talking): ByCode {
     }
     // A no to what would be added needs no reader: one of ten took it for no answer (2026-12-31).
     const added: Said | undefined = !it.own && asked && !isIdea(asked) && asked.no !== undefined && isNotAdded(asked, asked.no, turn.heard) ? { is: asked.no } : undefined
+    // "Ừ." to "Bảo Thông xoá mấy bản nháp cũ, đúng không?" was read as no answer eight times of nine, and they heard it once more (2027-01-01).
     // Nor does a bare yes or no to the one thing Chief offers: taken for no answer, the same offer was all they got for it, again (2026-12-31).
-    const offers = it.own && turn.stands.offer && !turn.second ? questionsIn(turn.before) : '', isBare = offers !== '' && takesYes(offers) && (isYesOrNo(turn.heard) || /^(?:thôi|khỏi)(?: (?:khỏi|đi|nhé|nha))*$/u.test(plain(turn.heard))) && !isShaky(turn.heard, turn.unsure) && !isBareHum(turn.heard) && !/(?:…|\.{2,})\s*$/u.test(turn.heard)
+    const offers = it.own && (turn.second ? isPlainYes(turn.heard) : turn.stands.offer) ? questionsIn(turn.before) : '', isBare = offers !== '' && takesYes(offers) && (isYesOrNo(turn.heard) || /^(?:thôi|khỏi)(?: (?:khỏi|đi|nhé|nha))*$/u.test(plain(turn.heard))) && !isShaky(turn.heard, turn.unsure) && !isBareHum(turn.heard) && !/(?:…|\.{2,})\s*$/u.test(turn.heard)
     // Nor do an option's own words, all of them and nothing beside: they were read by the model all the same, and waited for that (2026-12-31).
     const word = optionSaid(turn, it)
     const plainly: Said | undefined = added ?? (word !== undefined ? { is: word } : undefined) ?? (isBare && isYes(turn.heard) ? { is: 0 } : isBare ? { is: 1 } : undefined)
@@ -1154,12 +1157,19 @@ export function openByCode(talk: Talking): ByCode {
       if (placed) return true
       const pointed = turn.forRoom || turn.isWhose || pointsOf(turn) === undefined ? undefined : await pointsBack(turn, did)
       if (pointed !== undefined) return pointed
+      // "My boss has to say that… what?" "Yes.": before a reader takes it for no answer.
+      if (asked && !isIdea(asked) && asksRest(turn.before) && isPlainYes(heard) && !turn.forRoom && !turn.isWhose) {
+        talk.short = undefined
+        return did('they were asked for the rest of what they said, and say yes alone: the question that waits is put again', () => talk.askWhether(turn, asked, true))
+      }
       // "Pay them?" of Walnut's, "Yes, ask Harbor.": that went round in circles (2027-01-01). Harbor is to do it, and they hear just that. Where the question speaks of Harbor itself it is the answer.
-      const other = asked && !isIdea(asked) && !turn.second && !turn.put && !putsOwn(turn.stands) && !turn.forRoom && !turn.isWhose && !isShaky(heard, turn.unsure) && asked.yes !== undefined ? givenTo(turn.whole ?? heard, talk.reader.agents()) : undefined
-      const theirs = other !== undefined && other !== asked!.agent && !namedIn(talk.reader.agents(), `${asked!.spoken} ${asked!.question} ${asked!.options.join(' ')}`).some(({ id }) => id === other) ? bareOption(asked!.options[asked!.yes!]!) : ''
-      if (content(theirs).length > 1) {
-        const words = `${theirs}.`
-        return did('they want it done by another one than the one that asks: that is read back for the one they named', () => talk.askSecond(turn, { key: keyOf([other!], words), agents: [other!], words }))
+      const wants = asked && !isIdea(asked) && !turn.second && !turn.put && !putsOwn(turn.stands) && !turn.forRoom && !turn.isWhose && !isShaky(heard, turn.unsure) && asked.yes !== undefined ? bareOption(asked.options[asked.yes]!) : ''
+      const other = wants && givenTo(turn.whole ?? heard, wants, talk.reader.agents())
+      // "I'll write it myself." and "Let Walnut open it." are for the one that asks.
+      const isForAnother = other && other !== asked!.agent && !OF_ITSELF.test(plain(wants)) && !namedIn(talk.reader.agents(), wants).length && !namedIn(talk.reader.agents(), `${asked!.spoken} ${asked!.question} ${asked!.options.join(' ')}`).some(({ id }) => id === other)
+      if (isForAnother && content(wants).length > 1) {
+        const words = `${wants}.`
+        return did('they want it done by another one than the one that asks: that is read back for the one they named', () => talk.askSecond(turn, { key: keyOf([other], words), agents: [other], words }))
       }
       // "Yes, ask them.", and Chief had offered it in words of its own, or not at all: "ask them" went to Docs as the answer (2026-12-31).
       if (asked && !isIdea(asked) && !turn.second && !turn.put && !putsOwn(turn.stands) && !turn.forRoom && !turn.isWhose && !isShaky(heard, turn.unsure) && asksThem(turn.whole ?? heard)) {

@@ -14,17 +14,20 @@ const NOTES = /^(?:ok|okay|sure|right|al ?right|ừ+m+|được rồi)$/u
 /** "Okay." behind an answer: they have heard it. That is no yes, and ends nothing. "Ừ." and "Yeah." may be one: they are asked anew, and nothing goes by it. */
 export const onlyNotes = (words: string): boolean => NOTES.test(plain(words))
 
-const SAYS_YES = /^(?:yes|yep|yup|yeah|okay|ok|sure|có|ừ)(?= )/u, CLEAR = /^(?:yes|yeah|yep|yup|có|ừ+|ừa|vâng|dạ)(?: (?:yes|vâng|ừ))*(?: please)?$/u
+const SAYS_YES = /^(?:yes|yep|yup|yeah|okay|ok|sure|có|ừ)(?= )/u
+const PLAIN_YES = /^(?:yes|yeah|yep|yup|có|ừ+|ừa|vâng|dạ)(?: (?:yes|yeah|yep|vâng|ừ|dạ|ạ|nhé|nha|em|please))*$/u
+/** A yes and no word beside it. */
+export const isPlainYes = (words: string): boolean => PLAIN_YES.test(plain(words))
 const POINTS = new Set(['it', 'them', 'that', 'those', 'please', 'go', 'ahead', 'and', 'do', 'now', 'the', 'đi', 'nhé', 'luôn', 'nó', 'chúng'])
 /** "I would go with blue.", behind what they asked: a yes is to that. */
-const SUGGESTS = /(?: |^)(?:i d|i would|could|should|maybe|better|suggest|recommend|let s|let me know|if you|wants to know|asks|nên|có thể|muốn biết)(?= |$)/u
+const SUGGESTS = /(?: |^)(?:i d|i would|could|should|maybe|better|suggest|recommend|let s|let me know|if you|waits for your|your (?:okay|ok|word|go ahead)|wants to know|asks|nên|có thể|muốn biết)(?= |$)/u
 /** What was read back or offered, in its own words: "should I ask Shop to" is Chief's. */
 const wordsOf = ({ text, offer, crowd }: Waits): string => offer?.words ?? crowd?.message ?? text
 export interface Waits { text: string; offer?: { words: string }; crowd?: { message: string }; isBehind?: true }
 /** Whether [words] are a yes to what is before them no more, and to the whole of it: "Yes, just one." is another order. Behind an [answer] to something else only a bare yes is, as "do it" is to that. */
 export const isYesTo = (waits: Waits, words: string, answer = ''): boolean => {
   const said = plain(words)
-  if (waits.isBehind) return CLEAR.test(said) && !SUGGESTS.test(plain(answer))
+  if (waits.isBehind) return isPlainYes(words) && !SUGGESTS.test(plain(answer))
   const its = new Set(plain(wordsOf(waits)).split(' ')), rest = SAYS_YES.test(said) ? said.split(' ').slice(1) : []
   return isYesAnew(words) || (!isQuestion(words) && rest.some((one) => its.has(one) && !POINTS.has(one)) && rest.every((one) => its.has(one) || POINTS.has(one)))
 }
