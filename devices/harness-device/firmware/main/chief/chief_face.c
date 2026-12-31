@@ -26,7 +26,6 @@ typedef struct {
     bool drawn;  // there has been one
     int seen;    // how much of what make() makes there was for that picture
     uint16_t arena[BAKE_ARENA_PX];
-    ht_scene_t scan;   // pod_pet.c's
     _Alignas(8) uint8_t rooms[];   // pro_app.c's tables, then pro_cable.c's
 } chief_face_t;
 static chief_face_t *s_face;
@@ -112,7 +111,6 @@ void chief_face_begin(void *room)
     pro_app_begin(s_face->rooms, renderer());
     if (!pro_cable_begin(s_face->rooms + app_room())) WARN("no memory for a lock: he cannot hear");
     pod_cell_bake_into(s_face->arena);
-    pod_pet_scan_into(&s_face->scan);
     // Their stacks are inside the chip, where the light then takes the largest block there is.
     if (!audio_take()) WARN("no memory for the speaker's task: he is not heard");
     if (!pro_rec_init()) WARN("no memory for the recorder: he hears nobody");

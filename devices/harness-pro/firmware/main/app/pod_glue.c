@@ -18,6 +18,9 @@ static void set_id(char *dst, const char *src)
 void pod_ui_init(pod_ui_t *u)
 {
     memset(u, 0, sizeof *u);
+#ifdef PRO_APP_ROOM
+    pod_pet_scan_into(&u->pet_scan);
+#endif
     pod_model_reset(&u->model);
     u->nav.screen = u->back = POD_LIGHT;
 }
