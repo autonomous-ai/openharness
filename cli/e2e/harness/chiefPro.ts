@@ -492,8 +492,14 @@ export class ChiefPro {
   }
   /** So much later, by the clock of the world it is in. */
   passes(ms: number): void { this.seenAt -= Math.max(0, ms) }
-  /** People begin to talk near it while nobody records, or are through. */
-  voices(is: boolean): void { this.dial.send({ t: 'chief.control', op: 'voices', id: 0, by: is ? 'on' : 'off' }) }
+  /** People begin to talk near it while nobody records, or are through. It says again every fifteen seconds that they do. */
+  voices(is: boolean): void {
+    const tell = (): void => { this.dial.send({ t: 'chief.control', op: 'voices', id: 0, by: is ? 'on' : 'off' }) }
+    clearInterval(this.voicesAgain)
+    this.voicesAgain = is ? setInterval(tell, 15_000).unref() : undefined
+    tell()
+  }
+  private voicesAgain: NodeJS.Timeout | undefined
   /** They touched it: told once in half a minute. */
   private seen(): void {
     if (!this.isTalker || !this.isThere || Date.now() - this.seenAt < 30_000) return
@@ -712,6 +718,7 @@ export class ChiefPro {
     this.asked = 0
   }
   close(): Promise<void> {
+    clearInterval(this.voicesAgain)
     this.forget()
     return this.dial.close()
   }
