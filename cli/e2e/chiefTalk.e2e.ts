@@ -228,7 +228,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     expect(heard.began - opened, 'how long it waited for others').toBeGreaterThan(18_000)
     expect(heard.began - opened, 'and for a pause of theirs').toBeLessThan(100_000)
     expect(heard.answer).toBe(false)
-    expect(heard.text).toMatch(/\?/)
+    expect(heard.text).toMatch(/ asks about .+\.$/)
     expect(heard.text, 'both in one').toMatch(/two/i)
     expect(it.pro.talks).toEqual([expect.objectContaining({ by: 'chief' })])
     // Yes: it brings the first. That is no yes to what waits.

@@ -14,7 +14,7 @@ import { asksPast, followsPast } from './back.js'
 import { errorKind } from '../../lib/log.js'
 import { heedful, type Advised } from '../decide/advice.js'
 import type { ChiefAgent, ChiefMessage, Decision, Log, Reader } from '../types.js'
-import { namesIt, naming } from './beside.js'
+import { asksHow, asksReason, namesIt, naming } from './beside.js'
 import { clash, type Plan } from './plans.js'
 import { isIdea } from './check.js'
 import type { Decisions } from './decisions.js'
@@ -40,7 +40,7 @@ const SINCE_LETTERS = 300
 const UNREAD_NAMED = 12
 /** Beside the first ones, a decision that waits is told without its facts. */
 const FACTS_SHOWN = 2
-const LAST_WORDS = 140
+export const LAST_WORDS = 140
 /** More agents than have room for a line. */
 const READ_AT_START = 60
 /** What they wrote to an agent last is told of so many, the newest first, and this much of it. */
@@ -196,6 +196,8 @@ export interface Talked {
   past: Exchange[]
   /** Whose matter is being talked of, by name, where they name nobody now (matter.ts). */
   matter?: string[]
+  /** All that whom they talk of wrote last, where its line in the news is only the beginning (beside.ts). */
+  wrote?: string[]
   /** Those the session has not been told of. */
   unheard: Exchange[]
   /** What they told Chief today, for a conversation begun anew. */
@@ -379,7 +381,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       return best && best.shared >= least ? best.agent : undefined
     },
     cannot,
-    compose(turn, { asked, matter, past, unheard, theirs: today = [], unsaid = [], tongue, behind, background, isWhy, isBare, written, since: after, stretch, quietUntil }) {
+    compose(turn, { asked, matter, past, unheard, theirs: today = [], unsaid = [], tongue, behind, background, isWhy, isBare, written, wrote = [], since: after, stretch, quietUntil }) {
       const at = now(), isNew = told.isEmpty
       const all = reader.agents()
       const names = namesOf(all)
@@ -458,6 +460,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       // What this turn needs stands right before what they said, where a small model heeds it.
       if (turn.points === 'last') text += `With this they point at what you said last, and at nothing else: "${turn.before}" Answer of that alone, in one short sentence, and not in the words that they have heard. It is about no other question that waits, and about nothing that they chose before. Where nothing more is known of it, say that, and do not ask what they mean. No tool.\n`
       else if (asked) text += `They were just asked ${asked.id}: "${asked.spoken}"\n${asked.advice ? `Behind it you said what you would do: "${asked.advice.said}" A bare yes is to that, and takes "${asked.options[asked.advice.option]}".\n` : ''}${isIdea(asked) ? 'That is your own idea: nobody asked for it, and nobody waits for it.\n' : ''}${asked.about ? `What it is: ${asked.about}\n` : ''}${asked.facts.length ? `What is known about it: ${asked.facts.join('; ')}.\n` : ''}`
+      if (wrote.length) text += `All that it wrote last, and its line above is only the beginning of it. Never say that it has not said what stands here:\n${wrote.map((line) => `- ${line}`).join('\n')}\n`
       if (matter) text += `You are talking of ${matter.map((one) => `${one}'s`).join(' and ')} matter. "It", "that", "that one", "the other one" and "which one" are of that, and of the things in it: never ask which agent they mean, and bring up nothing of another. Where they ask what you picked or recommended and you did not, say so, and the one thing known that speaks for one of them.\n`
       if (turn.waits) text += `Before that you asked: "${turn.waits}" That still waits for their yes: nothing of it has gone to anybody, and it is what counts of all that they said on it before.\n`
       // "That one." is to this, and it was taken for the answer to a question of the talk before (2026-12-30).
@@ -525,7 +528,10 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       if (written?.length && !isBare && !its?.isAll) {
         text += `This is what search finds for ${namesIt(turn.heard) ? 'what they ask' : 'what you had just told them'}, the newest last: where they just talk with you, it has nothing to do with it. "You" and "your" in an agent's words are the person's own.\n${written.map((line) => `- ${line}`).join('\n')}\n`
           + (isPast ? '' : 'Answer from it at once, with no tool: from the newest that tells it, as an older one may be over. Only where none of it tells what they ask, and nothing else you were given does, look further.\n')
+          + (asksReason(turn.heard) ? 'They ask why. What was written that speaks for it or against it is the answer, also where nobody calls it the reason: say that. Only where nothing of the kind was written has nobody said why.\n' : '')
       }
+      // What was written stands before the model from the turn before: it is not found anew for this one.
+      if (asksHow(turn.heard) && !turn.before.includes('?')) text += 'They ask how that was done, what you told them last, and not how it stands now: say what was done for it, in the words that were written. Only where nothing of the kind was written has nobody said how.\n'
       if (isPast) text += 'They ask of days that are over, and the page has no more of those: call look_back once, with the words that matter and the days they mean. Say the day with what you tell, and nothing of it as if it were so now.\n'
       if (turn.means?.length) text += `By "${turn.means.length > 1 ? 'they' : 'it'}" they mean ${turn.means.map(nameOf).join(' and ')}: do not ask whether they do, and say the name.\n`
       const maybe = mayName(reader.agents(), turn.heard)

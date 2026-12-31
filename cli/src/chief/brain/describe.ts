@@ -53,11 +53,11 @@ export function since(at: string, now: number): string {
 const LEFT_TO_OTHERS_MS = 2 * 60 * MINUTE
 /** Who wrote an agent's message (messages/model.ts `header`), also after the note of a tab's first one. */
 const SENDER = /^\[m[0-9a-z]{7} from (.{1,80}?) · /mu
-/** Said of one that has heard from nobody but other agents for hours: whom its "you" may be. */
-function heardFrom(all: ChiefMessage[], judge: number | undefined, personAt: string, now: number): string | undefined {
+/** Who wrote last to one that has heard from nobody but other agents for hours: whom its "you" may be. */
+function heardFrom(all: ChiefMessage[], judge: number | undefined, personAt: string): string | undefined {
   const other = all.findLast((m) => m.from === 'other' && (judge === undefined || m.n < judge) && SENDER.test(m.text))
   if (!other || (personAt && Date.parse(other.at) - Date.parse(personAt) < LEFT_TO_OTHERS_MS)) return undefined
-  return `The person ${personAt ? `last wrote to it ${since(personAt, now)} ago` : 'never wrote to it'}. Since then it hears from other agents, last from ${flat(SENDER.exec(other.text)![1]!, 80)}.`
+  return flat(SENDER.exec(other.text)![1]!, 80)
 }
 
 /**
@@ -71,8 +71,8 @@ export function describe(agent: ChiefAgent, name: string, { news, told, asked = 
   const folder = agent.folder.split(/[\\/]/).filter(Boolean).at(-1) ?? 'none'
   const head = [`=== ${name} · ${agent.engine} on ${agent.machineName}, folder ${folder}`, `${STATE[agent.state]}, ${since(agent.at, now)}`]
   if (agent.startedBy) head.push(`Started by the agent ${flat(agent.startedBy, 80)}, which reads its answers.`)
-  const others = heardFrom([...told, ...news], judge, agent.personAt, now)
-  if (others) head.push(others)
+  const other = heardFrom([...told, ...news], judge, agent.personAt)
+  if (other) head.push(`The person ${agent.personAt ? `last wrote to it ${since(agent.personAt, now)} ago` : 'never wrote to it'}. Since then it hears from other agents, last from ${other}.`)
   for (const d of waits) head.push(`The person was already brought ${d.id} for it: ${d.question} If what is new settles that, ${d.id} is over.`)
   if (judge !== undefined) head.push(`The message to judge is #${judge}.`)
   if (asked.length) head.push('What the person asked it for in the last day:', ...asked.map((m) => `| ${stamp(m.at)}: ${flat(m.text, ASKED_CHARS)}`))
@@ -99,5 +99,8 @@ export function describe(agent: ChiefAgent, name: string, { news, told, asked = 
   const left = news.length - fits.size
   if (news.length) head.push(left ? `New, without ${left} smaller steps:` : 'New:')
   if (agent.question) parts.push(`The question open on its screen${agent.last ? ` (its message is #${agent.last})` : ''}:\n${quoted([withoutOrders(agent.question.text), ...agent.question.options.map((o) => `- ${o}`)].join('\n'))}`)
+  // Behind its words as well: said before them alone, "please run it as well", written to that one, was the person's to most looks (2026-12-31).
+  if (other && judge !== undefined && !agent.question) parts.push(`#${judge} was written after "${other}" wrote to it, and the person has said nothing since: its "you" is that agent or a teammate, and so is whoever it asks, by no name, to run, read, check, count or send something, also where its work waits for that. `
+    + 'A choice in what the person gave it to do stays theirs, and so does what nobody else can give, and what it says they have to decide.')
   return [...head, ...parts].join('\n')
 }

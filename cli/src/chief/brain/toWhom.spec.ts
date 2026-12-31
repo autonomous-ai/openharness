@@ -249,8 +249,8 @@ describe('in a talk', () => {
     await theirs('how is Site')
     const clips = devices.clips.length, models = asked.length
     for (const words of ['a ladder, no, the small one', 'somebody tried to call you', 'we sat there for an hour', 'is the lift still broken?']) expect(await say(words), words).toBe('')
-    // Only what asks something is asked of the model beside that, and nobody hears its answer.
-    expect([devices.clips.length, devices.missed, asked.length]).toEqual([clips, 4, models + 1])
+    // Only what asks something may be asked of the model beside that, where the judge has not said by then whose it is, and nobody hears its answer.
+    expect([devices.clips.length, devices.missed]).toEqual([clips, 4]); expect(asked.length - models).toBeLessThanOrEqual(1)
     expect(overheard.map(({ heard }) => heard)).toHaveLength(5)
     // What was theirs to hear is before them still.
     expect(overheard.at(-1)!.past.map(({ heard }) => heard)).toEqual(['how is Site'])

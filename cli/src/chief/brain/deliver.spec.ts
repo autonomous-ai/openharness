@@ -257,6 +257,26 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
     expect(decisions.get(beta.id)).toMatchObject({ call: 0, how: 'said', words: 'yes open it but watch the errors', sent: [{ agent: site.id, ok: true }] })
   })
 
+  describe('to one that is asked with their answer to another', () => {
+    const near = () => {
+      const { n } = reader.write(docs, 'agent', 'I found 12 on the old site and 9 in the plan document. Which is right?')
+      const d = decisions.add({ kind: 'other', agent: docs.id, message: n, question: 'Which subscription price is right?', options: ['12, as on the old site', '9, as in the plan document'], facts: [], spoken: 'Subscription price: 9 or 12?', topic: 'Subscription price', pick: 0, why: 'x' })
+      return decisions.better(d.id, { spoken: 'Docs, the subscription price: 9 too?', yes: 1, no: undefined })!
+    }
+    it('a yes sends that way, to its agent alone', async () => {
+      const d = near()
+      expect(await delivery.decide(turn('yes', { table: d.id }), { decision: d.id, option: '9, as in the plan document', words: 'yes' })).toMatchObject({ ok: true })
+      expect(devices.sends).toEqual([{ agentId: docs.id, text: expect.stringMatching(/^9, as in the plan document[^]*That is my answer to "Docs, the subscription price: 9 too\?"/) }])
+      expect(decisions.get(d.id)).toMatchObject({ how: 'said', call: 1 })
+    })
+    it.each(['no', 'No, not that one.', 'hold on', 'What is that?', 'which plan is that'])('"%s" sends nothing, whatever a model makes of it, and it waits', async (heard) => {
+      const d = near()
+      for (const option of ['9, as in the plan document', '12, as on the old site']) await delivery.decide(turn(heard, { table: d.id }), { decision: d.id, option, words: heard })
+      expect(devices.sends).toEqual([])
+      expect(decisions.get(d.id)!.how).toBeUndefined()
+    })
+  })
+
   it('gives nothing to one that joined since they were asked: they are asked in one breath whether it goes for that one too', async () => {
     for (const [question, options, spoken] of [['Is it nine dollars?', ['Nine dollars', 'Twelve dollars'], 'Docs asks the same: nine dollars too?'], ['Run the cleanup?', ['Yes, run it', 'No, leave it'], 'Docs asks the same: run it too?']] as const) {
       const { n } = reader.write(site, 'agent', question)

@@ -53,7 +53,7 @@ a model that is paid for by the word are given what Think has made of it. The sm
 words were for Chief, whether they are through, and how a second reader takes an answer. Qwen4 checks beside Ideas whether one is so. Where the key file's relay is not used, all
 three run on Qwen4. And where DeepSeek has no first word for Talk within 5 s, refuses, or breaks off or falls silent for 5 s in its first
 sentence, Qwen4 answers that very request and the next ones for a minute (`brain/door.ts`): the person hears nothing of it. Where no word is
-there after 1 s Qwen4 is asked beside it, for that request alone: what has its first sentence first is given on, and the other is stopped. Without a word by then twice in a row, it is away for that minute too. The small
+there after 1.3 s Qwen4 counts beside it, for that request alone: what has its first sentence first is given on. Qwen4 is given each request of Talk as it is made, and is stopped behind its own first sentence: asked only then it had the whole talk to read, up to 34,000 tokens, and was there after 2 to 3.8 s more (8 of 60 answers, 2026-12-31). What that costs our own server, of 45 answers on one Mac: 1.3 requests for each answer, as a pause that was none is asked about too, each of 28,000 tokens in the middle and 43,000 at most, 1,400 of them new to a server that holds the talk and all of them to one that does not, and one sentence written. Three computers are nothing to it; for many people it is a choice: without it only the slow answers are slower. DeepSeek that is only slower is let on to its first word; without one in its 5 s twice in a row, it is away for that minute too. The small
 questions have the same second one by the same rule (`brain/away.ts`). It judges a little worse: where something goes to an agent by its word, it counts only where it is sure, and else they
 are asked. And where neither can say in time that an order is what they want, the order is not lost: the whole of it is read back at once ("Should I ask Docs to draft a sign?"), and their yes sends it; two orders in one
 breath, or one too long to be heard whole, they are asked to say again. That is only
@@ -131,6 +131,8 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    Only that an agent goes against their own word comes behind the first answer. "And the other one?" is then of what was spoken of (`isOfAnswer` in `brain/talk/byList.ts`).
    What is being talked of is known in one place (`matterOf` in `brain/matter.ts`): whose it is, and which question of theirs, with a card or without one, from their words and what
    they were answered, and never from what Chief put in by itself. "That deadline", "it" and "the other one" are read from there. While a matter is talked of, which agent they mean is asked only of an order (`asksOnlyWhom` in `brain/speech.ts`).
+   Beside a question stands all that the agent it is of wrote last (`lastOf` in `brain/beside.ts`), so that Chief does not say that it has not said what is there. Before it says so in any words,
+   code looks in what that agent wrote before (`further`).
    Words that only point ("Why that one?", "And the other one?", "Why?") are of what Chief said last (`brain/thatOne.ts`), never of another question that waits or of
    an older choice. With others still to come behind it, "the other one?" is still the other of the two just told, and no list. Asked how an agent's question stands, Chief tells it with all there is to choose: from then on that one is before them. Of two
    that were just named it asks which is meant, by their names, and what they name then is only what they meant: they hear of it, and nothing is chosen. "Why?" behind an order that
@@ -164,14 +166,14 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    says so (`brain/ideas.ts`). What goes is what they
    heard, with what they said to it, so whatever else stands in the order alone goes nowhere and is not asked about. On
    a no nobody hears of it.
-19. What cannot be taken back goes at a second, fresh yes: what deletes, pays, publishes, writes to people outside or gives access
+19. What cannot be taken back goes at a second, fresh yes: what deletes, pays, publishes, writes to people outside, gives access or turns off what protects
    (`brain/lasting.ts`, by the effect that is told; an ordinary merge or push is none). Whatever is thrown away whole is a delete, in any word for it: a file, a
    note, a draft, an old version, also the agent's own ("Bin the March photos", "Vứt mấy bài cũ đi"). A part taken out of what stays, a step left out, a start
    without something, and what a machine here prints, cuts or plays go at once (`prompts/lasting.md`); said with "delete" or "xoá" a part does so only in the agent's
    own draft. A start without a check, a backup or a review is none of these: that is something that protects. So does what has something protect less than before,
-   a check, a sign-in, a firewall, a backup, a limit, a lock, a review, also for one night only: no list of words tells it, the talk's model is asked just that beside
-   the other question (`brain/effect.ts`, `prompts/guard.md`), and where it is not sure, is late or says nothing it is read back too. Where a word names such a thing ("delete", "đăng") it is read back,
-   and no model takes that back; a line or a sentence that its agent "just wrote" is a part, and none of these. Nor is a part of the work with such a word in its
+   a check, a sign-in, a firewall, a backup, a limit, a lock, a review, also for one night only: words tell the plain ones ("turn off the firewall", "tắt sao lưu"), and for the rest the talk's model is asked just that beside
+   the other question (`brain/effect.ts`, `prompts/guard.md`), and where it is not sure, is late or says nothing it is read back too. Where a word names such a thing ("delete", "đăng", "trả" before what is owed) it is read back,
+   and no model takes that back: alone, it had "Trả hoá đơn." go at once each time, and so each everyday word for it is a row of `lasting.spec.ts`, with as many that only sound so; a line or a sentence that its agent "just wrote" is a part, and none of these. Nor is a part of the work with such a word in its
    name ("the login page", "run only the payment tests", "change the button text to buy now"), nor what stays on a draft page: where nothing follows that, or only what is known to do no harm ("and tell me", "not the real one"); any other rest is read back once. "Everyone", as whom Chief is to tell, are the agents; whom an agent is to tell are people outside. An agent that writes that it cannot see
    what it asks is told of as that: "Docs can't see what it is saying yes to. Say yes anyway?" Chief reads the whole of it back, with whom it goes to,
    "Should I ask Docs to publish the guide, but without the video?", and just that goes at a plain yes (`brain/second.ts`). It is one sentence that can be followed by ear: an option that says all of it is said alone, what
@@ -185,7 +187,7 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    (`brain/deliver.ts`). And a yes, of whatever it is, sends only what the question itself said: what would go
    stands in it word for word but for its frame, else it is asked with that in it. Where what they had said before that yes held something back which
    the question lacks ("All except the Saturday people"), nothing goes, and they are asked for the whole. Where the words say nothing of it ("Let them go?" "Yes.") the model of the talk is asked for one word, only of what would
-   be sent now (`brain/effect.ts`): it can stop it and send nothing, and with no answer within 2 s it is read back. One slower than 0.7 s is asked for once more, as are the other checks of an order and that of an answer (`claims.ts`), and an
+   be sent now (`brain/effect.ts`): it can stop it and send nothing, and with no answer within 2 s it is read back. One slower than 0.7 s is asked for once more, as are the other checks of an order and that of an answer (`claims.ts`, which both servers are asked for at once, and which has 1.5 s more where nobody had said it within 2.5), and an
    order whose every word shows that it can be undone ("skip them", "use the short title") waits for none (`isUndone`). Where the model
    calls an order while it is not known yet that they were through, both questions, what the agent needs of the rest (`brain/needed.ts`), whether the message is what they want now
    (`brain/fits.ts`), whether they want it sent now (`brain/settled.ts`) and whether it is open whom they mean (`brain/which.ts`) are asked at once, for four orders at
@@ -764,6 +766,9 @@ Chief to devices:
   those first, then the newest. Of one agent one is read at a time, what it
   asked first before what came later, and the next reads what it wrote meanwhile. A question does not wait for a report: it is read beside it. Only its last words and three more of it wait, those that ask before those that only end a turn; a step says which was
   left out. A computer whose clock is ahead brings old words that do not look old, and this bounds them.
+- **Whom a request is put to** (`brain/think.ts` othersAbout, `brain/describe.ts`). A look sees one agent, and took "Harbor, please run it as well" for the person's to do. It is told the names of the
+  other agents that run, 40 at most and names alone, behind what is known of its own, and says first to whom the request is put. Where only other agents wrote to it for two hours or more, that stands
+  behind its words too: what it asks to be run or checked is theirs, and a choice in what the person gave it stays the person's. `testing/casesFor.ts` holds the scenes, eight for others and twelve for the person.
 - **The looks decide, and one call finds the words.** A look says whether a message needs the person, what for, and which ways it leaves open (`prompts/think-look.md`). As soon as the first would bring it,
   one call finds what is said and offered (`prompts/think-words.md`), without thinking first: for each need once, for all looks of that need. It is told the language the person writes to that agent in (the message's own
   where they never wrote to it) and every way found, and is asked once more where one is left out. Where it fails twice the question opens with what the looks found. Each look drafted and wrote the words by itself before:
@@ -782,6 +787,10 @@ Chief to devices:
   both are looked at once more: was anything written to one or by it since, it goes to neither, they are told, and each is
   asked anew (`brain/decisions.ts` moved, parted). Each has its own receipt: what did not get it is named, and "again" goes to
   that one alone. What Think opens between two agents names both too, and is never of what cannot be taken back.
+- **The same ways in words of their own** (`brain/too.ts` sameWays, askedWith, `brain/think.ts` askNear). "Is it 9 or 12?" here and "I found 9 in the plan and 12 on the old site. Which is right?" there stay two
+  questions: neither code nor a model can be trusted to tell a bowl's price from a cup's (2 of 3 plays took them for one, 2026-12-31). Where the check has both messages whole and says that nothing sets them apart, and
+  code finds each way of the one in the other, the second is asked with the answer to the first, by its own agent and matter: "Billing, the subscription price: 9 too?" All that a yes sends is said, but for whose word it is by, and ten minutes later it is asked in its own words again. A yes sends that way to that agent alone,
+  and anything else sends nothing. Written after one pattern ("the kitchen wall", "the hall wall"), or not to be taken back, or without a name for its matter, it is asked in its own words.
 - **A question stays open until it is answered or moot** (`brain/waits.ts`, `brain/still.ts`), whatever else is said to its
   agent and whether that works on. Words to the agent, the person's or another agent's, close nothing by themselves. What can
   mean nothing else does, with no model: one of the options, a yes or no to it, the agent saying that it took one of its own
@@ -1035,7 +1044,7 @@ Chief to devices:
   rare one for more than a common one; a new one before an old one; words that stand near to one another; an answer before what was told
   in passing, however much of that has come since. Before all of them, of "my printer", come three where an agent writes "your printer".
   Of a long one stand its beginning, which says what it came to, and the place where their words are. None to small talk, and to how a project stands that the page has. Where they only ask on
-  ("Why?", "And how?", "is it done yet?") it is of what Chief has just said: the words of its last sentence are looked for.
+  ("Why?", "And how?", "is it done yet?") it is of what Chief has just said: the words of its last sentence are looked for. Asked why, what was written for it or against it is the answer, also where nobody called it the reason; asked how, what was done for it, and not how it stands now.
   Where the model says that none of it tells what they ask, code looks once more while they hear that it takes a moment: at any day, and in the twelve newest messages of the
   agents that they or Chief just spoke of, two at most. The model answers from what is new in that, 4,000 letters of it at most, and may look itself with other words. Not where they only asked on in
   English, as the words are known there: with nothing new its first answer is said at once. A look of its own is a call to it more, and all of it took 1.6 to 5.4 s in four of four, of which the

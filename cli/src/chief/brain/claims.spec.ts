@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Book } from '../shared/book.js'
+import { openAway } from './away.js'
 import { unclaimed, type Claimed } from './claims.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
@@ -44,6 +45,59 @@ describe('whether a sentence claims that an order went', () => {
     expect(await ask('The fence is still red.')).toEqual([])
     vi.stubGlobal('fetch', async () => { throw new TypeError('no way there') })
     expect(await ask('The fence is still red.')).toEqual([])
+  })
+})
+
+// Of 656 made-up sentences the two of them let 7 claims through where the first alone let 11, and 0.39 s in the middle was enough for 0.61 (2026-12-31).
+describe('whether a sentence claims that, asked of both servers at once', () => {
+  const FIRST = 'http://127.0.0.1:1', OURS = 'http://127.0.0.1:2'
+  /** What each says, as the log of the odds that it claims it, and after how long. Undefined: never a word. */
+  let is: Record<string, { odds: number; ms: number } | undefined>, stopped: string[]
+  beforeEach(() => {
+    stopped = []
+    vi.stubGlobal('fetch', async (url: string, { signal }: { signal: AbortSignal }) => {
+      const at = url.startsWith(FIRST) ? FIRST : OURS, its = is[at]
+      await new Promise<void>((done, stop) => {
+        signal.addEventListener('abort', () => { stopped.push(at); stop(signal.reason) })
+        if (its) setTimeout(done, its.ms)
+      })
+      const sent = 1 / (1 + Math.exp(-its!.odds))
+      return new Response(JSON.stringify({ choices: [{ logprobs: { content: [{ token: '', top_logprobs: [{ token: 'sent', logprob: Math.log(sent) }, { token: 'open', logprob: Math.log(1 - sent) }] }] } }] }))
+    })
+  })
+  afterEach(() => { vi.unstubAllGlobals() })
+  const isSaid = async (): Promise<{ said: boolean; ms: number }> => {
+    const since = performance.now(), access = { baseUrl: FIRST, model: 'm', key: async () => 'k', instead: { baseUrl: OURS, model: 'ours', away: openAway() } }
+    const open = await unclaimed({ said: 'Why?', sentences: ['The key is late.'] }, access, new AbortController().signal, 400)
+    return { said: open.length > 0, ms: performance.now() - since }
+  }
+  it.each([['ours', { [FIRST]: { odds: -5, ms: 300 }, [OURS]: { odds: -5, ms: 20 } }], ['the first', { [FIRST]: { odds: -5, ms: 20 }, [OURS]: undefined }]])('it is said as soon as %s is sure that it claims nothing', async (_, both) => {
+    is = both
+    const { said, ms } = await isSaid()
+    expect(said).toBe(true)
+    expect(ms).toBeLessThan(200)
+  })
+  it.each([
+    ['one that ours is not sure of is for the first to say', -1, -3, true], ['and not said where that finds it', 2, -3, false], ['nor where that is not sure, and ours is that it claims it', -2, 5, false],
+    ['said where that is not sure, and ours is not either', -2, 1, true], ['and where that is sure, whatever ours says', -5, 5, true],
+  ])('%s', async (_, first, ours, said) => {
+    is = { [FIRST]: { odds: first, ms: 30 }, [OURS]: { odds: ours, ms: 10 } }
+    expect((await isSaid()).said).toBe(said)
+  })
+  it('the first is enough where ours says nothing', async () => {
+    is = { [FIRST]: { odds: -2, ms: 20 }, [OURS]: undefined }
+    expect((await isSaid()).said).toBe(true)
+  })
+  it.each([['says that it claims nothing', -2, true], ['says that it claims it', 2, false], ['is sure that it claims it', 5, false]])('nor is ours waited for long where the first %s', async (_, odds, said) => {
+    is = { [FIRST]: { odds, ms: 20 }, [OURS]: { odds: -5, ms: 390 } }
+    const its = await isSaid()
+    expect(its.said).toBe(said)
+    expect(its.ms).toBeLessThan(odds < 0 ? 370 : 150)
+  })
+  it('and neither is asked on once it is known', async () => {
+    is = { [FIRST]: undefined, [OURS]: { odds: -5, ms: 20 } }
+    expect((await isSaid()).said).toBe(true)
+    expect(stopped).toContain(FIRST)
   })
 })
 

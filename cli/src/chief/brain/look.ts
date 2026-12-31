@@ -220,6 +220,8 @@ export async function lookAt(text: string, access: LookAccess, { only = [...NUMB
 }
 
 const CHECK_THINKING = 1_000
+/** The check has two messages to hold side by side: with 1,000 it came to nothing in 6 of 80 (2026-12-31), and nothing found means asked again. */
+const COVER_THINKING = 1_800
 /** With 1,000 five of 26 real ones came to nothing: it was still thinking. */
 const ABOUT_THINKING = 1_500
 /** With 1,024 one of four came to nothing. */
@@ -284,7 +286,7 @@ export interface Asking {
 export const asking = (access: LookAccess): Asking => ({
   by: createHash('sha256').update(`${access.model}\n${prompt(LOOK_PROMPT)}\n${prompt(WORDS_PROMPT)}`).digest('hex').slice(0, 12),
   look: (text, options) => lookAt(text, access, options),
-  check: (text, signal, onWords) => reason({ system: prompt(CHECK_PROMPT), text, access, thinking: CHECK_THINKING, maxTokens: CHECK_THINKING + 500, timeoutMs: LOOK_MS, signal, first: true, onWords }),
+  check: (text, signal, onWords) => reason({ system: prompt(CHECK_PROMPT), text, access, thinking: COVER_THINKING, maxTokens: COVER_THINKING + 700, timeoutMs: LOOK_MS, signal, first: true, onWords }),
   // Nothing waits for it but the light, which stays on until it says otherwise: it may take a look's time.
   still: (text, signal, onWords, theirs) => reason({ system: prompt(STILL_PROMPT), text, access, thinking: STILL_THINKING, maxTokens: STILL_THINKING + 500, timeoutMs: LOOK_MS, signal, first: true, theirs, onWords }),
   say: (text, signal, onWords) => reason({ system: prompt(SAY_PROMPT), text, access, thinking: CHECK_THINKING, maxTokens: CHECK_THINKING + 300, timeoutMs: LOOK_MS, signal, first: true, onWords }),

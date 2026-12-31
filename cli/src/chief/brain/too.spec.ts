@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Decision } from '../types.js'
 import { stiff } from './sound.js'
-import { askedOfAll, askedToo, isNoMore, isOne, sameOption, wasAnswered, type Asks } from './too.js'
+import { askedOfAll, askedToo, isNoMore, isOne, sameOption, wasAnswered, type Asks, askedWith, sameWays } from './too.js'
 
 const NOW = Date.UTC(2026, 11, 29, 12)
 const answered = (more: Partial<Decision> = {}): Decision => ({
@@ -114,4 +114,37 @@ describe('two agents that ask while neither has its answer', () => {
     expect(askedOfAll(['Shop', 'Docs'], 'Bản mẫu cần loại tiền. Dùng đô la nhé?')).toBe('Shop và Docs hỏi cùng một câu. Bản mẫu cần loại tiền. Dùng đô la nhé?')
     expect(askedOfAll(['Shop', 'Docs'], 'The demo for the big customer from the fair needs a currency on every page, and euros also bills every old order again. Dollars, or euros?')).toBeUndefined()
   })
+})
+
+describe('the second of two that name the same ways, once the first is answered', () => {
+  const price = { topic: 'Subscription price', question: 'Which subscription price is right?', options: ['9, as in the plan document', '12, as on the old site'], spoken: 'Subscription price: 9 or 12?' }
+  it.each<[string, Partial<typeof price>, string | undefined]>([
+    ['its own matter is said, small', {}, 'Billing, the subscription price: 9 too?'],
+    ['a name stays one', { topic: 'Hue opening time', question: 'When do we open in Hue?', spoken: 'Hue opens at 8 or 10?', options: ['8 as the plan document says', '10 as in the mail'] }, 'Billing, Hue opening time: 8 too?'],
+    ['in Vietnamese', { topic: 'Giá thuê bao', question: 'Giá thuê bao nào đúng?', spoken: 'Giá thuê bao là 9 hay 12 đô?', options: ['9 đô', '12 đô'] }, 'Billing, giá thuê bao: cũng 9 đô nhé?'],
+    ['not where its matter has no name', { topic: undefined }, undefined],
+    ['and what two of its ways differ in', { options: ['9, as in the plan document', '9, as on the old site'] }, 'Billing, the subscription price: 9, as in the plan document too?'],
+    ['not where that is no breath', { topic: 'Subscription price of the plan that everybody at the summer fair has asked for' }, undefined],
+    ['a yes sends the whole of it, so all but whose word it is by is said', { options: ['9, without the setup fee', '12, as on the old site'] }, 'Billing, the subscription price: 9, without the setup fee too?'],
+    ['also what it adds from somewhere that the first did not know', { options: ['9, from the new contract', '12'] }, 'Billing, the subscription price: 9, from the new contract too?'],
+    ['and what turns it round', { options: ['Not 9, take 12', 'It stays as it is'] }, 'Billing, the subscription price: Not 9, take 12 too?'],
+  ])('%s', (_, more, says) => expect(askedWith('Billing', { ...price, ...more }, 0, '9 dollars, as the plan document says')).toBe(says))
+
+  it.each([['Friday, in the hall', 'Friday, as in the plan document'], ['9, in euros', '9 dollars'], ['9 on trial', '9 a year']])('%s: is said whole where they answered "%s"', (way, answered) =>
+    expect(askedWith('Billing', { ...price, options: [way, 'Neither'] }, 0, answered)).toBe(`Billing, the subscription price: ${way} too?`))
+})
+
+describe('two that name the same ways', () => {
+  const PLAN = 'The plan document says the monthly plan is 9 dollars, the old site says 12. Is it 9 or 12?', BILL = 'Blocked on the monthly price. I found 12 on the old site and 9 in the plan document. Which is right?'
+  const page = { options: ['9 dollars, as the plan document says', '12 dollars, as the old site says'] }, bill = { options: ['12, as on the old site', '9, as in the plan document'], message: BILL }
+  it('are paired by what is each one\'s own', () => expect(sameWays(page, bill, PLAN)).toEqual([1, 0]))
+  it.each<[string, { options: string[] }, string, typeof bill]>([
+    ['a number differs', page, PLAN, { options: ['15, as on the old site', '9, as in the plan document'], message: BILL.replace('12', '15') }],
+    ['one has a way more', page, PLAN, { ...bill, options: [...bill.options, 'Ask the shop owner'] }],
+    ['a yes and a no are of what stands around them', { options: ['Yes, 9 dollars', 'No, 12 dollars'] }, PLAN, { ...bill, options: ['No, 12', 'Yes, 9'] }],
+    ['there is little else that they share', { options: ['Blue', 'Green'] }, 'The button on the shop needs a color. Blue or green?', { options: ['Blue', 'Green'], message: 'The door is next. Blue or green?' }],
+    ['one word sets them apart', { options: ['Blue', 'Green'] }, 'The kitchen wall needs paint, blue or green, both cans are in the shed. Which one?', { options: ['Blue', 'Green'], message: 'The hall wall needs paint, blue or green, both cans are in the shed. Which one?' }],
+    ['that word stands before the very same question', { options: ['Friday', 'Saturday'] }, 'The poster needs the opening day of the spring fair. The mail says Friday, the calendar says Saturday. Which one?', { options: ['Friday', 'Saturday'], message: 'The poster needs the opening day of the autumn fair. The mail says Friday, the calendar says Saturday. Which one?' }],
+    ['one of them asks two things', page, PLAN, { ...bill, message: `${BILL} And shall I send the receipts by mail?` }],
+  ])('not where %s', (_, d, first, its) => expect(sameWays(d, its, first)).toBeUndefined())
 })
