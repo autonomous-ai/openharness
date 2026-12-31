@@ -3944,7 +3944,8 @@ uint32_t habitat_next_wake_ms(void)
 // A voice message or an update under way: the lock waits for its end, and then a minute, as on the Pro.
 static bool glass_busy(void)
 {
-    return s.voice_open || s.voice_waiting || audio_client_active() || s.view == OTA || fw_update_active();
+    return s.voice_open || s.voice_waiting || audio_client_active() || s.view == OTA || fw_update_active() ||
+           (glass.chief && chief_face_talking());
 }
 static void glass_dark(void)
 {

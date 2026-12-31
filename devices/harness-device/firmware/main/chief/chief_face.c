@@ -98,6 +98,7 @@ bool chief_face_touch(bool down, int x, int y, uint32_t now_ms)
 void chief_face_touch_cancel(void) { pod_ui_touch_cancel(&s_face->ui); }
 void chief_face_button(uint32_t now_ms) { pod_ui_button(&s_face->ui, now_ms); }
 void chief_face_button_held(void) { pod_ui_button_held(&s_face->ui); }
+bool chief_face_talking(void) { return pod_ui_talking(&s_face->ui); }
 
 bool chief_face_take(uint32_t now_ms, bool whole)
 {
