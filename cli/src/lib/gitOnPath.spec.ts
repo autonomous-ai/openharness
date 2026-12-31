@@ -170,7 +170,7 @@ describe('the login shell', () => {
     const folder = folderWith()
     const shell = join(folder, 'zsh')
     // Answers as a login shell whose PATH is [folder], with no git yet, and counts its starts.
-    writeExecutable(shell, `#!/bin/sh\necho start >> '${shell}.starts'\nprintf '__HARNESS_ENV_BEGIN__PATH=${folder}'\n`)
+    writeExecutable(shell, `#!/bin/sh\necho start >> '${shell}.starts'\nprintf '__HARNESS_ENV_BEGIN__PATH=${folder}\\000__HARNESS_ENV_END__'\n`)
     const starts = () => readFileSync(`${shell}.starts`, 'utf8').split('\n').filter(Boolean).length
     vi.stubEnv('SHELL', shell)
     resetLoginShellEnvironmentCache()
