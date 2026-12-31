@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { watchDesk } from './desk.js'
+import { DEV_TOUCH, watchDesk } from './desk.js'
 
 describe('when the keyboard or the mouse was last touched', () => {
   const START = Date.parse('2026-12-31T09:00:00.000Z')
@@ -48,6 +48,24 @@ describe('when the keyboard or the mouse was last touched', () => {
     programs[1]!.emit('exit')
     expect([lost, logs.length]).toEqual([2, 1])
   })
+
+  it('a build made here also takes a file touched in its folder for one touch, at that moment, and a released one never looks at it', async () => {
+    vi.useRealTimers()
+    const dir = mkdtempSync(join(tmpdir(), 'chief-desk-'))
+    try {
+      const door = join(dir, DEV_TOUCH), at = (version: string, platform: NodeJS.Platform = 'darwin'): void => { stop = watchDesk({ touched: (one) => touched.push(one), untold: () => { lost++ }, log: () => {} }, { platform, run: run as never, folder: dir, version }) }
+      const goes = async (when: number): Promise<void> => { writeFileSync(door, ''); utimesSync(door, when, when); await new Promise((done) => setTimeout(done, 1_200)) }
+      for (const version of ['0.9.12', '1.0.0']) { at(version); await goes(1_000); await goes(2_000); stop() }
+      at('0.9.12-dev.7c0587b6ef', 'linux'); await goes(2_500); stop()
+      expect(touched).toEqual([])
+      // How it stands at first is no touch.
+      at('0.9.12-dev.7c0587b6ef.dirty'); await goes(2_500); await goes(3_000); await goes(3_000); await goes(4_000)
+      expect(touched).toEqual([3_000_000, 4_000_000])
+      // The real ones are watched beside it.
+      says('0.5\n'); expect(Date.now() - touched.at(-1)!).toBeLessThan(5_000)
+      stop(); await goes(5_000); expect(touched).not.toContain(5_000_000)
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  }, 20_000)
 
   it('is not known on another system: nothing is run', () => {
     watch('linux')
