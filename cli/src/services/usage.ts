@@ -21,8 +21,6 @@ import { accountKey, readClaudeReport, type ClaudeReport, type UsageProviderId }
 import { profileId } from '../lib/claudeHomes.js'
 import { profileHome } from '../lib/claudeProfiles.js'
 import { launchCodexHome } from '../lib/engineHomes.js'
-import { shellPathSoon } from '../lib/enginePath.js'
-import { warmLoginShellEnvironment } from '../lib/loginShellEnv.js'
 import { internalOnThrow } from './requestErrors.js'
 
 /** The request usage answers for the apps, declared in core/api.ts for the core to route. */
@@ -59,12 +57,7 @@ export interface UsageDeps {
 
 // The login shell's variables over the daemon's, as every pane launches (lib/engineHomes.ts launchEnvironment). Read
 // here and not taken from that cache: this service may run in harnessd's edge process, where nothing else warms it.
-const DEPS: UsageDeps = {
-  codex: readCodexRateLimits, claude: readClaudeUsage, now: Date.now, env: async () => {
-    await Promise.all([warmLoginShellEnvironment(), shellPathSoon()])
-    return launchEnv()
-  }, profiles: {},
-}
+const DEPS: UsageDeps = { codex: readCodexRateLimits, claude: readClaudeUsage, now: Date.now, env: launchEnv, profiles: {} }
 /** How long one Codex read stands for its home. Desktop reads a machine after a turn ends there, when it connects or a
  *  usage menu opens, at most once a minute, again about 2 minutes after a late or busy reply, and every 45 minutes as a
  *  safety net. A read after a turn that came within this of the one before may get this cached answer, so the Desktop
