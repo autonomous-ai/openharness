@@ -301,17 +301,31 @@ describe('the small questions of a talk', () => {
 })
 
 describe('in Auto', () => {
-  const page = () => ({ id: 'd1-bbb', t: new Date(START).toISOString(), kind: 'design', agent: site.id, machine: 'm1', message: 7, saw: sawOf(reader.write(site, 'agent', 'Topics or dates?')), question: 'Topics or dates?', options: ['Topics', 'Dates'], facts: [], spoken: 'Topics, or dates?', pick: 0, why: '', by: 'own', sure: 0.95, enough: true, proposed: 0 })
-  /** The model's one word on whether it is a small thing (decide/final.ts). */
-  let word: string
+  const page = () => ({ id: 'd1-bbb', t: new Date(START).toISOString(), kind: 'design', agent: site.id, machine: 'm1', message: 7, saw: sawOf(reader.write(site, 'agent', 'Topics or dates?')), question: 'Topics or dates?', options: ['Topics', 'Dates'], facts: [], spoken: 'Topics, or dates?', pick: 0, why: '', by: 'own', sure: 0.55, proposed: 0 })
+  /** The model's one word on whether it is a small thing (decide/final.ts), whether it can be taken back, and whether something protects less after it (effect.ts). None: no answer. */
+  let word: string, effect: string | undefined, guard: string | undefined
   beforeEach(() => {
-    word = 'free'
+    ;[word, effect, guard] = ['free', 'undo', 'plain']
     vi.stubGlobal('fetch', async (_: string, { body }: { body: string }) => {
-      if (!body.includes('Write one word: free or ask.')) throw new Error('unreachable')
-      return new Response(JSON.stringify({ choices: [{ logprobs: { content: [{ top_logprobs: [{ token: word, logprob: -0.01 }] }] } }] }))
+      const [is, other] = body.includes('Write one word: free or ask.') ? [word, 'none'] : body.includes('Write one word: never or undo.') ? [effect, effect === 'undo' ? 'never' : 'undo'] : body.includes('Write one word: loosens, blind or plain.') ? [guard, 'none'] : []
+      if (!is) throw new Error('unreachable')
+      return new Response(JSON.stringify({ choices: [{ logprobs: { content: [{ top_logprobs: [{ token: is, logprob: -0.001 }, { token: other, logprob: -9 }] }] } }] }))
     })
   })
   afterEach(() => vi.unstubAllGlobals())
+  // A bare yes of their own to such a thing is read back to them first (deliver.ts): with no yes at all it never goes.
+  it.each<[string, () => void]>([
+    ['cannot be taken back', () => { effect = 'never' }], ['leaves something protected less', () => { guard = 'loosens' }], ['its agent cannot see itself', () => { guard = 'blind' }],
+    ['nobody could say in time whether it can be taken back', () => { effect = undefined }], ['nobody could say in time whether something protects less', () => { guard = undefined }],
+  ])('what would be read back to them at a yes of their own waits for them, small or not: %s', async (_, is) => {
+    is()
+    brain.line({ thinks: true })
+    await pass(0)
+    brain.line({ mode: 'auto' })
+    await there((book) => { book.write('decisions', page()) })
+    await pass(40_000)
+    expect([devices.sends, devices.lights.at(-1)]).toEqual([[], 1])
+  })
   it('what the model does not call a small thing waits for them, and is on the light', async () => {
     word = 'ask'
     brain.line({ thinks: true })

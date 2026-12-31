@@ -1,7 +1,7 @@
 /** How they hear what Chief answered for them, how they ask for it, and which of it they want another way. Made-up work only. */
 import { describe, expect, it } from 'vitest'
 import type { Decision } from '../types.js'
-import { asksTook, changesTook, tookAll, tookOne } from './took.js'
+import { asksTook, changesTook, tookAll, tookOne, whyTook } from './took.js'
 
 const of = (agent: string, spoken: string, options: string[], call: number, more: Partial<Decision> = {}): Decision => ({ id: agent, t: '2026-12-30T05:00:00.000Z', kind: 'other', agent, machine: 'm', message: 1, question: spoken, options, facts: [], spoken, pick: call, why: '', by: 'own', how: 'auto', call, ...more })
 const YES = { yes: 0, no: 1 }
@@ -58,5 +58,20 @@ describe('one of them another way', () => {
   it('and the same as it was taken, a question, a thank you or anything else is none', () => {
     for (const words of ['Topics.', 'Good.', 'Okay.', 'Thanks.', 'Why dates?', 'How is Docs?', 'Great, topics it is.', 'What time is it']) expect([words, wants(words, [page])]).toEqual([words, undefined])
     expect(wants('No.', [])).toBeUndefined()
+  })
+})
+
+describe('why Chief took it', () => {
+  const one = { agent: 'docs', by: 'the-model' } as Decision, why = (tongue: 'en' | 'vi', ...told: Array<Partial<Decision>>): string => whyTook(told.map((more) => ({ ...one, ...more })), () => 'Docs', tongue)
+  it('says that they chose like that before only where that was looked at', () => {
+    for (const known of [{ by: 'own' }, { beside: 3 }]) {
+      expect(why('en', known)).toBe('[calm] Docs proposed it, and you chose like that before.')
+      expect(why('vi', known)).toBe('[calm] Docs đề xuất vậy, và lần trước cũng hay chọn như thế.')
+    }
+    for (const unknown of [{}, { beside: 0 }]) {
+      expect(why('en', unknown)).toBe('[calm] Docs proposed it, and it can be changed any time.')
+      expect(why('vi', unknown)).toBe('[calm] Docs đề xuất vậy, và lúc nào cũng đổi lại được.')
+    }
+    expect(why('en', { by: 'own' }, {})).toBe('[calm] Your agents proposed them, and they can be changed any time.')
   })
 })

@@ -15,7 +15,7 @@ import type { Modes } from './mode.js'
 
 /** So many for one agent with no word of the person's to it in between: then it is theirs again. */
 export const IN_A_ROW = 3
-/** What it may take waits for nobody until its own model has said: proposing takes 2 s, and that model 5 at most (own.ts). */
+/** What it may take waits for nobody until all that is asked of it has said: proposing takes 2 s, and their own model 5 at most (own.ts). */
 export const WEIGHS_MS = 12_000
 /** One that is on its way to its agent waits for nobody either: looked at again so often. */
 const SENDING_MS = 1_000
@@ -26,7 +26,7 @@ const LATELY_MS = 12 * 60 * 60_000
 /** Two questions that share so much are one (brain/still.ts `asksSame`). */
 const SAME = 0.85
 
-/** What Chief never takes, however sure their model is: what nobody can take back, and what is no question to them alone in words. */
+/** What Chief never takes, whoever picks it: what nobody can take back, and what is no question to them alone in words. */
 export function never(d: Decision): string | undefined {
   if (isIdea(d)) return "it is an idea of Chief's own"
   if (d.options.length < 2) return 'there is nothing to choose from'
@@ -41,8 +41,7 @@ export function never(d: Decision): string | undefined {
   if (lastingIn(d)) return 'it needs two yeses of theirs'
   return undefined
 }
-/** Their own model would take it, as surely as those that it had nine in ten right of, and it is what the agent proposes. */
-const isSure = (d: Decision): boolean => d.by === 'own' && d.enough === true
+/** It is what the agent proposes, whoever picked: their own model, recalling, or the look. */
 const isProposed = (d: Decision): boolean => d.proposed !== undefined && d.proposed >= 0 && d.pick === d.proposed
 
 /** How many Chief took for [agent] since the person's own last word to it. */
@@ -65,7 +64,8 @@ export function theirs(d: Decision, { mode, agent, all }: { mode: Mode; agent: C
   if (d.brought === 'them') return 'they put it off, and want to be asked'
   if (!agent || agent.state !== 'idle') return 'its agent does not stand still'
   if (!d.message || agent.answered > d.message) return 'somebody has written to its agent since'
-  if (!isSure(d)) return 'their own model is not sure of it'
+  // How sure whoever picked is says nothing of whether they would mind: a bar on that made everything fewer, and found none of those (training/README.md, 2026-12-31).
+  if (d.other) return 'they would want something else than what is offered'
   if (!isProposed(d)) return 'it is not what the agent itself proposes'
   const no = never(d)
   if (no) return no
@@ -85,7 +85,7 @@ export interface Auto {
   close(): Promise<void>
 }
 
-export function openAuto({ reader, decisions, devices, modes, isHere, isTalking, still, small, trace, log, now = Date.now }: {
+export function openAuto({ reader, decisions, devices, modes, isHere, isTalking, picking, still, small, trace, log, now = Date.now }: {
   reader: Reader
   decisions: Decisions
   devices: Pick<Devices, 'send' | 'take'>
@@ -94,9 +94,11 @@ export function openAuto({ reader, decisions, devices, modes, isHere, isTalking,
   isHere: () => boolean
   /** They talk with Chief, here or at another computer: what is open may be before them. */
   isTalking: () => boolean
+  /** Whether somebody may still pick another (brain/better.ts). Undefined where none was asked at this computer. */
+  picking: (id: string) => boolean | undefined
   /** Whether its agent still waits, by what was written since. */
   still: (id: string, ms: number) => Promise<boolean>
-  /** Whether it is a small thing that can be made the other way tomorrow, by the model (final.ts): with no answer it is none. */
+  /** Whether it is a small thing that can be made the other way tomorrow (final.ts), and would go at a bare yes of theirs (brain/effect.ts), by the model: with no answer it is none. */
   small: (d: Decision) => Promise<boolean>
   trace: Trace
   log: Log
@@ -109,6 +111,8 @@ export function openAuto({ reader, decisions, devices, modes, isHere, isTalking,
     if (!d) return 'it is gone'
     if (isOver || !isHere()) return 'another computer thinks'
     if (isTalking()) return 'they are talking with Chief'
+    // Recalling picks first, and their own model may pick another seconds later.
+    if (picking(id)) return 'Chief is still weighing it'
     return theirs(d, { mode: modes.get(), agent: reader.agent(d.agent), all: decisions.all() })
   }
   const take = async (id: string): Promise<void> => {
@@ -127,7 +131,7 @@ export function openAuto({ reader, decisions, devices, modes, isHere, isTalking,
       const no = why(id), d = decisions.get(id)
       if (no || !d) return
       const text = autoText(d, d.pick), who = handles(reader.agents()).get(d.agent) ?? 'its agent', machine = reader.agent(d.agent)?.machine
-      const step = trace({ kind: 'sent', title: `Chief takes it for them: ${who}`, agent: d.agent, decision: id, in: text, code: ['the mode is Auto, and their own model is as sure of it as of those that it had nine in ten right of', 'it is what the agent itself proposes, and can be taken back', `the ${inARow(reader.agent(d.agent)!, decisions.all()) + 1}. for that agent since their own last word to it`] })
+      const step = trace({ kind: 'sent', title: `Chief takes it for them: ${who}`, agent: d.agent, decision: id, in: text, code: ['the mode is Auto, it is a small thing, and it is what the agent itself proposes', ...(d.by === 'own' ? ['their own model picks it too'] : []), `the ${inARow(reader.agent(d.agent)!, decisions.all()) + 1}. for that agent since their own last word to it`] })
       decisions.sending(d.agent, text)
       sending = id
       decisions.tries(id)
@@ -152,9 +156,10 @@ export function openAuto({ reader, decisions, devices, modes, isHere, isTalking,
     weighs(d) {
       if (d.id === sending) return SENDING_MS
       if (modes.get() !== 'auto' || !isOpen(d) || d.how !== undefined || d.call !== undefined || d.sent?.length || d.tried || d.brought === 'them' || isAskedAgain(d, decisions.all())) return 0
-      const left = Date.parse(d.t) + WEIGHS_MS - now(), isKnown = d.by === 'own' && !(isSure(d) && isProposed(d))
-      // Nothing to wait for where their model never was sure enough of one.
-      return left > 0 && !isKnown && never(d) === undefined && decisions.all().some((one) => one.enough) ? left : 0
+      const left = Date.parse(d.t) + WEIGHS_MS - now(), agent = reader.agent(d.agent)
+      // Theirs, and known to be: its agent proposes none, or nobody picks any more and the pick is another. Their own model is always the last that picks.
+      const isTheirs = d.proposed === -1 || ((d.by === 'own' || picking(d.id) === false) && (!isProposed(d) || d.other === true))
+      return left > 0 && !isTheirs && never(d) === undefined && (!agent || inARow(agent, decisions.all()) < IN_A_ROW) ? left : 0
     },
     look,
     async close() {

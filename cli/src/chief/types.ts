@@ -446,9 +446,8 @@ export interface Decision {
   by: string
   /** How sure their own model was of [pick], 0 to 1: only where that one picked. */
   sure?: number
-  /** It was as sure as of those that it had nine in ten right of, on calls it had never seen (training/score.py `alone`): as far as that goes, Chief may
-   *  take it alone (decide/auto.ts). By the model that picked: the one of the next night changes nothing here. */
-  enough?: true
+  /** Whoever picked finds it likeliest that they take none of [options]: Chief never takes it alone (decide/auto.ts). */
+  other?: true
   /** The model says that it cannot simply be taken back (decide/final.ts), so Chief never takes it alone. Asked only of what it may take by all else. */
   final?: true
   /** What recalling picked, where their own model's pick took its place: which of the two is right more often is told by it (training/score.py). */

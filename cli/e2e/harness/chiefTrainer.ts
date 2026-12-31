@@ -5,11 +5,12 @@
  *
  *     GET  state   {"ready", "learning"}, and after a night when it was, what it learned from, and how often it had their call
  *     PUT  calls   {"zone", "knew", "calls"}: 202, and it learns. How many Chief knew it says back
- *     POST pick    {"asked"}, the question once for each order of its options: {"letters", "judged", "alone"}, where there is no bar without `judged`; 409 where no model is used
+ *     POST pick    {"asked"}, the question once for each order of its options: {"letters"}; 409 where no model is used
  *     DELETE forget   all that was learned of them is gone, and what it learns from now
  */
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { gunzipSync } from 'node:zlib'
+import { OWN_WAY } from '../../src/chief/decide/recall.js'
 
 export interface Call { id: string; question: string; options: string[]; /** Null: in a way of their own. */ call?: number | null; [field: string]: unknown }
 /** [texts]: all that it was asked, an order of the options each. */
@@ -19,14 +20,13 @@ const HELD = 0.4, ENOUGH = 40
 const optionsIn = (text: string): string[] => [...text.matchAll(/^[A-Z]\. (.*)$/gm)].map(([, option]) => option!)
 
 export class ChiefTrainer {
-  /** What their model would choose, in the option's own words, and how sure it is. Undefined: it has no idea, and says so by its numbers. */
-  picks: (asked: Pick<Asked, 'question' | 'options'>) => { option: string; sure: number } | undefined = () => undefined
-  /** How long a night takes, whether the model that came of it is better than recalling, and from how sure on one like it may be decided alone. */
+  /** What their model would choose, in the option's own words, how sure it is, and how likely it finds a way of their own. Undefined: it has no idea, and says so by its numbers. */
+  picks: (asked: Pick<Asked, 'question' | 'options'>) => { option: string; sure: number; own?: number } | undefined = () => undefined
+  /** How long a night takes, and whether the model that came of it is better than recalling. */
   nightMs = 1_000
   isBetter = true
   /** How long an answer of it takes. */
   answerMs = 0
-  alone: number | null = 0.93
   /** Out of reach: every connection is cut. Or it answers so. Or a pick is no answer. */
   isDown = false
   status?: number
@@ -78,13 +78,14 @@ export class ChiefTrainer {
     const its = { question: /^Question: (.*)$/m.exec(texts[0]!)?.[1] ?? '', options: optionsIn(texts[0]!), texts, at: Date.now() }, pick = this.picks(its)
     this.asked.push(its)
     const letters = texts.map((text) => {
-      const laid = optionsIn(text), rest = (1 - (pick?.sure ?? 0)) / Math.max(1, laid.length - (pick ? 1 : 0))
-      return Array.from({ length: 26 }, (_, place) => Math.log(Math.max(laid[place] === undefined ? 0 : laid[place] === pick?.option ? pick.sure : rest, 1e-6)))
+      const laid = optionsIn(text), named = (pick ? 1 : 0) + (pick?.own === undefined ? 0 : 1), rest = Math.max(0, 1 - (pick?.sure ?? 0) - (pick?.own ?? 0)) / Math.max(1, laid.length - named)
+      const sure = (option: string | undefined): number => (option === undefined ? 0 : option === pick?.option ? pick.sure : option === OWN_WAY && pick?.own !== undefined ? pick.own : rest)
+      return Array.from({ length: 26 }, (_, place) => Math.log(Math.max(sure(laid[place]), 1e-6)))
     })
     await new Promise((done) => setTimeout(done, this.answerMs))
     if (this.says === 'a page') { res.writeHead(200, { 'content-type': 'text/html' }).end('<html>Welcome</html>'); return }
     if (this.says === 'half of it') { res.writeHead(200, { 'content-type': 'application/json', 'content-length': '4000' }); res.write('{"letters":[['); setTimeout(() => res.destroy(), 100); return }
-    say(200, { ...(this.says !== 'no letters' && { letters, ...(this.alone !== null && { judged: letters }) }), alone: this.alone })
+    say(200, this.says === 'no letters' ? {} : { letters })
   }
 
   private state(): object { return { ready: this.isReady, learning: this.isLearning, ...this.last, ...this.numbers } }
@@ -103,7 +104,7 @@ export class ChiefTrainer {
       if (held < ENOUGH || this.of === of) return
       this.of = of
       this.isReady = this.isBetter
-      this.numbers = { right: Math.round(held * 0.82), of: held, recalled: Math.round(held * (this.isBetter ? 0.79 : 0.84)), alone: this.isBetter && this.alone !== null ? { sure: this.alone, share: 0.46, right: 0.93 } : null }
+      this.numbers = { right: Math.round(held * 0.82), of: held, recalled: Math.round(held * (this.isBetter ? 0.79 : 0.84)) }
     }, this.nightMs)
   }
 }

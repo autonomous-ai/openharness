@@ -77,9 +77,11 @@ export interface Decisions {
   /** One more agent waits on the same answer: the same decision, with new words that say so, and nothing is announced again.
    *  Undefined when it is not open, they are answering it now, or it has that agent already. */
   join(id: string, side: Side, spoken: string): Decision | undefined
+  /** Chief's pick for one is made, and may be what it was: what is weighed is told of again. */
+  weighed(): void
   /** It is said better, or picked better, a few seconds after it opened: never once it has an answer, and the words never while
    *  they have them in their ears. */
-  better(id: string, more: Partial<Pick<Decision, 'spoken' | 'yes' | 'no' | 'proposed' | 'pick' | 'why' | 'by' | 'sure' | 'final' | 'enough' | 'recalled' | 'beside' | 'topic' | 'about' | 'comes' | 'brought'>>): Decision | undefined
+  better(id: string, more: Partial<Pick<Decision, 'spoken' | 'yes' | 'no' | 'proposed' | 'pick' | 'why' | 'by' | 'sure' | 'final' | 'other' | 'recalled' | 'beside' | 'topic' | 'about' | 'comes' | 'brought'>>): Decision | undefined
   /** It was just put to the person: until they had time to answer, its words and its agents stay as they heard them. With none: that talk is over. */
   put(id?: string): void
   /** They hear it or answer it now: it is not to be changed or taken back under them. [isSaid]: it is about to be said to them once more, so that
@@ -626,6 +628,7 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
     parted,
     busy,
     settled,
+    weighed: () => { if (weighs) tell() },
     better(id, more) {
       const d = decisions.get(id)
       if (!d || !isOpen(d) || !isMine || d.call !== undefined || answering.has(id) || elsewhere.has(id)) return undefined

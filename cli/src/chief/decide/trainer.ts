@@ -20,7 +20,6 @@ import type { Book } from '../shared/book.js'
 import { parsed } from '../shared/book.js'
 import type { DecideAccess, Decision, Log, Trace } from '../types.js'
 import type { Decisions } from '../brain/decisions.js'
-import { cannotBeUndone } from './final.js'
 import type { Past } from './past.js'
 import { known } from './recall.js'
 
@@ -91,7 +90,7 @@ export async function packed(file: string, calls: readonly Decision[], about: { 
     const end = file.indexOf('\n', from), line = parsed(file.slice(from, end < 0 ? file.length : end))
     from = end < 0 ? file.length : end + 1
     if (!line) continue
-    const text = JSON.stringify({ ...Object.fromEntries(SENT.flatMap((field) => (line[field] === undefined ? [] : [[field, line[field]]]))), final: cannotBeUndone(line as unknown as Decision) })
+    const text = JSON.stringify(Object.fromEntries(SENT.flatMap((field) => (line[field] === undefined ? [] : [[field, line[field]]]))))
     const its = by.get(line.id)
     if (its) its.push(text)
     else by.set(line.id, [text])
