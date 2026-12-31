@@ -20,7 +20,7 @@ import { isIdea } from './check.js'
 import type { Decisions } from './decisions.js'
 import type { Again } from './deliver.js'
 import type { Turn } from './deliver.js'
-import { asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, asksWhy, content, doubts, isOrder, isQuestion, leavesIt, plain, wantsMore, type Put, type Tongue, type Advice } from './heard.js'
+import { asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, asksWhy, content, doubts, isOrder, isQuestion, leavesIt, plain, wantsMore, type PutOf, type Tongue, type Advice } from './heard.js'
 import { asSaid } from './lead.js'
 import { mentioned, NAMED, named, namesOf, type Name } from './names.js'
 import { byPlace, inOrderOf, justOf, whomTheyMean, mayName, saysWhom, talkOfWhom } from './saidWhom.js'
@@ -120,7 +120,7 @@ export interface Stands {
   /** Chief asked for whom a name stands that nobody has (nearName.ts), and this is what they had said with it. */
   near?: Near
   /** The option of the decision on the table that Chief put forward. */
-  put?: Put
+  put?: PutOf
   /** The decision its question is about. */
   asks?: string
   /** What Chief would do of that, as it said behind the question: it stands as long as the question does. */
@@ -159,6 +159,10 @@ export interface Stands {
   whose?: { agents: string[]; words: string }
   /** They said a place in a list, or a yes, and these of one agent are open: it asked which (whichOpen.ts), and that goes to the one they name. [rest]: their words without a name. */
   place?: { ids: string[]; words: string; rest: string }
+  /** One agent asks all of these, and they wanted to hear of more than one: a place in a list, or a yes, is to none of them alone (whichOpen.ts). */
+  several?: string[]
+  /** They said something else since, and Chief nothing: a yes is to none of it, and has it asked once more. */
+  isPast?: true
   /** What did not arrive, and is sent again with their yes. */
   again?: Again[]
   /** It asked whether this decision is still needed: a yes lets go of it. */

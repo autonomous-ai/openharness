@@ -286,6 +286,8 @@ export const saysWhat = (words: string): boolean => content(words).some((word) =
 /** What Chief put forward last of a decision: its own `view`, when they had asked for that; an option it said `back` to them; the
  *  `other` one, after their no to the first. */
 export interface Put { /** Undefined: its own view, and nobody can tell which of them that is. */ option?: number; how: 'view' | 'back' | 'other'; /** An idea of Chief's own, and whether this agent is to have it. */ to?: string }
+/** With the decision that it is of: a yes is to that one, whatever stood before them. One left out was filled with an older question of another agent (2026-12-31). */
+export interface PutOf extends Put { of: string }
 /** What Chief would do of what is before them, as they heard it behind the question (decide/advice.ts): "I'd keep it closed." A bare yes takes it. [isCut]:
  *  they cut in on it, and may not have heard it. */
 export interface Advice { option: number; said: string; isCut?: true }

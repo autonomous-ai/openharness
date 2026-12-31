@@ -33,12 +33,14 @@ export const namedOf = (all: readonly Decision[], text: string): Decision[] => a
 export const isPlaceOnly = ({ heard, rest }: Said): boolean => !heard.includes('?') && (isYesOrNo(rest) || STANDS.test(plain(rest)))
 /**
  * Of an agent's open questions [its], the one that such words are to. [before]: what Chief said last, and [asks], the one that stands since: something else may have come behind it.
+ * [several]: they asked for more than one of them, and what was read of it, or left out, tells nothing of which they mean.
  * 'which': nobody can tell. Undefined: there is but one, or their words say more than a place.
  */
-export function whichOf(its: readonly Decision[], said: Said, before: string, asks: string | undefined): Decision | 'which' | undefined {
+export function whichOf(its: readonly Decision[], said: Said, before: string, asks: string | undefined, several = false): Decision | 'which' | undefined {
   if (its.length < 2 || !isPlaceOnly(said)) return undefined
   const named = namedOf(its, said.rest)
   if (named.length) return named.length === 1 ? named[0] : 'which'
+  if (several) return 'which'
   // The same question asked twice is the one that was put last.
   const last = before.trimEnd().endsWith('?') ? its.filter(({ id }) => id === asks) : [], read = last.length ? last : its.filter((d) => hasAll(before, questionsIn(d.spoken) || d.spoken))
   return read.length === 1 && namedOf(its, before).every((d) => d === read[0]) ? read[0] : 'which'
@@ -74,4 +76,34 @@ export function whichOpenSaid(all: ReadonlyArray<{ topic?: string; spoken: strin
   const topics = all.map(({ topic = '' }) => topic.replace(/^the /iu, '').replace(/^\p{Lu}(?=\p{Ll})/u, (first) => first.toLowerCase()))
   if (topics.some((one) => !one) || new Set(topics).size < topics.length) return `${tongue === 'vi' ? 'Cho câu nào?' : 'To which one?'} ${all.map(({ spoken }) => questionsIn(spoken) || spoken).join(tongue === 'vi' ? ' Hay: ' : ' Or: ')}`
   return tongue === 'vi' ? `Cho ${list(topics, 'hay')}?` : `For ${list(topics.map((one) => `the ${one}`), 'or')}?`
+}
+/** They name an agent, and none that asks [d], and say nothing but an answer: "Yes. Mill.", "Mill, the second one.", "Mill, honey." That is never the answer to [d]. "Mill can wait. Honey." is, and
+ *  so is a name that is one of its options. */
+export function isAnothers(d: Decision, { rest, named, heard }: Said): boolean {
+  if (!named.length || heard.includes('?') || [d.agent, ...(d.also ?? []).map(({ agent }) => agent)].some((id) => named.includes(id))) return false
+  const its = new Set(plain(d.options.join(' ')).split(' '))
+  return isYesOrNo(rest) || plain(rest).replace(PLACE, ' ').replace(FILLS, ' ').trim().split(/\s+/u).every((word) => !word || BESIDE.has(word) || its.has(word) || isYesOrNo(word))
+}
+/** A name in [heard] is one that [d] speaks of itself: "Does it go to Mill, or to Docs?" */
+export const hasNameOf = (d: Decision, agents: ChiefAgent[], heard: string): boolean => mentioned(agents, heard).some(({ agent, score }) => score >= NAMED && agent.id !== d.agent && mentioned(agents, wordsOf(d)).some((one) => one.agent.id === agent.id && one.score >= NAMED))
+/** A yes or a no with no name in it, right behind what Chief said of another agent and of nothing in [d]: that is to what it said last. */
+export function isStale(d: Decision, { rest, named }: Said, before: string, agents: ChiefAgent[]): boolean {
+  if (named.length || !isYesOrNo(rest) || !before || before.trimEnd().endsWith('?')) return false
+  const its = new Set(content(wordsOf(d))), whose = mentioned(agents, before).filter(({ score }) => score >= NAMED).map(({ agent }) => agent.id)
+  return whose.length > 0 && !whose.includes(d.agent) && !content(before).some((word) => its.has(word))
+}
+const FIRST = { en: ['First', 'Second', 'Third'], vi: ['Thứ nhất', 'Thứ hai', 'Thứ ba'] }
+const within = (text: string): string => text.replace(/^\p{Lu}(?=\p{Ll})/u, (first) => first.toLowerCase())
+/** "And one more, about the gate." Where one has no name of its own, how many. */
+export function leftOutSaid(left: ReadonlyArray<{ topic?: string }>, tongue: Tongue): string {
+  if (!left.length) return ''
+  const topics = left.map(({ topic = '' }) => within(topic.replace(/^the /iu, ''))), about = topics.every(Boolean) ? list(tongue === 'vi' ? topics : topics.map((one) => `the ${one}`), tongue === 'vi' ? 'và' : 'and') : '', n = left.length
+  if (tongue === 'vi') return `Còn ${n === 1 ? 'một' : n} câu nữa${about && `, về ${about}`}.`
+  return `And ${n === 1 ? 'one' : n} more${about && `, about ${about}`}.`
+}
+/** "First, the shelf: a jug or a boat? Second, ...": all that one agent asks, as many as they listen to, and what is left of it. */
+export function allReadSaid(all: ReadonlyArray<{ topic?: string; spoken: string }>, tongue: Tongue, most: number): string {
+  const read = all.slice(0, FIRST[tongue].length).map(({ spoken }, at) => `${FIRST[tongue][at]}, ${within(spoken)}`)
+  while (read.length > 1 && read.join(' ').length > most) read.pop()
+  return [...read, leftOutSaid(all.slice(read.length), tongue)].filter(Boolean).join(' ')
 }

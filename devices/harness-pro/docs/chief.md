@@ -1568,6 +1568,15 @@ An answer goes to the question it was given to, or nowhere. It never goes into a
   for your pick.") counts as known, by code (`knownUntil` in `brain/deliver.ts`): their answer goes, the first time they give it. Anything else it
   asks for holds the answer back. So does what they typed there themselves, and any word at all before what cannot be taken back, until that was
   read and the question found to wait still (`Decision.still`).
+- **More than one of one agent** (`brain/whichOpen.ts`): "both of Shop's questions" reads each of them, as many as fit, "First, … Second, …", and says of
+  what the rest is; the model's own answer that tells all of them stands as it is, and one that it leaves out is named behind it. "The second option"
+  behind that is asked: it may be of either, or be the second question. It goes at once only where one was read alone, as they had asked for one.
+- **To whom** (`brain/spokenTo.ts`, held in `brain/deliver.ts` for every way there, by code and by the model's tool): where their words speak to an
+  agent, it goes to that one or nowhere. "Yes. Shop." never answers what Bakery asks; "tell Shop that Bakery is done" is for Shop alone. "Yes, and tell Shop
+  to wait" has a yes for whoever asked, and an order for Shop.
+- **To what Chief said last:** what it says back of an answer carries the question that it is of (`PutOf`, by its type), and that one is before them from
+  then on. A bare yes behind word of another agent has the question put once more. What Chief had offered to send is over with the next other thing that
+  is put or said, also where Chief says nothing to it: a yes then has it asked once more. "Hm" and "let me think" leave it standing.
 - **Where it is held to it:** on the agent's own computer, right before a key is typed (`cable/chiefAnswer.ts`), with its agents, its
   conversation and its screen read again there. That computer needs no Pro, no dial and no open window: its devices process starts as the
   first one comes.
