@@ -79,6 +79,8 @@ export interface Ahead { id: string; heard: string; whole?: string; unsure?: str
 /** A turn of theirs, as it is answered. */
 export interface Answering extends Turn {
   id: string
+  /** It was read back for [all] of these, and their yes named some of them: [ids], the others, wait. */
+  others?: { ids: string[]; all: string[] }
   /** They said something of their own beside their answer: the next of what they picked comes after that. */
   goesOn?: true
   /** They asked for an idea, and there was no other. */

@@ -206,6 +206,12 @@ export function stoppedSaid(told: Told[], tongue: Tongue): string {
   const isOnWay = told.every((one) => one.ok)
   return `${isVi ? `[calm] ${isOnWay ? 'Đang' : 'Đã thử'} nhắn ${who} dừng lại.` : isOnWay ? `[calm] I'm telling ${who} to stop.` : `[calm] I tried to tell ${who} to stop.`} ${outcomeSaid(told, tongue).replace(/\[\w+\] /gu, '')}`
 }
+/** What was read back for more of them went to [to] alone. */
+export function othersWaitSaid(to: string[], others: string[], tongue: Tongue): string {
+  const isVi = tongue === 'vi', n = others.length, count = COUNTS[tongue][n] ?? String(n), who = list(to, isVi ? 'và' : 'and')
+  if (isVi) return `${who} làm nhé. ${n === 1 ? others[0]! : `${count[0]!.toUpperCase()}${count.slice(1)} agent còn lại`} chờ.`
+  return `${who} ${to.length === 1 ? 'does' : 'do'} it. ${n === 1 ? `${others[0]!} waits` : `The other ${count} wait`}.`
+}
 /** They ask what an agent was told: the words that [went], and what became of them. */
 export function toldSaid(state: Sending, who: string, went: string, tongue: Tongue): string {
   const all = sayable(went, 1_000).replace(/["“”]+/gu, '').replace(/[.!…]+$/u, '').trim().split(' '), isVi = tongue === 'vi'

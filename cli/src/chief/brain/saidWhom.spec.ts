@@ -132,6 +132,35 @@ describe('"it" is one, and "them" are those just spoken of', () => {
     expect(await tell(heard, ['Lamp', 'Ribbon'], message, { turn: more })).toMatchObject({ ok: true })
     expect(went().sort()).toEqual(['Lamp', 'Ribbon'])
   })
+  // Lamp, Ribbon and Otter were told of in that order, and something else was said since.
+  const listed: Array<[string, string]> = [['What is going on?', 'Lamp, Ribbon and Otter are at the gate.'], ['Good to know.', 'They should be through by noon.']]
+  it.each([
+    ['Tell the first two to wait.', ['Lamp', 'Ribbon']], ['Ask the last two to wait.', ['Ribbon', 'Otter']], ['Tell the first one to wait.', ['Lamp']], ['Tell the last one to wait.', ['Otter']], ['Tell the second one to wait.', ['Ribbon']], ['The first two should wait.', ['Lamp', 'Ribbon']],
+    ['Bảo hai đứa đầu chờ đi.', ['Lamp', 'Ribbon']], ['Bảo hai đứa cuối chờ đi.', ['Ribbon', 'Otter']], ['Kêu đứa đầu tiên chờ đi.', ['Lamp']], ['Nhắn con cuối chờ nha.', ['Otter']], ['Nhắc đứa thứ hai chờ nha.', ['Ribbon']], ['Hai đứa đầu chờ đi.', ['Lamp', 'Ribbon']],
+  ])('"%s" is for %j, by where they stood in what was said, and for nobody else', async (heard, whom) => {
+    const more = spoke(...listed)
+    for (const to of [['Mây'], ['Lamp', 'Ribbon', 'Otter'], ['everyone']]) expect(await tell(heard, to, 'Wait.', { turn: more })).toMatchObject({ ok: false, why: expect.stringContaining(whom.join(' and ')) })
+    expect([went(), crowds]).toEqual([[], []])
+    expect(await tell(heard, whom, 'Wait.', { turn: more })).toMatchObject({ ok: true })
+    expect(went()).toEqual(whom)
+  })
+  it.each([['Tell the other one to wait.', ['Ribbon'], [two, ['Is Lamp done?', 'Not yet.']]], ['Bảo đứa còn lại chờ đi.', ['Ribbon'], [two, ['Is Lamp done?', 'Not yet.']]], ['Tell the other two to wait.', ['Lamp', 'Ribbon'], [...listed, ['Is Otter done?', 'Not yet.']]], ['Bảo hai đứa còn lại chờ đi.', ['Lamp', 'Ribbon'], [...listed, ['Is Otter done?', 'Not yet.']]], ['Tell the other one to wait.', ['Lamp'], [['Is Lamp done?', 'Not yet.'], ['And Ribbon?', 'Not yet either.']]]] as Array<[string, string[], Array<[string, string]>]>)('"%s" is for %j, whom they did not speak of last', async (heard, whom, lines) => {
+    const more = spoke(...lines)
+    expect(await tell(heard, ['Mây'], 'Wait.', { turn: more })).toMatchObject({ ok: false, why: expect.stringContaining(whom.join(' and ')) })
+    expect(await tell(heard, whom, 'Wait.', { turn: more })).toMatchObject({ ok: true })
+    expect(went()).toEqual(whom)
+  })
+  it.each([['Tell Lamp to use the first two pictures.', 'Lamp'], ['Tell Lamp to use both pictures.', 'Lamp'], ['Bảo Lamp dùng hai hình đầu đi.', 'Lamp'], ['Tell it to keep the last two.', 'Otter']])('"%s" speaks of things: it goes to %s', async (heard, whom) => {
+    expect(await tell(heard, [whom], 'Use them.', { turn: spoke(...listed, ['Is Otter done?', 'Not yet.']) })).toMatchObject({ ok: true })
+  })
+  it('with nobody listed before, the first two are not known: nothing goes', async () => {
+    expect(await tell('Tell the first two to wait.', ['Lamp', 'Ribbon'], 'Wait.', { turn: spoke(['Hello.', 'Hi.']) })).toMatchObject({ ok: false, why: expect.stringMatching(/which one/u) })
+  })
+  it.each([['Yes.', 'Should I tell Lamp and Ribbon to wait?', 'Tell those with the notes to wait.'], ['Ừ.', 'Bảo Lamp và Ribbon chờ nhé?', 'Bảo mấy đứa viết ghi chú chờ đi.']])('"%s", to a question with their names in it, is for these and no other, whatever the order before called them', async (heard, before, earlier) => {
+    const more = { before, earlier, talk: [{ heard: 'Hello.', said: 'Hi.' }, { heard: earlier, said: before }] }
+    for (const to of [['Lamp', 'Otter'], ['Otter']]) expect(await tell(heard, to, 'Wait.', { turn: more })).toMatchObject({ ok: false })
+    expect(await tell(heard, ['Lamp', 'Ribbon'], 'Wait.', { turn: more })).not.toMatchObject({ why: expect.stringMatching(/which one|nobody else/u) })
+  })
   it('"both of them", to "Which one?", are the two that Chief asked about', async () => {
     const more: Partial<Turn> = { earlier: 'Tell it to wait.', before: 'Which one, Lamp or Ribbon?', talk: [{ heard: 'Tell it to wait.', said: 'Which one, Lamp or Ribbon?' }] }
     expect(await tell('Both of them.', ['Lamp', 'Otter'], 'Wait.', { turn: more })).toMatchObject({ ok: false })

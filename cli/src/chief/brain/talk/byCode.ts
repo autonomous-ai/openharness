@@ -33,7 +33,7 @@ import { nearTo } from '../near.js'
 import { afterPutOff, asksOfItself, asksWhatsNew, busyUntil, enoughUntil, greetSaid, hasNoTime, isAtIt, isBackAgain, isGreeting, isOfItsVoice, isOfTheTalk, isWait, leadsWithYes, ofItselfSaid, quietSaid, saysItself, wantsIt, whenIn } from '../opening.js'
 import { couldDo } from '../could.js'
 import { inTime } from '../orders.js'
-import { saysAllDo } from '../saidWhom.js'
+import { isForMore, saysAllDo } from '../saidWhom.js'
 import { CHANGE_MS, namesOther, othersNamed, yesOrNoIn, whomTold, answeredLately } from '../other.js'
 import { asksWhatWaits, inWords, leftSaid, moreWaits, offSaid, stillOpenSaid, stuckSaid, wantsTopic } from '../picking.js'
 import { asksWhether, openAskedFor, standsSaid } from '../askedFor.js'
@@ -602,6 +602,12 @@ export function openByCode(talk: Talking): ByCode {
     if (turn.read?.of === turn.heard) return undefined
     const it = talk.isOut() ? undefined : talk.putTo(turn)
     if (!it) return undefined
+    // "Kêu tụi nó …", to what Chief offered for one of them, had gone to that one alone (2026-12-31). It is an order of its own.
+    if (it.own?.agents.length === 1 && isForMore(talk.reader.agents(), turn.heard, turn.before, turn.talk)) {
+      turn.code.push('that is for more of them than it was offered for: it is no yes to that')
+      Object.assign(turn, { second: undefined, stands: { ...turn.stands, offer: undefined, crowd: undefined, again: undefined } })
+      return undefined
+    }
     const { asked } = turn, all = turn.heard, parts = talk.parted(turn, it), looks = (words: string): void => { Object.assign(turn, { heard: words }, talk.looksLike(words, asked, undefined)) }
     if (parts) {
       looks(parts.first)
@@ -703,13 +709,26 @@ export function openByCode(talk: Talking): ByCode {
     // The model tells whose that is, and code sends nothing for it.
     if (turn.mayBeCall) return false
     if (!turn.isCall && !turn.isRooms) {
-      // What cannot be taken back was read back for more of them than they say yes for: it is read back for these.
+      // What cannot be taken back was read back for more of them than they say yes for: it is read back for these. With the bare names of these it goes to them, and the others wait.
       if (turn.only && turn.second && isYesOrNo(heard)) {
-        const { put, offer, crowd } = turn.stands, agents = turn.only, decision = offer ? offer.decision : crowd ? undefined : asked?.id, words = offer?.words ?? crowd?.message ?? heard
+        const { put, offer, crowd } = turn.stands, { only: agents, second, others } = turn, decision = offer ? offer.decision : crowd ? undefined : asked?.id, words = offer?.words ?? crowd?.message ?? heard
         const option = put?.option, what = option === undefined ? words : asked?.options[option] ?? words
-        turn.code.push('their yes is for fewer of them than it was read back for: nothing goes')
-        await talk.askSecond(turn, { key: keyOf(agents, what, decision), agents, words, ...(decision !== undefined && { decision }), ...(option !== undefined && { option }), ...(put?.to !== undefined && { to: put.to }) })
-        return true
+        if (!others) {
+          turn.code.push('their yes is for fewer of them than it was read back for: nothing goes')
+          await talk.askSecond(turn, { key: keyOf(agents, what, decision), agents, words, ...(decision !== undefined && { decision }), ...(option !== undefined && { option }), ...(put?.to !== undefined && { to: put.to }) })
+          return true
+        }
+        if (second.key !== keyOf(agents, what, decision)) {
+          turn.second = { ...second, key: keyOf(agents, what, decision) }
+          turn.code.push('they named these alone: it goes to them, and the others wait')
+          const isDone = await byCode(turn)
+          // A question of theirs stays open by itself. An order stands before them for the others, as it was read back.
+          if (decision === undefined && talk.before && turn.sent.some(({ ok }) => ok)) {
+            const who = (ids: string[]): string => namesSaid(ids.map(talk.nameOf), talk.tongue), { ids, all } = others, [one, ...more] = ids
+            talk.before = { ...talk.before, text: turn.before.replace(who(all), who(ids)), ...(more.length ? { crowd: { agents: ids, message: words, words } } : { offer: { agent: one!, words } }), second: { ...second, key: keyOf(ids, words), agents: ids }, byName: 'yes' }
+          }
+          return isDone
+        }
       }
       const is = await answered(turn, did, isOver)
       if (is !== undefined) return is

@@ -3,8 +3,9 @@
  * "everyone" is only for words that say all of them, and whom they leave out gets nothing.
  */
 import type { ChiefAgent } from '../types.js'
-import { plain } from './heard.js'
+import { afterYes, isYes, isYesOrNo, plain } from './heard.js'
 import { handles, mentioned, NAMED, SURE } from './names.js'
+import { questionsIn } from './speech.js'
 
 /** All of them, or several that they do not name. "Đừng sửa gì hết" says nothing of whom. */
 const SAYS_ALL = /(?:^| )(?:all|every|each|every(?:one|body)|no ?(?:one|body)|none|the[ym]|the lot|the whole|both|the (?:others?|rest)|agents|you (?:two|three|guys|lot)|tất cả|mọi|cả|toàn bộ|hết (?:tụi|bọn|mấy|cả|các|thảy)|tụi|bọn|chúng|mấy (?:đứa|con|agent|em)|các|đứa nào|agent nào|ai (?:cũng|nấy)|không ai|nhóm|đội)(?= |$)/u
@@ -43,8 +44,17 @@ const soMany = (words: string): number | undefined => {
   const [, both, ...others] = words.match(SO_MANY) ?? [], its = others.find(Boolean)
   return both ? 2 : its ? 2 + Math.max(...NUMBERS.map((all) => all.indexOf(its))) : undefined
 }
+/** "The first two", "the other one", "hai đứa cuối": whom they mean by where those stood in what was just said. "The first two pictures" are things. */
+const PLACE = `(?:the (?:very )?(first|second|third|last|other|remaining) (one|agent|${MANY_EN.slice(3, -1)})(?: of (?:you|them))?|(?:(một|${MANY_VI.slice(3, -1)}) )?(?:đứa|con|agent) (đầu(?: tiên)?|cuối(?: cùng)?|thứ (?:nhất|hai|ba)|còn lại|kia còn lại))(?= |$)`
+const TOLD_PLACE = new RegExp(`(?:^| )${TELL} ${PLACE}(?! (?!this |always |us )\\p{L}+s(?= |$))|${HEAD}(?:for |to |cho )?${PLACE}(?= (?:please|đi|nha|nhé|should|must|can|may|needs? to|has to|have to|${REST})(?= |$)|$)`, 'u')
+const PLACES: ReadonlyArray<[RegExp, number | 'last' | 'other']> = [[/^(?:first|đầu|thứ nhất)/u, 0], [/^(?:second|thứ hai)/u, 1], [/^(?:third|thứ ba)/u, 2], [/^(?:last|cuối)/u, 'last'], [/^(?:other|remaining|kia|còn)/u, 'other']]
+/** Which of a list their words mean, and how many of it. */
+const placeIn = (words: string): { at: number | 'last' | 'other'; n: number } | undefined => {
+  const its = words.match(TOLD_PLACE)?.slice(1).filter(Boolean) ?? [], at = PLACES.find(([is]) => its.some((one) => is.test(one)))?.[1]
+  return at === undefined ? undefined : { at, n: Math.max(1, ...its.flatMap((one) => NUMBERS.map((all) => all.indexOf(one) + 2).filter((n) => n > 1))) }
+}
 /** Whether their words say whom an order is for, without a name: "it", "them", "both", all of them. */
-export const saysWhom = (heard: string): boolean => [TOLD_ONE, TOLD_THEM, TOLD_BOTH, ALL_OF, ALL_DO].some((one) => one.test(plain(heard)))
+export const saysWhom = (heard: string): boolean => [TOLD_ONE, TOLD_THEM, TOLD_BOTH, TOLD_PLACE, ALL_OF, ALL_DO].some((one) => one.test(plain(heard)))
 /** Said right before a name, the order is not for that one: "not Site", "all but Site", "trừ Site". */
 const NOT_IT = /(?:^| )(?:not|except|but|without|trừ|không phải|đâu phải|ngoại trừ)(?: (?:for|to|là|cho|the|con|bên))*$/u
 
@@ -89,9 +99,26 @@ function spokenOf(agents: ChiefAgent[], { earlier, before = '', talk = [] }: Pic
   }
   return [...all]
 }
+/** Those who stand at that place in what was said last of more than one of them, and "the other one" is whom they did not speak of last. Undefined: nobody can tell. */
+function placed(agents: ChiefAgent[], { before = '', talk = [] }: Picked, { at, n }: { at: number | 'last' | 'other'; n: number }): string[] | undefined {
+  const inOrder = (words: string): string[] => [...new Set(mentioned(agents, words, () => true).filter(({ score }) => score >= NAMED).map(({ agent, heard }) => ({ id: agent.id, from: placeOf(plain(words), plain(heard)) })).sort((a, b) => a.from - b.from).map(({ id }) => id))]
+  const lines = [...talk.slice(-JUST).flatMap(({ heard, said }) => [heard, said]), ...(before !== '' && talk.at(-1)?.said !== before ? [before] : [])].reverse().map(inOrder).filter((ids) => ids.length)
+  if (at !== 'other') {
+    const its = lines.find((ids) => ids.length > n) ?? lines.find((ids) => ids.length > 1 && ids.length >= n), some = its && (at === 'last' ? its.slice(-n) : its.slice(at, at + n))
+    return some?.length === n ? some : undefined
+  }
+  const from = lines.findIndex((ids) => ids.length > n), just = new Set(lines.slice(0, from < 0 ? 1 : from).flat())
+  if (!just.size) return undefined
+  // What Chief told may have one more in it than they named themselves.
+  const groups = from < 0 ? [[...new Set(lines.flat())]] : lines.slice(from).filter((ids) => ids.length > n)
+  return groups.map((ids) => ids.filter((id) => !just.has(id))).find((others) => others.length === n)
+}
 /** Whether it may go to all whom the model picked. "ask": only they can say whether all of these shall have it. Else those whom they do mean, and none where that is not known. */
 export function isToAll(agents: ChiefAgent[], picked: Picked): true | 'ask' | string[] {
   const { heard, earlier, to, isAll, who, before = '', talk = [], also = [], sent = [] } = picked, text = [earlier, heard].filter(Boolean).join(' '), its = plain(who ?? '')
+  // Their yes is to those whom the question named, whatever they had called them before.
+  const asked = earlier !== undefined && isYes(heard) && isYesOrNo(heard) ? namesIn(agents, questionsIn(before)).named : []
+  if (asked.length) return [...to, ...also].every((id) => asked.includes(id)) ? true : asked
   if (namesIn(agents, text).named.length) {
     const named = new Set(mentioned(agents, text, () => true).map(({ agent }) => agent.id))
     return to.length < 3 || to.every((id) => named.has(id)) ? true : 'ask'
@@ -108,6 +135,8 @@ export function isToAll(agents: ChiefAgent[], picked: Picked): true | 'ask' | st
   if (earlier === undefined || !(saysAll(theirs[0]!) || soMany(theirs[0]!) !== undefined) || isOne(theirs[0]!) || isThem(theirs[0]!)) {
     // In other words it is the same order to one more, unless they called that one something of its own.
     if (theirs.some(isOne)) return new Set([...ids, ...(isNamedSo ? [] : sent)]).size > 1 ? [] : true
+    const place = theirs.map(placeIn).find((one) => one !== undefined), there = place && placed(agents, picked, place)
+    if (there) return ids.every((id) => there.includes(id)) ? true : there
     if (theirs.some((one) => TOLD_BOTH.test(one))) return areTwo || only(2, [])
     if (theirs.some((one) => (isMany ? isThem(one) : THEM_ALONE.test(one)))) return areTwo || only(2, to.length > 1 ? 'ask' : [], 1)
   }
@@ -117,6 +146,14 @@ export function isToAll(agents: ChiefAgent[], picked: Picked): true | 'ask' | st
   if (isNamedSo) return ids.length > 2 && (isAll || ids.length >= agents.length) ? 'ask' : true
   const spoken = mentioned(agents, [...talk.map((one) => one.heard), before].join(' '), () => true).map(({ agent }) => agent.id)
   return !isAll && ids.every((id) => spoken.includes(id)) ? true : all.some((one) => SAYS_ALL.test(one)) ? 'ask' : []
+}
+/** "Tell all of them". "Yes, all of them." and "send it to all of them" are of what it is about. */
+const TOLD_ALL = new RegExp(`(?:^| )${TELL} (?:all|every(?:one|body)|every agent|tất cả|cả (?:nhóm|đội|đám|bọn|tụi|lũ)|mọi (?:người|agent|đứa)|hết (?:tụi|bọn))(?= |$)`, 'u')
+/** To what Chief offered for one agent they say more of them: "tell both", "kêu tụi nó …". That is no yes for that one alone. "Them" may be one in English, so it counts where two were just spoken of and no yes stands before it. */
+export function isForMore(agents: ChiefAgent[], heard: string, before: string, talk: Picked['talk']): boolean {
+  const said = plain(heard), them = TOLD_THEM.exec(said)?.[0]
+  if (TOLD_BOTH.test(said) || (placeIn(said)?.n ?? 1) > 1 || (TOLD_ALL.test(said) && ALL_OF.test(said))) return true
+  return them !== undefined && (!/(?:^| )(?:them|they|these|those)$/u.test(them) || (afterYes(heard) === heard && spokenOf(agents, { heard, to: [], isAll: false, before, talk }, 2).length > 1))
 }
 /** Those that they say it is not for: "all but Site". */
 export const leftOut = (agents: ChiefAgent[], heard: string): string[] => namesIn(agents, heard).not
