@@ -11,7 +11,7 @@
  *
  * Each step is written down for whoever watches (steps.ts), and nothing waits for that.
  */
-import { meantBy, nearIn, withName } from './nearName.js'
+import { isOther, meantBy, nearIn, withName } from './nearName.js'
 import { asksMode } from '../decide/mode.js'
 import { errorKind } from '../../lib/log.js'
 import { newSince } from '../listen/presence.js'
@@ -130,6 +130,8 @@ const ENOUGH = 0.5
 const STOPS = /^(?:(?:oh|please|actually|sorry|wait|ok|okay|ê|à|ơ|thật ra|xin lỗi) )*(?:no|not|don t|do not|never|cancel|stop|wait|hold on|undo|scratch|(?:i )?(?:have |ve )?changed my mind|take (?:it|that) back|forget|hủy|huỷ|đừng|dừng|khoan|thôi|bỏ|không|rút lại|đổi ý)(?= |$)/
 /** Before the name of whom they call. */
 const CALLS = /^(?:hey|hi|hello|ok|okay|and|ê|này|nè|alo) /
+/** So many words that were asked about as a name are kept for a talk. */
+const MOST_MAYBE = 20
 /** What another Chief says beside this one, word for word: in an office with more Pros than one it is the room's, whatever was asked. */
 const ANOTHER_CHIEF = { acting: false, maybe: false, isOurs: false, isSure: false, forRoom: 'another Chief beside this one', isCall: true, isChiefs: true } as const
 /** As the recognizer wrote it: "Nothing needs you right now." has the words of a question, and is none. */
@@ -729,11 +731,18 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   const asksNear = async (turn: Answering): Promise<boolean> => {
     const near = turn.forRoom ? undefined : nearIn(talk.reader.agents(), turn.heard)
     if (!near) return false
-    // "Đọc xong chưa?" is no question about Docs. Where nobody could say, only what is written as a name is one.
-    const is = await talk.isMisheard?.({ ...near, names: near.agents.map(talk.nameOf) }, turn.signal) ?? near.isWritten
+    // Once in a talk for each word: said again it is what they said.
+    const { talking } = talk, word = plain(near.word)
+    if (!talking || talking.maybeNames?.includes(word)) return false
+    // "Đọc xong chưa?" is no question about Docs. Where nobody could say in time, nobody is asked for.
+    const is = await talk.isMisheard?.({ ...near, names: near.agents.map(talk.nameOf) }, turn.signal)
     if (!is || turn.signal.aborted) return false
+    talking.maybeNames = [...talking.maybeNames ?? [], word].slice(-MOST_MAYBE)
+    const was = talk.before
     turn.code.push('a name that nobody has sounds like one of theirs: that one is asked for, and what they said is kept')
     await talk.finish(turn, `[curious] ${near.agents.map(talk.nameOf).join(talk.tongue === 'vi' ? ' hay ' : ' or ')}?`, { near })
+    // A no to it has what they had said go on, to what stood before them then.
+    if (talk.before?.near === near) talk.before = { ...talk.before, was: was && { ...was, was: undefined } }
     return true
   }
   const turnOf: Talking['turnOf'] = (id, heard, { ms, unsure, loud, whole, isGuess } = {}) => {
@@ -746,10 +755,16 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const asked = isSince ? undefined : talk.onTable()
     let last = isSince || isGiven ? undefined : stood
     // "Ừ", to "Docs?": what they had said, with that name in it.
-    const meant = last?.near ? meantBy(last.near, talk.reader.agents(), whole ?? heard) : undefined
+    const isNoName = last?.near !== undefined && isOther(last.near, talk.reader.agents(), whole ?? heard), meant = last?.near && !isNoName ? meantBy(last.near, talk.reader.agents(), whole ?? heard) : undefined
     if (meant !== undefined) {
       heard = withName(last!.near!, talk.nameOf(meant))
       whole = unsure = last = undefined
+    }
+    // "No", to "Menu?", is to nothing else: it had gone to the agent whose question was before them, and what they had said was lost (2026-12-31).
+    if (isNoName) {
+      heard = last!.near!.heard
+      last = last!.was
+      whole = unsure = undefined
     }
     // A new order, or a question, leaves the one before it.
     const earlier = isOrder(heard) || isQuestion(heard) || isOwnAsk(whole ?? heard, talk.past.at(-1)) || isGiven ? undefined : unfinished()

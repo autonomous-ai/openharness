@@ -1700,8 +1700,8 @@ has it until a release.
   out right with them and 3 without; listening in English 18 of 18 did, and 13 without (2026-12-31). So "Docs" is "George" or "do", "Garden" "ga đơn". Where an agent's name stands ("tell … to", "nhờ …", "what did … say", "… nhận được")
   code holds what is there, one word to three, against each name: how each part begins, its vowel, and how it ends. Where one is near, the talk's model sees the sentence as written and with the name in it, and says which was said
   (`near-name`, one word): "Đọc xong chưa?" is no question about Docs. It has to be surer of one syllable than of two or three. Then that one is asked for in a word, "Docs?", or two, "Docs hay Shop?", and what they had said is kept: a
-  yes, or the name they mean, has it said again with that name, and all that is asked before an order goes is asked then. Nothing goes and nothing is answered by the sound alone; with no
-  word from the model in time, only what is written as a name is asked for. On 57 made-up sentences written after that, six times each (`testing/nearScore.ts --unseen`): no word of its own was taken for a name, 60 of 70 names were asked for. 0.6 s in the
+  yes, or the name they mean, has it said again with that name, and all that is asked before an order goes is asked then. A no ("No.", "No, Mia.", "Not Menu.") has what they had said go on as they said it, to what stood before
+  them then, and a word is asked about once in a talk. Nothing goes and nothing is answered by the sound alone; with no word from the model in time, nobody is asked for. On 57 made-up sentences written after that, six times each (`testing/nearScore.ts --unseen`): no word of its own was taken for a name, 60 of 70 names were asked for. 0.6 s in the
   middle, and only for a sentence with such a word. A person's name that sounds like an agent's is asked for too.
 - **On the stream** (`/api/voice-stream-ws`): `{"type":"terms","terms":["Phone prices","desk plants"]}`, once, before any sound,
   and only when the server's `ready` says `"terms":true`: one from before them ends the stream on a frame it does not know.
