@@ -1,4 +1,4 @@
-/** While something is being talked over, nothing of another agent's comes behind an answer: it comes once that is done (Ken, 2026-12-31). Made-up words only. */
+/** While something is being talked over, nothing of another agent's comes behind an answer: it comes once that is done (2026-12-31). Made-up words only. */
 import { randomUUID } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Book } from '../shared/book.js'
