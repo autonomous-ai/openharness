@@ -18,6 +18,7 @@ python3 "$here/../scripts/gen_cable_vectors.py" --check
 python3 "$here/../scripts/gen_pets.py" --check
 python3 "$here/../scripts/gen_arc_geometry.py" --check
 python3 "$here/../scripts/gen_needs_bubble.py" --check
+python3 "$here/../scripts/gen_chief_apps.py" --check
 python3 "$here/test_needs_bubble.py"
 python3 "$here/test_needs_glow.py"
 python3 "$here/test_ring_raster.py"
