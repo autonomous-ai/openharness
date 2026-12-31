@@ -96,6 +96,18 @@ describe('two questions of one agent are open', () => {
     await EN(); takes = 1; await say('Mill. Go with the second option.'); takes = undefined; await say(then)
     expect(devices.sends.filter(({ agentId }) => agentId === mill.id).map(({ text }) => text)).toEqual([])
   })
+  it.each([['Tell Docs to paint the gate.', 'Paint the gate.'], ['Docs, please paint the gate blue.', 'Please paint the gate blue.'], ['Ask Docs to fix the shelf.', 'Fix the shelf.'], ['Tell Docs the gate is broken.', 'The gate is broken.'], ['Bảo Docs sơn lại cái cổng đi.', 'Sơn lại cái cổng đi.']])('but "%s" is an order of its own, and goes to Docs', async (then, message) => {
+    await EN(); takes = 1; await say('Mill. Go with the second option.'); takes = undefined
+    model = async () => { const turn = talk.turn()!; await delivery.tell(turn, { agents: ['Docs'], message, words: turn.heard }) }
+    await say(then)
+    expect(devices.sends.map(({ agentId, text }) => [reader.agent(agentId)!.name, text.split('\n')[0]])).toEqual([['Docs', message]])
+  })
+  it('and so does one to Mill itself', async () => {
+    await EN(); takes = 1; await say('Mill. Go with the second option.'); takes = undefined
+    model = async () => { const turn = talk.turn()!; await delivery.tell(turn, { agents: ['Mill'], message: 'Sweep the yard first.', words: turn.heard }) }
+    await say('Tell Mill to sweep the yard first.')
+    expect(sent()).toEqual(['Sweep the yard first.'])
+  })
   it('something else came in between since one was read: it asks as well', async () => {
     await read(add(SHELF)); const two = add(GATE); await read(two); reply = 'It is a warm day.'; expect(await say('how is the weather out there')).toBe('It is a warm day.'); takes = 1
     expect([await say('Mill, the second one.'), sent()]).toEqual(['For the window shelf or the fair gate?', []])
