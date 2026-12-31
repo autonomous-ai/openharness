@@ -419,6 +419,8 @@ export class DaemonCableHost implements CableHost {
   constructor(private readonly wiring: CableHostWiring, fleet?: MachineFleet) {
     this.harness = new HarnessSource(Date.now, wiring.launchDesktop !== undefined)
     this.holds = new OutsideHolds({ now: Date.now, after: wiring.appTimer ?? unrefAfter, log: (line) => wiring.log(line),
+      // Held only for an agent the registry gave.
+      isListed: (source) => this.registry!.isListed(source),
       sending: (entry, what) => this.wordsOut(entry, what), waiting: (forMs) => this.voiceOpen(this, forMs) })
     this.rings = new AppRings(wiring.scanLearnsApps)
     this.local = new FleetRouter({
@@ -896,6 +898,11 @@ export class DaemonCableHost implements CableHost {
   /** Its changes reach the dial on the session's next tick, which reads the list every second. */
   setRegistry(registry: HostRegistry | null): void {
     this.registry = registry
+  }
+
+  /** Other sources are on that list now: words held for an agent of one that left it end. */
+  listChanged(): void {
+    this.holds.listChanged()
   }
 
   /** That app's own order, for its ring alone; undefined drops it. It reaches the dial on the session's next list, as

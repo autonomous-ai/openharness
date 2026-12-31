@@ -654,6 +654,17 @@ export class ObservedSource implements HostSource {
     })
   }
 
+  /** Whether it lists that agent. */
+  has(agentId: string): boolean {
+    return this.entries.has(agentId)
+  }
+
+  /** Lists that agent no more, and tells nobody: another list has it. */
+  leave(agentId: string): void {
+    const entry = this.entries.get(agentId)
+    if (entry) this.remove(entry)
+  }
+
   /** Every listed agent's process, its latest hook's caller, and the client it is seen through, an ended one's too, as a
    *  process whose session ended may start the next: the dialog look reads none of them, so a listed agent costs no read
    *  of its screen (#5624). A session Codex's daemon runs names the daemon alone, so its client TUI, on the terminal, is

@@ -47,7 +47,7 @@ export class HostRegistry {
   private readonly ordered: HostSource[]
 
   /** [isListed]: whether a source's agents are on this list now, asked at each use. */
-  constructor(sources: HostSource[], private readonly isListed: (source: HostSource) => boolean = () => true) {
+  constructor(sources: HostSource[], readonly isListed: (source: HostSource) => boolean = () => true) {
     // Stable sort: equal-strength sources keep the order they were given.
     this.ordered = [...sources].sort((a, b) => strength(a.id) - strength(b.id))
   }

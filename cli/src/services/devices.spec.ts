@@ -39696,6 +39696,7 @@ describe('what finds the agents outside Harness, while Chief listens here (servi
   it('words on their way to an app\'s agent as the dial goes end with it, though the app\'s source goes on', async () => {
     const all = await computer()
     await all.turned(true)
+    await settle()
     void all.plug()
     await settle()
     const sent = (seen.dial as unknown as DaemonCableHost).sendTurn(observedAgentId('claude', RESTING), 'run the tests')
@@ -39751,6 +39752,7 @@ describe('what finds the agents outside Harness, while Chief listens here (servi
   it('on Linux, where neither cmux nor Herdr Core runs, the others start once too, and go on as a dial comes and goes', async () => {
     const all = await computer({ orca })
     await all.turned(true)
+    await settle()
     void all.plug()
     await settle()
     all.pull()
@@ -39971,11 +39973,35 @@ describe('what finds the agents outside Harness, while Chief listens here (servi
       all.port.observed({ engine: 'codex', sessionId: FOUND, event: 'asked', tool: 'Bash', summary, cwd: '/work/made' })
       return outsideLists.open.mock.lastCall![0].observed.waitsFor(FOUND_ID)
     }
+    const { transcriptOf } = outsideLists.open.mock.lastCall![0].observed
+    expect(transcriptOf(FOUND_ID)).toBe(ROLLOUT)
     const first = ask('npm test')
     all.port.observed(hook('turn-start', { sessionId: FOUND, callerPid: 4999 }))
+    expect(transcriptOf(FOUND_ID)).toBe('/t/hooked.jsonl')
     const next = ask('npm run build')
     expect([first?.kind, next?.kind]).toEqual(['leave', 'leave'])
     expect(next!.nth).not.toBe(first!.nth)
+  })
+
+  it('one that a hook told of is not looked for again at each scan for Chief, nor twice while a dial is attached', async () => {
+    inItsTurn()
+    const all = await computer()
+    all.port.observed(hook('turn-start', { sessionId: FOUND, callerPid: 4999 }))
+    await all.turned(true)
+    await settle()
+    logs.length = 0
+    await vi.advanceTimersByTimeAsync(2 * OPEN_SCAN_MS)
+    expect(logs.filter((line) => /scan · /.test(line))).toEqual([])
+    void all.plug()
+    await settle()
+    const { scans } = readers
+    readers.known.set(MUSE, 'terminal')
+    readers.owners.set(MUSE, { engine: 'muse', pid: 77 })
+    readers.rows.set(MUSE, { cwd: '/work/muse', transcriptPath: null })
+    all.port.observed(hook('session-start', { engine: 'muse', sessionId: MUSE, cwd: '/work/muse', callerPid: 77, transcriptPath: undefined, hostHints: {} }))
+    await settle()
+    // The look for its process, and the scan that lists it.
+    expect(readers.scans - scans).toBe(2)
   })
 
   it('what the scan found for Chief goes as Chief stops, one that lands after it too, and is found anew', async () => {
@@ -39997,7 +40023,7 @@ describe('what finds the agents outside Harness, while Chief listens here (servi
     expect(chiefsFound()).toEqual([])
   })
 
-  it.each(['herdr', 'opencode'])('words a dial left waiting for a busy agent of %s end as it goes, though the source goes on', async (id) => {
+  it.each([['herdr', false], ['opencode', false], ['opencode', true]])('words a dial left waiting for a busy agent of %s end as it goes, though the source goes on (another dial elsewhere: %s)', async (id, isOther) => {
     const run = async (isListening: boolean) => {
       const typed: string[] = []
       let isBusy = true, tell = (): void => {}
@@ -40023,7 +40049,11 @@ describe('what finds the agents outside Harness, while Chief listens here (servi
             return { close: () => {} }
           },
         },
-      })
+      }, isOther)
+      if (isOther) {
+        Object.assign(seen.fleet!.answers, { listAgentsFlat: async () => [], activityTimes: async () => new Map(), agentTotal: () => 0 })
+        await seen.fleet!.deps.machines.refresh()
+      }
       if (isListening) await all.turned(true)
       void all.plug()
       await settle()
@@ -40113,7 +40143,8 @@ describe('what finds the agents outside Harness, while Chief listens here (servi
     await vi.advanceTimersByTimeAsync(2_000)
     expect(hasGreeting).toBe(true)
     // Its agents are on the dial's list, each source's.
-    expect((await all.agents()).map(({ name }) => name)).toEqual(expect.arrayContaining(['Fix it', 'Thread', 'cmux', 'hc', 'herdr', 'terminal']))
+    expect((await all.agents()).map(({ name }) => name)).toEqual(expect.arrayContaining(['Fix it', 'cmux', 'hc', 'herdr', 'terminal']))
+    expect(await all.dials()).toContain('codex')
   })
 
   it('with neither nothing runs', async () => {
