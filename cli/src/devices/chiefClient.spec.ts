@@ -193,6 +193,8 @@ describe('the stream', () => {
     await vi.waitFor(() => expect(told.at(-1)).toEqual({ type: 'chiefWrote', to: '2026-12-29T03:00:00.000Z' }))
     client.model(true)
     await vi.waitFor(() => expect(told.at(-1)).toEqual({ type: 'chiefModel', out: true }))
+    client.model(true, 1_767_225_600_000)
+    await vi.waitFor(() => expect(told.at(-1)).toEqual({ type: 'chiefModel', out: true, until: 1_767_225_600_000 }))
   })
 
   it('close ends it for good', async () => {

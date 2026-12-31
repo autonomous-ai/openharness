@@ -342,8 +342,9 @@ export interface Devices {
   take(id: string, forThem?: true): Promise<boolean>
   /** Chief wrote in its files, for every other computer. [to]: it has thought about everything until then. */
   wrote(to?: string): void
-  /** The model is refused, or answers again. While it is [out], Chief is not there on the Pros. One that is only slow is not out. */
-  model(out: boolean): void
+  /** The model is refused, or answers again. While it is [out], Chief is not there on the Pros. One that is only slow is not out.
+   *  [until]: its day is used up, and it can answer again from then on, in ms. */
+  model(out: boolean, until?: number): void
 }
 
 export const DECISION_KINDS = ['ship', 'design', 'scope', 'order', 'access', 'spend', 'delete', 'fix', 'other'] as const

@@ -98,8 +98,8 @@ export interface Talk {
   tongues(): Tongue[]
   /** The session is a new one: it is told everything again. */
   fresh(): void
-  /** The model refuses us from now on, or answers again (reach.ts). */
-  model(isOut: boolean): void
+  /** The model refuses us from now on, or answers again (reach.ts). [until]: its day is used up, and it can from then on. */
+  model(isOut: boolean, until?: number): void
   /** This version runs for the first time, and can think: Chief says so by itself. [done]: it was said. */
   isNew(version: string, done: () => void): void
   /** All of what was said is read: where that is nothing, Chief says who it is. */
@@ -463,6 +463,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const own = turn.sent.length || turn.words || isActing ? undefined : await talk.known(turn)
     talk.trace({ kind: 'fault', title: { timeout: 'The model did not answer in time', model: 'The model answered with an error', refused: 'The model server refused us', crashed: 'The session ended in the middle, twice', missing: 'Chief is still getting ready' }[error.kind], from: [turn.step], code: turn.sent.length ? ['what was sent is told, and nothing else'] : [] })
     // One text may be refused, where all else is answered: that has failed as any other. A refusal of their own model says nothing of ours.
+    // Where its day is used up Claude Code ends with an error of the model's: another look, or an own answer by code, would only say less.
+    if (error.kind === 'model' && talk.isTheirs !== true && await talk.checkOut()) return await talk.toldOut(turn)
     if (error.kind === 'refused' && !own && talk.isTheirs !== true) {
       if (await talk.checkOut()) return await talk.toldOut(turn)
       talk.bareUntil = talk.now() + BARE_MS

@@ -588,7 +588,7 @@ Devices to Chief, as lines of the stream `{"type":"chief"}`, one open at a time:
 | `{"shared":true}` | Another computer's lines were written in Chief's files. |
 | `{"taken":"d142-k3f"}` | It is being answered on another computer. |
 | `{"talks":true}` | Whether a talk is on at another computer: for as long, looks give way here too. Sent as the stream opens and on each change. |
-| `{"out":"<ISO>"}` | Since then Chief cannot answer them: a clip of its voice failed and so did one plain word, asked at once (`cli/src/cable/chiefVoice.ts`), or it said itself that its model is out. The Pros show `chief.gone`, a talk is over (`lost`), `{"pro":false}` follows, and a `chiefSay` is 409. Sent as the stream opens too, while it is so. `{"seen":true}` still comes at a touch: a wish to know whether it is back. The devices say it themselves, "I've lost my connection. I'll tell you when I'm back.", from the sound this computer keeps, and nothing is told here of that clip: as the voice goes, to who is in a talk, before the light does (why its model is out Chief said itself); and at a touch, where a second's look finds it out still, once a minute at most. |
+| `{"out":"<ISO>"}` | Since then Chief cannot answer them: a clip of its voice failed and so did one plain word, asked at once (`cli/src/cable/chiefVoice.ts`), or it said itself that its model is out. The Pros show `chief.gone`, a talk is over (`lost`), `{"pro":false}` follows, and a `chiefSay` is 409. Sent as the stream opens too, while it is so. `{"seen":true}` still comes at a touch: a wish to know whether it is back. The devices say it themselves, "I've lost my connection. I'll tell you when I'm back.", from the sound this computer keeps, and nothing is told here of that clip: as the voice goes, to who is in a talk, before the light does (why its model is out Chief said itself); and at a touch, where a second's look finds it out still, once a minute at most. Where the day's allowance is used up (a 429 whose `retry-after` is ten minutes or more, `cli/src/chief/usedUp.ts`) they say that instead, and from when Chief can answer: "I've used up my limit for today. I can answer again at 7 in the morning." The voice is asked for nothing until then but, at a touch and once a minute at most, for the words that were refused: one short word may fit still where no sentence does. |
 | `{"back":"<ISO>"}` | It can again, and could not since then: `chief.ready`, the list, and `{"pro":true}`. |
 
 Chief to devices:
@@ -603,7 +603,7 @@ Chief to devices:
 | `{"type":"chiefEnd","over":true}` | Another app took the computer's microphone: the talk that is on is over on every Pro (`chief.over`), what is said in it cut, and one `over` line, `lost`, tells it. With no talk on, nothing. |
 | `{"type":"chiefKeys","ids":["…"]}` | Live's order, the agent the person wrote to last first, on any computer: 100 at most, as a Pro holds. One spoken to from the Pro goes first at once. |
 | `{"type":"chiefWrote","to":"<ISO>"}` | Chief wrote in its files, and has thought about everything until then. |
-| `{"type":"chiefModel","out":true}` | The model is refused (401, 403), and is not there; `false` when it answers again, which Chief finds out itself. One that is only slow is not out. Said again as the stream opens. |
+| `{"type":"chiefModel","out":true,"until":1767225600000}` | The model is refused (401, 403), or its day is used up `until` then (ms, only where the server says so), and is not there; `false` when it answers again, which Chief finds out itself. One that is only slow is not out. Said again as the stream opens. |
 | `{"type":"chiefTake","id":"d142-k3f"}` | `{"ok":true}`: the person's words for it are about to go, and it leaves the light of their other Pros. `{"ok":false}`: they answered it on another computer. |
 | `{"type":"chiefPast","machine":"…","before":"<ISO>","limit":200}` | `{"answers":[…],"more":true}`: what the person answered in old sessions on that computer ([decision-model.md](decision-model.md)); 409 while it does not answer, or still reads. |
 | `{"type":"chiefDrop","id":"…"}` | `{"ok":true}`: the order that waited under that `id` behind a question goes nowhere, also where it was on its way and did not get there. `{"ok":false}`: it went. `{}`: nobody knows, as within a second it is not known, or this computer has no such order. |
@@ -730,8 +730,13 @@ Chief to devices:
   at another agent, or its agent may have taken it back. What the agent wrote since the looks read it is asked of as for one that is open (`tookBack`), with no model where its words are plain;
   what was said elsewhere since the check began is checked the same way, a "yes, go ahead" together with the question of the agent it was said to. Where nothing was said, nothing is asked. It waits as
   long for this as for the check, and opens then: asked once too often is better than never. **Right before it is said** what was said elsewhere since is held against it too (`elsewhere`).
-- **One question is looked at once.** Where they only ask back ("Why blue?") the look goes on, and their words are held against it as it opens (`tookBack`); it is taken anew only where nobody could tell
-  what they are. What an agent asks again in the very same words, with no step of its and no other word of theirs between, is not looked at while the first is or stands open (`askedBefore`), and of two
+- **Words that are caught up on are read once.** A computer that is heard again brings all that its agents wrote meanwhile: 13 agents that came back had the models asked 5,047 times in two minutes, 4,535
+  of them cancelled (2026-12-31). Words older than a minute as they come are held until they stand still for two seconds, 15 at most, and then judged together as live ones are: the agent's last words, and
+  up to three questions that nobody wrote to it after (`readOnce` in `brain/think.ts`). What someone answered since is not read.
+- **Four agents are read at once at most**, whatever happens (`READ_AT_ONCE`), and the fourth place is kept for one the person waits for: it asks, or they wrote to it in the last two hours. Behind them wait
+  those first, then the newest; of one agent only its last words and its three newest questions wait, and a step says which was left out. A computer whose clock is ahead brings old words that do not look old, and this bounds them.
+- **One question is looked at once.** A look goes on, whatever is said to its agent meanwhile, and that is held against it as it opens (`tookBack`); it is taken anew only where nobody could tell
+  what it was, or where it was said in the very moment of opening, three times at most (`lookAnew`). What an agent asks again in the very same words, with no step of its and no other word of theirs between, is not looked at while the first is or stands open (`askedBefore`), and of two
   messages of one moment that ask the same the last is. Where one agent asked another to put it to them, by a message that names it, and the check says it is the same, it stands at the one that puts it to
   them, and the other hears by that one (`passedOn`).
 - **Two agents, one question** (`brain/too.ts` isOne, `brain/bring.ts` join). Asked once only where both agents wrote the
@@ -992,10 +997,14 @@ Chief to devices:
   then every 30 s, and at each touch. When all is there again Chief says so by itself, by the rules of every talk it begins:
   "I'm back. You asked about the shop: …" with the answer, else "I'm back. Two things wait, the van colour first."; and nothing
   where it was away for less than a minute and nobody had touched it. A model that is only slow is not out.
+  A day that is used up (`usedUp.ts`: 429, with a `retry-after` of ten minutes or more) says until when. They hear that at once, in one
+  sentence with the hour, and of an order in the same breath that it is not sent. Nothing is asked before that hour but one plain
+  word at a touch, once a minute at most: an allowance may be raised meanwhile, and Chief is back at once. That word has room for a whole turn, as
+  the server refuses only what is more than is left of the day; for the same reason a small answer in between does not end it.
 - <a id="its-own-program"></a>**Its own program** (`engine.ts`, `enginePackage.ts`). Chief runs on a Claude Code of its own, never the person's. It comes from npm
   the first time a Pro is on this computer, by a fixed address, and runs only where the archive's sha512 and the program's sha256 are
   the ones in the code. A failed fetch is tried again after 5 s, then ever later, up to 10 minutes; three packages that are not the
-  pinned one rest it for a day. Until it is there Chief says so once, "I'm still getting ready. Give me a few minutes.", listens on, and
+  pinned one rest it for a day, and who asks hears "I can't finish setting up today. I'll try again tomorrow." Until it is there Chief says so once, "I'm still getting ready. Give me a few minutes.", listens on, and
   answers what they asked meanwhile once it can think (12 questions at most, for an hour, `brain/talk/self.ts`). An order is told as not
   sent, and is never sent later. A start that finds the program there says nothing of it: what they say in the second or two of that
   look waits for it, and is answered as any.
@@ -1043,6 +1052,7 @@ Chief to devices:
 - **Of those a talk is about, one is told by its place** (`inOrderOf`, `justOf` in `brain/saidWhom.ts`). Agents that came up one after the other stand in the order they came: "Ask the first one if it can go on." is for the one that came up first,
   never for whoever was spoken of last, and where nobody can tell nothing goes. "Ask it" and "ask them" are for the one agent in the last that was said. "Which of the two is further along?" is answered of these, by name: the model hears who they are, in order.
   Such an order is heard with the name in its place (`byItsName`), as "Ask the first one if it can go on." told an agent nothing; "The first one, ask it if it can go on." is the same. "Tell them the second one." is an answer to the one just spoken of: where that one's question was not put to them, it is put, and nothing goes to whoever had asked before.
+  "Them" is one agent where the last that was said is about one alone (`themIn` in `brain/saidWhom.ts`), and nobody else is asked for then: "both" is two.
   "Yes, send it, and ask them how long it takes.", to what was read back (`yesWithMore` in `brain/second.ts`), is a plain yes where that is in there already.
   Where it is not, it is one thing more, and only that is put to the order.
   Of two options it is the same (`understood` in `brain/heard.ts`): "The other one." is the one that Chief did not just speak of, "the first" and "the second" go by the order they were said in, and "Not that one, the other." is an answer, and no refusal.
@@ -1052,6 +1062,8 @@ Chief to devices:
   asked, by itself, whether they left open which one they mean: with the agent that was picked, what was said last by and to it, and the names of others. Then they hear "Who should I tell
   to stop?", or of anything but a stop "Who should I tell?", once, and the order goes to the one they name. It is not asked where they mean all of them, stand on that agent's question, or answer "Which one?".
 - **An offer for one agent, and they say more of them** ("tell both", "kêu tụi nó …"): that is no yes to it but an order of its own (`isForMore` in `brain/saidWhom.ts`), and the offer is off.
+- **An answer that went is said with what and to whom** (`answerSaid`, `brain/speech.ts`), in one breath: "Navy, sent to Shop.", so that a wrong one can be taken back. A long option is said by its first words, and never cut where that would make it another
+  one ("Publish all of it but the prices"). Where the words would be another thing out of Chief's mouth ("I'll do it", "Wait"), are a bare yes, hide a secret or are in the other language, it is "Sent to Shop!", as it is of an order, which they said themselves.
 - **Nothing goes that they do not want told now** (`brain/settled.ts`). What they choose is one thing, and whether its agent is to hear it now another: "Circles, but keep that between us." chooses, "I'm
   leaning towards circles." does not yet. The small judge is asked for one word beside what else is asked, of every answer that says more than an option or a yes, of what they say to an offer or an idea of
   Chief's, and of every order, at the one door that all of them leave by (`give` and `tell` in `brain/deliver.ts`). `hold`: nothing goes, no question is put that a yes would send, Chief says "I won't tell
@@ -1129,7 +1141,7 @@ Chief to devices:
 - **A remark is no answer** (`saidOfIt` in `brain/heard.ts`): "Shop is the one with the signs." tells of it, and nothing goes. Behind "Got a minute?" the question is read
   out then. Before they have heard it only what says outright what they want of what it named is an answer: “The sign one, use nine.” Who chooses by place
   among options that they have not heard, "Shop. Go with the second one." (`placeChosen` in `brain/readOut.ts`), hears the question and then what they chose, "The
-  second one is cloth bags. Shall I tell Shop?", never what Chief would do in its place. Nothing goes before their yes, and that is to what they chose.
+  second one: cloth bags. Shall I tell Shop?", never what Chief would do in its place. Nothing goes before their yes, and that is to what they chose.
 - **A room of many** (`openRoom` in `brain/toWhom.ts`): where others were heard twice within eight hours, in the last seven days, whoever stands beside the person is as
   loud as they are, and no loudness tells the two apart, nor what the person says to a colleague: the model tells, and hears what others said in the last minute, four sentences at most,
   as "Why is that?" goes on with one of two talks. What the person says again is not shown to it as somebody else's. Where it is not sure of an answer, Chief does what that answer says or
@@ -1394,8 +1406,9 @@ each of the person's computers ([One Chief, every computer](#one-chief-every-com
 | `engine/<version>/`: Chief's own Claude Code ([its program](#its-own-program)); `engine/package.tgz`: the archive, until it is unpacked | the first time a Pro is on this computer, and with a release that names a newer one | 350 MB; the archive 160 MB | the version before it until the new one has answered and nothing runs on the old |
 
 Beside it, in `<data folder>/chief-voice/`, a 0700 folder of 0600 files, is the sound of the few sentences Chief says with no voice
-service ([Behind the sign-in](#behind-the-sign-in)): none of the person's words, 100 KB each at most, made anew once a week. One
-whose words are others goes as the new ones are made.
+service ([Behind the sign-in](#behind-the-sign-in)): none of the person's words, 250 KB each at most, made anew once a week. One
+whose words are others goes as the new ones are made. That the day's allowance is used up is one of them, as the voice may be used up as well: with the hour at which midnight UTC falls
+here and without one, and each with "That is not sent." before it. Where its sound was never made, "I can't think right now. I'll tell you once I'm back." is heard in its place.
 
 What leaves the computer, where it goes and how long it is kept: [Behind the sign-in](#behind-the-sign-in). A release needs
 the person told so before Chief first reads.

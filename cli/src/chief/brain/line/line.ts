@@ -354,7 +354,7 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
       }
       if ('outside' in line) {
         const { agent, ...its } = line.outside
-        news.apart(agent, its)
+        news.apart(agent, { ...its, name: redact(its.name), text: redact(its.text) })
         look()
         return true
       }

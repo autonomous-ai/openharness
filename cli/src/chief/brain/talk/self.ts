@@ -14,6 +14,7 @@ import { withoutPair } from '../pronouns.js'
 import { aloud, backSaid_, isBehind, lateSaid, SAID, saysUnseen, sayable, sentences } from '../speech.js'
 import type { Stands } from '../brief.js'
 import type { EngineStatus } from '../../engine.js'
+import { usedUpSaid } from '../../usedUp.js'
 import { heardFirst, type Answering, type Talking } from './talking.js'
 
 /** What they asked is old after an hour. */
@@ -59,7 +60,7 @@ export interface Self {
   /** The model refuses us. [turn]: what they said just now, which it cannot answer. */
   toldOut(turn: Answering): Promise<void>
   /** The model went out, or is back. */
-  model(isOut: boolean): void
+  model(isOut: boolean, until?: number): void
   /** A turn is over: if the model went out in it, the Pro is told now. */
   turnOver(): void
   /** What Chief said was heard to its end, or cut off. */
@@ -94,12 +95,14 @@ export interface Self {
 export function openSelf(talk: Talking): Self {
   /** Whether the Pro was told that the model is out. [isSaying]: they hear it first. */
   let isOut = false, isTold = false, isSaying = false, noticed = false
+  /** Its day is used up, and it can answer again from then on. */
+  let until: number | undefined
   let asked: Question | undefined, asking: AbortController | undefined, answering: Promise<void> | undefined
   /** What was said of the setup: once by itself, and to who asks once for each thing that holds it up. */
   const toldSetup = new Set<string>()
   const waiting: Waiting[] = []
   let answersWaiting = false, later: NodeJS.Timeout | undefined, asks = 0
-  const setupSaid = (state: EngineStatus | undefined) => SAID[state === 'network' ? 'setupNetwork' : state === 'disk' ? 'setupDisk' : 'preparing'][talk.tongue]
+  const setupSaid = (state: EngineStatus | undefined) => SAID[state === 'network' ? 'setupNetwork' : state === 'disk' ? 'setupDisk' : state === 'resting' ? 'setupRests' : 'preparing'][talk.tongue]
   let late: { heard: string; said: string; tongue: Tongue } | undefined
   /** Since when somebody is here who has never spoken with Chief. */
   let met: number | undefined
@@ -120,7 +123,7 @@ export function openSelf(talk: Talking): Self {
   let again: { text: string; times: number } | undefined
   let owed: { id: string; at: number; text: string; stands: Stands } | undefined, back: string | undefined, backAt = 0, version: { id: string; done: () => void } | undefined
 
-  const tellPro = (): void => { if (isOut && !isTold && !isSaying && !talk.current) { isTold = true; talk.devices.model(true) } }
+  const tellPro = (): void => { if (isOut && !isTold && !isSaying && !talk.current) { isTold = true; talk.devices.model(true, until) } }
   const heardIt = (): void => { if (isSaying) { isSaying = false; tellPro() } }
   /** The answer to [heard]: '' for one that found nothing, undefined where the model failed, and null where they came first. */
   const answerLate = async ({ heard, tongue }: Question): Promise<string | null | undefined> => {
@@ -158,6 +161,8 @@ export function openSelf(talk: Talking): Self {
         const next = waiting.find(({ answer }) => answer === undefined)
         if (!next || talk.closed || talk.current || talk.isOut()) return
         const answer = await answerLate(next)
+        // Nobody answers for now, as where its day is used up: that is no try of theirs, and `model` begins again.
+        if (answer === undefined && await talk.checkOut?.()) return
         if (answer) { next.answer = answer; talk.opening.changed() }
         else if (answer === '' || (answer === undefined && ++next.tries >= MOST_TRIES)) drop((one) => one === next)
         // They came first, or the model failed: as that turn is over, or in a while.
@@ -183,19 +188,24 @@ export function openSelf(talk: Talking): Self {
       await talk.leave(turn, { as: 'heard', why: 'that it is still set up was said already: they are listened to' })
     },
     async toldOut(turn) {
+      // What is still being judged does not go behind "That is not sent."
+      turn.over.abort()
       const { heard } = turn, isOrder = turn.acting || turn.maybe
       const isAsked = !isOrder && (isQuestion(heard) || isForChief(heard) || asksStatus(heard) || asksPicture(heard))
       noticed = true
       if (isAsked) { asked = { heard, at: talk.now(), tongue: talk.tongue }; late = undefined }
       turn.code.push('the model server refuses us, so it is not asked, and the talk is over', ...(isAsked ? ['what they asked is kept, and answered once it is back'] : []))
-      const said = turn.sent.length ? '' : (isOrder ? SAID.unsentAway : isAsked ? SAID.away : SAID.down)[talk.tongue]
+      const said = turn.sent.length ? '' : until !== undefined ? usedUpSaid(talk.tongue, { until, isUnsent: isOrder }) : (isOrder ? SAID.unsentAway : isAsked ? SAID.away : SAID.down)[talk.tongue]
       // The devices say nothing more once they are told.
       isSaying = true
       setTimeout(heardIt, HEARD_MS).unref()
       await talk.finish(turn, said, { ends: true })
     },
-    model(is) {
+    model(is, when) {
+      const isAnother = is && isTold && when !== until
       isOut = is
+      until = when
+      if (isAnother) return talk.devices.model(true, until)
       // In a turn it is told as that ends.
       if (is) return tellPro()
       isTold = false

@@ -217,8 +217,8 @@ export async function ensureEngine(folder: string, pkg: EnginePackage, { signal,
   } catch (error) { throw failure(error, signal) }
 }
 
-/** `checking`: whether it is here is not known yet. */
-export type EngineStatus = 'checking' | 'preparing' | 'ready' | Failure
+/** `checking`: whether it is here is not known yet. `resting`: three packages were not the pinned one, and it is tried again in a day. */
+export type EngineStatus = 'checking' | 'preparing' | 'ready' | 'resting' | Failure
 
 /** One owner for all three minds. A local Pro starts it, never a remote one.
  *  The caller may keep listening while an attempt is in flight. */
@@ -276,8 +276,8 @@ export function openEngine({ folder, log, package: pinned, install }: {
       if (stop.signal.aborted) return
       state = (error as InstallFailed)?.kind ?? 'unavailable'
       isAbsent()
-      if (state === 'integrity') wrong++
-      const wait = state === 'integrity' && wrong >= WRONG ? WRONG_MS : RETRY_MS[Math.min(tries++, RETRY_MS.length - 1)]!
+      if (state === 'integrity' && ++wrong >= WRONG) state = 'resting'
+      const wait = state === 'resting' ? WRONG_MS : RETRY_MS[Math.min(tries++, RETRY_MS.length - 1)]!
       log(`[chief] engine: ${state}, retry in ${wait / 1000} s`)
       timer = setTimeout(() => { timer = undefined; start() }, wait)
       timer.unref()

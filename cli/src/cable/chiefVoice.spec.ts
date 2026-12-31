@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { VoiceFailed } from '../chief/model.js'
+import { VoiceFailed } from '../chief/voiceFailed.js'
 import type { VoiceAccess } from '../chief/types.js'
 import { VoiceWatch } from './chiefVoice.js'
 
 /** What the service does with each request, the last one from then on: its sound, some of it and then an error, or an error at once;
  *  no service at all. */
 let does: Array<'sound' | Error | ['sound', Error] | null>
+let untils: Array<number | undefined>
 let asked: string[]
 let changes: boolean[]
 let logs: string[]
@@ -20,7 +21,7 @@ const watch = () => new VoiceWatch({
     yield Buffer.alloc(320)
     if (what !== 'sound') throw what[1]
   } },
-  changed: (isOut) => changes.push(isOut), wanted: () => isWanted, log: (line) => logs.push(line),
+  changed: (isOut, until) => { changes.push(isOut); untils.push(until) }, wanted: () => isWanted, log: (line) => logs.push(line),
 })
 /** How many pieces of sound came of it. */
 const say = async (one: VoiceWatch, text = SHOP, signal = new AbortController().signal): Promise<number> => {
@@ -29,7 +30,7 @@ const say = async (one: VoiceWatch, text = SHOP, signal = new AbortController().
   return pieces
 }
 
-beforeEach(() => { vi.useFakeTimers(); does = ['sound']; asked = []; changes = []; logs = []; isWanted = true })
+beforeEach(() => { vi.useFakeTimers(); does = ['sound']; asked = []; changes = []; untils = []; logs = []; isWanted = true })
 afterEach(() => { vi.useRealTimers() })
 
 describe('whether Chief has a voice', () => {
@@ -51,6 +52,92 @@ describe('whether Chief has a voice', () => {
       expect(asked).toEqual([SHOP, PLAIN])
       expect(logs).toEqual([`[chief] voice out · VoiceFailed ${(what as VoiceFailed).code}`])
     })
+
+  // On 2026-12-31 the day's voice was used up at 17:34, and the service was asked for a word every half minute from then on.
+  it('used up for the day it is out at once, until then, and is asked for nothing by itself', async () => {
+    const until = Date.now() + 5 * 3_600_000, used = new VoiceFailed('the server answered HTTP_429', 'HTTP_429', until), one = watch()
+    does = [used]
+    await expect(say(one)).rejects.toBe(used)
+    expect([asked, changes, untils]).toEqual([[SHOP], [true], [until]])
+    await vi.advanceTimersByTimeAsync(4 * 3_600_000)
+    await expect(say(one)).rejects.toMatchObject({ code: 'USED_UP', until })
+    expect([asked, changes]).toEqual([[SHOP], [true]])
+    does = ['sound']
+    await vi.advanceTimersByTimeAsync(3_600_000)
+    expect([asked, changes]).toEqual([[SHOP, SHOP], [true, false]])
+    expect(await say(one)).toBe(1)
+    // Any other fault is tried by the one word again.
+    asked = []; does = [away, 'sound']
+    await say(one)
+    expect(asked).toEqual([SHOP, PLAIN, SHOP])
+  })
+  it('but at a touch, once a minute at most: the day may be made longer meanwhile, and it is back at once', async () => {
+    const until = Date.now() + 5 * 3_600_000, one = watch()
+    does = [new VoiceFailed('the server answered HTTP_429', 'HTTP_429', until)]
+    await say(one).catch(() => {})
+    asked = []
+    for (let second = 0; second < 90; second += 10) { await one.look(); await vi.advanceTimersByTimeAsync(10_000) }
+    // By what was refused: one word may fit still where no sentence does.
+    expect([asked, changes.at(-1)]).toEqual([[SHOP, SHOP], true])
+    does = ['sound']
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(asked).toHaveLength(2)
+    await one.look()
+    expect([asked.length, changes.at(-1)]).toEqual([3, false])
+    expect(await say(one)).toBe(1)
+    asked = []
+    await vi.advanceTimersByTimeAsync(6 * 3_600_000)
+    expect(asked).toEqual([])
+  })
+  it('and where it is used up still, it is asked once more and no more until the next hour that is told', async () => {
+    const one = watch(), used = (hours: number) => new VoiceFailed('the server answered HTTP_429', 'HTTP_429', Date.now() + hours * 3_600_000)
+    does = [used(1), used(3), 'sound']
+    await say(one).catch(() => {})
+    await vi.advanceTimersByTimeAsync(2.9 * 3_600_000)
+    expect([asked, changes]).toEqual([[SHOP, SHOP], [true, true]])
+    await vi.advanceTimersByTimeAsync(0.2 * 3_600_000)
+    expect(changes).toEqual([true, true, false])
+  })
+  it('a voice that is away, and is found used up as it is tried again, waits for that hour as well', async () => {
+    const one = watch(), until = Date.now() + 3_600_000
+    does = [away, away, new VoiceFailed('the server answered HTTP_429', 'HTTP_429', until)]
+    await say(one).catch(() => {})
+    await vi.advanceTimersByTimeAsync(50 * 60_000)
+    expect(asked).toEqual([SHOP, PLAIN, PLAIN])
+    // And why is told, for whoever touches it.
+    expect([changes, untils]).toEqual([[true, true], [undefined, until]])
+  })
+  it('a touch that does not reach it says nothing of the day: it is used up still, and tried by the same words', async () => {
+    const one = watch(), until = Date.now() + 5 * 3_600_000, used = new VoiceFailed('the server answered HTTP_429', 'HTTP_429', until)
+    does = [used, away, used]
+    await say(one).catch(() => {})
+    await one.look()
+    await vi.advanceTimersByTimeAsync(3_600_000)
+    await one.look()
+    expect([asked, changes, untils]).toEqual([[SHOP, SHOP, SHOP], [true], [until]])
+  })
+  it('away at the hour it was to be new, that hour is not told any more', async () => {
+    const one = watch(), until = Date.now() + 3_600_000
+    does = [new VoiceFailed('the server answered HTTP_429', 'HTTP_429', until), away]
+    await say(one).catch(() => {})
+    await vi.advanceTimersByTimeAsync(3_600_000)
+    expect([changes, untils]).toEqual([[true, true], [until, undefined]])
+    // And it is tried as often as any that is away.
+    expect(asked).toHaveLength(2)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(asked).toHaveLength(3)
+  })
+  it('found used up by a sentence while it is away, it waits for that hour, and is tried then', async () => {
+    const one = watch(), until = Date.now() + 3_600_000
+    does = [away, away, new VoiceFailed('the server answered HTTP_429', 'HTTP_429', until), 'sound']
+    await say(one).catch(() => {})
+    await say(one).catch(() => {})
+    expect([asked, untils]).toEqual([[SHOP, PLAIN, SHOP], [undefined, until]])
+    await vi.advanceTimersByTimeAsync(3_600_000 - 1_000)
+    expect(asked).toHaveLength(3)
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect([asked.length, changes.at(-1)]).toEqual([4, false])
+  })
 
   it('it is out where this computer has none', async () => {
     does = [null]

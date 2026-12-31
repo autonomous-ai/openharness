@@ -235,7 +235,7 @@ describe('people beside the Pro', () => {
   it('a yes right after somebody else has asked something is asked back once, in a few words, and the next one sends', async () => {
     await others(...CHAT); await puts('poster'); await others('did you find it')
     expect([await say('Yes.'), devices.sends]).toEqual(['Print it now, yes?', []])
-    expect([await say('Yes.'), devices.sends.length]).toEqual(['Sent to Site!', 1])
+    expect([await say('Yes.'), devices.sends.length]).toEqual(['Print it now, sent to Site.', 1])
   })
   it.each(['how was the soup', 'Can you hear me?', 'it is over there'])('"%s" between talks, and no verdict: silence', async (words) => {
     await others(...CHAT); later(10_000); odds = undefined

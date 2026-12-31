@@ -131,7 +131,7 @@ export function createChiefClient(dataDir: string, deps: {
   const keysShown = shown((ids: readonly string[]) => ({ type: 'chiefKeys', ids }))
   const newsShown = shown((ids: readonly string[]) => ({ type: 'chiefNews', ids }))
   const wroteShown = shown((to: string | undefined) => ({ type: 'chiefWrote', ...(to !== undefined && { to }) }))
-  const modelShown = shown((out: boolean) => ({ type: 'chiefModel', out }))
+  const modelShown = shown(({ out, until }: { out: boolean; until?: number }) => ({ type: 'chiefModel', out, ...(until !== undefined && { until }) }))
   /** Clips the devices have, whose `said` has not come. */
   const saying = new Set<number>()
   let words: NodeJS.Timeout | undefined
@@ -194,7 +194,7 @@ export function createChiefClient(dataDir: string, deps: {
     news: (ids) => newsShown.say(ids.slice(0, KEYS_MAX)),
     wrote: (to) => { void wroteShown.say(to) },
     wroteWords() { words ??= setTimeout(() => { words = undefined; void tell(dataDir, { type: 'chiefWords' }) }, WORDS_MS) },
-    model: (out) => { void modelShown.say(out) },
+    model: (out, until) => { void modelShown.say({ out, until }) },
     async take(id, forThem) {
       const answer = await ask(dataDir, { type: 'chiefTake', id, ...(forThem && { forThem }) }, { timeoutMs: TAKE_WAIT_MS }), ok = object(answer) ? answer.ok : undefined
       // Theirs go when no word comes, and Chief's own do not.

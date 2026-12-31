@@ -6,7 +6,7 @@ import type { ChiefState, Decision, Over, Reader } from '../types.js'
 import { FEELINGS } from './feeling.js'
 import { blockedSaid } from '../blocked.js'
 import { AWAY, SHORT } from '../standby.js'
-import { buildersWords, content, plain, tongueOf, wrongTongue, type Tongue } from './heard.js'
+import { afterYes, buildersWords, content, isYesOrNo, plain, tongueOf, WITH_LIMIT, wrongTongue, type Tongue } from './heard.js'
 import { MASK, redact } from '../listen/redact.js'
 import { DOES_VI } from './words.js'
 import { withoutOffers } from './offerMark.js'
@@ -176,6 +176,19 @@ const some = (names: string[], and: string, others: (n: number) => string): stri
 const WENT_TO: Record<Tongue, Array<(who: string) => string>> = {
   en: [(who) => `Sent to ${who}!`, (who) => `Done, it is with ${who}.`, (who) => `It is with ${who} now.`],
   vi: [(who) => `Gửi cho ${who} rồi nhé!`, (who) => `${who} nhận được rồi.`, (who) => `${who} có rồi nhé.`],
+}
+/** What of an answer is said is no more than so many words: the rest of a long one is on the screen. */
+const ANSWER_WORDS = 6
+/** Of whoever says it, or of what only they see: out of Chief's mouth it is another thing. */
+const OF_THEIRS = /(?:^| )(?:i|we|(?<!the )us|me|my|mine|our|ours|let s|tôi|mình|tụi mình|anh|chị|em|con)(?= |$)|^(?:here|there|wait|hold on|this|that|these|those|send|sent|but|not (?:now|yet|today|tonight)|đây|đó|khoan|chờ|đợi|gửi|nhưng)(?= |$)/u
+/** The answer that went, with what and to whom: "Navy, sent to Shop." Undefined where its words say nothing by themselves, as a bare yes, or another thing once they are cut:
+ *  "Publish all of it" is none of "Publish all of it but the prices". */
+export function answerSaid(went: string, to: string[], tongue: Tongue): string | undefined {
+  const isVi = tongue === 'vi', who = some([...new Set(to)], isVi ? 'và' : 'and', (n) => `${n} ${isVi ? 'agent khác' : 'others'}`)
+  const all = bareOption(sayable(went, 1_000)), first = all.split(/[,;:.!?…] | [–—-] | \(| (?:and|then|và|rồi) /u)[0]!.split(' ')
+  const said = all.split(' ').length <= ANSWER_WORDS ? all : first.slice(0, ANSWER_WORDS).join(' ').replace(first.length > ANSWER_WORDS ? /(?<= .*) (?:of|on|in|at|to|for|with|by|from|của|cho|với|ở|vào)(?: (?!(?:of|on|in|at|to|for|with|by|from|của|cho|với|ở|vào)(?: |$))\S+)*$/u : /$/u, ''), rest = all.slice(said.length)
+  if (!said || /[?"“”‘]/u.test(went) || isYesOrNo(said) || afterYes(said) !== said || OF_THEIRS.test(plain(said)) || tongueOf(said, tongue) !== tongue || WITH_LIMIT.test(plain(rest)) || redact(went) !== went) return undefined
+  return isVi ? `${said}, gửi cho ${who} rồi.` : `${said}, sent to ${who}.`
 }
 /** What was asked for in [words] did not go, and nobody knows what else to do with it. It says whose words it means: "That is not sent yet", behind an order
  *  that had just gone, was heard of that one, and who says it again sends it twice. */
@@ -377,7 +390,7 @@ export const bareOption = (option: string): string => option.replace(/^(?:yes|no
 /** They chose it by its place, before they had heard it: what that is, and whether it goes. */
 export function chosenSaid(option: string, at: number, who: string, tongue: Tongue): string {
   const its = bareOption(option).replace(INSIDE, (first) => first.toLowerCase())
-  return tongue === 'vi' ? `Cái thứ ${['nhất', 'hai', 'ba'][at]} là ${its}. Báo ${who} vậy nhé?` : `The ${['first', 'second', 'third'][at]} one is ${its}. Shall I tell ${who}?`
+  return tongue === 'vi' ? `Cái thứ ${['nhất', 'hai', 'ba'][at]}: ${its}. Báo ${who} vậy nhé?` : `The ${['first', 'second', 'third'][at]} one: ${its}. Shall I tell ${who}?`
 }
 /** One option said back, as a question that a yes answers. */
 export function backSaid(option: string, tongue: Tongue): string {
@@ -722,6 +735,7 @@ export const SAID = {
   closed: { en: '[concerned] That agent is closed now. Nothing was sent.', vi: '[concerned] Agent đó đã đóng rồi. Chưa gửi gì cả.' },
   preparing: { en: "[concerned] I'm still getting ready. Give me a few minutes.", vi: '[concerned] Chief đang chuẩn bị, chờ vài phút nhé.' },
   setupNetwork: { en: "[concerned] I can't get online to finish setting up. I'll keep trying.", vi: '[concerned] Chưa vào được mạng để chuẩn bị xong. Chief sẽ thử tiếp.' },
+  setupRests: { en: "[concerned] I can't finish setting up today. I'll try again tomorrow.", vi: '[concerned] Hôm nay chưa chuẩn bị xong được. Mai Chief sẽ thử tiếp.' },
   setupDisk: { en: "[concerned] This computer is out of space, so I can't finish setting up.", vi: '[concerned] Máy này hết chỗ trống nên Chief chưa chuẩn bị xong được.' },
 } as const satisfies Record<string, Record<Tongue, string>>
 /** Whether it is still needed: "that" where they have just heard of it, else by its name. "Forget it." came six sentences after the question, and

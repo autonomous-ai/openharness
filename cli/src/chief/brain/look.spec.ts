@@ -2,6 +2,7 @@ import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
 import { AT_ONCE, lookAt, LOOKS, readAnswer, type LookAccess } from './look.js'
+import { takesKey, whenAsked } from './reason.js'
 
 const yes = {
   asks: 'when it goes live', if_silent: 'it waits', need: 'choice' as const, forbidden_by: '', bring: true, why: 'a release', question: 'Live tonight?', options: ['Tonight', 'After the sale'], pick: 1, pick_why: 'the sale matters more', kind: 'ship' as const,
@@ -77,6 +78,20 @@ describe('a look', () => {
     const over = await model(() => 429, { 'x-should-retry': 'false' })
     expect((await lookAt('x', over.access)).failed).toEqual(['used up', 'used up', 'used up'])
     expect(over.asked).toHaveLength(LOOKS)
+  })
+
+  // Each was put again every ten seconds until its time was up, as the server said only when it is over (2026-12-31).
+  it('a server that asks for hours is asked once, and the plain word tells until when', async () => {
+    const over = await model(() => 429, { 'retry-after': '47927' })
+    const began = Date.now()
+    expect((await lookAt('x', over.access)).failed).toEqual(['used up', 'used up', 'used up'])
+    expect(over.asked).toHaveLength(LOOKS)
+    const hours: Array<number | undefined> = [], untold = whenAsked((_, till) => { hours.push(till && Math.round((till - began) / 60_000)) })
+    const { until } = await takesKey(over.access, true) as { until: number }
+    untold()
+    // All that watch the model hear it with that, and the word had room for a turn.
+    expect([hours, over.asked.at(-1)!.body.max_tokens]).toEqual([[799], 32_000])
+    expect(Math.round((until - began) / 60_000)).toBe(799)
   })
 
   it('stops when it is no longer wanted, and says when nobody is there', async () => {

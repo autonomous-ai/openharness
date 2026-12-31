@@ -12,6 +12,8 @@ import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 const SOON = "I'm still getting ready. Give me a few minutes.", ASKS = 'Why did the demo take so long?'
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, docs: ChiefAgent
+/** The model's day is used up. */
+let out: boolean
 let state: EngineStatus, asked: string[], voices: number, ready: () => void, absent: () => void
 /** What the model makes of a question, once it is there. */
 let mind: (text: string, signal?: AbortSignal) => string | Promise<string>
@@ -29,6 +31,7 @@ beforeEach(async () => {
   delivery = openDelivery({ reader, decisions, devices })
   state = 'preparing'
   asked = []
+  out = false
   voices = 0
   mind = () => 'Two pages are live.'
   const isAbsent = new Promise<void>((done) => { absent = done })
@@ -42,7 +45,7 @@ beforeEach(async () => {
       return { text: out, tokens: 1, run: { out, ms: 1 } }
     },
   }
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {} })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, isOut: () => out, checkOut: async () => out, log: () => {} })
   talk.line({ pro: true, quiet: false })
   talk.line({ locked: false })
 })
@@ -185,6 +188,30 @@ it('is not answered twice where they asked the same again themselves', async () 
   over()
   await pass(10 * 60_000)
   expect(said()).toEqual([SOON, 'Two pages are live.'])
+})
+
+it('is kept while the model\'s day is used up, asked of nobody, and answered as it is back', async () => {
+  await say(ASKS)
+  over()
+  mind = () => { out = true; talk.model(true, Date.now() + 14 * 60 * 60_000); throw new SessionFailed('model', true) }
+  ready()
+  // An allowance that was raised a little is soon used up again: none of these is a try that failed.
+  for (let times = 1; times <= 3; times++) {
+    await pass(15 * 60_000)
+    expect([asked.length, said()]).toEqual([times, [SOON]])
+    if (times === 3) mind = () => 'Two pages are live.'
+    out = false
+    talk.model(false)
+  }
+  await pass(5 * 60_000)
+  expect(asked).toHaveLength(4)
+  expect(said().filter((text) => text.endsWith('You asked: why did the demo take so long? Two pages are live.'))).toHaveLength(1)
+})
+
+it('names no few minutes to who asks while three wrong packages rest it for a day', async () => {
+  await pass(30_000)
+  state = 'resting'
+  expect(await say(ASKS)).toBe("I can't finish setting up today. I'll try again tomorrow.")
 })
 
 it('is asked three times of a model that fails, and then no more', async () => {

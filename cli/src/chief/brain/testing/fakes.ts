@@ -221,7 +221,8 @@ export class FakeDevices implements Devices {
   wrote(): void { /* no other computer */ }
   /** That the model is out, or answers again, each time it was told. */
   readonly outs: boolean[] = []
-  model(out: boolean): void { this.outs.push(out); this.wake() }
+  model(out: boolean, until?: number): void { this.outs.push(out); this.outUntil = until; this.wake() }
+  outUntil: number | undefined
   /** Of each that was sent, whether it was to go only while its agent rests. */
   readonly resting: Array<true | undefined> = []
   async send(to: Parameters<Devices['send']>[0]): ReturnType<Devices['send']> {
@@ -245,7 +246,7 @@ export class FakeDevices implements Devices {
 }
 
 /** What the model wrote, an offer in it (`<offer to="Shop">…</offer>`) with the code that this talk gave it at the end of [asked]. */
-export const coded = (wrote: string, asked: string): string => wrote.replace('<offer to=', `<offer code="${/its code is (\w+)/.exec(asked)?.[1] ?? ''}" to=`)
+export const coded = (wrote: string, asked: string): string => wrote.replace('<offer to=', `<offer code="${/with code="(\w+)"/.exec(asked)?.[1] ?? ''}" to=`)
 /** [text] as it is to be heard, and what it offers behind it. */
 export const written = (text: string, asked: string): string => { const at = text.indexOf('<offer '), end = at < 0 ? text.length : at; return coded(`<say>${text.slice(0, end)}</say>${text.slice(end)}`, asked) }
 

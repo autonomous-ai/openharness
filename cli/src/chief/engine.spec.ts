@@ -442,8 +442,10 @@ describe('Chief’s own engine', () => {
     const engine = openEngine({ folder, log: () => {}, install })
     try {
       engine.start()
-      await vi.advanceTimersByTimeAsync(5_000 + 10_000)
-      expect(install).toHaveBeenCalledTimes(3)
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect([install.mock.calls.length, engine.status()]).toEqual([2, 'integrity'])
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect([install.mock.calls.length, engine.status()]).toEqual([3, 'resting'])
       await vi.advanceTimersByTimeAsync(24 * 60 * 60_000 - 1)
       expect(install).toHaveBeenCalledTimes(3)
       kind = 'network'

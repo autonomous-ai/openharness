@@ -1,14 +1,15 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { openReach, type Reach } from './reach.js'
-import { untilFree } from './reason.js'
+import { type Taken, untilFree } from './reason.js'
 
-let reach: Reach, probes: number, answers: 'took' | 'refused' | 'none', changes: boolean[]
+let reach: Reach, probes: number, roomy: number, answers: Taken, changes: boolean[], hours: Array<number | undefined>
 beforeEach(() => {
   vi.useFakeTimers()
-  probes = 0
+  probes = roomy = 0
   answers = 'refused'
   changes = []
-  reach = openReach({ log: () => {}, trace: () => 's', changed: (isOut) => changes.push(isOut), probe: async () => { probes++; return answers } })
+  hours = []
+  reach = openReach({ log: () => {}, trace: () => 's', changed: (isOut) => { changes.push(isOut); hours.push(reach.until()) }, probe: async (isUsedUp) => { probes++; if (isUsedUp) roomy++; return answers } })
 })
 afterEach(() => { reach.close(); vi.useRealTimers() })
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
@@ -60,4 +61,71 @@ it('holds nothing once it is closed', async () => {
   await reach.check()
   reach.close()
   expect(untilFree()).toBeUndefined()
+})
+
+it('is not asked by itself before its day is over, and then at once', async () => {
+  const until = Date.now() + 13 * 3_600_000
+  answers = { until }
+  reach.took(false)
+  expect(await reach.check()).toBe(true)
+  expect([changes, probes, reach.until()]).toEqual([[true], 1, until])
+  for (let hour = 0; hour < 12; hour++) { await pass(3_600_000); reach.took(false); expect(await reach.check()).toBe(true) }
+  expect(probes).toBe(1)
+  answers = 'took'
+  await pass(3_600_000)
+  expect([changes, probes, reach.isOut(), reach.until()]).toEqual([[true, false], 2, false, undefined])
+})
+
+// On 2026-12-31 the day's allowance was raised two minutes after it was used up.
+it('is asked at a touch while its day is used up, once a minute at most, and is back at once where it answers', async () => {
+  answers = { until: Date.now() + 13 * 3_600_000 }
+  reach.took(false)
+  await reach.check()
+  expect([await reach.tryNow(), probes]).toEqual([false, 1])
+  await pass(61_000)
+  expect(await Promise.all([reach.tryNow(), reach.tryNow()])).toEqual([false, false])
+  expect([await reach.tryNow(), probes]).toEqual([false, 2])
+  await pass(61_000)
+  answers = 'took'
+  expect([await reach.tryNow(), probes, changes, reach.until()]).toEqual([true, 3, [true, false], undefined])
+})
+
+it('is asked as soon as a computer that slept past that hour is awake', async () => {
+  answers = { until: Date.now() + 13 * 3_600_000 }
+  reach.took(false)
+  await reach.check()
+  // Its timers stood still meanwhile.
+  vi.setSystemTime(Date.now() + 14 * 3_600_000)
+  answers = 'took'
+  await pass(60_000)
+  expect([changes, probes]).toEqual([[true, false], 2])
+})
+
+// The server refuses only what is more than is left: each question was refused, and the plain word was answered each time.
+it('believes the hour that a refused call names, and no small answer after it', async () => {
+  answers = 'took'
+  const until = Date.now() + 13 * 3_600_000
+  reach.took(false, until)
+  expect([reach.isOut(), reach.until(), probes]).toEqual([true, until, 0])
+  reach.took(true)
+  reach.took(false, until + 200)
+  expect([reach.isOut(), changes]).toEqual([true, [true]])
+  // At a touch it is asked with room for a whole turn.
+  await pass(61_000)
+  expect([await reach.tryNow(), probes, roomy, changes]).toEqual([true, 1, 1, [true, false]])
+})
+
+it('says no hour that is past, where it fails otherwise by then', async () => {
+  const until = Date.now() + 13 * 3_600_000
+  reach.took(false, until)
+  answers = 'none'
+  await pass(12 * 3_600_000)
+  expect(await reach.tryNow()).toBe(false)
+  expect([hours, reach.until()]).toEqual([[until], until])
+  await pass(3_600_000)
+  expect([reach.isOut(), changes, hours]).toEqual([true, [true, true], [until, undefined]])
+  // And is tried as any that refuses.
+  answers = 'took'
+  await pass(5_000)
+  expect(reach.isOut()).toBe(false)
 })

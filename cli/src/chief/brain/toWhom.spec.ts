@@ -311,13 +311,13 @@ describe('in a talk', () => {
     // It is before them all the same.
     if (words.startsWith('could')) return
     odds = 3
-    expect(await say('yes, Site')).toBe('Sent to Site!')
+    expect(await say('yes, Site')).toBe('Open it, sent to Site.')
   })
   it('asks of what takes back what went whom it was for, and stops nobody for the room', async () => {
     odds = -6
     await theirs('how is Site')
     await puts()
-    expect(await theirs('yes, open it')).toMatch(/^Sent/)
+    expect(await theirs('yes, open it')).toBe('Open it, sent to Site.')
     expect(await say('cancel that')).toBe('')
     expect(overheard.at(-1)!.heard).toBe('cancel that')
     expect(devices.sends).toHaveLength(1)
@@ -330,7 +330,7 @@ describe('in a talk', () => {
     expect([devices.sends, decisions.get(beta.id)?.how]).toEqual([[], undefined])
     // And its question stands.
     odds = 3
-    expect(await say('yes, Site')).toBe('Sent to Site!')
+    expect(await say('yes, Site')).toBe('Open it, sent to Site.')
   })
   it('knows a call beside the Pro though Chief has just asked something', async () => {
     await theirs('how is Site')

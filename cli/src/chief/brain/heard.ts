@@ -411,7 +411,10 @@ export function understood(d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'
     if (exact !== undefined) return { option: exact, sure: true }
   }
   // "Keep them after all.", "give them away instead.": only that they have changed their mind stands beside it.
-  const bare = plain(words).replace(/(?: (?:after all|instead|rather|please|then))+$/u, ''), settled = bare === plain(words) ? undefined : optionOf(options, bare)
+  // "Give the old ones away" is "give them away", where it is the old ones that were asked about.
+  const asks = plain(d.spoken).split(' ')
+  const bare = plain(words).replace(/(?: (?:after all|instead|rather|please|then))+$/u, '').replace(/^(?:(?:actually|well|oh|wait|sorry) )*(?:tell (?:them|it) to )?/u, '')
+    .replace(/(?<= )the ((?:\p{L}+ )?)ones?(?= |$)/u, (all, which: string) => (which === '' || asks.includes(which.trim()) ? 'them' : all)), settled = bare === plain(words) ? undefined : optionOf(options, bare)
   if (settled !== undefined) return { option: settled, sure: true }
   // "Perfect, print it.": they like it, and say what they want. "Cool, no." is said back, and "great, but not yet" is clear.
   const wish = words.replace(LIKES_IT, '')
@@ -903,7 +906,7 @@ export function onlyAnswers(words: string, asks: string): boolean {
   return (BEGINS.has(first) || WANTS.test(`${rest} `) || /^(?:the|that|this|cái)$/u.test(first) || (content(first).length > 0 && of(first)) || AT_TIME.test(rest))
     && rest.replace(new RegExp(TIME, 'gu'), ' ').split(' ').every((word) => BEGINS.has(word) || /^\d+$/.test(word) || of(word))
 }
-const WITH_LIMIT = has('only|but|except|without|unless|until|first|instead|after|before|once|if|when|chỉ|trừ|nhưng|ngoại trừ|cho đến khi|đến khi|sau khi|trước khi|thay vì|nếu|khi')
+export const WITH_LIMIT = has('only|but|except|without|unless|until|first|instead|after|before|once|if|when|chỉ|trừ|nhưng|ngoại trừ|cho đến khi|đến khi|sau khi|trước khi|thay vì|nếu|khi')
 /** What is done with a thing. */
 const DOES_WITH = new Set([...BEGINS].filter((word) => !/^(?:but|if|when|once|until|unless|after|with|without|for|instead|rather|either|neither|both|all|none|half|except|yes|no|never|not|only|just|always|nhưng|nếu|khi|sau|trước|cho|cả|ừ|vâng|dạ|được|không|chỉ|đừng|cứ|thôi)$/u.test(word)))
 export function answersIt(words: string, d: Pick<Decision, 'question' | 'spoken' | 'options' | 'topic' | 'facts' | 'yes' | 'no'>): boolean | undefined {

@@ -35,7 +35,7 @@ describe.skipIf(!REAL_CLAUDE)('Where it is loud', () => {
     // What it can make nothing of it asks about, and what they want done it offers to pass on.
     story.hears.push({ when: /./, answer: (look) => { const words = said(look), to = WANTED.find(([one]) => one === words)?.[1]; 
       // It hands over what it would pass on (brain/offerMark.ts), with the code of this talk: code asks them that, and keeps it for their yes.
-      if (to) return [`<say></say><offer code="${/its code is (\w+)/.exec(look.asked)?.[1]}" to="${to}">${words}</offer>`]
+      if (to) return [`<say></say><offer code="${/with code="(\w+)"/.exec(look.asked)?.[1]}" to="${to}">${words}</offer>`]
       const [, agent, first, rest] = /^Tell (docs|site) to (.)(.*)$/.exec(words) ?? []
       if (agent) return [{ use: 'tell', input: { agents: [agent], message: `${first!.toUpperCase()}${rest}`, words } }, 'All right.']
       if (/^Tell the one /.test(words)) return ['Docs, or site?']

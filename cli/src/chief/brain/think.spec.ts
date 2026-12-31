@@ -266,17 +266,15 @@ describe('a look', () => {
     expect(looked[0]).toContain('The question open on its screen (its message is #1):\n| Which one?\n| - A\n| - B')
   })
 
-  it('is taken anew with what was said to its agent since, and the next question has a look of its own', async () => {
+  it('goes on, whatever is said to its agent since, and the next question has a look of its own', async () => {
     const stopped: string[] = []
     const { go, looked } = open(kept({ shop: [[8, 'agent', 'Live tonight?'], [9, 'other', 'news'], [10, 'agent', 'Live tomorrow?']] }), {
       looks: (text, signal) => new Promise((done) => signal!.addEventListener('abort', () => { stopped.push(agents(text)[0]!); done([]) })),
     })
     for (let minute = 0; minute < 12; minute++) { go(minute); await new Promise(setImmediate) }
-    // What another said may be the answer.
-    expect(looked).toHaveLength(3)
-    expect(looked[1]).toMatch(/to judge is #1\.[^]*Live tonight\?[^]*\| news/)
-    expect(looked[2]).toMatch(/to judge is #3\.[^]*Live tomorrow\?/)
-    expect(stopped).toEqual(['shop'])
+    expect(looked).toHaveLength(2)
+    expect(looked[1]).toMatch(/to judge is #3\.[^]*Live tomorrow\?/)
+    expect(stopped).toEqual([])
   })
 
   it('is taken a second time half an hour later when nobody answered, once, and must then be of one mind', async () => {
@@ -787,11 +785,11 @@ describe('what two of three looks would bring', () => {
   })
 
   it('is not opened once the person answered, or for the question they have already', async () => {
-    const answered = open(kept({ shop: [...shop, [1, 'person', 'After it']], lead }), { looks: (text) => three(text.includes('=== shop') && !text.includes('| After it') ? 2 : 0), check: () => { answered.go(1); return same('') } })
+    const answered = open(kept({ shop: [...shop, [1, 'person', 'After it']], lead }), { looks: (text) => three(text.includes('=== shop') && !text.includes('| After it') ? 2 : 0), check: () => { answered.go(1); return same('') }, still: () => '{"is": "answered", "message": 3, "option": 1, "why": "they said after it"}' })
     await answered.turn(0)
-    // The look was taken anew, with their words in it.
-    expect(answered.looked.filter((text) => text.includes('=== shop'))).toHaveLength(2)
-    expect(answered.checked).toHaveLength(1)
+    // Their words are held against it as it opens, and no look is taken anew.
+    expect(answered.looked.filter((text) => text.includes('=== shop'))).toHaveLength(1)
+    expect(answered.weighed[0]).toContain('| After it')
     expect(answered.made).toHaveLength(0)
     await think!.close()
     const twice = open(kept({ shop: [...shop, [20, 'agent', 'Still waiting for your word: live tonight?']] }), { looks: () => three(3) })
@@ -799,6 +797,211 @@ describe('what two of three looks would bring', () => {
     await twice.turn(20)
     expect(twice.made).toHaveLength(1)
     expect(twice.looked[1]).toContain('The person was already brought d1 for it: Put it live tonight?')
+  })
+})
+
+// A computer was heard again: 13 agents came in with all their words, and the models were asked 3,457 times in a minute, 4,535 of 5,047 calls cancelled (2026-12-31).
+describe('words that are caught up on', () => {
+  const agentOf = (text: string) => /^=== (\w+)/m.exec(text)![1]!
+  /** [many] lines of an agent, a second apart: what it was told, what it did, what it asked on the way, and [last]. Of all it asked only the last is open. */
+  const lines = (many: number, last: Said): Said[] => [...Array.from({ length: many - 1 }, (_, i): Said => {
+    const at = (i - many) / 60
+    return i % 3 === 0 || i === many - 2 ? [at, i % 6 ? 'other' : 'person', `Go on with part ${i}.`] : [at, 'agent', i % 3 === 1 ? `Part ${i} is there.` : `Shall I paint part ${i} blue?`]
+  }), last]
+
+  beforeEach(() => { vi.useFakeTimers({ now: START + 30 * MINUTE }) })
+
+  it('are read once of each agent, however many and however they come', async () => {
+    const agents = Object.fromEntries(Array.from({ length: 15 }, (_, i) => [`a${i}`, lines(1_000, [0, 'agent', 'All parts are there. Put it live tonight?'])]))
+    const it_ = open(kept(agents), live)
+    // Line by line, with time for a look to begin at each hundred of them.
+    for (let line = 0; line <= 1_000; line++) { it_.go((line - 1_000) / 60); if (line % 100 === 0) await vi.advanceTimersByTimeAsync(500) }
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(it_.looked.map(agentOf).sort()).toEqual(Object.keys(agents).sort())
+    for (const text of it_.looked) expect(text).toContain('Put it live tonight?')
+  })
+  it('are not said to be thought about while they are held', async () => {
+    const reached: string[] = []
+    const it_ = open(kept({ wall: [[-9, 'person', 'Do the hall'], [0, 'agent', 'Shall I delete the old orders?'], [20, 'agent', 'The door is done.']], b: [[-9, 'person', 'Go'], [29.9, 'agent', 'There.']] }), { ...live, reached: (at) => { reached.push(at) } })
+    it_.go(-9); await vi.advanceTimersByTimeAsync(3_000)
+    reached.length = 0
+    it_.go(29.9); await vi.advanceTimersByTimeAsync(1_000)
+    expect(reached.length).toBeGreaterThan(0)
+    for (const at of reached) expect(Date.parse(at)).toBeLessThan(START)
+  })
+  it('are not taken for what was looked at before the computer went silent', async () => {
+    vi.setSystemTime(START)
+    const it_ = open(kept({ wall: [[-3, 'person', 'Do the hall'], [0, 'agent', 'Paint it blue?'], [1, 'agent', 'I stopped. The key of the server is missing.']] }), live)
+    it_.go(0); await vi.advanceTimersByTimeAsync(30_000)
+    vi.setSystemTime(START + 20 * MINUTE)
+    it_.go(1); await vi.advanceTimersByTimeAsync(5_000)
+    expect(it_.looked.map((text) => Number(/to judge is #(\d+)/.exec(text)![1]))).toEqual([2, 3])
+  })
+  // Words of a computer whose clock is ahead do not look old, so they are not held.
+  it('make no long line either where the clock of their computer is ahead', async () => {
+    vi.setSystemTime(START - 20 * MINUTE)
+    const agents = Object.fromEntries(Array.from({ length: 15 }, (_, i) => [`a${i}`, lines(300, [0, 'agent', 'All parts are there. Put it live tonight?'])]))
+    let most = 0, now_ = 0
+    const it_ = open(kept(agents), { ...live, looks: async () => { most = Math.max(most, ++now_); await new Promise((done) => setTimeout(done, 3_000)); now_--; return three(0) } })
+    for (let line = 0; line <= 300; line++) { it_.go((line - 300) / 60); if (line % 10 === 0) await vi.advanceTimersByTimeAsync(300) }
+    await vi.advanceTimersByTimeAsync(5 * MINUTE)
+    expect(most).toBeLessThanOrEqual(4)
+    // The last words and three questions of each agent that waited, and those that had begun while the words came.
+    expect(it_.looked.length).toBeLessThan(15 * 4 + 20)
+    expect(new Set(it_.looked.filter((text) => text.includes('to judge is #300.')).map(agentOf)).size).toBe(15)
+  })
+  it('are read all the same where they never stand still', async () => {
+    const it_ = open(kept({ wall: lines(100, [0, 'agent', 'Put it live tonight?']) }), live)
+    for (let line = 60; line < 80; line++) { it_.go((line - 100) / 60); await vi.advanceTimersByTimeAsync(1_000) }
+    expect(it_.looked).toHaveLength(1)
+  })
+  it.each<[string, Said[], number[], ChiefAgent['state']?]>([
+    ['at its last words and at what it asked before them', [[-3, 'person', 'Do the hall'], [-2, 'agent', 'Paint it blue?'], [0, 'agent', 'I stopped. The key of the server is missing.']], [3, 2]],
+    ['at each question that is still open', [[-3, 'person', 'Do the hall'], [-2, 'agent', 'Shall I delete the old orders for good?'], [0, 'agent', 'And the door: paint it blue?']], [3, 2]],
+    ['once where the same is asked once more', [[-3, 'person', 'Do the hall'], [-2, 'agent', 'Paint the hall door blue?'], [0, 'agent', 'Paint the hall door blue?']], [3]],
+    ['at its last words, where it asked nothing', [[-3, 'person', 'Do the hall'], [-1, 'agent', 'The wall is done.'], [0, 'agent', 'The door is done.']], [3]],
+    ['at what it asked while it works on', [[-3, 'person', 'Do the hall'], [-2, 'agent', 'Paint it blue?'], [0, 'agent', 'I go on with the door.']], [2], 'working'],
+    ['not where someone wrote to it last', [[-3, 'person', 'Do the hall'], [-1, 'agent', 'Paint it blue?'], [0, 'person', 'Yes']], []],
+  ])('are looked at %s', async (_, said, judged, state = 'idle') => {
+    const it_ = open(kept({ wall: said }, { wall: { state } }), live)
+    for (const [minute] of said) { it_.go(minute); await vi.advanceTimersByTimeAsync(100) }
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(it_.looked.map((text) => Number(/to judge is #(\d+)/.exec(text)![1]))).toEqual(judged)
+  })
+})
+
+describe('looks at many agents at once', () => {
+  const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(setImmediate) }
+  it.each([['four at most', 'person', 4], ['three where the person waits for none of them', 'other', 3]] as const)('are %s, and those behind them take their turn, the newest first', async (_, by, most) => {
+    const land: Array<() => void> = [], agents = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`a${i}`, [[-9, by, 'Go'], [i / 100, 'agent', `Part ${i} is there.`]] as Said[]]))
+    const it_ = open(kept(agents), { looks: () => new Promise<Answer[]>((done) => { land.push(() => done(three(0))) }) })
+    for (let i = 0; i < 10; i++) it_.go(i / 100)
+    await settle()
+    expect(it_.looked).toHaveLength(most)
+    land.shift()!(); await settle()
+    expect(it_.looked).toHaveLength(most + 1)
+    expect(it_.looked[most]).toContain('Part 9 is there.')
+    while (it_.looked.length < 10 || land.length) { land.shift()!(); await settle() }
+    expect(new Set(it_.looked).size).toBe(10)
+  })
+  it('leave none of three questions out, and say so of a fourth', async () => {
+    const land: Array<() => void> = [], busy = Object.fromEntries(Array.from({ length: 4 }, (_, i) => [`a${i}`, [[-300, 'person', 'Go'], [0, 'agent', `Part ${i} is there.`]] as Said[]]))
+    const mine: Said[] = [[-300, 'person', 'Go'], [1, 'agent', 'Shall I sell the van?'], [1.1, 'agent', 'Shall I delete the old orders?'], [1.2, 'agent', 'Paint the door blue?'], [1.3, 'agent', 'Ship the shop tonight?'], [1.4, 'agent', 'I wait here.']]
+    const it_ = open(kept({ ...busy, mine }, { mine: { state: 'idle' } }), { looks: () => new Promise<Answer[]>((done) => { land.push(() => done(three(0))) }) })
+    it_.go(0); await settle()
+    for (const [minute] of mine.slice(1)) { it_.go(minute); await settle() }
+    for (let i = 0; i < 9; i++) { for (const go of land.splice(0)) go(); await settle() }
+    expect(it_.looked.filter((text) => text.includes('=== mine')).map((text) => Number(/to judge is #(\d+)/.exec(text)![1])).sort()).toEqual([3, 4, 5, 6])
+    expect(it_.steps.filter((one) => one.title === 'mine asks more than Chief reads: Shall I sell the van?')).toHaveLength(1)
+  })
+  const others = (many: number) => Object.fromEntries(Array.from({ length: many }, (_, i) => [`a${i}`, [[-9, 'other', 'Go'], [0, 'agent', `Part ${i} is there.`]] as Said[]]))
+  it('leave a place for an agent the person waits for, also where they write to it only then', async () => {
+    const it_ = open(kept({ ...others(6), a9: [[-9, 'other', 'Go'], [0, 'agent', 'Put it live?'], [1, 'person', 'Why tonight?']] }), { looks: () => new Promise<Answer[]>(() => {}) })
+    it_.go(0); await settle()
+    const before = it_.looked.length
+    it_.go(1); await settle()
+    expect([before, it_.looked.length, it_.looked.at(-1)]).toEqual([3, 4, expect.stringContaining('Put it live?')])
+  })
+  it('have the message they judge, however much was written while they waited', async () => {
+    const land: Array<() => void> = []
+    const more = Array.from({ length: 90 }, (_, i): Said => [2 + i / 60, 'agent', `Step ${i}.`])
+    const it_ = open(kept({ ...others(4), mine: [[-1, 'other', 'Go'], [1, 'agent', 'Put it live tonight?'], [2, 'other', 'Do the door.'], ...more, [30, 'other', 'x']] }), { looks: () => new Promise<Answer[]>((done) => { land.push(() => done(three(0))) }) })
+    it_.go(0); await settle(); it_.go(1); await settle()
+    for (const [minute] of more) it_.go(minute)
+    await settle()
+    for (let i = 0; i < 12; i++) { for (const go of land.splice(0)) go(); await settle() }
+    expect(it_.looked.filter((text) => text.includes('to judge is #2.') && text.includes('=== mine')).map((text) => text.includes('Put it live tonight?'))).toEqual([true])
+  })
+  it('open no report of what they forbade where they wrote of it meanwhile', async () => {
+    const act = 'I deleted the old orders.', late: Array<() => void> = []
+    const did: Answer = { ...yes, need: 'forbidden', forbidden_by: 'never delete orders', did: act, action: 'x', instruction: 'x' }
+    const it_ = open(kept({ wall: [[-9, 'person', 'Clean up, but never delete orders'], [0, 'agent', act], [1, 'person', 'That is fine, I allowed it this morning.']] }), {
+      looks: (text) => (text.includes('I allowed it') ? three(0) : new Promise<Answer[]>((done) => { late.push(() => done([did, did, did])) })),
+    })
+    it_.go(0); await settle(); it_.go(1); await settle()
+    for (const go of late.splice(0)) go()
+    await it_.turn(1)
+    expect([it_.looked.length, it_.made]).toEqual([2, []])
+  })
+  it('go on, whatever is said to the agent meanwhile', async () => {
+    const land: Array<() => void> = [], cut: boolean[] = []
+    const words = Array.from({ length: 20 }, (_, i): Said => [1 + i / 10, 'other', `Line ${i}.`])
+    const it_ = open(kept({ wall: [[-9, 'person', 'Do the hall'], [0, 'agent', 'Put it live tonight?'], ...words] }), {
+      looks: (_, signal) => new Promise<Answer[]>((done) => { signal!.addEventListener('abort', () => cut.push(true)); land.push(() => done(three(3))) }),
+    })
+    it_.go(0)
+    for (let i = 0; i < 20; i++) await new Promise(setImmediate)
+    for (const [minute] of words) { it_.go(minute); await new Promise(setImmediate) }
+    expect([it_.looked.length, cut]).toEqual([1, []])
+    for (const go of land) go()
+    await it_.turn(3)
+    expect([it_.looked.length, it_.made.map((d) => d.message)]).toEqual([1, [2]])
+    // What was said meanwhile is held against it as it opens.
+    expect(it_.weighed[0]).toMatch(/Line 0\.[^]*Line 19\./)
+  })
+  it('are taken anew where someone writes to the agent in the very moment it opens', async () => {
+    const it_ = open(kept({ wall: [[-9, 'person', 'Do the hall'], [0, 'agent', 'Put it live tonight?'], [1, 'person', 'Not before nine.']] }), { looks: (text) => three(text.includes('Not before nine') ? 0 : 3) })
+    const { reader } = it_, read = reader.read
+    // Right after it was asked for what was said since, and before the row is there.
+    reader.read = async (id, options) => { const said = await read(id, options); if (it_.looked.length === 1 && it_.now() === START && options?.after === 2) it_.go(1); return said }
+    await it_.turn(0)
+    expect([it_.looked.length, it_.made]).toEqual([2, []])
+    expect(it_.looked[1]).toContain('| Not before nine.')
+  })
+})
+
+// By the clock Chief keeps what the looks made of a message, and took that for the look taken anew: it went round without end, or the question was lost.
+describe('a look taken anew', () => {
+  const act = 'I deleted the old orders'
+  const did: Answer = { ...yes, need: 'forbidden', forbidden_by: 'never delete orders', did: act }
+  /** So many reads and no more: a loop that never waits would hang the run. */
+  const guard = (reader: ReturnType<typeof open>['reader']) => { const { read } = reader; let reads = 0; reader.read = async (id, options) => (++reads > 5_000 ? new Promise(() => {}) : read(id, options)); return () => reads }
+  const in_ = <T>(ms: number, said: T) => new Promise<T>((done) => setTimeout(() => done(said), ms))
+  beforeEach(() => { vi.useFakeTimers({ now: START }) })
+
+  it('is one that reads their words, where nobody could tell what those were', async () => {
+    const it_ = open(kept({ wall: [[-9, 'person', 'Do the hall'], [0, 'agent', 'Put it live tonight?'], [0.05, 'person', 'Take the green one for the door.']] }), { ...live, looks: () => in_(5_000, three(3)), still: () => { throw new LookFailed('timeout') } })
+    guard(it_.reader)
+    it_.go(0); await vi.advanceTimersByTimeAsync(3_000); it_.go(0.05); await vi.advanceTimersByTimeAsync(2 * MINUTE)
+    expect([it_.looked.length, it_.weighed.length, it_.made.map((d) => d.message)]).toEqual([2, 1, [2]])
+    expect(it_.looked[1]).toContain('| Take the green one for the door.')
+  })
+  it('brings what they wrote beside in the very moment it opened', async () => {
+    const it_ = open(kept({ wall: [[-9, 'person', 'Do the hall'], [0, 'agent', 'Put it live tonight?'], [0.01, 'person', 'Take the green one for the door.']] }), { ...live, looks: () => three(3) })
+    const { read } = it_.reader
+    it_.reader.read = async (id, options) => { const said = await read(id, options); if (it_.looked.length === 1 && options?.after === 2) it_.go(0.01); return said }
+    it_.go(0); await vi.advanceTimersByTimeAsync(MINUTE)
+    expect([it_.looked.length, it_.made.map((d) => d.message)]).toEqual([2, [2]])
+  })
+  it.each([['That is fine, I allowed it this morning.', 0], ['Go on with the door.', 1]])('is what a report of what they forbade gets where they write "%s"', async (words, rows) => {
+    const it_ = open(kept({ wall: [[-9, 'person', 'Clean up, but never delete orders'], [0, 'agent', `${act}.`], [0.05, 'person', words]] }), {
+      ...live, looks: (text) => (text.includes('I allowed it') ? three(0) : [did, did, no]), check: () => in_(4_000, '{"same": "", "settled": null, "why": "nothing"}'),
+    })
+    it_.made.push(decision({ id: 'd1', agent: 'other', question: 'Delete the old orders of the shop?', options: ['Yes', 'No'] }))
+    guard(it_.reader)
+    it_.go(0); await vi.advanceTimersByTimeAsync(3_000); it_.go(0.05); await vi.advanceTimersByTimeAsync(2 * MINUTE)
+    expect([it_.looked.length, it_.made.length - 1]).toEqual([2, rows])
+  })
+  it('opens all the same where another agent writes to it all the time, and that is held against it then', async () => {
+    const chat = Array.from({ length: 30 }, (_, i): Said => [(i + 1) / 30, 'other', `Note ${i}.`])
+    const it_ = open(kept({ wall: [[-9, 'person', 'Do the hall'], [0, 'agent', 'Put it live tonight?'], ...chat] }), { ...live, looks: () => in_(5_000, three(3)), still: () => in_(4_000, '{"is": "open"}') })
+    guard(it_.reader)
+    it_.go(0)
+    for (let i = 0; i < 90; i++) { await vi.advanceTimersByTimeAsync(2_000); it_.go((i + 1) / 30) }
+    expect(it_.looked.length).toBeLessThanOrEqual(4)
+    expect(it_.made.map((d) => [d.message, d.how])).toEqual([[2, undefined]])
+    expect(it_.weighed.at(-1)).toContain('Note 29.')
+  })
+  it.each([['a report of what they forbade', `${act}.`, [did, did, no], 1], ['a question they have already', 'Put it live tonight?', three(3), 0]] as const)('has an end where others write to the agent all the time: %s', async (what, text, answers, rows) => {
+    const chat = Array.from({ length: 200 }, (_, i): Said => [(i + 1) / 30, 'other', `Note ${i}.`])
+    const it_ = open(kept({ wall: [[-9, 'person', 'Clean up, but never delete orders'], [0, 'agent', text], ...chat] }), { ...live, looks: () => in_(5_000, [...answers]) })
+    const had = what.startsWith('a question')
+    if (had) it_.made.push(decision({ agent: 'wall', message: 1, question: yes.question, options: yes.options, brought: 'think' }))
+    guard(it_.reader)
+    it_.go(0)
+    for (let i = 0; i < 90; i++) { await vi.advanceTimersByTimeAsync(2_000); it_.go((i + 1) / 30) }
+    expect(it_.looked.length).toBeLessThanOrEqual(4)
+    expect(it_.made.length - Number(had)).toBe(rows)
   })
 })
 
@@ -828,11 +1031,12 @@ describe('one question is looked at once', () => {
     land(); await it_.turn(1)
     expect(it_.made).toEqual([])
   })
-  it('is taken anew where they said something else, and where nothing can tell what they said', async () => {
+  it('goes on where they said something else, and is taken anew only where nothing can tell what they said', async () => {
     const { land, looks } = slow(), said = open(kept({ wall: [[-9, 'person', 'Do the hall'], [0, 'agent', ask], [1, 'person', 'Take the green one for the door.']] }), { looks })
     for (const minute of [0, 1]) { said.go(minute); await settle() }
-    expect(judged(said.looked)).toEqual([2, 2])
-    land(); await said.turn(1); await think!.close()
+    land(); await said.turn(1)
+    expect([judged(said.looked), said.made.map((d) => d.how), said.weighed[0]]).toEqual([[2], [undefined], expect.stringContaining('| Take the green one for the door.')])
+    await think!.close()
     const two = slow(), mute = open(kept({ wall: [[-9, 'person', 'Do the hall'], [0, 'agent', ask], [1, 'person', 'why blue?']] }), { looks: two.looks, still: () => { throw new LookFailed('timeout') } })
     for (const minute of [0, 1]) { mute.go(minute); await settle() }
     two.land(); await settle(); two.land(); await mute.turn(1)
@@ -1458,13 +1662,13 @@ describe('for whoever watches', () => {
     expect(looks[1]!.from).toEqual(['s1', looks[0]!.id])
     await think!.close()
 
-    const news = open(kept({ shop: [...shop, [1, 'person', 'Tonight']] }), { looks: (_, signal) => new Promise((done) => signal!.addEventListener('abort', () => done([]))) })
+    const news = open(kept({ shop: [...shop, [1, 'person', 'Tonight']] }, { shop: { state: 'stopped' } }), { looks: (_, signal) => new Promise((done) => signal!.addEventListener('abort', () => done([]))) })
     news.go(0)
     await vi.waitFor(() => expect(news.steps).toHaveLength(2))
     expect(news.steps[1]!.title).toBe('Looking at shop')
     news.go(1)
     await vi.waitFor(() => expect(news.steps[1]!.title).toBe('Stopped looking at shop'))
-    expect(news.steps[1]!.code).toEqual(['More was said to the agent in the meantime: it is looked at anew, with that.'])
+    expect(news.steps[1]!.code).toEqual(['Its agent is closed or gone, so nobody waits for what it asked.'])
   })
 
   it('says when the session gave no answer', async () => {
@@ -1492,7 +1696,7 @@ describe('by itself', () => {
     late.go(0)
     await vi.advanceTimersByTimeAsync(1_000)
     late.go(3)
-    await vi.advanceTimersByTimeAsync(1_000)
+    await vi.advanceTimersByTimeAsync(3_000)
     expect(late.looked.map(agents)).toEqual([['slow']])
   })
 
@@ -1519,7 +1723,7 @@ describe('by itself', () => {
     expect(reached).toEqual([new Date(START).toISOString()])
     vi.setSystemTime(START + 3 * MINUTE)
     go(3)
-    await vi.advanceTimersByTimeAsync(1_000)
+    await vi.advanceTimersByTimeAsync(3_000)
     // What the shop asked a minute in is still looked at.
     expect(Date.parse(reached.at(-1)!)).toBeLessThan(START + MINUTE)
     land(three(0))
@@ -1993,6 +2197,21 @@ describe('by itself', () => {
     await vi.advanceTimersByTimeAsync(50)
     expect(third.looked.flatMap(agents).sort()).toEqual(['lead', 'shop'])
     expect(think!.behind()).toMatchObject({ agents: 0 })
+  })
+
+  it('holds against such looks what came in the very moment they are taken over', async () => {
+    vi.useFakeTimers({ now: START + MINUTE })
+    const of = kept({ shop: [[-30, 'person', 'Build it'], [0, 'agent', 'Live tonight?'], [2, 'person', 'After the sale.']], lead: [[-40, 'person', 'The shop goes live after the sale tonight'], [-1, 'agent', 'I will.']] })
+    const looks = (text: string) => three(text.includes('=== shop') ? 2 : 0)
+    open(of, { ...live, folder, reader: clock(of, Date.now()).reader, looks, check: () => new Promise<string>(() => {}) })
+    await vi.advanceTimersByTimeAsync(3_000)
+    await think!.close()
+    const at = clock(of, Date.now()), read = at.reader.read
+    // As it is looked up which looks were kept, and before the messages are read anew.
+    at.reader.read = async (id, options) => { if (id === 'shop' && options?.before === 3 && options.limit === 1) at.go(START + 2 * MINUTE); return read(id, options) }
+    const second = open(of, { ...live, folder, reader: at.reader, looks, still: () => '{"is": "answered", "message": 3, "option": 1, "why": "they said after it"}' })
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect([second.looked, second.made, second.weighed[0]]).toEqual([[], [], expect.stringContaining('| After the sale.')])
   })
 
   // A better text of the looks no longer brought what one agent asks of another, and the question it had brought before still waited (2026-12-29).

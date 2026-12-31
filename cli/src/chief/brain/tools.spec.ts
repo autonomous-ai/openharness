@@ -10,6 +10,7 @@ import { CODE_LEFT_OUT, CUT_MIDDLE, OTHERS_LETTERS } from './outward.js'
 import { sectionsOf, stamp } from './page.js'
 import { openTools, type ToolServer } from './tools.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { redact } from '../listen/redact.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, notes: Notes, tools: ToolServer
 let docs: ChiefAgent
@@ -148,6 +149,12 @@ describe('who may use what', () => {
     expect(await quietly({})).toEqual(['It is quiet from here on. Write nothing.', 60])
   })
 
+  it.each(['think', 'talk', 'ideas'] as const)('nothing in what the tools say of themselves is masked as a secret: %s', async (session) => {
+    const all: string[] = []
+    JSON.stringify((await post(session, 'tools/list')).body.result.tools, (_, value: unknown) => { if (typeof value === 'string') all.push(value); return value })
+    expect(all.length).toBeGreaterThan(5)
+    expect(all.filter((one) => redact(one) !== one)).toEqual([])
+  })
   it('gives each session its own tools alone', async () => {
     const names = async (session: 'think' | 'talk') => (await post(session, 'tools/list')).body.result.tools.map((tool: { name: string }) => tool.name)
     expect(await names('think')).toEqual(['read_agent', 'search', 'write_page', 'open_decision', 'close_decision', 'set_outcome'])
