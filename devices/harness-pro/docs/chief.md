@@ -1001,13 +1001,20 @@ Chief to devices:
 - **The clock of a turn** runs from their last word, and a slow model is never stopped for being slow: asked again it stands at
   the end of the same line. Nothing said by the fourth second: a few words by code ("I'm checking that for you."), as the first piece of the
   answer's clip, so no microphone opens in between, and only where the words were surely for Chief. An agent takes about three
-  seconds to take their word: a send that is not over in a quarter of one is told by "I'm passing that on." at once, and by what came of it, in one clip
-  up to the twenty-fifth second and in one of its own after that. Nothing is said in between, however long it takes: one order had been told three times. By the tenth, what code
+  seconds to take their word: a send that is not over in a quarter of one is told by "I'm passing that on." at once, and by what came of it, in one clip.
+  While orders go no clip is open for longer than six seconds with nothing to say (`staysOpen` in `brain/talk/says.ts`): it ends with those that are through, the microphone opens, and what comes
+  of the rest is said in a clip of its own. An order that has not gone by then goes with what they say next, and also where they say nothing. Where that takes it back, or the order leans on one that went ("hang it up", a limit behind both), it goes to nobody and they hear "The rest isn't done yet."; one that went and did not get there
+  is asked about. Nothing else is said in between, however long it takes: one order had been told three times. By the tenth, what code
   knows of the agent they ask about, or, where the model has looked, that nobody has said it and whom it could ask. No look after the eighth, and two at most
   (`read_agent`, `search`): asked for the token limit it once searched 45 times and never answered. What it tries to
   send and is refused four times is over as well: the model is stopped at its next tool, and asks them. At the twenty-fifth second it is
   over: "I can't find that. Which one do you mean?" where it had looked, "I can't think right now." for a model that had
   not, whatever it had begun to write. An order still on its way then is told of once it is there.
+- **What has not gone is called off by code** (`brain/callsOff.ts`), never by what a model makes of the words: "Cancel the Garden one.", "Actually, not Garden.", "Khoan, đừng gửi cho Garden." stop that order at once ("Not
+  sent to Garden."), nothing more goes to that agent in the turn whatever the model calls (`Turn.notTo`), and the others go on. "Forget it." with two that wait stops both, and they are asked: "Site and Garden have not got it
+  yet. Which one should still go?" So it is after a tap. A new order, a limit or a correction calls off nothing ("Skip the intro.", "Don't tell Garden before six.", "Never mind the roses, do the tulips."): it is heard with
+  what they said before it. Where another Pro takes the talk, or its cable goes, before an order went, they are asked as they talk again: "Garden has not got it yet. Send it?" Where that agent has had another order since,
+  they hear which one it was. A yes has their own words heard anew, and judged as any order is; a word of them that was doubted is doubted still.
 - **Who only wants to know something is answered with no tool to choose** (`brain/door.ts`). With tools in its request this model writes what it
   thinks before its answer, in 29 of 45, and its first whole sentence was there after four to six seconds; with none it began with the
   answer in all 45, whole after 0.9 s. Claude Code has no word for that, so what Talk asks of the model goes through a door on 127.0.0.1

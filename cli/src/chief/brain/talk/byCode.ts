@@ -298,9 +298,11 @@ export function openByCode(talk: Talking): ByCode {
   const sentThen = async (turn: Answering, line: string, besides: string | undefined, did: (line: string, doing: () => Promise<unknown>) => Promise<true>, isDoubted = false): Promise<boolean> => {
     if (!besides) return did(line, () => talk.finish(turn, ''))
     turn.code.push(`${line}, and what they said beside it comes next`)
-    const became = talk.outcome(turn)
-    turn.told = turn.sent.length
-    talk.begin(turn, became)
+    if (!talk.isClosed(turn)) {
+      const became = talk.outcome(turn)
+      turn.told = turn.sent.length
+      talk.begin(turn, became)
+    }
     turn.whole ??= turn.heard
     // What they have just answered is before them no more: "Print it. What else?" had it asked again.
     const asked = turn.asked && isOpen(talk.decisions.get(turn.asked.id) ?? turn.asked) ? turn.asked : undefined
@@ -1086,8 +1088,12 @@ export function openByCode(talk: Talking): ByCode {
     // What they said before that is still on its way: whether it goes, or went, is known at its end alone.
     if (stillSending && isForUs && !asked && (isYesAgain || wantsNone(whole) || asksSent(whole, []) || asksTold(whole, []) || mentioned(talk.reader.agents(), whole).some((one) => asksSent(whole, [one.heard]) || asksTold(whole, [one.heard])))) {
       let clock: NodeJS.Timeout | undefined
+      // They hear of it as the answer to this.
+      const wasLeft = stillSending.isLeftGoing
+      delete stillSending.isLeftGoing
       const isKnown = await Promise.race([stillSending.ended!.then(() => true), new Promise<false>((done) => { clock = setTimeout(() => done(false), talk.limits.known) })])
       clearTimeout(clock)
+      if (!isKnown && wasLeft) stillSending.isLeftGoing = wasLeft
       // Where something was said since, their words may be to that.
       if (isKnown && byTime().at(-1)?.t === talk.iso(stillSending.since)) turn.isToSending = true
       if (!isKnown && !turn.spoken && !turn.signal.aborted) return did('what they said before that is still on its way, and nobody knows yet: they are told so', () => talk.finish(turn, sendingSaid('going', '', talk.tongue)))
