@@ -883,7 +883,7 @@ export function openByCode(talk: Talking): ByCode {
     // Known since their pause: this turn's own is no exchange before it.
     if (typeof turn.points === 'object') return turn.points
     const chain = pointed && pointed.talking === talk.talking && pointed.heard === last?.heard ? pointed : undefined
-    const asked = turn.asked && (chain?.of === turn.asked.id || isAt(turn, turn.asked) !== undefined) ? turn.asked : undefined
+    const asked = turn.asked && (chain?.of === turn.asked.id || isAt(turn, turn.asked) !== undefined || talk.matterOf(turn)?.decision === turn.asked.id) ? turn.asked : undefined
     const isThat = stands.means && asked ? meantOf(asked, heard, talk.nameOf(asked.agent)) : undefined
     if (isThat !== undefined) return [isThat]
     // Of what Chief took for them it knows itself why (tooks.ts).

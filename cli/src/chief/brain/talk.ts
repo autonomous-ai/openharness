@@ -38,6 +38,7 @@ import { bareWords, callsChief, callsEm } from './lead.js'
 import { agrees_, letsGo } from './letgo.js'
 import { EXACT, handles, mentioned, NAMED, named, namedIn, yourComputer } from './names.js'
 import { matterOf } from './matter.js'
+import { pointsAt } from './thatOne.js'
 import { asksOwn } from './plain.js'
 import { CHANGE_MS, yesOrNoIn } from './other.js'
 import { asksOfItself, isWait, hasNoTime, isBusy, isNear, isPassed, newsAndSaid, JUST_BACK_MS, meanwhileSaid, openingSaid, openOpening, quietOverSaid, restMs, wantsIt } from './opening.js'
@@ -938,6 +939,13 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const stood = talk.recent(), isGiven = !!stood?.step && stood.step === given()
     let asked = isSince ? undefined : talk.onTable()
     let last = isSince || isGiven ? undefined : stood
+    // "The other one?" is of what is being talked of: another question that Chief had put in behind its answer lies there no more (matter.ts).
+    const ofIts = !isSince && pointsAt(whole ?? heard) ? talk.matterOf({ heard, whole })?.decision : undefined
+    if (ofIts !== undefined && ofIts !== asked?.id && !putsOwn(last)) {
+      talk.table = { id: ofIts, at: talk.now() }
+      asked = talk.onTable()
+      if (last) last = { ...last, asks: ofIts, advice: undefined }
+    }
     // "Ừ", to "Docs?": what they had said, with that name in it.
     const isNoName = last?.near !== undefined && isOther(last.near, talk.reader.agents(), whole ?? heard), meant = last?.near && !isNoName ? meantBy(last.near, talk.reader.agents(), whole ?? heard) : undefined
     if (meant !== undefined) {

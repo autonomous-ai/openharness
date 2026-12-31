@@ -190,6 +190,8 @@ export interface Talked {
   /** What they were just asked. */
   asked?: Advised
   past: Exchange[]
+  /** Whose matter is being talked of, by name, where they name nobody now (matter.ts). */
+  matter?: string[]
   /** Those the session has not been told of. */
   unheard: Exchange[]
   /** What they told Chief today, for a conversation begun anew. */
@@ -373,7 +375,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       return best && best.shared >= least ? best.agent : undefined
     },
     cannot,
-    compose(turn, { asked, past, unheard, theirs: today = [], unsaid = [], tongue, behind, background, isWhy, isBare, written, since: after, stretch, quietUntil }) {
+    compose(turn, { asked, matter, past, unheard, theirs: today = [], unsaid = [], tongue, behind, background, isWhy, isBare, written, since: after, stretch, quietUntil }) {
       const at = now(), isNew = told.isEmpty
       const all = reader.agents()
       const names = namesOf(all)
@@ -450,6 +452,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       // What this turn needs stands right before what they said, where a small model heeds it.
       if (turn.points === 'last') text += `With this they point at what you said last, and at nothing else: "${turn.before}" Answer of that alone, in one short sentence, and not in the words that they have heard. It is about no other question that waits, and about nothing that they chose before. Where nothing more is known of it, say that, and do not ask what they mean. No tool.\n`
       else if (asked) text += `They were just asked ${asked.id}: "${asked.spoken}"\n${asked.advice ? `Behind it you said what you would do: "${asked.advice.said}" A bare yes is to that, and takes "${asked.options[asked.advice.option]}".\n` : ''}${isIdea(asked) ? 'That is your own idea: nobody asked for it, and nobody waits for it.\n' : ''}${asked.about ? `What it is: ${asked.about}\n` : ''}${asked.facts.length ? `What is known about it: ${asked.facts.join('; ')}.\n` : ''}`
+      if (matter) text += `You are talking of ${matter.map((one) => `${one}'s`).join(' and ')} matter. "It", "that", "that one", "the other one" and "which one" are of that, and of the things in it: never ask which agent they mean, and bring up nothing of another. Where they ask what you picked or recommended and you did not, say so, and the one thing known that speaks for one of them.\n`
       if (turn.waits) text += `Before that you asked: "${turn.waits}" That still waits for their yes: nothing of it has gone to anybody, and it is what counts of all that they said on it before.\n`
       // "That one." is to this, and it was taken for the answer to a question of the talk before (2026-12-30).
       else if (turn.before.includes('?')) text += `You have just asked them: "${turn.before}"\n`
