@@ -11,6 +11,7 @@ import { OUT } from '../chief/standby.js'
 import { MODES, type ChiefClip, type ChiefLine, type ChiefRead, type ChiefRow, type Mode, type VoiceAccess } from '../chief/types.js'
 import { errorKind } from '../lib/log.js'
 import { Ahead } from './chiefAhead.js'
+import type { ChiefFace } from './chiefFace.js'
 import { Speech } from './chiefSpeech.js'
 import { digestOf, percentOf } from './chiefVolume.js'
 
@@ -168,6 +169,8 @@ export interface ChiefDeskDeps {
   mayBegin(): boolean
   /** Starts Chief's process: once, with the first Pro, and again after `without`. */
   start(): { stop(): void }
+  /** Whether a round dial here shows him. */
+  face: ChiefFace
   /** A Pro with Chief said hello. */
   connected(): void
   /** The last one here is gone. */
@@ -225,6 +228,12 @@ export class ChiefDesk {
     this.changed()
     this.deps.connected()
     return pro
+  }
+
+  /** A round dial that can show him says hello: whether it does. He comes up only with his process, which begins for it where somebody is signed in. */
+  roundAsks(): boolean {
+    if (this.deps.face.isSignedIn()) this.run()
+    return this.deps.face.isShown()
   }
 
   /** Chief's process is there from now on: a Pro came, or one was here lately. */
@@ -387,6 +396,8 @@ export class ChiefDesk {
   /** Chief's voice or its model is refused, or answers again. Without either it cannot answer them, so it is not there on any
    *  Pro: on 2026-12-29 one looked alive for hours, listened, thought and said nothing. */
   isOut(what: 'voice' | 'model', is: boolean): void {
+    // Of the voice nobody can tell a refusal from a service that is away (chiefVoice.ts), and what refuses the sign-in there refuses the model too.
+    if (what === 'model') is ? this.deps.face.refused() : this.deps.face.came()
     if (is) this.outs.add(what)
     else this.outs.delete(what)
     const since = this.outSince

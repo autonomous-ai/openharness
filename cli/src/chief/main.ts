@@ -22,6 +22,10 @@ export interface ChiefParts {
   modelAccess: (log: Log) => Promise<ModelAccess | null>
   openReader: OpenReader
   openBrain: OpenBrain
+  /** Whether the model takes our key. */
+  takesKey: (model: ModelAccess) => Promise<'took' | 'refused' | 'none'>
+  /** `modelAccess` gave none, and it was a no: to wait does not help. */
+  isRefused: () => boolean
   devices: Devices
   past: Reader['past']
   openChief: (line: (line: ChiefLine) => void) => { close(): void }
@@ -50,12 +54,25 @@ export async function runChief(parts: ChiefParts, signal: AbortSignal, log: Log)
   }, HOLD_MS)
 }
 
+const TRIES_MS = [5_000, 10_000, 20_000, 30_000]
+/** Says once that the model answers, asked until it does: a round dial shows Chief from then on (cable/chiefFace.ts). A refusal is said too. */
+async function tellAnswers(parts: ChiefParts, model: ModelAccess, signal: AbortSignal): Promise<void> {
+  for (let tries = 0; !signal.aborted; tries++) {
+    const said = await parts.takesKey(model)
+    if (signal.aborted) return
+    if (said !== 'none') parts.devices.model(said === 'refused')
+    if (said === 'took') return
+    await pause(TRIES_MS[Math.min(tries, TRIES_MS.length - 1)]!, signal)
+  }
+}
+
 async function runIn(book: Book, since: string, parts: ChiefParts, signal: AbortSignal, log: Log): Promise<void> {
   const { folder } = book
   let model: ModelAccess | null = null
   while (!model && !signal.aborted) {
     model = await parts.modelAccess(log)
     if (model) break
+    if (parts.isRefused()) parts.devices.model(true)
     tellRunning(folder, { since, doing: 'no-model' })
     await pause(LOOK_MS, signal)
   }
@@ -70,9 +87,12 @@ async function runIn(book: Book, since: string, parts: ChiefParts, signal: Abort
     const stream = parts.openChief((line) => { reader.line(line); opened.line(line); if (!('opened' in line)) brain.line(line) })
     tellRunning(folder, { since, doing: 'ready' })
     log(`ready · ${reader.agents().length} agents on ${reader.machines().filter((machine) => machine.reachable).length} computers`)
+    const closed = new AbortController()
+    void tellAnswers(parts, model, closed.signal)
     try {
       while (!signal.aborted && parts.folder() === folder) await pause(LOOK_MS, signal)
     } finally {
+      closed.abort()
       stream.close()
       opened.close()
       await brain.close()
@@ -92,11 +112,11 @@ export async function startChief(): Promise<void> {
   const over = new AbortController()
   process.stdin.on('end', () => over.abort()).on('error', () => over.abort()).resume()
   process.once('SIGTERM', () => over.abort())
-  const [{ openReader }, { openBrain }, { modelAccess }, { createChiefClient }] = await Promise.all([
-    import('./listen/reader.js'), import('./brain/brain.js'), import('./model.js'), import('../devices/chiefClient.js'),
+  const [{ openReader }, { openBrain }, { modelAccess, isModelRefused }, { createChiefClient }, { takesKey }] = await Promise.all([
+    import('./listen/reader.js'), import('./brain/brain.js'), import('./model.js'), import('../devices/chiefClient.js'), import('./brain/reason.js'),
   ])
   const devices = createChiefClient(env.ADAPTER_DATA_DIR)
-  await runChief({ folder: () => chiefFolder(), modelAccess, openReader, openBrain, openChief: devices.openChief, past: devices.past, devices }, over.signal, (line) => console.log(line.startsWith('[chief]') ? line : `[chief] ${line}`))
+  await runChief({ folder: () => chiefFolder(), modelAccess, isRefused: isModelRefused, takesKey, openReader, openBrain, openChief: devices.openChief, past: devices.past, devices }, over.signal, (line) => console.log(line.startsWith('[chief]') ? line : `[chief] ${line}`))
   // All is closed: the devices process's pipe is the last thing that holds this one open.
   process.stdin.destroy()
 }
