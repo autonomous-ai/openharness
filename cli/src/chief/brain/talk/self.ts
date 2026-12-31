@@ -234,7 +234,9 @@ export function openSelf(talk: Talking): Self {
     },
     meets() { if (isNobodys() && !talk.decisions.all().some((d) => d.how === 'said')) { met = talk.now(); talk.opening.changed() } },
     notYet() {
-      if (talk.session.setup?.()) return undefined
+      const setup = talk.session.setup?.()
+      // The first second or two of every start, as `own` has it.
+      if (setup && setup !== 'checking') return undefined
       const now = talk.now(), behind = talk.behind(), isReading = isBehind(behind), from = (at: number): number | undefined => (at > now ? at : undefined)
       if (owesRest()) return isReading && now - toldAt(HELLO) < FIRST_MS ? now + READING_MS : undefined
       if (!isFirst() || toldAt(FIRST) > 0) return undefined
