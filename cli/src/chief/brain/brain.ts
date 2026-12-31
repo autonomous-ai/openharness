@@ -5,9 +5,10 @@ import { errorKind } from '../../lib/log.js'
 import { atomicWriteFile } from '../../lib/secureState.js'
 import { VERSION } from '../../version.js'
 import { Book } from '../shared/book.js'
-import type { ChiefList, OpenBrain, OwnAccess, Trace } from '../types.js'
+import type { ChiefList, OpenBrain, Trace } from '../types.js'
 import { isIdea, isOpen } from './check.js'
 import { openDecisions } from './decisions.js'
+import { fitOf } from './fits.js'
 import { openDelivery } from './deliver.js'
 import { IDEAS_THINKS, openIdeas, type IdeaMind } from './ideas.js'
 import { VOICES } from '../voices.js'
@@ -19,14 +20,13 @@ import { openNotes } from './notes.js'
 import { pickedIn } from '../decide/advice.js'
 import { openAuto, type Auto } from '../decide/auto.js'
 import { isSmall } from '../decide/final.js'
-import { openOwnKey } from '../decide/key.js'
 import { openMode } from '../decide/mode.js'
 import { openPast, type Past } from '../decide/past.js'
 import { openTrainer, type Trainer } from '../decide/trainer.js'
 import { openReach } from './reach.js'
 import { prompt } from './prompts.js'
 import { pickBeside } from '../decide/recall.js'
-import { ownPick } from '../decide/own.js'
+import { openOwn } from '../decide/own.js'
 import { proposes } from '../decide/proposes.js'
 import { holdLooks, LookFailed, reason, untilFree, whenAsked } from './reason.js'
 import { REPORT_TOKENS, SENTENCE_MS } from './report.js'
@@ -39,6 +39,7 @@ import { readsAs } from './reads.js'
 import { bears } from './borne.js'
 import { unclaimed } from './claims.js'
 import { isDone } from './done.js'
+import { isQuietOver } from './quietOver.js'
 import { needsBy } from './needed.js'
 import { isOrdered } from './orders.js'
 import { picksBy } from './picks.js'
@@ -89,13 +90,18 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   // What a guest may have typed is asked of Share only where a decision waits (listen/computer.ts `settleGuests`). An idea of
   // Chief's own waits on nobody's words.
   reader.waitsOn((agent) => decisions.all().some((d) => isOpen(d) && !isIdea(d) && (d.agent === agent || !!d.also?.some((side) => side.agent === agent))))
-  const notes = await openNotes({ book, log }), modes = openMode(book), ownKey = openOwnKey(book)
-  const theirs = (): OwnAccess | undefined => { const at = model.own?.(); return at && { ...at, key: ownKey() } }
+  const notes = await openNotes({ book, log }), modes = openMode(book)
   let talk: Talk | undefined
   /** What is sent and kept in a talk is part of it. */
   const inTalk: Trace = (step) => { const on = talk?.talking(); return trace({ ...(on && { talk: on }), ...step }) }
-  const delivery = openDelivery({ reader, decisions, devices, trace: inTalk, lasts: lastsBy({ ...model, ...model.minds?.word }), needs: needsBy({ ...model, ...model.minds?.word }, log), picks: picksBy({ ...model, ...model.minds?.word }) })
-  let think: { think: Think; session: Session; past: Past; trainer: Trainer; ideas: IdeaMind } | undefined
+  // How each mind's own model does, for Harness Device (part 9). Their answers tell nothing of ours: reach.ts watches our server alone.
+  const states = openOwnState(folder, log), heardOf = (mind: Mind) => (how: Heard): void => { states.heard(mind, how) }
+  const isTheirs = (mind: Mind): boolean => model.minds?.[mind]?.isTheirs === true
+  const accessFor = (mind: Mind) => accessOf(model, mind, heardOf(mind))
+  /** What the talk asks for one word: whom words were for, whether they are through, what they answer, whether what Chief says is so, whether a message is what they want an agent to get, what cannot be taken back. On a model of theirs it is that one. */
+  const word = model.minds?.word ? { ...model, ...model.minds.word } : accessFor('talk')
+  const delivery = openDelivery({ reader, decisions, devices, trace: inTalk, lasts: lastsBy(word), fits: (written, signal) => fitOf(written, word, signal), needs: needsBy(word, log), picks: picksBy(word) })
+  let think: { think: Think; session: Session; past: Past; trainer?: Trainer; ideas: IdeaMind } | undefined
   /** When they last asked for an idea and there was none, on whichever computer: for the Chief that thinks after this one, too. */
   let wished: number | undefined
   const reach = openReach({
@@ -113,10 +119,6 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     talk.isNew(version, () => { try { atomicWriteFile(saidIn, version, 'cache') } catch (error) { log(`the version was not kept (${errorKind(error)})`) } })
   }
   const untold = whenAsked(took)
-  // How each mind's own model does, for Harness Device (part 9). Their answers tell nothing of ours: reach.ts watches our server alone.
-  const states = openOwnState(folder, log), heardOf = (mind: Mind) => (how: Heard): void => { states.heard(mind, how) }
-  const isTheirs = (mind: Mind): boolean => model.minds?.[mind]?.isTheirs === true
-  const accessFor = (mind: Mind) => accessOf(model, mind, heardOf(mind))
   const tools = await openTools({ reader, decisions, notes, talk: { delivery, turn: () => talk?.turn() }, log, trace: inTalk })
   const door = await openTalkDoor(model, { isPlain: () => talk?.turn()?.isPlain === true, writes: () => { const turn = talk?.turn(); if (turn) turn.isWriting = true }, heard: heardOf('talk'), log })
   const ideasDoor = await openMindDoor(model, 'ideas', log, heardOf('ideas')), thinkDoor = await openMindDoor(model, 'think', log, heardOf('think'))
@@ -139,17 +141,17 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
       if (!on) {
         const was = think
         think = undefined
-        await Promise.all([was?.think.close(), was?.session.close(), was?.past.close(), was?.trainer.close(), was?.ideas.close()])
+        await Promise.all([was?.think.close(), was?.session.close(), was?.past.close(), was?.trainer?.close(), was?.ideas.close()])
         return
       }
       const own = openSession({ name: 'think', system: prompt('think'), tools: tools.access('think'), model: thinkDoor.model, folder, log, onFresh: () => think?.think.fresh(), thinks: THINKS, waits: untilFree, trace, took: (is) => { if (!isTheirs('think')) took(is) } })
-      const past = openPast({ book, reader, decisions, access: accessFor('think'), checks: model, log, trace, pace: write.pace, told: () => think?.trainer.look() })
+      const past = openPast({ book, reader, decisions, access: accessFor('think'), checks: model, log, trace, pace: write.pace, told: () => think?.trainer?.look() })
       think = {
         session: own,
         think: openThink({
           folder, reader, decisions, notes, session: own, ask: asking(accessFor('think')), log, trace, from,
           recall: (d, all, signal) => pickBeside(d, [...decisions.past(), ...all], accessFor('think'), { signal }),
-          own: (d, signal) => { const access = theirs(); return access && ownPick(d, access, { signal }) },
+          own: model.decide && openOwn(model.decide),
           proposes: (asked, signal) => proposes(asked, model, signal),
           tongues: () => talk?.tongues() ?? [],
           toldChief: openToldChief({ book, folder }),
@@ -159,7 +161,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
           },
         }),
         past,
-        trainer: openTrainer({ book, decisions, past, own: theirs, log, trace }),
+        trainer: model.decide && openTrainer({ book, decisions, past, decide: model.decide, log, trace }),
         // The third mind: a Claude Code of its own for each round, on a smarter model where there is one. It waits for nobody, and nobody for it.
         ideas: openIdeas({
           folder, reader, decisions, notes, ask: asking(accessFor('ideas')), log, trace, wished, tongues: () => talk?.tongues() ?? [], isPlugged: () => isPlugged,
@@ -192,14 +194,15 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     standing: (asked) => reason({ ...asked, ...ASKED_TOKENS, access: accessFor('talk'), timeoutMs: READS_MS, first: true }),
     isOut: reach.isOut,
     checkOut: reach.check,
-    whom: (asked, signal) => toWhom(asked, model, signal),
-    through: (asked, signal) => through(asked, { ...model, ...model.minds?.word }, signal),
-    aside: (asked, signal) => whose(asked, { ...model, ...model.minds?.word }, signal),
-    reads: (asked, signal) => readsAs(asked, model, signal),
+    whom: (asked, signal) => toWhom(asked, word, signal),
+    through: (asked, signal) => through(asked, word, signal),
+    aside: (asked, signal) => whose(asked, word, signal),
+    reads: (asked, signal) => readsAs(asked, word, signal),
     bears: (asked, signal) => bears(asked, accessFor('talk'), signal),
-    isDone: (asked, signal) => isDone(asked, { ...model, ...model.minds?.word }, signal),
-    claims: (asked, signal) => unclaimed(asked, { ...model, ...model.minds?.word }, signal),
-    orders: (asked, signal) => isOrdered(asked, { ...model, ...model.minds?.word }, signal),
+    isDone: (asked, signal) => isDone(asked, word, signal),
+    isQuietOver: (said, signal) => isQuietOver(said, word, signal),
+    claims: (asked, signal) => unclaimed(asked, word, signal),
+    orders: (asked, signal) => isOrdered(asked, word, signal),
     tryNow: () => { void reach.tryNow() },
     isMicHeld: () => isMicHeld(),
     watchMic: (told) => watchMic(told, { log }),
@@ -213,7 +216,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   line = openLine({
     book: lines, reader, decisions, devices, access: door.model, voices: VOICES.map(({ id }) => id), log, trace,
     tongue: () => talk!.tongues().at(-1) ?? 'en', isTalking: () => talk!.talking() !== undefined, watchMic: (told) => watchMic(told, { log }), wrote: () => talk!.shared(),
-    through: (asked, signal) => through(asked, { ...model, ...model.minds?.word }, signal), whose: (asked, signal) => whose(asked, { ...model, ...model.minds?.word }, signal),
+    through: (asked, signal) => through(asked, word, signal), whose: (asked, signal) => whose(asked, word, signal),
   })
   talk.meets()
   let shown: string | undefined, picking: NodeJS.Timeout | undefined

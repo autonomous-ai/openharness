@@ -144,7 +144,7 @@ const unquoted = (text: string, given: string): string => (given.match(/[^.!?\n"
 export interface Ended { who: string; heard: string; given: string; since: string[]; tongue: Tongue }
 /** What came of it, by the model or in the agent's own words. [isLater]: neither has any, and the model may have some later. */
 export async function writeReport({ who, heard, given, since, tongue }: Ended, { reason, signal, log, agent, trace = untraced, isAsked }: { reason?: Reason; signal: AbortSignal; log: Log; agent?: string; trace?: Trace; /** They ask for it now, and what it wrote may be of something else (askedFor.ts). */ isAsked?: true }): Promise<{ news?: News; step?: string; isLater?: boolean; /** What it said where there is no sentence that can be said. */ not?: 'not done' | 'nothing' | News['how'] }> {
-  const last = since.at(-1) ?? '', about = { order: given.split('\n')[0], words: last, ...(isAsked && { all: since.join('\n') }), tongue }, name = isAsked ? 'asked-for' : 'report'
+  const last = since.at(-1) ?? '', about = { order: /^I said yes to this idea of Chief's: "(.*)"$/u.exec(given.split('\n')[0]!)?.[1] ?? given.split('\n')[0], words: last, ...(isAsked && { all: since.join('\n') }), tongue }, name = isAsked ? 'asked-for' : 'report'
   const text = [`They said to ${who}, through you: "${heard}"`, `It was given:\n${quoted(given.slice(0, 1_200))}`, `It wrote since:\n\n${since.map((one) => quoted(one.slice(one === last ? -WORDS_LETTERS : -WORDS_LETTERS / MESSAGES))).join('\n\n')}`, `Write "said" in ${tongue === 'vi' ? 'Vietnamese' : 'English'}.`].join('\n\n')
   if (!reason) return { news: ownReport(about) }
   const from = Date.now(), step = trace({ kind: 'check', title: `What came of it: ${heard}`, ...(agent && { agent }), prompt: name, in: text })

@@ -57,7 +57,7 @@ const PROGRAMS = /^\s*(?:<(?:task-notification|command-name|command-message|loca
 /** Another agent's, Harness's own, or a command to the engine. */
 const OTHERS = /^\s*(?:<pasted_content[^>]*>\s*)?\[(?:Harness\]|from [^\]]* · |[a-z0-9]{6,9} from )|^\s*\d{1,2}:\d\d:\d\d |^\s*\/[a-z][\w:-]*(?:\s|$)|^\s*(?:You are participating in a shared Super Tab|In the project chat of |A decision asked in this conversation|On GitHub, \S+ |Harness updated your |Harness, \d\d?:\d\d|You hold \S+#\d+|From [A-Z][\w .-]{0,30} \([^)\n]{1,60}\)[:,]|Context handoff: you are taking over|Still on [^\n]{1,200}\. Go on\.|Your dial notice below )/
 /** Chief's: what it took in their name, and an idea of its own that they said yes to. */
-const CHIEFS = /, given for me by Chief\.\s*$|\n\nThat is Chief's idea, and I said yes to it: "/
+const CHIEFS = /, given for me by Chief\.\s*$|\n\nThat is Chief's idea, and I said yes to it: "|^I said yes to this idea of Chief's: "/
 /** What they put there and did not write. */
 const PASTES = /<pasted_content[^>]*>[\s\S]*?(?:<\/pasted_content>|$)|\[(?:\.\.\.)?(?:Pasted|Truncated) text #\d+(?: \+\d+ lines)?(?:\.\.\.)?\]|\[Image #\d+\]/g
 const PASTE = '[paste]'

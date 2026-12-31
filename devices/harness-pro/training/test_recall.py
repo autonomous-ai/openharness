@@ -16,7 +16,7 @@ from unittest import mock
 import ask
 import made_up
 import recall
-from dataset import NOW, known, messages, moment, moments, nearest, split, understood
+from dataset import NOW, OWN_WAY, known, messages, moment, moments, nearest, split, understood
 
 ZONE = "Asia/Tokyo"
 
@@ -58,6 +58,17 @@ class WhatIsShown(unittest.TestCase):
         self.assertIn(one.words, before)
         self.assertNotIn("They chose", now)
         self.assertEqual(now, self.text(self.held[0], []))
+
+    def test_it_picks_among_the_real_options_alone(self):
+        """And what they answered in a way of their own is no miss of the pick's in the table."""
+        own = understood("".join(json.dumps(record) + "\n" for record in made_up.decisions(200, 1, elsewhere=True)))[0]
+        asked = []
+        model = mock.Mock(choose=lambda some: [asked.append(one) or 0 for one in some])
+        with contextlib.redirect_stderr(io.StringIO()):
+            recall.recall([split(own)], ZONE, model, ["nearest"])
+        for (said, count), question in zip(asked, split(own)[1], strict=True):
+            self.assertEqual(count, len(question.asked["options"]))
+            self.assertIn(f"{'ABCD'[count]}. {OWN_WAY}", said[1]["content"].split(NOW)[1])
 
     def test_the_nearest_are_of_its_kind_and_share_its_rare_words(self):
         question = self.held[0]
@@ -104,7 +115,12 @@ def as_the_cli_says_it():
     lines[7] |= {"question": "Mở bản thử cho mọi người tối nay?", "options": ["Mở", "Để sau"], "call": 1, "words": "chưa, đợi thứ hai 🙂", "facts": ["31 trên 31 kiểm tra đã qua"]}
     lines[9] |= {"facts": [f"The {word} of it is long. " + "It goes on and on. " * 40 for word in ("first", "second", "third", "fourth", "fifth", "sixth")], "words": "yes  and\n more " * 60}
     lines[11] |= {"how": "later", "call": None}
+    # Ways of their own, by both ways to say it; and one with no words, and one of which nobody has said which option it was: these two are none.
     lines[12] |= {"how": "typed", "call": None, "words": "neither of them"}
+    lines[20] |= {"call": None, "words": "leave both, I draw one myself", "reason": "Neither is ours"}
+    lines[30] |= {"how": "typed", "call": None, "words": "hỏi lại tôi vào thứ hai", "proposed": 0}
+    lines[31] |= {"call": None, "words": ""}
+    lines[32] = {name: value for name, value in lines[32].items() if name != "call"} | {"how": "typed"}
     # What the agent proposes, where somebody looked: an option, none of them, and nobody looked.
     lines[-1] |= {"proposed": 1}
     lines[-2] |= {"proposed": -1}
@@ -129,6 +145,7 @@ class TheSameInTheCli(unittest.TestCase):
         self.assertEqual(SAME.read_text(encoding="utf-8"), as_the_cli_says_it(), "python test_recall.py write, and then run recall.spec.ts")
         asked = json.loads(as_the_cli_says_it())["asked"]
         self.assertEqual([one["beside"] == 16 for one in asked], [True, True, True, False])
+        self.assertTrue(any(f"They chose: {OWN_WAY}" in one["messages"][1]["content"] for one in asked))
 
 
 class TheRelay(unittest.TestCase):

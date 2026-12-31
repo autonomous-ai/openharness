@@ -113,7 +113,7 @@ static void reveal(pod_ui_t *u, const char *id)
             if (strcmp(list[i]->id, id)) continue;
             const int row = i / POD_LIVE_COLS, top = *offset / POD_LIVE_STEP;
             if (row < top) *offset = row * POD_LIVE_STEP;
-            else if (row >= top + POD_LIVE_COLS) *offset = (row - POD_LIVE_COLS + 1) * POD_LIVE_STEP;
+            else if (row >= top + POD_LIVE_ROWS) *offset = (row - POD_LIVE_ROWS + 1) * POD_LIVE_STEP;
             return;
         }
         u->nav.app[0] = 0;   // not among these: all of them
@@ -150,11 +150,12 @@ void pod_ui_render(pod_ui_t *u, ht_scene_t *scene, uint32_t now_ms)
         }
     }
     draw(u, now_ms);
+    if (now_ms - c->sends_at > 60000 && now_ms - c->sends_at < UINT32_MAX / 2) c->sends[0] = 0;   // long over: nothing of it comes back
     if (u->notice_on && u->model.linked && u->nav.screen == POD_LIVE) {   // the other two show no words but the topics
         // Two runs: the pill, with a rim that stands out from a black key, and its line. Present or absent is a different state, each constant.
         const ht_pro_font_t *font = &ht_pro_24;
         int w = ht_pro_width(font, u->notice);
-        if (w > 600) w = 600;
+        if (w > POD_NOTICE_W) w = POD_NOTICE_W;
         const int pw = w + 40;
         const uint16_t bg = ht_rgb(u->notice_bad ? 0xb3261e : 0x111111);
         ht_pro_rect_aa_stroke(scene, (POD_W - pw) / 2, POD_NOTICE_Y, pw, 40, 20, ht_rgb(u->notice_bad ? 0xe0665e : 0x5d6169), bg);
@@ -327,7 +328,7 @@ void pod_ui_recap(pod_ui_t *u, const char *id, const char *recap, bool restore)
 static uint32_t talk_of(const pod_ui_t *u)
 {
     const struct pod_chief *c = &u->model.chief;
-    const char *const whom[] = {c->talk ? c->line : "", c->recording ? c->direct : ""};
+    const char *const whom[] = {c->talk ? c->line : "", c->recording ? c->direct : "", c->sends};
     uint32_t all = (uint32_t)(c->ready && c->lines) | (uint32_t)c->recording << 1 | (uint32_t)c->sending << 2 | (uint32_t)c->speaking << 3 | (uint32_t)c->thinking << 4 | (uint32_t)c->fresh << 5;
     for (size_t i = 0; i < sizeof whom / sizeof whom[0]; i++) {
         for (const char *p = whom[i]; *p; p++) all = (all ^ (unsigned char)*p) * 16777619u;
@@ -368,6 +369,14 @@ void pod_ui_spoke(pod_ui_t *u)
     if (u->model.chief.speaking) ended(u, POD_SPOKE_MS);
     u->model.chief.speaking = false;
 }
+
+// Its pet sends their words, or no longer does: it did not get them, or they are with it again.
+static void sends(struct pod_chief *c, const char *id, uint32_t now)
+{
+    set_id(c->sends, id);
+    c->sends_at = now;
+}
+static void sends_no_more(struct pod_chief *c, const char *id) { if (!strcmp(c->sends, id)) c->sends[0] = 0; }
 
 static void hush(pod_ui_t *u)   // Chief stops, and what is still to come of that clip is refused
 {
@@ -506,6 +515,7 @@ void pod_ui_line_over(pod_ui_t *u, const char *by)
 {
     struct pod_chief *c = &u->model.chief;
     if (hears_chief(c)) {
+        if (c->heard_at || c->word_at) sends(c, c->line, clock_of(u));
         c->recording = false;
         put(u, POD_FX_VOICE_END, "@chief", "");
     }
@@ -577,6 +587,7 @@ static void begin_talk(pod_ui_t *u, const char *to, uint32_t now)   // to: an ag
     c->talk = c->led = true;
     c->fresh = false;
     set_id(c->line, to);
+    sends_no_more(c, to);
     c->turned = 0;
     c->room = false;
     anew(c, now);
@@ -648,6 +659,7 @@ static void line_press(pod_ui_t *u, const pod_agent_t *a, uint32_t now)
     c->room = false;
     anew(c, now);
     set_id(c->line, a->id);
+    sends_no_more(c, a->id);
     put(u, POD_FX_LINE, a->id, "next");
 }
 
@@ -824,6 +836,7 @@ static void tile_tap(pod_ui_t *u, const pod_agent_t *a, uint32_t now)
     if (c->speaking) hush(u);
     c->listen_at = 0;
     set_id(c->direct, a->id);
+    sends_no_more(c, a->id);
     c->recording = true;
     c->sending = c->hushed = false;
     c->sent_until = c->first_sound = c->last_sound = 0;
@@ -853,6 +866,7 @@ static void note_up(pod_ui_t *u, int x, int y, bool tap, uint32_t now)   // the 
         pod_ui_note_over(u, false, now);
     } else if (tap && u->hit.action == POD_A_FOLLOW && !strcmp(u->hit.id, c->direct)) {
         c->sending = true;
+        sends(c, c->direct, now);
         u->dirty = true;
         put(u, POD_FX_VOICE_END, c->direct, "");
     }
@@ -862,6 +876,7 @@ void pod_ui_note_over(pod_ui_t *u, bool sent, uint32_t now_ms)
 {
     struct pod_chief *c = &u->model.chief;
     c->recording = c->sending = false;
+    if (!sent) sends_no_more(c, c->direct);
     c->sent_until = sent ? now_ms + POD_TILE_SENT_MS : 0;
     // The talk that waited goes on: with Chief's words where the light waits for them, else with theirs.
     if (c->talk && !c->thinking) pod_ui_turn_over(u, true, now_ms);

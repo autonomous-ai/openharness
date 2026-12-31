@@ -197,6 +197,7 @@ export function createChiefClient(dataDir: string, deps: {
       if (!taken && !adds) saying.delete(id)
       return taken
     },
+    async makes(text) { await tell(dataDir, { type: 'chiefMakes', ...(text !== undefined && { text }) }) },
     async through(id, chance) { await tell(dataDir, { type: 'chiefThrough', id, chance }) },
     async ready(id, isPlain) { await tell(dataDir, { type: 'chiefThrough', id, ready: true, ...(isPlain && { plain: true }) }) },
     async aside(id, n, isTheirs) { await tell(dataDir, { type: 'chiefThrough', id, aside: n, isTheirs }) },

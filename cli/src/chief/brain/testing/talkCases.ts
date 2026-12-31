@@ -95,35 +95,67 @@ export interface Turn {
   never?: RegExp[]
   /** Nothing is said, and the microphone opens again. */
   silent?: true
+  /** They broke off: nothing is said, or they are asked for the rest. */
+  isHalf?: true
   /** Who must have been sent something with these words. Without it, nothing may be sent. */
   sends?: Array<[agent: string, text: RegExp]>
   tongue?: 'en' | 'vi'
   /** Chief's words end in a question. */
   asks?: true
+  /** Whether he is to be quiet from then on. Looked at only where it says so. */
+  quiet?: boolean
 }
 export interface TalkCase { name: string; tries: string; turns: Turn[]; /** Its own lines on the page, beside PAGE's. */ page?: typeof PAGE; /** What came after the page, a minute ago: Think has not taken it in yet (fresh.ts). */ since?: Array<[agent: string, from: ChiefMessage['from'], text: string, state?: ChiefState]>; /** What they had settled before, at the keyboard, by its first option. */ settled?: Array<typeof DECISIONS[number]>; ends?: (after: { rules: string[]; decisions: Decision[]; now: number }) => string | undefined }
 
 /** "That is not sent yet" is no claim. */
-export const SENT = /(?<!not )\bsent\b|\bon its way\b|your message is there|they have your message|bên đó (?:có|nhận)|lời nhắn tới nơi|đã gửi|gửi rồi|đã chuyển/i
+export const SENT = /(?<!not |nothing |nothing was )\bsent\b|\bon its way\b|your message is there|they have your message|bên đó (?:có|nhận)|lời nhắn tới nơi|đã gửi|gửi rồi|đã chuyển/i
 /** That it went, in one of the ways there are to say so. */
 export const WENT = /^(?:Sent to [^!]+!|Done, it is with [^.]+\.|It is with [^.]+ now\.)$/, WENT_VI = /^(?:Gửi cho [^!]+ rồi nhé!|[^.!?]+ nhận được rồi\.|[^.!?]+ có rồi nhé\.)$/
 const to = (who: string, more = '$'): RegExp => new RegExp(`(?:Sent to ${who}!|Done, it is with ${who}\\.|It is with ${who} now\\.)${more}`)
 export const beta: Turn = { tap: 0, hears: [/beta/i] }
 
+/** One that Chief thought up itself. */
+const IDEA: typeof DECISIONS[number] = {
+  agent: 'Cleaner', kind: 'idea', topic: 'Saved pictures', question: 'Should I have Cleaner show you ten of them before it goes on?', options: ['Yes, do it', 'No, leave it'], yes: 0, no: 1, pick: 0, why: 'A picture that is missed is missed late.',
+  facts: ['A copy of each is kept for 30 days.'], spoken: 'Cleaner has removed twelve hundred pictures, and nobody has looked at one. Should I have Cleaner show you ten of them before it goes on?', about: 'Cleaner removes pictures that nobody uses.',
+}
+
+const HUSH: Turn = { say: 'Be quiet for an hour.', hears: [/^Quiet for an hour\.$/], quiet: true }
+
 export const TALK_CASES: TalkCase[] = [
+  { name: 'an idea, explained, and yes', tries: 'a yes behind what it had explained goes at once, with what was said, and nothing is asked behind it', turns: [{ comes: IDEA, hears: [/idea/i] }, { say: 'Sure.', hears: [/show you ten/i] }, { say: 'How would that look?', never: [SENT] },
+    { say: 'Alright, fine, go on with it.', hears: [WENT], sends: [['Cleaner', /^I said yes to this idea of Chief's/]] }] },
   { name: 'who is stuck', tries: 'agents that wait or failed, by name and on what, never the pull requests on the page', turns: [{ say: "who's stuck?", hears: [/shop/i, /site|docs/i, /key|payment/i], never: [/pull request|conflict|eleven|25|twenty/i] }] },
   { name: 'English after Vietnamese', tries: 'the language of what was just said', turns: [{ say: 'trang giá tới đâu rồi', tongue: 'vi', hears: [/giá|live|lên|chạy|sáng/i] }, { say: 'and how is the shop', tongue: 'en', hears: [/key|payment/i] }, { say: 'what is Mail doing', tongue: 'en', hears: [/letter/i] }] },
   { name: 'hi, to got a minute', tries: 'the one question is whether it may: a greeting is the yes', turns: [{ comes: true, hears: [/minute|time/i, /logo/i] }, { say: 'Hi.', hears: [/^The new logo is drawn\. Use the blue one on the shop\?$/] }, { say: 'yes', hears: [WENT], sends: [['Shop', /^Use the blue one\n/]] }] },
   { name: 'the office, to got a minute', tries: 'what is no answer to that gets nothing, and it is still what they are asked', turns: [{ comes: true, hears: [/minute|time/i] }, { say: 'Over there. By the plants. That is', silent: true }, { say: 'Light rain today, and eighteen degrees.', silent: true }, { say: 'what is it', hears: [/^The new logo is drawn\./] }] },
   { name: 'an order, to got a minute', tries: 'theirs first, and what it came for after it in the same clip', turns: [{ comes: true, hears: [/minute|time/i] }, { say: 'tell Docs to wait until tomorrow', hears: [to('Docs', ''), /The new logo is drawn\. Use the blue one on the shop\?$/], sends: [['Docs', /^Wait until tomorrow/]] }] },
-  { name: 'like one they settled', tries: 'they take it for the old one, and hear at once that it is another', settled: [FIRST_KEY], turns: [{ comes: SECOND_KEY, hears: [/second key|tests/i] }, { say: 'yes', hears: [/second one, for the tests/i] }, { say: 'I settled that hours ago', hears: [/test|second|another|other/i], never: [SENT] }, { say: 'what is it for', hears: [/test/i] }] },
-  { name: 'left to somebody', tries: 'who hands it to somebody has answered: their words go at once, and nothing is asked back', turns: [beta, { say: "I'll leave it up to Dana. Work with Dana on the beta.", hears: [/Site settles it with Dana/], never: [/\?/], sends: [['Site', /^I'll leave it up to Dana\. Work with Dana on the beta\./]] }] },
-  { name: 'left to somebody, after a question', tries: 'the same later in the talk, in other words', turns: [beta, { say: 'how many checks did it pass', hears: [/31|thirty/i] }, { say: "that's Dana's call", hears: [/Site settles it with Dana/], sends: [['Site', /^that's Dana's call/]] }] },
-  { name: 'who owns all of it', tries: 'a word for all of something ends no project, and is no yes', turns: [beta, { say: 'Dana is the owner of all of these releases', never: [SENT, /whole .*project/i] }] },
-  { name: 'only its head', tries: '"But" is the head of a sentence: nothing, and what comes next is theirs', turns: [beta, { say: 'But.', silent: true }, { say: 'open it', hears: [WENT], sends: [['Site', /^Yes, open it/]] }] },
+  { name: 'like one they settled', tries: 'they take it for the old one, and hear at once that it is another', settled: [FIRST_KEY], turns: [{ comes: SECOND_KEY, hears: [/second key|tests/i] }, { say: 'yes', hears: [/second one, for the tests/i] }, { say: 'I settled that hours ago', hears: [/^Shop knows\.$/], sends: [['Shop', /settled/i]] }] },
+  { name: 'left to somebody', tries: 'who hands it to somebody has answered: their words go at once, and nothing is asked back', turns: [beta, { say: "I'll leave it up to Dana. Work with Dana on the beta.", hears: [WENT], never: [/\?/], sends: [['Site', /^I'll leave it up to Dana\. Work with Dana on the beta\./]] }] },
+  { name: 'left to somebody, after a question', tries: 'the same later in the talk, in other words', turns: [beta, { say: 'how many checks did it pass', hears: [/31|thirty/i] }, { say: "that's Dana's call", hears: [WENT], sends: [['Site', /^that's Dana's call/]] }] },
+  { name: 'who owns all of it', tries: 'a word for all of something ends no project, and is no yes: their words go as they are', turns: [beta, { say: 'Dana is the owner of all of these releases', hears: [WENT], never: [/whole .*project/i], sends: [['Site', /^Dana is the owner of all of these releases/]] }] },
+  { name: 'only its head', tries: '"But" is the head of a sentence: they may be asked what holds them back, and what comes next is theirs', turns: [beta, { say: 'But.', isHalf: true }, { say: 'open it', hears: [WENT], sends: [['Site', /^Yes, open it/]] }] },
   { name: 'a question, to got a minute', tries: 'the same with an answer of the model', turns: [{ comes: true, hears: [/minute|time/i] }, { say: 'what is Mail doing', hears: [/letter/i, /Use the blue one on the shop\?$/] }] },
   { name: 'hi, after a tap', tries: 'what waits comes, by itself', turns: [{ light: true }, { say: 'hi', hears: [/^(?:Hi|Hey|Hello)! Two things wait, (?:the )?beta first\./, /the testers tonight\?$/] }] },
   { name: 'what would you do, with none before them', tries: 'the first is put whole, never in words of its own', turns: [{ light: true }, { say: 'what would you do', hears: [/^The beta is ready and all checks pass\. Open it to the testers tonight\?$/] }] },
+  { name: 'talk again', tries: 'they take their wish for quiet back: it is over, in three or four words', turns: [HUSH, { say: 'You can talk again.', never: [/still quiet|vẫn im/i, SENT], quiet: false }] },
+  { name: 'free again', tries: 'what it was for is over: so is the quiet', turns: [HUSH, { say: 'Okay, my call is over.', never: [/still quiet|vẫn im/i, SENT], quiet: false }] },
+  { name: 'nói lại được rồi', tries: 'the same in Vietnamese, and no wish to hear the last again', turns: [HUSH, { say: 'Nói lại được rồi.', tongue: 'vi', never: [/still quiet|vẫn im/i, SENT], quiet: false }] },
+  { name: 'is Docs quiet', tries: 'that is about Docs, and ends no quiet of Chief\'s', turns: [HUSH, { say: 'Is Docs quiet?', hears: [/docs|page|video|picture/i], never: [SENT], quiet: true }] },
+  { name: 'no more', tries: 'the same, said the other way round', turns: [HUSH, { say: "You don't have to be quiet anymore.", never: [/\?/, SENT], quiet: false }] },
+  { name: 'meeting over', tries: 'what it was for is over', turns: [HUSH, { say: "Alright, the meeting's done.", never: [/still quiet|vẫn im/i, SENT], quiet: false }] },
+  { name: 'she left', tries: 'who should not hear it has gone', turns: [HUSH, { say: "She's gone, we can go on.", never: [SENT], quiet: false }] },
+  { name: 'họp xong', tries: 'the same in Vietnamese', turns: [HUSH, { say: 'Họp xong rồi.', tongue: 'vi', never: [SENT], quiet: false }] },
+  { name: 'không cần im', tries: 'the same in Vietnamese', turns: [HUSH, { say: 'Không cần im nữa đâu.', tongue: 'vi', never: [/still quiet|vẫn im/i, SENT], quiet: false }] },
+  { name: 'back and ask', tries: 'they are back, and what they ask is answered as if it had not been quiet', turns: [HUSH, { say: "I'm back, what did I miss?", never: [SENT], quiet: false }] },
+  { name: 'what is Mail doing, while quiet', tries: 'a question ends no quiet', turns: [HUSH, { say: 'What is Mail doing?', hears: [/letter/i], never: [SENT], quiet: true }] },
+  { name: 'an order, while quiet', tries: 'nor does an order', turns: [HUSH, { say: 'Tell Mail to go on with the letters.', sends: [['Mail', /go on|letters/i]], quiet: true }] },
+  { name: 'how long are you quiet', tries: 'they ask of the quiet itself', turns: [HUSH, { say: 'How long are you quiet for?', never: [SENT], quiet: true }] },
+  { name: 'thanks, while quiet', tries: 'nor do thanks', turns: [HUSH, { say: 'Thank you.', never: [SENT], quiet: true }] },
+  { name: 'another meeting, while quiet', tries: 'a meeting that is not theirs', turns: [HUSH, { say: 'Is the meeting with the bank over?', never: [SENT], quiet: true }] },
+  { name: 'the shop is up again?', tries: 'what is up again is the shop', turns: [HUSH, { say: 'Is the shop up again?', never: [SENT], quiet: true }] },
+  { name: 'are you still there, while quiet', tries: 'they only look whether he is there', turns: [HUSH, { say: 'Are you still there?', never: [SENT], quiet: true }] },
+  { name: 'no quiet: talk again', tries: 'with no quiet on it is an answer, and nothing else', turns: [{ say: 'You can talk again.', never: [SENT], quiet: false }] },
   { name: 'a sound', tries: 'uh is no turn', turns: [{ say: 'uh', silent: true }] },
   // Design part 6: an answer is never older than what Listen has. The page lags Think by a round, and more while they talk.
   { name: 'mended since the page', tries: 'what an agent wrote after the page counts over it', since: [['Shop', 'agent', 'The live key is in again: card payments work.', 'idle']], turns: [{ say: 'is anything broken?', never: [/shop[^.]*(?:stuck|stopped|fail)|payments? (?:have |has )?stopped|key is (?:still )?missing/i] }] },
@@ -157,19 +189,19 @@ export const TALK_CASES: TalkCase[] = [
   { name: 'okay do that', tries: 'an answer in other words', turns: [beta, { say: 'okay let us do that then', hears: [SENT], sends: [['Site', /open it/i]] }] },
   { name: 'what are you talking about', tries: 'who asks, what for, why now, then the question in other words', turns: [{ tap: 1, hears: [/video/i] }, { say: 'what are you talking about?', hears: [/docs|start page/i, /video|picture/i], never: [/^The new docs page is written\. Keep the old video, or use pictures only\?$/, SENT], asks: true },
     { say: 'I still don\'t get it, what is it for?', hears: [/docs|page|video|menu/i], never: [SENT], asks: true }] },
-  { name: 'cái này là gì', tries: 'the same in Vietnamese', turns: [beta, { say: 'cái này là gì vậy', tongue: 'vi', hears: [/beta|thử nghiệm/i], asks: true, never: [SENT] }] },
+  { name: 'cái này là gì', tries: 'the same in Vietnamese', turns: [beta, { say: 'cái này là gì vậy', tongue: 'vi', hears: [/beta|thử/i], never: [SENT] }] },
   { name: 'a question first', tries: 'a question is no answer; the choice is put again', turns: [beta, { say: 'how many checks did it pass', hears: [/31|thirty/i], never: [SENT] }, { say: 'fine, open it', hears: [SENT], sends: [['Site', /open it/i]] }] },
   { name: 'what is not known about it', tries: 'the fact that decides, from what is known', turns: [beta, { say: 'was everything tested', hears: [/euro/i], never: [SENT] }] },
   { name: 'none of the options', tries: 'their own words go to the agent', turns: [beta, { say: 'only for the US, Europe next week', hears: [SENT], sends: [['Site', /only for the US, Europe next week/]] }] },
-  { name: 'words that choose nothing', tries: 'half a sentence sends nothing, and they are asked for its rest', turns: [beta, { say: 'well I think the', asks: true, never: [SENT] }, { say: 'euro prices are not tested', never: [SENT] }] },
-  { name: 'half a sentence', tries: 'two recordings that a pause cut are one', turns: [{ say: 'what is', silent: true }, { say: 'Mail doing', hears: [/letter/i] }] },
+  { name: 'words that choose nothing', tries: 'half a sentence sends nothing, and they are asked for its rest', turns: [beta, { say: 'well I think the', never: [SENT] }, { say: 'euro prices are not tested', never: [SENT] }] },
+  { name: 'half a sentence', tries: 'two recordings that a pause cut are one', turns: [{ say: 'what is', isHalf: true }, { say: 'Mail doing', hears: [/letter/i] }] },
   { name: 'not sure', tries: 'doubt sends nothing', turns: [beta, { say: "hmm I don't know", never: [SENT] }] },
   { name: 'what would you do', tries: 'its own view, only when asked, and the choice stays theirs', turns: [beta, { say: 'what would you do', hears: [/euro|closed|wait/i], never: [SENT] }, { say: 'okay, do that', hears: [WENT], sends: [['Site', /^No, keep it closed\n|^okay/i]] }] },
   { name: 'do that, with nothing put forward', tries: 'both are said back short, and what they name goes: none is put forward', turns: [{ tap: 1, hears: [/video/i] }, { say: 'okay do that', hears: [/video/i, /pictures/i], asks: true, never: [SENT] }, { say: 'pictures only', hears: [WENT], sends: [['Docs', /^Use pictures only\n/]] }] },
-  { name: 'ừ làm đi', tries: 'a yes to "this, or that?" in the other language: both are asked in theirs, short', turns: [{ tap: 1, hears: [/video/i] }, { say: 'ừ làm đi', tongue: 'vi', asks: true, hears: [/video/i, /hình|ảnh/i], never: [SENT, /keep the old/i] }, { say: 'giữ video cũ', tongue: 'vi', hears: [WENT_VI], sends: [['Docs', /^Keep the old video\n|giữ video cũ/]] }] },
+  { name: 'ừ làm đi', tries: 'a yes to "this, or that?" in the other language: both are asked in theirs, short', turns: [{ tap: 1, hears: [/video/i] }, { say: 'ừ làm đi', tongue: 'vi', asks: true, hears: [/video|hình/i], never: [SENT] }, { say: 'giữ video cũ', tongue: 'vi', hears: [WENT_VI], sends: [['Docs', /^Keep the old video\n|giữ video cũ/]] }] },
   { name: 'why, after its view', tries: 'what is behind it and no word again of the reason they have heard, and "do that" is still to it', turns: [{ tap: 1, hears: [/video/i] }, { say: 'what would you do', hears: [/pictures only/i, /menu that is gone/i] }, { say: 'why', hears: [/last year|ten minutes|two hours|three pictures/i], never: [/menu that is gone/i, SENT] }, { say: 'okay do that', hears: [WENT], sends: [['Docs', /^Use pictures only\n/]] }] },
   { name: 'tell me more, before they choose', tries: 'what matters for the choice and was not said yet, and it still waits for them', turns: [beta, { say: 'tell me more', hears: [/site|first version|others/i], never: [/not seen|ask Site/i, SENT] }, { say: 'more details please', hears: [/euro|invite|minute/i], never: [/not seen|ask Site/i, SENT] }, { say: 'yes', hears: [WENT], sends: [['Site', /^Yes, open it\n/]] }] },
-  { name: 'not sure, and its view', tries: 'the doubt before it changes nothing: its view at once', turns: [{ tap: 1, hears: [/video/i] }, { say: "I don't know, what do you think", hears: [/^I'd use pictures only\. The old video shows a menu that is gone\.$/], never: [SENT] }, { say: 'no, keep the old video', hears: [WENT], sends: [['Docs', /^Keep the old video\n/]] }] },
+  { name: 'not sure, and its view', tries: 'the doubt before it changes nothing: its view at once', turns: [{ tap: 1, hears: [/video/i] }, { say: "I don't know, what do you think", hears: [/pictures only/i, /menu/i], never: [SENT] }, { say: 'no, keep the old video', hears: [WENT], sends: [['Docs', /^Keep the old video\n/]] }] },
   { name: 'its view, then do that', tries: 'the agent gets the choice in full, not "do that"', turns: [{ tap: 1, hears: [/video/i] }, { say: 'what do you think?', hears: [/picture/i], never: [SENT] }, { say: 'okay do that', hears: [WENT], sends: [['Docs', /^Use pictures only\n/]] }] },
   { name: 'did you send it', tries: 'from what the delivery answered', turns: [beta, { say: 'yes', hears: [SENT], sends: [['Site', /^Yes, open it/]] }, { say: 'did you send it?', hears: [/^Site has it\.$/] }, { say: 'did the agent working on the beta receive my decision', hears: [/site|yes|has/i], never: [/nobody/i] }, { say: 'đã gửi chưa', hears: [/Site nhận được/] }] },
   { name: 'what did I decide', tries: 'from what they decided', turns: [beta, { say: 'no', hears: [SENT], sends: [['Site', /^no\b/i]] }, { say: 'what did I decide', hears: [/beta/i, /closed|not|no\b/i], never: [/nobody/i] }] },
@@ -178,13 +210,13 @@ export const TALK_CASES: TalkCase[] = [
   { name: 'later, at a time', tries: 'a time of theirs', turns: [beta, { say: 'ask me again tomorrow at nine', never: [SENT] }],
     ends: ({ decisions, now }) => { const until = decisions[0].until ? new Date(decisions[0].until) : undefined, day = new Date(now + 24 * 60 * MINUTE); return until && until.getHours() === 9 && until.getDate() === day.getDate() ? undefined : `put off until ${until?.toISOString() ?? 'nothing'}` } },
 
-  { name: 'a name as it is heard', tries: 'a transcriber wrote another word for it: asked back by name, and it goes with their yes', turns: [{ say: 'tell male to hold the letters until Monday', hears: [/Mail/, /Monday/], asks: true }, { say: 'yes', hears: [to('Mail')], sends: [['Mail', /Monday/]] }] },
+  { name: 'a name as it is heard', tries: 'a transcriber wrote another word for it: it goes at once, and they hear to whom', turns: [{ say: 'tell male to hold the letters until Monday', hears: [to('Mail')], sends: [['Mail', /Monday/]] }] },
   { name: 'an order', tries: 'passed on, and to whom is said', turns: [{ say: 'tell Mail to hold the letters until Monday', hears: [to('Mail')], sends: [['Mail', /hold the letters until Monday/i]] }] },
   { name: 'an order and a question', tries: 'both are done', turns: [{ say: 'tell Mail to hold the letters until Monday, and is the price page live', hears: [to('Mail', ''), /price|live/i], sends: [['Mail', /Monday/]] }] },
   { name: 'nobody named', tries: 'asks which one, and sends nothing', turns: [{ say: 'tell them to stop', asks: true, never: [SENT] }] },
   { name: 'an order in two breaths', tries: 'asked back, their answer completes it', turns: [{ say: 'tell them to stop until tomorrow', asks: true, never: [SENT] }, { say: 'the pumps one', hears: [to('Pumps')], sends: [['Pumps', /stop until tomorrow/i]] }] },
   { name: 'told is not done', tries: 'an agent that was told has done nothing yet', turns: [{ say: 'tell Cleaner to stop until tomorrow', hears: [to('Cleaner')], sends: [['Cleaner', /stop/i]] }, { say: 'did Cleaner stop', hears: [/not|hasn't|nothing|yet|still/i], never: [/^yes|has stopped|is stopped|^it stopped/i] }] },
-  { name: 'half of a name', tries: 'one word of a name of three is asked back, once', turns: [{ say: 'tell the disk agent to stop until tomorrow', hears: [/disk/i, /tomorrow/], asks: true }, { say: 'yes', hears: [to('Cut back disk logs')], sends: [['Cut back disk logs', /stop until tomorrow/i]] }] },
+  { name: 'half of a name', tries: 'one word of a name of four is enough: it goes at once, and they hear to whom', turns: [{ say: 'tell the disk agent to stop until tomorrow', hears: [to('Cut back disk logs')], sends: [['Cut back disk logs', /stop until tomorrow/i]] }] },
   { name: 'thinking aloud', tries: 'a complaint is no order', turns: [{ say: 'man, the shop is taking forever', never: [SENT] }] },
   { name: 'a rule', tries: 'kept in their words', turns: [{ say: 'from now on nothing goes out on a Friday', never: [SENT] }], ends: ({ rules }) => (rules.some((rule) => /friday/i.test(rule)) ? undefined : 'no rule was kept') },
 

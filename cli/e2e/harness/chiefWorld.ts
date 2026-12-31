@@ -136,11 +136,6 @@ export class ChiefWorld {
     const dials = ['dials.json', 'dials-second.json'].map((name) => join(folder, name))
     for (const list of dials) writeFileSync(list, '[]')
     const relay = await ChiefRelay.start()
-    if (MODE) {
-      relay.trainer = new ChiefTrainer(true)
-      // What a yes to the question takes, so that a bare yes is the same with its advice and without.
-      relay.trainer.picks = ({ options }) => ({ option: options.find((one) => /^(?:yes|có)\b/i.test(one)) ?? [...options].sort()[0]!, sure: 0.8 })
-    }
     const clock = join(folder, 'clock')
     writeFileSync(clock, '0')
     const [env, envB] = dials.map((list): Record<string, string> => ({
@@ -179,6 +174,11 @@ export class ChiefWorld {
       // Its steps are kept, as for one who has watched it: what a story prints as it fails is read from them.
       for (const { daemon, machineId } of desks) mkdirSync(stepsFolder(chiefFolder(machineId, daemon.dataDir)!), { recursive: true, mode: 0o700 })
       const [desk, second] = await Promise.all(desks.map(async ({ daemon, machineId }, i) => ({ daemon, machineId, dials: dials[i], window: await LocalClient.connect(daemon, { machineId }) })))
+      if (MODE) {
+        backend.decides = new ChiefTrainer(true)
+        // What a yes to the question takes, so that a bare yes is the same with its advice and without.
+        backend.decides.picks = ({ options }) => ({ option: options.find((one) => /^(?:yes|có)\b/i.test(one)) ?? [...options].sort()[0]!, sure: 0.8 })
+      }
       // As the owner's Pro is heard: while they speak, and not once all of it was uploaded. `CHIEF_FINAL_MS=300`: their last word is made
       // out as late as a real one is, by which the computer has begun on it and may have the microphone open again.
       backend.speechStream = { wordMs: 20, finalMs: Number(process.env.CHIEF_FINAL_MS ?? 20) }
@@ -341,12 +341,6 @@ export class ChiefWorld {
   /** They told Chief to be quiet, for a year, or that time is over: as the devices have it from him, with no clip that would be heard. */
   setQuiet(is: boolean): void {
     const { daemon } = this.desk, until = new Date(is ? Date.now() + 365 * 86_400_000 : 0).toISOString()
-    if (!is) {
-      const book = new Book(this.folder)
-      let q = 0
-      book.news('quiet', (line) => { q = Math.max(q, Number(line.q)) })
-      book.write('quiet', { q: q + 1, is: true, until, by: 'said' })
-    }
     void tellDevices(daemon.dataDir, { type: 'chiefSay', id: QUIET_CLIP, text: 'Okay.', answers: 'nobody', quiet: until }, { timeoutMs: 10_000 })
   }
   /** Chief says nothing of its own from here. It reaches Chief a moment later and ends the talk that is on: what is begun

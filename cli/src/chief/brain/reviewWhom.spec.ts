@@ -7,7 +7,7 @@ import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import type { Session } from './session.js'
 import { LIMITS, openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder, obeys } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, obeys, readsSent } from './testing/fakes.js'
 import { nearer, openRoom, toWhom, type Overheard } from './toWhom.js'
 
 
@@ -29,7 +29,7 @@ describe('a judge that is wrong as it can be', () => {
     odds = -5
     mind = '<say>[calm] I see.</say>'
     const delivery = openDelivery({ reader, decisions, devices }), session: Session = { ask: obeys(() => talk, delivery, () => reader.agents(), async (text) => { asked.push(text); return { text: mind, tokens: 1 } }), close: async () => {} }
-    talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, now: () => Date.now() + ahead, whom: async (what) => { overheard.push(what); return typeof odds === 'function' ? await odds() : odds } })
+    talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, now: () => Date.now() + ahead, whom: async (what) => { overheard.push(what); return typeof odds === 'function' ? await odds() : odds }, claims: readsSent((one, said) => one === 'I see.' && said === 'the first one') })
     talk.line({ touch: 'talk' })
   })
   afterEach(async () => { await talk.close(); decisions.stop() })
@@ -97,8 +97,9 @@ describe('a judge that is wrong as it can be', () => {
   it('T3 who stops Chief in the middle wants to speak: in a full office a doubt is for them', async () => {
     await say('how is Site'); odds = -5
     for (const words of ['they sat there for an hour', 'the soup was too hot', 'she took the train', 'he never called me back']) await say(words)
-    talk.line({ touch: 'stop' }); odds = -0.4
-    expect(await say('no no, the small one')).not.toBe('')
+    // The judge is told of the touch, and weighs it itself.
+    talk.line({ touch: 'stop' }); odds = 1.6
+    expect(await say('no no, the small one')).not.toBe(''); expect(overheard.at(-1)).toMatchObject({ isTouched: true })
   })
   it('T4 but what is plainly the room\'s is not: they had wanted it to stop', async () => {
     await say('how is Site'); odds = -5

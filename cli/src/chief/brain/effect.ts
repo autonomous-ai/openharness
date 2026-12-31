@@ -28,9 +28,9 @@ const AGAIN_MS = 700
 const PICKS = 'Where it only picks one of several, and no word says what comes of it, that is: undo.'
 const ordered = (chosen: string): string => `The agent is told to do this: "${chosen}"`
 const offered = ({ options }: Pick<Decision, 'options'>, chosen: string): string => `It offered: ${options.map((one) => `"${one}"`).join(' or ')}.\nIt is told: "${chosen}"`
-/** The log of the odds that it cannot be taken back. Undefined: no answer. */
-export const effectOf = ({ d, chosen }: Going, access: LookAccess, signal: AbortSignal, timeoutMs = EFFECT_MS): Promise<number | undefined> => twice((ms, until) => oddsOf({
-  system: prompt('lasting'), access, of: 'never', against: 'undo', timeoutMs: ms, signal: until,
+/** The log of the odds that it cannot be taken back. Undefined: no answer. Asked for the other word, as what cannot be read counts against that (reason.ts): then it is read back to them. */
+export const effectOf = ({ d, chosen }: Going, access: LookAccess, signal: AbortSignal, timeoutMs = EFFECT_MS): Promise<number | undefined> => twice(async (ms, until) => -await oddsOf({
+  system: prompt('lasting'), access, of: 'undo', against: 'never', timeoutMs: ms, signal: until,
   text: d ? `The agent asked: "${d.spoken}"\n${d.spoken.includes(d.question) ? '' : `In short: "${d.question}"\n`}${offered(d, chosen)}` : `${ordered(chosen)}\n${PICKS}`,
 }), access, signal, timeoutMs)
 

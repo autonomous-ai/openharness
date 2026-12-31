@@ -6,7 +6,14 @@
 #include <stdint.h>
 
 enum { DEC_MAX = 49, DEC_ID_MAX = 25, DEC_TEXT_MAX = 49, DEC_PICK_MAX = 81 };   // 24, 48 and 80 bytes on the cable
-enum { DEC_ROWS = 5, DEC_PITCH = 126, DEC_TOP = 84 };                      // five rows fill the glass under the title
+enum { DEC_TOP = 84 };       // three cards under the title, and room for how many more
+// How many are on the glass, and how far it is from one to the next: the round dial shows one alone.
+#ifndef DEC_ROWS
+#define DEC_ROWS 3
+#endif
+#ifndef DEC_PITCH
+#define DEC_PITCH 192
+#endif
 enum { DEC_SLIDE_MS = 260, DEC_GREEN_MS = 900 };
 enum { DEC_SEEN_MS = 250 };        // a finger that comes down was sent on its way this long before
 enum { DEC_REST_MS = 8000 };       // untouched this long, and no talk on: the list is ranked anew
@@ -14,6 +21,7 @@ enum { DEC_MODE_MS = 3000 };       // the mode they tapped stands so long agains
 
 typedef struct {
     char id[DEC_ID_MAX], topic[DEC_TEXT_MAX], agent[DEC_TEXT_MAX];
+    char engine[12];           // its agent's, as pod_agent has it; "" not known
     char pick[DEC_PICK_MAX];   // what their own model would choose, in the option's words; "" none yet, or not to be shown
     uint32_t since;       // when it opened, in seconds since 1970; 0 not known
     bool urgent;          // an agent stands still on it, and its time is within the next 24 hours or was up to an hour ago

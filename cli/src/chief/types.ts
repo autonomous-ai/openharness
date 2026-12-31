@@ -43,6 +43,8 @@ export interface ChiefAgent {
   name: string
   /** As people know it: Claude Code, Codex. */
   engine: string
+  /** As a Pro knows its logo by: claude, codex. */
+  engineId?: string
   folder: string
   state: ChiefState
   /** The question open on its screen, while `asking`. [isLeave]: it asks leave to run a command, which is answered on that computer and never through Chief. */
@@ -269,7 +271,7 @@ export interface ChiefClip {
  *  no before them, so that the person is heard right when they say one: no Pro shows them. [pick]: the one that Chief would take, in the option's own words, 40
  *  letters at most: the very one that it says in `advice` (decide/advice.ts). Left out in `ask`, and while there is none yet.
  *  [cover]: what stands there in place of the topic while others may see it, until they tap it. */
-export interface ChiefRow { id: string; topic: string; agent: string; since?: number; urgent?: string; options?: string[]; pick?: string; cover?: string }
+export interface ChiefRow { id: string; topic: string; agent: string; engine?: string; since?: number; urgent?: string; options?: string[]; pick?: string; cover?: string }
 
 /** What Chief tells of words behind which they paused, each part as it is known: how likely it is, from 0 to 1, that they are through, again as their silence grows; that it has
  *  what comes next, and that they were a plain answer to its question; that they were for somebody else in the room, where that was asked (`late`). */
@@ -283,6 +285,8 @@ export interface Devices {
   news(ids: readonly string[]): Promise<void>
   /** False: no Pro, asleep, quiet or already speaking; and of what adds to a clip, that the clip is over. */
   say(clip: ChiefClip): Promise<boolean>
+  /** [text] may be said in a moment: its voice is made meanwhile, and kept until `say` has these very words. The Pro is told nothing of it. Without words, what was made and not said is thrown away. */
+  makes(text?: string): Promise<void>
   /** How likely it is, from 0 to 1, that they were through with what `perhaps` [id] told, again as their silence grows: under 0.5 the microphone waits for the rest. */
   through(id: string, chance: number): Promise<void>
   /** On the light: Chief has what comes next to that, for which the microphone stays open. [isPlain]: it was a yes, a no or an option to a question of Chief's. */
@@ -458,7 +462,7 @@ export interface Decision {
   outcome?: string
   /** From before Chief, brought in: it trains the person's model, and is never what that is scored on. */
   imported?: true
-  /** How sure it is that they chose [call], where a model read that out of what they had typed (decide/read.ts), 0 to 1. */
+  /** How sure it is that they chose [call], or with null what they want in its place, where a model read that out of what they had typed (decide/read.ts), 0 to 1. */
   read?: number
   /** Where and when this line was written (shared/book.ts). */
   on?: string
@@ -485,21 +489,20 @@ export interface ModelAccess {
    */
   key(refused?: string): Promise<string>
   /** Another model for one of Chief's minds: where it is, and its name there. It is paid for by the word, and what it is told leaves for its
-   *  maker. `word`: the talk's own, where it tells one word and how sure it is of it. A mind that is left out runs on this one. [isOurs]: one Harness
+   *  maker. `word`: the talk's own, where it tells one word and how sure it is of it: with it nothing of the talk asks this one. A mind that is left out runs on this one. [isOurs]: one Harness
    *  chose, through its own relay, with this one's key: only such a one falls back to this one where it fails. [isTheirs]: one the person chose
    *  ("Your own model"), with its own key, which stops there instead: nothing goes where they did not choose. */
   minds?: Partial<Record<'talk' | 'word' | 'ideas' | 'think', OtherMind>>
-  /** Where the model of the person's own is, asked each time it is needed: it may be there from today on, with no new start of Chief. */
-  own?(): OwnPlace | undefined
+  /** The way to the model that learns from what this person decides. None where they set Think to a model of their own: then nothing goes where they did not choose. */
+  decide?: DecideAccess
 }
 
 /** One of Chief's minds on another model than Chief's own (`ModelAccess.minds`). */
 export type OtherMind = Pick<ModelAccess, 'baseUrl' | 'model'> & ({ isOurs?: true; isTheirs?: never } | (Pick<ModelAccess, 'keyHelper' | 'key'> & { isTheirs: true; isOurs?: never }))
 
-/** Where the models of people's own are (decide/own.ts). [pass]: the relay's key, where it is the relay that leads there. */
-export interface OwnPlace { url: string; pass?: string }
-/** One of them, with the key that opens this person's and no other (decide/key.ts). */
-export interface OwnAccess extends OwnPlace { key: string }
+/** One request to the server that has that model, and its answer (decide/own.ts, decide/trainer.ts). It goes by this computer's sign-in, which says whose model is
+ *  meant. It rejects where there is no answer, with what a log may say of that (`errorKind`). A [body] that is a Buffer is packed already. */
+export type DecideAccess = (what: 'state' | 'calls' | 'pick' | 'forget', body: object | undefined, signal: AbortSignal) => Promise<unknown>
 
 /** Chief's voice (chief/model.ts `voiceAccess`). */
 export interface VoiceAccess {

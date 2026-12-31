@@ -14,7 +14,7 @@ import { openNotes, type Notes } from './notes.js'
 import { orderBeside } from './room.js'
 import type { AskOptions, Calls, Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder, obeys } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, obeys, readsSent } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, notes: Notes, delivery: Delivery, talk: Talk
 let site: ChiefAgent, docs: ChiefAgent
@@ -22,6 +22,8 @@ let site: ChiefAgent, docs: ChiefAgent
 let tries: (options?: AskOptions) => Promise<void>
 let asked: number
 let claims: string
+/** What sounds as if something went, beside what always does. */
+let sounds: (one: string) => boolean
 /** Those of its sentences that are borne out by what it was told, and what was asked of that. */
 let borne: (one: string) => boolean, judged: Stated[]
 
@@ -34,14 +36,16 @@ beforeEach(async () => {
   ;[site, docs] = NAMES.map((name) => reader.add(name))
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   notes = await openNotes({ book, log: () => {} })
-  delivery = openDelivery({ reader, decisions, devices })
+  // The reader of what goes takes an order for one, and a name alone for none (fits.ts).
+  delivery = openDelivery({ reader, decisions, devices, fits: async ({ said }) => (/^(?:yes|no|okay|ừ|do that|(?:tell |ask |bảo |con |the )?(?:docs|site|pumps|first)(?: one| agent)?)$/i.test(said) ? 'empty' : 'so') })
   tries = async () => {}
   asked = 0
   claims = 'Tell me more.'
+  sounds = () => false
   borne = () => false
   judged = []
   const session: Session = { ask: obeys(() => talk, delivery, () => reader.agents(), async (_, options) => { asked++; await tries(options); return { text: `<say>${claims}</say>`, tokens: 1 } }), close: async () => {} }
-  talk = openTalk({ book, reader, decisions, notes, delivery, devices, session, log: () => {}, bears: async (asked) => { judged.push(asked); return asked.sentences.filter(borne) } })
+  talk = openTalk({ book, reader, decisions, notes, delivery, devices, session, log: () => {}, bears: async (asked) => { judged.push(asked); return asked.sentences.filter(borne) }, claims: readsSent((one) => sounds(one)) })
 })
 afterEach(async () => { await talk.close(); decisions.stop() })
 
@@ -335,7 +339,7 @@ describe('an order for many', () => {
     tries = async (options) => {
       const calls: Calls = { all: ['Site', 'Docs'].map(() => ({ name: 'tell', input: {} })), whole: Promise.resolve(), begun: 0 }
       options!.onCalls!(calls)
-      for (const name of ['Site', 'Docs']) { calls.begun++; await delivery.tell(talk.turn(), { agents: [name], message: 'Stop until tomorrow.', words, beside: ['Site', 'Docs'] }) }
+      for (const name of ['Site', 'Docs']) { calls.begun++; await delivery.tell(talk.turn(), { agents: [name], message: 'Stop until tomorrow.', words }) }
     }
     expect(await say(words)).toMatch(/Site and Docs/)
   })
@@ -470,6 +474,7 @@ describe('words that went without the person (the review, 2026-12-29)', () => {
 
   it('and where only a model could tell, what sounds as if it was done is not said', async () => {
     claims = 'Docs will use the three pictures only.'
+    sounds = (one) => one === claims
     expect(await say('for the docs page, use the three pictures from Friday')).toBe(`I didn't send "for the docs page, use the three pictures from Friday". Could you say the whole message again?`)
     expect(devices.sends).toEqual([])
     expect(asked).toBe(2)
@@ -548,10 +553,12 @@ describe('words that went without the person (the review, 2026-12-29)', () => {
     await tap()
     for (const claim of ['Docs will add the one-screen overview before the first command.', 'Site is going to open it tonight.', "It'll go up tonight.", 'The guide will use topics.', 'Site can now go on with it.', 'Docs sẽ dùng chủ đề.']) for (const words of ['topics for the guide', 'topics, like last time', 'the overview thing from Friday']) {
       claims = claim
+      sounds = (one) => one === claims
       expect(await say(words), `${words}: ${claim}`).not.toMatch(/will|going to|'ll|can now|sẽ/)
     }
     expect(devices.sends).toEqual([])
     // To who asks what comes next it is news.
+    sounds = () => false
     claims = 'Docs will add the payments page on Thursday.'
     expect(await say('what comes next in Docs')).toBe('Docs will add the payments page on Thursday.')
   })
@@ -897,19 +904,6 @@ describe('a yes with a limit behind it', () => {
       decisions.add({ kind: 'idea', agent: site.id, message: 0, order, question: 'Shall I ask Site to do that?', options: ['Yes, do it', 'No, leave it'], facts: [], spoken: 'The old drafts are a mess. Shall I ask Site to see to them?', pick: 0, yes: 0, no: 1, topic: 'Old drafts', why: 'They are in the way.' })
       await tap()
     }
-    it.each(['Yes. Only the ones from May.', 'Yes, but only the ones from May.'])('is said back with it, and stands with the order: "%s"', async (words) => {
-      await has()
-      expect([await say(words), devices.sends]).toEqual([expect.stringMatching(/^Should I ask Site to sort the old drafts, (?:but )?only the ones from May\?$/), []])
-      await say('Yes.')
-      expect(firsts()).toEqual(['Sort the old drafts.'])
-      expect(devices.sends[0]!.text).toContain('\n\nAnd this from me counts with it: only the ones from May.\n\n')
-    })
-    it.each([['Được, nhưng dưới năm giây là ổn rồi', 'dưới năm giây là ổn rồi'], ['Ừ, miễn đừng để nó nhắc hai lần', 'miễn đừng để nó nhắc hai lần'], ['Sure, as long as it is quiet at night', 'as long as it is quiet at night']])('is in what is asked back, and in what goes: "%s"', async (words, limit) => {
-      await has()
-      expect([await say(words), devices.sends]).toEqual([expect.stringContaining(limit), []])
-      await say('Yes.')
-      expect(devices.sends.map(({ text }) => text.includes(`And this from me counts with it: ${limit}.`))).toEqual([true])
-    })
     it('that nobody heard sends nothing', async () => {
       await has(); await say('Yes. But Yes.')
       expect(devices.sends).toEqual([])

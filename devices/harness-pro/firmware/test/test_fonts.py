@@ -155,7 +155,7 @@ class FontTests(unittest.TestCase):
 CS = {'ph_sb_48': ('Inter-SemiBold', 48), 'ph_sb_40': ('Inter-SemiBold', 40), 'ph_sb_34': ('Inter-SemiBold', 34),
       'ph_sb_32': ('Inter-SemiBold', 32), 'ph_sb_26': ('Inter-SemiBold', 26), 'ph_sb_25': ('Inter-SemiBold', 25),
       'ph_sb_24': ('Inter-SemiBold', 24),
-      'ph_rg_24': ('Inter-Regular', 24), 'ph_rg_36': ('Inter-Regular', 36), 'ph_mono_22': ('JetBrainsMono-Medium', 22),
+      'ph_rg_24': ('Inter-Regular', 24), 'ph_rg_30': ('Inter-Regular', 30), 'ph_rg_36': ('Inter-Regular', 36), 'ph_mono_22': ('JetBrainsMono-Medium', 22),
       'ph_bd_84': ('Inter-Bold', 84)}
 # The faces cut to what their view draws (gen_fonts.CONSOLE_CUT); every other face is full.
 CUT = {'ph_sb_48': '0123456789.-+_% abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ', 'ph_bd_84': 'Harness0123456789'}
@@ -191,7 +191,7 @@ CONSOLE_MARKS = [0x2026, 0x2192, 0x2191, 0x2193, 0x2190, 0x21e2, 0x25b2, 0x25c6,
 # bullet, the angle quotes, the ballot x and the Latin ligatures. Only the faces that draw a card's text bake them.
 A3 = [0x2013, 0x2014, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2039, 0x203a, 0x2717,
       0x0132, 0x0133, 0x0138, 0x013f, 0x0140, 0x014a, 0x014b, 0x0152, 0x0153]
-A3_FACES = ('ph_rg_36', 'ph_sb_40', 'ph_sb_34', 'ph_sb_32', 'ph_sb_25', 'ph_sb_24')
+A3_FACES = ('ph_rg_36', 'ph_rg_30', 'ph_sb_40', 'ph_sb_34', 'ph_sb_32', 'ph_sb_25', 'ph_sb_24')
 
 
 class ConsoleFontTests(unittest.TestCase):

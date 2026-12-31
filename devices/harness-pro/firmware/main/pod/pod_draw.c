@@ -338,7 +338,10 @@ static void cell_raster_core(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
 // frame or another ground is another entry. When the table or the arena is full it starts over; a raster looks its entry up (and bakes it) when it
 // runs, so nothing holds an entry across rasters. Render task only.
 // 360 K pixels (720 KB of PSRAM): every frame the Notices faces and the recap's RELAX and REST scenes can show for all four pets at once come to 353 K.
-enum { BAKE_SLOTS = 64, BAKE_ARENA_PX = 360 * 1024 };
+#ifndef BAKE_ARENA_PX
+#define BAKE_ARENA_PX (360 * 1024)
+#endif
+enum { BAKE_SLOTS = 64 };
 typedef struct { const ht_cell_frame_t *f; const uint8_t *cells, *patch; const uint16_t *palette; uint16_t ground, w, h, cols, rows; uint8_t z, s16; uint32_t off; } bake_t;
 static bake_t s_bake[BAKE_SLOTS];
 static unsigned s_nbake;
