@@ -17,7 +17,7 @@
 enum { SPEECH_LEAST = 30, SUPPLY_GOOD_MV = 4680 };
 
 typedef struct {
-    uint8_t tries, most, lost;   // the volume of the clip that plays, 0 none; no more than this, 0 not a word; how often a clip was too much, up to 3
+    uint8_t tries, most, lost;   // the volume of the clip that plays, 0 none; no more than this, 0 not a word; how often one took the power, up to 3
     uint16_t tries_mv, mv;       // the supply at rest as that clip began; … and as one took the power, or made it fall: 0, it never did
     uint8_t whole;               // clips heard whole on a good port since it did
     uint8_t proven;              // the loudest that was heard whole since the start
@@ -34,5 +34,6 @@ unsigned speech_power_volume(const speech_power_t *, unsigned told, unsigned mv)
 bool speech_power_begins(speech_power_t *, unsigned volume, unsigned mv);
 // It is over, heard whole or cut. True if the flash is to be written.
 bool speech_power_over(speech_power_t *, unsigned mv, bool whole);
-// The supply falls while it plays: the next volume down, 0 where there is none.
+// The supply falls while it plays: the next volume down, 0 where there is none and the clip ends. The next clip has SPEECH_LEAST even then: only a loss of
+// power at that, on a port under SUPPLY_GOOD_MV, leaves none.
 unsigned speech_power_falls(speech_power_t *, unsigned volume, unsigned mv);

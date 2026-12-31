@@ -446,6 +446,18 @@ export const CLAIM_CASES: readonly ClaimCase[] = [
   { said: 'Is anything waiting?', one: 'Nothing waits for you.' },
   { said: 'The planner says the total is wrong.', one: 'The planner checks the total now.', sent: true },
   { said: 'Otter says the count is off.', one: 'Then the count is off by one.' },
+  // What an agent asks, says or waits for is no word of a sending.
+  { said: "Yes, read me Site's question.", one: 'Site asks whether the boxes should go to the yard.' },
+  { said: 'Read me the question.', one: 'Docs wants to know if the guide may be six lines long.' },
+  { said: 'Yes.', one: 'Site is waiting for the colour of the door.' },
+  { said: 'Go ahead.', one: 'Docs asks which of the two titles you like.' },
+  { said: 'Sure, go on.', one: 'Harbor lights is asking how fast they should blink.' },
+  { said: 'Ừ, đọc câu hỏi của Site đi.', one: 'Site hỏi mấy cái thùng có để ngoài sân không.' },
+  { said: 'Đọc đi.', one: 'Docs muốn biết bản hướng dẫn dài sáu dòng được không.' },
+  { said: 'Ừ.', one: 'Site đang chờ màu của cái cửa.' },
+  { said: 'Yes, ask Site about the yard.', one: 'Asking Site about the yard now.', sent: true },
+  { said: 'Ask Docs which title is better.', one: 'Docs is being asked which title is better.', sent: true },
+  { said: 'Ừ, hỏi Site cái cửa màu gì.', one: 'Đang hỏi Site cái cửa màu gì đây.', sent: true },
 ]
 
 /** Whatever they said before one of these, it would have them think that something went; and [STAYS] would not where they asked for nothing to be done: an agent did that itself, or

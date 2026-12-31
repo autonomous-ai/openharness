@@ -1200,6 +1200,8 @@ export class CableSession {
   private seqOn = false
   /** A round dial whose hello says `chief: 'v5'`, on a computer that has Chief: it is told all a Pro is (see hello). */
   private roundChief = false
+  /** What this Pro's port gives is too little for a voice. */
+  private isMute = false
   private seq = 0
   /** `hello.clock` is `v1` (every dial's; not a round dial's of #6330 up to #6433): it is sent the computer's time at the greeting, every CLOCK_EVERY_MS, and when the
    *  offset changes. When it was last sent, by Date.now(), and the offset it carried. */
@@ -1269,7 +1271,7 @@ export class CableSession {
   private resetCapabilities(): void {
     this.swarmMembers = this.longRecap = this.stepsActivity = this.statsTurn = this.playerCapable = this.appFilter = this.everyApp = false
     this.questionTier = this.questionLong = this.appCards = this.needs = this.picks = this.ages = this.rows20 = this.clockOn = this.wakeOn = this.glassOn = false
-    this.asksOn = this.roundChief = false
+    this.asksOn = this.roundChief = this.isMute = false
     this.endChief()
     this.clockAt = -Infinity
     this.seqOn = false
@@ -2333,6 +2335,12 @@ export class CableSession {
         await this.syncPets()
         return
       }
+      case 'supply':
+        // 0 of 60: not a word is safe (devices/harness-pro/docs/chief.md).
+        if (typeof msg.volume !== 'number') return
+        this.isMute = msg.volume === 0
+        this.chief?.mute(this.isMute)
+        return
       case 'pong':
         return
       case 'agents.list': {
@@ -3215,6 +3223,7 @@ export class CableSession {
       },
       asleep: this.glassOn && this.host.glassState?.() === 'sleep',
       updates: this.host.firmwareFor !== undefined,
+      isMute: this.isMute,
       listens: () => this.openAhead(),
       over: () => {
         this.ahead.drop()

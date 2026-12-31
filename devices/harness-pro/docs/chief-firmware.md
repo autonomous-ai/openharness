@@ -48,6 +48,9 @@ stories in `cli/e2e` run in real time and slow down with the Mac. Two `golden.sh
    Pro restarted forty times, 0.1 to 0.6 s into his voice each time. The power chip said `on=0x04 off=0x00`: the port itself broke down, under 3.75 V.
    *Mended from 0.1.6440 on, and no board has shown it yet:* his volume comes from the supply before the first sample, nothing is heard until the start
    has settled, and a clip that took the power is known to the next start (`speech_power.h` has the numbers and where they are from).
+   **On a good port too he went mute** (31 December, 0.1.6446, 4.97 V): one value of the chip, 0.2 V low inside, was taken for three, as it measures once a second and
+   was read every 20 ms. The clip was turned down, again, and stopped within 0.4 s, and the flash kept that not a word is safe there. Now a step waits for a value from after the one
+   before, a port of 4.68 V or more always has 30 at the least, and such a note from an older image is dropped at the start.
    *See it:* `chief plays volume= vbus_mv=` and `chief played ... vbus_min_mv=` in the log. *Next,* with a meter in the cable: what the amplifier really
    pulls at 60, and whether the backlight should go down a little while he speaks on such a port. The chip's input limit (`vindpm`, 4.36 V) stays: lower, the
    Pro would only pull harder there.

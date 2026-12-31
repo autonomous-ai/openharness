@@ -1305,6 +1305,8 @@ static void handle_clock(const cJSON *p)
 static void handle_chief(const char *t, const cJSON *p)
 {
     double n;
+    // A Harness says one of these after its first welcome alone, also where it began anew and the session here never ended: nothing was said to that one yet.
+    if (!strcmp(t, "chief.over") || !strcmp(t, "chief.gone")) { s_supply_told = SPEECH_MOST; s_supply_at_us = 0; }
     const char *line = str_of(p, "to"), *to = line ? line : "";   // whose line of Live it belongs to
     if (!strcmp(t, "chief.ready")) {
         pro_app_chief_ready(flag(p, "lines"), flag(p, "overs"));
