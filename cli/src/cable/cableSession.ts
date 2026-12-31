@@ -1576,7 +1576,7 @@ export class CableSession {
    *  which `voice.end` clears at once, so an abort, a new recording or the port closing still stops what is in flight. */
   private voiceSegments?: VoiceRecording
   private voiceUploadId = ''
-  /** The last recording to Chief, or on a line of LIVE, that is over. */
+  /** The last recording to Chief, or note on LIVE, that is over. */
   private chiefEnded?: string
   /** The last frame a voice was answered with, and when, by performance.now(): a resync sends it once more (resync).
    *  Cleared by the next voice.begin, so it never answers a newer voice. */
@@ -3770,7 +3770,7 @@ export class CableSession {
   private abortRecording(code?: DialVoiceFailure): void {
     // Nothing else of theirs ends with what they said to Chief.
     if (this.voice?.chief) {
-      this.dropRecording(code)
+      this.dropRecording(code, code === undefined)
       this.abortVoiceSegments()
       this.voice = null
       return
@@ -3840,11 +3840,11 @@ export class CableSession {
     look(CHIEF_SILENT_MS)
   }
 
-  /** A recording whose voice.end never came ends here, its one end said: a newer recording, an abort, a cancelled
+  /** A recording whose voice.end never came ends here, its one end said: a newer recording, an abort ([isTheirs]: the person's), a cancelled
    *  carry, the port closing or the length cap took it. A voice.end already taken says its own (finishVoice). */
-  private dropRecording(code?: DialVoiceFailure): void {
+  private dropRecording(code?: DialVoiceFailure, isTheirs = false): void {
     const turn = this.voice
-    if (turn?.chief) this.chief?.dropped()
+    if (turn?.chief) this.chief?.dropped(isTheirs)
     const refused = this.voiceRefusal?.generation === this.voiceGeneration ? this.voiceRefusal : undefined
     if (!turn && !refused) return
     const agentId = turn?.agentId ?? refused?.agentId

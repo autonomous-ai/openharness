@@ -1,14 +1,10 @@
 /**
- * Whose words an open line of LIVE has heard, on the real model: how many of the person's would be lost, and how many of the room's would go to an agent, by how loud they were.
+ * Whose a note was that nobody ended, on the real model: how many of the person's would be lost, and how many of the room's would go to an agent.
  *   npx tsx src/chief/brain/testing/lineWhomScore.ts [--all]
  */
 import { parseArgs } from 'node:util'
-import { isForAgent, whose } from '../line/whose.js'
-import { nearer } from '../toWhom.js'
+import { isTheirs, whose } from '../line/whose.js'
 import { LINE_WHOM_CASES, type LineWhomCase } from './lineWhomCases.js'
-
-/** So many dB under theirs: at the same desk, at the next one, across the office. */
-const UNDER = [0, 6, 12], KNOWN = [0, 0, 0, 0, 0]
 
 async function main(): Promise<void> {
   const { values } = parseArgs({ options: { all: { type: 'boolean', default: false } } })
@@ -23,12 +19,12 @@ async function main(): Promise<void> {
     }
   }))
   for (const of of ['theirs', 'room'] as const) {
-    const these = read.filter((each) => each.of === of), goes = ({ heard, odds }: (typeof read)[number], under: number): boolean => isForAgent(heard, odds, nearer(-under, KNOWN))
+    const these = read.filter((each) => each.of === of), goes = ({ odds }: (typeof read)[number]): boolean => odds === undefined || isTheirs(odds)
     for (const each of these) {
-      const isWrong = goes(each, 0) !== (of === 'theirs')
+      const isWrong = goes(each) !== (of === 'theirs')
       if (values.all || isWrong) console.log(`${isWrong ? 'WRONG' : 'right'}  ${of}  ${each.odds === undefined ? 'no answer' : each.odds.toFixed(1)}  "${each.heard}"${each.one.last ? `, after "${each.one.last}"` : ''}`)
     }
-    console.log(of === 'theirs' ? `Theirs: ${these.filter((each) => !goes(each, 0)).length} of ${these.length} lost.` : `The room's: ${UNDER.map((under) => `${these.filter((each) => goes(each, under)).length} at ${under} dB under`).join(', ')}, of ${these.length}, go to the agent.`)
+    console.log(of === 'theirs' ? `Theirs: ${these.filter((each) => !goes(each)).length} of ${these.length} lost.` : `The room's: ${these.filter(goes).length} of ${these.length} go.`)
   }
   took.sort((a, b) => a - b)
   console.log(`It took ${took[took.length >> 1]} ms in the middle, ${took[Math.floor(took.length * 0.9)]} at nine in ten. ${read.filter(({ odds }) => odds === undefined).length} without an answer.`)

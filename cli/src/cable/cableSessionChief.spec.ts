@@ -74,7 +74,7 @@ function deskOf() {
   const volumes = { of: vi.fn((_mac: string) => 10), set: vi.fn() }
   const desk = new ChiefDesk({
     lines: { isOpen: () => true, pro: (state) => { states.push(state) }, tell: (line) => { lines.push(line); return true } },
-    voice: async () => voice, start, connected: vi.fn(), left: vi.fn(), wakeDisplay: vi.fn(), look: vi.fn(async () => {}), soon, here, talking: vi.fn(), mayBegin: () => true, volumes,
+    voice: async () => voice, start, connected: vi.fn(), left: vi.fn(), wakeDisplay: vi.fn(), notes: { keep: vi.fn(), take: () => [] }, look: vi.fn(async () => {}), soon, here, talking: vi.fn(), mayBegin: () => true, volumes,
     quiet: { isQuiet: () => false, told: vi.fn() },
   })
   return { desk, lines, states, sound, start, soon, here, volumes, notes: () => lines.flatMap((line) => 'heard' in line ? [line.heard.text] : []) }
@@ -450,7 +450,7 @@ describe('a note for an agent', () => {
     note(undefined, { to: 'a1' })
     expect(host.focus).toHaveBeenCalledExactlyOnceWith('a1')
     await vi.waitFor(() => expect(lines.at(-1)).toEqual({ heard: expect.objectContaining({ text: WORDS, to: 'a1' }) }))
-    expect(lines.slice(0, -1)).toEqual([{ touch: 'talk', to: 'a1' }])
+    expect(lines.slice(0, -1)).toEqual([{ touch: 'talk', to: 'a1' }, { recorded: true }])
     expect([port.of('voice.'), port.of('chief.end')]).toEqual([[], []])
     // As likely as in a note to that agent, and one word may be all of it.
     expect(voiceTerms).toHaveBeenCalledWith('a1')
