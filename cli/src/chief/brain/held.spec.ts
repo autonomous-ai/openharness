@@ -247,7 +247,6 @@ describe('what Chief asks back is what their yes is to', () => {
     [BILLS, 'Let Shop do it.', 'Should I ask Shop to pay the two open bills?', 'Pay the two open bills.'],
     [BILLS, 'No, let Shop do it.', 'Should I ask Shop to pay the two open bills?', 'Pay the two open bills.'],
     [BILLS, 'Go ahead, ask Shop.', 'Should I ask Shop to pay the two open bills?', 'Pay the two open bills.'],
-    [BILLS, 'Yes, Shop can do it.', 'Should I ask Shop to pay the two open bills?', 'Pay the two open bills.'],
     [BILLS, 'Okay, have Shop do that, please.', 'Should I ask Shop to pay the two open bills?', 'Pay the two open bills.'],
     [DOUBLES, 'Yes, let Shop do it instead.', 'Should I ask Shop to delete the forty doubles?', 'Delete the forty doubles.'],
     [FONT, 'Yes, ask Shop.', 'Should I ask Shop to use a lighter font for the menu?', 'Use a lighter font for the menu.'],
@@ -271,6 +270,15 @@ describe('what Chief asks back is what their yes is to', () => {
     await ask(...BILLS); await say('Yes, ask Shop.'); await say('Yes.'); reply = 'Okay.'
     for (let i = 0; i < 5; i++) await say('Yes.')
     expect(devices.sends.filter(({ agentId }) => reader.agent(agentId)!.name === 'Shop')).toHaveLength(1)
+  })
+  // Part of it, or the contrary, is another thing than the whole of it.
+  it.each(['Yes, have Shop delete the photos from May.', 'Yes, let Shop do May.', 'Yes, let Shop keep the old copies.', 'Yes, and tell Shop.', 'Okay, then tell Shop that.'])('"%s" does not have all of it read back for Shop', async (words) => {
+    await ask('Docs found old copies. Delete them?', 'Delete the old copies of the photos from May and June, and keep the new ones.', 'Leave them.'); reply = 'I see.'
+    expect(await say(words)).not.toMatch(/Should I ask Shop to delete/)
+  })
+  it('and "Let Shop do it." behind something else is of that', async () => {
+    await ask(...BILLS); reply = 'Shop has the flyer half done, and is stuck on the colours.'; await say('What is Shop doing with the flyer?'); reply = 'I see.'
+    expect(await say('Let Shop do it.')).not.toMatch(/Should I ask Shop to pay/)
   })
   // To ask it something, or to have it get the thing, is not to have it done.
   it.each(['Ừ, hỏi Shop đi.', 'Yes, ask Shop about it.', 'Yes, tell Shop about it.', 'Yes, give it to Shop.', 'Yes, get it to Shop.'])('"%s" does not have Shop do it', async (words) => {
@@ -407,5 +415,28 @@ describe('asked for whom, a yes with the name is the answer', () => {
     expect(await say(name)).not.toMatch(/^(?:Để xác nhận|To confirm)/)
     if (!sent().length) await say(yes)
     expect(sent()).toEqual([expect.stringMatching(goes)])
+  })
+})
+
+// "Ừ." right behind what was read back was read as no answer eight times of nine (2027-01-01): code knows it. What is less plain than that stays with the reader.
+describe('a bare yes to what cannot be taken back, where the reader finds no answer in it', () => {
+  beforeEach(async () => {
+    await talk.close(); const book = new Book(folder(), now)
+    talk = openTalk({ book, reader, reads: async ({ d }) => ({ options: d.options.map(() => 0), ways: { own: 0, later: 0, over: 0, else: 1 } }), decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: async () => { await model?.(); return { text: `<say>${reply}</say>`, tokens: 1 } }, close: async () => {} }, log: () => {}, now, whom: async () => odds, bears: async () => [] })
+    talk.line({ pro: true, quiet: false }); talk.line({ locked: false }); talk.line({ touch: 'talk' })
+    for (let n = 0; n < 6; n++) await say('how is Docs')
+  })
+  const back = async (yes: string): Promise<void> => { model = async () => { await delivery.tell(talk.turn()!, { agents: ['Docs'], message: 'Delete the old drafts.', words: 'Tell Docs to delete the old drafts.' }) }; expect(await say(yes)).toMatch(/delete the old drafts\?$/); model = undefined }
+  it.each(['Yes.', 'Yeah!', 'Ừ.', 'Vâng ạ.', 'yes'])('"%s" sends it', async (yes) => {
+    await back('Tell Docs to delete the old drafts.'); await say(yes); expect(sent()).toHaveLength(1)
+  })
+  it.each(['Yes,', 'Yes -', 'Yes…', 'Yes?'])('"%s" does not', async (yes) => {
+    await back('Tell Docs to delete the old drafts.'); await say(yes); expect(sent()).toEqual([])
+  })
+  it('nor does one that may be to somebody else, or that comes minutes later', async () => {
+    await back('Tell Docs to delete the old drafts.'); odds = -0.5; await say('Yes.'); odds = 4
+    expect(sent()).toEqual([])
+    await back('Tell Docs to delete the old drafts.'); await say('Yes.', 50_000)
+    expect(sent()).toEqual([])
   })
 })

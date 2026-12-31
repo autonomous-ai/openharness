@@ -78,6 +78,7 @@ const LIMIT = 'but|only|except|unless|until|till|as long as|nhưng|chỉ|trừ|m
 /** What a yes hangs on, right behind it. "When Shop is done" reads as a question, and is one with its mark or turned round. "If you like" and "when you're ready" are only manners. */
 const HANGS = /^(?:(?:if|when|once|after|before|without|nếu|khi|sau khi|sau|trước khi|trước)(?= ))(?! (?:you (?:like|want|can|think so|wish|say so|are ready|re ready|have time)|that s (?:ok|okay|fine|all right)|possible|em (?:muốn|thích|rảnh)|được|có thể)(?: |$))/u
 /** Less of it than was asked for. */
+const RIGHT_BEHIND_MS = 30_000
 const NARROWS = /(?:^| )(?:only|just|chỉ|mấy|những) | thôi$/u
 /** Its own words of itself: "I will write it", "my branch". */
 const OF_ITSELF = /(?:^| )(?:i|my|me|myself|mine|we|our|us|ourselves|tôi|tao|mình)(?= |$)/u
@@ -877,7 +878,9 @@ export function openByCode(talk: Talking): ByCode {
     const added: Said | undefined = !it.own && asked && !isIdea(asked) && asked.no !== undefined && isNotAdded(asked, asked.no, turn.heard) ? { is: asked.no } : undefined
     // "Ừ." to "Bảo Thông xoá mấy bản nháp cũ, đúng không?" was read as no answer eight times of nine, and they heard it once more (2027-01-01).
     // Nor does a bare yes or no to the one thing Chief offers: taken for no answer, the same offer was all they got for it, again (2026-12-31).
-    const offers = it.own && (turn.second ? isPlainYes(turn.heard) : turn.stands.offer) ? questionsIn(turn.before) : '', isBare = offers !== '' && takesYes(offers) && (isYesOrNo(turn.heard) || /^(?:thôi|khỏi)(?: (?:khỏi|đi|nhé|nha))*$/u.test(plain(turn.heard))) && !isShaky(turn.heard, turn.unsure) && !isBareHum(turn.heard) && !/(?:…|\.{2,})\s*$/u.test(turn.heard)
+    // To what cannot be taken back that is a yes and its full stop, said right behind it and surely to Chief: all else is the reader's.
+    const isYesToIt = isPlainYes(turn.heard) && /^[\p{L}\s]+[.!]?$/u.test(turn.heard.trim()) && talk.now() - (talk.before?.at ?? 0) <= RIGHT_BEHIND_MS && ((await talk.oddsOf(turn)) ?? 0) > 0
+    const offers = it.own && (turn.second ? isYesToIt : turn.stands.offer) ? questionsIn(turn.before) : '', isBare = offers !== '' && takesYes(offers) && (isYesOrNo(turn.heard) || /^(?:thôi|khỏi)(?: (?:khỏi|đi|nhé|nha))*$/u.test(plain(turn.heard))) && !isShaky(turn.heard, turn.unsure) && !isBareHum(turn.heard) && !/(?:…|\.{2,})\s*$/u.test(turn.heard)
     // Nor do an option's own words, all of them and nothing beside: they were read by the model all the same, and waited for that (2026-12-31).
     const word = optionSaid(turn, it)
     const plainly: Said | undefined = added ?? (word !== undefined ? { is: word } : undefined) ?? (isBare && isYes(turn.heard) ? { is: 0 } : isBare ? { is: 1 } : undefined)
@@ -1163,7 +1166,7 @@ export function openByCode(talk: Talking): ByCode {
         return did('they were asked for the rest of what they said, and say yes alone: the question that waits is put again', () => talk.askWhether(turn, asked, true))
       }
       // "Pay them?" of Walnut's, "Yes, ask Harbor.": that went round in circles (2027-01-01). Harbor is to do it, and they hear just that. Where the question speaks of Harbor itself it is the answer.
-      const wants = asked && !isIdea(asked) && !turn.second && !turn.put && !putsOwn(turn.stands) && !turn.forRoom && !turn.isWhose && !isShaky(heard, turn.unsure) && asked.yes !== undefined ? bareOption(asked.options[asked.yes]!) : ''
+      const wants = asked && !isIdea(asked) && !turn.second && !turn.put && !putsOwn(turn.stands) && !turn.forRoom && !turn.isWhose && !isShaky(heard, turn.unsure) && asked.yes !== undefined && isAt(turn, asked) === 'said' ? bareOption(asked.options[asked.yes]!) : ''
       const other = wants && givenTo(turn.whole ?? heard, wants, talk.reader.agents())
       // "I'll write it myself." and "Let Walnut open it." are for the one that asks.
       const isForAnother = other && other !== asked!.agent && !OF_ITSELF.test(plain(wants)) && !namedIn(talk.reader.agents(), wants).length && !namedIn(talk.reader.agents(), `${asked!.spoken} ${asked!.question} ${asked!.options.join(' ')}`).some(({ id }) => id === other)

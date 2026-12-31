@@ -224,7 +224,7 @@ describe('what is over in the middle of a sentence', () => {
     expect(devices.clips.slice(from).map(({ text }) => text).join(' ')).not.toContain('what?')
     expect(devices.read.at(-1)![1]).toBeGreaterThanOrEqual(0.5)
   })
-  it.each(['My boss has to say that', 'I think that.', 'Only the one that.', 'The problem is that.', 'We wait so that.', 'Tell the cook that.'])('"%s" is half as before', async (words) => {
+  it.each(['My boss has to say that', 'I think that.', 'Only the one that.', 'The problem is that.', 'If you delete that.', 'When you get to it.', 'Because of that.', 'And after that.', 'I just found out that.', 'We wait so that.', 'Tell the cook that.'])('"%s" is half as before', async (words) => {
     talk.line({ touch: 'next', decision: beta().id })
     await devices.says()
     takes = 'own'
