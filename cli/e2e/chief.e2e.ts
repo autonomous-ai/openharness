@@ -271,7 +271,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     world.tell('Not now')
     await world.given(site, 'Not now')
     await world.pro.light(0)
-  })
+  }, 420_000)
 
   it('shows three decisions, brings the one that is touched, and each agent gets its own answer', async () => {
     tellIfFailed()
