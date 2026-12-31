@@ -1,0 +1,59 @@
+name: The shell's answer, on Linux and macOS
+# A try of one branch; it never goes to main.
+on:
+  push:
+    branches: ['try/shell-answer']
+permissions:
+  contents: read
+env:
+  REF: d3bb672dfe907b3ae1bb9d84eeed991ef1b50fd8
+  LANG: en_US.UTF-8
+  SHELL: /bin/zsh
+jobs:
+  try:
+    name: ${{ matrix.what }} · ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { what: specs, os: ubuntu-24.04 }
+          - { what: shells, os: ubuntu-24.04 }
+          - { what: shells, os: macos-15 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: '${{ env.REF }}' }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, path: rig }
+      - if: runner.os == 'Linux'
+        uses: ./.github/actions/cli-e2e-setup
+        with: { node-version: 24.22.3, packages: tcsh }
+      - if: runner.os == 'macOS'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24.22.3, cache: npm, cache-dependency-path: cli/package-lock.json }
+      - if: runner.os == 'macOS'
+        run: |
+          curl -fsS --retry 2 -o "$RUNNER_TEMP/tmux.json" https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/runtime/tmux/metadata.json
+          python3 -I rig/.github/try/tmux.py "$RUNNER_TEMP"
+          cd cli && npm ci --no-audit --no-fund
+      - run: git rev-parse HEAD; ls -l /bin/bash /bin/zsh /bin/tcsh; env --version 2>&1 | head -1; sh rig/.github/try/env-order.sh
+      - if: matrix.what == 'specs'
+        run: cd cli && npx vitest run --reporter=verbose src/lib/loginShellEnv.spec.ts src/lib/askShell.spec.ts src/engines/kit/launchExecutable.spec.ts
+      - if: matrix.what == 'shells'
+        env: { E2E_BUNDLE: '1', TMPDIR: /tmp }
+        run: cd cli && npx vitest run --config vitest.e2e.config.ts --reporter=verbose e2e/shells.e2e.ts
+  env:
+    name: env of other systems
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: |
+          bad=0
+          for image in ubuntu:22.04 ubuntu:25.10 ubuntu:26.04 debian:12 debian:13 fedora:latest archlinux:latest alpine:latest; do
+            echo "=== $image"; docker pull -q "$image" >/dev/null || { echo "note  no such image"; continue; }
+            docker run --rm -v "$PWD/.github/try:/try:ro" "$image" sh /try/env-order.sh || bad=1
+          done
+          exit $bad
