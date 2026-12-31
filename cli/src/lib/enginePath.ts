@@ -59,7 +59,7 @@ export async function readShellForSignIn(): Promise<void> {
 
 /** A computer's proxy and its own certificates, each with its other spelling. */
 const NETWORK = [['HTTP_PROXY', 'http_proxy'], ['HTTPS_PROXY', 'https_proxy'], ['ALL_PROXY', 'all_proxy'], ['NO_PROXY', 'no_proxy'],
-  ['NODE_EXTRA_CA_CERTS'], ['SSL_CERT_FILE']]
+  ['NODE_EXTRA_CA_CERTS'], ['SSL_CERT_FILE'], ['SSL_CERT_DIR']]
 
 /** [environment] with the shell's proxy and certificates where it has none in either spelling, by these names alone. No
  *  value may be logged or shown: a proxy's address can hold a password. Codex is given no SOCKS proxy. */
