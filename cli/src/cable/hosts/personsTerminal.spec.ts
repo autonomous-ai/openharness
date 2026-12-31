@@ -24,6 +24,7 @@ async function since(table: Map<number, RunningProcess>, deps: Partial<PersonsTe
 const BUNDLES: Record<string, string> = {
   '/Applications/iTerm.app': 'com.googlecode.iterm2', '/Applications/Alacritty.app': 'org.alacritty', '/Applications/Zed.app': 'dev.zed.Zed',
   '/Applications/Xcode.app': 'com.apple.dt.Xcode', '/Applications/VSCodium.app': 'com.vscodium',
+  '/Applications/Kiro.app': 'dev.kiro.desktop', '/Applications/Emacs.app': 'org.gnu.Emacs',
 }
 const PI: Made[] = [[100, 99, 'pi', 1], [99, 98, 'zsh', 1]]
 
@@ -40,6 +41,11 @@ describe('who made it', () => {
     ['sshd-session: made@ttys001', 'darwin'],
     ['/usr/sbin/sshd', 'darwin'],
     ['zed-editor', 'linux'],
+    ['cosmic-term', 'linux'],
+    ['/usr/bin/etterminal', 'linux'],
+    ['/usr/sbin/tailscaled', 'linux'],
+    ['/Applications/Kiro.app/Contents/Frameworks/Kiro Helper.app/Contents/MacOS/Kiro Helper', 'darwin'],
+    ['/Applications/Emacs.app/Contents/MacOS/Emacs', 'darwin'],
     ['gnome-terminal-', 'linux'],
     ['ghostty', 'linux'],
     ['code', 'linux'],
@@ -60,6 +66,22 @@ describe('who made it', () => {
     expect(await since(tableOf(...PI, [98, 1, program, 0]), { platform })).toBeNull()
     // At a person's own screen too: what it types is not theirs.
     expect(await since(tableOf(...PI, [98, 97, program, 2], [97, 1, 'kitty', 0]), { platform })).toBeNull()
+  })
+
+  it.each(['/Users/made/.local/bin/zsh (figterm)', 'kiro-cli-term', 'nvim', 'vim'])('one that a person has in their own terminal: before them as that is: %s', async (program) => {
+    const inIt = (outer: string): Map<number, RunningProcess> => tableOf(...PI, [98, 97, program, 2], [97, 96, 'zsh', 2], [96, 1, outer, 0])
+    expect(await since(inIt('kitty'))).toBe(0)
+    expect(await since(inIt('expect'))).toBeNull()
+    // The editor's own server has none, and a script's editor has nobody.
+    expect(await since(tableOf(...PI, [98, 97, program, 0], [97, 96, program, 2], [96, 95, 'zsh', 2], [95, 1, 'kitty', 0]))).toBe(0)
+    expect(await since(tableOf(...PI, [98, 1, program, 0]))).toBeNull()
+  })
+
+  it('one that isn\'t known is told of, by its process alone', async () => {
+    const unknown = vi.fn()
+    await since(tableOf(...PI, [98, 1, 'expect', 0]), { unknown })
+    await since(tableOf(...PI, [98, 1, 'kitty', 0]), { unknown })
+    expect(unknown.mock.calls).toEqual([[98]])
   })
 
   it('the terminal of an editor that is connected to this computer', async () => {
