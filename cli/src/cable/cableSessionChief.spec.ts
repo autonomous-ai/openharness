@@ -1256,6 +1256,17 @@ describe('a note to Chief that is only the room', () => {
     expect(all.lines.find((line) => 'heard' in line)).toMatchObject({ heard: { text: '', tooMany: true } })
   })
 
+  // Two seconds of an order came back as no word, twice, and they heard nothing (2026-12-31).
+  it.each([['a sentence with pauses', true], ['one syllable', undefined]] as const)('speech with no word made out of it, Chief asks for again, and one word is let be: %s', async (family, tooMany) => {
+    const all = await streamed({ transcribe: async () => says('') })
+    await all.sound(spoken(family, { rms: 2_400, room: 270 }))
+    all.port.say({ t: 'voice.end', uploadId: 'u1', heard: true })
+    all.say({ type: 'done', text: '' })
+    await vi.waitFor(() => expect(all.notes()).toEqual(['']))
+    const line = all.lines.find((one) => 'heard' in one) as { heard: { tooMany?: true } }
+    expect(line.heard.tooMany).toBe(tooMany)
+  })
+
   it('is no letter, not in a pause either; one that somebody said is, and a hum, which Chief knows what to make of', async () => {
     const quiet = await streamed()
     await quiet.sound(unspoken(1_500, 110))

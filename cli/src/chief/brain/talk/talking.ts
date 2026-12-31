@@ -176,6 +176,8 @@ export interface Answering extends Turn {
   loud?: number
   /** Words were made out of a recording in which nobody speaks by its sound alone. */
   isSpeechless?: true
+  /** One word right behind Chief's last, as near as theirs are, that the judge has for the room's: made out wrongly, more often than not. */
+  isOneWord?: true
   /** Why these words are for somebody else in the room: nothing is said to them, and no model is asked. */
   forRoom?: string
   /** That is a doubt alone: nothing says whom they are for. */
