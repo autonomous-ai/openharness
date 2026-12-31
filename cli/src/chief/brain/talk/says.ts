@@ -509,7 +509,7 @@ export function openSays(talk: Talking): Says {
   const onlyAsks = (turn: Answering): boolean => isQuestion(turn.heard) && ordersNothing(turn)
   /** They ask for a fact, and by [said] nobody has told it, or it asks in words alone whether to ask: the agent that it names there, or the one whose question that is of.
    *  That hangs on no mark of the model's: as its marks did not count for an hour, 0 of 12 such questions went to anybody (2026-12-31). */
-  const whoKnows = (turn: Answering, said: string): ChiefAgent | undefined => {
+  const whoKnows = (turn: Answering, said: string, isOfIt = false): ChiefAgent | undefined => {
     const { heard } = turn, d = turn.asked && !isIdea(turn.asked) && !turn.asked.also?.length ? turn.asked : undefined
     if (turn.sent.length || !ordersNothing(turn) || !(isQuestion(heard) || asksHowMuch(heard)) || asksTaste(heard) || asksStatus(heard) || asksOwnMind(heard)) return undefined
     const agents = talk.reader.agents().filter(({ state }) => state !== 'gone' && state !== 'stopped'), all = sentences(said)
@@ -518,7 +518,7 @@ export function openSays(talk: Talking): Says {
     if (one === undefined) return undefined
     const its = namedIn(agents, one), named = its.length || !asksFact(heard) ? its : namedIn(agents, heard)
     if (named.length) return named.length === 1 ? named[0] : undefined
-    return d && (offers !== undefined || OF_THAT.test(plain(heard)) || shares(heard, `${d.question} ${d.spoken} ${d.options.join(' ')} ${d.topic ?? ''}`)) ? agents.find(({ id }) => id === d.agent) : undefined
+    return d && (isOfIt || offers !== undefined || OF_THAT.test(plain(heard)) || shares(heard, `${d.question} ${d.spoken} ${d.options.join(' ')} ${d.topic ?? ''}`)) ? agents.find(({ id }) => id === d.agent) : undefined
   }
   /** What Chief would offer to ask is what they have just asked themselves: it goes at once, to three at most, and they hear so. Undefined: it stays an offer. */
   /** [offers]: the sentence of the model's that offers it. Else code took one for who may know: "Where do swallows go in winter?" is none for the winter catalogue. */
@@ -653,11 +653,22 @@ export function openSays(talk: Talking): Says {
       stands = {}
       talk.queue = []
     }
+    // "Yes, are they backed up?", and nobody has told it: the agent that wants to delete them is asked that alone, and what it asked stays open until they have heard it.
+    if (isModels && turn.also?.stands && turn.asked && whoKnows(turn, said_, true)?.id === turn.asked.agent) {
+      const { agent } = turn.asked, { ok } = await talk.delivery.ask(turn, { agents: [agent], words: `${turn.heard.replace(/[\s.!?…]+$/u, '')}?` })
+      if (turn.signal.aborted) return
+      if (ok) {
+        turn.code.push('nobody has told what they asked behind their yes: its agent is asked, and nothing else goes')
+        turn.told = turn.sent.length
+        said_ = [...sentences(said_).filter((one) => !one.endsWith('?')), askingSaid([talk.nameOf(agent)], talk.tongue)].join(' ')
+        mark = undefined
+      }
+    }
     // Not into the quiet that they want, nor over a question of code's own, which is of another order, or one that is all the answer: then it is asked later (talk.ts).
-    const tells = sentences(said_).filter((one) => !one.endsWith('?')), also = after === undefined && (!questionsIn(said_) || (isModels && tells.length > 0)) ? turn.also : undefined
+    const tells = sentences(said_).filter((one) => !one.endsWith('?')), toOther = !tells.length && namedIn(talk.reader.agents(), said_).some(({ id }) => !(turn.also?.stands?.second?.agents ?? []).includes(id)), also = after !== undefined ? undefined : turn.also?.stands ? (mark || toOther || (turn.asked && turn.sent.some(({ ok, agent }) => ok && agent === turn.asked!.agent)) ? undefined : turn.also) : !questionsIn(said_) || (isModels && tells.length > 0) ? turn.also : undefined
     if (also) {
       // That is the one question then: nothing else is asked, offered or brought, and they are listened to.
-      said_ = [...tells, also.text].join(' ')
+      said_ = [...(also.stands && !tells.length && said_ ? [SAID.noAnswer[talk.tongue]] : tells), also.text].join(' ')
       stands = also.stands ?? { again: also.again }
       mark = goesOn = ends = busy = quiet = undefined
       heardBySession = isModels = false

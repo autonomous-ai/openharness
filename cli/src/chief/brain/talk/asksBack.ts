@@ -56,6 +56,8 @@ export interface AsksBack {
   /** Asks them which: of two, one of them, as the next yes or no then says it; of more, all there is to choose from. [isAll]: whatever the model took it for. */
   askOptions(turn: Answering, d: Decision, isAll?: true): Promise<void>
   askSecond(turn: Answering, second: Second): Promise<void>
+  /** What it is read back as, and what a yes to that is to. */
+  secondOf(turn: Answering, second: Second): { text: string; stands: Stands }
   askUnheard(turn: Answering, d: Decision, to?: string): Promise<boolean>
   /** It sounds solved: whether it is still needed. A yes lets go of it. */
   askNeeded(turn: Answering, d: Decision): Promise<void>
@@ -272,11 +274,10 @@ export function openAsksBack(talk: Talking): AsksBack {
   }
 
   /** What cannot be taken back, read back whole with whom it goes to. Their yes to that sends it. */
-  const askSecond = (turn: Answering, { key: key_, agents, words: words_, decision, option: option_, to, blind }: Second): Promise<void> => {
+  const secondOf: AsksBack['secondOf'] = (turn, { key: key_, agents, words: words_, decision, option: option_, to, blind }) => {
     // Their "Yes." was English, and what goes is not: one question is in one language, and that is the one of what goes.
     if (decision === undefined && wrongTongue(words_, 'en')) talk.tongue = 'vi'
     const d = decision === undefined ? undefined : talk.decisions.get(decision), who = namesSaid(agents.map(talk.nameOf), talk.tongue)
-    turn.code.push('that needs a second yes: the whole of it is read back first, and goes with their next yes')
     const isVi = talk.tongue === 'vi', idea = d && isIdea(d) ? d : undefined
     // Given to another, it is asked with that one's name in it.
     const asksIt = d && (questionsIn(d.spoken) || d.question).replaceAll(talk.nameOf(d.agent), idea ? who : talk.nameOf(d.agent))
@@ -292,8 +293,6 @@ export function openAsksBack(talk: Talking): AsksBack {
     const text = blind ? blindSaid(namesSaid(blind.who.map(talk.nameOf), talk.tongue), who, !blind.isAll ? undefined : option === undefined ? words_ : bareOption(d!.options[option]!), back, talk.tongue) : back
     // "No, then let it wait" is read back as "wait with it, then let it wait": that goes, without its no.
     const words = isMore && !isYes(yesOrNoIn(words_) ?? '') && !hasAll(text, words_) && hasAll(text, behindAnswer(words_)) ? behindAnswer(words_) : words_, key = isMore ? keyOf(agents, words, decision) : key_
-    const whole = plain(text) === plain(turn.before) ? askWhole(turn, d) : undefined
-    if (whole) return whole
     // What Chief took for them stays as it is until then (talk/tooks.ts).
     const isTook = d?.how === 'auto', asks = isTook ? turn.asked : d ?? turn.asked
     const stands: Stands = isTook ? { took: [d.id], redo: { id: d.id, ...(option !== undefined ? { option } : { words }) } } : d && option !== undefined ? { put: { of: d.id, option, how: 'back', ...(to !== undefined && { to }) } } : agents.length === 1 || d ? { offer: { agent: (d && !isIdea(d) ? d.agent : undefined) ?? agents[0]!, words, ...(d && { decision: d.id }), ...(turn.isChiefs && { isChiefs: true as const }) } } : { crowd: { agents, message: words, words } }
@@ -301,10 +300,17 @@ export function openAsksBack(talk: Talking): AsksBack {
     // With a limit of theirs it may not be so.
     const comes = d?.comes && option === d.comes.option && !isMore && !wrongTongue(d.comes.said, talk.tongue) && text.length + d.comes.said.length < MOST_WHOLE ? d.comes.said : undefined
     const all: Stands = { ...stands, second: { key, agents, ...(comes && { comes }), at: (decision !== undefined && turn.second?.key.startsWith(`${decision}|`) ? turn.second.at : undefined) ?? (decision === undefined || turn.table === decision ? turn.tableAt : turn.putAt?.(decision)) ?? turn.from }, ...(asks && { asks: asks.id }) }
+    return { text, stands: all }
+  }
+  const askSecond: AsksBack['askSecond'] = (turn, second) => {
+    const { agents, words: words_, decision } = second, { text, stands } = secondOf(turn, second)
+    turn.code.push('that needs a second yes: the whole of it is read back first, and goes with their next yes')
+    const whole = plain(text) === plain(turn.before) ? askWhole(turn, decision === undefined ? undefined : talk.decisions.get(decision)) : undefined
+    if (whole) return whole
     // Ordered of both, and of one of them once more, it is in what they are asked already.
     const asked = new Set(content(words_)), isIn = (one: { agents: string[]; words: string }): boolean => one.agents.every((id) => agents.includes(id)) && content(one.words).every((word) => asked.has(word))
     const later = [...new Set((turn.seconds?.all ?? []).slice(1).filter((one) => !isIn(one)).flatMap((one) => one.agents))].map(talk.nameOf)
-    return talk.finish(turn, later.length ? `${laterSaid(namesSaid(later, talk.tongue), talk.tongue, [...agents, ...turn.sent.map(({ agent }) => agent)].some((one) => later.includes(talk.nameOf(one))))} ${text}` : text, { ...all, heardBySession: true })
+    return talk.finish(turn, later.length ? `${laterSaid(namesSaid(later, talk.tongue), talk.tongue, [...agents, ...turn.sent.map(({ agent }) => agent)].some((one) => later.includes(talk.nameOf(one))))} ${text}` : text, { ...stands, heardBySession: true })
   }
   /** An idea with a limit of theirs: the whole order, and the limit in it. */
   const askLimited = (turn: Answering, d: Decision, limit: string, to?: string): Promise<void> => {
@@ -404,5 +410,5 @@ export function openAsksBack(talk: Talking): AsksBack {
 
   const isTwice = ({ stands: { offer: now }, refused: offer = now }: Answering, agent: string, words: string): boolean => offer?.agent === agent && (plain(offer.words) === plain(words) || !(isOrder(words) || ordersIt(words, [talk.nameOf(agent)]) || ordersIt(words, [])))
 
-  return { isTwice, askOwn, askUnread, putIn, isItsQuestion, offerOf, unseen, sayBack, backOf, askWhole, sayNotIn, askHeld, askEnding, askOptions, askUnheard, askSecond, askNeeded, askWhether, inOwnWords, notSent }
+  return { isTwice, askOwn, askUnread, putIn, isItsQuestion, offerOf, unseen, sayBack, backOf, askWhole, sayNotIn, askHeld, askEnding, askOptions, askUnheard, askSecond, secondOf, askNeeded, askWhether, inOwnWords, notSent }
 }
