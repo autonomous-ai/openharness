@@ -281,7 +281,7 @@ said; one more puts it to rest.
   with nothing decided on it, "How far is Shop?", an order for another agent with a decision before them). Asked only behind the microphone, that was up to 2.2 s of silence after it, 0.5 in the
   middle, and is 0.04 to 0.13 now where the model is not slow itself (2026-12-31, eleven made-up sentences on the real models).
 - An order or an answer that stops in the middle, and nothing more came of it, is asked for its rest, "Tell the cook to… what?", and what they say then belongs to it. Who only thinks
-  aloud or wants time ("Give me a moment", "the short title, how did that one go") hears nothing and is listened to, and the question stands: which it is
+  aloud or wants a moment ("Give me a moment", "the short title, how did that one go") hears nothing and is listened to, and the question stands. Who wants to look at it first ("Let me look at them first.") gets a word. Which it is
   the readers of orders (`orders.ts`) and of answers (`reads.ts`) say. What is heard softer than they are in their pause
   is theirs where the model says so (`{aside}`): who trails off loses no word, and a colleague's stays out. With no reading at all it is over
   after 2.55 s, 5 s behind one that is overdue, and after 14 s whatever was read.
@@ -999,7 +999,7 @@ Chief to devices:
   "I've heard nothing from Mail yet", never as not done, and "All of it is done" is said only where each has said so. Chief asks those that
   were silent, three at most, and none that has just answered: "I'm asking it."; of more it offers to. With the model away: whom they asked for what, and when. Nothing
   of it is stored. Where nobody was asked for it, or it is an agent's own name, it is answered as before.
-- **What Chief does not know and an agent would, it asks that agent** at once, in their own words (`asksIt` in `brain/talk/says.ts`): "I'm asking Shop." Only what they asked
+- **What Chief does not know and an agent would, it asks that agent** at once, in their own words (`asksIt` in `brain/talk/says.ts`): "I'm asking Shop." Where the judge of the room leans to somebody else, Chief only offers to. Only what they asked
   themselves, with a question mark, and nothing that has anything done. The same question goes to the same agent once in an hour: after that "I've asked it, and it has not
   answered yet." Whom to ask the model tells, or that it was asked for that very thing. Where code has a guess, that agent is named in the question or shares two words with it;
   by one word alone it is offered: "Where do swallows go in winter?" is none for the winter catalogue. Beside an order such an offer holds what they ask, and nothing else that they said. So is a question about what an agent asks them, "Start it tonight?"

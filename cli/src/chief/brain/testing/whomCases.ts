@@ -21,6 +21,13 @@ export interface WhomCase {
 }
 
 export const WHOM_CASES: WhomCase[] = [
+  // A question to Chief about itself, and people who work with their hands beside it (2026-12-31).
+  {
+    heard: 'What is waiting for me?', said: 'Three: the summer sale, the poster colour and the rose watering. Which one first?', ago: 2,
+    theirs: ['Did I tell you to be quiet?', 'Are you done?', 'Em xong chưa?', 'Did you hear what I said?', 'Why did you stop?', 'What did I ask you?', 'Hồi nãy anh nói gì với em?', 'Em đang làm gì đó?', 'Em có nghe anh nói không?', 'Are you still there?'],
+    others: ['Enough paint for both walls?', 'Is the ladder still in the shed?', 'Do we have any screws left?', 'Did you bring the brush?', 'Còn đủ sơn không em?', 'Em khoá cửa chưa?', 'Are you done with the bathroom?', 'Two buckets or three?', 'Is that the right screw?', 'Em ăn xong chưa?', 'Did you lock the car?'],
+    chiefs: [],
+  },
   // At home, in a talk that goes on: no work, and for Chief all the same. Until 2026-12-31 the ears had 37 of 66 such for the room; now 7 where nobody else was heard (`--alone`), and none of the others' for Chief.
   {
     heard: 'How is Garden doing?', said: 'Garden is on the last bed. Two sacks of soil are left.', ago: 6,
