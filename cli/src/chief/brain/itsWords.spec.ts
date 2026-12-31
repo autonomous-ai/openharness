@@ -646,6 +646,34 @@ describe('a yes or a no alone behind something small they had asked is never met
       wentNow()
       expect(await then('Yes.')).toBe(back)
     })
+    it.each(['Tell the one with the food to use the short title.', "Tell Lamp to keep Dana's.", 'Only the first two.'])('what they said before it was asked is none of it: "%s"', async (words) => {
+      says = ['All right.']
+      await say(words)
+      await asked(DRAFTS)
+      says = ['Lamp is working on the guide.']
+      await say('What is Lamp doing?')
+      wentNow()
+      expect(await then('Yes.')).toMatch(/delete the 40 old drafts\?$/i)
+    })
+    it.each(['Tell the one with the food to use the short title.', "Tell Lamp to keep Dana's.", 'Ask Lamp for the first one.', 'Lamp, use only the first two.', 'Did you watch the game last night?', 'Was the first one any good?', 'I took the last bus.', 'Is that the only one?'])('nor is an order to another, or what they ask over lunch: "%s"', async (words) => {
+      await asked(DRAFTS)
+      says = ['All right.']
+      await then(words)
+      says = ['Lamp is working on the guide.']
+      await say('What is Lamp doing?')
+      const back = await then('Yes.')
+      expect(back).toMatch(/delete the 40 old drafts\?$/i)
+    })
+    it('asked again, what they had said since the first time still counts', async () => {
+      await asked(DRAFTS)
+      await then('Yes, but only the ones from May.')
+      says = ['Lamp is working on the guide.']
+      await say('What is Lamp doing?')
+      expect(await then('Yes.')).toMatch(/only the ones from May\?$/)
+      says = ['Lamp is still working on the guide.']
+      await say('What is Lamp doing now?')
+      expect(await then('Yes.')).toMatch(/only the ones from May\?$/)
+    })
     // Small talk narrows nothing: two yeses, and it goes.
     it.each(["I'm not sure yet.", 'I just had lunch.', "That's not bad.", 'Not bad at all.', 'I only asked.', "I'm just thinking.", 'It was just a test.', "I'm not home yet.", 'But who knows.', 'Why not, let me look first.', 'Yes, ask Lamp.', 'Could you do that today?']
       .flatMap((words) => [DRAFTS, BILL].map((d) => [words, d.topic, d] as const)))('"%s" (%s) holds nothing up', async (words, _, d) => {

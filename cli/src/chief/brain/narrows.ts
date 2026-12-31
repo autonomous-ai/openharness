@@ -4,8 +4,14 @@
  */
 import { isNo, isQuestion, onlyWhen, plain, saysWhen, shares } from './heard.js'
 
-/** Which of them: "only the first two", "I mean the ones from June". "The last one was funny." tells of one. */
-const WHICH = /(?:^| )(?:(?:the|only|just|not|except|but|those|these|chỉ|trừ) (?:\p{L}+ ){0,2}(?:ones?|half|first|last)|(?:chỉ|trừ) (?:mấy |những |các )?(?:cái|dòng|bản))(?= |$)(?!(?: ones?)? (?:is|was|are|were|s|looks?|sounds?) )/u, HALF = /^(?:(?:no|yes|only|just|but|make it|pay|delete|do) )*half(?: of (?:it|them|that))?$/u
+/** Which of them: "only the first two", "I mean the ones from June". "The game last night" and "the last bus" are none of them, and "the last one was funny" tells of one. */
+const MANY = '(?:\\d+|two|three|four|five|six|seven|eight|nine|ten|few|half|one|ones|hai|ba|bốn|năm|mấy)'
+const WHICH = new RegExp(`(?:^| )(?:(?:the|not|except|but|those|these|chỉ|trừ) (?:\\p{L}+ ){0,2}ones?|(?:only|just) (?:(?!one )\\p{L}+ ){0,2}ones?|(?:the|only|just|not|except|but) (?:the )?(?:first|last)(?: ${MANY})*(?= (?:of|from|in|on|with|please)(?: |$)|$)|(?:the|only|just|not|except|but) (?:the )?half(?= of |$)|(?:chỉ|trừ) (?:mấy |những |các )?(?:cái|dòng|bản))(?= |$)(?!(?: ones?)? (?:is|was|are|were|s|looks?|sounds?|second|minute|moment|more|thing|day|question) )(?!(?: ones?)? (?:second|minute|moment|thing|day|question)$)`, 'u')
+/** They tell of them, and want nothing of it: "She took the blue one.", "The one on TV was great." "I only want the ones from May" does. */
+const WANTS = /^(?:(?:yes|no|but|and|so|well|sorry) )*(?:i|we|it s) (?:only |just |really )?(?:mean|meant|want|wanted|need|said|d like|only|just)(?= )/u, TELLS = /^(?:(?:yes|no|but|and|so|well|oh) )*(?:the|those|these) (?!.*(?:^| )(?:that|which|who) ).*(?:^| )(?:is|was|are|were|had|has|got|did|said|goes|went|go|came|won|looks?|sounds?)(?= |$)/u
+/** Of what is asked only this wants something: "Can we only take the ones from May?". "Did you watch the game last night?" does not. */
+const ASKS_FOR = /^(?:(?:and|but|so|yes|no|ok|okay) )*(?:can|could|should|may|might|would|what about|how about|what if|is it (?:ok|okay|fine) (?:if|to))(?= )/u
+const HALF = /^(?:(?:no|yes|only|just|but|make it|pay|delete|do) )*half(?: of (?:it|them|that))?$/u
 /** "Keep Dana's.", "Can you leave out the newest?", "Everything but the newest." "Keep them." is their no. */
 const NOT_ALL = /^(?:(?:yes|no|but|and|please|can we|could we|can you|could you) )*(?:not all(?: of (?:it|them|those|these))?|leave (?!(?:it|them|that|this|me) out).+ out)$/u
 const SPARES = /^(?:(?:yes|no|but|and|please|just|can you|could you|can we|could we|let s) )*(?:(?:keep|leave out|skip|spare|(?:don t|do not) (?:delete|remove|pay|publish|send|touch))|(?:everything|all|all of them|all of it) (?:but|except)|(?:giữ|chừa|bỏ qua|đừng xo[áa]|đừng xóa)(?: lại)?) (?!(?:it|them|that|this|those|these|all|both|everything|going|on|me|up|in|lại|nó|hết|yet|now|please|anything|you|calm|quiet)(?= |$))\p{L}/u
@@ -14,11 +20,11 @@ const CHAT = /^(?:(?:oh|well|hmm?|but|and|so|yeah|yes|no) )*(?:i|i m|it s|it is|
 const LED = /(?:^| )(?:only|except|without|not|chỉ|trừ) (.+)$/u, FOR = /^(?!at all(?: |$))(?:for|to|in|from|on|at|cho|ở|từ|của|tháng|ngày) /u
 const OWNS = /(?:^| )(?:only|just|except|without|not|but) (?!(?:it|that|this|he|she|there|here|what|who|how|where|let) )\p{L}+ s(?= |$)/u, NAMES = /(?:^|\s)(?:only|just|except|without|not)\s+(?:for\s+|to\s+)?(?!I(?:\s|['’]))\p{Lu}\p{L}+/iu
 /** A no that goes on to something else than what they want instead. */
-const NO_MORE = /^(?:wait|thanks|thank you|not|don t|do not|never|stop|leave|forget|hold|let|i|maybe|later|sorry|nothing|way|idea|no|that|it|please|khoan|đừng|thôi|để)(?= |$)/u
+const NO_MORE = /^(?:keep|too|wait|thanks|thank you|not|don t|do not|never|stop|leave|forget|hold|let|i|maybe|later|sorry|nothing|way|idea|no|that|it|please|khoan|đừng|thôi|để)(?= |$)/u
 const NOW = /^(?:.* )?(?:now|today|tonight|bây giờ|hôm nay|tối nay)$/u
 
 /** So much, where a sum or a number was asked about: "No, 60.", "Fifty dollars.", "Could it be 50 instead?". "Dinner at 7." is none. */
-const NUMBER = '(?:\\d[\\d .]*|(?:twen|thir|for|fif|six|seven|eigh|nine)ty(?: \\p{L}+)?|ten|(?:a|one|two|three|four|five) hundred|\\p{L}+ mươi)', LEAD = '(?:(?:yes|no|nope|but|only|just|not|make it|say|pay|rather|chỉ|không) )*'
+const NUMBER = '(?:\\d[\\d .]*|(?:twen|thir|for|fif|six|seven|eigh|nine)ty(?: (?:one|two|three|four|five|six|seven|eight|nine))?|ten|(?:a|one|two|three|four|five) hundred|\\p{L}+ mươi)', LEAD = '(?:(?:yes|no|nope|but|only|just|not|make it|say|pay|rather|chỉ|không) )*'
 const SO_MUCH = new RegExp(`^${LEAD}${NUMBER}(?: \\p{L}+)?(?: (?:only|instead|then|please|thôi))*$|^(?:can|could|should) (?:it|we|you|that) (?:be|make it|pay|do) ${NUMBER}(?= |$)`, 'u'), IN_ALL = new RegExp(`(?:^| )(?:${NUMBER} not|not ${NUMBER}|(?:more|less|over|under) than|at most|no more than|up to) ${NUMBER}(?= |$)|^${LEAD}(?:the first )?(?:${NUMBER}|two|three|four|five|six|seven|eight|nine) of (?:them|those|these)$`, 'u'), HAS_NUMBER = new RegExp(`(?:^| )${NUMBER}(?= |$)`, 'u')
 /** "Can it go on Monday?", "Could you do that tomorrow?", "Is Monday okay?": they ask, and want it then. "Can we talk tomorrow?" is of them. */
 const wantsThen = (said: string, of: string): boolean => {
@@ -31,7 +37,8 @@ const wantsThen = (said: string, of: string): boolean => {
 /** [of] is what was asked, and [isBack]: it had been read back to them. */
 export function narrows(heard: string, of: string, isBack = false): boolean {
   const said = plain(heard)
-  if (wantsThen(said, of) || WHICH.test(said) || HALF.test(said) || SPARES.test(said) || NOT_ALL.test(said) || (HAS_NUMBER.test(plain(of)) && (SO_MUCH.test(said) || IN_ALL.test(said)))) return true
+  if (isQuestion(heard) && !ASKS_FOR.test(said) && !wantsThen(said, of)) return false
+  if (wantsThen(said, of) || (WHICH.test(said) && !TELLS.test(said) && (isQuestion(heard) || WANTS.test(said) || !CHAT.test(said))) || HALF.test(said) || SPARES.test(said) || NOT_ALL.test(said) || (HAS_NUMBER.test(plain(of)) && (SO_MUCH.test(said) || IN_ALL.test(said)))) return true
   if (isQuestion(heard) || CHAT.test(said)) return false
   if (onlyWhen(heard) && !NOW.test(said)) return true
   const rest = LED.exec(said)?.[1], [head = '', ...more] = heard.split(/[,.;]\s*/u), instead = plain(more.join(' '))
