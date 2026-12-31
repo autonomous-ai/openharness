@@ -9,6 +9,7 @@ import { chiefFolder } from '../chief/folder.js'
 import { Book, none } from '../chief/shared/book.js'
 import { Share } from '../chief/shared/share.js'
 import { Kept } from '../chief/listen/kept.js'
+import { openOthers } from '../chief/listen/others.js'
 import { openOthersFile } from '../chief/shared/othersFile.js'
 import { Words } from '../chief/shared/words.js'
 import { createWatchDesk } from '../chief/watch/remote.js'
@@ -98,6 +99,56 @@ describe('Listen on the devices side', () => {
     } finally { sharing.stop() }
     await vi.waitFor(() => expect(apps.mock.calls).toEqual([[true], [false]]))
   })
+
+  const roster = () => ({
+    ...news(), words: { run: 'r1', from: 0, to: 1, newest: 1 }, states: { on: '0123456789abcdef', rev: 1 },
+    pack: gzipSync(JSON.stringify({
+      states: [{ id: 'docs', name: 'Docs', engine: 'Codex', folder: 'shelf', state: 'idle', at: at() }],
+      accounts: [{ name: 'Work', engine: 'Codex', limits: [] }],
+      words: { docs: [{ n: 1, at: at(), from: 'agent', text: 'Ready?' }] },
+    })).toString('base64'),
+  })
+  it('keeps the last roster, accounts and words when this computer restarts with the other offline', async () => {
+    const folder = copy(), rows = [row('here', { local: true }), row('b')]
+    const first = setup({ listen: vi.fn() }, rows)
+    try {
+      first.sharing.proCame()
+      await first.sharing.heard('b', { words: roster() })
+      expect(new Kept(folder).read('b', 'docs')).toMatchObject([{ text: 'Ready?' }])
+    } finally { first.sharing.stop() }
+    rows[1] = row('b', { state: 'offline' })
+    const listen = vi.fn(), { sharing, asked } = setup({ listen }, rows)
+    try {
+      sharing.resume()
+      await vi.waitFor(() => expect(listen).toHaveBeenCalledWith(true, false))
+      const others = openOthers({ folder, log: vi.fn(), tookBack: vi.fn(), moved: vi.fn() })
+      expect(others.machines()).toEqual([{ id: 'b', name: 'Mac b', reachable: false }])
+      expect(others.agents()).toMatchObject([{ id: 'docs', last: 1 }])
+      expect(others.accounts()).toMatchObject([{ accounts: [{ name: 'Work' }] }])
+      expect(asked).toEqual([])
+      // An authoritative empty list replaces the saved one, even with no new words.
+      rows[1] = row('b')
+      await sharing.heard('b', { words: { ...news(), states: { on: '0123456789abcdef', rev: 2 } } })
+      others.line({ words: 'b', agents: [] })
+      expect(others.agents()).toEqual([])
+      expect(others.accounts()).toMatchObject([{ accounts: [] }])
+      others.close()
+    } finally { sharing.stop() }
+  })
+
+  it('restores the live roster after forget without waiting for a different row or restoring forgotten words', async () => {
+    const folder = copy(), { sharing } = setup({ listen: vi.fn() })
+    try {
+      sharing.proCame()
+      await sharing.heard('b', { words: roster() })
+      const file = openOthersFile({ folder, log: vi.fn() })
+      expect(file.computers()[0]?.rows).toMatchObject([{ id: 'docs' }])
+      expect(await sharing.forget()).toMatchObject({ ok: true })
+      expect(file.computers()[0]).toMatchObject({ rows: [{ id: 'docs' }], accounts: [{ name: 'Work' }] })
+      expect(new Kept(folder).read('b', 'docs')).toEqual([])
+    } finally { sharing.stop() }
+  })
+
   it('tells the new stream to look again if a peer answered before the stream opened', async () => {
     const { sharing, told } = setup({ listen: vi.fn() }, [row('here', { local: true }), row('b')])
     try {

@@ -71,11 +71,13 @@ export function createChiefSharing(deps: ChiefSharingDeps): ChiefSharing {
     }))
   }
   let words: Words | undefined, closeStates: (() => void) | undefined, publish: (() => void) | undefined
+  let forgot: (() => void) | undefined
   const load = (): Promise<Share> => loading ??= import('../chief/shared/share.js').then(async ({ Share }) => {
     const book = new Share({ ...deps, folder, computers,
       without: (body) => deps.without(async () => {
         const value = await body()
         await words?.forgotAll()
+        forgot?.()
         return value
       }),
     })
@@ -85,6 +87,7 @@ export function createChiefSharing(deps: ChiefSharingDeps): ChiefSharing {
       words = listen.words
       closeStates = listen.close
       publish = listen.publish
+      forgot = listen.forgot
     }
     return share = book
   })

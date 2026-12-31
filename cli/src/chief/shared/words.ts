@@ -442,6 +442,11 @@ export class Words {
   accounts(machine: string): AccountThere[] { return this.peers.get(machine)?.accounts ?? [] }
 
   states(machine: string): AgentRow[] { return [...this.peers.get(machine)?.rows.values() ?? []] }
+  /** An empty list counts once the first complete roster has arrived. */
+  hasTold(machine: string): boolean {
+    const peer = this.peers.get(machine)
+    return peer?.on !== undefined && !peer.coming
+  }
   get isOn(): boolean { return this.pro.isOn() }
 
   /** The person said forget, here or elsewhere, and all of Chief's was deleted here (book.ts). How far each computer's words
