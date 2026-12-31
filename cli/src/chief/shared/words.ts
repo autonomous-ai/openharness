@@ -105,7 +105,7 @@ function timeIn(value: unknown, most = Infinity): string | null {
 }
 
 /** One of a computer's agents, as the others know it. */
-export interface AgentRow extends Pick<ChiefAgent, 'id' | 'name' | 'engine' | 'folder' | 'state' | 'question' | 'startedBy' | 'at' | 'conversation'> {
+export interface AgentRow extends Pick<ChiefAgent, 'id' | 'name' | 'engine' | 'engineId' | 'folder' | 'state' | 'question' | 'startedBy' | 'at' | 'conversation'> {
   /** Commands that still run once its turn is over. `waits`: it goes on when they end. */
   background?: { count: number; waits?: true }
 }
@@ -119,12 +119,12 @@ const isConversation = (value: unknown): value is string => typeof value === 'st
 
 /** [value] with what an agent's row may hold and nothing else: before it is sent, and as it comes. */
 export function rowIn(value: unknown, now: number): AgentRow | null {
-  const { id, name, engine, folder, state, question, startedBy, at, background, conversation } = object(value), time = timeIn(at, now)
+  const { id, name, engine, engineId, folder, state, question, startedBy, at, background, conversation } = object(value), time = timeIn(at, now)
   if (typeof id !== 'string' || !isFileName(id) || !STATES.has(state) || time === null) return null
   const text = (one: unknown, most = NAME_MOST): string => (typeof one === 'string' ? cutText(redact(cutText(one, most * 2)), most) : '')
   const asked = object(question), { count, waits } = object(background)
   return {
-    id, name: text(name), engine: text(engine),
+    id, name: text(name), engine: text(engine), ...(typeof engineId === 'string' && /^[a-z0-9-]{1,40}$/.test(engineId) && { engineId }),
     // Its name alone: a path never leaves its computer.
     folder: text(typeof folder === 'string' ? folder.split(/[\\/]/).filter(Boolean).at(-1) : ''),
     state: state as ChiefState, at: time,

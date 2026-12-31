@@ -244,6 +244,8 @@ export type ChiefLine =
   | { plugged: boolean }
   /** Another computer's lines were written in Chief's files. */
   | { shared: true }
+  /** Words of the agents on that computer were written here (listen/others.ts). [tookBack]: the numbers of lines that are not the person's after all. */
+  | { words: string; tookBack?: number[] }
   /** This decision is being answered on another computer. */
   | { taken: string }
   /** A talk is on at another computer, or no more: for as long, looks give way here too. */

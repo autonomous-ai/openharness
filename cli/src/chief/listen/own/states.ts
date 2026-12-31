@@ -8,11 +8,13 @@ import { backgroundIn, backgroundOf, isAgent, listedStateOf, namedStateOf, state
 import { TOOL_WATCH_MAX_AGENTS } from '../../../core/toolWatches.js'
 import type { QuestionView } from '../../../engines/facets/screen.js'
 import { approves } from '../../../engines/kit/questionPane.js'
+import { quotaStop } from '../../../cable/quotaStop.js'
 import { CLOUD_AGENTS, isCloudAgent } from '../../../lib/cloudAgents.js'
 import { errorKind } from '../../../lib/log.js'
 import { engineName, header, type DeliveryStatus, type Message } from '../../../messages/model.js'
 import { rowIn, type AgentRow } from '../../shared/words.js'
 import type { ChiefState, Log } from '../../types.js'
+import { accountsIn, type AccountThere } from '../accounts.js'
 import { LEAVE } from '../computer.js'
 import { keptText, questionIn } from '../history.js'
 import { isFileName } from '../kept.js'
@@ -67,14 +69,18 @@ export interface StatesPace {
   /** How long a state waits for the words before it: a drive, or a messages service, that does not answer holds up no more than
    *  that. The service is asked again once `most` is over, and no state waits for it until then. */
   words: number
+  /** How often the accounts are read. */
+  accounts: number
 }
-export const STATES_PACE: StatesPace = { soon: 50, ended: 3_000, how: 1_000, left: 60_000, list: 30_000, retry: 1_000, most: 60_000, gone: 60_000, answer: 20_000, words: 5_000 }
+export const STATES_PACE: StatesPace = { soon: 50, ended: 3_000, how: 1_000, left: 60_000, list: 30_000, retry: 1_000, most: 60_000, gone: 60_000, answer: 20_000, words: 5_000, accounts: 300_000 }
 
-/** An agent's row is another; or it was deleted, and its words here are gone already. */
-export type StatesNews = { row: AgentRow } | { purged: string }
+/** An agent's row is another; or it was deleted, and its words here are gone already; or the accounts are others. */
+export type StatesNews = { row: AgentRow } | { purged: string } | { accounts: true }
 
 export interface States {
   rows(): AgentRow[]
+  /** The person's accounts that this computer is signed in to, as last read. */
+  accounts(): AccountThere[]
   /** Resolves once all that the daemon's first list has stand there: before that some lack. */
   met(): Promise<void>
   follow(told: (news: StatesNews) => void): () => void
@@ -203,8 +209,9 @@ export function openStates({ open, own, roster: openRoster, remains, leftAlone, 
   let isMet = false
   /** How many looks there were at the list for a cloud agent that it lacks. */
   let looksAway = 0
+  let accounts: AccountThere[] = [], accountsAt = -Infinity
   const waiting: Array<() => void> = []
-  const timers = new Map<'open' | 'list' | 'later' | 'gone' | 'words' | 'given', NodeJS.Timeout>(), openings = new Set<Wait>()
+  const timers = new Map<'open' | 'list' | 'later' | 'gone' | 'words' | 'given' | 'accounts', NodeJS.Timeout>(), openings = new Set<Wait>()
   /** The guests' agents, known as such also once the registry has them no more: an id for each that one starts while this runs. */
   const guests = new Set<string>()
   /** The agents whose words are here and that no whole list has nor any file of the daemon's, and since when. */
@@ -218,7 +225,7 @@ export function openStates({ open, own, roster: openRoster, remains, leftAlone, 
   /** When the messages service was last asked, and until when it is not, by `tick`. */
   let givenAskedAt = -Infinity, silentTo = -Infinity
 
-  const arm = (what: 'open' | 'list' | 'later' | 'gone' | 'words' | 'given', ms: number, act: () => void): void => {
+  const arm = (what: 'open' | 'list' | 'later' | 'gone' | 'words' | 'given' | 'accounts', ms: number, act: () => void): void => {
     clearTimeout(timers.get(what))
     if (!isClosed) timers.set(what, setTimeout(() => { timers.delete(what); act() }, ms))
   }
@@ -255,7 +262,7 @@ export function openStates({ open, own, roster: openRoster, remains, leftAlone, 
     const { id, frame, row: before } = one, listed = stateIn(frame), question = listed === 'stopped' ? undefined : questionOf(one), starter = startedBy(one)
     const row = rowIn({
       id, state: question ? 'asking' : listed, question, name: frame.name || id.slice(0, 8),
-      engine: isCloudAgent(frame.engine) ? CLOUD_AGENTS[frame.engine].name : engineName(frame.engine ?? ''),
+      engine: isCloudAgent(frame.engine) ? CLOUD_AGENTS[frame.engine].name : engineName(frame.engine ?? ''), engineId: frame.engine,
       folder: (frame.project?.worktree && frame.project.root ? frame.project.root : frame.project?.cwd) ?? '',
       at: before?.at ?? (frame.updatedAt || iso(now())),
       conversation: isCloud(frame) ? id : frame.sessionId, ...(starter ? { startedBy: starter } : {}), ...backgroundIn(stateOf(frame), backgroundOf(frame)),
@@ -267,6 +274,8 @@ export function openStates({ open, own, roster: openRoster, remains, leftAlone, 
   const show = (one: Followed): void => {
     const row = rowOf(one)
     if (!row || !isAnother(row, one.row)) return
+    // For a limit, or a reason that nothing says: how much is left will be asked.
+    if (row.state === 'failed' && one.row?.state !== 'failed') readAccountsIn(pace.ended)
     one.row = row
     tell({ row })
   }
@@ -297,6 +306,7 @@ export function openStates({ open, own, roster: openRoster, remains, leftAlone, 
   const unfollow = own.follow(({ agent, messages, hasCalled }) => {
     const one = followed.get(agent)
     if (!one) return
+    if (messages.some(({ from, text }) => from === 'harness' && quotaStop(text, now()))) readAccountsIn(pace.ended)
     if (hasCalled) {
       toAsk(one, one.askedAt, tick())
       askGiven()
@@ -640,6 +650,22 @@ export function openStates({ open, own, roster: openRoster, remains, leftAlone, 
     if (ms) arm('later', ms, () => ask('live'))
   }
 
+  /** Has the accounts read, now and from then on. */
+  const readAccountsIn = (ms: number): void => { if (line) arm('accounts', ms, () => void readAccounts()) }
+  const readAccounts = async (): Promise<void> => {
+    const its = line
+    if (!its) return
+    accountsAt = tick()
+    readAccountsIn(pace.accounts)
+    try {
+      // Null: they could not be read. What was said last has its time.
+      const read = accountsIn(await its.request('accounts_list', { labels: true }, pace.answer), now())
+      if (isClosed || !read || JSON.stringify(read) === JSON.stringify(accounts)) return
+      accounts = read
+      tell({ accounts: true })
+    } catch (error) { sayOnce(`[chief] listen: the accounts were not read · ${errorKind(error)}`) }
+  }
+
   // ── The line ──────────────────────────────────────────────────────────────────────────────────────
 
   /** A line; one that opens too late, or after the end, is closed. */
@@ -658,6 +684,7 @@ export function openStates({ open, own, roster: openRoster, remains, leftAlone, 
       if (isClosed) { its.close(); return }
       line = its
     } catch (error) { fell(error, line); return }
+    readAccountsIn(Math.max(0, accountsAt + pace.accounts - tick()))
     wanted = 'whole'
     looksAway = 0
     silentTo = -Infinity
@@ -669,7 +696,7 @@ export function openStates({ open, own, roster: openRoster, remains, leftAlone, 
   const fell = (error: unknown, its: Daemon | null): void => {
     if (isClosed || its !== line && !watches.some((watch) => watch.line === its)) return
     closeLines()
-    for (const what of ['list', 'later', 'gone', 'words', 'given'] as const) { clearTimeout(timers.get(what)); timers.delete(what) }
+    for (const what of ['list', 'later', 'gone', 'words', 'given', 'accounts'] as const) { clearTimeout(timers.get(what)); timers.delete(what) }
     pushes(null)
     if (!failures) log(`[chief] listen: this computer's agents are out of reach · ${errorKind(error)}`)
     arm('open', Math.min(pace.most, pace.retry * 2 ** failures++), () => void start())
@@ -719,6 +746,7 @@ export function openStates({ open, own, roster: openRoster, remains, leftAlone, 
 
   return {
     rows: () => [...followed.values()].flatMap(({ row }) => row ?? []),
+    accounts: () => accounts,
     met: () => new Promise((done) => { waiting.push(done); meet() }),
     follow(told) { followers.add(told); return () => { followers.delete(told) } },
     async runs(agent) {

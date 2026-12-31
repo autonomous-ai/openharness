@@ -54,7 +54,7 @@ function lineOf(text: string): ChiefLine | null {
   let value: unknown
   try { value = JSON.parse(text) } catch { return null }
   if (!object(value)) return null
-  const { pro, quiet, seen, opened, locked, speaking, perhaps, aside, heard, speaks, touch, decision, mode, to, screen, note, outside, recorded, nothing, over, sent, said, thinks, from, plugged, shared, taken, talks, out, back } = value
+  const { pro, quiet, seen, opened, locked, speaking, perhaps, aside, heard, speaks, touch, decision, mode, to, screen, note, outside, recorded, nothing, over, sent, said, thinks, from, plugged, shared, words, tookBack, taken, talks, out, back } = value
   if (typeof pro === 'boolean' && typeof quiet === 'boolean') return { pro, quiet }
   if (typeof speaking === 'boolean') return { speaking }
   if (object(perhaps) && typeof perhaps.id === 'string' && typeof perhaps.text === 'string') return { perhaps: { id: perhaps.id, text: perhaps.text, ...(typeof perhaps.silentMs === 'number' && { silentMs: perhaps.silentMs }), ...(perhaps.late === true && { late: true }), ...doubted(perhaps), ...loudness(perhaps) } }
@@ -81,6 +81,7 @@ function lineOf(text: string): ChiefLine | null {
   if (typeof thinks === 'boolean') return { thinks, ...(typeof from === 'string' && { from }) }
   if (typeof plugged === 'boolean') return { plugged }
   if (shared === true) return { shared }
+  if (typeof words === 'string') return { words, ...(Array.isArray(tookBack) && { tookBack: tookBack.filter((n): n is number => typeof n === 'number') }) }
   if (typeof taken === 'string') return { taken }
   if (typeof talks === 'boolean') return { talks }
   if (typeof out === 'string') return { out }

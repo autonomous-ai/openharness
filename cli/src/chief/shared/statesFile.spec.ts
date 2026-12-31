@@ -114,7 +114,7 @@ it('is that none stands once Listen ended, and where the file is of before this 
   // Who was deleted is so all the same.
   expect(purged).toEqual(['agent-b', 'agent-b'])
   first.close()
-  expect(saved()).toEqual({ rows: [], purged: ['agent-b'] })
+  expect(saved()).toEqual({ rows: [], purged: ['agent-b'], accounts: [] })
   await until(() => expect(file.rows()).toEqual([]))
 })
 
@@ -208,7 +208,7 @@ it('tells of an agent that was deleted at once, until it is taken, and at each s
   devices()
   rows = []
   tell({ purged: 'agent-a' })
-  expect(saved()).toEqual({ rows: [], purged: ['agent-a'] })
+  expect(saved()).toEqual({ rows: [], purged: ['agent-a'], accounts: [] })
   await until(() => expect(changes).toBe(2))
   canTake = true
   // With nothing written meanwhile.
@@ -223,7 +223,7 @@ it('tells of an agent that was deleted at once, until it is taken, and at each s
   listen()
   met()
   rows = []
-  await until(() => expect(saved()).toEqual({ rows: [], purged: ['agent-a'] }))
+  await until(() => expect(saved()).toEqual({ rows: [], purged: ['agent-a'], accounts: [] }))
   for (let i = 0; i < 250; i++) tell({ purged: `agent-${i}` })
   expect(saved().purged).toHaveLength(200)
   expect(saved().purged.at(-1)).toBe('agent-249')
