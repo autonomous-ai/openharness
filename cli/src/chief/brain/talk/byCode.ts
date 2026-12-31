@@ -721,6 +721,8 @@ export function openByCode(talk: Talking): ByCode {
     if (parts && (!said || (said !== 'back' && (said.is === 'else' || said.is === 'later')))) { looks(all); turn.rest = undefined }
     if (!said) return undefined
     if (said === 'back') return did('they took it back in the same breath: nothing is sent', () => setAside(turn, SAID.unsaid[talk.tongue]))
+    // "Don't cut it yet, finish the text first." wants time for the thing and not for themselves: that is a word to its agent, and had been put off here.
+    if (said.is === 'later' && !it.own && !isIdea(asked!) && turn.toldNow === 'send' && !isYesOrNo(turn.heard) && !isWait(turn.heard)) { said.is = 'own'; turn.code.push('they want time for it, and its agent to know that') }
     const { is, asks } = said, { heard } = turn, { q, own } = it, rest = turn.rest || undefined
     turn.code.push(`to what they were asked, that is ${typeof is === 'number' ? `"${q.options[is]}"` : { own: 'an answer in their own words', later: 'that they want time for it', over: 'that it is not needed any more', else: 'no answer' }[is]}${asks ? ', and nobody is sure of it' : ''}`)
     const all_ = parts ? heard : turn.whole ?? heard, isSure = is === 0 && !isUnsure(all_) && !changesIt(all_, turn.before) && (repeatsDrop(heard, turn.before) || isSureYes(heard, turn.before, plainly ? 0 : (await talk.readingOf(turn, q))?.options[0]))

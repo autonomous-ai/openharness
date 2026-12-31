@@ -154,6 +154,14 @@ describe('what is to go goes as before', () => {
     expect([sent().length, asked.length]).toEqual([1, 1])
   })
 })
+describe('a wait of the thing itself', () => {
+  it.each([['send', 1], ['open', 0]] as const)('read as wanting time, and by the judge as %s', async (how, goes) => {
+    const d = await ask()
+    reading = { options: [0, 0], ways: { ...ways, later: 1 } }; settles = () => how
+    await say("Don't draw them yet, finish the text first.")
+    expect([sent().length, decisions.get(d.id)!.how === 'later']).toEqual([goes, goes === 0])
+  })
+})
 describe('an order', () => {
   it('that its agent is not to hear yet stays here', async () => {
     settles = () => 'hold'
