@@ -1,0 +1,182 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/core/harness_cli_runner.dart';
+import 'package:harness/logging/app_log.dart';
+import 'package:harness/logging/log_append.dart';
+import 'package:harness/logging/log_export.dart';
+import 'package:harness/logging/log_file.dart';
+import 'package:harness/logging/log_writer.dart';
+
+const _slow = Duration(milliseconds: 400);
+
+/// How long a call may hold the app while the disk is slow: far under one slow
+/// write, and far over the few milliseconds a line waits for its write.
+const _held = Duration(milliseconds: 150);
+
+// Top-level, as the log's thread is handed them.
+void _slowAppend(File file, String contents) {
+  sleep(_slow);
+  appendLog(file, contents);
+}
+
+void _sluggishAppend(File file, String contents) {
+  sleep(const Duration(milliseconds: 20));
+  appendLog(file, contents);
+}
+
+void _slowDurableAppend(File file, String contents) {
+  sleep(_slow);
+  appendDurableLog(file, contents);
+}
+
+void main() {
+  late Directory dir;
+  late LogWriter writer;
+
+  setUp(() async {
+    dir = Directory.systemTemp.createTempSync('harness-log-writer-');
+    writer = LogWriter();
+    await writer.start();
+  });
+  tearDown(() {
+    writer.finish();
+    dir.deleteSync(recursive: true);
+  });
+
+  DailyLogFile slow([String base = 'app']) => DailyLogFile(
+    dir,
+    base,
+    clock: () => DateTime(2026, 10, 1, 12),
+    writer: writer,
+    appendFile: _slowDurableAppend,
+    appendFileUnsynced: _slowAppend,
+  );
+
+  DailyLogFile real([String base = 'app']) => DailyLogFile(
+    dir,
+    base,
+    clock: () => DateTime(2026, 10, 1, 12),
+    writer: writer,
+  );
+
+  Duration time(void Function() call) {
+    final watch = Stopwatch()..start();
+    call();
+    return watch.elapsed;
+  }
+
+  group('a slow disk does not hold the app', () {
+    test('when a batch is written', () {
+      final file = slow()..append('batched', buffered: true);
+      expect(time(file.flush), lessThan(_held));
+    });
+
+    test('when a line is written at once, or an error synced', () {
+      final file = slow();
+      expect(time(() => file.append('info')), lessThan(_held));
+      expect(time(() => file.append('warn')), lessThan(_held));
+      expect(time(() => file.append('error', durable: true)), lessThan(_held));
+      writer.finish();
+      expect(file.currentFile.readAsStringSync(), 'info\nwarn\nerror\n');
+    });
+
+    test('and only the first of many lines waits for it', () {
+      final file = DailyLogFile(
+        dir,
+        'app',
+        writer: writer,
+        appendFileUnsynced: _sluggishAppend,
+      );
+      expect(
+        time(() {
+          for (var i = 0; i < 100; i++) {
+            file.append('line $i');
+          }
+        }),
+        lessThan(_held),
+      );
+    });
+  });
+
+  test('a line written at once is on disk when the call returns', () {
+    final file = real();
+    for (var i = 0; i < 200; i++) {
+      file.append('line $i');
+      expect(file.currentFile.readAsStringSync(), endsWith('line $i\n'));
+    }
+  });
+
+  test('quitting waits for all that was handed over, in order', () {
+    final app = slow();
+    final cli = slow('cli');
+    app.append('one');
+    cli.append('command');
+    app.append('two', buffered: true);
+    app.flush(durable: true);
+    expect(app.currentFile.readAsStringSync(), 'one\ntwo\n');
+    expect(cli.currentFile.readAsStringSync(), 'command\n');
+  });
+
+  test('lines from before the thread was up come first', () async {
+    writer = LogWriter();
+    final file = real();
+    final up = writer.start();
+    file.append('before');
+    expect(file.currentFile.readAsStringSync(), 'before\n');
+    await up;
+    file.append('after');
+    expect(file.currentFile.readAsStringSync(), 'before\nafter\n');
+  });
+
+  test('a disk that stays behind drops nothing: the app waits then', () async {
+    writer = LogWriter(mostBehind: 2);
+    await writer.start();
+    final file = slow();
+    for (var i = 0; i < 5; i++) {
+      file.append('$i');
+    }
+    writer.finish();
+    expect(file.currentFile.readAsStringSync(), '0\n1\n2\n3\n4\n');
+  });
+
+  test('a write that fails leaves the next one to work', () {
+    final blocker = File('${dir.path}/logs')..writeAsStringSync('x');
+    final file = DailyLogFile(Directory(blocker.path), 'app', writer: writer)
+      ..append('lost');
+    blocker.deleteSync();
+    file.append('kept');
+    expect(file.currentFile.readAsStringSync(), 'kept\n');
+  });
+
+  test('an export waits for the lines without holding the app', () async {
+    final previous = appLog;
+    addTearDown(() => appLog = previous);
+    await logWriter.start();
+    final file = DailyLogFile(dir, 'app', appendFileUnsynced: _slowAppend);
+    appLog = FileAppLog(file, bufferDebug: true)..debug('ws', 'newest');
+    var turns = 0;
+    var exported = '';
+    final result = exportLogs(
+      _ExportRunner(() => exported = file.currentFile.readAsStringSync()),
+    );
+    while (exported.isEmpty) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      turns++;
+    }
+    await result;
+    expect(exported, contains('newest'));
+    expect(turns, greaterThan(5));
+  });
+}
+
+class _ExportRunner extends HarnessCliRunner {
+  _ExportRunner(this.beforeExport);
+  final void Function() beforeExport;
+
+  @override
+  Future<ProcessResult> run(List<String> arguments) async {
+    beforeExport();
+    return ProcessResult(0, 0, '{"path":"/fixture/logs.zip"}', '');
+  }
+}
