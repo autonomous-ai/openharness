@@ -14,7 +14,10 @@
 #define POD_LIVE_ROWS 1
 #define POD_LIVE_STEP 466
 #define POD_NOTICE_Y 207      // across the middle: over the app's icon, between the names of two agents and the figures of the next two
-#define POD_NOTICE_W 400
+#define POD_NOTICE_W 412
+#define POD_NOTICE_FONT ph_rg_24    // these two are fonts that the screens have anyway: a font takes 50 to 140 KB of PSRAM here
+#define POD_WAITING_FONT ph_sb_24
+#define POD_LOGO_MAX 34       // the logo at a decision, and no larger one
 #define POD_BOTTOM_Y 401      // as far down as the Pro's 620 of 720
 #define BAKE_ARENA_PX (64 * 1024)   // 128 KB of PSRAM, for the Pro's 720. Full, it starts over
 
