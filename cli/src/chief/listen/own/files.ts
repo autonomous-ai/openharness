@@ -25,20 +25,20 @@ export interface FileConversation { key: string; engine: AgentEngine; path: stri
  *  Cursor's before the place its reading goes on from. */
 export interface FileNews { key: string; line: string; place: FilePlace; changedAt: number; isOld?: true }
 
-/** How often a file is looked at that nobody told of: one that cannot be watched, or a watch that went silent. */
+/** How often a file is looked at that nobody told of: one that cannot be watched, or a watch that went silent. Of an agent at rest at
+ *  one look of so many, 5 minutes: as it is at work again the events say so, and what a turn wrote is read as it ends. */
 export const LOOK_MS = 10_000
+export const REST_LOOKS = 30
 /** How soon after it was read a file is looked at once more. The follower reads 40 ms after it hears of a write, and what is
  *  written within 50 ms of that write it does not hear of (chokidar tells of one change in that time): 87 of 90 such lines
  *  were told only with the next (macOS, 2026-12-30). Past both, and a look opens nothing when nothing is new. */
 const SOON_MS = 100
 /** A write older than this and not read was not heard: the follower reads one within 0.05 s. */
 const HEARD_MS = 2_000
-/** On Windows, whose watch hears no write to a file that is held open, a file is looked at this often, and at every tick for
- *  as long after it was read on as HOT_MS, as the core's follower does (watcher.ts `followBySize`). That one knows no agent's
- *  state: with 60 files it asked for 105 sizes a second for 6 reads (Dell, 2026-12-30). So Listen looks for itself, and an
- *  agent at rest every [LOOK_MS] only. */
-const QUIET_MS = 1_000
-const HOT_MS = 10_000
+/** On Windows, whose watch hears no write to a file that is held open, a file is looked at this often, written to or not: some seconds
+ *  late is soon enough, and to look for it all the time is not (the person, 2026-12-31). As its turn is over it is read at once. That
+ *  of an agent at rest waits for the look that all are given. */
+const SIZE_MS = 4_000
 const TICK_MS = 250
 /** The most files one tick looks at, those due longest first. */
 const TICK_MOST = 64
@@ -70,6 +70,8 @@ export interface FilesDeps {
   watcher?(options: { readChunkBytes: number; followBySize: false; openFile(path: string): Promise<FileHandle> }): Watcher
   /** Whether files are looked at by their size, as on Windows. Swapped in tests. */
   followBySize?: boolean
+  /** SIZE_MS, but for a spec that waits for it. */
+  sizeMs?: number
   every?(ms: number, act: () => void): () => void
 }
 
@@ -96,7 +98,6 @@ interface Followed extends FileConversation {
   /** When it is looked at next, until when it is looked at at every tick, and until when its words are gathered. By the
    *  clock that is never set back. */
   due: number
-  hotTo: number
   gathersTo: number
   /** How many read it or wait for it to be read, past the gathering. */
   asked: number
@@ -196,7 +197,9 @@ export class Files {
   private readonly said = new Set<string>()
   private readonly stopLooking: () => void
   private readonly followBySize: boolean
+  private readonly sizeMs: number
   private count = 0
+  private looks = 0
   /** The one timer of all looks but those every [LOOK_MS]: armed for the earliest that is due, and for none not at all. */
   private timer?: NodeJS.Timeout
   /** With more due than one tick takes, the next comes no sooner. */
@@ -204,6 +207,7 @@ export class Files {
 
   constructor(private readonly deps: FilesDeps) {
     this.followBySize = deps.followBySize ?? process.platform === 'win32'
+    this.sizeMs = deps.sizeMs ?? SIZE_MS
     const options = { readChunkBytes: BLOCK, followBySize: false as const, openFile: (path: string) => this.openToRead(path) }
     this.watcher = deps.watcher?.(options) ?? new Watcher(options)
     this.watcher.on('line', (line: LineEvent) => this.take(line))
@@ -212,7 +216,7 @@ export class Files {
     this.watcher.on('rewritten', ({ sessionId }: { sessionId: string }) => { const one = this.byId.get(sessionId); if (one) void this.lookAt(one, 'rewritten') })
     this.watcher.on('refused', ({ sessionId }: { sessionId: string }) => this.refused(this.byId.get(sessionId)))
     this.watcher.start()
-    this.stopLooking = (deps.every ?? everyMs)(LOOK_MS, () => { for (const one of this.byKey.values()) void this.lookAt(one, 'due') })
+    this.stopLooking = (deps.every ?? everyMs)(LOOK_MS, () => { const isAll = ++this.looks % REST_LOOKS === 0; for (const one of this.byKey.values()) if (isAll || one.stands !== 'rest') void this.lookAt(one, 'due') })
   }
 
   /** Follows a conversation's file, from [place] on, or from where its last day begins. Resolves once what is there is told. */
@@ -221,11 +225,11 @@ export class Files {
     // The follower has one tail a file: the one that comes later takes it over.
     const before = this.byPath.get(conversation.path)
     if (before) this.leave(before.key)
-    const one: Followed = { ...conversation, id: String(++this.count), known: conversation.place, isOpen: false, isTailed: false, isLooked: false, stands: 'untold', due: Infinity, hotTo: 0, gathersTo: -Infinity, asked: 0, tries: 0, told: 0, isShut: false, waiting: [] }
+    const one: Followed = { ...conversation, id: String(++this.count), known: conversation.place, isOpen: false, isTailed: false, isLooked: false, stands: 'untold', due: Infinity, gathersTo: -Infinity, asked: 0, tries: 0, told: 0, isShut: false, waiting: [] }
     this.byKey.set(one.key, one)
     this.byId.set(one.id, one)
     this.byPath.set(one.path, one)
-    if (this.followBySize) this.lookIn(one, QUIET_MS)
+    if (this.followBySize) this.lookIn(one, this.sizeMs)
     await this.tail(one)
   }
 
@@ -340,15 +344,13 @@ export class Files {
     }
     one.reading = handle
     const now = performance.now()
-    // Its first reading tells of no write: 60 files were each looked at four times a second for 10 s after a start.
-    if (one.isOpen) one.hotTo = now + HOT_MS
     try { await this.check(one, handle) } catch (error) {
       await handle.close().catch(() => {})
       throw error
     }
     one.isShut = false
-    one.gathersTo = one.stands === 'work' ? onTick(now + GATHER_MS) : -Infinity
-    this.lookIn(one, one.gathersTo > now ? one.gathersTo - now : this.followBySize ? TICK_MS : SOON_MS)
+    one.gathersTo = one.stands === 'work' ? onTick(now + (this.followBySize ? this.sizeMs : GATHER_MS)) : -Infinity
+    this.lookIn(one, one.gathersTo > now ? one.gathersTo - now : this.followBySize && one.stands !== 'rest' ? this.sizeMs : SOON_MS)
     return handle
   }
 
@@ -374,9 +376,8 @@ export class Files {
     const now = performance.now(), due = [...this.byKey.values()].filter((one) => one.due <= now + 1).sort((a, b) => a.due - b.due)
     if (due.length > TICK_MOST) this.notBefore = now + TICK_MS
     for (const one of due.slice(0, TICK_MOST)) {
-      const every = one.stands === 'untold' && now < one.hotTo ? TICK_MS : QUIET_MS
       // What is written while its words are gathered is heard by nobody.
-      one.due = one.gathersTo > now + 1 ? one.gathersTo : this.followBySize && one.stands !== 'rest' ? onTick(now + 1 + every) : Infinity
+      one.due = one.gathersTo > now + 1 ? one.gathersTo : this.followBySize && one.stands !== 'rest' ? onTick(now + 1 + this.sizeMs) : Infinity
       void this.lookAt(one, 'soon')
     }
     this.arm()
