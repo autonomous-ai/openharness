@@ -241,6 +241,18 @@ describe('what else they say to it', () => {
     await say('Yes.')
     expect(went()).toEqual([expect.stringContaining('Chief said: "One key, yours, for both doors?"')])
   })
+  // "Có, nhưng ghi thuế ở dòng riêng." went as the option alone, and the "but" stood only in what they had said aloud (2026-12-31).
+  it.each<[string[], string, number | Way, string]>([
+    [['Show the price with tax in the table.', 'No'], 'Yes, but put the tax on its own line.', 0, 'Kitchen: Show the price with tax in the table, but put the tax on its own line'],
+    [['Yes', 'No'], 'Yes, but put the tax on its own line.', 0, 'Kitchen: Yes, but put the tax on its own line'],
+    [['Show the price with tax in the table.', 'No'], 'Sure, only not on the phone.', 0, 'Kitchen: Show the price with tax in the table, only not on the phone'],
+    [['Hiện giá kèm thuế trong bảng.', 'Không'], 'Có, nhưng ghi thuế ở dòng riêng.', 0, 'Kitchen: Hiện giá kèm thuế trong bảng, nhưng ghi thuế ở dòng riêng'],
+    [['Show the price with tax in the table.', 'No'], 'Yes, show it.', 0, 'Kitchen: Show the price with tax in the table.'],
+  ])('a yes with a "but" carries it: %j "%s", read as %s', async (options, words, is, goes) => {
+    await put(asks('Show the price with tax in the table?', options)); table[words] = is
+    await say(words)
+    expect(went().map((one) => one.split('\n')[0])).toEqual([goes])
+  })
   it('later puts it off, and that it is over closes it and its agent hears that', async () => {
     const one = asks()
     await put(one)
