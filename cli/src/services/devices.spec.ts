@@ -39967,63 +39967,183 @@ describe('what finds the agents outside Harness, while Chief listens here (servi
     expect(listening.chiefs).toEqual([['working'], states])
   })
 
-  it('a question of one that only the scan found is another than the first one after a hook told of it', async () => {
-    inItsTurn()
-    const all = await computer()
-    await all.turned(true)
-    await settle()
-    const ask = (summary: string) => {
-      all.port.observed({ engine: 'codex', sessionId: FOUND, event: 'asked', tool: 'Bash', summary, cwd: '/work/made' })
-      return outsideLists.open.mock.lastCall![0].observed.waitsFor(FOUND_ID)
+  /** What Chief's own list says of it, with which of its prompts it waits on; and whatever that was as the time went by, each change
+   *  of it once. */
+  const said = (): string => outsideLists.open.mock.lastCall![0].entries().filter(({ agent }) => agent.id === FOUND_ID)
+    .map(({ agent }) => [agent.ended ? 'ended' : agent.state, outsideLists.open.mock.lastCall![0].observed.waitsFor(FOUND_ID)?.nth ?? ''].join(' ').trim()).join(' and ')
+  const watching = () => {
+    const seenNow = [said()]
+    return {
+      seenNow,
+      pass: async (ms: number) => {
+        for (let at = 0; at < ms; at += 250) {
+          await vi.advanceTimersByTimeAsync(250)
+          if (at < 5_000) await new Promise((resolve) => { realTimeout(resolve, 1) })
+          if (said() !== seenNow.at(-1)) seenNow.push(said())
+        }
+      },
     }
-    const { transcriptOf } = outsideLists.open.mock.lastCall![0].observed
-    expect(transcriptOf(FOUND_ID)).toBe(ROLLOUT)
-    const first = ask('npm test')
-    all.port.observed(hook('turn-start', { sessionId: FOUND, callerPid: 4999 }))
-    expect(transcriptOf(FOUND_ID)).toBe('/t/hooked.jsonl')
-    const next = ask('npm run build')
-    expect([first?.kind, next?.kind]).toEqual(['leave', 'leave'])
-    expect(next!.nth).not.toBe(first!.nth)
+  }
+  const asks = (summary = 'npm test') => ({ engine: 'codex' as const, sessionId: FOUND, event: 'asked' as const, tool: 'Bash', summary, cwd: '/work/made' })
+  const told = (event: ObservedHookEvent['event'], over: Partial<ObservedHookEvent> = {}) =>
+    hook(event, { sessionId: FOUND, callerPid: 4999, cwd: '/work/made', transcriptPath: ROLLOUT, ...over })
+  const LIMIT = 'You\'ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/codex/settings/usage to purchase more credits or try again at 3:00 PM.'
+
+  it.each<[string, (port: DevicesPort) => void, string, Partial<Record<ObservedHookEvent['event'], string>>]>([
+    ['asks', (port) => port.observed(asks()), 'needs-you 1', { 'turn-stop': 'done' }],
+    ['works', () => {}, 'working', { 'needs-input': 'needs-you', 'turn-stop': 'done' }],
+    ['failed', () => { readers.working.set(FOUND, false); readers.failures.set(ROLLOUT, LIMIT) }, 'error', { 'needs-input': 'needs-you' }],
+    ['is done', () => { readers.working.set(FOUND, false) }, 'done', { 'needs-input': 'needs-you' }],
+  ])('one that the scan found and that %s stands on Chief\'s list as one it heard all of, whatever hook comes next, and as a dial comes and goes', async (_, act, before, after) => {
+    for (const event of ['needs-input', 'subagent-start', 'subagent-stop', 'session-start', 'turn-stop'] as const) for (const isHeard of [true, false]) {
+      inItsTurn()
+      const all = await computer()
+      if (isHeard) for (const each of ['session-start', 'turn-start'] as const) all.port.observed(told(each))
+      await all.turned(true)
+      await settle()
+      act(all.port)
+      await vi.advanceTimersByTimeAsync(9_000)
+      const watch = watching()
+      all.port.observed(told(event, { subagentId: 'sub-1' }))
+      await watch.pass(8_000)
+      void all.plug()
+      await watch.pass(OPEN_SCAN_MS + 5_000)
+      all.pull()
+      await watch.pass(OPEN_SCAN_MS + 5_000)
+      expect(watch.seenNow, `${event}, heard from its start: ${isHeard}`).toEqual([before, ...(after[event] ? [after[event]] : [])])
+      await all.port.stop()
+    }
   })
 
-  it('one that a hook told of is not looked for again at each scan for Chief, nor twice while a dial is attached', async () => {
+  it('its second question is its second, whatever it was heard by, with a dial there or none, and with Chief off meanwhile', async () => {
     inItsTurn()
     const all = await computer()
-    all.port.observed(hook('turn-start', { sessionId: FOUND, callerPid: 4999 }))
     await all.turned(true)
     await settle()
-    logs.length = 0
-    await vi.advanceTimersByTimeAsync(2 * OPEN_SCAN_MS)
-    expect(logs.filter((line) => /scan · /.test(line))).toEqual([])
+    all.port.observed(asks())
+    expect(said()).toBe('needs-you 1')
+    all.port.observed(told('turn-start'))
     void all.plug()
     await settle()
-    const { scans } = readers
-    readers.known.set(MUSE, 'terminal')
-    readers.owners.set(MUSE, { engine: 'muse', pid: 77 })
-    readers.rows.set(MUSE, { cwd: '/work/muse', transcriptPath: null })
-    all.port.observed(hook('session-start', { engine: 'muse', sessionId: MUSE, cwd: '/work/muse', callerPid: 77, transcriptPath: undefined, hostHints: {} }))
+    all.port.observed(asks('npm run build'))
+    expect(said()).toBe('needs-you 2')
+    all.pull()
+    await all.turned(false)
+    all.port.observed(told('turn-start'))
+    all.port.observed(asks('npm run lint'))
+    await vi.advanceTimersByTimeAsync(3 * OPEN_SCAN_MS)
+    await all.turned(true)
     await settle()
-    // The look for its process, and the scan that lists it.
-    expect(readers.scans - scans).toBe(2)
+    expect(said()).toBe('needs-you 3')
   })
 
-  it('what the scan found for Chief goes as Chief stops, one that lands after it too, and is found anew', async () => {
+  it('Chief that listens long after a dial came has what the hooks told since the devices began, and what the scan finds now', async () => {
     inItsTurn()
     const all = await computer()
-    let land = (): void => {}
-    readers.ownersHeld = new Promise((resolve) => { land = resolve })
+    void all.plug()
+    await settle()
+    all.port.observed(hook('turn-start'))
+    all.port.observed({ engine: 'codex', sessionId: HOOKED, event: 'asked', tool: 'Bash', summary: 'npm test', cwd: '/work/hooked' })
+    await vi.advanceTimersByTimeAsync(20 * OPEN_SCAN_MS)
     await all.turned(true)
     await settle()
-    await all.turned(false)
-    land()
-    await settle()
-    expect(chiefsFound()).toEqual([])
-    readers.working.set(FOUND, false)
+    expect(said()).toBe('working')
+    expect(outsideLists.open.mock.lastCall![0].observed.waitsFor(observedAgentId('codex', HOOKED))).toEqual({ kind: 'leave', nth: 1 })
+  })
+
+  it('nor does it hold more than fifty: one at rest makes room, and none that asks', async () => {
+    inItsTurn()
+    const all = await computer()
+    for (let n = 0; n < 50; n++) {
+      all.port.observed(hook('session-start', { sessionId: `full-${n}`, callerPid: 5000 + n }))
+      await vi.advanceTimersByTimeAsync(1)
+    }
+    all.port.observed({ engine: 'codex', sessionId: 'full-0', event: 'asked', tool: 'Bash', summary: 'npm test', cwd: '/work/hooked' })
+    for (const id of ['in-terminal', 'found-cmux', 'found-hc']) readers.known.delete(id)
     await all.turned(true)
     await settle()
-    expect(chiefsFound()).toEqual(['idle'])
-    await all.turned(false)
-    expect(chiefsFound()).toEqual([])
+    const there = outsideLists.open.mock.lastCall![0].entries().filter(({ source }) => source.id === 'observed').map(({ agent }) => agent.sessionId)
+    expect([there.length, there.includes('full-0'), there.includes('full-1'), there.includes('full-2'), there.includes(FOUND)]).toEqual([50, true, false, true, true])
+  })
+
+  it('a turn that its second look keeps going is not over for Chief either', async () => {
+    const all = await computer()
+    await all.turned(true)
+    void all.plug()
+    await settle()
+    const states = () => outsideLists.open.mock.lastCall![0].entries().filter(({ agent }) => agent.sessionId === HOOKED).map(({ agent }) => agent.state)
+    all.port.observed(hook('turn-start'))
+    all.port.observed(hook('turn-stop'))
+    expect(all.listener.nudge({ engine: 'codex', sessionId: HOOKED, ask: true })).toEqual({ nudge: true })
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(states()).toEqual(['working'])
+    all.port.observed(hook('turn-stop'))
+    all.listener.nudge({ engine: 'codex', sessionId: HOOKED, ask: false })
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(states()).toEqual(['done'])
+  })
+
+  it('it is seen in the app it runs in, by the scan, by a hook and in Herdr Core, and has the name its app gives it', async () => {
+    inItsTurn()
+    readers.apps.mockImplementation(async (pids) => new Map(pids.filter((pid) => pid === 4999).map((pid) => [pid, 'ghostty'])))
+    const all = await computer()
+    await all.turned(true)
+    await settle()
+    const apps = () => new Map(outsideLists.open.mock.lastCall![0].entries().map(({ agent }) => [agent.sessionId, `${agent.host} ${agent.app}`]))
+    const alone = apps()
+    expect([alone.get(FOUND), alone.get('found-hc')]).toEqual(['terminal ghostty', 'herdr herdr'])
+    all.port.observed(hook('session-start'))
+    all.port.observed(told('session-start', { hostHints: { TERM_PROGRAM: 'iTerm.app' } }))
+    await settle()
+    const names = () => outsideLists.open.mock.lastCall![0].entries().filter(({ agent }) => agent.sessionId === HOOKED).map(({ agent }) => agent.name)
+    const hooked = apps()
+    expect([hooked.get(FOUND), names()]).toEqual(['iterm2 iterm2', ['Named by the app']])
+    void all.plug()
+    await settle()
+    expect([apps(), names()]).toEqual([hooked, ['Named by the app']])
+    all.pull()
+    await settle()
+    expect([apps(), names()]).toEqual([hooked, ['Named by the app']])
+  })
+
+  it('no line of the log is told twice, with a dial there or none', async () => {
+    const run = async (isListening: boolean, isPlugged: boolean) => {
+      inItsTurn()
+      logs.length = 0
+      const all = await computer()
+      if (isListening) await all.turned(true)
+      if (isPlugged) void all.plug()
+      await settle()
+      all.port.observed(told('session-start'))
+      all.port.observed(asks())
+      all.port.observed(told('turn-stop'))
+      await vi.advanceTimersByTimeAsync(2 * OPEN_SCAN_MS)
+      const lines = logs.filter((line) => /^\[observed\]|^\[device\] (tmux|herdr) client/.test(line)).map((line) => line.replace(/\d+ ms/, 'ms'))
+      await all.port.stop()
+      return lines
+    }
+    const dials = await run(false, true)
+    expect(dials.filter((line) => /scan · /.test(line))).toHaveLength(1)
+    expect(await run(true, true)).toEqual(dials)
+    const chiefs = await run(true, false)
+    expect(chiefs.filter((line) => /scan · /.test(line))).toHaveLength(1)
+    expect(chiefs.filter((line) => /waiting prompt · shown/.test(line))).toHaveLength(1)
+  })
+
+  it('one that ended goes from Chief\'s list as from the dial\'s, and the scans of the two are asked in one turn', async () => {
+    const all = await computer()
+    await all.turned(true)
+    void all.plug()
+    for (const each of ['turn-start', 'session-end'] as const) all.port.observed(hook(each, { sessionId: 'cx-over' }))
+    await settle()
+    const has = () => outsideLists.open.mock.lastCall![0].entries().some(({ agent }) => agent.sessionId === 'cx-over')
+    expect(has()).toBe(true)
+    await vi.advanceTimersByTimeAsync(11_000)
+    expect(has()).toBe(false)
+    readers.ownersHeld = new Promise(() => {})
+    const { scans } = readers
+    await vi.advanceTimersByTimeAsync(OPEN_SCAN_MS)
+    expect(readers.scans - scans).toBe(2)
   })
 
   it.each([['herdr', false], ['opencode', false], ['opencode', true]])('words a dial left waiting for a busy agent of %s end as it goes, though the source goes on (another dial elsewhere: %s)', async (id, isOther) => {

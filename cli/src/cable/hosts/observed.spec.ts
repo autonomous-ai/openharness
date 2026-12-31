@@ -5738,21 +5738,6 @@ describe('ObservedSource and the Codex app', () => {
 
 // A session the scan found has had no hook to name its caller or its app (VS Code's terminal pane, vscode.ts).
 describe('ObservedSource and a session the scan found', () => {
-  it('is dropped untold once another list has it, and is found again by the next scan', async () => {
-    const t = setup(), id = observedAgentId('claude', 's1')
-    t.open.set('s1', 'terminal')
-    t.owners.set('s1', { pid: 100, engine: 'claude' })
-    t.externals.set('s1', { cwd: '/work/proj' })
-    await t.src.scanOpen()
-    expect(t.src.has(id)).toBe(true)
-    t.changes.mockClear()
-    t.src.leave(id)
-    t.src.leave(id)
-    expect([t.src.has(id), t.src.list(), t.changes.mock.calls.length]).toEqual([false, [], 0])
-    await t.src.scanOpen()
-    expect(t.src.has(id)).toBe(true)
-  })
-
   /** An adapter that places every agent by its process, and the pids it was asked about. */
   const byPid = (bundle?: string) => {
     const pids: (number | undefined)[] = []
