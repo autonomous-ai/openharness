@@ -155,6 +155,7 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
   notes.writePage(notes.page(), { read: Object.fromEntries(reader.agents().map((agent) => [agent.id, agent.last])), of: Object.fromEntries([...PAGE, ...one.page ?? []].map(([project]) => [plain(project), (PAGE_OF[project] ?? []).map(idOf)])) })
   for (const [name, from, text, state] of one.since ?? []) add(idOf(name), from, text, state)
   for (const { agent, ...d } of one.settled ?? []) decisions.close(decisions.add({ ...d, agent: idOf(agent), message: reader.agent(idOf(agent))!.last }).id, 'typed', { call: 0, words: d.options[0] })
+  for (const { agent, late, ...d } of one.waits ?? []) decisions.add({ ...d, agent: idOf(agent), message: reader.agent(idOf(agent))!.last, ...(late && { due: new Date(now - 24 * 60 * MINUTE).toISOString() }) })
   for (const { agent, ...d } of DECISIONS) decisions.add({ ...d, agent: idOf(agent), message: reader.agent(idOf(agent))!.last })
   // They have heard of these a while ago: Chief begins a talk only with the one that comes.
   new Book(folder).write('talk', { t: new Date(now - 15 * MINUTE).toISOString(), heard: '', said: '', over: true, told: decisions.all().map(({ id }) => id) })

@@ -354,3 +354,26 @@ it.each(['What waits?', 'Read me the question.', 'Got anything for me?'])('nor d
   await say('Yes.')
   expect(wentNow()).toEqual([expect.stringContaining('Crane')])
 })
+// It was taken for a note of what they had heard, and met silence.
+it.each([
+  ['Crane or lynx for the pin, and linen or wool for the coat.', { ...PIN }, 'Crane, or Lynx?', ''],
+  ['Your word: send the crates tonight or hold the crates until Monday.', { options: [YES, 'Hold the crates until Monday'], topic: 'Crates', yes: 0, no: 1 }, 'Send the crates tonight?', YES],
+] as const)('a yes behind an answer that told two ways is asked which: "%s"', async (answer, more, asks, sent) => {
+  waits('Otter', 'yes' in more ? 'The crates are packed. Send the crates tonight?' : 'The pin is drawn. Crane or lynx?', { ...more, options: [...more.options] })
+  says = [answer]
+  await say('What is Otter still waiting for?')
+  expect([await say('Yes.'), wentNow()]).toEqual([asks, []])
+  // And their yes to that is to what they heard now.
+  await say('Yes.')
+  expect(wentNow()).toEqual(sent ? [expect.stringContaining(sent)] : [])
+})
+it('"okay" behind it is still a note of what they heard', async () => {
+  waits('Otter', 'The pin is drawn. Crane or lynx?', PIN)
+  says = ['Crane or lynx for the pin, and linen or wool for the coat.']
+  await say('What is Otter still waiting for?')
+  const { length } = devices.clips
+  talk.line({ heard: { id: randomUUID(), text: 'Okay.' } })
+  await new Promise((done) => setTimeout(done, 50))
+  while (talk.turn()) await new Promise((done) => setImmediate(done))
+  expect([devices.clips.length, devices.sends]).toEqual([length, []])
+})
