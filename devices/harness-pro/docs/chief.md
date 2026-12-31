@@ -1379,7 +1379,7 @@ Chief to devices:
     has none, `decisions.ideas()` has them). No look can open one.
   - It comes last: under all that an agent waits for in DECISIONS, never amber, and in no "three things need you". Where nothing else waits
     Chief asks for a minute for it, once, and once more as they come back where nobody had answered. In a talk it comes when nothing else
-    waits, one in a talk: "And I had an idea. …" After that it lies in DECISIONS.
+    waits, one in a talk, and never behind what just went to an agent: "And I had an idea. …" After that it lies in DECISIONS.
   - "Any ideas?" puts the open one, else the next that was checked, else "Nothing good enough yet. Let me think, I'll come to you when I have one." Where the last
     round is too short a while ago it says when: "I'll think again in 12 minutes, and come to you when I have one." That they asked is kept with
     the talk (`wished`), so the Chief that thinks begins with it wherever they said it, and so does one that comes to think only after that,

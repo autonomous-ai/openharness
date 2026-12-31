@@ -766,8 +766,8 @@ export function openSays(talk: Talking): Says {
     // They want none of an idea of Chief's own: what an agent waits for comes after it.
     if (turn.declined && isDecided && !talk.queue.length && !isQuiet) talk.queue = talk.waits().slice(0, 1).map(({ id }) => id)
     let up = first ?? (goesOn || (isDecided && !ends) || isTurn ? await talk.nextUp() : undefined)
-    // Nothing else waits: an idea of Chief's own may come now, where there is room for it.
-    const bright = !isQuiet && !up && !ends && !busy && !notNow && !turn.isLast && (goesOn || isDecided) && !said_.includes('?') && !missed(turn).length && !turn.sent.some(({ ok }) => !ok) ? talk.nextIdea() : undefined
+    // Nothing else waits: an idea of Chief's own may come now, where there is room for it. Not behind what went: "sent to Shop." is the end, and it has a pause of its own later.
+    const bright = !isQuiet && !up && !ends && !busy && !notNow && !turn.isLast && (goesOn || isDecided) && !said_.includes('?') && !missed(turn).length && !turn.sent.length ? talk.nextIdea() : undefined
     if (bright && [saidIn(turn), became, said_, asIdea(bright)].join(' ').length <= MOST_LETTERS) up = bright
     if (turn.signal.aborted) return
     if ((goesOn || isDecided) && !up && !ends && talk.some && !said_.includes('?') && !missed(turn).length) {
