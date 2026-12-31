@@ -2,7 +2,7 @@ name: A folder on another computer, from the built app
 # A try of one branch; it never goes to main.
 on:
   push:
-    branches: ['try/folder-picker-mac']
+    branches: ['try/folder-picker-first']
 permissions:
   contents: read
 jobs:
@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-15-intel]
+        os: [macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
