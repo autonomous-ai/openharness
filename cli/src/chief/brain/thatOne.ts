@@ -1,7 +1,7 @@
 /**
  * "Why that one?" "And the other one?" "Why?": they point, and name nothing. It is always at what Chief said last. "Why that one?" behind the two
  * pictures that Garden asks about had got the reason for a tea, as Bakery's question was still the last that was put to them; "And the other
- * one?" had got the list of all that waits (2026-12-31).
+ * one?" had got the list of all that waits, and once more where others were still to come behind that question (2026-12-31).
  */
 import { bareOption } from './speech.js'
 import { asksWhy, content, isQuestion, plain, within, type Tongue } from './heard.js'
@@ -9,7 +9,7 @@ import type { Decision } from '../types.js'
 
 const FIRST = '(?:(?:and|so|ok|okay|but|well|then|hmm|thế|vậy|mà|ủa|ơ|rồi) )*', LAST = '(?: (?:then|though|chief|vậy|thế|nhỉ|hả))*'
 const THAT = new RegExp(`^${FIRST}(?:why (?:(?:is it|not) )?(?:that|this) one|(?:tại |vì )?sao (?:lại )?(?:là |chọn )?(?:cái|tấm|con|bản|loại|ảnh) (?:đó|này|ấy|kia))${LAST}$`, 'u')
-const OTHER = new RegExp(`^${FIRST}(?:(?:what about|how about|why not|còn|sao không(?: chọn)?) )?(?:the other(?: one)?|(?:cái|tấm|con|bản|loại|ảnh) (?:kia|còn lại)(?: (?:thì sao|sao|thế nào))?)${LAST}$`, 'u')
+const OTHER = new RegExp(`^${FIRST}(?:(?:what about|what of|how about|why not|còn|sao không(?: chọn)?) )?(?:the other(?: one)?|other one|(?:cái|tấm|con|bản|loại|ảnh) (?:kia|còn lại)(?: (?:thì sao|sao|thế nào))?)${LAST}$`, 'u')
 /** They point at one of two that were just spoken of, and ask of it. "The other one.", with no question in it, chooses. */
 export const pointsAt = (heard: string): 'that' | 'other' | undefined => {
   const said = plain(heard)
