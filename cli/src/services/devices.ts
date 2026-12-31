@@ -278,8 +278,7 @@ export interface DevicesDeps {
    *  `watchNearest` (cable/hosts/folderWatch.ts) by default. */
   watchStore?: (folders: readonly string[], changed: (file?: string) => void) => () => void
   /** For this service's tests: Chief's process, its voice, and the line to another computer (chief/host.ts, chief/model.ts,
-   *  agentClient/daemon.ts by default). [listens] is given what is to be told whether Chief listens: nobody tells it yet, so it
-   *  never does. */
+   *  agentClient/daemon.ts by default). [listens] lets a test turn the outside list on and off directly. */
   chief?: { start(log: (line: string) => void, alone?: boolean): { stop(): void; mode?(alone: boolean): void }; voice(): Promise<VoiceAccess | null>; standby?: readonly string[]; line?: ChiefLineDeps['open']
     listens?(turned: (isOn: boolean) => Promise<void>): void }
   /** For this service's tests: the transcriber of a dial's speech, handed to the dial's host in place of the backend's. */
@@ -1474,11 +1473,16 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     museTold: (sessionId, pid, at) => { museTold.tell(sessionId, pid, at); return rowsDial } }) : null
   /** What Chief's copy says: a scan's lines, while no dial has `observed` scan. Of all else it hears `observed` hears too, and says. */
   const sayForChief = (line: string): void => { if (isScanChiefs() && !/^\[observed\] (?!scan )/.test(line)) log(line) }
-  /** The same agents for Chief: a list of its own that hears every hook `observed` hears, from the start, and scans while Chief
-   *  listens, so that neither ever hands the other an agent and a dial finds `observed` as it would without Chief. It reads where
-   *  each runs as that one does, and nobody taps it or speaks to it: it tells of no stop, keeps no place, and reads no tab's tty. */
-  const chiefObserved = scan && deps.chief?.listens ? observedSource(core.dataDir, apps.platform, sayForChief, orcaHomes, scan, actions, undefined, undefined,
-    hcTerminal(() => hcSource), outer, ptyOwner, nesting(sayForChief), undefined, { museTold: () => chiefReads }) : null
+  /** Chief's copy hears hooks only once the person has been told. A hook can itself start a read of the app's files. */
+  const observeForChief = (): ObservedSource | null => {
+    if (!scan) return null
+    const source = observedSource(core.dataDir, apps.platform, sayForChief, orcaHomes, scan, actions, undefined, undefined,
+      hcTerminal(() => hcSource), outer, ptyOwner, nesting(sayForChief), undefined, { museTold: () => chiefReads })
+    source.onChange(() => part.call('outside', () => outsideList?.changed()))
+    return source
+  }
+  // The manual test switch stands in for a person who has already been told.
+  let chiefObserved = deps.chief?.listens ? observeForChief() : null
   // Orca is asked only for the parts that use its homes, the first time as the devices start: the start pass waits for
   // that read (at most its 5 s), so an Orca home gets the skill with the default one.
   if (skill || observed) void orcaHomes.refresh().then(() => {
@@ -2031,6 +2035,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // What Chief remembers, on every computer of the person's.
   const chiefSharing = createChiefSharing({
     dataDir: core.dataDir, self: () => core.machine.id(), machines, linked, log,
+    apps: (isOn) => { void chiefListens(isOn) },
     listen: (isOn, alone) => part.call('chief', () => {
       if (isOn) chief.run(alone)
       else chief.rest()
@@ -2542,7 +2547,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     : source === cableHost.harness || source === observed || source === dialogs || !areAppsChiefs())
   cableHost.setRegistry(registry)
   /** Every agent outside Harness there is, for Chief's list. */
-  const everyone = new HostRegistry([...sources.map((source) => source === observed && chiefObserved ? chiefObserved : source),
+  const everyone = (copy: ObservedSource) => new HostRegistry([...sources.map((source) => source === observed ? copy : source),
     { id: 'recent', list: () => recentTalks?.list() ?? [], capabilities: () => ({ status: false, voice: false, focus: false, answer: false }) }])
   // The dial's log lives with the app's, one file a day (dialLog.ts). The old unbounded `dial.log` in the
   // data folder is cut down to a pointer, for anyone with a bookmark.
@@ -4368,7 +4373,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   herdr?.onChange(() => part.call('dialogs', () => dialogs?.recheck()))
   // Before the dial's look, which then sees each session the scan found in the terminal it runs in.
   hcSource?.onChange(() => part.call('observed', () => observed!.placeHerdr()))
-  if (chiefObserved) hcSource?.onChange(() => part.call('outside', () => chiefObserved.placeHerdr()))
+  hcSource?.onChange(() => part.call('outside', () => chiefObserved?.placeHerdr()))
   hcSource?.onChange(() => part.call('dial', outsideTurn))
   cmuxSource?.onChange(() => part.call('dial', outsideTurn))
   opencode?.onChange(() => part.call('dial', outsideTurn))
@@ -4379,7 +4384,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     observed!.setPaneNames('codex', areAppsChiefs() ? new Map() : codexAppSource!.paneNames(), new Map())
   })
   codexAppSource?.onChange(nameThreads)
-  if (chiefObserved) codexAppSource?.onChange(() => part.call('outside', () => chiefObserved.setPaneNames('codex', codexAppSource.paneNames(), new Map())))
+  codexAppSource?.onChange(() => part.call('outside', () => chiefObserved?.setPaneNames('codex', codexAppSource.paneNames(), new Map())))
   codexAppSource?.onChange(() => part.call('dial', outsideTurn))
   ctermSleeping?.onChange(() => part.call('dial', outsideTurn))
   // Before the dial's look, so a hooked copy of a listed chat is named as Orca names it; setPaneNames tells only a change.
@@ -4388,14 +4393,14 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     observed!.setPaneNames(ORCA_CHAT_ADAPTER, isHidden ? new Map() : orcaChats!.paneNames(), isHidden ? new Map() : orcaChats!.placed())
   })
   orcaChats?.onChange(nameChats)
-  if (chiefObserved) orcaChats?.onChange(() => part.call('outside', () => chiefObserved.setPaneNames(ORCA_CHAT_ADAPTER, orcaChats.paneNames(), orcaChats.placed())))
+  orcaChats?.onChange(() => part.call('outside', () => chiefObserved?.setPaneNames(ORCA_CHAT_ADAPTER, orcaChats.paneNames(), orcaChats.placed())))
   // The chats' places in Orca's ring follow Orca's list (rankOrca, below).
   orcaChats?.onChange(() => part.call('orca', () => rankOrca(orcaChats)))
   orcaChats?.onChange(() => part.call('dial', outsideTurn))
   // After the dial's look, so its ring holds the chat it turns to.
   orcaChats?.onChange(() => part.call('dial', () => chatListed(orcaChats)))
   // A part of its own, and after all that is the dial's.
-  for (const source of [chiefObserved, herdr, hcSource, cmuxSource, opencode, claudeAppSource, codexAppSource, ctermSleeping, orcaChats]) {
+  for (const source of [herdr, hcSource, cmuxSource, opencode, claudeAppSource, codexAppSource, ctermSleeping, orcaChats]) {
     source?.onChange(() => part.call('outside', () => outsideList?.changed()))
   }
   /** One of the observed source's timers, each run guarded as a notice is: one that throws is logged and the next runs. */
@@ -4406,7 +4411,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   }
   /** [run] of the observed source, and of Chief's copy with it: asked in one turn, the two share a read of the processes. */
   const bothLook = (run: (source: ObservedSource) => Promise<void>): Promise<void> => {
-    if (chiefObserved) part.call('outside', () => run(chiefObserved))
+    const copy = chiefObserved
+    if (chiefReads && copy) part.call('outside', () => run(copy))
     return run(observed!)
   }
   const tickBoth = (): Promise<void> => bothLook((source) => source.tick())
@@ -5328,32 +5334,43 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     return Promise.resolve(work).catch(() => {})
   }
   let listens: Promise<unknown> = Promise.resolve()
+  let requested = 0
   /** One turn after another, each done once the list is open, or closed with the last of it written. On again is another list: the
    *  account may be another. Its code is read once Chief listens, and not before. */
   const chiefListens = (isOn: boolean): Promise<void> => {
+    const request = ++requested, machineId = core.machine.id()
+    const isCurrent = (): boolean => request === requested && !stopped && core.machine.id() === machineId
     const turn = listens.then(() => partEnd('outside', async () => {
       const last = outsideList
       outsideList = undefined
       await last?.close()
       recentTalks?.close()
       recentTalks = undefined
-      const machineId = core.machine.id()
-      if (!isOn || stopped || !scan || !chiefObserved || !machineId) return
+      if (last) {
+        readForChief(false)
+        if (!deps.chief?.listens) chiefObserved = null
+      }
+      if (!isOn || !isCurrent() || !scan || !machineId) return
       const { openOutsideList } = await import('../cable/hosts/outsideList.js')
+      if (!isCurrent()) return
+      const copy = chiefObserved ??= observeForChief()
+      if (!copy) return
+      const outside = everyone(copy)
       outsideList = openOutsideList({
-        folder: chiefFolder(machineId, core.dataDir)!, log, entries: () => everyone.entries(),
-        observed: { transcriptOf: (agentId) => chiefObserved.transcriptOf(agentId), waitsFor: (agentId) => chiefObserved.waitsFor(agentId),
-          servedIn: (agentId) => chiefObserved.servedIn(agentId) },
+        folder: chiefFolder(machineId, core.dataDir)!, log, entries: () => outside.entries(),
+        observed: { transcriptOf: (agentId) => copy.transcriptOf(agentId), waitsFor: (agentId) => copy.waitsFor(agentId),
+          servedIn: (agentId) => copy.servedIn(agentId) },
         own: () => core.agents.advertised(), processes: () => scanList, readProcesses: listProcesses, tmux: tmuxAt,
         conversations: { paths: externalPaths(), places: scan.places, dataDir: core.dataDir, log },
       })
       const { openRecent } = await import('../cable/hosts/recent.js')
+      if (!isCurrent()) return
       recentTalks = openRecent({
         paths: externalPaths(), providers: scan.providers, dataDir: core.dataDir, platform: apps.platform, own: () => core.agents.all(),
         watch: deps.watchStore ?? watchNearest, log, changed: () => part.call('outside', () => outsideList?.changed()),
       })
       // Only now: a list still open would say of every agent whose source stops that it ended.
-    })).then(() => readForChief(outsideList !== undefined && !stopped))
+    })).then(() => readForChief(outsideList !== undefined && isCurrent()))
     listens = turn
     return turn
   }
@@ -5842,6 +5859,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       send: (words) => chiefSend(words),
       wrote: (to) => chiefSharing.wrote(to),
       wordsWritten: () => chiefSharing.wordsWritten(),
+      readsApps: () => chiefSharing.readsApps(),
       model: (out) => chief.isOut('model', out),
       take: (id, forThem) => chiefSharing.take(id, forThem),
       past: (machine, ask) => chiefSharing.past(machine, ask),
