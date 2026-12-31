@@ -198,4 +198,10 @@ describe('a talk that goes on', () => {
     await wasMany(); await runs(); told.length = 0
     await say('What would you cook?'); expect(told).toEqual([false])
   })
+  it('what the judge is not sure of is answered, in the language they said it in', async () => {
+    await runs(); odds = -1.9; gives = '<say>[calm] Ba việc vẫn đang chờ.</say>'
+    expect(await say('Em xong chưa?')).toMatch(/Ba việc|chưa|không/)
+    expect(steps.join()).toContain('it was said right to Chief')
+    expect(steps.join()).not.toContain('nothing in it says that it is for Chief')
+  })
 })
