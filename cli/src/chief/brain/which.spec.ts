@@ -38,7 +38,7 @@ describe('the question to the model', () => {
 
 describe('in a talk', () => {
   let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, voices: number, picked: Picked[], isOpen: boolean
-  let mind: () => Promise<string>
+  let mind: (text: string) => Promise<string>
   beforeEach(async () => {
     const book = new Book(folder())
     ;[reader, devices, voices, picked, isOpen] = [new FakeReader(), new FakeDevices(), 0, [], true]
@@ -48,7 +48,7 @@ describe('in a talk', () => {
     reader.write(reader.agents()[0]!, 'agent', 'Half of them are sorted.')
     decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
     delivery = openDelivery({ reader, decisions, devices, isOpen: async (one) => { picked.push(one); return isOpen } })
-    talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: async () => ({ text: await mind(), tokens: 1 }), close: async () => {} }, log: () => {} })
+    talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: async (text) => ({ text: await mind(text), tokens: 1 }), close: async () => {} }, log: () => {} })
     talk.line({ touch: 'talk' })
   })
   afterEach(async () => { await talk.close(); decisions.stop() })
@@ -114,6 +114,42 @@ describe('in a talk', () => {
     await say('Tell them to take the new ones.')
     expect(told).toMatchObject({ ok: true, left: ['Shop'], leftAs: 'them' })
     expect(went()).toEqual(['Docs: Take the new ones.'])
+  })
+  it.each([['How is Shop?', 'Ask them how long it takes.'], ['How is Shop?', 'Tell it to go on.'], ['Shop sao rồi?', 'Hỏi nó bao lâu nữa xong.']])('after "%s", and nobody else in the last that was said, "%s" is for that one, whatever the model says', async (first, order) => {
+    mind = async () => '<say>Shop has the list.</say>'
+    await say(first)
+    mind = tells(['Shop'], 'How long does it take?'); picked = []
+    expect(await say(order)).not.toMatch(/Who should I tell|Nhắn cho ai/u)
+    expect([went(), picked]).toEqual([['Shop: How long does it take?'], []])
+  })
+  it.each(['Which of the two is further along?', 'Can the first one go on by itself?', 'Do either of them need anything?', 'Is the other one done?', 'Ask the first one whether it can go on by itself.'])('"%s": the model hears whom the talk was about, in order', async (words) => {
+    let told = ''
+    mind = async () => '<say>Shop has the list.</say>'; await say('How is Shop?')
+    mind = async () => '<say>Docs has two pages.</say>'; await say('And Docs?')
+    mind = async (text) => { told ||= text; return '<say>Shop is.</say>' }
+    await say(words)
+    expect(told).toContain('in the order they came up: Shop, Docs.')
+  })
+  it.each(['What would you look after first?', 'Where should I start?', "What's most urgent?", 'What comes first, Chief?'])('"%s": what waits is an answer to that, and is not left out', async (words) => {
+    const d = reader.agents()[2]!
+    reader.write(d, 'agent', 'Should the bread come in paper bags or in cloth bags?')
+    decisions.add({ kind: 'ship', agent: d.id, message: reader.agent(d.id)!.last, question: 'Paper bags or cloth bags for the bread?', topic: 'Bread bags', spoken: 'Should the bread come in paper bags or in cloth bags?', options: ['Paper bags', 'Cloth bags'], facts: [], pick: 0, why: '', isPrivate: false } as Parameters<Decisions['add']>[0])
+    mind = async () => '<say>The bread bags, paper or cloth: Shop waits for that.</say>'
+    expect(await say(words)).toMatch(/bread bags/)
+  })
+  it('"Ask them how long it takes.": the model hears that this is the one just spoken of', async () => {
+    let told = ''
+    mind = async () => '<say>Shop has the list.</say>'; await say('How is Shop?')
+    mind = async (text) => { told ||= text; return '<say>Okay.</say>' }
+    await say('Ask them how long it takes.')
+    expect(told).toContain('"It" and "them" are Shop')
+  })
+  it('and for one that it was not, the model is still asked', async () => {
+    mind = async () => '<say>Shop has the list.</say>'
+    await say('How is Shop?')
+    mind = tells(['Docs'], 'Go on.')
+    expect(await say('Tell it to go on.')).toBe('Who should I tell?')
+    expect(went()).toEqual([])
   })
   it('"it", after two were named, is still open', async () => {
     await say('Docs and Shop still have the old colours.')

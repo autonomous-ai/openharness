@@ -1041,6 +1041,16 @@ describe('a decision', () => {
     expect(asked[1]).toContain(`On ${beta.id} your own view is "Keep it closed": Euros are untested.`)
   })
 
+  it.each(['The other one.', 'Not that one, the other one.', 'Go with the other one.'])('after its own view of two, "%s" is the one it did not name', async (words) => {
+    const ferns = open(site, 'Should the ferns go in the shady bed or in the sunny one at the gate?', { options: ['In the shady bed', 'Sunny at the gate'], pick: 0, why: 'Ferns burn in the sun.' })
+    await tap()
+    expect((await say('what would you do')).text).toMatch(/shady/)
+    const back = (await say(words)).text
+    expect([back, asked]).toEqual(['Sunny at the gate, yes?', []])
+    await say('yes')
+    expect(decisions.get(ferns.id)).toMatchObject({ call: 1, how: 'said' })
+  })
+
   it('takes "okay do that" for what Chief put forward last, and gives the agent that in full', async () => {
     const merge = open(site, 'Hold the four, or merge all?', { options: ['Hold the four and merge the rest', 'Merge all of them'], spoken: 'Four of the changes clash. Hold them, or merge all?', pick: 0, why: 'They undo each other.' })
     await tap()
@@ -2519,10 +2529,10 @@ describe('a yes that is hummed', () => {
   })
 
   // The lead, 2026-12-29: right after a question of Chief's it is a yes, the first time and the second. "Hmm" and "um" are none.
-  it.each([['Mhmm.', 1], ['Mm-hmm', 1], ['Uh-huh.', 1], ['Uh-uh.', 0]] as const)('"%s" is one too', async (words, option) => {
+  it.each([['Mhmm.', 1], ['Mm-hmm', 1], ['Uh-huh.', 1], ['Ờ.', 1], ['Ờ', 1], ['Uh-uh.', 0]] as const)('"%s" is one too', async (words, option) => {
     const d = open(site, 'Drop the label?', { ...label, yes: 1, no: 0 })
     await tap()
-    expect((await say(words)).text).toMatch(WENT)
+    expect((await say(words)).text).toMatch(/^Ờ/.test(words) ? WENT_VI : WENT)
     expect(decisions.get(d.id)).toMatchObject({ how: 'said', call: option })
   })
 
@@ -2598,19 +2608,19 @@ describe('a yes that is hummed', () => {
   it('takes a hum after no question for no more than that', async () => {
     mind = () => 'Site is live since ten.'
     await say('how is Site')
-    for (const words of ['Mhmm.', 'uh-huh', 'ừm']) {
+    for (const words of ['Mhmm.', 'uh-huh', 'ừm', 'Ờ.']) {
       const ends = devices.ends
       hear(words)
       await devices.until(() => devices.ends > ends)
     }
     // The first of them gives them the twenty seconds anew, and no other does: a full office hums for as long as one listens.
-    expect(devices.missed).toBe(2)
+    expect(devices.missed).toBe(3)
     expect(asked).toHaveLength(1)
     // And "hmm" is thinking, also after a question.
     open(site, 'Drop the label?', label)
     await tap()
     hear('Hmm.')
-    await devices.until(() => devices.missed === 3)
+    await devices.until(() => devices.missed === 4)
     expect(devices.sends).toEqual([])
   })
 })

@@ -19,7 +19,7 @@ beforeEach(async () => {
   decisions = await openDecisions({ book, reader: its, model: 'm', log: () => {} })
   talk = openTalk({
     book, reader: its, decisions, notes, delivery: openDelivery({ reader: its, decisions, devices }), devices, session: { ask: async () => ({ text: gives, tokens: 1 }), close: async () => {} }, log: () => {},
-    whom: async (asked) => { told.push(asked.isAlone === true); return odds }, orders: async () => isOrder, claims: async () => [], trace: (step) => { steps.push(...step.code ?? []); return step.id ?? `t${++hears}` },
+    whom: async (asked) => { told.push(asked.isAlone === true); return odds }, orders: async () => isOrder, claims: async ({ sentences }) => sentences.filter((one) => one.startsWith('Nobody has said how many')), trace: (step) => { steps.push(...step.code ?? []); return step.id ?? `t${++hears}` },
   })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false })
@@ -197,5 +197,22 @@ describe('a talk that goes on', () => {
   it('nor where others work', async () => {
     await wasMany(); await runs(); told.length = 0
     await say('What would you cook?'); expect(told).toEqual([false])
+  })
+  it('what the judge is not sure of is answered, in the language they said it in', async () => {
+    await runs(); odds = -1.9; gives = '<say>[calm] Ba việc vẫn đang chờ.</say>'
+    expect(await say('Em xong chưa?')).toMatch(/Ba việc|chưa|không/)
+    expect(steps.join()).toContain('it was said right to Chief')
+    expect(steps.join()).not.toContain('nothing in it says that it is for Chief')
+  })
+  // The judge leaned to the room, a touch just before had outweighed that, and an agent was asked it in their words (2026-12-31).
+  it.each(['Is there a second bucket in the garden?', 'How many tulips does Garden have left?'])('what the judge leans to the room with gets a word, and goes to nobody by itself: "%s"', async (words) => {
+    await opens(); talk.line({ touch: 'talk' }); await pass(100); odds = -1.4; gives = '<say>[calm] Nobody has said how many there are.</say>'
+    expect(await say(words)).not.toBe('')
+    expect(devices.sends).toEqual([])
+  })
+  it('and the judge for Chief, its agent is asked at once', async () => {
+    await opens(); talk.line({ touch: 'talk' }); await pass(100); odds = 4; gives = '<say>[calm] Nobody has said how many there are.</say>'
+    await say('How many tulips does Garden have left?')
+    expect(devices.sends).toMatchObject([{ text: expect.stringMatching(/^How many tulips/) }])
   })
 })

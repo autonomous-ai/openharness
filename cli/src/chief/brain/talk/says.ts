@@ -360,6 +360,8 @@ export function openSays(talk: Talking): Says {
     const question = `${words[0]!.toUpperCase()}${words.slice(1).replace(/[\s.!?…]+$/u, '')}?`, had = hadQuestion(agents, question), next = agents.filter((id) => !had.includes(id)), before = said.slice(0, -sentence.length).trim(), rest = isIts ? sentences(before).filter((one) => !one.endsWith('?')).join(' ') : before
     if (!next.length && isHeldBack(agents)) return [rest, waitsSaid(agents.map(talk.nameOf), talk.tongue)].filter(Boolean).join(' ')
     if (!next.length) return [rest, askedSaid(agents.map(talk.nameOf), isNamedIn(rest, agents), talk.tongue)].filter(Boolean).join(' ')
+    // Where the judge leans to the room it stays an offer: no agent gets what may have been to somebody beside them.
+    if ((await talk.oddsOf(turn) ?? 0) < 0 || turn.signal.aborted) return undefined
     if (!(await talk.delivery.ask(turn, { agents: next, words: question })).ok) return undefined
     turn.code.push('one of their agents may know what they asked: it is asked in their own words, and they hear that')
     // Where one did not take it they hear that, as of any other.

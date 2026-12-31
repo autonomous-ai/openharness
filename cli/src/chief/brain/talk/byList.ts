@@ -6,7 +6,7 @@ import { mentioned } from '../names.js'
 import { asksWhatSaid, asksWhichOnes, BUSY_MS, busyUntil, isBusy, isWait, opensIt, setsTime, wantsIt, whenIn, whoseSaid } from '../opening.js'
 import { laterSaid, moreWaits, offSaid, pick, restSaid, topicIn, whatWaits, whichTopicSaid } from '../picking.js'
 import { ownReport } from '../report.js'
-import { READS, wantsRead } from '../readOut.js'
+import { READS, wantsOffered, wantsRead } from '../readOut.js'
 import { answersSaid, nothingSaid, SAID } from '../speech.js'
 import { thenSaid } from '../when.js'
 import type { Decision } from '../../types.js'
@@ -78,6 +78,9 @@ export function openByList(talk: Talking): ByList {
       const came = opens ? talk.openOf(opens) : [], one = [...(asked ? open.filter(({ id }) => id === asked.id) : []), ...came, ...talk.openOf(all.map(({ id }) => id)), ...open].find((d) => !isIdea(d) && isOf(d))
       if (one) return go([one.id, ...came.map(({ id }) => id).filter((id) => id !== one.id)], 'they want to hear the question: it is read out', true)
     }
+    // They ask for just what Chief has offered: the model had offered it once more.
+    const [offered] = opens ? talk.openOf(opens).filter((d) => !isIdea(d)) : []
+    if (offered && wantsOffered(heard, talk.reader.agents(), { of: offered.agent, topic: offered.topic })) return go(talk.openOf(opens!).map(({ id }) => id), 'they ask for just what Chief had offered to tell: it is read out', true)
     // "Not now, later" to the opening is about the talk: what waits stays. With a time of theirs it is about that.
     const hush = opens && (isBusy(heard) || letsItBe(heard)) && !turn.acting && !turn.maybe
     // "What else is waiting?" leaves out what they know of already, and is answered further down.
