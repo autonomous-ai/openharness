@@ -18,6 +18,8 @@ const SCREEN_MS = 3_000
 const CALLS = 10
 /** So many are read at once as it starts. */
 const LANES = 4
+/** So many messages of an agent are told as one, the newest: a clip holds no more. */
+const TOGETHER = 3
 
 /** What it wrote, as far as whether they have heard it hangs on that. */
 type Told = Pick<ChiefMessage, 'at' | 'text'> & { n?: number }
@@ -62,7 +64,7 @@ export interface NewsOf {
 export function openNews({ reader, decisions, now }: { reader: Pick<Reader, 'agents' | 'agent' | 'read'>; decisions: () => Decision[]; now: () => number }): NewsOf {
   /** Whom they called, and what they said to it since they last typed to it, and when that was. [stands]: the last of it is in its conversation. Of whom of those they know
    *  that it waits for their leave. */
-  const calls = new Map<string, { words: string[]; at: string; typedAt: string | undefined; stands?: true }>(), knowsLeave = new Set<string>(), latest = new Map<string, ChiefMessage>(), notices = new Map<string, ChiefMessage>(), upTo = new Map<string, Heard>(), theirs = new Map<string, ChiefMessage>(), undelivered = new Map<string, New>(), screens = new Map<string, { asks?: string; at: string }>()
+  const calls = new Map<string, { words: string[]; at: string; typedAt: string | undefined; stands?: true }>(), knowsLeave = new Set<string>(), latest = new Map<string, ChiefMessage>(), notices = new Map<string, ChiefMessage>(), upTo = new Map<string, Heard>(), theirs = new Map<string, ChiefMessage[]>(), undelivered = new Map<string, New>(), screens = new Map<string, { asks?: string; at: string }>()
   /** What agents of other apps ended with last. */
   const others = new Map<string, { name: string; at: string; text: string; failed?: true; n: number }>()
   /** What a person wrote last in each. */
@@ -129,16 +131,20 @@ export function openNews({ reader, decisions, now }: { reader: Pick<Reader, 'age
     }
     // What it asks them, or what was for them: that stays so while it works on something else since. It asks in the words that Chief has for it then: what it wrote
     // last is of its work.
-    const asks = waits.get(id), its = theirs.get(id)
+    const asks = waits.get(id), its = theirsOf(id)
     const isSince = asks !== undefined && its !== undefined && its.n > asks.message
     const message = !asks || isSince ? its : newest && newest.n <= asks.message ? newest : { n: asks.message, at: asks.saw?.at ?? asks.t, text: asks.spoken }
     if (!message || !isFresh(message.at) || isKnown(agent, message) || saysNothingYet(message.text)) return undefined
     return { agent: id, at: message.at, text: message.text, n: message.n, of: 'message', ...(asks && !isSince && { asks: true }) }
   }
+  /** What is for them and what they have not heard of it, as one message, the newest last: a side remark behind its answer took that answer's place (2026-12-31). */
+  const theirsOf = (id: string): ChiefMessage | undefined => { const all = theirs.get(id)?.filter((one) => !hasHeard(id, one)); return all?.length ? { ...all.at(-1)!, text: all.map(({ text }) => text).join('\n\n') } : undefined }
+  /** [message] is for them too, behind what came since their last word. What it told in passing gives way to what comes of it. */
+  const adds = (agent: ChiefAgent, message: ChiefMessage): void => void theirs.set(agent.id, [...(theirs.get(agent.id) ?? []).filter(({ n, update }) => n > agent.person && n !== message.n && !update), message].sort((a, b) => a.n - b.n).slice(-TOGETHER))
   /** Its turn is over, and the last word to it was theirs: what it ended with is for them. */
   const ended = (agent: ChiefAgent): void => {
     const message = latest.get(agent.id)
-    if (message && agent.state !== 'working' && agent.state !== 'asking' && isTheirs(agent) && message.n > agent.person) theirs.set(agent.id, message)
+    if (message && agent.state !== 'working' && agent.state !== 'asking' && isTheirs(agent) && message.n > agent.person) adds(agent, message)
   }
   return {
     of: (id) => of(id),
@@ -157,7 +163,7 @@ export function openNews({ reader, decisions, now }: { reader: Pick<Reader, 'age
     nowhere(id) { const call = calls.get(id); if (call) call.stands = true },
     last: (id) => latest.get(id),
     heard(id, { of: what, ...until }) {
-      const agent = reader.agent(id), its = theirs.get(id)
+      const agent = reader.agent(id)
       const own = undelivered.get(id)
       // Words that did not reach it as it waits for their leave: with that they know both.
       if (agent?.state === 'asking' && !isForVoice(agent) && (what !== 'own' || Object.values(OWN.permission).includes(own?.text ?? ''))) knowsLeave.add(id)
@@ -165,13 +171,13 @@ export function openNews({ reader, decisions, now }: { reader: Pick<Reader, 'age
       const was = upTo.get(id)
       if (until.at > (was?.at ?? '') || (was && isBehind({ text: '', ...until }, was))) upTo.set(id, until)
       if ((undelivered.get(id)?.at ?? '') <= until.at) undelivered.delete(id)
-      if (its && hasHeard(id, its)) theirs.delete(id)
+      if (!theirsOf(id)) theirs.delete(id)
     },
     lost(id, text) { if (text === undefined) undelivered.delete(id); else undelivered.set(id, { agent: id, at: new Date(now()).toISOString(), text, n: reader.agent(id)?.last ?? 0, of: 'own' }) },
     hasHeard,
     apart(id, its) { others.set(id, { ...its, n: (others.get(id)?.n ?? 0) + 1 }) },
     nameOf: (id) => others.get(id)?.name,
-    answers(id, message) { theirs.set(id, message) },
+    answers(id, message) { const agent = reader.agent(id); if (agent) adds(agent, message) },
     change({ agent, messages, older }) {
       if (older) return
       for (const message of messages) { put(agent.id, message); reads(agent.id, message) }

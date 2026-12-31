@@ -106,7 +106,7 @@ An agent with a question on its screen gets a note as its answer where they had 
 takes one of its own answers alone, "the blue one" is that one, by code. A permission is never given by voice: the agent says once that it waits at the computer.
 
 Where an agent did not get a note its key turns green, and a press says why: "My computer is off.", "I'm not running any more.", "That did not reach me. Words already wait in my prompt." To say it
-again is asked only where that can help. Words that wait, behind a draft in its prompt or for the end of its turn, it tells of once: "That waits until my prompt is free."
+again is asked only where that can help. Words that wait, behind a draft in its prompt or for the end of its turn, it tells of once: "That waits until my prompt is free." They wait on the agent's own computer until they can be typed, a day at most and also past the three minutes after which the core gives them up, and go in the order they were said in. Once they are there, a press plays the answer.
 
 - **On a computer whose Harness knows nothing of Chief** a note gets there as a dial's does ([chief.md](chief.md), "A yes is for one question").
 - **An agent of another app** (Claude Code in a terminal, a thread of the ChatGPT app) answers as any other. Nobody reads its conversation, but the devices know the end of each of its turns, and tell
@@ -123,6 +123,7 @@ again is asked only where that can help. Words that wait, behind a draft in its 
   written as the message comes, so that a press is answered at once.
 - An agent that asks on its screen: the question, and the choices in few words. One that failed: that it did, and why, in one sentence.
 - "Let me look first" is nothing yet: it is not green.
+- What it writes behind something they have not heard goes behind that, and one press says it all, the newest three messages at most; only what it told in passing gives way to its answer. A word of theirs begins anew.
 - What was heard here counts as told: Chief does not bring it again. What Chief has put to them or told is no news here.
 
 ## On the cable

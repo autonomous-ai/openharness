@@ -41,7 +41,8 @@ import { CHIEF_NOTES_FILE, chiefNotes } from '../cable/chiefNotes.js'
 import { VoiceWatch } from '../cable/chiefVoice.js'
 import { chiefFolder } from '../chief/folder.js'
 import { STANDBY } from '../chief/standby.js'
-import { createChiefSend, REASONS } from '../cable/chiefSend.js'
+import { createChiefSend, knowsNothing, REASONS } from '../cable/chiefSend.js'
+import { ChiefWaits, seenWith } from '../cable/chiefWaits.js'
 import { createChiefWords } from '../cable/chiefWords.js'
 import type { ChiefAnswers } from '../cable/chiefAnswer.js'
 import { createChiefSharing } from './devicesChief.js'
@@ -385,6 +386,8 @@ const ORCA_IDENTITY = 'identity:'
 /** A turn's start or end in an Orca terminal reads Orca's tabs again for their titles when the last read was asked at
  *  least this long ago: a bound on Orca's CLI runs for a busy fleet. */
 const ORCA_TITLES_MS = 30_000
+/** So long another computer has to say whether words of Chief's wait there. */
+const CHIEF_WAITS_MS = 10_000
 /** A new agent in an Orca terminal reads Orca's tabs once more this long after it came, in one read with the agents that
  *  come while it waits: Claude Code titles its tab only once it has the prompt, and the read its coming asked held back
  *  its first turn's, so a Pro showed an agent working its first, minutes-long turn as "Claude Code" (2026-12-07, Diego's
@@ -900,7 +903,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  the dial is counted as allowed or denied. At most RINGS_KEPT. */
   const permissionsOpen = new Map<string, string>()
   /** What each agent has open on its screen, here and on the other computers, for Chief's answer to it. */
-  const openQuestions = new OpenQuestions((agentId) => chiefHeld.closed(agentId))
+  const openQuestions = new OpenQuestions((agentId) => { chiefHeld.closed(agentId); chiefWaits.closed(agentId) })
   const permissionNoted = (agentId: string, requestId: string, permission: boolean): void => {
     permissionsOpen.delete(agentId)
     if (permission) permissionsOpen.set(agentId, requestId)
@@ -1986,7 +1989,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     tell: (line) => chiefLines.tell(line),
     without: (body) => chief.without(body),
     forgot: (until) => {
-      part.call('chief', () => chiefHeld.forget(Date.parse(until)))
+      part.call('chief', () => { chiefHeld.forget(Date.parse(until)); chiefWaits.forget(Date.parse(until)) })
       void chiefAnswers().then((answers) => answers.forget(Date.parse(until)), () => {})
     },
     changed: () => part.call('dial', () => holdLane()),
@@ -2006,10 +2009,27 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   })
   // One no list places is asked of this computer, which knows its own stopped ones, and that there is none.
   const machineOf = (agentId: string): string => fleet?.machineOf(agentId) || core.machine.id()
+  // What the core of this computer refused after it had held it is typed as soon as it can be.
+  const chiefWaits = new ChiefWaits({
+    look: (agentId) => chiefLine.look(core.machine.id(), agentId, Date.now()),
+    again: async (send) => (await chiefAnswers()).again(send),
+    log,
+  })
+  /** Whether words wait so on that computer. One that knows nothing of it has none. */
+  const chiefWaitsAt = async (machineId: string, agentId: string): Promise<boolean | undefined> => {
+    if (machineId === core.machine.id()) return chiefWaits.has(agentId)
+    try {
+      const { waits, error } = await laneAsks(fleet)(machineId, 'notice_post', { chief: { waits: agentId } }, CHIEF_WAITS_MS)
+      return typeof waits === 'boolean' ? waits : knowsNothing(error) ? false : undefined
+    } catch (error) {
+      return knowsNothing((error as Error).message) ? false : undefined
+    }
+  }
+  const chiefSeen = seenWith((machine, agentId, since) => chiefLine.look(machine, agentId, since), chiefWaitsAt)
   // What an agent did not have yet is followed to its end, over a restart too.
   const chiefHeld = new ChiefHeld({
     file: join(core.dataDir, CHIEF_HELD_FILE), here: () => core.machine.id(),
-    look: (machine, agentId, since) => chiefLine.look(machine, agentId, since), tell: (line) => chiefLines.tell(line), log,
+    look: chiefSeen, tell: (line) => chiefLines.tell(line), log,
     send: (words, id) => { chiefSending++; return chiefSend(words, id).finally(() => { chiefSending-- }) },
   })
   /** Chief rests after seven days with no Pro here, once no sending of its is under way (chiefWeek.ts). */
@@ -2062,15 +2082,16 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     })(),
     ended: (id, end) => chiefHeld.ended(id, end),
     // As the dial's plain words to a pane (`paneSend`), but answered once it is known what became of them.
-    pane: (agentId, text, rests) => {
+    pane: (agentId, text, rests, fate) => {
       const own = paneAgent(core.agents, agentId)
       // By its screen: the core's `activity` answers this process nothing (services/processCoreApi.ts), and one at rest was called busy.
-      return own && paneDelivery.deliver(agentId, text, () => chiefLine.look(core.machine.id(), agentId, Date.now()), rests).then((became) => {
+      return own && paneDelivery.deliver(agentId, text, () => chiefSeen(core.machine.id(), agentId, Date.now()), rests, fate).then((became) => {
         if (became.end === 'reached') part.call('notices', () => notices.prompted({ agentId, keys: noticeKeys(own) }, 'dial'))
         return became
       })
     },
     elsewhere: (agentId, text) => chiefLine.say(agentId, text),
+    waits: chiefWaits,
   })
   const chiefSend = createChiefSend({
     here: () => core.machine.id(),
@@ -6457,6 +6478,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         chiefWeek.close()
         chief.stop()
         chiefHeld.stop()
+        chiefWaits.stop()
         chiefLine.stop()
         voiceWatch.stop()
       })
@@ -6554,7 +6576,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       answered: (_from, answer) => 'pick' in answer || ROW_CARD_ID.test(answer.id)
         ? answerRow(rowPresses, replySends, answer) : answerNotice(notices, replySends, answer),
       chief: async (from, payload) => {
-        const { ready, send, became } = (payload ?? {}) as { ready?: unknown; send?: unknown; became?: unknown }
+        const { ready, send, became, waits } = (payload ?? {}) as { ready?: unknown; send?: unknown; became?: unknown; waits?: unknown }
+        if (typeof waits === 'string') return { waits: chiefWaits.has(waits) }
         return ready !== undefined || send !== undefined || became !== undefined ? (await chiefAnswers()).heard({ ready, send, became }) : chiefSharing.heard(from, payload)
       },
       viewed: refresh,
