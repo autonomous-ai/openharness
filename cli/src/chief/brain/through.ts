@@ -18,8 +18,9 @@ import { chancesOf, type LookAccess } from './reason.js'
 const THROUGH_MS = 2_500
 
 /** Each from 0 to 1. Rejects with LookFailed where the model tells nothing. */
-export async function through({ said, silentMs, talk: { before } }: Paused, access: LookAccess, signal: AbortSignal): Promise<Chances> {
+export async function through({ said, silentMs, talk: { before, open } }: Paused, access: LookAccess, signal: AbortSignal): Promise<Chances> {
   const last = before ? `Chief said last: "${before.text.replace(/\[\w+\]\s*/g, '')}"` : 'Chief has said nothing yet.'
-  const [is, telling] = await chancesOf({ system: prompt('through'), text: redact(`${last}\n\nThe person, since they began: "${said}"\n\nThey have been silent for ${silentMs < 1_000 ? 'half a second' : `${silentMs / 1_000} seconds`}.`), access, words: ['through', 'telling', 'on'], timeoutMs: THROUGH_MS, signal })
+  const waits = open ? `\n\nStill open, and theirs to answer: "${open.question}" One of: ${open.options.join('; ')}.` : ''
+  const [is, telling] = await chancesOf({ system: prompt('through'), text: redact(`${last}${waits}\n\nThe person, since they began: "${said}"\n\nThey have been silent for ${silentMs < 1_000 ? 'half a second' : `${silentMs / 1_000} seconds`}.`), access, words: ['through', 'telling', 'on'], timeoutMs: THROUGH_MS, signal })
   return { through: is!, telling: telling! }
 }

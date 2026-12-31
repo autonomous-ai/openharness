@@ -38,7 +38,7 @@ import { asksOwn } from './plain.js'
 import { CHANGE_MS, yesOrNoIn } from './other.js'
 import { asksOfItself, isWait, hasNoTime, isBusy, isNear, newsAndSaid, JUST_BACK_MS, meanwhileSaid, openingSaid, openOpening, quietOverSaid, restMs, wantsIt } from './opening.js'
 import { whenTaken } from './microphone.js'
-import { openPause } from './pause.js'
+import { openPause, type Paused } from './pause.js'
 import { reportQuestion, warningOf } from './talk/warning.js'
 import { wantsTopic } from './picking.js'
 import { holdLooks } from './reason.js'
@@ -537,6 +537,13 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   const isSaidAgain = (heard: string): boolean => passed !== undefined && talk.now() - passed.at < AGAIN_MS && (isSame(heard, passed.heard) || (isWordForWord(heard, passed.heard) && heard.trim().split(/\s+/).length > 2 && (isQuestion(heard) || !isYes(yesOrNoIn(heard) ?? ''))))
   /** What was said in it until now, and by Chief last. */
   const saidBefore = (): Pick<Overheard, 'past' | 'before'> => { const { before } = talk; return { past: saidHere(), ...(before && { before: { text: before.full ?? before.text, ago: talk.now() - before.at } }) } }
+  /** What waits for their answer. Chief said what it would do and why, and "The other one." read as the half of something: they waited 12 s, and were asked "The other one... what?" (2026-12-31). */
+  const stillOpen = (): Paused['talk']['open'] => {
+    const d = talk.onTable(), asked = plain(questionsIn(talk.before?.full ?? talk.before?.text ?? '')), own = plain(questionsIn(d?.spoken ?? ''))
+    // Asked just now, with its topic before it or in part.
+    const isAsked = asked !== '' && own !== '' && (own.includes(asked) || asked.includes(own))
+    return d && !isAsked ? { question: d.spoken, options: d.options } : undefined
+  }
   /** The first they say after a touch that was to talk, and not to stop Chief. */
   const isWoken = (turn: Answering): boolean => turn.isAfterTouch === true && !turn.isAfterStop
   talk.whomOf = (turn) => {
@@ -1583,8 +1590,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       } else if ('nothing' in line) {
         go(lead())
       } else if ('perhaps' in line) {
-        const its = redact(line.perhaps.text.trim()), said = withoutMachines(its), heard = bareWords(said, afterWhat())
-        if (!talk.isOut()) pause.at(line.perhaps.id, { said: withBegun(its), talk: saidBefore() }, line.perhaps.silentMs)
+        const its = redact(line.perhaps.text.trim()), said = withoutMachines(its), heard = bareWords(said, afterWhat()), open = stillOpen()
+        if (!talk.isOut()) pause.at(line.perhaps.id, { said: withBegun(its), talk: { ...saidBefore(), ...(open && { open }) } }, line.perhaps.silentMs)
         talk.drop()
         // A lamp, a sound or another Chief: nobody will need an answer.
         if (!heard || withoutChiefs(said, room.hasChief()) !== undefined) return void talk.devices.ready(line.perhaps.id)

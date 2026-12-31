@@ -3,14 +3,14 @@
  * silence grows, told how long it lasts: who looks for a word is left alone for as long as that takes, and nobody waits for ever. The devices keep the microphone open by what it
  * said last (cable/chiefPro.ts). Whatever else is begun at a pause (talk/early.ts) goes on beside it.
  */
-import type { Devices } from '../types.js'
+import type { Decision, Devices } from '../types.js'
 import { isHum, isNoise, plain } from './heard.js'
 import { type HeardThere, isTheirs } from './line/whose.js'
 import { withoutMachines } from './room.js'
 import type { Overheard } from './toWhom.js'
 
 /** What they have said until then, and what was before it in the talk. [silentMs]: for so long nobody has said more. */
-export interface Paused { said: string; silentMs: number; talk: Pick<Overheard, 'past' | 'before'> }
+export interface Paused { said: string; silentMs: number; talk: Pick<Overheard, 'past' | 'before'> & { /** What waits for their answer, where Chief has said something else since: "The other one." is all of it. */ open?: Pick<Decision, 'question' | 'options'> } }
 
 /** How likely it is that they are through, and that they only tell something, with more to come. The rest is that they stopped in the middle. */
 export interface Chances { through: number; telling: number }

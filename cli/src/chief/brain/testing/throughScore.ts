@@ -7,6 +7,8 @@
  * examples in the prompt 124, 126, 130, and all by 5 s; of 101 in the middle two by 3 s, both of which can be whole ("Để anh nghĩ đã.").
  * With 73 more of one word ("next", "louder", "huh", "gì"): eleven of them had been waited for up to 12 s and were then asked for their rest. With such words in the prompt, held to be through after 0.5, 1.5, 3 and 5 s:
  * of 204 whole ones 195, 196, 202 and all, where it had been 164, 170, 192 and 193; of 101 in the middle one or two by 3 s, as before.
+ * With 39 more said while a choice still waited, though Chief had spoken of something else since ("The other one."), and what waits told to the model: of 243 whole ones 234, 236, 240 and 242, where it had been 206,
+ * 213, 225 and 229; of 151 in the middle one by 3 s and three by 8.
  * The bar: at 3 s all but three of the whole ones, at most two in the middle and at most two that only tell; at 5 s all of these, and at 8 s at most four in the middle.
  */
 import { parseArgs } from 'node:util'
@@ -26,7 +28,7 @@ async function main(): Promise<void> {
   await Promise.all(Array.from({ length: 8 }, async () => {
     for (let next = left.shift(); next; next = left.shift()) {
       const { one, silentMs } = next, since = Date.now()
-      const is = await through({ said: one.said, silentMs, talk: { past: [], ...(one.before !== undefined && { before: { text: one.before, ago: 3_000 } }) } }, access, new AbortController().signal).catch(() => undefined)
+      const is = await through({ said: one.said, silentMs, talk: { past: [], ...(one.before !== undefined && { before: { text: one.before, ago: 3_000 } }), ...(one.open && { open: one.open }) } }, access, new AbortController().signal).catch(() => undefined)
       if (is === undefined) continue
       took.push(Date.now() - since)
       read.get(one)!.set(silentMs, silentMs < 5_000 ? is.through : is.through + is.telling)
