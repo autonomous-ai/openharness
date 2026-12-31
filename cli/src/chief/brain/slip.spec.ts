@@ -1,6 +1,6 @@
 /** What they put right in the same breath counts, and its "không" is no "not" (slip.ts). */
 import { describe, expect, it } from 'vitest'
-import { changeOf, slipOf } from './slip.js'
+import { changeOf, slipOf, givesIt } from './slip.js'
 
 describe('what stands in place of what', () => {
   it.each([
@@ -26,5 +26,10 @@ describe('what counts in the end, where they change their mind in an order', () 
     ['Cau bắt đầu lúc tám giờ, ý anh là chín giờ.', 'chín giờ'],
   ])('"%s": "%s"', (heard, now) => { expect(changeOf(heard)).toBe(now) })
   it.each(['Tell Walnut that I mean it.', 'Tell Walnut the page is actually fine.', 'Actually, tell Walnut to use blue.', 'I mean, how is Walnut?', 'Tell Walnut to use blue, scratch that.', 'Tell Walnut to use blue, on second thought.', 'Tell Walnut the soup went well, thanks.', 'Walnut works well, does it?',
-    'What did you mean, I mean which one?'])('"%s" changes nothing', (heard) => { expect(changeOf(heard)).toBeUndefined() })
+    'What did you mean, I mean which one?', 'Tell Walnut to lower the price. Actually, tell Clover to write it too.', 'Tell Walnut to print ten. Actually, ask Clover to print them.'])('"%s" changes nothing', (heard) => { expect(changeOf(heard)).toBeUndefined() })
+})
+// "Shop breaks every night, I mean every morning." went to Shop as "Break every morning." (2026-12-31).
+describe('what an agent does from now on is an order, what is wrong with it is none', () => {
+  it.each(['Shop breaks every night, I mean every morning.', 'Shop crashes at eight, I mean nine.', 'Shop loses my list, I mean both lists.', 'Shop annoys me, I mean a lot.'])('"%s" gives it nothing to do', (heard) => { expect(givesIt(heard, ['Shop'])).toBe(false) })
+  it.each(['Shop starts at eight, I mean nine.', 'Shop uses tabs, I mean spaces.', 'Shop, use tabs, I mean spaces.', 'Tell Shop to start at eight, I mean nine.'])('"%s" does', (heard) => { expect(givesIt(heard, ['Shop'])).toBe(true) })
 })

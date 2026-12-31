@@ -32,6 +32,7 @@ export type ScmDetectResult = { kind: ScmKind; git?: GitProjectInfo; error?: str
 export interface ScmDetectOptions {
   refresh?: boolean
   knownRoots?: string[]
+  anywhere?: boolean
 }
 
 /**

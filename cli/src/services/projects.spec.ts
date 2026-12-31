@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { listDir } from '../lib/fsBrowse.js'
+import type { Asker } from '../core/api.js'
+import { listDir, listDrives } from '../lib/fsBrowse.js'
 import { createPullRequestsStatusReader } from '../lib/pullRequestsStatus.js'
 import { readGitProject } from '../lib/gitProject.js'
 import { MediaPreviewError, readMediaPreviewChunk } from '../lib/mediaPreview.js'
@@ -12,7 +13,7 @@ import { PROJECTS_REQUESTS, startProjects } from './projects.js'
 
 const readPullRequests = vi.hoisted(() => vi.fn(async (_urls: unknown) => ({ rows: [] })))
 vi.mock('../lib/pullRequestsStatus.js', () => ({ createPullRequestsStatusReader: vi.fn(() => readPullRequests) }))
-vi.mock('../lib/fsBrowse.js', () => ({ listDir: vi.fn(async () => ({ path: '/home/me', entries: [], truncated: false })) }))
+vi.mock('../lib/fsBrowse.js', () => ({ listDir: vi.fn(async () => ({ path: '/home/me', entries: [], truncated: false })), listDrives: vi.fn(async () => ({ path: '', entries: [{ name: 'D:\\', isDir: true }], truncated: false, drives: true })) }))
 vi.mock('../lib/gitProject.js', () => ({ readGitProject: vi.fn(async () => ({ path: '/work/app', branch: 'main' })) }))
 vi.mock('../scm/scmProjects.js', () => ({ detectScmProject: vi.fn(async () => ({ kind: 'git', git: { isGit: true } })) }))
 vi.mock('../lib/projectPreview.js', () => ({ projectPreview: vi.fn(async () => ({ path: '/work/app', readme: '# app' })) }))
@@ -87,13 +88,13 @@ describe('the project and folder readers', () => {
   it('git_project_info and project_preview: read within the home and the folders agents run in', async () => {
     const { ask } = setup()
     expect(await ask('git_project_info', { path: '/work/app', refresh: true })).toEqual({ path: '/work/app', branch: 'main' })
-    expect(readGitProject).toHaveBeenLastCalledWith('/work/app', { refresh: true, knownRoots: ['/work/app'] })
+    expect(readGitProject).toHaveBeenLastCalledWith('/work/app', { refresh: true, knownRoots: ['/work/app'], anywhere: false })
     await ask('git_project_info', { path: 9 })
-    expect(readGitProject).toHaveBeenLastCalledWith('', { refresh: false, knownRoots: ['/work/app'] })
+    expect(readGitProject).toHaveBeenLastCalledWith('', { refresh: false, knownRoots: ['/work/app'], anywhere: false })
     expect(await ask('project_preview', { path: '/work/app' })).toEqual({ path: '/work/app', readme: '# app' })
-    expect(projectPreview).toHaveBeenLastCalledWith('/work/app', ['/work/app'])
+    expect(projectPreview).toHaveBeenLastCalledWith('/work/app', ['/work/app'], false)
     await ask('project_preview')
-    expect(projectPreview).toHaveBeenLastCalledWith('', ['/work/app'])
+    expect(projectPreview).toHaveBeenLastCalledWith('', ['/work/app'], false)
   })
 
   it('git_project_info and project_preview: a read that fails is UNAVAILABLE', async () => {
@@ -107,9 +108,9 @@ describe('the project and folder readers', () => {
   it('scm_project_info: the same probe through the SCM seam, with the same fence, and `none` when it fails', async () => {
     const { ask } = setup()
     expect(await ask('scm_project_info', { path: '/work/app', refresh: true })).toEqual({ kind: 'git', git: { isGit: true } })
-    expect(detectScmProject).toHaveBeenLastCalledWith('/work/app', { refresh: true, knownRoots: ['/work/app'] })
+    expect(detectScmProject).toHaveBeenLastCalledWith('/work/app', { refresh: true, knownRoots: ['/work/app'], anywhere: false })
     await ask('scm_project_info', { path: 9 })
-    expect(detectScmProject).toHaveBeenLastCalledWith('', { refresh: false, knownRoots: ['/work/app'] })
+    expect(detectScmProject).toHaveBeenLastCalledWith('', { refresh: false, knownRoots: ['/work/app'], anywhere: false })
     vi.mocked(detectScmProject).mockRejectedValueOnce(new Error('probe failed'))
     expect(await ask('scm_project_info', { path: '/work/app' })).toEqual({ kind: 'none', error: 'UNAVAILABLE' })
   })
@@ -117,10 +118,34 @@ describe('the project and folder readers', () => {
   it('fs_list_dir: one folder\'s subfolders, or why not', async () => {
     const { ask } = setup()
     expect(await ask('fs_list_dir', { path: '/home/me' })).toEqual({ path: '/home/me', entries: [], truncated: false })
-    expect(listDir).toHaveBeenLastCalledWith('/home/me')
+    expect(listDir).toHaveBeenLastCalledWith('/home/me', false)
     vi.mocked(listDir).mockResolvedValueOnce({ error: 'FORBIDDEN' })
     expect(await ask('fs_list_dir')).toEqual({ error: 'FORBIDDEN' })
-    expect(listDir).toHaveBeenLastCalledWith('')
+    expect(listDir).toHaveBeenLastCalledWith('', false)
+  })
+
+  // Who asks decides, as the core says it: a payload that says so itself changes nothing.
+  it.each<[string, Asker, boolean]>([
+    ['a process on this computer', { local: true, owner: true }, true],
+    ['the owner, from a computer or phone of their own', { local: false, owner: true, accountOwner: true }, true],
+    ['one that controls this computer by a share, with write', { local: false, owner: true, accountOwner: false }, false],
+    ['one a core from before `accountOwner` names', { local: false, owner: true }, false],
+    ['a guest', { local: false, owner: false, accountOwner: false, guest: 'guest@example.invalid' }, false],
+    ['a device', { local: false, owner: false }, false],
+  ])('folders outside the home, for %s', async (_, asker, may) => {
+    const { requests } = setup()
+    const payload = { path: '/data/work', anywhere: true, owner: true, accountOwner: true, asker: { local: true, owner: true } }
+    await requests.fs_list_dir!(payload, asker)
+    expect(listDir).toHaveBeenLastCalledWith('/data/work', may)
+    await requests.git_project_info!(payload, asker)
+    expect(readGitProject).toHaveBeenLastCalledWith('/data/work', { refresh: false, knownRoots: ['/work/app'], anywhere: may })
+    await requests.scm_project_info!(payload, asker)
+    expect(detectScmProject).toHaveBeenLastCalledWith('/data/work', { refresh: false, knownRoots: ['/work/app'], anywhere: may })
+    await requests.project_preview!(payload, asker)
+    expect(projectPreview).toHaveBeenLastCalledWith('/data/work', ['/work/app'], may)
+    const drives = await requests.fs_list_dir!({ ...payload, drives: true }, asker)
+    expect(drives).toEqual(may ? { path: '', entries: [{ name: 'D:\\', isDir: true }], truncated: false, drives: true } : { error: 'FORBIDDEN' })
+    expect(listDrives).toHaveBeenCalledTimes(may ? 1 : 0)
   })
 
   it('agent_read_file: a media chunk from the agent\'s project, or why not', async () => {

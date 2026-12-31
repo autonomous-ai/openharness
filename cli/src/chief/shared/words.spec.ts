@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Kept, type KeptLine } from '../listen/kept.js'
 import type { ChiefMessage } from '../types.js'
 import { AGAIN_MS, BEHIND_BYTES, FILES_MOST, GATHER_MS, PACK_BYTES, RETRY_MOST_MS, RETRY_MS, ROWS_MOST, Words, type AgentRow, type WordsDeps } from './words.js'
+import { KEYS } from '../listen/testing/keys.js'
 
 /** Every look at the disk by its name; and the files that another program holds, as a scanner on Windows does. */
 const looks = vi.hoisted((): string[] => [])
@@ -235,6 +236,21 @@ describe('words', () => {
     }
     expect(Math.max(...sent.map(({ bytes }) => bytes))).toBeLessThan(500)
     expect(desk.texts('laptop')).toEqual(['one'])
+  })
+
+  it('hold no half of a key where a name or a question is cut', async () => {
+    const [desk, laptop] = await pair(), [, key] = KEYS.find(([name]) => name === 'Notion')!, half = key.slice(8, 20)
+    // Each moves the cut by some letters of the key.
+    laptop.stand(...Array.from({ length: 9 }, (_, by) => {
+      const text = `${'.'.repeat(by * 5)} ${`${key} `.repeat(500)}`
+      return row(`agent-${by}`, { name: text, startedBy: text, question: { id: `q${by}`, text, options: [text] } })
+    }))
+    await pass(GATHER_MS)
+    expect(sent.length).toBeGreaterThan(0)
+    const told = JSON.stringify([...sent.map(({ said }) => body(said)), desk.words.states('laptop')])
+    expect(desk.words.states('laptop')).toHaveLength(9)
+    expect(told).toContain('[secret]')
+    expect(told).not.toContain(half)
   })
 
   it('go to nobody where no Pro was, and no request is made among computers that never had one', async () => {

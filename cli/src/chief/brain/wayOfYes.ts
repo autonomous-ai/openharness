@@ -30,8 +30,10 @@ const [HAS_YES, HAS_PASS, HAS_GIVEN] = [YES, PASS, GIVEN].map(has) as [RegExp, R
 const HAS_LOW = /^(?:ờ|cứ)(?= )/u, IS_ROUND = /(?:^| )(?:cho|của|với) @(?= |$)/u
 const OFFERS = /(?:^| )(?:tell|ask|send|pass|let) |(?:^| )(?:gửi|nhắn|chuyển|báo|bảo|nói|hỏi) (?:cho |với )?@/u
 const SAYS_NOTHING = new Set(EMPTY.split('|'))
-/** The words of those ways: none of them is a name that was heard wrong. */
-export const WAY_WORDS: ReadonlySet<string> = new Set([YES, EMPTY, PASS, GIVEN].join('|').match(/\p{L}+/gu))
+/** What they ask to hear something with: "Yes, read it." is no yes to an agent called Reed. */
+const HEARS = 'read|aloud|loud|hear|question|about|says|saying|asks|asking|asked|wants|wanted|need|needs|got|did|was|đọc|mở|nghe|xem|thử|lên|ra|cần|chuyện|gì|chi'
+/** The words of those ways, and of these: none of them is a name that was heard wrong. */
+export const WAY_WORDS: ReadonlySet<string> = new Set([YES, EMPTY, PASS, GIVEN, HEARS].join('|').match(/\p{L}+/gu))
 
 const JOINS = /(?:^| )(?:and|or|then|but|và|hoặc|hay|rồi|nhưng)(?= |$)/u, NOT = /(?:^| )(?:no|not|don t|never|không|đừng|chưa|khỏi|thôi)(?= |$)/u
 /** What only repeats what was asked says nothing new: "print it", to "Print it?". Of two things in one question they may want the one that they say. */

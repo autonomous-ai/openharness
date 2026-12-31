@@ -8,6 +8,7 @@
  * Every pattern starts at a word it looks for and is bounded, so a long text costs its length. What comes out is in one
  * spelling (NFC): Vietnamese has two, and a word is only found in the one it is looked for in.
  */
+import { cutText } from '../../lib/cleanText.js'
 import { maskSecrets } from '../../lib/secretMask.js'
 
 export const MASK = '[secret]'
@@ -19,7 +20,8 @@ const SHAPES = new RegExp([
   /(?<![A-Za-z0-9])(?:sk|whsec|secret)_[A-Za-z0-9+/]{32,}={0,2}/,
   /(?<![A-Za-z0-9])(?:pplx|pypi|GOCSPX|NRAK|PMAK|gl(?:rt|ptt|dt|cbt|ft|soat|agent)|tskey-(?:auth|api|client))-[\w-]{20,}/,
   /(?<![A-Za-z0-9])(?:ya29|hv[bs]|AQ|dp\.(?:pt|st|ct|sa))\.[\w-]{20,}/,
-  /(?<![A-Za-z0-9])SG\.[\w-]{16,}\.[\w-]{16,}/,
+  // Its second part looks made by itself, and is masked by then.
+  /(?<![A-Za-z0-9])SG\.[\w-]{16,}\.(?:[\w-]{16,}|\[secret\])/,
   /(?<![A-Za-z0-9])1\/\/0[\w-]{30,}/,
   /(?<![A-Za-z0-9])ATATT3[\w=-]{50,}/,
   /(?<![A-Za-z0-9])dapi[a-f0-9]{32}/,
@@ -117,6 +119,25 @@ const isUnder = (name: string, value: string): boolean => (/^pass|^pwd/i.test(na
 /** Whether base64 [value] is a user and a password. */
 const isPair = (value: string): boolean => /^[\x20-\x7e]{1,200}:[\x20-\x7e]{1,200}$/.test(Buffer.from(value, 'base64').toString('latin1'))
 const masked = (given: string): string => `${quote(given)}${MASK}${quote(given)}`
+
+/** The longest that a key is, and more: a signed token. */
+const KEY_MOST = 4_000
+/** What a key is written in: no letter of a language that puts no space between its words. */
+const KEY_LETTER = /[!-~]/
+/** The first [most] letters of [text], or its last, masked. A mask makes a text shorter, so what stood where it was cut may come into what is kept of it: the
+ *  word there goes, as half a key is no shape that a mask knows. */
+export function redactStart(text: string, most: number): string {
+  if (text.length <= most) return redact(text)
+  let to = most
+  while (to > Math.max(0, most - KEY_MOST) && KEY_LETTER.test(text[to - 1]!)) to--
+  return redact(cutText(text, to))
+}
+export function redactEnd(text: string, most: number): string {
+  if (text.length <= most) return redact(text)
+  let from = text.length - most
+  while (from < Math.min(text.length, text.length - most + KEY_MOST) && KEY_LETTER.test(text[from]!)) from++
+  return redact(text.slice(from))
+}
 
 /** [text] with each key, token and password in it replaced by `[secret]`. */
 export function redact(text: string): string {

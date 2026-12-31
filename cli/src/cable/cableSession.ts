@@ -3224,6 +3224,7 @@ export class CableSession {
       speaks: (wordMs) => this.voiceSegments?.speaks?.(wordMs) ?? false,
       isNear: (fromMs, toMs) => this.voiceSegments?.isNear?.(fromMs, toMs) ?? true,
       loud: () => this.voiceSegments && loudnessOf(this.voiceSegments.level().loud),
+      hasSpeech: () => this.voiceSegments?.level().speech ?? true,
       lines: msg.lines === 'v4',
       focus: (agentId) => {
         this.desiredFocus = agentId
@@ -3969,7 +3970,7 @@ export class CableSession {
       if (!current()) return sent
       const level = segments?.level(), loud = level && loudnessOf(level.loud)
       if (note?.to !== undefined) chief?.noteSaid(note.talk, words, { ms, loud, spokenMs: level?.spoken ?? 0, isHeard: level?.heard ?? false })
-      else chief?.heard(theirs?.(words, !!segments?.isOther) ?? words, ms, note?.known, unsure, note?.isLate, loud, note?.talk, tooMany)
+      else chief?.heard(theirs?.(words, !!segments?.isOther) ?? words, ms, note?.known, unsure, note?.isLate, loud, note?.talk, tooMany, level?.speech)
       return sent
     }
     const isOver = () => reply({ t: 'voice.transcript', agentId: '', text: '', routeId: '' })

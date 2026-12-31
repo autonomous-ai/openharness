@@ -65,6 +65,8 @@ class FakePro {
   nearFromMs = 0
   /** How loud that is in it so far. */
   loud: number | undefined
+  /** Somebody speaks in it, by the sound alone. */
+  hasSpeech = true
   /** The agents whose pane came up. */
   readonly focused: string[] = []
   readonly port: ChiefPort = {
@@ -73,6 +75,7 @@ class FakePro {
     speaks: () => this.isLoud,
     isNear: (_from: number, to = Infinity) => (to < this.nearFromMs ? false : this.isNear),
     loud: () => this.loud,
+    hasSpeech: () => this.hasSpeech,
     focus: (agentId) => { this.focused.push(agentId) },
     asleep: false,
     listens: () => { this.opens++ },
@@ -2738,6 +2741,16 @@ describe('a recording in which nobody comes near', () => {
     const perhaps = () => all.lines.flatMap((line) => 'perhaps' in line ? [line.perhaps] : []).at(-1)
     return { ...all, pro, says, perhaps }
   }
+  it.each([[true, undefined], [false, true]])('and Chief is told where words were made out though nobody speaks in it by its sound (%s)', async (hasSpeech, speechless) => {
+    const { lines, pro, says, perhaps } = await behind()
+    pro.hasSpeech = hasSpeech
+    says('He plays the trombone every night.', 1_800, -33)
+    expect(perhaps()?.speechless).toBe(speechless)
+    pro.pro.recorded(true)
+    pro.talks = undefined
+    pro.pro.heard('He plays the trombone every night.', 100, undefined, [], false, -33, undefined, false, hasSpeech)
+    expect(lines.flatMap((line) => 'heard' in line ? [line.heard.speechless] : []).at(-1)).toBe(speechless)
+  })
   it('is the room\'s: the Pro is told of no word, and it is not held open', async () => {
     const { desk, pro, says, perhaps } = await behind()
     says('He plays the trombone', 900, -33)

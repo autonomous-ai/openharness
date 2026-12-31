@@ -12,6 +12,8 @@ pinned slots, focus and zoom across restarts, in `~/.harness/desktop-app-v2/stat
 **New Harness (⌘N)** asks for four things: the machine, the working folder, the engine, and,
 under Advanced, two settings most people never touch. The folder picker is the native panel on this
 computer and a remote directory list on any other machine, served over the daemon's `fs_list_dir`.
+On another computer of your own it reaches every folder your user can read there, and on Windows every drive;
+on one shared with you, only what is shared.
 **Clone repository** clones a GitHub URL into a parent folder first. The engine row shows every engine
 the machine has, probes availability live, and marks the ones the daemon would install on first
 launch. Advanced holds the engine's permission-bypass flag (`--dangerously-skip-permissions`,

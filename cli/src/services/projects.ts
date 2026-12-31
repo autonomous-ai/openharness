@@ -7,7 +7,7 @@
  */
 import type { Asker, CoreApi, ServiceRequests } from '../core/api.js'
 import { createPullRequestsStatusReader } from '../lib/pullRequestsStatus.js'
-import { listDir } from '../lib/fsBrowse.js'
+import { listDir, listDrives } from '../lib/fsBrowse.js'
 import { readGitProject } from '../lib/gitProject.js'
 import { MediaPreviewError, readMediaPreviewChunk } from '../lib/mediaPreview.js'
 import { projectPreview } from '../lib/projectPreview.js'
@@ -18,8 +18,8 @@ import { internalOnThrow } from './requestErrors.js'
 /** The requests the project readers answer for the apps, declared in core/api.ts for the core to route. */
 export { PROJECTS_REQUESTS } from '../core/api.js'
 
-/** A trusted collaborator may use terminals here, but must not borrow this computer's GitHub account. Only a process on
- *  this computer, or one of the owner's own computers, may. */
+/** A trusted collaborator may use terminals here, but must not borrow this computer's GitHub account, nor choose a folder
+ *  outside the home. Only a process on this computer, or one of the owner's own computers and phones, may. */
 const accountOwnerOnly = (asker: Asker): boolean => asker.owner && (asker.local || asker.accountOwner === true)
 
 export function startProjects(core: CoreApi): ServiceRequests {
@@ -50,30 +50,31 @@ export function startProjects(core: CoreApi): ServiceRequests {
       }).then((result) => result, () => ({ status: 'unavailable' }))
     }),
 
-    git_project_info: internalOnThrow('git_project_info', (payload) => {
+    git_project_info: internalOnThrow('git_project_info', (payload, asker) => {
       const path = typeof payload.path === 'string' ? payload.path : ''
-      return readGitProject(path, { refresh: payload.refresh === true, knownRoots: knownRoots() })
+      return readGitProject(path, { refresh: payload.refresh === true, knownRoots: knownRoots(), anywhere: accountOwnerOnly(asker) })
         .then((result) => result, () => ({ error: 'UNAVAILABLE' }))
     }),
 
     // The same probe through the SCM seam, answering `{kind, git?, error?}`. Beside `git_project_info`,
     // not in its place: an older client keeps asking the old question and gets the old answer. Same
     // fence and refresh as above.
-    scm_project_info: internalOnThrow('scm_project_info', (payload) => {
+    scm_project_info: internalOnThrow('scm_project_info', (payload, asker) => {
       const path = typeof payload.path === 'string' ? payload.path : ''
-      return detectScmProject(path, { refresh: payload.refresh === true, knownRoots: knownRoots() })
+      return detectScmProject(path, { refresh: payload.refresh === true, knownRoots: knownRoots(), anywhere: accountOwnerOnly(asker) })
         .then((result) => result, () => ({ kind: 'none', error: 'UNAVAILABLE' }))
     }),
 
-    project_preview: internalOnThrow('project_preview', (payload) => {
+    project_preview: internalOnThrow('project_preview', (payload, asker) => {
       const path = typeof payload.path === 'string' ? payload.path : ''
-      return projectPreview(path, knownRoots()).then((result) => result, () => ({ error: 'UNAVAILABLE' }))
+      return projectPreview(path, knownRoots(), accountOwnerOnly(asker)).then((result) => result, () => ({ error: 'UNAVAILABLE' }))
     }),
 
-    // One-level remote directory listing for the New Agent folder browser.
-    fs_list_dir: internalOnThrow('fs_list_dir', async (payload) => {
+    // One-level remote directory listing for the New Agent folder browser, or a Windows computer's drives.
+    fs_list_dir: internalOnThrow('fs_list_dir', async (payload, asker) => {
+      const anywhere = accountOwnerOnly(asker)
       const path = typeof payload.path === 'string' ? payload.path : ''
-      const result = await listDir(path)
+      const result = payload.drives !== true ? await listDir(path, anywhere) : anywhere ? await listDrives() : { error: 'FORBIDDEN' }
       if ('error' in result) return { error: result.error }
       return { ...result }
     }),

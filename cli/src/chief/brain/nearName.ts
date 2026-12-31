@@ -161,6 +161,12 @@ export const isMisheard = async (asked: MaybeName, access: LookAccess, signal: A
 
 /** What they had said, with the name of [agent] in it. */
 export const withName = ({ heard, word }: Pick<Near, 'heard' | 'word'>, name: string): string => heard.replace(new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])${word}(?![\\p{L}\\p{M}\\p{N}])`, 'u'), () => name)
+const TO_DO = ['(?:[Tt]ell|[Aa]sk|[Rr]emind|[Gg]et) (?:the |my |our )?NAME,? to ', '(?:[Hh]ave|[Ll]et) (?:the |my |our )?NAME ', '(?:[Nn]hờ|[Bb]ảo|[Nn]hắn|[Nn]hắc|[Kk]êu|[Dd]ặn) NAME '].map((way) => `^(?:(?:[Aa]nd|[Ss]o|[Tt]hen|[Oo]kay|[Pp]lease|[Cc]an you|[Cc]ould you),? )*${way}(.+?)[.!?]*$`)
+/** What that one is to do, in their words, where the whole of what they said is that one order. */
+export function actOf({ heard, word }: Pick<Near, 'heard' | 'word'>): string | undefined {
+  const act = TO_DO.map((way) => new RegExp(way.replace('NAME', () => word), 'u').exec(heard.trim())?.[1]).find((one) => one !== undefined)
+  return act === undefined || /[.!?…]\s/u.test(act) || /^(?:and|or|not|và|hay|hoặc|đừng|không) /u.test(act) ? undefined : act[0]!.toUpperCase() + act.slice(1)
+}
 /** So many words are an answer to "Docs?", and more are something else. */
 const SHORT = 4
 /** It is not whoever was asked for: "No.", "No, Mia.", "Not Menu.", or all of it said once more behind a no. Then what they had said stands as they said it. */

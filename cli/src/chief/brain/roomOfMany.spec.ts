@@ -44,8 +44,12 @@ describe('people beside the Pro', () => {
     while (talk.turn()) await new Promise((done) => setImmediate(done))
     return devices.clips.slice(from).map((clip) => clip.text).join(' ')
   }
-  /** Others talk to each other, and the judge knows it. */
-  const others = async (...all: string[]): Promise<void> => { odds = -5; for (const one of all) expect(await say(one, -21)).toBe(''); odds = 4 }
+  /** Others talk to each other, and the judge knows it. Right into a question of Chief's, and as loud as who talks with it, they are asked back (silence.ts), and nothing goes. */
+  const others = async (...all: string[]): Promise<void> => {
+    odds = -5
+    for (const one of all) { const isAsked = devices.clips.at(-1)?.text.endsWith('?'), sent = devices.sends.length, heard = await say(one, -21); if (!isAsked) expect(heard).toBe(''); expect(devices.sends).toHaveLength(sent) }
+    odds = 4
+  }
   const CHAT = ['they moved the desk over there', 'she is back on Thursday']
   const later = (ms: number): void => { talk.line({ over: 'silence' }); clock += ms }
   const puts = async (thing: string): Promise<Decision> => {
@@ -64,7 +68,7 @@ describe('people beside the Pro', () => {
       ['the judge is sure of the person', 'What is Site up to?', 4, -20, []],
       ['the judge is not sure', 'What did you say?', 1, -20, ['unsure · answer']],
       ['the judge leans a little to somebody else, and Chief answers all the same', 'What did you say?', -0.01, -20, ['other · answer']],
-      ['there is no verdict', 'Can you hear me?', undefined, -20, []],
+      ['there is no verdict', 'Can you hear me?', undefined, -20, ['unsure · answer']],
       ['the voice is plainly farther off', 'What is Site up to?', 5, -32, ['other · answer']],
       ['nothing was asked', 'Site can take its time', 1, -20, ['unsure · other']],
       ['it gets silence', 'she took the late train', -5, -21, []],

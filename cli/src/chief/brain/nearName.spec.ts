@@ -75,7 +75,7 @@ describe('an order for a name that is none here, and sounds like one', () => {
     expect(got()).toEqual(whom)
   })
   it('what cannot be taken back is still read back after that', async () => {
-    await four(); lasts = true; await say('Tell Jorge to delete the old photos.')
+    await four(); lasts = true; expect(await say('Tell Jorge to delete the old photos. They are blurry.')).toBe('Docs?')
     wrote = '<say></say>'; picks = ['Docs']; order = 'Delete the old photos.'
     expect(await say('Yes.')).toMatch(/delete the old photos\?/i)
     expect(got()).toEqual([])
@@ -316,4 +316,17 @@ describe('a name that is not theirs letter for letter is asked for once, and nev
     await say('Tell Gavin to water the pots.'); expect(got()).toEqual([])
   })
   it('a question sends nothing, and is not asked back', async () => { await four(); expect(near('What did Gordan say?')).toBeUndefined() })
+  // "Shop?" "Yes." "Should I ask Shop to take down the old banner?" were two questions for one order (2026-12-31).
+  describe('with an act that cannot be taken back', () => {
+    const asks = async (heard: string): Promise<string> => { await four(); lasts = true; const said = await say(heard); wrote = '<say></say>'; return said }
+    it.each(['Tell Gordon to delete the old photos.', 'Please tell the Gordon to delete the old photos.', 'Have Gordon delete the old photos.', 'Tell Jorge to delete the old photos.'])('"%s" is one question, with both in it, and a yes to it sends just that', async (heard) => {
+      const name = heard.includes('Jorge') ? 'Docs' : 'Garden'
+      expect([await asks(heard), got()]).toEqual([`Should I ask ${name} to delete the old photos?`, []])
+      await say('Yes.')
+      expect(devices.sends.map(({ agentId, text }) => [reader.agent(agentId)!.name, text])).toEqual([[name, expect.stringMatching(/^delete the old photos/i)]])
+    })
+    it.each(['No.', 'No, not Garden.', 'Hmm.'])('and "%s" sends nothing', async (words) => { await asks('Tell Gordon to delete the old photos.'); await say(words); expect(got()).toEqual([]) })
+    it.each(['Tell Gordon not to delete the photos.', 'Tell Gordon and Shop to delete the old photos.', 'Tell Gordon to delete the old photos. And what did Shop say?'])('what code cannot say back whole, "%s", has the name asked for alone', async (heard) => { expect(await asks(heard)).toBe('Garden?') })
+    it('and one that takes nothing away as well', async () => { expect(await asks('Tell Gordon to water the pots.')).toBe('Garden?') })
+  })
 })
