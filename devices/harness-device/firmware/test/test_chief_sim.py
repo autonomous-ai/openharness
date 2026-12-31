@@ -2,6 +2,7 @@
 """Chief on the round dial, through chief_sim: the Pro's own files at this glass, by touch, clock and picture.
 usage: test_chief_sim.py <chief_sim>"""
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -427,6 +428,56 @@ class Apps(Glass):
                 for i, a in enumerate(boxes):   # their corners are bare, so those may meet
                     for b in boxes[:i]:
                         self.assertGreater((a['x'] - b['x']) ** 2 + (a['y'] - b['y']) ** 2, 145 ** 2)
+
+    def test_in_the_middle_of_live_a_name_leaves_the_keys_their_room(self):
+        for name in 'Mmmmmm Mmmmmm', 'Internationalisation', 'Visual Studio Code':
+            with self.subTest(name):
+                d = self.live(('harness', 'vscode'), 'vscode', {'harness': 'Tim', 'vscode': name})
+                self.assertLessEqual(d.now['words'][0]['w'], 116 + 2)   # and the two a line has beside it
+                self.assertTrue(name.startswith(lines(d.now)[0]))
+        names = {i: 'Internationalisation' for i in NAMES}
+        d = self.live(NAMES, 'vscode', names)
+        middle = lines(d.now)[0]
+        self.assertGreater(lines(d.tap(), LIGHT)[0], middle)   # with no keys there it has more letters
+
+
+class Words(Glass):
+    """What the dial says itself: a line across LIVE, and that it waits for its computer."""
+    def toast(self, words):
+        d = self.dial()
+        d.stroke(380, MIDDLE, 120, MIDDLE)
+        d('wait 1000')
+        said = d(f'toast {words}')['words'][-1]
+        self.assertEqual(d.now['outside'], 0)
+        self.assertLessEqual(abs(2 * said['x'] + said['w'] - SIDE), 14)   # a cut one ends up to a letter before its room does
+        return said['text']
+
+    def test_every_line_of_the_computers_is_whole(self):
+        with open(Path(__file__).resolve().parents[3] / 'harness-pro/firmware/test/toast_lines.txt') as f:
+            told = [line.strip().replace('W' * 11, 'web') for line in f if line[0] != '#']
+        self.assertGreater(len(told), 50)
+        for line in told + ['Still sending the last message', 'That machine is offline']:
+            with self.subTest(line):
+                self.assertEqual(self.toast(line).replace('\u2026', '...'), line.replace('\u2026', '...'))
+
+    def test_what_is_too_long_ends_in_dots(self):
+        self.assertTrue(self.toast('Not sent: WWWWWWWWWWW\u2026 stayed busy.').endswith('...'))
+
+    def test_it_waits_for_its_computer(self):
+        d = self.dial()
+        d('waiting 1')
+        self.assertEqual(([w['text'] for w in d.now['words']], d.now['hits'], d.now['outside']), (['Waiting for Mac'], [], 0))
+        w = d.now['words'][0]
+        self.assertLessEqual(abs(2 * w['x'] + w['w'] - SIDE), 3)
+        self.assertEqual(d('waiting 0')['words'], [])
+
+
+class Room(unittest.TestCase):
+    """A constant of Chief's takes PSRAM on this chip: the dial has the fonts and the logos that it draws, and no other."""
+    def test_no_font_and_no_logo_for_nothing(self):
+        names = subprocess.run(['nm', SIM], check=True, capture_output=True, text=True).stdout
+        self.assertEqual(set(re.findall(r'\b_?alpha_(\w+)', names)), {'ph_sb_40', 'ph_sb_32', 'ph_sb_24', 'ph_rg_30', 'ph_rg_24'})
+        self.assertEqual(set(re.findall(r'\b_?l_\w+_(\d+)_px\b', names)), {'34'})
 
 
 if __name__ == '__main__':
