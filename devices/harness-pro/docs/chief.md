@@ -293,7 +293,7 @@ said; one more puts it to rest.
   with nothing decided on it, "How far is Shop?", an order for another agent with a decision before them). Asked only behind the microphone, that was up to 2.2 s of silence after it, 0.5 in the
   middle, and is 0.04 to 0.13 now where the model is not slow itself (2026-12-31, eleven made-up sentences on the real models).
 - An order or an answer that stops in the middle, and nothing more came of it, is asked for its rest, "Tell the cook to… what?", and what they say then belongs to it. Who only thinks
-  aloud or wants a moment ("Give me a moment", "the short title, how did that one go") hears nothing and is listened to, and the question stands. Who wants to look at it first ("Let me look at them first.") gets a word. Which it is
+  aloud or wants a moment ("Give me a moment", "the short title, how did that one go") hears nothing and is listened to, and the question stands. A whole sentence with an agent's name in it ("Let me go through Site, Shop and Docs.") is answered, also where the pause read it as half. Who wants to look at it first ("Let me look at them first.") gets a word. Which it is
   the readers of orders (`orders.ts`) and of answers (`reads.ts`) say. What is heard softer than they are in their pause
   is theirs where the model says so (`{aside}`): who trails off loses no word, and a colleague's stays out. With no reading at all it is over
   after 2.55 s, 5 s behind one that is overdue, and after 14 s whatever was read.
