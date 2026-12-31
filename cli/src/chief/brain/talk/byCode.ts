@@ -538,7 +538,7 @@ export function openByCode(talk: Talking): ByCode {
       if (is === 'own' && words !== undefined) turn.earlier = words
       return undefined
     }
-    const d = asked!, yes = d.yes ?? 0
+    const d = asked!
     if (asks) {
       if (is === 'own') return did('nobody is sure of it: what they said is said back once', () => talk.askWhether(turn, d, false))
       const option = d.options[is as number]!, isShort = tongueOf(option) === talk.tongue && bareOption(option).length <= BACK_LETTERS
