@@ -9,7 +9,7 @@ For whoever takes over Listen (`cli/src/chief/listen/`), Think and Ideas (`cli/s
 |---|---|
 | What did an agent write, and whose words is a prompt? | `listen/reader.ts`, `history.ts` (what it tells between two calls), `authors.ts`, `again.ts` |
 | Are they at their desk? | `listen/presence.ts`, with `desk.ts` for the keyboard and the mouse |
-| Does this need the person? | `brain/look.ts` with `prompts/think-look.md`, `lookBook.ts` (looks outlive a restart), `check.ts`, `unseen.ts` |
+| Does this need the person? | `brain/look.ts` with `prompts/think-look.md`, which decides, and `prompts/think-words.md`, which finds the words once, `lookBook.ts` (looks outlive a restart), `check.ts`, `unseen.ts` |
 | Which look's words are taken, with all the ways the agent names? | `brain/bring.ts` |
 | How does it sound, and where does it stand in the list? | `brain/sound.ts`, `about.ts`, `list.ts` |
 | Does it still wait? | `brain/waits.ts`, `still.ts`, `letgo.ts` |

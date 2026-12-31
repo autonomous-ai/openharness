@@ -94,11 +94,11 @@ describe('how a decision sounds', () => {
 
   it('has one rule, in both prompts that ask for words', () => {
     const rule = (name: string) => { const text = prompt(name); return text.slice(text.indexOf('spoken is heard out of nowhere'), text.indexOf('  Bad: The price page')) }
-    expect(rule('think-look').length).toBeGreaterThan(1_000)
-    expect(rule('think-say')).toBe(rule('think-look'))
+    expect(rule('think-words').length).toBeGreaterThan(1_000)
+    expect(rule('think-say')).toBe(rule('think-words'))
     // What they show as good is good.
-    for (const [, good] of rule('think-look').matchAll(/^ {2}Good: (.*)$/gm)) expect([good, stiff(good!)]).toEqual([good, undefined])
-    for (const [, bad] of rule('think-look').matchAll(/^ {2}Bad: (.*)$/gm)) expect([bad, stiff(bad!, { options: bad!.startsWith('Harvest pies') ? ['Plum pies', 'Pear pies'] : [] }) !== undefined]).toEqual([bad, true])
+    for (const [, good] of rule('think-words').matchAll(/^ {2}Good: (.*)$/gm)) expect([good, stiff(good!)]).toEqual([good, undefined])
+    for (const [, bad] of rule('think-words').matchAll(/^ {2}Bad: (.*)$/gm)) expect([bad, stiff(bad!, { options: bad!.startsWith('Harvest pies') ? ['Plum pies', 'Pear pies'] : [] }) !== undefined]).toEqual([bad, true])
   })
 
   it('is asked for once more with all that is known, and read back', () => {

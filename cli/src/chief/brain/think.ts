@@ -30,7 +30,7 @@ import { openPassing } from './passing.js'
 import { failureOf, untilFree, whenHeld } from './reason.js'
 import { SessionFailed, type Session } from './session.js'
 import { checkText, hadToCheck, openMemory, readCover, type Cover } from './unseen.js'
-import { plain, tongueOf, type Tongue } from './heard.js'
+import { languageOf, plain, tongueOf, type Tongue } from './heard.js'
 import { theirTongue } from './sound.js'
 import { asks, asksNoMore, deadline, namedTime, PART, plan, readStill, settledItself, stillText, writtenSince } from './still.js'
 import { leaveSaid } from './speech.js'
@@ -763,6 +763,8 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       // two that land first tell; for any other a third only where two differ, which is a fifth of the load.
       const most = !isStart || l.open ? LOOKS : why === 'again' ? 1 : isWaitedFor ? LOOKS : AGREE
       const { failed, runs } = await ask.look(text, {
+        // One that works for another agent may never have had a word of the person's: then the message's own.
+        tongue: l.tongue ?? languageOf(l.about?.text ?? ''),
         first: isWaitedFor && why !== 'again', last: why === 'again', only: NUMBERS.filter((n) => !l.numbers.includes(n)).slice(0, most), tries, signal: AbortSignal.any([signal, enough.signal]), words: (run) => trace.words?.(l.step!, run),
         onAnswer(answer, number) {
           if (isSettled(l)) return

@@ -948,6 +948,16 @@ describe('looks at many agents at once', () => {
     for (const minute of [0, 0.1, 0.2]) { it_.go(minute); await settle() }
     expect(judged(it_.looked)).toEqual([2, 4])
   })
+  it.each([
+    ['the person\'s', [[-9, 'person', 'Sơn cái tường giúp tao'], [0, 'agent', 'Paint it blue?']], 'vi'],
+    ['the message\'s, where the person never wrote to that agent', [[-9, 'other', 'Do the wall.'], [0, 'agent', 'Only the owner can say yes to losing the photos. May they go?']], 'en'],
+    ['the message\'s in Vietnamese', [[-9, 'other', 'Do the wall.'], [0, 'agent', 'Ảnh cũ chỉ còn ở đây. Xoá được không?']], 'vi'],
+  ] as Array<[string, Said[], string]>)('are told a language for the words: %s', async (_, said, tongue) => {
+    const told: unknown[] = []
+    const it_ = open(kept({ wall: said }), { looks: (_text, _agent, _n, options) => { told.push(options!.tongue); return three(0) } })
+    await it_.turn(0)
+    expect(new Set(told)).toEqual(new Set([tongue]))
+  })
   it('are not held up by a second look at the same agent', async () => {
     const it_ = open(kept({ wall: [[-9, 'person', 'Go'], [0, 'agent', 'The wall is dry.'], [32, 'agent', 'Put it live tonight?']] }), { looks: (text) => (text.includes('looked at when it stopped') ? new Promise<Answer[]>(() => {}) : three(0)) })
     await it_.turn(0)
