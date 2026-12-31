@@ -57,8 +57,8 @@ export interface Early {
 }
 
 /** All that the model is asked about [turn] by: code may change it while it finds out whether it has the answer itself. */
-const askedOf = ({ heard, whole, before, question, earlier, wish, means, put, stands, asked, acting, maybe, mayBeCall, rest, left, hush }: Answering): string => JSON.stringify(
-  [plain(heard), plain(whole ?? heard), before, question, earlier, wish, means, put, stands, asked?.id, asked?.advice?.said, acting, maybe, mayBeCall, rest || undefined, left, hush])
+const askedOf = ({ heard, whole, before, question, earlier, wish, means, put, stands, asked, acting, maybe, isMaybeRead, mayBeCall, rest, left, hush }: Answering): string => JSON.stringify(
+  [plain(heard), plain(whole ?? heard), before, question, earlier, wish, means, put, stands, asked?.id, asked?.advice?.said, acting, maybe && !isMaybeRead, mayBeCall, rest || undefined, left, hush])
 
 export function openEarly(talk: Talking): Early {
   /** They want something, and only the model can tell what comes of it. What code answers it answers all the same: this spares the model most of that. */

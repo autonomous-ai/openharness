@@ -644,6 +644,8 @@ export function turnsAway(words: string, who: string): boolean {
   const rest = afterYes(words), told = TELLS_ONE.exec(plain(rest))?.groups?.who, last = parted(rest).at(-1) ?? ''
   return (told !== undefined && !shares(told, who)) || doubts(last)
 }
+/** There is more than one thing in [words], as far as marks and joining words show: a question at the end may have an order before it. */
+export const hasMoreParts = (words: string): boolean => /[,.;:!?…]\s|\s(?:and|but|còn|mà)\s/iu.test(words.trim())
 /** They ask Chief something beside what they say. */
 export const asksBeside = (words: string): boolean => { const all = parted(words); return all.length > 1 && all.some(isAsked) }
 /**

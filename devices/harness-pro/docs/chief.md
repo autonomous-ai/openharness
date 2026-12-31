@@ -965,7 +965,9 @@ Chief to devices:
   So it does where they give it to all ("nobody touches the price list", "ai cũng phải …") and it tells one alone.
 - **An order that the model did nothing with is found** (`brain/orders.ts`). "Every agent writes its tests first." shows none by its words, and "Got it, tests first." would be
   heard of an order that nobody got. So a one-word question is asked while the model answers: whether an order for an agent is in it. Only a sentence that states something waits for
-  that, 0.3 s at most, and only where no tool was called; what an agent "can" do is an order by the same word, and what it "could" do is asked about; a question, a yes or a no and words for Chief itself ask nobody. Where there is one, the model is asked once more, with its
+  that, 0.3 s at most, and only where no tool was called; what an agent "can" do is an order by the same word, and what it "could" do is asked about; a question, a yes or a no and words for Chief itself ask nobody.
+  An agent's name with more than a question behind it is asked about as well: "Otter paints the gate first, and has Ribbon said anything new?" is an order and a question.
+  Where the model answers the question alone, twice, they hear that the order did not go. Where there is one, the model is asked once more, with its
   tools, and of what it says then only what does not sound as if it went is heard (`claims.ts`). Where nobody could say, an agent's name in their words is taken for an order.
   What they only tell of an agent ("Lamp says the total is wrong") is met with nothing that sounds as if that one was at it now.
   What the model would send of words that this reader finds no order in, or could not say of, is read back first: "Mực says the total is wrong" tells of Mực.

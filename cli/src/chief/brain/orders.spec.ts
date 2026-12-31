@@ -39,7 +39,7 @@ describe('whether an order is in it', () => {
 })
 
 describe('in the talk', () => {
-  let devices: FakeDevices, decisions: Decisions, talk: Talk, says: string[], judged: MaybeOrder[], verdict: (one: MaybeOrder) => Promise<boolean | undefined>, tells: { agents: string[]; message: string } | undefined, asks: number
+  let devices: FakeDevices, decisions: Decisions, talk: Talk, says: string[], judged: MaybeOrder[], verdict: (one: MaybeOrder) => Promise<boolean | undefined>, tells: { agents: string[]; message: string; words?: string } | undefined, asks: number
   beforeEach(async () => {
     const book = new Book(folder()), reader = new FakeReader()
     devices = new FakeDevices()
@@ -50,7 +50,7 @@ describe('in the talk', () => {
     const session = {
       ask: async (_: string, { onText }: { onText?: (soFar: string, besideTool: boolean) => void } = {}) => {
         // Asked again it calls its tool, where it has one to call.
-        if (++asks > 1 && tells) { await delivery.tell(talk.turn(), { ...tells, words: talk.turn()!.heard }); return { text: '<say></say>', tokens: 1 } }
+        if (++asks > 1 && tells) { await delivery.tell(talk.turn(), { words: talk.turn()!.heard, ...tells }); return { text: '<say></say>', tokens: 1 } }
         const text = `<say>${says.length > 1 ? says.shift()! : says[0]!}</say>`
         onText?.(`${text.slice(0, -6)} `, false)
         return { text, tokens: 1 }
@@ -130,6 +130,39 @@ describe('in the talk', () => {
     says = ['Got it, all of that.', 'Shall I tell all of them?']
     expect(await say(heard)).not.toContain('Got it')
     expect(judged.map((one) => one.heard)).toEqual([heard])
+  })
+  // With a question behind it, it was all taken for a question: nothing went, and they heard "Otter is on the gate first now" (2026-12-31).
+  it.each([
+    ['Otter paints the gate first, and has Ribbon said anything new?', 'Otter is painting the gate first now. Nothing new from Ribbon.'],
+    ['Otter keeps the round corners. What is Ribbon up to?', 'Otter has round corners already. Ribbon draws the title.'],
+    ['Otter keeps the round corners and what is Ribbon up to?', 'Otter has round corners already. Ribbon draws the title.'],
+    ['Otter làm cái cổng trước nha, còn Ribbon có gì mới không?', 'Otter giờ làm cái cổng trước. Ribbon chưa có gì mới.'],
+  ])('an order with a question behind it is one all the same, and is not told as if it stood: "%s"', async (heard, claim) => {
+    const [order] = heard.split(/[,.] | and /) as [string]
+    says = [claim]; tells = { agents: ['Otter'], message: order, words: order }
+    expect(await say(heard)).not.toContain(claim.split('.')[0])
+    expect(judged.map((one) => one.heard)).toEqual([heard])
+    expect(devices.sends).toHaveLength(1)
+  })
+  it('nor is it dropped where the model only asks back about the question', async () => {
+    says = ['Should I ask Ribbon what it is up to?']; tells = { agents: ['Otter'], message: 'Keep the round corners.', words: 'Otter keeps the round corners' }
+    await say('Otter keeps the round corners. What is Ribbon up to?')
+    expect(devices.sends.map((one) => one.text.split('\n')[0])).toEqual(['Keep the round corners.'])
+  })
+  it('and where it does nothing with it twice, they hear that', async () => {
+    says = ['Nothing new from Ribbon.']
+    expect(await say('Otter keeps the round corners. What is Ribbon up to?')).toMatch(/^I didn't send "Otter keeps the round corners/)
+    expect(devices.sends).toEqual([])
+  })
+  it('and where it is the order that it asks back about, that is what they hear', async () => {
+    says = ['Which gate do you mean?']
+    expect(await say('Otter paints the gate first, and what is Ribbon up to?')).toBe('Which gate do you mean?')
+    expect([devices.sends, asks]).toEqual([[], 2])
+  })
+  it.each([['says no', async () => false], ['fails', async () => undefined], ['is slow', () => new Promise<undefined>(() => {})]])('two questions in one breath get their answer, where the word for it %s', async (_, none) => {
+    verdict = none; says = ['Otter is done, and Ribbon draws the title.']
+    expect(await say('Is Otter done, and what about Ribbon?')).toBe('Otter is done, and Ribbon draws the title.')
+    expect([judged.length, asks]).toEqual([1, 1])
   })
   // "Không ai được đổi tên tệp hôm nay" was kept as a rule for Chief alone, and none of them heard of it.
   it.each([['No one deploys today.', 'No one deploys today.'], ['Không ai được deploy hôm nay.', 'Không ai deploy hôm nay.']])('an order to all of them is no rule for Chief alone, and goes: "%s"', async (heard, message) => {
