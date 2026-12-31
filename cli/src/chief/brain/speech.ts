@@ -833,6 +833,9 @@ export const tellsItsState = (heard: string, text: string, who: string): boolean
   const said = ` ${plain(heard)} `, name = plain(who), one = plain(text)
   if (!name || !isQuestion(heard) || !said.includes(` ${name} `) || OF_SENDING.test(said.replaceAll(` ${name} `, ' ').trim())) return false
   const at = one.startsWith(`${name} `) ? one.slice(name.length + 1) : ''
+  // "Mail has it: the invitation now says one in the afternoon.": what it has is told behind it. "Mail has it." alone may be of word that went.
+  const shown = /^(?:already )?has it /u.test(at) ? plain(/^[^:;–—]*\bhas it\s*[:;–—]\s*(.+)$/u.exec(text)?.[1] ?? '') : ''
+  if (shown) return / (?:says|reads|shows) \S/u.test(shown) && !CONVEYS.test(shown)
   return STATE.test(at) && content(at).length > 0 && !CONVEYS.test(at)
 }
 const UNTOLD_EN = /(?:said|say|told|tell|mentioned|mention)(?: (?:yet|you|us|me|anyone))? ((?:what|which|who|whose|when|where|why|how|whether|if) [^,;:–—.!]+)/iu, UNTOLD_VI = /(?:nói|báo|kể|cho biết) (?!(?:gì|rõ|ra)(?= |[.,;]|$))([^,;:–—.!]+)/iu

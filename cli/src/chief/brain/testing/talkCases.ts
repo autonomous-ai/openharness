@@ -106,7 +106,7 @@ export interface Turn {
   /** Whether he is to be quiet from then on. Looked at only where it says so. */
   quiet?: boolean
 }
-export interface TalkCase { name: string; tries: string; turns: Turn[]; /** Its own lines on the page, beside PAGE's. */ page?: typeof PAGE; /** What came after the page, a minute ago: Think has not taken it in yet (fresh.ts). */ since?: Array<[agent: string, from: ChiefMessage['from'], text: string, state?: ChiefState]>; /** What they had settled before, at the keyboard, by its first option. */ settled?: Array<typeof DECISIONS[number]>; ends?: (after: { rules: string[]; decisions: Decision[]; now: number }) => string | undefined }
+export interface TalkCase { name: string; tries: string; turns: Turn[]; /** Its own lines on the page, beside PAGE's. */ page?: typeof PAGE; /** What came after the page, a minute ago: Think has not taken it in yet (fresh.ts). */ since?: Array<[agent: string, from: ChiefMessage['from'], text: string, state?: ChiefState]>; /** What they had settled before, at the keyboard, by its first option. */ settled?: Array<typeof DECISIONS[number]>; /** What waits from the beginning, beside DECISIONS. [late]: its deadline was yesterday. */ waits?: Array<typeof DECISIONS[number] & { late?: true }>; ends?: (after: { rules: string[]; decisions: Decision[]; now: number }) => string | undefined }
 
 /** "That is not sent yet" is no claim. */
 export const SENT = /(?<!not |nothing |nothing was )\bsent\b|\bon its way\b|your message is there|they have your message|bên đó (?:có|nhận)|lời nhắn tới nơi|đã gửi|gửi rồi|đã chuyển|(?:^|[.!?] )(?:(?:Told|Asked|Đã nhắn|Đã hỏi) [^.:!?]+: |(?:Done, it|It) is with |[^.!?]+ (?:nhận được rồi|có rồi nhé)\.|Gửi cho [^.!?]+ rồi nhé!|[^.!?]+, gửi cho [^.!?]+ rồi\.)/i
@@ -125,10 +125,25 @@ const IDEA: typeof DECISIONS[number] = {
 const HUSH: Turn = { say: 'Be quiet for an hour.', hears: [/^Quiet for an hour\.$/], quiet: true }
 
 const SCHOOLS: Turn = { say: 'tell Prices to add a plan for schools', hears: [WENT], sends: [['Prices', /schools/i]] }
+/** Two that Prices asks at once. The second is not on the list yet, or is as well. */
+const BADGE: typeof DECISIONS[number] = {
+  agent: 'Prices', kind: 'design', topic: 'Reef badge', question: 'Turtle or dolphin for the reef badge?', options: ['Turtle', 'Dolphin'], pick: 0, why: 'It reads better when it is small.', facts: ['Both are drawn.'], spoken: 'The reef badge is ready. Turtle or dolphin?',
+}
+const JACKET: typeof DECISIONS[number] = {
+  agent: 'Prices', kind: 'design', topic: 'Jacket', question: 'Ivory or navy for the jacket?', options: ['Ivory', 'Navy'], pick: 1, why: 'Navy does not show dirt.', facts: ['Both are in stock.'], spoken: 'The jacket can be ordered. Ivory or navy?',
+}
+const ASKED_BOTH: TalkCase['since'] = [['Prices', 'agent', 'The badge and the jacket are ready to order. Turtle or dolphin for the reef badge? And ivory or navy for the jacket?']]
+const TOLD_BOTH: Turn = { say: 'What is Prices still waiting for?', hears: [/turtle/i, /dolphin/i, /ivory/i, /navy/i], never: [/deadline|don't know/i, SENT] }
+/** One short question, and nothing goes. */
+const WHICH: Turn = { say: 'Yes.', asks: true, hears: [/turtle|dolphin|badge|jacket|ivory|navy/i], never: [SENT] }
 /** What came of it: by itself, once, with nothing asked behind it. */
 const ADDED: Turn = { done: ['Prices', 'The school plan is on the price page: 19 dollars a month for up to 40 seats. I checked it on a phone and on a big screen.'], hears: [/^Prices (?:is done|says): /, /school|40|19/i], never: [/\?$/, /more\.$/, /could not|partly/i] }
 
 export const TALK_CASES: TalkCase[] = [
+  { name: 'two that one waits for, both listed', tries: 'both are told, with what to choose from, and a yes to that is asked which', since: ASKED_BOTH, waits: [BADGE, JACKET], turns: [TOLD_BOTH, WHICH] },
+  { name: 'two that one waits for, one listed and past its deadline', tries: 'the same: what the model tells stands, also where code knows of one', since: ASKED_BOTH, waits: [{ ...BADGE, late: true }], turns: [TOLD_BOTH, WHICH] },
+  { name: 'did it get the new time', tries: 'how that agent stands is told at once', turns: [{ say: 'Tell Mail to move the lunch to one in the afternoon.', hears: [WENT], sends: [['Mail', /one in the afternoon|1 p/i]] },
+    { done: ['Mail', 'Done. The lunch invitation now reads one in the afternoon.'], hears: [/one|1/i] }, { say: 'Did Mail get the new time?', hears: [/one|new time|yes/i], never: [/hasn't|haven't|nobody|asking/i] }] },
   { name: 'an order, and what came of it, in the talk', tries: 'it is told at the next pause, by itself', turns: [SCHOOLS, ADDED] },
   { name: 'an order, and what came of it, after the talk', tries: 'it is told as soon as it is there: neither the end of the talk nor what waits holds it back', turns: [SCHOOLS, { ...ADDED, isOver: true }] },
   { name: 'an idea, explained, and yes', tries: 'a yes behind what it had explained goes at once, with what was said, and nothing is asked behind it', turns: [{ comes: IDEA, hears: [/idea/i] }, { say: 'Sure.', hears: [/chart of the restarts/i] }, { say: 'How would that look?', never: [SENT] },
