@@ -361,7 +361,8 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
       for (const id of ids) held(id, no.why)
       return wait((no.until ?? Infinity) - at)
     }
-    const next = notYet(ids, at)
+    // That another app frees the microphone is a moment, and only a look tells.
+    const next = wasMicHeld ? undefined : notYet(ids, at)
     if (next) {
       for (const id of ids) held(id, next.why)
       forBreak = waitings(ids, at)

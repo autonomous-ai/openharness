@@ -522,6 +522,22 @@ describe('Chief begins a talk', () => {
       await pass(30_000)
       expect(said).toEqual([{ ids: ['a'] }])
     })
+    // Without a keyboard it waited two minutes for a sign of them before it looked again, and that the call was over was the sign (2026-12-31).
+    it('as another app frees the microphone, also where nobody can tell the keyboard', async () => {
+      opening.close()
+      moment = openMoment()
+      micHeld = async () => true
+      start()
+      opens('a')
+      await pass(18_000)
+      does()
+      moment.sent(Date.now())
+      await pass(5_000)
+      expect(held).toContain("a: another app has the computer's microphone")
+      micHeld = async () => false
+      await pass(63_000)
+      expect(said).toEqual([{ ids: ['a'], back: { finished: 0, isQuiet: true } }])
+    })
     // A moment that is there was "not yet" by a millisecond, for as long as anybody waited: a clock goes on while it is asked (2026-12-31).
     it('though the clock goes on at each look at it', async () => {
       opening.close()
