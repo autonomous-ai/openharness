@@ -68,13 +68,17 @@ describe('who made it', () => {
     expect(await since(tableOf(...PI, [98, 97, program, 2], [97, 1, 'kitty', 0]), { platform })).toBeNull()
   })
 
-  it.each(['/Users/made/.local/bin/zsh (figterm)', 'kiro-cli-term', 'nvim', 'vim'])('one that a person has in their own terminal: before them as that is: %s', async (program) => {
+  it.each(['/Users/made/.local/bin/zsh (figterm)', 'kiro-cli-term', 'nvim', 'vim', 'emacs'])('one that a person has in their own terminal: before them as that is: %s', async (program) => {
     const inIt = (outer: string): Map<number, RunningProcess> => tableOf(...PI, [98, 97, program, 2], [97, 96, 'zsh', 2], [96, 1, outer, 0])
     expect(await since(inIt('kitty'))).toBe(0)
     expect(await since(inIt('expect'))).toBeNull()
     // The editor's own server has none, and a script's editor has nobody.
     expect(await since(tableOf(...PI, [98, 97, program, 0], [97, 96, program, 2], [96, 95, 'zsh', 2], [95, 1, 'kitty', 0]))).toBe(0)
     expect(await since(tableOf(...PI, [98, 1, program, 0]))).toBeNull()
+  })
+
+  it.each(['nvim --headless', 'vim -es', 'emacs --daemon', 'emacs --batch', 'emacs --fg-daemon'])('an editor that nobody is at: none: %s', async (args) => {
+    expect(await since(tableOf(...PI, [98, 97, args.split(' ')[0], 2, 0, args], [97, 96, 'zsh', 2], [96, 1, 'kitty', 0]))).toBeNull()
   })
 
   it('one that isn\'t known is told of, by its process alone', async () => {
@@ -108,7 +112,7 @@ describe('who made it', () => {
 
 describe('in a multiplexer', () => {
   const said = (...lines: string[]) => ({ exec: vi.fn(async (_program: string, _args: readonly string[]) => lines.join('\n')) })
-  const PANE = `pane|$1|/dev/ttys001|${at(5) / 1_000}|1`, CLIENT = 'client|$1|/dev/ttys005|50'
+  const PANE = `pane|$1|/dev/ttys001|${at(5) / 1_000}|1`, CLIENT = `client|$1|/dev/ttys005|50|${at(5) / 1_000}`
   const TMUX: Made[] = [...PI, [98, 1, 'tmux', 0, 0, 'tmux new-session -d'], [50, 49, 'tmux', 5, 5], [49, 48, 'zsh', 5], [48, 1, 'kitty', 0]]
 
   it('tmux: from when a person came to its session, and none while nobody has, or it is another session\'s', async () => {
@@ -136,10 +140,17 @@ describe('in a multiplexer', () => {
     expect(await since(before, { ...said(PANE, CLIENT), now: async () => undefined })).toBeUndefined()
   })
 
+  it('tmux: another of theirs comes: before them since the first of them runs', async () => {
+    const both: Made[] = [...TMUX, [60, 59, 'tmux', 6, 7], [59, 58, 'zsh', 6], [58, 1, 'kitty', 0]]
+    const second = said(PANE.replace(String(at(5) / 1_000), String(at(7) / 1_000)), CLIENT, `client|$1|/dev/ttys006|60|${at(7) / 1_000}`)
+    const found = (await look(tableOf(...both), second))!
+    expect([found.from, found.came].map((ms) => Math.floor((ms - at(0)) / 60_000))).toEqual([7, 5])
+  })
+
   it('a person can leave a multiplexer, and a window there may be behind another; an app\'s terminal is theirs for good', async () => {
     expect(await look(tableOf(...TMUX), said(PANE, CLIENT))).toMatchObject({ canLeave: true, isInFront: true })
     expect(await look(tableOf(...TMUX), said(PANE.replace(/1$/, '0'), CLIENT))).toMatchObject({ canLeave: true, isInFront: false })
-    expect(await look(tableOf(...PI, [98, 1, 'kitty', 0]))).toEqual({ from: 0, canLeave: false, isInFront: true })
+    expect(await look(tableOf(...PI, [98, 1, 'kitty', 0]))).toEqual({ from: 0, came: 0, canLeave: false, isInFront: true })
   })
 
   it('tmux: the server that has the pane is asked, once for all of its panes', async () => {

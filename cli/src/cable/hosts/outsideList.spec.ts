@@ -41,7 +41,7 @@ vi.mock('./personsRun.js', async (real) => ({
 }))
 vi.mock('./personsTerminal.js', () => ({
   inPersonsTerminal: async (pids: number[], _table: unknown, deps: PersonsTerminalDeps) => (world.unknown.forEach((pid) => deps.unknown?.(pid)), new Map(pids.flatMap((pid) => {
-    const before = world.before.has(pid) ? world.before.get(pid) : { from: 0, canLeave: false, isInFront: true }
+    const before = world.before.has(pid) ? world.before.get(pid) : { from: 0, came: 0, canLeave: false, isInFront: true }
     return before === undefined ? [] : [[pid, before] as const]
   }))),
 }))
@@ -270,7 +270,7 @@ describe('whether a person is at it, where only its process tells', () => {
   })
 
   describe('in a multiplexer', () => {
-    const shows = (from: number, isInFront = true): Before => ({ from, canLeave: true, isInFront })
+    const shows = (from: number, isInFront = true, came = from): Before => ({ from, came, canLeave: true, isInFront })
     const times = (n = 1): unknown => { const one = of(n); return one && { path: one.path, from: one.from, until: one.until } }
     const scan = async (list: OutsideList): Promise<void> => { list.scanned(); await soon() }
 
@@ -354,6 +354,15 @@ describe('whether a person is at it, where only its process tells', () => {
       world.before.set(1, shows(back))
       await scan(list)
       expect(times()).toEqual({ path: WORDS.path, from: iso(back), until: undefined })
+    })
+
+    it('another of their terminals shows it too: nobody left, and what they typed is theirs', async () => {
+      world.before.set(1, shows(STARTED))
+      const list = await begun()
+      await soon(MINUTE)
+      world.before.set(1, shows(Date.now(), true, STARTED))
+      await scan(list)
+      expect(times()).toEqual({ path: WORDS.path, from: from(1), until: undefined })
     })
 
     describe('after a start, in the process that a person had', () => {
