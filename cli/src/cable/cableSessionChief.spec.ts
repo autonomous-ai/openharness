@@ -749,7 +749,7 @@ async function streamed(over: Partial<CableHost> = {}, to?: string) {
   })
   await new Promise((resolve) => server.once('listening', resolve))
   const all = await plugged({ voiceStreamDial: () => ({ url: `ws://127.0.0.1:${(server.address() as AddressInfo).port}`, token: async () => 'token' }), ...over })
-  await all.greet({ ...PRO, ...(to && { lines: 'v2' }) })
+  await all.greet({ ...PRO, ...(to && { lines: 'v4' }) })
   all.port.say({ t: 'voice.begin', agentId: '@chief', lang: 'en', sr: 16_000, uploadId: 'u1', ...(to && { to }) })
   const backend = await transcriber
   const got: Buffer[] = []
@@ -1076,6 +1076,19 @@ describe('a note to Chief that the Pro ended while they still spoke', () => {
     expect([early, heard.text, heard.unsure]).toEqual([0, 'Yes.', ['Yes.']])
   })
 
+  // The agent got four words of a colleague's in place of theirs (2026-12-31).
+  it.each([['has them', 'Yes.'], ['has none in the end', '']])('for an agent, that nobody ended, goes as it was followed, and by the count of no other transcriber: the first %s', async (_, first) => {
+    const transcribe = vi.fn(async () => says('Grandma bakes on Sundays.')), all = await streamed({ transcribe }, 'a1')
+    await all.sound(yes)
+    all.say({ type: 'partial', text: 'Yes.', final: true, start: 0, end: yes.length / 32_000 })
+    await vi.waitFor(() => expect(all.port.of('chief.heard')).toHaveLength(1))
+    all.port.pcm(Buffer.concat([more, more, more, more]))
+    all.port.say({ t: 'voice.end', uploadId: 'u1', heard: true, by: 'time' })
+    await settle()
+    all.say({ type: 'done', text: first })
+    await vi.waitFor(() => expect(noted(all.lines)).toMatchObject([{ text: 'Yes.', to: 'a1' }]))
+    expect(transcribe).not.toHaveBeenCalled()
+  })
   it('and so is what another transcriber makes of it', async () => {
     const { greet, lines, note, port } = await plugged({ transcribe: async () => says('Yes.') })
     await greet()
