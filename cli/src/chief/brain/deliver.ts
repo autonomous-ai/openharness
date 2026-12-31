@@ -28,6 +28,7 @@ import { wantsOf } from './could.js'
 import { findAgent, handles, mentioned, NAMED } from './names.js'
 import { byEar } from './nearName.js'
 import { holdsBoth } from './withChange.js'
+import { waitsInApp } from '../blocked.js'
 import { isToAll, justOf, leftOut, whomTheyMean, type Missed, missedIn, namesIn, pickedIn, saysAllDo, themIn, withoutAll, withoutWhom, partFor, asksOnlyWhom, talkOfWhom, saysMany } from './saidWhom.js'
 import { isGiven, isSame, mostly, readingSaid, type Reading, type Way } from './reads.js'
 import { agrees_, leaving, letsGo, saysDone, saysDoneBySelf } from './letgo.js'
@@ -1111,6 +1112,13 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       if (!said.turn.isOffered && saysThere(said.turn.heard)) return no(`"${said.turn.heard}" only says that they hear you, and is no answer to ${d.id}. Nothing was sent. Put the question to them again.`)
       if (!said.turn.isOffered && asksFirst(said.turn.heard, d, reader.agents())) return no(`They ask something first: "${said.turn.heard}". Nothing was sent. Answer that, and put the question to them again.`)
       if (!said.turn.isOffered && wantsTime(said.turn.heard, d)) return no(`They want time for ${d.id}: "${said.turn.heard}" is no answer for its agent. Nothing was sent. Put it off, and say that they may take their time.`)
+      // What one in another app asks is answered there alone, whatever they say to it here. It was put to them again, for a yes that could go nowhere (2027-01-01).
+      const { app, state } = reader.agent(d.agent) ?? {}
+      if (d.isAtKeyboard && app !== undefined && state === 'asking') {
+        const sent: Sent = { agent: d.agent, text: words, decision: d.id, ok: false, reason: waitsInApp(name, app) }
+        said.turn.sent.push(sent)
+        return { ok: true, sent: [sent] }
+      }
       // "Yes" is about what they were just asked. For any other decision their words have to say which.
       const about = `${d.question} ${d.options.join(' ')} ${d.spoken} ${name}`
       const asked = said.turn.table === d.id && !said.turn.isFar

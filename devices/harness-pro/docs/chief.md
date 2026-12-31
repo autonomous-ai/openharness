@@ -375,7 +375,8 @@ agent to agent to see what waits, is what it is there for (owner, 2026-12-29). `
   talk with Chief or its closing; what waited then comes at that pause. What Chief typed for them to an agent is no talk with it.
   Of an agent in another app nobody sees whether they still look at it, so what it asks is theirs alone for two minutes from when it
   asked, and then comes once at the next pause. A "Yes." to one that waits in its app is answered with where it is ("It is in iTerm.",
-  of several "They are in iTerm."), told of or not, and sends nothing.
+  of several "They are in iTerm."), told of or not, and sends nothing. "Tell it
+  yes." is asked for no second time either: "Nothing sent. Docs in iTerm needs you. Open it to answer."
 - While the agent works on, its question stays on the list. A deadline the agent named can bring it up once even then.
   Chief gives fifteen minutes to act. If it first hears of the deadline with less time left, it waits half of what remains.
   Chief checks the deadline at the warning time even while another item waits for a break. The warning can come within a minute of the previous talk, and one with fifteen minutes or less left is not held back as Chief began a talk within the last ten. Quiet, a lock, absence, a live talk or

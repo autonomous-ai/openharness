@@ -13,12 +13,14 @@ import { FakeDevices, FakeReader, folder, written } from './testing/fakes.js'
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, docs: ChiefAgent, shop: ChiefAgent, says: string, delivery: Delivery, took: string[]
 /** What the model's tool is given, once. */
 let order: { to: ChiefAgent; message: string } | undefined
+/** The question that the model gives their words to, once. */
+let decides: Decision | undefined
 /** What the model was last told. */
 let told = ''
 beforeEach(async () => {
   vi.useFakeTimers({ now: new Date(2026, 11, 31, 14, 0) })
   const book = new Book(folder())
-  reader = new FakeReader(); devices = new FakeDevices(); says = ''; took = []; order = undefined
+  reader = new FakeReader(); devices = new FakeDevices(); says = ''; took = []; order = decides = undefined
   docs = reader.add('Docs'); shop = reader.add('Shop')
   reader.write(docs, 'agent', 'I am working on the guide and the letters.', { state: 'idle', app: 'iTerm' })
   reader.write(shop, 'agent', 'The prices are in.', { state: 'idle' })
@@ -38,6 +40,9 @@ beforeEach(async () => {
         told = text
         const its = order
         order = undefined
+        const d = decides, heard = talk.turn()?.heard ?? ''
+        decides = undefined
+        if (d) await delivery.decide(talk.turn(), { decision: d.id, words: heard, clear: true })
         if (its) await delivery.tell(talk.turn(), { agents: [its.to.id], isById: true, message: its.message, words: its.message })
         return { text: written(says, text), tokens: 1 }
       },
@@ -302,5 +307,16 @@ describe('in which app it is', () => {
     expect([inApp('Docs in iTerm', 'iTerm'), waitsInApp('Docs in iTerm', 'iTerm')]).toEqual(['Docs in iTerm', THERE])
     expect(leaveSaid([{ who: ['Docs in iTerm', 'Shop'], app: 'iTerm' }], 'en')).toBe('Docs and Shop in iTerm need you. Open them to answer.')
     expect(areThereSaid([{ name: 'Docs in iTerm', app: 'iTerm' }, { name: 'Docs in Cursor', app: 'Cursor' }], 'en')).toBe('Docs is in iTerm and Docs is in Cursor.')
+  })
+})
+
+// "Tell it yes." "Bakery asks: run the print command for the price list?": the yes to that could go nowhere either (2027-01-01).
+describe('an answer that they give Chief for one that waits in its app', () => {
+  it.each(['Tell it yes.', 'Say yes to it.', 'Tell Docs yes.', 'Tell it no.', 'Tell it the red one.'])('"%s" is asked for no second time: they hear where it is', async (words) => {
+    waits()
+    decides = decisions.add({ kind: 'access', agent: docs.id, message: reader.agent(docs.id)!.last, question: 'Which door is it?', options: [], facts: [], spoken: THERE, pick: -1, why: '', isAtKeyboard: true, brought: 'think' })
+    const d = decides
+    expect(await say(words)).toBe(`Nothing sent. ${THERE}`)
+    expect([took, decisions.get(d.id)?.how]).toEqual([[], undefined])
   })
 })
