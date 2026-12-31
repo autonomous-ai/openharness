@@ -56,6 +56,8 @@ export interface OutsideRow {
    *  agent says is its own all the same. */
   from?: string
   until?: string
+  /** The process that a person has or had before them, by a digest: after another start of the devices it is known again. */
+  process?: string
   /** When the dial last sent it a Clarify, ISO: the prompt at that time is not the person's. */
   clarifiedAt?: string
 }
@@ -84,16 +86,16 @@ function questionIn(value: unknown): OutsideRow['question'] {
 
 /** [value] with what a row may hold and nothing else, as it is written and as it is read. Null where any of it is wrong. */
 function rowIn(value: unknown): OutsideRow | null {
-  const { id, engine, conversation, path, store, name, folder, app, state, since, question, hasTerminal, from, until, clarifiedAt } = (value ?? {}) as Record<string, unknown>
+  const { id, engine, conversation, path, store, name, folder, app, state, since, question, hasTerminal, from, until, process: run, clarifiedAt } = (value ?? {}) as Record<string, unknown>
   const ours = oneOf(PROCESS_ENGINES, engine), stands = oneOf(STATES, state), at = timeIn(since), asked = questionIn(question), begun = timeIn(from), left = timeIn(until), clarified = timeIn(clarifiedAt)
   if (typeof id !== 'string' || !ID.test(id) || !ours || typeof conversation !== 'string' || !PLAIN.test(conversation)) return null
   if (typeof name !== 'string' || typeof folder !== 'string' || typeof app !== 'string' || !stands || !at || typeof hasTerminal !== 'boolean') return null
   if ((path !== undefined && !isPlace(path)) || (store !== undefined && !isPlace(store)) || (path !== undefined && store !== undefined)) return null
-  if ((question !== undefined && !asked) || (from !== undefined && !begun) || (until !== undefined && !left) || (clarifiedAt !== undefined && !clarified)) return null
+  if ((question !== undefined && !asked) || (from !== undefined && !begun) || (until !== undefined && !left) || (run !== undefined && !(typeof run === 'string' && DIGEST.test(run))) || (clarifiedAt !== undefined && !clarified)) return null
   return {
     id, engine: ours, conversation, ...(path !== undefined && { path }), ...(store !== undefined && { store }),
     name: nameIn(name), folder: nameIn(folder.split(/[\\/]/).filter(Boolean).at(-1) ?? ''), app: nameIn(app),
-    state: stands, since: at, ...(asked && { question: asked }), hasTerminal, ...(begun && { from: begun }), ...(left && { until: left }), ...(clarified && { clarifiedAt: clarified }),
+    state: stands, since: at, ...(asked && { question: asked }), hasTerminal, ...(begun && { from: begun }), ...(left && { until: left }), ...(run !== undefined && { process: run as string }), ...(clarified && { clarifiedAt: clarified }),
   }
 }
 

@@ -25,6 +25,8 @@ export interface PersonsTerminalDeps {
   platform?: NodeJS.Platform
   /** The list of processes read now, for a client that came after the one that is given. Undefined: it was read a moment ago. */
   now?(): Promise<Table | undefined>
+  /** Told of the process that made a terminal and isn't known here. */
+  unknown?(pid: number): void
 }
 
 export interface Before {
@@ -40,16 +42,23 @@ export interface Before {
 const LINUX_TERMINALS = new Set([
   'gnome-terminal-', 'ptyxis-agent', 'kgx', 'konsole', 'yakuake', 'xterm', 'urxvt', 'st', 'foot', 'tilix', 'terminator', 'guake',
   'xfce4-terminal', 'mate-terminal', 'lxterminal', 'qterminal', 'terminology', 'deepin-terminal', 'io.elementary.t', 'rio',
-  'zed-editor', 'windsurf', 'codium', 'code-insiders',
+  'zed-editor', 'windsurf', 'codium', 'code-insiders', 'cosmic-term', 'hyper', 'tabby', 'waveterm', 'tilda', 'sakura', 'antigravity',
+  'kiro', 'trae', 'positron', 'emacs', 'emacs-gtk',
 ])
-/** Those of macOS that no table of the dial names. */
-const MAC_TERMINALS = new Set(['com.microsoft.VSCodeInsiders', 'com.vscodium', 'com.vscodium.VSCodiumInsiders'])
+/** Those of macOS that no table of the dial names, most by their Homebrew casks. */
+const MAC_TERMINALS = new Set([
+  'com.microsoft.VSCodeInsiders', 'com.vscodium', 'com.vscodium.VSCodiumInsiders', 'com.google.antigravity', 'dev.kiro.desktop', 'com.trae.app',
+  'com.voideditor.Void', 'com.rstudio.positron', 'co.posit.positron', 'org.gnu.Emacs', 'com.conductor.app',
+])
 /** A login from another computer, whose person is at their own. On macOS it is by the title it gives itself: `sshd-session: made@ttys001`. */
-const LOGIN = /(^|\/)(sshd|sshd-session|mosh-server)(: [^/]*)?$/
+const LOGIN = /(^|\/)(sshd|sshd-session|mosh-server|etterminal|tailscaled)(: [^/]*)?$/
 /** Herdr Core makes the terminals that the Herdr app shows, as Orca's does for Orca. */
 const APPS_HOSTS = new Set(['herdr-core'])
 /** What VS Code and its kin run on the computer they are connected to: Node, by its name. */
 const REMOTE_EDITOR = /\/\.[\w-]+-server\/.*\s--type=ptyHost\b/
+/** What a person runs in a terminal and makes one of its own in it: what completes their commands there, by a title such as `zsh (figterm)`,
+ *  and an editor. That one is before them as the outer is. */
+const INNER = /^(n?vim|(.* \()?(figterm|qterm|kiro-cli-term)\)?)$/
 const MULTIPLEXERS = new Set(['tmux', 'zellij', 'herdr', 'screen'])
 /** A client in a pane of another multiplexer, and that in one more. */
 const NESTED_MOST = 3
@@ -148,7 +157,14 @@ export async function inPersonsTerminal(pids: readonly number[], listed: Table, 
     // The computer's own console, which nobody makes.
     if (!maker) return /^\/dev\/tty\d+$/.test(own) ? from0 : null
     const row = table.get(maker.pid)!, host = hostOf(row)
-    if (!host || !MULTIPLEXERS.has(host)) return await isTerminals(row) ? from0 : null
+    if (!host || !MULTIPLEXERS.has(host)) {
+      // The editor's own server has no terminal: the one that started it does.
+      const outer = INNER.test(basename(commandOf(row))) ? parentChain(row.pid, table).find((parent) => on.get(parent.pid)) : undefined
+      if (outer) return beforeOf(outer.pid, depth + 1)
+      if (await isTerminals(row)) return from0
+      deps.unknown?.(row.pid)
+      return null
+    }
     if (host !== 'tmux') return onlyOnes(row, host, depth)
     const lines = await tmuxOf(row), panes = lines.filter(([kind, , tty]) => kind === 'pane' && tty === own)
     // It didn't answer, or another server did.
