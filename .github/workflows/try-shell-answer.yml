@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 env:
-  REF: d3bb672dfe907b3ae1bb9d84eeed991ef1b50fd8
+  REF: b13ebfc23def764f3762ee69b1e97204a9d5462b
   LANG: en_US.UTF-8
   SHELL: /bin/zsh
 jobs:
