@@ -27,8 +27,8 @@ void pod_nav_sync(pod_nav_t *, const pod_model_t *);
 int pod_line(const pod_model_t *, uint8_t rows[POD_APPS_MAX]);
 int pod_members(const pod_nav_t *, const pod_model_t *, const pod_agent_t **out);
 
+enum { POD_SLIDE_MS = 300 };   // Live's keys glide to other places, and no finger presses one for so long
 // Live's keys, three by three: where the first row begins, under the names, and how far it is from one to the next.
-enum { POD_SLIDE_MS = 300 };
 // The round dial has pages: a row is a page's agents there, and one of them fills the glass.
 #ifndef POD_LIVE_TOP
 #define POD_LIVE_TOP 78
