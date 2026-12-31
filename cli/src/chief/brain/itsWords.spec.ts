@@ -783,6 +783,15 @@ describe('a yes or a no alone behind something small they had asked is never met
         expect(wentNow().slice(length)).toHaveLength(1)
       }
     })
+    it.each(['Yes, apart from the last one.', 'Save the last one.', 'My wife wants to keep the first two.', 'Can you keep the last one?'])('"%s" stands beside May, and more than May never goes', async (words) => {
+      await asked(DRAFTS)
+      await then('Yes, but only the ones from May.')
+      says = ['All right.']
+      await then(words)
+      await then('Yes.')
+      await then('Yes.')
+      expect(wentNow().filter((one) => !/May/.test(one))).toEqual([])
+    })
     it('a limit that Chief took for the other option is still one', async () => {
       const d = decisions.get((await asked(DRAFTS), decisions.open()[0]!.id))!
       says = ['Send keep them to Otter?']
@@ -793,13 +802,12 @@ describe('a yes or a no alone behind something small they had asked is never met
       await then('Yes.')
       expect([d.question, wentNow().filter((one) => /^Delete the 40 old drafts\.?$/.test(one))]).toEqual([DRAFTS.question, []])
     })
-    it('that a no stands is said once, and the yes behind it hears what it was', async () => {
+    it('a no to what was read back asks them once more: the yes to that hears it as it was, and never the whole', async () => {
       await asked(DRAFTS)
       await then('Yes, but only the ones from May.')
-      await then('No.')
+      expect(await then('No.')).toMatch(/Nothing sent\..*\?$/)
       says = ['Lamp is working on the guide.']
       await say('What is Lamp doing?')
-      expect(await then('Yes.')).toBe('You said no to Otter, and that stands.')
       expect([await then('Yes.'), wentNow()]).toEqual([expect.stringMatching(/only the ones from May\?$/), []])
     })
     it('nor is it said again behind something else', async () => {
@@ -827,14 +835,6 @@ describe('a yes or a no alone behind something small they had asked is never met
       await then('Only the ones from May.')
       await then('Yes.')
       expect(wentNow()).toEqual(['Delete the 40 old drafts, only the ones from May'])
-    })
-    it('and so behind a no to what was read back', async () => {
-      await asked(DRAFTS)
-      await then('Yes, but only the ones from May.')
-      await then('No.')
-      says = ['Lamp is working on the guide.']
-      await say('What is Lamp doing?')
-      expect([await then('Yes.'), wentNow()]).toEqual(['You said no to Otter, and that stands.', []])
     })
     it('"Ừ, bảo Lamp đi." limits nothing: they are not asked for the whole of it again and again', async () => {
       await asked({ question: 'Xoá 40 bản nháp cũ?', spoken: 'Otter muốn xoá 40 bản nháp cũ. Xoá nhé?', options: ['Xoá 40 bản nháp cũ.', 'Giữ lại.'], topic: 'Bản nháp cũ' })
