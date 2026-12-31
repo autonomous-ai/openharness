@@ -66,6 +66,9 @@ describe('the check', () => {
 
   it.each([
     ['{"same": "d12", "settled": null, "why": "one price"}', { cover: { is: 'same', as: 'd12' }, why: 'one price' }],
+    ['{"same": "d12", "apart": "", "settled": null}', { cover: { is: 'same', as: 'd12', apart: '' }, why: '' }],
+    ['{"same": "d12", "apart": null, "settled": null}', { cover: { is: 'same', as: 'd12' }, why: '' }],
+    ['{"same": "d12", "apart": "one is for the year", "settled": null}', { cover: { is: 'same', as: 'd12', apart: 'one is for the year' }, why: '' }],
     ['Sure:\n```json\n{"same": "D12-k3f"}\n```', { cover: { is: 'same', as: 'd12-k3f' }, why: '' }],
     ['{"same": "", "settled": {"agent": " Site ", "message": "#7"}}', { cover: { is: 'settled', agent: 'Site', message: 7 }, why: '' }],
     ['{"same": "none", "settled": null, "why": "two things"}', { cover: { is: 'none' }, why: 'two things' }],

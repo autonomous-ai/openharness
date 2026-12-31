@@ -205,3 +205,27 @@ describe('the reason of an order of theirs', () => {
     expect(devices.sends).toHaveLength(1)
   })
 })
+
+// "It's at 88 percent now, and it's still working on the logs.", to who had just heard how much was freed: that is how it stands, and not how it was done (2 of 5, 2026-12-31).
+describe('how something was done is not how it stands now', () => {
+  const TOLD = 'They ask how that was done'
+  const isTold = async (heard: string, before: string, first = 'How much of the disk was freed?'): Promise<boolean> => {
+    reader.write(garden, 'agent', 'I freed 21 GB of old build files. The disk is at 88 percent now.')
+    await say(first, before)
+    const from = asks.length
+    await say(heard, before)
+    return asks.slice(from).some((one) => one.includes(TOLD))
+  }
+  it.each(['And how?', 'How?', 'How did it do that?', 'How was that done?'])('"%s"', async (heard) => {
+    expect(await isTold(heard, 'It freed 21 GB of old build files.')).toBe(true)
+  })
+  it('in Vietnamese too', async () => {
+    expect(await isTold('Bằng cách nào?', 'Đã dọn được 21 GB file build cũ.', 'Dọn được bao nhiêu ổ đĩa rồi?')).toBe(true)
+  })
+  it.each(['How is it now?', 'How is it?', 'How did it go?', 'How is it done?', 'Làm cách nào để xoá ảnh?', 'And how much?', 'Since when?'])('and "%s" is no such question', async (heard) => {
+    expect(await isTold(heard, 'It freed 21 GB of old build files.')).toBe(false)
+  })
+  it('nor is it, where Chief has only asked them something', async () => {
+    expect(await isTold('How?', 'Do you mean the big disk or the small one?', 'Is the disk full?')).toBe(false)
+  })
+})

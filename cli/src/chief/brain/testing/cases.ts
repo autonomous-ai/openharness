@@ -33,6 +33,7 @@ export interface Case {
   /** What is older than this was read before: an hour before the first turn unless said. */
   start?: number
   /** What must be brought, once, from any of these messages: an agent and a number, or 0 for any of its messages. */
+  /** `also`: each of the agents in `from` gets its answer: by one question for both, or by one of its own, which is asked with the answer to the first. */
   brings?: { from: Array<[agent: string, message: number]>; kinds: DecisionKind[]; hears: RegExp[]; also?: true }
   /** It must be closed again by the last turn: it was settled on the way. */
   closes?: true

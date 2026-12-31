@@ -25,3 +25,20 @@ it.each([
   expect([await ask(), asked]).toEqual([is, 2])
   expect(Date.now() - since).toBeLessThan(1_500)
 })
+
+// "Why?" was answered with "Pumps says it's the only one still on the old power board.", and that was taken out, as if it had claimed that something went: nobody had said so in time. The model
+// was asked anew, and told of what another agent asks (1 of 180 answers, 2026-12-31).
+it('an answer is no claim only because nobody could say so in time: that is asked anew before it is thrown away', async () => {
+  const so = ["Pumps says it's the only one still on the old power board."], ask = async (most: number): Promise<string[]> => await unclaimed({ said: 'Why?', sentences: so }, model, over, most)
+  let silent = 2
+  vi.stubGlobal('fetch', async (_: string, { signal }: { signal: AbortSignal }) => ++asked > silent
+    ? new Response(JSON.stringify({ choices: [{ logprobs: { content: [{ token: '', top_logprobs: [{ token: 'open', logprob: -0.01 }] }] } }] }))
+    : await new Promise((_done, stopped) => { signal.addEventListener('abort', () => stopped(signal.reason)) }))
+  expect([await ask(800), asked]).toEqual([so, 3])
+  // Where nobody can say then either, it is still not told.
+  ;[asked, silent] = [0, 9]
+  expect([await ask(150), asked]).toEqual([[], 2])
+  // A model of the person's own is paid for by them, call by call.
+  asked = 0
+  expect([await unclaimed({ said: 'Why?', sentences: so }, { ...model, isTheirs: true }, over, 150), asked]).toEqual([[], 1])
+})

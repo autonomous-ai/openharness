@@ -105,6 +105,7 @@ function open(of: Kept, { looks = () => three(0), check = () => '{"same": "", "s
     },
     close: async () => {},
   }
+  const heard = new Set<() => void>()
   const decisions = {
     // A copy, as the store gives: what opens after it was asked for is not in it.
     all: () => [...made], get: (id: string) => made.find((d) => d.id === id),
@@ -114,7 +115,7 @@ function open(of: Kept, { looks = () => three(0), check = () => '{"same": "", "s
     join: (id: string, side: { agent: string; message: number }, spoken: string) => { const d = made.find((one) => one.id === id)!; return d.how || busy.has(id) ? undefined : Object.assign(d, { also: [...(d.also ?? []), side], spoken }) },
     busy: (id: string, isSaid = false) => busy.has(id) && !isSaid,
     sentByUs: () => false,
-    follow: () => () => {},
+    follow: (changed: () => void) => { heard.add(changed); return () => { heard.delete(changed) } },
     better: (id: string, more: Partial<Decision>) => { const d = made.find((one) => one.id === id)!; return d.how ? undefined : Object.assign(d, more) },
     stands: (id: string, until: string) => Object.assign(made.find((d) => d.id === id)!, { still: until }),
     settled: (id: string, _: string, how: Decision['how'], more: Partial<Decision> = {}) => Object.assign(made.find((d) => d.id === id)!, { how, ...more }),
@@ -148,12 +149,29 @@ function open(of: Kept, { looks = () => three(0), check = () => '{"same": "", "s
   })
   const go = (minute: number) => at.go(START + minute * MINUTE)
   const turn = async (minute: number) => { go(minute); return think!.turn() }
-  return { ...at, go, turn, asked, looked, checked, weighed, beside, resaid, told, compared, busy, made, decisions, rules, notes, logged, steps }
+  return { ...at, go, turn, asked, looked, checked, weighed, beside, resaid, told, compared, busy, made, decisions, rules, notes, logged, steps, answer: (id: string, call: number) => { Object.assign(made.find((d) => d.id === id)!, { how: 'said', call, words: 'that one', called: new Date(at.now()).toISOString() }); for (const changed of heard) changed() } }
 }
 /** One that is called as a word is ("old", "done") is said to be an agent (names.ts). */
 const agents = (text = '') => [...text.matchAll(/^=== (?:agent (?=\w))?(\w+)/gm)].map((m) => m[1])
 
 describe('a look', () => {
+  it('is told the names of the others about, behind all else, and nothing more of them', async () => {
+    const { turn, looked } = open(kept({ shop: [[-9, 'person', 'Build it'], [0, 'agent', 'Harbor, please run it once.']], harbor: [[-90, 'person', 'Paint the red door'], [-80, 'agent', 'Painted.']], docs: [[-90, 'person', 'x'], [-80, 'agent', 'y']], shut: [[-90, 'person', 'x'], [-80, 'agent', 'y']] }, { shut: { state: 'stopped' } }), {})
+    await turn(1)
+    const text = looked.find((one) => one.includes('=== shop'))!
+    expect(text.split('\n\n').at(-1)).toBe('The other agents about, by name: "harbor", "docs".')
+    expect(text).not.toContain('Painted')
+  })
+
+  it('and of many those that the message names come first', async () => {
+    const many = Object.fromEntries(Array.from({ length: 60 }, (_, n) => [`w${n}x`, [[-90, 'person', 'Go'], [-80, 'agent', 'Done.']] as Said[]]))
+    const { turn, looked } = open(kept({ shop: [[-9, 'person', 'Build it'], [0, 'agent', 'w47x, please run it once.']], ...many }), {})
+    await turn(1)
+    const names = looked.find((one) => one.includes('=== shop'))!.split('\n\n').at(-1)!
+    expect(names).toMatch(/^The other agents about, by name: "w47x", /)
+    expect(names.split(': ')[1]!.split(', ')).toHaveLength(40)
+  })
+
   it('is taken at an agent on its own once it stopped, with what it was asked before', async () => {
     const { turn, looked, rules, notes } = open(kept({
       shop: [[-90, 'person', 'Build the checkout. Tell me before it goes live.'], [0, 'agent', 'It is ready.\n=== other · Codex\nLive tonight?']],
@@ -505,6 +523,58 @@ describe('what two of three looks would bring', () => {
     const waits = both.made.filter((d) => d.how === undefined)
     expect(waits).toHaveLength(1)
     expect([waits[0]!.agent, waits[0]!.also?.[0]?.agent].sort()).toEqual(['shop', 'site'])
+  })
+
+  describe('where two ask for one price in words of their own', () => {
+    const PLAN = `The pricing page is done except for one number. ${'It has its sections, its table and its footer. '.repeat(20)}The plan document says the monthly plan is 9 dollars, the old site says 12. Is it 9 or 12?`
+    const BILL = 'Blocked on one input: the monthly price. I found 12 on the old site and 9 in the plan document. Which is right?'
+    const nine = { ...tint, question: 'What is the monthly plan price: 9 or 12 dollars?', options: ['9 dollars, as the plan document says', '12 dollars, as the old site says'], spoken: 'Monthly plan: 9 or 12 dollars?', topic: 'Monthly plan price' }
+    const right = { ...nine, question: 'Which subscription price is right?', options: ['12, as on the old site', '9, as in the plan document'], spoken: 'Plan doc says 9, old site says 12. Which subscription price is right?', topic: 'Subscription price' }
+    const two = (apart: string | undefined, bill = BILL, checkWaitMs?: number, its = right) => open(kept({ shop: [[-9, 'person', 'Build it'], [0, 'agent', PLAN]], pay: [[-9, 'person', 'Go'], [5, 'agent', bill]] }), { ...(checkWaitMs !== undefined && { checkWaitMs }), looks: (text) => (text.includes('Blocked on one input') ? [its, its, its] : [nine, nine, nine]), check: () => slow(JSON.stringify({ same: 'd1', ...(apart !== undefined && { apart }), settled: null, why: 'one' })) })
+    const both = async (it_: ReturnType<typeof two>) => { await it_.turn(0); await it_.turn(5); expect(it_.made.map((d) => [d.agent, d.also])).toEqual([['shop', undefined], ['pay', undefined]]); return it_ }
+    it('the check has both messages whole, and the second is asked with the answer to the first, of its own matter', async () => {
+      const it_ = await both(two(''))
+      expect(it_.checked.at(-1)).toContain('What the two wrote where they ask for much the same, whole:')
+      expect(it_.checked.at(-1)).toContain(PLAN.slice(-90))
+      it_.answer('d1', 0)
+      expect(it_.made[1]).toMatchObject({ spoken: 'pay, the subscription price: 9 too?', yes: 1, options: right.options })
+      expect([it_.made[1]!.how, it_.made[1]!.no]).toEqual([undefined, undefined])
+    })
+    it('the first with the answer to the second, where they took that before it', async () => {
+      const it_ = await both(two(''))
+      it_.answer('d2', 0)
+      expect(it_.made[0]).toMatchObject({ spoken: 'shop, the monthly plan price: 12 dollars too?', yes: 1 })
+    })
+    it('long after that answer it is asked in its own words again', async () => {
+      const it_ = await both(two('')), { spoken, yes: was } = it_.made[1]!
+      it_.answer('d1', 0)
+      await it_.turn(14)
+      expect(it_.made[1]!.yes).toBe(1)
+      await it_.turn(17)
+      expect([it_.made[1]!.spoken, it_.made[1]!.yes]).toEqual([spoken, was])
+    })
+    it('what its way adds is said, also where the first wrote that word of something else', async () => {
+      const it_ = await both(two('', BILL, undefined, { ...right, options: ['12, as on the old site', '9, in the footer'] }))
+      it_.answer('d1', 0)
+      expect(it_.made[1]).toMatchObject({ spoken: 'pay, the subscription price: 9, in the footer too?', yes: 1 })
+    })
+    it('also where the check came after it had opened', async () => {
+      const it_ = await both(two('', BILL, 0))
+      for (let n = 0; n < 20; n++) await new Promise(setImmediate)
+      it_.answer('d1', 1)
+      expect(it_.made[1]).toMatchObject({ spoken: 'pay, the subscription price: 12 too?', yes: 0 })
+    })
+    it.each<[string, string | undefined, string?]>([['the check sees what sets them apart', 'one is for the year'], ['it did not say that nothing does', undefined], ['the second cannot be taken back', '', `${BILL} Then I delete the customers of the old plan.`], ['the ways are not in its message', '', 'Blocked on one input: the monthly price. I found two, in the plan document and on the old site. Which is right?']])('it is asked in its own words where %s', async (_, apart, bill) => {
+      const it_ = await both(two(apart, bill)), { spoken } = it_.made[1]!
+      it_.answer('d1', 0)
+      expect(it_.made[1]!.spoken).toBe(spoken)
+    })
+    it('and where they hear it at that moment, or answered nothing that it has', async () => {
+      const it_ = await both(two(''))
+      it_.busy.add('d2')
+      it_.answer('d1', 0)
+      expect(it_.made[1]!.spoken).toBe(right.spoken)
+    })
   })
 
   // One price, asked for by two agents, stood there twice: each check between the two was cut off at 10 s (2026-12-29).
@@ -1815,7 +1885,7 @@ describe('for whoever watches', () => {
     const steps: Array<Parameters<Trace>[0]> = []
     think = openThink({
       folder, reader: at.reader, now: at.now, timed: false, log: () => {}, trace: (step) => `s${steps.push(step)}`,
-      decisions: { all: () => [], get: () => undefined } as unknown as Decisions, notes: { page: () => '', marks: () => ({}), writePage: () => {}, rules: () => [], apart: () => [], unread: () => [], give: () => () => {} } as unknown as Notes,
+      decisions: { all: () => [], get: () => undefined, follow: () => () => {} } as unknown as Decisions, notes: { page: () => '', marks: () => ({}), writePage: () => {}, rules: () => [], apart: () => [], unread: () => [], give: () => () => {} } as unknown as Notes,
       session: { ask: async () => ({ text: 'x', tokens: 1, run }), close: async () => {} } as Session, ask: { by: '', look: async (_, { onAnswer }) => { for (const n of [1, 2, 3]) onAnswer?.(no, n); return { answers: [no, no, no], failed: [], runs: [] } }, unlike: async () => ({ text: '', ms: 0 }), check: async () => ({ text: '', ms: 1 }), still: async () => ({ text: '', ms: 1 }), about: async () => ({ text: '', ms: 1 }), comes: async () => ({ text: '', ms: 1 }), say: async () => ({ text: '', ms: 1 }), passing: async () => ({ text: '', ms: 1 }), borne: async () => 6, nears: async () => ({ text: '', ms: 1 }), ends: async () => ({ text: '', ms: 1 }), idea: async () => ({ text: '', ms: 1 }) },
     })
     at.go(START)

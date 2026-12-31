@@ -6,14 +6,15 @@ import { codeLine, markIn, newCode, withoutCode, withoutOffers, withoutTags, typ
 import { leaving } from '../letgo.js'
 import { asksIn, OTHERS_LETTERS, outward } from '../outward.js'
 import type { Decision } from '../../types.js'
-import { EVERYDAY, EXCHANGES, LATELY_MS, oneLine, took, type Since, type Stands, type Talked } from '../brief.js'
+import { EVERYDAY, EXCHANGES, LAST_WORDS, LATELY_MS, oneLine, took, type Since, type Stands, type Talked } from '../brief.js'
 import { alike, isBreach, isIdea } from '../check.js'
 import { clauses, asksFact, asksWhatFirst, asksHowMuch, answersIt, asksToHear, asksForIt, asksBackground, asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksTaste, asksView, asksWhatFor, asksWhy, content, doubts, echoes, hasMoreParts, isAnswer, isForChief, isNote, isOrder, isQuestion, isYesOrNo, ordersIt, passesOn, plain, type PutOf, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, turnsAway, viewOf, wantsAnswer, wantsMore, wantsFrom, wishesForWork, within, wrongTongue, afterYes, isYes, optionOf, namesAThing, saysStop } from '../heard.js'
 import { callsChief, asSaid } from '../lead.js'
 import { mentioned, NAMED } from '../names.js'
 import { nearAsked } from '../nearName.js'
 import { asksPast, dated, followsPast, missingTime, namesPast } from '../back.js'
-import { beside, further } from '../beside.js'
+import { beside, further, lastOf } from '../beside.js'
+import { leavesUntold } from '../untold.js'
 import { asksForHands, byVoice } from '../byVoice.js'
 import { saysPair, withoutPair } from '../pronouns.js'
 import { nearTo } from '../near.js'
@@ -322,7 +323,16 @@ export function openByModel(talk: Talking): ByModel {
     const isOfWork = !isChat || DID_YOU.test(plain(heard))
     const its = talk.stretchOf(heard), stretch = its && await talk.stretchGiven(its)
     if (stretch) (turn.found ??= []).push(...stretch.lines)
-    const written = stretch || isStated || (strict && !isFirst) || !isOfWork || background || isWhy || asksPicture(heard) || asksStuck(heard) ? [] : await beside(talk.reader, heard, { nameOf: (agent) => talk.nameOf(agent.id), now: talk.now(), before: turn.before })
+    const namedNow = mentioned(talk.reader.agents(), heard).filter(({ score }) => score >= NAMED).map(({ agent }) => agent.id)
+    // Of whom they name, or else of whom the two are talking, all that it wrote last: its line in the news ends in the middle of it.
+    const ofWhom = !isQuestion(heard) || acting || !isOfWork || stretch ? [] : namedNow.length ? namedNow : talk.matterOf(turn)?.agents ?? []
+    const nameOf_ = (agent: { id: string }): string => talk.nameOf(agent.id)
+    const [written, last] = await Promise.all([
+      stretch || isStated || (strict && !isFirst) || !isOfWork || background || isWhy || asksPicture(heard) || asksStuck(heard) ? ([] as string[]) : beside(talk.reader, heard, { nameOf: nameOf_, now: talk.now(), before: turn.before }),
+      lastOf(talk.reader, ofWhom, heard, { nameOf: nameOf_, shown: LAST_WORDS }),
+    ])
+    const wrote = last.filter((line) => !written.includes(line))
+    if (wrote.length) (turn.found ??= []).push(...wrote)
     // What the page has not taken in of what they ask how it stands: the newest messages of those agents (part 6).
     const fresh = talk.freshOf(heard)
     const since: Since | undefined = fresh?.news.length || fresh?.unread.length ? {
@@ -331,8 +341,8 @@ export function openByModel(talk: Talking): ByModel {
     } : undefined
     const today = talk.brief.isFresh() ? talk.theirs : []
     // What is being talked of, where they name nobody: only an order leaves open which agent it is for.
-    const matter = isQuestion(heard) && !acting && turn.points === undefined && !mentioned(talk.reader.agents(), heard).some(({ score }) => score >= NAMED) ? talk.matterOf(turn)?.agents.map(talk.nameOf) : undefined
-    const talked = (): Talked => ({ asked: talk.onTable(), ...(matter && { matter }), past: talk.past, unheard: talk.unheard, theirs: today, unsaid: talk.unsaid, tongue: talk.tongue, behind: talk.behind(), background, isWhy, isBare: talk.now() < talk.bareUntil, written, since, stretch, ...(talk.isQuiet() && { quietUntil: Math.max(talk.hushed?.until ?? 0, talk.begun.hush) }) })
+    const matter = isQuestion(heard) && !acting && turn.points === undefined && !namedNow.length ? talk.matterOf(turn)?.agents.map(talk.nameOf) : undefined
+    const talked = (): Talked => ({ asked: talk.onTable(), ...(matter && { matter }), past: talk.past, unheard: talk.unheard, theirs: today, unsaid: talk.unsaid, tongue: talk.tongue, behind: talk.behind(), background, isWhy, isBare: talk.now() < talk.bareUntil, written, wrote, since, stretch, ...(talk.isQuiet() && { quietUntil: Math.max(talk.hushed?.until ?? 0, talk.begun.hush) }) })
     // They went on meanwhile: the session is told nothing that it would take for said.
     if (signal.aborted || early?.signal.aborted) throw new SessionFailed('cancelled', true)
     const told = talk.brief.compose(turn, talked())
@@ -361,7 +371,9 @@ export function openByModel(talk: Talking): ByModel {
     /** It tells of a question that waits, and that nobody has put to them: code reads it to them in its own words, and it was heard twice (2026-12-31). */
     const isOfOpen = (one: string): boolean => !asked && !did() && nearTo(talk.decisions.open(), one, 3).length > 0
     /** [one] may be said before the rest is there: it passes all that the whole would have to. A question is said last. */
-    const mayBegin = (one: string): boolean => !isEcho(one) && !isOfOpen(one) && !isIts(one) && !one.endsWith('?') && !saysUnseen(one) && one.length <= MOST_LETTERS && !hasPair(one) && (talk.tongue === 'en' ? !wrongTongue(one, 'en') : tongueOf(one) === 'vi') && !(isOwners && notPlain(one, heard)) && (!turn.past || ofThen(one) === one)
+    /** It says that somebody has not told it: code looks in what they wrote before that is said. "Bakery hasn't said." was untrue in 3 of 4 (2026-12-31). */
+    const isUnsaid = (one: string): boolean => ofWhom.length > 0 && !one.endsWith('?') && leavesUntold(one, names_())
+    const mayBegin = (one: string): boolean => !isEcho(one) && !isOfOpen(one) && !isIts(one) && !one.endsWith('?') && !saysUnseen(one) && !isUnsaid(one) && one.length <= MOST_LETTERS && !hasPair(one) && (talk.tongue === 'en' ? !wrongTongue(one, 'en') : tongueOf(one) === 'vi') && !(isOwners && notPlain(one, heard)) && (!turn.past || ofThen(one) === one)
       && !(background && [asked!.spoken, turn.before].some((said) => said !== '' && saysAgain(one, said, alike, SAME_AGAIN)))
     /** Whether each sentence that it writes is so, as far as it is known: none may have them think that something went which did not (claims.ts). */
     const reads = new Map<string, Read>()
@@ -576,10 +588,11 @@ export function openByModel(talk: Talking): ByModel {
     if (turn.isPlain) {
       turn.isPlain = false
       // Only where nothing it was given tells that does it look, and they hear at once that it does.
-      if (!turn.spoken && !turn.words && isOfWork && saysUnseen(sentences(reply.text)[0] ?? '')) {
-        const isOver = namesPast(heard), more = isOver ? undefined : await further(talk.reader, heard, { nameOf: (agent) => talk.nameOf(agent.id), now: talk.now(), before: turn.before, given: written })
+      if (!turn.spoken && !turn.words && isOfWork && (saysUnseen(sentences(reply.text)[0] ?? '') || sentences(reply.text).some(isUnsaid))) {
+        const isOfIts = !saysUnseen(sentences(reply.text)[0] ?? '')
+        const isOver = namesPast(heard), more = isOver ? undefined : await further(talk.reader, heard, { nameOf: (agent) => talk.nameOf(agent.id), now: talk.now(), before: turn.before, given: [...written, ...wrote], of: ofWhom })
         // Agents write in English, whatever is spoken here: the model has the other words for it.
-        const isAll = more?.isAll === true && talk.tongue === 'en'
+        const isAll = isOfIts || (more?.isAll === true && talk.tongue === 'en')
         if (more?.lines.length) {
           code.push('nothing that it was given tells that: code looks further, and it answers from that')
           talk.hold(turn, true)
