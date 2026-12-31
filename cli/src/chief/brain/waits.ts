@@ -8,7 +8,7 @@ import type { ChiefAgent, ChiefMessage, Decision, Log, Reader, Trace } from '../
 import { isIdea, isOpen } from './check.js'
 import type { Decisions } from './decisions.js'
 import { flat } from './describe.js'
-import { isBare, isYesOrNo, optionOf, plain, shares } from './heard.js'
+import { isBare, isYesOrNo, optionOf, shares } from './heard.js'
 import { STILL_PROMPT, type Asking } from './look.js'
 import { failureOf } from './reason.js'
 import { asks, closedBy, givenToAnother, PART, readStill, settledItself, stillText, writtenSince } from './still.js'
@@ -18,8 +18,8 @@ const WEIGH_SOON_MS = 300
 const WEIGH_MS = 60_000
 /** With each part of what was said, so many messages before that are known to answer nothing. */
 const BEFORE = 3
-/** So few words drop one question, and more may drop all. */
-const SHORT = 4
+/** They drop more than what was asked last. "That is all" and "not at all" are none of it. */
+const OF_ALL = /(?<!\b(?:at|after|that is|that's|that’s|is) )\b(?:all|everything|both)\b|(?<!\p{L})(?:tất cả|mọi|hết|cả hai)(?!\p{L})/iu
 
 export interface Waits {
   /** More was said to [agent], whose question [id] waits, or by it. [isSoon]: someone wrote to it, or it stopped. */
@@ -122,8 +122,8 @@ export function openWaits({ reader, decisions, ask, nameOf, isLooking, trace, lo
   const askedAfter = (d: Decision, agent: string, message: number, words: ChiefMessage, isEnd: boolean, later: ChiefMessage[]): number | undefined => {
     const at = (o: Decision) => (o.agent === agent ? o.message : o.also?.find((side) => side.agent === agent)?.message) ?? 0
     const newer = decisions.all().filter((o) => o.id !== d.id && at(o) > message && at(o) < words.n).sort((a, b) => at(b) - at(a))[0]
-    // "Never mind" says nothing of either, and is for what was asked last, also where that was never brought.
-    if (isEnd) return plain(words.text).split(' ').length > SHORT || shares(words.text, `${d.question} ${d.options.join(' ')}`) ? undefined : later.findLast((m) => m.from === 'agent' && m.n < words.n && asks(m.text))?.n
+    // "Never mind", however long, says nothing of either, and is for what was asked last, also where that was never brought.
+    if (isEnd) return OF_ALL.test(words.text) || shares(words.text, `${d.question} ${d.options.join(' ')}`) ? undefined : later.findLast((m) => m.from === 'agent' && m.n < words.n && asks(m.text))?.n
     return newer && ((isYesOrNo(words.text) && isBare(words.text)) || optionOf(newer.options, words.text) !== undefined) ? at(newer) : undefined
   }
 

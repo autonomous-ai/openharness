@@ -1314,7 +1314,7 @@ describe('a question that nobody answered', () => {
     const second = { ...change, question: lamp, spoken: `The hall needs a lamp. ${lamp}`, options: ['The tall one', 'The round one'], topic: 'Lamp' }
     const asksIt = (text: string) => (text.includes('No hurry') && !/to judge is #2/.test(text) ? three(0) : text.includes('| Fine.') && /to judge is #4/.test(text) ? three(0) : text.includes(`| ${lamp}`) && !/to judge is #2/.test(text) ? [second, second, second] : [change, change, change])
     it('all that its agent had asked before goes, with no model, and what it asks after that waits', async () => {
-      const it_ = open(kept({ lead: both([[4, 'person', 'All previous mock tasks are closed. Now the lamp.'], [5, 'agent', lamp]]), site: [[-9, 'person', 'Go'], [1, 'agent', 'Put the page up tonight?']] }), { looks: asksIt, still: () => '{"is": "open", "why": "it answers no question"}' })
+      const it_ = open(kept({ lead: both([[4, 'person', 'All previous mock tasks are closed. New one: the lamp.'], [5, 'agent', lamp]]), site: [[-9, 'person', 'Go'], [1, 'agent', 'Put the page up tonight?']] }), { looks: asksIt, still: () => '{"is": "open", "why": "it answers no question"}' })
       for (const minute of [1, 4]) await it_.turn(minute)
       const asked = it_.weighed.length
       for (const minute of [5, 7]) await it_.turn(minute)
@@ -1326,6 +1326,8 @@ describe('a question that nobody answered', () => {
       ['by the model\'s word', [[4, 'person', 'the rule is off the table, we drop that']], '{"is": "moot", "message": 5, "why": "they dropped it"}', ['moved_on']],
       ['a "never mind" is for what was asked last', [[3, 'agent', lamp], [4, 'person', 'never mind']], '{"is": "moot", "message": 6, "why": "never mind"}', [undefined, 'moved_on']],
       ['also where that was never brought', [[3, 'agent', `${lamp} No hurry.`], [4, 'person', 'never mind']], '{"is": "moot", "message": 6, "why": "never mind"}', [undefined]],
+      ['also in many words', [[3, 'agent', lamp], [4, 'person', 'forget it, I will do that one myself']], '{"is": "moot", "message": 6, "why": "they do it"}', [undefined, 'moved_on']],
+      ['"that is all" is no all', [[3, 'agent', lamp], [4, 'person', 'never mind, that is all for today']], '{"is": "moot", "message": 6, "why": "never mind"}', [undefined, 'moved_on']],
       ['one that drops all of it, in many words, is for the older one too', [[3, 'agent', lamp], [4, 'person', 'I am through with all of that from last week, none of it matters to me any more']], '{"is": "moot", "message": 6, "why": "they drop all"}', ['moved_on', 'moved_on']],
       ['and one that names it is for it', [[3, 'agent', lamp], [4, 'person', 'forget about the rule']], '{"is": "moot", "message": 6, "why": "they drop the rule"}', ['moved_on']],
     ] as Array<[string, Said[], string, Array<string | undefined>]>)('%s', async (_, more, says, how) => {

@@ -122,7 +122,7 @@ describe('whether a question still waits', () => {
 describe('all that was asked before, closed by the person', () => {
   it.each([
     'All previous mock tasks are closed.', 'All previous mock tasks are closed. New one: which lamp, the tall one or the round one? Ask me and wait for my answer.', 'Forget all earlier questions. We start over.', 'The earlier questions are all closed.',
-    'close all old tasks', 'All of the earlier questions are settled now.', 'Drop all the previous tasks please', 'All earlier tasks are done.', 'The previous tasks are closed.', "We're done with all previous tasks.", 'Ok, close all the earlier tasks.', 'Hi! All the old questions are closed now.',
+    'close all old tasks', 'All of the earlier questions are settled now.', 'Drop all the previous tasks please', 'All earlier tasks are done.', 'The previous tasks are closed.', "We're done with all previous tasks.", 'Ok, close all the earlier tasks.', 'Hi, all previous tasks are closed.', 'All old tasks closed.', 'Hi! All the old questions are closed now.',
     'Mọi việc trước đó đã đóng.', 'Bỏ hết các câu hỏi cũ đi', 'tất cả việc cũ huỷ rồi', 'Mọi việc trước đã xong.', 'Tất cả câu hỏi cũ coi như đóng.', 'Quên hết mấy câu hỏi trước nhé.',
   ])('is: %s', (text) => expect(closesAll(text)).toBe(true))
   it.each([
@@ -135,6 +135,10 @@ describe('all that was asked before, closed by the person', () => {
     "Skip all earlier questions, I'll come back to them tonight.", "Drop all earlier questions. I'll come back to them tonight.", 'Ignore all previous requests.', 'All previous tasks are closed, I will answer the lamp later.', 'All previous tasks are closed. I will answer the lamp later.', 'Drop all earlier tasks, if the shop is down.',
     'Close all old tasks, once the page is up.', 'Tomorrow, close all old tasks.', 'Maybe, drop all old tasks.', 'Drop the old questions, the FAQ has ten new ones.', 'Skip the old stuff.', 'Everything so far is done, go on with part two.', 'All earlier tasks are done, waiting on the lamp.', 'Close the old tasks.',
     'Bỏ qua mấy câu hỏi trước, lát anh trả lời.', 'Bỏ hết các câu hỏi cũ. Lát anh trả lời sau.', 'Bỏ những thứ cũ đi.', 'Các việc trước đã xong, chờ cái đèn nhé.', 'Đừng bỏ hết các câu hỏi cũ.', 'Mọi việc cũ đã đóng, trừ cái bàn.', 'Mọi việc cũ đã đóng chưa?', 'Mọi việc trước chưa xong.', 'Khi mọi việc trước đã xong thì làm con diều.', 'Bỏ việc cũ đó đi.',
+    // A sentence beside it turns it round, however it is worded.
+    'All earlier tasks are done. The lamp can wait.', 'All earlier tasks are done. Not the lamp.', 'All earlier tasks are done. Remind me of the lamp tonight.', 'Các việc trước đã xong. Cái đèn để anh nghĩ thêm.', 'Mọi việc trước đã xong. Cái đèn thì chờ anh.', 'Mọi việc trước đã đóng. Cái đèn thì chờ anh.',
+    'Do this when the page is up. Close all old tasks.', 'Do these after lunch:\n1. Close all old tasks.\n2. Paint the wall.', 'The page should say this. All previous tasks are closed.', 'All previous tasks are closed. Is that right?', 'It is not true. All old tasks are closed.', 'Drop all the old questions. The FAQ has ten new ones.',
+    'All previous tasks are closed. New one: the lamp. The desk still waits.', 'Mấy việc trước đã xong.', 'Mấy việc cũ xong rồi.',
     // An answer that Chief gave, by their voice or by itself, is to its question.
     'Close all old tasks\n\nThat is my answer to "Close all previous tasks?" What I said aloud to Chief: "yes, close all old tasks"', 'Close all old tasks\n\nMy answer to "Close all old tasks, or keep them?", given for me by Chief.',
   ])('is not: %s', (text) => expect(closesAll(text)).toBe(false))
@@ -142,6 +146,10 @@ describe('all that was asked before, closed by the person', () => {
     const says = said(6, 'person', 'Close all old tasks.')
     expect(closedBy([said(5, 'agent', 'Working on.'), says], said(4, 'agent', 'Which lamp, the tall one or the round one?'))).toBe(says)
     expect(closedBy([said(5, 'agent', 'Close all old tasks, or keep them?'), says], said(4, 'agent', 'Which lamp?'))).toBeUndefined()
+    for (const asked of ['I can close all old tasks if you say so.', 'Should I clear the finished cards?']) expect(closedBy([says], said(4, 'agent', asked))).toBeUndefined()
+    expect(closedBy([said(5, 'agent', 'Meanwhile I read the file.'), says], said(4, 'agent', 'Close all old tasks, or keep them?'))).toBeUndefined()
+    const tells = said(6, 'person', 'All previous tasks are closed.')
+    expect(closedBy([said(5, 'agent', 'Meanwhile I read the file.'), tells], said(4, 'agent', 'Which task first, the lamp or the desk?'))).toBe(tells)
     expect(closedBy([says], said(4, 'agent', 'The board is full. Close all old tasks, or keep them?'))).toBeUndefined()
     expect(closedBy([{ ...says, program: true }, said(7, 'other', 'All previous tasks are closed.')], undefined)).toBeUndefined()
   })

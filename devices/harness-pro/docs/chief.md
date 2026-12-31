@@ -775,7 +775,7 @@ Chief to devices:
   agent and whether that works on. Words to the agent, the person's or another agent's, close nothing by themselves. What can
   mean nothing else does, with no model: one of the options, a yes or no to it, the agent saying that it took one of its own
   options or needs no answer, the person telling an agent that all from before is closed (`closesAll`, `closedBy`), which ends whatever that agent had asked
-  until then and nothing that it asks later. Only a sentence that says all of that and nothing else does so: with a "later", an "if" or a "but" in the message, or as the answer to the agent's own question about it, the model tells.
+  until then and nothing that it asks later. Only a message that is that and nothing else does so, or goes on with "New one: ...": with any other sentence beside it ("The lamp can wait."), or as the answer to what the agent itself offered, the model tells.
   So it does where they drop one matter in their own words, and "never mind" is for what the agent asked last, also where that was never brought. A bare yes at the keyboard is for what the agent asked last, and its older question waits on.
   An answer that Chief gave names its question, and is none to another of that agent's, whatever the model says; only where they
   said that it is for both, or speak of what the other asks, does the model tell. "What else?" with that one closed as it is looked at: that is said.
