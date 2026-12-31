@@ -6,14 +6,16 @@
  */
 import { redact } from '../listen/redact.js'
 import type { ChiefAgent } from '../types.js'
-import { asksToHear, isNo, isOrder, isQuestion, isYes, isYesOrNo, plain, shares } from './heard.js'
+import { afterYes, asksToHear, isLedByAnswer, isNo, isOrder, isQuestion, isYes, isYesOrNo, plain, shares } from './heard.js'
+import { whenIn } from './opening.js'
+import { holdsLimit } from './second.js'
 import { isItsName, mentioned, NAMED, namesOf, SURE } from './names.js'
 import { prompt } from './prompts.js'
 import { chancesOf, type LookAccess } from './reason.js'
 import { isEveryday } from './words.js'
 
 /** [heard]: what they had said, with [word] where the name stood: one word to three. [agents]: who sounds like it. [isWritten]: it is written as a name is. [parts]: so many parts of it sound like the name's, each like its own; 1 where it has more or fewer. [isEnglish]: it stands in a sentence of English. [isTold]: somebody is told something by it, and code took it for that name: no model is asked whether it is. */
-export interface Near { heard: string; word: string; agents: string[]; isWritten?: true; parts: number; isEnglish?: true; isTold?: true }
+export interface Near { heard: string; word: string; agents: string[]; isWritten?: true; parts: number; isEnglish?: true; isTold?: true; /** The whole order, which can be taken back: a yes to the name is one to that. */ act?: string }
 
 /** What a consonant is made with, whether the voice is in it, and how: S are sh and s, J what begins "giant" and "chair". */
 type Made = 'P' | 'F' | 'T' | 'J' | 'S' | 'K' | 'N' | 'L' | 'W' | 'H' | ''
@@ -118,11 +120,17 @@ function toldBySound(agents: ChiefAgent[], heard: string): Near | undefined {
 }
 /** A word written as a name whose last part alone sounds like it: "Mishap" for "me Shop". */
 const AS_A_NAME = /(?<![\p{L}\p{M}\p{N}])\p{Lu}\p{Ll}{4,}(?=[\s,.?!'’]|$)/gu, TAIL = 0.85
-/** In a talk about [spoken] a question with a name that sounds like one of them is about that one: nobody is asked "Shop?" for "What did you just tell Shaw?", as nothing goes to anybody by it. Not where [said], the talk, has that word itself. */
-export function ofTalk(agents: ChiefAgent[], heard: string, { spoken, said }: { spoken: readonly string[]; said: string }): Near | undefined {
+/** In a talk about [spoken] a question with a name that sounds like one of them is about that one: nobody is asked "Shop?" for "What did you just tell Shaw?", as nothing goes to anybody by it. */
+export function ofTalk(agents: ChiefAgent[], heard: string, spoken: readonly string[]): Near | undefined {
   if (!spoken.length || isOrder(heard) || !(isQuestion(heard) || asksToHear(heard))) return undefined
   const its = nearIn(agents, heard), near = its ?? (mentioned(agents, heard, () => true).some(({ score }) => score >= SURE) ? undefined : byTail(agents.filter(({ id }) => spoken.includes(id)), heard))
-  return near?.agents.length === 1 && spoken.includes(near.agents[0]!) && actOf(near) === undefined && !` ${plain(said)} `.includes(` ${plain(near.word)} `) ? near : undefined
+  return near?.agents.length === 1 && spoken.includes(near.agents[0]!) && (asksToHear(heard) || isAskedOf(near)) ? near : undefined
+}
+/** Whether [word] is a name or a word of the talk's own: it stood elsewhere than where an agent is told or asked something ("George called about the cake"), here or earlier, or Chief said it before they did. It is no agent's then, however near it sounds. */
+export function isOwnWord(agents: ChiefAgent[], { heard, word }: Pick<Near, 'heard' | 'word'>, past: ReadonlyArray<{ heard: string; said: string }>): boolean {
+  const its = plain(word), times = (words: string): number => ` ${plain(words).replaceAll(' ', '  ')} `.split(` ${its.replaceAll(' ', '  ')} `).length - 1
+  const theirs = past.filter((one) => times(one.heard) > 0)
+  return times(heard) > 1 || (theirs.length ? theirs.some((one) => times(one.heard) > 1 || plain(nearIn(agents, one.heard)?.word ?? '') !== its) : past.some(({ said }) => times(said) > 0))
 }
 function byTail(agents: ChiefAgent[], heard: string): Near | undefined {
   const names = namesOf(agents)
@@ -180,11 +188,14 @@ export const isMisheard = async (asked: MaybeName, access: LookAccess, signal: A
 /** What they had said, with the name of [agent] in it. */
 export const withName = ({ heard, word }: Pick<Near, 'heard' | 'word'>, name: string): string => heard.replace(new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])${word}(?![\\p{L}\\p{M}\\p{N}])`, 'u'), () => name)
 const TO_DO = ['(?:[Tt]ell|[Aa]sk|[Rr]emind|[Gg]et) (?:the |my |our )?NAME,? to ', '(?:[Hh]ave|[Ll]et) (?:the |my |our )?NAME ', '(?:[Nn]hờ|[Bb]ảo|[Nn]hắn|[Nn]hắc|[Kk]êu|[Dd]ặn) NAME '].map((way) => `^(?:(?:[Aa]nd|[Ss]o|[Tt]hen|[Oo]kay|[Pp]lease|[Cc]an you|[Cc]ould you),? )*${way}(.+?)[.!?]*$`)
-/** What that one is to do, in their words, where the whole of what they said is that one order. */
-export function actOf({ heard, word }: Pick<Near, 'heard' | 'word'>): string | undefined {
-  const act = TO_DO.map((way) => new RegExp(way.replace('NAME', () => word), 'u').exec(heard.trim())?.[1]).find((one) => one !== undefined)
-  return act === undefined || /[.!?…]\s/u.test(act) || /^(?:and|or|not|và|hay|hoặc|đừng|không) /u.test(act) ? undefined : act[0]!.toUpperCase() + act.slice(1)
+/** What that one is to do, in their words, where the whole of what they said is that one order. [isMore]: also with what they only tell behind it, "They are blurry." */
+export function actOf({ heard, word }: Pick<Near, 'heard' | 'word'>, isMore = false): string | undefined {
+  const act = TO_DO.map((way) => new RegExp(way.replace('NAME', () => word), 'u').exec(heard.trim())?.[1]).find((one) => one !== undefined), more = act?.split(/(?<=[.!?…])\s+/u).slice(1) ?? []
+  return act === undefined || (more.length > 0 && !(isMore && !more.map((one) => one.replace(/^(?:and|but|so|then|và|còn|rồi|mà)\s+/iu, '')).some((one) => isQuestion(one) || isOrder(one)))) || /^(?:and|or|not|và|hay|hoặc|đừng|không) /u.test(act) ? undefined : act[0]!.toUpperCase() + act.slice(1)
 }
+/** They ask Chief about that one, and have it told and asked nothing: "What did you just tell Gordon?", and no "Ask Gordon whether it is done." */
+const OPENS_ASKING = /^(?:(?:and|so|okay|chief|but),? )?(?:what|when|where|which|who|why|how|did|does|do|is|are|was|were|has|any)(?: |['’])/iu
+export const isAskedOf = ({ heard, word }: Pick<Near, 'heard' | 'word'>): boolean => isQuestion(heard) && !isOrder(heard) && (OPENS_ASKING.test(heard.trim()) || ![...TOLD, ...NHO].some((way) => way.exec(heard)?.slice(1).some((one) => one.split(/ (?:and|or|và|hay|hoặc) /u).includes(word))))
 /** An order to one name, which nobody here has: "Tell George to water the pots." With nobody it is near to for sure they are asked whom to tell. "Tell Mia that the soup is hot" is no order to an agent. */
 const TO_STRANGER = ['[Tt]ell|[Aa]sk|[Rr]emind|[Gg]et', '[Nn]hờ|[Bb]ảo|[Nn]hắn|[Nn]hắc|[Kk]êu|[Dd]ặn'].map((verbs, i) => new RegExp(`^(?:(?:[Aa]nd|[Ss]o|[Tt]hen|[Oo]kay|[Pp]lease|[Cc]an you|[Cc]ould you),? )*(?:${verbs}) (\\p{Lu}[\\p{L}\\p{M}]+)${i ? ' (?!(?:là|rằng) )' : ',? to '}`, 'u'))
 export function toStranger(agents: ChiefAgent[], heard: string): Near | undefined {
@@ -206,5 +217,10 @@ export function isOther({ heard: was, word, agents: asked }: Near, agents: Chief
 export function meantBy({ agents: asked }: Near, agents: ChiefAgent[], heard: string): string | undefined {
   const its = heard.trim().split(/\s+/).length > SHORT ? [] : mentioned(agents, heard).filter(({ score }) => score >= NAMED)
   if (its.length) return its.length === 1 ? its[0]!.agent.id : undefined
-  return asked.length === 1 && isYes(heard) && isYesOrNo(heard) ? asked[0] : undefined
+  return asked.length === 1 && ((isYes(heard) && isYesOrNo(heard)) || (!isNo(heard) && isLedByAnswer(heard) && besideName(heard, '') !== undefined)) ? asked[0] : undefined
+}
+/** What they want otherwise, behind that yes or beside [name]: "Garden, but tomorrow." It goes with the order, or they are asked. */
+export function besideName(heard: string, name: string): string | undefined {
+  const rest = afterYes(name ? heard.replace(new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[^\p{L}\p{N} ]/gu, '.')}(?![\\p{L}\\p{N}])`, 'iu'), '') : heard).replace(/^[\s,.!–-]+|[\s,.!]+$/gu, '')
+  return holdsLimit(`${rest} `) || /^(?:not|không|đừng) \S/iu.test(rest) || whenIn(rest, Date.now()) !== undefined ? rest : undefined
 }
