@@ -1,5 +1,5 @@
 import http from 'node:http'
-import { collectDefaultMetrics, Counter, Histogram, Registry } from 'prom-client'
+import { collectDefaultMetrics, Counter, Gauge, Histogram, Registry } from 'prom-client'
 import { createLastHour, type BusyWindow, type DbWindow, type LastHour } from './lastHour.js'
 import { logger } from '../utils/logger.js'
 import type { FrameSocket } from './wsFrame.js'
@@ -40,6 +40,15 @@ export function createMetrics(hour: LastHour = createLastHour()) {
     labelNames: ['work'] as const, registers: [registry] })
   const framesDropped = new Counter({ name: 'ws_frames_dropped_total', help: 'Socket text frames dropped as not a JSON object, by socket',
     labelNames: ['socket'] as const, registers: [registry] })
+  const decideAsks = new Histogram({
+    name: 'chief_decide_seconds',
+    help: "What people's Chiefs ask of the servers that learn how they decide, by what came of it",
+    labelNames: ['what', 'outcome'] as const,
+    buckets: [0.1, 0.25, 0.5, 1, 2, 4, 8, 16, 32],
+    registers: [registry],
+  })
+  const decideRoom = new Gauge({ name: 'chief_decide_room', help: 'For how many more people a server that learns how they decide has room, as it last asked this pod for work',
+    labelNames: ['server'] as const, registers: [registry] })
   const chiefAnswers = new Counter({ name: 'chief_answers_total', help: "Requests to Chief's relay, by what came of them",
     labelNames: ['what', 'outcome'] as const, registers: [registry] })
   const chiefFirstByte = new Histogram({
@@ -81,6 +90,10 @@ export function createMetrics(hour: LastHour = createLastHour()) {
       for (const [kind, ms] of window) workBusy.inc({ work: work(kind) }, ms / 1000)
       hour.busy(window)
     },
+    /** One request to the servers that learn how people decide (routes/chiefDecide.ts). */
+    decide(what: string, outcome: string, ms: number) { decideAsks.observe({ what, outcome }, ms / 1000) },
+    /** One of them asks for work. The next is due before the last has none left. */
+    decideRoom(server: string, room: number) { decideRoom.set({ server }, room) },
     /** One request to Chief's relay (routes/chief.ts): counts and times alone, for everyone's together. */
     chief(what: 'model' | 'word' | 'speech', outcome: string, firstMs: number | undefined, used: Record<string, number>) {
       chiefAnswers.inc({ what, outcome })
