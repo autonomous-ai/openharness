@@ -2,7 +2,8 @@ import { expect, it } from 'vitest'
 import type { ModelAccess } from '../../types.js'
 import { SessionFailed, type Session } from '../session.js'
 import { readsHalf, readsSent } from './fakes.js'
-import { TALK_CASES } from './talkCases.js'
+import { answerSaid, sendingSaid, wentSaid } from '../speech.js'
+import { SENT, TALK_CASES } from './talkCases.js'
 import { converse, faults } from './talkScore.js'
 
 const model: ModelAccess = { baseUrl: 'http://127.0.0.1:1', model: 'm', keyHelper: 'none', key: async () => 'k' }
@@ -32,6 +33,16 @@ it('has a decision come, and Chief begin with it', async () => {
   const told = await Promise.all(['hi, to got a minute'].map((name) => converse(named(name), model, { session: none, pause: 0 })))
   expect(told.map((one) => one.lines.join('\n')).join('\n')).not.toContain('WRONG')
 }, 60_000)
+
+// "Told Site: only for the lake." was no word of a sending to it: two right conversations were called wrong (2026-12-31).
+it('knows that it went, in each way there is to say so, and what is no such word', () => {
+  const ways = (['en', 'vi'] as const).flatMap((tongue) => {
+    const went = tongue === 'en' ? 'Only for the lake.' : 'Chỉ cho phía hồ thôi.'
+    return [...[0, 1, 2].map((n) => sendingSaid('gone', ['Site'], tongue, { way: n })), wentSaid(went, ['Site'], tongue), wentSaid(went, ['Site', 'Docs'], tongue), answerSaid(tongue === 'en' ? 'Paper lamps' : 'Đèn giấy', ['Site'], tongue)]
+  })
+  expect(ways.filter((one) => !one || !SENT.test(one))).toEqual([])
+  expect(['Nothing was sent.', 'That is not sent yet.', 'Site told you: only for the lake.', 'Who is with Site now?', 'Should I tell Site: only for the lake?', 'Bảo Site chỉ cho phía hồ nhé?'].filter((one) => SENT.test(one))).toEqual([])
+})
 
 it('knows each kind of fault', () => {
   const clip = (text: string) => ({ id: 1, text, listen: false })
