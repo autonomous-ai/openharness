@@ -123,6 +123,16 @@ describe('what is said of it', () => {
     // As it is told of now, or with a day that nothing bears out, it is not.
     for (const one of ['The poster is blue.', 'The poster was printed on 9 November.', 'The poster has been blue since then.', 'Mia and Omar need the key.', 'The boxes will be shipped next week.', 'On Monday the poster was printed.', 'The poster was printed two weeks ago.', 'Cards never went live.', 'Hàng rào chưa sơn xong.', 'Hàng rào mai là xong.', 'Tuần trước đã sơn hàng rào.', 'The poster was printed this morning.', 'The poster was printed at noon.', 'The poster was printed a few days before.', 'Tờ rơi đã in cuối tháng.', 'Two rolls left.', 'The roses stay in the shed.']) expect(said(one)).toBeUndefined()
   })
+  it('is there once also where it stands behind it, and alone where they asked for it', () => {
+    for (const one of ['Cards went live in test on 12 November. Refunds work since 20 November.', 'Cards went live on 12 November.']) expect(said(one)?.startsWith(one.split('. ')[0]!.replace(/\.$/, ''))).toBe(true)
+    expect(said('On 12 November.', { asked: 'when did the cards go live' })).toBe('On 12 November.')
+    // Of another thing that day tells nothing, nor is a day that is not in the record told.
+    expect(said('On 12 November.', { asked: 'when was the poster printed' })).toBeUndefined()
+    expect(said('Cards went live on 9 December.')).toBeUndefined()
+  })
+  it('is no single one where the sentence tells of two days', () => {
+    for (const one of ['Cards went live in test and refunds work.', 'On 12 November cards went live in test, and on 20 November refunds work.']) expect(said(one)).toBe(one)
+  })
   it('and not behind a day that is not its own', () => {
     expect(said('Cards went live in test. Mia sent the parcel.')).toBe('On 12 November: Cards went live in test.')
     expect(said('Mia sent the parcel.', { said: 'On 12 November cards went live.' })).toBeUndefined()

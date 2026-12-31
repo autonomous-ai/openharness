@@ -2038,6 +2038,14 @@ describe('it begins to speak with its first sentence', () => {
     await devices.until(() => devices.clips.length > 0)
     expect(devices.clips.at(-1)!.text).toBe(whole)
   })
+  it('nor is a reminder promised behind them that never comes', async () => {
+    const goOn = slow('The gate is half painted. I', "'ll wake you at nine.")
+    hear('how far is the gate, and wake me for it at nine')
+    await devices.until(() => devices.pieces.length > 0)
+    goOn()
+    await devices.until(() => devices.clips.length > 0)
+    expect(devices.clips.at(-1)!.text).toBe("The gate is half painted. I can't set reminders yet.")
+  })
   it('while the rest is still being written (the owner waited 3 to 7 s for the first sound)', async () => {
     const goOn = slow('Site is live since ten. The f', 'irst orders came in.')
     const voice = hear('how is Site')
@@ -2075,9 +2083,10 @@ describe('it begins to speak with its first sentence', () => {
     await devices.until(() => devices.pieces.at(-1)?.text === 'Docs has finished the first page.')
     expect(talk.turn()?.isPlain).toBe(true)
     goOn()
-    expect((await devices.says()).text).toBe('Docs has finished the first page. Open it to the testers tonight?')
+    // They heard it right before: it is not said again (2026-12-31).
+    expect((await devices.says()).text).toBe('Docs has finished the first page.')
     await answered()
-    expect((await say('yes')).text).toMatch(WENT)
+    expect((await say('yes, open it')).text).toMatch(WENT)
     expect(decisions.get(beta.id)).toMatchObject({ how: 'said', call: 0 })
   })
 

@@ -26,9 +26,22 @@ export const sentences = (text: string): string[] => text.match(/[^.!?…]+(?:[.
 const ANSWERS = 'yes|yep|yeah|no|nope|okay|ok|sure|all right|alright|exactly|correct|absolutely|definitely|indeed|agreed|go ahead|mhm|not yet|not now|later'
   + '|có|không|ừ|ừm|ờ|được|dạ|vâng|rồi|oke|đúng|chuẩn|chính xác|chưa|xong|đồng ý|để sau|không (?:cần|sao|phải)'
 const IN_FRONT = new RegExp(`(^|[.!?…]\\s+)((?:\\[\\w+\\]\\s*)?)(?:(?:${ANSWERS})(?:,? (?:then|chief|rồi|vậy|thế|đâu|nhé|nha|ạ))*(?:\\s*[,;:–—]\\s*|[.!…]+\\s+))+(?!(?:(?:then|chief|rồi|vậy|thế|đâu|nhé|nha|ạ)[\\s,.!…]*)+$)(?![\\s\\d])(\\p{L})`, 'giu')
-/** [said] with none of these in front of a sentence of it: "No, that one still waits.", "Not yet. It waits for you." Nothing is lost by it, and no other
- *  Chief sends it as an answer. What is nothing but such a word stays: there is a sentence to be found for that (standby.ts). */
+/** [said] with none of these in front of a sentence of it: "No, that one still waits.", "Not yet. It waits for you." No other
+ *  Chief sends it as an answer. Where it is the answer to what they asked it comes back at the voice (withYes). What is nothing but such a word stays: there is a sentence to be found for that (standby.ts). */
 export const withoutAnswer = (said: string): string => said.replace(IN_FRONT, (_, before: string, mark: string, first: string) => before + mark + first.toUpperCase())
+const YES_OR_NO = /^(?:yes|yep|yeah|no|nope|not yet|exactly|correct|(?:(?:dạ|vâng)[ ,]+)?(?:có|không|chưa|rồi|đúng|xong|được)(?: (?:rồi|đâu|ạ|nhé|nha))*)(?=[\s,;:.!…–—])/iu
+/** A sentence [as] code has it, and as the model wrote it [with] its yes or no in front. */
+export interface Fronted { as: string; with: string }
+/** To "Is it live?" the yes or the no is the answer: "No, it ships Friday." had been heard as "It ships Friday." */
+export function yesInFront(said: string): Fronted | undefined {
+  const text = said.replace(/^\s*(?:\[\w+\]\s*)*/u, ''), [front] = text.matchAll(IN_FRONT), [first] = sentences(withoutAnswer(text))
+  return front?.index === 0 && first && YES_OR_NO.test(text) ? { as: first, with: front[0] + first.slice(front[3]!.length) } : undefined
+}
+/** [text] with that word where it stood, if it still begins with that sentence. */
+export const withYes = (text: string, front?: Fronted): string => {
+  const mark = /^\s*(?:\[\w+\]\s*)*/u.exec(text)![0], rest = text.slice(mark.length)
+  return front && rest.startsWith(front.as) ? mark + front.with + rest.slice(front.as.length) : text
+}
 /** It is nothing but such words. */
 export const isAnswerAlone = (said: string): boolean => /\p{L}/u.test(said) && withoutAnswer(`${said.replace(/[\s.!…]+$/u, '')}. a`) === 'A'
 
@@ -190,9 +203,6 @@ export const promisesReminder = (said: string, heard = ''): boolean => sentences
 const OFFERS_TO_DO = /^(?:\[\w+\] )?(?:(?:should|shall|may|can|could) (?:i|we)|(?:do|would) you (?:want|like) me to|want me to|(?:để )?(?:hỏi|nhắn|báo|nhắc|bảo) )/iu
 /** The model offers to do something, though it names nobody: "Should I ask it why?" */
 export const offersToDo = (one: string): boolean => one.endsWith('?') && OFFERS_TO_DO.test(one)
-const OF_WAITING = /\b(?:wait|decide|urgent|hurry|rush|by when|(?:need|want) (?:it|that|this) (?:by|before))\b|\bby\?$|(?:^|[^\p{L}])(?:chờ|đợi|quyết|gấp|trước (?:ngày|giờ|thứ|khi|mấy))(?![\p{L}])/iu
-/** They are to choose what it shall be: "The short one, or the long one?", and not whether to wait or by when. */
-export const asksChoice = (one: string): boolean => one.endsWith('?') && (WHICH.test(one) || CHOICES.test(one)) && !OF_WAITING.test(one)
 /** Only what [text] asks them. */
 export const questionsIn = (text: string): string => sentences(text).filter((one) => one.endsWith('?')).join(' ')
 

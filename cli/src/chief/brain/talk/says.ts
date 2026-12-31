@@ -32,7 +32,7 @@ import { bareWords } from '../lead.js'
 import { LIKELY } from '../toWhom.js'
 import { placeChosen } from '../readOut.js'
 import { restOf } from '../saidWhom.js'
-import { askSaid, hasThemDo, offersToAsk, passesOn, saysUntold, endsUntold, answerSaid, wentSaid, chosenSaid, isBareNoted, waitsSaid, asksThemAgain, behindSaid, askedSaid, asksChoice, offersToDo, askingSaid, bothSaid, few, hardToSay, isUntold, MORE, MOST_LETTERS, nothingSaid, notSentSaid, offersLater, once, optionsSaid, othersWaitSaid, outcomeSaid, questionsIn, SAID, sayable, sentences, takesYes, promisedAsk, untoldWhat } from '../speech.js'
+import { askSaid, hasThemDo, offersToAsk, passesOn, saysUntold, endsUntold, answerSaid, wentSaid, chosenSaid, isBareNoted, waitsSaid, asksThemAgain, behindSaid, askedSaid, offersToDo, askingSaid, bothSaid, few, hardToSay, isUntold, MORE, MOST_LETTERS, nothingSaid, notSentSaid, offersLater, once, optionsSaid, othersWaitSaid, outcomeSaid, questionsIn, SAID, sayable, sentences, takesYes, promisedAsk, untoldWhat, withYes } from '../speech.js'
 import { OF_THAT } from './asksBack.js'
 import { GOT, MOMENTS } from '../../standby.js'
 import type { Clip } from '../voice.js'
@@ -211,7 +211,7 @@ export function openSays(talk: Talking): Says {
       talk.hushed = isOver && !talk.pro?.quiet ? undefined : { until, isTold: true, ...(isOver && { isOver }) }
     }
     if (laid && hush !== undefined) laid = talk.table = undefined
-    const { clip, taken } = talk.voice.say(words, on), was = heardBefore(clip.step)
+    const { clip, taken } = talk.voice.say({ ...words, ...(turn?.front && words.answers === turn.id && { front: turn.front }) }, on), was = heardBefore(clip.step)
     if (laid) {
       for (const [step, one] of asking) if (one.clip.isOver) asking.delete(step)
       asking.set(clip.step, { clip, laid, ...(kept && { kept: kept.one, was: kept.was }) })
@@ -281,7 +281,7 @@ export function openSays(talk: Talking): Says {
     if (turn.hush === undefined && isShutSince(turn)) return false
     // Of a clip that is over the rest comes by itself, once all of it is there.
     if (turn.spoken || turn.signal.aborted || (!text && !isLast) || (turn.hush !== undefined && !turn.sent.length) || isClosed(turn)) return false
-    const { clip, taken } = talk.voice.say({ text, more: !isLast, answers: turn.id, from: [turn.step], decision: turn.asked?.id }, turn.clip), was = heardBefore(clip.step)
+    const { clip, taken } = talk.voice.say({ text, front: turn.front, more: !isLast, answers: turn.id, from: [turn.step], decision: turn.asked?.id }, turn.clip), was = heardBefore(clip.step)
     turn.clip = clip
     turn.taken ??= taken
     // The Pro did not take the first of it: nothing of it was said.
@@ -653,13 +653,13 @@ export function openSays(talk: Talking): Says {
     const first = also ? undefined : await asksFirst(turn), isPlainQuiet = isQuiet && heardBySession && (isQuestion(turn.heard) || asksChief(turn.heard))
     // What the model offers is asked by code, and kept as it is asked.
     const mayAsk = first === undefined && !isPlainQuiet && !(turn.asked && ordersNothing(turn) && asksTaste(turn.heard)), isOwn = isModels && !stands.offer && !stands.quote && stands.second === undefined
-    // Where its agent needs to know something first ("The short one, or the long one?") that stays, and they are asked no second question. Any other gives way: what they asked is asked.
-    const asksOwn = isOwn && sentences(said_).some((one) => one.endsWith('?') && asksChoice(one) && !offersToDo(one) && !(turn.asked && (talk.isItsQuestion(turn.asked, one) || shares(one, `${turn.asked.question} ${turn.asked.options.join(' ')}`))))
+    // What it asks them itself comes behind that their own question was asked: "The short one, or the long one?" That which waits comes again by itself.
+    const ownQuestion = isOwn ? sentences(said_).findLast((one) => one.endsWith('?') && !offersToDo(one) && !offersToAsk(one) && !(turn.asked && talk.isItsQuestion(turn.asked, one))) : undefined
     const kept: Awaited<ReturnType<Talking['offerOf']>> = isOwn ? await talk.offerOf(turn, said_, mark, mayAsk) : { text: said_ }
     if (turn.signal.aborted) return
     // What went ahead while the rest was written counts too: "Docs hasn't said which day." was all they heard, and Docs was asked nothing (2026-12-31).
     const ahead = turn.words.replace(/\[\w+\]\s*/gu, ''), knowsIt = isOwn && mayAsk && !kept.quote && !stands.crowd && mark === undefined ? whoKnows(turn, `${withoutQuestions(ahead)} ${said_}`.trim()) : undefined
-    if (knowsIt && !asksOwn && (kept.offer?.agent ?? knowsIt.id) === knowsIt.id) {
+    if (knowsIt && (kept.offer?.agent ?? knowsIt.id) === knowsIt.id) {
       turn.code.push('nobody has said what they ask, and it offers nobody: code knows whose matter that is')
       const asks = askSaid(talk.nameOf(knowsIt.id), talk.tongue)
       Object.assign(kept, { text: [...sentences(kept.text).filter((one) => !one.endsWith('?')), asks].join(' '), asks, offer: { agent: knowsIt.id, words: `${(questionsIn(turn.heard) || turn.heard).replace(/[\s.!?…]+$/u, '')}?` } })
@@ -668,7 +668,7 @@ export function openSays(talk: Talking): Says {
     const asking = await asksIt(turn, said_, { offer: stands.offer ?? kept.offer, crowd: stands.crowd }, { offers: kept.asks, knows })
     if (turn.signal.aborted) return
     if (asking !== undefined) {
-      said_ = asking
+      said_ = [asking, knowsIt && ownQuestion && !asking.includes('?') ? ownQuestion : ''].filter(Boolean).join(' ')
       const { offer: _, crowd: __, ...rest } = stands
       stands = rest
       delete kept.offer
@@ -751,10 +751,9 @@ export function openSays(talk: Talking): Says {
       : its_ && [saidIn(turn), became, said_, its_].join(' ').length > MOST_LETTERS ? few(said_, { sentences: MORE.sentences, letters: Math.max(40, MOST_LETTERS - its_.length - became.length - saidIn(turn).length) }) : said_
     // Asked whether to send it again, their yes is to that: a yes to the question itself could be the other answer.
     const again = up || said_.includes('?') ? [] : missed(turn)
-    const all = once(talk.feelings.words([became, mine, its_, again.length ? SAID.again[talk.tongue] : ''].filter(Boolean).join(' ')), saidIn(turn))
+    const all = once(talk.feelings.words([became, mine, its_, again.length ? SAID.again[talk.tongue] : ''].filter(Boolean).join(' ')), `${saidIn(turn)} ${turn.words}`)
     const rest = sayable(all, Math.max(60, MOST_LETTERS - (isApart ? 0 : on?.text.length ?? 0)))
-    if (rest.length < all.length - 40) turn.code.push('cut to the sentences that fit in one clip')
-    let text = [saidIn(turn), rest].filter(Boolean).join(' ')
+    let text = [saidIn(turn), saidIn(turn) ? rest : withYes(rest, turn.front)].filter(Boolean).join(' ')
     if (isQuiet) {
       // Nor does the model offer anything behind it.
       const only = heardBySession && (isQuestion(turn.heard) || asksChief(turn.heard)) && stands.asks === undefined && stands.second === undefined && !(turn.asked && talk.isItsQuestion(turn.asked, questionsIn(text))) ? withoutQuestions(text) : text

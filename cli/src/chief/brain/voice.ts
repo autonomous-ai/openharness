@@ -7,7 +7,7 @@ import { randomInt } from 'node:crypto'
 import type { ChiefLine, Devices, Trace } from '../types.js'
 import type { Feeling, Feelings } from './feeling.js'
 import { asHeard } from './pronouns.js'
-import { hiddenSaid, withoutAnswer } from './speech.js'
+import { hiddenSaid, withoutAnswer, withYes, type Fronted } from './speech.js'
 
 export interface Clip {
   readonly id: number
@@ -25,6 +25,8 @@ export interface Clip {
 }
 export interface Piece {
   text: string
+  /** The yes or no that may be heard in front of it, where no other Chief can take it for its own person's. */
+  front?: Fronted
   /** The voice note this answers. */
   answers?: string
   from: string[]
@@ -43,7 +45,7 @@ export interface Voice {
   /** Says a clip, or what comes next in [on]. `taken`: whether the Pro has it. */
   say(piece: Piece, on?: Clip): { clip: Clip; taken: Promise<boolean> }
   /** [text] may be said next, in [on] or as a clip: its sound is made meanwhile. Nobody hears of it, and nothing is written. Without [text] that sound is thrown away. */
-  make(text?: string, on?: Clip): void
+  make(text?: string, on?: Clip, front?: Fronted): void
   /** Of a clip that is over: how many of its letters they may have heard, none where no sound of it was made, and Infinity where it came to its end. */
   line(line: Extract<ChiefLine, { said: unknown } | { speaks: unknown }>): { clip: Clip; heard: number } | undefined
 }
@@ -60,22 +62,22 @@ export function openVoice({ devices, trace, feelings }: { devices: Devices; trac
 
   /** What its voice makes ahead, and when the devices know. */
   let ahead: { text?: string; isAsked: Promise<void> } | undefined
-  const asSpoken = (text: string, on?: Clip): { words: string; felt: ReturnType<Feelings['aloud']> } => {
-    const words = feelings.words(withoutAnswer(hiddenSaid(text)))
+  const asSpoken = (text: string, on?: Clip, front?: Fronted): { words: string; felt: ReturnType<Feelings['aloud']> } => {
+    const words = withYes(feelings.words(withoutAnswer(hiddenSaid(text))), front)
     return { words, felt: feelings.aloud(asHeard(words), on && going.get(on.id)?.feeling) }
   }
 
   return {
-    make(text, on) {
-      const its = text && asSpoken(text, on).felt.text
+    make(text, on, front) {
+      const its = text && asSpoken(text, on, front).felt.text
       ahead = { text: its, isAsked: devices.makes(its) }
     },
     under: () => [...going.values()].findLast(({ clip }) => !clip.isOver)?.clip,
-    say({ text, answers, from, decision, code = [], ends, more, quiet }, on) {
+    say({ text, front, answers, from, decision, code = [], ends, more, quiet }, on) {
       const lines = [...code, ...(ends ? ['the talk is over with it'] : [])]
       let one = on && going.get(on.id)
       if (on && !one) return { clip: on, taken: Promise.resolve(false) }
-      const { words, felt } = asSpoken(text, on)
+      const { words, felt } = asSpoken(text, on, front)
       if (!one) {
         number = (number % 2_147_483_647) + 1
         const step = trace({ kind: 'said', title: `Said: ${felt.text}`, in: felt.text, from, ...(decision && { decision }), ...(lines.length && { code: lines }) })
