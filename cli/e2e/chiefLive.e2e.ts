@@ -9,6 +9,8 @@ import { StoryMind } from './harness/chiefMind.js'
 import type { ChiefPro, Heard } from './harness/chiefPro.js'
 import { ChiefWorld, REAL_CLAUDE, type Desk } from './harness/chiefWorld.js'
 import { until } from './harness/daemon.js'
+import { inboxPoll } from './harness/modInbox.js'
+import { Outside } from './harness/outsideAgent.js'
 
 /** A note with nothing of theirs for so long is over. */
 const QUIET_MS = 20_000
@@ -823,6 +825,79 @@ describe.skipIf(!REAL_CLAUDE)('LIVE as voice notes, over a restart, on two compu
       await sleep(3_000)
       expect([world.allGiven(far, second), world.allGiven(near), pro.heard.length, other.heard.length]).toEqual([['Is the bridge up?'], ['Lower the flag.'], 0, 0])
       expect([pro.broken, other.broken]).toEqual([[], []])
+    } finally { await world.close() }
+  }, 300_000)
+
+  // Claude Code that they started in Terminal: Harness's mod in it takes what is said, here the story's (deviceClaude/mod), and types it as the mod does.
+  it.skipIf(process.platform !== 'darwin')('an agent of another app, Claude Code in Terminal: it gets the note, once, its key turns green as its turn is over, and a press plays what it answered; what they type to it there is no news', async () => {
+    const live = await Live.start(), { world, pro } = live, ends = new AbortController(), took: string[] = []
+    let outside: Outside | undefined
+    onTestFailed(() => { console.log(`---- news ${pro.news}, keys ${pro.keys}\n${pro.heard.map(({ to, text }) => `${to ?? 'Chief'}: ${text}`).join('\n')}\n---- took ${JSON.stringify(took)}\n${world.why(12)}\n---- log\n${world.log.split('\n').filter((line) => /observed|voice|inbox|outside|device\]/.test(line)).slice(-30).join('\n')}`) })
+    try {
+      await world.daemon.hooksInstalled(['claude'])
+      await world.plug()
+      await live.knows()
+      outside = await Outside.start(world.daemon, 'sea', { TERM_PROGRAM: 'Apple_Terminal', __CFBundleIdentifier: 'com.apple.Terminal' }, 'terminal-app', { shell: true })
+      const { sessionId, id } = outside, its = outside
+      void (async () => {
+        while (!ends.signal.aborted) {
+          const got = await inboxPoll(world.daemon, sessionId, ends.signal).catch(() => null), text = (got?.body as { text?: string } | null)?.text
+          if (text) { took.push(text); its.type(text) } else await sleep(100)
+        }
+      })()
+      await until('its key to be there', () => pro.dial.messages.some((m) => JSON.stringify(m).includes(id)) || null, 60_000, 50)
+      pro.swipe('live')
+      await sleep(2_000)
+      const heard = pro.heard.length
+      await live.records(id)
+      await live.speaks('How deep is the sea?')
+      await live.presses(id)
+      await until('it to have that', () => took.length || null, 30_000, 20)
+      await live.green(id)
+      await sleep(3_000)
+      expect([took, pro.heard.length], 'twice there, or said by itself').toEqual([['How deep is the sea?'], heard])
+      expect((await live.hears(id)).text).toMatch(/how deep is the sea/i)
+      // At its own keyboard: they read there what it says to that.
+      its.type('Never mind.')
+      await sleep(8_000)
+      expect(pro.news, 'green for what they typed there').not.toContain(id)
+      expect(pro.broken).toEqual([])
+    } finally { ends.abort(); await outside?.close(); await world.close() }
+  }, 240_000)
+
+  // Most of their computers have the Harness that everybody has, which knows nothing of Chief. `CHIEF_LESS_BUILD` is such a cli.js.
+  it.skipIf(!process.env.CHIEF_LESS_BUILD)('an agent on a computer whose Harness knows nothing of Chief: it gets the note there, once, its key turns green, and a press plays what it answered; so it is with a question on its screen, and on the light', async () => {
+    const live = await Live.start({ second: true }), { world, pro } = live, second = world.second!
+    onTestFailed(() => { console.log(`---- news ${pro.news}\n${pro.heard.map(({ to, text }) => `${to ?? 'Chief'}: ${text}`).join('\n')}\n${world.why(14)}\n---- there\n${second.daemon.log().split('\n').slice(-30).join('\n')}`) })
+    try {
+      await second.daemon.stop()
+      second.daemon['options'].scriptPath = process.env.CHIEF_LESS_BUILD!
+      await second.daemon.start()
+      await world.reconnect(second)
+      const far = await world.agent('far', second), wide = await world.agent('wide', second)
+      await world.plug()
+      await live.knows()
+      await until('that agent to be known here', () => pro.dial.messages.some((m) => JSON.stringify(m).includes(far)) || null, 60_000, 50)
+      pro.swipe('live')
+      const heard = pro.heard.length
+      await live.notes(far, 'Is the bridge up?', [], pro, second)
+      await live.green(far)
+      await sleep(3_000)
+      expect([pro.heard.length, world.allGiven(far, second)], 'said by itself, or twice there').toEqual([heard, ['Is the bridge up?']])
+      expect((await live.hears(far)).text).toMatch(/bridge up/i)
+      await live.notes(far, 'Then lower it.', [], pro, second)
+      // A question on its screen there.
+      const before = second.window.frames.length
+      await live.orders(wide, '!ask')
+      await live.green(wide)
+      let { text } = await live.hears(wide)
+      while (THINKS.test(text)) { await live.green(wide); ({ text } = await live.hears(wide)) }
+      expect(text).toMatch(/tea.*coffee/i)
+      await live.records(wide)
+      await live.speaks('Coffee')
+      await live.presses(wide)
+      await second.window.waitFor((frame) => frame.type === 'text_delta' && frame.agentId === wide && /you chose Coffee/i.test(JSON.stringify(frame)), 45_000, 'the agent to go on with coffee', before)
+      expect(pro.broken).toEqual([])
     } finally { await world.close() }
   }, 300_000)
 
