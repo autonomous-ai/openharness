@@ -12,6 +12,7 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { ChiefLine } from '../src/chief/types.js'
 import { createChiefClient, type ChiefClient } from '../src/devices/chiefClient.js'
+import { tellDevices } from '../src/devices/listenerClient.js'
 import { newIdentity } from '../src/lib/e2ee/core.js'
 import { ChiefPro } from './harness/chiefPro.js'
 import { ChiefRelay, KEY } from './harness/chiefRelay.js'
@@ -56,6 +57,8 @@ describe('Chief on a Harness Pro\'s cable', () => {
     await daemon.start()
     window = await LocalClient.connect(daemon, { machineId: MACHINE.machineId })
     pro = await ChiefPro.open({ backend })
+    // Quiet is put down by the devices, as in chiefWorld.ts: this story has no such world.
+    pro.quiets = (is) => void tellDevices(daemon.dataDir, { type: 'chiefSay', id: 2 ** 31 - 1, text: 'Okay.', answers: 'nobody', quiet: new Date(is ? Date.now() + 365 * 86_400_000 : 0).toISOString() }, { timeoutMs: 10_000 })
     writeFileSync(dials, JSON.stringify([{ serial: 'E2E-PRO', path: pro.path }]))
     pro.dial.keepGreeting()
     await pro.dial.next((m) => m.t === 'welcome', 60_000, 'its welcome')

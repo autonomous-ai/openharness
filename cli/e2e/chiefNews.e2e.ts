@@ -63,6 +63,8 @@ describe.skipIf(!REAL_CLAUDE)('What came of an order', () => {
   })
 
   story('among others is told as with nobody else about, of somebody too', async (it, mind) => {
+    // With others about, an order that no judge gave a verdict on is asked about first (brain/toWhom.ts).
+    it.relay.whom = () => 0.95
     mind.comes.push({ when: 'sort the letters', done: 'yes', said: 'her letters are sorted' })
     for (const name of ['shop', 'docs']) await it.agent(name)
     await it.plug()
