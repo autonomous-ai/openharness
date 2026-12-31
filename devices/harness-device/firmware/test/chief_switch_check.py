@@ -97,8 +97,9 @@ extern bool chief_host_speaks;
 extern uint32_t chief_host_ms;   // the clock of the board
 #define now chief_host_ms
 const char *model_sent(void);
-void model_mic(void), model_agent(void);
-void model_key(int x, int y);
+void model_mic(void), model_front(const char *app);
+const char *model_app(void);
+bool model_live(void), model_key(const char *id, int *x, int *y);
 extern char chief_host_begun[];   // the last voice.begin
 '''
 for name in ['glass_busy', 'chief_room', 'habitat_chief_shown', 'habitat_chief_let_go', 'habitat_face_touch_cancel', 'habitat_face_touch',
@@ -144,6 +145,12 @@ static void tap(int x, int y)
 {
     now += 1000; habitat_face_touch(true, x, y, now);
     now += 40;   habitat_face_touch(false, x, y, now);
+}
+static void to_live(void)
+{
+    for (int x = 380; x >= 120; x -= 52) habitat_face_touch(true, x, 233, now += 16);
+    habitat_face_touch(false, 120, 233, now += 16);
+    after(1000);
 }
 // The cable: a pet as the computer sends it, and the render task's next picture, which has it.
 static bool send_pet(const char *path)
@@ -258,17 +265,22 @@ int main(int argc, char **argv)
         s.view = update ? OTA : HOME; now += 800; ui_button_held(); s.view = HOME;
         assert(!model_talks() && !strcmp(model_sent(), "x"));
     }
-    // A note that records on LIVE is thrown away, and then he listens, once the recorder has let go of it. Held, that sends nothing either.
-    model_agent(); after(2000);
-    for (int x = 380; x >= 120; x -= 52) habitat_face_touch(true, x, 233, now += 16);
-    habitat_face_touch(false, 120, 233, now += 16);
-    after(2000);
-    model_key(120, 160); tap(120, 160);
+    // A note that records on LIVE is thrown away, and then he listens, once the recorder has let go of it. Another app that came to the front while it
+    // recorded has waited for its end: LIVE is of that one then, and their talk with him goes on. Held, that sends nothing either.
+    int x = 0, y = 0;
+    model_front("vscode"); after(2000); to_live();
+    assert(model_live() && !strcmp(model_app(), "vscode") && model_key("a01", &x, &y)); tap(x, y);
     assert(!strcmp(model_sent(), "o") && strstr(chief_host_begun, "\"to\":\"a01\"") && glass_busy());
-    now += 1000; ui_button_pressed(false); assert(!strcmp(model_sent(), "x"));
-    after(200); assert(model_talks() && !strcmp(model_sent(), "o") && !strstr(chief_host_begun, "\"to\""));
+    model_front("codex"); after(1000);
+    assert(!strcmp(model_app(), "vscode") && model_key("a01", &x, &y) && glass_busy() && !*model_sent());
+    ui_button_pressed(false); assert(!model_live() && !strcmp(model_sent(), "x"));
+    after(200); assert(model_talks() && !strcmp(model_sent(), "o") && !strstr(chief_host_begun, "\"to\"") && !strcmp(model_app(), "codex"));
     now += 600; ui_button_held(); assert(!model_talks() && !strcmp(model_sent(), "x"));
     ui_button_released();
+    after(2000); to_live(); assert(model_live() && model_key("b01", &x, &y) && !model_key("a01", &x, &y));
+    // With no note there, a press on LIVE goes to the light and he listens.
+    ui_button_pressed(false); assert(!model_live() && model_talks() && !strcmp(model_sent(), "o")); ui_button_released();
+    now += 1000; ui_button_pressed(false); assert(!model_talks() && !strcmp(model_sent(), "x")); ui_button_released();
     // On a dark glass a press wakes, and that is all.
     after(2000); ui_button_pressed(true); assert(!model_talks() && !*model_sent()); ui_button_released();
     // The update's page has today's button; a press ends on the face it began on, or nowhere.
