@@ -1708,6 +1708,10 @@ has it until a release.
   more it hears some where none was said. For the same reason none that is made of everyday words alone ("Yes", "Not yet", "Send it",
   "Để sau", an agent called "Later" or "test"), which are heard right without help: a yes that nobody said would send. A text with a
   key in it is left out whole, by the filter of rule 5; an address, a path, an id and a number are no words.
+- **A name that comes out as another one all the same** (`cli/src/chief/brain/nearName.ts`), above all an English one in a sentence of Vietnamese. Where an agent's name stands ("tell … to",
+  "nhờ …", "what did … say", "… nhận được") there is a word that nobody has. By how it begins, its vowel and how it ends it is held against each name. One that is near is asked for in a word, "Docs?", or two, "Docs or Shop?", and what they
+  had said is kept: a yes, or the name they mean, has it said again with that name, and all that is asked before an order goes is asked then. Where people are about, the yes needs the name. Of a question, one that is as good as the same is taken for
+  it. A person's name that sounds like an agent's is asked for too: with four agents, 9 of 41 English names and 3 of 25 Vietnamese ones, and nothing goes.
 - **On the stream** (`/api/voice-stream-ws`): `{"type":"terms","terms":["Phone prices","desk plants"]}`, once, before any sound,
   and only when the server's `ready` says `"terms":true`: one from before them ends the stream on a frame it does not know.
   Deepgram takes them in the open stream (`Configure`), so the note waits for nothing.

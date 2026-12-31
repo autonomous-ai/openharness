@@ -11,6 +11,7 @@
  *
  * Each step is written down for whoever watches (steps.ts), and nothing waits for that.
  */
+import { meantBy, nearIn, withName } from './nearName.js'
 import { asksMode } from '../decide/mode.js'
 import { errorKind } from '../../lib/log.js'
 import { newSince } from '../listen/presence.js'
@@ -741,7 +742,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   /** Whose these questions and news are. */
   const agentsOf = (ids: string[]): string[] => [...new Set(ids.flatMap((id) => (talk.decisions.get(id) ?? talk.reports.rows().find((one) => one.id === id))?.agent ?? []))]
   /** Whom a yes to what is before them would go to. */
-  const whomTo = (last: Before, asked: Decision | undefined): string[] => last.reads ? agentsOf(last.reads) : last.second?.agents ?? last.crowd?.agents ?? (last.again?.length ? [...new Set(last.again.map(({ agent }) => agent))] : undefined)
+  const whomTo = (last: Before, asked: Decision | undefined): string[] => last.near ? last.near.agents : last.reads ? agentsOf(last.reads) : last.second?.agents ?? last.crowd?.agents ?? (last.again?.length ? [...new Set(last.again.map(({ agent }) => agent))] : undefined)
     ?? (last.offer && !last.offer.decision ? [last.offer.agent] : last.quote ? [last.quote.agent] : last.put?.to ? [last.put.to] : asked ? [asked, ...asked.also ?? []].map(({ agent }) => agent) : last.offer ? [last.offer.agent] : [])
   /** What a yes to it does, in its words; none where it is a choice of theirs. */
   const doesOf = (last: Before, asked: Decision | undefined): string | undefined => {
@@ -771,6 +772,14 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     all.set(key, reading)
     return reading
   }
+  /** They told or asked somebody whose name nobody has, and that sounds like one of theirs: that one is asked for in a word, before anybody looks for an answer. */
+  const asksNear = async (turn: Answering): Promise<boolean> => {
+    const near = turn.forRoom ? undefined : nearIn(talk.reader.agents(), turn.heard)
+    if (!near) return false
+    turn.code.push('a name that nobody has sounds like one of theirs: that one is asked for, and what they said is kept')
+    await talk.finish(turn, `[curious] ${near.agents.map(talk.nameOf).join(talk.tongue === 'vi' ? ' hay ' : ' or ')}?`, { near })
+    return true
+  }
   const turnOf: Talking['turnOf'] = (id, heard, { ms, unsure, loud, whole, isGuess } = {}) => {
     const abort = new AbortController()
     // Before them is what stood there when they spoke, and never what Chief has said since: words can be made out a second late, and a "yes" to
@@ -780,6 +789,13 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const stood = talk.recent(), isGiven = !!stood?.step && stood.step === given()
     const asked = isSince ? undefined : talk.onTable()
     let last = isSince || isGiven ? undefined : stood
+    // "Ừ", to "Docs?": what they had said, with that name in it. Where people are about a bare yes is nobody's for sure, and it needs the name.
+    const meant = last?.near && !(talk.isAmong() && isYesOrNo(heard)) ? meantBy(last.near, talk.reader.agents(), whole ?? heard) : undefined, sameAs = meant === undefined ? nearIn(talk.reader.agents(), heard) : undefined
+    if (meant !== undefined || sameAs?.isSame) {
+      heard = withName(meant !== undefined ? last!.near! : sameAs!, talk.nameOf(meant ?? sameAs!.agents[0]!))
+      whole = unsure = undefined
+      if (meant !== undefined) last = undefined
+    }
     // A new order, or a question, leaves the one before it.
     const earlier = isOrder(heard) || isQuestion(heard) || isOwnAsk(whole ?? heard, talk.past.at(-1)) || isGiven ? undefined : unfinished()
     const own = last?.text.endsWith('?') && last.asks !== asked?.id ? questionsIn(last.text) : undefined
@@ -902,7 +918,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       if (turn.asked && talk.isAt(turn, turn.asked) === undefined) turn.isFar = true
       if (turn.signal.aborted) turn.code.push(WENT_ON)
       else if (turn.isHalf && !turn.forRoom && !(turn.asked && breaksOff(turn.heard) !== undefined)) await asksRest(turn)
-      else if (!await readPrivate(turn) && !await talk.byCode(turn)) {
+      else if (!await readPrivate(turn) && !await asksNear(turn) && !await talk.byCode(turn)) {
         if (talk.isOut()) await talk.toldOut(turn)
         else if (await talk.toStanding(turn)) { /* it is answered, and no model is asked for an answer */ }
         else if (turn.early?.fits()) await turn.early.stand()
