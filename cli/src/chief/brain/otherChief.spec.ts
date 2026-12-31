@@ -12,7 +12,7 @@ import { isAnswer, isYesOrNo } from './heard.js'
 import { openNotes } from './notes.js'
 import { greetSaid, introSaid, ofItselfSaid, quietSaid, restOfFirst } from './opening.js'
 import { leftSaid, stillOpenSaid, stuckSaid } from './picking.js'
-import { isChiefs, withoutChiefs } from './room.js'
+import { doubtedBeside, isChiefs, withoutChiefs } from './room.js'
 import type { Session } from './session.js'
 import { askSaid, backSaid, decidedSaid, heardSaid, isAnswerAlone, knowsSaid, needlessSaid, nothingSaid, onlyThisSaid, optionsSaid, outcomeSaid, SAID, tellSaid, withoutAnswer, type Told } from './speech.js'
 import { openTalk, type Talk } from './talk.js'
@@ -102,6 +102,31 @@ describe('what another Chief says beside this one', () => {
     await heard('yes')
     expect(devices.sends).toHaveLength(1)
   })
+  // "Tell Docs to draft a lunch invitation for noon." was read back as if it had been heard wrong, for what stood before it (2026-12-31).
+  it.each(["I'm passing that on. Sent to Docs! Tell Shelf to draft a lunch invitation for noon.", "Tell Shelf to draft a lunch invitation for noon. I'm passing that on. Sent to Docs!"])('and an order to one of theirs that stands whole beside it goes at once: "%s"', async (words) => {
+    await heard('how is Site')
+    expect(await heard(words)).toMatch(/Shelf/)
+    expect(devices.sends.map(({ agentId, text }) => [reader.agent(agentId)!.name, text])).toEqual([['Shelf', expect.stringMatching(/draft a lunch invitation for noon/i)]])
+  })
+
+  // Only what stands whole goes so: cut in the sentence, half said, to nobody of theirs, doubted by the recognizer or past taking back, it is said back first.
+  it.each<[string, string, string[]?]>([
+    ['it was cut in the sentence', "Shelf to draft a lunch invitation for noon. I'm passing that on. Sent to Docs!"], ['it is to nobody of theirs', "I'm passing that on. Sent to Docs! Tell Paper to draft a lunch invitation for noon."],
+    ['the recognizer doubts a word of it', "I'm passing that on. Sent to Docs! Tell Shelf to draft a lunch invitation for noon.", ['noon']], ['it cannot be taken back', "I'm passing that on. Sent to Docs! Tell Shelf to delete all the photos."],
+  ])('but not where %s', async (_, words, unsure) => {
+    await heard('how is Site')
+    const from = devices.clips.length, ends = devices.ends
+    talk.line({ heard: { id: 'w1', text: words, loud: -22, ...(unsure && { unsure }) } })
+    await devices.until(() => devices.clips.length > from || devices.ends > ends)
+    while (talk.turn()) await new Promise((done) => setImmediate(done))
+    expect(devices.sends).toEqual([])
+  })
+  it.each<[string, string[] | undefined, { unsure?: string[]; why?: string }]>([
+    ["I'm passing that on. Sent to Docs! Tell Shelf to draft it.", undefined, {}], ["I'm passing that on. Sent to Docs! Tell Shelf to draft it.", ['Docs'], {}], ["I'm passing that on. Sent to Docs! Tell Shelf to draft it.", ['draft'], { unsure: ['draft'], why: 'the recognizer doubts "draft"' }],
+    ["Tell Shelf to draft it I'm passing that on. Sent to Docs!", undefined, { unsure: ['it'], why: 'another Chief spoke beside it, in the same sentence: doubted where it was cut, at "it"' }],
+    ["I'm passing that on. Sent to Docs! Yes, open it.", undefined, { unsure: ['Yes,', 'open', 'it.'], why: 'another Chief spoke beside it, and what is left is no whole order to an agent of theirs: every word of it is doubted' }],
+  ])('and why a word is doubted is told: "%s", the recognizer %s', (words, unsure, is) => { expect(doubtedBeside(words, withoutChiefs(words)!, unsure, reader.agents())).toEqual(is) })
+
   it('a lamp beside it that has no answer is nobody: no model is asked, nothing is said to it or sent, and what waits still does', async () => {
     await puts()
     asks = 0

@@ -165,7 +165,7 @@ function acts() {
     list: vi.fn(), say: vi.fn(() => true), makes: vi.fn(), through: vi.fn(), end: vi.fn(), over: vi.fn(), keys: vi.fn(), news: vi.fn(),
     send: vi.fn<ChiefActs['send']>(async () => ({ ok: true, held: false })),
     volume: vi.fn<ChiefActs['volume']>((level) => level ?? 8),
-    wrote: vi.fn(), wordsWritten: vi.fn(), model: vi.fn(), take: vi.fn<ChiefActs['take']>(async (id) => id !== 'd2-bbb'), drop: vi.fn<ChiefActs['drop']>(async (id) => (id === 'w3' ? undefined : id === 'w1')),
+    wrote: vi.fn(), wordsWritten: vi.fn(), readsApps: vi.fn(), model: vi.fn(), take: vi.fn<ChiefActs['take']>(async (id) => id !== 'd2-bbb'), drop: vi.fn<ChiefActs['drop']>(async (id) => (id === 'w3' ? undefined : id === 'w1')),
     past: vi.fn<ChiefActs['past']>(async (machine) => (machine === 'm1' ? { answers: [], more: true } : null)),
     forget: vi.fn<ChiefActs['forget']>(async () => ({ ok: true, later: ['Laptop'] })),
     own: vi.fn<ChiefActs['own']>(async () => {}),
@@ -346,6 +346,9 @@ describe('Chief\'s messages', () => {
     expect(handle(handlers.chiefWords, { type: 'chiefWords' })).toBeUndefined()
     expect(handle(handlers.chiefWords, { type: 'chiefWords', text: 'a message' })).toBe(REFUSED)
     expect(did.wordsWritten).toHaveBeenCalledOnce()
+    expect(handle(handlers.chiefReadsApps, { type: 'chiefReadsApps' })).toBeUndefined()
+    expect(handle(handlers.chiefReadsApps, { type: 'chiefReadsApps', machine: 'another' })).toBe(REFUSED)
+    expect(did.readsApps).toHaveBeenCalledOnce()
   })
 
   it('what Chief wrote is told with how far it has thought, a time or nothing', () => {

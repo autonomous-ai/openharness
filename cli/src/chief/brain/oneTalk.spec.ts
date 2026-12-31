@@ -1297,6 +1297,20 @@ describe('Chief begins', () => {
     expect(devices.clips).toHaveLength(1)
   })
 
+  it('tells of an agent in another app that asks: where to answer it, with no choices, and a yes sends nothing', async () => {
+    const [site, docs] = agents
+    const question = { id: 'p1', text: 'Paint it red?', options: [], isLeave: true as const }
+    for (const [agent, app] of [[site!, undefined], [docs!, 'iTerm']] as const) {
+      const { n } = reader.write(agent, 'agent', 'Which one?', { state: 'asking', machineName: 'MacBook.desk', question, ...(app && { app }) })
+      decisions.add({ kind: 'access', agent: agent.id, message: n, question: question.text, options: [], facts: [], spoken: 'Review it.', pick: -1, why: '', isAtKeyboard: true })
+    }
+    await pass(121_000)
+    expect(last()).toBe("Site needs permission to run a command on your MacBook. I can't approve it by voice. Docs in iTerm needs you. Open it to answer.")
+    expect(devices.clips.at(-1)).not.toHaveProperty('answers')
+    await say('yes')
+    expect(devices.sends).toEqual([])
+  })
+
   it('as decisions open: once for all within twenty seconds, and a yes brings them one after the other', async () => {
     const phone = waits('Phone prices')
     await pass(10_000)

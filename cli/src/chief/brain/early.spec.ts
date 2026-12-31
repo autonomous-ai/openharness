@@ -418,3 +418,10 @@ describe('it says when it has what comes next', () => {
     expect(devices.rooms).toEqual(['v3'])
   })
 })
+it.each([['And how is Site?', 4], ['Um, so how is Site, please?', 16], ['How is Site?', 0]])('what they said is written down whole, and how much of it only leads up to the rest: "%s"', async (words, n) => {
+  talk.line({ heard: { id: 'v7', text: words } })
+  await devices.until(() => devices.clips.length > 0)
+  const step = [...steps.values()].find((one) => one.title.startsWith('They said'))!
+  expect([step.title, step.in]).toEqual([`They said: ${words}`, words])
+  expect(step.code?.find((one) => one.includes('letters')) ?? '').toMatch(n ? new RegExp(`^${n} letters around it`) : /^$/)
+})

@@ -66,6 +66,7 @@ interface Row {
 
 export class HcSource implements HostSource {
   readonly id = 'herdr-app'
+  readonly tellsRest = true
   private readonly listeners = new Set<() => void>()
   /** Every listable terminal, by address, in the order each became listable. */
   private readonly rows = new Map<string, Row>()

@@ -7,7 +7,7 @@
  */
 import { ANYBODYS, GOT, STANDBY } from '../standby.js'
 import type { ChiefAgent, Decision } from '../types.js'
-import { saysThere, afterYes, asksBackground, asksBeside, asksDecided, asksOptions, asksPicture, asksStatus, asksView, content, doubts, hadEnough, isBare, isOrder, isForChief, isGlad, isHum, isNoise, isQuestion, isYesOrNo, leavesIt, onlyAnswers, plain, readsAsAnswer, saysBye, saysThanks, shares, shortOf, understood, wantsMore } from './heard.js'
+import { saysThere, stopsShort, afterYes, asksBackground, asksBeside, asksDecided, asksOptions, asksPicture, asksStatus, asksView, content, doubts, hadEnough, isBare, isOrder, isForChief, isGlad, isHum, isNoise, isQuestion, isYesOrNo, leavesIt, onlyAnswers, plain, readsAsAnswer, saysBye, saysThanks, shares, shortOf, understood, wantsMore } from './heard.js'
 import { EXACT, mentioned, NAMED, SURE } from './names.js'
 import { pick, type Waits } from './picking.js'
 import { isWait, OF_ITSELF_SAID } from './opening.js'
@@ -209,6 +209,18 @@ export function withoutChiefs(heard: string, hasOne = false): string | undefined
     else start++
   }
   return found.length > 1 || found.includes('always') || (hasOne && found.includes('beside one')) ? words.slice(first, last).join(' ') : undefined
+}
+export const recognizerDoubts = (unsure: readonly string[]): string => `the recognizer doubts "${unsure.join('", "')}"`
+/** Which of [left], what [withoutChiefs] left of [heard], is doubted, and why. Whose a "Yes." beside another Chief is nobody can be sure of, nor what a rest that does not stand alone had
+ *  before it. An order to an agent of theirs that stands whole is theirs, and as sure as the recognizer is of it: "Tell Docs to draft an invitation." was said back for what another
+ *  Chief had said before it (2026-12-31). Cut within a sentence, the word there is doubted as well. */
+export function doubtedBeside(heard: string, left: string, unsure: readonly string[] | undefined, agents: ChiefAgent[]): { unsure?: string[]; why?: string } {
+  const words = left.split(/\s+/), names = mentioned(agents, left).filter(({ score }) => score >= EXACT).map((one) => one.heard)
+  if (!names.length || !isOrder(left) || stopsShort(left, names)) return { unsure: words, why: 'another Chief spoke beside it, and what is left is no whole order to an agent of theirs: every word of it is doubted' }
+  const all = heard.trim().split(/\s+/).join(' '), kept = words.join(' '), at = all.indexOf(kept), isWhole = (text: string): boolean => text === '' || /[.!?…]$/u.test(text)
+  const seams = [...(isWhole(all.slice(0, at).trimEnd()) ? [] : [words[0]!]), ...(at + kept.length === all.length || isWhole(kept) ? [] : [words.at(-1)!])]
+  const doubted = [...seams, ...(unsure ?? []).filter((one) => plain(kept).split(' ').includes(plain(one)))]
+  return doubted.length ? { unsure: doubted, why: seams.length ? `another Chief spoke beside it, in the same sentence: doubted where it was cut, at "${seams.join('" and "')}"` : recognizerDoubts(doubted) } : {}
 }
 /** All of it is another Chief's. */
 export const isChiefs = (heard: string, hasOne = false): boolean => withoutChiefs(heard, hasOne) === ''

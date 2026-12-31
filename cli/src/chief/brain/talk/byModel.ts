@@ -9,7 +9,7 @@ import type { Decision } from '../../types.js'
 import { EVERYDAY, EXCHANGES, LAST_WORDS, LATELY_MS, oneLine, took, type Since, type Stands, type Talked } from '../brief.js'
 import { alike, isBreach, isIdea } from '../check.js'
 import { clauses, asksFact, asksOfAll, asksWhatFirst, asksHowMuch, answersIt, asksToHear, asksForIt, asksBackground, asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksTaste, asksView, asksWhatFor, asksWhy, content, doubts, echoes, hasMoreParts, isAnswer, isForChief, isNote, isOrder, isQuestion, isYesOrNo, ordersIt, passesOn, plain, type PutOf, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, turnsAway, viewOf, wantsAnswer, wantsMore, wantsFrom, wishesForWork, within, wrongTongue, afterYes, isYes, optionOf, namesAThing, saysStop, asksHowOneIs, asksNicely } from '../heard.js'
-import { callsChief, asSaid } from '../lead.js'
+import { callsChief, asSaid, withJoin } from '../lead.js'
 import { mentioned, NAMED } from '../names.js'
 import { nearAsked } from '../nearName.js'
 import { asksPast, dated, followsPast, missingTime, tellsOfNone, namesPast } from '../back.js'
@@ -138,7 +138,7 @@ export function openByModel(talk: Talking): ByModel {
 
   const byModel = async (turn: Answering, early?: Unheard): Promise<void> => {
     const { asked, heard, signal, code } = turn
-    if (followsPast(heard, talk.past.at(-1)?.heard)) turn.followsPast = true
+    if (followsPast(withJoin(turn), talk.past.at(-1)?.heard)) turn.followsPast = true
     const pastQuestion = asksPast(heard) || turn.followsPast
     const from = turn.step
     /** [doing], as soon as it is known that the model answers them. */

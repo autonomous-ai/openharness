@@ -4,10 +4,10 @@
  * It had gone to the older of two, as that one was still before them (2026-12-31).
  */
 import type { ChiefAgent, Decision } from '../types.js'
-import { content, isQuestion, isYesOrNo, plain, understood, type Tongue } from './heard.js'
+import { shares, afterYes, content, isGlad, isQuestion, isYesOrNo, plain, understood, type Tongue } from './heard.js'
 import { handles, mentioned, NAMED } from './names.js'
 import { hasAll } from './second.js'
-import { list, questionsIn } from './speech.js'
+import { list, questionsIn, sentences } from './speech.js'
 
 const ONE = '(?:(first|1st|đầu|thứ nhất)|(second|2nd|thứ hai)|(third|3rd|thứ ba)|(last|final|cuối)|(other|former|latter|kia|còn lại))'
 const COUNTED = '(?:option|number|choice|answer|phương án|lựa chọn|số|cách) (?:number |số )?(?:(one|1|a|một)|(two|2|b|hai)|(three|3|c|ba))'
@@ -90,10 +90,20 @@ export const hasNameOf = (d: Decision, agents: ChiefAgent[], heard: string): boo
  *  agent's fence, and "Want to hear the rest?", one had answered what stood before them since long (2026-12-31). */
 export function isAskedIn(d: Decision, before: string, matter: readonly string[] | undefined, asked = ''): boolean {
   if (plain(before).endsWith(plain(questionsIn(d.spoken) || d.spoken))) return true
+  const its = new Set(content(wordsOf(d))), ofIt = (text: string): boolean => content(text).some((word) => its.has(word)), last = sentences(before).at(-1) ?? ''
+  // "Another one?", "Shall I read it?": Chief has just asked something else, and a yes is to that, whatever stands behind it. What they had said of [d] itself, or of "that", has its question there: "For the US only?", behind "what about just the US".
+  if (last.endsWith('?') && ![last, asked].some(ofIt) && !POINTS.test(plain(asked)) && !shares(last, asked) && !sharesName(last, asked)) return false
   // They had asked of a thing that [d] does not speak of, and nor does the answer.
-  const its = new Set(content(wordsOf(d))), ofIt = (text: string): boolean => content(text).some((word) => its.has(word))
   if (isQuestion(asked) && !isYesOrNo(asked.replace(/\s+(?:chưa|không)\s*\??\s*$/iu, '')) && content(asked).length && !POINTS.test(plain(asked)) && !ofIt(asked) && !ofIt(before)) return false
   return !matter?.length || [d.agent, ...(d.also ?? []).map(({ agent }) => agent)].some((id) => matter.includes(id))
+}
+/** "The US" is a name in both, and "us" is a word like "the". */
+const sharesName = (a: string, b: string): boolean => { const known = new Set(b.match(/\p{Lu}[\p{L}\p{N}]+/gu)); return (a.replace(/^\S+\s*/u, '').match(/\p{Lu}[\p{L}\p{N}]+/gu) ?? []).some((one) => known.has(one)) }
+/** "Yes.", "Perfect.", "Yes, read it.": a yes or a no to something, that says nothing of what [d] asks. */
+export function isBareTo(d: Decision, rest: string): boolean {
+  if (isYesOrNo(rest) || isGlad(rest)) return true
+  const its = new Set(content(wordsOf(d))), behind = afterYes(rest)
+  return behind !== rest && isYesOrNo(rest.slice(0, rest.length - behind.length)) && !content(behind).some((word) => its.has(word))
 }
 const POINTS = /(?:^| )(?:it|its|that|this|they|them|those|these|nó|đó|này|kia|vậy|thế|chúng|tụi)(?= |$)/u
 const FIRST = { en: ['First', 'Second', 'Third'], vi: ['Thứ nhất', 'Thứ hai', 'Thứ ba'] }

@@ -288,7 +288,13 @@ describe.skipIf(!path)('the page', () => {
       return `${id}-in`
     }
     /** The marks, once they say this. */
-    const says = (shape: RegExp): Promise<void> => expect.poll(async () => { await page.click('#marks'); await page.until("document.querySelector('#stream > .about')"); return text('#stream') }, { timeout: 10_000 }).toMatch(shape)
+    const says = (shape: RegExp): Promise<void> => expect.poll(async () => { await marked(); return text('#stream') }, { timeout: 10_000 }).toMatch(shape)
+    /** They click, and what that asked for stands there. Clicked again before that, the page drops the answer to the first: on a busy computer none was ever shown. */
+    const marked = async (): Promise<void> => {
+      await page.run("document.querySelector('#stream').append(Object.assign(document.createElement('i'), { id: 'before' }))")
+      await page.click('#marks')
+      await page.until("!document.querySelector('#before') && document.querySelector('#stream > .about')")
+    }
 
     await says(/^(?:You marked|Nothing is marked)/)
     for (let i = 0; i < 6; i++) call(400 + i, 'ship', `Merge part ${i}?`, 0, 0)
@@ -310,14 +316,14 @@ describe.skipIf(!path)('the page', () => {
     await page.until(`document.querySelector('${is(late)} .whole .choice')`)
     expect(await page.run(`(() => { const { top, bottom } = document.querySelector('${is(late)}').getBoundingClientRect(); return { isSeen: bottom > 0 && top < innerHeight, isAmong: document.querySelectorAll('.event').length > 20, isMarks: !!document.querySelector('.knows') } })()`)).toEqual({ isSeen: true, isAmong: true, isMarks: false })
     // One that is older than what is loaded stands alone.
-    await page.click('#marks')
+    await marked()
     await page.click('.row', early.question)
     await page.until(`document.querySelector('${is(from)} .whole .choice')`)
     expect(await page.run("[document.querySelectorAll('.event').length, document.querySelector('.about').innerText]")).toEqual([1, 'One earlier event. Show everything'])
     await page.click('.about .link', 'Show everything')
     await page.until("document.querySelectorAll('.event').length > 20")
     // One whose steps are gone says what it was, and is no button.
-    await page.click('#marks')
+    await marked()
     await page.click('.row', 'or square?')
     expect(await page.run("[...document.querySelectorAll('.row.still')].map((one) => !!one.querySelector('button'))")).toEqual([false])
     expect(await text('.knows')).toMatch(/^Chief would/)
