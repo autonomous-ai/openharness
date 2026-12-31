@@ -27,7 +27,8 @@ One night alone, by hand: `home/venv/bin/python nightly.py people/kim --zone Asi
    learned from and held out like the rest, and judges nobody either: no pick can be right about it. Under 40 that judge (100 calls) it says "not enough yet" and trains nothing.
 3. It trains an adapter on all of the rest, each shown once (up to three times where there are few), and asks
    for the held-out calls: that one, and recalling: Chief's own pick where it was made with past calls beside it, else the
-   untrained model with the same. Beside them stands what needs no model: what the agent proposes, always the first, the most
+   untrained model with the same. Each is asked as Chief asks it, with what they had decided before that call in front, held-out calls too: twelve minutes more for
+   a thousand. Beside them stands what needs no model: what the agent proposes, always the first, the most
    common.
 4. Training is used where it had more of those calls right than recalling. The others only say what it is worth. What is used is
    then trained the same way once more, on all their calls: the newest say most of what they are like now. The one that was judged is not kept.
@@ -46,11 +47,11 @@ two cards of 24 GB, or one of 48 that does both: one alone with less than 40 doe
 Only one runs for each name: a second one ends at once with `gpu-1 runs already`, and touches nothing.
 The calls are gone from there once it has learned. It listens to nobody: it asks the Harness server for its work, by a key of its
 own, and knows a person by an id alone ([how, and how there can be more of
-them](../docs/decision-model.md#where-it-learns-any-number-of-gpu-servers)). A question is asked once for each order of its
-options, all at once, and answered in 0.3 s (a 4090 at the other end of the tunnel). The first after a new adapter takes
-longer than the 5 s Chief gives it, and recalling's pick stands for that one. What waited 5 s for the card is read for nobody. Nothing asked is kept or logged. The answer is `{"letters": …}`. Five orders took 140 ms. Asked so, by
+them](../docs/decision-model.md#where-it-learns-any-number-of-gpu-servers)). A question comes once for each order of its
+options, all at once, and the card reads one order after the other, and what stands before them all once: four orders took 0.73 s and 0.5 GB on a 4090, read together 1.71 s and 1.9 GB. The first after a new adapter takes
+longer than the 5 s Chief gives it, and recalling's pick stands for that one. What waited 5 s for the card is read for nobody. Nothing asked is kept or logged. The answer is `{"letters": …}`. Five orders with nothing before them took 140 ms. Asked so, by
 Chief's own code (`cli/src/chief/decide/own.ts`), it chose as in the test before on 177 of 178 calls: all but that first one,
-which a start now asks itself. One question at a time for each person, 26 orders at most, 12,000 letters in one and 60,000 in all.
+which a start now asks itself. One question at a time for each person, 26 orders at most, 17,000 letters in one and 60,000 in all, what stands before them all counted once.
 
 Whose Chief has not asked for thirty days is forgotten, and whose calls no night could read 14 days after anything in their folder last changed.
 
@@ -124,6 +125,18 @@ Nothing has to be trained up to there, and 35 to 70 past calls give most of what
 from the first day, and wherever a person's own model does not answer (`cli/src/chief/decide/recall.ts`; `test_recall.py` and
 `recall.spec.ts` hold the two to the same words). `recall.py` measures it: Chief's own model on the relay, or with `--here`
 this computer's.
+
+These were measured with each past call told whole, over several lines. Since 31 December 2026 each is one line (`dataset.py` `told`), the 12 nearest and the last five of
+the same six hours, and the person's own model is asked with them too. On 448 calls that nothing was chosen by, 318 with an option and 130 in a way of their own, the same adapter:
+
+| Asked | right of 318 | saw of the 64 where they chose otherwise than the agent | log-loss of all 448 |
+|---|---|---|---|
+| With none | 242 | 9 | 1.150 |
+| With the 12 nearest | 246 | 18 | 1.044 |
+| With these and their last five | **248** | **20** (12 to 1, p 0.003) | **1.025** (0.126 less, 0.088 to 0.167) |
+
+It is not taught with them: taught so it is no better (112 of 144 to 111, 12 of 30 to 13), and a step takes four times as long. Chief's own model has as many right with
+the short lines as with the 16 told whole (243 to 245 of 318, 10 to 12, p 0.83), and sees more of the others (12 to 9 of 64).
 
 ### With many calls
 

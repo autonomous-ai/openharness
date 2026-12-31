@@ -2,6 +2,9 @@
 
     train.py decisions.jsonl --zone Asia/Tokyo --out adapter            on the older four fifths, to be judged by the newest
     train.py decisions.jsonl --zone Asia/Tokyo --out adapter --all      on all of them, to be used
+
+No past call stands before a question that it is taught, though Chief asks it with them (dataset.py `beside`): taught with them it is no better, 112 right of 144
+where it has 111 without, and 12 of the 30 where they chose otherwise than the agent where it has 13, and a step takes four times as long (2026-12-31).
 """
 
 import argparse

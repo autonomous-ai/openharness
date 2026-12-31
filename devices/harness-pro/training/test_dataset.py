@@ -160,10 +160,10 @@ class WhatIsRead(unittest.TestCase):
         for how in ("said", "typed"):
             [question], aside = reading([answered(call=None, how=how, words="open it to ten people", proposed=0)])
             self.assertEqual((question.call, is_own_way(question), question.words, aside), (2, True, "open it to ten people", {}))
-            self.assertIn(f"  Options: Yes / Keep it closed / {OWN_WAY}\n  They chose: {OWN_WAY}. Their words: \"open it to ten people\"", told(question, ZONE))
+            self.assertTrue(told(question).endswith(f' They took: {OWN_WAY}. "open it to ten people"'), told(question))
         [question], _ = reading([answered()])
         self.assertFalse(is_own_way(question))
-        self.assertIn(f"  Options: Yes / Keep it closed / {OWN_WAY}\n  They chose: Keep it closed", told(question, ZONE))
+        self.assertIn(" They took: Keep it closed.", told(question))
 
     def test_with_no_words_or_where_nobody_said_which_option_it_was_it_stays_aside(self):
         nobody = {field: value for field, value in answered("nobody", how="typed", words="open it").items() if field != "call"}

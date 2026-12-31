@@ -5,13 +5,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Decision } from '../types.js'
 import { prompt } from '../brain/prompts.js'
 import type { LookAccess } from '../brain/reason.js'
-import { known, nearest, OWN_WAY, pickBeside, put } from './recall.js'
+import { beside, known, nearest, OWN_WAY, pickBeside, put } from './recall.js'
 
 /** Made by devices/harness-pro/training/test_recall.py, which says how: what was measured there is what is asked here. */
 const same = JSON.parse(readFileSync(new URL('./testing/recall.json', import.meta.url), 'utf8')) as {
   zone: string
   decisions: Decision[]
-  asked: Array<{ id: string; like?: string; letters?: number; beside: number; messages: [{ content: string }, { content: string }] }>
+  asked: Array<{ id: string; like?: string; beside: number; messages: [{ content: string }, { content: string }] }>
 }
 const all = same.decisions
 const named = (id: string): Decision => all.find((d) => d.id === id)!
@@ -21,11 +21,11 @@ const waiting = (d: Decision): Decision => {
 }
 
 describe('what was measured', () => {
-  it.each(same.asked)('is asked here word for word: $id, $beside beside it', ({ id, like, letters, beside, messages: [system, user] }) => {
+  it.each(same.asked)('is asked here word for word: $id, $beside beside it', ({ id, like, beside: count, messages: [system, user] }) => {
     const asked = { ...waiting(named(id)), ...(like && (({ kind, question, options, facts }) => ({ kind, question, options, facts }))(named(like))) }
-    const past = nearest(asked, known(asked, all), same.zone, letters)
-    expect(past).toHaveLength(beside)
-    expect(put(asked, past, same.zone)).toBe(user.content)
+    const before = beside(asked, all, same.zone)
+    expect(before.count).toBe(count)
+    expect(put(asked, before.text, same.zone)).toBe(user.content)
     expect(prompt('think-pick')).toBe(system.content)
   })
 })
@@ -64,11 +64,11 @@ describe('the past calls beside a question', () => {
   })
   it('say so where it was a way of their own, with their words behind it', () => {
     const one: Decision = { ...known(last, all)[0]!, options: ['Oak', 'Pine'], call: null, words: 'neither, sell it', reason: undefined, how: 'typed' }
-    expect(put(last, [one])).toContain(`  Options: Oak / Pine / ${OWN_WAY}\n  They chose: ${OWN_WAY}. Their words: "neither, sell it"`)
-    expect(put(last, [{ ...one, call: 1 }])).toContain(`  Options: Oak / Pine / ${OWN_WAY}\n  They chose: Pine. Their words: "neither, sell it"`)
+    expect(beside(last, [one]).text).toContain(` They took: ${OWN_WAY}. "neither, sell it"\n`)
+    expect(beside(last, [{ ...one, call: 1 }]).text).toContain(' They took: Pine. "neither, sell it"\n')
   })
   it('stand before a question that has ours behind its options, or where an order puts it', () => {
-    const its = { ...last, options: ['Oak', 'Pine'] }, laid = (order?: number[]): string => put(its, [], undefined, order).split('Options:\n')[1]!
+    const its = { ...last, options: ['Oak', 'Pine'] }, laid = (order?: number[]): string => put(its, '', undefined, order).split('Options:\n')[1]!
     expect(OWN_WAY).toBe('None of these: something of their own')
     expect(laid()).toBe(`A. Oak\nB. Pine\nC. ${OWN_WAY}`)
     expect(laid([1, 2, 0])).toBe(`A. Pine\nB. ${OWN_WAY}\nC. Oak`)
@@ -92,7 +92,23 @@ describe('the past calls beside a question', () => {
     const long = all.map((d) => ({ ...d, facts: Array.from({ length: 5 }, () => 'long '.repeat(60)), words: 'and long '.repeat(60) }))
     const past = nearest(last, known(last, long))
     expect(past.length).toBeGreaterThan(3)
-    expect(put(last, past).length - put(last, []).length).toBeLessThan(10_100)
+    expect(beside(last, long).text.split('\n\nWhat they')[0]!.length).toBeLessThan(3_600 + 30)
+  })
+  it('are a line each, and the last five of the same six hours stand behind them too, each counted once', () => {
+    const opened = Date.parse(last.t), one: Decision = { ...known(last, all)[0]!, kind: last.kind, options: ['Oak', 'Pine'], proposed: 1, call: 1, words: 'fine', reason: undefined, how: 'said' }
+    const at = (id: string, minutes: number, more: Partial<Decision> = {}): Decision => ({ ...one, id, question: `Which wood for ${id}?`, called: new Date(opened - minutes * 60_000).toISOString(), ...more })
+    const text = (some: Decision[]): string => beside(last, some).text
+    expect(beside(last, [])).toEqual({ text: '', count: 0 })
+    expect(put(last, '')).toMatch(/^Kind: /)
+    // One of long ago, one in the very minute that it was opened, and one after.
+    expect(beside(last, [at('a', 9_000), at('late', -1), at('now', 0)])).toEqual({ text: 'What they chose before:\n\n- Which wood for a? Proposed: Pine. They took: as proposed. "fine"\n\nWhat they are asked now:\n\n', count: 1 })
+    const both = text([at('old', 361, { call: 0 }), at('six', 360, { proposed: undefined, words: undefined }), at('new', 1, { proposed: -1, words: 'no,  the\nother', reason: 'cheaper' })])
+    expect(both.split('What they decided last, the newest last:\n\n')[1]).toBe('- Which wood for six? They took: Pine.\n- Which wood for new? They took: Pine. "no, the other; cheaper"\n\nWhat they are asked now:\n\n')
+    expect(both.split('What they decided last')[0]).toContain('- Which wood for old? Proposed: Pine. They took: Oak. "fine"\n')
+    expect(beside(last, ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((id, n) => at(id, 60 - n)))).toMatchObject({ count: 7, text: expect.stringMatching(/newest last:\n\n- Which wood for c\?.*\n.* d\?.*\n.* e\?.*\n.* f\?.*\n.* g\?.*\n\nWhat they are asked now/) })
+    // What is cut is masked first, and its parts are as short as they may be.
+    const long = text([at('x', 1, { question: 'q'.repeat(200), options: ['a'.repeat(100), 'b'.repeat(100)], call: 0, words: 'w'.repeat(400) })])
+    expect(long.split('\n')[2]).toBe(`- ${'q'.repeat(159)}… Proposed: ${'b'.repeat(79)}…. They took: ${'a'.repeat(79)}…. "${'w'.repeat(119)}…"`)
   })
 })
 
@@ -132,10 +148,10 @@ describe('a pick with past calls beside it', () => {
 
   it('is the likeliest over every order of the options, one word each, and has the look\'s reason where it is the same', async () => {
     likes = (options) => Object.fromEntries(Object.entries(options).map(([letter, option]) => [letter, option === 'Release it' ? 0.8 : 0.2]))
-    expect(await pickBeside(open, all, access)).toEqual({ pick: 0, beside: 16, isOther: false, why: expect.any(Function) })
+    expect(await pickBeside(open, all, access)).toEqual({ pick: 0, beside: beside(open, all).count, isOther: false, why: expect.any(Function) })
     expect(asked).toHaveLength(3)
     expect(new Set(asked.map(({ text }) => text.split('Options:\n').at(-1)))).toEqual(new Set([`A. Release it\nB. Hold it\nC. ${OWN_WAY}`, `A. Hold it\nB. ${OWN_WAY}\nC. Release it`, `A. ${OWN_WAY}\nB. Release it\nC. Hold it`]))
-    for (const { system, text } of asked) { expect(system).toBe(prompt('think-pick')); expect(text).toContain('They chose: ') }
+    for (const { system, text } of asked) { expect(system).toBe(prompt('think-pick')); expect(text.startsWith(beside(open, all).text)).toBe(true); expect(text).toContain(' They took: ') }
     expect(await (await pickBeside(open, all, access))!.why()).toBe('All checks pass.')
   })
   // A model of theirs gives one letter, no odds: the same letter in each order is a letter it likes for its place, and no pick (part 9).
@@ -166,7 +182,7 @@ describe('a pick with past calls beside it', () => {
     expect([path, system]).toEqual(['/v1/messages', prompt('think-why')])
     expect(text).toContain('Options:\nA. Release it\nB. Hold it\n\nYou would take: B. Hold it')
     expect(text).not.toContain(OWN_WAY)
-    expect(text).not.toMatch(/They chose|Their words|chose before/)
+    expect(text).not.toMatch(/They took|chose before|decided last/)
     for (const d of all) if (d.words) expect(text).not.toContain(d.words)
   })
   it('and none where that gives none: the pick stands all the same', async () => {

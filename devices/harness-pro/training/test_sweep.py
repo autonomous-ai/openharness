@@ -20,6 +20,7 @@ import model
 import nightly
 import sweep
 from dataset import read, split
+from recall import WAYS
 from score import CHIEF
 
 ZONE = "Asia/Tokyo"
@@ -122,7 +123,7 @@ class Sweep(unittest.TestCase):
 
     def test_a_run_reads_what_its_scripts_say(self):
         """The scripts are stand-ins that say what they were asked: each way asks the right one, and its marks are its own."""
-        said = {"held": 4, "marks": {"asked alone": "1000", "with the 16 nearest": "1100", CHIEF: "0001"}}
+        said = {"held": 4, "marks": {"asked alone": "1000", WAYS["beside"]: "1100", CHIEF: "0001"}}
         (self.root / "recall.py").write_text(f"import json, sys\nassert sys.stdin.read() == 'theirs'\nassert sys.argv[sys.argv.index('--newest') + 1] == '200'\nprint(json.dumps({said!r}))")
         (self.root / "train.py").write_text("import json, pathlib, sys\nout = pathlib.Path(sys.argv[sys.argv.index('--out') + 1])\nout.mkdir()\n(out / 'trained.json').write_text(json.dumps({'minutes': 1, 'gb': 9, 'asked': sys.argv}))")
         (self.root / "score.py").write_text(f"import json, sys\nout = sys.argv[sys.argv.index('--adapter') + 1]\nprint(json.dumps({{'marks': {{out: '1111', out + ' before': '0011', {CHIEF!r}: '0001'}}}}))")
@@ -130,7 +131,7 @@ class Sweep(unittest.TestCase):
         person = self.folder / "person1.jsonl"
         person.write_text("theirs")
         with contextlib.redirect_stderr(io.StringIO()):
-            near = sweep.run(sweep.Trial("Qwen/Qwen3.5-4B@1", "nearest"), person, None, 1)
+            near = sweep.run(sweep.Trial("Qwen/Qwen3.5-4B@1", "beside"), person, None, 1)
             learned = sweep.run(sweep.Trial("Qwen/Qwen3.5-4B@1", rate=5e-4, shown=8), person, None, 1)
         self.assertEqual((near["before"], near["after"], near["without"]), ("1000", "1100", {CHIEF: "0001"}))
         self.assertEqual((learned["before"], learned["after"], learned["gb"]), ("0011", "1111", 9))

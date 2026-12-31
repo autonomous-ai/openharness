@@ -42,6 +42,18 @@ const picks = async ({ proposed, own, recalled, answersAt, ownIn = 5 }: { propos
 }
 const RECALLED = (pick: number, whyIn = 0): Better => ({ pick, beside: 16, isOther: false, why: () => later(whyIn, pick ? 'The gate is white already.' : 'It hides the dust.') })
 
+it('both that pick are given all that they decided', async () => {
+  const fence = reader.add('Fence'), given: Array<[string, string[]]> = []
+  const add = (question: string): Decision => decisions.add({ kind: 'design', agent: fence.id, message: reader.write(fence, 'agent', SAID).n, question, options: ['Blue', 'White'], facts: [], spoken: question, pick: 0, why: 'Blue is brighter.' })
+  const gate = add('Paint the gate?'), d = add('Paint the fence?')
+  const better = openBetter({
+    reader, decisions, ask: never, trace, log: () => {}, signal: stop.signal, picked: () => {},
+    own: async (_, all) => { given.push(['own', all.map(({ id }) => id)]); return undefined }, recall: async (_, all) => { given.push(['recall', all.map(({ id }) => id)]); return undefined },
+  })
+  better.begin(d)
+  await better.done()
+  expect(given.toSorted()).toEqual([['own', [gate.id, d.id]], ['recall', [gate.id, d.id]]])
+})
 it('what the agent itself proposes is found first, kept, and told to both that pick', async () => {
   const { d, told, code } = await picks({ proposed: 1, own: { pick: 1, sure: 0.83, isOther: false }, recalled: RECALLED(1) })
   expect(d.proposed).toBe(1)
@@ -55,7 +67,7 @@ it('what the agent itself proposes is found first, kept, and told to both that p
 it('their own model picks, and recalling has the why where it picks the same', async () => {
   const { d, title, code } = await picks({ proposed: 1, own: { pick: 1, sure: 0.8312, isOther: false }, recalled: RECALLED(1) })
   expect(d).toMatchObject({ pick: 1, by: 'own', sure: 0.83, recalled: 1, why: 'The gate is white already.' })
-  // What was beside the question is told of recalling's own pick alone: this one was made with none.
+  // How many were beside the question is kept of recalling's own pick alone (training/dataset.py `recalled`).
   expect(d).not.toHaveProperty('beside')
   expect(title).toBe(`Chief would choose "White" for ${d.id}`)
   expect(code).toEqual(['The agent itself proposes "White".', 'Their own model would take "White", 83% sure.', 'With 16 of their own past calls beside the question Chief\'s model would take the same.', 'The look would have picked "Blue".', 'Why: The gate is white already. They hear it only when they ask.'])

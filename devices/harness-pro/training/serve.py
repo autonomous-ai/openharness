@@ -45,7 +45,7 @@ from string import ascii_uppercase
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
-from dataset import understood
+from dataset import NOW, understood
 from nightly import add_run, runs_of, used_in
 from score import RECALLED
 
@@ -61,12 +61,11 @@ PATIENCE = 40
 LATEST = 60
 # In GB, of a card that answers and learns.
 FOR_BOTH = 40
-# So many orders of one question are read at once.
-AT_ONCE = 12
 # As text: seven years of the most that anybody we know decides, some 25,000 calls, or a question with 26 options.
 MOST = {"calls": 64_000_000, "pick": 10_000_000}
-# One order of a question of Chief's is two messages, of 12,000 letters at most (cli/src/chief/decide/recall.ts).
-IN_ONE, IN_ALL = 12_000, 60_000
+# One order of a question of Chief's is two messages, of 10,800 letters at most, and 6,100 of what they decided before stand before it (cli/src/chief/decide/recall.ts). In all it is what
+# the card reads: what stands before the question is read once (model.py `chances`).
+IN_ONE, IN_ALL = 17_000, 60_000
 # And of lines to learn from: one person's 2,590 decisions had 3,955.
 MOST_LINES = 100_000
 # So many parts as well, by the signs before each: 64 MB of what somebody decided have some 2 million. 21 million empty lists are 82 KB packed, and nobody was
@@ -142,8 +141,11 @@ def asked_in(sent):
     """The question in each order of its options, or None where that is no question, or longer than any."""
     with contextlib.suppress(ValueError, KeyError, TypeError):
         asked = [[{"role": str(one["role"]), "content": str(one["content"])} for one in messages] for messages in sent["asked"]]
-        sizes = [sum(len(one["content"]) for one in messages) for messages in asked]
-        if 0 < len(asked) <= len(ascii_uppercase) and all(0 < len(messages) <= 2 for messages in asked) and max(sizes) <= IN_ONE and sum(sizes) <= IN_ALL:
+        texts = ["".join(one["content"] for one in messages) for messages in asked]
+        # Read once, so it is the same in each order, and counts once. With several the unpacking fails, and there is no question.
+        [past] = {text.rpartition(NOW)[0] for text in texts}
+        sizes = [len(text) for text in texts]
+        if len(asked) <= len(ascii_uppercase) and all(0 < len(messages) <= 2 for messages in asked) and max(sizes) <= IN_ONE and sum(sizes) - (len(sizes) - 1) * len(past) <= IN_ALL:
             return asked
     return None
 
@@ -264,7 +266,7 @@ class Reader:
         if not self.card.acquire(timeout=wait or CARD_WAIT):
             raise TimeoutError
         try:
-            return [letters for at in range(0, len(asked), AT_ONCE) for letters in self.read(adapter, asked[at : at + AT_ONCE])]
+            return self.read(adapter, asked)
         finally:
             self.card.release()
 

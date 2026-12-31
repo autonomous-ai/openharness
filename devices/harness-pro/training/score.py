@@ -11,7 +11,8 @@ from itertools import compress
 from math import comb, sqrt
 from pathlib import Path
 
-from dataset import is_option, is_own_way, known, messages, moment, nearest, read, split
+from dataset import beside as decided_before
+from dataset import is_option, is_own_way, messages, moment, read, split
 
 # Below this a share says nothing: 14 right of 20 may be anything from 48% to 85%.
 ENOUGH = 20
@@ -119,7 +120,8 @@ def main():
     parser.add_argument("--newest", type=int, help="how many are held out, in place of a fifth: of made-up people")
     parser.add_argument("--json", action="store_true", help="how many each had right, for nightly.py and sweep.py")
     given = parser.parse_args()
-    train, held = split(read(given.decisions)[0], given.newest)
+    questions = read(given.decisions)[0]
+    train, held = split(questions, given.newest)
     trained = [seen(adapter) for adapter in given.adapter]
     held = unseen(held, trained)
     picks = without_a_model(train, held)
@@ -128,12 +130,13 @@ def main():
 
         for adapter, one in zip(given.adapter, trained):
             learned, tokenizer = model.load(one["base"], adapter)
-            picks[adapter] = [option for option, _ in model.answers(learned, tokenizer, held, given.zone)]
+            # As Chief asks it: with what they had decided before that question, held-out calls too.
+            picks[adapter] = [option for option, _ in model.answers(learned, tokenizer, held, given.zone, questions)]
             with learned.disable_adapter():
                 if given.before:
-                    picks[f"{adapter} before"] = [option for option, _ in model.answers(learned, tokenizer, held, given.zone)]
+                    picks[f"{adapter} before"] = [option for option, _ in model.answers(learned, tokenizer, held, given.zone, questions)]
                 if given.recalled and RECALLED not in picks:
-                    asked = [(messages(one.asked, given.zone, past=nearest(one, known(one, train), given.zone)), len(one.asked["options"])) for one in held if one.recalled is None]
+                    asked = [(messages(one.asked, given.zone, before=decided_before(one, questions, given.zone)), len(one.asked["options"])) for one in held if one.recalled is None]
                     here = iter(model.likeliest(learned, tokenizer, asked))
                     picks[RECALLED] = [next(here) if one.recalled is None else one.recalled for one in held]
     print(numbers(held, picks) if given.json else table(held, picks))

@@ -17,7 +17,7 @@ import tempfile
 import threading
 import time
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -26,6 +26,7 @@ from unittest import mock
 import made_up
 import nightly
 import serve
+from dataset import NOW, Question, beside, messages
 from score import RECALLED
 
 
@@ -509,6 +510,37 @@ class Asked(Serving):
         self.assertEqual(self.reads, [])
         self.assertEqual(self.pick(KIM, *[long] * (serve.IN_ALL // serve.IN_ONE))[0], 200)
 
+    def test_the_longest_question_that_chief_can_send_goes_in(self):
+        """Each part of it as long as it may be, and as much before it as there can be. With one letter more than one may have it is none."""
+        self.person(KIM)
+        opened = datetime(2026, 12, 30, 12, tzinfo=timezone.utc)
+        asked = {"t": opened.isoformat(), "kind": "k" * 99, "question": "q" * 999, "options": ["o" * 299] * 25, "facts": ["f" * 399] * 20, "spoken": "s" * 999, "proposed": 1}
+        past = [Question(id=str(n), asked=asked, call=n % 25, pick=None, at=opened - timedelta(minutes=20 - n), imported=False, words="w" * 700) for n in range(20)]
+        question = Question(id="now", asked=asked, call=0, pick=None, at=opened + timedelta(minutes=1), imported=False)
+        system, user = messages(asked, "UTC", before=beside(question, past, "UTC"))
+        self.assertGreater(len(user["content"].split(NOW)[0]), 5_500)
+        self.assertEqual(self.pick(KIM, [system, user])[0], 200)
+        self.assertLessEqual(len(system["content"] + user["content"]), serve.IN_ONE)
+        room = serve.IN_ONE - len(system["content"])
+        self.assertEqual([self.pick(KIM, [system, {**user, "content": user["content"].ljust(room + more, "z")}])[0] for more in (0, 1)], [200, 400])
+
+    def test_what_stands_before_a_question_is_the_same_in_each_order_and_counts_once(self):
+        """The card reads it once (model.py `chances`)."""
+        self.person(KIM)
+        order = lambda before, question: [ASKED[0], {"role": "user", "content": before + NOW + question if before else question}]
+        ten = [order("p" * 6_000, str(n) * 5_000) for n in range(10)]
+        self.assertEqual(self.pick(KIM, *ten)[0], 200)
+        self.assertEqual(self.reads[-1], (KIM, 10))
+        reads = len(self.reads)
+        for asked in (
+            # Another one's past, or none, before one of them.
+            [order("p", "A"), order("P", "B")], [order("p", "A"), order("", "B")],
+            # Too much for the card, though what they share counts once.
+            [*ten, order("p" * 6_000, "a" * 5_000)],
+        ):
+            self.assertEqual(self.pick(KIM, *asked)[0], 400)
+        self.assertEqual(len(self.reads), reads)
+
     def test_one_person_has_one_question_at_a_time(self):
         """All four lines waited for the card with one person's, and nobody else was heard."""
         self.person(KIM), self.person(LEE)
@@ -556,10 +588,11 @@ class Asked(Serving):
         self.until(lambda: self.reads)
         self.assertEqual(self.reads, [(KIM, 1)])
 
-    def test_many_orders_are_read_a_few_at_a_time(self):
+    def test_the_orders_are_handed_over_whole(self):
+        """What stands before them all is read once only where the card has them all."""
         self.person(KIM)
         self.assertEqual(len(self.pick(KIM, *[ASKED] * 26)[1]["letters"]), 26)
-        self.assertEqual([count for _, count in self.reads], [12, 12, 2])
+        self.assertEqual([count for _, count in self.reads], [26])
 
     def test_the_card_reads_for_one_person_at_a_time(self):
         self.person(KIM), self.person(LEE)

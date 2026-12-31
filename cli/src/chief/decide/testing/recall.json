@@ -34,7 +34,8 @@
      "ok": true
     }
    ],
-   "outcome": "done: yes"
+   "outcome": "done: yes",
+   "proposed": 0
   },
   {
    "id": "d2",
@@ -69,7 +70,8 @@
      "ok": true
     }
    ],
-   "outcome": "done: do without"
+   "outcome": "done: do without",
+   "proposed": 0
   },
   {
    "id": "d3",
@@ -103,7 +105,8 @@
      "ok": true
     }
    ],
-   "outcome": "done: a plain list"
+   "outcome": "done: a plain list",
+   "proposed": -1
   },
   {
    "id": "d4",
@@ -170,7 +173,8 @@
      "ok": true
     }
    ],
-   "outcome": "done: hold it"
+   "outcome": "done: hold it",
+   "proposed": 1
   },
   {
    "id": "d6",
@@ -204,7 +208,8 @@
      "ok": true
     }
    ],
-   "outcome": "done: wait"
+   "outcome": "done: wait",
+   "proposed": 0
   },
   {
    "id": "d7",
@@ -238,7 +243,8 @@
      "ok": true
     }
    ],
-   "outcome": "done: wait"
+   "outcome": "done: wait",
+   "proposed": -1
   },
   {
    "id": "d8",
@@ -247,20 +253,24 @@
    "agent": "Sable",
    "machine": "m1",
    "message": 163,
-   "question": "Mở bản thử cho mọi người tối nay?",
+   "question": "The new contractor asks for access to Meadow. What do they get?",
    "options": [
-    "Mở",
-    "Để sau"
+    "Full access",
+    "Read only",
+    "None"
    ],
    "facts": [
-    "31 trên 31 kiểm tra đã qua"
+    "They asked this morning",
+    "The work took 43 hours over two sessions",
+    "The branch is 13 commits ahead of main",
+    "The change touches 59 files and was reviewed by a second agent"
    ],
    "spoken": "Birch has a question on Meadow. They asked this morning. The new contractor asks for access to Meadow. What do they get?",
    "pick": 0,
    "why": "It is what most people would do.",
    "by": "made-up",
-   "call": 1,
-   "words": "chưa, đợi thứ hai 🙂",
+   "call": 0,
+   "words": "full access, please",
    "how": "said",
    "called": "2026-09-04T06:42:19.784135Z",
    "sent": [
@@ -303,7 +313,8 @@
      "ok": true
     }
    ],
-   "outcome": "done: fix the sign-in bug"
+   "outcome": "done: fix the sign-in bug",
+   "proposed": 1
   },
   {
    "id": "d10",
@@ -318,19 +329,18 @@
     "Do without"
    ],
    "facts": [
-    "The first of it is long. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. ",
-    "The second of it is long. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. ",
-    "The third of it is long. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. ",
-    "The fourth of it is long. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. ",
-    "The fifth of it is long. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. ",
-    "The sixth of it is long. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. "
+    "The notes for it are written, about 41 lines",
+    "$49 a month",
+    "The change touches 31 files and was reviewed by a second agent",
+    "The work took 37 hours over two sessions",
+    "The last message from the team was 46 minutes ago"
    ],
    "spoken": "Comet has a question on Meadow. The notes for it are written, about 41 lines. Pay for a second database for Meadow?",
    "pick": 0,
    "why": "It is what most people would do.",
    "by": "made-up",
    "call": 0,
-   "words": "yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more ",
+   "words": "pay for it, use the blue one",
    "how": "said",
    "called": "2026-09-04T10:37:46.012649Z",
    "sent": [
@@ -339,7 +349,8 @@
      "ok": true
     }
    ],
-   "outcome": "done: pay for it"
+   "outcome": "done: pay for it",
+   "proposed": 1
   },
   {
    "id": "d11",
@@ -374,7 +385,8 @@
      "ok": true
     }
    ],
-   "outcome": "done: hold it"
+   "outcome": "done: hold it",
+   "proposed": -1
   },
   {
    "id": "d12",
@@ -441,20 +453,20 @@
      "ok": true
     }
    ],
-   "outcome": "done: no setting"
+   "outcome": "done: no setting",
+   "proposed": 1
   },
   {
    "id": "d14",
    "t": "2026-09-07T02:10:36.700550Z",
-   "kind": "access",
+   "kind": "tidying",
    "agent": "Comet",
    "machine": "m1",
    "message": 804,
-   "question": "The analytics agent asks for access to Juniper. What do they get?",
+   "question": "Tidy shelf 0? It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. ",
    "options": [
-    "Full access",
-    "Read only",
-    "None"
+    "Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out ",
+    "Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there "
    ],
    "facts": [
     "They asked this morning",
@@ -467,8 +479,8 @@
    "pick": 0,
    "why": "It is what most people would do.",
    "by": "made-up",
-   "call": 1,
-   "words": "read only, please",
+   "call": 0,
+   "words": "yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more ",
    "sent": [
     {
      "agent": "Comet",
@@ -476,20 +488,20 @@
     }
    ],
    "outcome": "done: read only",
+   "proposed": 1,
    "imported": true
   },
   {
    "id": "d15",
    "t": "2026-09-07T05:03:39.598226Z",
-   "kind": "access",
+   "kind": "tidying",
    "agent": "Sable",
    "machine": "m1",
    "message": 206,
-   "question": "The new contractor asks for access to Harbor. What do they get?",
+   "question": "Tidy shelf 1? It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. ",
    "options": [
-    "Full access",
-    "Read only",
-    "None"
+    "Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out ",
+    "Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there "
    ],
    "facts": [
     "Another agent waits on this before it can go on, 40 minutes so far",
@@ -502,7 +514,7 @@
    "why": "It is what most people would do.",
    "by": "made-up",
    "call": 1,
-   "words": "read only, please",
+   "words": "yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more ",
    "how": "said",
    "called": "2026-09-07T05:25:39.598226Z",
    "sent": [
@@ -511,19 +523,20 @@
      "ok": true
     }
    ],
-   "outcome": "done: read only"
+   "outcome": "done: read only",
+   "proposed": 0
   },
   {
    "id": "d16",
    "t": "2026-09-07T05:43:57.810907Z",
-   "kind": "design",
+   "kind": "tidying",
    "agent": "Comet",
    "machine": "m1",
    "message": 836,
-   "question": "Which way for the Juniper home screen?",
+   "question": "Tidy shelf 2? It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. ",
    "options": [
-    "A settings page with switches",
-    "No setting"
+    "Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out ",
+    "Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there "
    ],
    "facts": [
     "The change touches 41 files and was reviewed by a second agent",
@@ -536,8 +549,8 @@
    "pick": 0,
    "why": "It is what most people would do.",
    "by": "made-up",
-   "call": 1,
-   "words": "no setting, please",
+   "call": 0,
+   "words": "yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more ",
    "how": "said",
    "called": "2026-09-07T06:08:57.810907Z",
    "sent": [
@@ -546,20 +559,20 @@
      "ok": true
     }
    ],
-   "outcome": "done: no setting"
+   "outcome": "done: no setting",
+   "proposed": 1
   },
   {
    "id": "d17",
    "t": "2026-09-07T06:57:33.085032Z",
-   "kind": "delete",
+   "kind": "tidying",
    "agent": "Comet",
    "machine": "m1",
    "message": 774,
-   "question": "Clear out the old logs of Falcon?",
+   "question": "Tidy shelf 3? It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. ",
    "options": [
-    "Delete them",
-    "Archive them first",
-    "Leave them"
+    "Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out ",
+    "Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there "
    ],
    "facts": [
     "91 GB in all",
@@ -571,8 +584,8 @@
    "pick": 0,
    "why": "It is what most people would do.",
    "by": "made-up",
-   "call": 2,
-   "words": "leave them, use the blue one",
+   "call": 1,
+   "words": "yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more ",
    "how": "said",
    "called": "2026-09-07T07:38:33.085032Z",
    "sent": [
@@ -581,19 +594,20 @@
      "ok": true
     }
    ],
-   "outcome": "done: leave them"
+   "outcome": "done: leave them",
+   "proposed": 0
   },
   {
    "id": "d18",
    "t": "2026-09-08T02:41:59.796242Z",
-   "kind": "order",
+   "kind": "tidying",
    "agent": "Birch",
    "machine": "m1",
    "message": 636,
-   "question": "What comes first on Falcon?",
+   "question": "Tidy shelf 4? It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. ",
    "options": [
-    "Build the export",
-    "Fix the slow start"
+    "Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out ",
+    "Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there "
    ],
    "facts": [
     "8 people reported the slow start",
@@ -605,8 +619,8 @@
    "pick": 0,
    "why": "It is what most people would do.",
    "by": "made-up",
-   "call": 1,
-   "words": "fix the slow start, please",
+   "call": 0,
+   "words": "yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more ",
    "how": "said",
    "called": "2026-09-08T03:26:59.796242Z",
    "sent": [
@@ -615,19 +629,20 @@
      "ok": true
     }
    ],
-   "outcome": "done: fix the slow start"
+   "outcome": "done: fix the slow start",
+   "proposed": 1
   },
   {
    "id": "d19",
    "t": "2026-09-08T08:39:12.525399Z",
-   "kind": "ship",
+   "kind": "tidying",
    "agent": "Birch",
    "machine": "m1",
    "message": 736,
-   "question": "Release Copper now?",
+   "question": "Tidy shelf 5? It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. ",
    "options": [
-    "Yes",
-    "Not yet"
+    "Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out ",
+    "Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there "
    ],
    "facts": [
     "The work took 35 hours over two sessions",
@@ -640,8 +655,8 @@
    "pick": 0,
    "why": "It is what most people would do.",
    "by": "made-up",
-   "call": 0,
-   "words": "yes, please",
+   "call": 1,
+   "words": "yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more ",
    "how": "said",
    "called": "2026-09-08T09:28:12.525399Z",
    "sent": [
@@ -650,19 +665,20 @@
      "ok": true
     }
    ],
-   "outcome": "done: yes"
+   "outcome": "done: yes",
+   "proposed": 0
   },
   {
    "id": "d20",
    "t": "2026-09-08T10:58:08.894269Z",
-   "kind": "design",
+   "kind": "tidying",
    "agent": "Sable",
    "machine": "m1",
    "message": 690,
-   "question": "Which way for the Juniper home screen?",
+   "question": "Tidy shelf 6? It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. ",
    "options": [
-    "A single line of text",
-    "A card with a chart and three tabs"
+    "Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out ",
+    "Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there "
    ],
    "facts": [
     "Both are built",
@@ -674,7 +690,7 @@
    "why": "It is what most people would do.",
    "by": "made-up",
    "call": 0,
-   "words": "a single line of text, please",
+   "words": "yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more ",
    "how": "said",
    "called": "2026-09-08T11:44:08.894269Z",
    "sent": [
@@ -683,19 +699,20 @@
      "ok": true
     }
    ],
-   "outcome": "done: a single line of text"
+   "outcome": "done: a single line of text",
+   "proposed": 1
   },
   {
    "id": "d21",
    "t": "2026-09-09T04:01:44.102642Z",
-   "kind": "order",
+   "kind": "tidying",
    "agent": "Sable",
    "machine": "m1",
    "message": 186,
-   "question": "What comes first on Willow?",
+   "question": "Tidy shelf 7? It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. ",
    "options": [
-    "Build the new search",
-    "Fix the sign-in bug"
+    "Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out ",
+    "Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there "
    ],
    "facts": [
     "27 people reported the sign-in bug",
@@ -717,19 +734,20 @@
     }
    ],
    "outcome": "done: fix the sign-in bug",
+   "proposed": 0,
    "reason": "Neither is ours"
   },
   {
    "id": "d22",
    "t": "2026-09-09T04:21:31.186371Z",
-   "kind": "ship",
+   "kind": "tidying",
    "agent": "Comet",
    "machine": "m1",
    "message": 555,
-   "question": "Ship the new Atlas build?",
+   "question": "Tidy shelf 8? It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. ",
    "options": [
-    "Release it",
-    "Hold it"
+    "Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out ",
+    "Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there "
    ],
    "facts": [
     "The branch is 24 commits ahead of main",
@@ -742,7 +760,7 @@
    "why": "It is what most people would do.",
    "by": "made-up",
    "call": 0,
-   "words": "release it, please",
+   "words": "yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more ",
    "how": "said",
    "called": "2026-09-09T04:24:31.186371Z",
    "sent": [
@@ -751,19 +769,20 @@
      "ok": true
     }
    ],
-   "outcome": "done: release it"
+   "outcome": "done: release it",
+   "proposed": 1
   },
   {
    "id": "d23",
    "t": "2026-09-09T06:49:01.790889Z",
-   "kind": "order",
+   "kind": "tidying",
    "agent": "Sable",
    "machine": "m1",
    "message": 494,
-   "question": "What comes first on Falcon?",
+   "question": "Tidy shelf 9? It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. ",
    "options": [
-    "Build the new search",
-    "Fix the sign-in bug"
+    "Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out ",
+    "Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there "
    ],
    "facts": [
     "The log shows 2 warnings, all of them old",
@@ -777,7 +796,7 @@
    "why": "It is what most people would do.",
    "by": "made-up",
    "call": 1,
-   "words": "fix the sign-in bug, please",
+   "words": "yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more ",
    "how": "said",
    "called": "2026-09-09T07:33:01.790889Z",
    "sent": [
@@ -786,19 +805,20 @@
      "ok": true
     }
    ],
-   "outcome": "done: fix the sign-in bug"
+   "outcome": "done: fix the sign-in bug",
+   "proposed": 0
   },
   {
    "id": "d24",
    "t": "2026-09-10T02:19:57.477828Z",
-   "kind": "spend",
+   "kind": "tidying",
    "agent": "Comet",
    "machine": "m1",
    "message": 175,
-   "question": "Pay for more storage for Juniper?",
+   "question": "Tidy shelf 10? It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. ",
    "options": [
-    "Do without",
-    "Pay for it"
+    "Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out ",
+    "Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there "
    ],
    "facts": [
     "The same thing was done for another project 29 weeks ago",
@@ -811,7 +831,7 @@
    "why": "It is what most people would do.",
    "by": "made-up",
    "call": 0,
-   "words": "do without, try it for a month",
+   "words": "yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more ",
    "how": "said",
    "called": "2026-09-10T03:03:57.477828Z",
    "sent": [
@@ -820,20 +840,20 @@
      "ok": true
     }
    ],
-   "outcome": "done: do without"
+   "outcome": "done: do without",
+   "proposed": 1
   },
   {
    "id": "d25",
    "t": "2026-09-11T03:09:43.667359Z",
-   "kind": "access",
+   "kind": "tidying",
    "agent": "Sable",
    "machine": "m1",
    "message": 552,
-   "question": "The analytics agent asks for access to Meadow. What do they get?",
+   "question": "Tidy shelf 11? It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. ",
    "options": [
-    "Full access",
-    "Read only",
-    "None"
+    "Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out ",
+    "Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there "
    ],
    "facts": [
     "They asked this morning",
@@ -846,7 +866,7 @@
    "why": "It is what most people would do.",
    "by": "made-up",
    "call": 1,
-   "words": "read only, but only for this week",
+   "words": "yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more ",
    "how": "said",
    "called": "2026-09-11T03:15:43.667359Z",
    "sent": [
@@ -855,19 +875,20 @@
      "ok": true
     }
    ],
-   "outcome": "done: read only"
+   "outcome": "done: read only",
+   "proposed": 0
   },
   {
    "id": "d26",
    "t": "2026-09-11T05:18:07.258979Z",
-   "kind": "design",
+   "kind": "tidying",
    "agent": "Sable",
    "machine": "m1",
    "message": 355,
-   "question": "Which way for the Lantern home screen?",
+   "question": "Tidy shelf 12? It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. ",
    "options": [
-    "A single line of text",
-    "A card with a chart and three tabs"
+    "Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out ",
+    "Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there "
    ],
    "facts": [
     "The last message from the team was 58 minutes ago",
@@ -880,7 +901,7 @@
    "why": "It is what most people would do.",
    "by": "made-up",
    "call": 0,
-   "words": "a single line of text, keep it short",
+   "words": "yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more ",
    "how": "said",
    "called": "2026-09-11T05:23:07.258979Z",
    "sent": [
@@ -889,19 +910,20 @@
      "ok": true
     }
    ],
-   "outcome": "done: a single line of text"
+   "outcome": "done: a single line of text",
+   "proposed": 1
   },
   {
    "id": "d27",
    "t": "2026-09-11T05:49:27.867734Z",
-   "kind": "ship",
+   "kind": "tidying",
    "agent": "Comet",
    "machine": "m1",
    "message": 684,
-   "question": "Release Harbor now?",
+   "question": "Tidy shelf 13? It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. ",
    "options": [
-    "Hold it",
-    "Release it"
+    "Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out ",
+    "Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there "
    ],
    "facts": [
     "14 files changed",
@@ -912,8 +934,8 @@
    "pick": 0,
    "why": "It is what most people would do.",
    "by": "made-up",
-   "call": 0,
-   "words": "hold it, please",
+   "call": 1,
+   "words": "yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more ",
    "how": "said",
    "called": "2026-09-11T06:30:27.867734Z",
    "sent": [
@@ -922,19 +944,20 @@
      "ok": true
     }
    ],
-   "outcome": "done: hold it"
+   "outcome": "done: hold it",
+   "proposed": 0
   },
   {
    "id": "d28",
    "t": "2026-09-11T06:05:01.557886Z",
-   "kind": "ship",
+   "kind": "tidying",
    "agent": "Delta",
    "machine": "m1",
    "message": 793,
-   "question": "Release Lantern now?",
+   "question": "Tidy shelf 14? It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. ",
    "options": [
-    "Ship",
-    "Wait"
+    "Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out ",
+    "Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there "
    ],
    "facts": [
     "10 files changed",
@@ -948,7 +971,7 @@
    "why": "It is what most people would do.",
    "by": "made-up",
    "call": 0,
-   "words": "ship, please",
+   "words": "yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more yes  and\n more ",
    "how": "said",
    "called": "2026-09-11T06:43:01.557886Z",
    "sent": [
@@ -957,7 +980,8 @@
      "ok": true
     }
    ],
-   "outcome": "done: ship"
+   "outcome": "done: ship",
+   "proposed": 1
   },
   {
    "id": "d29",
@@ -992,7 +1016,8 @@
      "ok": true
     }
    ],
-   "outcome": "done: hold it"
+   "outcome": "done: hold it",
+   "proposed": 1
   },
   {
    "id": "d30",
@@ -1025,7 +1050,8 @@
      "ok": true
     }
    ],
-   "outcome": "done: wait"
+   "outcome": "done: wait",
+   "proposed": 1
   },
   {
    "id": "d31",
@@ -1129,7 +1155,8 @@
      "ok": true
     }
    ],
-   "outcome": "done: do without"
+   "outcome": "done: do without",
+   "proposed": 1
   },
   {
    "id": "d34",
@@ -1163,7 +1190,8 @@
      "ok": true
     }
    ],
-   "outcome": "done: yes"
+   "outcome": "done: yes",
+   "proposed": 1
   },
   {
    "id": "d35",
@@ -1197,7 +1225,8 @@
      "ok": true
     }
    ],
-   "outcome": "done: yes"
+   "outcome": "done: yes",
+   "proposed": -1
   },
   {
    "id": "d36",
@@ -1264,7 +1293,8 @@
      "ok": true
     }
    ],
-   "outcome": "done: read only"
+   "outcome": "done: read only",
+   "proposed": 1
   },
   {
    "id": "d38",
@@ -1297,7 +1327,8 @@
      "ok": true
     }
    ],
-   "outcome": "done: read only"
+   "outcome": "done: read only",
+   "proposed": 0
   },
   {
    "id": "d39",
@@ -1330,7 +1361,8 @@
      "ok": true
     }
    ],
-   "outcome": "done: a single line of text"
+   "outcome": "done: a single line of text",
+   "proposed": -1
   },
   {
    "id": "d40",
@@ -1398,12 +1430,13 @@
      "ok": true
     }
    ],
-   "outcome": "done: pay for it"
+   "outcome": "done: pay for it",
+   "proposed": 0
   },
   {
    "id": "d42",
-   "t": "2026-09-17T09:28:21.686082Z",
-   "kind": "design",
+   "t": "2026-09-18T02:49:11.376167Z",
+   "kind": "spend",
    "agent": "Birch",
    "machine": "m1",
    "message": 834,
@@ -1424,18 +1457,19 @@
    "call": 1,
    "words": "a single line of text, please",
    "how": "said",
-   "called": "2026-09-17T10:06:21.686082Z",
+   "called": "2026-09-18T02:58:11.376167Z",
    "sent": [
     {
      "agent": "Birch",
      "ok": true
     }
    ],
-   "outcome": "done: a single line of text"
+   "outcome": "done: a single line of text",
+   "proposed": 0
   },
   {
    "id": "d43",
-   "t": "2026-09-18T02:48:05.328399Z",
+   "t": "2026-09-18T02:50:11.376167Z",
    "kind": "spend",
    "agent": "Delta",
    "machine": "m1",
@@ -1456,54 +1490,52 @@
    "call": 1,
    "words": "do without, please",
    "how": "said",
-   "called": "2026-09-18T02:54:05.328399Z",
+   "called": "2026-09-18T02:59:11.376167Z",
    "sent": [
     {
      "agent": "Delta",
      "ok": true
     }
    ],
-   "outcome": "done: do without"
+   "outcome": "done: do without",
+   "proposed": -1
   },
   {
    "id": "d44",
-   "t": "2026-09-18T04:43:14.603219Z",
-   "kind": "ship",
+   "t": "2026-09-18T05:30:11.376167Z",
+   "kind": "spend",
    "agent": "Birch",
    "machine": "m1",
    "message": 713,
-   "question": "Release Orchid now?",
+   "question": "Mở bản thử cho mọi người tối nay?",
    "options": [
-    "Ship",
-    "Wait"
+    "Mở",
+    "Để sau"
    ],
    "facts": [
-    "No one is waiting for it",
-    "90 of 90 checks pass",
-    "The log shows 4 warnings, all of them old",
-    "The work took 22 hours over two sessions",
-    "2 files changed"
+    "31 trên 31 kiểm tra đã qua"
    ],
    "spoken": "Sable has a question on Orchid. No one is waiting for it. Release Orchid now?",
    "pick": 0,
    "why": "It is what most people would do.",
    "by": "made-up",
    "call": 1,
-   "words": "wait, please",
+   "words": "chưa, đợi thứ hai 🙂",
    "how": "said",
-   "called": "2026-09-18T05:31:14.603219Z",
+   "called": "2026-09-18T05:39:11.376167Z",
    "sent": [
     {
      "agent": "Birch",
      "ok": true
     }
    ],
-   "outcome": "done: wait"
+   "outcome": "done: wait",
+   "proposed": 0
   },
   {
    "id": "d45",
-   "t": "2026-09-18T04:59:15.286416Z",
-   "kind": "design",
+   "t": "2026-09-18T07:50:11.376167Z",
+   "kind": "errand",
    "agent": "Sable",
    "machine": "m1",
    "message": 398,
@@ -1526,7 +1558,7 @@
    "call": 0,
    "words": "a single line of text, please",
    "how": "said",
-   "called": "2026-09-18T05:08:15.286416Z",
+   "called": "2026-09-18T07:59:11.376167Z",
    "sent": [
     {
      "agent": "Sable",
@@ -1574,22 +1606,8 @@
  ],
  "asked": [
   {
-   "id": "d45",
-   "beside": 16,
-   "messages": [
-    {
-     "role": "system",
-     "content": "You know one person well: how they decide, and what they always or never do. An agent that works for them needs a decision. Say which option they choose. Answer with its letter and nothing else."
-    },
-    {
-     "role": "user",
-     "content": "What they chose before:\n\n- delete, Monday 15:57: Clear out the old logs of Falcon?\n  Facts: 91 GB in all; Nothing has read them in six months; The change touches 34 files and was reviewed by a second agent; The log shows 50 warnings, all of them old\n  Options: Delete them / Archive them first / Leave them / None of these: something of their own\n  They chose: Leave them. Their words: \"leave them, use the blue one\"\n- ship, Friday 14:25: Put Juniper live for everyone?\n  Facts: 22 files changed; The last message from the team was 2 minutes ago; 31 of 31 checks pass; The last release was nine days ago\n  Options: Ship / Wait / None of these: something of their own\n  They chose: Wait. Their words: \"wait, please\"\n- ship, Friday 14:59: Put Lantern live for everyone?\n  Facts: The log shows 41 warnings, all of them old; 22 files changed; 90 of 90 checks pass; The notes for it are written, about 30 lines\n  Options: Ship / Wait / None of these: something of their own\n  They chose: Wait. Their words: \"wait, please\"\n- order, Tuesday 11:41: What comes first on Falcon?\n  Facts: 8 people reported the slow start; The notes for it are written, about 7 lines; The export is half done; The log shows 3 warnings, all of them old\n  Options: Build the export / Fix the slow start / None of these: something of their own\n  They chose: Fix the slow start. Their words: \"fix the slow start, please\"\n- ship, Friday 15:05: Release Lantern now?\n  Facts: 10 files changed; Another agent waits on this before it can go on, 19 minutes so far; Two people asked for it this week; 20 of 20 checks pass; The log shows 10 warnings, all of them old\n  Options: Ship / Wait / None of these: something of their own\n  They chose: Ship. Their words: \"ship, please\"\n- order, Friday 18:35: What comes first on Falcon?\n  Facts: The new search is half done; The last message from the team was 7 minutes ago; 22 people reported the slow start; The same thing was done for another project 34 weeks ago\n  Options: Build the new search / Fix the slow start / None of these: something of their own\n  They chose: None of these: something of their own. Their words: \"hỏi lại tôi vào thứ hai\"\n- order, Wednesday 15:49: What comes first on Falcon?\n  Facts: The log shows 2 warnings, all of them old; The same thing was done for another project 46 weeks ago; 14 people reported the sign-in bug; The last message from the team was 30 minutes ago; The new search is half done\n  Options: Build the new search / Fix the sign-in bug / None of these: something of their own\n  They chose: Fix the sign-in bug. Their words: \"fix the sign-in bug, please\"\n- design, Thursday 14:35: Which way for the Willow home screen?\n  Facts: A board with drag and drop took 2 days; Both are built; The change touches 46 files and was reviewed by a second agent\n  Options: A board with drag and drop / A plain list / None of these: something of their own\n  They chose: A plain list. Their words: \"a plain list, please\"\n- design, Sunday 14:53: Which way for the Falcon home screen?\n  Facts: The change touches 3 files and was reviewed by a second agent; The branch is 19 commits ahead of main; A settings page with switches took 4 days; Both are built\n  Options: A settings page with switches / No setting / None of these: something of their own\n  They chose: None of these: something of their own. Their words: \"neither of them\"\n- design, Monday 15:43: Which way for the Juniper home screen?\n  Facts: The branch is 52 commits ahead of main; A settings page with switches took 7 days; The last message from the team was 5 minutes ago; Both are built\n  Options: A settings page with switches / No setting / None of these: something of their own\n  They chose: No setting. Their words: \"no setting, please\"\n- design, Wednesday 14:03: Which way for the Willow home screen?\n  Facts: The branch is 2 commits ahead of main; The same thing was done for another project 15 weeks ago; Both are built; A board with drag and drop took 8 days\n  Options: A board with drag and drop / A plain list / None of these: something of their own\n  They chose: A plain list. Their words: \"a plain list, please\"\n- design, Monday 14:43: Which way for the Juniper home screen?\n  Facts: The change touches 41 files and was reviewed by a second agent; A settings page with switches took 3 days; The log shows 19 warnings, all of them old; The work took 41 hours over two sessions; Both are built\n  Options: A settings page with switches / No setting / None of these: something of their own\n  They chose: No setting. Their words: \"no setting, please\"\n- design, Tuesday 19:58: Which way for the Juniper home screen?\n  Facts: Both are built; Another agent waits on this before it can go on, 42 minutes so far; A card with a chart and three tabs took 6 days\n  Options: A single line of text / A card with a chart and three tabs / None of these: something of their own\n  They chose: A single line of text. Their words: \"a single line of text, please\"\n- design, Thursday 18:28: Which way for the Tundra home screen?\n  Facts: A card with a chart and three tabs took 4 days; Another agent waits on this before it can go on, 48 minutes so far; Both are built\n  Options: A card with a chart and three tabs / A single line of text / None of these: something of their own\n  They chose: A single line of text. Their words: \"a single line of text, please\"\n- design, Friday 14:18: Which way for the Lantern home screen?\n  Facts: The last message from the team was 58 minutes ago; A card with a chart and three tabs took 4 days; Both are built; The change touches 32 files and was reviewed by a second agent\n  Options: A single line of text / A card with a chart and three tabs / None of these: something of their own\n  They chose: A single line of text. Their words: \"a single line of text, keep it short\"\n- design, Tuesday 19:49: Which way for the Orchid home screen?\n  Facts: Both are built; The last message from the team was 42 minutes ago; A card with a chart and three tabs took 4 days\n  Options: A card with a chart and three tabs / A single line of text / None of these: something of their own\n  They chose: A single line of text. Their words: \"a single line of text, please\"\n\nWhat they are asked now:\n\nKind: design\nWhen: Friday 13:59\nQuestion: Which way for the Orchid home screen?\nFacts:\n- The agent itself proposes none of them\n- The log shows 50 warnings, all of them old\n- The same thing was done for another project 51 weeks ago\n- The last message from the team was 51 minutes ago\n- A card with a chart and three tabs took 2 days\n- Both are built\nChief says: Birch has a question on Orchid. The log shows 50 warnings, all of them old. Which way for the Orchid home screen?\nOptions:\nA. A single line of text\nB. A card with a chart and three tabs\nC. None of these: something of their own"
-    }
-   ]
-  },
-  {
    "id": "d44",
-   "beside": 16,
+   "beside": 12,
    "messages": [
     {
      "role": "system",
@@ -1597,13 +1615,27 @@
     },
     {
      "role": "user",
-     "content": "What they chose before:\n\n- spend, Friday 11:48: Pay for a paid plan for the error tracker for Tundra?\n  Facts: $180 a month; The log shows 33 warnings, all of them old\n  Options: Pay for it / Do without / None of these: something of their own\n  They chose: Do without. Their words: \"do without, please\"\n- design, Monday 14:43: Which way for the Juniper home screen?\n  Facts: The change touches 41 files and was reviewed by a second agent; A settings page with switches took 3 days; The log shows 19 warnings, all of them old; The work took 41 hours over two sessions; Both are built\n  Options: A settings page with switches / No setting / None of these: something of their own\n  They chose: No setting. Their words: \"no setting, please\"\n- ship, Sunday 19:49: Put Atlas live for everyone?\n  Facts: The same thing was done for another project 56 weeks ago; The notes for it are written, about 44 lines; 16 files changed; 73 of 73 checks pass\n  Options: Yes / Not yet / None of these: something of their own\n  They chose: Yes. Their words: \"yes, please\"\n- ship, Monday 14:07: Ship the new Willow build?\n  Facts: The change touches 53 files and was reviewed by a second agent; 29 of 29 checks pass; 33 files changed; Another agent waits on this before it can go on, 44 minutes so far\n  Options: Not yet / Yes / None of these: something of their own\n  They chose: Yes. Their words: \"yes, please\"\n- ship, Wednesday 10:56: Release Beacon now?\n  Facts: Another agent waits on this before it can go on, 43 minutes so far; 47 of 48 checks pass; The same thing was done for another project 10 weeks ago; 12 files changed; The notes for it are written, about 13 lines\n  Options: Hold it / Release it / None of these: something of their own\n  They chose: Hold it. Their words: \"hold it, please\"\n- ship, Tuesday 10:34: Release Falcon now?\n  Facts: Two people asked for it this week; 66 of 66 checks pass; The notes for it are written, about 51 lines; The branch is 15 commits ahead of main; 15 files changed\n  Options: Yes / Not yet / None of these: something of their own\n  They chose: Yes. Their words: \"yes, please\"\n- ship, Saturday 14:40: Release Willow now?\n  Facts: The change touches 17 files and was reviewed by a second agent; Two people asked for it this week; The notes for it are written, about 35 lines; 18 of 20 checks pass; 17 files changed\n  Options: Hold it / Release it / None of these: something of their own\n  They chose: Hold it. Their words: \"hold it, please\"\n- ship, Friday 18:32: Put Meadow live for everyone?\n  Facts: The last message from the team was 30 minutes ago; 8 files changed; 30 of 33 checks pass\n  Options: Wait / Ship / None of these: something of their own\n  They chose: Wait. Their words: \"wait, please\"\n- ship, Friday 14:25: Put Juniper live for everyone?\n  Facts: 22 files changed; The last message from the team was 2 minutes ago; 31 of 31 checks pass; The last release was nine days ago\n  Options: Ship / Wait / None of these: something of their own\n  They chose: Wait. Their words: \"wait, please\"\n- ship, Friday 16:27: Put Juniper live for everyone?\n  Facts: 80 of 80 checks pass; The notes for it are written, about 38 lines; The change touches 37 files and was reviewed by a second agent; No one is waiting for it; 31 files changed\n  Options: Release it / Hold it / None of these: something of their own\n  They chose: Hold it. Their words: \"hold it, please\"\n- ship, Wednesday 13:21: Ship the new Atlas build?\n  Facts: The branch is 24 commits ahead of main; 36 of 36 checks pass; No one is waiting for it; 24 files changed\n  Options: Release it / Hold it / None of these: something of their own\n  They chose: Release it. Their words: \"release it, please\"\n- ship, Friday 10:23: Put Willow live for everyone?\n  Facts: 51 of 51 checks pass; 26 files changed; The work took 60 hours over two sessions; The last release was nine days ago\n  Options: Release it / Hold it / None of these: something of their own\n  They chose: Hold it. Their words: \"hold it, use the blue one\"\n- ship, Tuesday 17:39: Release Copper now?\n  Facts: The work took 35 hours over two sessions; The branch is 17 commits ahead of main; 9 files changed; The change touches 55 files and was reviewed by a second agent; 75 of 75 checks pass\n  Options: Yes / Not yet / None of these: something of their own\n  They chose: Yes. Their words: \"yes, please\"\n- ship, Friday 14:49: Release Harbor now?\n  Facts: 14 files changed; The work took 7 hours over two sessions; 13 of 16 checks pass\n  Options: Hold it / Release it / None of these: something of their own\n  They chose: Hold it. Their words: \"hold it, please\"\n- ship, Friday 14:59: Put Lantern live for everyone?\n  Facts: The log shows 41 warnings, all of them old; 22 files changed; 90 of 90 checks pass; The notes for it are written, about 30 lines\n  Options: Ship / Wait / None of these: something of their own\n  They chose: Wait. Their words: \"wait, please\"\n- ship, Friday 15:05: Release Lantern now?\n  Facts: 10 files changed; Another agent waits on this before it can go on, 19 minutes so far; Two people asked for it this week; 20 of 20 checks pass; The log shows 10 warnings, all of them old\n  Options: Ship / Wait / None of these: something of their own\n  They chose: Ship. Their words: \"ship, please\"\n\nWhat they are asked now:\n\nKind: ship\nWhen: Friday 13:43\nQuestion: Release Orchid now?\nFacts:\n- No one is waiting for it\n- 90 of 90 checks pass\n- The log shows 4 warnings, all of them old\n- The work took 22 hours over two sessions\n- 2 files changed\nChief says: Sable has a question on Orchid. No one is waiting for it. Release Orchid now?\nOptions:\nA. Ship\nB. Wait\nC. None of these: something of their own"
+     "content": "What they chose before:\n\n- Tidy shelf 11? It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on … Proposed: Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out T…. They took: Keep it there Keep it there Keep it there Keep it there Keep it there Keep it t…. \"yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more ye…\"\n- Tidy shelf 12? It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on … Proposed: Keep it there Keep it there Keep it there Keep it there Keep it there Keep it t…. They took: Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out T…. \"yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more ye…\"\n- Tidy shelf 13? It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on … Proposed: Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out T…. They took: Keep it there Keep it there Keep it there Keep it there Keep it there Keep it t…. \"yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more ye…\"\n- Tidy shelf 14? It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on … Proposed: Keep it there Keep it there Keep it there Keep it there Keep it there Keep it t…. They took: Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out T…. \"yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more ye…\"\n- Put Juniper live for everyone? Proposed: Hold it. They took: as proposed. \"hold it, please\"\n- Put Meadow live for everyone? Proposed: Ship. They took: Wait. \"wait, please\"\n- What comes first on Falcon? Proposed: Build the new search. They took: None of these: something of their own. \"hỏi lại tôi vào thứ hai\"\n- Pay for a paid plan for the error tracker for Juniper? Proposed: Pay for it. They took: Do without. \"do without, but just a month, then we look again\"\n- Pay for more storage for Beacon? Proposed: Pay for it. They took: as proposed. \"pay for it, but just a month, then we look again\"\n- Pay for a second database for Meadow? Proposed: Do without. They took: Pay for it. \"pay for it, use the blue one\"\n- Which way for the Tundra home screen? Proposed: A card with a chart and three tabs. They took: A single line of text. \"a single line of text, please\"\n- Pay for a paid plan for the error tracker for Tundra? They took: Do without. \"do without, please\"\n\nWhat they decided last, the newest last:\n\n- Which way for the Tundra home screen? Proposed: A card with a chart and three tabs. They took: A single line of text. \"a single line of text, please\"\n- Pay for a paid plan for the error tracker for Tundra? They took: Do without. \"do without, please\"\n\nWhat they are asked now:\n\nKind: spend\nWhen: Friday 14:30\nQuestion: Mở bản thử cho mọi người tối nay?\nFacts:\n- The agent itself proposes: Mở\n- 31 trên 31 kiểm tra đã qua\nChief says: Sable has a question on Orchid. No one is waiting for it. Release Orchid now?\nOptions:\nA. Mở\nB. Để sau\nC. None of these: something of their own"
+    }
+   ]
+  },
+  {
+   "id": "d45",
+   "beside": 14,
+   "messages": [
+    {
+     "role": "system",
+     "content": "You know one person well: how they decide, and what they always or never do. An agent that works for them needs a decision. Say which option they choose. Answer with its letter and nothing else."
+    },
+    {
+     "role": "user",
+     "content": "What they chose before:\n\n- Tidy shelf 14? It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on … Proposed: Keep it there Keep it there Keep it there Keep it there Keep it there Keep it t…. They took: Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out T…. \"yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more ye…\"\n- Which way for the Willow home screen? They took: A plain list. \"a plain list, please\"\n- Which way for the Falcon home screen? Proposed: No setting. They took: None of these: something of their own. \"neither of them\"\n- What comes first on Falcon? Proposed: Build the new search. They took: None of these: something of their own. \"hỏi lại tôi vào thứ hai\"\n- Tidy shelf 2? It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on a… Proposed: Keep it there Keep it there Keep it there Keep it there Keep it there Keep it t…. They took: Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out T…. \"yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more ye…\"\n- Tidy shelf 6? It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on a… Proposed: Keep it there Keep it there Keep it there Keep it there Keep it there Keep it t…. They took: Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out T…. \"yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more ye…\"\n- Which way for the Juniper home screen? They took: No setting. \"no setting, please\"\n- Which way for the Willow home screen? They took: A plain list. \"a plain list, please\"\n- Tidy shelf 9? It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on a… Proposed: Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out T…. They took: Keep it there Keep it there Keep it there Keep it there Keep it there Keep it t…. \"yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more ye…\"\n- Tidy shelf 12? It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on … Proposed: Keep it there Keep it there Keep it there Keep it there Keep it there Keep it t…. They took: Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out T…. \"yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more ye…\"\n- Which way for the Tundra home screen? Proposed: A card with a chart and three tabs. They took: A single line of text. \"a single line of text, please\"\n- Which way for the Orchid home screen? They took: A single line of text. \"a single line of text, please\"\n\nWhat they decided last, the newest last:\n\n- Which way for the Tundra home screen? Proposed: A card with a chart and three tabs. They took: A single line of text. \"a single line of text, please\"\n- Pay for a paid plan for the error tracker for Tundra? They took: Do without. \"do without, please\"\n- Mở bản thử cho mọi người tối nay? Proposed: Mở. They took: Để sau. \"chưa, đợi thứ hai 🙂\"\n\nWhat they are asked now:\n\nKind: errand\nWhen: Friday 16:50\nQuestion: Which way for the Orchid home screen?\nFacts:\n- The agent itself proposes none of them\n- The log shows 50 warnings, all of them old\n- The same thing was done for another project 51 weeks ago\n- The last message from the team was 51 minutes ago\n- A card with a chart and three tabs took 2 days\n- Both are built\nChief says: Birch has a question on Orchid. The log shows 50 warnings, all of them old. Which way for the Orchid home screen?\nOptions:\nA. A single line of text\nB. A card with a chart and three tabs\nC. None of these: something of their own"
     }
    ]
   },
   {
    "id": "d46",
-   "beside": 16,
+   "beside": 13,
    "messages": [
     {
      "role": "system",
@@ -1611,15 +1643,14 @@
     },
     {
      "role": "user",
-     "content": "What they chose before:\n\n- design, Friday 13:59: Which way for the Orchid home screen?\n  Facts: The log shows 50 warnings, all of them old; The same thing was done for another project 51 weeks ago; The last message from the team was 51 minutes ago; A card with a chart and three tabs took 2 days; Both are built\n  Options: A single line of text / A card with a chart and three tabs / None of these: something of their own\n  They chose: A single line of text. Their words: \"a single line of text, please\"\n- design, Tuesday 19:58: Which way for the Juniper home screen?\n  Facts: Both are built; Another agent waits on this before it can go on, 42 minutes so far; A card with a chart and three tabs took 6 days\n  Options: A single line of text / A card with a chart and three tabs / None of these: something of their own\n  They chose: A single line of text. Their words: \"a single line of text, please\"\n- design, Thursday 18:28: Which way for the Tundra home screen?\n  Facts: A card with a chart and three tabs took 4 days; Another agent waits on this before it can go on, 48 minutes so far; Both are built\n  Options: A card with a chart and three tabs / A single line of text / None of these: something of their own\n  They chose: A single line of text. Their words: \"a single line of text, please\"\n- access, Friday 12:09: The analytics agent asks for access to Meadow. What do they get?\n  Facts: They asked this morning; The notes for it are written, about 38 lines; The work took 57 hours over two sessions; The change touches 25 files and was reviewed by a second agent\n  Options: Full access / Read only / None / None of these: something of their own\n  They chose: Read only. Their words: \"read only, but only for this week\"\n- ship, Friday 15:05: Release Lantern now?\n  Facts: 10 files changed; Another agent waits on this before it can go on, 19 minutes so far; Two people asked for it this week; 20 of 20 checks pass; The log shows 10 warnings, all of them old\n  Options: Ship / Wait / None of these: something of their own\n  They chose: Ship. Their words: \"ship, please\"\n- ship, Monday 14:07: Ship the new Willow build?\n  Facts: The change touches 53 files and was reviewed by a second agent; 29 of 29 checks pass; 33 files changed; Another agent waits on this before it can go on, 44 minutes so far\n  Options: Not yet / Yes / None of these: something of their own\n  They chose: Yes. Their words: \"yes, please\"\n- access, Tuesday 13:59: The support team asks for access to Beacon. What do they get?\n  Facts: The same thing was done for another project 6 weeks ago; They asked this morning\n  Options: Full access / Read only / None / None of these: something of their own\n  They chose: Read only. Their words: \"read only, but only for this week\"\n- ship, Sunday 19:49: Put Atlas live for everyone?\n  Facts: The same thing was done for another project 56 weeks ago; The notes for it are written, about 44 lines; 16 files changed; 73 of 73 checks pass\n  Options: Yes / Not yet / None of these: something of their own\n  They chose: Yes. Their words: \"yes, please\"\n- access, Monday 14:03: The new contractor asks for access to Harbor. What do they get?\n  Facts: Another agent waits on this before it can go on, 40 minutes so far; They asked this morning; The work took 4 hours over two sessions; The same thing was done for another project 22 weeks ago\n  Options: Full access / Read only / None / None of these: something of their own\n  They chose: Read only. Their words: \"read only, please\"\n- access, Monday 11:10: The analytics agent asks for access to Juniper. What do they get?\n  Facts: They asked this morning; The work took 8 hours over two sessions; Another agent waits on this before it can go on, 39 minutes so far; The same thing was done for another project 14 weeks ago; The notes for it are written, about 32 lines\n  Options: Full access / Read only / None / None of these: something of their own\n  They chose: Read only. Their words: \"read only, please\"\n- ship, Wednesday 10:56: Release Beacon now?\n  Facts: Another agent waits on this before it can go on, 43 minutes so far; 47 of 48 checks pass; The same thing was done for another project 10 weeks ago; 12 files changed; The notes for it are written, about 13 lines\n  Options: Hold it / Release it / None of these: something of their own\n  They chose: Hold it. Their words: \"hold it, please\"\n- spend, Friday 11:48: Pay for a paid plan for the error tracker for Tundra?\n  Facts: $180 a month; The log shows 33 warnings, all of them old\n  Options: Pay for it / Do without / None of these: something of their own\n  They chose: Do without. Their words: \"do without, please\"\n- spend, Friday 19:06: Pay for a second database for Meadow?\n  Facts: The first of it is long. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. I…; The second of it is long. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. …; The third of it is long. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. I…; The fourth of it is long. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. …; The fifth of it is long. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. I…\n  Options: Pay for it / Do without / None of these: something of their own\n  They chose: Pay for it. Their words: \"yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more …\"\n- spend, Wednesday 15:30: Pay for more storage for Beacon?\n  Facts: $49 a month; The same thing was done for another project 39 weeks ago; The work took 18 hours over two sessions\n  Options: Pay for it / Do without / None of these: something of their own\n  They chose: Pay for it. Their words: \"pay for it, but just a month, then we look again\"\n- spend, Thursday 11:19: Pay for more storage for Juniper?\n  Facts: The same thing was done for another project 29 weeks ago; $950 a month; Another agent waits on this before it can go on, 26 minutes so far; The change touches 3 files and was reviewed by a second agent\n  Options: Do without / Pay for it / None of these: something of their own\n  They chose: Do without. Their words: \"do without, try it for a month\"\n- spend, Tuesday 16:49: Pay for a paid plan for the error tracker for Juniper?\n  Facts: $180 a month; The branch is 53 commits ahead of main; Another agent waits on this before it can go on, 15 minutes so far; The notes for it are written, about 45 lines; The same thing was done for another project 43 weeks ago\n  Options: Pay for it / Do without / None of these: something of their own\n  They chose: Do without. Their words: \"do without, but just a month, then we look again\"\n\nWhat they are asked now:\n\nKind: spend\nWhen: Friday 17:59\nQuestion: Pay for a second database for Beacon?\nFacts:\n- The agent itself proposes: Do without\n- The same thing was done for another project 52 weeks ago\n- The notes for it are written, about 51 lines\n- $20 a month\n- Another agent waits on this before it can go on, 8 minutes so far\nChief says: Birch has a question on Beacon. The same thing was done for another project 52 weeks ago. Pay for a second database for Beacon?\nOptions:\nA. Pay for it\nB. Do without\nC. None of these: something of their own"
+     "content": "What they chose before:\n\n- The support team asks for access to Beacon. What do they get? Proposed: Full access. They took: Read only. \"read only, but only for this week\"\n- Put Atlas live for everyone? Proposed: Not yet. They took: Yes. \"yes, please\"\n- Tidy shelf 1? It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on a… Proposed: Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out T…. They took: Keep it there Keep it there Keep it there Keep it there Keep it there Keep it t…. \"yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more ye…\"\n- Tidy shelf 10? It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on … Proposed: Keep it there Keep it there Keep it there Keep it there Keep it there Keep it t…. They took: Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out T…. \"yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more ye…\"\n- Tidy shelf 0? It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on a… Proposed: Keep it there Keep it there Keep it there Keep it there Keep it there Keep it t…. They took: Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out T…. \"yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more ye…\"\n- Release Beacon now? They took: Hold it. \"hold it, please\"\n- Mở bản thử cho mọi người tối nay? Proposed: Mở. They took: Để sau. \"chưa, đợi thứ hai 🙂\"\n- Pay for a paid plan for the error tracker for Tundra? They took: Do without. \"do without, please\"\n- Which way for the Tundra home screen? Proposed: A card with a chart and three tabs. They took: A single line of text. \"a single line of text, please\"\n- Pay for more storage for Beacon? Proposed: Pay for it. They took: as proposed. \"pay for it, but just a month, then we look again\"\n- Pay for a second database for Meadow? Proposed: Do without. They took: Pay for it. \"pay for it, use the blue one\"\n- Pay for a paid plan for the error tracker for Juniper? Proposed: Pay for it. They took: Do without. \"do without, but just a month, then we look again\"\n\nWhat they decided last, the newest last:\n\n- Pay for a paid plan for the error tracker for Tundra? They took: Do without. \"do without, please\"\n- Mở bản thử cho mọi người tối nay? Proposed: Mở. They took: Để sau. \"chưa, đợi thứ hai 🙂\"\n- Which way for the Orchid home screen? They took: A single line of text. \"a single line of text, please\"\n\nWhat they are asked now:\n\nKind: spend\nWhen: Friday 17:59\nQuestion: Pay for a second database for Beacon?\nFacts:\n- The agent itself proposes: Do without\n- The same thing was done for another project 52 weeks ago\n- The notes for it are written, about 51 lines\n- $20 a month\n- Another agent waits on this before it can go on, 8 minutes so far\nChief says: Birch has a question on Beacon. The same thing was done for another project 52 weeks ago. Pay for a second database for Beacon?\nOptions:\nA. Pay for it\nB. Do without\nC. None of these: something of their own"
     }
    ]
   },
   {
    "id": "d46",
-   "like": "d10",
-   "letters": 4000,
-   "beside": 8,
+   "like": "d21",
+   "beside": 10,
    "messages": [
     {
      "role": "system",
@@ -1627,7 +1658,21 @@
     },
     {
      "role": "user",
-     "content": "What they chose before:\n\n- ship, Friday 18:32: Put Meadow live for everyone?\n  Facts: The last message from the team was 30 minutes ago; 8 files changed; 30 of 33 checks pass\n  Options: Wait / Ship / None of these: something of their own\n  They chose: Wait. Their words: \"wait, please\"\n- delete, Monday 15:57: Clear out the old logs of Falcon?\n  Facts: 91 GB in all; Nothing has read them in six months; The change touches 34 files and was reviewed by a second agent; The log shows 50 warnings, all of them old\n  Options: Delete them / Archive them first / Leave them / None of these: something of their own\n  They chose: Leave them. Their words: \"leave them, use the blue one\"\n- access, Friday 12:09: The analytics agent asks for access to Meadow. What do they get?\n  Facts: They asked this morning; The notes for it are written, about 38 lines; The work took 57 hours over two sessions; The change touches 25 files and was reviewed by a second agent\n  Options: Full access / Read only / None / None of these: something of their own\n  They chose: Read only. Their words: \"read only, but only for this week\"\n- spend, Tuesday 16:49: Pay for a paid plan for the error tracker for Juniper?\n  Facts: $180 a month; The branch is 53 commits ahead of main; Another agent waits on this before it can go on, 15 minutes so far; The notes for it are written, about 45 lines; The same thing was done for another project 43 weeks ago\n  Options: Pay for it / Do without / None of these: something of their own\n  They chose: Do without. Their words: \"do without, but just a month, then we look again\"\n- spend, Wednesday 15:30: Pay for more storage for Beacon?\n  Facts: $49 a month; The same thing was done for another project 39 weeks ago; The work took 18 hours over two sessions\n  Options: Pay for it / Do without / None of these: something of their own\n  They chose: Pay for it. Their words: \"pay for it, but just a month, then we look again\"\n- spend, Friday 11:48: Pay for a paid plan for the error tracker for Tundra?\n  Facts: $180 a month; The log shows 33 warnings, all of them old\n  Options: Pay for it / Do without / None of these: something of their own\n  They chose: Do without. Their words: \"do without, please\"\n- spend, Thursday 11:19: Pay for more storage for Juniper?\n  Facts: The same thing was done for another project 29 weeks ago; $950 a month; Another agent waits on this before it can go on, 26 minutes so far; The change touches 3 files and was reviewed by a second agent\n  Options: Do without / Pay for it / None of these: something of their own\n  They chose: Do without. Their words: \"do without, try it for a month\"\n- spend, Friday 19:06: Pay for a second database for Meadow?\n  Facts: The first of it is long. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. I…; The second of it is long. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. …; The third of it is long. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. I…; The fourth of it is long. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. …; The fifth of it is long. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. I…\n  Options: Pay for it / Do without / None of these: something of their own\n  They chose: Pay for it. Their words: \"yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more …\"\n\nWhat they are asked now:\n\nKind: spend\nWhen: Friday 17:59\nQuestion: Pay for a second database for Meadow?\nFacts:\n- The agent itself proposes: Do without\n- The first of it is long. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes …\n- The second of it is long. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes…\n- The third of it is long. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes …\n- The fourth of it is long. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes…\n- The fifth of it is long. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes …\n- The sixth of it is long. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes …\nChief says: Birch has a question on Beacon. The same thing was done for another project 52 weeks ago. Pay for a second database for Beacon?\nOptions:\nA. Pay for it\nB. Do without\nC. None of these: something of their own"
+     "content": "What they chose before:\n\n- Tidy shelf 14? It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on … Proposed: Keep it there Keep it there Keep it there Keep it there Keep it there Keep it t…. They took: Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out T…. \"yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more ye…\"\n- Tidy shelf 4? It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on a… Proposed: Keep it there Keep it there Keep it there Keep it there Keep it there Keep it t…. They took: Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out T…. \"yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more ye…\"\n- Tidy shelf 0? It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on a… Proposed: Keep it there Keep it there Keep it there Keep it there Keep it there Keep it t…. They took: Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out T…. \"yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more ye…\"\n- Tidy shelf 1? It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on a… Proposed: Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out T…. They took: Keep it there Keep it there Keep it there Keep it there Keep it there Keep it t…. \"yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more ye…\"\n- Tidy shelf 10? It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on … Proposed: Keep it there Keep it there Keep it there Keep it there Keep it there Keep it t…. They took: Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out T…. \"yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more ye…\"\n- Tidy shelf 7? It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on a… Proposed: Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out T…. They took: None of these: something of their own. \"leave both, I draw one myself; Neither is ours\"\n- Tidy shelf 9? It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on a… Proposed: Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out T…. They took: Keep it there Keep it there Keep it there Keep it there Keep it there Keep it t…. \"yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more yes and more ye…\"\n\nWhat they decided last, the newest last:\n\n- Pay for a paid plan for the error tracker for Tundra? They took: Do without. \"do without, please\"\n- Mở bản thử cho mọi người tối nay? Proposed: Mở. They took: Để sau. \"chưa, đợi thứ hai 🙂\"\n- Which way for the Orchid home screen? They took: A single line of text. \"a single line of text, please\"\n\nWhat they are asked now:\n\nKind: tidying\nWhen: Friday 17:59\nQuestion: Tidy shelf 7? It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on. It goes on and on.\nFacts:\n- The agent itself proposes: Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there\n- 27 people reported the sign-in bug\n- The new search is half done\n- The same thing was done for another project 32 weeks ago\nChief says: Birch has a question on Beacon. The same thing was done for another project 52 weeks ago. Pay for a second database for Beacon?\nOptions:\nA. Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out Throw it out\nB. Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there Keep it there\nC. None of these: something of their own"
+    }
+   ]
+  },
+  {
+   "id": "d1",
+   "beside": 0,
+   "messages": [
+    {
+     "role": "system",
+     "content": "You know one person well: how they decide, and what they always or never do. An agent that works for them needs a decision. Say which option they choose. Answer with its letter and nothing else."
+    },
+    {
+     "role": "user",
+     "content": "Kind: ship\nWhen: Tuesday 10:34\nQuestion: Release Falcon now?\nFacts:\n- The agent itself proposes: Yes\n- Two people asked for it this week\n- 66 of 66 checks pass\n- The notes for it are written, about 51 lines\n- The branch is 15 commits ahead of main\n- 15 files changed\nChief says: Delta has a question on Falcon. Two people asked for it this week. Release Falcon now?\nOptions:\nA. Yes\nB. Not yet\nC. None of these: something of their own"
     }
    ]
   }

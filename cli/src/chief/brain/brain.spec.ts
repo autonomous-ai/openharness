@@ -15,6 +15,12 @@ const engine = vi.hoisted(() => ({ start: vi.fn(), close: vi.fn(), file: () => '
 vi.mock('../engine.js', () => ({ openEngine: () => engine }))
 // This computer's own microphone tells nothing here.
 vi.mock('./microphone.js', async (real) => ({ ...await real<object>(), isMicHeld: async () => false, watchMic: () => () => {} }))
+/** What Think was opened with last. */
+let opens: Parameters<typeof import('./think.js').openThink>[0]
+vi.mock('./think.js', async (original) => {
+  const real = await original<typeof import('./think.js')>()
+  return { ...real, openThink: (options: typeof opens) => { opens = options; return real.openThink(options) } }
+})
 vi.mock('./session.js', async (original) => ({
   ...await original<typeof import('./session.js')>(),
   openSession: ({ name }: { name: string }) => {
@@ -113,6 +119,22 @@ it.each([[], [{ history: false }]])('somebody new has their old sessions read an
     expect(past).toHaveBeenCalled()
     expect(sent.find(({ what }) => what === 'calls')).toEqual({ what: 'calls', calls: 120 })
   } finally { vi.unstubAllGlobals() }
+})
+
+it('their own model is asked with what was read out of old sessions, as with what they told Chief', async () => {
+  await brain.close()
+  const book = new Book(at), texts: string[] = []
+  const asked = { kind: 'design' as const, agent: site.id, machine: 'm1', message: 7, options: ['Topics', 'Dates'], facts: [], spoken: 'Topics or dates?', pick: 0, why: '', by: 'm' }
+  const said = (id: string, hours: number, question: string, more: object = {}): object => { const t = new Date(START - hours * 60 * 60_000).toISOString(); return { ...asked, id, t, called: t, question, call: 1, words: 'dates', how: 'typed', ...more } }
+  book.write('decisions', said('p3-0123456789-0', 900, 'The old poster?', { imported: true }) as never)
+  book.write('decisions', said('d1-aaa', 30, 'The new poster?') as never)
+  const decide: DecideAccess = async (what, body) => { if (what === 'pick') texts.push(...(body as { asked: Array<Array<{ content: string }>> }).asked.map((order) => order.at(-1)!.content)); return {} }
+  brain = await openBrain({ book: new Book(at), reader, devices, model: { ...model, decide }, log: () => {} })
+  brain.line({ thinks: true })
+  await pass(0)
+  await opens.own!({ ...asked, id: 'd2-aaa', t: new Date(START).toISOString(), question: 'And the poster on the door?' }, opens.decisions.all(), new AbortController().signal)
+  expect(texts).toHaveLength(3)
+  for (const text of texts) expect(text).toMatch(/^What they chose before:\n\n- The old poster\? They took: Dates\. "dates"\n- The new poster\? They took: Dates\. "dates"\n\nWhat they are asked now:/)
 })
 
 describe('who thinks', () => {

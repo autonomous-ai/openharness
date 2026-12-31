@@ -9,6 +9,7 @@ from collections import Counter
 from dataclasses import replace
 from math import log
 from pathlib import Path
+from string import ascii_uppercase
 from unittest import mock
 
 import torch
@@ -18,7 +19,7 @@ import model  # before Hugging Face's own: it says where the models are
 from transformers import AutoModelForCausalLM
 from transformers.models.qwen3_5.configuration_qwen3_5 import Qwen3_5TextConfig
 
-from dataset import OWN_WAY, is_own_way, orders, read, split
+from dataset import BEFORE, NOW, OWN_WAY, beside, is_own_way, messages, orders, read, split
 from model import In32Bits
 from train import METHODS, is_right, often, rows
 
@@ -70,6 +71,9 @@ class WhatIsTaught(unittest.TestCase):
             self.assertEqual(self.option(row, row["right"]), OWN_WAY)
             self.assertNotEqual(self.option(row, row["wrong"]), OWN_WAY)
 
+    def test_no_past_call_stands_before_a_question_that_it_is_taught(self):
+        self.assertFalse([row for row in self.rows if NOW in row["prompt"]])
+
     def test_few_decisions_are_shown_more_often(self):
         self.assertEqual([often(count) for count in (20, 160, 400, 700, 1000, 2500)], [3, 3, 2, 1, 1, 1])
 
@@ -81,20 +85,51 @@ class WhatIsTaught(unittest.TestCase):
 
 
 class HowItIsAsked(unittest.TestCase):
-    def test_texts_read_together_say_what_each_says_alone(self):
-        """They differ in length, and the shorter are filled up at the end."""
+    def test_what_is_shared_is_read_once_and_changes_nothing(self):
+        """Four orders behind the same past calls, and four behind none: what comes out is what each text says that is read whole."""
         kinds = ["linear_attention", "full_attention"]
         torch.manual_seed(1)
         tiny = AutoModelForCausalLM.from_config(Qwen3_5TextConfig(vocab_size=128, hidden_size=32, intermediate_size=64, num_hidden_layers=2, num_attention_heads=2,
             num_key_value_heads=1, head_dim=16, linear_num_key_heads=2, linear_num_value_heads=4, linear_key_head_dim=8, linear_value_head_dim=8, layer_types=kinds)).eval()
-        by_letter = mock.Mock(side_effect=lambda text, **_: {"input_ids": [ord(letter) for letter in text]}, pad_token_id=0, convert_tokens_to_ids=ord)
-        texts = ["Ship it tonight?", "No.", "Shall the violet kettle go out before the lamp does?", "Which of the two is it?", "Now?"]
-        together = model.chances(tiny, by_letter, texts, size=3)
-        self.assertEqual([len(each) for each in together], [26] * 5)
-        for text, said in zip(texts, together):
-            [alone] = model.chances(tiny, by_letter, [text])
-            for one, other in zip(said, alone):
-                self.assertAlmostEqual(one, other, places=4)
+        by_letter = mock.Mock(side_effect=lambda text, **_: {"input_ids": torch.tensor([[ord(letter) for letter in text]])}, convert_tokens_to_ids=ord)
+        four = ["Ship it tonight?", "No.", "Shall the violet kettle go out before the lamp does?", "Which of the two is it?"]
+        past, other = f"{BEFORE}- Paint the gate? They took: Leave it.", f"{BEFORE}- Sell the kettle? They took: as proposed."
+
+        def whole(text):
+            said = tiny(input_ids=torch.tensor([[ord(letter) for letter in text]])).logits[0, -1].float().log_softmax(-1)
+            return [said[ord(letter)].item() for letter in ascii_uppercase]
+
+        reads = []
+        tiny.register_forward_pre_hook(lambda *_: reads.append(1))
+        # With their past calls, without any, and with another's behind one's: nothing of the first is left.
+        for texts, count in (([past + NOW + one for one in four], 5), (four, 4), ([past + NOW + four[0], other + NOW + four[1], four[2], past + NOW + four[3]], 7)):
+            reads.clear()
+            with torch.inference_mode():
+                said = model.chances(tiny, by_letter, texts)
+            self.assertEqual((len(reads), [len(each) for each in said]), (count, [26] * 4))
+            for text, letters in zip(texts, said):
+                for one, same in zip(letters, whole(text), strict=True):
+                    self.assertAlmostEqual(one, same, places=4)
+
+    def test_the_likeliest_is_of_the_letters_it_may_choose(self):
+        with mock.patch.object(model, "chances", lambda *_: [[-3.0, -1.0, -2.0] + [0.0] * 23] * 2):
+            self.assertEqual(model.likeliest(None, Words(), [([{"content": "?"}], 3), ([{"content": "?"}], 1)]), [1, 0])
+
+    def test_each_question_has_its_own_past_before_it_the_same_in_every_order(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "decisions.jsonl")
+            made_up.write(path, count=60)
+            questions, _ = read(path)
+        asked, worked_out = [], mock.Mock(side_effect=beside)
+        with mock.patch.object(model, "chances", lambda _, __, texts: asked.extend(texts) or [[0.0] * 26] * len(texts)), mock.patch.object(model, "beside", worked_out):
+            model.answers(None, Words(), questions[-5:], "UTC", questions)
+        texts = iter(asked)
+        for question in questions[-5:]:
+            before = beside(question, questions, "UTC")
+            self.assertTrue(before)
+            for order in orders(question):
+                self.assertEqual(next(texts), before + messages(question.asked, "UTC", order)[-1]["content"])
+        self.assertEqual((next(texts, None), worked_out.call_count), (None, 5))
 
     def test_where_an_option_stands_says_nothing(self):
         """One that leans to the first letter, whatever it is, and a little to what they would choose."""
@@ -109,7 +144,7 @@ class HowItIsAsked(unittest.TestCase):
             return [[2.0 * (place == 0) + 0.5 * (place < len(order) and order[place] == question.call) for place in range(26)] for question, order in ways]
 
         with mock.patch.object(model, "chances", leaning):
-            said = model.answers(None, Words(), questions, "UTC")
+            said = model.answers(None, Words(), questions, "UTC", [])
             self.assertEqual([option for option, _ in said], [question.call for question in questions])
 
 
@@ -130,7 +165,7 @@ class HowItIsAsked(unittest.TestCase):
             return [[log(1 + counts[kind(text), option]) for option in laid(text)] + [-9.0] * (26 - len(laid(text))) for text in texts]
 
         with mock.patch.object(model, "chances", counted):
-            shares, said = model.shares(None, Words(), newest, "UTC"), model.answers(None, Words(), newest, "UTC")
+            shares, said = model.shares(None, Words(), newest, "UTC", []), model.answers(None, Words(), newest, "UTC", [])
         of = {is_own: [share[-1] for question, share in zip(newest, shares) if is_own_way(question) == is_own] for is_own in (True, False)}
         self.assertGreater(len(of[True]), 5)
         self.assertGreater(min(of[True]), 0.5)
