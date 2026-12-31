@@ -718,7 +718,9 @@ export const SAID = {
   whichStops: { en: '[curious] Who should I tell to stop?', vi: '[curious] Nhắn ai dừng lại đây?' },
   whom: { en: '[curious] Who should I tell, and what should I say?', vi: '[curious] Nhắn cho ai, và nhắn gì?' },
   closed: { en: '[concerned] That agent is closed now. Nothing was sent.', vi: '[concerned] Agent đó đã đóng rồi. Chưa gửi gì cả.' },
-  missing: { en: '[concerned] I need Claude Code on this computer to answer.', vi: '[concerned] Máy này cần có Claude Code thì mới trả lời được.' },
+  preparing: { en: "[concerned] I'm still getting ready. Give me a few minutes.", vi: '[concerned] Mình đang chuẩn bị, chờ mình vài phút nhé.' },
+  setupNetwork: { en: "[concerned] I can't get online to finish setting up. I'll keep trying.", vi: '[concerned] Mình chưa vào được mạng để chuẩn bị xong. Mình sẽ thử tiếp.' },
+  setupDisk: { en: "[concerned] This computer is out of space, so I can't finish setting up.", vi: '[concerned] Máy này hết chỗ trống nên mình chưa chuẩn bị xong được.' },
 } as const satisfies Record<string, Record<Tongue, string>>
 /** Whether it is still needed: "that" where they have just heard of it, else by its name. "Forget it." came six sentences after the question, and
  *  "So you don't need that one any more?" told them nothing of what they let go of (the walk, 2026-12-29). */

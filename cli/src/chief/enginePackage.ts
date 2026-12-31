@@ -10,9 +10,11 @@ export interface EnginePackage {
   integrity: string
   sha256: string
   bytes: number
+  /** A version a later release can keep using during its download, pinned just as strictly. */
+  previous?: Pick<EnginePackage, 'version' | 'bytes' | 'sha256'>
 }
 
-const releases: Record<string, Pick<EnginePackage, 'integrity' | 'sha256' | 'bytes'>> = {
+const releases: Record<string, Pick<EnginePackage, 'integrity' | 'sha256' | 'bytes' | 'previous'>> = {
   'darwin-arm64': {
     integrity: 'sha512-ygAGn2BPSlrr3kACiuPG5P3keIb4MEJaUFVWIdquH2Y+3cTrIwWKCowp1HqBfQi3UUS+q0YCMK0v3LqucM0Q2A==',
     sha256: '82c0947e258f28cc8531d6d37fb367f06f2731c9bc06368a54038250c34b8d89', bytes: 339_743_312,

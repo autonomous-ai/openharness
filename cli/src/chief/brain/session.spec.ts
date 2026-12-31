@@ -7,6 +7,8 @@ import { strays } from './speech.js'
 import { folder } from './testing/fakes.js'
 
 const CLAUDE = fileURLToPath(new URL('./testing/fakeClaude.mjs', import.meta.url))
+const nearby = vi.hoisted(() => vi.fn())
+vi.mock('../../lib/engineBin.js', async (real) => ({ ...await real<object>(), engineNearby: nearby }))
 const model = { baseUrl: 'https://models.example/qwen', model: 'qwen/qwen4', keyHelper: 'print-key', key: async () => 'k' }
 let session: Session, dir: string, fresh: number, logged: string[]
 
@@ -29,6 +31,48 @@ afterEach(async () => {
 
 // A script is started by its first line, which Windows does not read; its own start is lib/windows/program.ts's.
 describe.skipIf(process.platform === 'win32')('a session', () => {
+  it('waits for its own program, never looking for the person’s, and takes the next turn when ready', async () => {
+    vi.stubEnv('HARNESSD_TEST_CHIEF_CLAUDE', undefined)
+    nearby.mockReturnValue(CLAUDE)
+    let file: string | undefined
+    const engine = { file: () => file, status: () => file ? 'ready' as const : 'disk' as const }
+    open({ engine })
+    expect(await failure(session.ask('say before'))).toMatchObject({ kind: 'missing', setup: 'disk', given: false })
+    file = CLAUDE
+    expect((await session.ask('count')).text).toBe('1')
+    expect(nearby).not.toHaveBeenCalled()
+  })
+
+  it('uses only the supplied private program even with another on PATH', async () => {
+    vi.stubEnv('HARNESSD_TEST_CHIEF_CLAUDE', undefined)
+    const own = join(dir, 'own program.mjs'), bin = join(dir, 'bin'), theirs = join(bin, 'claude')
+    mkdirSync(bin)
+    writeFileSync(own, readFileSync(CLAUDE), { mode: 0o700 })
+    writeFileSync(theirs, 'broken', { mode: 0o700 })
+    nearby.mockReturnValue(theirs)
+    vi.stubEnv('PATH', bin + ':' + process.env.PATH)
+    open({ engine: { file: () => own, status: () => 'ready' } })
+    expect((await session.ask('say mine')).text).toBe('mine')
+    expect(readFileSync(theirs, 'utf8')).toBe('broken')
+    expect(nearby).not.toHaveBeenCalled()
+  })
+
+  it('keeps the old conversation through the talk and takes the new file between talks', async () => {
+    const next = join(dir, 'updated.mjs')
+    writeFileSync(next, readFileSync(CLAUDE), { mode: 0o700 })
+    let file = CLAUDE, inTalk = true
+    const using = vi.fn(() => () => {})
+    open({ midway: () => inTalk, engine: { file: () => file, status: () => 'ready', using } })
+    expect((await session.ask('count')).text).toBe('1')
+    file = next
+    expect((await session.ask('count')).text).toBe('2')
+    inTalk = false
+    session.between!()
+    expect((await session.ask('count')).text).toBe('1')
+    expect(using.mock.calls).toEqual([[CLAUDE], [next]])
+    expect(fresh).toBe(1)
+  })
+
   it('answers in one conversation, one at a time, and tells what it writes as it writes it', async () => {
     open()
     const parts: string[] = []

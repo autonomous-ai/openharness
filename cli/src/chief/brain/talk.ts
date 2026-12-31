@@ -460,8 +460,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     if (turn.spoken) return
     if (turn.hush !== undefined) return await talk.finish(turn, '')
     const isActing = turn.acting || turn.maybe, isMissing = error.kind === 'missing'
-    const own = turn.sent.length || turn.words || isActing || isMissing ? undefined : await talk.known(turn)
-    talk.trace({ kind: 'fault', title: { timeout: 'The model did not answer in time', model: 'The model answered with an error', refused: 'The model server refused us', crashed: 'Claude Code ended in the middle, twice', missing: 'Claude Code is not on this computer' }[error.kind], from: [turn.step], code: turn.sent.length ? ['what was sent is told, and nothing else'] : [] })
+    const own = turn.sent.length || turn.words || isActing ? undefined : await talk.known(turn)
+    talk.trace({ kind: 'fault', title: { timeout: 'The model did not answer in time', model: 'The model answered with an error', refused: 'The model server refused us', crashed: 'The session ended in the middle, twice', missing: 'Chief is still getting ready' }[error.kind], from: [turn.step], code: turn.sent.length ? ['what was sent is told, and nothing else'] : [] })
     // One text may be refused, where all else is answered: that has failed as any other. A refusal of their own model says nothing of ours.
     if (error.kind === 'refused' && !own && talk.isTheirs !== true) {
       if (await talk.checkOut()) return await talk.toldOut(turn)
@@ -480,7 +480,12 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     // It looked all that time and found nothing: that is the answer. An order that was not carried out is told as that.
     // That it is their own model is said once; after it, as any model that does not answer.
     const isTheirsDown = talk.isTheirs === true && !talk.toldTheirs
-    const said = turn.sent.length || turn.words ? '' : own ?? (isActing && !isMissing ? talk.notSent(turn, talk.isCutOff()) : (isMissing ? SAID.missing : talk.isCutOff() && !isTheirsDown ? SAID.offline : error.kind === 'timeout' && talk.hasLooked(turn) ? SAID.which : isTheirsDown ? SAID.theirsDown : SAID.down)[talk.tongue])
+    if (isMissing && !turn.sent.length && !turn.words && !own) {
+      const setup = SAID[error.setup === 'network' ? 'setupNetwork' : error.setup === 'disk' ? 'setupDisk' : 'preparing'][talk.tongue]
+      const unsent = isActing || isOrder(turn.heard) ? (talk.tongue === 'vi' ? 'Chưa gửi gì cả. ' : 'Nothing was sent. ') : ''
+      return await talk.finish(turn, unsent + setup)
+    }
+    const said = turn.sent.length || turn.words ? '' : own ?? (isActing ? talk.notSent(turn, talk.isCutOff()) : (talk.isCutOff() && !isTheirsDown ? SAID.offline : error.kind === 'timeout' && talk.hasLooked(turn) ? SAID.which : isTheirsDown ? SAID.theirsDown : SAID.down)[talk.tongue])
     if (said === SAID.theirsDown[talk.tongue]) talk.toldTheirs = true
     // What was sent is told, whatever became of the rest. Where the answer had begun, it ends there.
     await talk.finish(turn, said)

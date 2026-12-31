@@ -18,11 +18,11 @@ import { KEY_COMMAND, keyHelper, modelAccess, voiceAccess } from '../src/chief/m
 import { env } from '../src/config/env.js'
 import { AuthSessionManager } from '../src/lib/authRefresh.js'
 import { writeAuthSession } from '../src/lib/authSession.js'
-import { engineNearby } from '../src/lib/engineBin.js'
 import { ChiefRelay, KEY, wordsIn } from './harness/chiefRelay.js'
 import { account, startRealBackend, type RealBackend } from './harness/realBackend.js'
 
-const claude = process.env.HARNESSD_TEST_CHIEF_CLAUDE || engineNearby('claude')
+// An isolated run supplies its own verified executable, never the account's.
+const claude = process.env.HARNESSD_TEST_CHIEF_CLAUDE
 const CLI = fileURLToPath(new URL('..', import.meta.url))
 const PROMPT = 'Is the PINEAPPLE beta ready?', ANSWER = 'The PINEAPPLE beta is ready.', SPOKEN = 'Open the PINEAPPLE beta tonight?'
 

@@ -56,7 +56,9 @@ describe('the stream', () => {
       { thinks: true, from: '2026-12-29T03:00:00.000Z' }, { thinks: false }, { plugged: true }, { plugged: false }, { shared: true }, { words: 'computer-2' }, { words: 'computer-2', agents: ['docs'], tookBack: [7, 9] }, { taken: 'd1-aaa' }, { out: '2026-12-29T08:11:26.000Z' }, { back: '2026-12-29T08:11:26.000Z' }, { mode: 'auto' },
       // Of a line on LIVE.
       { touch: 'talk', to: 'a1' }, { touch: 'next', to: 'a1' }, { heard: { id: 'v7', text: 'Make it blue.', ms: 9, to: 'a1' } }, { screen: 'live' }, { screen: 'light' }, { screen: 'decisions' }, { note: { to: 'a1', text: 'Make it blue.' } }]
+    good.push({ localPro: true })
     opens[0]!.say(...good)
+    opens[0]!.say({ localPro: false }, { localPro: 1 })
     opens[0]!.say({ pro: true }, { speaking: 1 }, { perhaps: { id: 1, text: 'no' } }, { perhaps: null }, { sent: { id: 'h1', ok: true } }, { heard: { id: 1, text: 'no' } }, { heard: null }, { speaks: { id: 7, voice: 700 } }, { touch: 'next' }, { touch: 'next', decision: 7 }, { touch: 'later' }, { nothing: false }, { over: 'dance' }, { over: true }, { talks: 1 }, { seen: false }, { locked: 'yes' },
       { touch: 'jump' }, { mode: 'next' }, { mode: 1 }, { said: { id: '7', ok: true } }, { said: { id: 7 } }, { thinks: 1 }, { plugged: 1 }, { shared: false }, { words: 7 }, { taken: 7 }, { screen: 'phone' }, { note: null }, { note: { to: 'a1' } }, { note: { text: 'Yes.' } }, { touch: 'next', to: 7 }, [PRO], null, 7, {})
     opens[0]!.raw('not json\n')

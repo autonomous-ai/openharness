@@ -188,6 +188,8 @@ export interface ProState { pro: boolean; quiet: boolean; isMute?: true; device?
 export type ChiefLine =
   /** [isMute]: one is there, and its port gives too little for a voice. Nothing is begun, and what they were to hear is kept until it has one again. */
   | ProState
+  /** A Pro is plugged into this computer but cannot speak yet. */
+  | { localPro: true }
   /** The voice went under clip [failed], after its `said` with `ok` false: no hand of theirs cut it off. What they did not hear of it is said again. [isSilent]: not a sound of it
    *  left the speaker. */
   | { failed: { id: number; isSilent?: true } }

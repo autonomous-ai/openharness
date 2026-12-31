@@ -524,6 +524,8 @@ describe('forget', () => {
   it('leaves nothing that was there, whoever wrote it, and takes none of it back', () => {
     const [a, b] = [book(), book()]
     a.write('decisions', decision('d1-aaa', { question: 'SECRET' })); a.write('talk', talk('SECRET')); a.write('rules', { rule: 'SECRET' }); a.writePage('SECRET')
+    put(a.folder, 'engine/2.1.358/claude')
+    put(a.folder, 'engine/.incoming/package.tgz')
     for (const name of ['events/m1/x.jsonl', 'claude/talk/projects/y.jsonl', 'steps/2026-12-29.jsonl', 'marks.jsonl', 'state.json', 'rules.md', '.decisions.jsonl.123.tmp']) put(a.folder, name)
     appendFileSync(join(a.folder, 'decisions.jsonl'), '{"id":"d9","question":"SECRET","from":"before lines had marks"}\n')
     give(a, b)

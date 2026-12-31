@@ -1414,10 +1414,27 @@ describe('what the person says', () => {
     expect(devices.sends).toHaveLength(1)
   })
 
-  it('is told when Claude Code is not there, with what code knows', async () => {
+  it.each([
+    ['preparing', "I'm still getting ready. Give me a few minutes.", 'Đang chuẩn bị, chờ mình vài phút nhé.'],
+    ['network', "I can't get online to finish setting up. I'll keep trying.", 'Chưa vào được mạng để chuẩn bị xong. Sẽ thử tiếp.'],
+    ['disk', "This computer is out of space, so I can't finish setting up.", 'Máy này hết chỗ trống nên mình chưa chuẩn bị xong được.'],
+  ] as const)('tells the person about %s while setting up, with what code knows', async (setup, en, vi) => {
+    mind = () => { throw new SessionFailed('missing', false, undefined, setup) }
+    expect(await say('how is it going')).toMatchObject({ text: `Nothing needs you. ${en}` })
+    expect(await say('mọi thứ sao rồi')).toMatchObject({ text: `Không có gì cần quyết. ${vi}` })
+    expect(devices.sends).toEqual([])
+  })
+
+  it('can still tell what it knows while preparing, and never loses an unsent order in silence', async () => {
     mind = () => { throw new SessionFailed('missing') }
-    expect(await say('what is Site doing')).toMatchObject({ text: 'I need Claude Code on this computer to answer.' })
-    expect(await say('how is it going')).toMatchObject({ text: 'Nothing needs you. I need Claude Code on this computer to answer.' })
+    reader.write(site, 'agent', 'The new header is ready.')
+    expect((await say('what is Site doing')).text).toContain('header')
+    const reply = await say('Tell the one working on the shop to change the title')
+    expect(reply.text).toContain('Nothing was sent.')
+    expect(devices.sends).toEqual([])
+    mind = () => 'The shop is open.'
+    expect((await say('How is the shop?')).text).toContain('The shop is open.')
+    expect(devices.sends).toEqual([])
   })
 
   it('is for somebody else when the model means nothing to be heard', async () => {
@@ -1434,7 +1451,7 @@ describe('what the person says', () => {
     await tap()
     expect(await say('Có')).toMatchObject({ text: expect.stringMatching(WENT_VI) })
     mind = () => { throw new SessionFailed('missing') }
-    expect(await say('mọi thứ sao rồi')).toMatchObject({ text: 'Không có gì cần quyết. Máy này cần có Claude Code thì mới trả lời được.' })
+    expect(await say('mọi thứ sao rồi')).toMatchObject({ text: 'Không có gì cần quyết. Đang chuẩn bị, chờ mình vài phút nhé.' })
   })
 
   it('needs no answer when it was nothing, or only a sound', async () => {
@@ -3108,7 +3125,7 @@ describe('for whoever watches', () => {
     talk.line({ touch: 'stop' })
     talk.line({ pro: true, quiet: true })
     const titles = story().join('\n')
-    expect(titles).toMatch(/fault from s\d+: Claude Code is not on this computer/)
+    expect(titles).toMatch(/fault from s\d+: Chief is still getting ready/)
     expect(titles).toMatch(/heard.*They said: uh\n.*touch.*Touched to stop\n.*touch: A Pro is there/)
     expect([...steps.values()].find((one) => one.title.endsWith('] It waits for a key.'))!.code).toEqual(['it did not come to its end: they cut it off, or the voice failed'])
   })

@@ -228,6 +228,54 @@ describe('Chief’s own engine', () => {
     expect(requests).toHaveLength(2)
   })
 
+  it('serves only a pinned previous version during an upgrade and retires it after the last user leaves', async () => {
+    const fetchFrom = fetch
+    const registry = vi.spyOn(globalThis, 'fetch').mockImplementation((url, init) => {
+      if (url !== pkg.url) throw new Error('outside the fixture')
+      return fetchFrom(url, init)
+    })
+    const old = await install()
+    const previous = { ...pkg }
+    pkg = { ...pkg, version: '2.1.359', previous }
+    let sendNew!: () => void
+    reply = (response) => { sendNew = () => send(response) }
+    const engine = openEngine({ folder, log: () => {}, package: pkg })
+    try {
+      engine.start()
+      await vi.waitFor(() => expect(requests).toHaveLength(2))
+      expect(engine.file()).toBe(old)
+      const leave = engine.using(old)
+      sendNew()
+      await vi.waitFor(() => expect(engine.status()).toBe('ready'))
+      const current = engine.file()!
+      expect(current).toBe(join(folder, 'engine', pkg.version, pkg.binary))
+      const done = engine.using(current)
+      expect(existsSync(old)).toBe(true)
+      leave()
+      await vi.waitFor(() => expect(existsSync(old)).toBe(false))
+      expect(readFileSync(current)).toEqual(shipped)
+      done()
+    } finally { sendNew?.(); await engine.close(); registry.mockRestore() }
+  })
+
+  it('never serves a changed previous version even with a new fetch in flight', async () => {
+    const fetchFrom = fetch
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url, init) => {
+      if (url !== pkg.url) throw new Error('outside the fixture')
+      return fetchFrom(url, init)
+    })
+    const old = await install()
+    writeFileSync(old, Buffer.alloc(shipped.length, 1))
+    pkg = { ...pkg, version: '2.1.359', previous: { ...pkg } }
+    reply = () => {}
+    const engine = openEngine({ folder, log: () => {}, package: pkg })
+    try {
+      engine.start()
+      await vi.waitFor(() => expect(requests).toHaveLength(2))
+      expect(engine.file()).toBeUndefined()
+    } finally { await engine.close() }
+  })
+
   it('does not retry after a successful second attempt', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const file = join(folder, 'ready')

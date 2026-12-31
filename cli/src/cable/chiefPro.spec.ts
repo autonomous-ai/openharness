@@ -413,6 +413,22 @@ describe('a Pro that says hello', () => {
     expect(states.at(-1)).toMatchObject({ device: one.pro.its })
   })
 
+  it('tells Chief of a local sleeping Pro, also after a stream opens, without waking it', () => {
+    const { desk, plug, lines, states, heard } = deskOf()
+    desk.roundAsks()
+    expect(lines).toEqual([])
+    const sleeping = plug(true)
+    expect(states.at(-1)).toEqual({ pro: false, quiet: false })
+    expect(lines).toContainEqual({ localPro: true })
+    lines.length = 0
+    heard.open = false
+    plug(true)
+    heard.open = true
+    desk.came()
+    expect(lines).toContainEqual({ localPro: true })
+    expect(sleeping.pro.isAwake).toBe(false)
+  })
+
   it('Chief hears whether one is awake, and whether it is to be quiet', () => {
     const { states, plug, setQuiet } = deskOf()
     const one = plug()
@@ -2054,7 +2070,7 @@ describe('a voice or a model that is out', () => {
     lines.length = 0
     desk.came()
     await settled()
-    expect(lines).toEqual([{ out: ISO }])
+    expect(lines).toEqual([{ localPro: true }, { out: ISO }])
     expect(pro.frames).toEqual([])
   })
 })

@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { createReadStream, createWriteStream } from 'node:fs'
 import { chmod, lstat, rename, rm, statfs, unlink } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { promisify } from 'node:util'
 import { withFileLock } from '../lib/fileLock.js'
@@ -51,7 +51,7 @@ async function free(folder: string): Promise<number> {
 }
 
 /** An old file of the right length can still have different bytes. A link is never a binary. */
-async function verified(file: string, pkg: EnginePackage, signal: AbortSignal): Promise<boolean> {
+async function verified(file: string, pkg: Pick<EnginePackage, 'sha256' | 'bytes'>, signal: AbortSignal): Promise<boolean> {
   const info = await lstat(file).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== 'ENOENT') throw error
     return null
@@ -135,11 +135,12 @@ async function unpack(archive: string, file: string, pkg: EnginePackage, signal:
 interface InstallOptions {
   signal: AbortSignal
   space?: (folder: string) => Promise<number>
+  previous?: (file: string) => void
 }
 
 /** Keep the other version intact until the sessions using it have ended. The lock also
  *  covers a second start on the same computer and cleanup after a process was killed. */
-export async function ensureEngine(folder: string, pkg: EnginePackage, { signal, space = free }: InstallOptions): Promise<string> {
+export async function ensureEngine(folder: string, pkg: EnginePackage, { signal, space = free, previous }: InstallOptions): Promise<string> {
   const root = join(folder, 'engine'), stage = join(root, '.incoming')
   const dest = join(root, pkg.version), file = join(dest, pkg.binary)
   const clear = () => rm(stage, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 })
@@ -156,6 +157,10 @@ export async function ensureEngine(folder: string, pkg: EnginePackage, { signal,
       if (installed?.isDirectory()) {
         secureStateDirectory(dest, false)
         if (await verified(file, pkg, signal)) return file
+      }
+      if (previous && pkg.previous && pkg.previous.version !== pkg.version) {
+        const old = join(root, pkg.previous.version, pkg.binary)
+        if (await lstat(dirname(old)).then((info) => info.isDirectory(), () => false) && await verified(old, pkg.previous, signal)) previous(old)
       }
       if (await space(root) < MAX_ARCHIVE + pkg.bytes) throw new InstallFailed('disk')
       secureStateDirectory(stage)
@@ -178,20 +183,41 @@ export type EngineStatus = 'preparing' | 'ready' | Failure
 
 /** One owner for all three minds. A local Pro starts it, never a remote one.
  *  The caller may keep listening while an attempt is in flight. */
-export function openEngine({ folder, log, install = async (signal: AbortSignal) => ensureEngine(folder, await localPackage(), { signal }) }: {
+export function openEngine({ folder, log, package: pinned, install }: {
   folder: string
   log: Log
+  package?: EnginePackage
   install?: (signal: AbortSignal) => Promise<string>
 }) {
   const stop = new AbortController()
   let state: EngineStatus = 'preparing', file: string | undefined
+  let release!: () => void
+  const ready = new Promise<void>((done) => { release = done })
   let pending: Promise<void> | undefined, timer: NodeJS.Timeout | undefined, tries = 0
+  let previous: string | undefined, retiring: Promise<void> | undefined, taken = false
+  let users = 0
+  const fetchOne = async (signal: AbortSignal): Promise<string> => {
+    const pkg = pinned ?? await localPackage()
+    if (pkg.previous && pkg.previous.version !== pkg.version) previous = join(folder, 'engine', pkg.previous.version, pkg.binary)
+    return ensureEngine(folder, pkg, { signal, previous: (old) => {
+      if (!signal.aborted) { file = old; release() }
+    } })
+  }
+  // Chief holds the account folder for its lifetime. A new session must have taken the new
+  // file and all children using the earlier one must have exited before it can be removed.
+  const retire = () => {
+    if (!previous || !taken || retiring || users) return
+    retiring = rm(dirname(previous), { recursive: true, force: true, maxRetries: 3, retryDelay: 50 })
+      .then(() => { previous = undefined }, () => log('[chief] earlier engine could not be removed'))
+      .finally(() => { retiring = undefined })
+  }
   const start = (): void => {
-    if (pending || timer || file || stop.signal.aborted) return
-    pending = install(stop.signal).then((path) => {
+    if (pending || timer || state === 'ready' || stop.signal.aborted) return
+    pending = (install ?? fetchOne)(stop.signal).then((path) => {
       if (stop.signal.aborted) return
       file = path
       state = 'ready'
+      release()
       log('[chief] engine ready')
     }, (error: unknown) => {
       if (stop.signal.aborted) return
@@ -204,12 +230,23 @@ export function openEngine({ folder, log, install = async (signal: AbortSignal) 
   }
   return {
     start,
+    ready,
     status: () => state,
     file: () => file,
+    using(path: string) {
+      if (path === previous) {
+        users++
+        return () => { users--; retire() }
+      }
+      if (path === file && state === 'ready') { taken = true; retire() }
+      return () => {}
+    },
     async close() {
       stop.abort()
+      release()
       clearTimeout(timer)
       await pending
+      await retiring
     },
   }
 }
