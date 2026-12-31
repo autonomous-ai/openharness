@@ -445,7 +445,8 @@ agent to agent to see what waits, is what it is there for (owner, 2026-12-29). `
 terminal to see.
 
 - Once the agent's turn is over, its newest order is that one, and nothing it started still runs: no command (one that is
-  left on, a server, holds it back for ten minutes) and no agent of its own at work. Never of a failed turn or a question of
+  left on, a server, holds it back for ten minutes) and no agent of its own at work. Of one in another app nobody can tell what still
+  runs: there the end of its turn is the end (`still.ts` `isQuiet`). Never of a failed turn or a question of
   the agent's own, which are decisions, nor where it says that more is to come, nor of "stop" and "wait". What they typed
   themselves they are looking at: that stays for "Welcome back". A newer order to the same agent takes its place.
 - **What Chief asked an agent for them is owed to them** (`brain/talk/owed.ts`): the answer is said by itself as soon as it is there, "Falcon says: It has 40 pages.",

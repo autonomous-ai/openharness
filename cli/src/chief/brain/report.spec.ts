@@ -242,6 +242,20 @@ describe('its turn is over, and it is not done', () => {
     expect(reports.rows().map((row) => row.agent).sort()).toEqual([porch.id, shelf.id].sort())
   })
 
+  // What came of each order to one in a terminal was ten minutes late (2026-12-31).
+  it('but not of one in another app, of which nobody can tell: the end of its turn is the end', async () => {
+    const [shelf, porch] = [reader.add('Shelf', { app: 'iTerm' }), reader.add('Porch')]
+    order(shelf, 'tell Shelf to use the photo from the launch')
+    order(porch, 'tell Porch to clean the list')
+    // Of one in Harness that its computer says nothing of now it is asked again.
+    reader.still.set(porch.id, null)
+    ends(shelf, 'The photo is on the first page now.')
+    ends(porch, 'The list is clean.')
+    await pass(10_000)
+    expect(reports.rows().map((row) => row.agent)).toEqual([shelf.id])
+    expect(said()).toHaveLength(1)
+  })
+
   it('but a server that is left on holds it back no longer than ten minutes', async () => {
     const shelf = reader.add('Shelf')
     order(shelf, 'tell Shelf to use the photo from the launch')
