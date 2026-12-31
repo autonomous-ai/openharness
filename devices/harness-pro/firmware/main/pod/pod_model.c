@@ -1152,7 +1152,22 @@ int pod_home_keys(const pod_model_t *m)
     return n;
 }
 
-// Take a snapshot on entry or a new prompt. Agent activity alone never shuffles the keys.
+void pod_chief_was(struct pod_chief *c, unsigned level)
+{
+    enum { MOST = sizeof c->louds.at / sizeof c->louds.at[0] };
+    if (!level) return;
+    if (c->louds.count == MOST) memmove(c->louds.at, c->louds.at + 1, (MOST - 1) * sizeof c->louds.at[0]);
+    else c->louds.count++;
+    c->louds.at[c->louds.count - 1] = level;
+    unsigned sorted[MOST];
+    for (int i = 0; i < c->louds.count; i++) {
+        int k = i;
+        for (; k && sorted[k - 1] > c->louds.at[i]; k--) sorted[k] = sorted[k - 1];
+        sorted[k] = c->louds.at[i];
+    }
+    c->theirs = sorted[c->louds.count * 7 / 10];
+}
+
 bool pod_on_line(const pod_model_t *m, const char *id) { return m->chief.talk && m->chief.line[0] && !strcmp(m->chief.line, id); }
 
 bool pod_has_tile(const pod_model_t *m, const char *id)

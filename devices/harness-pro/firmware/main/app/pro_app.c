@@ -669,7 +669,7 @@ void pro_app_chief_end(const char *to, bool renews)
     } else if (c->thinking) {
         clip_drop();
         // Only words that were made out begin the twenty seconds anew: in a full office every recording has a voice in it.
-        if (renews && c->word_at && c->level) c->theirs = c->level;
+        if (renews && c->word_at) pod_chief_was(c, c->level);
         pod_ui_turn_over(&s_pod, renews && c->word_at, ms());
         settle();
         change();
@@ -746,7 +746,7 @@ void pro_app_chief_disconnect(bool restarted)
     s_want.on = false;
     s_session = false;
     clip_forget();
-    *c = (struct pod_chief){.theirs = c->theirs, .early_at = restarted ? c->early_at : 0};
+    *c = (struct pod_chief){.theirs = c->theirs, .louds = c->louds, .early_at = restarted ? c->early_at : 0};
     s_over = NULL;
     decisions_none();
     news_none();
@@ -798,7 +798,7 @@ void pro_app_link(bool up, const char *machine)
         // is abandoned and the next link starts it again from offset 0.
         s_linked = s_session = false;
         clip_forget();
-        s_pod.model.chief = (struct pod_chief){.theirs = s_pod.model.chief.theirs};
+        s_pod.model.chief = (struct pod_chief){.theirs = s_pod.model.chief.theirs, .louds = s_pod.model.chief.louds};
         s_over = NULL;
         decisions_none();
         news_none();
@@ -1511,7 +1511,7 @@ static bool sleep_locked(pro_sleep_t why)
         if (on_line()) pod_ui_key_over(&s_pod, "tap");
         else pod_ui_talk_over(&s_pod, why == PRO_SLEEP_BUTTON ? "tap" : NULL);
         struct pod_chief *c = &s_pod.model.chief;
-        *c = (struct pod_chief){.ready = c->ready, .lines = c->lines, .overs = c->overs, .gone = c->gone, .theirs = c->theirs};
+        *c = (struct pod_chief){.ready = c->ready, .lines = c->lines, .overs = c->overs, .gone = c->gone, .theirs = c->theirs, .louds = c->louds};
         settle();
         change();
         if (why < PRO_SLEEP_KINDS) s_sleeps[why]++;
@@ -1713,7 +1713,8 @@ void pro_app_tick(void)
     // How loud they are is known by the words of a recording that began at a touch of theirs, or that the computer told to be theirs. Half as loud is near enough.
     if (open && to_chief()) {
         chief->level = pro_rec_level();
-        if (chief->pressed && chief->level * 2 >= chief->theirs) chief->theirs = chief->level;   // the first words after a press may still be the room's
+        // Until a talk or a note has told how loud they are: by the first words after a press on the light, which may still be the room's.
+        if (chief->pressed && !chief->louds.count && !on_line() && chief->level * 2 >= chief->theirs) chief->theirs = chief->level;
         pro_rec_person(chief->theirs);
         if (pro_rec_near() < 100) {
             if (!chief->near_at || gone(chief, now)) chief->near_from = now ? now : 1;
