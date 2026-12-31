@@ -79,6 +79,17 @@ it('asks as early whether they want it sent now: once, and it goes or not by tha
   }
 })
 
+// The recognizer closes a sentence as it is over: with that each of them was asked anew, behind the shut microphone (2026-12-31).
+it('counts all the same where the last of their words brings a full stop, and not where it makes it a question or breaks off', async () => {
+  for (const [mark, coin, times] of [['.', 'euros', 1], ['!', 'francs', 1], ['?', 'crowns', 2], ['...', 'pounds', 2], ['…', 'cents', 2]] as const) {
+    weighed = []; wants = []; asked = []; devices.sends.length = 0
+    const heard = `Tell Site to use ${coin}`, its = order('Site', `Use ${coin}.`, heard), over = paused(heard, [its]), going = call(its)
+    await until(() => weighed.length === 1 && wants.length === 1 && asked.length === 1)
+    turn.heard = `${heard}${mark}`
+    over(true)
+    expect([mark, await going, went().length, weighed.length, wants.length, asked.length]).toEqual([mark, true, 1, times, times, times])
+  }
+})
 it('what is not what they want is not held up by whom it is for', async () => {
   fits = async () => 'against'; isOpen = () => new Promise(() => {})
   const over = paused(HEARD, [EUROS]), going = call(EUROS)
