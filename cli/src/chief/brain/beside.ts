@@ -3,7 +3,7 @@
  * six lines on the page and an agent one, with its last words. "Is my cover ready?" was answered from another agent with that word in its
  * name, though the one that makes the cover had told them of it four times that night (2026-12-30).
  */
-import { outward } from './outward.js'
+import { asksIn, outward } from './outward.js'
 import type { ChiefAgent, ChiefMessage, Reader } from '../types.js'
 import { withoutOrders } from './describe.js'
 import { asksDecided, content, decidedOf, plain } from './heard.js'
@@ -16,6 +16,8 @@ const SHOWN = 6
 const LEAST = 0.5
 /** Of the agents that they or Chief just spoke of, so many are read, and of each so many messages. */
 const ABOUT = 2, NEWEST = 12
+/** So far back an agent's own questions are looked for, and so many of them are told. */
+const ASKED_BACK = 30, ASKED = 3
 /** What they ask is of these days, and this is read while they wait. The model may look for what is older. */
 const BACK_MS = 7 * 24 * 60 * 60_000
 /** Alone they name nothing: "is it done yet?" is about what was just spoken of. */
@@ -104,6 +106,20 @@ export async function lastOf(reader: Reader, ids: readonly string[], heard: stri
   const all = await Promise.all(agents.map(async (agent) => ({ agent, message: (await reader.read(agent.id, { limit: NEWEST })).findLast(({ from, text }) => from === 'agent' && text.trim()) })))
   const cut = all.flatMap(({ agent, message }) => (message && outward(withoutOrders(message.text), { flat: true }).length > shown ? [{ agent, message }] : []))
   return linesOf(cut, wordsFor(heard).words.join(' '), nameOf).map(({ line }) => line)
+}
+
+/** What this one asked them lately, and what was said there since: they want to hear its question, and it has no card, or none yet. Its last word was of the other thing it had asked, and
+ *  they heard "Bakery hasn't asked you anything yet." (2026-12-31). */
+export async function askedBy(reader: Reader, id: string, { nameOf }: { nameOf: Beside['nameOf'] }): Promise<string[]> {
+  const agent = reader.agent(id), all = agent ? (await reader.read(id, { limit: ASKED_BACK })).filter(({ text }) => text.trim()) : []
+  const isAsked = (message: ChiefMessage): boolean => message.from === 'agent' && asksIn(message.text), since = all.slice(Math.max(0, all.findIndex(isAsked)))
+  if (!agent || !since.some(isAsked)) return []
+  // What it asked and what they answered is never what is left out. A second "Yes." is the answer to the second question, so each is told.
+  const asked = since.filter(isAsked).slice(-ASKED), told = new Set([...asked, ...since.filter(({ from }) => from === 'person').slice(-ASKED), ...since.slice(-ASKED)])
+  return since.filter((message) => told.has(message) && message.n >= asked[0]!.n).map((message) => {
+    const isTheirs = message.from === 'person', text = outward(isTheirs ? message.text : withoutOrders(message.text), isAsked(message) ? { asks: true, flat: true } : { near: '' })
+    return `${stamp(message.at)} · ${isTheirs ? `they wrote to ${nameOf(agent)}` : message.from === 'agent' ? `${nameOf(agent)} wrote` : `another agent or a program wrote to ${nameOf(agent)}`}: "${text}"`
+  })
 }
 
 /** Where none of that tells it: what was written of it at any time, and the newest of the agents it is about, without what they were [given] already. The model called

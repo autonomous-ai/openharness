@@ -203,6 +203,8 @@ export interface Talked {
   matter?: string[]
   /** All that whom they talk of wrote last, where its line in the news is only the beginning (beside.ts). */
   wrote?: string[]
+  /** They want to hear the question of an agent that has no card: what it asked lately, and all that was said there since (beside.ts). */
+  asks?: string[]
   /** Those the session has not been told of. */
   unheard: Exchange[]
   /** What they told Chief today, for a conversation begun anew. */
@@ -386,7 +388,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       return best && best.shared >= least ? best.agent : undefined
     },
     cannot,
-    compose(turn, { asked, matter, past, unheard, theirs: today = [], unsaid = [], tongue, behind, background, isWhy, isBare, written, wrote = [], since: after, stretch, quietUntil }) {
+    compose(turn, { asked, matter, past, unheard, theirs: today = [], unsaid = [], tongue, behind, background, isWhy, isBare, written, wrote = [], asks = [], since: after, stretch, quietUntil }) {
       const at = now(), isNew = told.isEmpty
       const all = reader.agents()
       const names = namesOf(all)
@@ -465,6 +467,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       // What this turn needs stands right before what they said, where a small model heeds it.
       if (turn.points === 'last') text += `With this they point at what you said last, and at nothing else: "${turn.before}" Answer of that alone, in one short sentence, and not in the words that they have heard. It is about no other question that waits, and about nothing that they chose before. Where nothing more is known of it, say that, and do not ask what they mean. No tool.\n`
       else if (asked) text += `They were just asked ${asked.id}: "${asked.spoken}"\n${asked.advice ? `Behind it you said what you would do: "${asked.advice.said}" A bare yes is to that, and takes "${asked.options[asked.advice.option]}".\n` : ''}${isIdea(asked) ? 'That is your own idea: nobody asked for it, and nobody waits for it.\n' : ''}${asked.about ? `What it is: ${asked.about}\n` : ''}${asked.facts.length ? `What is known about it: ${asked.facts.join('; ')}.\n` : ''}`
+      if (asks.length && !isBare) text += `They want to hear what it asks them. What it asked, and all that was said there since, the newest last:\n${asks.map((line) => `- ${line}`).join('\n')}\n`
       if (wrote.length) text += `All that it wrote last, and its line above is only the beginning of it. Never say that it has not said what stands here:\n${wrote.map((line) => `- ${line}`).join('\n')}\n`
       if (matter) text += `You are talking of ${matter.map((one) => `${one}'s`).join(' and ')} matter. "It", "that", "that one", "the other one" and "which one" are of that, and of the things in it: never ask which agent they mean, and bring up nothing of another. Where they ask what you picked or recommended and you did not, say so, and the one thing known that speaks for one of them.\n`
       if (turn.waits) text += `Before that you asked: "${turn.waits}" That still waits for their yes: nothing of it has gone to anybody, and it is what counts of all that they said on it before.\n`
@@ -545,7 +548,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       if (slip) text += `They put themselves right as they spoke: "${slip.now}" stands in place of "${slip.was}". Only that counts, and it is clear: it is no "not", and no choice between the two.\n`
       const inTheEnd = slip || !givesIt(turn.heard, reader.agents().map(({ name }) => name)) ? undefined : changeOf(turn.heard)
       if (inTheEnd) text += `They changed their mind as they spoke: "${inTheEnd}" counts, in place of what it changes. An order goes once, as it is in the end. Where they say what an agent does or when ("Shop starts at eight, I mean nine."), that is their order for it: call tell ("Start at nine.").\n`
-      return { text: `${text}They said: "${asSaid(turn)}"\nAnswer in ${tongue === 'vi' ? 'Vietnamese' : 'English'}, ${wantsMore(turn.heard) ? 'in up to four short sentences' : background || stretch ? 'in three short sentences' : isStatus ? 'in two short sentences' : 'in one short sentence'}, as <say>[feeling] …</say>.`, view: viewed.length > 0 }
+      return { text: `${text}They said: "${asSaid(turn)}"\n${asks.length && !isBare ? 'That is: what does it still need from them? Of two things that it asked in one breath one may have its answer already: leave that one out. Where each has its answer, say so, with what they chose.\n' : ''}Answer in ${tongue === 'vi' ? 'Vietnamese' : 'English'}, ${wantsMore(turn.heard) ? 'in up to four short sentences' : background || stretch ? 'in three short sentences' : isStatus ? 'in two short sentences' : 'in one short sentence'}, as <say>[feeling] …</say>.`, view: viewed.length > 0 }
     },
     sources(asked) {
       const names = namesOf(reader.agents())

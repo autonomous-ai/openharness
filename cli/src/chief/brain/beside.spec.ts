@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent, ChiefMessage } from '../types.js'
-import { beside, further } from './beside.js'
+import { askedBy, beside, further } from './beside.js'
 import { around } from './outward.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
@@ -122,6 +122,27 @@ describe('beside a question', () => {
     for (const heard of ['What do you think?', 'What time is it?', 'Is everything okay?']) expect(await lines(heard, before)).toEqual([])
   })
 
+  // "Bakery hasn't asked you anything yet.", of an agent that had asked two things and whose last word was of the first (2026-12-31).
+  it('is what one agent asked them lately and all that was said there since, where they want to hear its question', async () => {
+    const asked = async (agent: ChiefAgent): Promise<string[]> => (await askedBy(reader, agent.id, { nameOf: ({ name }) => name })).map((line) => line.replace(/^.*? · /, ''))
+    ago(4, site, 'agent', 'I begin with the sign.')
+    expect(await asked(site)).toEqual([])
+    ago(3, site, 'agent', `The sign is written. ${'It names the stand and its hours. '.repeat(60)}Which cookie should it name, walnut or lemon? And plum or teal behind it?`)
+    ago(2, site, 'other', 'Is the sign done?')
+    ago(2, site, 'person', 'Plum behind it.')
+    ago(1, site, 'agent', 'Plum is set behind the sign.')
+    const all = await asked(site)
+    expect(all).toHaveLength(4)
+    expect(all[0]).toMatch(/Which cookie should it name, walnut or lemon\? And plum or teal behind it\?"$/)
+    expect(all.slice(1)).toEqual(['another agent or a program wrote to Site: "Is the sign done?"', 'they wrote to Site: "Plum behind it."', 'Site wrote: "Plum is set behind the sign."'])
+    // The same word answers two questions, and what it asked stands there after any number of steps.
+    const two = async (): Promise<string[]> => (await asked(docs)).map((line) => line.replace(/^.*?: /, ''))
+    for (const text of ['Shall I paint the gate?', 'Yes.', 'Painted. Shall I delete the old photos too?', 'Yes.']) ago(1, docs, text === 'Yes.' ? 'person' : 'agent', text)
+    expect(await two()).toEqual(['"Shall I paint the gate?"', '"Yes."', '"Painted. Shall I delete the old photos too?"', '"Yes."'])
+    for (let i = 0; i < 9; i++) ago(0.5, docs, 'agent', `Step ${i} is done.`)
+    expect(await two()).toEqual(['"Shall I paint the gate?"', '"Yes."', '"Painted. Shall I delete the old photos too?"', '"Yes."', '"Step 6 is done."', '"Step 7 is done."', '"Step 8 is done."'])
+  })
+
   describe('looked up further, where none of that tells it', () => {
     const more = async (heard: string, before = '', given: string[] = []) => (await further(reader, heard, { before, given, nameOf: ({ name }) => name, now: Date.now() })).lines.map((line) => line.replace(/^.*? \u00b7 /, ''))
     it('is what was written of it at any time, and the newest of the agent it is about', async () => {
@@ -198,6 +219,17 @@ describe('in a talk', () => {
     const given = await says(heard)
     expect(given).toContain(FOUND)
     expect(given.includes('nobody calls it the reason')).toBe(is)
+  })
+
+  it('is what the one asked whose question they want to hear, where no card is open for it', async () => {
+    ago(3, site, 'agent', 'The sign is written. Which cookie should it name, walnut or lemon? And plum or teal behind it?')
+    ago(2, site, 'person', 'Plum behind it.')
+    ago(1, site, 'agent', 'Plum is set behind the sign.')
+    const given = await says("Read me Site's question.")
+    expect(given).toContain('walnut or lemon')
+    // What they answered already is no question of its any more.
+    expect(given).toMatch(/They said: "Read me Site's question\."\nThat is: what does it still need from them\?/)
+    expect(await says('How is Site doing?')).not.toContain('what does it still need from them')
   })
 
   it('also where they ask Chief whether it did it', async () => {
