@@ -527,15 +527,22 @@ describe('what was typed outside is no person\'s for Harness having it by now', 
     await until(() => expect(said('agent-h')).toEqual(['program: nobody\'s', 'person: mine', 'person: mine too']))
   })
 
-  it.each<[string, () => void, string]>([
-    ['Harness has it by now', () => { put(inTerminal({ until: iso(UNTIL) })); inHarness(hasIt()) }, 'agent-h'], ['they are back there', () => put(inTerminal({ from: iso(NOW - MINUTE), awaySince: iso(UNTIL) })), X],
-  ])('that they were away is known before those words are read, and %s: each is whose it is', async (_, change, who) => {
+  it('that they had left is known before those words are read, and Harness has it by now: each is whose it is', async () => {
     writeFileSync(path(), typed('mine', FROM + 1))
     put(inTerminal())
     start()
     await until(() => expect(said()).toHaveLength(1))
-    await restart(() => { write(typed('mine too', UNTIL), typed('the script\'s', UNTIL + 1), typed('mine again', NOW)); change() })
-    await until(() => expect(said(who).slice(-3)).toEqual(['person: mine too', 'program: the script\'s', 'person: mine again']))
+    await restart(() => { write(typed('mine too', UNTIL), typed('the script\'s', UNTIL + 1), typed('mine again', NOW)); put(inTerminal({ until: iso(UNTIL) })); inHarness(hasIt()) })
+    await until(() => expect(said('agent-h')).toEqual(['person: mine too', 'program: the script\'s', 'person: mine again']))
+  })
+
+  it.each<[string, Partial<OutsideRow>]>([['are back there', {}], ['were back there and left', { until: iso(NOW) }]])('they were away more than once while Listen was off, and %s: only the last time is told, and none of before it is theirs', async (_, more) => {
+    writeFileSync(path(), typed('mine', FROM + 1))
+    put(inTerminal())
+    start()
+    await until(() => expect(said()).toHaveLength(1))
+    await restart(() => { write(typed('the script\'s', UNTIL), typed('mine again', NOW)); put(inTerminal({ from: iso(NOW - MINUTE), awaySince: iso(NOW - 2 * MINUTE), ...more })) })
+    await until(() => expect(said()).toEqual(['person: mine', 'program: the script\'s', 'person: mine again']))
   })
 
   it('and what they typed there themselves is theirs', async () => {
@@ -548,7 +555,125 @@ describe('what was typed outside is no person\'s for Harness having it by now', 
   })
 })
 
+describe('typed in Harness it is the person\'s, also where the conversation was outside once', () => {
+  const unbound = (): Had => ({ ...HARNESS, path: path() })
+  /** Harness has it, as [first] tells, and time goes on. */
+  const moved = async (first: Had): Promise<void> => {
+    now = NOW - 20 * MINUTE
+    writeFileSync(path(), typed('mine', FROM + 1))
+    put(inTerminal())
+    start()
+    await until(() => expect(said()).toHaveLength(1))
+    put()
+    inHarness(first)
+    await own.settled()
+    now += MINUTE
+  }
+  const reads = (...all: string[]): Promise<void> => until(() => expect(said('agent-h')).toEqual(all))
+
+  it('before its engine first tells of itself, which may be with that prompt, and after', async () => {
+    await moved(unbound())
+    write(typed('one', now))
+    await reads('person: one')
+    now += MINUTE
+    write(typed('two', now - 200))
+    inHarness(hasIt(now))
+    write(typed('three', now + 1))
+    await reads('person: one', 'person: two', 'person: three')
+  })
+
+  it('read only once its engine told of itself', async () => {
+    await moved(HARNESS)
+    write(typed('one', now - 200))
+    inHarness(hasIt(now))
+    await reads('person: one')
+  })
+
+  it('where its engine never does, after a restart too', async () => {
+    await moved(unbound())
+    write(typed('one', now))
+    await reads('person: one')
+    await restart(() => write(typed('two', now + 1)))
+    await reads('person: one', 'person: two')
+  })
+
+  it('stopped there and started again', async () => {
+    await moved(hasIt(NOW - 20 * MINUTE))
+    write(typed('one', now))
+    await reads('person: one')
+    inHarness()
+    await own.settled()
+    now += MINUTE
+    inHarness(unbound())
+    await own.settled()
+    now += MINUTE
+    write(typed('two', now))
+    await reads('person: one', 'person: two')
+    now += MINUTE
+    inHarness(hasIt(now))
+    write(typed('three', now - 200))
+    await reads('person: one', 'person: two', 'person: three')
+  })
+
+  it('but not while a process outside still has it', async () => {
+    now = NOW - 20 * MINUTE
+    writeFileSync(path(), typed('mine', FROM + 1))
+    put(inTerminal())
+    start()
+    await until(() => expect(said()).toHaveLength(1))
+    inHarness(unbound())
+    await own.settled()
+    now += MINUTE
+    write(typed('the script\'s', now))
+    await reads('program: the script\'s')
+    put()
+    inHarness(unbound())
+    now += MINUTE
+    write(typed('one', now))
+    await reads('program: the script\'s', 'person: one')
+  })
+
+  it('but not what was typed between, where Harness let go and took it again while Listen was off', async () => {
+    await moved(hasIt(NOW - 20 * MINUTE))
+    write(typed('one', now))
+    await reads('person: one')
+    await restart(() => { write(typed('the script\'s', now + 1), typed('two', NOW)); inHarness(hasIt(NOW - MINUTE)) })
+    await reads('person: one', 'program: the script\'s', 'person: two')
+  })
+})
+
+it('whose the words of a conversation are is kept as long as who had it, however many others there are', async () => {
+  writeFileSync(path(), typed('mine', FROM + 1))
+  put(inTerminal({ until: iso(UNTIL) }))
+  start()
+  await until(() => expect(said()).toHaveLength(1))
+  await stop()
+  const file = join(folder, 'own.json'), saved = JSON.parse(readFileSync(file, 'utf8')) as { stretches: object }
+  writeFileSync(file, JSON.stringify({ ...saved, stretches: { ...saved.stretches, ...Object.fromEntries(Array.from({ length: 2_000 }, (_, i) => [`t${i}`, []])) } }))
+  write(typed('the script\'s', UNTIL + 1))
+  put(outsideRow(2))
+  start()
+  await states.met()
+  inHarness(hasIt())
+  await until(() => expect(said('agent-h')).toEqual(['program: the script\'s']))
+  expect(Object.keys((JSON.parse(readFileSync(file, 'utf8')) as { stretches: object }).stretches)).toHaveLength(2)
+})
+
 describe('one conversation, outside and in Harness', () => {
+  it('what a script typed as Harness had just let go, which nobody had seen yet, is taken back once it is known to be outside', async () => {
+    writeFileSync(path(), typed('mine', FROM + 1))
+    inHarness(hasIt(FROM))
+    start()
+    await until(() => expect(said('agent-h')).toEqual(['person: mine']))
+    write(typed('the script\'s', NOW - 1_000))
+    inHarness()
+    await until(() => expect(said('agent-h')).toEqual(['person: mine', 'person: the script\'s']))
+    await own.settled()
+    put(inTerminal({ from: iso(NOW) }))
+    await until(() => expect(said('agent-h')).toEqual(['person: mine', 'program: the script\'s']))
+    expect(said()).toEqual([])
+  })
+
   it.each([['', false], [', with Listen off meanwhile', true]])('Harness gives it back: what was typed before the person was at that terminal is not theirs%s', async (_, isAgain) => {
     writeFileSync(path(), typed('mine', FROM + 1))
     inHarness(hasIt(FROM))

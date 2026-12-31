@@ -459,6 +459,39 @@ describe('whether a person is at it, where only its process tells', () => {
       expect(of(1)).toMatchObject({ from: iso(again), awaySince: until })
     })
 
+    it('Harness takes it: until when they were last seen there is told once more, and then it is gone', async () => {
+      world.before.set(1, shows(STARTED))
+      const list = await begun(), seen = Date.now()
+      await soon(30_000)
+      own = [{ engine: 'pi', sessionId: 'talk-1' }]
+      list.changed()
+      await soon(1_000)
+      const [last] = rows()
+      expect(last).toMatchObject({ conversation: 'talk-1', state: 'stopped', hasTerminal: false, from: from(1) })
+      expect(Date.parse(last.until!)).toBeLessThanOrEqual(seen)
+      // However often the list is told meanwhile.
+      list.changed()
+      await soon(1_000)
+      expect(rows()).toEqual([last])
+      await soon(5_000)
+      expect(rows()).toEqual([])
+    })
+
+    it('Harness takes it and lets go again at once: it is there once', async () => {
+      world.before.set(1, shows(STARTED))
+      const list = await begun()
+      own = [{ engine: 'pi', sessionId: 'talk-1' }]
+      list.changed()
+      await soon()
+      own = []
+      list.changed()
+      await soon()
+      expect(rows()).toHaveLength(1)
+      expect(of(1)!.state).toBe('idle')
+      await soon(6_000)
+      expect(of(1)!.state).toBe('idle')
+    })
+
     it('after a start: words told of before stay theirs until they left, and what was typed since is not', async () => {
       world.before.set(1, shows(STARTED))
       const before = await begun()

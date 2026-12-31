@@ -30,7 +30,7 @@ it('says since when an agent has its conversation, and which ones are had here, 
   expect(source.held()).toEqual([])
   write([row('a', { boundAt: Date.parse('2026-12-30T09:00:00.000Z') }), row('b', { guest: 'someone@example.com' }), row('c', { transcriptPath: null, engine: 'codex' }), row('d', { sessionId: '' })])
   expect(await source.list()).toEqual([{ agent: 'a', engine: 'claude', session: 'talk-a', path: '/w/a.jsonl' }])
-  expect(source.held()).toEqual([{ engine: 'claude', session: 'talk-a', bound: '2026-12-30T09:00:00.000Z' }, { engine: 'claude', session: 'talk-b' }, { engine: 'codex', session: 'talk-c' }])
+  expect(source.held()).toEqual([{ agent: 'a', engine: 'claude', session: 'talk-a', bound: '2026-12-30T09:00:00.000Z' }, { agent: 'b', engine: 'claude', session: 'talk-b' }, { agent: 'c', engine: 'codex', session: 'talk-c' }])
 })
 
 it('a time that is none costs that agent its time alone', async () => {
