@@ -366,6 +366,8 @@ const readers = vi.hoisted(() => ({
   ended: new Set<number>(),
   // Windows' process table, as the PTY host gives it: none unless a spec gives one.
   listProcesses: vi.fn(async () => [] as Array<RunningProcess & { startMarker?: string }>),
+  /** The folder each process works in: one that isn't here can't be read. */
+  cwds: new Map<number, string>(),
   // Each Codex daemon lookup the devices made, with what it was given: its answer is never a server.
   servedLookup: vi.fn((_platform: NodeJS.Platform, _nesting?: unknown) =>
     async (asks: readonly unknown[]): Promise<ReadonlyArray<Served | undefined>> => asks.map(() => undefined)),
@@ -419,6 +421,7 @@ vi.mock('../lib/sessionSearch/external.js', async (real) => ({
 vi.mock('../lib/sessionSearch/externals/support.js', async (real) => ({
   ...await real<typeof import('../lib/sessionSearch/externals/support.js')>(),
   listProcesses: readers.listProcesses,
+  processCwds: async (pids: readonly number[]) => new Map(pids.flatMap((pid) => readers.cwds.has(pid) ? [[pid, readers.cwds.get(pid)!] as const] : [])),
   processAlive: (pid: number) => !readers.ended.has(pid),
   fileStamp: async (path: string) => {
     const mtime = readers.grew.get(path)
@@ -926,7 +929,7 @@ beforeEach(() => {
   seen.bridges = {}
   seen.fleet = null
   readers.open = readers.external = null
-  readers.known.clear(); readers.owners.clear(); readers.rows.clear(); readers.working.clear(); readers.grew.clear(); readers.ended.clear()
+  readers.known.clear(); readers.owners.clear(); readers.rows.clear(); readers.working.clear(); readers.grew.clear(); readers.ended.clear(); readers.cwds.clear()
   readers.failures.clear()
   readers.scans = 0
   readers.lists = 0
@@ -39501,8 +39504,8 @@ describe('what finds the agents outside Harness, while Chief listens here (servi
   const WATCHES = ['claude-app', 'cmux', 'codex-app', 'cterm', 'herdr', 'herdr-app', 'muse', 'opencode']
   const SOURCES = ['claude-app', 'cmux', 'codex-app', 'cterm-sleeping', 'herdr', 'herdr-app', 'observed', 'opencode', 'orca-chat']
   const { createDialSetup } = dialSetupModule
-  const folders = [CMUX, CTERM, OPENCODE, env.MUSE_HOME, env.MUSE_CONFIG_DIR]
-  const nameOf = (folder: string): string => folder.startsWith(CTERM) ? 'cterm' : folder.startsWith(env.MUSE_HOME) ? 'muse' : folder.endsWith('.codex') ? 'codex-app' : 'claude-app'
+  const folders = [CMUX, CTERM, OPENCODE, env.MUSE_HOME, env.MUSE_CONFIG_DIR, env.PI_HOME]
+  const nameOf = (folder: string): string => folder.startsWith(env.PI_HOME) ? 'recent' : folder.startsWith(CTERM) ? 'cterm' : folder.startsWith(env.MUSE_HOME) ? 'muse' : folder.endsWith('.codex') ? 'codex-app' : 'claude-app'
   beforeEach(() => {
     vi.useFakeTimers()
     vi.setSystemTime(NOON_UTC)
@@ -40458,6 +40461,87 @@ describe('what finds the agents outside Harness, while Chief listens here (servi
     // Its agents are on the dial's list, each source's.
     expect((await all.agents()).map(({ name }) => name)).toEqual(expect.arrayContaining(['Fix it', 'cmux', 'hc', 'herdr', 'terminal']))
     expect(await all.dials()).toContain('codex')
+  })
+
+  describe('a conversation that only its engine\'s store tells of', () => {
+    const KEPT = 'made-up-1', KEPT_ID = observedAgentId('pi', KEPT)
+    /** Pi's, written to now. Its file. */
+    const written = (): string => {
+      const folder = join(env.PI_HOME, 'agent', 'sessions', '--work-lair--'), path = join(folder, 'made.jsonl')
+      mkdirSync(folder, { recursive: true })
+      writeFileSync(path, `${JSON.stringify({ type: 'session', version: 3, id: KEPT, cwd: '/work/lair' })}\n${JSON.stringify({ type: 'message', message: { role: 'user', timestamp: Date.now(), content: 'made up' } })}\n`)
+      readers.grew.set(path, Date.now())
+      return path
+    }
+    const list = () => outsideLists.open.mock.lastCall![0]
+    const kept = () => list().entries().filter(({ agent }) => agent.sessionId === KEPT)
+
+    it('is on Chief\'s list alone, at rest, and with the one process that has it once a scan finds that', async () => {
+      const path = written()
+      readers.lists = 99
+      readers.listProcesses.mockResolvedValue([{ pid: 1, ppid: 0, executable: 'init', args: 'init' }])
+      const all = await computer()
+      await all.turned(true)
+      await eventually(() => expect(kept()).toMatchObject([{ source: { id: 'recent' }, agent: { id: KEPT_ID, engine: 'pi', name: 'lair', state: 'idle', resting: true } }]))
+      expect(kept()[0].source.capabilities(kept()[0].agent)).toEqual({ status: false, voice: false, focus: false, answer: false })
+      expect(list().observed.transcriptOf(KEPT_ID)).toBeUndefined()
+      readers.cwds.set(4999, '/work/lair')
+      readers.listProcesses.mockResolvedValue([{ pid: 4999, ppid: 1, executable: 'pi', args: 'pi', started: NOON_UTC - 60_000, generation: 'ps:made' }])
+      await vi.advanceTimersByTimeAsync(OPEN_SCAN_MS)
+      await eventually(() => expect(kept().map(({ agent }) => [agent.callerPid, agent.resting])).toEqual([[4999, undefined]]))
+      expect(list().observed.transcriptOf(KEPT_ID)).toBe(path)
+      void all.plug()
+      await settle()
+      expect((await all.agents()).map(({ name }) => name)).not.toContain('lair')
+      expect([all.rows(), JSON.stringify(seen.cable.calls).includes('lair')]).toEqual([[], false])
+      expect(logs.join('\n')).not.toMatch(/lair|made/)
+    })
+
+    it('is one with what a hook tells of it, and no row where it is one of Harness\'s own that stopped', async () => {
+      written()
+      const all = await computer()
+      await all.turned(true)
+      await eventually(() => expect(kept()).toHaveLength(1))
+      all.port.observed(hook('turn-start', { engine: 'pi', sessionId: KEPT, cwd: '/work/lair', hostHints: {} }))
+      await settle()
+      expect(kept()).toMatchObject([{ source: { id: 'observed' }, agent: { state: 'working', callerPid: 4242 } }])
+      all.port.observed(hook('session-end', { engine: 'pi', sessionId: KEPT, cwd: '/work/lair', hostHints: {} }))
+      await vi.advanceTimersByTimeAsync(2 * OPEN_SCAN_MS)
+      expect(kept()).toMatchObject([{ source: { id: 'recent' } }])
+      vi.spyOn(all.core.agents, 'all').mockReturnValue([{ agentId: 'h1', engine: 'pi', sessionId: KEPT }] as unknown as AgentView[])
+      expect(kept()).toEqual([])
+    })
+
+    it('is told to Chief\'s list as it comes, with no other change', async () => {
+      const changed = vi.fn()
+      outsideLists.open.mockReturnValueOnce({ changed, scanned: () => {}, clarified: () => {}, close: async () => {} })
+      written()
+      for (const id of ['in-terminal', 'found-cmux', 'found-hc']) readers.known.delete(id)
+      const all = await computer({ cmux: noCmux, herdr, hc, opencode, orca, claudeAppStore: emptyClaudeStore, bundleId: async () => undefined })
+      await all.turned(true)
+      await settle()
+      const { length } = changed.mock.calls
+      expect(length).toBeGreaterThan(0)
+      await vi.advanceTimersByTimeAsync(2 * OPEN_SCAN_MS)
+      await settle()
+      expect(changed).toHaveBeenCalledTimes(length)
+    })
+
+    it('goes with Chief: its watch, its rows, and no store is asked again', async () => {
+      written()
+      const all = await computer(), timers = vi.getTimerCount()
+      await all.turned(true)
+      await eventually(() => expect(all.starts()).toEqual([...WATCHES, 'recent'].sort()))
+      await settle()
+      await all.turned(false)
+      expect(all.stops()).toBe(WATCHES.length + 1)
+      expect(kept()).toEqual([])
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(vi.getTimerCount()).toBe(timers)
+      written()
+      await vi.advanceTimersByTimeAsync(3 * OPEN_SCAN_MS)
+      expect([all.starts().length, kept()]).toEqual([WATCHES.length + 1, []])
+    })
   })
 
   it('with neither nothing runs', async () => {

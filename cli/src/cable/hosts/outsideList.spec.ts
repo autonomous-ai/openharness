@@ -243,6 +243,27 @@ describe('whether a person is at it, where only its process tells', () => {
     expect(text()).not.toMatch(/rm -rf|made/)
   })
 
+  it('one that no process runs has its state alone, whatever its engine\'s store says of it: anybody may have written it', async () => {
+    world.ask = async () => ({ told: { folder: 'garden', store: '/homes/talk.db' } })
+    listed = [pi(1, { engine: 'kilo', resting: true, callerPid: undefined }), agent(2, { resting: true, callerPid: undefined })]
+    await begun()
+    expect(of(1)).toMatchObject({ state: 'idle', folder: 'garden', hasTerminal: false })
+    expect([of(1)!.store, of(2)!.store]).toEqual([undefined, '/homes/talk.db'])
+  })
+
+  it('one whose process no longer has it goes on with its state alone, and has its words again with one that has it', async () => {
+    world.ask = async () => ({ told: { folder: 'garden', store: '/homes/talk.db' } })
+    const list = await begun(), stands = async (over: Partial<HostAgent>): Promise<unknown> => {
+      listed = [pi(1, over)]
+      list.changed()
+      await soon()
+      return [of(1)!.state, of(1)!.hasTerminal, of(1)!.store]
+    }
+    expect(await stands({})).toEqual(['idle', true, '/homes/talk.db'])
+    expect(await stands({ resting: true, callerPid: undefined })).toEqual(['idle', false, undefined])
+    expect(await stands({})).toEqual(['idle', true, '/homes/talk.db'])
+  })
+
   it('once it is a person\'s it stays so, with an editor of its own at the screen too, and is not looked at again', async () => {
     const list = await begun()
     expect(shown()).toEqual({ ...WORDS, from: from(1) })
