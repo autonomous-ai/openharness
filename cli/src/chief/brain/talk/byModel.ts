@@ -27,7 +27,8 @@ import { othersNamed, whomTold } from '../other.js'
 import { SessionFailed, type Run } from '../session.js'
 import { limitsIt } from '../second.js'
 import { questionOf } from '../sound.js'
-import { wantsRead } from '../readOut.js'
+import { wantsAll, wantsRead } from '../readOut.js'
+import { leftOutSaid, namedOf } from '../whichOpen.js'
 import { asksOnlyWhom, aloud, askingSaid, asksMeaning, askSaid, nothingWentSaid, untoldSaid, offerSaid, partOf, saysUntold, bareOption, bothSaid, countSaid, crowdSaid, FEW, few, heardSaid, inTongue, isAnswerAlone, isBareNoted, MORE, MOST_LETTERS, noQuestionSaid, notPlain, offersToAsk, once, optionsSaid, plainest, promisesReminder, questionsIn, SAID, sayable, saysAgain, saysUnseen, sentences, takesYes, tellSaid, tellsNothingNew, wholeSoFar, withoutAnswer, whatSaid, promisedAsk } from '../speech.js'
 import { speaksOfIt } from '../could.js'
 import { inTime, ORDER_WAIT_MS } from '../orders.js'
@@ -844,6 +845,15 @@ export function openByModel(talk: Talking): ByModel {
     // Nor one that they have just said they do not need.
     // And what it asks back about an order of theirs is of that, whatever it shares with one that waits: agents and what they ask have the same words.
     // After "Got a minute?" it is what Chief came for.
+    // Of one agent that they ask about, all that it asks was told: that is their answer, as it stands. It had been cut to one of the two, and "the second option" behind that went to it (2026-12-31).
+    if (!did() && !acting && !maybe && !turn.spoken && !background && reply.text && !reply.mark && !turn.second && (isQuestion(heard) || asksToHear(heard))) {
+      const [whose, ...more] = mentioned(talk.reader.agents(), heard).filter(({ score }) => score >= NAMED), its = whose && !more.length ? talk.decisions.open().filter((d) => d.agent === whose.agent.id && !isIdea(d) && !isUntold(d)) : []
+      const all = `${turn.words} ${reply.text}`, told = its.length > 1 ? nearTo(its, all, 2) : [], left = its.filter((d) => !told.includes(d))
+      if (told.length && (!left.length || (wantsAll(heard) && namedOf(its, heard).length === 0))) {
+        code.push(left.length ? `of what that agent asks its answer left out ${left.length}: that is said behind it` : 'it told all that this agent asks: that is their answer')
+        return await talk.finish(turn, [reply.text, leftOutSaid(left, talk.tongue)].filter(Boolean).join(' '), { heardBySession: true, isModels: true, several: its.map(({ id }) => id) })
+      }
+    }
     const { opens } = turn.stands
     if (!asked && !did() && !background && !turn.spoken && reply.text && !reply.mark && !saysNot(heard) && !isOrder(heard) && !offersToAsk(questionsIn(reply.text))) {
       const open = opens ? talk.openOf(opens) : talk.decisions.open(), asks = questionsIn(reply.text), [d] = asks && nearTo(open, asks, 2).length ? nearTo(open, asks, 2) : opens ? [] : nearTo(open, `${turn.words} ${reply.text}`, 3)

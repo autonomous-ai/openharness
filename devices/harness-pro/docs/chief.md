@@ -1568,6 +1568,9 @@ An answer goes to the question it was given to, or nowhere. It never goes into a
   for your pick.") counts as known, by code (`knownUntil` in `brain/deliver.ts`): their answer goes, the first time they give it. Anything else it
   asks for holds the answer back. So does what they typed there themselves, and any word at all before what cannot be taken back, until that was
   read and the question found to wait still (`Decision.still`).
+- **More than one of one agent** (`brain/whichOpen.ts`): "both of Shop's questions" reads each of them, as many as fit, "First, … Second, …", and says of
+  what the rest is; the model's own answer that tells all of them stands as it is, and one that it leaves out is named behind it. "The second option"
+  behind that is asked: it may be of either, or be the second question. It goes at once only where one was read alone, as they had asked for one.
 - **Where it is held to it:** on the agent's own computer, right before a key is typed (`cable/chiefAnswer.ts`), with its agents, its
   conversation and its screen read again there. That computer needs no Pro, no dial and no open window: its devices process starts as the
   first one comes.

@@ -159,6 +159,8 @@ export interface Stands {
   whose?: { agents: string[]; words: string }
   /** They said a place in a list, or a yes, and these of one agent are open: it asked which (whichOpen.ts), and that goes to the one they name. [rest]: their words without a name. */
   place?: { ids: string[]; words: string; rest: string }
+  /** One agent asks all of these, and they wanted to hear of more than one: a place in a list, or a yes, is to none of them alone (whichOpen.ts). */
+  several?: string[]
   /** What did not arrive, and is sent again with their yes. */
   again?: Again[]
   /** It asked whether this decision is still needed: a yes lets go of it. */

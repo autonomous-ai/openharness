@@ -197,16 +197,16 @@ export function openStandsOn(talk: Talking): StandsOn {
   const openOf = (ids: string[]): Decision[] => { const open = talk.decisions.open(); return ids.flatMap((id) => open.filter((d) => d.id === id)) }
 
   const whichFor = (turn: Answering, agents?: string[]): Decision | Decision[] | undefined => {
-    const { stands, before, asked } = turn
+    const { stands, before, asked } = turn, several = talk.openOf(stands.several ?? [])
     if (turn.second || turn.put || putsOwn(stands) || (asked && isIdea(asked))) return undefined
-    const said = saidTo(talk.reader.agents(), turn.heard), isBare = isYesOrNo(said.rest), of = agents ?? (said.named.length ? said.named : asked ? [asked.agent] : [])
+    const said = saidTo(talk.reader.agents(), turn.heard), isBare = isYesOrNo(said.rest), of = agents ?? (said.named.length ? said.named : asked ? [asked.agent] : several.map(({ agent }) => agent))
     // A yes is to what Chief had just asked them, whatever else is open, and so is a place with no name in it: "Button edges, or button voices?" "The second one."
     if ((isBare || (!agents && !said.named.length)) && [stands.whose, stands.leaves, stands.later, stands.left, stands.quote, stands.opens, stands.picks, stands.redo, stands.replyTo, stands.rest].some((one) => one !== undefined)) return undefined
     const open = talk.decisions.open().filter((d) => !isIdea(d) && !isUntold(d)), isTheirs = (d: Decision): boolean => [d, ...d.also ?? []].some(({ agent }) => of.includes(agent))
     // With no name in it, it may be to whatever Chief has just told of.
     const its = open.filter((d) => isTheirs(d) || (!agents && !said.named.length && [d.topic ?? '', ...d.options].some((one) => content(one).length > 0 && hasAll(before, bareOption(one)))))
     if (isBare && !said.named.length && namedOf(its, before).length < 2) return undefined
-    const is = whichOf(its, said, before, stands.asks)
+    const is = whichOf(its, said, before, stands.asks, several.length > 1 && several.every((d) => its.includes(d)))
     return is === 'which' ? its : is
   }
 

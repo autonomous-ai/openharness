@@ -574,11 +574,13 @@ export function openSays(talk: Talking): Says {
     // What was put to them is what they answer next.
     const named_ = stands.asks !== undefined && text.endsWith('?') ? talk.decisions.get(stands.asks) : undefined
     // One that they had put off waits for its time, and is before them all the same once it is put to them.
-    const brought = up ?? talk.decisions.open().find((d) => plain(text).includes(plain(d.spoken))) ?? (named_?.how === 'later' ? named_ : undefined)
+    const brought = up ?? (stands.several ? undefined : talk.decisions.open().find((d) => plain(text).includes(plain(d.spoken))) ?? (named_?.how === 'later' ? named_ : undefined))
+    // More than one is before them, and none of them alone.
+    if (stands.several) { talk.table = undefined; for (const id of stands.several) talk.decisions.put(id) }
     if (brought) talk.lay(brought)
     const laid = brought && talk.table
-    const put = stands.put ?? (turn.asked && !stands.isBack && !brought && text.endsWith('?') ? talk.putIn(turn.asked, text) : undefined)
-    const asks = asksThemAgain(text) ? undefined : stands.asks ?? brought?.id ?? (turn.asked && (!text.endsWith('?') || put || stands.isBack || talk.isItsQuestion(turn.asked, questionsIn(text))) ? turn.asked.id : undefined)
+    const put = stands.put ?? (turn.asked && !stands.several && !stands.isBack && !brought && text.endsWith('?') ? talk.putIn(turn.asked, text) : undefined)
+    const asks = asksThemAgain(text) || stands.several ? undefined : stands.asks ?? brought?.id ?? (turn.asked && (!text.endsWith('?') || put || stands.isBack || talk.isItsQuestion(turn.asked, questionsIn(text))) ? turn.asked.id : undefined)
     // Its question was said again, if not what comes before it.
     const mends = talk.table?.broke && asks === talk.table.id && text.endsWith('?') ? talk.table : undefined
     if (mends) talk.table = { ...mends, broke: undefined }
