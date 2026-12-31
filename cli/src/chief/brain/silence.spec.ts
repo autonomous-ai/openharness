@@ -10,16 +10,16 @@ import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 const QUESTION = 'The market sign is ready: should it show a fish or a crab?'
-let devices: FakeDevices, decisions: Decisions, talk: Talk, gives: string, odds: number | undefined, isOrder: boolean | undefined, shop: ChiefAgent, steps: string[], hears: number, told: boolean[]
+let devices: FakeDevices, decisions: Decisions, talk: Talk, gives: string, odds: number | undefined, isOrder: boolean | undefined, shop: ChiefAgent, steps: string[], hears: number, told: boolean[], through: number | undefined, isSo: boolean
 beforeEach(async () => {
   vi.useFakeTimers({ now: new Date(2026, 11, 29, 12, 0) })
-  devices = new FakeDevices(); steps = []; told = []; hears = 0; gives = '<say></say>'; odds = 4; isOrder = undefined
+  devices = new FakeDevices(); steps = []; told = []; hears = 0; gives = '<say></say>'; odds = 4; isOrder = through = undefined; isSo = false
   const book = new Book(folder()), its = new FakeReader(), notes = await openNotes({ book, log: () => {} })
   shop = ['Site', 'Garden', 'Bakery'].map((name) => its.add(name))[2]!
   decisions = await openDecisions({ book, reader: its, model: 'm', log: () => {} })
   talk = openTalk({
     book, reader: its, decisions, notes, delivery: openDelivery({ reader: its, decisions, devices }), devices, session: { ask: async () => ({ text: gives, tokens: 1 }), close: async () => {} }, log: () => {},
-    whom: async (asked) => { told.push(asked.isAlone === true); return odds }, orders: async () => isOrder, claims: async ({ sentences }) => sentences.filter((one) => one.startsWith('Nobody has said how many')), trace: (step) => { steps.push(...step.code ?? []); return step.id ?? `t${++hears}` },
+    whom: async (asked) => { told.push(asked.isAlone === true); return odds }, orders: async () => isOrder, through: async () => (through === undefined ? undefined : { through, telling: 0 }), claims: async ({ sentences }) => sentences.filter((one) => isSo || one.startsWith('Nobody has said how many')), trace: (step) => { steps.push(...step.code ?? []); return step.id ?? `t${++hears}` },
   })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false })
@@ -214,5 +214,66 @@ describe('a talk that goes on', () => {
     await opens(); talk.line({ touch: 'talk' }); await pass(100); odds = 4; gives = '<say>[calm] Nobody has said how many there are.</say>'
     await say('How many tulips does Garden have left?')
     expect(devices.sends).toMatchObject([{ text: expect.stringMatching(/^How many tulips/) }])
+  })
+})
+
+// "Why?" was made out as "Wong.", "Wow." and "Mom," right behind Chief's answer, and two seconds of speech as no word at all: silence, each time (2026-12-31).
+describe('a voice right behind Chief that nobody can make out', () => {
+  const SORRY = "I couldn't make that out. Once more?"
+  const line = async (more: object): Promise<string> => { const from = devices.clips.length; talk.line({ heard: { id: randomUUID(), text: '', ms: 0, ...more } }); await pass(8_000); return devices.clips.slice(from).map((one) => one.text).join(' ') }
+  const runs = async (): Promise<void> => { talk.line({ touch: 'talk' }); await pass(100); odds = 4; gives = '<say>[calm] Garden is on the last bed.</say>'; await line({ text: 'How is Garden doing?', loud: -20 }); gives = '<say></say>'; odds = -5 }
+  describe.each([['at home', async () => {}], ['with others about', wasMany]] as const)('%s', (_, room) => {
+    it.each(['Wong.', 'Wow.', 'Mom,', 'Mom.'])('one short word as near as theirs is asked for once more: "%s"', async (text) => {
+      await room(); await runs()
+      expect(await line({ text, loud: -21 })).toBe(SORRY)
+      expect(devices.sends).toEqual([])
+    })
+    it('speech with no word in it is asked for once more, and only once', async () => {
+      await room(); await runs()
+      expect(await line({ tooMany: true })).toMatch(/\?$/)
+      expect(await line({ tooMany: true })).toBe('')
+    })
+  })
+  it.each([undefined, 0.03])('also where a long pause was waited out behind it (it is through: %s)', async (chance) => {
+    await runs(); through = chance; await pass(13_000)
+    talk.line({ perhaps: { id: 'waited', text: 'Mom,' } }); await pass(500)
+    expect(await line({ id: 'waited', text: 'Mom,', loud: -21 })).toBe(SORRY)
+  })
+  it('nor is the first of a talk left without a word, where others work', async () => {
+    await wasMany(); talk.line({ touch: 'talk' }); await pass(1_000)
+    expect(await line({ tooMany: true })).toMatch(/\?$/)
+  })
+  it('but not from much farther away, nor where more was said and the judge is sure', async () => {
+    await runs(); expect(await line({ text: 'Mom.', loud: -45 })).toBe('')
+    await runs(); expect(await line({ text: 'Mom, the kettle is boiling.', loud: -21 })).toBe('')
+  })
+})
+
+// "The wide view shows more plants.", and then all of the question once more, with Chief's advice (2026-12-31).
+describe('an answer ends there', () => {
+  const POSTER = 'A close-up reads from far away, a wide view shows more plants. Which one for the poster?'
+  const heardIt = async (): Promise<void> => {
+    isSo = true
+    const d = decisions.add({ kind: 'design', agent: shop.id, message: 1, question: 'Close-up or wide view for the poster?', options: ['Close-up', 'Wide view'], facts: [], spoken: POSTER, pick: 0, why: 'x', yes: 0, topic: 'poster' })
+    talk.line({ touch: 'next', decision: d.id }); await pass(8_000)
+    expect(devices.clips.at(-1)!.text).toContain('Which one for the poster?')
+  }
+  it('the question that they were asked is not read again behind it by the model', async () => {
+    await heardIt(); gives = `<say>[calm] It is easy to see. ${POSTER} I'd say the close-up.</say>`
+    expect(await say('Why that one?')).toBe('It is easy to see.')
+  })
+  it('nor by code, in the talk after that one', async () => {
+    await heardIt(); talk.line({ over: 'end' }); await pass(30_000); talk.line({ touch: 'talk' }); await pass(100)
+    gives = '<say>[calm] The wide view for the poster shows more plants.</say>'
+    expect(await say("What's good about Bakery's wide view for the poster?")).toBe('The wide view for the poster shows more plants.')
+    // And it is before them again.
+    gives = '<say>[calm] It reads from far away.</say>'; await say('And the close-up?')
+    expect(await say('Wide view.')).not.toBe(''); await pass(8_000)
+    expect(devices.sends).toMatchObject([{ text: expect.stringMatching(/wide view/i) }])
+  })
+  it('but who has not heard it for a while hears what it is about', async () => {
+    await heardIt(); talk.line({ over: 'end' }); await pass(20 * 60_000); talk.line({ touch: 'talk' }); await pass(100)
+    gives = '<say>[calm] The wide view for the poster shows more plants.</say>'
+    expect(await say("What's good about Bakery's wide view for the poster?")).toContain('Which one for the poster?')
   })
 })

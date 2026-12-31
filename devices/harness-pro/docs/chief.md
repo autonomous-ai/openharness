@@ -114,6 +114,9 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    not seen anything about it, or that it has no answer. They are asked to say it once more only where they asked nothing and a
    question stands before them; a yes alone to that hears once that it takes the whole of it (`SAID.whole`), and "Okay." is about to say
    it. What is for the room gets silence.
+   One word right behind Chief's last, not much softer than theirs are, is theirs whatever the judge makes of it, with others about too: "Why?" is
+   made out as "Wow." or "Mom.". They are asked for it once more, once, and nothing goes by it. An answer ends there: a question they
+   heard within the last ten minutes is not read whole again behind it, by the model or by code, and stands before them all the same.
    One door stands at the end of every turn (`brain/silence.ts`): in an open talk they have heard something, or one of its reasons allows
    silence, and that reason is written in the step. The reasons: they went on; the talk is over, or quiet as they asked; what comes of it is told;
    a call, or another Chief; they want no word ("hold on"); it was for somebody else in the room. What answers them only says that it has nothing for them.
@@ -1821,8 +1824,9 @@ has it until a release.
   (`isTooMany` in `cli/src/cable/voiceLevel.ts`). A short yes still counts even when nothing sounded. In one
   trial 32 letters in 320 ms exceeded the limit of 26, and 48 in 220 ms exceeded 21. Chief checks both the words
   known at a pause and the final transcript, including a second recognizer's answer. The rejected words never reach
-  the talk. Chief asks “Could you say the whole message again?” unless someone else was heard lately. A yes to that cannot answer the old
-  question. An ordinary silence stays silent.
+  the talk. Chief asks “Could you say the whole message again?”, as it does where 0.6 s of speech or more gave no word at all. Right behind its own
+  last word, and at the first after a touch, it asks with others about too; else not where someone else was heard lately. It asks once: a second
+  one behind that is only listened to. A yes to that cannot answer the old question. An ordinary silence stays silent.
   Sound here is the most that may have been speech (`mayHaveSpoken`): all that stands over the room, be it ever so low, and
   all that is loud beside the loudest, however loud the room is. Counted as loud speech over the room, a true sentence was
   rejected in 9, 60 and 99 of 100 at 10, 6 and 3 dB over a fan, in 2 where it began at the tap with no quiet around it, and

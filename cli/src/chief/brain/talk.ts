@@ -47,7 +47,7 @@ import { openReports, reportSaid, type Report } from './report.js'
 import { callsSomebody, forWhom, isCall, isChiefs, orderBeside, withoutChiefs, withoutMachines, namesSomebody } from './room.js'
 import { SessionFailed } from './session.js'
 import { keyOf, takesIt } from './second.js'
-import { aloud, asksHalf, asksWhole, leaveSaid, MOST_LETTERS, questionsIn, restSaid, SAID, whatSaid, sentences, bareOption, crowdSaid, notToldSaid, sendsSaid, tellNowSaid, tellSaid } from './speech.js'
+import { asksThemAgain, aloud, asksHalf, asksWhole, leaveSaid, MOST_LETTERS, questionsIn, restSaid, SAID, whatSaid, sentences, bareOption, crowdSaid, notToldSaid, sendsSaid, tellNowSaid, tellSaid } from './speech.js'
 import { untraced } from './steps.js'
 import { openVoice } from './voice.js'
 import { asksOnly } from './deadline.js'
@@ -605,6 +605,10 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     if (!turn.isOthers || !talk.before || talk.before.at < turn.since) return
     talk.log(`talk: spoke among others · ${turn.isOthers} · ${isQuestion(turn.heard) ? 'answer' : 'other'}`)
   }
+  /** Behind Chief's last word in a running talk, with nobody else heard since: they are asked back once, and not for ever. However long ago: a pause behind one word is
+   *  waited out for up to 12 s, as more may come. */
+  const isBehind = (): boolean => talk.talking !== undefined && talk.before !== undefined && talk.before.at >= talk.talking.at
+    && !room.saidSince(talk.before.at) && talk.talking.askedBack !== talk.before.step && !asksThemAgain(talk.before.text)
   /** Said straight to Chief (silence.ts), as far as code can tell without the judge. */
   const wasSaidToChief = (turn: Answering): boolean => {
     const { before, talking } = talk, words = turn.whole ?? turn.heard, agents = talk.reader.agents(), known = louds(), voice = nearer(turn.loud, known)
@@ -655,7 +659,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     turn.code.push('nothing had been said to it, and nothing allows that: they hear a word')
     const names = mentioned(talk.reader.agents(), heard).filter(({ score }) => score >= NAMED)
     if (hasAsked(turn.before, stands) && names.length === 1 && !namesAThing(heard, names[0]!.heard)) await talk.finish(turn, whatSaid(talk.nameOf(names[0]!.agent.id), talk.tongue), { heardBySession: true, ...(stands.opens && { opens: stands.opens }) })
-    else await talk.finish(turn, SAID[isAsking ? 'sorry' : isQuestion(heard) ? 'noAnswer' : asksForIt(heard) ? 'sorry' : 'okay'][talk.tongue], { heardBySession: true, ...(stands.opens && { opens: stands.opens }) })
+    else await talk.finish(turn, SAID[isAsking || turn.isOneWord ? 'sorry' : isQuestion(heard) ? 'noAnswer' : asksForIt(heard) ? 'sorry' : 'okay'][talk.tongue], { heardBySession: true, ...(stands.opens && { opens: stands.opens }) })
     if (talk.talking && talk.before) talk.talking.askedBack = talk.before.step
     talk.trace({ id: turn.step, code: turn.code })
   }
@@ -747,6 +751,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     turn.isOthers = isOthers(odds)
     // Where it is sure the judge is heard, wherever they said it. Else what was said right to Chief is not dropped for it.
     if (odds !== undefined && odds <= AGAINST) turn.isToChief = undefined
+    // "Why?" was made out as "Wong.", "Wow." and "Mom.": of one word nobody is sure whose it is, and they are asked for it once more, with others about too (2026-12-31).
+    if (odds !== undefined && odds < 0 && voice > FAR && plain(turn.heard).split(' ').length === 1 && !isHum(turn.heard) && !isNoise(turn.heard) && !saysBye(turn.heard) && isBehind()) turn.isToChief = turn.isOneWord = true
     const isTheirsAgain = (): void => { if (wasPassed) { room.theirs(isAsWas); turn.vague = undefined; turn.isMine = true } }
     const isRooms = (): boolean => {
       if (turn.isToChief) {
@@ -1003,6 +1009,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   }
   /** "Tell the cook to… what?", as anybody would ask. What they say to that is put behind it. False: it is no half of anything, and is answered as it stands. */
   const asksRest = async (turn: Answering): Promise<boolean> => {
+    // One word that nobody could make out is asked for again as it is.
+    if (turn.isOneWord) return false
     const is = await isBroken(turn), words = turn.whole ?? turn.heard
     if (turn.signal.aborted) return turn.code.push(WENT_ON) > 0
     // The reader of pauses alone has it for a half: "Let me look at them first." was met with silence (2026-12-31).
@@ -1680,7 +1688,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
           heardNothing()
           spoke()?.()
           if (!line.heard.tooMany) return
-          if (room.hasOthers() || room.saidSince(talk.now() - 60_000)) return go(talk.listenOn(true, line.heard.id))
+          // Right behind Chief's last word they are never left without one, with others about too. Asked for it once already, they are only listened to.
+          if ((talk.before && talk.talking && asksThemAgain(talk.before.text)) || (!isBehind() && !(touchedAt > (talk.before?.at ?? 0) && !room.saidSince(touchedAt)) && (room.hasOthers() || room.saidSince(talk.now() - 60_000)))) return go(talk.listenOn(true, line.heard.id))
           // The recognizer's words never reach a turn. A reply to the request to repeat cannot answer the old question.
           talkBegins('person', 'the words could not be made out')
           talk.forget(talk.askedLast)

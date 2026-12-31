@@ -45,6 +45,8 @@ const OF_TELLING = /\b(?:knows?|tell|told|hears?|heard|aware|informed|let|pass)\
 const OFFERS = /\b(?:tell|let|pass|mention|inform|update|send|share|remind|warn)\b|\b(?:should|shall)\b[^?]*\b(?:know|hear)\b|(?:^|[^\p{L}])(?:nhắn|báo|nói|chuyển|kể|dặn|cho [^?]* biết)(?=$|[^\p{L}])/iu
 /** A confirmation refers to the sentence immediately before it. Keep the two
  * together after what sounds as if something went has been taken out. */
+/** So long they still have a question in their head that was put to them. */
+const HEARD_MS = 10 * 60_000
 const CONFIRMS = /^(?:is (?:that|this) (?:right|correct|what you mean)|did i get that right|đúng không|phải không|đúng vậy không)$/u
 function onlyQuestions(text: string): string {
   const all = sentences(text)
@@ -789,6 +791,12 @@ export function openByModel(talk: Talking): ByModel {
       if (d && isTheirs && await talk.still(d.id, STILL_MS)) {
         code.push(`its answer came near "${d.topic ?? d.question}", which nobody had put to them: that is put in its own words, by code`)
         const own = few(without(d), FEW, turn.words), told = new Set(content(`${turn.words} ${own}`)), its = content(sentences(d.spoken).filter((one) => !one.endsWith('?')).join(' '))
+        // They heard it a moment ago, maybe in the talk before this, and ask something of it: the answer ends there. All of it was read to them again (2026-12-31).
+        const answer = few(sentences(reply.text).filter((one) => !one.endsWith('?')).join(' '), FEW, turn.words)
+        if (answer && isQuestion(heard) && !asksToHear(heard) && talk.past.some((one) => talk.now() - Date.parse(one.t) < HEARD_MS && one.stands?.asks === d.id)) {
+          code.push('they have just heard that one: it is before them again, and is not read to them again')
+          return await talk.finish(turn, answer, { heardBySession: true, isModels: true, asks: d.id })
+        }
         // It has told how that stands: only what is asked comes after it. In another language than the talk's nothing does.
         if (tongueOf(d.spoken) !== talk.tongue) return await talk.finish(turn, own, { heardBySession: true })
         talk.queue = [d.id, ...talk.queue.filter((id) => id !== d.id)]
@@ -801,6 +809,14 @@ export function openByModel(talk: Talking): ByModel {
           reply = await askMore(`Answer only what they asked: "${heard}" Nothing of what waits for them. Answer ${inSay(talk.tongue)}`)
           reply.text = sentences(reply.text).filter((one) => !nearTo(open, one, 2).length).join(' ')
         }
+      }
+    }
+    // Nor does the model read all of it again behind an answer.
+    if (asked && reply.text && !turn.spoken && !told.view) {
+      const all = sentences(reply.text), of = sentences(asked.spoken).map(plain), at = all.findIndex((one) => plain(one) === of[0])
+      if ((at > 0 || (at === 0 && turn.words)) && of.every((one) => all.some((its) => plain(its) === one))) {
+        code.push('it read all of the question again behind its answer: the answer ends there')
+        reply.text = all.slice(0, at).join(' ')
       }
     }
     // The question before them is put again once in a talk, beside an answer to something else. Where it is all that the model says, that is its answer
