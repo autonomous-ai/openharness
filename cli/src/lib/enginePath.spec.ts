@@ -1,7 +1,7 @@
 // An engine that only the person's shell finds (#6495): each way it is installed, by a real shell that reads a made-up home.
 // Nothing here can reach an engine of this computer: the shell's startup file sets the whole PATH.
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -323,14 +323,41 @@ else console.log(JSON.stringify(existsSync(held) ? [{ id: 'j1', sessionId: 's1',
     expect(existsSync(ran)).toBe(false)
   })
 
+  // Grok takes its words as it starts, and nothing ends one whose cancel came before that.
+  it('a run that is cancelled while its home is made never starts', async () => {
+    const ran = join(root, 'ran'), bin = join(root, 'bin'), grok = join(root, 'grok')
+    put(join(bin, 'grok'), `#!/bin/sh\necho ran > "${ran}"\necho '{"text":"late"}'\n`)
+    for (const name of ['auth.json', 'config.toml']) put(join(grok, name), '')
+    vi.stubEnv('GROK_HOME', grok)
+    shellPath([bin])
+    const { runGrokOneShot } = await import('./oneshot.js')
+    const dropped = new AbortController(), cwd = join(root, 'work')
+    const run = expect(runGrokOneShot({ prompt: 'Which colour?', cwd, signal: dropped.signal })).rejects.toMatchObject({ name: 'AbortError' })
+    while (!existsSync(cwd) || !readdirSync(cwd).length) await new Promise((resolve) => { setImmediate(resolve) })
+    dropped.abort()
+    await run
+    expect([existsSync(ran), readdirSync(cwd)]).toEqual([false, []])
+  })
+
+  // Nobody signed in or asked for a usage since the daemon started: the accounts' list is what comes first.
+  it('what an account is read with has the PATH of .bashrc alone too, whatever was asked before it', async () => {
+    const { path } = WAYS.nvm('claude')
+    shellPath(path)
+    writeFileSync(join(home, '.bash_profile'), `export PATH="${SYSTEM}"\n`)
+    const { launchEnv } = await import('../accounts/store.js')
+    expect((await launchEnv()).PATH).toBe([...path, SYSTEM].join(':'))
+  })
+
   // The shell's variables are read once and its PATH again at a sign-in: installed meanwhile, the engine signed in, and then
   // nobody could say who is on that account.
   it('what an account is read with has the PATH its engine was found on', async () => {
     shellPath([])
     const [{ launchEnv }, { readShellPath }] = await Promise.all([import('../accounts/store.js'), import('./enginePath.js')])
     expect((await launchEnv()).PATH).toBe(SYSTEM)
-    const { path } = WAYS.nvm('claude')
+    const { path } = WAYS.nvm('claude'), later = Date.now() + 11_000
     shellPath(path)
+    // Past the 10 s in which a launch's own read of the shell is answered again.
+    vi.spyOn(Date, 'now').mockReturnValue(later)
     await readShellPath()
     expect((await launchEnv()).PATH).toBe([...path, SYSTEM].join(':'))
   })
