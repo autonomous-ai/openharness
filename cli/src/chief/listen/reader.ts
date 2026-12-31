@@ -13,6 +13,7 @@ import type { ChiefAgent, ChiefChange, Log, OpenReader, Presence, Reader } from 
 import { accountsOf } from './accounts.js'
 import { Computer, PACE, type ComputerDeps, type Pace, type Resumed } from './computer.js'
 import { isFileName, Kept } from './kept.js'
+import { watchDesk } from './desk.js'
 import { openPresence, type Seen } from './presence.js'
 import { watchRoster, type Roster } from './roster.js'
 import { search } from './search.js'
@@ -48,6 +49,8 @@ export interface ReaderDeps {
   pace: Pace
   listMs: number
   listAfterFallMs: readonly number[]
+  /** This computer's keyboard and mouse. */
+  desk?: typeof watchDesk
 }
 
 /** The account's own computers, as the daemon has them: `sharedMachines` beside them are other accounts'. */
@@ -78,6 +81,7 @@ function realDeps(): ReaderDeps {
     pace: PACE,
     listMs: LIST_MS,
     listAfterFallMs: LIST_AFTER_FALL_MS,
+    desk: watchDesk,
   }
 }
 
@@ -88,11 +92,11 @@ type Marks = Record<string, Omit<Resumed, 'agent'>>
 export async function createReader({ folder, log, past }: Parameters<OpenReader>[0], deps: ReaderDeps): Promise<Reader> {
   const kept = new Kept(folder), reads = new Slots(READS_AT_ONCE), stateFile = join(folder, 'state.json')
   const before = readState(stateFile, 'cache', jsonObject), saved: Saved = before.state === 'ok' ? before.value : {}
-  const computers = new Map<string, Computer>(), followers = new Set<(change: ChiefChange) => void>(), watchers = new Set<(presence: Presence) => void>()
+  const computers = new Map<string, Computer>(), followers = new Set<(change: ChiefChange) => void>(), watchers = new Set<(presence: Presence) => void>(), atDesk = new Set<() => void>()
   const tell = <T>(told: ReadonlySet<(news: T) => void>, news: T): void => {
     for (const one of [...told]) try { one(news) } catch (error) { log(`[chief] listen: a change was not taken · ${errorKind(error)}`) }
   }
-  const person = openPresence((presence) => { moved(true); tell(watchers, presence) }, saved.person, deps.now)
+  const person = openPresence((presence) => { moved(true); tell(watchers, presence) }, saved.person, deps.now, () => tell(atDesk, undefined))
   const timers = new Set<NodeJS.Timeout>()
   let afterFall: NodeJS.Timeout[] = []
   let isClosed = false, saving: NodeJS.Timeout | undefined, saveAt = Infinity, written = ''
@@ -121,6 +125,7 @@ export async function createReader({ folder, log, past }: Parameters<OpenReader>
     saveAt = at
     saving = setTimeout(save, at - now)
   }
+  const unwatch = deps.desk?.({ touched: person.touched, untold: person.untold, log })
 
   const fell = (): void => {
     for (const timer of afterFall) clearTimeout(timer)
@@ -196,6 +201,7 @@ export async function createReader({ folder, log, past }: Parameters<OpenReader>
     past,
     presence: person.now,
     followPresence(changed) { watchers.add(changed); return () => { watchers.delete(changed) } },
+    followDesk(touched) { atDesk.add(touched); return () => { atDesk.delete(touched) } },
     waitsOn(has) { waits = has },
     line(line) {
       if ('locked' in line) person.locked(line.locked)
@@ -205,6 +211,7 @@ export async function createReader({ folder, log, past }: Parameters<OpenReader>
     async close() {
       if (isClosed) return
       save()
+      unwatch?.()
       person.close()
       isClosed = true
       for (const timer of [...timers, ...afterFall]) clearTimeout(timer)
@@ -212,6 +219,7 @@ export async function createReader({ folder, log, past }: Parameters<OpenReader>
       for (const computer of computers.values()) computer.close()
       followers.clear()
       watchers.clear()
+      atDesk.clear()
     },
   }
 }

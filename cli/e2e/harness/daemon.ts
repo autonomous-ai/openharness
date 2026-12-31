@@ -16,7 +16,7 @@
  */
 import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, utimes, writeFile } from 'node:fs/promises'
 import { request } from 'node:http'
 import { createRequire } from 'node:module'
 import { createServer } from 'node:net'
@@ -477,6 +477,8 @@ export class IsolatedDaemon {
       // The computer's microphone, as the story sets it (`microphone`): never the real one, whatever records beside the
       // test. One for the computer, so a daemon beside another hears the same.
       HARNESSD_TEST_MICROPHONE_FILE: join(root, 'microphone'),
+      // Its keyboard and mouse (`desk`), touched as the story touches the file: with none nobody can tell, and nobody is at the real ones.
+      HARNESSD_TEST_DESK_FILE: join(root, 'desk'),
       DSH_DIR: dirs.dsh,
       CLAUDE_PATH: join(dirs.bin, 'claude'),
       CODEX_PATH: join(dirs.bin, 'codex'),
@@ -554,6 +556,13 @@ export class IsolatedDaemon {
 
   /** Another app takes the computer's microphone, or frees it, as Chief's look will find it (chief/brain/microphone.ts). */
   async microphone(isHeld: boolean): Promise<void> { await writeFile(join(this.root, 'microphone'), isHeld ? 'held' : '') }
+
+  /** The computer's keyboard and mouse were last touched so long ago. Untold until the first of it. */
+  async desk(agoMs = 0): Promise<void> {
+    const file = join(this.root, 'desk'), at = new Date(Date.now() - agoMs)
+    await writeFile(file, '')
+    await utimes(file, at, at)
+  }
 
   /** The arguments of every run of the fake open, in order: none while it has not run. */
   opens(): string[][] {

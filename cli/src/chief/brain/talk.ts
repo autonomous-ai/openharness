@@ -1278,9 +1278,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     return Number.isFinite(end) ? end : undefined
   }
   /** Part 13a: whether they are here, and when they last did something Chief sees, for a pause in what they do. */
-  const hereNow = (): { isHere: boolean; didAt: number } => {
-    const { there, lastWord } = talk.reader.presence()
-    return { isHere: there && !talk.isLocked, didAt: Date.parse(lastWord) || 0 }
+  const hereNow = (): { isHere: boolean; isGone: boolean; didAt: number } => {
+    const { there, lastWord, deskAt } = talk.reader.presence()
+    return { isHere: there && !talk.isLocked, isGone: deskAt !== undefined && !there, didAt: Date.parse(lastWord) || 0 }
   }
   /** Part 5: the agent they are talking with: the one they wrote to last, while they have been here since. Another prompt, going
    *  away, a talk with Chief or its closing is leaving it. What Chief typed for them is their word to Chief, not to the agent. */
@@ -1475,7 +1475,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       talk.opening.back(talk.finished.length + talk.broken.length)
     }).catch((error) => talk.log(`talk: what is new since they went was not read: ${errorKind(error)}`))
   })
-  talk.unfollow = () => { unfollowPrompts(); unfollowPresence(); judges.abort() }
+  // Held as nobody was at the desk: somebody is.
+  const unfollowDesk = talk.reader.followDesk?.(() => talk.opening.poke())
+  talk.unfollow = () => { unfollowPrompts(); unfollowPresence(); unfollowDesk?.(); judges.abort() }
 
   return {
     line(line) {

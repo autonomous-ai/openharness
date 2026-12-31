@@ -30,12 +30,12 @@ export interface ChiefChild {
 
 /** From the file this process runs on, which every bundle's entry and the sources' own start Chief from. */
 function spawnChief(): ChiefChild {
-  // The one of harnessd's own variables that is Chief's (brain/microphone.ts), and only end to end.
-  const { HARNESSD_TEST_MICROPHONE_FILE } = harnessdEnv()
+  // Those of harnessd's own variables that are Chief's (brain/microphone.ts, listen/desk.ts), and only end to end.
+  const { HARNESSD_TEST_MICROPHONE_FILE, HARNESSD_TEST_DESK_FILE } = harnessdEnv()
   return spawn(namedNode(managedNodePath(), 'harnessd-chief', env.ADAPTER_RUNTIME_DIR),
     [...coreExecArgv(process.execArgv, HEAP_LIMIT_MIB), process.argv[1]!, '__chief'],
     // It ends when its stdin does, however this process went.
-    { stdio: ['pipe', 'inherit', 'inherit'], windowsHide: true, env: { ...process.env, ...(HARNESSD_TEST_MICROPHONE_FILE && { HARNESSD_TEST_MICROPHONE_FILE }) } })
+    { stdio: ['pipe', 'inherit', 'inherit'], windowsHide: true, env: { ...process.env, ...(HARNESSD_TEST_MICROPHONE_FILE && { HARNESSD_TEST_MICROPHONE_FILE }), ...(HARNESSD_TEST_DESK_FILE && { HARNESSD_TEST_DESK_FILE }) } })
 }
 
 export function startChiefProcess({ log, start = spawnChief, now = Date.now }: { log: Log; start?: () => ChiefChild; now?: () => number }): { stop(): void } {

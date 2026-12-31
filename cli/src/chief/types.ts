@@ -104,6 +104,9 @@ export interface Presence {
   since: string
   /** When they last did any of that, ISO; empty for never. */
   lastWord: string
+  /** When this computer's keyboard or mouse, or a Pro, was last touched, ISO, where that is known: then [there] goes by it alone, as what they write to an agent
+   *  comes from anywhere. */
+  deskAt?: string
   /** They came back, after ten minutes away or more: when they had gone, ISO, as they last did something at any computer of
    *  theirs or locked this one. */
   wentAt?: string
@@ -165,6 +168,8 @@ export interface Reader {
   presence(): Presence
   /** Told as they go and as they come, with `wentAt` where they were away. */
   followPresence(changed: (presence: Presence) => void): () => void
+  /** Told as something at the desk is touched after a minute without. */
+  followDesk?(touched: () => void): () => void
   /** Each line of the devices' stream, for what it says of the person (main.ts). */
   line(line: ChiefLine): void
   /** Which agents a decision waits on, as the brain keeps them: what the person typed there is checked for a guest's
