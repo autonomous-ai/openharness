@@ -157,9 +157,11 @@ describe('a word of its own that sounds like a name', () => {
     expect(judged).toHaveLength(1)
     expect(seen.some((one) => /(?:Docs|Shop) (?:xong|lại|cao|do)/u.test(one))).toBe(false)
   })
-  it('where nobody could say in time nobody is asked for, and it goes on as it was said', async () => {
+  it('where nobody could say in time none of them is asked for: whom to tell is, and what is written as no name goes on as it was said', async () => {
     await four(); is = undefined
-    for (const heard of ['Bảo Rốp in lại tờ giá.', 'Bảo rốp in lại tờ giá.']) { seen = []; expect(await say(heard)).not.toMatch(/^Docs\?/u); expect(seen.some((one) => one.includes(heard))).toBe(true) }
+    expect(await say('Bảo Rốp in lại tờ giá.')).toBe('Nhắn cho ai đây?')
+    await again(4); is = undefined; seen = []; await say('Bảo rốp in lại tờ giá.')
+    expect(seen.some((one) => one.includes('Bảo rốp in lại tờ giá.'))).toBe(true)
     expect(got()).toEqual([])
   })
   it('what sounds like no agent is asked of no model', async () => {
@@ -227,7 +229,7 @@ describe('told to do something without a "to"', () => {
 // The model reads a name that nobody has, and asks by itself. Their yes got "Shall I tell Garden: water the pots?", a second question for one order (2026-12-31).
 describe('the model asks by itself whether that one is meant', () => {
   const ASKS = 'Nobody here is called Gavin, do you mean Garden?'
-  const asked = async (said = ASKS, heard = 'Tell Gavin to water the pots.'): Promise<string> => { await four(); is = false; wrote = `<say>${said}</say>`; const heardBack = await say(heard); wrote = '<say></say>'; picks = ['Garden']; order = 'Water the pots.'; return heardBack }
+  const asked = async (said = ASKS, heard = 'Tell Gavin to water the pots. They look dry.'): Promise<string> => { await four(); is = false; wrote = `<say>${said}</say>`; const heardBack = await say(heard); wrote = '<say></say>'; picks = ['Garden']; order = 'Water the pots.'; return heardBack }
   it.each([[ASKS, 'Yes.'], [ASKS, 'Garden.'], ['Which one is Gavin, Garden?', 'Yes, please.'], ['Who is Gavin? Garden, or somebody I have not met?', 'Yes.'], ['Do you mean Garden?', 'Yeah.']])('"%s", and "%s" takes the order along', async (said, yes) => {
     expect([await asked(said), got()]).toEqual([said, []])
     await say(yes)
@@ -235,7 +237,7 @@ describe('the model asks by itself whether that one is meant', () => {
   })
   it('a no sends nothing', async () => { await asked(); order = ''; await say('No.'); expect(got()).toEqual([]) })
   it('what cannot be taken back is still read back after that', async () => {
-    await asked(ASKS, 'Tell Gavin to delete the old photos.'); lasts = true; order = 'Delete the old photos.'
+    await asked(ASKS, 'Tell Gavin to delete the old photos. They are blurry.'); lasts = true; order = 'Delete the old photos.'
     expect(await say('Yes.')).toMatch(/delete the old photos\?/i)
     expect(got()).toEqual([])
   })
@@ -343,5 +345,33 @@ describe('a no to a question of Chief\'s own that no yes answers', () => {
     await four(); is = false; wrote = '<say>Is it the long one?</say>'; await say('Tell somebody to print the list.')
     wrote = '<say></say>'; order = ''
     expect([await say('No.'), got()]).toEqual(['Noted.', []])
+  })
+})
+
+// "Garden" was written "George", which is as near to Docs and Shop: nobody was asked for, or the wrong one (2026-12-31).
+describe('an order to a name that nobody has, and that sounds like none of theirs for sure', () => {
+  const ORDER = 'Tell George to water the pots.', WHO = 'Who should I tell?'
+  it.each([['no', false], ['nothing in time', undefined]])('asks who it is for, where the small model says %s, and the name alone sends their own words', async (_what, says) => {
+    await four(); is = says; seen = []
+    expect([await say(ORDER), got(), seen]).toEqual([WHO, [], []])
+    picks = ['Garden']; order = 'Water the pots.'; await say('Garden.')
+    expect(devices.sends.map(({ agentId, text }) => [reader.agent(agentId)!.name, text])).toEqual([['Garden', expect.stringMatching(/water the pots/i)]])
+    expect(seen.some((one) => one.includes('Tell Garden to water the pots.'))).toBe(true)
+  })
+  it.each([['Ask Philippa to print the list.', WHO], ['Tell Philippa to stop.', 'Who should I tell to stop?'], ['Nhờ George tưới cây đi.', 'Nhắn cho ai đây?']])('"%s": "%s"', async (heard, asks) => {
+    await four(); is = false
+    expect([await say(heard), got()]).toEqual([asks, []])
+  })
+  it('a no ends it, and nothing goes', async () => {
+    await four(); is = false; seen = []; await say(ORDER); picks = ['Garden']; order = 'Water the pots.'
+    expect([await say('No.'), got(), seen]).toEqual(['Noted.', [], []])
+  })
+  it('said again it is what they said, and they are not asked twice', async () => {
+    await four(); is = false; await say(ORDER); wrote = '<say>Nobody here is called George.</say>'
+    expect(await say(ORDER)).toBe('Nobody here is called George.')
+  })
+  it.each(['Tell Mia that the soup is hot.', 'Nhắn Mia là canh nóng rồi.', 'Tell Shop to ask George for the key.', 'Tell the cook to wash up.', 'I told George to water the pots.', 'Tell Chief to be quiet.', 'Remind me to call George.'])('"%s" is asked nothing by that', async (heard) => {
+    await four(); is = false; wrote = '<say>I see.</say>'
+    expect(await say(heard)).not.toMatch(/^Who should I|^Nhắn cho ai/u)
   })
 })

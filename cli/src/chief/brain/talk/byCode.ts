@@ -1698,7 +1698,7 @@ export function openByCode(talk: Talking): ByCode {
       return await byCode(turn)
     }
     // A no to "Which one did you mean?" ends it. The model had it to read, and could send the order to one of them (2026-12-31).
-    if (!asked && isOwnQuestion(turn) && !turn.notThem && !takesYes(asksIt) && (isNo(heard) || NONE.test(plain(heard)))) return did('a no to which one that is: none, and nothing is sent', () => aside(SAID.okay[talk.tongue]))
+    if (!asked && (isOwnQuestion(turn) || stands.near?.agents.length === 0) && !turn.notThem && !takesYes(asksIt) && (isNo(heard) || NONE.test(plain(heard)))) return did('a no to which one that is: none, and nothing is sent', () => aside(SAID.okay[talk.tongue]))
     // What they answer is what Chief asked last. Where that is a question of the model's own, their words are the model's to read, and are looked for in nothing that was asked before
     // it: agents and what they ask share their words. "Price page.", to "The price page, or the front page?", was "Yes, open the price page" (2026-12-30).
     if (asked && isOwnQuestion(turn) && !isYesOrNo(heard)) {
