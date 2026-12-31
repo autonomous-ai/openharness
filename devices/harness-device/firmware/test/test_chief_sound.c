@@ -236,6 +236,8 @@ int main(void)
     s_us += 2000000;
     clear();
     audio_take();
+    audio_let_go();
+    audio_take();
     turn(CHIEF, 1);
     CHECK(!s_log[0]);
     audio_beep();
