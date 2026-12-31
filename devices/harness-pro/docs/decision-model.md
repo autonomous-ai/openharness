@@ -128,7 +128,8 @@ what they answer each day  --------------------------------------> guessed befor
 
 ## The pick
 
-Each decision has one (`pick`), written down before the person answers, so that each is also a test of it. It is never asked of a look, and no look sees it.
+Each decision has one (`pick`), written down before the person answers, so that each is also a test of it. It is never asked of a look, and no look sees it. All of
+it goes on while they talk with Chief: what the agent proposes, both picks and the why.
 
 Behind the options stands one more in all that a model is shown, always the last, and it turns through the orders with the others: "None of these: something of their
 own". It is in no decision, is never picked and never shown to the person. How sure the pick is, is its share of all of them: where they will most likely go a way of

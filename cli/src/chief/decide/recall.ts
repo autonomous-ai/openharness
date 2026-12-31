@@ -188,7 +188,7 @@ export async function pickBeside(decision: Decision, all: readonly Decision[], a
   const why = async (): Promise<string> => {
     if (pick === decision.pick) return decision.why
     try {
-      const { text } = await reason({ system: prompt(WHY_PROMPT), text: `${put(decision, '', HERE, decision.options.map((_, i) => i))}\n\nYou would take: ${letterOf(pick)}. ${clip(decision.options[pick], 200)}`, access, thinking: WHY_THINKING, maxTokens: WHY_THINKING + 1_000, timeoutMs: WHY_MS, signal, last: true })
+      const { text } = await reason({ system: prompt(WHY_PROMPT), text: `${put(decision, '', HERE, decision.options.map((_, i) => i))}\n\nYou would take: ${letterOf(pick)}. ${clip(decision.options[pick], 200)}`, access, thinking: WHY_THINKING, maxTokens: WHY_THINKING + 1_000, timeoutMs: WHY_MS, signal, first: true })
       return clip(text.trim().split('\n')[0], WHY_CHARS)
     } catch (error) {
       if (error instanceof LookFailed) return ''

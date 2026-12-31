@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Decision } from '../types.js'
 import { prompt } from '../brain/prompts.js'
-import type { LookAccess } from '../brain/reason.js'
+import { holdLooks, type LookAccess } from '../brain/reason.js'
 import { beside, known, nearest, OWN_WAY, pickBeside, put } from './recall.js'
 
 /** Made by devices/harness-pro/training/test_recall.py, which says how: what was measured there is what is asked here. */
@@ -184,6 +184,13 @@ describe('a pick with past calls beside it', () => {
     expect(text).not.toContain(OWN_WAY)
     expect(text).not.toMatch(/They took|chose before|decided last/)
     for (const d of all) if (d.words) expect(text).not.toContain(d.words)
+  })
+  it('and has it while they talk, as they may ask why there and then', async () => {
+    const release = holdLooks(true)
+    try {
+      const found = (await pickBeside(open, all, access))!
+      expect(await Promise.race([found.why(), new Promise((done) => setTimeout(done, 2_000, 'held'))])).toBe('It is late on a Friday.')
+    } finally { release() }
   })
   it('and none where that gives none: the pick stands all the same', async () => {
     why = 500
