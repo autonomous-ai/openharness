@@ -434,7 +434,8 @@ export class ChiefWorld {
       if (!stat || path.endsWith('.tmp')) return
       if (stat.isDirectory()) {
         all.push({ path, mode: stat.mode & 0o777, text: '', born: stat.birthtimeMs })
-        for (const name of readdirSync(path)) walk(join(path, name))
+        // Not Chief's own program: 350 MB read as text stop the story for seconds.
+        for (const name of readdirSync(path)) if (name !== 'engine') walk(join(path, name))
       } else if (stat.isFile()) all.push({ path, mode: stat.mode & 0o777, text: readFileSync(path, 'utf8'), born: stat.birthtimeMs })
     }
     walk(join(desk.daemon.dataDir, 'chief'))
