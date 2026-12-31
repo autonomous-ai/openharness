@@ -569,7 +569,8 @@ describe('a yes or a no alone behind something small they had asked is never met
     await say(words)
     expect([await then('No.'), wentNow()]).toEqual([expect.stringMatching(/round\?$/), []])
   })
-  it.each(['No.', 'Nope.', 'Yes.'])('"%s" behind a choice of two takes neither of them: it is put again, and nothing goes', async (word) => {
+  it.each((['No.', 'Nope.', 'Yes.'] as const).flatMap((word) => [[word, undefined], [word, 'else']] as const))('"%s" behind a choice of two (a reader says: %s) takes neither of them: it is put again, and nothing goes', async (word, reads) => {
+    reading = reads
     await asked({ question: 'A clay jug or a toy boat?', spoken: 'For the window shelf: a clay jug or a toy boat?', options: ['A clay jug', 'A toy boat'], topic: 'Window shelf', yes: 0, no: 1 })
     says = ['Lamp painted the fence blue.']
     await say('What is Lamp doing?')

@@ -1157,6 +1157,7 @@ export function openByCode(talk: Talking): ByCode {
           if (given.ok) return sentThen(turn, 'a no behind something small they had asked: it is to the question before them, and closes it', undefined, did)
           if (given.over) return isOver(given.over)
         }
+        if (small === 'no' && means === 'neither') return did('a no behind something small they had asked, and the question is a choice: it is put again', () => talk.askWhether(turn, asked!, true))
       }
       if (turn.isNod) return did('they heard it, and were asked nothing: nothing is answered', () => talk.leave(turn, { as: 'heard' }))
       const is = behindYes && !putsOff && !thenElse(heard, asked!) ? undefined : await answered(turn, did, isOver)
