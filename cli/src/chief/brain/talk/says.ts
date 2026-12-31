@@ -27,6 +27,7 @@ import type { Marked } from '../offerMark.js'
 import { bareWords } from '../lead.js'
 import { LIKELY } from '../toWhom.js'
 import { placeChosen } from '../readOut.js'
+import { restOf } from '../saidWhom.js'
 import { askSaid, hasThemDo, offersToAsk, passesOn, saysUntold, answerSaid, chosenSaid, isBareNoted, waitsSaid, asksThemAgain, behindSaid, askedSaid, askingSaid, bothSaid, few, hardToSay, isUntold, MOST_LETTERS, nothingSaid, notSentSaid, offersLater, once, optionsSaid, othersWaitSaid, outcomeSaid, questionsIn, SAID, sayable, sentences } from '../speech.js'
 import { OF_THAT } from './asksBack.js'
 import { GOT, MOMENTS } from '../../standby.js'
@@ -297,9 +298,10 @@ export function openSays(talk: Talking): Says {
   /** One of their words may be another. Where the doubt is whose they are, that is asked by itself (talk.ts). */
   const isDoubted = ({ heard, unsure, isWhose }: Answering): boolean => !isWhose && (isShaky(heard, unsure) || isAllDoubted(heard, unsure))
   const exchange = (turn: Answering, said: string): Exchange => {
+    const rest = turn.missed?.length && turn.sent.length ? restOf(talk.reader.agents(), turn.whole ?? turn.heard, turn.missed, new Set(turn.sent.map(({ agent }) => agent)), questionsIn(said)) : undefined
     if (turn.sent.length) talk.lastOrder = { t: talk.iso(turn.since), from: turn.from }
     return {
-      t: talk.iso(turn.since), heard: turn.whole ?? turn.heard, said, ...(turn.isMeasure && turn.loud !== undefined && { loud: turn.loud }), ...(turn.asked && { table: turn.asked.id }), ...(turn.wished && { wished: true }), ...(isDoubted(turn) && { isDoubted: true }), ...(turn.isFound && { isOrder: true }),
+      t: talk.iso(turn.since), heard: turn.whole ?? turn.heard, said, ...(turn.isMeasure && turn.loud !== undefined && { loud: turn.loud }), ...(turn.asked && { table: turn.asked.id }), ...(turn.wished && { wished: true }), ...(isDoubted(turn) && { isDoubted: true }), ...(turn.isFound && { isOrder: true }), ...(rest !== undefined && { rest }),
       ...(turn.sent.length && { sent: sentOf(turn.sent, turn.currentFact !== undefined) }),
     }
   }

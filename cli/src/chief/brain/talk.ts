@@ -390,6 +390,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     // The plain yeses since say nothing of it: "leave it", "Shall I have Timer end that?" "Yes." "Make each reminder come at once, yes?" "Yes."
     for (let at = talk.past.length - 1; at >= 0; at--) {
       const one = talk.past[at]!, stood = talk.past[at - 1]?.stands
+      if (one.rest !== undefined && !asked && talk.now() - Date.parse(one.t) <= ORDER_MS) return one.rest
       if (!one.heard || one.sent?.length || talk.now() - Date.parse(one.t) > ORDER_MS) return undefined
       // They were told that something was not in it, or their yes was to nothing asked, and the question was put to them again since.
       if (at < talk.past.length - 1 && (asksHalf(one.said) || !one.said.includes('?'))) return undefined
@@ -411,7 +412,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       if (asksOfItself(one.heard) === 'hearsMe') { from = at; continue }
       // "Say it once more?" asks for all of it: what comes after that is an order by itself, or none. An "Okay" to it was the rest of the
       // order, and so was every word that the room said after that (2026-12-29).
-      if (!one.heard || one.sent?.length || !one.said.includes('?') || asksWhole(one.said) || from - at > ORDER_MS) return undefined
+      if (!one.heard || (one.sent?.length && one.rest === undefined) || !one.said.includes('?') || asksWhole(one.said) || from - at > ORDER_MS) return undefined
+      // "Tell Site to rest and the other one to go on." "Sent to Site! The other one is Shop, right?": the first part went, and only the second waits.
+      if (one.rest !== undefined) return [one.rest, ...said].join(' … ')
       said.unshift(one.heard)
       if (one.isOrder || isOrder(one.heard)) return said.join(' … ')
       // Chief's "?" since is about that: "Want to see it?" "Yes." sent the "Stop." (2026-12-30).
