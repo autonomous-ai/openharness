@@ -72,6 +72,10 @@ export interface Self {
   heardIt(): void
   /** They heard [said] to its end. */
   heardWhole(said: string): void
+  /** [said] did not come to its end, whoever cut it. */
+  cutShort(said: string): void
+  /** The talk is over. */
+  endsBy(over: 'silence' | 'tap' | 'end' | 'lost' | 'elsewhere'): void
   /** What is known of the talk was read, here or from another computer: the agents of other apps are read, where they were told so. */
   knowsApps(): void
   /** They touched a Pro while Chief is out. */
@@ -126,6 +130,10 @@ export function openSelf(talk: Talking): Self {
   /** [isKnown]: whether anybody has spoken with Chief was looked at. */
   let isKnown = false
   const owesApps = (): boolean => talk.reader.readsOutside === true && isKnown && toldAt(APPS) < 0 && (met === undefined || !isNobodys())
+  /** How often today what tells them so was cut off, but by their own tap: each time it is one that they have not been told, and comes at the next pause. */
+  let cuts = { day: '', times: 0 }, isCutNow = false
+  const today = (): string => talk.iso(talk.now()).slice(0, 10)
+  const cutToday = (): number => (cuts.day === today() ? cuts.times : 0)
   const toldApps = (): void => {
     const t = talk.iso(talk.now())
     talk.raise(APPS, Date.parse(t))
@@ -253,6 +261,16 @@ export function openSelf(talk: Talking): Self {
       if (toldAt(APPS) < 0) toldApps()
       knowsApps()
     },
+    cutShort(said) {
+      // No more than any other that fails each time.
+      if (!talk.reader.readsOutside || toldAt(APPS) >= 0 || !tellsApps(said) || cutToday() >= MOST_AGAIN) return
+      cuts = { day: today(), times: cutToday() + 1 }
+      isCutNow = talk.talking !== undefined
+    },
+    endsBy(over) {
+      if (isCutNow && over === 'tap') cuts.times--
+      isCutNow = false
+    },
     knowsApps,
     seenOut() { noticed = true },
     cameBack(since) {
@@ -330,7 +348,7 @@ export function openSelf(talk: Talking): Self {
       }
       // With what waits in the same breath: by itself "Ready when you are" led nowhere, and the decisions came ten minutes later.
       const isOn = SAID.isNew[talk.tongue]
-      if (!version && owesApps()) return { id: `${APPS}:${talk.iso(talk.now()).slice(0, 10)}`, text: SAID.readsApps[talk.tongue], stands: { tells: true }, ids: [], isLast: true }
+      if (!version && owesApps()) return { id: `${APPS}:${today()}${cutToday() ? `:${cutToday()}` : ''}`, text: SAID.readsApps[talk.tongue], stands: { tells: true }, ids: [], isLast: true }
       return version && { id: version.id, text: ids.length ? newsAndSaid(isOn, rows, { tongue: talk.tongue }) : `${isOn} ${SAID.isReady[talk.tongue]}`, stands: ids.length ? { opens: ids } : { tells: true }, ids, done: version.done }
     },
     ownTold(id) {

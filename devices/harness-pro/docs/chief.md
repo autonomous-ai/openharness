@@ -343,6 +343,8 @@ agent to agent to see what waits, is what it is there for (owner, 2026-12-29). `
 
 - To someone new, two seconds after the Pro is there, Chief says “Hi, I'm Chief. I read your conversations with agents in Harness.”
   Only when Listen reads conversations in other apps too (`Reader.readsOutside`) does it add “and in other apps.”
+  Who has Chief already is told that by itself, and none of those is read before it was heard whole. Cut off, by a Pro that was unplugged or by words over it, it was not told: it comes again, whole,
+  at the next pause with a Pro there, twice a day at most (`cutShort` in `brain/talk/self.ts`). After a tap that ended it, it waits until they were away or for the next day.
   Then it gives the count, “Three things need you.” The introduction names no project or customer and asks no question.
   A tap with no word or “hello?” gets the same introduction. A yes to the count sends nothing. They can ask for the list
   or a specific choice. If Chief is still reading, it introduces itself within five seconds and gives the count when it
