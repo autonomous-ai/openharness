@@ -144,6 +144,29 @@ describe('this computer', () => {
     expect(reader!.agent(shed.id)!.personAt > personAt).toBe(true)
   })
 
+  it('says of none that was at work that it is done, as Harness and Listen start again', async () => {
+    const shed = agent('shed', ['Paint the shed.', 'It is blue now.'])
+    shed.row.activity = { state: 'working', epoch: 'run-1' }
+    await open()
+    expect(reader!.agent(shed.id)!.state).toBe('working')
+    await reader!.close()
+    here.say(shed, 'The first wall is dry.')
+    save(shed)
+    // As the daemon has it until it has read its conversation.
+    shed.row.activity = { state: 'idle', epoch: 'run-2' }
+    changes = []
+    await open()
+    await until(async () => expect((await kept(shed.id)).at(-1)).toBe('agent: The first wall is dry.'))
+    expect(reader!.agent(shed.id)!.state).toBe('working')
+    here.push(shed, 'agent_activity', { state: 'working' })
+    here.say(shed, 'The second too.')
+    save(shed)
+    await until(async () => expect((await kept(shed.id)).at(-1)).toBe('agent: The second too.'))
+    expect(changes.filter(({ ended }) => ended)).toEqual([])
+    here.push(shed, 'turn_ended', { state: 'idle' })
+    await until(() => expect(changes.filter(({ ended }) => ended).map(({ agent: its }) => its.state)).toEqual(['idle']))
+  })
+
   it('goes on after the words a Chief of before kept', async () => {
     const shed = agent('shed', ['Paint the shed.', 'It is blue now.'])
     const at = JSON.parse(shed.lines[0]!).timestamp
