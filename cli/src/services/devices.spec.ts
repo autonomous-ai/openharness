@@ -40477,8 +40477,8 @@ describe('what finds the agents outside Harness, while Chief listens here (servi
     const list = () => outsideLists.open.mock.lastCall![0]
     const kept = () => list().entries().filter(({ agent }) => agent.sessionId === KEPT)
 
-    it('is on Chief\'s list alone, at rest, and with the one process that has it once a scan finds that', async () => {
-      const path = written()
+    it('is on Chief\'s list alone, at rest, with no file, also where one of its engine runs in that folder', async () => {
+      written()
       readers.lists = 99
       readers.listProcesses.mockResolvedValue([{ pid: 1, ppid: 0, executable: 'init', args: 'init' }])
       const all = await computer()
@@ -40489,8 +40489,9 @@ describe('what finds the agents outside Harness, while Chief listens here (servi
       readers.cwds.set(4999, '/work/lair')
       readers.listProcesses.mockResolvedValue([{ pid: 4999, ppid: 1, executable: 'pi', args: 'pi', started: NOON_UTC - 60_000, generation: 'ps:made' }])
       await vi.advanceTimersByTimeAsync(OPEN_SCAN_MS)
-      await eventually(() => expect(kept().map(({ agent }) => [agent.callerPid, agent.resting])).toEqual([[4999, undefined]]))
-      expect(list().observed.transcriptOf(KEPT_ID)).toBe(path)
+      await settle()
+      expect(kept().map(({ agent }) => [agent.callerPid, agent.resting])).toEqual([[undefined, true]])
+      expect(list().observed.transcriptOf(KEPT_ID)).toBeUndefined()
       void all.plug()
       await settle()
       expect((await all.agents()).map(({ name }) => name)).not.toContain('lair')
