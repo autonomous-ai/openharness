@@ -7,6 +7,7 @@ import type { AddressInfo } from 'node:net'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { gunzipSync, gzipSync } from 'node:zlib'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { env } from '../config/env.js'
 import { accountHome } from '../lib/accountHome.js'
@@ -19,7 +20,7 @@ import { addressTag, keyHelper, modelAccess, NoKey, printModelKey, VoiceFailed, 
 import type { OwnModels } from './shared/ownModel.js'
 import { VOICES } from './voices.js'
 
-interface Asked { path: string; headers: IncomingMessage['headers']; body: any }
+interface Asked { method: string; path: string; headers: IncomingMessage['headers']; body: any }
 type Reply = (res: ServerResponse, asked: Asked) => unknown
 
 /** A server on 127.0.0.1 that keeps what it was asked and answers as the test says. */
@@ -32,7 +33,8 @@ class Fake {
     const server = createServer((req, res) => {
       const pieces: Buffer[] = []
       req.on('data', (piece: Buffer) => pieces.push(piece)).on('end', () => {
-        const asked = { path: req.url!, headers: req.headers, body: JSON.parse(Buffer.concat(pieces).toString('utf8') || 'null') }
+        const its = Buffer.concat(pieces), text = req.headers['content-type'] === 'application/gzip' ? gunzipSync(its) : its
+        const asked = { method: req.method!, path: req.url!, headers: req.headers, body: JSON.parse(text.toString('utf8') || 'null') }
         fake.asked.push(asked)
         fake.reply(res, asked)
       })
@@ -48,7 +50,7 @@ const refused = (status: number, code: string): Reply => (res) => json(res, stat
 
 const KEY_FILE = join(accountHome(), '.config', 'harness', 'pro-relay.key')
 const keyFile = (text: string, mode = 0o600) => { mkdirSync(dirname(KEY_FILE), { recursive: true }); writeFileSync(KEY_FILE, text, { mode }); chmodSync(KEY_FILE, mode) }
-const signIn = (accessToken = 'access-1') => writeAuthSession({ version: 1, accessToken, refreshToken: 'hnr_refresh', expiresAt: Date.now() + 3_600_000, autonomousEnv: 'prod', computerId: 'c', updatedAt: 0 })
+const signIn = (accessToken = 'access-1', machineId = 'one') => writeAuthSession({ version: 1, accessToken, refreshToken: 'hnr_refresh', expiresAt: Date.now() + 3_600_000, autonomousEnv: 'prod', computerId: 'c', machineId, updatedAt: 0 })
 const SIGN_IN = 'sign in to Harness on this computer (harness login)'
 
 let backend: Fake, relay: Fake, lines: string[], tokens: number
@@ -90,7 +92,7 @@ describe('with a key file', () => {
     keyFile(JSON.stringify({ key: 'Pump_abc', url: `${relay.url}/root/` }))
     const access = (await modelAccess(log))!
     expect(access).toEqual({
-      baseUrl: `${relay.url}/root/qwen`, model: 'qwen/qwen4-35b-a3b', keyHelper: keyHelper(), key: expect.any(Function), own: expect.any(Function),
+      baseUrl: `${relay.url}/root/qwen`, model: 'qwen/qwen4-35b-a3b', keyHelper: keyHelper(), key: expect.any(Function), decide: expect.any(Function),
       minds: { talk: { baseUrl: `${relay.url}/root/deepseek/anthropic`, model: 'deepseek-flash', isOurs: true }, word: { baseUrl: `${relay.url}/root/deepseek`, model: 'deepseek-flash' }, ideas: { baseUrl: `${relay.url}/root/deepseek/anthropic`, model: 'deepseek-v4-pro', isOurs: true } },
     })
     expect(await access.key()).toBe('Pump_abc')
@@ -98,34 +100,6 @@ describe('with a key file', () => {
     expect(await voiceAccess(log, async () => { throw new Error('never asked') })).not.toBeNull()
     expect(backend.asked).toEqual([])
     expect(lines).toEqual([])
-  })
-
-  it('says where the model of the person\'s own is: at the relay, and nothing of whose it is, as others may have the same key', async () => {
-    keyFile(JSON.stringify({ key: 'Pump_abc', url: relay.url }))
-    const access = (await modelAccess(log))!
-    expect(access.own!()).toEqual({ url: `${relay.url}/own`, pass: 'Pump_abc' })
-    // Somewhere else for now: the relay's key stays with the relay.
-    keyFile(JSON.stringify({ key: 'Pump_abc', url: relay.url, own: { url: 'https://own.example/kim/' } }))
-    expect(access.own!()).toEqual({ url: 'https://own.example/kim' })
-    rmSync(KEY_FILE)
-    expect(access.own!()).toBeUndefined()
-    expect(lines).toEqual([])
-  })
-
-  it.each([['in the clear', { url: 'http://own.example' }], ['with no address', {}], ['that is no address', 'https://own.example'], ['that is nothing', null]])('does without one %s, says so once, and has all the rest', async (_what, own) => {
-    const right = { url: 'https://own.example' }
-    keyFile(JSON.stringify({ key: 'Pump_abc', url: relay.url, own: right }))
-    const access = (await modelAccess(log))!
-    expect(access.own!()).toMatchObject(right)
-    keyFile(JSON.stringify({ key: 'Pump_abc', url: relay.url, own }))
-    expect([access.own!(), access.own!(), await access.key()]).toEqual([undefined, undefined, 'Pump_abc'])
-    expect(lines).toEqual(['[chief] no model of their own: "own" in ~/.config/harness/pro-relay.key must be {"url":"https://…"}'])
-    // Put right, and wrong again: that is new.
-    keyFile(JSON.stringify({ key: 'Pump_abc', url: relay.url, own: right }))
-    expect(access.own!()).toMatchObject(right)
-    keyFile(JSON.stringify({ key: 'Pump_abc', url: relay.url, own }))
-    access.own!()
-    expect(lines).toHaveLength(2)
   })
 
   it('takes one that a program on Windows wrote, with a mark of its encoding before it', async () => {
@@ -223,9 +197,79 @@ describe('a mind of the person\'s own', () => {
   })
 })
 
+describe('the model that learns from what they decide', () => {
+  const { signal } = new AbortController()
+  const says = (status: number, body: unknown): Reply => (res, asked) => asked.path.startsWith('/api/chief/decide/') ? json(res, status, body) : withChief(res, asked)
+
+  it.each([['with a key file', () => keyFile(JSON.stringify({ key: 'Pump_abc', url: relay.url }))], ['with a key file that names a server for it, as the testers had', () => keyFile(JSON.stringify({ key: 'Pump_abc', url: relay.url, own: { url: `${relay.url}/own` } }))],
+    ['with the sign-in alone', () => {}]])('is asked by this computer\'s sign-in, %s, and packed: whose it is is said by nothing else', async (_with, make) => {
+    make()
+    const { decide } = (await modelAccess(log))!
+    backend.asked.length = 0
+    backend.reply = says(200, { ready: true, learning: false })
+    expect(await decide!('state', undefined, signal)).toEqual({ ready: true, learning: false })
+    await decide!('calls', { zone: 'Asia/Tokyo', calls: [{ id: 'a' }] }, signal)
+    await decide!('calls', gzipSync('{"zone":"UTC","calls":[]}'), signal)
+    await decide!('pick', { asked: [[{ role: 'user', content: 'Bầu trời?' }]] }, signal)
+    await decide!('forget', undefined, signal)
+    expect(backend.asked.map(({ method, path, headers, body }) => [method, path, headers.authorization, headers['content-type'], body])).toEqual([
+      ['GET', '/api/chief/decide/state', 'Bearer access-1', undefined, null],
+      ['PUT', '/api/chief/decide/calls', 'Bearer access-1', 'application/gzip', { zone: 'Asia/Tokyo', calls: [{ id: 'a' }] }],
+      ['PUT', '/api/chief/decide/calls', 'Bearer access-1', 'application/gzip', { zone: 'UTC', calls: [] }],
+      ['POST', '/api/chief/decide/pick', 'Bearer access-1', 'application/gzip', { asked: [[{ role: 'user', content: 'Bầu trời?' }]] }],
+      ['DELETE', '/api/chief/decide/forget', 'Bearer access-1', undefined, null],
+    ])
+    expect(relay.asked).toEqual([])
+  })
+
+  it('renews a sign-in that ran out, and sends the same again', async () => {
+    const { decide } = (await modelAccess(log))!
+    backend.asked.length = 0
+    backend.reply = (res, asked) => {
+      if (asked.path === '/api/auth/refresh') return json(res, 200, { success: true, data: { token: 'access-2', expiresIn: 3_600 } })
+      return asked.headers.authorization === 'Bearer access-2' ? json(res, 202, { ready: false, learning: true }) : refused(401, 'UNAUTHORIZED')(res, asked)
+    }
+    expect(await decide!('calls', { zone: 'UTC', calls: [] }, signal)).toEqual({ ready: false, learning: true })
+    expect(backend.asked.map(({ path, body }) => [path, body])).toEqual([
+      ['/api/chief/decide/calls', { zone: 'UTC', calls: [] }], ['/api/auth/refresh', expect.anything()], ['/api/chief/decide/calls', { zone: 'UTC', calls: [] }]])
+  })
+
+  it('is sent nothing where somebody else has signed in on this computer, though Chief looks at that once a minute', async () => {
+    const { decide } = (await modelAccess(log))!
+    signIn('access-of-another', 'two')
+    backend.asked.length = 0
+    backend.reply = says(202, { ready: false, learning: true })
+    expect(await decide!('calls', { zone: 'UTC', calls: [{ id: 'theirs' }] }, signal).then(() => 'sent', errorKind)).toMatch(/\bANOTHER_ACCOUNT$/)
+    expect(backend.asked).toEqual([])
+    // And where they have only signed in again themselves, it goes on.
+    signIn('access-3')
+    expect(await decide!('calls', { zone: 'UTC', calls: [{ id: 'theirs' }] }, signal)).toEqual({ ready: false, learning: true })
+    expect(backend.asked.map(({ headers }) => headers.authorization)).toEqual(['Bearer access-3'])
+  })
+
+  it.each<[string, string, () => void]>([
+    ['the server is from before it', 'HTTP_404', () => { backend.reply = refused(404, 'NOT_FOUND') }],
+    ['nobody has a model there', 'HTTP_409', () => { backend.reply = says(409, { error: 'no model is used' }) }],
+    ['no server for it is there', 'HTTP_503', () => { backend.reply = refused(503, 'DECIDE_UNAVAILABLE') }],
+    ['nobody is signed in any more', 'MISSING', () => clearAuthSession()],
+    ['there is no way to the server', 'ECONNREFUSED', () => { (env as { BACKEND_WS_URL: string }).BACKEND_WS_URL = gone.replace('http', 'ws') }],
+  ])('says as a log may that %s: %s', async (_when, code, make) => {
+    const { decide } = (await modelAccess(log))!
+    make()
+    const failed = await decide!('state', undefined, signal).then(() => 'answered', errorKind)
+    expect(failed).toMatch(new RegExp(`\\b${code}$`))
+  })
+
+  it('is asked nothing by somebody who set Think to a model of their own', async () => {
+    const chosen = (mind: string) => ({ [mind]: { n: 1, by: 'c', url: 'https://models.example', model: 'm', key: 'Theirs_1' } })
+    expect(await modelAccess(log, () => chosen('think'))).not.toHaveProperty('decide')
+    expect(await modelAccess(log, () => chosen('talk'))).toHaveProperty('decide')
+  })
+})
+
 describe('with the sign-in', () => {
   it('has the model behind the Harness server, by the name it gives, and a new token each time the helper runs', async () => {
-    expect(await modelAccess(log)).toEqual({ baseUrl: `${backend.url}/api/chief`, model: 'the-model', keyHelper: keyHelper(), key: expect.any(Function) })
+    expect(await modelAccess(log)).toEqual({ baseUrl: `${backend.url}/api/chief`, model: 'the-model', keyHelper: keyHelper(), key: expect.any(Function), decide: expect.any(Function) })
     expect(backend.asked).toHaveLength(1)
     expect(backend.asked[0]).toMatchObject({ path: '/api/chief/token', headers: { authorization: 'Bearer access-1' } })
     expect(await printed()).toEqual({ code: 0, out: 'hnc_2\n', err: '' })
@@ -243,7 +287,7 @@ describe('with the sign-in', () => {
     expect(await toWhom({ heard: 'And the desk plants?', past: [] }, access, signal)).toBeGreaterThan(0)
     answers('2')
     const d = { question: 'Which lamp for the porch?', options: ['The small one', 'The tall one'], spoken: 'The small lamp, or the tall one?' }
-    expect((await readsAs({ d, before: d.spoken, heard: 'The tall one.' }, access, signal))!.options).toEqual([0, 1])
+    expect((await readsAs({ d, since: [], heard: 'The tall one.' }, access, signal))!.options).toEqual([0, 1])
     answers('yes')
     expect(await asking(access).borne('The notes: the porch lamp is up.\n\nThe sentence: "The porch has its lamp."', signal)).toBeGreaterThan(0)
     expect(backend.asked.map(({ path, headers }) => [path, headers.authorization])).toEqual([

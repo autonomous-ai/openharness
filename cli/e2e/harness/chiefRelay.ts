@@ -13,7 +13,6 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import type { ChiefTrainer } from './chiefTrainer.js'
 
 export interface ModelTool { name: string; input_schema?: Record<string, unknown> }
 export interface ModelRequest {
@@ -81,8 +80,6 @@ export class ChiefRelay {
   /** How DeepSeek fails, where it does: it refuses, never answers, answers and then says nothing, or breaks off before its first word; or does either of
    *  these two once it has said so much. */
   elsewhere?: { status: number } | 'hangs' | 'is silent' | 'breaks' | { says: string; then: 'is silent' | 'breaks' }
-  /** The server that teaches a model of the person's own, at `/own`: without it the relay has no such path. */
-  trainer?: ChiefTrainer
   /** So often it was asked, however it took that. */
   elsewhereAsked = 0
   /** A model, or a server between, that calls its tools also where the request says that it has none to choose (brain/door.ts). */
@@ -168,12 +165,10 @@ export class ChiefRelay {
     for await (const chunk of req) chunks.push(chunk as Buffer)
     const body = Buffer.concat(chunks).toString('utf8')
     this.sent.push(`${req.method} ${req.url}\n${JSON.stringify(req.headers)}\n${body}`)
-    const path = req.url!.split('?')[0]!, isOwn = path.startsWith('/own/')
-    // To the training server their own key goes too, made of this one: whose model it is.
-    const keys = [req.headers['x-api-key'], req.headers['xi-api-key'], ...(isOwn ? [] : [req.headers.authorization?.replace(/^Bearer /, '')])].filter((key) => key)
+    const path = req.url!.split('?')[0]!
+    const keys = [req.headers['x-api-key'], req.headers['xi-api-key'], req.headers.authorization?.replace(/^Bearer /, '')].filter((key) => key)
     for (const key of keys) this.keys.add(String(key))
     if (this.isKeyRefused || !keys.length) { res.writeHead(401, { 'content-type': 'application/json' }).end(JSON.stringify({ type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } })); return }
-    if (isOwn && this.trainer) return this.trainer.answer(req, res, path.slice('/own'.length), body)
     if (path.includes('/text-to-speech/')) return this.speak(body, res, /\/text-to-speech\/([^/]+)/.exec(path)![1]!)
     if (path.endsWith('/count_tokens')) { res.end('{"input_tokens":100}'); return }
     if (path.endsWith('/chat/completions') && this.says) {
@@ -188,7 +183,7 @@ export class ChiefRelay {
     if (path.endsWith('/chat/completions') && body.includes('Tell whether they pick that one to do it')) return this.word(['yes', 'no'], /They said: [^\n]*(?:busy|\bnot\b|bận)/i.test(body) ? 0.02 : 0.98, res)
     if (path.endsWith('/chat/completions') && body.includes('Write one word: needed or beside.')) return this.word(['needed', 'beside'], 0.97, res)
     if (path.endsWith('/chat/completions') && this.whom && body.includes('Heard now: ')) return this.judge(body, res)
-    if (path.endsWith('/chat/completions') && this.reads && body.includes('The ways to answer it:')) return this.read(body, res)
+    if (path.endsWith('/chat/completions') && this.reads && body.includes('own, later, over, else')) return this.read(body, res)
     if (path.endsWith('/chat/completions') && this.bears && body.includes('The sentence: ')) return this.bear(body, res)
     if (path.endsWith('/chat/completions') && this.frees && body.includes('Write one word: free or ask.')) return this.free(body, res)
     if (path.endsWith('/chat/completions') && this.proposes && body.includes('The end of what the agent wrote:')) return this.propose(body, res)
@@ -235,7 +230,7 @@ export class ChiefRelay {
   }
 
   private read(body: string, res: ServerResponse): void {
-    const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }, heard = /They said: "([^]*)"\s*$/.exec(messages.at(-1)!.content)?.[1] ?? '', token = this.reads!(heard)
+    const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }, heard = /They: "([^\n]*)"\n\nThe question: /.exec(messages.at(-1)!.content)?.[1] ?? '', token = this.reads!(heard)
     if (token === undefined) { res.writeHead(404).end('{}'); return }
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: token }, logprobs: { content: [{ token, logprob: -0.02, top_logprobs: [{ token, logprob: -0.02 }] }] } }] }))
   }

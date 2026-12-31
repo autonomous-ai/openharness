@@ -1,9 +1,10 @@
 // The brain on one of the person's computers: whether it thinks there, and what it makes of what another one wrote. Its
 // sessions are by hand here; what they are and do has specs of its own.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { gunzipSync } from 'node:zlib'
 import { Book } from '../shared/book.js'
 import { sawOf } from '../shared/saw.js'
-import type { Brain, ChiefAgent } from '../types.js'
+import type { Brain, ChiefAgent, DecideAccess } from '../types.js'
 import { openBrain } from './brain.js'
 import { untilFree } from './reason.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
@@ -51,6 +52,33 @@ const there = async (write: (book: Book) => void, on: string | Book = 'bbbbbbbb'
   brain.line({ shared: true })
   await pass(0)
 }
+
+it.each([[], [{ history: false }]])('somebody new has their old sessions read and what they decided learned from, by itself: settings %j', async (...settings) => {
+  await brain.close()
+  const book = new Book(at), past = vi.fn(async () => { await new Promise((done) => setTimeout(done, 5_000)); return { answers: [], more: false } }), sent: Array<{ what: string; calls: number }> = []
+  // A line of a switch that there is no more says nothing.
+  for (const one of settings) book.write('settings', one)
+  for (let n = 0; n < 120; n++) {
+    const t = new Date(START - (n + 1) * 60 * 60_000).toISOString()
+    book.write('decisions', { id: `d${n}`, t, called: t, kind: 'design', agent: site.id, machine: 'm1', message: n + 1, question: `Topics or dates, on page ${n}?`, options: ['Topics', 'Dates'], facts: [], spoken: 'Topics or dates?', pick: 0, why: '', call: 1, words: 'Dates', how: 'typed', by: 'm' })
+  }
+  const decide: DecideAccess = async (what, body) => {
+    sent.push({ what, calls: body ? (JSON.parse(gunzipSync(body as Buffer).toString('utf8')) as { calls: unknown[] }).calls.length : 0 })
+    return { ready: false, learning: what === 'calls' }
+  }
+  vi.stubGlobal('fetch', async () => Response.json({ content: [] }))
+  try {
+    brain = await openBrain({ book: new Book(at), reader: Object.assign(reader, { past }), devices, model: { ...model, decide }, log: () => {} })
+    brain.line({ thinks: true })
+    for (let n = 0; n < 300 && !sent.some(({ what }) => what === 'calls'); n++) {
+      await pass(1_000)
+      // What it sends is read from the disk and packed, in the computer's own time.
+      await new Promise((done) => setImmediate(done))
+    }
+    expect(past).toHaveBeenCalled()
+    expect(sent.find(({ what }) => what === 'calls')).toEqual({ what: 'calls', calls: 120 })
+  } finally { vi.unstubAllGlobals() }
+})
 
 describe('who thinks', () => {
   it('is said by the devices: it opens that session then, and closes it when another computer\'s Chief thinks', async () => {
@@ -241,7 +269,7 @@ describe('the small questions of a talk', () => {
     const asked: Array<{ url: string; model: string; what: string }> = []
     vi.stubGlobal('fetch', async (url: string, { body }: { body: string }) => {
       const { model: name, messages } = JSON.parse(body) as { model: string; messages: Array<{ content: string }> }, text = messages.at(-1)!.content
-      asked.push({ url: String(url), model: name, what: text.includes('Heard now: ') ? 'whom' : text.includes('The ways to answer it:') ? 'reads' : 'else' })
+      asked.push({ url: String(url), model: name, what: text.includes('Heard now: ') ? 'whom' : text.includes('own, later, over, else') ? 'reads' : 'else' })
       return new Response(JSON.stringify({ choices: [{ logprobs: { content: [{ top_logprobs: [{ token: 'chief', logprob: -0.01 }] }] } }] }))
     })
     brain = await openBrain({ book: new Book(at), reader, devices, model: { ...model, minds: { word: { baseUrl: 'http://127.0.0.1:2', model: 'words' } } }, log: () => {} })
@@ -254,7 +282,7 @@ describe('the small questions of a talk', () => {
     expect(new Set(asked.map(({ what }) => what))).toEqual(new Set(['whom', 'reads']))
     expect(asked.filter(({ url, model: name }) => !url.startsWith('http://127.0.0.1:2/') || name !== 'words')).toEqual([])
   })
-  // Two of them need its odds, which a model of theirs has none of: those are asked of nobody.
+  // Whom words were for needs its odds, which a model of theirs has none of: that is asked of nobody.
   it('on a model of theirs for the talk they are asked of that one, and none of Chief\'s', async () => {
     await brain.close()
     const asked: Array<{ url: string; text: string }> = []
@@ -266,7 +294,7 @@ describe('the small questions of a talk', () => {
     brain.line({ pro: true, quiet: false })
     brain.line({ touch: 'talk' })
     for (const [i, text] of ['the painters would want to see it first', 'that will be a cold one then'].entries()) { brain.line({ perhaps: { id: `v${i}`, text } }); await pass(600); brain.line({ heard: { id: `v${i}`, text } }); await pass(3_000) }
-    const small = asked.filter(({ text }) => /Heard now: |The ways to answer it:|since they began: |^The agents: /.test(text))
+    const small = asked.filter(({ text }) => /Heard now: |own, later, over, else|since they began: |^The agents: /.test(text))
     expect(small.length).toBeGreaterThan(0)
     expect(small.filter(({ url, text }) => !url.startsWith('http://127.0.0.1:3/') || !/since they began: |^The agents: /.test(text))).toEqual([])
   })

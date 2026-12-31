@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from collections import Counter
 from dataclasses import replace
+from math import log
 from pathlib import Path
 from unittest import mock
 
@@ -17,7 +18,7 @@ import model  # before Hugging Face's own: it says where the models are
 from transformers import AutoModelForCausalLM
 from transformers.models.qwen3_5.configuration_qwen3_5 import Qwen3_5TextConfig
 
-from dataset import orders, read, split
+from dataset import OWN_WAY, is_own_way, orders, read, split
 from model import In32Bits
 from train import METHODS, is_right, often, rows
 
@@ -48,19 +49,26 @@ class WhatIsTaught(unittest.TestCase):
     def test_the_letter_is_the_option_the_person_chose_however_they_are_laid_out(self):
         self.assertEqual(len(self.rows), SHOWN * len(self.train))
         for row, question in zip(self.rows, self.train * SHOWN):
-            self.assertEqual(self.option(row, row["right"]), question.asked["options"][question.call])
-            self.assertNotEqual(self.option(row, row["wrong"]), question.asked["options"][question.call])
+            theirs = [*question.asked["options"], OWN_WAY][question.call]
+            self.assertEqual(self.option(row, row["right"]), theirs)
+            self.assertNotEqual(self.option(row, row["wrong"]), theirs)
         for place, question in enumerate(self.train):
             ways = {row["prompt"] for row in self.rows[place :: len(self.train)]}
-            self.assertEqual(len(ways), min(SHOWN, len(question.asked["options"])))
+            self.assertEqual(len(ways), min(SHOWN, len(question.asked["options"]) + 1))
 
     def test_no_place_is_the_right_one(self):
         """Somebody who always takes the first is not to be learned as "A": what they choose is an option, wherever it stands."""
         first = [replace(question, call=0) for question in self.train]
         letters = Counter(row["right"] for row in rows(Words(), first, "UTC", shown=1))
         options = max(len(question.asked["options"]) for question in first)
-        self.assertEqual(len(letters), options)
+        self.assertEqual(len(letters), options + 1)
         self.assertLess(letters["A"], 0.7 * len(first))
+
+    def test_a_way_of_their_own_is_taught_by_its_letter(self):
+        own = [replace(question, call=len(question.asked["options"])) for question in self.train]
+        for row in rows(Words(), own, "UTC", SHOWN):
+            self.assertEqual(self.option(row, row["right"]), OWN_WAY)
+            self.assertNotEqual(self.option(row, row["wrong"]), OWN_WAY)
 
     def test_few_decisions_are_shown_more_often(self):
         self.assertEqual([often(count) for count in (20, 160, 400, 700, 1000, 2500)], [3, 3, 2, 1, 1, 1])
@@ -103,6 +111,35 @@ class HowItIsAsked(unittest.TestCase):
         with mock.patch.object(model, "chances", leaning):
             said = model.answers(None, Words(), questions, "UTC")
             self.assertEqual([option for option, _ in said], [question.call for question in questions])
+
+
+    def test_a_way_of_their_own_is_learned_and_never_picked(self):
+        """Somebody who always goes their own way with one kind of thing. What learns here only counts how often each option was right with each kind,
+        from the rows that a model is trained on; it is asked as a model is."""
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "decisions.jsonl")
+            made_up.write(path, count=400, elsewhere=True)
+            older, newest = split(read(path)[0])
+        laid = lambda prompt: [line[3:] for line in prompt.split("Options:\n")[1].splitlines()]
+        kind = lambda prompt: prompt.splitlines()[0]
+        counts = Counter()
+        for row in rows(Words(), older, "UTC", shown=1):
+            counts[kind(row["prompt"]), laid(row["prompt"])["ABCD".index(row["right"])]] += 1
+
+        def counted(_, tokenizer, texts):
+            return [[log(1 + counts[kind(text), option]) for option in laid(text)] + [-9.0] * (26 - len(laid(text))) for text in texts]
+
+        with mock.patch.object(model, "chances", counted):
+            shares, said = model.shares(None, Words(), newest, "UTC"), model.answers(None, Words(), newest, "UTC")
+        of = {is_own: [share[-1] for question, share in zip(newest, shares) if is_own_way(question) == is_own] for is_own in (True, False)}
+        self.assertGreater(len(of[True]), 5)
+        self.assertGreater(min(of[True]), 0.5)
+        self.assertLess(max(of[False]), 0.5)
+        for question, share, (option, sure) in zip(newest, shares, said):
+            self.assertEqual(len(share), len(question.asked["options"]) + 1)
+            self.assertLess(option, len(question.asked["options"]))
+            self.assertEqual(sure, max(share[:-1]))
+            self.assertAlmostEqual(sum(share), 1, places=4)
 
 
 class WithoutTheNetwork(unittest.TestCase):

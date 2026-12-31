@@ -22,8 +22,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from queue import Queue
 
-os.environ["HF_HUB_OFFLINE"] = "0"  # to fetch the models; what trains is offline, as ever
-
 import torch
 
 CARDS = max(1, torch.cuda.device_count())  # before model.py, which lets a run see one

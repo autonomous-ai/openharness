@@ -5,14 +5,16 @@
 
 import copy
 import os
+import subprocess
+import sys
 from pathlib import Path
 from string import ascii_uppercase
 
 HERE = Path(__file__).parent
 # Before anything of Hugging Face's is loaded: the models are beside this file, and nothing that reads a person's decisions
-# goes out to the network. Only setup.sh and sweep.py set it otherwise, to fetch them.
+# goes out to the network, whatever the environment says: `fetch` does, in a process of its own.
 os.environ.setdefault("HF_HOME", str(HERE / "home" / "models"))
-os.environ.setdefault("HF_HUB_OFFLINE", "1")
+os.environ["HF_HUB_OFFLINE"] = "1"
 os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
 # On a card Transformers would fetch a compiled kernel at the first step, whichever is newest: all else here is pinned.
 os.environ["USE_HUB_KERNELS"] = "NO"
@@ -22,7 +24,6 @@ os.environ.setdefault("CUDA_VISIBLE_DEVICES", "0")
 os.environ.setdefault("PYTORCH_ALLOC_CONF", "expandable_segments:True")
 
 import torch
-from huggingface_hub import snapshot_download
 from peft import PeftModel
 from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
 
@@ -93,9 +94,16 @@ IN_4_BITS = "+4bit"
 BASE = TWENTY_SEVEN if room() > 120 else NINE if room() > 23 else FOUR
 
 
+FETCH = """
+import sys
+from huggingface_hub import snapshot_download
+snapshot_download(sys.argv[1], revision=sys.argv[2], allow_patterns=["*.json", "*.jinja", "*.txt", "*.safetensors"])
+"""
+
+
 def fetch(base):
-    name, revision = base.removesuffix(IN_4_BITS).split("@")
-    snapshot_download(name, revision=revision, allow_patterns=["*.json", "*.jinja", "*.txt", "*.safetensors"])
+    """In a process that loads nothing else: bitsandbytes fetches a kernel too where it is let out, whichever is newest (2026-12-30)."""
+    subprocess.run([sys.executable, "-c", FETCH, *base.removesuffix(IN_4_BITS).split("@")], env={**os.environ, "HF_HUB_OFFLINE": "0"}, check=True)
 
 
 def load(base, adapter=None):
@@ -162,17 +170,22 @@ def chances(model, tokenizer, texts, size=12):
     return found
 
 
-def answers(model, tokenizer, questions, zone):
-    """The option it finds likeliest for each question, and its share of all of them. Asked once for each order of its
-    options, as Chief asks (cli/src/chief/decide/recall.ts `likeliest`): where an option stands says nothing."""
+def shares(model, tokenizer, questions, zone):
+    """For each question how likely each of its options is, and last a way of their own (OWN_WAY). Asked once for each order of
+    them, as Chief asks (cli/src/chief/decide/recall.ts `meanOf`): where an option stands says nothing."""
     ways = [(place, order) for place, question in enumerate(questions) for order in orders(question)]
-    found = [[0.0] * len(question.asked["options"]) for question in questions]
+    found = [[0.0] * len(orders(question)) for question in questions]
     for (place, order), said in zip(ways, chances(model, tokenizer, [prompt(tokenizer, questions[place].asked, zone, order) for place, order in ways])):
         letters = torch.tensor(said[: len(order)]).log_softmax(-1).tolist()
         for option, chance in zip(order, letters):
             found[place][option] += chance / len(order)
-    shares = [torch.tensor(chance).softmax(-1).tolist() for chance in found]
-    return [(max(range(len(share)), key=share.__getitem__), max(share)) for share in shares]
+    return [torch.tensor(chance).softmax(-1).tolist() for chance in found]
+
+
+def answers(model, tokenizer, questions, zone):
+    """The option it finds likeliest for each question, and its share of all, a way of their own among them: that is never picked."""
+    real = [share[:-1] for share in shares(model, tokenizer, questions, zone)]
+    return [(max(range(len(share)), key=share.__getitem__), max(share)) for share in real]
 
 
 @torch.inference_mode()
