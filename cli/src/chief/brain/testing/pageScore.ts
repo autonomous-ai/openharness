@@ -27,7 +27,7 @@ import type { ChiefMessage, Decision } from '../../types.js'
 import { bare, sectionsIn, stamp, writeSection } from '../page.js'
 import { isForComputers } from '../passing.js'
 import { oddsOf, reason, type LookAccess } from '../reason.js'
-import { saidIn } from '../../listen/history.js'
+import { isWord, saidIn } from '../../listen/history.js'
 import { Kept } from '../../listen/kept.js'
 import { Whose } from '../../listen/own/whose.js'
 import { CASE_NOW, caseId, scene, type Case } from './cases.js'
@@ -81,7 +81,7 @@ export function linesOf(page: string, before: string): Line[] {
 }
 
 const STOPPED = 'The user doesn\'t want to take this action right now. STOP what you are doing and wait for the user to tell you how to proceed.'
-/** What Listen makes of each message of [agent], a call that was stopped being two: whose it is by the conversation (listen/history.ts), and by what the daemon has written down of who
+/** What Listen makes of each message of [agent], its calls being none: whose it is by the conversation (listen/history.ts), and by what the daemon has written down of who
  *  pressed a key and which account was switched (listen/own/whose.ts). That is all it is handed: what else Listen learns to read has to be written here
  *  too. None: it leaves it out. That file says no time, so one agent has never both an Esc of a switch and one of the person's. */
 function asListenHas({ name, said }: PageCase['agents'][number]): Array<Array<Pick<ChiefMessage, 'from' | 'text' | 'program'>>> {
@@ -97,7 +97,7 @@ function asListenHas({ name, said }: PageCase['agents'][number]): Array<Array<Pi
       if (from !== 'typed' && from !== 'stopped') return [{ from, text }]
       const its = saidIn(from === 'typed' ? [{ type: 'user_message', payload: { content: text } }] : [
         { type: 'tool_start', payload: { id: 't', tool: 'Bash', input: { command: text } } }, { type: 'tool_end', payload: { id: 't', isError: true, output: STOPPED } },
-      ], CASE_NOW).said, one = its.at(-1)
+      ], CASE_NOW).said.filter(isWord), one = its.at(-1)
       if (!one) return []
       const line = { at: new Date(at(minute)).toISOString(), from: one.from, text: one.text, ...(one.program && { program: one.program }) }
       return [...its.slice(0, -1), ...whose.decide(id, new Set([id]), [{ line, hasTime: true, ...(from === 'typed' ? { prompt: text } : { asked: at(minute) - 1000 }) }]).lines]
@@ -113,7 +113,7 @@ export function sceneOf(c: PageCase): Scene {
 
 /** All that was so by [until], in minutes: what each wrote, by who it really was, and what stood on the page before and was right. */
 export function notesOf(c: Pick<PageCase, 'page' | 'agents'>, until = 0): string {
-  const WHO: Record<ChiefMessage['from'], string> = { person: 'The person', agent: 'The agent', other: 'Another agent', tool: 'A call of the agent', harness: 'A notice' }
+  const WHO: Record<ChiefMessage['from'], string> = { person: 'The person', agent: 'The agent', other: 'Another agent', harness: 'A notice' }
   return [
     `It is ${stamp(CASE_NOW + until * MINUTE)}.`,
     ...Object.entries(c.page).map(([project, points]) => `Known before of ${project}: ${points.filter(([, , over]) => over !== 'wrong').map(([text]) => text).join('; ') || 'nothing'}.`),

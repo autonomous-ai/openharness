@@ -121,7 +121,7 @@ describe('the score of a page', () => {
 
   it('counts whose words Listen gives as the person\'s that are not', async () => {
     const stopped = named('stopped by another agent')
-    expect(sceneOf(stopped).messages.values().next().value!.map(({ from, text }) => `${from}: ${text}`).slice(1, 3)).toEqual([expect.stringMatching(/^tool: .*remove-prices/), expect.stringMatching(/^other: \[/)])
+    expect(sceneOf(stopped).messages.values().next().value!.map(({ from, text }) => `${from}: ${text}`)[1]).toMatch(/^other: \[/)
     for (const c of PAGE_CASES.filter(({ kind }) => kind === 'whose')) { const { right, wrong } = (await judged(c, pageBefore(c), always)).whose; expect([c.name, right + wrong.length]).toEqual([c.name, c.agents.flatMap(({ said }) => said).filter(([, from]) => from === 'typed' || from === 'stopped').length]) }
     // One that gave nothing as the person's would lose what is theirs.
     for (const name of ['told to go on by the person', 'stopped by the person']) expect((await judged(named(name), pageBefore(named(name)), always)).whose).toEqual({ right: 1, wrong: [] })
