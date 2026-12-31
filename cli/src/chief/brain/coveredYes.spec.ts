@@ -58,12 +58,12 @@ const early_ = async ([question, yes, no, early, covered]: readonly string[]): P
   talk.line({ touch: 'next', decision: d.id }); await devices.until(() => devices.clips.length > from)
   expect(devices.clips.at(-1)!.text).toBe(covered)
   does = () => delivery.decide(talk.turn()!, { decision: d.id, option: yes!, words: talk.turn()!.heard, clear: true } as never)
-  expect(await say(early!)).toMatch(/hai trăm nghìn một tháng.*“ừ, Shop”|(?:two hundred|200) dollars a month.*“yes, Shop\.”/)
+  expect(await say(early!)).toMatch(/hai trăm nghìn một tháng.*\?$|(?:two hundred|200) dollars a month.*\?$/)
   return d.id
 }
 
 // "Ừ, Thông.", to what it costs read back whole, sent nothing, and Chief began again with "Thông có câu hỏi" (2026-12-31).
-it.each([['Ừ, Shop.', 1, VI], ['Không, Shop.', 0, VI], ['Ừ.', 0, VI], ['Yes, Shop.', 1, EN], ['No, Shop.', 0, EN], ['Yes.', 0, EN]] as const)('answered before it was read out, it is read back whole, and "%s" to that sends it %d times', async (words, times, its) => {
+it.each([['Ừ, Shop.', 1, VI], ['Không, Shop.', 0, VI], ['Ừ.', 1, VI], ['Yes, Shop.', 1, EN], ['No, Shop.', 0, EN], ['Yes.', 1, EN]] as const)('answered before it was read out, it is read back whole, and "%s" to that sends it %d times', async (words, times, its) => {
   const [, yes, , , covered] = its
   await early_(its)
   expect(sent()).toEqual([])
@@ -77,7 +77,7 @@ it.each([['Ừ, Shop.', 1, VI], ['Không, Shop.', 0, VI], ['Ừ.', 0, VI], ['Yes
 // "Khoan, Thông, để mai.", to what was read back: the agent had "Khoan, để mai." (2026-12-31).
 describe('a wait to what was read back sends nothing, and it is kept', () => {
   const MODEL = (): Promise<unknown> => delivery.tell(talk.turn()!, { agents: [shop.id], message: talk.turn()!.heard, words: talk.turn()!.heard, isSure: true } as never)
-  const WAITS = [[VI, 'Khoan, Shop, để mai.', 'Ừ, Shop.'], [VI, 'Khoan đã, Shop.', 'Ừ, Shop.'], [EN, 'Not now, Shop, tomorrow.', 'Yes, Shop.'], [EN, 'Hold on, Shop.', 'Yes, Shop.'], [EN, 'Let me think, Shop.', 'Yes, Shop.']] as const
+  const WAITS = [[VI, 'Khoan, Shop, để mai.', 'Ừ, Shop.'], [VI, 'Khoan đã.', 'Được.'], [EN, 'Not now, Shop, tomorrow.', 'Yes, Shop.'], [EN, 'Hold on.', 'Yes.'], [EN, 'Let me think, Shop.', 'Yes.']] as const
   it.each(WAITS.flatMap(([its, words, yes]) => (['later', 'own', 'else', undefined] as const).map((is) => [words, is, its, yes] as const)))('a question: "%s", read as %s', async (words, is, its, yes) => {
     const id = await early_(its)
     waits = is; does = MODEL
