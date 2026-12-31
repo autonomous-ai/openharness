@@ -28,7 +28,7 @@ import { SessionFailed, type Run } from '../session.js'
 import { limitsIt } from '../second.js'
 import { questionOf } from '../sound.js'
 import { wantsRead } from '../readOut.js'
-import { aloud, askingSaid, asksMeaning, askSaid, nothingWentSaid, untoldSaid, offerSaid, partOf, saysUntold, bareOption, bothSaid, countSaid, crowdSaid, FEW, few, heardSaid, inTongue, isAnswerAlone, isBareNoted, MORE, MOST_LETTERS, noQuestionSaid, notPlain, offersToAsk, once, optionsSaid, plainest, promisesReminder, questionsIn, SAID, sayable, saysAgain, saysUnseen, sentences, takesYes, tellSaid, tellsNothingNew, wholeSoFar, withoutAnswer, whatSaid } from '../speech.js'
+import { aloud, askingSaid, asksMeaning, askSaid, nothingWentSaid, untoldSaid, offerSaid, partOf, saysUntold, bareOption, bothSaid, countSaid, crowdSaid, FEW, few, heardSaid, inTongue, isAnswerAlone, isBareNoted, MORE, MOST_LETTERS, noQuestionSaid, notPlain, offersToAsk, once, optionsSaid, plainest, promisesReminder, questionsIn, SAID, sayable, saysAgain, saysUnseen, sentences, takesYes, tellSaid, tellsNothingNew, wholeSoFar, withoutAnswer, whatSaid, promisedAsk } from '../speech.js'
 import { speaksOfIt } from '../could.js'
 import { inTime, ORDER_WAIT_MS } from '../orders.js'
 import type { Missed } from '../saidWhom.js'
@@ -382,13 +382,14 @@ export function openByModel(talk: Talking): ByModel {
       if (made !== undefined) talk.voice.make()
       made = undefined
     }
+    const names_ = (): string[] => talk.reader.agents().map(({ id }) => talk.nameOf(id))
     /** The first sentence that may be said, as soon as it stands there whole and is known to be so: the rest can take seconds more. */
     const begins = (written: Written): void => {
       const { soFar, besideTool } = written
       // Beside a tool, or with a decision before them, also one they have not heard yet, it may say what its tool then refuses: those are heard whole first.
       // While it is quiet it is read to its end first: what it offers behind it is left out.
       if (turn.hush !== undefined || talk.isQuiet() || (!turn.isPlain && !isQuestion(heard) && mayNotBeAlone(heard)) || pastQuestion || namesPast(heard) || talk.brief.journal().length || turn.spoken || turn.words || besideTool || (((asked && !turn.isPlain) || acting || maybe || turn.isRefused) && !did()) || (turn.sent.length > 0 && !turn.left)) return
-      const first = wholeSoFar(soFar).map((one) => withoutAnswer(talk.feelings.words(one))).find((one) => /\p{L}/u.test(one) && !isAnswerAlone(one) && !asksForHands(one) && !isBareNoted(one) && !promisesReminder(one, ofReminding) && readOf(one).isSo !== false)
+      const first = wholeSoFar(soFar).map((one) => withoutAnswer(talk.feelings.words(one))).find((one) => /\p{L}/u.test(one) && !isAnswerAlone(one) && !asksForHands(one) && !isBareNoted(one) && !promisesReminder(one, ofReminding) && !promisedAsk(one, names_()) && readOf(one).isSo !== false)
       if (!first || !mayBegin(first)) return
       const its = readOf(first)
       // Its voice takes about as long as the word on it: one after the other, an answer began half a second later (measured with the real model, 2026-12-31).

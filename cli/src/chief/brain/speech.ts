@@ -478,7 +478,25 @@ export function once(text: string, said = ''): string {
 export const askSaid = (who: string, tongue: Tongue): string => tongue === 'vi' ? `Hỏi ${who} nhé?` : `Shall I ask ${who}?`
 /** That their question goes to who may know, or went and has no answer yet: said in place of that offer, always with who that is: "I'm asking it."
  *  had left open whether an agent was asked at all, and which (2026-12-31). */
-export const askingSaid = (who: string[], tongue: Tongue): string => (tongue === 'vi' ? `Để hỏi ${list(who, 'và')}.` : `I'm asking ${list(who, 'and')}.`)
+export const askingSaid = (who: string[], tongue: Tongue, /** What they are asked: "what it is called". */ what = ''): string => { const asked = what && ` ${what}`; return tongue === 'vi' ? `Để hỏi ${list(who, 'và')}${asked}.` : `I'm asking ${list(who, 'and')}${asked}.` }
+const END = '(?![\\p{L}\\p{N}])', THEM = 'them|it|họ|nó|bên đó'
+/** What [text] says with no word that an agent named so is asked: "Nobody has said, I'll ask Shop.", "Chưa ai nói, để hỏi Shop xem." [name]: that agent, or
+ *  undefined for "them". Undefined where it says no such thing. Only what was really asked may be said so (talk/says.ts, 2026-12-31). */
+export function promisedAsk(text: string, names: readonly string[]): { rest: string; name?: string } | undefined {
+  const who = [...names].sort((a, b) => b.length - a.length).map((one) => one.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')).concat(THEM).join('|')
+  const asks = new RegExp(`^\\s*(?:(?:so|and|but|then|nên|vậy|rồi|thì|còn) )*(?:(?:i(?:['’]ll| will|['’]m| am)|let me) (?:(?:just|now|go|and) )*(?:ask|asking|check with|checking with)|(?:(?:để|sẽ|đang|em|mình|tôi|chief) )+(?:thử )?hỏi(?: lại| thử)?) (${who})${END}`, 'iu')
+  let name: string | undefined, has = false
+  const rest = sentences(text).flatMap((one) => {
+    if (one.endsWith('?')) return [one]
+    const parts = one.split(/(?<=[,;:–—]) ?/u), at = parts.findIndex((part) => asks.test(part))
+    if (at < 0) return [one]
+    has = true
+    name ??= names.find((each) => each.toLowerCase() === asks.exec(parts[at]!)![1]!.toLowerCase())
+    const before = parts.slice(0, at).join(' ').replace(/[\s,;:–—-]+$/u, '')
+    return before ? [`${before}.`] : []
+  }).join(' ')
+  return has ? { rest, ...(name !== undefined && { name }) } : undefined
+}
 export const askedSaid = (who: string[], tongue: Tongue): string => (tongue === 'vi' ? `Đã hỏi ${list(who, 'và')}, đang chờ trả lời.`
   : `I've asked ${list(who, 'and')}, and ${who.length > 1 ? 'they have' : 'it has'} not answered yet.`)
 /** Words of theirs that were held for a busy agent and never got there. [isAnswer]: to a question of its. */
@@ -692,6 +710,9 @@ export const saysUntold = (text: string, names: string[]): boolean => {
   const said = '(?:said|say|told|tell|mentioned|mention|written|given)', noi = '(?:nói|báo|viết|kể|cho biết|ghi|nhắc)'
   return new RegExp(`^(?:(?:but|so|and|well|mà|thì|à) )*(?:(?:nobody|no one|none of them) (?:has |have )?(?:yet )?${said}|(?:${who}) (?:(?:has|have) (?:not|never)|hasn t|haven t|did not|didn t|does not|doesn t)(?: (?:yet|really|actually))? ${said}|(?:(?:${ai}) (?:vẫn |cũng )?)?chưa (?:có )?(?:ai |thấy ai )?${noi})(?= |$)(?! (?:anything|a word|much|more|gì)(?:$| (?:yet|new|more|else|since|to you|today|cả|thêm|mới|hết|nữa)))`, 'u').test(plain(text))
 }
+const UNTOLD_EN = /(?:said|say|told|tell|mentioned|mention)(?: (?:yet|you|us|me|anyone))? ((?:what|which|who|whose|when|where|why|how|whether|if) [^,;:–—.!]+)/iu, UNTOLD_VI = /(?:nói|báo|kể|cho biết) (?!(?:gì|rõ|ra)(?= |[.,;]|$))([^,;:–—.!]+)/iu
+/** What it is that nobody has told: "what it is called", of "Nobody has said what it is called, Shop would know." */
+export const untoldWhat = (text: string, tongue: Tongue): string => (tongue === 'vi' ? UNTOLD_VI : UNTOLD_EN).exec(text)?.[1]?.replace(/ yet$/iu, '').trim() ?? ''
 /** [text] is that nobody has said it, and asks nothing. */
 export const saysUnseen = (text: string): boolean => UNSEEN.test(text) && !text.includes('?')
 
