@@ -54,19 +54,35 @@ describe('whether Chief has a voice', () => {
     })
 
   // On 2026-12-31 the day's voice was used up at 17:34, and the service was asked for a word every half minute from then on.
-  it('used up for the day it is out at once, until then, and is asked for nothing: not at a touch either', async () => {
+  it('used up for the day it is out at once, until then, and is asked for nothing by itself', async () => {
     const until = Date.now() + 5 * 3_600_000, used = new VoiceFailed('the server answered HTTP_429', 'HTTP_429', until), one = watch()
     does = [used]
     await expect(say(one)).rejects.toBe(used)
     expect([asked, changes, untils]).toEqual([[SHOP], [true], [until]])
     await vi.advanceTimersByTimeAsync(4 * 3_600_000)
-    await one.look()
     await expect(say(one)).rejects.toMatchObject({ code: 'USED_UP', until })
     expect([asked, changes]).toEqual([[SHOP], [true]])
     does = ['sound']
     await vi.advanceTimersByTimeAsync(3_600_000)
     expect([asked, changes]).toEqual([[SHOP, PLAIN], [true, false]])
     expect(await say(one)).toBe(1)
+  })
+  it('but at a touch, once a minute at most: the day may be made longer meanwhile, and it is back at once', async () => {
+    const until = Date.now() + 5 * 3_600_000, one = watch()
+    does = [new VoiceFailed('the server answered HTTP_429', 'HTTP_429', until)]
+    await say(one).catch(() => {})
+    asked = []
+    for (let second = 0; second < 90; second += 10) { await one.look(); await vi.advanceTimersByTimeAsync(10_000) }
+    expect([asked, changes.at(-1)]).toEqual([[PLAIN, PLAIN], true])
+    does = ['sound']
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(asked).toHaveLength(2)
+    await one.look()
+    expect([asked.length, changes.at(-1)]).toEqual([3, false])
+    expect(await say(one)).toBe(1)
+    asked = []
+    await vi.advanceTimersByTimeAsync(6 * 3_600_000)
+    expect(asked).toEqual([])
   })
   it('and where it is used up still, it is asked once more and no more until the next hour that is told', async () => {
     const one = watch(), used = (hours: number) => new VoiceFailed('the server answered HTTP_429', 'HTTP_429', Date.now() + hours * 3_600_000)

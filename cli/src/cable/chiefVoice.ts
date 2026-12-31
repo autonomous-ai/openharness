@@ -11,6 +11,8 @@ import { errorKind } from '../lib/log.js'
 
 const TRY_MS = [5_000, 10_000, 20_000, 30_000]
 const TRY_WAIT_MS = 10_000
+/** At a touch, where the day is used up. */
+const TOUCH_MS = 60_000
 /** A few letters of the day's speech. */
 const PLAIN = 'Okay.'
 
@@ -26,8 +28,9 @@ export interface VoiceWatchDeps {
 
 export class VoiceWatch {
   private outAt: number | undefined
-  /** The day's allowance is used up until then: nothing is asked for. */
+  /** The day's allowance is used up until then: nothing is asked for, but at a touch, as it may be raised meanwhile. */
   private until = 0
+  private lookedAt = -Infinity
   private tries = 0
   private next: NodeJS.Timeout | undefined
   private looking: Promise<void> | undefined
@@ -98,6 +101,7 @@ export class VoiceWatch {
     if (this.outAt === undefined) return
     this.deps.log(`[chief] voice back · out for ${Math.round((performance.now() - this.outAt) / 1_000)}s`)
     this.outAt = undefined
+    this.until = 0
     clearTimeout(this.next)
     this.deps.changed(false)
   }
@@ -109,7 +113,9 @@ export class VoiceWatch {
 
   /** Tries it now, where it is out: with no Pro there it waits for one. Resolves once that is known, never rejects. */
   async look(): Promise<void> {
-    if (this.outAt === undefined || Date.now() < this.until || !this.deps.wanted()) return
+    const now = Date.now()
+    if (this.outAt === undefined || (now < this.until && now - this.lookedAt < TOUCH_MS) || !this.deps.wanted()) return
+    this.lookedAt = now
     clearTimeout(this.next)
     await (this.looking ??= this.speaks().then((does) => does ? this.comes() : this.wait()).finally(() => { this.looking = undefined }))
   }
