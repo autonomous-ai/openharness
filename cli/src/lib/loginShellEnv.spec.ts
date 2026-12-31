@@ -99,6 +99,33 @@ describe('loginShellEnvironment', () => {
       }
     }, 15_000)
 
+  // zsh becomes the last program of its `-c`, so it never comes to its own end: a `.zlogout` that ends the person's
+  // ssh-agent must not run at each capture.
+  it.skipIf(!existsSync('/bin/zsh'))('runs nothing the person has for the end of their login', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'logout-shell-')), ran = join(dir, 'ran')
+    for (const [name, value] of Object.entries({ HOME: dir, ZDOTDIR: dir, SHELL: '/bin/zsh' })) vi.stubEnv(name, value)
+    writeFileSync(join(dir, '.zshrc'), `export HARNESS_LOGIN_SHELL_PROBE=read\nzshexit() { echo exit >> '${ran}' }\n`)
+    writeFileSync(join(dir, '.zlogout'), `echo logout >> '${ran}'\n`)
+    try {
+      resetLoginShellEnvironmentCache()
+      expect((await warmLoginShellEnvironment()).HARNESS_LOGIN_SHELL_PROBE).toBe('read')
+      expect(existsSync(ran)).toBe(false)
+    } finally { vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true }) }
+  }, 15_000)
+
+  it.skipIf(process.platform === 'win32')('refuses the environment of an env that failed, though what it printed ends well', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'failed-env-'))
+    writeExecutable(join(dir, 'env'), `#!/bin/sh\nprintf 'PATH=/partial\\000%s\\000' "$2"\nexit 1\n`)
+    const shell = join(dir, 'zsh')
+    writeExecutable(shell, `#!/bin/sh\nPATH='${dir}':$PATH\nexec /bin/sh -c "$2"\n`)
+    vi.stubEnv('SHELL', shell)
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      resetLoginShellEnvironmentCache()
+      expect(await warmLoginShellEnvironment()).toEqual({})
+    } finally { vi.restoreAllMocks(); vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true }) }
+  }, 15_000)
+
   it('says nothing about the empty capture on Windows, where there is no login shell', () => {
     expect(loginShellCaptureLine(0, 12, 'win32')).toBeNull()
     expect(loginShellCaptureLine(0, 12, 'darwin')).toContain('could not read a login shell')
