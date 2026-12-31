@@ -227,6 +227,17 @@ void main() {
     },
   );
 
+  test('nor does it with as much waiting as may wait', () async {
+    writer = LogWriter(mostBehind: 2, patienceAtQuit: _held);
+    await writer.start();
+    final file = slow()
+      ..append('0')
+      ..append('1')
+      ..append('2', buffered: true);
+    expect(time(() => file.flush(durable: true)), lessThan(_held * 1.6));
+    await writer.written();
+  });
+
   test('a write that fails leaves the next one to work', () async {
     writer = LogWriter(patience: const Duration(seconds: 10));
     await writer.start();

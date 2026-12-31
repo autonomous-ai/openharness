@@ -80,6 +80,15 @@ void main() {
     expect(asked, ['exit', 'destroy']);
   });
 
+  // Flutter's test binding answers an exit that may be asked about, and throws
+  // on one that may not, which would save nothing.
+  testWidgets('the exit is one the app is asked about', (tester) async {
+    await quitByClosing();
+    asked.clear();
+    await close(tester);
+    expect(asked, isEmpty);
+  });
+
   testWidgets('the app\'s own window does so on Linux', (tester) async {
     final ready = configureDesktopWindow();
     await tester.pump(const Duration(seconds: 1));

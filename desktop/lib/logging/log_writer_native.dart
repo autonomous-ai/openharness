@@ -73,17 +73,19 @@ class LogWriter {
   void add(LogWrite write) {
     final thread = _thread;
     if (thread == null) return write.run();
-    if (_given - _done.count >= mostBehind) {
-      _done.wait(_given - mostBehind + 1, null);
-    }
     if (_done.count == _given) _behind = false;
     thread.send(write);
     _given++;
   }
 
-  /// Returns once what was handed over is written, or after [patience].
+  /// Returns once what was handed over is written, or after [patience]; with
+  /// more than [mostBehind] waiting, once there is room again.
   void settle() {
-    if (_thread == null || _behind) return;
+    if (_thread == null) return;
+    if (_given - _done.count > mostBehind) {
+      _done.wait(_given - mostBehind, null);
+    }
+    if (_behind) return;
     _behind = !_done.wait(_given, patience);
   }
 

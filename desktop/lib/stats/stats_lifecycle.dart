@@ -6,8 +6,8 @@ import 'harness_stats.dart';
 
 /// Writes [harnessStats] out when the app quits. Renders [child] unchanged.
 ///
-/// Only `didRequestAppExit` is hooked: ⌘Q, a Quit row, an OS log-out and the
-/// window's close button all come through it (`quitByClosing` on Linux).
+/// Only `didRequestAppExit` is hooked: ⌘Q, a Quit row and the window's close
+/// button all come through it (`quitByClosing` on Linux), as a Mac's log-out.
 class StatsLifecycle extends StatefulWidget {
   const StatsLifecycle({super.key, this.stats, required this.child});
 
