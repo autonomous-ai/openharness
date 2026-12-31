@@ -1000,8 +1000,9 @@ Chief to devices:
   calls. "Them" and "both" are those just spoken of: the two that they named last, else those that Chief told of, and of one that has written nothing Chief has no news, so that counts for
   nobody. Another gets nothing, and the model hears whom they mean. With nobody just spoken of, "both" lacks which two, and "them" is asked once: "All eight?", or, of one that the model picked, "Which one should I tell?". Words that say all of them
   ("everyone", "all of you", "cả nhóm", "đứa nào cũng") go to all at once, without those they leave out ("all but Lamp"). Else they are asked which one. A name that stands there as any other
-  word may, in small letters or at the head of a sentence, is told to the model with what they said. Where they named another too and it got nothing, the model hears that once the order
-  went, and calls `tell` for that one only if they want something of it.
+  word may, in small letters or at the head of a sentence, is told to the model with what they said. Where they spoke of another too and it got nothing,
+  by its name or as "the other one" of two just spoken of, the model hears that once the order went, and has the time to call `tell` for that one. Where it does not, another reader is asked
+  whether an order for that one is in their words (`brain/orders.ts`), and if so Chief asks: "What should I tell Shop?" Orders for two in one breath are never told of as if all went.
 - **An order that names nobody goes to nobody** (`brain/which.ts`). "Tell them to stop.", with no agent spoken of before, went to one at random. "Them" code tells by itself, as above. Of any other words, in the moment in which the message is read it is
   asked, by itself, whether they left open which one they mean: with the agent that was picked, what was said last by and to it, and the names of others. Then they hear "Which one should I
   tell?", once, and the order goes to the one they name. It is not asked where they mean all of them, stand on that agent's question, or answer "Which one?".

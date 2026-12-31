@@ -11,7 +11,12 @@ import { prompt } from './prompts.js'
 import { oddsOf, type LookAccess } from './reason.js'
 
 /** The names of their agents, and what they said. */
-export interface MaybeOrder { agents: readonly string[]; heard: string }
+export interface MaybeOrder {
+  agents: readonly string[]
+  heard: string
+  /** Somebody else in it has got an order, and this one agent nothing: whether one is in it for that one as well. Of 56 made-up sentences it knew 53, and asked for none that had none. */
+  isBeside?: true
+}
 
 const ORDERS_MS = 2_500
 /** So many names are enough to tell an agent from a person: those they say first. */
@@ -20,11 +25,11 @@ const NAMES = 40
 const FROM = -1
 
 /** Undefined: nobody could say. */
-export async function isOrdered({ agents, heard }: MaybeOrder, access: LookAccess, signal: AbortSignal): Promise<boolean | undefined> {
+export async function isOrdered({ agents, heard, isBeside }: MaybeOrder, access: LookAccess, signal: AbortSignal): Promise<boolean | undefined> {
   const low = heard.toLowerCase(), isIn = (name: string): boolean => low.includes(name.toLowerCase())
   const names = agents.length <= NAMES ? agents : [...agents.filter(isIn), ...agents.filter((name) => !isIn(name))].slice(0, NAMES)
   const odds = await oddsOf({
-    system: prompt('orders'), text: redact(`The agents: ${names.join(', ')}\nHeard now: "${heard}"`), access, of: 'yes', against: 'no', timeoutMs: ORDERS_MS, signal,
+    system: prompt(isBeside ? 'order-for' : 'orders'), text: redact(isBeside ? `${names[0]}: "${heard}"` : `The agents: ${names.join(', ')}\nHeard now: "${heard}"`), access, of: 'yes', against: 'no', timeoutMs: ORDERS_MS, signal,
   }).catch(() => undefined)
   return odds === undefined ? undefined : odds >= FROM
 }
