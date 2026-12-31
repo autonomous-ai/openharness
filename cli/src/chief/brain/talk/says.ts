@@ -125,6 +125,9 @@ const A_SECOND = 15
 /** Nobody says these aloud. */
 const A_PATH = /\S*(?:https?:|[\\/]\w|\w_\w)\S*/gu
 
+/** What the model offers to do, though it names nobody: "Should I ask it why?" */
+const OFFERS = /^(?:\[\w+\] )?(?:(?:should|shall|may|can|could) i|(?:do you )?want me to|(?:để )?(?:hỏi|nhắn|báo) )/iu
+
 export function openSays(talk: Talking): Says {
   /** What Chief had said before the clip of this step. */
   const heardBefore = (step: string): Before | undefined => { const last = talk.before; return last?.step === step ? last.was : last && { ...last, was: undefined } }
@@ -631,11 +634,13 @@ export function openSays(talk: Talking): Says {
     const first = also ? undefined : await asksFirst(turn), isPlainQuiet = isQuiet && heardBySession && (isQuestion(turn.heard) || asksChief(turn.heard))
     // What the model offers is asked by code, and kept as it is asked.
     const mayAsk = first === undefined && !isPlainQuiet && !(turn.asked && ordersNothing(turn) && asksTaste(turn.heard)), isOwn = isModels && !stands.offer && !stands.quote && stands.second === undefined
+    // A question that it asks them itself stays, and they are asked no second one: only its own offer gives way to what code asks.
+    const asksOwn = isOwn && sentences(said_).some((one) => one.endsWith('?') && !offersToAsk(one) && !OFFERS.test(one) && !(turn.asked && talk.isItsQuestion(turn.asked, one)))
     const kept: Awaited<ReturnType<Talking['offerOf']>> = isOwn ? await talk.offerOf(turn, said_, mark, mayAsk) : { text: said_ }
     if (turn.signal.aborted) return
     // What went ahead while the rest was written counts too: "Docs hasn't said which day." was all they heard, and Docs was asked nothing (2026-12-31).
     const ahead = turn.words.replace(/\[\w+\]\s*/gu, ''), knowsIt = isOwn && mayAsk && !kept.quote && !stands.crowd && mark === undefined ? whoKnows(turn, `${withoutQuestions(ahead)} ${said_}`.trim()) : undefined
-    if (knowsIt && (kept.offer?.agent ?? knowsIt.id) === knowsIt.id) {
+    if (knowsIt && !asksOwn && (kept.offer?.agent ?? knowsIt.id) === knowsIt.id) {
       turn.code.push('nobody has said what they ask, and it offers nobody: code knows whose matter that is')
       const asks = askSaid(talk.nameOf(knowsIt.id), talk.tongue)
       Object.assign(kept, { text: [...sentences(kept.text).filter((one) => !one.endsWith('?')), asks].join(' '), asks, offer: { agent: knowsIt.id, words: `${(questionsIn(turn.heard) || turn.heard).replace(/[\s.!?…]+$/u, '')}?` } })

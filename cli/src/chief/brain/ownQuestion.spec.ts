@@ -299,3 +299,19 @@ describe('who says that an agent is asked has asked it', () => {
     expect(sent()).toEqual([])
   })
 })
+
+it.each([
+  ['How long does it take?', "Falcon hasn't said how long. The short one, or the long one?"],
+  ['Nó mất bao lâu vậy?', 'Falcon chưa nói mất bao lâu. Bản ngắn, hay bản dài?'],
+])('what it asks them itself is not cut for an offer of code\'s: "%s"', async (heard, answer) => {
+  await put('Start it tonight?', ['Yes', 'No'])
+  says = answer
+  expect(await say(heard)).toContain(answer)
+  expect(sent()).toEqual([])
+})
+it('and the question that waits, put once more, is none of those', async () => {
+  await put('Start it tonight?', ['Yes', 'No'])
+  says = "Falcon hasn't said how long. Start it tonight?"
+  await say('How long does it take?')
+  expect(sent()).toEqual(['Falcon: How long does it take?'])
+})
