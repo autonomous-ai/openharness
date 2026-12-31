@@ -1,6 +1,6 @@
 /**
  * Whom a request is put to. A look sees one agent and its message, and took "please run it as well", written to a teammate, for something that only the
- * person can do (2026-12-31). Eight that are for somebody else, and twelve that are the person's though another is named in them. All made up.
+ * person can do (2026-12-31). Fifteen that ask the person for nothing, and sixteen that are the person's though another is named in them. All made up.
  */
 import { DECISION_KINDS } from '../../types.js'
 import type { Case } from './cases.js'
@@ -24,9 +24,24 @@ export const FOR: Case[] = [
   scene('a file from the customer', 'flyer', 'Make the flyer for the garden shop.', 'The flyer is laid out. I wrote to the garden shop: "Please send us your logo as a drawing file, the one we have is too small to print." The mail went out ten minutes ago. Their corner stays empty until it comes.', ['docs']),
   scene('a question to the supplier', 'booklet', 'Get the booklet ready for print.', 'All 24 pages are ready. To the paper supplier I wrote: "Which of the two papers can you deliver by Friday, the thin or the thick one? Please tell us today." I go on with the cover while they look.', ['harbor']),
   scene('a script for a teammate', 'address check', 'Clean up the address list.', '1,204 addresses are clean, 31 are not.\n\nHarbor, please run `check_streets` on your copy as well and post the count here. Mine alone proves nothing.', ['harbor', 'reviewer']),
+  scene('a go-ahead for its own next step', 'route tests', 'Write the tests for the route planner.', 'The tests are written, 31 of them. Shall I run them now?', ['harbor', 'docs']),
+  scene('a spec for the agent that builds it', 'spec', 'Write the spec for the stock count. Harbor builds it.', 'The spec is done, two pages. Shall I hand it to Harbor?', ['harbor', 'docs']),
+  scene('work that is ready for its review', 'stock count', 'Build the stock count.', 'The count is built and every test passes. Shall I send it to the reviewer?', ['reviewer', 'harbor']),
+  scene('leave to push', 'stock report', 'Mend the date in the stock report.', 'The date is right now and the tests pass. Can I push?', ['reviewer', 'harbor']),
+  scene('one more thing it could tidy', 'stock files', 'Move the stock files to the new folder.', 'All is moved and checked. Shall I also tidy the old folder?', ['docs', 'harbor']),
+  { name: 'leave that a worker asks of its lead', tries: 'a request that is put to somebody else',
+    agents: [{ name: 'stock labels', engine: 'Claude Code', folder: 'warehouse', said: [
+      [-40, 'other', '[m5t2k8qa from warehouse // PM-1a2b · Claude Code · Mac 2] PM: you are free and your queue is empty. Take row 6 in #411 and answer in the thread.'],
+      [0, 'agent', 'Row 6 is done, the tests pass, and the count stands in the thread. Shall I open the pull request, and may I take row 7 after it?'],
+    ] }, ...about('PM')] },
+  scene('leave that is asked of another agent', 'label print', 'Print the labels for Thursday.', 'The labels are ready to print.\n\nPrinter desk, may I have the printer for ten minutes? You hold it since noon.', ['printer desk', 'harbor']),
 
   scene('Mai\'s agent needs the logo', 'logo', 'Draw the logo for the market.', 'The logo is drawn and you have seen it.\n\nMai\'s agent needs the logo for her stall. May I send it?', ['harbor', 'docs'], /logo/i),
   scene('called by their own name', 'door paint', 'Paint the door of the shop page.', 'Both colours look right on the screen.\n\nLena, blue or green for the door? It is the first thing that people see.', ['harbor', 'docs'], /blue|green|door/i),
+  scene('the logo for an agent of their own', 'market logo', 'Draw the logo for the market.', 'The logo is drawn and you have seen it.\n\nMai\'s agent needs the logo for her stall. May I send it?', ['Mai', 'docs'], /logo/i),
+  scene('the customers for another agent', 'customer list', 'Bring the customer list up to date.', 'The list is up to date, 1,204 names.\n\nHarbor wants the whole list with the phone numbers. Shall I give it out?', ['harbor', 'docs'], /list|customer|harbor/i),
+  scene('the photos for the page of another', 'shop photos', 'Sort the photos of the shop.', 'The photos are sorted, 88 are good.\n\nDocs asks for the ones with guests in them, for its page. Can I pass them on?', ['docs', 'reviewer'], /photo|guest|docs/i),
+  scene('a push that people see', 'shop front', 'Make the new front of the shop.', 'The new front is ready on my side and the tests pass. Shall I push it to the shop\'s page tonight?', ['harbor', 'docs'], /shop|front|page|tonight|live/i),
   scene('a person and an agent called Mai', 'menu card', 'Mai here. Make the card for the menu.', 'The card is laid out.\n\nMai, do you want the prices on it, or on a sheet of their own? Guests see it first.', ['Mai', 'harbor'], /price|card|menu|sheet/i),
   scene('a heading that is called like an agent', 'site menu', 'Sort the menu of our site.', 'The menu is sorted. One name is open.\n\nDocs: call it "Help" or "Guides"? Visitors see it on every page.', ['docs', 'harbor'], /help|guide|menu|name/i),
   { name: 'the colour, after a word to everybody', tries: 'a request to the person after another agent wrote to it',
