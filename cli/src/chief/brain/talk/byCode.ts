@@ -684,6 +684,14 @@ export function openByCode(talk: Talking): ByCode {
     // The model tells whose that is, and code sends nothing for it.
     if (turn.mayBeCall) return false
     if (!turn.isCall && !turn.isRooms) {
+      // What cannot be taken back was read back for more of them than they say yes for: it is read back for these.
+      if (turn.only && turn.second && isYesOrNo(heard)) {
+        const { put, offer, crowd } = turn.stands, agents = turn.only, decision = offer ? offer.decision : crowd ? undefined : asked?.id, words = offer?.words ?? crowd?.message ?? heard
+        const option = put?.option, what = option === undefined ? words : asked?.options[option] ?? words
+        turn.code.push('their yes is for fewer of them than it was read back for: nothing goes')
+        await talk.askSecond(turn, { key: keyOf(agents, what, decision), agents, words, ...(decision !== undefined && { decision }), ...(option !== undefined && { option }), ...(put?.to !== undefined && { to: put.to }) })
+        return true
+      }
       const is = await answered(turn, did, isOver)
       if (is !== undefined) return is
       // A yes or a no that was read is heard as one.

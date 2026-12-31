@@ -90,6 +90,8 @@ export interface Turn {
   isWriting?: boolean
   /** Something else came in between since they were asked that: a yes, or a no, is to it no more. */
   isFar?: true
+  /** Of those that ask the same they said yes to these alone (byName.ts). */
+  only?: string[]
   /** They want quiet until then, or somebody is there (quiet.ts): nothing of Chief's own is said any more. */
   hush?: number
   /** They take the quiet back with this (quietOver.ts): it is a turn like any, and what is said in it ends the quiet at every computer. */
@@ -614,6 +616,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
    *  that is in the question or its options is a part of the answer. */
   const namesOf = (turn: Turn, d: Decision): string[] | undefined => {
     if (!d.also?.length || isIdea(d)) return undefined
+    if (turn.only && [d, ...d.also].some(({ agent }) => turn.only!.includes(agent))) return turn.only
     const its = plain(`${d.alone ?? d.question} ${d.options.join(' ')}`), ids = [d, ...d.also].map(({ agent }) => agent)
     const named = [...new Set(mentioned(reader.agents(), turn.whole ?? turn.heard).filter((one) => one.score >= NAMED && ids.includes(one.agent.id) && (!` ${its} `.includes(` ${plain(one.heard)} `) || isOnlyFor(plain(turn.whole ?? turn.heard), plain(one.heard)))).map(({ agent }) => agent.id))]
     return named.length ? named : undefined
