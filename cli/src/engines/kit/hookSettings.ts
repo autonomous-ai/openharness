@@ -80,7 +80,7 @@ export async function installHookSettings(engine: HookEngine, settings: HookSett
       await installNotifyHooks(own, port, home, entry, attempt, platform)
       const required = files.map(file => inspectHookFile(file))
       const verifyRequired = () => { attempt.verify(); for (const file of required) file.verify() }
-      if (own.inbox || own.allow) await installMessagesBlock(engine, own, home, attempt, verifyRequired, platform)
+      if (own.inbox || own.allow) await installMessagesBlock(engine, own, home, entry.command, attempt, verifyRequired, platform)
       return true
     }, { ...options, timeoutMs: left(), identity: JSON.stringify([engine, identitySettings(settings, platform), port, home, entry.args ? [entry.command, entry.args] : entry.command, env.HARNESS_AGENT_MESSAGES_DIR]) })
   } catch (err) {
@@ -109,7 +109,7 @@ export async function installHookSettings(engine: HookEngine, settings: HookSett
  * failure is harmless only while the required hooks remain exactly as confirmed; an uncertain partial write holds
  * launch. A message can still reach an idle agent, typed, and a command not allowed asks, as before.
  */
-async function installMessagesBlock(engine: HookEngine, settings: HookSettings, home: string, attempt: HookPreparationAttempt, verifyRequired: () => void,
+async function installMessagesBlock(engine: HookEngine, settings: HookSettings, home: string, line: string, attempt: HookPreparationAttempt, verifyRequired: () => void,
   platform: NodeJS.Platform): Promise<void> {
   const file = join(home, settings.fileName)
   const root = env.HARNESS_AGENT_MESSAGES_DIR
@@ -158,7 +158,7 @@ async function installMessagesBlock(engine: HookEngine, settings: HookSettings, 
     }
     const changed = allowed || blockChanged || removed
     const next = changed ? JSON.stringify(current, null, 2) + '\n' : observed.content!
-    const reviewed = settings.reviewed ? prepareReviewed(settings.reviewed, home, file, JSON.parse(next) as Settings, platform, pruned) : null
+    const reviewed = settings.reviewed ? prepareReviewed(settings.reviewed, home, file, JSON.parse(next) as Settings, line, platform, pruned) : null
     reviewed?.verify()
     const published = await observed.replace(next, attempt)
     const approval = await reviewed?.commit(attempt)
@@ -366,6 +366,8 @@ async function installNotifyHooks(settings: HookSettings, port: number, home: st
     throw new HookPreparationHeld('the hook settings do not have the declared object shape')
   }
   current.hooks ??= {}
+  // The lists as they were: they find, by place, the review record of each line of ours that goes below.
+  const pruned: Settings = { hooks: { ...current.hooks } }
   let changed = false
   let updated = false // true when an EXISTING block's command changed (path/port drift)
 
@@ -376,7 +378,8 @@ async function installNotifyHooks(settings: HookSettings, port: number, home: st
     // non-ours block untouched.
     const foreign = foreignHookBlocks(blocks, isOurs)
     const ours = blocks.filter(isOurs)
-    if (ours.length !== 1) changed = true // none yet, or duplicates to drop
+    // None yet, or duplicates to drop, in blocks of their own or in one.
+    if (ours.flatMap((block) => block.hooks.filter((hook) => isOurs({ hooks: [hook] }))).length !== 1) changed = true
     const existing = ours[0]
     if (existing) {
       // A prior block with a different command (moved checkout / dev↔dist / changed port / interpreter) is
@@ -394,13 +397,12 @@ async function installNotifyHooks(settings: HookSettings, port: number, home: st
     current.hooks[event] = [...foreign.slice(0, at), { ...(matcher ? { matcher } : {}), hooks: [{ type: 'command', command: entry.command, ...(entry.args ? { args: entry.args } : {}), timeout: timeout ?? settings.timeout }] }, ...foreign.slice(at)]
   }
   // Ours out of every event this release does not declare: one it dropped, or one a newer release added before a
-  // rollback. Everyone else's blocks stay, Agent Messages' too. The lists as they were find the review records by place.
+  // rollback. Everyone else's blocks stay, Agent Messages' too.
   const declared = new Set(settings.events.map(({ event }) => event))
-  const pruned: Settings = { hooks: { ...current.hooks } }
   if (withoutOwnHooks(current.hooks, isOurs, (event) => !declared.has(event))) changed = true
 
   const next = changed ? JSON.stringify(current, null, 2) + '\n' : observed.content!
-  const reviewed = settings.reviewed ? prepareReviewed(settings.reviewed, home, file, JSON.parse(next) as Settings, platform, pruned) : null
+  const reviewed = settings.reviewed ? prepareReviewed(settings.reviewed, home, file, JSON.parse(next) as Settings, entry.command, platform, pruned) : null
   reviewed?.verify()
   // Agent Messages' script before this stage's first write, which keeps the block an earlier install wrote: only once
   // every check above has passed, so an install they hold writes nothing. Its failure is said where the block is

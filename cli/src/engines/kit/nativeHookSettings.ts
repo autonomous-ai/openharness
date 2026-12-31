@@ -81,7 +81,7 @@ export async function installNativeHookSettings(rule: NativeHookSettings, port: 
             const owned = blocks.filter(isOurs)
             // On Windows `args` too: a line has none, so a hook of ours with any is not the current one there (B4.2
             // review). Off Windows the line alone decides, as it always has (mac/Linux unchanged).
-            if (owned.length !== 1 || owned[0]?.hooks?.[0]?.command !== cmd
+            if (owned.length !== 1 || owned[0].hooks.filter(hook => isOurs({ hooks: [hook] })).length !== 1 || owned[0]?.hooks?.[0]?.command !== cmd
               || (platform === 'win32' && owned[0]?.hooks?.[0]?.args !== undefined)) changed = true
             settings.hooks![event] = [...foreignHookBlocks(blocks, isOurs), { hooks: [{ type: 'command', command: cmd, timeout: rule.timeout }] }]
           }

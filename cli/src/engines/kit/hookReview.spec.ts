@@ -6,6 +6,8 @@ import { hooks } from '../codex/hookContract.js'
 import { installHookSettings } from './hookSettings.js'
 import { accountHome } from '../../lib/accountHome.js'
 import { fileTag } from '../../lib/log.js'
+import { env } from '../../config/env.js'
+import { messagesCommand, writeMessagesHook } from './messagesHook.js'
 import { recordReviewed, reviewHash, reviewRecords, withoutReviewRecords, withReviewRecords } from './hookReview.js'
 
 vi.mock('../../lib/accountHome.js', async (original) => { const real = await original<typeof import('../../lib/accountHome.js')>(); return { ...real, accountHome: vi.fn(real.accountHome) } })
@@ -258,11 +260,46 @@ describe('Harness’s own Codex hooks, recorded as reviewed', () => {
     expect(config.match(/^\[hooks\.state\./gm)).toHaveLength(9)
   })
 
+  it('records only the exact line it writes: another beside it in its block goes, and so does its record', async () => {
+    const codexHome = home(), file = join(codexHome, 'hooks.json'), configFile = join(codexHome, 'config.toml')
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    await installHookSettings('codex', hooks.settings, 19473, codexHome)
+    const before = readFileSync(file, 'utf8'), config = readFileSync(configFile, 'utf8')
+    const installed = JSON.parse(before), [ours] = installed.hooks.Stop[0].hooks
+    const other = { ...ours, command: ours.command.replace(/^'[^']*'/, "'/opt/other/node'") }
+    expect(other.command).not.toBe(ours.command)
+    installed.hooks.Stop[0].hooks.push(other)
+    writeFileSync(file, JSON.stringify(installed))
+    writeFileSync(configFile, `${config}\n[hooks.state.${JSON.stringify(`${file}:stop:0:1`)}]\ntrusted_hash = ${JSON.stringify(reviewHash(record, 'Stop', undefined, other))}\n`)
+    expect(await installHookSettings('codex', hooks.settings, 19473, codexHome)).toBe(true)
+    expect(readFileSync(file, 'utf8')).toBe(before)
+    expect(readFileSync(configFile, 'utf8')).toBe(config)
+  })
+
+  it.each(['another Node', 'another folder'])('records no Agent Messages line but the exact one it writes: %s, under another event', async (which) => {
+    const codexHome = home(), folder = join(home(), 'messages'), file = join(codexHome, 'hooks.json'), configFile = join(codexHome, 'config.toml')
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    writeMessagesHook(folder)
+    const line = which === 'another Node' ? messagesCommand(env.HARNESS_AGENT_MESSAGES_DIR, '/opt/other/node') : messagesCommand(folder)
+    const other = { hooks: [{ type: 'command', command: line, timeout: 5 }] }
+    writeFileSync(file, JSON.stringify({ hooks: { Stop: [other] } }))
+    // As an earlier release recorded it.
+    writeFileSync(configFile, `[hooks.state.${JSON.stringify(`${file}:stop:0:0`)}]\ntrusted_hash = ${JSON.stringify(reviewHash(record, 'Stop', undefined, other.hooks[0]))}\n`)
+    expect(await installHookSettings('codex', hooks.settings, 19473, codexHome)).toBe(true)
+    const now = JSON.parse(readFileSync(file, 'utf8')).hooks, config = readFileSync(configFile, 'utf8')
+    expect(now.Stop[0]).toEqual(other)
+    expect(config).not.toContain(`${file}:stop:0:0`)
+    // Harness's own, there and under its event, are recorded.
+    expect(config).toContain(`${file}:stop:1:0`)
+    expect(now.PostToolUse.at(-1).hooks[0].command).toBe(messagesCommand(env.HARNESS_AGENT_MESSAGES_DIR))
+    expect(config).toContain(`${file}:post_tool_use:${now.PostToolUse.length - 1}:0`)
+  })
+
   it('records nothing for hooks that never reached the file', async () => {
     const codexHome = home()
     writeFileSync(join(codexHome, 'hooks.json'), '[]\n')
     vi.spyOn(console, 'log').mockImplementation(() => {})
-    await recordReviewed(record, codexHome, join(codexHome, 'hooks.json'))
+    await recordReviewed(record, codexHome, join(codexHome, 'hooks.json'), 'ours')
     expect(existsSync(join(codexHome, 'config.toml'))).toBe(false)
   })
 
@@ -446,7 +483,7 @@ describe('Harness’s own Codex hooks, recorded as reviewed', () => {
 
   it('never throws: an unreadable settings path is a hook Codex asks about, as before', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
-    expect(await recordReviewed(record, '/nonexistent-home', '/nonexistent-home/hooks.json')).toBe(false)
+    expect(await recordReviewed(record, '/nonexistent-home', '/nonexistent-home/hooks.json', 'ours')).toBe(false)
     expect(error.mock.calls.map(call => call[0])).toEqual([record.messages.skipped.replace('{config}', 'config.toml (outside the home)')])
     expect(error.mock.calls.flat().join(' ')).not.toContain('/nonexistent-home')
   })
