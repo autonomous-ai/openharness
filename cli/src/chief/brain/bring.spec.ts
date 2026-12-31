@@ -33,6 +33,30 @@ function desk(said: Record<string, string>): Desk & { made: Decision[] } {
 const seen = (at: Desk, name: string, looks: Answer[]): Seen => ({ agent: at.reader.agent(name)!, name, message: 1, answers: looks })
 
 describe('the words for a decision', () => {
+  it('has its yes and no in the language of what stands behind them, and of two that say the same the fact without the agent\'s "I"', () => {
+    expect(answers(['Yes, sơn lại', 'No, giữ nguyên'], 'The sign is hard to read. Repaint it?')).toEqual(['Có, sơn lại', 'Không, giữ nguyên'])
+    expect(answers(['Yes, call Hương', 'No, wait'], 'The lease is ready. Call now?')).toEqual(['Yes, call Hương', 'No, wait'])
+    const facts = (its: string[]) => wordings({ name: 'shop', answers: [{ ...yes, facts: its }] })[0]!.facts
+    expect(facts(['Who looks for the old list? I asked Docs already.', 'Is it tested? Yes.', 'Who looks for the old list? Docs is asked already.'])).toEqual(['Who looks for the old list? Docs is asked already.', 'Is it tested? Yes.'])
+    expect(facts(['When is it needed? I need it before three.', 'Is it tested? Yes.'])).toEqual(['When is it needed? I need it before three.', 'Is it tested? Yes.'])
+    const order = ['When does the joiner need it? I need it before 14:45, I order then.', 'When does the joiner need it? Before the order.']
+    expect(facts(order)).toEqual(order)
+    expect(answers(['Yes, keep bánh mì', 'No, use phở bò'], 'Change the lunch?')).toEqual(['Yes, keep bánh mì', 'No, use phở bò'])
+    expect(answers(['Yes, gửi', 'No, đợi'], 'Send it?')).toEqual(['Có, gửi', 'Không, đợi'])
+  })
+  it('one that stands on the screen is picked by its words there, whatever language it is asked in', () => {
+    const screen = ['Yes', 'Yes, and don\'t ask again for git push', 'No, and tell Claude what to do differently']
+    const look = { ...yes, topic: 'Đẩy bản mới', question: 'Đẩy bản mới lên nhé?', spoken: 'Bản mới xong rồi. Đẩy lên nhé?', options: screen, pick: 2, yes: 0, no: 2 }
+    expect(wordings({ name: 'shop', answers: [look, { ...look }, { ...look, options: ['Có', 'Có, đừng hỏi lại', 'Không, làm cách khác'] }], screen })[0]).toMatchObject({ options: screen, pick: 2, yes: 0, no: 2 })
+  })
+  it('an "I" in the sentence before does not keep a way from being said', () => {
+    const look = { ...yes, topic: 'The table', question: 'Should it be round, or square?', spoken: 'I have the wood. Make it round?', options: ['Round', 'Square'], yes: 0, no: 1 }
+    expect(wordings({ name: 'table', answers: [look] })[0]!.spoken).toBe('I have the wood. Should it be round, or square?')
+  })
+  it('of looks that are alike it is one in one language', () => {
+    const vi = { ...yes, topic: 'Bảng hiệu', question: 'Sơn lại bảng hiệu nhé?', spoken: 'Bảng hiệu bạc màu rồi. Sơn lại nhé?', options: ['Có, sơn lại', 'Không, giữ nguyên'] }
+    expect(wordings({ name: 'sign', answers: [{ ...vi, options: ['Yes, repaint it', 'No, keep it'] }, vi] })[0]!.options).toEqual(vi.options)
+  })
   it('are those of the look that can be said aloud and that the others are most like', () => {
     const other = { ...yes, question: 'Delete the old one?', options: ['Yes', 'No'], spoken: 'Delete the old checkout?' }
     const long = { ...yes, spoken: `${'The checkout is ready and it works well for everyone who tried it. '.repeat(3)}Live tonight, or after the sale?` }
