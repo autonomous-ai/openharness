@@ -921,6 +921,7 @@ Chief to devices:
 - **What was read back is what the yes sends** (`isAsked` in `brain/deliver.ts`). It is known by whom it is for, what it was asked for and what goes: a plain yes
   right behind it sends just that, once, and no word of it is weighed again. The newest one read back takes the older one's place, and another question, another
   order, a no or an agent that is gone ends it.
+- **Who is offered to hear something, and asks for just that, hears it** (`wantsOffered` in `brain/readOut.ts`): "What's going on with Shop?", "Tell me about the bread bags.", and "Go with the second one.", which chooses between what they have not heard yet. It is read out at once, and the offer is not made again.
 - **A change to what was read back is read back in its place** (`amends` in `brain/deliver.ts`): "Make it three tins, not four.", also with a "No," before it. "Make it so." is a yes.
 - **What the model asks back of an answer is what the yes sends** (`askOwn` in `brain/talk/asksBack.ts`): "Save the draft every five minutes instead?" "Yes." sends
   that sentence. A limit they said beside their yes stands in it, else their own words are said back; a question no yes answers ("Which months?") keeps nothing for
@@ -1027,6 +1028,8 @@ Chief to devices:
 - **Of those a talk is about, one is told by its place** (`inOrderOf`, `justOf` in `brain/saidWhom.ts`). Agents that came up one after the other stand in the order they came: "Ask the first one if it can go on." is for the one that came up first,
   never for whoever was spoken of last, and where nobody can tell nothing goes. "Ask it" and "ask them" are for the one agent in the last that was said. "Which of the two is further along?" is answered of these, by name: the model hears who they are, in order.
   Of two options it is the same (`understood` in `brain/heard.ts`): "The other one." is the one that Chief did not just speak of, "the first" and "the second" go by the order they were said in, and "Not that one, the other." is an answer, and no refusal.
+- **In a talk about an agent a question with a name that sounds like its own is about it** (`ofTalk` in `brain/nearName.ts`): "What did you just tell Shaw?", in a talk about Shop. Nobody is asked "Shop?" first, as nothing goes to anybody by it. An order by ear alone is still asked for,
+  and so is a name that the talk itself has brought up as another's. An agent's name that is written right is no doubted word, whatever the recognizer thinks of it: "Tell Shop to draft a sign." goes without a question for that.
 - **An order that names nobody goes to nobody** (`brain/which.ts`). "Tell them to stop.", with no agent spoken of before, went to one at random. "Them" code tells by itself, as above: of two just spoken of nobody asks which, also where they are told one by one, and where one alone was told the model hears who the other is. Of any other words, in the moment in which the message is read it is
   asked, by itself, whether they left open which one they mean: with the agent that was picked, what was said last by and to it, and the names of others. Then they hear "Who should I tell
   to stop?", or of anything but a stop "Who should I tell?", once, and the order goes to the one they name. It is not asked where they mean all of them, stand on that agent's question, or answer "Which one?".

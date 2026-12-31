@@ -11,7 +11,7 @@ import { openTalk, type Talk } from './talk.js'
 import { coded, FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 const NAMES = ['Docs', 'Shop', 'Garden', 'Bakery', 'Kitchen', 'Radio']
-let seen: string[] = []
+let seen: string[] = [], doubt: string[] | undefined
 /** What the model says of the word in question, and what it was asked. */
 let is: boolean | undefined, judged: MaybeName[] = []
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, all: ChiefAgent[], clock: number, voices: number, odds: number, lasts: boolean, order: string, wrote: string, picks: string[] | undefined, read: Heard[]
@@ -42,7 +42,7 @@ const say = async (text: string): Promise<string> => {
   const from = devices.clips.length, ends = devices.ends, last = devices.clips.at(-1)
   if (last) talk.line({ said: { id: last.id!, ok: true } })
   clock += 2_000
-  talk.line({ heard: { id: `t${++voices}`, text, loud: -20 } })
+  talk.line({ heard: { id: `t${++voices}`, text, loud: -20, ...(doubt && { unsure: doubt }) } })
   await devices.until(() => devices.clips.length > from || devices.ends > ends)
   while (talk.turn()) await new Promise((done) => setImmediate(done))
   return devices.clips.slice(from).map((clip) => clip.text).join(' ')
@@ -131,6 +131,26 @@ describe('an order for a name that is none here, and sounds like one', () => {
       if (!got().length) { order = 'Viết câu ngắn thôi.'; await say('Ừ.') }
       expect(got()).toEqual(['Sóng']); expect(judged).toEqual([])
     })
+  })
+  // In a talk about Shop "Shah", "Shaw" and "Mishap" were heard for it, and each cost a question of its own.
+  describe('in a talk about one of them', () => {
+    const about = async (): Promise<void> => { await again(4); wrote = '<say>Shop has the list.</say>'; await say('How is Shop doing?'); seen = [] }
+    it.each([['What did you just tell Shaw?', 'What did you just tell Shop?'], ['How is Shah doing?', 'How is Shop doing?'], ["What's Shaw waiting for?", "What's Shop waiting for?"], ["Read me Mishap's question.", "Read me Shop's question."], ['And what about Shaw?', 'And what about Shop?']])('"%s" asks nobody "Shop?"', async (heard, is_) => {
+      await about(); expect(await say(heard)).not.toBe('Shop?')
+      expect(judged).toEqual([]); if (seen.length) expect(seen.at(-1)).toContain(is_)
+    })
+    it.each(['Tell Shaw to hang the sign.', 'Ask Shah to hang the sign.', 'Can you ask Shaw to hang the sign?'])('an order is still asked for: "%s"', async (heard) => { await about(); expect(await say(heard)).toBe('Shop?'); expect(got()).toEqual([]) })
+    it('one that the talk itself brought up is that one', async () => {
+      await again(4); wrote = '<say>Shop waits for a word from Shaw.</say>'; await say('How is Shop doing?'); is = false; seen = []
+      await say('What did Shaw say?')
+      expect(seen.at(-1)).toContain('What did Shaw say?')
+    })
+    it('and with nobody spoken of before, it is asked', async () => { await four(); expect(await say('What is Shaw doing?')).toBe('Shop?') })
+  })
+  // "Tell Shop to draft a sign." was asked back, as the recognizer had a doubt about "Shop".
+  it('a name that is written right is not asked back for a doubt about it, and any other word is', async () => {
+    const tells = async (unsure: string[]): Promise<string[]> => { await four(); wrote = '<say></say>'; picks = ['Shop']; order = 'Draft a sign for the market.'; doubt = unsure; await say('Tell Shop to draft a sign for the market.'); doubt = undefined; return got() }
+    expect([await tells(['Shop']), await tells(['Shop', 'to']), await tells(['market'])]).toEqual([['Shop'], ['Shop'], []])
   })
   it('one that has stopped is no other one that sounds like it', async () => {
     await again(4); const some = [...all, { ...reader.add('Dock'), state: 'stopped' as const }]
