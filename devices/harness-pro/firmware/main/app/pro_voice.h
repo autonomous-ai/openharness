@@ -12,11 +12,8 @@ bool pro_voice_init(void);
 
 // Start a recording for `agent_id` (a gate-checked agent). After it returns pro_voice_start_pending() is true until
 // the recorder is running; false at once if the start was refused. `reply_id`: the card a Reply answers, else NULL.
-// `upload_id`: the id the caller opened Talk with (16 hex), or NULL to make one. `to`: on a line of Live, the agent that the words to "@chief" are for, else NULL.
+// `upload_id`: the id the caller opened Talk with (16 hex), or NULL to make one. `to`: of a voice note on a key of Live, the agent it is for, and no reply comes, else NULL.
 void pro_voice_begin(const char *agent_id, const char *reply_id, const char *upload_id, const char *to);
-// The voice goes on as another one, `upload_id`, from this moment on, with no sample lost between the two; what was said until now is sent as the
-// one it was. False: it cannot just now (it is on its way already, or its recorder is gone). Then end it, and begin the next as any.
-bool pro_voice_next(const char *upload_id);
 // send=true: stop and send what was recorded (the reply arrives as pro_app_voice_result). send=false: discard it.
 void pro_voice_end(bool send);
 

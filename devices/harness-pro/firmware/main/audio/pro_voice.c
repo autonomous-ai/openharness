@@ -32,6 +32,7 @@
 
 static const char *TAG = "pro_voice";
 static atomic_bool s_open, s_waiting;
+static atomic_bool s_unanswered;   // a voice note of the Pro's Live: nothing comes back for it
 // STARTING: pro_voice_begin is between claiming the recording and pro_rec_start returning. pro_voice_tick ignores
 // the voice until it clears, so it never judges (and discards) a start that is still being assembled.
 static atomic_bool s_starting;
@@ -96,6 +97,7 @@ void pro_voice_begin(const char *agent_id, const char *reply_id, const char *upl
     s_started_ms = ms();
     portEXIT_CRITICAL(&s_mux);
     atomic_store(&s_waiting, false);
+    atomic_store(&s_unanswered, to && to[0]);
     TEST_STEP(4);
     // False: unavailable, or the last clip is still finishing.
     const bool started = pro_rec_start(agent_id, lang, upload, reply_id, to);
@@ -106,16 +108,6 @@ void pro_voice_begin(const char *agent_id, const char *reply_id, const char *upl
     // microphone is never left streaming for a recording that is no longer open. The sender's voice.begin may be out:
     // its voice.abort follows unless the cable is dead (pro_cable ends its session before the link drop reaches here).
     if (started && !atomic_load(&s_open)) pro_rec_abort(!pro_cable_connected());
-}
-
-bool pro_voice_next(const char *upload_id)
-{
-    if (!atomic_load(&s_open) || atomic_load(&s_waiting) || pro_voice_start_pending() || !pro_rec_next(upload_id)) return false;
-    portENTER_CRITICAL(&s_mux);
-    snprintf(s_upload, sizeof s_upload, "%s", upload_id);
-    s_started_ms = ms();
-    portEXIT_CRITICAL(&s_mux);
-    return true;
 }
 
 // Discard the utterance and tell the daemon once (A_VOICE_ABORT): the recorder sends voice.abort, also after the clip
@@ -183,7 +175,12 @@ void pro_voice_tick(uint32_t now)
         s_wait_until = now + REPLY_WAIT_MS;
         portEXIT_CRITICAL(&s_mux);
         atomic_store(&s_waiting, true);
+        pro_rec_timed();
         pro_rec_stop();
+        return;
+    }
+    if (waiting && atomic_load(&s_unanswered)) {   // it is over once it is sent
+        if (!pro_rec_active() && atomic_exchange(&s_waiting, false)) atomic_store(&s_open, false);
         return;
     }
     if (waiting && (int32_t)(now - wait_until) >= 0) notice = "No response yet. Check Harness on your computer.";

@@ -166,7 +166,7 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
   }
   let saying = '', beganAt: number | undefined, made: { text: string; at: number } | undefined
   const devices: Devices = {
-    news: async () => {}, ready: async () => {}, room: async () => {}, aside: async () => {}, list: async () => {}, model: () => {},
+    news: async () => {}, keys: async () => {}, ready: async () => {}, room: async () => {}, aside: async () => {}, list: async () => {}, model: () => {},
     say: async (piece) => {
       // An answer comes a sentence at a time: it is heard whole here.
       const words = piece.text.replace(/\[[^\]]*\]\s*/g, '')

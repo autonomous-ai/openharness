@@ -18,10 +18,8 @@ import { chancesOf, type LookAccess } from './reason.js'
 const THROUGH_MS = 2_500
 
 /** Each from 0 to 1. Rejects with LookFailed where the model tells nothing. */
-export async function through({ said, silentMs, talk: { before }, isOnLine }: Paused, access: LookAccess, signal: AbortSignal): Promise<Chances> {
-  const who = isOnLine ? 'The agent' : 'Chief', last = before ? `${who} said last: "${before.text.replace(/\[\w+\]\s*/g, '')}"` : `${who} has said nothing yet.`
-  // On a line of LIVE the agent stands in Chief's place.
-  const system = isOnLine ? prompt('through').replaceAll('Chief', 'the agent') : prompt('through')
-  const [is, telling] = await chancesOf({ system, text: redact(`${last}\n\nThe person, since they began: "${said}"\n\nThey have been silent for ${silentMs < 1_000 ? 'half a second' : `${silentMs / 1_000} seconds`}.`), access, words: ['through', 'telling', 'on'], timeoutMs: THROUGH_MS, signal })
+export async function through({ said, silentMs, talk: { before } }: Paused, access: LookAccess, signal: AbortSignal): Promise<Chances> {
+  const last = before ? `Chief said last: "${before.text.replace(/\[\w+\]\s*/g, '')}"` : 'Chief has said nothing yet.'
+  const [is, telling] = await chancesOf({ system: prompt('through'), text: redact(`${last}\n\nThe person, since they began: "${said}"\n\nThey have been silent for ${silentMs < 1_000 ? 'half a second' : `${silentMs / 1_000} seconds`}.`), access, words: ['through', 'telling', 'on'], timeoutMs: THROUGH_MS, signal })
   return { through: is!, telling: telling! }
 }

@@ -1355,8 +1355,9 @@ An answer goes to the question it was given to, or nowhere. It never goes into a
   stays with them until its agent goes on; said once more, it goes when its agent has rested half a minute without it. With no room to note
   one, it is not sent.
 - **Between two computers** the other is asked first whether it is there, 12 s at most: *"Studio cannot be reached now."* is said only while
-  nothing went. Then it goes as `notice_post` does, sealed, and only between the person's own (`noticeSender`). A Harness from before this
-  is named: *"Harness on studio needs an update first."*
+  nothing went. Then it goes as `notice_post` does, sealed, and only between the person's own (`noticeSender`). To a computer whose Harness
+  knows nothing of Chief they go once as a dial's words do (`chiefSend.ts` `plain`), which tells nothing back: so its agent's screen is looked at before, and
+  nothing goes into a permission, over a draft, or to a question they had not heard; and they are there once they stand in its conversation, or its question is gone.
 - **Kept:** `chief-answers.json` on the agent's computer, 24 hours and 200 sends at most: ids and digests, no word of the person's or of an
   agent's. A short message can be guessed from its digest, so it stays between their own computers and out of every log.
   [Forgetting](#forgetting) empties it on each of them.

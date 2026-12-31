@@ -8,7 +8,7 @@ import { ensureUtf8Locale } from '../lib/childLocale.js'
 import { exitOnFatal, ignoreLogWriteErrors, installTimestampedConsole } from '../lib/log.js'
 import { chiefFolder } from './folder.js'
 import { Book, holding } from './shared/book.js'
-import type { ChiefAgent, ChiefLine, Devices, Log, ModelAccess, OpenBrain, OpenReader, Reader } from './types.js'
+import type { ChiefLine, Devices, Log, ModelAccess, OpenBrain, OpenReader, Reader } from './types.js'
 import { openOpened } from './opened.js'
 import { openTrace, tellRunning } from './watch/store.js'
 
@@ -25,27 +25,6 @@ export interface ChiefParts {
   devices: Devices
   past: Reader['past']
   openChief: (line: (line: ChiefLine) => void) => { close(): void }
-  /** Live's order on the Pro. */
-  keys: (ids: string[]) => Promise<void>
-}
-
-/** The agents the person wrote to, the one they wrote to last first. */
-export function liveOrder(agents: ChiefAgent[]): string[] {
-  return agents.filter((agent) => agent.personAt && agent.state !== 'gone').sort((a, b) => b.personAt.localeCompare(a.personAt)).map((agent) => agent.id)
-}
-
-/** Tells [keys] the order now and each time it changes, until the returned function is called. */
-function followOrder(reader: Reader, keys: ChiefParts['keys']): () => void {
-  let told: string | undefined
-  const tell = (): void => {
-    const order = liveOrder(reader.agents())
-    const now = order.join()
-    if (now === told) return
-    told = now
-    void keys(order)
-  }
-  tell()
-  return reader.follow(tell)
 }
 
 function pause(ms: number, signal: AbortSignal): Promise<void> {
@@ -89,13 +68,11 @@ async function runIn(book: Book, since: string, parts: ChiefParts, signal: Abort
     const brain = await parts.openBrain({ book, reader, devices: parts.devices, model, log, trace })
     const opened = openOpened({ folder, reader, log })
     const stream = parts.openChief((line) => { reader.line(line); opened.line(line); if (!('opened' in line)) brain.line(line) })
-    const unfollow = followOrder(reader, parts.keys)
     tellRunning(folder, { since, doing: 'ready' })
     log(`ready · ${reader.agents().length} agents on ${reader.machines().filter((machine) => machine.reachable).length} computers`)
     try {
       while (!signal.aborted && parts.folder() === folder) await pause(LOOK_MS, signal)
     } finally {
-      unfollow()
       stream.close()
       opened.close()
       await brain.close()
@@ -119,7 +96,7 @@ export async function startChief(): Promise<void> {
     import('./listen/reader.js'), import('./brain/brain.js'), import('./model.js'), import('../devices/chiefClient.js'),
   ])
   const devices = createChiefClient(env.ADAPTER_DATA_DIR)
-  await runChief({ folder: () => chiefFolder(), modelAccess, openReader, openBrain, openChief: devices.openChief, keys: devices.keys, past: devices.past, devices }, over.signal, (line) => console.log(line.startsWith('[chief]') ? line : `[chief] ${line}`))
+  await runChief({ folder: () => chiefFolder(), modelAccess, openReader, openBrain, openChief: devices.openChief, past: devices.past, devices }, over.signal, (line) => console.log(line.startsWith('[chief]') ? line : `[chief] ${line}`))
   // All is closed: the devices process's pipe is the last thing that holds this one open.
   process.stdin.destroy()
 }
