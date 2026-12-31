@@ -561,9 +561,9 @@ const ITS_OWN: Record<OfItself | 'out', Record<Tongue, string>> = {
   // Each part of these is so in the code, and nothing more is promised: not that the microphone is off (it runs, and only a recording is kept and sent), nor
   // that nobody keeps anything (backend/README.md, "Voice"; chief.md, "Behind the sign-in").
   near: { en: '[calm] I do, while the light is bright. My answers are out loud, so whoever is near hears those.', vi: '[calm] Đèn sáng thì Chief nghe. Chief trả lời thành tiếng, nên ai ở gần cũng nghe được.' },
-  kept: { en: '[calm] What we say is written down on your own computers. Your voice goes through our servers to become text, and I keep no sound.', vi: '[calm] Lời mình nói được ghi lại trên máy của mình. Giọng đi qua máy chủ để thành chữ, còn tiếng thì Chief không giữ.' },
+  kept: { en: '[calm] What we say is written down on your own computers. Your voice goes through our servers to become text, and I keep no sound.', vi: '[calm] Lời nói ở đây được ghi lại trên máy riêng. Giọng đi qua máy chủ để thành chữ, còn tiếng thì Chief không giữ.' },
   // And where the model that answers is not on our own servers (model.ts).
-  out: { en: "[calm] What we say is written down on your own computers, and I keep no sound. Your voice becomes text on our servers, and DeepSeek's model reads that text to answer you.", vi: '[calm] Lời mình nói được ghi lại trên máy của mình, còn tiếng thì Chief không giữ. Giọng thành chữ trên máy chủ, rồi mô hình của DeepSeek đọc chữ đó để trả lời.' },
+  out: { en: "[calm] What we say is written down on your own computers, and I keep no sound. Your voice becomes text on our servers, and DeepSeek's model reads that text to answer you.", vi: '[calm] Lời nói ở đây được ghi lại trên máy riêng, còn tiếng thì Chief không giữ. Giọng thành chữ trên máy chủ, rồi mô hình của DeepSeek đọc chữ đó để trả lời.' },
   hears: { en: '[calm] I listen while the light is bright, including twenty seconds after I speak.', vi: '[calm] Chief nghe khi đèn sáng, kể cả hai mươi giây sau khi nói xong.' },
 }
 export const ofItselfSaid = (what: OfItself | 'out', tongue: Tongue): string => ITS_OWN[what][tongue]
