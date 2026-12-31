@@ -334,6 +334,11 @@ const NOT_SO: Record<Exclude<Fit, 'so'>, { is: string; then: string }> = {
   before: { is: 'is an order from before, and nothing that they bring up now:', then: 'Answer what they say now.' },
   empty: { is: 'says no more than to whom:', then: 'Write what they want it to do, or ask them that.' },
 }
+/** They order it in these very words now: whatever a reader takes it for, that is none from before. */
+const ordersNow = (heard: string, message: string): boolean => {
+  const said = ` ${plain(heard)} `, at = said.indexOf(` ${plain(message)} `)
+  return at >= 0 && isOrder(heard) && !/ (?:not|never|don t|stop|without|không|đừng|khỏi|chưa)(?: to)?$/u.test(said.slice(0, at))
+}
 /** All that run, as the tool has it. */
 const EVERYONE = 'everyone'
 /** And so many get it with their yes to that. */
@@ -1030,7 +1035,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
         return no(WHICH_ONE(heard))
       }
       // Of those that run not two are left: then it is which one.
-      if (Array.isArray(whom) || (whom === 'ask' && to.length === 1)) return no(`"${heard}" does not say that all of them should have it, nor which one. Nothing was sent. Ask which one they mean.`)
+      if (Array.isArray(whom) || (whom === 'ask' && to.length === 1)) return no(`"${heard}" does not say that all of them should have it, nor which one. Nothing was sent. Ask which one they mean, with the names of those you think of in the question: a yes to that is enough.`)
       // "Nobody touches the map" had gone to the one that draws maps, and to nobody else.
       if (whom === true && !input.isById && !isOffered && !input.isSure && !earlier && !isAll && to.length < running.length - leftOut(running, heard).length && !hadAll.has(said.turn) && saysAllDo(reader.agents(), heard)) {
         hadAll.add(said.turn)
@@ -1085,7 +1090,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
         const how = await fits({ past, said: now, to: to.map(nameOf).join(', '), message }, said.turn.signal)
         if (said.turn.signal.aborted) return no('They went on speaking, so nothing was sent.')
         if (how === undefined) return no('Nobody could tell in time whether that is what they want. Nothing was sent. Ask them in one short question.')
-        if (how !== 'so') return no(`"${message}" ${NOT_SO[how].is} "${now}". Nothing was sent. ${NOT_SO[how].then}`)
+        if (how !== 'so' && !(how === 'before' && ordersNow(heard, message))) return no(`"${message}" ${NOT_SO[how].is} "${now}". Nothing was sent. ${NOT_SO[how].then}`)
         if (opens && (await opens).every(Boolean)) {
           if (said.turn.signal.aborted) return no('They went on speaking, so nothing was sent.')
           said.turn.onWhich?.()

@@ -176,7 +176,8 @@ that is whole: until then the door gives on none of it, and tells the talk only 
      before Monday? To confirm, say “yes, Shop.”`, and that goes.
    - A yes that names fewer than were asked about is for those alone (`fewerOf` in `brain/byName.ts`): "Yes, only for Shop.", "Yes, give it to Shop.", "Yes, all but
      Docs.", "Ừ, chỉ Shop thôi.", "Ừ, trừ Docs.", to an order for several and to a question that several ask. The others get nothing, and their question waits on. What
-     cannot be taken back is read back once more, with just these names, and goes with their next yes. Where others are about, "Yes, Shop." with nothing else in it tells only whose yes it is.
+     cannot be taken back is read back once more, with just these names, and goes with their next yes. Where others are about, "Yes, Shop." with nothing else in it tells only whose yes it is. To what
+     was read back it goes to Shop alone, at once: "Shop does it. The other three wait." It stands before them for those three, and their yes to that sends it.
    - A private one is read to whoever asks to hear it by the name: "Let's hear Shop.", "What does Shop say?", "Shop nói gì đấy?".
    - What names its agent goes at once ("Tell Shop to print it"), and so does an answer in words of its own that only fits that
      question ("Yes, print it", "the short one").
@@ -998,7 +999,8 @@ Chief to devices:
   order that Chief had in mind stays in the record, and is not sent.
 - **Whom an order is for is the model's alone to tell** (`brain/saidWhom.ts`), as they call an agent whatever they like. Code holds the border. "It" is one agent, however many the model
   calls. "Them" and "both" are those just spoken of: the two that they named last, else those that Chief told of, and of one that has written nothing Chief has no news, so that counts for
-  nobody. Another gets nothing, and the model hears whom they mean. With nobody just spoken of, "both" lacks which two, and "them" is asked once: "All eight?", or, of one that the model picked, "Which one should I tell?". Words that say all of them
+  nobody. "The first two", "the last one", "the other one", "hai đứa đầu" are those who stand there in what was said last of several, and "the other one" is whom they did not speak of last.
+  A yes to a question with names in it is for these, whatever they had called them before. Another gets nothing, and the model hears whom they mean. With nobody just spoken of, "both" lacks which two, and "them" is asked once: "All eight?", or, of one that the model picked, "Which one should I tell?". Words that say all of them
   ("everyone", "all of you", "cả nhóm", "đứa nào cũng") go to all at once, without those they leave out ("all but Lamp"). Else they are asked which one. A name that stands there as any other
   word may, in small letters or at the head of a sentence, is told to the model with what they said. Where they spoke of another too and it got nothing,
   by its name or as "the other one" of two just spoken of, the model hears that once the order went, and has the time to call `tell` for that one. Where it does not, another reader is asked
@@ -1006,9 +1008,10 @@ Chief to devices:
 - **An order that names nobody goes to nobody** (`brain/which.ts`). "Tell them to stop.", with no agent spoken of before, went to one at random. "Them" code tells by itself, as above. Of any other words, in the moment in which the message is read it is
   asked, by itself, whether they left open which one they mean: with the agent that was picked, what was said last by and to it, and the names of others. Then they hear "Which one should I
   tell?", once, and the order goes to the one they name. It is not asked where they mean all of them, stand on that agent's question, or answer "Which one?".
+- **An offer for one agent, and they say more of them** ("tell both", "kêu tụi nó …"): that is no yes to it but an order of its own (`isForMore` in `brain/saidWhom.ts`), and the offer is off.
 - **Every message for an agent is read before it goes** (`brain/fits.ts`): whether it is what they want that agent to get now. The model that holds the talk is asked for one word, with the last
   eight lines of the talk and what went to whom then: it is so, says more than they did, is against it, is an order from before, or says nothing to do. It goes where that is likely enough (`LEAST`).
-  Else, or with no word in 2.5 s, nothing goes, and the model hears why. Of a word that only code can count, a number that nobody said, no model is asked: it does not go. What they
+  What stands word for word in the order that they give now is none from before, whatever the word. Else, or with no word in 2.5 s, nothing goes, and the model hears why. Of a word that only code can count, a number that nobody said, no model is asked: it does not go. What they
   said stands beneath the message, and before it the line in which they gave the order, where what they say now has none of its words.
 - **In Vietnamese Chief has no word for "I" and none for "you"** (`brain/pronouns.ts`): "Chief chỉ nói được với các agent thôi.", also to who calls themselves anh, chị, em, tao or mình. A reply with one is
   asked for once more without, and where it still has one, code leaves it out. So it does with all else that is said aloud, whichever model wrote it: what an agent asks, what is told by itself, what is read back, an agent on LIVE (`asHeard`, at the voice).
