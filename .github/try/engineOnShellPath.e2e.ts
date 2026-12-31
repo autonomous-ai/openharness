@@ -81,8 +81,8 @@ it('Claude Code from npm, in a folder only the shell knows', async () => {
     await d.start(); client = await LocalClient.connect(d)
     const c = client
     await until('the accounts', async () => { const a = await c.request('accounts_list', {}, 60_000); return !a.error || null }, 60_000, 500)
-    const add = async () => { const a = await c.request('accounts_add', { engine: 'claude', creationId: randomUUID() }, 60_000); if (!a.account) throw new Error(`accounts_add: ${a.error}`); return a.account as { id: string; home: string } }
-    const ask = (payload: Json): Promise<Json> => c.request('engine_sign_in', payload, 60_000)
+    const add = async () => { const a = await client!.request('accounts_add', { engine: 'claude', creationId: randomUUID() }, 60_000); if (!a.account) throw new Error(`accounts_add: ${a.error}`); return a.account as { id: string; home: string } }
+    const ask = (payload: Json): Promise<Json> => client!.request('engine_sign_in', payload, 60_000)
     const begin = async (account: string, operation = { operationId: randomUUID(), account }) => {
       const at = Date.now(); let answer = await ask({ ...operation, start: true })
       for (let i = 0; i < 120 && answer.state === 'starting'; i++) { await wait(250); answer = await ask(operation) }
@@ -121,7 +121,7 @@ it('Claude Code from npm, in a folder only the shell knows', async () => {
     renameSync(`${claude}-away`, claude)
     writeFileSync(rc, `sleep 20\n${shellSetup}`); await wait(11_000)
     const slow = await add(), unread = await begin(slow.id)
-    say(/shell's setup/.test(unread.answer.detail ?? ''), 'a shell that hangs is told as that, not as not installed', `${unread.ms} ms: ${unread.answer.detail ?? unread.answer.state}`)
+    say(unread.answer.state === 'page', 'a shell that begins to hang later: the PATH it gave before is used', `${unread.ms} ms: ${unread.answer.detail ?? unread.answer.state}`)
     writeFileSync(rc, shellSetup); await wait(1_000)
     const mended = await begin(slow.id, unread.operation); say(mended.answer.state === 'page', 'the shell mended, Try again gives the page', mended.answer.detail ?? '')
     await ask({ ...mended.operation, cancel: true, left: true }).catch(() => ({}))
@@ -160,9 +160,18 @@ it('Claude Code from npm, in a folder only the shell knows', async () => {
     const log2 = d.log().slice(log1.length); say(!log2.includes(KEY) && !log2.includes('.npm-global'), 'no log line holds the key or the PATH')
 
     // ── an account left again, while an agent runs whose home nobody told
-    const last = await add(), again = await begin(last.id); await ask2(w, { ...again.operation, cancel: true, left: true })
+    const last = await add(), again = await begin(last.id); say(again.answer.state === 'page', 'beside running agents Add account gives the page', again.answer.detail ?? ''); await ask({ ...again.operation, cancel: true, left: true }).catch(() => ({}))
     say(!!(await until('the folder to go', () => !existsSync(last.home), 100_000, 500).catch(() => false)), 'beside running agents too, an account left goes with its folder')
-    function ask2(on: LocalClient, payload: Json) { return on.request('engine_sign_in', payload, 60_000).catch(() => ({})) }
+    w.close(); await d.stop()
+
+    // ── a daemon whose person's shell hangs from its start
+    writeFileSync(rc, `sleep 20\n${shellSetup}`)
+    await d.start(); client = await LocalClient.connect(d)
+    const never = await add(), hung = await begin(never.id)
+    say(/shell's setup/.test(hung.answer.detail ?? ''), 'a shell never read is told as that, not as not installed', `${hung.ms} ms: ${hung.answer.detail ?? hung.answer.state}`)
+    writeFileSync(rc, shellSetup); await wait(1_000)
+    const better = await begin(never.id, hung.operation); say(better.answer.state === 'page', 'that shell mended, Try again gives the page', `${better.ms} ms ${better.answer.detail ?? ''}`)
+    await ask({ ...better.operation, cancel: true, left: true }).catch(() => ({}))
   } catch (error) { say(false, `stopped: ${String((error as Error).message).slice(0, 400)}`) } finally {
     console.log(`=== the daemon's lines\n${d.log().split('\n').filter((l) => /\[(engine|env|engine-sign-in|voice-route|one-shot|window-names|oneshot|accounts?)\b/.test(l)).map((l) => l.replaceAll(d.root, '~root')).slice(-60).join('\n')}`)
     client?.close(); await dials.close().catch(() => {}); await d.close().catch((e) => note(`close: ${String(e).slice(0, 200)}`)); model.close()
