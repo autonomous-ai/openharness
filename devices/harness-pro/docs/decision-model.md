@@ -228,7 +228,7 @@ What passes the Harness server, the calls and the questions, is in its memory an
 2. **Concurrency.** Each card learns for one person at a time, and a second `PUT` meanwhile is learned next. Work is told again until it is answered (after 0.4 s,
    then twice as long each time, while no request waits; 3 s after one took it), under one id, and a server does each id once. Once whoever asked is answered or
    gone it is told no more. Two computers that send first calls at once may land on two servers: the later one stands, and the other forgets them after 30 days.
-3. **Read cost.** A pick is one request: some 5 KB up packed, 1 KB down, 0.3 s. The state is under 1 KB, asked at a start, each night, and every ten minutes while it
+3. **Read cost.** A pick is one request: some 5 KB up packed, 1 KB down, 0.7 s. The state is under 1 KB, asked at a start, each night, and every ten minutes while it
    learns. The calls go once a night, and by day each time there are half as many more: 110 KB packed for 1.8 MB of one person's file, 906 KB for 5 MB. Each person's
    night begins at a minute of its own between three and four.
 4. **Scale.** 2,439 calls take one card 28 minutes, so it learns some 40 such nights in its twenty hours, and most people have fewer. A night has two hours and a minute more for every 40 calls, eight hours at most. At ten times the people there are

@@ -135,6 +135,9 @@ the same six hours, and the person's own model is asked with them too. On 448 ca
 | With the 12 nearest | 246 | 18 | 1.044 |
 | With these and their last five | **248** | **20** (12 to 1, p 0.003) | **1.025** (0.126 less, 0.088 to 0.167) |
 
+So it was measured with each order read whole. As a GPU server reads it, what they share once, 3 of the 448 picks are others: 247 right, and 19 of the 64. A question
+took 0.55 s there, three to five orders, and 0.13 s to find what is alike among 4,102 past calls.
+
 It is not taught with them: taught so it is no better (112 of 144 to 111, 12 of 30 to 13), and a step takes four times as long. Chief's own model has as many right with
 the short lines as with the 16 told whole (243 to 245 of 318, 10 to 12, p 0.83), and sees more of the others (12 to 9 of 64).
 

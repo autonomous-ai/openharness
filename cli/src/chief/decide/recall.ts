@@ -1,7 +1,7 @@
 /**
  * Chief's pick with the person's own past calls beside the question: the 12 most like it and the last five of the same six hours, each a line with what its agent
- * proposed, what they took and what they said. Of 318 calls that nothing was chosen by it had 243 to 245 right this way, as many as with the 16 nearest told whole, and it
- * saw 10 to 12 of the 64 where they chose otherwise than the agent, where that saw 9 (2026-12-31). The person's own model is asked with the same (own.ts).
+ * proposed, what they took and what they said. Of 318 calls that nothing was chosen by it had 243 right this way, and 245 with the 16 nearest told whole (10 to 12, p 0.83), and it
+ * saw 12 of the 64 where they chose otherwise than the agent, and 9 with those (2026-12-31). The person's own model is asked with the same (own.ts).
  *
  * What was measured is devices/harness-pro/training/recall.py, and this is the same word for word: testing/recall.json holds
  * the two to each other.
