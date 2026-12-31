@@ -345,7 +345,7 @@ export async function join(seen: Seen, d: Decision, desk: Desk, own?: string): P
  * shown. What they were shown they have judged, and a second judge of the same words only loses decisions (measured on
  * 99 real moments, 2026-12-29: 7 of 43).
  */
-export async function settles(word: { agent: string; message: number }, seen: Seen, shown: Set<number>, { reader }: Desk): Promise<{ ok: boolean; code: string }> {
+export async function settles(word: { agent: string; message: number }, seen: Pick<Seen, 'agent' | 'name'>, shown: Set<number>, { reader }: Pick<Desk, 'reader'>): Promise<{ ok: boolean; code: string }> {
   const agents = reader.agents()
   const found = findAgent(agents, word.agent)
   const no = (why: string) => ({ ok: false, code: `The check says ${flat(word.agent, 60)} #${word.message} settles it, but ${why}, so it stands.` })
