@@ -39,6 +39,8 @@ describe('whom an agent speaks to', () => {
   it('is told where only other agents wrote to it for hours: "you" in its words is one of them', () => {
     expect(look([12, 'person', 'Get the labels right.'], [1, 'other', PM])).toContain('\nThe person last wrote to it 12 h ago. Since then it hears from other agents, last from warehouse // PM-1a2b.\n')
     expect(look([1, 'other', PM])).toContain('\nThe person never wrote to it. Since then it hears from other agents, last from warehouse // PM-1a2b.\n')
+    // The last thing it is told, too: it took "please run it as well", written to that one, for the person's (2026-12-31).
+    expect(look([1, 'other', PM]).split('\n').at(-1)).toBe('It wrote that to "warehouse // PM-1a2b": its "you" is that agent, and so is whoever it asks without a name to run, check or answer something. Only what nobody but the person can give is asked of them.')
     expect(look([1, 'other', `[Harness] Agent Messages are on in your account. Teammates in tab "warehouse":\n  PM · Mac 2\n\n${PM}`])).toContain('last from warehouse // PM-1a2b.')
   })
   it('and not where the person wrote to it since, or a program did', () => {

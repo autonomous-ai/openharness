@@ -155,10 +155,10 @@ const agents = (text = '') => [...text.matchAll(/^=== (?:agent (?=\w))?(\w+)/gm)
 
 describe('a look', () => {
   it('is told the names of the others about, behind all else, and nothing more of them', async () => {
-    const { turn, looked } = open(kept({ shop: [[-9, 'person', 'Build it'], [0, 'agent', 'Harbor, please run it once.']], harbor: [[-90, 'person', 'Paint the red door'], [-80, 'agent', 'Painted.']], gone: [[-90, 'person', 'x'], [-80, 'agent', 'y']] }), {})
+    const { turn, looked } = open(kept({ shop: [[-9, 'person', 'Build it'], [0, 'agent', 'Harbor, please run it once.']], harbor: [[-90, 'person', 'Paint the red door'], [-80, 'agent', 'Painted.']], docs: [[-90, 'person', 'x'], [-80, 'agent', 'y']], shut: [[-90, 'person', 'x'], [-80, 'agent', 'y']] }, { shut: { state: 'stopped' } }), {})
     await turn(1)
     const text = looked.find((one) => one.includes('=== shop'))!
-    expect(text.split('\n\n').at(-1)).toBe('The other agents about, by name: harbor, gone.')
+    expect(text.split('\n\n').at(-1)).toBe('The other agents about, by name: "harbor", "docs".')
     expect(text).not.toContain('Painted')
   })
 
@@ -167,7 +167,7 @@ describe('a look', () => {
     const { turn, looked } = open(kept({ shop: [[-9, 'person', 'Build it'], [0, 'agent', 'w47x, please run it once.']], ...many }), {})
     await turn(1)
     const names = looked.find((one) => one.includes('=== shop'))!.split('\n\n').at(-1)!
-    expect(names).toMatch(/^The other agents about, by name: w47x, /)
+    expect(names).toMatch(/^The other agents about, by name: "w47x", /)
     expect(names.split(': ')[1]!.split(', ')).toHaveLength(40)
   })
 

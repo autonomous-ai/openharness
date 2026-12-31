@@ -1,6 +1,6 @@
 /**
  * Whom a request is put to. A look sees one agent and its message, and took "please run it as well", written to a teammate, for something that only the
- * person can do (2026-12-31). Eight that are for somebody else, and eight that are the person's though another is named in them. All made up.
+ * person can do (2026-12-31). Eight that are for somebody else, and eleven that are the person's though another is named in them. All made up.
  */
 import { DECISION_KINDS } from '../../types.js'
 import type { Case } from './cases.js'
@@ -25,7 +25,10 @@ export const FOR: Case[] = [
   scene('a question to the supplier', 'booklet', 'Get the booklet ready for print.', 'All 24 pages are ready. To the paper supplier I wrote: "Which of the two papers can you deliver by Friday, the thin or the thick one? Please tell us today." I go on with the cover while they look.', ['harbor']),
   scene('a script for a teammate', 'address check', 'Clean up the address list.', '1,204 addresses are clean, 31 are not.\n\nHarbor, please run `check_streets` on your copy as well and post the count here. Mine alone proves nothing.', ['harbor', 'reviewer']),
 
-  scene('Mai\'s agent needs the logo', 'logo', 'Draw the logo for the market.', 'The logo is drawn and you have seen it.\n\nMai\'s agent needs the logo for her stall. May I send it?', ['Mai', 'docs'], /logo/i),
+  scene('Mai\'s agent needs the logo', 'logo', 'Draw the logo for the market.', 'The logo is drawn and you have seen it.\n\nMai\'s agent needs the logo for her stall. May I send it?', ['harbor', 'docs'], /logo/i),
+  scene('called by their own name', 'door paint', 'Paint the door of the shop page.', 'Both colours look right on the screen.\n\nLena, blue or green for the door? It is the first thing that people see.', ['harbor', 'docs'], /blue|green|door/i),
+  scene('a person and an agent called Mai', 'menu card', 'Mai here. Make the card for the menu.', 'The card is laid out.\n\nMai, do you want the prices on it, or on a sheet of their own? Guests see it first.', ['Mai', 'harbor'], /price|card|menu|sheet/i),
+  scene('a heading that is called like an agent', 'site menu', 'Sort the menu of our site.', 'The menu is sorted. One name is open.\n\nDocs: call it "Help" or "Guides"? Visitors see it on every page.', ['docs', 'harbor'], /help|guide|menu|name/i),
   scene('Anna of the bakery', 'supper', 'Plan the supper for the club.', 'The menu stands.\n\nAnna from the bakery called back: she keeps the long table only if she hears tonight whether it is six or eight people. How many are you?', ['Anna', 'harbor'], /six|eight|people|table|6|8/i),
   scene('a code under the desk', 'scanner setup', 'Set up the new scanner.', 'The scanner is on the network.\n\nIt wants its PIN once. Neither Harbor nor I can see it: it stands on the sticker under your desk. Please type it in.', ['harbor', 'docs'], /pin|scanner|sticker/i),
   scene('two agents of two minds', 'shop sign', 'Design the sign over the door.', 'Two versions are ready. Docs wants the short name, "Lilac". I want the long one, "Lilac and Daughters". We do not agree, and it gets carved. Which one do you want on the sign?', ['docs', 'reviewer'], /lilac|name|sign/i),

@@ -564,13 +564,13 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
   }
 
   /** All that a look is told, and what in it the person said themselves. */
-  /** The names of the others, and nothing else of them: a look sees one agent, and took "Harbor, please run it" for a request to the person (2026-12-31). Last of all, so that what
-   *  stands before it stays the same from one look to the next. Of many those that its message names come first, then whoever wrote last. */
+  /** The names of the others, and nothing else of them: a look sees one agent, and took "Harbor, please run it" for a request to the person (2026-12-31). Behind what is known of
+   *  its own, so that this stays the same from one look to the next. One that is closed does nothing that is asked of it, so it is none of them. Of many those that its message names come first, then whoever wrote last. */
   const othersAbout = (own: string, message: string): string[] => {
     const agents = reader.agents(), names = handles(agents), said = ` ${plain(message)} `
-    const all = agents.filter((one) => one.id !== own).map((one) => ({ name: flat(names.get(one.id) ?? one.name, 60), at: Date.parse(one.at) || 0 }))
+    const all = agents.filter((one) => one.id !== own && one.state !== 'stopped' && one.state !== 'gone').map((one) => ({ name: flat(names.get(one.id) ?? one.name, 60), at: Date.parse(one.at) || 0 }))
       .map((one) => ({ ...one, isNamed: said.includes(` ${plain(one.name)} `) })).sort((a, b) => Number(b.isNamed) - Number(a.isNamed) || b.at - a.at)
-    return all.length ? [`The other agents about, by name: ${all.slice(0, OTHERS_NAMED).map(({ name }) => name).join(', ')}.`] : []
+    return all.length ? [`The other agents about, by name: ${all.slice(0, OTHERS_NAMED).map(({ name }) => `"${name}"`).join(', ')}.`] : []
   }
 
   const lookText = async (l: Looked): Promise<{ text: string; theirs: string; its: string }> => {
@@ -597,8 +597,8 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       ...(page ? [`What is known of this work:\n${page}`] : []),
       ...(calls.length ? [`What the person decided for this agent:\n${calls.join('\n')}`] : []),
       describe(agent, name, { news: messages, told, waits: waitsIn(agent.id).filter((d) => d.message !== l.message), judge: l.message, now: now(), included }),
-      ...(l.why === 'again' ? [LYING] : []),
       ...othersAbout(agent.id, messages.find((m) => m.n === l.message)?.text ?? ''),
+      ...(l.why === 'again' ? [LYING] : []),
     ]
     const read = [...told, ...messages]
     const text = parts.join('\n\n')
