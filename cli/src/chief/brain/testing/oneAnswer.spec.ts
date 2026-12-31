@@ -79,6 +79,12 @@ it.each([['/v1/messages/count_tokens', 'POST'], ['/v1/models', 'GET'], ['/v1/mes
   expect(came).toEqual([])
 })
 
+it('refuses a page in a browser, whatever it asks', async () => {
+  const answer = await fetch(`${relay.url}/v1/messages`, { method: 'POST', headers: { origin: 'https://elsewhere.example' }, body: JSON.stringify(question()) })
+  expect([answer.status, came, said]).toEqual([403, [], ['refused here: a page in a browser asks']])
+  expect((await ask()).status).toBe(200)
+})
+
 it('names neither the key nor the address where nobody answers', async () => {
   upstream.closeAllConnections()
   await new Promise((done) => upstream.close(done))
