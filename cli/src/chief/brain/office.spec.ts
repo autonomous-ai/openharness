@@ -215,11 +215,10 @@ describe('a bare yes or no answers a question only where that was the last thing
     expect(back).toMatch(/\?$/)
     expect(devices.sends).toHaveLength(1)
   })
-  it('"No." takes back what had just gone, and is no answer to that question', async () => {
+  it('"No." right after something went sends nothing, and is no answer to that question', async () => {
     await say('Tell Shelf to use the oak.')
-    expect(await say('No.')).toMatch(/I told Shelf to stop\./)
-    expect(devices.sends).toHaveLength(2)
-    expect(devices.sends[1]!.agentId).toBe(devices.sends[0]!.agentId)
+    await say('No.')
+    expect(devices.sends).toHaveLength(1)
     expect(decisions.get(note.id)!.how).toBeUndefined()
   })
   it('and after an answer to what they asked about it, it is still that question', async () => {

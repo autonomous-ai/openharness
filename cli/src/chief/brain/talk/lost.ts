@@ -2,7 +2,7 @@
  *  told, and nothing goes. They are asked only where it cannot be undone once it goes. */
 import { errorKind } from '../../../lib/log.js'
 import type { Exchange, Stands } from '../brief.js'
-import { isChange } from '../change.js'
+import { isChange, wantsNone } from '../change.js'
 import type { Again, Sent, Turn } from '../deliver.js'
 import { plain } from '../heard.js'
 import type { Waits } from '../picking.js'
@@ -79,6 +79,8 @@ export function openLost(talk: Talking): Lost {
     const at = since.get(id)?.at ?? Infinity
     return Date.parse(talk.reader.agent(agent)?.personAt ?? '') > at || talk.past.some(({ t, sent }) => Date.parse(t) > at && sent?.some((one) => one.agent === agent && one.ok))
   }
+  /** Something of theirs was for that agent since, whatever became of it: rather no second sending than one over what they said later. */
+  const isOlder = (id: string, one: Again): boolean => hasNewer(id, one) || (talk.toldAt.get(one.agent) ?? 0) > (since.get(id)?.at ?? Infinity)
   /** What never got there, for aloud: not where somebody may hear it, or did not hear it the first time either. */
   const forAloud = (id: string): string | undefined => {
     const words = talk.lost.get(id)!.text.split('\n')[0]!
@@ -104,7 +106,8 @@ export function openLost(talk: Talking): Lost {
   const goesAgain = async (one: Again, isWanted: () => boolean): Promise<{ how: How; sent?: Sent }> => {
     const d = one.decision === undefined ? undefined : talk.decisions.get(one.decision), words = d?.words ?? one.text.split('\n')[0]!
     const turn: Turn = { heard: words, before: '', signal: new AbortController().signal, sent: [], done: new Map(), step: '', isResend: true }
-    const second = await talk.delivery.whole(turn, d && typeof d.call === 'number' ? { decision: d.id, option: d.call } : { agents: [one.agent], words }).catch(() => ({}))
+    // All that goes is judged, and not only what stands first in it.
+    const second = await Promise.all([talk.delivery.whole(turn, { agents: [one.agent], words: one.text }), d && typeof d.call === 'number' ? talk.delivery.whole(turn, { decision: d.id, option: d.call }) : undefined]).then((all) => all.find(Boolean)).catch(() => ({}))
     if (second) return { how: 'ask' }
     if (!isWanted()) return { how: 'not' }
     // It is told of whatever happens here.
@@ -135,11 +138,13 @@ export function openLost(talk: Talking): Lost {
     // Taken back, or said again since: that one is followed. A bare "Never mind." may have been to anything: what it took back is marked.
     if (isOver()) { talk.lost.delete(key); return write({ landed: end }) }
     // A word to stop never goes late: it would stop what came after.
-    if (again && !isAgain && !hasNewer(key) && !isChange(mine.text.split('\n')[0]!)) {
+    // Nor does anything go by itself where the next they said was a no or a wait, or so much was said since that this is not known.
+    const next = said && talk.past.find((line) => line.heard && line.t > said.t)
+    if (again && !isAgain && said && !isOlder(key, mine) && !(next && wantsNone(next.heard)) && !isChange(mine.text.split('\n')[0]!)) {
       // Nobody is told of it before that is known.
       talk.lost.delete(key);
       // They may say something in that time.
-      ({ how, sent } = await goesAgain(mine, () => !isOver() && !hasNewer(key, mine)))
+      ({ how, sent } = one.isRead ? { how: 'ask' as const, sent } : await goesAgain(mine, () => !isOver() && !isOlder(key, mine)))
       if (!sent && isOver()) return write({ landed: end })
     }
     write({ landed: { ...end, ...(sent && { again: { agent: agentId, ok: sent.ok, isAgain: true, text: one.text, ...(one.went && { went: one.went }), ...(d && { decision: d.id }), ...(sent.unknown && { unknown: true }), ...(sent.held && { held: true }), ...(sent.asks && { asks: true }), ...(sent.id && { id: sent.id }) } }) } })

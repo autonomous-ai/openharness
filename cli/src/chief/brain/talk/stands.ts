@@ -79,7 +79,7 @@ export function openStandsOn(talk: Talking): StandsOn {
     if (one.view && one.table) talk.decisions.heardView(one.table)
     talk.reports.line(one)
     if (one.wished) talk.ideas?.wish?.(at)
-    for (const to of one.sent ?? []) if (to.id) talk.underWay.set(to.id, to)
+    for (const to of one.sent ?? []) { talk.toldAt.set(to.agent, Math.max(at, talk.toldAt.get(to.agent) ?? 0)); if (to.id) talk.underWay.set(to.id, to) }
     for (const id of one.unwanted ?? []) { const to = talk.underWay.get(id); if (to) { to.unwanted = true; to.ok = false; delete to.held; delete to.asks } }
     if (one.landed) {
       const to = talk.underWay.get(one.landed.id)

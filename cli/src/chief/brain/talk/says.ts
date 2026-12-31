@@ -238,7 +238,7 @@ export function openSays(talk: Talking): Says {
   const isDoubted = ({ heard, unsure, isWhose }: Answering): boolean => !isWhose && (isShaky(heard, unsure) || isAllDoubted(heard, unsure))
   const exchange = (turn: Answering, said: string): Exchange => ({
     t: talk.iso(turn.since), heard: turn.whole ?? turn.heard, said, ...(turn.isMeasure && turn.loud !== undefined && { loud: turn.loud }), ...(turn.asked && { table: turn.asked.id }), ...(turn.wished && { wished: true }), ...(isDoubted(turn) && { isDoubted: true }), ...(turn.isFound && { isOrder: true }),
-    ...(turn.sent.length && { sent: turn.sent.map(({ agent, ok, unknown, held, asks, id, isAgain, text: words, decision }) => ({ agent, ok, ...(isAgain && { isAgain }), ...(unknown && { unknown }), ...(held && { held }), ...(asks && { asks }), ...(id && { id, text: words, ...(decision && { decision }) }), ...(turn.currentFact && ok && { text: words }), ...(words && { went: words.split('\n')[0]!.slice(0, 200) }) })) }),
+    ...(turn.sent.length && { sent: turn.sent.map(({ agent, ok, unknown, held, asks, id, isAgain, isRead, text: words, decision }) => ({ agent, ok, ...(isAgain && { isAgain }), ...(id && isRead && { isRead }), ...(unknown && { unknown }), ...(held && { held }), ...(asks && { asks }), ...(id && { id, text: words, ...(decision && { decision }) }), ...(turn.currentFact && ok && { text: words }), ...(words && { went: words.split('\n')[0]!.slice(0, 200) }) })) }),
   })
 
   /** The decision that still waits for what [one] did not take: with others that did, it is one of its own now. */
@@ -432,6 +432,8 @@ export function openSays(talk: Talking): Says {
     }
     const its_ = up && (isTold ? questionsIn(up.spoken) || up.spoken : isIdea(up) ? asIdea(up) : words(up))
     // What is put to them is said whole: their own answer gives way to it.
+    // Of what went, and of nothing else: what they take back next is that.
+    if (became && !said_ && !its_ && turn.sent.some((one) => one.ok)) stands.went = true
     const mine = its_ && [saidIn(turn), became, said_, its_].join(' ').length > MOST_LETTERS ? few(said_, { sentences: 1, letters: Math.max(40, MOST_LETTERS - its_.length - became.length - saidIn(turn).length) }) : said_
     // Not asked for, and there for "try again": it went a second time by itself, where that could help (deliver.ts).
     const again = up || said_.includes('?') ? [] : missed(turn)
