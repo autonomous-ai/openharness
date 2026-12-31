@@ -361,6 +361,15 @@ describe('Chief’s own engine', () => {
     expect([requests.length, files().sort()]).toEqual([1, ['2.1.358', join('2.1.358', 'claude')]])
   })
 
+  // Windows' tar reads what it is given in the computer's code page: C:\Users\Của tôi was "C?a t?i", and nothing was ever installed there.
+  it('names no folder to tar, whose letters it may not read', async () => {
+    const started = vi.spyOn(tied, 'spawnTied'), home = join(folder, 'của tôi 田中')
+    const file = await ensureEngine(home, pkg, { signal: new AbortController().signal, space })
+    expect(readFileSync(file)).toEqual(shipped)
+    const [, args, options] = started.mock.calls[0]!
+    expect([args.join(' '), options?.cwd]).toEqual([`-xzOf package.tgz package/${pkg.binary}`, join(home, 'engine')])
+  })
+
   it('needs no room for the one it kept, and leaves it on no full disk', async () => {
     const spawn = tied.spawnTied
     const started = vi.spyOn(tied, 'spawnTied').mockImplementation((_file, args, options) => spawn(join(folder, 'no tar'), args, options))

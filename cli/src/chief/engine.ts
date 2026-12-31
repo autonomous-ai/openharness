@@ -115,8 +115,9 @@ async function download(pkg: EnginePackage, path: string, signal: AbortSignal): 
  *  with links or other paths cannot write a file by a name of its own. */
 async function unpack(tar: string, archive: string, file: string, pkg: EnginePackage, signal: AbortSignal): Promise<void> {
   const until = AbortSignal.any([signal, AbortSignal.timeout(UNPACK_MS)])
-  const child = spawnTied(tar, ['-xzOf', archive, 'package/' + pkg.binary], {
-    stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, env: {},
+  // In its folder and by its bare name: Windows' tar loses the letters of a path that are not in the computer's code page.
+  const child = spawnTied(tar, ['-xzOf', basename(archive), 'package/' + pkg.binary], {
+    cwd: dirname(archive), stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, env: {},
   })
   const abort = () => { child.kill() }
   until.addEventListener('abort', abort, { once: true })
