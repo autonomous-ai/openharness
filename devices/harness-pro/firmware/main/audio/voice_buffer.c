@@ -247,15 +247,48 @@ unsigned voice_level_feed(voice_level_t *meter, const int16_t *pcm, size_t sampl
     return value < 64 ? 0 : value < 180 ? 1 : value < 500 ? 2 : value < 1600 ? 3 : 4;
 }
 
-// 1.5 s of voice begin it, and a pause between words takes back a fifth of what it lasts; ten seconds without any end it.
-enum { ROOM_PAUSE = 5, ROOM_VOICED = 150 * ROOM_PAUSE, ROOM_QUIET = 1000 };
-
-bool voice_room_feed(voice_room_t *room, bool near)
+// How long one swing of the sound lasts, in samples at 4 kHz, between them too: the shortest that fits about as well as the best.
+static float period(const int16_t *low)
 {
-    room->quiet = near ? 0 : room->quiet + (room->quiet < ROOM_QUIET);
-    if (near) room->voiced += room->voiced < ROOM_VOICED ? ROOM_PAUSE : 0;
-    else if (room->voiced) room->voiced--;
-    if (room->quiet == ROOM_QUIET) *room = (voice_room_t){.quiet = ROOM_QUIET};
-    else if (room->voiced >= ROOM_VOICED) room->talk = true;
+    const int16_t *now = low + VOICE_HUM - HUM_NOW;
+    float own = 1, best = 0, fits[HUM_MOST + 1];
+    for (int i = 0; i < HUM_NOW; i++) own += (float)now[i] * now[i];
+    for (int back = HUM_LEAST; back <= HUM_MOST; back++) {
+        float both = 0, then = 1;
+        for (int i = 0; i < HUM_NOW; i++) {
+            both += (float)now[i] * now[i - back];
+            then += (float)now[i - back] * now[i - back];
+        }
+        fits[back] = both > 0 ? both / sqrtf(own * then) : 0;
+        if (fits[back] > best) best = fits[back];
+    }
+    for (int back = HUM_LEAST + 1; back < HUM_MOST; back++) {
+        const float a = fits[back - 1], b = fits[back], c = fits[back + 1];
+        if (b >= .85f * best && b >= a && b >= c) return back + (a - 2 * b + c < 0 ? .5f * (a - c) / (a - 2 * b + c) : 0);
+    }
+    return 0;
+}
+
+// A compressor that started was taken for people, ten times in 17 minutes of an empty office (2027-01-01): it hums as a voice does until
+// the room is learnt anew, five seconds later. But who speaks holds no tone: the pitch of a voice moves by 1.4 to 23 of a hundred within
+// 40 ms in most of its blocks, a machine's in one of ten, and music stands and jumps. Seventeen kinds of noise in five rooms: no machine
+// that runs evenly and no music is taken for people, a drill is; of twenty made-up voices at a desk's distance 97 of 100 are heard.
+// About a second of that begins it. What hums and stands takes back three fifths of what moves gives, a pause a tenth; ten seconds without end it.
+enum { ROOM_MOVES = 10, ROOM_STANDS = 6, ROOM_VOICED = 400, ROOM_QUIET = 1000 };
+
+bool voice_room_feed(voice_room_t *room, const voice_activity_t *state, bool near)
+{
+    const float now = near ? period(state->low) : 0, then = room->period[room->at];
+    room->period[room->at] = now;
+    room->at = (room->at + 1) % ROOM_GLIDE;
+    const bool both = now > 0 && then > 0;
+    const float by = !both ? 1 : now > then ? now / then : then / now;
+    const bool moves = by >= 1.014f && by <= 1.23f;
+    room->voiced += moves ? ROOM_MOVES : both ? -ROOM_STANDS : -1;
+    if (room->voiced < 0) room->voiced = 0;
+    if (room->voiced > ROOM_VOICED) room->voiced = ROOM_VOICED;
+    room->quiet = moves && room->voiced >= ROOM_VOICED / 3 ? 0 : room->quiet + (room->quiet < ROOM_QUIET);
+    if (room->quiet == ROOM_QUIET) room->talk = false;
+    else if (room->voiced == ROOM_VOICED) room->talk = true;
     return room->talk;
 }

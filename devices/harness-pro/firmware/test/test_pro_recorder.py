@@ -147,7 +147,7 @@ static bool audio_capture_room(int16_t *pcm, size_t samples) {
     assert(!mic_open && samples == BLOCK && self->function == capture);
     if (is == ROOM_NONE || (is == ROOM_CLIPS && calls++ % 13 == 0)) return false;
     const int at = (int)atomic_fetch_add(&room_blocks, 1) * BLOCK;
-    for (int i = 0; i < BLOCK; i++) pcm[i] = desk_sample(desk_room(at + i) * 150 + (is == ROOM_EMPTY ? 0 : desk_voice(at + i) * 4000));
+    for (int i = 0; i < BLOCK; i++) pcm[i] = desk_sample(desk_room(at + i) * 150 + (is == ROOM_EMPTY ? 0 : desk_talk(at + i) * 4000));
     return true;
 }
 static bool audio_capture_start(void) {
@@ -284,6 +284,26 @@ static void room_goes(unsigned is, unsigned blocks) {
     atomic_store(&room_is, is);
     while (atomic_load(&room_blocks) - from < blocks) sched_yield();
 }
+// THAT somebody talks is all there is of it: nothing goes to the cable, no sound comes into the memory a recording is sent from, and how loud they are is told to nobody.
+static void only_that_they_talk(void) {
+    char id[24];
+    start(HEALTHY, id); atomic_store(&start_gate, true); wait_idle();
+    const unsigned told[] = {begins, ends, aborts, frames, short_frames, atomic_load(&cancels)};
+    const size_t sent = pcm_bytes;
+    const unsigned is[] = {pro_rec_level(), pro_rec_near(), pro_rec_since(), pro_rec_loudness(), pro_rec_envelope(), pro_rec_active(), pro_rec_recording()};
+    memset(s_storage, 0x5a, BUFFER_BYTES);
+    room_goes(ROOM_VOICE, 3000);   // thirty seconds
+    assert(pro_rec_room());
+    for (size_t i = 0; i < BUFFER_BYTES; i++) assert(s_storage[i] == 0x5a);
+    assert(!voice_buffer_used(&s_buffer) && pcm_bytes == sent);
+    const unsigned then[] = {begins, ends, aborts, frames, short_frames, atomic_load(&cancels)};
+    assert(!memcmp(told, then, sizeof told));
+    const unsigned are[] = {pro_rec_level(), pro_rec_near(), pro_rec_since(), pro_rec_loudness(), pro_rec_envelope(), pro_rec_active(), pro_rec_recording()};
+    assert(!memcmp(is, are, sizeof is));
+    room_goes(ROOM_EMPTY, 1200);
+    while (pro_rec_room()) sched_yield();
+    atomic_store(&room_is, ROOM_NONE);
+}
 // People who talk near it are known while nobody records, and a recording neither ends that nor is a voice of the room.
 static void people_near(void) {
     char id[24];
@@ -390,6 +410,7 @@ int main(void) {
     }
     a_note_says_what_ended_it();
     people_near();
+    only_that_they_talk();
     for (int again = 0; again < 3; again++) {
         char desk[24];
         start(DESK, desk); atomic_store(&start_gate, true); wait_idle();

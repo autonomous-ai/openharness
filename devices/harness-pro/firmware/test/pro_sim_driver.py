@@ -42,6 +42,7 @@ class Sim:
         self.buf = b""
         self.seq = 0
         self.sent = []   # the JSON messages the Pro wrote, in order
+        self.sounds = []   # and what it wrote that is no JSON: sound
         self.drawn = None   # the screen the last answer that drew carried
 
     def line(self):
@@ -76,6 +77,8 @@ class Sim:
                       struct.unpack("<H", raw[6 + n:])[0] == crc16(raw[2:6 + n]), "a tx is one whole frame")
                 if raw[3] == 1:
                     self.sent.append(json.loads(raw[6:6 + n]))
+                else:
+                    self.sounds.append(raw[6:6 + n])
         return a
 
     def rx(self, at, msgs):   # each frame one read of the link, numbered as the daemon numbers a Pro's frames

@@ -61,13 +61,34 @@ static voice_room_t s_room;
 static unsigned s_room_deaf = 1;   // so many times in a row there was nothing: a recording, a clip or a chime, whose end is in the ring still
 static atomic_bool s_room_talk;
 
+// What hummed near it for a second and a half and was nobody, in numbers: how long, how high, how loud, and in how much of it the pitch moved.
+static void room_tells(bool near)
+{
+    static unsigned hums, moves, still, hz, loud;
+    static int before;
+    if (near) {
+        const float period = s_room.period[(s_room.at + ROOM_GLIDE - 1) % ROOM_GLIDE];
+        hums++;
+        still = 0;
+        moves += s_room.voiced > before;
+        if (period > 0) hz = (unsigned)(4000 / period);
+        if (s_room_ear.level > loud) loud = s_room_ear.level;
+    } else if (hums && ++still == 100) {
+        if (hums >= 150 && !s_room.talk) ESP_LOGI(TAG, "room: %u ms of a hum, nobody: %u Hz, %u loud in a room of %u, moved in %u", hums * 10, hz, loud, s_room_ear.room / 16, moves * 10);
+        hums = moves = still = loud = 0;
+    }
+    before = s_room.voiced;
+}
+
 static void room_hears(int16_t *pcm)
 {
     int blocks = 0;
     for (; blocks < ROOM_BLOCKS && audio_capture_room(pcm, CAPTURE_SAMPLES); blocks++) {
         if (s_room_deaf) continue;
         (void)voice_activity_feed(&s_room_ear, pcm, CAPTURE_SAMPLES);
-        (void)voice_room_feed(&s_room, voice_activity_near(&s_room_ear, atomic_load_explicit(&s_person, memory_order_relaxed)) < 100);
+        const bool near = voice_activity_near(&s_room_ear, atomic_load_explicit(&s_person, memory_order_relaxed)) < 100;
+        (void)voice_room_feed(&s_room, &s_room_ear, near);
+        room_tells(near);
     }
     if (blocks && s_room_deaf) voice_activity_start(&s_room_ear, s_room_ear.room);
     s_room_deaf = blocks ? 0 : s_room_deaf + 1;

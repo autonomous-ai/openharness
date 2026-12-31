@@ -3118,6 +3118,31 @@ sim.cmd({"at": 65000})
 check(voices()[known:] == ["on"], f"after the cable was out he is told again: {voices()}")
 ends("voices")
 
+# And that is all of it: the same minute with people who talk near it and with nobody differs in two words to the computer, on and off, and in nothing else.
+def minute(name, talk):
+    global sim
+    sim = Sim(name)
+    sim.cmd({"at": 0, "host": True})
+    sim.cmd({"at": 0})
+    sim.rx(300, FIXTURE[:1])
+    sim.rx(500, READY)
+    wait(1000, 5000)
+    sim.cmd({"at": 5000, "room": talk})
+    wait(5100, 40000)
+    sim.cmd({"at": 40000, "room": False})
+    wait(40100, 60000)
+    ends(name)
+    return sim.sent, sim.sounds
+
+
+(quiet, no_sound), (busy, sounds) = minute("nobody near", False), minute("people near", True)
+words = [m for m in busy if m.get("op") == "voices"]
+bare = [{k: v for k, v in m.items() if k not in ("seq", "id")} for m in words]
+check(bare == [{"t": "chief.control", "op": "voices", "by": by} for by in ("on", "off")], f"on and off, and no more in either: {words}")
+unnumbered = lambda all: [{k: v for k, v in m.items() if k != "seq"} for m in all if m.get("op") != "voices"]
+check(unnumbered(busy) == unnumbered(quiet), "everything else it sends is the same")
+check(not sounds and not no_sound, f"and no sound goes: {len(sounds)} frames")
+
 # 8. A fault: a heap read past its block, in the middle of an answer, ends the sim with one line that says so and
 # nothing of the answer it cut, so the driver's first read is the fault.
 sim = Sim("asan")
