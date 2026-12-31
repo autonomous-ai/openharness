@@ -17,6 +17,8 @@ and update the data without making typing wait for another machine.
 - Branch discovery asks each configured Git remote for names with `ls-remote
   --heads`. It does not download commits, change refs, check out branches, or
   alter working files. Start fetches the chosen branch when needed.
+- The project's computer asks: its daemon, on this computer too. Saved branches
+  are read here on this computer, and stay when the daemon cannot answer.
 - Concurrent branch checks share one lookup per repository, including linked
   worktrees. Each remote has an 8-second deadline. Failed remotes retain saved
   choices; successful remotes contribute new names and remove deleted names.

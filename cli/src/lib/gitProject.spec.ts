@@ -155,6 +155,24 @@ describe('launch Git preparation', { timeout: 30_000 }, () => {
     expect(await readGitProject(copy, { knownRoots: [root], anywhere: true })).toMatchObject({ isGit: true, branch: 'main' })
   })
 
+  it('a repository in a folder shared for edit is refreshed as one outside the home, a working copy of it elsewhere too', async () => {
+    const remote = join(root, 'remote.git'), copy = join(root, 'copy')
+    await git('clone', '--bare', repo, remote)
+    await git('remote', 'add', 'origin', remote)
+    await git('worktree', 'add', copy, 'feature')
+    const refreshed = async (path: string, shared: () => string[]) =>
+      (await readGitProject(path, { knownRoots: [root], anywhere: true, refresh: true, sharedForEdit: shared }) as { refreshed?: boolean }).refreshed
+    // Nothing chosen by its own settings: it is asked, shared or not.
+    expect(await refreshed(repo, () => [repo])).toBe(true)
+    await git('config', 'core.sshCommand', 'ssh')
+    expect(await refreshed(repo, () => [])).toBe(true)
+    expect(await refreshed(repo, () => [join(root, 'other')])).toBe(true)
+    expect(await refreshed(repo, () => [repo])).toBe(false)
+    expect(await refreshed(join(repo, 'src'), () => [join(repo, 'src')])).toBe(false)
+    expect(await refreshed(copy, () => [repo])).toBe(false)
+    expect(await refreshed(repo, () => { throw new Error('unreadable') })).toBe(false)
+  })
+
   it('starts no program of a repository for somebody the computer is shared with, there too', async () => {
     const remote = join(root, 'remote.git'), ran = join(root, 'ran'), program = join(root, 'program')
     await git('clone', '--bare', repo, remote)
@@ -203,6 +221,34 @@ describe('launch Git preparation', { timeout: 30_000 }, () => {
       { ref: 'refs/remotes/upstream/main', name: 'upstream/main', remote: true },
     ]) })
     expect(await git('branch', '--show-current')).toBe('main')
+  })
+
+  it.skipIf(process.platform === 'win32')('asks a remote once for all who refresh a repository at one time, from any working copy of it', async () => {
+    const remote = join(root, 'remote.git'), copy = join(root, 'copy'), asked = join(root, 'asked'), answer = join(root, 'answer')
+    await git('clone', '--bare', repo, remote)
+    await git('remote', 'add', 'origin', remote)
+    await git('worktree', 'add', copy, 'feature')
+    // Notes that it was asked, and answers once told to.
+    await writeFile(answer, `#!/bin/sh\necho x >> '${asked}'\nwhile [ ! -f '${asked}.go' ]; do sleep 0.05; done\nexec git-upload-pack "$@"\n`, { mode: 0o755 })
+    await git('config', 'remote.origin.uploadpack', answer)
+    const refresh = (path: string) => readGitProject(path, { knownRoots: [root], anywhere: true, refresh: true })
+    const first = refresh(repo)
+    await vi.waitFor(async () => { expect(await readFile(asked, 'utf8')).toBe('x\n') }, { timeout: 20_000 })
+    const others = [refresh(repo), refresh(copy)]
+    // Both have joined the one that waits once a read that asks nothing, begun after them, has come back.
+    await read(repo)
+    await writeFile(`${asked}.go`, '')
+    for (const info of await Promise.all([first, ...others])) expect(info).toMatchObject({ refreshed: true })
+    expect(await readFile(asked, 'utf8')).toBe('x\n')
+  })
+
+  it.skipIf(process.platform === 'win32')('keeps the saved branches of a remote that does not answer in its time', async () => {
+    const silent = join(root, 'silent')
+    await writeFile(silent, '#!/bin/sh\nexec sleep 12\n', { mode: 0o755 })
+    await git('remote', 'add', 'origin', repo)
+    await git('config', 'remote.origin.uploadpack', silent)
+    expect(await readGitProject(repo, { knownRoots: [root], anywhere: true, refresh: true })).toMatchObject({ refreshed: false,
+      branches: expect.arrayContaining([{ ref: 'refs/remotes/origin/feature', name: 'origin/feature', remote: true }]) })
   })
 
   it('removes deleted remote choices after a successful lookup without changing saved refs', async () => {

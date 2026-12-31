@@ -142,18 +142,28 @@ async function refreshBranches(path: string): Promise<Map<string, string[] | nul
   try { return await refresh } finally { branchRefreshes.delete(key) }
 }
 
+/** Whether others may change the repository at [path]: the folder chosen, or the one its settings are in. So too where
+ *  that can't be told. */
+async function isSharedForEdit(path: string, sharedForEdit: () => string[] = () => []): Promise<boolean> {
+  try {
+    const folders = sharedForEdit()
+    return folders.length > 0 && (await withinRoots(path, folders, checkFolder) || await withinRoots(await commonDir(path), folders, checkFolder))
+  } catch { return true }
+}
+
 /** Cached choices are immediate. A picker can separately request a bounded
  *  remote refresh, including branches excluded by a single-branch clone. */
 /**
  * Reads a repository's shape for the New Harness form. `knownRoots` widens the browsable home with
  * the workspaces agents are already running in; leaving it out still fences to the home folder, so a
  * caller can never accidentally ask this to run git anywhere on the machine. [anywhere] lifts the fence: the account's
- * owner asks, who may choose any folder. Only a repository of their own is refreshed by a way its settings choose.
+ * owner asks, who may choose any folder. Only a repository of their own is refreshed by a way its settings choose, and one
+ * in a folder others may change ([sharedForEdit]) is not theirs alone.
  *
  * `path` is resolved before anything runs: git would follow a symlink out of the allowed folders
  * whatever the name said, so the containment is measured on the real path and git is pointed at it.
  */
-export async function readGitProject(requested: string, options: { refresh?: boolean; knownRoots?: string[]; anywhere?: boolean } = {}) {
+export async function readGitProject(requested: string, options: { refresh?: boolean; knownRoots?: string[]; anywhere?: boolean; sharedForEdit?: () => string[] } = {}) {
   if (!validProjectPath(requested)) return { error: 'INVALID_PATH' }
   // A person's request, asked with a call before any other on the folder: on Windows the projects service runs in the
   // core's process, where a call on a share whose computer does not answer holds a pool thread for 43 s
@@ -179,7 +189,7 @@ export async function readGitProject(requested: string, options: { refresh?: boo
     return !failure.killed && failure.code === 128 ? { isGit: false, branches: [] } : { error: 'GIT_UNAVAILABLE' }
   }
   try {
-    const mayAsk = options.refresh && ((options.anywhere && !isOutside) || (await ownSettings(path))?.some((key) => CHOOSES_WAY.test(key)) === false)
+    const mayAsk = options.refresh && ((options.anywhere && !isOutside && !await isSharedForEdit(path, options.sharedForEdit)) || (await ownSettings(path))?.some((key) => CHOOSES_WAY.test(key)) === false)
     const discovered = options.refresh ? mayAsk ? await refreshBranches(path).catch(() => null) : null : undefined
     const [branch, refs, trees, originHead, marked] = await Promise.all([
       git(path, ['symbolic-ref', '--quiet', 'HEAD']).then(ref => ref.replace(/^refs\/heads\//, '')).catch(() => null),
