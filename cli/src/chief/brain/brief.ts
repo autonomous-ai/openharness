@@ -24,7 +24,7 @@ import { asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, co
 import { asSaid } from './lead.js'
 import { mentioned, NAMED, named, namesOf, type Name } from './names.js'
 import { mayName, saysWhom } from './saidWhom.js'
-import { slipOf } from './slip.js'
+import { changeOf, givesIt, slipOf } from './slip.js'
 import type { Notes } from './notes.js'
 import { isBehind, type Behind } from './speech.js'
 import { makeRoom, sectionsOf, stamp, type Left, type Section } from './page.js'
@@ -495,6 +495,8 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       if (maybe) text += `${maybe}\n`
       const slip = slipOf(turn.heard)
       if (slip) text += `They put themselves right as they spoke: "${slip.now}" stands in place of "${slip.was}". Only that counts, and it is clear: it is no "not", and no choice between the two.\n`
+      const inTheEnd = slip || !givesIt(turn.heard, reader.agents().map(({ name }) => name)) ? undefined : changeOf(turn.heard)
+      if (inTheEnd) text += `They changed their mind as they spoke: "${inTheEnd}" counts, in place of what it changes. An order goes once, as it is in the end. Where they say what an agent does or when ("Shop starts at eight, I mean nine."), that is their order for it: call tell ("Start at nine.").\n`
       return { text: `${text}They said: "${asSaid(turn)}"\nAnswer in ${tongue === 'vi' ? 'Vietnamese' : 'English'}, ${wantsMore(turn.heard) ? 'in up to four short sentences' : background ? 'in three short sentences' : isStatus ? 'in two short sentences' : 'in one short sentence'}, as <say>[feeling] …</say>.`, view: viewed.length > 0 }
     },
     sources(asked) {

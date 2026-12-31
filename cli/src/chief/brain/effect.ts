@@ -34,7 +34,7 @@ const toldWho = (chosen: string, agents: string[]): string => {
 }
 /** The log of the odds that it cannot be taken back. Undefined: no answer. Asked for the other word, as what cannot be read counts against that (reason.ts): then it is read back to them. */
 export const effectOf = ({ d, chosen }: Going, access: LookAccess, signal: AbortSignal, timeoutMs = EFFECT_MS, agents: string[] = []): Promise<number | undefined> => twice(async (ms, until) => -await oddsOf({
-  system: prompt('lasting'), access, of: 'undo', against: 'never', timeoutMs: ms, signal: until,
+  system: prompt('lasting'), access, of: 'undo', against: 'never', timeoutMs: ms, signal: until, isToSend: true,
   text: d ? `The agent asked: "${d.spoken}"\n${d.spoken.includes(d.question) ? '' : `In short: "${d.question}"\n`}${offered(d, chosen)}` : `${ordered(chosen)}\n${toldWho(chosen, agents)}${PICKS}`,
 }), access, signal, timeoutMs)
 
@@ -53,7 +53,7 @@ const IS_DRAFT = 0.9
 /** Whether what a word names as grave stays with the agent and them: "delete the sentence you just put in your own draft" was read back each time. Asked in the place of the first
  *  question, which takes "overwrite it" for a thing that can be undone. */
 const isDraft = async (going: Going, access: LookAccess, signal: AbortSignal): Promise<boolean | undefined> => {
-  const [small] = await twice((ms, until) => chancesOf({ system: prompt('draft'), text: toldOf(going), access, words: ['small', 'grave'], timeoutMs: ms, signal: until }), access, signal, EFFECT_MS) ?? []
+  const [small] = await twice((ms, until) => chancesOf({ system: prompt('draft'), text: toldOf(going), access, words: ['small', 'grave'], timeoutMs: ms, signal: until, isToSend: true }), access, signal, EFFECT_MS) ?? []
   return small === undefined ? undefined : small > IS_DRAFT
 }
 
@@ -80,7 +80,7 @@ const RAISES_LIMIT = has('(?:raise|increase|lift) (?:the |our |my |your )?(?:\\S
 const SPENDING = has('spending|credit|payment|budget|chi tiêu|thanh toán|tín dụng')
 /** Whether something that protects is weaker once it is done, a question of its own: "turn the check off for tonight" can be taken back, and was sent (2026-12-31). */
 export async function guardOf(going: Going, access: LookAccess, signal: AbortSignal, timeoutMs = EFFECT_MS): Promise<boolean | 'blind' | undefined> {
-  const [, blind, ordinary] = await twice((ms, until) => chancesOf({ system: prompt('guard'), text: toldOf(going), access, words: ['loosens', 'blind', 'plain'], timeoutMs: ms, signal: until }), access, signal, timeoutMs) ?? []
+  const [, blind, ordinary] = await twice((ms, until) => chancesOf({ system: prompt('guard'), text: toldOf(going), access, words: ['loosens', 'blind', 'plain'], timeoutMs: ms, signal: until, isToSend: true }), access, signal, timeoutMs) ?? []
   if (ordinary === undefined) return undefined
   if (ordinary <= SURE) return blind! > 0.5 ? 'blind' : true
   const words = plain(going.chosen)

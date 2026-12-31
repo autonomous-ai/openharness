@@ -1072,6 +1072,13 @@ const SENT = new RegExp(`^(?:so |and |ok |okay )*(?:${[
   '(?:is|was) (?:it|that|this|my (?:answer|message|decision)) (?:sent|delivered|there|through|out)(?: yet| already)?', 'sent(?: it| that)?(?: yet| already)?',
   '(?:(?:nó|em|chief) )?(?:(?:đã|có) )?(?:gửi|báo|nhắn|chuyển|nói)(?: (?:nó|cho nó|đi|được|rồi))* (?:chưa|không)', '(?:(?:nó|bên đó) )?(?:(?:đã|có) )?(?:nhận|tới|đến)(?: (?:được|nơi|rồi))* (?:chưa|không)',
 ].join('|')})$`, 'u')
+const AS_WRITTEN = new RegExp(`^(?:(?:ok|okay|so|and|yes|please|now|can you|could you|then|rồi|vậy|ừ) )*(?:${[
+  '(?:(?:read|say|tell|give) )(?:(?:me|us) )?(?:(?:it|that|this|the question|its question|their question) )?(?:to me |for me )?(?:exactly |just )?(?:as (?:it (?:is|was) |they |it |he |she |\\p{L}+ )?(?:written|wrote it|wrote that)|word for word|in (?:its|their|the) (?:own|original|exact) (?:words|language)|(?:in )?the original(?: (?:words|question|text))?|(?:its|their|the) (?:own|exact|original) words|what (?:it|they|he|she) wrote(?: word for word| exactly)?)',
+  'what (?:exactly )?(?:did|does|do) (?:it|they|he|she|\\p{L}+) (?:write|say|ask) (?:exactly|word for word)', 'what exactly did (?:it|they|he|she|\\p{L}+) write', "what (?:are|were|is|was) (?:its|their|the) (?:exact|own|original) words", 'word for word',
+  '(?:đọc|nói)(?: (?:lại|cho|giúp|\\p{L}+)){0,3} (?:nguyên văn|bản gốc|câu gốc|đúng như \\p{L}+ viết|y như \\p{L}+ viết)', '(?:nguyên văn|bản gốc|câu gốc)(?: (?:là gì|thế nào|viết gì|ra sao))?',
+].join('|')})(?: (?:please|now|again|đi|nhé|nha|giúp|với|xem|nào))*$`, 'u')
+/** They ask for the question as its agent wrote it, and not as Chief says it. */
+export const asksAsWritten = (text: string): boolean => AS_WRITTEN.test(plain(text))
 /** They ask whether their own last word arrived. [names]: how agents were named in it, as it was heard ("did sight get it"). */
 export function asksSent(text: string, names: string[]): { of?: string } | undefined {
   const said = plain(text)
