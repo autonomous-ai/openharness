@@ -1430,6 +1430,7 @@ export class CableSession {
   private pauses(by: 'pause' | 'over', is: boolean): void {
     const turn = this.voice
     if (!turn?.chief) return
+    if (by === 'pause') is ? this.voiceSegments?.paused?.() : this.voiceSegments?.wentOn?.()
     if (!is) { if (turn.pause?.by === by) turn.pause = undefined }
     else if (by === 'pause' || !turn.pause) turn.pause = { by, fromMs: turn.bytes / 2 / turn.rate * 1_000 - HUSH_MS }
   }

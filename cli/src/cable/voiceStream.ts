@@ -2,7 +2,7 @@ import { WebSocket, type RawData } from 'ws'
 
 import { DeviceLine } from './deviceLine.js'
 import { FrameLevels, voiceOf } from './voiceGain.js'
-import { VoiceLevel } from './voiceLevel.js'
+import { AFTER_WORDS_MS, isTooFew, VoiceLevel } from './voiceLevel.js'
 import { raisesAny, recordingRate, VoiceSegments, type AgainEnd, type RecordingLevel, type SegmentCounts, type SegmentTimer,
   type SegmentTranscriber, type VoiceRecording } from './voiceSegments.js'
 
@@ -33,6 +33,12 @@ const FAR_MS = 250
  *  the stream's own last word is waited for, which takes it a third of a second as a rule. */
 export const LAST_WORD_MS = 1_500
 const NEW_MS = 2_000
+/** So long after the dial's pause, 0.65 s after their last sound, the stream is sure of what they said: it is of a word 0.3 s after its end, and the way here
+ *  takes up to 0.25 s. Where it is sure of nothing by then, or of far too little, the fallback is asked at once, while the microphone waits for more of them:
+ *  English said to a stream for Vietnamese had no word in 4 sentences of 12, and 1.9 s went by behind the end of each (2026-12-31). */
+export const SURE_MS = 200
+/** Each such clip is paid for. */
+const AHEAD_MOST = 2
 /** The longest and the largest clip the backend's fallback takes (FALLBACK_MAX_MS, and FALLBACK_MAX_BYTES past its room
  *  for the header, in backend/src/routes/voice.ts): voiceStream.spec.ts fails when they differ. Past either the route
  *  would ask Deepgram, which the stream already did, so the clip is not sent again. */
@@ -56,6 +62,8 @@ const STREAM_CODES: ReadonlySet<string> = new Set(['DAILY_VOICE_LIMIT_REACHED', 
 export interface VoiceStreamDial { url: string; token(options?: { force?: boolean; failedToken?: string }): Promise<string> }
 
 type Phase = 'opening' | 'live' | 'done' | 'gone'
+/** The fallback, asked for the first [ms] of the sound. */
+interface Ask { ms: number; controller: AbortController; answer: Promise<{ text: string; end: AgainEnd }>; got?: { text: string; end: AgainEnd } }
 type StreamEnd = 'done' | 'batch' | 'again' | 'error'
 
 /**
@@ -72,7 +80,7 @@ type StreamEnd = 'done' | 'batch' | 'again' | 'error'
  *
  * A note to Chief (`short`) that no word came of is none of these: it is the room, which ends a recording many times in a
  * talk, and the microphone stays shut until it is answered. Raised, it was an "I" that Chief answered (2026-12-29). Only one
- * in which the dial's ear or its gate heard somebody is asked for once more.
+ * in which the dial's ear or its gate heard somebody is asked for once more, and that already as they pause (paused()).
  */
 export class VoiceStream implements VoiceRecording {
   private readonly rate: number
@@ -125,7 +133,13 @@ export class VoiceStream implements VoiceRecording {
   /** A whole `done` with no words: again() may ask the fallback, once. */
   private emptyDone = false
   private againUsed = false
-  private againController?: AbortController
+  private asked?: Ask
+  /** The fallback is asked ahead of the end: the wait for it at a pause, how many times it was, and what came of it, for the log. */
+  private sure?: unknown
+  private aheads = 0
+  private aheadAt = 0
+  private aheadMs?: number
+  private isAheadUsed = false
   private retries = 0
   private meter?: RecordingLevel
   /** Of all of its sound, whoever gives the words. */
@@ -186,11 +200,13 @@ export class VoiceStream implements VoiceRecording {
   /** Called once, at voice.end. */
   finish(isVoice = false): Promise<string> {
     this.finishing = true
+    this.clearSure()
     this.isVoice = isVoice
     this.endAt = this.now()
     const finished = new Promise<string>((resolve, reject) => { this.waiting = { resolve, reject } })
     if (this.refusal) this.fail(this.refusal)
     else if (this.batch) this.finishBatch()
+    else if (this.hasAhead()) this.nothing('ahead')
     else if (this.short && this.phase === 'live' && !this.confirmed && !this.tentative) {
       this.meter = this.read()
       const { speech, heard } = this.meter, trip = this.tripMs ?? 0, isVoiceOrNew = isVoice || heard || this.endAt - this.liveAt < NEW_MS
@@ -215,7 +231,8 @@ export class VoiceStream implements VoiceRecording {
     this.leave()
     this.clearFinal()
     this.batch?.abort()
-    this.againController?.abort()
+    this.clearSure()
+    this.asked?.controller.abort()
     this.fail(new DOMException('Voice recording cancelled', 'AbortError'))
     this.chunks = []
     this.queue = []
@@ -237,22 +254,77 @@ export class VoiceStream implements VoiceRecording {
     if (this.batch && !isTooFew) return this.batch.again(ms)
     const used = this.againUsed
     this.againUsed = true
-    if (used || !(this.emptyDone || isTooFew) || this.aborted || ms <= 0 ||
-      this.bytes > Math.min(AGAIN_MAX_SECONDS * this.rate * 2, AGAIN_MAX_BYTES)) return undefined
+    if (used || !(this.emptyDone || isTooFew) || this.aborted || ms <= 0 || !this.isFit()) return undefined
     this.retries = 1
     this.end = 'again'
-    const pcm = this.clip()
-    const controller = new AbortController()
-    this.againController = controller
+    const ahead = this.ahead()
+    this.isAheadUsed = ahead !== undefined
+    const { controller, answer } = ahead ?? this.ask()
     return new Promise(resolve => {
       let timedOut = false
       controller.signal.addEventListener('abort', () => resolve({ text: '', end: timedOut ? 'timed out' : 'aborted' }), { once: true })
       const timeout = this.timer.set(() => { timedOut = true; controller.abort() }, ms)
-      this.transcribe(pcm, controller.signal, { fallback: true })
-        .then(answer => resolve({ text: typeof answer?.transcript === 'string' ? answer.transcript.trim() : '', end: 'answered' }),
-          () => resolve({ text: '', end: 'failed' }))
-        .finally(() => this.timer.clear(timeout))
+      void answer.then(resolve).finally(() => this.timer.clear(timeout))
     })
+  }
+
+  /** The dial says that they stopped for a moment. What the stream missed by then is asked for at once. */
+  paused(): void {
+    if (this.sure !== undefined || this.aheads >= AHEAD_MOST || this.finishing || this.phase !== 'live' || this.ahead()) return
+    this.sure = this.timer.set(() => {
+      this.sure = undefined
+      if (this.phase !== 'live' || !this.isFit() || this.isSure()) return
+      this.aheads++
+      this.aheadAt = this.now()
+      const ask = this.ask()
+      void ask.answer.then(() => {
+        if (this.asked !== ask) return
+        this.aheadMs = this.now() - this.aheadAt
+        if (this.finishing && this.hasAhead()) this.nothing('ahead')
+      })
+    }, SURE_MS)
+  }
+
+  /** The stream is sure of words, and they can be all of what was said. */
+  private isSure(): boolean {
+    return this.confirmed !== '' && !isTooFew(this.confirmed, this.spokenFrom(0)) && this.spokenFrom(this.confirmedMs) <= AFTER_WORDS_MS
+  }
+
+  /** The dial says that they go on: what was asked for is not all of it. */
+  wentOn(): void {
+    this.clearSure()
+    this.dropAhead()
+  }
+
+  private dropAhead(): void {
+    this.asked?.controller.abort()
+    this.asked = undefined
+  }
+
+  /** What was asked for at a pause, where nobody spoke since and it did not fail. */
+  private ahead(): Ask | undefined {
+    const { asked } = this
+    return asked && (!asked.got || asked.got.end === 'answered') && this.spokenFrom(asked.ms) === 0 ? asked : undefined
+  }
+
+  /** It has their words, and the stream is sure of none: there is nothing to wait for. */
+  private hasAhead(): boolean {
+    return this.phase === 'live' && !this.confirmed && !!this.ahead()?.got?.text
+  }
+
+  /** The fallback takes a clip so long. */
+  private isFit(): boolean { return this.bytes <= Math.min(AGAIN_MAX_SECONDS * this.rate * 2, AGAIN_MAX_BYTES) }
+
+  /** Asks the fallback for all there is of it, and no more for less. */
+  private ask(): Ask {
+    this.dropAhead()
+    const controller = new AbortController()
+    const ask: Ask = { ms: this.soundMs(), controller, answer: this.transcribe(this.clip(), controller.signal, { fallback: true })
+      .then(answer => ({ text: typeof answer?.transcript === 'string' ? answer.transcript.trim() : '', end: 'answered' as const }),
+        () => ({ text: '', end: 'failed' as const }))
+      .then(got => ask.got = got) }
+    this.asked = ask
+    return ask
   }
 
   counts(): SegmentCounts {
@@ -432,7 +504,7 @@ export class VoiceStream implements VoiceRecording {
     this.phase = 'done'
     this.end = 'done'
     this.kind = kind
-    this.emptyDone = this.isVoice || this.meter!.heard
+    this.emptyDone = this.isVoice || this.level().heard
     this.leave()
     this.settle('')
   }
@@ -523,6 +595,11 @@ export class VoiceStream implements VoiceRecording {
     try { ws?.send(JSON.stringify(frame)) } catch { /* its close says so */ }
   }
 
+  private clearSure(): void {
+    if (this.sure !== undefined) this.timer.clear(this.sure)
+    this.sure = undefined
+  }
+
   private clearOpening(): void {
     if (this.opening !== undefined) this.timer.clear(this.opening)
     this.opening = undefined
@@ -555,6 +632,7 @@ export class VoiceStream implements VoiceRecording {
     this.log(`cable: voice stream ${this.terms.length ? `terms=${this.terms.length} ` : ''}open=${ms(this.openMs)} trip=${ms(this.tripMs)} first=${ms(this.firstMs)} ` +
       `lag=${ms(lags[Math.floor(lags.length / 2)])} partials=${this.partials} ` +
       `final=${ms(this.finalMs)} end=${this.end ?? 'error'} kind=${this.kind}`)
+    if (this.aheads) this.log(`cable: voice asked ahead · asks=${this.aheads} took=${ms(this.aheadMs)} before=${ms(this.endAt - this.aheadAt)} used=${this.isAheadUsed ? 1 : 0}`)
   }
 }
 

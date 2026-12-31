@@ -7,7 +7,7 @@ import { WebSocketServer, type RawData, type WebSocket as ServerSocket } from 'w
 import { spoken } from './__fixtures__/voiceClips.js'
 import { DeviceLine } from './deviceLine.js'
 import { realTimer, VoiceSegments, type SegmentTimer, type SegmentTranscriber, type Transcription } from './voiceSegments.js'
-import { AGAIN_MAX_BYTES, AGAIN_MAX_SECONDS, LAST_WORD_MS, NO_WORD_MS, VoiceStream } from './voiceStream.js'
+import { AGAIN_MAX_BYTES, AGAIN_MAX_SECONDS, LAST_WORD_MS, NO_WORD_MS, SURE_MS, VoiceStream } from './voiceStream.js'
 
 /** Bytes in one second of 16 kHz mono 16-bit audio. */
 const SECOND = 32_000
@@ -123,6 +123,9 @@ async function setup(options: { lang?: string; rate?: number; refusals?: number[
   return { backend, stream, tokens, calls, transcribe, lines, peer, fire, pending, heard,
     tick: (ms: number) => { clock += ms }, push: (pcm: Buffer) => { for (const f of frames(pcm)) stream.push(f) } }
 }
+
+/** What was answered has reached the stream. */
+const settled = () => new Promise((resolve) => setImmediate(resolve))
 
 /** The one stream line, once logged. */
 const streamLine = (lines: string[]) => lines.filter((line) => line.startsWith('cable: voice stream '))
@@ -439,6 +442,168 @@ describe('VoiceStream: a note to Chief that no word came of', () => {
       await expect(again).resolves.toEqual({ text: 'Yeah.', end: 'answered' })
       expect(stream.again(2_500)).toBeUndefined()
     }
+  })
+
+  // English said to a Pro on Vietnamese: the stream had no word of 4 sentences in 12, and the fallback was asked only once the microphone
+  // had shut, 1.9 s (2026-12-31). It is asked as they pause, while the microphone waits for more of them anyway.
+  describe('asked ahead, at the pause', () => {
+    const SAID = spoken('a sentence with pauses', { rms: 2_400, room: 270 }), HUSH = Buffer.alloc(9_600)
+    /** They say [SAID] and pause; [text] is what the stream was sure of by then. */
+    const paused = async (text = '') => {
+      const all = await setup({ short: true }), p = await all.peer()
+      p.ready()
+      all.push(SAID)
+      await vi.waitFor(() => expect(p.pcm()).toHaveLength(SAID.length))
+      p.partial('H\u00e0o', false, 0, 0.3)
+      if (text) p.partial(text, true, 0, SAID.length / SECOND)
+      await all.heard(text ? 2 : 1)
+      all.tick(OPEN)
+      all.stream.paused()
+      all.fire(SURE_MS)
+      return { ...all, p }
+    }
+
+    it('has the words there as the microphone shuts, and waits for nobody', async () => {
+      const { stream, calls, push, pending } = await paused()
+      expect(calls.map(({ pcm, fallback }) => [pcm.equals(SAID), fallback])).toEqual([[true, true]])
+      calls[0]!.resolve('What does it need?')
+      push(HUSH)
+      await expect(stream.finish(true)).resolves.toBe('')
+      expect([pending(LAST_WORD_MS), pending(2_500)]).toEqual([false, false])
+      await expect(stream.again(2_500)).resolves.toEqual({ text: 'What does it need?', end: 'answered' })
+      expect(calls).toHaveLength(1)
+      expect(stream.again(2_500)).toBeUndefined()
+    })
+
+    it('ends the wait for the stream as its words come behind the end, or is waited for behind the stream', async () => {
+      const first = await paused(), finished = first.stream.finish(true)
+      first.calls[0]!.resolve('What does it need?')
+      await expect(finished).resolves.toBe('')
+      const late = await paused(), done = late.stream.finish(true)
+      late.p.say({ type: 'done', text: '', ms: 9 })
+      await expect(done).resolves.toBe('')
+      const again = late.stream.again(2_500)
+      late.calls[0]!.resolve('What does it need?')
+      await expect(again).resolves.toEqual({ text: 'What does it need?', end: 'answered' })
+      expect([first.calls.length, late.calls.length]).toEqual([1, 1])
+    })
+
+    it('is given no longer than the time there is at the end', async () => {
+      const { stream, p, calls, fire } = await paused(), done = stream.finish(true)
+      p.say({ type: 'done', text: '', ms: 9 })
+      await done
+      const again = stream.again(2_500)
+      fire(2_500)
+      await expect(again).resolves.toEqual({ text: '', end: 'timed out' })
+      expect(calls[0]!.signal.aborted).toBe(true)
+    })
+
+    it('is not asked where the stream is sure of all that was said, and its words are the ones that count', async () => {
+      const { stream, p, calls } = await paused('What does it need?')
+      expect(calls).toEqual([])
+      const done = stream.finish(true)
+      p.say({ type: 'done', text: 'What does it need?', ms: 9 })
+      await expect(done).resolves.toBe('What does it need?')
+    })
+
+    it('has no say where the stream is sure after all', async () => {
+      const { stream, p, calls, heard } = await paused()
+      p.partial('What does it need?', true, 0, SAID.length / SECOND)
+      await heard(2)
+      const done = stream.finish(true)
+      calls[0]!.resolve('What does he need?')
+      await settled()
+      p.say({ type: 'done', text: 'What does it need?', ms: 9 })
+      await expect(done).resolves.toBe('What does it need?')
+    })
+
+    it('is asked for words that are far too few, too', async () => {
+      const { stream, p, calls } = await paused('Yes,')
+      expect(calls).toHaveLength(1)
+      calls[0]!.resolve('Yes, but not today.')
+      const done = stream.finish(true)
+      p.say({ type: 'done', text: 'Yes,', ms: 9 })
+      await expect(done).resolves.toBe('Yes,')
+      await expect(stream.again(2_500, true)).resolves.toEqual({ text: 'Yes, but not today.', end: 'answered' })
+      expect(calls).toHaveLength(1)
+    })
+
+    it.each([['the Pro heard them go on', true], ['only this computer did', false]])('is dropped where %s: all of it is asked for', async (_name, isTold) => {
+      const { stream, p, calls, push } = await paused()
+      calls[0]!.resolve('What does it need')
+      await settled()
+      if (isTold) stream.wentOn()
+      const more = isTold ? HUSH : SAID
+      push(more)
+      const done = stream.finish(true)
+      p.say({ type: 'done', text: '', ms: 9 })
+      await expect(done).resolves.toBe('')
+      const again = stream.again(2_500)
+      expect(calls.map(({ pcm }) => pcm.length)).toEqual([SAID.length, SAID.length + more.length])
+      calls[1]!.resolve('What does it need from me?')
+      await expect(again).resolves.toEqual({ text: 'What does it need from me?', end: 'answered' })
+    })
+
+    it('is asked once for a pause, and for two of them at most', async () => {
+      const { stream, calls, push, fire, pending } = await paused()
+      stream.paused()
+      expect(pending(SURE_MS)).toBe(false)
+      for (const asks of [2, 2]) {
+        stream.wentOn()
+        push(SAID)
+        stream.paused()
+        if (pending(SURE_MS)) fire(SURE_MS)
+        expect(calls).toHaveLength(asks)
+      }
+      expect(calls[0]!.signal.aborted).toBe(true)
+    })
+
+    it('is not asked where they go on, or it is over, before the stream can be sure', async () => {
+      for (const ends of ['wentOn', 'finish', 'abort'] as const) {
+        const { stream, peer, push, pending, calls } = await setup({ short: true })
+        const p = await peer()
+        p.ready()
+        push(SAID)
+        await vi.waitFor(() => expect(stream.soFar()).toBeDefined())
+        stream.paused()
+        expect(pending(SURE_MS)).toBe(true)
+        void Promise.resolve(stream[ends]()).catch(() => {})
+        expect([pending(SURE_MS), calls]).toEqual([false, []])
+      }
+    })
+
+    it('is asked for anew at the end where it failed, and stands where it made out nothing', async () => {
+      for (const [how, asks] of [['fails', 2], ['nothing', 1]] as const) {
+        const { stream, p, calls } = await paused()
+        if (how === 'fails') calls[0]!.reject(new Error('down'))
+        else calls[0]!.resolve('')
+        await settled()
+        const done = stream.finish(true)
+        p.say({ type: 'done', text: '', ms: 9 })
+        await expect(done).resolves.toBe('')
+        const again = stream.again(2_500)
+        expect(calls).toHaveLength(asks)
+        calls[1]?.resolve('Yes.')
+        await expect(again).resolves.toEqual({ text: how === 'fails' ? 'Yes.' : '', end: 'answered' })
+      }
+    })
+
+    it('leaves today\'s path alone, and is said in one line without a word of it', async () => {
+      const broken = await setup({ short: true, refusals: [503] })
+      await vi.waitFor(() => expect(broken.stream.soFar()).toBeUndefined())
+      await vi.waitFor(() => expect(broken.stream.waits).toBe(false))
+      broken.stream.paused()
+      expect(broken.pending(SURE_MS)).toBe(false)
+      const { stream, calls, lines, tick } = await paused()
+      tick(1_600)
+      calls[0]!.resolve('What does it need?')
+      await settled()
+      tick(400)
+      await stream.finish(true)
+      await stream.again(2_500)
+      stream.abort()
+      expect(lines.filter((line) => line.includes('asked ahead'))).toEqual(['cable: voice asked ahead \u00b7 asks=1 took=1600 before=2000 used=1'])
+    })
   })
 
   // Far from the service, a "Yes." had not come back by the end of its note, and each one would have been the room's.

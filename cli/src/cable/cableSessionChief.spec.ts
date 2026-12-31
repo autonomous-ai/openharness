@@ -857,6 +857,52 @@ describe('a note to Chief with far more speech in it than words', () => {
   })
 })
 
+// English to a Pro on Vietnamese: the stream shows a word and takes it back, 4 sentences of 12 (2026-12-31).
+describe('a note to Chief of which the stream has no word', () => {
+  const whole = Buffer.concat([spoken('a sentence with pauses', { rms: 2_400, room: 270 }), unspoken(450, 270)]), words = 'What does it need from me?'
+  const paused = async () => {
+    const answers: Array<(text: string) => void> = []
+    const transcribe = vi.fn((_pcm: Buffer, _rate: number, _lang: string, _signal?: AbortSignal, _options?: TranscribeOptions) =>
+      new Promise<Transcription>((resolve) => { answers.push((text) => resolve(says(text))) }))
+    const all = await streamed({ transcribe })
+    await all.sound(whole)
+    all.say({ type: 'partial', text: 'H\u00e0o', final: false, start: 0, end: 0.4 })
+    await vi.waitFor(() => expect(all.port.of('chief.heard')).toHaveLength(1))
+    all.port.say({ t: 'chief.control', op: 'pause' })
+    return { ...all, answers, transcribe }
+  }
+
+  it('is heard by the second transcriber while the microphone is still open, and Chief has it as that shuts', async () => {
+    const { answers, lines, logged, notes, over, port, transcribe } = await paused()
+    await vi.waitFor(() => expect(answers).toHaveLength(1))
+    expect([port.of('voice.'), notes()]).toEqual([[], []])
+    answers[0]!(words)
+    await settle()
+    // Not before its end: they may go on.
+    expect(notes()).toEqual([])
+    over()
+    await vi.waitFor(() => expect(notes()).toEqual([words]))
+    expect(lines.flatMap((line) => 'heard' in line ? [line.heard.unsure] : [])).toEqual([undefined])
+    expect(transcribe.mock.calls.map(([pcm, , , , options]) => [pcm.equals(whole), options?.fallback])).toEqual([[true, true]])
+    expect(logged.join('\n')).not.toContain('need')
+  })
+
+  it('is asked for whole where they went on after the pause', async () => {
+    const { answers, notes, over, port, say, transcribe } = await paused()
+    await vi.waitFor(() => expect(answers).toHaveLength(1))
+    port.say({ t: 'chief.control', op: 'resume' })
+    port.pcm(whole)
+    await settle()
+    answers[0]!('What does it need')
+    over()
+    say({ type: 'done', text: '' })
+    await vi.waitFor(() => expect(answers).toHaveLength(2))
+    answers[1]!(words)
+    await vi.waitFor(() => expect(notes()).toEqual([words]))
+    expect(transcribe.mock.calls.map(([pcm]) => pcm.length)).toEqual([whole.length, 2 * whole.length])
+  })
+})
+
 // "Yes, … but not today." again: the Pro's ear took what came after the pause for nothing, and ended the recording inside of it (2026-12-30).
 describe('a note to Chief that the Pro ended while they still spoke', () => {
   // So little more that the words are not too few for it.
