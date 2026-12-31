@@ -422,7 +422,7 @@ it.each([['tell Docs, Shop and Mail to use the short title', 'All three, use the
 describe('a limit they gave, asked back in the model\'s own words', () => {
   // [Chief's question, its options, what they said, how the model put it, what of it has to go]
   const LIMITED: Array<[string, string[], string, string, RegExp]> = [
-    ['Tối nay đưa trang giá mới lên nhé?', ['Có, đưa lên', 'Chưa'], 'Lên đi, nhưng mà giấu cái dòng giảm giá giùm anh.', 'Ý anh là có, đưa lên, nhưng giấu dòng giảm giá đi, đúng không?', /giấu cái dòng giảm giá/],
+    ['Tối nay đưa trang giá mới lên nhé?', ['Có, đưa lên', 'Chưa'], 'Lên đi, nhưng mà giấu cái dòng giảm giá giùm anh.', 'Ý là có, đưa lên, nhưng giấu dòng giảm giá đi, đúng không?', /giấu cái dòng giảm giá/],
     ['Put the new price page up tonight?', ['Yes, put it up', 'Not yet'], 'Up with it, but hide the discount line for me.', 'So up it goes, but with the discount line hidden, right?', /hide the discount line/],
     ['Put the new price page up tonight?', ['Yes, put it up', 'Not yet'], 'Up with it, not before six though.', 'So up it goes, but not before six, right?', /not before six/],
     ['Tối nay đưa trang giá mới lên nhé?', ['Có, đưa lên', 'Chưa'], 'Lên đi, đừng trước sáu giờ là được.', 'Vậy là đưa lên, nhưng không trước sáu giờ, đúng không?', /đừng trước sáu giờ/],

@@ -166,6 +166,13 @@ describe('what they say', () => {
 })
 
 describe('its answer', () => {
+  it('has no word for "I" or "you" in Vietnamese, as it is said', async () => {
+    await press(site)
+    await says(site, 'Làm bánh đi.')
+    has(site, 'Làm bánh đi.')
+    await writesTo(site, 'Tôi làm xong bánh cho anh rồi.')
+    expect(await hear(site)).toBe('Làm xong bánh rồi.')
+  })
   it('turns its key green, also where they spoke to it a second ago, and a press says it in its own voice', async () => {
     await press(site)
     await says(site, 'Is the menu ready?')
