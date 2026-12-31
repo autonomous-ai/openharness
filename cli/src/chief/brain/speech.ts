@@ -157,6 +157,8 @@ export const promisesReminder = (said: string, heard = ''): boolean => sentences
 /** Only what [text] asks them. */
 export const questionsIn = (text: string): string => sentences(text).filter((one) => one.endsWith('?')).join(' ')
 
+/** Two of one agent are named once: "Shop's questions". */
+export const eachOnce = (topics: readonly string[]): string[] => [...new Set(topics)].map((one) => (topics.filter((other) => other === one).length > 1 ? one.replace(/(?<=['’]s question)$/u, 's').replace(/^câu hỏi của /u, 'các câu hỏi của ') : one))
 const list = (names: string[], and: string): string => names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} ${and} ${names.at(-1)}`
 const some = (names: string[], and: string, others: (n: number) => string): string =>
   names.length <= 3 ? list(names, and) : `${names.slice(0, 2).join(', ')} ${and} ${others(names.length - 2)}`
@@ -212,17 +214,33 @@ export function othersWaitSaid(to: string[], others: string[], tongue: Tongue): 
   if (isVi) return `Mới xác nhận cho ${who} thôi. ${n === 1 ? others[0]! : `${count[0]!.toUpperCase()}${count.slice(1)} agent còn lại`} vẫn chờ.`
   return `Only ${who} ${to.length === 1 ? 'has' : 'have'} your go-ahead. ${n === 1 ? `${others[0]!} is` : `The other ${count} are`} still waiting.`
 }
-/** They ask what an agent was told: the words that [went], and what became of them. */
-export function toldSaid(state: Sending, who: string, went: string, tongue: Tongue): string {
-  const all = sayable(went, 1_000).replace(/["“”]+/gu, '').replace(/[.!…]+$/u, '').trim().split(' '), isVi = tongue === 'vi'
-  const words = `"${all.slice(0, 12).join(' ')}${all.length > 12 ? '…' : ''}".`
-  switch (state) {
-    case 'gone': case 'busy': return `${isVi ? `Đã nhắn ${who},` : `I told ${who},`} ${words}`
-    case 'going': case 'waits': return `${isVi ? `Lời nhắn này đang được chuyển cho ${who}.` : `This is on its way to ${who}.`} ${words}`
-    case 'unknown': return `${isVi ? `Không rõ ${who} đã nhận được lời nhắn này chưa.` : `I can't tell whether ${who} got this.`} ${words}`
-    case 'failed': case 'not gone': case 'taken back': return `${isVi ? `Lời nhắn này không đến được ${who}.` : `This didn't reach ${who}.`} ${words}`
-  }
+/** One of those that were told, or several that got the same words. */
+export interface Went { state: Sending; who: string[]; went: string }
+/** So many of their words are said again at most. */
+const TOLD_WORDS = 25
+/** They ask what an agent was told: the words that went, and what became of them. [isAsk]: they call it asking. */
+export function toldSaid(all: Went[], tongue: Tongue, isAsk = false): string {
+  const isVi = tongue === 'vi', and = isVi ? 'và' : 'and', verb = isAsk ? 'asked' : 'told'
+  const told = all.map(({ state, who, went }) => {
+    const words = sayable(went, 1_000).replace(/["“”]+/gu, '').replace(/[.!…]+$/u, '').trim(), some = words.split(' ')
+    return { state, who: list(who, and), words: `${some.slice(0, TOLD_WORDS).join(' ')}${some.length > TOLD_WORDS ? '…' : ''}`, isAct: !isVi && startsDoing(words, 'en') && !/[.!?…] /u.test(words), isThere: state === 'gone' || state === 'busy' }
+  })
+  // "I told Docs to print the map, and Site to write the intro."
+  if (told.every(({ isAct, isThere }) => isAct && isThere)) return `I ${verb} ${list(told.map(({ who, words }) => `${who} to ${words.replace(INSIDE, (first) => first.toLowerCase())}`), and).replace(/ and (?=[^,]*$)/u, told.length === 2 ? ', and ' : ' and ')}.`.replace(/…\.$/u, '…')
+  return told.map(({ state, who, words }) => {
+    const quote = `"${words}".`
+    switch (state) {
+      case 'gone': case 'busy': return `${isVi ? `Đã nhắn ${who},` : `I ${verb} ${who},`} ${quote}`
+      case 'going': case 'waits': return `${isVi ? `Lời nhắn này đang được chuyển cho ${who}.` : `This is on its way to ${who}.`} ${quote}`
+      case 'unknown': return `${isVi ? `Không rõ ${who} đã nhận được lời nhắn này chưa.` : `I can't tell whether ${who} got this.`} ${quote}`
+      default: return `${isVi ? `Lời nhắn này không đến được ${who}.` : `This didn't reach ${who}.`} ${quote}`
+    }
+  }).join(' ')
 }
+/** They ask what was told, and the last that they wanted sent never went. */
+export const neverWentSaid = (who: string | undefined, tongue: Tongue): string => tongue === 'vi' ? `Lời đó chưa gửi được${who ? ` cho ${who}` : ''}. Nói lại là gửi ngay.` : `That did not go${who ? ` to ${who}` : ''}. Say it again, and I will send it.`
+/** Whether [said] told them that what they wanted sent did not go. */
+export const saysUnsent = (said: string): boolean => /(?:I didn't send|Chưa gửi lời nhắn) "/u.test(said) || Object.values(SAID.unsent).some((one) => said.includes(sentences(one)[0]!.replace(/^\[\w+\] /u, '')))
 /** An order waits until what these agents ask on their screens is over. [isBrought]: that question comes right after this. [before]: what is said
  *  ahead of it in the same breath, which tells already that there is a message. */
 export function waitsSaid(who: string[], tongue: Tongue, isBrought = false, before = ''): string {
@@ -321,7 +339,7 @@ export const nothingSaid = (b: Behind, tongue: Tongue): string => isBehind(b) ? 
 export function countSaid(topics: string[], b: Behind, tongue: Tongue): string {
   const n = topics.length
   if (n === 0) return isBehind(b) ? nothingSaid(b, tongue) : tongue === 'vi' ? 'Không có gì cần quyết.' : 'Nothing needs you.'
-  const more = behindSaid(b, tongue), count = COUNTS[tongue][n] ?? String(n), which = list(topics, tongue === 'vi' ? 'và' : 'and')
+  const more = behindSaid(b, tongue), count = COUNTS[tongue][n] ?? String(n), which = list(eachOnce(topics), tongue === 'vi' ? 'và' : 'and')
   if (tongue === 'vi') return `${more ? 'Mới có' : 'Có'} ${count} việc cần quyết${n <= 3 ? `: ${which}` : `, gấp nhất là ${topics[0]}`}.${more ? ` ${more}` : ''}`
   const waits = `${n === 1 ? 'One thing waits' : `${count.replace(/^./, (first) => first.toUpperCase())} wait`} ${more ? 'so far' : 'for you'}`
   return `${waits}${n <= 3 ? `: ${which}` : `, ${topics[0]} first`}.${more ? ` ${more}` : ''}`
@@ -519,7 +537,7 @@ export function whySaid(d: { because?: string; why: string; spoken: string }, of
   const asks = ofView ? '' : questionsIn(d.spoken)
   return `[calm] ${[reason, tongueOf(asks, tongue) === tongue ? asks : ''].filter(Boolean).join(' ')}`
 }
-const OFFERS = /\b(?:shall|should|can|could|want me to|like me to) (?:I )?(?:go (?:and )?)?ask\b|(?:^|[^\p{L}])hỏi (?=.*(?:nhé|nha|không|chứ)\?$)/iu
+const OFFERS = /\b(?:shall|should|can|could|want me to|like me to) (?:I )?(?:go (?:and )?)?ask\b|(?:^|[^\p{L}])hỏi (?=.*(?:nhé|nha|không|chứ|xem)\?$)/iu
 const LATER = /\b(?:later|(?:put|leave) (?:it|this|that) (?:off|for|until|till)|come back to (?:it|this)|another time)\b|(?:để sau|nhắc lại sau|lát nữa|hoãn|để mai|khi khác)/iu
 /** [question] offers to put a decision off, and nothing else. */
 export const offersLater = (question: string): boolean => LATER.test(question) && takesYes(question)

@@ -92,6 +92,42 @@ describe('an order for a name that is none here, and sounds like one', () => {
     const some = [...all, reader.add('Dock'), reader.add('Rack')]
     expect(nearIn(some, 'Tell Jorge to wait.')?.agents.map((id) => reader.agent(id)!.name)).toEqual(['Docs', 'Dock'])
   })
+  // "Nói Sóng viết câu ngắn thôi." asked "Nhãn?", and a yes sent it there: "nói Sóng" sounds like it (2026-12-31).
+  describe('a name of theirs that stands there right is read as no other', () => {
+    const team = async (...names: string[]): Promise<ChiefAgent[]> => { await again(4); return names.map((name) => reader.add(name)) }
+    const VERBS = ['viết câu ngắn thôi.', 'làm cho xong đi.', 'xong chưa?', 'nói gì?', 'cần gì?', 'trả lời chưa?']
+    it.each(['Sóng', 'Bống', 'Thông', 'Mai', 'sóng'].flatMap((name) => VERBS.map((verb) => `Nói ${name} ${verb}`)).concat('Nhắn bạn Sóng là xong rồi.', 'Nhắn bạn Bống là xong rồi.', 'Nhắn bé Sóng là xong rồi.', 'Hỏi thằng Thông xem sao.', 'Nhắn cái Bảng là xong rồi.', 'Nói Bảng giá viết ngắn thôi.', 'Nói bảng viết ngắn thôi.'))('"%s"', async (heard) => {
+      expect(nearIn(await team('Sóng', 'Bống', 'Thông', 'Mai', 'Bảng giá', 'Nhãn', 'Mận', 'Cam'), heard)).toBeUndefined()
+    })
+    it.each(['Get Pine going to write it.', 'Get Tower going to write it.', 'Get Wave done for today.', 'Have old Pine to write it.'])('"%s"', async (heard) => {
+      expect(nearIn(await team('Wave', 'Pine', 'Tower', 'Nine', 'Flower', 'Paint'), heard)).toBeUndefined()
+    })
+    it('however its letters are written', async () => { expect(nearIn(await team('Sóng', 'Nhãn'), 'Nói Sóng xong chưa?'.normalize('NFD'))).toBeUndefined() })
+    it('also one that has stopped', async () => {
+      const [stopped, other] = await team('Sóng', 'Nhãn')
+      expect(nearIn([{ ...stopped!, state: 'stopped' as const }, other!], 'Nói Sóng viết câu ngắn thôi.')).toBeUndefined()
+    })
+    it.each([
+      ['Nói T5 viết câu ngắn thôi.', 'T5', 'Note'], ['Get T5 done for today.', 'T5', 'Docs'], ['Nhắn M5 là xong rồi.', 'M5 dock', 'Nhãn', 'Radio'],
+      ['Nhắn lại Sóng là xong rồi.', 'Sóng', 'Lab'], ['Hỏi xem Sóng làm tới đâu.', 'Sóng', 'Zoom'], ['Hỏi thử Sóng xem sao.', 'Sóng', 'Thu'], ['Nhắn bé Sóng là xong rồi.', 'Sóng', 'Bee'], ['Get back to Wave about it.', 'Wave', 'Bag'],
+      ['Nhắn lại bạn Sóng là xong rồi.', 'Sóng', 'Lab'], ['Hỏi lại xem Sóng xong chưa.', 'Sóng', 'Lab'], ['Hỏi thử xem Sóng làm tới đâu.', 'Sóng', 'Zoom', 'Thu'],
+    ])('nor is a word before it, or one with a digit: "%s"', async (heard, ...names) => { expect(nearIn(await team(...names), heard)).toBeUndefined() })
+    // Where no name is behind it, it can be one that was misheard.
+    it.each([['Bảo thằng viết ngắn thôi.', 'Thắng', 'thằng'], ['Nhờ cái in lại tờ giá.', 'Kai', 'cái'], ['Bảo bé viết ngắn thôi.', 'Bay', 'bé'], ['Tell back to wait.', 'Bag', 'back']])('"%s" may be %s', async (heard, name, word) => {
+      const some = await team(name, 'Sóng')
+      expect(nearIn(some, heard)).toMatchObject({ word, agents: [some[0]!.id] })
+    })
+    it('and one that is misheard beside a word of another name is asked for all the same', async () => {
+      const some = await team('Test plan', 'Garden')
+      expect(nearIn(some, 'Bảo ga đờm test lại đi.')).toMatchObject({ word: 'ga đờm', agents: [some[1]!.id] })
+    })
+    it('what they said goes to that one, and nobody is asked about', async () => {
+      await team('Sóng', 'Nhãn'); wrote = '<say></say>'; picks = ['Sóng']; order = 'Viết câu ngắn thôi.'
+      expect(await say('Nói Sóng viết câu ngắn thôi.')).not.toMatch(/Nhãn/u)
+      if (!got().length) { order = 'Viết câu ngắn thôi.'; await say('Ừ.') }
+      expect(got()).toEqual(['Sóng']); expect(judged).toEqual([])
+    })
+  })
   it('one that has stopped is no other one that sounds like it', async () => {
     await again(4); const some = [...all, { ...reader.add('Dock'), state: 'stopped' as const }]
     expect(nearIn(some, 'Tell Dock to wait.')).toBeUndefined(); expect(nearIn(some, 'Dock đang làm gì?')).toBeUndefined()
@@ -156,6 +192,26 @@ describe('in small letters, and split in two', () => {
     expect(nearIn(all, 'Bay Keri vừa nói gì?')).toBeUndefined()
   })
 })
+describe('in English', () => {
+  it.each([['Is the chair done?', undefined], ['When is share done?', 'Shop'], ['Any news from ducks?', 'Docs'], ['Is shock done?', 'Shop'], ['Fine, and tell Dux.', 'Docs'], ['Let shut know I said so.', 'Shop'], ['Ask big cherry for the price.', 'Bakery'], ['Is Schacht still busy?', 'Shop']])('"%s" has a word that sounds like %s', async (heard, name) => {
+    await four()
+    expect(nearIn(all, heard)?.agents.map((id) => reader.agent(id)!.name)).toEqual(name && [name])
+  })
+  it.each(['Read me shops question.', 'What does that do?', 'What did she say about it?', 'Docs, get it ready for Jorge.', 'Tell me a story.', 'Yes, send the parcel to Mia and Jo.', 'No, get the blue one for Jorge.'])('"%s" costs no look by the model', async (heard) => {
+    await four()
+    expect(nearIn(all, heard)).toBeUndefined()
+  })
+  it.each(['Tell Shawn to come up.', 'What did Doug want?'])('"%s" is about somebody they know, where nobody could say in time', async (heard) => {
+    await four(); is = undefined
+    expect(nearIn(all, heard)).toBeDefined()
+    expect(await say(heard)).not.toMatch(/^(?:Docs|Shop|Garden|Bakery)\?$/u)
+    expect(judged).toHaveLength(1)
+  })
+  it('a syllable needs less there than in Vietnamese', async () => {
+    await four()
+    expect(barOf(nearIn(all, 'Is shock done?')!)).toBeLessThan(barOf(nearIn(all, 'Kêu sót đóng cái hộp lại.')!))
+  })
+})
 
 // "Ask Mia about it.", to an agent's question, was met with "Menu?", and nothing but a yes was understood after that: the order was lost, and said again it was asked again.
 describe('a name that is not the one Chief asks for', () => {
@@ -200,5 +256,37 @@ describe('a name that is not the one Chief asks for', () => {
     await four(); await say('Tell Jorge to write the thank-you note.'); await say('No.')
     talk.line({ over: 'silence' }); clock += 60_000; talk.line({ touch: 'talk' })
     expect(await say('Tell Jorge to write the thank-you note.')).toBe('Docs?')
+  })
+})
+describe('told to do something without a "to"', () => {
+  it.each([['Have shot sort the labels.', 'Shop'], ['Have ducks print the list again', 'Docs'], ['Let sharp wrap the parcels.', 'Shop'], ['Please have guarding cover the pots.', 'Garden'], ['Okay, ask dux check the prices.', 'Docs'], ['Can you have shop sort the labels?', undefined],
+    ['Have you sorted the labels?', undefined], ['I have ducks in the yard.', undefined], ['Let me see the list.', undefined], ['Get ducks from the market.', undefined], ['Have Docs ask Jorge for the list.', undefined]])('"%s" has a word that sounds like %s', async (heard, name) => {
+    await four()
+    expect(nearIn(all, heard)?.agents.map((id) => reader.agent(id)!.name)).toEqual(name && [name])
+  })
+  it('a yes to that sends their words with the name in them', async () => {
+    await four(); expect(await say('Have shot sort the labels.')).toBe('Shop?')
+    wrote = '<say></say>'; picks = ['Shop']; order = 'Sort the labels.'; await say('Yes.')
+    expect(devices.sends.map(({ agentId, text }) => [reader.agent(agentId)!.name, text])).toEqual([['Shop', expect.stringMatching(/sort the labels/i)]])
+  })
+})
+// The model reads a name that nobody has, and asks by itself. Their yes got "Shall I tell Garden: water the pots?", a second question for one order (2026-12-31).
+describe('the model asks by itself whether that one is meant', () => {
+  const ASKS = 'Nobody here is called Gordon, do you mean Garden?'
+  const asked = async (said = ASKS, heard = 'Tell Gordon to water the pots.'): Promise<string> => { await four(); wrote = `<say>${said}</say>`; const heardBack = await say(heard); wrote = '<say></say>'; picks = ['Garden']; order = 'Water the pots.'; return heardBack }
+  it.each([[ASKS, 'Yes.'], [ASKS, 'Garden.'], ['Which one is Gordon, Garden?', 'Yes, please.'], ['Who is Gordon? Garden, or somebody I have not met?', 'Yes.'], ['Do you mean Garden?', 'Yeah.']])('"%s", and "%s" takes the order along', async (said, yes) => {
+    expect([await asked(said), got()]).toEqual([said, []])
+    await say(yes)
+    expect(devices.sends.map(({ agentId, text }) => [reader.agent(agentId)!.name, text])).toEqual([['Garden', expect.stringMatching(/water the pots/i)]])
+  })
+  it('a no sends nothing', async () => { await asked(); order = ''; await say('No.'); expect(got()).toEqual([]) })
+  it('what cannot be taken back is still read back after that', async () => {
+    await asked(ASKS, 'Tell Gordon to delete the old photos.'); lasts = true; order = 'Delete the old photos.'
+    expect(await say('Yes.')).toMatch(/delete the old photos\?/i)
+    expect(got()).toEqual([])
+  })
+  it.each(['Do you mean Garden or Shop?', 'Is somebody called Gordon here?', 'Garden waters the pots at six, is that what you mean?'])('"%s" is no such question, and a yes to it sends nothing at once', async (said) => {
+    await asked(said); await say('Yes.')
+    expect(got()).toEqual([])
   })
 })

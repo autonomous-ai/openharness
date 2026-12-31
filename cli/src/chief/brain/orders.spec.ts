@@ -202,6 +202,12 @@ describe('in the talk', () => {
     await say(heard)
     expect(devices.sends.map((one) => one.text.split('\n')[0])).toEqual([message])
   })
+  // Nobody could say in time that an order was in it: the question went alone, and of the order they heard nothing.
+  it.each([['fails', async () => undefined], ['is slow', () => new Promise<undefined>(() => {})]])('nor where the word for it %s', async (_, none) => {
+    verdict = none; says = [`</say><offer code="CODE" to="Otter">Phông đó tên gì?</offer><say>`]; tells = { agents: ['Otter'], message: 'Dùng lại phông cũ.' }
+    await say('Cho Otter dùng lại phông cũ. Phông đó tên gì nhỉ?')
+    expect(devices.sends.map((one) => one.text.split('\n')[0])).toEqual(['Dùng lại phông cũ.'])
+  })
   // Code had its own answer to the question, and none of them heard that the order was lost: "Chưa nhắn gì cho Otter và Ribbon." (2026-12-31).
   it.each([
     ...[', còn Ribbon có gì mới không?', '. Còn Ribbon xong chưa?', '. Có gì mới không?', '. Ribbon nhận chưa?', ', được không?', ' được không?', ', còn ai đang chờ không?'].flatMap((asks) => ['Kêu', 'Bảo'].map((tell) => [`${tell} Otter dùng hình nhỏ${asks}`, 'Dùng hình nhỏ.'])),

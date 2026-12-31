@@ -11,8 +11,10 @@ import { redact } from '../chief/listen/redact.js'
 /** The recognizer's makers advise 20 to 50 (developers.deepgram.com/docs/keyterm): with more it hears some where none was
  *  said. The service takes twice as many (backend/src/lib/voiceTerms.ts). */
 export const VOICE_TERMS_MAX = 50
-/** The recognizer takes 500 tokens of them in all, about three bytes each. Twice this is still a header that any proxy lets by. */
-const TERMS_BYTES = 1_500
+/** The recognizer takes 500 tokens of them in all, about three bytes each, and the service no list past that, by this very count
+ *  (backend/src/lib/voiceTerms.ts). So many are still a header that any proxy lets by. */
+const TOKENS_MAX = 500
+const tokensOf = (term: string): number => term.split(' ').reduce((n, word) => n + Math.ceil(Buffer.byteLength(word) / 3), 0)
 /** Of these at most so many are words that stand for many agents: the rest is for what waits, and for whole names. */
 export const COMMON_MAX = 20
 /** With an upload. JSON in base64url, as a name has letters no header takes. */
@@ -102,12 +104,12 @@ function termsOf(text: string): string[] {
 /** [texts] as terms, the likeliest first: as many as help. */
 export function voiceTerms(texts: Iterable<string>): string[] {
   const terms = new Map<string, string>()
-  let bytes = 0
+  let tokens = 0
   for (const text of texts) {
     for (const term of termsOf(text)) {
       if (term.length < 2 || term.length > TERM_CHARS || !/\p{L}/u.test(term) || terms.has(term.toLowerCase())) continue
-      bytes += Buffer.byteLength(term)
-      if (terms.size === VOICE_TERMS_MAX || bytes > TERMS_BYTES) return [...terms.values()]
+      tokens += tokensOf(term)
+      if (terms.size === VOICE_TERMS_MAX || tokens > TOKENS_MAX) return [...terms.values()]
       terms.set(term.toLowerCase(), term)
     }
   }

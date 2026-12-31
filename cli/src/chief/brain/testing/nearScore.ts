@@ -1,19 +1,20 @@
 /**
  * Whether a name that was heard as something else is found, and a word of its own is left alone, on the real model: every case of nearCases.ts through both, the sound and the question.
- *   npx tsx src/chief/brain/testing/nearScore.ts [--all] [--unseen]
+ *   npx tsx src/chief/brain/testing/nearScore.ts [--all] [--english] [--unseen]
  */
 import { parseArgs } from 'node:util'
 import { mentioned, SURE } from '../names.js'
 import { barOf, nameOdds, nearIn } from '../nearName.js'
 import { FakeReader } from './fakes.js'
-import { NEAR_AGENTS, NEAR_CASES, NEAR_UNSEEN, type NearCase } from './nearCases.js'
+import { NEAR_AGENTS, NEAR_CASES, NEAR_ENGLISH, NEAR_ENGLISH_UNSEEN, NEAR_UNSEEN, type NearCase } from './nearCases.js'
 
 async function main(): Promise<void> {
-  const { values } = parseArgs({ options: { all: { type: 'boolean', default: false }, unseen: { type: 'boolean', default: false } } })
+  const { values } = parseArgs({ options: { all: { type: 'boolean', default: false }, english: { type: 'boolean', default: false }, unseen: { type: 'boolean', default: false } } })
+  const cases = values.english ? (values.unseen ? NEAR_ENGLISH_UNSEEN : NEAR_ENGLISH) : values.unseen ? NEAR_UNSEEN : NEAR_CASES
   const { rehearsalModel } = await import('./rehearse.js')
   const model = await rehearsalModel(), access = { ...model, ...model.minds?.word }, reader = new FakeReader(), took: number[] = []
   for (const name of NEAR_AGENTS) reader.add(name)
-  const read = await Promise.all((values.unseen ? NEAR_UNSEEN : NEAR_CASES).map(async (one: NearCase) => {
+  const read = await Promise.all(cases.map(async (one: NearCase) => {
     const near = nearIn(reader.agents(), one.heard), names = near?.agents.map((id) => reader.agent(id)!.name) ?? [], since = Date.now()
     const odds = near && await nameOdds({ ...near, names }, access, new AbortController().signal).catch(() => undefined)
     if (odds !== undefined) took.push(Date.now() - since)

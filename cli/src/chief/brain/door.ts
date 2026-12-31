@@ -42,8 +42,9 @@ const MASKED = 4_000
 
 /** The first piece of an answer is there after one second or two, and each next one of its first sentence at once. */
 const LATE_MS = 5_000
-/** Where not a word of it is there by then ours is asked beside it, and the one that comes first is heard: they had waited all of those five seconds (2026-12-31). */
-const BESIDE_MS = 1_500
+/** Where not a word of it is there by then ours is asked beside it, and the one that comes first is heard: they had waited all of those five seconds (2026-12-31).
+ *  Of 16 requests of a talk its first word was there within 0.8 s for 13 and within 1.05 for one more. */
+const BESIDE_MS = 1_000
 /** So often in a row without a word by then, it is away and no more waited for, for that minute. */
 const SILENT = 2
 /** One that did not answer is asked again after this: until then no turn waits for it. */

@@ -1656,7 +1656,7 @@ describe('one question and one agent at a time, and the words that went (round o
     mind = async () => { await delivery.tell(talk.turn(), { agents: ['Site'], message: 'Draft a two-word sign.', words: 'Tell Site to draft a two-word sign.' }); return '-' }
     await say('Tell Site to draft a two-word sign.')
     mind = () => 'Nothing new yet: the greeting only tells what is done.'
-    expect((await say(words)).text).toBe('I told Site, "Draft a two-word sign".')
+    expect((await say(words)).text).toBe('I told Site to draft a two-word sign.')
   })
   it.each(['Site nhận được lời nhắn gì rồi?', 'Rõp nhận được lời nhắn gì rồi?', 'Vừa nhắn gì cho Sốt vậy?'])('and in Vietnamese: "%s"', async (words) => {
     mind = async () => { await delivery.tell(talk.turn(), { agents: ['Site'], message: 'Viết một câu giới thiệu.', words: 'Nhờ Site viết một câu giới thiệu.' }); return '-' }

@@ -301,6 +301,7 @@ describe('VoiceStream: the words to expect, and the words it doubts', () => {
     p.partial('the', false, 0, 0.5)
     await heard(1)
     await vi.waitFor(() => expect(p.pcm()).toHaveLength(SECOND))
+    expect(p.url).toBe('/api/voice-stream-ws?lang=en&sr=16000&autonomousEnv=prod&terms=1')
     expect(p.texts).toEqual([{ frame: { type: 'terms', terms }, at: 0 }])
     stream.abort()
     expect(streamLine(lines)[0]).toContain('voice stream terms=2 taken=yes ')
@@ -322,6 +323,7 @@ describe('VoiceStream: the words to expect, and the words it doubts', () => {
     // Nor is one with no words to name told that there are none.
     const none = await setup()
     const r = await none.peer()
+    expect(r.url).not.toContain('terms')
     r.say({ type: 'ready', model: 'nova-3', terms: true })
     none.push(hum(1, 3000))
     await vi.waitFor(() => expect(r.pcm()).toHaveLength(SECOND))

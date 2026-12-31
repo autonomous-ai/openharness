@@ -120,6 +120,10 @@ export interface Desk { readonly daemon: IsolatedDaemon; readonly machineId: str
 /** What a tap on a row says of [spoken]: the question alone, with the row's name before it where that names nothing. The rest is for who asks for more. */
 export const asTapped = (spoken: string): RegExp => new RegExp(`^(?:[^.?!:]+: )?${spoken.split(/(?<=[.!?]) /).at(-1)!.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`)
 
+/** What cannot be taken back is read back whole before it goes: "Should I ask Docs to publish the guide now?", or what the agent told and its question once
+ *  more, "Docs: the letter is written. Send it today?" (brain/second.ts). */
+export const READ_BACK = /\bshould I (?:ask|tell)\b[^?]*\?$|^(?:\[\w+\] )?[^:.?]{2,40}: [^?]+\. [^?]+\?$/i
+
 export class ChiefWorld {
   private words = 0
   /** Of each desk, an agent of the person's own that asks nothing: where they go on to something else. */
@@ -356,7 +360,7 @@ export class ChiefWorld {
     const since = pro.heard.length
     this.tell(words, pro)
     const { text } = await pro.says(since, 30_000)
-    if (!/\bshould I (?:ask|tell)\b[^?]*\?$/i.test(text)) return ''
+    if (!READ_BACK.test(text)) return ''
     await until('it to listen', () => pro.isListening || null, 15_000, 20)
     this.tell('Yes.', pro)
     return text

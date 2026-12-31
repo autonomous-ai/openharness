@@ -40,6 +40,19 @@ export function wrongTongue(answer: string, tongue: Tongue): boolean {
   return tongue === 'en' ? words.length >= 2 && theirs / words.length > 0.4 : words.length >= 4 && theirs === 0
 }
 
+/** English words that are written with a mark, and make no topic Vietnamese. */
+const LOANS = /^(?:caf[ée]s?|r[ée]sum[ée]s?|fianc[ée]e?s?|d[ée]cor|entr[ée]es?|clich[ée]s?|saut[ée]|pur[ée]e|expos[ée]|cr[èe]me|br[ûu]l[ée]e|souffl[ée]|à)$/iu
+/** Whether a topic of a few words is in the other language than [tongue]. One word tells it, but no name in it: "Lease for Hương". [question]: what it is the topic of, which tells it where
+ *  no word of the topic does ("Xem trang web"). */
+export function isOtherTopic(topic: string, question: string | undefined, tongue: Tongue): boolean {
+  const all = wordsOf(topic), isMarked = all.some((word) => VIETNAMESE.test(word.normalize('NFC')))
+  if (tongue === 'vi') return !isMarked && all.length > 1 && question !== undefined && wordsOf(question).length > 3 && tongueOf(question, 'vi') === 'en'
+  return all.some(saysVietnamese) || (!isMarked && all.length > 1 && !/['’]s /u.test(topic) && question !== undefined && wordsOf(question).some(saysVietnamese))
+}
+const wordsOf = (text: string): string[] => text.split(/\s+/u).filter((word) => /\p{L}/u.test(word))
+/** A name says nothing of it: one that begins large, but for the first word of all. */
+const saysVietnamese = (word: string, at: number): boolean => VIETNAMESE.test(word.normalize('NFC')) && !LOANS.test(plain(word)) && !/['’]s$/u.test(word) && (at === 0 || !/^[^\p{L}]*\p{Lu}/u.test(word))
+
 const SOUNDS = set('uh um uhm umm hmm hm hmmm mm mmm ah oh er erm eh huh ờ à ơ ừm hừm ờm')
 const FILLER = set('chief hey hi ok okay oke um uh uhm er hmm hm ah oh so well please thanks yeah then now just nhé nha ạ ơi đi à ừm ờ dạ này thì')
 /** The words of [text] that say something, in order. */
@@ -97,6 +110,12 @@ const HAVE_THEY = new RegExp(`${HAVE}(?:we|they|you|i)(?= )`, 'u'), HAVE_DONE = 
 const HAVE_COME = new RegExp(`${HAVE}(?!(?:them|him|her|it) )(?:[\\p{L}\\p{N}]+ ){1,5}(?:passed|arrived|answered|gone|come|failed|finished|stopped|started|called|replied)$|${HAVE}.* (?:yet|already)$`, 'u')
 /** "Have the tests passed?", "have Docs run yet": they ask how it stands, and it begins as "have Docs stop" does. Whoever asked that heard "That is not sent yet." */
 const asksIfDone = (text: string): boolean => { const said = plain(text); return HAVE_THEY.test(said) || HAVE_COME.test(said) || (/\?\s*$/.test(text) && HAVE_DONE.test(said)) }
+/** "phần đó đọc mất mấy giây": the word that asks stands in the middle, and nobody wrote a question mark. Behind "chỉ" it tells, and so it may with a full stop. */
+export const asksHowMuch = (text: string): boolean => !/[.!…]\s*$/.test(text) && /(?:^| )(?<!(?:chỉ|không|chẳng|chưa|cũng|đâu có) )(?:mất|hết|tốn|cần) (?:mấy|bao nhiêu|bao lâu)(?= |$)(?!.* (?:cũng|đâu)(?: |$))/u.test(plain(text))
+/** They think aloud, and ask nobody: "that saved us a lot last time, or was it the other one.", "một cái ở đâu ta.", "I wonder if Harbor should have waited." With a question mark
+ *  it is a question, and "I wonder if the page is up." is one without. */
+const MUSES = /(?!^) or was (?:it|that) the other(?: one)?$|^(?:(?:hm+|so|well|oh|ah) )*i wonder (?:if|whether) (?:\S+ ){1,4}(?:should|shouldn t)(?: not)? have (?:\p{L}{2,}(?:ed|en)|been|gone|done|kept|left|sent|put|told|made|run|shut|built|cut|let|said|held|bought|paid)(?: \S+){0,5}$/u, MUSES_VI = /, [^,]* (?:đâu|gì|nào) ta\.$/iu
+export const thinksAloud = (text: string): boolean => /[.…]\s*$/.test(text) && !(ASKS.test(plain(text)) || SAID_NO.test(plain(text)) || /^(?:not|no|yes|không|có|ừ) /u.test(plain(text))) && (MUSES.test(plain(text)) || MUSES_VI.test(text.trim().normalize('NFC')))
 /** They ask something. "Can you open it" is one too: it gets an answer, or a question back, before anything is sent. */
 export function isQuestion(text: string): boolean {
   if (/\?\s*$/.test(text)) return true

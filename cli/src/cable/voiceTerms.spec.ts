@@ -91,6 +91,12 @@ describe('the words a note is likely to hold', () => {
     expect(Buffer.from(JSON.stringify(terms)).toString('base64url').length).toBeLessThan(2_500)
   })
 
+  // Of a list past that the service takes none (backend/src/lib/voiceTerms.ts): five hundred, three bytes each, a word at a time.
+  it('are cut by the count the service has, the likeliest first', () => {
+    const names = Array.from({ length: VOICE_TERMS_MAX }, (_, i) => `${'abcdefghij'[i % 10]}${'klmno'[Math.floor(i / 10)]}mp desk vase rugs candles`)
+    expect(voiceTerms(names)).toEqual(names.slice(0, 45))
+  })
+
   // The service's own (backend/src/lib/voiceTerms.ts), which this repository's two halves keep apart.
   it('go in the header the service reads, and are no more than it takes', () => {
     const service = readFileSync(new URL('../../../backend/src/lib/voiceTerms.ts', import.meta.url), 'utf8')

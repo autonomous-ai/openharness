@@ -251,17 +251,46 @@ describe.each(['en', 'vi'] as const)('what they ask of it later is answered from
     devices.taking = async () => answer
     await say(ORDER[tongue])
     const went = devices.sends[0]!.text.split('\n')[0]!
-    expect(await say(words)).toBe(toldSaid(state, 'Docs', went, tongue).replace(/\[\w+\] /g, ''))
+    expect(await say(words)).toBe(toldSaid([{ state, who: ['Docs'], went }], tongue).replace(/\[\w+\] /g, ''))
     expect(devices.sends).toHaveLength(1)
   })
-  it('and where somebody else may hear it, only that it is there', async () => {
+  it('and where somebody else is about too: they said those words aloud there, and ask for them', async () => {
     await say(ORDER[tongue])
     new Book(dir).write('talk', { t: new Date().toISOString(), heard: '', said: '', over: true, many: true }); talk.shared(); await pass(50)
-    expect(await say(ASKS[tongue][0]!)).toBe(tongue === 'en' ? 'Docs has it.' : 'Docs nhận được rồi.')
+    for (const words of ASKS[tongue]) expect(await say(words)).toBe(tongue === 'en' ? 'I told Docs to stop until tomorrow.' : 'Đã nhắn Docs, "Dừng tới mai".')
   })
   it('and an agent that was told nothing has none', async () => {
     await say(ORDER[tongue])
     expect(await say(tongue === 'en' ? 'what did you tell Site?' : 'em nói gì với Site rồi?')).toBe(tongue === 'en' ? 'Nothing was sent lately.' : 'Gần đây chưa gửi gì.')
+  })
+})
+describe('what went, as they ask for it', () => {
+  const TITLE = 'Ask Docs to pick a one-word title for the picnic.'
+  it.each([
+    ['What did you just ask Docs to do?', 'I asked Docs to pick a one-word title for the picnic.'], ['What did you ask Docs?', 'I asked Docs to pick a one-word title for the picnic.'], ['What have you asked Docs to do?', 'I asked Docs to pick a one-word title for the picnic.'],
+    ['What did you tell Docs?', 'I told Docs to pick a one-word title for the picnic.'], ['What did you send to Docs?', 'I told Docs to pick a one-word title for the picnic.'], ['What did you just say to Docs?', 'I told Docs to pick a one-word title for the picnic.'],
+  ])('"%s"', async (words, is) => {
+    await say(TITLE)
+    expect(await say(words)).toBe(is)
+  })
+  it('is each its own where two were told', async () => {
+    mind = async () => { for (const [agent, message] of [['Docs', 'Print the map.'], ['Site', 'Write the intro.']] as const) await delivery.tell(talk.turn()!, { agents: [agent], message, words: message.slice(0, -1).toLowerCase() }); return '<say></say>' }
+    await say('I want Docs to print the map, and Site to write the intro.')
+    expect(devices.sends).toHaveLength(2)
+    expect(await say('What did you just tell them?')).toBe('I told Docs to print the map, and Site to write the intro.')
+    expect(await say('What did you just ask Site to do?')).toBe('I asked Site to write the intro.')
+  })
+  it('is once where both were told the same', async () => {
+    await say('Tell Docs and Site to close at five.')
+    expect(await say('What did you just tell them?')).toBe('I told Docs and Site to close at five.')
+  })
+  it.each([[[], 'Docs'], [[TITLE], 'Docs']])('is none where the last one did not go, and nothing older is told as that (%s)', async (before) => {
+    for (const one of before) await say(one)
+    const n = devices.sends.length
+    mind = async () => { await delivery.tell(talk.turn()!, { agents: ['Docs'], message: 'Paint the fence.', words: 'draft a sign' }); return '<say></say>' }
+    expect(await say('Get Docs to draft a sign for the picnic.')).toMatch(/^I didn't send "/)
+    expect(devices.sends).toHaveLength(n)
+    expect(await say('What did you just tell Docs?')).toBe('That did not go to Docs. Say it again, and I will send it.')
   })
 })
 

@@ -8,7 +8,7 @@ import type { Turn } from '../deliver.js'
 import { asksPicture, asksStatus, isForChief, isQuestion, type Tongue, tongueOf } from '../heard.js'
 import { namedIn } from '../names.js'
 import { BACK_MS, introSaid, isNear, newsAndSaid, READING_MS, restOfFirst } from '../opening.js'
-import { inWords } from '../picking.js'
+import { topicsSaid } from '../picking.js'
 import { byVoice } from '../byVoice.js'
 import { withoutPair } from '../pronouns.js'
 import { aloud, backSaid_, isBehind, SAID, saysUnseen, sayable, sentences } from '../speech.js'
@@ -202,7 +202,7 @@ export function openSelf(talk: Talking): Self {
       if (back) {
         const agent = late && namedIn(talk.reader.agents(), late.heard)[0], tongue = late?.tongue ?? talk.tongue
         return {
-          id: back, text: backSaid_(late && { ...late, who: agent && talk.nameOf(agent.id) }, rows.map(({ topic }) => inWords(topic, tongue)), tongue),
+          id: back, text: backSaid_(late && { ...late, who: agent && talk.nameOf(agent.id) }, topicsSaid(rows, tongue), tongue),
           stands: late || !ids.length ? { tells: true } : { opens: ids }, ids: late ? [] : ids,
         }
       }

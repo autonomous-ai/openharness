@@ -1,0 +1,145 @@
+/** "Start it tonight?" "How long does it take?": a question of theirs that only its agent can answer is asked, and nobody asks them whether to. Who only
+ *  thinks aloud has asked nothing. */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Book } from '../shared/book.js'
+import type { ChiefAgent, Decision } from '../types.js'
+import { openDecisions, type Decisions } from './decisions.js'
+import { openDelivery } from './deliver.js'
+import { thinksAloud } from './heard.js'
+import { openNotes } from './notes.js'
+import { openTalk, type Talk } from './talk.js'
+import { FakeDevices, FakeReader, folder, written } from './testing/fakes.js'
+
+let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, falcon: ChiefAgent, says: string, asked: number
+beforeEach(async () => {
+  vi.useFakeTimers({ now: new Date(2026, 11, 31, 14, 0) })
+  const book = new Book(folder())
+  reader = new FakeReader(); devices = new FakeDevices(); asked = 0; says = ''
+  falcon = reader.add('Falcon'); reader.add('Harbor')
+  decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
+  talk = openTalk({
+    book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, log: () => {},
+    session: { ask: async (text) => { asked++; return { text: written(says, text), tokens: 1 } }, close: async () => {} },
+  })
+  talk.line({ pro: true, quiet: false }); talk.line({ locked: false })
+})
+afterEach(async () => { await talk.close(); decisions.stop(); vi.useRealTimers() })
+let voices = 0
+const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+const say = async (text: string): Promise<string> => { const from = devices.clips.length; talk.line({ heard: { id: `q${++voices}`, text } }); await pass(3_000); return devices.clips.slice(from).map((one) => one.text.replace(/^\[\w+\] /, '')).join(' ') }
+const sent = (): string[] => devices.sends.map((one) => `${one.agentId === falcon.id ? 'Falcon' : 'another'}: ${one.text.split('\n')[0]}`)
+/** It was put to them, and they heard it. */
+const put = async (question: string, options: string[]): Promise<Decision> => {
+  const d = decisions.add({ kind: 'ship', agent: falcon.id, message: reader.write(falcon, 'agent', question).n, question, options, facts: [], spoken: question, pick: 1, why: 'It is late.' })
+  talk.line({ touch: 'next', decision: d.id }); await pass(500)
+  const { id } = devices.clips.at(-1)!
+  talk.line({ speaks: { id, voice: 1, began: 1 } }); talk.line({ said: { id, ok: true } }); await pass(500)
+  return d
+}
+const TEST = 'Falcon wants to run the long test overnight. Start it tonight?', GRAMS = 'Should Falcon write the units in grams?', FILES = 'Falcon muốn viết lại phần đọc tệp cho nhanh hơn. Cho viết lại nhé?'
+
+describe('what they ask of a question that waits', () => {
+  it.each([
+    [TEST, 'How long does it take?', "Falcon hasn't said how long it takes.", 'How long does the long test take?', "I'm asking it."],
+    [TEST, 'How long does it take?', "It hasn't said how long it takes. Start it tonight?", 'How long does the long test take?', "I'm asking Falcon."],
+    [GRAMS, 'what does it right them in now', "It hasn't said what it uses now.", 'What do you write the units in now?', "I'm asking Falcon."],
+    [TEST, 'What happens if it fails?', "Nobody has said. Start it tonight?", 'What happens if the long test fails?', "I'm asking Falcon."],
+    [FILES, 'Viết lại thì mất bao lâu?', 'Falcon chưa nói mất bao lâu.', 'Viết lại phần đọc tệp mất bao lâu?', 'Để hỏi Falcon.'],
+    [FILES, 'phần đó bây dờ đọc mất mấy giây', '', 'Phần đọc tệp bây giờ mất mấy giây?', 'Để hỏi Falcon.'],
+  ])('goes to its agent at once, in their own words: "%s" "%s"', async (question, heard, first, offer, last) => {
+    const d = await put(question, question === FILES ? ['Viết lại', 'Để vậy'] : ['Yes', 'No'])
+    says = `${first}<offer to="Falcon">${offer}</offer>`
+    const said = await say(heard)
+    expect(said).not.toMatch(/Should I ask|Hỏi Falcon ‘/)
+    expect(said.endsWith(last)).toBe(true)
+    // Behind a question of its own, "I'm asking it." is of nothing they can tell.
+    expect(said).not.toContain('?')
+    expect(sent()).toEqual([`Falcon: ${heard[0]!.toUpperCase()}${heard.slice(1).replace(/\?$/, '')}?`])
+    // It is no answer: the question is as open as it was.
+    expect(decisions.get(d.id)?.how).toBeUndefined()
+  })
+  it('and asked twice it goes once', async () => {
+    await put(TEST, ['Yes', 'No'])
+    says = '<offer to="Falcon">How long does the long test take?</offer>'
+    await say('How long does it take?')
+    expect(await say('How long does it take?')).toMatch(/not answered yet/)
+    expect(sent()).toHaveLength(1)
+  })
+  it('where its agent takes nothing before its question is answered, they are not told that it was asked', async () => {
+    await put(TEST, ['Yes', 'No'])
+    devices.taking = async () => ({ ok: true, held: true, asks: true, id: 'w1' })
+    says = "Falcon hasn't said.<offer to=\"Falcon\">How long does the long test take?</offer>"
+    expect(await say('How long does it take?')).not.toMatch(/I'm asking/)
+  })
+  it('and asked twice there it is told that it has not gone yet', async () => {
+    await put(TEST, ['Yes', 'No'])
+    devices.taking = async () => ({ ok: true, held: true, asks: true, id: 'w1' })
+    says = "Falcon hasn't said.<offer to=\"Falcon\">How long does the long test take?</offer>"
+    await say('How long does it take?')
+    expect(await say('How long does it take?')).toMatch(/I'll pass your message/)
+    expect(sent()).toHaveLength(1)
+  })
+  it.each(['Not tonight. How long does it take?', 'Why not turn the nightly backup off for it?', "Why don't we run it on the live shop?", 'Should we delete the old results first?', 'What about the backup, turn it off?', 'Is the login check in the way, turn it off?', 'Do we even need the login check, just drop it?', 'What happens if it fails, just stop it?', 'Start it tonight?', 'What is left, if nothing start it tonight?', 'Tắt sao lưu thì sao?', 'Sao không tắt sao lưu cho nhanh?'])('what is more than a question, or has something done, does not go as one: "%s"', async (heard) => {
+    await put(TEST, ['Yes', 'No'])
+    says = '<offer to="Falcon">How long does the long test take?</offer>'
+    await say(heard)
+    expect(sent().filter((one) => one !== 'Falcon: What is left?')).toEqual([])
+  })
+  it('a yes right after it is asked back, and an "okay" is not', async () => {
+    await put(TEST, ['Yes', 'No'])
+    says = "Falcon hasn't said.<offer to=\"Falcon\">How long does the long test take?</offer>"
+    await say('How long does it take?')
+    says = ''
+    expect(await say('Okay.')).toBe('')
+    expect(await say('Yes.')).toMatch(/\?$/)
+    expect(sent()).toEqual(['Falcon: How long does it take?'])
+  })
+  it('what Chief thought of itself is still offered, and goes to nobody', async () => {
+    await put(TEST, ['Yes', 'No'])
+    says = '<offer to="Harbor">Stop the builds tonight.</offer>'
+    expect(await say('Would that slow the builds down?')).toMatch(/Harbor/)
+    expect(sent()).toEqual([])
+  })
+})
+
+describe('who thinks aloud', () => {
+  it.each([
+    'A smaller model, hm, that saved us a lot last time, or was it the other one.', 'Hai trang liên hệ, một cái ở cuối trang, một cái ở đâu ta.', 'I wonder if Harbor should have waited.', 'I wonder whether we should have skipped that.',
+    'We had one like that, or was that the other…',
+  ])('asks nobody: "%s"', (words) => { expect(thinksAloud(words)).toBe(true) })
+  it.each([
+    'I wonder how Docs is.', 'I wonder if the page is up.', 'Was it the other one?', 'Hai trang đó ở đâu ta?', 'Open it, or was it closed already?', 'How long does it take?', 'Take the other one.', 'Chúng ta mở luôn.', 'Mở nó cho ta.', 'Ừ, mở đi ta.',
+    'I wonder if we should have the short one.', 'I wonder whether Falcon should have more time.', 'I wonder if we could have the short one.', 'I wonder if you could have Falcon stop.', 'Did it fail or was it stopped', 'Falcon đang làm gì ta', 'Not tonight, or was that the plan.', 'Tomorrow is better, or was it Friday.', 'Not that one, or was it the other one.', 'Để mai đi, mai thứ mấy ta',
+  ])('and here somebody is asked, or told: "%s"', (words) => { expect(thinksAloud(words)).toBe(false) })
+  it.each([['A smaller model, hm, that saved us a lot last time, or was it the other one.'], ['Hai trang liên hệ, một cái ở cuối trang, một cái ở đâu ta.']])('of what they were asked hears nothing, and may answer still: "%s"', async (words) => {
+    const d = await put(TEST, ['Yes', 'No'])
+    says = '<offer to="Falcon">Which one was it?</offer>'
+    expect([await say(words), sent(), asked]).toEqual(['', [], 0])
+    expect(decisions.get(d.id)?.how).toBeUndefined()
+    says = ''
+    await say('Yes.')
+    expect(sent()).toHaveLength(1)
+  })
+  it.each(['Yes, or was it the other one.', 'Keep it for tomorrow, or was that the plan.'])('and who said something to it as well does not meet silence: "%s"', async (words) => {
+    await put(TEST, ['Yes', 'Keep it for tomorrow'])
+    says = 'Start it tonight?'
+    expect(await say(words)).not.toBe('')
+  })
+  it('of nothing that they were asked hears nothing as well', async () => {
+    talk.line({ touch: 'talk' })
+    says = '<offer to="Harbor">Should you have waited?</offer>'
+    expect([await say('I wonder if Harbor should have waited.'), sent()]).toEqual(['', []])
+  })
+  it.each(['That is fine by me.', 'It can wait until Monday.', 'The faster one.', "I'd love to know how long it takes.", 'I need the time it takes.', 'Ask Falcon how long it takes.', 'Tell me how long it takes.', 'Ask Harbor whether the builds are done.', 'Hỏi Falcon mất bao lâu.', 'Cho tôi biết mất bao lâu.'])('who wants to know is not met with silence: "%s"', async (words) => {
+    await put(TEST, ['Yes', 'No'])
+    says = '<offer to="Falcon">How long does the long test take?</offer>'
+    expect([await say(words), sent()]).not.toEqual(['', []])
+  })
+  // Said with a full stop, to a question of an agent's: what Chief would like to know of it is no question of theirs.
+  it('in words that code does not know is not asked for a question of Chief\'s own', async () => {
+    await put(TEST, ['Yes', 'No'])
+    says = '<offer to="Falcon">Which night was quicker?</offer>'
+    expect(await say('One of those nights was a lot quicker.')).not.toMatch(/Should I ask/)
+    expect(sent()).toEqual([])
+  })
+})

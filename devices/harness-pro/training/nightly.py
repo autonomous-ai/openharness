@@ -1,5 +1,5 @@
 """One person's night: learn from their decisions, and say what Chief's pick is to be made with: recalled, by their past calls
-beside the question, or trained, where that is better on the newest calls, which neither has seen. What is used is then
+beside the question, or trained, where that had more of the newest calls right, which neither has seen. What is used is then
 trained the same way on all of them, as what it learned is worth most right after: of one person's calls that had been read
 surely, it had 90% in the first week and 83% after two (2026-12-30).
 
@@ -26,7 +26,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from dataset import is_option, is_own_way, read, split
-from score import CHIEF, ENOUGH, RECALLED, beside
+from score import ENOUGH, RECALLED, beside
 
 HERE = Path(__file__).parent
 # So long a night has, and a minute more for every so many calls: it learns from them twice, and asks. 2,439 took a card of 24 GB 28 minutes (2026-12-30).
@@ -164,8 +164,9 @@ def learn(folder, zone, base, run, knew, begins):
     saw = [mark for question, mark in zip(held, each["trained"], strict=True) if question.seen and not is_own_way(question)]
     # What a model of their own is for: whoever goes by what the agent proposes has none of these.
     against = [mark for question, mark in zip(judged, marks["trained"], strict=True) if is_option(question.asked["proposed"], question.asked["options"]) and question.asked["proposed"] != question.call]
-    # Better than recalling, and than what the agent proposes, the first and the most common option, which need no model at all.
-    is_used = right["trained"] > max(count for name, count in right.items() if name not in ("trained", CHIEF))
+    # Only these two can be used, so nothing else is asked. What the agent proposes, the first and the most common option say in `right` what a model is worth: where one
+    # was as good as the agent's word, 78 of 87, it was left for recalling, which had 66 (2026-12-31).
+    is_used = right["trained"] > right[RECALLED]
     if is_used:
         # The one that was judged has not seen the newest calls, which say most of what they are like now.
         run("train.py", decisions, "--zone", zone, *options, "--out", whole, "--all", work=work)
