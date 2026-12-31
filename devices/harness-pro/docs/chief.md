@@ -212,7 +212,8 @@ and what an agent did itself stays. Where nothing else is left, Chief asks who s
   it; else they are asked. (`howToStop` in `talk/byCode.ts`)
   "Stop.", "No, stop that.", "Dừng lại." take back what went too, however soon they come behind the order, where it is the last that they said; further from it they are to what Chief says
   (`stopsThat` in `change.ts`). The judge takes a bare "Stop." for the room's. So with nobody else heard lately, and within ten seconds of the order, that agent is told to stop without it, and with others
-  about they are asked: "Stop Shop?"
+  about they are asked: "Stop Shop?" There they are asked by a stop in any words ("Leave it.", "Dừng lại đi, đủ rồi."), and what else is said there right behind
+  an order ("Thôi, để mai làm.", "Do it again.") goes by the judge, whatever else speaks for Chief: the room's where it says so, and asked first where it is not sure.
 - **The network is away:** where our server cannot be reached at all (no name, no way there, nobody who listens), they hear so: "I'm offline just now.",
   and of an order "Nothing was sent.", and are not asked to say it again. Any call of a judge or of the talk tells it, and the next that is answered,
   be it with an error, ends it. A slow model is told as before; one of their own that fails is still named as theirs, and
