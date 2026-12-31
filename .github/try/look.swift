@@ -18,6 +18,10 @@ case "click":
   post(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: at, mouseButton: .left))
   post(CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: at, mouseButton: .left))
   post(CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: at, mouseButton: .left))
+case "scroll": // where, and how far down
+  let at = CGPoint(x: Double(a[2])!, y: Double(a[3])!)
+  post(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: at, mouseButton: .left))
+  for _ in 0..<Int(a[4])! { post(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -40, wheel2: 0, wheel3: 0)) }
 case "type":
   for c in a[2] {
     let u = Array(String(c).utf16)
