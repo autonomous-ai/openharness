@@ -163,7 +163,7 @@ describe('what Chief came for is not lost behind an order of theirs', () => {
     expect(await within(50_000)).toBe('')
     expect(await within(70_000)).toMatch(/market sign/)
   })
-  it.each(['touch', 'goodbye'] as const)('its time is set, and they end the talk (%s): it comes while there is time to act', async (how) => {
+  it.each(['tap', 'end'] as const)('its time is set, and they end the talk (%s): it comes while there is time to act', async (how) => {
     await comes(at(12, 50)); await order()
     talk.line({ over: how })
     expect(await within(30 * 60_000)).toBe('')
@@ -171,7 +171,7 @@ describe('what Chief came for is not lost behind an order of theirs', () => {
   })
   it('nor as Chief starts anew after that', async () => {
     await comes(at(12, 50)); await order()
-    talk.line({ over: 'touch' }); await pass(1_000)
+    talk.line({ over: 'tap' }); await pass(1_000)
     await talk.close(); decisions.stop(); await start()
     expect(await within(30 * 60_000)).toBe('')
     expect(await within(8 * 60_000)).toMatch(/market sign/)
