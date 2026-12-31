@@ -27,7 +27,13 @@ const KEEPS = /^(?:\p{L}+ ){1,3}(?:wants?|needs?|has|have|would like) to (?=(?:k
 const POLITE = /^(?:(?:please|and|but) )*(?:can|could|shall|should|may|can['’]?t|couldn['’]?t|shouldn['’]?t) (?:we|you|i) (?:please )?(?=(?:keep|skip|spare|leave|only|just) )/iu
 /** "Keep the old drafts.", where the old drafts are all that was asked about, is the other option in their own words, and "not yet" puts it off: put to a delete it had gone with it (2027-01-01). */
 const LATER = /^not (?:yet|now|today|tonight|really|sure|so|at all|again|any ?more|that|this|it)(?= |$)/u, ALL_OF_IT = new Set('keep keeping leave save spare skip not except without don t do delete remove touch also apart from besides anything but the a an my our your those these them they it that this all both every everything of ones one please then there alone as is are now for giữ lại chừa trừ đừng không xoá xóa hết tất cả cả mấy những các cái này đó đi nhé nha ạ'.split(' '))
-const isAllOfIt = (own: string, of: string): boolean => { const its = new Set(plain(of).split(' ')), said = plain(own); return LATER.test(said) || said.split(' ').every((word) => ALL_OF_IT.has(word) || its.has(word)) }
+/** What is done to, in each sentence that asks for it: "Delete the 40 old drafts from May?" is of drafts, and May is a part of them, as Dana's is of "Dana's, Erin's and Maya's". */
+const thingsOf = (of: string): Set<string> => new Set(of.split(/[.?!;:]\s*/u).flatMap((one) => {
+  if (/^(?:the|there|it|its|they|these|those|a|an|all|some|nobody|no|\d+)(?= )/iu.test(one)) return []
+  const [, thing = one, next = ''] = /^(.+?)(, | (?:and|or|with|without|for|to|of|from|on|in|at|by|that|which|và|với|cho|từ|của|ở) )/iu.exec(one) ?? []
+  return /^(?:, | and | or | và )$/iu.test(next) && !/(?:^| )(?:ones?|them|it)$/iu.test(thing) ? [] : plain(thing).split(' ')
+}))
+const isAllOfIt = (own: string, of: string): boolean => { const its = thingsOf(of), said = plain(own); return !/^not all(?= |$)/u.test(said) && (LATER.test(said) || said.split(' ').every((word) => ALL_OF_IT.has(word) || its.has(word))) }
 type Kind = 'when' | 'sum' | 'which' | 'act'
 const PICKS = /(?:^| )(?:ones?|first|last|half|all|everything|newest|oldest|latest|biggest|smallest|cái|dòng|tấm|bản)(?= |$)/iu
 /** May by itself is when. The ones from May are which of them, on whatever day. "Hide the prices" is something to do, and nothing takes its place. */
@@ -81,7 +87,7 @@ export function limitNow(was: string, heard: string, of: string, isBack = false)
   if (own.split(/\s+/u).length > 9) return undefined
   // "I only want the ones from May gone.": a sentence of its own is said as they said it, and nothing is put together with it.
   if (SENTENCE.test(plain(own))) return parts.length ? undefined : own
-  const but = isVi ? 'nhưng' : 'but', put = (some: string[]): string => `${head}, ${(/^(?:yes|có|ừ)$/iu.test(head) || /^(?:but|nhưng) /iu.test(rest)) && !MOST.test(some[0]!) && !BESIDE.test(some[0]!) ? `${but} ` : ''}${some.join(', ')}`
+  const but = isVi ? 'nhưng' : 'but', put = (some: string[]): string => `${head}, ${/^not /iu.test(some[0]!) || (/^(?:yes|có|ừ)$/iu.test(head) || /^(?:but|nhưng) /iu.test(rest)) && !MOST.test(some[0]!) && !BESIDE.test(some[0]!) ? `${but} ` : ''}${some.join(', ')}`
   const kind_ = kindOf(own), limits = kind_ === 'when' || MOST.test(own) || BESIDE.test(own) || ONLY.test(own) || / (?:only|thôi)$/iu.test(own) ? own : `${isVi ? 'chỉ' : 'only'} ${own}`
   if (!parts.length) { const other = isBack && !/^(?:yes|có|ừ)$/iu.test(head) ? swapped(head, own) : undefined; return other ?? put([limits]) }
   if (parts.some((part) => plain(part) === plain(own))) return old
