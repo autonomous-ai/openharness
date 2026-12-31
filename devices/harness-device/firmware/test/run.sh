@@ -195,15 +195,21 @@ cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bou
    -o "$out/test_glass" "$here/test_glass.c" "$here/../main/ui/habitat/glass.c"
 "$out/test_glass"
 
+cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}" \
+   -o "$out/test_faces" "$here/test_faces.c" "$here/../main/ui/habitat/faces.c"
+"$out/test_faces"
+
 # Chief on this dial (main/chief): the Pro's own files at this glass, driven by touch and a clock of their own.
-bash "$here/chief_sim.sh" "$out" "$here/chief_beside.c"
+bash "$here/chief_sim.sh" "$out" "$here/chief_beside.c" "$here/chief_face_model.c"
 python3 "$here/test_chief_sim.py" "$out/chief_sim"
+mv "$out"/chief/{chief_beside,chief_face_model}.o "$out"
 python3 "$here/test_chief_names.py" "$out"/chief/*.o
+python3 "$here/test_chief_switch.py" "$out"/chief/*.o "$out/chief_face_model.o"
 # Today's pictures and Needs you rows, alone and with that copy in the same program: they are the same.
 today=("$here/test_chief_beside.c" "$here/../main/pet_store.c" "$here/../main/elapsed.c"
        "$here"/../main/ui/habitat/{character,character_motion,character_layout,focus,lvgl_fonts,lvgl_icons,focus_marks,focus_faces,pets,needs,terminal,fonts}.c)
 cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}" -I "$here/../main" -o "$out/test_chief_alone" "${today[@]}" -lm
-cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}" -I "$here/../main" -DCHIEF -o "$out/test_chief_beside" "${today[@]}" "$out"/chief/*.o -lm
+cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}" -I "$here/../main" -DCHIEF -o "$out/test_chief_beside" "${today[@]}" "$out"/chief/*.o "$out/chief_beside.o" -lm
 "$out/test_chief_alone" > "$out/alone.bin"
 "$out/test_chief_beside" > "$out/beside.bin"
 cmp "$out/alone.bin" "$out/beside.bin"

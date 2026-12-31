@@ -84,6 +84,7 @@ static ui_link_hint_t s_link_hint, hint_shown;
 static unsigned hint_calls, disconnects, aborts, framing_offs, pet_forgets;
 static bool usb_serial_jtag_is_connected(void) { return usb_host; }
 static void ui_set_link_hint(ui_link_hint_t hint) { hint_calls++; hint_shown = hint; }
+static void ui_chief_unlinked(void) {}
 static void ui_set_connected(bool value) { connected = value; disconnects += !value; }
 // The real end of a session, on its one owner: nothing the daemon vouched for outlives it, the needs rows among them.
 #define portMAX_DELAY 0

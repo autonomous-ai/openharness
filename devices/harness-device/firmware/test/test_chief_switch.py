@@ -1,0 +1,158 @@
+"""The switch between the dial's two faces, in ui_habitat.c's own functions, with Chief's real face behind it and what it draws.
+usage: test_chief_switch.py <chief objects>..."""
+from pathlib import Path
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+here = Path(__file__).resolve().parent
+native = here / '../main/ui/habitat'
+source = (native / 'ui_habitat.c').read_text()
+
+
+def function(name):
+    m = re.search(r'^[^\n]*\b' + name + r'\([^;]*?\)\n\{.*?^\}', source, re.M | re.S)
+    assert m, name
+    return m.group(0) + '\n'
+
+
+code = r'''
+#include "faces.h"
+#include "glass.h"
+#include "chief_face.h"
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+typedef enum { HOME, OTA } view_t;
+typedef enum { A_NONE, A_VOICE_ABORT } action_kind_t;
+typedef struct { action_kind_t kind; } action_t;
+static struct { view_t view; bool voice_open; } s;
+static ht_faces_t faces;
+static ht_glass_t glass;
+static bool sending, full;
+static unsigned aborts, news, changes, notifies, touches, cancels, locks, said_no;
+static void *room;
+static void display_lock(void) { locks++; }
+static void display_unlock(void) { locks--; }
+static bool audio_client_active(void) { return sending; }
+static void dispatch(action_t a) { assert(locks && a.kind == A_VOICE_ABORT); aborts++; s.voice_open = sending = false; }
+static void glass_news(void) { news++; }
+static void change(void) { changes++; }
+static void habitat_render_notify(void) { notifies++; }
+static void habitat_touch(bool down, int x, int y, uint32_t now) { (void)down; (void)x; (void)y; (void)now; touches++; }
+static void habitat_touch_cancel(void) { cancels++; }
+#define MALLOC_CAP_SPIRAM 1
+static void *heap_caps_calloc(size_t n, size_t size, int caps) { assert(caps == MALLOC_CAP_SPIRAM); return room = full ? NULL : calloc(n, size); }
+static size_t heap_caps_get_largest_free_block(int caps) { (void)caps; return 7; }
+static void heap_caps_free(void *p) { free(p); }
+#define ESP_LOGI(...) ((void)0)
+#define ESP_LOGW(tag, fmt, ...) (said_no++, assert(strstr(fmt, "Chief")), (void)(__VA_ARGS__))
+void model_chief(void *room, bool there);
+bool model_linked(const void *room), model_talks(const void *room), model_down(const void *room);
+'''
+for name in ['chief_room', 'habitat_chief_shown', 'habitat_chief_let_go', 'habitat_face_touch_cancel', 'habitat_face_touch',
+             'ui_chief_welcome', 'ui_chief_unlinked']:
+    code += function(name)
+code += r'''
+enum { SIDE = 466 };
+static uint16_t glass_px[SIDE * SIDE], whole_px[SIDE * SIDE];   // the glass, written by what changed alone
+static uint32_t now = 1000;
+// The render task's part. How much light is on the glass; what changed must be all that did.
+static unsigned long draw(bool whole)
+{
+    static uint16_t px[SIDE * SIDE];
+    chief_part_t part[CHIEF_PARTS_MAX];
+    if (chief_face_take(now, whole)) {
+        const int n = chief_face_changed(whole, part);
+        assert(!whole || n);
+        for (int i = 0; i < n; i++) {
+            chief_face_raster(part[i], px);
+            for (int y = 0; y < part[i].h; y++)
+                memcpy(glass_px + (part[i].y + y) * SIDE + part[i].x, px + y * part[i].w, (size_t)part[i].w * sizeof *px);
+        }
+        chief_face_raster((chief_part_t){0, 0, SIDE, SIDE}, whole_px);
+        assert(!memcmp(glass_px, whole_px, sizeof whole_px));
+    }
+    unsigned long light = 0;
+    for (int i = 0; i < SIDE * SIDE; i++) {
+        const uint16_t v = __builtin_bswap16(glass_px[i]);
+        light += (v >> 11) + (v >> 6 & 31) + (v & 31);
+    }
+    return light;
+}
+static unsigned long after(uint32_t ms)
+{
+    for (const uint32_t end = now + ms; now < end;) {
+        const uint32_t wake = chief_face_wake_ms(now);
+        assert(wake && wake <= 1000);
+        now += wake;
+        draw(false);
+    }
+    return draw(false);
+}
+static void tap(int x, int y)
+{
+    now += 1000; habitat_face_touch(true, x, y, now);
+    now += 40;   habitat_face_touch(false, x, y, now);
+}
+int main(void)
+{
+    // A computer without Chief: nothing is taken, and every touch is today's.
+    ui_chief_welcome(false, true); ui_chief_welcome(false, false);
+    assert(!room && !habitat_chief_shown() && !news && !notifies);
+    tap(233, 233); habitat_face_touch_cancel(); ui_chief_unlinked(); habitat_chief_let_go();
+    assert(touches == 2 && cancels == 1 && !glass.chief);
+
+    // No memory: today's face, said once.
+    full = true; ui_chief_welcome(true, true); ui_chief_welcome(true, false);
+    assert(!habitat_chief_shown() && said_no == 1 && !news);
+    ui_chief_unlinked(); full = false;
+
+    // He is there. A microphone that today's face opened is shut: nothing on his would show it.
+    s.voice_open = true; ui_chief_welcome(true, true);
+    assert(habitat_chief_shown() && aborts == 1 && news == 1 && glass.chief && notifies && model_linked(room));
+    const unsigned long none = draw(true);          // the wire has not said that he is there: the light is off
+    model_chief(room, true);
+    const unsigned long rests = after(1000);
+    assert(rests > 2 * none);
+    touches = 0; tap(233, 233);
+    assert(!touches && model_talks(room));
+    after(100);
+    void *was = room;
+    ui_chief_welcome(true, false); ui_chief_welcome(true, true);
+    assert(room == was && model_talks(room) && aborts == 1 && news == 1);
+
+    // An update takes the glass and the finger that is on it; after it his face is as it was.
+    habitat_face_touch(true, 233, 233, now += 1000); assert(model_down(room));
+    s.view = OTA; assert(!habitat_chief_shown());
+    habitat_face_touch(true, 233, 233, now += 10); assert(!model_down(room) && !touches);
+    s.view = HOME; assert(habitat_chief_shown());
+    habitat_face_touch(false, 233, 233, now += 10); assert(!touches && model_talks(room));
+    habitat_face_touch(true, 233, 233, now += 1000); habitat_face_touch_cancel(); assert(!model_down(room));
+
+    // He goes in the session, and then the cable: his face stays, and its light is off.
+    model_chief(room, false); after(1000);
+    assert(habitat_chief_shown() && draw(true) < rests / 2);
+    model_chief(room, true); after(1000);
+    ui_chief_unlinked(); after(1000);
+    assert(habitat_chief_shown() && !model_linked(room) && draw(true) == none);
+    habitat_chief_let_go(); assert(faces.room);
+
+    // The next computer has none: today's face, drawn anew, and the memory is free.
+    changes = 0; ui_chief_welcome(false, true);
+    assert(!habitat_chief_shown() && !glass.chief && changes == 1 && news == 2 && faces.room);
+    habitat_chief_let_go(); assert(!faces.room);
+    tap(233, 233); assert(touches == 2 && !locks);
+    puts("chief switch: no Chief, no memory, he comes, an update, he goes, the cable goes, today's face again PASS");
+}
+'''
+with tempfile.TemporaryDirectory(prefix='harness-chief-switch-') as folder:
+    folder = Path(folder)
+    (folder / 'switch.c').write_text(code)
+    subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-O1', '-g',
+                    '-fsanitize=' + os.environ.get('SANITIZERS', 'undefined,bounds'), '-I', str(native), '-I', str(here / '../main/chief'),
+                    '-o', str(folder / 'switch'), str(folder / 'switch.c'), str(native / 'faces.c'), *sys.argv[1:], '-lm'], check=True)
+    subprocess.run([str(folder / 'switch')], check=True)

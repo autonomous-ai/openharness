@@ -17,6 +17,13 @@ chief = {f[2].removeprefix('_') if sys.platform == 'darwin' else f[2]
          for f in map(str.split, listed.splitlines()) if len(f) == 3 and f[1] != 'U'}
 assert {'pod_ui_render', 'ph_render'} <= chief
 
+# What the simulator runs is what the image has: chief_sim.sh and the component's CMakeLists.txt name the same files of the Pro.
+built = {Path(p).stem for p in sys.argv[1:]} - {'pro_fonts'}
+cmake = (main / 'chief/CMakeLists.txt').read_text()
+firmware = {Path(p).stem for p in re.findall(r'^    (\S+\.c)$', cmake, re.M)}
+own = {p.stem for p in (main / 'chief').glob('*.c')}
+assert firmware == built - own, f'in one of chief_sim.sh and chief/CMakeLists.txt alone: {sorted(firmware ^ (built - own))}'
+
 renamed = re.findall(r'^#define (\w+) chief_(\w+)$', (main / 'chief/chief_build.h').read_text(), re.M)
 assert not chief & today, f'in both, so they need a prefix in chief_build.h: {sorted(chief & today)}'
 stale = [name for name, to in renamed if name != to or name not in today or 'chief_' + name not in chief]
