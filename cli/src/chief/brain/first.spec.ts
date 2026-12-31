@@ -909,13 +909,15 @@ describe('that it reads the agents of other apps', () => {
     await heardAll()
     expect(reader.isReadingOutside).toBe(true)
   })
-  it('is still to be told after a start in between', async () => {
+  it('is still to be told after a start in between, the next day that they are there', async () => {
     await had()
     await pass(30_000)
     await breaks()
     await again()
     expect(reader.isReadingOutside).toBe(false)
-    await pass(25 * HOUR)
+    await pass(24 * HOUR)
+    reader.write(agents[0]!, 'person', 'and now the header')
+    await pass(HOUR)
     expect([said(), reader.isReadingOutside]).toEqual([[APPS, APPS], false])
   })
   it('is said again on their return where the room was empty', async () => {
@@ -950,7 +952,8 @@ describe('that it reads the agents of other apps', () => {
       await again()
       expect(reader.isReadingOutside).toBe(true)
     }
-    expect(said()).toEqual([APPS])
+    // Who has said nothing for a month hears again who it is.
+    expect(said().filter((one) => one === APPS)).toHaveLength(1)
   })
   it('is known here once they were told at another computer', async () => {
     await had()

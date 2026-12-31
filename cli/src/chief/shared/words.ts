@@ -105,11 +105,9 @@ function timeIn(value: unknown, most = Infinity): string | null {
 }
 
 /** One of a computer's agents, as the others know it. */
-export interface AgentRow extends Pick<ChiefAgent, 'id' | 'name' | 'engine' | 'folder' | 'state' | 'question' | 'startedBy' | 'at' | 'conversation'> {
+export interface AgentRow extends Pick<ChiefAgent, 'id' | 'name' | 'engine' | 'folder' | 'state' | 'question' | 'startedBy' | 'at' | 'conversation' | 'app'> {
   /** Commands that still run once its turn is over. `waits`: it goes on when they end. */
   background?: { count: number; waits?: true }
-  /** Of an agent outside Harness: the app it is in, by name. */
-  app?: string
 }
 
 /** A question's id, which only has to be the same each time. One read off a screen is made of its words (`screen:…`,

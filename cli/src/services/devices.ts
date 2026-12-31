@@ -2077,7 +2077,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     place: (agentId, read) => chiefLine.place(agentId, read),
     question: (agentId) => openQuestions.of(agentId),
     asked: (agentId) => Promise.race([openQuestions.soon(agentId), chiefLine.asked(agentId)]),
-    asksOutside: (agentId) => cableHost.asksOutside(agentId),
+    asksOutside: (agentId) => cableHost.asksOutside(asListed(agentId)),
     answer: async (agentId, answer) => {
       const became = await chiefLine.answer(agentId, answer)
       // The core tells it closed a second later, and an order then would wait for it.
@@ -2088,22 +2088,26 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     now: Date.now,
     log,
   }))
-  /** The agents of other apps that work on what they said through Chief: no other end of a turn is told to him. */
-  const chiefTold = new Set<string>()
+  /** Chief knows an agent of another app by its conversation, and its source may list it by an id of its own: that one. */
+  const asListed = (agentId: string): string => cableHost.runsOutside(agentId) ? agentId : registry.entries().find(({ agent, source }) =>
+    source.id !== 'harness' && agent.sessionId !== undefined && observedAgentId(agent.engine, agent.sessionId) === agentId)?.agent.id ?? agentId
+  /** The agents of other apps that work on what they said through Chief, each with the id he knows it by: no other end of a turn is told to him. */
+  const chiefTold = new Map<string, string>()
   const outsideEnded = ({ agent }: HostEntry, text: string, isFailed = false): void => {
-    if (chiefTold.has(agent.id)) chiefLines.tell({ outside: { agent: agent.id, name: agent.name, at: new Date().toISOString(), text, ...(isFailed && { failed: true }) } })
+    const known = chiefTold.get(agent.id)
+    if (known !== undefined) chiefLines.tell({ outside: { agent: known, name: agent.name, at: new Date().toISOString(), text, ...(isFailed && { failed: true }) } })
   }
   const chiefWords = createChiefWords({
     // Words its app holds are told of as a dial's are, to Chief.
-    outside: (agentId, text, ended, rests) => !cableHost.runsOutside(agentId) ? undefined : rests ? { ok: false, message: REASONS.busy } : (async () => {
-      const sent = await cableHost.sendTurn(agentId, text, undefined, { device: 'chief', say: (line) => {
+    outside: (agentId, text, ended, rests) => !cableHost.runsOutside(asListed(agentId)) ? undefined : rests ? { ok: false, message: REASONS.busy } : (async () => {
+      const listed = asListed(agentId), sent = await cableHost.sendTurn(listed, text, undefined, { device: 'chief', say: (line) => {
         const end = endOf(line)
         if (!end) return
-        if (end.ok) chiefTold.add(agentId)
+        if (end.ok) chiefTold.set(listed, agentId)
         ended(end)
       } })
       // What it answers is told once it has them: the turn that ends before that is another's.
-      if (sent.ok && !sent.queued) chiefTold.add(agentId)
+      if (sent.ok && !sent.queued) chiefTold.set(listed, agentId)
       return sent
     })(),
     ended: (id, end) => chiefHeld.ended(id, end),
@@ -2131,7 +2135,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     plain: async (agentId, text) => (await fleet?.sendTurn(agentId, text))?.ok === true,
     question: (agentId) => openQuestions.of(agentId),
     answer: async (agentId, { requestId, answers }) => await fleet?.answer(agentId, requestId, answers) === true,
-    follow: ({ id, agentId, text, machine }, { at, said }) => chiefHeld.follow({ id, agentId, words: text, at, said, ...(!(machine === core.machine.id() && cableHost.runsOutside(agentId)) && { machine }) }),
+    follow: ({ id, agentId, text, machine }, { at, said }) => chiefHeld.follow({ id, agentId, words: text, at, said, ...(!(machine === core.machine.id() && cableHost.runsOutside(asListed(agentId))) && { machine }) }),
     wait: (words) => chiefHeld.wait(words),
     waits: (agentId) => chiefHeld.waits(agentId),
     taken: ({ agentId, decision }) => part.call('chief', () => {

@@ -1659,7 +1659,7 @@ describe('Chief at the devices', () => {
   it('words for an agent that its app lists by another id reach that one, and what it asks there is known of it', async () => {
     const subs: HerdrSubscriber[] = []
     const pane = (id: string, agent_status: string) => ({ pane_id: id, agent: 'claude', agent_status, cwd: '/work/api', agent_session: { kind: 'id', agent: 'claude', value: `sess-${id}` } })
-    const { open, port, tell } = begin({ herdr: { ...herdr, socketStamp: () => '1:1', subscribe: (_entries, to) => { subs.push(to); return { close: () => {} } },
+    const { lines, open, port, tell } = begin({ herdr: { ...herdr, socketStamp: () => '1:1', subscribe: (_entries, to) => { subs.push(to); return { close: () => {} } },
       request: async (method) => method === 'pane.process_info' ? { ok: false, fault: 'rejected', code: 'pane_not_found' } : { ok: true, result: { type: 'agent_list', agents: [pane('w1:p1', 'idle'), pane('w1:p2', 'blocked')] } } } })
     open()
     const host = seen.dial as unknown as DaemonCableHost, [rests, asks] = ['sess-w1:p1', 'sess-w1:p2'].map((session) => observedAgentId('claude', session))
@@ -1677,6 +1677,13 @@ describe('Chief at the devices', () => {
     expect([host.runsOutside(id), text]).toEqual([true, 'Paint it.'])
     expect(await tell('chiefSend', { agentId: asks, text: 'Yes.' })).toMatchObject({ ok: false, reason: 'api in herdr needs you. Open it to answer.' })
     expect(sendTurn).toHaveBeenCalledOnce()
+    // What it ends that turn with is told of the one that Chief knows.
+    const row = (host as unknown as { registry: { outside(id: string): object } }).registry.outside(id)
+    const list = vi.spyOn(HerdrSource.prototype, 'list').mockReturnValue([{ ...row, state: 'done', lastAnswer: 'It is painted.' } as never])
+    onTestFinished(() => { list.mockRestore() })
+    // Any agent outside a pane that changes has the lists read.
+    port.observed({ engine: 'claude', sessionId: 'sess-1', event: 'turn-start', cwd: '/work/site', callerPid: 4242, transcriptPath: '/t/sess-1.jsonl', hostHints: { ORCA_AGENT_SESSION_ID: 'orca-1' } })
+    await eventually(() => expect(lines.filter((line) => 'outside' in (line as object))).toEqual([{ outside: { agent: rests, name: 'api', at: expect.stringMatching(/Z$/), text: 'It is painted.' } }]))
   })
 
   const TEA = { key: 'Tea?', q: 'Tea?', options: ['Yes', 'No'], multi: false, canText: true }

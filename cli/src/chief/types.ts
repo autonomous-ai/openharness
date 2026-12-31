@@ -47,6 +47,8 @@ export interface ChiefAgent {
   engineId?: string
   folder: string
   state: ChiefState
+  /** Of an agent outside Harness: the app it is in, by name. What it asks is answered there. */
+  app?: string
   /** The question open on its screen, while `asking`. [isLeave]: it asks leave to run a command, which is answered on that computer and never through Chief. */
   question?: { id: string; text: string; options: string[]; isLeave?: true }
   /** The agent that started it, by name. */
@@ -144,6 +146,8 @@ export interface PastAnswer {
 export interface Reader {
   /** Listen also reads conversations in other apps. Only then can Chief say so. */
   readonly readsOutside?: boolean
+  /** The person was told so: it may read them now. Asked as often as that is known. */
+  readOutside?(): void
   agents(): ChiefAgent[]
   agent(id: string): ChiefAgent | undefined
   /** One agent's messages, oldest first: the newest [limit], or those around a number. [by]: only what that one wrote. */
