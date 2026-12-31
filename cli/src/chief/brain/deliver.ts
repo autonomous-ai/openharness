@@ -490,6 +490,16 @@ export function saysAllOfIt(words: string, agents: string[] = []): boolean {
 /** They were asked that a moment ago, and said neither yes nor no. */
 const AGAIN = 'they were asked just that, and this is what they said to it. Ask them in other words what is to go to which agent, or do what they said before that.'
 
+/** "No, keep it closed.": a no, whatever is ordered behind it. */
+const leadsNo = (one: string): boolean => isNo(one) || /^\s*(?:no|nope|nah|không|thôi)\s*(?:[,.!–-]|$)/iu.test(one)
+/** Whether the yes or no that [message] begins with is in [heard]: "Open it.", "Tell Site to go ahead." All that stands behind it is theirs then, and neither has a "not" that the other lacks. [name] is what they called its agent. */
+export function isTheirYes(message: string, heard: string, name?: string): boolean {
+  const behind = afterYes(message), rest = (behind === message ? message.replace(/^\s*(?:no|nope|nah|không|thôi)(?=[\s,.!–-]|$)[\s,.!–-]*/iu, '') : behind).replace(/\p{L}+n['’]t(?=\s)/giu, 'not')
+  const part = name === undefined ? plain(heard) : ` ${plain(partOf(heard, name))} `.replace(` ${plain(name)} `, ' ').trim().replace(/^(?:(?:tell|ask|let|have|bảo|nói|nhắn|kêu|cho|that|is|to|là|rằng) )+(?=.)/u, '')
+  const theirs = new Set(content(part)), its = content(rest)
+  return (isYesOrNo(part) && isNo(part) === leadsNo(message)) || (its.length > 0 && its.every((word) => theirs.has(word)) && saysNot(rest) === saysNot(part))
+}
+
 /** "Until six", to "Open it tonight?": whether that is a yes nobody has said, and "not in Europe" is no "Keep it closed". To "until when?" it is the answer,
  *  and what an option says itself is that option. */
 export const isOnlyLimit = (d: Decision, heard: string): boolean => !isIdea(d) && isLimitAlone(heard) && takesYes(questionsIn(d.spoken) || d.question) && !d.options.some((option) => shares(heard, option))
@@ -1398,6 +1408,24 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       if (isToHear) {
         said.turn.onSecond?.({ key: keyOf(ids, message), agents: ids, words: message })
         return no('They want to hear it before it goes. Nothing was sent: it is read back to them, and goes with their yes. Say nothing of it.')
+      }
+      if (!isOffered && !input.isSure && !input.isById && !earlier) {
+        // "Delete the old photos." had reached the agent as "Yes, open it.", to what it had asked, and the one reader beside it found that so (2026-12-31). A yes or a no is an answer, and is
+        // held to their words as every answer is.
+        const leads = (one: string): boolean => afterYes(one) !== one || leadsNo(one), its = to.length === 1 ? decisions.open().filter((one) => sidesOf(said.turn, one).some(({ agent }) => agent === to[0]!.id)) : []
+        if (its.length && leads(message) && !leads(heard) && !isTheirYes(message, heard, mentioned(reader.agents(), heard).find(({ agent }) => agent.id === ids[0])?.heard)) {
+          const d = its.find(({ id }) => id === said.turn.table) ?? (its.length === 1 ? its[0] : undefined)
+          if (d) return delivery.decide(said.turn, { decision: d.id, option: d.options[leadsNo(message) ? d.no ?? -1 : d.yes ?? -1] ?? message, words })
+        }
+        // What cannot be taken back is theirs to hear, also where the message says nothing of it.
+        const theirs_ = partFor(reader.agents(), heard, to), isFinal = (one: string): boolean => {
+          const its = withoutAll(isAll ? one.replace(/^\s*(?:have|let|get|cho|để)\s/iu, '') : one)
+          return lastingOf(its, ours()) !== undefined || endsUnasked(its, undefined, named)
+        }
+        if (!isFinal(message) && sentences(theirs_).flatMap(clauses).some((one) => isFinal(one) && (isOrder(one) || startsDoing(one, tongueOf(one)) || readsAsWish(one))) && !lines.at(-1)?.sent?.length) {
+          said.turn.onSecond?.({ key: keyOf(ids, theirs_), agents: ids, words: theirs_ })
+          return no(`"${message}" leaves out what cannot be taken back in "${heard}". Nothing was sent: their own words are read back to them. Say nothing of it.`)
+        }
       }
       // What the agent reads of their words is asked at the same time: nobody waits for one after the other.
       const showing = (async () => await early?.shown ?? await shownTo({ message, words, to }, [earlier ?? given, heard], asks, said.turn.signal))()

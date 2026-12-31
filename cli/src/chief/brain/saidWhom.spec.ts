@@ -252,7 +252,7 @@ describe('"it" is one, and "them" are those just spoken of', () => {
     const why = (await tell('Tell both to hurry.', ['Ribbon'], 'Hurry.', { turn: spoke(...three, ['How are they?', 'Ribbon cuts. Lamp and Otter are not running.']) }) as { why?: string }).why ?? ''
     expect(why).not.toMatch(/for Lamp and Otter/u)
   })
-  it.each(['Use the other one, it is wider.', 'Lấy cái kia đi, nó rộng hơn.', 'Both look good, publish the page.'])('"%s", after three, is of things: it goes to the one the model picked', async (heard) => {
+  it.each(['Use the other one, it is wider.', 'Lấy cái kia đi, nó rộng hơn.'])('"%s", after three, is of things: it goes to the one the model picked', async (heard) => {
     expect(await tell(heard, ['Ribbon'], 'Use the wider one.', { turn: spoke(...three) })).toMatchObject({ ok: true })
   })
   it('nor is one that they have asked about alone since "the other one"', async () => {
