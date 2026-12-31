@@ -17,10 +17,13 @@ const SMALL = '(?! (?:(?:the|a|an|this|that|all|any|extra|unused|empty|last|firs
 const PEOPLE = '(?:customers?|clients?|users?|subscribers?|guests?|visitors?|members?|drivers?|neighbou?rs?|parents?|everyone|everybody|people|(?:the )?(?:press|public|plumber|landlord|bank|supplier|suppliers|list))(?! (?:guide|page|list|table|names?|icons?|count))'
 const LETTER = '(?:letters?|e ?mails?|mails?|newsletters?|invitations?|invites?|sms|offers?|invoices?|quotes?|contracts?|surveys?|reply|replies|reminders? to)'
 const THING = '(?: \\S+){1,5}?', WEB = '(?:youtube|linkedin|twitter|facebook|instagram|tiktok|reddit|x|the (?:web ?site|web|internet|blog|shop))', LATER = '(?: (?:today|tonight|now|tomorrow|soon|then|at|on|this|next|as)(?= )| (?:today|tonight|now|tomorrow|soon|then)$|$)'
+/** "The login page", "the key points": a part of the work, and nothing that lets anybody in. */
+const NO_PART = '(?! (?:pages?|buttons?|screens?|tests?|ones?|forms?|fields?|box(?:es)?|flows?|bugs?|errors?|steps?|checks?|views?|headers?|menus?|tabs?|panels?|titles?|labels?|icons?|texts?|design|layout|styles?|colou?rs?|parts?|sections?|areas?|modals?|dialogs?|popups?|features?|issues?|problems?|points?|dates?|facts?|ideas?|numbers?|figures?|messages?|changes?|differences?|findings?|takeaways?|questions?|words?|lines?|moments?|people|rules?|handling|logic|functions?|components?|animations?|spinners?)(?: |$))'
+const SECRET = `(?:the|a|its|their|our) (?:\\S+ ){0,2}?(?:passwords?|keys?|login)${NO_PART}`
 /** How each is asked for. The first of a pair is a verb wherever it stands, but behind "the" and the like; the second only at the head of its clause. */
 const ASKED: Array<[Lasting, string, string]> = [
-  ['access', `give${THING} (?:access|permissions?|rights)|grant|(?:gets?|have) access|make${THING} (?:an )?(?:admin|owner)|add (?:him|her|them)(?= (?:to|as)|$)|open the ports?|unlock(?: \\S+){1,2}|add \\S+(?: \\S+)? (?:as (?:an? )?(?:admin|owner|member|editor)|to (?:the|our|my) (?:repo|repository|team|org|organi[sz]ation|group|project|workspace|account))|cấp quyền`,
-    `(?:get|allow)${THING} (?:access|permissions?|rights)|(?:give|send|tell|share)${THING} (?:the|a|its|their|our) (?:\\S+ )?(?:password|key|login)|send (?!me )\\S+ (?:the|a|our) (?:\\S+ )?link|share (?:the|a|my|our|this) (?:link|folder|drive|album)|share${THING} with|let (?!s |us |me |it )\\S+ in|approve (?:the|his|her|their|this) (?:access )?request|cho${THING} (?:quyền|vào xem)|chia sẻ`],
+  ['access', `give${THING} (?:access|permissions?|rights)|grant|(?:gets?|have) access|make(?! (?:the|our|my) (?:admin|owner)(?: |$))${THING} (?:an )?(?:admin|owner)${NO_PART}|add (?:him|her|them)(?= (?:to|as)|$)|open the ports?|unlock(?: \\S+){1,2}|add \\S+(?: \\S+)? (?:as (?:an? )?(?:admin|owner|member|editor)|to (?:the|our|my) (?:repo|repository|team|org|organi[sz]ation|group|project|workspace|account))|cấp quyền`,
+    `(?:get|allow)${THING} (?:access|permissions?|rights)|(?:give|send|share)${THING} ${SECRET}|(?:give|send|show|hand|pass|forward) ${SECRET} to|let(?: \\S+){1,3}? (?:use|have|see|copy) ${SECRET}|tell(?: (?!to )\\S+){1,5}? ${SECRET}|(?:show|hand|pass|text|read|forward|e ?mail|message)(?: (?!(?:on|in|at|of|for|under|to|from|by|with|behind) )\\S+){1,3}? ${SECRET}|(?:change|reset) (?:the|our|my) (?:\\S+ )?passwords?${NO_PART}|(?:put|write|paste|leave|copy) (?:the|our|my) (?:\\S+ )?password (?:in|on|into|to|at|under|by)|(?:cho|đưa|gửi)(?: \\S+){1,3}?(?<! (?:ô|trang|nút|phần|hình|chỗ|mục|quên|nhập|đổi|sai|đặt|lại|hiện|ẩn|thị)) (?:mật khẩu|(?:tài khoản|thông tin) đăng nhập)|send (?!me )\\S+ (?:the|a|our) (?:\\S+ )?link|share (?:the|a|my|our|this) (?:link|folder|drive|album)|share${THING} with|let (?!s |us |me |it )\\S+ in|approve (?:the|his|her|their|this) (?:access )?request|cho${THING} (?:quyền|vào xem)|chia sẻ`],
   ['delete', `(?:remove|discard|throw away|throw out)(?: (?!(?:from|in|on|for|off|of) )\\S+){0,4}? plans?(?! (?:ideas?|sections?|pictures?|names?|numbers?|titles?|columns?|rows?|views?|buttons?|links?|icons?|page|tab|from|in|on)(?: |$))|(?:delete|erase|wipe|purge|destroy|overwrite)s?${SMALL}|uninstall|(?:remove|drop|clear(?: out)?|reset|discard|throw away|clean out|empty)s?${OF_THINGS}|drop (?:the|that|this) (?:\\S+ )?table|get rid of${SMALL}|trash|(?:clean|tidy) up${OF_THINGS}|(?:save|copy|record)(?: \\S+){0,5}? over (?:it|them|(?:the|that|my|our) (?:old|current|existing|previous|first|last|other|original) (?!(?:\\S+ ){0,2}(?:hours?|days?|nights?|weeks?|weekends?|months?|quarters?|sprints?|seasons?|years?)(?: |$))\\S+)|shut down (?:the|our|that) \\S+|roll back (?:the|our) database|cancel(?: \\S+){0,3}? (?:subscription|order|account|booking|plan|membership|reservation|contract|flight|hotel|room|trip|deliver(?:y|ie)|appointment|lease|insurance|polic(?:y|ie))s?(?! (?:\\S+ )?(?:imports?|exports?|pages?|buttons?|forms?|jobs?|sync|tests?|lists?|views?)(?: |$))|close(?: \\S+){0,3}? accounts?|take down${THING}|take${THING} (?:down|offline)|force push|(?:xoá|xóa)|(?:huỷ|hủy)(?: \\S+){0,2}? (?:đơn|(?<!cài )đặt|đăng ký|gói|tài khoản|hợp đồng|vé|phòng|chuyến|lịch hẹn)|gỡ(?: \\S+){0,4}? xuống`, ''],
   ['pay', `pays?(?! (?:attention|heed|off|homage))|buy|donate|(?:make|send|approve|confirm) (?:the|a|this|that|their|his|her) (?:\\S+ )?(?:payment|purchase)|(?:place|confirm|approve) (?:the|an|this|that|our) (?:\\S+ )?order|put${THING} on (?:the|my|our) (?:\\S+ )?card|sign(?: (?:me|us))? up for|upgrade${THING} to (?:pro|plus|premium|max|the \\S+ plan|a paid)|top up|(?:wire|transfer)(?: \\S+){0,3}? (?:money|dollars|euros|\\$\\S*|\\d\\S*)|upgrade (?:the|my|our) (?:\\S+ )?(?:plan|account|subscription)|send(?: (?:him|her|them|mia))? (?:the|some) money|send(?: \\S+){1,4} (?:dollars|euros)|(?:accept|approve) (?:the|this|that|their|his|her) (?:\\S+ )?(?:quote|offer|payment|invoice)|settle (?:the|his|her|their|our) (?:\\S+ )?(?:bill|invoice)|issue (?:a|the) refund|mua|trả tiền|(?<!(?:^| )(?:trang|màn hình|(?:thử|sửa|làm lại|đổi|xem) (?:phần|bước)) )thanh toán|đặt mua|chuyển tiền|gia hạn|hoàn tiền`,
     `purchase|refund|subscribe|renew(?! (?:the |its )?(?:look|design|page|cache|token))|order (?:it|them|a|an|the|another|one|two|three|four|five|ten|more|new|\\d+)(?!(?: \\S+){0,4} (?:by|as|from|alphabetically|in)(?: |$))(?! (?:rows?|columns?|list|items|names|tabs|menu)(?: |$))|rent (?:a|an|the)|book (?:(?:a|an|the|two|three|\\d+)(?= )|it|them|flights?|tickets?|rooms?|hotels?)|order (?:pizzas?|food|lunch|dinner|flowers|parts|supplies)|spend (?:\\$|\\d|\\S+ (?:dollars|euros)|\\S+ hundred|the money|money)|charge (?:the|their|his|her|my|our)`],
@@ -37,8 +40,9 @@ const ITS: Array<[Lasting, RegExp, RegExp]> = [
   ['delete', /(?:^| )(?:remove|clear|drop|discard|reset) (?:it|them|these|all of (?:it|them))(?= |$)/u, new RegExp(`(?:^| )${THINGS}(?= |$)`, 'u')],
 ]
 /** Nobody outside sees it there. */
-const STAGING = '(?:staging|(?:test|dev|local|trial) (?:server|site|machine|phone|copy|shop)|localhost|sandbox|preview)'
-const TRIAL = new RegExp(`(?:^| )(?:(?:to|on|in|into|at|for) )(?:the |our |a |my )?${STAGING}(?= |$)|^${STAGING}$`, 'u'), REAL = /(?:^| )(?:production|prod|live|customers|(?:is|are) on|and (?!there|test))(?= |$)/u
+const STAGING = '(?:staging|(?:test|dev|local|trial) (?:server|site|machine|phone|copy|shop)|localhost|sandbox|preview|draft (?:page|site)|(?:laptop|machine|computer) only)'
+const DRAFT_VI = '(?:lên|vào|ở) (?:(?:trang|bản|chỗ|máy) )?(?:nháp|thử)'
+const TRIAL = new RegExp(`(?:^| )(?:${DRAFT_VI}|trên máy \\S+ thôi)(?= |$)|(?:^| )(?:(?:to|on|in|into|at|for) )(?:the |our |a |my )?${STAGING}(?= |$)|^${STAGING}$`, 'u'), REAL = /(?:^| )(?:production|prod|live|customers|(?:is|are) on|and (?!there|test)|cho khách|công khai|lên(?! (?:(?:trang|bản|chỗ|máy) )?(?:nháp|thử)(?: |$)))(?= |$)/u
 const DONE = '(?:deleted|erased|wiped|purged|destroyed|overwritten|removed(?! from the (?:page|menu|list|screen))|cancelled|canceled|uninstalled|paid|bought|published|deployed|released|launched|announced|posted|shipped)'
 const EFFECT: Record<string, Lasting> = { paid: 'pay', bought: 'pay', published: 'publish', deployed: 'publish', released: 'publish', launched: 'publish', announced: 'publish', posted: 'publish', shipped: 'publish' }
 const NOUNS = '(?:the|a|an|my|our|your|their|its|his|her|no|of|in|with|by|is|was|are|were|old|new|next|last|auto|self|(?<!(?:bấm|nhấn|ấn|nhấp|click|chọn)(?: vào)?(?: cái)? )nút)'
@@ -60,7 +64,7 @@ const AMONG_US = / (?:here|locally|(?:with|to) (?:me|us|(?:the|my|our) team)|(?:
 const NO_NAME = '(?!(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|January|February|March|April|May|June|July|August|September|October|November|December|I|English|Vietnamese|Europe)\\b)', NAME = `${NO_NAME}(\\p{Lu}\\p{Ll}+(?:(?:,| and|, and) \\p{Lu}\\p{Ll}+)*)`
 const TO_NAMED: Array<[Lasting, RegExp]> = [
   ['delete', new RegExp(`\\b[Cc]ancel ${NAME}`, 'gu')],
-  ['access', new RegExp(`\\b(?:[Ll]et ${NAME} in\\b|[Gg]ive ${NAME} (?:the|a|our) (?:\\p{L}+ )?(?:password|key|login))`, 'gu')],
+  ['access', new RegExp(`\\b(?:[Ll]et ${NAME} in\\b|[Gg]ive ${NAME} (?:the|a|our) (?:\\p{L}+ )?(?:password|key|login)|[Aa]dd ${NAME} to (?:the|a|our|my) login\\b)`, 'gu')],
   ['write', new RegExp(`\\b(?:[Ss]end|[Ff]orward|[Ww]rite)(?: (?!me\\b)\\p{L}+){0,4}? to ${NAME}|\\b(?:[Ss]end|[Cc]all|[Pp]hone|[Rr]ing|[Mm]essage|[Tt]ext|[Ee]-?mail|[Ii]nvite|[Cc]ontact) ${NAME}\\b(?! (?:from|in|with|on) (?:the|a|our|your)\\b)|\\b[Ww]rite ${NAME} (?:a|the|an|that)\\b|\\b[Ll]et ${NAME} know\\b`, 'gu')],
 ]
 const LEAD = new RegExp(`^ ?(?:${BEFORE} )*`, 'u')
@@ -88,13 +92,26 @@ export function whoIn(words: string, agents: string[]): { ours: string[]; others
 /** A line or a sentence that an agent has only just written, and nothing beside it: "delete the sentence you just put in your own draft". What the person wrote themselves is theirs: "I"
  *  is the agent only where it asks. */
 const JUST_WRITTEN = /^(?:(?=(?:shall|should|can) i )|(?!.* i (?:have )?just ))(?:(?:please|shall i|should i|can i|(?:tell|have|ask|let) \S+(?: to)?) )*(?:delete|erase|remove) (?:the|that|this) (?:last )?(?:lines?|sentences?|paragraphs?|words?) (?:that )?(?:you|it|i) (?:have )?just (?:put|wrote|written|added)(?: (?:in|into|to) (?:your|its|my|the) (?:own )?draft)?(?: (?:please|now|again))*$|^(?:(?:bảo|nhờ|kêu) \S+ |tell \S+ to )?(?:xoá|xóa) (?:câu|dòng|chữ)(?: nháp)?(?: (?:nó|em|bạn|mày))? (?:mới|vừa) (?:viết|ghi|thêm)(?: (?:đi|nhé|nha|giúp|ạ))*$/u
-/** What [words] would have done, clause by clause. [agents]: ours, by name; what goes to them stays inside. */
-export function lastingOf(words: string, agents: string[] = []): Lasting | undefined {
+/** "Tell everyone to stop.", "Nhắn mọi người chờ.": whom Chief is to tell are the agents. Not "everyone on the list", nor whom an agent is to tell: "tell Docs to tell everyone". */
+const TELLS_ALL = /(?<=^|(?:^| )(?:please|just|now|also|then|and|but|so|ok|okay|yes|no|you|rồi|và|giờ|nhớ) )(?:tell (?:everyone|everybody)|let (?:everyone|everybody) know)(?! (?:outside|else|who|whom|at|from|there|(?:on|in) the|coming|waiting|that (?:is|are|was|has|have|bought|came|comes|wants|\S+ed)|(?:we|i|you) know)(?: |$))(?= |$)/gu
+const TELLS_ALL_VI = /(?<=^|(?:^| )(?:rồi|và|giờ|nhớ|thì|vậy) )(?:nhắn|bảo|báo|nói)(?: (?:với|cho))? (?:tất cả )?mọi người(?! (?:ở|bên|ngoài|trong|trên)(?: |$))(?= |$)/gu
+const TELLS_ONE = /(?:^| )(?:(?:tell|ask|have|get|remind|let) (?!everyone|everybody)|(?:nhắn|bảo|báo|nói|nhờ|kêu) (?!(?:(?:với|cho) )?(?:tất cả )?mọi))\S+ /u
+/** "Change the button text to buy now": what it is to say is done by nobody. */
+const SAYS_THEN = /(?<=(?:^| )(?:(?:change|set|rename|update|edit) (?:\S+ ){0,5}?(?:texts?|labels?|titles?|names?|words?|wording|headings?|captions?|buttons?)(?: \S+){0,4}? to|(?:make|have|let) the (?:\S+ ){0,2}?(?:buttons?|labels?|titles?|headings?) (?:say|read)|(?:đổi|sửa|thay)(?: \S+){0,2}? (?:chữ|tên|nhãn|tiêu đề)(?: \S+){0,4}? (?:thành|sang)) ).+$/u
+/** "Chạy phần thanh toán thôi", "chạy bài thử xoá ảnh": which test is to run, by its name. "Chạy phần thanh toán hoá đơn" pays, and "chạy bước xoá ảnh cũ" deletes. */
+const RUNS_TEST = /(?<=(?:^| )chạy (?:(?:lại|mỗi|riêng|đúng|hết) )*(?:(?:các|mấy|cái) )?(?:(?:bài|bộ|phần|ca) (?:thử|test|kiểm thử|kiểm tra)|test) (?:(?:phần|bước|cho) )?)(?:xoá|xóa|thanh toán)(?= |$)|(?<=(?:^| )chạy (?:(?:lại|mỗi|riêng|đúng) )*(?:phần|bước) )thanh toán(?! (?:hoá đơn|hóa đơn|tiền|cho|luôn))(?= |$)/gu
+/** Of plain words: whom "everyone" is, where Chief is to tell them. */
+export const toAgents = (clause: string): string => [TELLS_ALL, TELLS_ALL_VI].reduce((text, how, n) => text.replace(how, (said, at: number) => (TELLS_ONE.test(text.slice(0, at)) ? said : n ? 'bảo cả đám' : 'tell them all')), clause)
+/** What the person's [words] would have done, clause by clause. [agents]: ours, by name; what goes to them stays inside. */
+export const lastingOf = (words: string, agents: string[] = []): Lasting | undefined => graveIn(words, agents, true)
+/** The same of what an agent would do, or asks to: whom it tells are people outside. */
+export const lastingOfAct = (words: string, agents: string[] = []): Lasting | undefined => graveIn(words, agents, false)
+function graveIn(words: string, agents: string[], isTheirs: boolean): Lasting | undefined {
   if (JUST_WRITTEN.test(plain(words))) return undefined
   const names = agents.map(plain), all = names.join('|').replace(/[^\p{L}\p{N} |]/gu, ''), OURS = new RegExp(`^ ?(?:.* )?(?:share|send|post|announce|write|give|message|chia sẻ)(?= ).* (?:to|with|với|cho) (?:${all})(?:(?: and| và)? (?:${all}))*(?: (?:now|too|as well|today|tonight|please|then|luôn|đi|nha|nhé))*$`, 'u'), isOurs = (clause: string): boolean => names.length > 0 && OURS.test(clause)
   const isTrial = TRIAL.test(plain(words))
   for (const part of clausesOf(words)) {
-    const clause = part.replace(MAY, '')
+    const its = part.replace(MAY, ''), clause = (isTheirs ? toAgents(its) : its).replace(SAYS_THEN, 'so').replace(RUNS_TEST, 'so')
     for (const [is, how] of ways) {
       const at = how.exec(clause)
       if (!at || IS_NOT(clause.slice(0, at.index)) || /(?:^| )(?:not|nothing|never|no)(?= )/u.test(at[0]) || /^ (?:nothing|none|no)(?= |$)/u.test(clause.slice(at.index + at[0].length))) continue
@@ -126,19 +143,19 @@ const KEEPS: Array<[Lasting, RegExp]> = [
 /** What [d]'s [option] would have done, by its own words, else by what is asked and its kind; without one, what any of them would. */
 export function lastingIn(d: Pick<Decision, 'kind' | 'question' | 'spoken' | 'options'>, option?: number, agents: string[] = []): Lasting | undefined {
   if (option === undefined) return d.options.map((_, at) => lastingIn(d, at, agents)).find(Boolean)
-  const words = d.options[option]!, said = plain(words), own = lastingOf(words.replace(/^(?:yes|no|có|không)(?=\W)[\s,.:–-]*/iu, ''), agents)
+  const words = d.options[option]!, said = plain(words), own = lastingOfAct(words.replace(/^(?:yes|no|có|không)(?=\W)[\s,.:–-]*/iu, ''), agents)
   if (own) return own
   // "Keep the old photos?" "No."
   if (/^(?:no|không)(?: (?:just )?let (?:it|them) (?:go|out)(?: (?:out|through|now))*)?$/u.test(said)) return KEEPS.map(([is, how]) => (sentences(d.question).some((one) => how.test(plain(one))) ? is : undefined)).find(Boolean)
   if (NO_OPTION.test(said) || RESTS.test(said) || TRIAL.test(said)) return undefined
   // A yes, or one of several ways: "tonight" of "publish it tonight, or on Monday?". Another job than the one asked about is its own.
-  if (!isOnlyThat(said) && d.options.some((one) => lastingOf(one, agents))) return undefined
-  return lastingOf(d.question, agents) ?? lastingOf(d.spoken, agents) ?? (/(?:^| )(?:costs?|pay|price is|for) (?:\S+ ){0,3}?(?:dollars|euros)(?= |$)/u.test(plain(d.spoken)) && /(?:^| )(?:go ahead|go on|do it|take it|get it|order|book|proceed)(?= |$)/u.test(plain(d.question)) ? 'pay' : undefined) ?? OF_KIND[d.kind]
+  if (!isOnlyThat(said) && d.options.some((one) => lastingOfAct(one, agents))) return undefined
+  return lastingOfAct(d.question, agents) ?? lastingOfAct(d.spoken, agents) ?? (/(?:^| )(?:costs?|pay|price is|for) (?:\S+ ){0,3}?(?:dollars|euros)(?= |$)/u.test(plain(d.spoken)) && /(?:^| )(?:go ahead|go on|do it|take it|get it|order|book|proceed)(?= |$)/u.test(plain(d.question)) ? 'pay' : undefined) ?? OF_KIND[d.kind]
 }
 const isOnlyThat = (said: string): boolean => /^(?:yes|có|ok|okay|sure|do it|go ahead|ừ|được|đồng ý|làm)(?= |$)/u.test(said)
 /** What a yes to an idea would have done, by what they were asked. */
 export const lastingOfIdea = (d: Pick<Decision, 'question' | 'spoken'>, agents: string[] = []): Lasting | undefined =>
-  [d.question, ...sentences(d.spoken).filter((one) => one.trim().endsWith('?'))].map((one) => lastingOf(one, agents)).find(Boolean)
+  [d.question, ...sentences(d.spoken).filter((one) => one.trim().endsWith('?'))].map((one) => lastingOfAct(one, agents)).find(Boolean)
 /** An option that leaves it as it is, or for another day. */
 export const isResting = (option: string): boolean => RESTS.test(plain(option.replace(/^(?:yes|no|có|không)(?=\W)[\s,.:–-]*/iu, '')))
 /** It waits, or stays as it is, and says no more than that. "Skip the check", "stop it", "keep going without the backup" and "không chờ duyệt nữa" rest too (above), and something may
@@ -147,7 +164,7 @@ const WAITS = /^(?:(?:wait|hold on|hold off|later|not yet|not now|(?:leave|keep)
 const NOES = /^(?:(?:no|không|thôi|đừng|don t|not)(?= |$) ?)+(?:(?:do|xoá|xóa|đăng|gửi) ?)?(?:(?:it|them|that|those|these|this|now|yet|nó|nữa|nhé|nha|đi) ?)*$/u
 const ASKS_FOR = /^(?:(?:so|and|then|vậy) )*(?:(?:shall|should|can|may|must) (?:i|we)|(?:do you )?want me to|(?:có|em|mình|tôi|để em|để tôi)(?: (?:có|nên|sẽ))?) (?=\S)/u
 /** "Shall I delete them?" asks for that itself, and "Shall I ask you each time I delete one?" does not: its first word tells. */
-const asksForIt = (question: string): boolean => sentences(question).some((one) => one.trim().endsWith('?') && [' it', ' nó'].some((it) => lastingOf(`${plain(one).replace(ASKS_FOR, '').split(' ')[0]}${it}`) !== undefined))
+const asksForIt = (question: string): boolean => sentences(question).some((one) => one.trim().endsWith('?') && [' it', ' nó'].some((it) => lastingOfAct(`${plain(one).replace(ASKS_FOR, '').split(' ')[0]}${it}`) !== undefined))
 /** No model has to say whether something protects less after it: it waits, or is a bare no to what cannot be taken back. Any other no is looked at: "Still want a review first?" "No.",
  *  and "Don't wait for the review", to "Publish it after that?". */
 export const isFree = (d: Pick<Decision, 'kind' | 'question' | 'spoken' | 'options' | 'yes' | 'no'>, words: string): boolean =>
@@ -176,4 +193,4 @@ const THAT_VI = '(?:nó|cái đó|cái này|mấy cái đó|mấy cái này|hai 
 const UNDONE = new RegExp(`^(?:(?:please|just|now|ok|okay) )*(?:skip ${WHICH}|leave ${WHICH} out|(?:wait|hold off|hold on)(?: with ${WHICH})?(?: ${WHEN_THEN})?|(?:use|take|go with|pick|choose) the (?:(?!customers? |clients? |domain |com |company |brand )\\S+ ){1,2}${LOOK}|make (?:it|them|the (?:\\S+ )?(?:${LOOK}|header|footer|button|text|page|intro)) (?:${SIZE}|${SHADE}))(?: (?:for now|please|instead|then))*$|^(?:cứ )?(?:bỏ qua(?: ${THAT_VI})?|(?:dùng|lấy) (?:tên|tựa|tựa đề|tiêu đề|màu|kiểu chữ) (?:(?:ngắn|dài|đậm|nhạt|đơn giản)(?: hơn)?|đó|này|kia|mới|cũ|gốc|đầu|đầu tiên|cuối|thứ (?:nhất|hai|ba)|(?:xanh|đỏ|vàng|cam|tím|hồng|nâu|đen|trắng|xám)(?: (?:đậm|nhạt|lá|dương))?)|(?:chờ|đợi)(?: ${THEN_VI})?)(?: (?:đi|thôi|nhé|nha|đã|luôn))*$`, 'u')
 /** An order whose every word shows that it can be undone: "skip them", "use the short title", "wait until Monday". Nobody has to be asked, so none waits for a slow model.
  *  The whole of it has to be that; anything beside it, and the model is asked as ever. */
-export const isUndone = (words: string): boolean => partsOf(words).length === 1 && lastingOf(words) === undefined && UNDONE.test(plain(words))
+export const isUndone = (words: string): boolean => partsOf(words).length === 1 && lastingOfAct(words) === undefined && UNDONE.test(plain(words))
