@@ -843,6 +843,11 @@ describe('Chief begins a talk', () => {
     const at = Date.now(), ago = (ms: number) => ({ there: false, lastWord: new Date(at - ms).toISOString() })
     expect([ago(11 * MINUTE), ago(59 * MINUTE), ago(61 * MINUTE), { there: false, lastWord: '' }, { there: true, lastWord: '' }].map((one) => isNear(one, at))).toEqual([true, true, false, false, true])
   })
+
+  it('to somebody at the desk alone, where that is known: its keyboard, its mouse or a Pro was touched in the last minute', () => {
+    const now = Date.now(), touched = (ms: number, there: boolean) => ({ there, lastWord: new Date(now).toISOString(), deskAt: new Date(now - ms).toISOString() })
+    expect([touched(59_000, true), touched(59_000, false), touched(MINUTE, true)].map((one) => isNear(one, now))).toEqual([true, true, false])
+  })
 })
 
 describe('as they come back', () => {

@@ -327,15 +327,16 @@ agent to agent to see what waits, is what it is there for (owner, 2026-12-29). `
 - The examples in `prompts/talk.md` hold no news: {what stands in marks} is taken from what the talk was given (`shapes.spec.ts`). An agent that
   has written nothing yet is given as that, in its line and where a search by its name finds nothing.
 - “Remind me ten minutes before the deadline” gets the clock time back straight away. When the time comes,
-  Chief asks aloud even at an idle, unlocked desk. Quiet, a lock, a live talk or a missing Pro still holds it back.
+  Chief asks aloud also where nothing was touched for a minute, as they may sit there and read. At an empty desk it waits for
+  their first touch (below). Quiet, a lock, a live talk or a missing Pro still holds it back.
   The decision keeps the time after the row returns, so Chief can say what it promised. An answer ends the reminder.
 - A plan that would break an instruction can need attention even without a question. Chief checks the person's
   recent messages to that agent, their rules and their decisions for it, including any later permission. A row
   from a plan names the subject as planned, with its time if known. The clock alone never changes it to done.
   Ordinary plans
   go on the page. A conflict comes once at the next good moment, at least fifteen minutes ahead when there is
-  time. An idle, unlocked desk can still hear it. If the computer is locked, the Pro is quiet or absent, or a
-  talk is on, Chief waits until it can speak and checks that there is still time.
+  time. Who sits at the desk and touches nothing can still hear it. If the desk is empty, the computer locked, the Pro quiet or
+  absent, or a talk is on, Chief waits until it can speak and checks that there is still time.
   For an ordinary plan Chief states the conflict once. “Docs is about to merge, and you said not to.”
   It offers to tell the agent to wait only for a plan to delete, pay, publish or write outside, give access,
   or turn off a protection or backup. The same check as for an order reads the agent’s plan. A yes to the offer
@@ -368,8 +369,12 @@ agent to agent to see what waits, is what it is there for (owner, 2026-12-29). `
 - As they come back after ten minutes away: two seconds later, with what is new and with what nobody had answered. At once it met the
   finger that had brought them back, and a Pro takes nothing that Chief begins with under one. What a Pro does not take is tried again after
   three seconds, then six, and so on up to a minute.
-- To whoever did something at any of their computers within the hour. After ten minutes without a word to an agent they were
-  "away", so whoever sat at their desk with other work was never called. What is said to an empty room is not lost. What waits
+- Only to somebody at the desk that the Pro stands on (anh Dee, 2026-12-31): the
+  keyboard or the mouse of its computer, or the Pro, was touched in the last minute. What they write to an agent is no sign of it, as it comes from a
+  phone or another computer too: Chief said "Welcome back" to an empty desk by it. Who sits there and reads for longer hears it at their next touch, two
+  seconds later. After ten minutes without a touch nothing at all is said, no reminder and no warning either: these come with the first touch, where they
+  are still of use. On Windows and Linux nobody can tell when the keyboard was touched: there it is said to whoever did something at any of their
+  computers within the hour. What is said to an empty room is not lost. What waits
   for a pause, though, waits for their next sign then (above).
 - Never while they speak, record or are in a talk, nor within 60 s of one; never quiet, asleep or with the computer locked; nor into
   an image that goes over to the Pro. As it is plugged in that goes first, and Chief begins once it is over. An image that comes
@@ -631,11 +636,13 @@ Chief to devices:
   there is theirs. What was typed while a guest held control, within 2 s of control changing hands, or where Share is there
   and does not answer in 20 s, its history cannot be read or the time is unknown, is marked as words that answer nothing
   (`program`): that agent's news, never an answer, an order or something learnt.
-- **Presence** (no model, `listen/presence.ts`). They are there for ten minutes after the last thing they did: wrote to an
-  agent on any of their computers, spoke to Chief, touched a Pro, unlocked this computer; and not while it is locked. Back
-  is there again after ten minutes with none of that at any of their computers: who unlocks this one and was at another all
-  along was never away. Then Listen says what is new since they went: what opened, what ended
-  without them, and what an agent finished that they had asked it for themselves. Nothing is asked for and nothing looked at.
+- **Presence** (no model, `listen/presence.ts`). They are there for ten minutes after the last thing they did at the desk: touched this computer's
+  keyboard or mouse (`listen/desk.ts`), touched a Pro, spoke to Chief, unlocked this computer; and not while it is locked. Back is there again after ten
+  minutes with none of that. Then Listen says what is new since they went: what opened, what ended
+  without them, and what an agent finished that they had asked it for themselves.
+  When the keyboard and the mouse were last touched the system itself counts, and one small program tells it as they are touched (`osascript`, on a Mac: no
+  permission, 24 MB, 0.1 % of a core, and silent while nobody is there). What was typed is never looked at, and no time of it is kept but the last. On Windows and
+  Linux, and where that program ends, what they write to an agent on any of their computers counts in its place.
 - **Accounts** (no model). The person's Claude Code and Codex accounts, as `harness accounts` tells of them: how much of the
   session and the week is used on each, when that resets, and which are at their limit. Read from each computer at the
   start, every 5 minutes, and once an agent stops at a limit. An account several computers are signed in to is one.

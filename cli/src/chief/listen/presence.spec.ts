@@ -110,6 +110,80 @@ describe('whether the person is there', () => {
     expect(person.now()).toMatchObject({ there: true, lastWord: at(6) })
   })
 
+  // Written on a phone it had Chief say "Welcome back" to an empty desk.
+  describe('by the keyboard and the mouse of this computer, where these are told', () => {
+    let touches: number[]
+    const begin = (before?: Parameters<typeof openPresence>[1]): void => {
+      person.close()
+      told = []
+      touches = []
+      person = openPresence((presence) => told.push(presence), before, Date.now, () => touches.push(Date.now()))
+    }
+    beforeEach(() => { begin({ there: false, since: START - 60 * MINUTE, seenAt: START - 60 * MINUTE, deskAt: START - 60 * MINUTE }) })
+
+    it('and not by what they write to an agent, which comes from anywhere', () => {
+      person.touched(START)
+      expect(told).toEqual([{ there: true, since: at(0), lastWord: at(-60), deskAt: at(0), wentAt: at(-60) }])
+      pass(8)
+      person.wrote(Date.now())
+      pass(2)
+      expect(told.at(-1)).toEqual({ there: false, since: at(0), lastWord: at(8), deskAt: at(0) })
+      pass(20)
+      person.wrote(Date.now())
+      expect(told).toHaveLength(2)
+      expect(person.now()).toEqual({ there: false, since: at(0), lastWord: at(30), deskAt: at(0) })
+      // Back since they left the desk, not since the phone.
+      pass(5)
+      person.touched(Date.now())
+      expect(told.at(-1)).toEqual({ there: true, since: at(35), lastWord: at(30), deskAt: at(35), wentAt: at(0) })
+    })
+
+    it('a touch of the Pro and an unlock are signs as well', () => {
+      person.touched(START - 60 * MINUTE)
+      expect(told).toEqual([])
+      person.seen()
+      expect(told).toEqual([{ there: true, since: at(0), lastWord: at(0), deskAt: at(0), wentAt: at(-60) }])
+      person.locked(true)
+      pass(30)
+      person.locked(false)
+      expect(told.at(-1)).toEqual({ there: true, since: at(30), lastWord: at(30), deskAt: at(30), wentAt: at(0) })
+    })
+
+    it('tells of a touch after a minute without, and of none while they go on', () => {
+      person.touched(START)
+      for (const _ of [1, 2, 3, 4]) { pass(0.5); person.touched(Date.now()) }
+      expect(touches).toEqual([])
+      pass(0.9)
+      person.touched(Date.now())
+      expect(touches).toEqual([])
+      pass(1)
+      person.touched(Date.now())
+      expect(touches).toEqual([Date.now()])
+      pass(3)
+      person.seen()
+      expect(touches).toEqual([START + 3.9 * MINUTE, Date.now()])
+    })
+
+    it('claims no coming back at its first start, and knows one after a restart', () => {
+      begin({ there: false, since: START - 60 * MINUTE, seenAt: START - 60 * MINUTE })
+      person.touched(START - 1_000)
+      expect(told).toEqual([{ there: true, since: new Date(START - 1_000).toISOString(), lastWord: at(-60), deskAt: new Date(START - 1_000).toISOString() }])
+      const kept = person.known()
+      pass(60)
+      begin(kept)
+      person.touched(Date.now())
+      expect(told.at(-1)).toMatchObject({ there: true, wentAt: new Date(START - 1_000).toISOString() })
+    })
+
+    it('by what they write again once nobody can tell', () => {
+      person.touched(START)
+      pass(30)
+      person.untold()
+      person.wrote(Date.now())
+      expect(told.at(-1)).toEqual({ there: true, since: at(30), lastWord: at(30), wentAt: at(0) })
+    })
+  })
+
   it('is no coming back while little is known of before: Chief learns at its first start, agent by agent, when they last wrote', () => {
     person.wrote(START - 180 * MINUTE)
     pass(1)
