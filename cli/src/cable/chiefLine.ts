@@ -215,16 +215,16 @@ async function look(line: Line, agentId: string, since: number): Promise<Seen> {
     screen = row && await screenOf(line, row)
   }
   const stopped = row ? undefined : await stoppedRow(line, agentId), sessionId = (row ?? stopped)?.sessionId
-  const asked = sessionId ? await asksSince(line, sessionId, since) : undefined
+  const told = sessionId ? await asksSince(line, sessionId, since) : undefined
   const state = !row ? (stopped ? 'stopped' : 'gone') : screen === 'needs_input' ? 'waits' : screen === 'idle' ? 'rests' : screen === 'draft' ? 'draft' : 'working'
-  return { state, ...(asked && { asked }) }
+  return { state, ...told }
 }
 
-/** The prompts of a conversation since then, as its computer's search index has them, each with its time: one taken in the
+/** The prompts of a conversation since then, and whether it was read back to before that, as its computer's search index has them, each with its time: one taken in the
  *  middle of a turn too. Undefined where it has none of that conversation. */
-async function asksSince(line: Line, sessionId: string, since: number): Promise<Array<{ ask: string; at?: number }> | undefined> {
+async function asksSince(line: Line, sessionId: string, since: number): Promise<{ asked: Array<{ ask: string; at?: number }>; isPart?: true } | undefined> {
   const asked: Array<{ ask: string; at?: number }> = []
-  let before: number | undefined
+  let before: number | undefined, isPart = true
   for (let page = 0; page < TAIL_PAGES; page++) {
     const { rows, hasMore, now } = await line.ask('session_tail', { sessionId, maxChars: page === 0 ? TAIL_CHARS : TAIL_PAGE_CHARS, ...(before !== undefined && { beforeTurn: before }) })
     if (!Array.isArray(rows)) return undefined
@@ -234,12 +234,13 @@ async function asksSince(line: Line, sessionId: string, since: number): Promise<
     for (const { ask, at } of rows as Array<{ ask?: unknown; at?: unknown }>) {
       const when = typeof at === 'number' ? at - ahead : undefined
       if (when === undefined || when < since) isAllSince = false
+      if (when !== undefined && when < since) isPart = false
       if (text(ask) && (when === undefined || when >= since)) asked.push({ ask: text(ask), ...(when !== undefined && { at: when }) })
     }
     before = (rows[0] as { turn?: number } | undefined)?.turn
     if (!isAllSince || hasMore !== true || typeof before !== 'number') break
   }
-  return asked
+  return { asked, ...(isPart && { isPart }) }
 }
 
 /** An agent that is in no list of the live, where it is only stopped. */

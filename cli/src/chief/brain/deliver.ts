@@ -43,6 +43,8 @@ import { holdsBack } from './words.js'
 
 export interface Sent {
   agent: string
+  /** Its second try, by itself: there is no third. */
+  isAgain?: true
   /** The very words it was sent, and the decision they answer: sent again as they are when they did not arrive. */
   text?: string
   decision?: string
@@ -121,6 +123,8 @@ export interface Turn {
   /** What they said in all, where [heard] is less of it. */
   whole?: string
   signal: AbortSignal
+  /** No turn of theirs: what never reached its agent goes a second time, and never a third (talk/lost.ts). */
+  isResend?: true
   /** They only paused, and may go on: nothing is sent, decided or kept on it. */
   isGuess?: true
   /** The model was asked as they paused: whether it is the one that answers them. Until that is known what it wants done waits. */
@@ -272,6 +276,8 @@ export interface Delivery {
   tell(turn: Turn | undefined, input: { agents: string[]; /** [agents] are ids, as code kept them: a name may be another's by now. */ isById?: true; message: string; words: string; /** Their own words for whom it is for. */ who?: string; /** Whom the model tells something in the same breath, by the names it has for them. */ beside?: string[]; /** The plan they just asked the agent to wait on. */ warning?: string; /** They said yes to how many get it. */ isSure?: true }): Promise<Delivered>
   /** The same words once more, to those they did not reach: they said yes to that. */
   again(turn: Turn, all: Again[]): Promise<Delivered>
+  /** They take back what [agents] have already: that is their order, and these are told so in [words], Chief's own. */
+  takeBack(turn: Turn, agents: string[], words: string): Promise<Delivered>
 }
 /** What was asked of an order before it goes. Undefined: nobody could say. */
 interface Checks { /** What was asked. */ of: string; says: Promise<boolean | 'blind' | undefined>; shown: Promise<string | undefined> }
@@ -363,12 +369,13 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     const machine = reader.agent(agent)?.machine
     turn.goes = true
     turn.onSending?.()
-    const answer = await devices.send({ agentId: agent, text, ...(machine && { machine }), ...(decision && { decision }), ...(about && { about }) }).catch(() => ({ ok: false, reason: undefined, held: undefined, asks: undefined, unknown: undefined, id: undefined, over: undefined }))
-    const sent: Sent = { agent, text, ...(decision && { decision }), ok: answer.ok === true, ...(answer.ok && answer.held && { held: true }), ...(answer.ok && answer.asks && { asks: true as const }), ...(!answer.ok && answer.unknown && { unknown: true as const }), ...(answer.id && { id: answer.id }), ...(!answer.ok && answer.over && { over: answer.over }), ...(!answer.ok && answer.reason && { reason: answer.reason }) }
+    const go = (): ReturnType<Devices['send']> => devices.send({ agentId: agent, text, ...(machine && { machine }), ...(decision && { decision }), ...(about && { about }) }).catch(() => ({ ok: false }))
+    const first = await go(), isTwice = !first.ok && first.again === true && !turn.isResend && !turn.signal.aborted, answer = isTwice ? await go() : first
+    const sent: Sent = { agent, text, ...(isTwice && { isAgain: true as const }), ...(decision && { decision }), ok: answer.ok === true, ...(answer.ok && answer.held && { held: true }), ...(answer.ok && answer.asks && { asks: true as const }), ...(!answer.ok && answer.unknown && { unknown: true as const }), ...(answer.id && { id: answer.id }), ...(!answer.ok && answer.over && { over: answer.over }), ...(!answer.ok && answer.reason && { reason: answer.reason }) }
     turn.sent.push(sent)
     trace({
       id: step, ms: Date.now() - since, title: sent.asks ? `${who} asks something first, and gets it after that` : sent.held ? `${who} is busy, and gets it when its turn ends` : sent.ok ? `${who} took it` : `${who} did not take it`,
-      code: [sent.ok && !sent.held ? 'the agent took it, so "sent" may be said and the light turns green' : sent.held ? 'it is held, so "sent" is not said yet' : `so "sent" is not said${sent.reason ? `: ${sent.reason}` : ''}`],
+      code: [...(isTwice ? ['it surely did not arrive the first time: the same went once more, by itself'] : []), sent.ok && !sent.held ? 'the agent took it, so "sent" may be said and the light turns green' : sent.held ? 'it is held, so "sent" is not said yet' : `so "sent" is not said${sent.reason ? `: ${sent.reason}` : ''}`],
     })
     return sent
   }
@@ -711,7 +718,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
   /** What its agent has written of it. */
   const near = async (d: Decision): Promise<string> => (await reader.read(d.agent, { before: d.message + 1, limit: 6 })).map((message) => message.text.slice(0, 2_000)).join(' ')
 
-  const delivery: Omit<Delivery, 'again'> = {
+  const delivery: Omit<Delivery, 'again' | 'takeBack'> = {
     async whole(turn, what) {
       const needs = async (going: Goes, isNamed = false) => (lasts ? await judgeAll(isNamed ? going.map((one) => ({ ...one, isNamed })) : going, turn.signal) : { says: isNamed })
       if ('agents' in what) {
@@ -1124,6 +1131,11 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     }
     return sent.length ? { ok: true, sent } : no('Nobody waits for that any more. Nothing was sent.')
   }
+  const takeBack: Delivery['takeBack'] = async (turn, agents, words) => {
+    if (turn.signal.aborted) return no('They went on speaking, so nothing was sent.')
+    const all = await Promise.all(agents.map((agent) => once(turn, `back ${agent}`, async () => ({ ok: true, sent: [await send(turn, agent, words)] }))))
+    return { ok: true, sent: all.flatMap((one) => (one.ok ? one.sent : [])) }
+  }
   /** Marks a turn whose way out was refused, and ends that after a few times. */
   const marked = async (turn: Turn | undefined, answer: () => Promise<Delivered>): Promise<Delivered> => {
     if (turn && (turn.refusals ?? 0) >= MOST_REFUSED) return no('Refused too often. Nothing was sent, and nothing will be now: call no tool. Ask them one short question.')
@@ -1131,5 +1143,5 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     if (!given.ok && turn) { turn.isRefused = true; turn.refusals = (turn.refusals ?? 0) + 1 }
     return given
   }
-  return { again, ahead: delivery.ahead, whole: delivery.whole, choose: delivery.choose, handOver: delivery.handOver, entrust: delivery.entrust, letGo: delivery.letGo, change: delivery.change, decide: (turn, input) => marked(turn, () => delivery.decide(turn && heeding(turn), input)), tell: (turn, input) => marked(turn, () => delivery.tell(turn && heeding(turn), input)) }
+  return { again, takeBack, ahead: delivery.ahead, whole: delivery.whole, choose: delivery.choose, handOver: delivery.handOver, entrust: delivery.entrust, letGo: delivery.letGo, change: delivery.change, decide: (turn, input) => marked(turn, () => delivery.decide(turn && heeding(turn), input)), tell: (turn, input) => marked(turn, () => delivery.tell(turn && heeding(turn), input)) }
 }

@@ -70,7 +70,7 @@ export interface Exchange {
   /** An order for an agent is in it, though the words alone do not show it (orders.ts). */
   isOrder?: true
   /** [id]: it was not there yet, so its end is still to come, with what goes again if it never arrives. [asks]: that agent asks something first. */
-  sent?: Array<{ agent: string; ok: boolean; /** Nobody knows whether it arrived. */ unknown?: true; held?: boolean; asks?: true; id?: string; text?: string; /** What it was told, the first line of it, for as long as it is asked about. */ went?: string; decision?: string; unwanted?: true }>
+  sent?: Array<{ agent: string; ok: boolean; /** Nobody knows whether it arrived. */ unknown?: true; held?: boolean; asks?: true; id?: string; text?: string; /** What it was told, the first line of it, for as long as it is asked about. */ went?: string; decision?: string; unwanted?: true; /** It goes a second time, and there is no third. */ isAgain?: true }>
   ms?: number
   /** How loud their voice was, in dB of full scale, where it surely was theirs. */
   loud?: number
@@ -106,7 +106,7 @@ export interface Exchange {
   /** Orders that waited behind a question, by their ids, which they want no more, where it was not known here whether they went. */
   unwanted?: string[]
   /** What came of words that an agent did not have yet when they were sent, by their id: no exchange of its own. */
-  landed?: { id: string; ok: boolean }
+  landed?: { id: string; ok: boolean; /** Nobody knows. */ unknown?: true; /** It never got there, and went once more by itself: that one, followed as any other. */ again?: NonNullable<Exchange['sent']>[number] }
 }
 /** What their next words are to, after something Chief said. */
 export interface Stands {

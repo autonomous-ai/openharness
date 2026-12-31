@@ -374,13 +374,13 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
       await new Promise((done) => setTimeout(done, 4_000))
       // By its own conversation: it may have taken the words as no window was there to see it.
       const has = async () => (await it.conversation(site)).filter((text) => text.includes(YES)).length
-      const isTold = () => it.pro.heard.slice(before).some(({ text }) => /did not arrive|never got/i.test(text))
+      const isTold = () => it.pro.heard.slice(before).some(({ text }) => /did not arrive|can't tell whether/i.test(text)), wentAgain = () => it.pro.heard.slice(before).some(({ text }) => /sent it again/i.test(text))
       // Never none of them: a light that is out, over an agent that was told nothing. A word is given up after forty seconds.
       const now = await until('what became of it', async () => await has() ? 'given' : it.pro.waiting ? 'waits' : isTold() ? 'told' : null, 80_000, 500)
       if (now === 'waits') {
         await hear(it)
         it.tell(YES)
-      } else if (now === 'told') it.tell('Yes, send it again.')
+      } else if (now === 'told' && !wentAgain()) it.tell('Send it again.')
       await until('its agent to have it', async () => await has() || null, 45_000, 500)
       await it.pro.light(0)
       await new Promise((done) => setTimeout(done, 2_000))
@@ -389,7 +389,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
   }
 
   let pump: BusyEngine
-  story('Harness starts again while a busy agent\'s word is held: the agent has it once in the end, or they hear that it never came and send it again', async (it, mind) => {
+  story('Harness starts again while a busy agent\'s word is held: the agent has it once in the end, and they hear where it did not come at first', async (it, mind) => {
     await it.agent('site')
     await pump.open(it.desk.window)
     await it.plug()
@@ -416,9 +416,9 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     const later = () => it.pro.heard.slice(since).map(({ text }) => text).join(' ').replace(told, '')
     await until('the word to reach it, or the person to hear that it did not', () => has() || /pump/i.test(later()) || null, 60_000, 100)
     if (!has()) {
-      expect(later()).toMatch(/did not|never|not (?:arrive|reach|get)/i)
-      expect(later(), 'asked whether to send it again').toMatch(/\?/)
-      it.tell('Yes, send it again.')
+      expect(later()).toMatch(/did not arrive|never reached|can't tell whether/i)
+      // What surely never arrived goes again by itself.
+      if (!/sent it again|gets it when/i.test(later())) it.tell('Send it again.')
       await until('the word to reach it', () => has() || null, 45_000, 100)
     }
     await new Promise((done) => setTimeout(done, 3_000))

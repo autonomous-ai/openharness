@@ -495,8 +495,10 @@ export const asksWhyNot = (words: string): boolean => { const all = words.split(
 /** They ask for Chief's own view, and of nothing but [about], which is before them. "I don't know" before it says why they ask. */
 export const asksViewOf = (words: string, about: string): boolean => asksView(words) && within(words, `${about} don know clue think recommend suggest prefer advise pick choose choice opinion view advice take yourself idea better best gut`)
 const RETRY = has('again|retry|resend|once more|gửi lại|thử lại|lần nữa')
+/** Told that it did not arrive, they say so in fewer words, and nothing beside it. */
+const SENDS_IT = /^(?:(?:yes|yeah|ok|okay|well|then|so|please|and|ừ|thì|vậy|rồi) )*(?:(?:just )?send (?:it|that|them|both)|gửi(?: nó)?(?: (?:đi|luôn|giúp|nhé))+)(?: (?:then|now|please|nhé|đi))*$/u
 /** They want what did not arrive tried again, or do not: "don't send it again" had sent it again (2026-12-29). */
-export const isRetry = (words: string): boolean => RETRY.test(plain(words)) && !isQuestion(words) && !saysNot(words)
+export const isRetry = (words: string): boolean => (RETRY.test(plain(words)) || SENDS_IT.test(plain(words))) && !isQuestion(words) && !saysNot(words)
 export const isNoRetry = (words: string): boolean => isNo(words) || (RETRY.test(plain(words)) && !isQuestion(words) && saysNot(words))
 const FIRST_YES = new RegExp(`^(?:${YES}|go|let s)(?= |$)`, 'u')
 const FIRST_NO = new RegExp(`^(?:${NO}|not|never)(?= |$)`, 'u')

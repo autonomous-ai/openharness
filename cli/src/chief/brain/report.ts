@@ -285,7 +285,9 @@ export function openReports({ reader, waits, reason, log, now = Date.now, trace,
       const at = Date.parse(t)
       if (heard) tongue = tongueOf(heard, tongue)
       if (now() - at > LATELY_MS) return
-      if (landed && !landed.ok) for (const [id, all] of orders) orders.set(id, all.filter(({ held }) => held !== landed.id))
+      // Gone once more by itself, it is the same order still.
+      const again = landed?.again?.ok ? landed.again : undefined
+      if (landed && !landed.ok) for (const [id, all] of orders) orders.set(id, again ? all.map((one) => (one.held === landed.id ? { ...one, held: again.id } : one)) : all.filter(({ held }) => held !== landed.id))
       for (const { agent, ok, id: held, text } of sent ?? []) {
         if (!ok) continue
         orders.set(agent, [...(orders.get(agent) ?? []).filter((one) => now() - one.t <= LATELY_MS), { id: `${t} ${agent}`, t: at, heard, tongue, ...(text !== undefined && { text }), ...(held && { held }) }])

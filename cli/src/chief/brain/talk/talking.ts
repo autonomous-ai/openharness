@@ -142,6 +142,8 @@ export interface Answering extends Turn {
   isAfterTouch?: true
   /** Nobody can be sure that it was theirs at all: what it would send is asked first. */
   isWhose?: true
+  /** It came from much farther away than they mostly are. */
+  isAcross?: true
   /** They are for Chief, and nobody doubts it: they name it, or the model that is asked whose they are says so (toWhom.ts). What is for Chief
    *  never ends in silence. */
   isMine?: true

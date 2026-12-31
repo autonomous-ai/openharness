@@ -341,11 +341,12 @@ describe('a judge that is wrong as it can be', () => {
   it.each([['Yes.', -22], ['Yes, ask Site to stop.', -34], ['Tell Site to wait.', -34]])('N14 "%s" at %d dB is: beside the Pro, or with what it is to', async (words, loud) => {
     await doubted(); await say(words, loud); expect(whose()).toEqual(['Site: Yes, open it', expect.stringMatching(/^Site: .*(?:wait|stop)/i)])
   })
-  // They said "Wait, no.", and were asked whether Site is told to wait. "No, wait." three metres away, to the other Chief, was theirs said twice.
-  it.each([['No, wait.', -34, 1], ['No, wait.', -21, 2]] as const)('N17 "%s" at %d dB, after the same of theirs was asked back', async (words, loud, sent) => {
+  // Beside the Pro a "No, wait." is their order to stop, and goes. The same three metres away, to the other Chief, is no second one, nor is theirs said twice.
+  it.each([['No, wait.', -34], ['No, wait.', -21]] as const)('N17 "%s" at %d dB, after the same of theirs went', async (words, loud) => {
     await known(false); odds = -6; expect(await say('they sat there for an hour', -33)).toBe(''); odds = 6
-    await puts(); await say('Yes, open it.', -20); expect(await say('No, wait.', -20)).toMatch(/Should I ask Site to stop\?$/)
-    await say(words, loud); expect(whose()).toHaveLength(sent)
+    await puts(); await say('Yes, open it.', -20); expect(await say('No, wait.', -20)).toMatch(/I told Site to stop\.$/)
+    expect(whose()).toHaveLength(2)
+    await say(words, loud); expect(whose()).toHaveLength(2)
   })
   it('N15 and a no from there ends it, as nothing is sent for that', async () => {
     await doubted(); await say('No.', -34); await say('No.', -34); expect(await say('Yes.', -20)).not.toMatch(/Sent|Done/); expect(whose()).toHaveLength(1)

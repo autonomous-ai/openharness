@@ -936,14 +936,14 @@ describe('a decision', () => {
     const beta = open(site, 'Open the beta to the testers tonight?')
     devices.taking = async () => ({ ok: false, reason: 'It has stopped.' })
     await tap()
-    expect(await say('Yes')).toMatchObject({ text: 'That did not reach Site. It has stopped. Send it again?' })
+    expect(await say('Yes')).toMatchObject({ text: 'That did not reach Site. It has stopped.' })
     // "Try again" is about what they answered, and needs no model.
-    expect(await say('try again')).toMatchObject({ text: 'That did not reach Site. It has stopped. Send it again?' })
+    expect(await say('try again')).toMatchObject({ text: 'That did not reach Site. It has stopped.' })
     mind = async () => {
       await decide(beta.id, 'open it now', 'Yes')
       return "I've sent it to Site. Docs is idle."
     }
-    expect((await say('open it now, and how are the docs')).text).toBe('That did not reach Site. It has stopped. Docs is idle. Send it again?')
+    expect((await say('open it now, and how are the docs')).text).toBe('That did not reach Site. It has stopped. Docs is idle.')
     expect(decisions.open()).toHaveLength(1)
   })
 
@@ -1746,10 +1746,10 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
     await pass(9_000)
     landed({ ok: false, reason: 'It has stopped.' })
     await pass(10)
-    expect(last()).toMatchObject({ text: expect.stringMatching(/^(?:I'm passing that on|They'll have it in a second|I'll get that to them)\. Your message is on its way\. That did not reach Docs\. It has stopped\. Send it again\?$/), answers: expect.any(String) })
-    // The very same words go again with their yes, and never by themselves.
+    expect(last()).toMatchObject({ text: expect.stringMatching(/^(?:I'm passing that on|They'll have it in a second|I'll get that to them)\. Your message is on its way\. That did not reach Docs\. It has stopped\.$/), answers: expect.any(String) })
+    // The very same words go again as they say so.
     devices.taking = async () => ({ ok: true })
-    hear('yes')
+    hear('try again')
     await pass(100)
     expect(devices.sends.slice(-2).map(({ text }) => text)).toEqual(Array(2).fill(expect.stringMatching(/^yes, but without the video\n/)))
     expect(decisions.get(guide.id)).toMatchObject({ how: 'said' })

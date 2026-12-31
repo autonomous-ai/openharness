@@ -208,12 +208,19 @@ describe('a bare yes or no answers a question only where that was the last thing
     // It is still before them, and what names it answers it.
     expect(await say('paste them the note')).not.toBe('')
   })
-  it.each([['Do it.', /a note about it\?$/], ['Correct.', /a note about it\?$/], ['No.', /Shelf|a note about it\?$/]])('"%s" gets the question once more, and is no answer yet', async (words, name) => {
+  it.each([['Do it.', /a note about it\?$/], ['Correct.', /a note about it\?$/]])('"%s" gets the question once more, and is no answer yet', async (words, name) => {
     await say('Tell Shelf to use the oak.')
     const back = await say(words)
     expect(back).toMatch(name)
     expect(back).toMatch(/\?$/)
     expect(devices.sends).toHaveLength(1)
+  })
+  it('"No." takes back what had just gone, and is no answer to that question', async () => {
+    await say('Tell Shelf to use the oak.')
+    expect(await say('No.')).toMatch(/I told Shelf to stop\./)
+    expect(devices.sends).toHaveLength(2)
+    expect(devices.sends[1]!.agentId).toBe(devices.sends[0]!.agentId)
+    expect(decisions.get(note.id)!.how).toBeUndefined()
   })
   it('and after an answer to what they asked about it, it is still that question', async () => {
     mind = () => '<say>[calm] They come at nine.</say>'

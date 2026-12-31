@@ -16,9 +16,9 @@ import type { Send } from './chiefAnswer.js'
 import type { SaidOf } from './chiefHeld.js'
 import { OPTION_MAX } from './chiefQuestion.js'
 
-/** `unknown`: nobody knows whether they arrived. [id]: what becomes of them is followed, and told by it (chiefHeld.ts). `asks`: an order that has not
+/** `unknown`: nobody knows whether they arrived. `again`: they surely never did, and may the next time. [id]: what becomes of them is followed, and told by it (chiefHeld.ts). `asks`: an order that has not
  *  gone, as its agent asks something on its screen first. `isTyped`: one that waited stands in its running turn by now. */
-export type Sent = { ok: true; held: boolean; asks?: true; isTyped?: true; id?: string } | { ok: false; reason: string; unknown?: true; id?: string; over?: Over }
+export type Sent = { ok: true; held: boolean; asks?: true; isTyped?: true; id?: string } | { ok: false; reason: string; unknown?: true; again?: true; id?: string; over?: Over }
 /** The same, from the computer the agent is on. [follow]: they went to it as a prompt, so its conversation shows whether they came, and what
  *  is told of them now. An answer to a question on its screen stands in none. */
 export type Became = Sent & { follow?: SaidOf; /** Its computer cannot be reached just now, and nothing left this one. */ isAway?: true }
@@ -80,6 +80,10 @@ export const REASONS = {
   unread: 'Its conversation cannot be read now, so nothing was sent to it.',
 } as const
 
+/** Nothing was typed, for a reason that passes: another held the pane, its screen could not be read yet, its queue was not read in time. By name and no other:
+ *  words that stand in its box unsent are refused as well (lib/sessionInput.ts, 'enter_withheld'), and would be there twice. */
+const PASSES: ReadonlySet<string> = new Set(['terminal control lease is unavailable or changed', 'screen_unreadable', 'prompt_hidden', 'not_submitted', 'paste_failed', 'queue_expired', 'held'])
+export const mayAgain = (reason = ''): boolean => PASSES.has(reason)
 /** Why the core did not type them, as a sentence (lib/sessionInput.ts, lib/messageHolds.ts). */
 export function paneReason(reason = ''): string {
   if (reason === 'question_open' || reason === 'resume_open') return REASONS.question

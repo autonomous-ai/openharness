@@ -190,8 +190,17 @@ sentence of its own is left out (`withoutClaims`), wherever in
 the sentence it says so: “Done, I've passed that on.” What an agent did itself stays. Where nothing else is left, Chief asks who should be told, and what. The table is `sending.spec.ts`.
 
 - **A no right after a sending** ("Don't.", "Later.", "Never mind.", also "Thôi.", "Để sau.") is looked up first. Its agent has it, or its
-  own program holds it: they hear so, and are asked whether it should stop. It waited behind a question: it is taken back, and then
-  that is said. Nobody can tell: that is said. It did not arrive, or was only read back: "Nothing sent."
+  own program holds it: taking it back is their order, so that agent is told to stop at once, and they hear so: "It had reached Shop already.
+  I told Shop to stop." So does what they want in its place ("No, I meant white.") go at once, where it can be undone and only one thing can be
+  meant. They are asked first only where these may be somebody else's words, were heard badly or late, or may be to a question put to them since. It waited behind a question: it is
+  taken back, and then that is said. Nobody can tell: that is said. It did not arrive, or was only read back: "Nothing sent."
+- **What surely did not arrive goes once more by itself**, the very same words, and never a third time. Refused at the door for a reason that
+  passes (another held its pane, its screen could not be read yet), it goes again in the same turn, and "sent" is said of what came of that. Held
+  for a busy agent and never taken, it goes again as that is known, and they are told: "Your word to Docs did not arrive the first time. I sent it
+  again." An answer goes again only while its question is open. Nothing goes again by itself over something newer of theirs, once they took it back, nor a word to stop. What cannot be undone once it
+  goes is asked ("Your word to Docs did not arrive. Send it again?"). Refused twice, they are told that and asked nothing: "Try again."
+  sends it, and an "okay" does not. **Where nobody knows whether it arrived, that is said, and nothing goes a second time**: "I can't tell whether
+  Docs got your message." (`talk/lost.ts`)
 - **Said while the sending is still going on**, a no and "Did you send it?" wait for its end, ten seconds at most, and then they hear that
   it is on its way. What is cut off there is remembered whole, once that end is known.
 - **"Did you send it?"** and **"What did you tell Shop?"** are answered from the same state, the second with the words that went (`went`
@@ -393,8 +402,8 @@ terminal to see.
   "Be quiet" is ten minutes ("Noted.", then quiet), and in any other words, or as they say that somebody is there with them, for their time, or an hour:
   "Quiet for an hour." An answer or an order in the same breath still goes, and they hear only what became of it, or "That isn't done
   yet." where Chief would have had to ask first, and that. An answer that its agent refuses after that is told as the quiet ends:
-  "Your answer to Site did not arrive. Send it again?" Where that agent took something else of theirs since, typed or by Chief at any
-  computer, it is not taken for granted: "'Use the short title' never reached Docs. Still send it?", one at a time, and where others may
+  "Your answer to Site did not arrive." Where that agent took something else of theirs since, typed or by Chief at any
+  computer, they hear which one it was: "'Use the short title' never reached Docs.", one at a time, and where others may
   hear without the words. A warning held back comes before all else then. The quiet holds from their word on,
   also where they speak on at once or the model fails. What
   code does not know for such a wish the model tells by its tool (`quiet`), and from then on nothing it writes is said. Quiet
@@ -531,7 +540,7 @@ Devices to Chief, as lines of the stream `{"type":"chief"}`, one open at a time:
 | `{"nothing":true}` | Once a talk, 2.5 s after `talk`, and nobody spoke: what waits first is brought, by a `chiefSay` without `answers`. Or, where something waits, the first they recorded in it is over and shows no word: a room's voices end a recording as theirs do, and the Pro then never says so. The light thinks until the clip is there, 6 s at most, and a word that is made out after all is `heard`, and answered in its place. |
 | `{"over":"silence"}` | The talk is over, told once for each, whoever began it: by `silence`, a `tap`, its `end` (the clip that ends it was spoken), `lost` (the Pro sleeps, Chief was set quiet or the Pro is gone), or `elsewhere`: they took it over at another Pro, where it goes on. One begins with `talk`, a `next` with none on, or the first `speaks` of Chief's own. |
 | `{"speaks":{"id":7,"voice":700,"began":900}}` | The Pro has the first of a clip: its sound was made 700 ms after the `chiefSay`, and got there at 900. |
-| `{"sent":{"id":"…","agentId":"…","ok":true}}`, `{"sent":{"id":"…","agentId":"…","ok":false,"reason":"…"}}` | What came of words that the agent did not have yet as `chiefSend` answered (`held`, or nobody knew), by the `id` in that answer: it took them, or it never will, as its turn was ended, it was closed, or Harness started again while they waited. Told once, and kept until Chief is there to hear it. Nothing is sent again by itself. |
+| `{"sent":{"id":"…","agentId":"…","ok":true}}`, `{"sent":{"id":"…","agentId":"…","ok":false,"reason":"…"}}` | What came of words that the agent did not have yet as `chiefSend` answered (`held`, or nobody knew), by the `id` in that answer: it took them, or it never will, as its turn was ended, it was closed, or Harness started again while they waited. Told once, and kept until Chief is there to hear it. With `"unknown":true` nobody can tell whether it took them; with `"again":true` it surely never did, and may the next time: Chief sends those once more ([What became of a sending](#what-became-of-a-sending)). |
 | `{"said":{"id":7,"ok":true}}` | What came of a `chiefSay`. |
 | `{"thinks":true,"from":"<ISO>"}` | Whether this computer's Chief is the one that thinks, and from when on: what is older was thought about elsewhere. |
 | `{"plugged":true}` | Whether a Pro is plugged in at any of the person's computers, asleep or awake. Sent as the stream opens and on each change: with none, Ideas makes no round. |
@@ -559,7 +568,7 @@ Chief to devices:
 | `{"type":"chiefForget"}` | From `harness chief forget`, not from Chief: `{"ok":true,"later":["MacBook"]}` once it is so ([Forgetting](#forgetting)), `{"ok":false}` when it could not be done here. |
 | `{"type":"chiefOwnModel","mind":"talk","url":"https://…","model":"…","key":"…"}`, or `{"type":"chiefOwnModel","mind":"talk","gone":true}` | From `harness chief model set\|clear`, not from Chief: a mind to the person's own model, or back to ours ([Your own model](#your-own-model)). `{"ok":true}` once it is written here and Chief starts again on it; the other computers are given it at once. No word of it is logged. |
 | `{"type":"chiefVolume","level":8}` | `{"level":8}`: how loud Chief speaks on the Pro the person spoke to, 1 to 10, after `level` when there is one; from the next clip on, and kept for that Pro on each of their computers. 10, the loudest its power takes, until the person asks for less. `{}`: no Pro. |
-| `{"type":"chiefSend","agentId":"…","text":"…","machine":"…","decision":"d142-k3f","rests":true,"about":{…}}` | `{"ok":true,"held":false}` once the agent took it (the green light follows, and the row of `decision`, the one they answered, with it), `held` when it waits for the agent's turn to end, with an `id` that `sent` tells its end by, and `asks` with it when it is an order (no `about`) for an agent that asks something on its screen: it goes by itself once that is answered or gone; `{"ok":false,"reason":"…"}`, a sentence Chief can say, with `"unknown":true` when nobody knows whether it arrived, and `"over"` (`changed`, `closed`, `answered`) when the question it is to is not open any more ([A yes is for one question](#a-yes-is-for-one-question)). On any of the person's computers; `machine`, which one, may be left out. `rests`: Chief's own words, in Auto. They go only to an agent in Harness that rests with an empty box, and are never held for later; a cloud agent, one in another app and a question on a screen get none. An agent with a question of its own on its screen is answered by words that are `about` it, and takes no others: the choice they made is `about`'s `option`, picked where it stands there, as is `text` that is just one of its choices; any other is typed whole as its answer, 1,200 bytes at most, where it takes one (Codex's does not). `text` always says what it answers, for one that is to read it as words. Never answered: a permission, several questions at once, one that takes several choices, and what its engine asks for itself. |
+| `{"type":"chiefSend","agentId":"…","text":"…","machine":"…","decision":"d142-k3f","rests":true,"about":{…}}` | `{"ok":true,"held":false}` once the agent took it (the green light follows, and the row of `decision`, the one they answered, with it), `held` when it waits for the agent's turn to end, with an `id` that `sent` tells its end by, and `asks` with it when it is an order (no `about`) for an agent that asks something on its screen: it goes by itself once that is answered or gone; `{"ok":false,"reason":"…"}`, a sentence Chief can say, with `"unknown":true` when nobody knows whether it arrived, `"again":true` when it surely did not and may the next time, and `"over"` (`changed`, `closed`, `answered`) when the question it is to is not open any more ([A yes is for one question](#a-yes-is-for-one-question)). On any of the person's computers; `machine`, which one, may be left out. `rests`: Chief's own words, in Auto. They go only to an agent in Harness that rests with an empty box, and are never held for later; a cloud agent, one in another app and a question on a screen get none. An agent with a question of its own on its screen is answered by words that are `about` it, and takes no others: the choice they made is `about`'s `option`, picked where it stands there, as is `text` that is just one of its choices; any other is typed whole as its answer, 1,200 bytes at most, where it takes one (Codex's does not). `text` always says what it answers, for one that is to read it as words. Never answered: a permission, several questions at once, one that takes several choices, and what its engine asks for itself. |
 
 ## Chief's process
 
@@ -1033,8 +1042,8 @@ Chief to devices:
   "Never mind." right after that drops the order and leaves the question: "I canceled it before it reached Docs.
   Docs still needs an answer." So does "Don't send that to Docs." later on. A no, or one of the options, is for the question. Where the order waits at
   another computer they hear that nobody knows, and it is dropped there once that computer reads of it.
-- **What was held for a busy agent and never got there** is told once, "Your answer to Docs did not arrive. Send it again?",
-  and goes again word for word with their yes, never by itself.
+- **What was held for a busy agent and never got there** goes once more by itself, word for word, and they are told
+  once ([What became of a sending](#what-became-of-a-sending)).
 - **The way it is said** (`brain/feeling.ts`). Each answer begins with a feeling in brackets, one of nine, that the voice
   plays and does not read. It is taken off where words are made and put back only as they are spoken: what is kept,
   checked, counted or sent never has one. Bad news is never cheerful. "Sent" is said in a few ways, never the same twice.

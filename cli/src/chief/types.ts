@@ -221,8 +221,9 @@ export type ChiefLine =
    *  `next` with none on, or the first `speaks` of Chief's own. */
   | { over: 'silence' | 'tap' | 'end' | 'lost' | 'elsewhere' }
   /** What came of words that an agent did not have yet as `send` answered: it took them, or never will. Told once, also of
-   *  words sent before Chief or Harness started again. Nothing is sent again by itself. */
-  | { sent: { id: string; agentId: string; ok: boolean; reason?: string } }
+   *  words sent before Chief or Harness started again. `unknown`: nobody can tell whether it took them. `again`: it surely
+   *  never did, and may the next time (talk/lost.ts). */
+  | { sent: { id: string; agentId: string; ok: boolean; reason?: string; unknown?: true; again?: true } }
   /** The Pro has begun to speak a clip: [voice], from the asking until its sound was made, and [began], until the Pro had
    *  the first of it. */
   | { speaks: { id: number; voice: number; began: number } }
@@ -305,7 +306,7 @@ export interface Devices {
    *  tells their end. [about]: the question they answer; [over]: it was not open any more, and nothing was typed. Without it
    *  they are an order. Of one `asks`: that agent asks something on its screen, and gets it by itself once that is answered or gone.
    *  [rests]: only while that agent rests and nobody types to it, and refused else: held for later, Chief's own answer would come behind theirs. */
-  send(to: { agentId: string; text: string; machine?: string; decision?: string; about?: About; rests?: true }): Promise<{ ok: boolean; held?: boolean; asks?: true; unknown?: true; id?: string; over?: Over; reason?: string }>
+  send(to: { agentId: string; text: string; machine?: string; decision?: string; about?: About; rests?: true }): Promise<{ ok: boolean; held?: boolean; asks?: true; unknown?: true; again?: true; id?: string; over?: Over; reason?: string }>
   /** They want an order that waits so no more. False: it went already, or is going. Undefined: nobody knows. */
   drop(id: string): Promise<boolean | undefined>
   /** Words for that decision are about to go: it leaves the light of the other Pros. False when they answered it at one of those. [forThem]: they are Chief's own, in the

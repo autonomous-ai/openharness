@@ -449,13 +449,16 @@ describe('words that went without the person (the review, 2026-12-29)', () => {
     expect(asked).toBe(0)
   })
 
-  it('a yes to what did not arrive sends the very same again, and never the other answer', async () => {
+  it('what did not arrive goes again as the very same where they say so, never at an okay, and never as the other answer', async () => {
     beta()
     await tap()
     devices.taking = async () => ({ ok: false, reason: 'It has stopped.' })
-    expect(await say('no')).toBe('That did not reach Site. It has stopped. Send it again?')
+    expect(await say('no')).toBe('That did not reach Site. It has stopped.')
     devices.taking = async () => ({ ok: true })
-    expect(await say('okay')).toMatch(/^(?:Sent|Done, |It is with )/)
+    // They were asked nothing, and what goes again goes by their word.
+    await say('okay')
+    expect(firsts()).toEqual(['Site: Keep it closed'])
+    await say('send it again')
     expect(firsts()).toEqual(['Site: Keep it closed', 'Site: Keep it closed'])
     expect(asked).toBe(0)
   })
@@ -739,23 +742,15 @@ describe('a change of mind just after it was sent, with the next question before
     return { first, next }
   }
 
-  it.each(['no, I meant white', 'sorry, white', 'actually make it white', 'wait, not blue', 'no, the other one'])('"%s" is asked about by name, and never the answer to that one', async (words) => {
+  it.each(['no, I meant white', 'sorry, white', 'actually make it white', 'wait, not blue', 'no, the other one'])('"%s" goes to the one it is for at once, and is never the answer to that one', async (words) => {
     const { next } = await both()
     tries = everyWay(next, words)
-    expect(await say(words)).toBe('Shall I tell Docs: white instead?')
-    expect([devices.sends.length, decisions.get(next.id)!.how]).toEqual([1, undefined])
-    // With their yes it goes, and what they were asked comes again.
-    expect(await say('yes')).toMatch(/Docs.*Open it to the testers tonight\?$/)
+    // What they were asked comes again behind it.
+    expect(await say(words)).toMatch(/Docs.*Open it to the testers tonight\?$/)
+    expect(decisions.get(next.id)!.how).toBeUndefined()
     expect(devices.sends.slice(1)).toMatchObject([{ agentId: docs.id, text: expect.stringMatching(/^White, instead of my last answer\./) }])
     await say('yes')
     expect(decisions.get(next.id)).toMatchObject({ how: 'said', call: 0 })
-  })
-
-  it('is not sent with their no, and the question is before them again', async () => {
-    const { next } = await both()
-    await say('no, I meant white')
-    expect(await say('no')).toBe('Noted. Open it to the testers tonight?')
-    expect([devices.sends.length, decisions.get(next.id)!.how]).toEqual([1, undefined])
   })
 
   it('what no list has is asked about as well, whatever a model makes of it', async () => {
@@ -768,8 +763,7 @@ describe('a change of mind just after it was sent, with the next question before
   it.each([['tell Docs to stop', 'cancel that'], ['tell Docs to stop', 'wait, no'], ['bảo Docs dừng', 'đổi ý rồi']])('of an order too: "%s", "%s"', async (order, words) => {
     await say(order)
     expect(devices.sends).toHaveLength(1)
-    expect(await say(words)).toMatch(/^(?:I've already sent it to Docs\. Should I ask Docs to stop|Đã gửi cho Docs rồi\. Nhắn Docs dừng lại nhé)\?$/)
-    await say(order.startsWith('bảo') ? 'ừ' : 'yes')
+    expect(await say(words)).toMatch(/^(?:It had reached Docs already\. I told Docs to stop|Lời đã tới Docs rồi, nên đã nhắn Docs dừng lại)\.$/)
     expect(devices.sends.slice(1)).toMatchObject([{ agentId: docs.id, text: expect.stringMatching(/^(?:Please stop that|Dừng việc vừa rồi)/) }])
   })
 

@@ -467,9 +467,9 @@ describe('there is one door, and every sender goes through it', () => {
     'tell, several': () => (turn) => delivery.tell(Object.assign(turn, { isOffered: true, earlier: 'Delete the old photos.' }), { agents: ['Docs', 'Shop'], message: 'Delete the old photos.', words: turn.heard, isSure: true }),
   }
   it('and these are all of them: a new one is walked here too', () => {
-    // [again] sends what had their yes already, [letGo] never picks what deletes (above), [whole] only tells what is read back, and [ahead] asks
+    // [again] sends what had their yes already, [takeBack] an order to stop, or what [whole] found to need no question (sending.spec.ts), [letGo] never picks what deletes (above), [whole] only tells what is read back, and [ahead] asks
     // what an order will wait for, and sends nothing (ahead.spec.ts).
-    expect(Object.keys(delivery).sort()).toEqual([...new Set([...Object.keys(WAYS).map((way) => way.split(',')[0]!), 'again', 'ahead', 'letGo', 'whole'])].sort())
+    expect(Object.keys(delivery).sort()).toEqual([...new Set([...Object.keys(WAYS).map((way) => way.split(',')[0]!), 'again', 'ahead', 'letGo', 'takeBack', 'whole'])].sort())
   })
   it.each(Object.keys(WAYS))('%s', async (way) => {
     const go = WAYS[way]!()

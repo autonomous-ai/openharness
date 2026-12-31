@@ -643,6 +643,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       const isPair = isBack && wasFar
       isDoubted = isToThem || isUnjudged || isNew || (isMany && !isEnough && (isFar || (room.isLively() && !turn.isNamed))) || (turn.loud !== undefined && (known.length ? isFar && (others || isPair) : room.lean() <= 0) && !isEnough)
       wasFar = isFar
+      if (isFar) turn.isAcross = true
       // What cannot be taken back is read back right behind that yes, and the next one is as good as it was.
       wasEnough = isEnough && !isDoubted
       // With nothing known, what they say to that is the first to learn from.

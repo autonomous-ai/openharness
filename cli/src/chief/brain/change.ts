@@ -1,7 +1,7 @@
 /**
  * They change their mind just after it was sent. By then the next question may be before them, and "no, I meant white" went to its
- * agent as the answer; "cancel that" was met with nothing, as if it had been done. What was sent is sent: they are asked, by name,
- * whether that agent is told, and it goes with their yes.
+ * agent as the answer; "cancel that" was met with nothing, as if it had been done. What was sent is sent: that agent is told at once, and
+ * they hear so by its name. They are asked first only where these may not be their words, or what they want instead cannot be undone.
  */
 import type { Decision } from '../types.js'
 import type { Exchange } from './brief.js'
@@ -120,7 +120,7 @@ export function callsSaid(heard: string, decisions: Decision[], tongue: Tongue, 
   return fill(SAID.changedChoice[tongue], { was: option(previous), option: chose }) + why
 }
 /** Whom to tell, in what words, and how that is asked. */
-export interface Change { agents: string[]; words: string; said: string }
+export interface Change { agents: string[]; words: string; said: string; /** It takes back what went, and says nothing in its place. */ isStop?: true; /** Nothing in it leaves open what they want instead. */ isSure?: boolean }
 
 /** What goes before the word that counts. */
 const LED = /^(?:(?:no|nope|nah|wait|oh|hey|sorry|hmm?|well|ok|okay|actually|rather|i mean|i meant|i said|make (?:it|that)|let s|go with|use|take|à|ơ|không|khoan|đã|nhầm|không phải|ý là) )+/u
@@ -168,12 +168,12 @@ export function changeOf(heard: string, last: Gone | undefined, asked: Decision 
     const other = isTwo && (OTHER.test(rest) || (isNot && option === d.call)) ? 1 - d.call : isNot ? undefined : option
     if (other !== undefined && other !== d.call) {
       const wish = bareOption(d.options[other]!), small = wish.replace(/^\p{Lu}(?=\p{Ll})/u, (first) => first.toLowerCase())
-      return { agents: last.agents, words: isVi ? `${wish}, thay cho câu trả lời vừa rồi.` : `${wish}, instead of my last answer.`, said: isVi ? `[curious] Nhắn ${who}: ${small}, thay cho câu trước nhé?` : `[curious] Shall I tell ${who}: ${small} instead?` }
+      return { agents: last.agents, isSure: OTHER.test(rest) || (typeof named === 'object' && named.sure), words: isVi ? `${wish}, thay cho câu trả lời vừa rồi.` : `${wish}, instead of my last answer.`, said: isVi ? `[curious] Nhắn ${who}: ${small}, thay cho câu trước nhé?` : `[curious] Shall I tell ${who}: ${small} instead?` }
     }
   }
   if (!BACK.test(said) && !(NEVER.test(said) && (asked === undefined || isFirst)) && !(HALT.test(said) && HALTS.test(said) && (asked === undefined || (isFirst && said !== 'wait' && !said.split(' ').every(isNo))))) return undefined
   const all = last.agents.length === 1 ? who : isVi ? 'họ' : 'them'
-  return { agents: last.agents, ...stopping(all, tongue) }
+  return { agents: last.agents, isStop: true, ...stopping(all, tongue) }
 }
 
 /** The first they say after "Sent!" and the next question in one breath is an answer to that one only where it says so: a yes, a no or an

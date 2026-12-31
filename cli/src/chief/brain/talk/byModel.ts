@@ -6,8 +6,8 @@ import { asksIn, OTHERS_LETTERS, outward } from '../outward.js'
 import type { Decision } from '../../types.js'
 import { EVERYDAY, EXCHANGES, LATELY_MS, oneLine, took, type Since, type Stands, type Talked } from '../brief.js'
 import { alike, isBreach, isIdea } from '../check.js'
-import { answersIt, asksForIt, asksBackground, asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, asksWhatFor, asksWhy, content, doubts, echoes, isAnswer, isForChief, isNote, isOrder, isQuestion, isYesOrNo, leavesIt, ordersIt, passesOn, plain, type Put, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, turnsAway, viewOf, wantsAnswer, wantsMore, wishesForWork, within, wrongTongue, afterYes, isYes } from '../heard.js'
-import { asSaid } from '../lead.js'
+import { answersIt, asksForIt, asksBackground, asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, asksWhatFor, asksWhy, content, doubts, echoes, isAnswer, isForChief, isNote, isOrder, isQuestion, isYesOrNo, leavesIt, ordersIt, passesOn, plain, type Put, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, turnsAway, viewOf, wantsAnswer, wantsMore, wishesForWork, within, wrongTongue, afterYes, isYes, optionOf } from '../heard.js'
+import { callsChief, asSaid } from '../lead.js'
 import { mentioned, NAMED } from '../names.js'
 import { asksPast, dated, followsPast, missingTime, namesPast } from '../back.js'
 import { beside } from '../beside.js'
@@ -444,6 +444,15 @@ export function openByModel(talk: Talking): ByModel {
     if (reply.isUndated && !turn.spoken && !turn.words) {
       reply = await askPlain(`They heard none of that. Say it again, each thing with its day as look_back has it, and nothing of it as if it were so now. Answer ${inSay(talk.tongue)}`)
       reply.text ||= SAID.noAnswer[talk.tongue]
+    }
+    // "Yes Omar, I'm coming down.", with a question before them: it did nothing with that, and nothing in it is of the question or names an agent. Before it is
+    // read back as an order somebody is asked whose it is: code had been sure by the yes alone, or as nobody else was heard here.
+    // Said a second time they are for Chief, whoever they sound to be for.
+    if (asked && !did() && !turn.spoken && !turn.words && !turn.clip && !turn.isRefused && !turn.isMine && !isQuestion(heard) && !isYesOrNo(heard) && !callsChief(heard, turn.whole)
+      && optionOf(asked.options, heard) === undefined && !mentioned(talk.reader.agents(), heard).length && !shares(heard, `${asked.question} ${asked.spoken} ${asked.options.join(' ')} ${asked.topic ?? ''}`) && talk.weighs(turn, await talk.oddsOf(turn) ?? 0) < 0) {
+      turn.spoken = true
+      code.push('it did nothing with that, and the words are for somebody in the room: nothing is said, and they are not listened to for longer')
+      return await talk.listenOn()
     }
     // It hands over what it would have an agent told: code asks that. To an answer or an order of theirs that nothing was done with nothing else is said.
     if (reply.mark && !did() && !turn.spoken && (turn.isRefused || acting || maybe || !reply.text)) {
