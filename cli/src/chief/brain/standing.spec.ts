@@ -93,6 +93,14 @@ describe('a question of Chief\'s own, answered in words code does not know', () 
     expect(sent()).toEqual([expect.stringMatching(/^Docs: Keep them/)])
     expect(d).toBeDefined()
   })
+  it('"Yes, send it, and add a picture.", with the picture read back already, sends it', async () => {
+    await say('tell Docs to send the letter to all guests')
+    takes['Add a picture to that too.'] = 'own'; takes['Yes, send it, and add a picture.'] = 'own'
+    mind = async () => { await delivery.tell(talk.turn(), { agents: ['Docs'], message: 'Send the letter to all guests, and add a picture.', words: talk.turn()!.heard }); return '<say></say>' }
+    expect(await say('Add a picture to that too.')).toMatch(/add a picture/)
+    await say('Yes, send it, and add a picture.')
+    expect(sent()).toEqual([expect.stringMatching(/^Docs: Send the letter to all guests, and add a picture/)])
+  })
   it.each(['Add a picture to that too.', 'And add a picture.', 'Also put a picture in it.', 'Include a picture as well.', 'And a picture too.', 'Oh, and with a picture.', 'All guests is right, and also tell them to add a picture.'])('"%s" adds to it: both are read back in one', async (words) => {
     await say('tell Docs to send the letter to all guests')
     takes[words] = 'own'

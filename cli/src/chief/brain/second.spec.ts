@@ -6,7 +6,7 @@ import type { ChiefAgent, Decision } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery, type Turn } from './deliver.js'
 import { openNotes } from './notes.js'
-import { isHalfLimit, wholeSaid, type Second } from './second.js'
+import { yesWithMore, isHalfLimit, wholeSaid, type Second } from './second.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder, obeys } from './testing/fakes.js'
 
@@ -770,4 +770,17 @@ it.each([
   const all = wholeSaid('Docs', { d: { question, spoken: question, options: [option, 'Later'] }, option: 0, heard: option }, 'en')
   expect(all).toMatch(whole)
   expect(all).not.toMatch(/ask Docs to (?:look|see|show|don)/)
+})
+
+describe('a yes with one thing more, to what was read back', () => {
+  const was = 'Should I ask Docs to order three tins, and add a wide brush to that order. How long does it take?'
+  it.each(['Yes, send it — and ask them how long it takes.', 'Yes, and ask them how long it takes.', 'Yes, go ahead and add a wide brush.', 'Okay, send it, and also add a wide brush to that order.'])('"%s": it is in there already, and that is a yes', (words) => {
+    expect(yesWithMore(words, was)).toBe('Yes.')
+  })
+  it.each([['Yes, send it — and ask them how long it takes.', 'Yes, and ask them how long it takes.'], ['Yes, do it, and then tell them to add a wide brush.', 'Yes, and then tell them to add a wide brush.']])('"%s": the more is not in there', (words, as) => {
+    expect(yesWithMore(words, 'Should I ask Docs to order three tins?')).toBe(as)
+  })
+  it.each(['Yes.', 'Yes, and ask them how much it takes.', 'Yes, and do not ask them how long it takes.', 'No, and ask them how long it takes.', 'Yes, send it and ask Shop how long it takes.', 'Yes, but ask them how long it takes first.', 'Yes, and add a wide ladder.', 'Yes, and ask them how long it takes, not the brush.'])('"%s" is left as it was said', (words) => {
+    expect(yesWithMore(words, was)).toBeUndefined()
+  })
 })
