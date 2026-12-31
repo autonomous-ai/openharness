@@ -33,6 +33,7 @@ export interface ScmDetectOptions {
   refresh?: boolean
   knownRoots?: string[]
   anywhere?: boolean
+  sharedForEdit?: () => string[]
 }
 
 /**

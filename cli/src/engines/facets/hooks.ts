@@ -174,12 +174,15 @@ export type HarnessAllowance =
 
 /**
  * An engine's record of hooks a person reviewed: in its config file in the same home, a table per hook keyed
- * `<real path of the settings file>:<event>:<block>:<hook>`, holding the hash the engine computes of that hook
+ * `<path of the settings file>:<event>:<block>:<hook>`, holding the hash the engine computes of that hook
  * (Codex 0.162 `hooks.state`, `trusted_hash`). A hook whose hash differs from the recorded one is asked about again.
  */
 export interface HookReviewRecord {
   /** The engine's config file's name, in the settings' home. */
   fileName: string
+  /** The engine's own home, in the person's. A home a setting names is keyed by its real path; this one, with none set, as
+   *  it is spelled, links and all (codex-rs utils/home-dir `find_codex_home`; #6488). */
+  defaultHome: string
   /** The TOML table the records are sub-tables of. */
   table: string
   /** The field of a record that holds the hash. */

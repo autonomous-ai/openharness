@@ -4801,6 +4801,15 @@ describe('task voice draft over the cable', () => {
       expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'other' }], [{ outcome: 'draft_sent', agentId: 'a2', since: began }]])
     } finally { await session.stop() }
   })
+  it.each([['voice', false], ['draft', true]] as const)('a %s that went by Codex\'s queue tells the counts so', async (_, review) => {
+    const voiceEnded = vi.fn()
+    const host = makeHost({ sendTurn: vi.fn(async () => ({ ok: true as const, late: true as const })), voiceEnded }), { session, port } = await connect(host)
+    try {
+      const p = await recorded(port, { agentId: 'a2' }, review)
+      if (review) await command(port, p, 'send')
+      expect(voiceEnded.mock.lastCall).toEqual([expect.objectContaining({ outcome: review ? 'draft_sent' : 'sent', agentId: 'a2', late: true })])
+    } finally { await session.stop() }
+  })
   it('a draft whose send returns nothing is told too', async () => {
     const voiceEnded = vi.fn()
     const host = makeHost({ sendTurn: vi.fn(async () => undefined), voiceEnded }), { session, port } = await connect(host)
@@ -5426,6 +5435,13 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
     [{ t: 'voice.transcript', routeId: '', text: WORDS, agentId: 'o9', agentName: NAME, needsConfirm: false, uploadId, ...over }]
 
   describe('its words', () => {
+    it('that went by Codex\'s queue tell the counts so', async () => {
+      const { host, sendReply, voiceEnded } = desk()
+      sendReply.mockResolvedValue({ ok: true, late: true })
+      const { said } = await dial(host)
+      await said()
+      expect(voiceEnded.mock.calls).toEqual([[expect.objectContaining({ outcome: 'sent', card: true, late: true })]])
+    })
     it.each([['with the window on another agent', { machineId: 'mac-local', agentId: 'a2' }], ['with no window\'s selection', undefined]])(
       'go with the pin, and to nobody else, %s', async (_, focused) => {
         const { host, replyPin, sendReply, appFocus, voiceEnded, spoke } = desk({ route: vi.fn(), routeInWindow: vi.fn() })
