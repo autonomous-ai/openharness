@@ -1534,6 +1534,15 @@ static void replug_tick(int64_t now)
     cable_link_replug();
 }
 
+#ifdef PRO_CABLE_ROOM
+void pro_cable_passes(const cJSON *root)
+{
+    if (!s_both) return;
+    s_last_rx_us = esp_timer_get_time();
+    track_seq(root, false);
+}
+#endif
+
 void pro_cable_tick(void *ctx)
 {
     (void)ctx;
