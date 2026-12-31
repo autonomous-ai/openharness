@@ -90,7 +90,8 @@ describe.skipIf(!REAL_CLAUDE)('Chief after a night', () => {
     }
     const all = pro.heard.slice(from).map(({ text }) => text).join('\n').toLowerCase()
     for (const thing of over) expect(all, `the ${thing}, settled in the night`).not.toMatch(new RegExp(`\\b${thing}\\b`))
-    expect(first.text, 'how many wait').toMatch(/\bfour\b/i)
+    // One of them by what it is about, and how many more.
+    expect(first.text, 'how many wait').toMatch(/\bfour\b|\ba question about the gate, and three more\b/i)
     expect(pro.broken).toEqual([])
   }, 900_000)
 })
