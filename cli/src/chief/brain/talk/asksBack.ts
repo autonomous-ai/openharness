@@ -17,9 +17,10 @@ import { isAsking } from './standing.js'
 import type { Marked } from '../offerMark.js'
 import { asksNow, asTold, yesSaid, yesTo, yesWords } from '../ownOffer.js'
 import { lastingOf } from '../lasting.js'
+import { isUnnamed, whichThingSaid } from '../thatOne.js'
 import { behindAnswer, blindSaid, goesOf, goesSaid, hasAll, isHeardWhole, isMore as saysMore, keyOf, limitsIt, limitToIdea, namesSaid, sureSaid, wholeSaid, yesInItsWords, type Second } from '../second.js'
 import { SessionFailed } from '../session.js'
-import { laterSaid, asksEither, askSaid, asksSaid, backSaid, bareOption, bothSaid, crowdSaid, few, hasThemDo, heardSaid, MOST_LETTERS, MOST_WHOLE, needlessSaid, notSentSaid, offerSaid, remindedOf, offersToAsk, optionsSaid, passesOn, questionsIn, SAID, sayable, sentences, takesYes, tellAsked, tellSaid, whatSaid, saidBackTo, toWhomSaid } from '../speech.js'
+import { laterSaid, asksEither, askSaid, asksSaid, backSaid, bareOption, bothSaid, crowdSaid, few, partOf, hasThemDo, heardSaid, MOST_LETTERS, MOST_WHOLE, needlessSaid, notSentSaid, offerSaid, remindedOf, offersToAsk, optionsSaid, passesOn, questionsIn, SAID, sayable, sentences, takesYes, tellAsked, tellSaid, whatSaid, saidBackTo, toWhomSaid } from '../speech.js'
 import { asksOwnMind } from '../ownMind.js'
 import { unsaidOfIdea } from '../unsaid.js'
 import { BACK_LETTERS, heardFirst, inSay, type Talking, type Answering } from './talking.js'
@@ -303,6 +304,11 @@ export function openAsksBack(talk: Talking): AsksBack {
     return { text, stands: all }
   }
   const askSecond: AsksBack['askSecond'] = (turn, second) => {
+    const act = second.agents.reduce((left, id) => partOf(left, talk.nameOf(id)), second.words)
+    if (second.decision === undefined && isUnnamed(act) && lastingOf(act) !== undefined) {
+      turn.code.push('what cannot be taken back has no name yet: they are asked what it is, and nothing goes')
+      return talk.finish(turn, whichThingSaid(act), { heardBySession: true })
+    }
     const { agents, words: words_, decision } = second, { text, stands } = secondOf(turn, second)
     turn.code.push('that needs a second yes: the whole of it is read back first, and goes with their next yes')
     const whole = plain(text) === plain(turn.before) ? askWhole(turn, decision === undefined ? undefined : talk.decisions.get(decision)) : undefined

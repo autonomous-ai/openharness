@@ -114,7 +114,7 @@ function whatOf(question: string, d: OfWhat): string {
 /** An order whose "that" or "it" is all it says of what: "Add that.", "Put it on the page.". "Say that we open at six." has it in itself, and "Make it shorter." is of what that agent works on. */
 const POINTED = /(?:^| )(?:(?:that|this|those|these|it|them)(?= (?:to|on|in|into|at|with|for|by|from|now|too|please|as well|today|tonight|first|there|over|all)(?= |$)|$)|nó(?= |$)|(?:cái|điều|chuyện|việc|mấy cái|những cái) (?:đó|này|ấy|kia|nãy)(?= |$)|như vậy$)/u
 /** It says what is to be done, and of the thing no more than "that": "Delete it.". "Take the old menu and delete it." has named it. */
-export const isUnnamed = (order: string): boolean => { const said = plain(order), at = POINTED.exec(said)?.index; return at !== undefined && content(said.slice(0, at)).length < 2 }
+export const isUnnamed = (order: string): boolean => { const said = plain(order), at = POINTED.exec(said)?.index; return at !== undefined && content(said.slice(0, at).replace(/ (?:all|every one|both|hết|sạch|cả|luôn)(?= |$)/gu, '')).length < 2 }
 /** "Delete what?": asked in their own verb, where [order] is unnamed. */
 export function whichThingSaid(order: string): string {
   const said = plain(order), does = said.slice(0, POINTED.exec(said)?.index).trim()
