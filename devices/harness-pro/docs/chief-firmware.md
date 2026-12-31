@@ -6,13 +6,17 @@ screens" is what a person gets, "On the cable" is the contract with the computer
 code, with "(from firmware x.y.z)": both ends are built from it.
 
 **Images.** 0.1.6437 runs on a board since 30 December. 0.1.6440 (a weak port), 0.1.6441 (the new look of LIVE) and 0.1.6442 (back and forth on it) were
-built that evening, and no board had shown them yet. All are without main's USB driver. Never put 0.1.6429 or 0.1.6430 on a Pro, and read point 1 before you put
+built that evening, and no board had shown them yet. From 0.1.6431 to 0.1.6455 all are without main's USB driver (#6439); it is in every one since 0.1.6456 and stays: on a board
+in daily use 435 frames were lost and four watchdog restarts came in 4.9 hours without it, and none of either in 3.7 hours with it (31 December). Never put 0.1.6429 or 0.1.6430 on a Pro, and read point 1 before you put
 on any other.
 
 ## Where things are (`main/`)
 - `app/pod_glue.c`: what a touch means and how a talk goes: `light_tap`, `begin_talk`, `pod_ui_talk_over`, `pod_ui_return`. Times in `pod_glue.h`.
 - `app/pro_app.c`: the app under one recursive lock. `settle()` queues what is to be done, `leave()` does it after the lock. Chief's clips
   (`pro_app_chief_say`, `_audio`, `_played`), the microphone, the tick, the times at the top (`CHIEF_PAUSE_MS` 1050, `CHIEF_ASKED_MS` 10000 ...).
+- `audio/pro_recorder.c`: the capture task, and the microphone's one reader. While nobody records it listens to the room ten times a second (`room_hears`), for one
+  thing: whether people talk near the Pro (`voice_room_t` in `voice_buffer.c`: on after 1.5 s of voice, off after ten seconds without). A yes or no goes out
+  (`chief.control voices`, from the tick), nothing else, and no sound is kept. A recording wakes the task at once. Nothing is heard during a clip or a chime.
 - `pod/pod_model.h`, `struct pod_chief`: all that a talk knows, each field with why. `pod/decisions.c`: the rows. `pod/home/ph_light.c`: the light.
 - LIVE: `pod/home/ph_overview.c` says what a key shows and how it changes, `pod/pod_key.c` lays it into the picture. The keys are pictures
   (`assets/live`), the figures are cut from the pets by `scripts/live_figures.c`; after a change of either run `scripts/gen_live_art.py`.

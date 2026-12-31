@@ -55,3 +55,7 @@ unsigned voice_activity_since(const voice_activity_t *state);
 // How many ms ago a voice as near as `person`'s was heard last, half a second at the most: half as loud as they are, on the scale of `theirs`, and half as loud again as what never stopped
 // behind it for five seconds: a fan, music, a full office. person 0: it is not known how loud they are, and any voice is as near.
 unsigned voice_activity_near(const voice_activity_t *state, unsigned person);
+
+// Whether people talk near the Pro while nobody records: Chief speaks up at another time then. A cough, a "hi" or a ring is none.
+typedef struct { unsigned voiced, quiet; bool talk; } voice_room_t;
+bool voice_room_feed(voice_room_t *room, bool near);   // each 10 ms: whether a voice near enough was heard just now

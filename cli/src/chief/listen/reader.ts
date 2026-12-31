@@ -9,6 +9,7 @@ import { openDaemon, whereFor, type Where } from '../../agentClient/daemon.js'
 import { Ledger, ledgerPath } from '../../agentClient/ledger.js'
 import { errorKind } from '../../lib/log.js'
 import { atomicWriteFile, jsonObject, readState } from '../../lib/secureState.js'
+import type { Hands } from '../brain/moment.js'
 import { keepStates } from '../shared/statesFile.js'
 import type { ChiefAgent, ChiefChange, OpenReader, Presence, Reader } from '../types.js'
 import { accountsOf } from './accounts.js'
@@ -72,7 +73,7 @@ export async function createReader({ folder, log, past, forgotten, wrote, isAlon
   const { machineId, dataDir } = deps.where, { now } = deps, kept = new Kept(folder), stateFile = join(folder, 'state.json')
   const before = readState(stateFile, 'cache', jsonObject), saved: Saved = before.state === 'ok' ? before.value : {}
   const followers = new Set<(change: ChiefChange) => void>(), watchers = new Set<(presence: Presence) => void>()
-  const atDesk = new Set<() => void>()
+  const atDesk = new Set<() => void>(), withHands = new Set<(one: Hands) => void>()
   const tell = <T>(told: ReadonlySet<(news: T) => void>, news: T): void => {
     for (const one of [...told]) try { one(news) } catch (error) { log(`[chief] listen: a change was not taken · ${errorKind(error)}`) }
   }
@@ -109,7 +110,7 @@ export async function createReader({ folder, log, past, forgotten, wrote, isAlon
     saveAt = at
     saving = setTimeout(save, at - ms)
   }
-  const unwatch = isAlone ? undefined : deps.desk?.({ touched: person.touched, untold: person.untold, log }, { folder })
+  const unwatch = isAlone ? undefined : deps.desk?.({ touched: person.touched, hands: (one) => tell(withHands, one), untold: person.untold, log }, { folder })
 
   // What each of them says is told once it is kept, so its file and what is known of it here are of one moment.
   const own = openOwn({ folder, data: dataDir, machine: machineId, source: deps.source, stores: deps.stores, log, now, forgotten }, deps.parts)
@@ -155,6 +156,7 @@ export async function createReader({ folder, log, past, forgotten, wrote, isAlon
     presence: person.now,
     followPresence(told) { watchers.add(told); return () => { watchers.delete(told) } },
     followDesk(touched) { atDesk.add(touched); return () => { atDesk.delete(touched) } },
+    followHands(did) { withHands.add(did); return () => { withHands.delete(did) } },
     line(line) {
       if ('words' in line) others?.line(line)
       else if ('locked' in line) person.locked(line.locked)

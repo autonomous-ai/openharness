@@ -26,6 +26,11 @@
 // One cable frame of PCM, 32 ms. The sender waits for a whole one (or the clip's end): ~31 frames a second, not one per
 // 10 ms capture, so the port is taken a third as often (#5475). The daemon appends any chunk up to CABLE_MAX_PAYLOAD.
 #define VOICE_CHUNK 1024
+// While nobody records the room is listened to ten times a second: the microphone's ring holds 120 ms of it. After a minute with nothing from the
+// microphone, which has failed then, what was heard last is not true any more.
+#define ROOM_MS 100
+#define ROOM_BLOCKS 12
+#define ROOM_DEAF (60000 / ROOM_MS)
 _Static_assert(VOICE_CHUNK + CABLE_HEADER_BYTES + CABLE_CRC_BYTES <= CABLE_MAX_FRAME, "a PCM frame fits the cable's limit");
 // The tail moves in whole chunks until the clip's last, so a chunk never wraps the ring: a peek sees it whole.
 _Static_assert(BUFFER_BYTES % VOICE_CHUNK == 0, "whole chunks tile the ring");
@@ -50,12 +55,37 @@ static uint32_t s_produced, s_high_water, s_read_max_us;
 static voice_activity_t s_activity;
 static struct { int bang_first, bang_last; unsigned forgot, clipped; } s_start;   // samples: the full scale at the start, what went with it, and any after it
 
+// The room while nobody records, the capture task's too: whether people talk in it, and nothing else of it is kept or sent.
+static voice_activity_t s_room_ear;
+static voice_room_t s_room;
+static unsigned s_room_deaf = 1;   // so many times in a row there was nothing: a recording, a clip or a chime, whose end is in the ring still
+static atomic_bool s_room_talk;
+
+static void room_hears(int16_t *pcm)
+{
+    int blocks = 0;
+    for (; blocks < ROOM_BLOCKS && audio_capture_room(pcm, CAPTURE_SAMPLES); blocks++) {
+        if (s_room_deaf) continue;
+        (void)voice_activity_feed(&s_room_ear, pcm, CAPTURE_SAMPLES);
+        (void)voice_room_feed(&s_room, voice_activity_near(&s_room_ear, atomic_load_explicit(&s_person, memory_order_relaxed)) < 100);
+    }
+    if (blocks && s_room_deaf) voice_activity_start(&s_room_ear, s_room_ear.room);
+    s_room_deaf = blocks ? 0 : s_room_deaf + 1;
+    if (s_room_deaf == ROOM_DEAF) s_room = (voice_room_t){0};
+    atomic_store(&s_room_talk, s_room.talk);
+}
+bool pro_rec_room(void) { return atomic_load(&s_room_talk); }
+
 static void capture(void *unused)
 {
     (void)unused;
     int16_t pcm[CAPTURE_SAMPLES];
     for (;;) {
-        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        if (!ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(ROOM_MS))) {   // a recording wakes it at once
+            room_hears(pcm);
+            continue;
+        }
+        s_room_deaf = 1;
         voice_gate_t gate = {0};
         voice_level_t meter = {0};
         voice_start_t start = {0};

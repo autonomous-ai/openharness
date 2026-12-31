@@ -296,6 +296,15 @@ describe('whether the person is there', () => {
     expect(closed).toHaveBeenCalledOnce()
   })
 
+  it('tells how busy they are as its own desk does, until nobody asks any more', async () => {
+    const did = vi.fn(), desk = vi.fn<NonNullable<ReaderDeps['desk']>>(() => () => {}), listen = await open({}, { desk })
+    const stop = listen.followHands!(did), one = { touched: 2, worked: 1, keys: 3, mouse: 0 }
+    desk.mock.calls[0]![0].hands(one)
+    stop()
+    desk.mock.calls[0]![0].hands(one)
+    expect(did.mock.calls).toEqual([[one]])
+  })
+
   it('is by what they write on any computer, what they do on their Pro and the lock, and outlives a restart', async () => {
     const presences: Presence[] = [], ago = new Date(Date.now() - 3_600_000).toISOString(), pond = theirs('other-pond', { personAt: ago }, 'The pond is full.')
     peer.agents = [pond]

@@ -962,6 +962,23 @@ describe('what the person does', () => {
     expect(lines).toEqual([{ seen: true }, { touch: 'talk' }, { nothing: true }, { touch: 'next', decision: 'd142-k3f' }, { touch: 'stop' }, { over: 'tap' }])
   })
 
+  it('people who begin to talk near it, or are through, are told as that alone: no sign of them', async () => {
+    const { lines, plug } = deskOf(), pro = plug()
+    for (const by of ['on', 'off', 'loud', undefined]) pro.control('voices', { by })
+    await settled()
+    expect(lines).toEqual([{ voices: true }, { voices: false }])
+  })
+
+  it('that they are through is heard behind any number of touches: the Pro says it once', async () => {
+    const { lines, plug } = deskOf(), pro = plug()
+    pro.control('voices', { by: 'on' })
+    for (let i = 0; i < 200; i++) pro.control('mode', { mode: 'auto' })
+    pro.control('voices', { by: 'off' })
+    await settled()
+    expect(lines.filter((line) => 'voices' in line)).toEqual([{ voices: true }, { voices: false }])
+    expect(lines.length).toBeLessThan(200)
+  })
+
   it('a tap on the mode is the mode they went to, whatever else is on', async () => {
     const { deps, desk, lines, plug } = deskOf()
     const pro = plug()

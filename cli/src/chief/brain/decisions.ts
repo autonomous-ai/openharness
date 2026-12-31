@@ -106,7 +106,7 @@ type Side = NonNullable<Decision['also']>[number]
 /** The most the light shows, and so the most that wait at once. */
 export const MOST_OPEN = 49
 /** Put off with no time named. */
-export const LATER_MS = 2 * 60 * 60_000
+export const LATER_MS = 60 * 60_000
 /** A question goes from the screen a moment before its answer is in the conversation. */
 const ANSWER_LANDS_MS = 5_000
 /** An agent that has not run for this long takes its decisions with it. */

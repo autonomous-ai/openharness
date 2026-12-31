@@ -94,6 +94,10 @@ export interface Exchange {
   told?: string[]
   /** They said not now to that: Chief begins none before this, ISO. */
   busy?: string
+  /** They wanted none of it then, and named no time: Chief waits for their next break (moment.ts). An older Harness reads no time in it: what it is about rests for an hour there. */
+  notNow?: true
+  /** The moment as Chief began, in numbers (moment.ts, SIGNS): what became of it tells which moments suit them. */
+  moment?: number[]
   /** [busy] is the time their wish for quiet set, not one they named: opened again at any computer, it is over. An older Harness
    *  reads it as any [busy]. */
   hush?: true
