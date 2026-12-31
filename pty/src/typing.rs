@@ -969,21 +969,68 @@ pub fn fresh_muse_box(shown: &Shown) -> Result<String, Refused> {
     read_box(shown, welcome_above)
 }
 
-/// What Muse's welcome says under its name the first time it finds another agent's skills, whole, as our screen showed it.
-const WELCOME_SKILLS: &str = "  Including your 1 Codex personal skill — manage with /settings.";
+/// Whose personal rules and skills Muse's welcome says it includes, in its words.
+const OTHERS: [&str; 3] = ["Claude Code", "Codex", "Claude Code and Codex"];
 
-/// Whether the rows above the box are Muse's welcome alone: its name and version on one row, WELCOME_SKILLS under it or
-/// not, the rest empty.
+/// Whether [line] is what Muse's welcome says under its name when it includes another agent's rules or skills, whole, as
+/// 1.5.5 words it: "2 Codex personal skills", "Codex personal rules", "Codex personal rules and 1 skill".
+fn says_what_it_includes(line: &str) -> bool {
+    let counted = |count: &str, noun: &str| match count {
+        "1" => noun == "skill",
+        _ => {
+            noun == "skills"
+                && !count.is_empty()
+                && !count.starts_with('0')
+                && count.bytes().all(|b| b.is_ascii_digit())
+        }
+    };
+    let included = line
+        .strip_prefix("  Including your ")
+        .and_then(|rest| rest.strip_suffix(" — manage with /settings."));
+    included.is_some_and(|it| {
+        OTHERS.iter().any(|whose| {
+            let rules = it
+                .strip_prefix(whose)
+                .and_then(|rest| rest.strip_prefix(" personal rules"))
+                .is_some_and(|rest| {
+                    rest.is_empty()
+                        || rest
+                            .strip_prefix(" and ")
+                            .and_then(|skills| skills.split_once(' '))
+                            .is_some_and(|(count, noun)| counted(count, noun))
+                });
+            rules
+                || it.split_once(' ').is_some_and(|(count, rest)| {
+                    rest.strip_prefix(whose)
+                        .and_then(|rest| rest.strip_prefix(" personal "))
+                        .is_some_and(|noun| counted(count, noun))
+                })
+        })
+    })
+}
+
+/// Whether the rows above the box are Muse's welcome alone: its name and version on one row, what it includes under it
+/// or not, broken over rows where the window is narrow, the rest empty.
 fn welcome_above(rows: &[&str]) -> Result<(), Refused> {
-    let mut shown = rows.iter().filter(|row| !row.trim().is_empty());
+    let blank = |row: &&&str| row.trim().is_empty();
+    let mut shown = rows.iter().skip_while(blank);
     let welcome = shown
         .next()
         .and_then(|row| row.strip_prefix("  Muse Code "))
         .is_some_and(|version| {
             !version.is_empty() && version.chars().all(|c| c.is_ascii_digit() || c == '.')
         });
-    let rest: Vec<&str> = shown.copied().collect();
-    if welcome && (rest.is_empty() || rest == [WELCOME_SKILLS]) {
+    let mut under: Vec<&str> = shown.skip_while(blank).copied().collect();
+    while under.last().is_some_and(|row| row.trim().is_empty()) {
+        under.pop();
+    }
+    // An empty row between them has no such margin, so two halves apart are no line.
+    let line = under.split_first().map(|(first, broken)| {
+        broken.iter().try_fold(first.to_string(), |line, row| {
+            row.strip_prefix("  ").map(|rest| format!("{line} {rest}"))
+        })
+    });
+    if welcome && line.is_none_or(|line| line.is_some_and(|line| says_what_it_includes(&line))) {
         Ok(())
     } else {
         Err(Refused::Working)
