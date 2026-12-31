@@ -63,9 +63,11 @@ export function asksOfOne(d: Pick<Decision, 'options'>, heard: string, name: str
 }
 /** The two that Chief has just told them to choose from, "sweet peas or marigolds for the seed packet", where no question of an agent's is open that says so. */
 export function twoIn(said: string): [string, string] | undefined {
+  // One of them is picked: the other one is no riddle.
+  if (/(?:^| )(?:(?:picked|chose|chosen|settled|went with|took)|(?:đã|vừa) chọn|chọn .* rồi)(?= |$)/u.test(plain(said))) return undefined
   const all = said.replace(/^\[\w+\]\s*/u, '').replace(/,\s+(?=(?:or|hay|hoặc) )/giu, ' ').split(/[,.;:?!…–—]+/u).flatMap((part): Array<[string, string]> => {
     const [one, two, ...more] = part.trim().split(/ (?:or|hay|hoặc) /iu)
-    const its = [one, two?.split(/ (?:for|in|on|at|to|by|from|with|as|and|before|cho|để|của|ở|và|trước) /iu)[0]].map((side) => side?.replace(/^(?:either|the|a|an) /iu, '').trim() ?? '')
+    const its = [one?.split(/ (?:is|was|are|were|be|between|either|needs?|wants?|pick|choose|là|giữa|cần|chọn) /iu).at(-1), two?.split(/ (?:for|in|on|at|to|by|from|with|as|and|before|cho|để|của|ở|và|trước) /iu)[0]].map((side) => side?.replace(/^(?:either|the|a|an) /iu, '').trim() ?? '')
     return more.length || its.some((side) => side === '' || side.split(' ').length > MOST_SIDE) || /^(?:whether|if|liệu|nếu) /iu.test(its[0]!) || /^(?:not|no|không|chưa)(?= |$)/iu.test(its[1]!) ? [] : [[its[0]!, its[1]!]]
   })
   return all.length === 1 ? all[0] : undefined

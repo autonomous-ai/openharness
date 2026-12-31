@@ -212,6 +212,15 @@ describe('"And the other one?" is of what was just told, and never of what is se
     expect(await say('The marigolds.', '[calm] They flower longer.')).toBe('They flower longer.')
     expect(devices.sends).toEqual([])
   })
+  // "Do you mean the garden's sign was bee, or the butterfly?" (2027-01-01)
+  it.each(["Garden's packet is sweet peas or marigolds.", 'You pick sweet peas or marigolds.', 'Garden needs sweet peas or marigolds.'])('and what only leads up to them is no part of the first: "%s"', async (told) => {
+    await say('So what are the two choices for garden?', `[calm] ${told}`)
+    expect(await say('And the other one?', '[calm] Which did you mean?')).toBe('Do you mean the sweet peas, or the marigolds?')
+  })
+  it.each(['Bee or butterfly for the sign, and you picked butterfly.', "Garden's sign was bee or butterfly, and you chose butterfly."])('where one of them is picked the other one is no riddle, and the model tells of it: "%s"', async (told) => {
+    await say('So what are the two choices for garden?', `[calm] ${told}`)
+    expect(await say('And the other one?', '[calm] The other one was the bee.')).toBe('The other one was the bee.')
+  })
   it('what tells of no two is the model\'s to answer', async () => {
     await say('What is garden doing?', '[calm] Garden is at the seed packet, and whether it rains or not it goes on.')
     expect(await say('And the other one?', '[calm] There is only the packet.')).toBe('There is only the packet.')

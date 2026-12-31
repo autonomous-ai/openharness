@@ -670,7 +670,8 @@ export function saidIt(words: string, theirs: string): boolean {
 /** The longest that is read back to them whole. */
 export const MOST_WHOLE = 260
 function goesOut(words: string, tongue: Tongue, isWhole = false): string {
-  const all = words.trim().replace(/[.!?…]+$/, '').split(/[.!?…]+\s+/).map((one, at) => (at ? one.replace(/^\p{L}/u, (first) => (/^I(?:\b|['’])/.test(one) ? first : first.toLowerCase())) : one.replace(INSIDE, (first) => first.toLowerCase()))).join(', ')
+  // Chief's own "nhé?" comes behind it.
+  const all = words.trim().replace(/(?:[\s,]+(?:nhé|nha|nhá))?[.!?…]*$/iu, '').split(/[.!?…]+\s+/).map((one, at) => (at ? one.replace(/^\p{L}/u, (first) => (/^I(?:\b|['’])/.test(one) ? first : first.toLowerCase())) : one.replace(INSIDE, (first) => first.toLowerCase()))).join(', ')
   if (all.length <= 90 || isWhole) return all
   // At a comma, else at a word that does not hang.
   const cut = all.slice(0, 60), at = cut.lastIndexOf(', '), part = at > 25 ? cut.slice(0, at) : cut.replace(/\s+\S*$/u, '').replace(/(?:[\s,;:–-]+(?:and|or|then|but|the|a|an|to|of|in|on|for|with|my|và|hoặc|rồi|thì|của|cho|với|ở))+$/iu, '')

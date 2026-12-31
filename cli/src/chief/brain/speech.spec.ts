@@ -100,6 +100,8 @@ describe('what an agent reads of "ask it for …"', () => {
 it('what an agent is asked for is read back as that, and not that it is to ask', () => {
   expect(tellSaid('Otter', 'Ask Otter for a one word title.', 'en')).toBe('[curious] Shall I tell Otter: give me a one word title?')
   expect(tellSaid('Otter', 'Hỏi Otter xin bản nháp.', 'vi')).toBe('[curious] Nói Otter: cho tôi bản nháp nhé?')
+  // "sáu giờ thì dừng nhé nhé?" (2027-01-01)
+  expect([crowdSaid(2, 'Sáu giờ thì dừng nhé.', 'vi'), tellSaid('Cau', 'Sáu giờ thì dừng nha.', 'vi')]).toEqual(['Cả hai, sáu giờ thì dừng nhé?', '[curious] Nói Cau: sáu giờ thì dừng nhé?'])
   expect(crowdSaid(3, 'Ask all of them for a short summary.', 'en')).toBe('All three, give me a short summary?')
   expect(tellSaid('Otter', 'Ask her for the price.', 'en')).toBe('[curious] Shall I tell Otter: ask her for the price?')
   expect(tellSaid('Otter', 'Tell Otter to ask Mia for the price.', 'en')).toBe('[curious] Shall I tell Otter: ask Mia for the price?')
