@@ -1,5 +1,5 @@
 /** While a matter is talked of, "the other one", "which one" and "it" are of that: with its card or without one, and whatever Chief put in behind an answer. No agent is asked for then. Made-up words only. */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
@@ -10,6 +10,8 @@ import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, gives: string, asks: string[], later: string[] = [], base = 0, voices = 0
 let garden: ChiefAgent, bakery: ChiefAgent, shop: ChiefAgent, delivery: ReturnType<typeof openDelivery>
+/** What the reader of claims takes for something said as done. */
+let takesOut: RegExp | undefined
 const ORDERS = /^(?:Tell|Bảo) shop (.+)$/u
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 beforeEach(async () => {
@@ -19,7 +21,7 @@ beforeEach(async () => {
   ;[bakery, garden, shop] = ['bakery', 'garden', 'shop'].map((name) => reader.add(name)) as [ChiefAgent, ChiefAgent, ChiefAgent]
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   talk = openTalk({
-    book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: delivery = openDelivery({ reader, decisions, devices }), devices, log: () => {}, reads: async ({ d, heard }) => { const at = d.options.findIndex((one) => heard.toLowerCase().includes(one.toLowerCase())); return { options: d.options.map((_, i) => (i === at ? 0.95 : 0.01)), ways: { own: 0.01, later: 0.01, over: 0.01, else: at < 0 ? 0.95 : 0.01 } } },
+    book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: delivery = openDelivery({ reader, decisions, devices }), devices, ...(takesOut && { claims: async ({ sentences }: { sentences: readonly string[] }) => sentences.filter((one) => !takesOut!.test(one)) }), log: () => {}, reads: async ({ d, heard }) => { const at = d.options.findIndex((one) => heard.toLowerCase().includes(one.toLowerCase())); return { options: d.options.map((_, i) => (i === at ? 0.95 : 0.01)), ways: { own: 0.01, later: 0.01, over: 0.01, else: at < 0 ? 0.95 : 0.01 } } },
     session: { ask: async (text) => { asks.push(text); if (later.length) gives = asks.length > base ? later.shift()! : gives; const turn = talk.turn(), order = ORDERS.exec(turn?.heard ?? ''); if (order && !turn!.sent.length) await delivery.tell(turn!, { agents: ['shop'], message: order[1]!, words: turn!.heard }); return { text: gives, tokens: 1 } }, close: async () => {} },
   })
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false })
@@ -169,6 +171,11 @@ describe('what is asked of one option is told of that one', () => {
     expect(devices.sends).toEqual([])
     // It still waits, and is chosen as before.
     await say('The flat one.'); expect(devices.sends).toHaveLength(1)
+  })
+  // The reader of claims took that out as said done, twice, and they heard "I have no answer to that."
+  describe('that nobody has said anything of it', () => {
+    beforeAll(() => { takesOut = /^(?:Nobody has said|It is folded)/ }); afterAll(() => { takesOut = undefined })
+    it.each([['Nobody has said anything about the flat one.', "Nobody has said anything about the flat one. I'm asking shop."], ['It is folded now.', 'Nobody has said anything of it.']])('is heard: "%s"', async (answer, is) => { await put(menu()); expect((await say('And the flat one?', `[calm] ${answer}`)).replace('Let me look that up. ', '')).toBe(is) })
   })
   it('in Vietnamese', async () => {
     const d = menu('vi'); await put(d)

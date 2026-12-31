@@ -414,6 +414,8 @@ export function openByModel(talk: Talking): ByModel {
       if (asksFact(said) && !/[,;:–—]|\bI\b/u.test(one) && saysUntold(one, talk.reader.agents().map(({ id }) => talk.nameOf(id)))) return IS_SO
       // "Folded it is, and did you want the gold edge too?", and nothing had gone: the reader took it for a question (2026-12-31).
       if (asked?.options.some((option) => ` ${plain(one)} `.includes(` ${plain(bareOption(option))} it is `))) return NOT_SO
+      // Nor does "Nobody has said anything about the flat one.", to who asked just of that one.
+      if (typeof turn.points === 'object' && /^(?:nobody|no one|nothing|chưa (?:có )?ai) (?!.*[,;:–—])/iu.test(one)) return IS_SO
       const had = reads.get(key)
       if (had) return had
       const its: Read = { word: talk.claims({ said, sentences: [one] }, signal).then((open) => its.isSo = open.length > 0) }
@@ -814,7 +816,7 @@ export function openByModel(talk: Talking): ByModel {
           if (answer && !reply.text) return await talk.finish(turn, behind(answer, notSentSaid(ordered(), talk.tongue)), { heardBySession: true })
           // Who wanted nothing sent hears what was so of its first answer. What is neither an order nor an answer, and names no agent, is something that Chief cannot do;
           // of a yes to nothing, after which the model said that something went, they are asked who is to hear what.
-          if (!isOwnWish && (isSo || turn.words || isQuestion(heard))) reply.text ||= isSo || (turn.words ? '' : SAID.noAnswer[talk.tongue])
+          if (!isOwnWish && (isSo || turn.words || isQuestion(heard))) reply.text ||= isSo || (turn.words ? '' : SAID[typeof turn.points === 'object' ? 'nothingOfIt' : 'noAnswer'][talk.tongue])
           // What they only told of an agent was no order that did not go.
           else reply.text ||= acting || maybe || asked || mentioned(talk.reader.agents(), heard).length ? talk.notSent(turn) : SAID[isOfReminder || reply.isReminder ? 'noReminders' : (claimed || reply.claimed) && !reply.isNoted && (isYesOrNo(heard) || afterYes(heard) !== heard) ? 'whom' : !reply.isNoted ? 'cannot' : isQuestion(heard) ? 'noAnswer' : asksForIt(heard) ? 'notDone' : 'okay'][talk.tongue]
         }

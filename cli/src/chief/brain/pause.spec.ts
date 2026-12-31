@@ -186,6 +186,17 @@ describe('what is over in the middle of a sentence', () => {
     await says('Tell Site the red', 0.03)
     expect(devices.clips.at(-1)!.text).toBe('Tell Site the red… what?')
   })
+  // "Ask them… what?", and they had just said what (2026-12-31).
+  it('"Ask them." is whole behind what they have just asked, and half where they asked nothing', async () => {
+    isOrder = true
+    await says('Ask them.', 0.03)
+    expect(devices.clips.at(-1)!.text).toBe('Ask them… what?')
+    reply = 'Nobody has said.'; isOrder = undefined
+    await says('What about a gold edge?', 0.97)
+    isOrder = true; const from = devices.clips.length
+    await says('Ask them.', 0.03)
+    expect(devices.clips.slice(from).map(({ text }) => text).join(' ')).not.toContain('what?')
+  })
   it('a yes to that is to nothing', async () => {
     talk.line({ touch: 'next', decision: beta().id })
     await devices.says()
