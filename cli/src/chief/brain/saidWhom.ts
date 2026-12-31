@@ -103,6 +103,13 @@ function spokenOf(agents: ChiefAgent[], { earlier, before = '', talk = [] }: Pic
   }
   return [...all]
 }
+/** The word itself, as they said it. */
+const THEM_WORD = new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])(?:${BOTH}|${THEM})(?![\\p{L}\\p{M}\\p{N}])`, 'iu')
+/** Whom their "them" or "both" is, where more than one was just spoken of. */
+export function themIn(agents: ChiefAgent[], { heard, before, talk }: Pick<Picked, 'heard' | 'before' | 'talk'>): string[] {
+  const said = plain(heard), spoken = TOLD_THEM.test(said) || TOLD_BOTH.test(said) ? spokenOf(agents, { heard, before, talk, to: [], isAll: false }, 2) : []
+  return spoken.length > 1 ? spoken : []
+}
 /** One whom they speak of beside those who got something, and who got nothing. [agent]: where it is known who that is. [heard]: their words, with its name in them. */
 export interface Missed { agent?: string; name: string; heard: string; /** What they called it, where that was no name: "the other one". */ as?: string }
 /** "The other one", as somebody who is told. "The other page" is a thing. */
@@ -111,6 +118,9 @@ const OTHER_ONE = /(?<![\p{L}\p{N}])(?:the other (?:one|agent)|the other(?= (?:t
 export function missedIn(agents: ChiefAgent[], picked: Pick<Picked, 'heard' | 'before' | 'talk'>, message: string, got: ReadonlySet<string>): Missed[] {
   const { heard } = picked, names = handles(agents), isSaid = (words: string): boolean => placeOf(plain(message), plain(words)) >= 0, all = mentioned(agents, heard).filter(({ score }) => score >= NAMED)
   const named = all.filter(({ agent, heard: word }) => !got.has(agent.id) && !plain(message).includes(plain(word))).map(({ agent }): Missed => ({ agent: agent.id, name: names.get(agent.id) ?? agent.name, heard }))
+  // "Tell them", of two, and one alone was told.
+  const them = named.length ? [] : themIn(agents, picked), missing = them.length === 2 && them.some((id) => got.has(id)) ? agents.find(({ id }) => id === them.find((one) => !got.has(one))) : undefined, word = missing && THEM_WORD.exec(heard)?.[0]
+  if (missing && word) { const name = names.get(missing.id) ?? missing.name; return isSaid(name) ? [] : [{ agent: missing.id, name, as: word, heard: heard.replace(THEM_WORD, () => name) }] }
   const other = OTHER_ONE.exec(heard)?.[0]
   if (named.length || other === undefined || isSaid(other) || !all.some(({ agent }) => got.has(agent.id))) return named
   // The other of two that they just spoke of. Of three nobody is guessed.

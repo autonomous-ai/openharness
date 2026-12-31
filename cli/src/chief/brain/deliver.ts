@@ -24,7 +24,7 @@ import { afterYes, against, agrees, answersIt, asksAFact, asksMore, asksOfChief,
 import { asksFirst } from './picking.js'
 import { asSaid, bareWords } from './lead.js'
 import { findAgent, handles, mentioned, NAMED } from './names.js'
-import { isToAll, leftOut, type Missed, missedIn, namesIn, pickedIn, saysAllDo, withoutAll, withoutWhom } from './saidWhom.js'
+import { isToAll, leftOut, type Missed, missedIn, namesIn, pickedIn, saysAllDo, themIn, withoutAll, withoutWhom } from './saidWhom.js'
 import { isGiven, isSame, mostly, readingSaid, type Reading, type Way } from './reads.js'
 import { agrees_, leaving, letsGo, saysDone, saysDoneBySelf } from './letgo.js'
 import type { Fit, Written } from './fits.js'
@@ -1032,8 +1032,9 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
         also: said.turn.sent.flatMap(({ agent, ok, unknown, text }) => ((ok || unknown) && text && plain(text.split('\n\n')[0]!) === plain(input.message) ? agent : [])),
       })
       if (Array.isArray(whom) && whom.length) return no(`"${heard}" is for ${whom.map((id) => names.get(id) ?? id).join(' and ')}, whom you two just spoke of, and for nobody else. Nothing was sent. Tell those, and no other.`)
-      // Where Chief had asked which one, they stand on that agent's question, or mean them all, nobody asks them which.
-      const isShown = earlier !== undefined || isAll || (said.turn.asked !== undefined && goesTo.includes(said.turn.asked.agent))
+      // Where Chief had asked which one, they stand on that agent's question, or mean them all or those just spoken of, nobody asks them which.
+      const them = themIn(reader.agents(), { heard, before, talk: said.turn.talk })
+      const isShown = earlier !== undefined || isAll || (goesTo.length > 0 && goesTo.every((id) => them.includes(id))) || (said.turn.asked !== undefined && goesTo.includes(said.turn.asked.agent))
       // "Tell them to stop.", with nobody just spoken of: it goes to no one that was picked, and no model is asked first.
       if (Array.isArray(whom) && goesTo.length === 1 && !isShown && said.turn.onWhich) {
         said.turn.onWhich()
