@@ -275,9 +275,10 @@ describe('in a talk', () => {
     odds = -1
     expect(await say('they sat there for a day')).toBe('')
   })
+  // But of how loud it is to be: "Louder." harms nobody, whoever says it (volume.ts).
   it('asks the judge of every word, also of an agent by its name and of an answer to what it asked', async () => {
     odds = 5
-    const all = ['how is Shelf doing', 'Chief, what do you think', 'what is going on', 'louder', 'yes, open it']
+    const all = ['how is Shelf doing', 'Chief, what do you think', 'what is going on', 'yes, open it']
     for (const words of all) { if (words.startsWith('yes')) await puts(); expect(await say(words), words).not.toBe('') }
     expect(overheard.map(({ heard }) => heard)).toEqual([all[0], 'what do you think', ...all.slice(2)].map((one) => expect.stringContaining(one!)))
     expect(devices.sends).toHaveLength(1)
