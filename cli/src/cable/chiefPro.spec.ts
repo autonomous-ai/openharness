@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ChiefClip, ChiefLine, ChiefRow, VoiceAccess } from '../chief/types.js'
+import { OUT } from '../chief/standby.js'
+import { usedUpSaid } from '../chief/usedUp.js'
 import { ChiefDesk, type ChiefDeskDeps, type ChiefPort } from './chiefPro.js'
 import { loud } from './chiefLoud.js'
 
@@ -1865,6 +1867,24 @@ describe('a voice or a model that is out', () => {
     expect(lines.filter((line) => 'out' in line || 'back' in line)).toEqual([{ out }, { back: out }])
     expect(states.at(-1)).toEqual({ pro: true, quiet: false, device: late.pro.its })
     expect(desk.say(clip())).toBe(true)
+  })
+
+  it.each([['en', 'voice'], ['vi', 'voice'], ['en', 'model']] as const)('used up for the day it says so and from when it can answer, not that it is out of reach (%s, %s)', async (lang, what) => {
+    const until = Math.ceil(Date.now() / 86_400_000) * 86_400_000, said: string[] = []
+    const all = deskOf({ voice: async () => ({ speak: (text, signal) => { said.push(text); return voiceOf().speak(text, signal) } }) }), pro = all.plug()
+    pro.lang = lang
+    pro.control('talk')
+    all.desk.isOut(what, true, until)
+    await pass(1_000)
+    // Of the model Chief's process says it.
+    expect(said).toEqual(what === 'voice' ? [usedUpSaid(lang, { until })] : [])
+    await pass(60_000)
+    pro.control('talk')
+    await pass(3_000)
+    expect(said.at(-1)).toBe(usedUpSaid(lang, { until }))
+    // The later of the two, and not that it was used up once.
+    all.desk.isOut('voice', true, undefined); all.desk.isOut('model', false)
+    expect(all.desk.outSaid(lang)).toBe(OUT[lang])
   })
 
   it('a touch meanwhile begins nothing: it is a wish to know, looked into and told at once', async () => {

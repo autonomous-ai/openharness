@@ -17,8 +17,9 @@ import { asking } from './brain/look.js'
 import { readsAs } from './brain/reads.js'
 import { toWhom } from './brain/toWhom.js'
 import { isCutOff, sawLine } from './brain/reason.js'
-import { addressTag, keyHelper, modelAccess, NoKey, printModelKey, VoiceFailed, voiceAccess, type AccessToken, isModelRefused } from './model.js'
+import { addressTag, keyHelper, modelAccess, NoKey, printModelKey, voiceAccess, type AccessToken, isModelRefused } from './model.js'
 import type { OwnModels } from './shared/ownModel.js'
+import { VoiceFailed } from './voiceFailed.js'
 import { VOICES } from './voices.js'
 
 interface Asked { method: string; path: string; headers: IncomingMessage['headers']; body: any }
@@ -453,6 +454,21 @@ describe('the voice', () => {
     expect((await all(spoken.speak('Yes.', never))).equals(pcm)).toBe(true)
     expect(asks).toEqual([undefined, { force: true, failedToken: 'access-1' }])
     expect(backend.asked.at(-1)).toMatchObject({ path: '/api/chief/speech', body: { text: 'Yes.' } })
+  })
+
+  it('says until when the day\'s allowance is used up, as the relay or the server answers that; a busy moment is none', async () => {
+    const until = async (seconds?: number): Promise<number | undefined> => {
+      relay.reply = speaking_(seconds)
+      const error = await all((await voice()).speak('Yes.', never)).catch((one: unknown) => one)
+      expect(error).toBeInstanceOf(VoiceFailed)
+      return (error as VoiceFailed).until
+    }
+    const speaking_ = (seconds?: number): Reply => (res) => { res.writeHead(429, seconds === undefined ? {} : { 'retry-after': String(seconds) }).end() }
+    keyFile(JSON.stringify({ key: 'Pump_abc', url: relay.url }))
+    const at = Date.now(), is = await until(40_000)
+    expect(is! - at).toBeGreaterThanOrEqual(40_000_000)
+    expect(is! - at).toBeLessThan(40_060_000)
+    expect([await until(2), await until()]).toEqual([undefined, undefined])
   })
 
   it('gives each piece as it comes', async () => {

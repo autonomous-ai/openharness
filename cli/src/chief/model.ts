@@ -24,6 +24,8 @@ import { chiefFolder } from './folder.js'
 import { redact } from './listen/redact.js'
 import { chosenOf, MINDS, readOwn, type Mind, type OwnModels } from './shared/ownModel.js'
 import type { DecideAccess, Log, ModelAccess, VoiceAccess } from './types.js'
+import { usedUntil } from './usedUp.js'
+import { VoiceFailed } from './voiceFailed.js'
 
 /** `CLAUDE_CODE_API_KEY_HELPER_TTL_MS` of Chief's sessions: well inside the 30 minutes a token lives. */
 export const KEY_HELPER_TTL_MS = 20 * 60_000
@@ -57,11 +59,6 @@ export type AccessToken = (options?: TokenOptions) => Promise<string>
 
 /** Why there is no key, no model or no voice, in fixed words: no server's, no file's and no token's. */
 export class NoKey extends Error {}
-/** Why words were not said, as safe to log as `NoKey`: [code] is what a log line shows of it (`errorKind`). */
-export class VoiceFailed extends Error {
-  constructor(message: string, readonly code: string) { super(message) }
-}
-
 const SIGNED_OUT = 'sign in to Harness on this computer (harness login)'
 const NOT_SET_UP = 'Chief is not set up on this Harness server', NO_CHIEF = 'this Harness server has no Chief yet'
 const KEY_FILE_WRONG = '~/.config/harness/pro-relay.key must be {"key":"…","url":"https://…"}, yours alone (chmod 600)'
@@ -326,7 +323,7 @@ async function* spoken(signal: AbortSignal, ask: (signal: AbortSignal) => Promis
     const answer = await ask(over)
     if (!answer.ok) {
       const { why, code } = await refusal(answer)
-      throw new VoiceFailed(why, code)
+      throw new VoiceFailed(why, code, usedUntil(answer.status, answer.headers.get('retry-after')))
     }
     // A page of a proxy's, played, is a loud noise.
     if (!answer.headers.get('content-type')?.startsWith('audio/pcm')) {

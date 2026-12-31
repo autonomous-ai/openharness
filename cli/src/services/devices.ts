@@ -1980,7 +1980,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   })
   const voiceWatch = new VoiceWatch({
     voice: deps.chief?.voice ?? (async () => (await import('../chief/model.js')).voiceAccess(log, (options) => core.account.accessToken(options))),
-    changed: (isOut) => part.call('chief', () => chief.isOut('voice', isOut)), wanted: () => chief.hasPro, log,
+    changed: (isOut, until) => part.call('chief', () => chief.isOut('voice', isOut, until)), wanted: () => chief.hasPro, log,
   })
   // What Chief says while the service of its voice is away.
   const keptVoice = new KeptVoice({

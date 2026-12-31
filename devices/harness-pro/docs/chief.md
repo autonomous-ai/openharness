@@ -587,7 +587,7 @@ Devices to Chief, as lines of the stream `{"type":"chief"}`, one open at a time:
 | `{"shared":true}` | Another computer's lines were written in Chief's files. |
 | `{"taken":"d142-k3f"}` | It is being answered on another computer. |
 | `{"talks":true}` | Whether a talk is on at another computer: for as long, looks give way here too. Sent as the stream opens and on each change. |
-| `{"out":"<ISO>"}` | Since then Chief cannot answer them: a clip of its voice failed and so did one plain word, asked at once (`cli/src/cable/chiefVoice.ts`), or it said itself that its model is out. The Pros show `chief.gone`, a talk is over (`lost`), `{"pro":false}` follows, and a `chiefSay` is 409. Sent as the stream opens too, while it is so. `{"seen":true}` still comes at a touch: a wish to know whether it is back. The devices say it themselves, "I've lost my connection. I'll tell you when I'm back.", from the sound this computer keeps, and nothing is told here of that clip: as the voice goes, to who is in a talk, before the light does (why its model is out Chief said itself); and at a touch, where a second's look finds it out still, once a minute at most. |
+| `{"out":"<ISO>"}` | Since then Chief cannot answer them: a clip of its voice failed and so did one plain word, asked at once (`cli/src/cable/chiefVoice.ts`), or it said itself that its model is out. The Pros show `chief.gone`, a talk is over (`lost`), `{"pro":false}` follows, and a `chiefSay` is 409. Sent as the stream opens too, while it is so. `{"seen":true}` still comes at a touch: a wish to know whether it is back. The devices say it themselves, "I've lost my connection. I'll tell you when I'm back.", from the sound this computer keeps, and nothing is told here of that clip: as the voice goes, to who is in a talk, before the light does (why its model is out Chief said itself); and at a touch, where a second's look finds it out still, once a minute at most. Where the day's allowance is used up (a 429 whose `retry-after` is ten minutes or more, `cli/src/chief/usedUp.ts`) they say that instead, and from when Chief can answer: "Today's limit is used up. I can answer again at 7 in the morning." The voice is asked for nothing until then, at a touch neither. |
 | `{"back":"<ISO>"}` | It can again, and could not since then: `chief.ready`, the list, and `{"pro":true}`. |
 
 Chief to devices:
@@ -1388,8 +1388,9 @@ each of the person's computers ([One Chief, every computer](#one-chief-every-com
 | `claude/`: the three minds' own files | by Claude Code | 100 MB | 7 days |
 
 Beside it, in `<data folder>/chief-voice/`, a 0700 folder of 0600 files, is the sound of the few sentences Chief says with no voice
-service ([Behind the sign-in](#behind-the-sign-in)): none of the person's words, 100 KB each at most, made anew once a week. One
-whose words are others goes as the new ones are made.
+service ([Behind the sign-in](#behind-the-sign-in)): none of the person's words, 250 KB each at most, made anew once a week. One
+whose words are others goes as the new ones are made. That the day's allowance is used up is one of them, as the voice may be used up as well: with the hour at which midnight UTC falls
+here and without one, and each with "That is not sent." before it. Where its sound was never made, "I can't think right now. I'll tell you once I'm back." is heard in its place.
 
 What leaves the computer, where it goes and how long it is kept: [Behind the sign-in](#behind-the-sign-in). A release needs
 the person told so before Chief first reads.

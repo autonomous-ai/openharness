@@ -6,6 +6,7 @@
  * the server's 502 behind the sign-in.
  */
 import type { VoiceAccess } from '../chief/types.js'
+import { VoiceFailed } from '../chief/voiceFailed.js'
 import { errorKind } from '../lib/log.js'
 
 const TRY_MS = [5_000, 10_000, 20_000, 30_000]
@@ -16,8 +17,8 @@ const PLAIN = 'Okay.'
 export interface VoiceWatchDeps {
   /** The voice service, null when this computer has none: it has said why. */
   voice(): Promise<VoiceAccess | null>
-  /** It is out, or back. */
-  changed(isOut: boolean): void
+  /** It is out, or back. [until]: used up for the day, and new then. */
+  changed(isOut: boolean, until?: number): void
   /** A Pro is there to speak on. */
   wanted(): boolean
   log(line: string): void
@@ -25,6 +26,8 @@ export interface VoiceWatchDeps {
 
 export class VoiceWatch {
   private outAt: number | undefined
+  /** The day's allowance is used up until then: nothing is asked for. */
+  private until = 0
   private tries = 0
   private next: NodeJS.Timeout | undefined
   private looking: Promise<void> | undefined
@@ -40,6 +43,7 @@ export class VoiceWatch {
   }
 
   private async *speak(voice: VoiceAccess, text: string, signal: AbortSignal, its?: string): AsyncGenerator<Buffer> {
+    if (Date.now() < this.until) throw new VoiceFailed('used up for today', 'USED_UP', this.until)
     let hasBegun = false
     try {
       for await (const part of voice.speak(text, signal, its)) {
@@ -50,7 +54,7 @@ export class VoiceWatch {
     } catch (error) {
       // Cut off by them: that says nothing of the voice. One that stops in the middle is ended with an error of ours.
       if (signal.aborted && (signal.reason as Error | undefined)?.name === 'AbortError') throw error
-      const speaks = this.speaks().then((does) => {
+      const speaks = this.isUsedUp(error) ? Promise.resolve(this.goes(errorKind(error))) : this.speaks().then((does) => {
         if (!does) this.goes(errorKind(error))
         return does
       })
@@ -67,18 +71,27 @@ export class VoiceWatch {
       if (!voice) return false
       for await (const _ of voice.speak(PLAIN, AbortSignal.timeout(TRY_WAIT_MS))) { /* It speaks. */ }
       return true
-    } catch {
+    } catch (error) {
+      this.isUsedUp(error)
       return false
     }
   }
 
-  private goes(why: string): void {
-    if (this.outAt !== undefined || this.isStopped) return
+  private isUsedUp(error: unknown): boolean {
+    this.until = (error instanceof VoiceFailed && error.until) || 0
+    // It was away, or used up before: why it is out is another now.
+    if (this.until && this.outAt !== undefined) this.deps.changed(true, this.until)
+    return this.until > 0
+  }
+
+  private goes(why: string): false {
+    if (this.outAt !== undefined || this.isStopped) return false
     this.outAt = performance.now()
     this.tries = 0
     this.deps.log(`[chief] voice out · ${why}`)
-    this.deps.changed(true)
+    this.deps.changed(true, this.until || undefined)
     this.wait()
+    return false
   }
 
   private comes(): void {
@@ -91,12 +104,12 @@ export class VoiceWatch {
 
   private wait(): void {
     clearTimeout(this.next)
-    if (!this.isStopped) this.next = setTimeout(() => void this.look(), TRY_MS[Math.min(this.tries++, TRY_MS.length - 1)]).unref()
+    if (!this.isStopped) this.next = setTimeout(() => void this.look(), Math.max(this.until - Date.now(), TRY_MS[Math.min(this.tries++, TRY_MS.length - 1)]!)).unref()
   }
 
   /** Tries it now, where it is out: with no Pro there it waits for one. Resolves once that is known, never rejects. */
   async look(): Promise<void> {
-    if (this.outAt === undefined || !this.deps.wanted()) return
+    if (this.outAt === undefined || Date.now() < this.until || !this.deps.wanted()) return
     clearTimeout(this.next)
     await (this.looking ??= this.speaks().then((does) => does ? this.comes() : this.wait()).finally(() => { this.looking = undefined }))
   }
