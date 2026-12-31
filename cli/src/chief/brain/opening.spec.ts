@@ -538,6 +538,22 @@ describe('Chief begins a talk', () => {
       await pass(63_000)
       expect(said).toEqual([{ ids: ['a'], back: { finished: 0, isQuiet: true } }])
     })
+    it('and not to who types on after the call, nor is the microphone looked at with each key', async () => {
+      micHeld = async () => true
+      opens('a')
+      await pass(20_100)
+      expect(looks).toBe(1)
+      await types(10 * MINUTE)
+      expect(looks).toBeLessThanOrEqual(11)
+      micHeld = async () => false
+      await types(5 * MINUTE)
+      expect(said).toEqual([])
+      const { length } = held
+      expect(held[length - 1]).toBe('a: they are typing: it waits for a break')
+      expect(looks).toBeLessThanOrEqual(12)
+      await pass(2 * MINUTE)
+      expect(said).toEqual([{ ids: ['a'], back: { finished: 0, isQuiet: true } }])
+    })
     // A moment that is there was "not yet" by a millisecond, for as long as anybody waited: a clock goes on while it is asked (2026-12-31).
     it('though the clock goes on at each look at it', async () => {
       opening.close()
