@@ -687,6 +687,9 @@ export function openByCode(talk: Talking): ByCode {
     return wantsTime(heard, d) ? did('they want time for it', () => takeTime(turn, d)) : putOff(turn, d, did)
   }
   /** What they say to a question of Chief's is read, and what it reads is done (answer.ts). Undefined: nobody has to read it, or it is no answer. */
+  /** The thing is to wait for some work, or for something to be there: "finish the text first". A wait of their own ("remind me at four", "let me look first") is none, whoever reads it so. */
+  const waitsForWork = (words: string): boolean => /(?:^| )(?:first|until|till|cho xong|xong đã|xong hãy)(?= |$)/u.test(plain(words)) && !/(?:^| )(?:i|me|my|we|us|our|anh|chị|tôi|mình|tao|remind|nhắc)(?= |$)/u.test(plain(words))
+    && !isQuestion(words) && !isWait(words) && !hasNoTime(words) && !asksLater(words) && !wantsTime(words, { options: [], spoken: '' }) && timeIn(words, talk.now()) === undefined
   const answered = async (turn: Answering, did: (line: string, doing: () => Promise<unknown>) => Promise<true>, isOver: (over: 'elsewhere' | 'changed') => Promise<true>): Promise<boolean | undefined> => {
     if (turn.read?.of === turn.heard) return undefined
     const it = talk.isOut() ? undefined : talk.putTo(turn)
@@ -732,7 +735,7 @@ export function openByCode(talk: Talking): ByCode {
     if (!said) return undefined
     if (said === 'back') return did('they took it back in the same breath: nothing is sent', () => setAside(turn, SAID.unsaid[talk.tongue]))
     // "Don't cut it yet, finish the text first." wants time for the thing and not for themselves: that is a word to its agent, and had been put off here.
-    if (said.is === 'later' && !it.own && !isIdea(asked!) && turn.toldNow === 'send' && !isYesOrNo(turn.heard) && !isWait(turn.heard)) { said.is = 'own'; turn.code.push('they want time for it, and its agent to know that') }
+    if (said.is === 'later' && !it.own && !isIdea(asked!) && turn.toldNow === 'send' && waitsForWork(turn.heard)) { said.is = 'own'; turn.code.push('they want time for it, and its agent to know that') }
     const { is, asks } = said, { heard } = turn, { q, own } = it, rest = turn.rest || undefined
     turn.code.push(`to what they were asked, that is ${typeof is === 'number' ? `"${q.options[is]}"` : { own: 'an answer in their own words', later: 'that they want time for it', over: 'that it is not needed any more', else: 'no answer' }[is]}${asks ? ', and nobody is sure of it' : ''}`)
     const all_ = parts ? heard : turn.whole ?? heard, isSure = is === 0 && !isUnsure(all_) && !changesIt(all_, turn.before) && (repeatsDrop(heard, turn.before) || isSureYes(heard, turn.before, plainly ? 0 : (await talk.readingOf(turn, q))?.options[0]))

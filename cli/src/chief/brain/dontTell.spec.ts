@@ -12,16 +12,16 @@ import type { Settled, Wanting } from './settled.js'
 import type { Overheard } from './toWhom.js'
 
 const NEAR = -20
-let delivery: Delivery, reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, attic: ChiefAgent, clock: number, voices: number, odds: number | undefined, overheard: Overheard[], asked: Wanting[], settles: (one: Wanting) => Settled, reading: Reading | undefined
+let delivery: Delivery, reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, attic: ChiefAgent, clock: number, voices: number, odds: number | undefined, overheard: Overheard[], asked: Wanting[], settles: (one: Wanting) => Settled, reading: Reading | undefined, late: number
 const now = (): number => clock
 beforeEach(async () => {
-  clock = Date.now(); voices = 0; odds = 5; overheard = []; asked = []; settles = () => 'send'; reading = undefined
+  clock = Date.now(); voices = 0; odds = 5; overheard = []; asked = []; settles = () => 'send'; reading = undefined; late = 0
   const book = new Book(folder(), now)
   reader = new FakeReader(now); devices = new FakeDevices()
   ;[attic] = ['Attic', 'Kettle'].map((name) => reader.add(name)) as [ChiefAgent]
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {}, now })
   delivery = openDelivery({ reader, decisions, devices, settles: async (one) => { asked.push(one); return settles(one) } })
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: obeys(() => talk, delivery, () => reader.agents(), async () => ({ text: '<say>I see.</say>', tokens: 1 })), close: async () => {} }, log: () => {}, whom: async (what) => { overheard.push(what); return odds }, now, reads: async () => reading, claims: readsSent((one) => one === 'I see.') })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: obeys(() => talk, delivery, () => reader.agents(), async () => ({ text: '<say>I see.</say>', tokens: 1 })), close: async () => {} }, log: () => {}, whom: async (what) => { overheard.push(what); return odds }, now, reads: async () => (late-- > 0 ? undefined : reading), claims: readsSent((one) => one === 'I see.') })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false }); talk.line({ touch: 'talk' })
   asked = []
@@ -154,12 +154,44 @@ describe('what is to go goes as before', () => {
     expect([sent().length, asked.length]).toEqual([1, 1])
   })
 })
+describe('where its agent is not listed any more', () => {
+  it('they are not met with silence', async () => {
+    await ask()
+    reader.agents = () => []; reader.agent = () => undefined
+    reading = own
+    expect(await say('Triangles would be good.')).not.toBe('')
+  })
+})
+describe('where the reader of answers was late to an offer', () => {
+  it.each([['send', 1], ['hold', 0], ['open', 0]] as const)('and says the second time that it is a wish of theirs, by the judge %s', async (how, goes) => {
+    settles = () => 'later'
+    expect(await say('Tell Attic to print the poster.')).toBe('Tell Attic now?')
+    settles = () => how
+    late = 2; reading = own
+    const said = await say('Twice as big, I would say.')
+    if (goes) expect(said).not.toMatch(/only got part|whole message again/)
+    expect(sent().length).toBe(goes)
+  })
+})
 describe('a wait of the thing itself', () => {
   it.each([['send', 1], ['open', 0]] as const)('read as wanting time, and by the judge as %s', async (how, goes) => {
     const d = await ask()
     reading = { options: [0, 0], ways: { ...ways, later: 1 } }; settles = () => how
     await say("Don't draw them yet, finish the text first.")
     expect([sent().length, decisions.get(d.id)!.how === 'later']).toEqual([goes, goes === 0])
+  })
+  it.each(['Hold it until the frames are in.', 'Khoan vẽ, viết cho xong đã.'])('goes, where it is for some work: "%s"', async (words) => {
+    await ask()
+    reading = { options: [0, 0], ways: { ...ways, later: 1 } }; settles = () => 'send'
+    await say(words)
+    expect(sent()).toHaveLength(1)
+  })
+  // Whatever the judge says: that is said to Chief.
+  it.each(['Remind me at 4.', 'Ask me again later.', 'Not now.', 'Later.', 'Let me think about it.', 'Let me look at them first.', 'I need to see it first.', 'Not until tonight.', 'Give me a minute first.', 'Wait until I am home.', 'Ask me first thing tomorrow.', 'Để anh coi đã.', 'Nhắc anh lúc 4 giờ.', 'Để sau đi.', 'Chờ anh về tới nhà đã.', 'Anh đang bận, để xong đã.'])('and a putting off to Chief never does: "%s"', async (words) => {
+    await ask()
+    reading = { options: [0, 0], ways: { ...ways, later: 1 } }; settles = () => 'send'
+    await say(words)
+    expect(sent()).toEqual([])
   })
 })
 describe('an order', () => {
