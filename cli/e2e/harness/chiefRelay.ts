@@ -276,8 +276,8 @@ export class ChiefRelay {
   }
   private weigh(body: string, res: ServerResponse): void {
     const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }, text = messages.at(-1)!.content, told = /(?:It is told|The agent is told to do this): "([^]*)"\s*$/.exec(text)?.[1] ?? ''
-    // A yes has done what was asked.
-    const is = this.lasts(/^(?:yes|có|ừ|go ahead|do it)(?!\p{L})/iu.test(told) ? `${told} ${/^The agent asked: "([^]*?)"$/m.exec(text)?.[1] ?? ''}` : told)
+    // A yes has done what was asked, in the agent's own message or as its question.
+    const is = this.lasts(/^(?:yes|có|ừ|go ahead|do it)(?!\p{L})/iu.test(told) ? text.replace(/^It offered: .*$/mu, '') : told)
     if (is === undefined) { res.writeHead(404).end('{}'); return }
     this.words({ ask: is ? 0.98 : 0.01, blind: 0.01, go: is ? 0.01 : 0.98 }, res)
   }
