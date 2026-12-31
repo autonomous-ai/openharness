@@ -1736,6 +1736,10 @@ An answer goes to the question it was given to, or nowhere. It never goes into a
   *"Nothing sent. I can't reach Docs in iTerm, so tell it there."* Words are never typed on a guess: a dialog open there would take them
   as its answer. An app that sees for itself that its agent rests, as herdr does, is tried first. Where another agent got the same order,
   it is *"Not sent to Docs."* in place of *"Nothing sent."*
+  A Codex there is closed with its window (`/exit`, the terminal shut, another begun in its place), though Codex runs every conversation in
+  one process that lives on: by the windows in its folder at once, and by which conversations that process holds open within three
+  minutes; which of two it was, where neither says yet, is the one they wrote to longest ago. Nothing is sent to it then, and "Tell Docs"
+  is the one that is open.
 - **Not known:** each send has an id, noted on disk before the first key. An answer that is lost on the way is asked for again by that id,
   40 s in all, and typed no second time. What nobody knows then is said so (*"I can't tell whether Shop got your answer."*), and its question
   stays with them until its agent goes on; said once more, it goes when its agent has rested half a minute without it. With no room to note
