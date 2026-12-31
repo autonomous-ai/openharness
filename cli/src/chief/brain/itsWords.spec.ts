@@ -735,6 +735,17 @@ describe('a yes or a no alone behind something small they had asked is never met
       says = ['Just past eight in the morning.']
       await say('What time is it?')
       expect([await then('Yes.'), wentNow().length]).toEqual([stands, went])
+      expect([await then('Yes.'), wentNow().length]).toEqual(['', went])
+    })
+    it('what they say behind a question of theirs is how it is to be, whatever Chief made of it', async () => {
+      await asked(DRAFTS)
+      says = ['Nobody has said when it could go.']
+      await then('Can it go on Monday?')
+      says = ["Delete all of them except Dana's?"]
+      await then("All but Dana's.")
+      expect([await then('Yes.'), wentNow()]).toEqual([expect.stringMatching(/all but Dana's\?$/), []])
+      await then('Yes.')
+      expect(wentNow()).toEqual([expect.stringMatching(/all but Dana's/i)])
     })
     it('a limit behind the whole stands in one sentence with it', async () => {
       await asked(DRAFTS)

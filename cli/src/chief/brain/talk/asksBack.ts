@@ -390,17 +390,18 @@ export function openAsksBack(talk: Talking): AsksBack {
   /** All they said of [d] since it was asked, as one: a limit takes the place of the one before it. Undefined where that is not clear: "Can it go on Monday?". */
   const madeOf = (d: Decision): string | undefined => {
     const yes = talk.tongue === 'vi' ? 'Có' : 'Yes', all = saidOf(d)
-    let now: string | undefined
+    let now: string | undefined, isClear = true
     for (let at = all.length - 1; at >= 0; at--) {
       const one = all[at]!, isBack = all[at + 1] !== undefined && isReadBack(all[at + 1]!, d)
       if (wantsAll(one.heard) || (isNo(one.heard) && isYesOrNo(one.heard))) now = undefined
       else if (changes(one, d, all[at + 1])) {
         now = limitNow(now ?? yes, one.heard, matterOf_(d), isBack)
-        if (now === undefined && !isReadBack(one, d)) return undefined
+        // They asked something, and what they say behind that is how it is to be.
+        isClear = now !== undefined
       }
-      if (isReadBack(one, d)) now = one.stands?.offer?.words
+      if (isReadBack(one, d)) { now = one.stands?.offer?.words; isClear = true }
     }
-    return now
+    return isClear ? now : undefined
   }
   const asLimited: AsksBack['asLimited'] = (turn, d, words) => {
     const { text, stands } = secondOf(turn, { key: keyOf([d.agent], words, d.id), agents: [d.agent], words, decision: d.id })
