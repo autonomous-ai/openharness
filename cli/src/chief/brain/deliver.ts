@@ -287,7 +287,9 @@ export interface Delivery {
   takeBack(turn: Turn, agents: string[], words: string): Promise<Delivered>
 }
 /** What was asked of an order before it goes. Undefined: nobody could say. */
-interface Checks { /** What was asked. */ of: string; says: Promise<boolean | 'blind' | undefined>; shown: Promise<string | undefined> }
+interface Checks { /** What was asked. */ of: string; says: Promise<boolean | 'blind' | undefined>; shown: Promise<string | undefined>; weighed: Weighed }
+/** Whether a message is what they want now (fits.ts), and for each it goes to whether it is open which agent they mean (which.ts). Undefined: nobody could say in time, which holds nothing back in the second. */
+interface Weighed { /** What was asked. */ of: string; how: Promise<Fit | undefined>; opens?: Promise<boolean[] | undefined> }
 /** Words that did not reach an agent. */
 export interface Again { agent: string; text: string; decision?: string; /** It surely never got there, and may the next time: no other goes again by itself. */ mayAgain?: true }
 
@@ -320,7 +322,7 @@ const heedingOf = (turn: Turn): Turn => new Proxy(turn, { get: (of, key): unknow
 const isAskedOf = (turn: Turn, agents: string[]): boolean => agents.some((id) => turn.putTo?.has(id))
 const WAITS_FOR_THEM = 'They are being asked about that agent just now, and nothing more goes to it before they answer. Nothing was sent: call no tool for it again.'
 
-/** So many orders of one breath are asked about ahead: each is two small questions to the model at once. */
+/** So many orders of one breath are asked about ahead: each is up to four small questions to the model at once. */
 const MOST_AHEAD = 4
 /** What the model hears of a message that is not what they want now (fits.ts). */
 const NOT_SO: Record<Exclude<Fit, 'so'>, { is: string; then: string }> = {
@@ -507,6 +509,29 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
   }
   /** The others that they had to do with last, the newest first. */
   const othersThan = (agent: ChiefAgent): ChiefAgent[] => reader.agents().filter(({ id, state }) => id !== agent.id && state !== 'gone').sort((a, b) => b.personAt.localeCompare(a.personAt)).slice(0, OTHERS)
+  /** What a message to [to] is weighed by: all that was said before it, and what went to whom. */
+  const writtenOf = (turn: Turn, to: readonly ChiefAgent[], message: string): Written => {
+    const names = handles(reader.agents()), lines = turn.talk ?? [], { before } = turn
+    return {
+      past: [...lines.map((one) => ({ heard: one.heard, said: one.said, went: (one.sent ?? []).flatMap(({ agent, ok, went }) => (ok && went ? [{ to: names.get(agent) ?? agent, message: went }] : [])) })), ...(before && lines.at(-1)?.said !== before ? [{ heard: '', said: before }] : [])],
+      said: aloudOf(turn.earlier, turn.heard), to: to.map((agent) => names.get(agent.id) ?? 'that agent').join(', '), message,
+    }
+  }
+  /** Where Chief had asked which one, they stand on that agent's question, or mean those just spoken of, nobody asks them which. */
+  const isPointed = (turn: Turn, to: readonly string[]): boolean => {
+    if (turn.earlier !== undefined || (turn.asked !== undefined && to.includes(turn.asked.agent))) return true
+    const them = themIn(reader.agents(), turn)
+    return to.length > 0 && to.every((id) => them.includes(id))
+  }
+  const weighedBy = (written: Written, to: readonly ChiefAgent[], isShown: boolean): string => JSON.stringify([written, isShown, to.map((agent) => [agent.id, reader.agent(agent.id)?.last, othersThan(agent).map(({ id }) => id)])])
+  /** Both are asked in the same moment. */
+  const weigh = (turn: Turn, to: readonly ChiefAgent[], message: string, isShown: boolean): Weighed => {
+    const written = writtenOf(turn, to, message), { past, said } = written, names = handles(reader.agents()), nameOf = ({ id }: ChiefAgent): string => names.get(id) ?? 'that agent'
+    return {
+      of: weighedBy(written, to, isShown), how: fits(written, turn.signal).catch(() => undefined),
+      ...(!isShown && { opens: Promise.all(to.map(async (agent) => isOpenTo({ past, said, to: nameOf(agent), ...await lastsOf(agent), others: othersThan(agent).map(nameOf) }, turn.signal))).catch(() => undefined) }),
+    }
+  }
   /** Whether [it] waits for a second yes: this one is to something else, or is no plain yes. */
   const waits = (turn: Turn, it: Second): boolean => {
     if (isSecond(turn, it) || (lastingOf(it.words, ours()) !== undefined && isReadBack(turn, it))) return false
@@ -982,6 +1007,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       before.set(key, {
         of: JSON.stringify(going), says: lasts ? lasts(going[0]!, turn.signal).catch(() => undefined) : Promise.resolve(undefined),
         shown: shownTo({ message, words, to }, [turn.earlier, turn.heard], asks, turn.signal).then((shown) => (isLost ? undefined : shown)),
+        weighed: weigh(turn, to, message, isPointed(turn, to.map(({ id }) => id))),
       })
     },
     tell: (turn, input) => judging(turn, async (isJudged) => {
@@ -1018,9 +1044,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
         also: said.turn.sent.flatMap(({ agent, ok, unknown, text }) => ((ok || unknown) && text && plain(text.split('\n\n')[0]!) === plain(input.message) ? agent : [])),
       })
       if (Array.isArray(whom) && whom.length) return no(`"${heard}" is for ${whom.map((id) => names.get(id) ?? id).join(' and ')}, whom you two just spoke of, and for nobody else. Nothing was sent. Tell those, and no other.`)
-      // Where Chief had asked which one, they stand on that agent's question, or mean them all or those just spoken of, nobody asks them which.
-      const them = themIn(reader.agents(), { heard, before, talk: said.turn.talk })
-      const isShown = earlier !== undefined || isAll || (goesTo.length > 0 && goesTo.every((id) => them.includes(id))) || (said.turn.asked !== undefined && goesTo.includes(said.turn.asked.agent))
+      const isShown = isAll || isPointed(said.turn, goesTo)
       // "Tell them to stop.", with nobody just spoken of: it goes to no one that was picked, and no model is asked first.
       if (Array.isArray(whom) && goesTo.length === 1 && !isShown && said.turn.onWhich) {
         said.turn.onWhich(input.message)
@@ -1076,14 +1100,13 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       const showing = (async () => await early?.shown ?? await shownTo({ message, words, to }, [earlier ?? given, heard], asks, said.turn.signal))()
       showing.catch(() => {})
       if (!isOffered && !input.isSure) {
-        const past = [...lines.map((one) => ({ heard: one.heard, said: one.said, went: (one.sent ?? []).flatMap(({ agent, ok, went }) => (ok && went ? [{ to: names.get(agent) ?? agent, message: went }] : [])) })), ...(before && lines.at(-1)?.said !== before ? [{ heard: '', said: before }] : [])]
-        // Asked in the same moment.
-        const opens = isShown ? undefined : Promise.all(to.map(async (agent) => await isOpenTo({ past, said: now, to: nameOf(agent), ...await lastsOf(agent), others: othersThan(agent).map(nameOf) }, said.turn.signal).catch(() => false)))
-        const how = await fits({ past, said: now, to: to.map(nameOf).join(', '), message }, said.turn.signal)
+        // It counts for the very same question alone. Where nobody could say in time it is asked again.
+        const isSame = early?.weighed.of === weighedBy(writtenOf(said.turn, to, message), to, isShown), ahead = isSame ? early.weighed : weigh(said.turn, to, message, isShown)
+        const weighed = isSame && await ahead.how === undefined ? weigh(said.turn, to, message, isShown) : ahead, how = await weighed.how
         if (said.turn.signal.aborted) return no('They went on speaking, so nothing was sent.')
         if (how === undefined) return no('Nobody could tell in time whether that is what they want. Nothing was sent. Ask them in one short question.')
         if (how !== 'so' && !(how === 'before' && ordersNow(heard, message))) return no(`"${message}" ${NOT_SO[how].is} "${now}". Nothing was sent. ${NOT_SO[how].then}`)
-        if (opens && (await opens).every(Boolean)) {
+        if ((await weighed.opens)?.every(Boolean)) {
           if (said.turn.signal.aborted) return no('They went on speaking, so nothing was sent.')
           said.turn.onWhich?.(message)
           return no(WHICH_ONE(now))

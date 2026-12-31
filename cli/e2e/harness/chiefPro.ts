@@ -157,6 +157,8 @@ export class ChiefPro {
   private endedAt = 0
   /** The computer has it listen on until then. */
   private heldUntilThen = 0
+  /** Its language, for what they say to Chief. */
+  lang = 'en'
   readonly decided: string[] = []
   /** The screen it shows. A talk brings the light, and once it is over the glass is back where it was; else only they move it. */
   screen: 'decisions' | 'light' | 'live' = 'light'
@@ -340,7 +342,7 @@ export class ChiefPro {
     this.key = { to: agentId, is: 'records' }
     this.opened.push(now)
     this.hasWords = false
-    this.dial.send({ t: 'voice.begin', agentId: '@chief', lang: 'en', sr: 16_000, uploadId, to: agentId })
+    this.dial.send({ t: 'voice.begin', agentId: '@chief', lang: this.lang, sr: 16_000, uploadId, to: agentId })
     this.mic = { uploadId, isHeard: false, goes: 0, room: setInterval(() => this.dial.audio(Buffer.alloc(200 * 32)), 200) }
     this.waitsForWord()
     this.longest = setTimeout(() => this.sends('time'), NOTE_MS)
@@ -524,7 +526,7 @@ export class ChiefPro {
     this.until = Date.now() + ms
     this.hasWords = false
     this.opened.push(Date.now())
-    this.dial.send({ t: 'voice.begin', agentId: '@chief', lang: 'en', sr: 16_000, uploadId })
+    this.dial.send({ t: 'voice.begin', agentId: '@chief', lang: this.lang, sr: 16_000, uploadId })
     this.mic = { uploadId, isHeard: false, goes: 0, room: setInterval(() => this.dial.audio(Buffer.alloc(200 * 32)), 200) }
     this.forgets(ms)
   }
@@ -658,7 +660,7 @@ export class ChiefPro {
     }
     const uploadId = `chief-${++this.uploads}`
     this.recording = true
-    this.dial.send({ t: 'voice.begin', agentId: '@chief', lang: 'en', sr: 16_000, uploadId })
+    this.dial.send({ t: 'voice.begin', agentId: '@chief', lang: this.lang, sr: 16_000, uploadId })
     for (const frame of heardClip()) this.dial.audio(this.numbered(frame))
     return uploadId
   }

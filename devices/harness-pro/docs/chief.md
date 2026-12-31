@@ -52,7 +52,8 @@ One that is down stops none of the others. Reading everything costs nothing on o
 a model that is paid for by the word are given what Think has made of it. The small questions of a talk are its own model's too: whether
 words were for Chief, whether they are through, and how a second reader takes an answer. Qwen4 checks beside Ideas whether one is so. Where the key file's relay is not used, all
 three run on Qwen4. And where DeepSeek has no first word for Talk within 5 s, refuses, or breaks off or falls silent for 5 s in its first
-sentence, Qwen4 answers that very request and the next ones for a minute (`brain/door.ts`): the person hears nothing of it. That is only
+sentence, Qwen4 answers that very request and the next ones for a minute (`brain/door.ts`): the person hears nothing of it. Where no word is
+there after 1.5 s Qwen4 is asked beside it, for that request alone: what has its first sentence first is given on, and the other is stopped. Without a word by then twice in a row, it is away for that minute too. That is only
 within Harness's own pair (`isOurs`, `model.ts`): a model the person chose stops where it fails, that mind alone, and nothing of theirs goes
 to ours in its place. Its first word,
 not its status: their service takes a request at once and holds it open until it has its turn. Its first sentence, as nothing is said before
@@ -154,7 +155,8 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    the question lacks ("All except the Saturday people"), nothing goes, and they are asked for the whole. Where the words say nothing of it ("Let them go?" "Yes.") the model of the talk is asked for one word, only of what would
    be sent now (`brain/effect.ts`): it can stop it and send nothing, and with no answer within 2 s it is read back. One slower than 0.7 s is asked for once more, and an
    order whose every word shows that it can be undone ("skip them", "use the short title") waits for none (`isUndone`). Where the model
-   calls an order while it is not known yet that they were through, both questions, and what the agent needs of the rest (`brain/needed.ts`), are asked at once, for four orders at
+   calls an order while it is not known yet that they were through, both questions, what the agent needs of the rest (`brain/needed.ts`), whether the message is what they want now
+   (`brain/fits.ts`) and whether it is open whom they mean (`brain/which.ts`) are asked at once, for four orders at
    most, while the microphone is still open: the first word came 0.6 s later while they stood in a row behind it (2026-12-31). Nothing goes by that answer before they were through. It
    counts once, for the same agents, message and words, and one that failed or was late is asked again (`Delivery.ahead`). What is too long to follow by ear does not go: they are asked to say it shorter.
    Access is asked for since it makes something public, and less protection since it loses what was protected. No other kind is asked twice: everything else just goes.
@@ -172,6 +174,9 @@ that is whole: until then the door gives on none of it, and tells the talk only 
      goes to Shop alone, at once: "Only Shop has your go-ahead. The other three are still waiting." It stands before them for those three: with a name it goes, and a bare yes, which may be
      to that sentence, has it read back for them first.
    - What cannot be taken back (19) is read back whole, once, and goes with their yes to that.
+   - A wait to what was read back ("Khoan, Thông, để mai.", "Not now, tomorrow.") sends nothing: a question of an agent's waits until then, an order stays before them, and a
+     yes after that hears it read back anew.
+   - Who answers one before it was read out ("Buy more storage.") and is read back the whole of it has heard it: their yes to that sends it.
    - A private one is offered where others are about, and read aloud on a plain yes to that offer, which answers nothing in it.
 
 ### What became of a sending
@@ -179,7 +184,7 @@ that is whole: until then the door gives on none of it, and tells the talk only 
 Whether something was sent, is on its way, did not arrive or was taken back is said by code, from the delivery's own state at that
 moment (`sendingSaid` in `speech.ts`, with `toldSaid` and `notSentSaid` for the words themselves), and never by the model: such a
 sentence of its own is left out, wherever in it that stands: “Done, I've passed that on.” The talk's model reads each before it is heard (`claims.ts`),
-and what an agent did itself, asks or waits for stays. Where nothing else is left, Chief asks who should be told, and what. The table is `sending.spec.ts`.
+and what an agent did itself, asks or waits for stays. That one stops or does otherwise from now on is such a sentence too, and so is what only gives their unsent order back. Where nothing else is left, Chief asks who should be told, and what. The table is `sending.spec.ts`.
 
 - **By a no nothing goes.** "No.", "Don't.", "Later.", "Not yet.", "Thôi.", "Để sau." right after a sending: they hear where that stands ("Shop has
   it."), and no agent hears of it. One that waits behind a question of its agent is taken back, and then that is said. Nobody can tell: that is said. It did
@@ -254,7 +259,10 @@ said; one more puts it to rest.
   sixth, so 2.44 s behind 20 words and 3.4 s behind 48 and more. A plain yes, no or option to Chief's question is over after 1.05 s, and a tap ends it at once. Of 420 places in long
   dictations where somebody went on behind a whole sentence this lets go at 38 % within 1.5 s, where it was 74 % before (2026-12-31).
 - And the microphone stays open until Chief has what comes next, for 3 s at most, or for that longer breath: his first sentence, a tool he calls, or code that has the answer (`ready`). He thinks from the
-  pause on, about orders too; nothing is sent or done before it is known that this was all, and a word more drops it: all of it is one turn.
+  pause on, about orders too; nothing is sent or done before it is known that this was all, and a word more drops it: all of it is one turn. What else the answer needs is asked
+  there as well: whether a question answers what stands before them, and the model wherever code finds that it has no answer of its own ("What did I decide about the sign?"
+  with nothing decided on it, "How far is Shop?", an order for another agent with a decision before them). Asked only behind the microphone, that was up to 2.2 s of silence after it, 0.5 in the
+  middle, and is 0.04 to 0.13 now where the model is not slow itself (2026-12-31, eleven made-up sentences on the real models).
 - An order or an answer that stops in the middle, and nothing more came of it, is asked for its rest, "Tell the cook to… what?", and what they say then belongs to it. Who only thinks
   aloud or wants time ("Give me a moment", "the short title, how did that one go") hears nothing and is listened to, and the question stands: which it is
   the readers of orders (`orders.ts`) and of answers (`reads.ts`) say. What is heard softer than they are in their pause
@@ -921,6 +929,10 @@ Chief to devices:
   need that" tells it that it is not needed. Where the question looks like one they did settle, what is different about this one is
   said once more first: "That was another one. This is a second one, for the tests. Get it?" That others did something ("they opened
   the beta") closes nothing, nor does "nobody did it"; "she told him yesterday" may be of anything, so the second reader is asked.
+- **One question and one agent at a time**: a question that they ask for is read once, in its own words and with no advice; what another
+  agent asks comes with that agent first ("Garden asks: …"). What was just sent is told by its words, also where the agent's name was heard
+  wrong. What has no copy it never advises to delete: it would keep it, and says that this is why. What an agent has said ("Site said the
+  total is wrong") is noted, and is no word for it that did not go.
 - **The clock of a turn** runs from their last word, and a slow model is never stopped for being slow: asked again it stands at
   the end of the same line. Nothing said by the fourth second: a few words by code ("I'm checking that for you."), as the first piece of the
   answer's clip, so no microphone opens in between, and only where the words were surely for Chief. An agent takes about three
@@ -1063,6 +1075,8 @@ Chief to devices:
   say is to that. What is private is offered first, as ever. Where they say it another way and nothing true is left of what the model told of it, the question itself is read
   out too; with none open they hear “I have no open question from Shop.” To an answer to what Chief itself has just asked it is not silent: what it makes nothing of
   it asks back about, in one short question. Only words for somebody else in the room get none.
+- **A remark is no answer** (`saidOfIt` in `brain/heard.ts`): "Shop is the one with the signs." tells of it, and nothing goes. Behind "Got a minute?" the question is read
+  out then. Before they have heard it only what says outright what they want of what it named is an answer: “The sign one, use nine.”
 - **A room of many** (`openRoom` in `brain/toWhom.ts`): where others were heard twice within eight hours, in the last seven days, whoever stands beside the person is as
   loud as they are, and no loudness tells the two apart, nor what the person says to a colleague: the model tells, and hears what others said in the last minute, four sentences at most,
   as "Why is that?" goes on with one of two talks. What the person says again is not shown to it as somebody else's. Where it is not sure of an answer, Chief does what that answer says or
@@ -1562,7 +1576,7 @@ Someone with no key file has the model and the voice through their Harness sign-
 
 - **With no voice service** (`cli/src/cable/chiefKept.ts`): the relay refused every request for hours on 2026-12-29, and a person
   who tapped the light got no word and no sign. The sentences for such an hour (`cli/src/chief/standby.ts`, and those that the devices
-  say by themselves, in the language they have) are made once with each voice, one after another, as a Pro comes and as soon as the voice is seen to work, and kept as
+  say by themselves, in both languages and first in the one they have, as they may speak the other) are made once with each voice, one after another, as a Pro comes and as soon as the voice is seen to work, and kept as
   sound on this computer. A piece of a clip that is just one of them is said from there, at once, and so it is when the service
   works.
 
@@ -1713,6 +1727,15 @@ has it until a release.
   nothing: it is heard as before.
 - **A word it doubts** has a confidence under 0.65, where Deepgram's own scale says "very likely wrong". It stands in `unsure`: of
   the server's `partial`, `done` and upload answer, and of `perhaps` and `heard`. The fallback transcriber doubts none.
+- **Two languages at once** (`cli/src/cable/voiceEars.ts`): on a dial set to Vietnamese what is said to Chief goes to two streams, one for
+  Vietnamese and one for English, as people change from one sentence to the next and a stream keeps the language that it was opened for.
+  The English one's words count only where the Vietnamese one has none in the end, or some that are no Vietnamese, by its marks and syllables;
+  at a pause where that one is sure of nothing Chief may think about them ahead, and nothing is done on them before the end. Of
+  102 texts made of Vietnamese clips all stay, and of 42 of English ones 40 go to the English stream (2026-12-31). It costs the
+  day's voice twice. A note to an agent has one stream, and so has a dial set to any other language.
+- **The fallback transcriber is asked at the pause**, 0.2 s after the Pro told of it, where no stream is sure of enough by then: the
+  microphone waits anyway, and the words are there as it shuts, not 1.6 to 2.2 s later. They count only where nothing at all is
+  heard behind them. Once for a pause, twice for a recording at most.
 - **Far fewer words than speech never count as they are.** The stream hears one language: "Yes, … but not today." on a Pro set to
   Vietnamese was "Yes,", and an agent had it (2026-12-30). So the computer counts for how long somebody spoke in a note to Chief
   (`spokenFrom` in `cli/src/cable/voiceLevel.ts`). More than 0.4 s and 0.1 s a letter, or more than 0.4 s behind what the stream was
@@ -1753,7 +1776,7 @@ has it until a release.
   Docs: stop, but only on Friday?" To an agent's own question it goes whole where it was said in one breath, and is asked back behind a full
   stop, which the recognizer writes for a pause, and "if", "when", "after" and "without" right behind the yes are limits too.
   Where the limit breaks off ("Yes. When shop" of "when Shop is done", "Yes, but only") or says nothing, they are asked for it: "I only heard: when shop. Could you say the
-  whole message again?", "But what?". A yes to that sends nothing, and the question is put again (`isHalfLimit` in `second.ts`). What cannot be taken back is read back with whatever stands beside the yes, in one breath or not (`second.ts`).
+  whole message again?", "But what?". A yes to that sends nothing, and the question is put again (`isHalfLimit` in `second.ts`). A "no" that belongs to its words stays with them, in what is read back and in what goes: "No more steps", "không thêm nữa" (`behindAnswer`). What cannot be taken back is read back with whatever stands beside the yes, in one breath or not (`second.ts`).
   The time of each word is not known here.
 
 What it is worth is measured by `backend/src/heardRight.ts`: a folder of recordings with an office under them, each heard twice,

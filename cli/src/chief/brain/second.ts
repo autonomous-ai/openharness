@@ -2,7 +2,7 @@
  * What cannot be taken back (lasting.ts) goes at a second, fresh yes: to the whole of it, read back with whom it goes to. A change begins that again.
  */
 import type { Decision } from '../types.js'
-import { afterYes, content, isNo, isQuestion, isYes, isYesOrNo, plain, saysNot, saysWhen, stopsShort, type Tongue } from './heard.js'
+import { afterYes, content, isNo, isQuestion, isYes, isYesOrNo, plain, saysNot, saysWhen, stopsShort, type Tongue, isLedByAnswer } from './heard.js'
 import { lastingOf } from './lasting.js'
 import { otherThing } from './otherThing.js'
 import { namesTwoWays, startOf } from './sound.js'
@@ -123,9 +123,11 @@ export function saysWhole(heard: string, before: string, who: string): boolean {
 }
 /** [was], and with it what they said beside their yes, as one. */
 export const withLimit = (was: string, limit: string): string => `${was.replace(/[.!…]+$/u, '')}${/^(?:and|và) /iu.test(limit) ? ' ' : ', '}${limit}`
+/** [words] without the yes or the no before them. In "no more steps" and "không thêm nữa" that is no answer: without it they say the contrary. */
+export const behindAnswer = (words: string): string => (isLedByAnswer(words) ? afterYes(words) : words)
 /** What they say beside their yes. */
 function beside(heard: string, known: string): string {
-  const all = heard.trim().replace(/[.!?…]+$/, ''), rest = isYesOrNo(all) ? '' : inside(afterYes(all).replace(/^[\s,.;–-]+/u, ''))
+  const all = heard.trim().replace(/[.!?…]+$/, ''), rest = isYesOrNo(all) ? '' : inside(behindAnswer(all).replace(/^[\s,.;–-]+/u, ''))
   return rest && !hasAll(known, rest) ? rest : ''
 }
 /** [more] without what says again what is read back anyway, "run it again" and "mua đi", or says nothing: "by it". Word for word: "from May" and "now" are

@@ -1252,7 +1252,7 @@ describe('Chief begins', () => {
     expect(last()).toBe('Got a minute? Two things, phone prices first.')
     expect(devices.clips.at(-1)).not.toHaveProperty('answers')
     expect(await say('yeah what is it')).toBe(phone.spoken)
-    expect(await say('yes')).toMatch(new RegExp(`${WENT.source} ${button.spoken.replace(/[.?]/g, '\\$&')}$`))
+    expect(await say('yes')).toMatch(new RegExp(`${WENT.source} Docs asks: ${button.spoken.replace(/[.?]/g, '\\$&')}$`))
     expect(await say('no')).toMatch(WENT)
     expect(devices.sends).toHaveLength(2)
     expect(asked).toEqual([])
@@ -1950,7 +1950,7 @@ describe('Chief begins', () => {
     talk.line({ pro: true, quiet: false })
     await pass(2_000)
     expect(last()).toBe(`Two things still need your attention. ${phone.spoken}`)
-    expect(await say('yes')).toMatch(new RegExp(`${WENT.source} ${button.spoken.replace(/[.?]/g, '\\$&')}$`))
+    expect(await say('yes')).toMatch(new RegExp(`${WENT.source} Docs asks: ${button.spoken.replace(/[.?]/g, '\\$&')}$`))
     expect(devices.sends.map(({ agentId }) => agentId)).toEqual([phone.agent])
     expect(asked).toEqual([])
   })
@@ -2314,7 +2314,7 @@ describe('Chief begins', () => {
     const button = waits('Button edges')
     await pass(20_100)
     mind = () => '<say>[happy] The page is live since ten.</say>'
-    expect(await say('how is the page of Site')).toBe(`The page is live since ten. ${button.spoken}`)
+    expect(await say('how is the page of Site')).toBe(`The page is live since ten. Docs asks: ${button.spoken}`)
     talk.line({ over: 'silence' })
     await pass(15 * 60_000)
     const shop = waits('Shop colours')
@@ -2361,7 +2361,7 @@ describe('Chief begins', () => {
     notes.writePage(notes.page(), takenIn(reader, notes.page()))
     await pass(20_100)
     expect(await say('how is everything going')).toBe('One thing waits for you. Billing: card payments fail on phones, and nobody knows why. Shop: the new menu page is live. Garden: the plant list is in order again.')
-    expect(await say('okay')).toBe(phone.spoken)
+    expect(await say('okay')).toBe(`Site asks: ${phone.spoken}`)
   })
 
   it('not anew with each one that comes, where nobody took up the last: ten minutes later with all of them', async () => {
@@ -2663,7 +2663,7 @@ describe('what waits', () => {
       gone.add(image.id)
       let came: Decision[] | undefined
       meanwhile = (id) => { if (id === image.id && !came) { came = [waits('Shop name'), waits('Price list')]; gone.add(came[0]!.id) } }
-      expect(await say('What else?')).toBe(came![1]!.spoken)
+      expect(await say('What else?')).toBe(`Mail asks: ${came![1]!.spoken}`)
     })
     it('and so is what was before them: it is not said to wait', async () => {
       const [menu] = await has('Menu layout')
@@ -2688,12 +2688,12 @@ describe('what waits', () => {
     talk.line({ touch: 'next', decision: all[3].id })
     await pass(50)
     expect(await say('what else is waiting')).toBe('Three more: the opening speech, the menu layout and the garden image.')
-    expect(await say('the garden image')).toBe(all[2].spoken)
+    expect(await say('the garden image')).toBe(`Shop asks: ${all[2].spoken}`)
     await say('yes')
     decisions.close(all[0].id, 'moved_on')
     talk.line({ touch: 'next', decision: all[3].id })
     await pass(50)
-    expect(await say('and the other one?')).toBe(all[1].spoken)
+    expect(await say('and the other one?')).toBe(`Docs asks: ${all[1].spoken}`)
     expect(asked).toEqual([])
   })
 
@@ -2844,7 +2844,7 @@ describe('which of what waits', () => {
     await say("what's waiting?")
     expect(await say('the phone now and the rest tomorrow')).toBe('Ask you about the other three tomorrow at 9?')
     expect(open()).toHaveLength(4)
-    expect(await say('yes, but not the mails')).toBe(`I will ask you tomorrow at 9. ${phone.spoken}`)
+    expect(await say('yes, but not the mails')).toBe(`I will ask you tomorrow at 9. Site asks: ${phone.spoken}`)
     expect(open()).toEqual(['Phone prices', 'Launch mails'])
     expect(await say('yes')).toMatch(HAS)
   })
@@ -3191,7 +3191,7 @@ describe('the model never puts a decision in its own words', () => {
   it('what its answer comes near is put whole, by code, and a yes is to that', async () => {
     const [key] = await begin()
     mind = () => '<say>[cheerful] Can you add the key tonight?</say>'
-    expect(await say('how is the shop door')).toBe(key.spoken)
+    expect(await say('how is the shop door')).toBe(`Site asks: ${key.spoken}`)
     expect(await say('yes')).toMatch(WENT)
     expect(devices.sends).toMatchObject([{ agentId: key.agent, text: expect.stringMatching(/^Yes|^Add it tonight/) }])
   })
@@ -4454,7 +4454,7 @@ describe('an answer, and something else behind it in the same breath', () => {
     }
     it.each(['Later. How many orders came in?', 'Yes. How is Cleaner?'])('"%s": the next one comes after that answer', async (words) => {
       const [, second] = await picks('Phone prices', 'Button edge', 'Roof garden')
-      expect(await say(words)).toMatch(/Four came in this morning\. The button edge are ready\. Shall we take them\?$/)
+      expect(await say(words)).toMatch(/Four came in this morning\. Docs asks: The button edge are ready\. Shall we take them\?$/)
       await say('yes')
       expect(decisions.get(second!.id)).toMatchObject({ call: 0, how: 'said' })
     })
@@ -5162,8 +5162,8 @@ describe('what they were asked a minute for, one after the other', () => {
     const all = ['Doors', 'Lamps', 'Signs'].map((topic) => waits(topic))
     await pass(21_000)
     await say('Yes.')
-    expect(await say('Later.')).toBe("I'll remind you. The lamps are ready. Shall we take them?")
-    expect(await say('Later.')).toBe("I'll remind you. The signs are ready. Shall we take them?")
+    expect(await say('Later.')).toBe("I'll remind you. Docs asks: The lamps are ready. Shall we take them?")
+    expect(await say('Later.')).toBe("I'll remind you. Shop asks: The signs are ready. Shall we take them?")
     expect(await say('Yes.')).toMatch(WENT)
     expect(all.map(({ id }) => decisions.get(id)!.how)).toEqual(['later', 'later', 'said'])
   })

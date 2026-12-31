@@ -1942,7 +1942,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const keptVoice = new KeptVoice({
     folder: join(core.dataDir, CHIEF_VOICE_FOLDER), log, voice: () => voiceWatch.access(),
     voiceId: async () => (await import('../chief/model.js')).VOICE_ID,
-    texts: async () => deps.chief?.standby ?? STANDBY[chief.lang === 'vi' ? 'vi' : 'en'],
+    // Whichever they speak next is answered in: "I'm seeing to it." was made anew for 1.5 s on a Pro set to Vietnamese (2026-12-31).
+    texts: async () => deps.chief?.standby ?? (chief.lang === 'vi' ? [...STANDBY.vi, ...STANDBY.en] : [...STANDBY.en, ...STANDBY.vi]),
   })
   const chief: ChiefDesk = new ChiefDesk({
     lines: chiefLines,

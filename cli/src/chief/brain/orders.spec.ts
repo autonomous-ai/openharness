@@ -301,6 +301,12 @@ describe('in the talk', () => {
     await say(heard)
     expect(devices.sends).toHaveLength(1)
   })
+  it.each([['Otter starts at eight, I mean nine.', 'So Otter starts at nine.'], ['Otter starts at eight, I mean nine.', 'Otter starts at nine.'], ['Otter uses two titles, no, three.', 'Then Otter uses three titles.'],
+    ['Otter bắt đầu lúc tám giờ, ý anh là chín giờ.', 'Vậy Otter bắt đầu lúc chín giờ.'], ['Otter dùng hai tựa, à không, ba tựa.', 'Vậy là Otter dùng ba tựa.']])('"%s" is an order, and "%s" with nothing sent sounds as if it was done: they hear that it did not go', async (heard, gives) => {
+    says = [gives]
+    expect(await say(heard)).toMatch(/^(?:I didn't send|Chưa gửi)/)
+    expect(devices.sends).toEqual([])
+  })
   // "I didn't send that. Could you say the whole message again?" was the answer to it, and nobody had wanted anything sent (2026-12-31).
   it.each(['Otter says the count is off.', 'Otter nói tổng bị sai.'])('and nothing is said to be unsent where only a claim is left: "%s"', async (heard) => {
     verdict = async () => false

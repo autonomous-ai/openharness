@@ -785,6 +785,33 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     expect(without).toEqual([])
   })
 
+  // English to a Pro on Vietnamese: the stream took back the one word that it had shown, and who asked waited 1.9 s more behind the end of each such
+  // sentence, 4 of 12 (2026-12-31).
+  story('of which the stream has no word is heard by the second transcriber while the microphone is still open, or by a stream for English', async (it, mind) => {
+    await it.agent('site')
+    await it.plug()
+    mind.hears.unshift({ when: /orders/i, answer: ['Four came in this morning.'] })
+    Object.assign(it.backend, { speechStream: { wordMs: 20, finalMs: 300 }, speechMs: 1_600, speech: 'How many orders came in?' })
+    const took: number[] = []
+    // On a Pro whose language is Vietnamese a second stream listens for English, and nobody else is asked.
+    for (const [lang, foreignTo, asks] of [['en', null, 0], ['en', 'en', 1], ['vi', 'vi', 0]] as const) {
+      it.backend.foreignTo = foreignTo
+      it.pro.lang = lang
+      it.pro.hangUp()
+      await sleep(500)
+      const since = it.pro.heard.length, uploads = it.backend.spokenBytes.length, over = it.pro.speakOut()
+      if (asks) {
+        await until('the second transcriber to be asked', () => it.backend.spokenBytes.length > uploads || null, 10_000, 5)
+        expect(it.pro.isListening, 'the microphone is open still').toBe(true)
+      }
+      await over
+      const from = Date.now(), { began } = await until('an answer', () => it.pro.heard.slice(since).find(({ text }) => text.includes('Four came in this morning.')) ?? null, ANSWERED_MS, 10)
+      took.push(began - from)
+      expect(it.backend.spokenBytes.length - uploads, 'asked of it').toBe(asks)
+    }
+    console.log(`---- behind the end: the stream had it ${took[0]} ms, the second transcriber ${took[1]} ms, a second stream ${took[2]} ms`)
+  })
+
   // Two questions in a row (chiefHurry.e2e.ts, seeds 1 and 2). The answer to the first came while the second was being made out, and then the
   // answer to that was not taken any more. Or the first, a hum, was made out after it, and with that nothing was to be answered.
   for (const [what, first, lateMs, soonMs, thinksMs] of [['is answered as well when the answer to the first comes in between', 'Are the pictures in?', 700, 700, 0], ['is answered when the hum before it is made out only then', 'Hmm.', 700, 20, 4_500]] as const) {
