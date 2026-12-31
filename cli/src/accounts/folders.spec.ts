@@ -1730,6 +1730,13 @@ describe('a folder made that nobody signed in to, taken away', () => {
     expect(await adding(engine)).toMatchObject({ number: account.number, name: null })
   }, SLOW)
 
+  // One started by hand before its first hook. It runs on no account that nobody ever signed in to (#6495).
+  it.each(ENGINES)('%s: also while an agent runs whose home nobody knows', async (engine) => {
+    const account = await adding(engine)
+    await take(account, [row({ engine, active: true })])
+    expect([there(engine), added(engine)]).toEqual([[], []])
+  }, SLOW)
+
   // The next one is given another folder, and no sign-in into it has been begun.
   it('one that was left: nothing of that is said of the next', async () => {
     const account = await adding()
@@ -1886,6 +1893,25 @@ describe('a folder made that nobody signed in to, taken away', () => {
       stays(account)
       expect(logged).toContain('[accounts] claude folder not taken away · not known who is signed in')
     }, SLOW)
+
+    it.each(ENGINES)('%s: one somebody is signed in to, while an agent runs whose home nobody knows', async (engine) => {
+      const account = await adding(engine)
+      signIn(account.home)
+      await take(account, [row({ engine, active: true })])
+      stays(account)
+    }, SLOW)
+
+    it.each<[AccountEngine, string]>([['claude', 'projects'], ['codex', 'sessions']])(
+      "%s: one with a conversation of its own, while an agent runs whose home nobody knows", async (engine, history) => {
+        const account = await adding(engine), at = join(account.home, history), talk = join(at, 'talk.jsonl')
+        rmSync(at, { recursive: true, force: true })
+        mkdirSync(at)
+        writeFileSync(talk, '{}\n')
+        await take(account, [row({ engine, active: true })])
+        stays(account)
+        expect(readFileSync(talk, 'utf8')).toBe('{}\n')
+        expect(logged.at(-1)).toBe(`[accounts] ${engine} folder not taken away · an agent may use it`)
+      }, SLOW)
 
     it('one an agent uses, a stopped one too', async () => {
       const account = await adding()

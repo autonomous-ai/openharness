@@ -1,0 +1,225 @@
+// An engine that only the person's shell finds (#6495): each way it is installed, by a real shell that reads a made-up home.
+// Nothing here can reach an engine of this computer: the shell's startup file sets the whole PATH.
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { writeExecutable } from '../testing/executableFixture.js'
+
+vi.hoisted(() => { process.env.HARNESS_ENV_FILE = process.env.DOTENV_CONFIG_PATH = '' })
+
+const SYSTEM = '/usr/bin:/bin'
+const NOT_READ = { error: 'SHELL_NOT_READ', detail: "Couldn't read your shell's setup. Try again." }
+let root: string, home: string, said: string[]
+
+beforeEach(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), 'engine-path-')))
+  home = join(root, 'home')
+  mkdirSync(home)
+  said = []
+  vi.resetModules()
+  // As a daemon has it. With `test` no shell is asked.
+  for (const [name, value] of Object.entries({ NODE_ENV: 'production', HOME: home, ZDOTDIR: home, PATH: SYSTEM, TMPDIR: root, SHELL: '/bin/bash' })) vi.stubEnv(name, value)
+  for (const level of ['log', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation((...line) => { said.push(line.map(String).join(' ')) })
+})
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllEnvs()
+  // No line holds a PATH, or any place on it.
+  expect(said.filter((line) => line.includes(root))).toEqual([])
+  rmSync(root, { recursive: true, force: true })
+})
+
+const put = (path: string, text: string): string => { mkdirSync(dirname(path), { recursive: true }); writeExecutable(path, text); return path }
+/** A `node` of the person's that says it ran, and runs its script on. */
+const nodeIn = (folder: string): string => put(join(folder, 'node'), `#!/bin/sh\necho "node of $0"\nexec "${process.execPath}" "$@"\n`)
+const SCRIPT = '#!/usr/bin/env node\nconsole.log("engine", process.argv.slice(2).join(" "))\n'
+
+/** Each way [engine] is installed: its folders on the shell's PATH, and where its program is. */
+const WAYS = {
+  npm: (engine: string) => {
+    nodeIn(join(root, 'node', 'bin'))
+    put(join(home, '.npm-global', 'lib', engine, 'cli.js'), SCRIPT)
+    mkdirSync(join(home, '.npm-global', 'bin'), { recursive: true })
+    symlinkSync(join('..', 'lib', engine, 'cli.js'), join(home, '.npm-global', 'bin', engine))
+    return { path: [join(home, '.npm-global', 'bin'), join(root, 'node', 'bin')], file: join(home, '.npm-global', 'bin', engine) }
+  },
+  nvm: (engine: string) => {
+    const bin = join(home, '.nvm', 'versions', 'node', 'v22.21.0', 'bin')
+    nodeIn(bin)
+    return { path: [bin], file: put(join(bin, engine), SCRIPT) }
+  },
+  Homebrew: (engine: string) => {
+    const brew = join(root, 'homebrew')
+    put(join(brew, 'Cellar', engine, '2.1.0', 'bin', engine), '#!/bin/sh\necho engine "$@"\n')
+    mkdirSync(join(brew, 'bin'))
+    symlinkSync(join('..', 'Cellar', engine, '2.1.0', 'bin', engine), join(brew, 'bin', engine))
+    return { path: [join(brew, 'bin')], file: join(brew, 'bin', engine) }
+  },
+} as const
+/** The shell's startup file, of either shell. */
+const startup = (text: string): void => { for (const name of ['.bashrc', '.zshrc']) writeFileSync(join(home, name), `${text}\n`) }
+const shellPath = (path: readonly string[], more = ''): void => startup(`export PATH="${[...path, SYSTEM].join(':')}"\n${more}`)
+const SHELLS = ['/bin/bash', '/bin/zsh', '/usr/bin/zsh'].filter((path) => existsSync(path))
+
+describe.skipIf(process.platform === 'win32')("an engine on the PATH of the person's shell alone", () => {
+  describe.each(SHELLS)('%s', (shell) => {
+    it.each((['claude', 'codex'] as const).flatMap((engine) => (Object.keys(WAYS) as Array<keyof typeof WAYS>).map((way) => [engine, way] as const)))(
+      '%s installed by %s: found by its full path, and it runs', async (engine, way) => {
+        vi.stubEnv('SHELL', shell)
+        const { path, file } = WAYS[way](engine)
+        shellPath(path)
+        const { engineEnvironment, engineProgram, readShellPath } = await import('./enginePath.js')
+        expect(engineProgram(engine)).toBeNull()
+        await readShellPath()
+        expect(engineProgram(engine)).toBe(file)
+        // A script by the node the shell has for it.
+        const ran = spawnSync(file, ['--version'], { env: engineEnvironment(file, { PATH: SYSTEM }), encoding: 'utf8' })
+        expect(ran.stdout.trim().split('\n').at(-1)).toBe('engine --version')
+        if (way !== 'Homebrew') expect(ran.stdout).toContain(`node of ${path.at(-1)}/node`)
+      })
+  })
+
+  it('the first in order, as the shell finds it, and the daemon\'s own folders after the shell\'s', async () => {
+    const [first, second, daemon] = ['first', 'second', 'daemon'].map((name) => join(root, name)) as [string, string, string]
+    for (const folder of [first, second, daemon]) put(join(folder, 'claude'), '#!/bin/sh\n')
+    put(join(daemon, 'codex'), '#!/bin/sh\n')
+    vi.stubEnv('PATH', `${daemon}:${SYSTEM}`)
+    shellPath([first, second])
+    const { engineProgram, readShellPath } = await import('./enginePath.js')
+    expect(engineProgram('claude')).toBe(join(daemon, 'claude'))
+    await readShellPath()
+    expect([engineProgram('claude'), engineProgram('codex')]).toEqual([join(first, 'claude'), join(daemon, 'codex')])
+  })
+
+  it('never from an empty or relative entry, nor a folder by its name', async () => {
+    const work = join(root, 'work')
+    put(join(work, 'claude'), '#!/bin/sh\n')
+    put(join(work, 'bin', 'claude'), '#!/bin/sh\n')
+    mkdirSync(join(root, 'has', 'claude'), { recursive: true })
+    startup(`export PATH=":.:bin:${join(root, 'has')}:${SYSTEM}:"`)
+    vi.stubEnv('PATH', `:.:bin:${SYSTEM}`)
+    vi.spyOn(process, 'cwd').mockReturnValue(work)
+    const { engineEnvironment, engineProgram, readShellPath } = await import('./enginePath.js')
+    await readShellPath()
+    expect(engineProgram('claude')).toBeNull()
+    expect(engineEnvironment('/none', process.env).PATH!.split(':')).toEqual([join(root, 'has'), '/usr/bin', '/bin'])
+  })
+
+  it('takes nothing but the PATH from the shell', async () => {
+    shellPath([], 'export MADE_UP_KEY=secret CLAUDE_CONFIG_DIR=/elsewhere')
+    const { engineEnvironment, readShellPath } = await import('./enginePath.js')
+    await readShellPath()
+    expect(engineEnvironment('/none', { HOME: home })).toEqual({ HOME: home, PATH: SYSTEM })
+  })
+
+  it('a path the person set for it is that one or none', async () => {
+    const { path, file } = WAYS.npm('codex')
+    shellPath(path)
+    vi.stubEnv('CODEX_PATH', join(root, 'gone', 'codex'))
+    const { engineProgram, readShellPath } = await import('./enginePath.js')
+    await readShellPath()
+    expect(engineProgram('codex')).toBeNull()
+    vi.stubEnv('CODEX_PATH', file)
+    expect(engineProgram('codex')).toBe(file)
+  })
+
+  it('is read once for many, kept for 5 minutes, and read again behind a run that does not wait', async () => {
+    const count = join(root, 'count'), read = (): number => existsSync(count) ? spawnSync('/usr/bin/wc', ['-l', count], { encoding: 'utf8' }).stdout.trim().split(/\s+/).map(Number)[0]! : 0
+    shellPath([join(root, 'one')], `echo x >> "${count}"`)
+    let time = 1_000_000
+    vi.spyOn(performance, 'now').mockImplementation(() => time)
+    vi.spyOn(Date, 'now').mockImplementation(() => time)
+    const { engineEnvironment, shellPathSoon } = await import('./enginePath.js')
+    const first = (): string => engineEnvironment('/none', {}).PATH!.split(':')[0]!
+    await Promise.all([shellPathSoon(), shellPathSoon(), shellPathSoon()])
+    time += 299_000
+    await shellPathSoon()
+    expect([read(), first()]).toEqual([1, join(root, 'one')])
+    shellPath([join(root, 'two')], `echo x >> "${count}"`)
+    time += 2_000
+    await shellPathSoon()
+    expect(first()).toBe(join(root, 'one'))
+    await vi.waitFor(() => expect(first()).toBe(join(root, 'two')), { timeout: 10_000 })
+    expect(read()).toBe(2)
+  })
+
+  it('a shell that fails says so, holds nobody a second time, and is asked again', async () => {
+    put(join(root, 'broken'), `#!/bin/sh\necho x >> "${join(root, 'asked')}"\nexit 3\n`)
+    vi.stubEnv('SHELL', join(root, 'broken'))
+    let time = 1_000_000
+    vi.spyOn(performance, 'now').mockImplementation(() => time)
+    const { isShellUnread, readShellPath, shellPathSoon } = await import('./enginePath.js')
+    const asked = (): number => spawnSync('/usr/bin/wc', ['-l', join(root, 'asked')], { encoding: 'utf8' }).stdout.trim().split(/\s+/).map(Number)[0]!
+    expect(isShellUnread()).toBe(false)
+    await shellPathSoon()
+    await shellPathSoon()
+    expect([isShellUnread(), asked()]).toEqual([true, 1])
+    time += 60_000
+    await shellPathSoon()
+    expect(asked()).toBe(2)
+    // A person who tries again waits for it.
+    shellPath([])
+    vi.stubEnv('SHELL', '/bin/bash')
+    await readShellPath()
+    expect(isShellUnread()).toBe(false)
+  })
+})
+
+describe.skipIf(process.platform === 'win32')('what is started with it', () => {
+  const PAGE = 'https://claude.ai/oauth/authorize?made=up'
+  /** The sign-in's service, as the edge host has it. */
+  const service = async () => {
+    const [{ startEngineProbe }, { fakeCore }] = await Promise.all([import('../services/engineProbe.js'), import('../testing/fakeCore.js')])
+    return startEngineProbe(fakeCore()).engine_sign_in!
+  }
+  const OWNER = { local: true, owner: true }
+  const ask = async (signIn: Awaited<ReturnType<typeof service>>, engine: string, more = {}) => await signIn({ operationId: 'op1', engine, ...more }, OWNER) as Record<string, unknown>
+
+  it.each(['claude', 'codex'])('%s signs in, on the first try', async (engine) => {
+    const { path } = WAYS.nvm(engine), ran = join(root, 'ran')
+    put(join(path[0]!, engine), `#!/usr/bin/env node\nrequire('node:fs').writeFileSync(${JSON.stringify(ran)}, process.argv.slice(2).join(' '))\nsetTimeout(() => {}, 20000)\n// ${PAGE}\n`)
+    shellPath(path)
+    const signIn = await service()
+    expect(await ask(signIn, engine)).toEqual({ ok: true, state: 'starting' })
+    await vi.waitFor(() => expect(existsSync(ran)).toBe(true), { timeout: 10_000 })
+    expect(await ask(signIn, engine, { cancel: true })).toMatchObject({ state: 'cancelled' })
+  })
+
+  it.each([['claude', 'Claude Code'], ['codex', 'Codex']])("%s nowhere: isn't installed, once the shell was read", async (engine, name) => {
+    shellPath([])
+    expect(await ask(await service(), engine)).toEqual({ error: 'ENGINE_UNAVAILABLE', detail: `${name} isn't installed on this computer.` })
+  })
+
+  it.each(['claude', 'codex'])("%s, by a shell that can't be read: says that, and goes on once it can", async (engine) => {
+    put(join(root, 'broken'), '#!/bin/sh\nexit 3\n')
+    vi.stubEnv('SHELL', join(root, 'broken'))
+    const signIn = await service()
+    expect(await ask(signIn, engine)).toEqual(NOT_READ)
+    shellPath(WAYS.nvm(engine).path)
+    vi.stubEnv('SHELL', '/bin/bash')
+    expect(await ask(signIn, engine, { operationId: 'op2' })).toEqual({ ok: true, state: 'starting' })
+    await ask(signIn, engine, { operationId: 'op2', cancel: true })
+  })
+
+  it('a cancel that comes as the shell is still read leaves no sign-in behind', async () => {
+    const { path } = WAYS.nvm('claude'), ran = join(root, 'ran')
+    put(join(path[0]!, 'claude'), `#!/bin/sh\necho $$ > "${ran}"\nexec sleep 20\n`)
+    shellPath(path, 'sleep 0.3')
+    const signIn = await service()
+    const [, cancelled] = await Promise.all([ask(signIn, 'claude'), ask(signIn, 'claude', { cancel: true })])
+    expect(cancelled).toMatchObject({ state: 'cancelled' })
+    expect(await ask(signIn, 'claude', { cancel: true })).toMatchObject({ state: 'cancelled' })
+  })
+
+  it.each(Object.keys(WAYS) as Array<keyof typeof WAYS>)('a run of Claude Code for a few words, installed by %s, answers', async (way) => {
+    const { path, file } = WAYS[way]('claude')
+    const real = realpathSync(file)
+    rmSync(real)
+    put(real, `#!${process.execPath}\nprocess.stdin.once('data', () => { console.log(JSON.stringify({ type: 'result', result: process.env.MADE_UP_KEY ?? 'The shed is blue.' })); process.exit(0) })\n`)
+    shellPath(path, 'export MADE_UP_KEY=secret')
+    const { runRouterOneShot } = await import('./oneshot.js')
+    expect(await runRouterOneShot('claude', { prompt: 'Which colour?', cwd: root })).toMatchObject({ text: 'The shed is blue.' })
+  })
+})
