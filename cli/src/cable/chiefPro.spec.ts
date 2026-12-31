@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { ChiefClip, ChiefLine, ChiefRow, VoiceAccess } from '../chief/types.js'
+import type { ChiefClip, ChiefLine, ChiefRead, ChiefRow, VoiceAccess } from '../chief/types.js'
 import { OUT } from '../chief/standby.js'
 import { usedUpSaid } from '../chief/usedUp.js'
 import { ChiefDesk, type ChiefDeskDeps, type ChiefPort } from './chiefPro.js'
@@ -2625,6 +2625,56 @@ describe('how long they are waited for as they stop', () => {
     // Nobody said a word there: it was no voice of theirs, and they had stopped long ago.
     await looks(24_000)
     expect(over(pro, at)).toHaveLength(1)
+  })
+
+  /** The Pro hears a sound, or its end: how far behind that the recognizer is shows then. */
+  const sounds = (pro: FakePro, op: 'pause' | 'resume') => { pro.words = { ...pro.words!, behindMs: performance.now() - pro.words!.listenedMs }; pro.control(op) }
+  // "Tell Shop to draft a two-word sign for our Saturday market." was known to be whole, and each sound in the room had them waited for anew: 10.2 s (2026-12-31).
+  it.each([['now and then', 700, 300, 3_300], ['all the time', 150, 550, 3_700]])('sounds in the room, %s, with no word in them, hold what is whole open no longer than it takes to know that of the last before its time', async (_, quiet, loud, most) => {
+    const { desk, lines, pro } = recording(), at = await stops(pro, 'Tell the shop to paint the sign.')
+    desk.through(perhaps(lines)[0]!.id, { chance: 1, ready: true })
+    // As the recognizer tells of a second without a word (voiceStream.ts).
+    const looks = setInterval(() => { const { listenedMs } = pro.words!; if (performance.now() - listenedMs < 1_700) return; pro.words = { ...pro.words!, behindMs: performance.now() - listenedMs - 1_000, listenedMs: listenedMs + 1_000 }; pro.pro.listened() }, 50)
+    for (let i = 0; i < 10; i++) {
+      await pass(quiet)
+      sounds(pro, 'resume')
+      await pass(loud + 450)
+      sounds(pro, 'pause')
+    }
+    clearInterval(looks)
+    expect(over(pro, at)[0]).toBeGreaterThanOrEqual(1_950)
+    expect(over(pro, at)[0]).toBeLessThanOrEqual(most)
+  })
+  it('and where one of them was their voice, its first word is waited for', async () => {
+    const { desk, lines, pro } = recording(), at = await stops(pro, 'Tell the shop to paint the sign.'), look = (text = pro.words!.text) => { pro.words = { ...pro.words!, text, behindMs: 250, listenedMs: performance.now() - 250 }; pro.pro.listened() }
+    desk.through(perhaps(lines)[0]!.id, { chance: 1, ready: true })
+    await pass(at + 1_000 - performance.now())
+    sounds(pro, 'resume')
+    await pass(600)
+    sounds(pro, 'pause')
+    await pass(at + 1_800 - performance.now())
+    sounds(pro, 'resume')
+    await pass(at + 2_400 - performance.now())
+    look()
+    await pass(at + 3_400 - performance.now())
+    expect(over(pro, at)).toEqual([])
+    look('Tell the shop to paint the sign. And the door.')
+    expect(perhaps(lines).length).toBe(1)
+    await pass(500)
+    expect(over(pro, at)).toEqual([])
+  })
+
+  it.each<[string, ChiefRead, ChiefRead]>([['Chief has what comes next', { chance: 1 }, { ready: true }], ['it reads as whole', { chance: 0.1, ready: true }, { chance: 1 }]])('nor is who was going on as %s cut off by that', async (_, first, then) => {
+    const { desk, lines, pro } = recording(), at = await stops(pro, 'Tell the shop to paint the sign.'), { id } = perhaps(lines)[0]!
+    desk.through(id, first)
+    await pass(at + 2_200 - performance.now())
+    sounds(pro, 'resume')
+    await pass(200)
+    desk.through(id, then)
+    pro.words = { ...pro.words!, behindMs: 700, listenedMs: performance.now() - 700 }
+    pro.pro.listened()
+    await pass(600)
+    expect(over(pro, at)).toEqual([])
   })
 
   it('a voice that is back in the very moment in which it would have ended keeps it open, and is over itself where no word comes of it', async () => {

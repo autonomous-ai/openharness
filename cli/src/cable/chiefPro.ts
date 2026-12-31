@@ -599,7 +599,7 @@ export class ChiefPro {
   /** Since when they pause in a note to Chief, and what it was told they had said by then. */
   private paused: number | undefined
   private perhaps: { id: string; text: string; isFinal: boolean; unsure: string[]; loud?: number; /** When they had stopped, and when Chief was told; what it knows of it, how
-   *  often it was read and at which silence last. */ since: number; at: number; known: ChiefRead; reads: number; silentMs?: number } | undefined
+   *  often it was read and at which silence last. */ since: number; at: number; known: ChiefRead; /** When the last of that came. */ knownAt?: number; reads: number; silentMs?: number } | undefined
   /** Chief was told that the person speaks to it. */
   private speaking = false
   /** The note that they record for an agent, and the green key whose clip they wait for. */
@@ -1091,6 +1091,16 @@ export class ChiefPro {
     return ms >= WORDLESS_MS + 1_000 + more || (!back && ms >= WORDLESS_MS && !this.port.speaks(this.wordAtMs))
   }
 
+  /** Each sound that the Pro heard since `perhaps`, in ms of the recording: when it was heard, from where on, and to where. */
+  private heardSounds: Array<{ at: number; from: number; to?: number }> = []
+  /** They were through, and no word came of the last sound that began before their time was up ([due], or as that became known): what sounds after that begins nothing
+   *  anew. A word is told a moment after it was said. */
+  private isWordlessSince(due: number): boolean {
+    const words = this.port.words(), upTo = Math.max(due, this.perhaps?.knownAt ?? 0), sound = this.heardSounds.findLast(({ at }) => at < upTo)
+    return this.heardSounds.length > 0 && !this.desk.loud.has(this.port.mac) && (this.perhaps?.known.chance ?? 0) >= EVEN && words !== undefined
+      && (!sound || words.listenedMs >= Math.min(sound.from + WORDLESS_MS + 1_000, (sound.to ?? Infinity) + WORD_MS))
+  }
+
   /** When they had stopped, as far as that is known. */
   private get stopped(): number { return this.paused === undefined ? this.wordAt : Math.max(this.heardAt - WORD_MS, this.paused - PAUSE_MS) }
 
@@ -1114,13 +1124,14 @@ export class ChiefPro {
     const { paused } = this, now = performance.now(), words = this.port.words()
     // In a room that is never quiet to its ear a pause is the others', and only their last word tells.
     const byWords = (paused === undefined || this.desk.loud.has(this.port.mac)) && words !== undefined && this.isWordless(words, isMiddle(this.perhaps?.known ?? {}) ? this.until(this.wordAt) - this.wordAt - PLAIN_MS : 0)
-    const due = byWords ? this.until(this.wordAt) : paused === undefined ? Infinity : this.until(this.stopped)
+    const first = this.until(this.perhaps?.since ?? this.stopped), isAll = this.isWordlessSince(first)
+    const due = isAll ? first : byWords ? this.until(this.wordAt) : paused === undefined ? Infinity : this.until(this.stopped)
     // What was begun before then may have been theirs, though it is made out, or asked, only now.
     const asked = this.asides.find(({ askedAt, isTheirs, begunAt }) => askedAt !== undefined && isTheirs === undefined && Math.min(askedAt, begunAt ?? askedAt) < due)
     const over = asked ? Math.max(due, asked.askedAt! + ASIDE_MS) : due
     if (now >= over) {
       if (byWords && paused === undefined) this.desk.loud.add(this.port.mac)
-      return this.ends(byWords ? 'words' : 'ear')
+      return this.ends(byWords || paused === undefined ? 'words' : 'ear')
     }
     const every = paused === undefined ? HEARS_HOLD_MS : HOLD_MS
     let last = this.heldAt ?? Math.max(this.heardAt, paused ?? 0)
@@ -1143,6 +1154,7 @@ export class ChiefPro {
     if (asked) this.settles(asked, aside.isTheirs)
     if (perhaps?.id !== id) return
     Object.assign(perhaps.known, read)
+    perhaps.knownAt = performance.now()
     if (read.chance !== undefined) {
       const silentMs = performance.now() - perhaps.since
       perhaps.reads++
@@ -1169,6 +1181,7 @@ export class ChiefPro {
     }
     const id = randomUUID(), loud = this.port.loud(), since = this.stopped, at = performance.now()
     if (this.desk.tell({ perhaps: { id, text, silentMs: Math.round(at - since), ...((this.isLate || this.isFarther) && { late: true as const }), ...doubts(unsure), ...loudness(loud), ...(!this.port.hasSpeech() && { speechless: true as const }) } })) {
+      this.heardSounds = this.heardSounds.filter(({ at }) => at > since)
       this.perhaps = { id, text, isFinal: false, unsure, loud, since, at, known: {}, reads: 0 }
       // Their own low voice is not somebody else's: where Chief does not say that it was (`room`), it is theirs, and the Pro hears of it.
       clearTimeout(this.softly)
@@ -1387,15 +1400,16 @@ export class ChiefPro {
       case 'pause':
         this.paused = performance.now()
         this.back = this.heldAt = undefined
+        if (this.heardSounds.length) this.heardSounds.at(-1)!.to ??= this.soundMs() - PAUSE_MS
         this.hasVoice = true
         this.desk.nears()
         this.listened()
         return
       case 'resume': {
         // They speak on, or somebody at another desk does: what Chief began stands until there is a new word.
-        const words = this.port.words()
         this.paused = this.isOverBy = undefined
-        this.back = { at: performance.now(), ms: words ? words.listenedMs + words.behindMs : 0 }
+        this.back = { at: performance.now(), ms: this.soundMs() }
+        this.heardSounds.push({ at: this.back.at, from: this.back.ms })
         if (this.perhaps) this.perhaps.isFinal = false
         this.waits()
         return
@@ -1411,6 +1425,9 @@ export class ChiefPro {
         if (this.asleep) this.desk.deps.wakeDisplay()
     }
   }
+
+  /** How much of this recording there is by now. */
+  private soundMs(): number { const words = this.port.words(); return words ? words.listenedMs + words.behindMs : 0 }
 
   private paced(): boolean {
     const now = performance.now()
