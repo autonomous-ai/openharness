@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Decision, PastAnswer, Step, Trace } from '../types.js'
 import { LookFailed, type LookAccess } from '../brain/reason.js'
 import { AT_ONCE, openPast, PAGE, type Past } from './past.js'
-import { LOOK, PASS, pastId, type None } from './read.js'
+import { LOOK, markOf, type None, pastId } from './read.js'
 
 /** What somebody who does not exist typed on two computers. How one answer is read is read.spec.ts's, and who finds them collect.spec.ts's. */
 const at = (n: number): string => new Date(Date.parse('2026-10-01T00:00:00.000Z') + n * 60 * 60_000).toISOString()
@@ -18,9 +18,11 @@ let neverGives: Set<string>
 let kept: Decision[], own: Decision[], tookBack: string[], logs: string[], steps: Array<Partial<Step>>, told: number
 let pace: 'usual' | 'slow' | 'silent' | undefined, forgot: { w: string } | undefined
 /** What the reading gives for each, what is under way, and how many at once at most. */
-let reads: (answer: PastAnswer) => Decision | None | Error, seen: number[], under: Array<{ n: number; go(): void }>, most: number, isHeld: boolean
+let reads: (answer: PastAnswer) => Decision | Decision[] | None | Error, seen: number[], under: Array<{ n: number; go(): void }>, most: number, isHeld: boolean
 let past: Past | undefined
-const decided = (answer: PastAnswer): Decision => ({ id: pastId(answer), t: answer.at, called: answer.at, kind: 'design', agent: answer.agent, machine: answer.machine, message: 0, question: 'Which way?', options: ['One', 'Two'], facts: [], spoken: '', pick: -1, why: '', by: 'm', call: 0, words: answer.words, how: 'typed', imported: true })
+const decided = (answer: PastAnswer, place = 0): Decision => ({ id: pastId(answer, place), t: answer.at, called: answer.at, kind: 'design', agent: answer.agent, machine: answer.machine, message: 0, question: 'Which way?', options: ['One', 'Two'], facts: [], spoken: '', pick: -1, why: '', by: 'm', call: 0, words: answer.words, how: 'typed', imported: true })
+/** The same as an older way of reading brought it in. */
+const older = (answer: PastAnswer, more: Partial<Decision> = {}): Decision => ({ ...decided(answer), id: `p2-${markOf(answer)}`, read: 0.97, ...more })
 const numberOf = ({ agent }: Pick<PastAnswer, 'agent'>): number => Number(agent.slice(1))
 
 beforeEach(() => {
@@ -50,7 +52,7 @@ function open(more: { againMs?: number; soonMs?: number } = {}): void {
       if (signal.aborted) throw new LookFailed('cancelled')
       const found = reads(answer)
       if (found instanceof Error) throw found
-      return found
+      return typeof found === 'string' || Array.isArray(found) ? found : [found]
     },
     againMs: 10, soonMs: 10, slowMs: 5, ...more,
   })
@@ -233,50 +235,93 @@ describe('what counts once', () => {
 
 describe('of more than one Chief of theirs', () => {
   it('the next one goes on where another stopped', async () => {
-    // The oldest of each computer that took none of the options: 21 of the laptop, 22 of the other.
-    kept = numbers(40, 21).map((n) => ({ ...decided(typed(n)), on: 'bbbbbbbb', ...(n < 25 && { call: null }) }))
+    kept = numbers(40, 21).map((n) => ({ ...decided(typed(n)), on: 'bbbbbbbb' }))
     open()
     await isDone()
     expect(seen).toEqual(numbers(20, 1))
     expect(found()).toEqual(numbers(40, 1))
   })
-  it('and looks at all of it where the other was of before: that one kept none in a way of their own', async () => {
-    kept = numbers(40, 21).filter((n) => n % 2).map((n) => ({ ...decided(typed(n)), on: 'bbbbbbbb' }))
+  it('and looks at all of it where the other was of before', async () => {
+    kept = numbers(40, 21).map((n) => older(typed(n), { on: 'bbbbbbbb' }))
     open()
     await isDone()
-    expect(seen).toEqual(numbers(40, 1).filter((n) => n <= 20 || n % 2 === 0))
+    expect(seen).toEqual(numbers(40, 1))
     expect(found()).toEqual(numbers(40, 1))
   })
 })
 
-it('takes back what an older way of reading brought in, and is done anew', async () => {
-  const older = typed(12), byHand = { ...decided(typed(50)), id: 'p001' }
-  kept = [{ ...decided(older), id: pastId(older, PASS - 1) }, { ...decided(typed(13)), id: 'p0123456789' }, byHand]
-  writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: PASS - 1, looked: 3, machines: { desk: 'all', laptop: 'all' }, isOver: true }))
-  open()
-  await isDone()
-  expect(tookBack).toEqual([pastId(older, PASS - 1), 'p0123456789'])
-  expect(found()).toEqual([50, ...numbers(40, 1)])
-  expect(logs[0]).toBe('[chief] past: 2 of an older pass are taken back')
+describe('what an older way of reading brought in', () => {
+  const ids = (): string[] => kept.map(({ id }) => id).sort()
+  it('goes as its own answer is read anew, also where nothing comes of that, and nothing else does', async () => {
+    const byHand = { ...decided(typed(50)), id: 'p001' }, gone = older(typed(60))
+    kept = [older(typed(12)), { ...older(typed(13)), id: `p${markOf(typed(13))}` }, older(typed(14)), byHand, gone]
+    writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: '2.1', began: new Date().toISOString(), looked: 40, machines: { desk: 'all', laptop: 'all' }, isAll: true }))
+    // Not all at once: until its turn comes it is what Chief goes by.
+    reads = (answer) => {
+      const n = numberOf(answer)
+      if (n === 13) expect(ids()).toContain(`p${markOf(typed(13))}`)
+      return n === 14 ? 'settles nothing' : n === 12 ? [decided(answer), decided(answer, 1)] : decided(answer)
+    }
+    open()
+    expect(past!.isOver()).toBe(false)
+    await isDone()
+    expect(tookBack).toEqual([`p2-${markOf(typed(14))}`, `p${markOf(typed(13))}`, `p2-${markOf(typed(12))}`])
+    expect(ids()).toEqual([byHand.id, gone.id, pastId(typed(12), 1), ...numbers(40, 1).filter((n) => n !== 14).map((n) => pastId(typed(n), 0))].sort())
+    expect(JSON.parse(readFileSync(join(folder, 'past.json'), 'utf8'))).toMatchObject({ pass: LOOK, isAll: true })
+    // And that is the last time.
+    await past!.close()
+    const before = seen.length
+    open()
+    expect(past!.isOver()).toBe(true)
+    await past!.close()
+    expect(seen).toHaveLength(before)
+  })
+  it('goes for a copy of the session on another computer too, and one of another question of a form does not', async () => {
+    const form = (question: string) => ({ form: { question, options: [] }, words: 'One' })
+    shelf = [typed(20), typed(21, form('Which?'))]
+    const copies = [typed(20, { agent: 's900', machine: 'laptop' }), typed(21, { agent: 's901', ...form('Which?') })].map((one) => older(one, { question: one.form?.question ?? 'Which way?' }))
+    const others = [typed(21, { agent: 's902', ...form('When?') })].map((one) => older(one, { question: 'When?' }))
+    kept = [...copies, ...others]
+    open()
+    await isDone()
+    expect(new Set(tookBack)).toEqual(new Set(copies.map(({ id }) => id)))
+    expect(ids()).toEqual([others[0]!.id, pastId(typed(20), 0), pastId(typed(21, form('Which?')), 0)].sort())
+  })
+  it('stays where the model fails at its answer three times', async () => {
+    kept = [older(typed(7)), older(typed(8))]
+    reads = (answer) => (numberOf(answer) === 7 ? new LookFailed('model') : decided(answer))
+    open()
+    await isDone()
+    expect(seen.filter((n) => n === 7)).toHaveLength(3)
+    expect(tookBack).toEqual([`p2-${markOf(typed(8))}`])
+    expect(found()).toEqual(numbers(40, 1))
+  })
+  it('goes on being read anew after a restart in the middle', async () => {
+    kept = numbers(40, 1).map((n) => older(typed(n)))
+    isHeld = true
+    open()
+    while (seen.length < 12) { await vi.waitFor(() => { expect(under.length).toBeGreaterThan(0) }); under[0]!.go() }
+    await past!.close()
+    const had = tookBack.length
+    expect([had > 0, kept.length, found()]).toEqual([true, 40, numbers(40, 1)])
+    isHeld = false
+    open()
+    await isDone()
+    expect(ids()).toEqual(numbers(40, 1).map((n) => pastId(typed(n), 0)).sort())
+    expect([tookBack.length, new Set(tookBack).size]).toEqual([40, 40])
+  })
 })
-it('looks at all of it once more where less made a decision when it did, and what is there stays, each once', async () => {
-  kept = numbers(40, 1).filter((n) => n % 4 === 0).map((n) => decided(typed(n)))
-  writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: 2, began: new Date().toISOString(), looked: 40, machines: { desk: 'all', laptop: 'all' }, isAll: true }))
-  reads = (answer) => (numberOf(answer) % 4 === 1 ? { ...decided(answer), call: null } : 'settles nothing')
+
+it('says since when it is over, after a restart too', async () => {
+  const from = Date.now()
   open()
-  expect(past!.isOver()).toBe(false)
+  expect(past!.ended()).toBeUndefined()
   await isDone()
-  expect(seen).toEqual(numbers(40, 1).filter((n) => n % 4))
-  expect([tookBack, found()]).toEqual([[], numbers(40, 1).filter((n) => n % 4 < 2)])
-  expect(new Set(kept.map(({ id }) => id)).size).toBe(kept.length)
-  expect(JSON.parse(readFileSync(join(folder, 'past.json'), 'utf8'))).toMatchObject({ pass: LOOK, isAll: true })
-  // And that is the last time.
+  const at = past!.ended()!
+  expect(Date.parse(at)).toBeGreaterThanOrEqual(from)
   await past!.close()
-  const before = seen.length
   open()
-  expect(past!.isOver()).toBe(true)
-  await past!.close()
-  expect(seen).toHaveLength(before)
+  expect(past!.ended()).toBe(at)
 })
 it('does not find again what they had Chief forget', async () => {
   forgot = { w: at(30) }

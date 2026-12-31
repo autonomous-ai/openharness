@@ -473,7 +473,7 @@ export interface Decision {
   outcome?: string
   /** From before Chief, brought in: it trains the person's model, and is never what that is scored on. */
   imported?: true
-  /** How sure it is that they chose [call], or with null what they want in its place, where a model read that out of what they had typed (decide/read.ts), 0 to 1. */
+  /** How sure it is that they chose [call], or with null what they want in its place, where a model read that out of what they had typed before 2026-12-31, 0 to 1. Newer ones have none: no word says how sure that is. */
   read?: number
   /** Where and when this line was written (shared/book.ts). */
   on?: string

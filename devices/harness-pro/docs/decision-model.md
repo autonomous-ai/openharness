@@ -83,8 +83,8 @@ A decision that Auto took has `call`, `how: 'auto'`. Nothing learns from it and 
 ```
 their computers                     the computer that thinks                                their GPU server
 old sessions, Claude Code and  ->   read into decisions   ->  decisions.jsonl  -- by their sign-in -->  train, hold against recalling
-Codex, newest first                 (Qwen4, one word                ^                                          |
-                                    at a time)                       |                                          v
+Codex, newest first                 (Qwen4, question                ^                                          |
+                                    by question)                     |                                          v
 what they answer each day  --------------------------------------> guessed before they answer  <-- one letter -- their own model
 ```
 
@@ -93,26 +93,27 @@ what they answer each day  --------------------------------------> guessed befor
    program, a schedule or another agent wrote is left out, and all that was typed on that computer while a guest held control of any agent there, by
    Share's own history (where that cannot be read, all of the last 30 days, which is as long as it keeps one). Keys and logins go at reading, before
    anything is kept or sent (`listen/redact.ts`).
-2. **Read** (`decide/read.ts`). One word of the model for each of: did the person write that, does it settle something. Where it does: the question and
-   its options, written from what stood there before they answered; then which option that was, and whether their words really say so; then which one
-   the agent itself proposed. Where they took none of the options for sure, it is written down what they want in place of them (`past-own`), and whether the agent
-   could have gone ahead with what it proposed: then that is their call, and else it is a decision with no option, **a way of their own** (`call: null`). The same
-   last word says whether their words really say so, and where that is not sure it is left out. A form of the agent's that was answered with one of its options is
-   taken as it stands, and one that was answered in other words is read the same way.
-   Of 16,125 answers of one person 6,493 settle something, and 2,439 of these took an option. All others were thrown away until 2026-12-31, and so were 6 of
-   29 decisions that Chief had brought itself, and 25 of 105 forms. A person read 40 that went as "fine" with the proposal: 27 had gone along with it, 8 said
-   nothing of it, 5 were against it; and 38 that did not: 26 were against it, 10 said nothing, 2 had gone along.
-   Each keeps how sure the last word was (`read`, 0 to 1; 1 for a form): where it was at least 0.95 a model of theirs had 85 in 100 right, and below 0.8
-   it had 57, so what is held against the unsure ones says little.
-   Where more of what they answered makes a decision than before (`LOOK` in `read.ts`), all of it is looked at once more, and what is there stays.
+2. **Read** (`decide/read.ts`). One word of the model says whether the person wrote that, and one, asked of the agent's message alone, whether that waits for
+   them (`past-waits`). Then the questions that it leaves to them are written down, up to four, each with two to five options and the one that the agent leans to, from
+   what stood there before they answered (`past-asks`). Of each it is thought about, with their words, what these settle (`past-takes`): one of the options; **a way
+   of their own** (`call: null`), which is a decision with no option; or nothing, as they only ask back or write about something else, and then it is none. What they
+   pasted out of the agent's message is marked as its words. Last comes which option the agent itself proposed. A form of the agent's that was answered with one
+   of its options is taken as it stands, and of one that was answered in other words it is thought about what these settle.
+   A person read by hand 105 questions whose answer was something else than the agent wanted: this finds 89 of them and has what was chosen right in 80. Until
+   2026-12-31 one question was written for each message, and a word said first whether the answer settles anything: that found 52 and had 37 right, with as
+   many wrong ones. No word says any more how sure a decision is: older ones have that (`read`, 0 to 1).
 3. **When.** It begins with Chief, by itself, the newest first over all their computers (`decide/past.ts`), and ends when each has
    said that there is nothing older. It begins where Chief's own record of them does, as it saw what they decided since. Claude Code deletes a session after
    30 days, so of somebody new there is a month of it, and all of Codex. Four at once while nobody talks and the model is as quick as ever, none while it is
    slow. A restart goes on where it was, and so does another computer that takes the thinking over. A computer that is off, or that has no page to give, is waited for, a week at most, and
    holds up none of the others.
+   With a new way of reading (`LOOK` in `read.ts`) all of it is looked at once more. What an older one had made of an answer stays until that answer is read
+   anew, and goes then, on every computer; where its session is gone, or the model fails at it three times, it stays for good.
+   Each is in `decisions.jsonl` as `p3-<10 hex>-<n>`: the look back, a digest of the session, the time and the form's question, and the place of the question in the
+   message, from 0. An older one is `p2-<10 hex>`. `past.json` has how far back each computer is done, no word of theirs, and when all of it was (`ended`).
 4. **Train** (`decide/trainer.ts` says when, `training/` does it). From every decision there is: none is too old, or one too many. First with 300, or with
    100 where there are no more to be had; again by day each time there are half as many more than Chief knew then, however many that is; and every night, at
-   three, with 20 new ones or more. The newest two fifths of those that they made without having heard Chief's pick judge it, a thousand at most, and all
+   three, with 20 new ones or more; and once as the look back has ended (`ended`), also where there are fewer than before. The newest two fifths of those that they made without having heard Chief's pick judge it, a thousand at most, and all
    that is older teaches it. What they decided in a way of their own is learned from and held out like the rest, but which way is used is judged by those with an
    option alone, as no pick can be right about the others: used where it had more of them right than
    recalling. The one that is used is then trained on all of them, as what it knows goes stale: of one person's clearest

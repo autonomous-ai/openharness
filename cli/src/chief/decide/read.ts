@@ -1,22 +1,17 @@
 /**
- * What one thing that the person typed to an agent decided: the question that the agent's message had left to them, the answers they could have given, and
- * which of these theirs was. Chief's pick goes by it (recall.ts), and their own model learns from it (devices/harness-pro/training).
+ * What one answer that the person typed to an agent decided: each question that the agent's message had left to them, the answers they could have given, and which
+ * of these theirs was. Chief's pick goes by it (recall.ts), and their own model learns from it (devices/harness-pro/training).
  *
- * What is wrong here teaches both something wrong, so each step may end it. First two single words, whether it is theirs at all and whether it settles
- * anything: with most it ends there. Then the question is written by one who is not shown the answer: the pick would learn from it what it can never
- * know in time. Then one word says which option their answer takes, and another, asked on its own, whether it really says that. Two thoughts about each of
- * these took more than half of the model's time, and found one decision in four, the less sure ones (2026-12-30).
+ * What is wrong here teaches both something wrong, so each step may end it. One word says whether the person wrote it, and one, asked of the agent's message alone,
+ * whether that waits for them at all. Then its questions are written, up to four, by one who is not shown the answer: the pick would learn from it what it can never
+ * know in time. Of each it is then thought about what their words settle: an option, a way of their own (`OWN_WAY` in recall.ts), or nothing.
  *
- * Where they took none of the options for sure it is written down what they want in place of them, and whether the agent could have gone ahead with what it
- * proposed: then that is their call, and else it is one with no option, a way of their own (`OWN_WAY` in recall.ts). The same last word says whether they really
- * said that. Of 40 that it called fine a person found 27 that had gone along with the proposal, 8 that said nothing of it and 5 against it; of 38 that it called
- * wrong 26 were against it, 10 said nothing and 2 had gone along (2026-12-31).
+ * Until 2026-12-31 a word said first whether the answer settles anything, one question was written for each message, and words said which option was taken. Of 105
+ * questions whose answer was something else than the agent wanted, read by a person, that found 52 and had 37 right: a message may leave three, and "not yet, first
+ * show me" is an answer. This way found 89 and had 80 right, with as few wrong ones.
  *
- * A form of the agent's that was answered with one of its options needs none of this, as all of it is written down there; one that was answered in other words is
- * read like what they typed.
- *
- * Of 16,125 answers that one person had typed 6,493 settle something, and 2,439 of these took an option. Where the last word was sure, a model of theirs had
- * 85 in 100 right of those it had never seen; where it was not, 57: so that is kept with each (`Decision.read`).
+ * A form of the agent's that was answered with one of its options needs none of this, as all of it is written down there; of one that was answered in other words it
+ * is thought about what these settle.
  */
 import { createHash } from 'node:crypto'
 import { DECISION_KINDS, type Decision, type PastAnswer } from '../types.js'
@@ -26,28 +21,35 @@ import { chancesOf, jsonIn, reason, untilFree, type LookAccess } from '../brain/
 import { proposes } from './proposes.js'
 import { clip, laid, letterOf } from './recall.js'
 
-/** Which way of reading this is. Raise it when one went wrong: at the next start of Chief all that an older one brought in is taken back, on every
- *  computer of theirs, and it is done anew (past.ts). */
-export const PASS = 2
-/** Which look back this is. Raise what stands behind the dot when more of what they answered makes a decision than before: everything is looked at again, and
- *  what is there stays. A new pass would take it all back, also where an older Chief is on another computer of theirs. */
-export const LOOK = `${PASS}.1`
+/** Which way of reading this is, and which look back (past.ts). Raise it when one went wrong, or more of what they answered makes a decision than before: everything is
+ *  read once more, and what an older one brought in goes as its answer is read anew. */
+export const LOOK = '3'
 /** From how sure on a word counts. */
-const THEIRS = 0.5, SETTLES = 0.5, WHICH = 0.7, SAYS_SO = 0.8
+const SURE = 0.5
 const WORD_MS = 20_000, WRITTEN_MS = 90_000
-const OPTIONS = 5, FACTS = 5, OF_A_FORM = 8
+const QUESTIONS = 4, OPTIONS = 5, FACTS = 5, OF_A_FORM = 8
+/** The end of the agent's message, and the beginning of their words. */
+const SAID_CHARS = 2_500, TOLD_CHARS = 900
 const WORDS_CHARS = 300, FACT_CHARS = 200
-const OWN_TOKENS = 200
+const ASKS_TOKENS = 1_100, THINKING = 2_600, TAKES_TOKENS = 3_000
+/** A line of theirs with so many letters that stands in the agent's message was pasted out of it. */
+const PASTED = 25
 
 /** Why there is no decision in it, for the count alone. */
-export type None = 'not theirs' | 'nothing of an agent before it' | 'settles nothing' | 'leaves nothing to decide' | 'takes none of the options' | 'not sure what it takes'
+export type None = 'not theirs' | 'nothing of an agent before it' | 'leaves nothing to decide' | 'settles nothing'
 
 /** Text without what does not tell two of them apart. */
 export const flat = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
-/** The same answer has the same id on each computer that finds it, and when it is looked at again. A form may ask several things at once. */
-export const pastId = ({ agent, at, form }: Pick<PastAnswer, 'agent' | 'at' | 'form'>, pass = PASS): string => `p${pass}-${createHash('sha256').update([agent, at, form?.question].join(' ')).digest('hex').slice(0, 10)}`
-/** One that an older pass brought in, by its id. What somebody put into the log by hand has none like it, and stays. */
-export const isOlder = ({ id }: Pick<Decision, 'id'>): boolean => /^p(?:\d+-)?[0-9a-f]{10}$/.test(id) && !id.startsWith(`p${PASS}-`)
+/** Which answer it is: the same on each computer that finds it, and when it is looked at again. A form may ask several things at once. */
+export const markOf = ({ agent, at, form }: Pick<PastAnswer, 'agent' | 'at' | 'form'>): string => createHash('sha256').update([agent, at, form?.question].join(' ')).digest('hex').slice(0, 10)
+/** The decision on the question at [place] of those that its message left, from 0. A Chief of before 2026-12-31 on another computer of theirs takes back whatever has an id like its own, with no
+ *  place behind it. */
+export const pastId = (answer: Pick<PastAnswer, 'agent' | 'at' | 'form'>, place: number): string => `p${LOOK}-${markOf(answer)}-${place}`
+/** The answer that a decision was read out of (`markOf`), and whether an older way of reading did it. Undefined for what somebody put into the log by hand. */
+export function readFrom({ id }: Pick<Decision, 'id'>): { mark: string; isOlder: boolean } | undefined {
+  const [, look, mark] = /^p(?:(\d+)-)?([0-9a-f]{10})(?:-\d)?$/.exec(id) ?? []
+  return mark === undefined ? undefined : { mark, isOlder: look !== LOOK }
+}
 
 const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : '')
 const texts = (value: unknown): string[] => (Array.isArray(value) ? value.map(text).filter(Boolean) : [])
@@ -57,88 +59,97 @@ const RECOMMENDED = /\s*\(recommend(?:ed)?\)\s*/i
 /** Until nobody talks with Chief, as the model is theirs then, or this is to stop. */
 const free = (signal: AbortSignal): Promise<void> | undefined => { const until = untilFree(); return until && Promise.race([until, new Promise<void>((go) => { signal.addEventListener('abort', () => go(), { once: true }) })]) }
 
-type Found = Pick<Decision, 'question' | 'options' | 'facts' | 'kind' | 'call' | 'read' | 'proposed'>
-
-type Call = Pick<Found, 'call' | 'read' | 'proposed'>
 interface Asks { access: LookAccess; signal: AbortSignal; /** For what is ours whatever they chose. */ checks: LookAccess }
 
-/** Its one word, how sure of each. It takes no place in the line, so it waits by itself while they talk. */
-async function word(name: string, told: string, among: string[], { access, signal }: Asks): Promise<number[]> {
-  await free(signal)
-  return chancesOf({ system: prompt(name), text: told, access, words: among, timeoutMs: WORD_MS, signal })
-}
-/** So much of the end of the agent's message, and of the beginning of theirs. */
-const both = (said: string, words: string, ofSaid: number, ofWords: number, between = ''): string => `The agent wrote:\n${quoted(said.slice(-ofSaid))}\n\n${between}The owner answered:\n${quoted(words.slice(0, ofWords))}`
+/** A question that the message left to them. */
+interface Left extends Pick<Decision, 'question' | 'options' | 'facts' | 'kind'> { /** The option that the agent leans to, by who wrote these down. */ agent?: number }
+/** What their words say about one: an option, a way of their own, that they want to know more first, or nothing. */
+type Takes = number | 'own' | 'back' | 'none'
+/** [place]: of the question among those that the message left. */
+interface Answered extends Left { place: number; takes: Takes }
 
-/** What they want in place of the options, and whether the agent could have gone ahead with what it [offers]. Undefined: their words do not say. */
-async function ownWay(said: string, words: string, question: string, offers: string | undefined, { access, signal }: Asks): Promise<{ decided: string; isFine: boolean } | undefined> {
-  const told = `The end of the agent's message:\n${quoted(said.slice(-1_800))}\n\nThe question it left: ${question}\nIt would answer: ${offers ?? 'nothing, it leaves this open'}\n\nThe owner wrote back:\n${quoted(words.slice(0, 900))}`
-  // Once more where that cannot be read.
+/** Its one word, how sure of the first of [among]. It takes no place in the line, so it waits by itself while they talk. */
+async function word(name: string, told: string, among: string[], { access, signal }: Asks): Promise<number> {
+  await free(signal)
+  return (await chancesOf({ system: prompt(name), text: told, access, words: among, timeoutMs: WORD_MS, signal }))[0]!
+}
+
+/** Their words, with what they pasted out of the agent's message marked: they write their answer behind it. */
+function marked(words: string, said: string): string {
+  const its = flat(said)
+  return words.split(/\r?\n| \/\/ /).map((line) => { const plain = flat(line); return plain.length >= PASTED && its.includes(plain) ? `(the agent's words) ${line}` : line }).join('\n')
+}
+
+/** What [words] say about one question of [said]. Undefined: that could not be read, twice. */
+async function takesOf(said: string, words: string, { question, options, agent }: Left, { access, signal }: Asks): Promise<Takes | undefined> {
+  const told = `The end of the agent's message:\n${quoted(said.slice(-SAID_CHARS))}\n\nThe question it left: ${question}\nOptions:\n${laid(options)}\nThe agent leans to ${agent === undefined ? 'none' : letterOf(agent)}.\n\nThe person wrote:\n${quoted(words.slice(0, TOLD_CHARS))}`
   for (let left = 2; left > 0; left--) {
-    const its = jsonIn((await reason({ system: prompt('past-own'), text: told, access, thinking: 0, maxTokens: OWN_TOKENS, timeoutMs: WRITTEN_MS, signal, last: true })).text)
-    const decided = text(its?.decided), says = text(its?.word).toLowerCase()
-    if (its && (!decided || says === 'unknown')) return undefined
-    if (says === 'fine' || says === 'wrong') return { decided, isFine: says === 'fine' }
+    const its = jsonIn((await reason({ system: prompt('past-takes'), text: told, access, thinking: THINKING, maxTokens: TAKES_TOKENS, timeoutMs: WRITTEN_MS, signal, last: true })).text)
+    const takes = text(its?.takes).toLowerCase(), option = options.findIndex((_, i) => letterOf(i).toLowerCase() === takes)
+    if (option >= 0) return option
+    if (takes === 'own' || takes === 'back' || takes === 'none') return takes
   }
   return undefined
 }
 
-/** Which of [options] their words take, or none of them. [proposes]: which one the agent proposes, asked once. */
-async function callOf(said: string, words: string, { question, options }: Pick<Decision, 'question' | 'options'>, proposes: () => Promise<number | undefined>, asks: Asks): Promise<Call | None> {
-  /** How sure it is that their words say this. */
-  const soFor = async (decided: string, not: string[]): Promise<number> => (await word('past-so', `${both(said, words, 2_000, 900)}\n\nPut down as\nthe question: ${question}\ndecided: ${decided}\nand not: ${not.join(' / ')}`, ['yes', 'no'], asks))[0] ?? 0
-  const found = (call: number | null, read: number, proposed: number | undefined): Call => ({ call, read: Math.floor(read * 1_000) / 1_000, ...(proposed !== undefined && { proposed }) })
-  const without = (call: number): string[] => options.filter((_, i) => i !== call)
-
-  const each = await word('past-which', both(said, words, 900, words.length, `The question: ${question}\nOptions:\n${laid(options)}\n\n`), [...options.map((_, i) => letterOf(i).toLowerCase()), '0'], asks)
-  const call = each.indexOf(Math.max(...each))
-  if (call < options.length && each[call]! >= WHICH) {
-    const read = await soFor(options[call]!, without(call))
-    if (read >= SAYS_SO) return found(call, read, await proposes())
-  }
-  const proposed = await proposes(), offers = proposed === undefined ? undefined : options[proposed], own = await ownWay(said, words, question, offers, asks)
-  if (!own) return 'takes none of the options'
-  const taken = own.isFine && offers !== undefined ? proposed! : null, read = await soFor(own.decided, taken === null ? options : without(taken))
-  return read < SAYS_SO ? 'not sure what it takes' : found(taken, read, proposed)
-}
-
 /** A form of the agent's: what it asked and offered is written down, and what they took where they chose one of its options. */
-async function ofForm({ said, words }: PastAnswer, { question, options: offered }: NonNullable<PastAnswer['form']>, asks: Asks): Promise<Found | None> {
-  const labels = offered.map(({ label }) => label), chosen = labels.findIndex((label) => flat(label) === flat(words)), marked = labels.findIndex((label) => RECOMMENDED.test(label))
+async function ofForm({ said, words }: PastAnswer, { question, options: offered }: NonNullable<PastAnswer['form']>, asks: Asks): Promise<Answered[] | None> {
+  const labels = offered.map(({ label }) => label), chosen = labels.findIndex((label) => flat(label) === flat(words)), leans = labels.findIndex((label) => RECOMMENDED.test(label))
   if (labels.length < 2 || labels.length > OF_A_FORM) return 'leaves nothing to decide'
-  const options = labels.map((label) => label.replace(RECOMMENDED, ' ').trim()), proposed = marked < 0 ? undefined : marked
-  const lines = offered.map(({ description }, i) => (description ? `${options[i]}: ${description}` : options[i]!))
-  const its: Call | None = chosen >= 0 ? { call: chosen, read: 1, ...(proposed !== undefined && { proposed }) }
-    : await callOf([...(said ? [said, ''] : []), `It asked: ${question}`, ...lines.map((line) => `- ${line}`)].join('\n'), words, { question, options }, async () => proposed, asks)
-  return typeof its === 'string' ? its : { question, options, facts: lines.filter((_, i) => offered[i]!.description).map((line) => clip(line, FACT_CHARS)), kind: 'other', ...its }
+  const options = labels.map((label) => label.replace(RECOMMENDED, ' ').trim()), lines = offered.map(({ description }, i) => (description ? `${options[i]}: ${description}` : options[i]!))
+  const left: Left = { question, options, facts: lines.filter((_, i) => offered[i]!.description).map((line) => clip(line, FACT_CHARS)), kind: 'other', ...(leans >= 0 && { agent: leans }) }
+  // A line of the form in their words is what they take, and is not marked.
+  const takes = chosen >= 0 ? chosen : await takesOf([...(said ? [said, ''] : []), `It asked: ${question}`, ...lines.map((line) => `- ${line}`)].join('\n'), marked(words, said), left, asks)
+  return takes === undefined ? [] : [{ ...left, place: 0, takes }]
 }
 
 /** What they typed. */
-async function ofWords({ said, words, began, project }: PastAnswer, asks: Asks): Promise<Found | None> {
+async function ofWords({ said, words, began, project }: PastAnswer, asks: Asks): Promise<Answered[] | None> {
   if (!said || /^[!/<]/.test(words)) return 'nothing of an agent before it'
-  if ((await word('past-who', `The message:\n${quoted(words)}`, ['person', 'program'], asks))[0]! < THEIRS) return 'not theirs'
-  if ((await word('past-settles', both(said, words, 1_800, 600), ['decides', 'other'], asks))[0]! < SETTLES) return 'settles nothing'
+  if (await word('past-who', `The message:\n${quoted(words)}`, ['person', 'program'], asks) < SURE) return 'not theirs'
+  const wrote = `The agent wrote:\n${quoted(said.slice(-SAID_CHARS))}`
+  if (await word('past-waits', wrote, ['waits', 'goes'], asks) < SURE) return 'leaves nothing to decide'
 
-  const { access, signal, checks } = asks
-  const wrote = `${project ? `Project: ${project}\n\n` : ''}${began ? `Before, they had written:\n${quoted(began.slice(-300))}\n\n` : ''}The agent wrote:\n${quoted(said.slice(-2_500))}`
-  const asked = jsonIn((await reason({ system: prompt('past-ask'), text: wrote, access, thinking: 0, maxTokens: 600, timeoutMs: WRITTEN_MS, signal, last: true })).text)
-  const question = text(asked?.question), options = texts(asked?.options)
-  if (!question || options.length < 2 || options.length > OPTIONS || new Set(options).size < options.length) return 'leaves nothing to decide'
+  const { access, signal } = asks
+  const before = `${project ? `Project: ${project}\n\n` : ''}${began ? `Before, they had written:\n${quoted(began.slice(-300))}\n\n` : ''}`
+  const asked = jsonIn((await reason({ system: prompt('past-asks'), text: before + wrote, access, thinking: 0, maxTokens: ASKS_TOKENS, timeoutMs: WRITTEN_MS, signal, last: true })).text)
+  const lefts = (Array.isArray(asked?.questions) ? asked.questions as Array<Record<string, unknown> | null> : []).flatMap((one): Left[] => {
+    const question = text(one?.question), options = texts(one?.options), agent = one?.agent
+    if (!question || options.length < 2 || options.length > OPTIONS || new Set(options).size < options.length) return []
+    return [{ question, options, facts: texts(one?.facts).slice(0, FACTS).map((fact) => clip(fact, FACT_CHARS)), kind: DECISION_KINDS.find((kind) => kind === one?.kind) ?? 'other', ...(typeof agent === 'number' && options[agent] !== undefined && { agent }) }]
+  }).slice(0, QUESTIONS)
+  if (!lefts.length) return 'leaves nothing to decide'
 
-  const mark = typeof asked?.agent === 'number' && options[asked.agent] !== undefined ? asked.agent : undefined
-  const its = await callOf(said, words, { question, options }, async () => { await free(signal); return proposes({ said, question, options, mark }, checks, signal) }, asks)
-  if (typeof its === 'string') return its
-  return { question, options, facts: texts(asked?.facts).slice(0, FACTS).map((fact) => clip(fact, FACT_CHARS)), kind: DECISION_KINDS.find((kind) => kind === asked?.kind) ?? 'other', ...its }
+  const theirs = marked(words, said), found: Answered[] = []
+  for (const [place, left] of lefts.entries()) {
+    const takes = await takesOf(said, theirs, left, asks)
+    if (takes !== undefined) found.push({ ...left, place, takes })
+  }
+  return found
 }
 
-/** One answer of theirs as a decision, or why it is none. Rejects with LookFailed where the model gives no answer now. [checks]: where which option the agent's words
- *  propose is asked, which is ours whatever they chose. */
-export async function read(answer: PastAnswer, access: LookAccess, signal: AbortSignal, checks: LookAccess = access): Promise<Decision | None> {
-  const asks = { access, signal, checks }, found = await (answer.form ? ofForm(answer, answer.form, asks) : ofWords(answer, asks))
-  if (typeof found === 'string') return found
-  return {
-    id: pastId(answer), t: answer.at, agent: answer.agent, machine: answer.machine, message: 0, ...found, spoken: '',
-    // No pick was made before they answered, so there is none.
-    pick: -1, why: '', by: access.model, words: clip(answer.words, WORDS_CHARS), how: 'typed', called: answer.at, imported: true,
+/** What they settled, as decisions. Which option the agent proposes is asked of these alone, as most answers settle none of the questions. */
+async function decisionsOf(answer: PastAnswer, all: Answered[], { access, checks, signal }: Asks): Promise<Decision[]> {
+  const found: Decision[] = []
+  for (const { place, takes, agent, ...left } of all) {
+    if (takes === 'back' || takes === 'none') continue
+    if (!answer.form) await free(signal)
+    // A form says itself which one that is.
+    const proposed = answer.form ? agent : await proposes({ ...left, said: answer.said, mark: agent }, checks, signal)
+    found.push({
+      id: pastId(answer, place), t: answer.at, agent: answer.agent, machine: answer.machine, message: 0, ...left, call: takes === 'own' ? null : takes, ...(proposed !== undefined && { proposed }), spoken: '',
+      // No pick was made before they answered, so there is none.
+      pick: -1, why: '', by: access.model, words: clip(answer.words, WORDS_CHARS), how: 'typed', called: answer.at, imported: true,
+    })
   }
+  return found
+}
+
+/** One answer of theirs as the decisions in it, or why there are none. Rejects with LookFailed where the model gives no answer now. [checks]: where which option the agent's
+ *  words propose is asked, which is ours whatever they chose. */
+export async function read(answer: PastAnswer, access: LookAccess, signal: AbortSignal, checks: LookAccess = access): Promise<Decision[] | None> {
+  const asks = { access, signal, checks }, answered = await (answer.form ? ofForm(answer, answer.form, asks) : ofWords(answer, asks))
+  if (typeof answered === 'string') return answered
+  const found = await decisionsOf(answer, answered, asks)
+  return found.length ? found : 'settles nothing'
 }
