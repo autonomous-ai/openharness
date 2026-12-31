@@ -80,6 +80,9 @@ export function namesDue(d: Timed, name: string, now: number, tongue: Tongue, be
   const due = d.due === undefined ? itselfOf(d, name, tongue).itself?.time : Date.parse(d.due)
   return due !== undefined && ` ${plain(before)} `.includes(` ${plain(clockSaid(due, now, tongue))} `)
 }
+/** Whether [before] was the answer about the time of [d]: what they ask next about that time is of it too, though no word of its question was in it. */
+export const saidTimeOf = (d: Timed, name: string, now: number, tongue: Tongue, before: string): boolean =>
+  namesDue(d, name, now, tongue, before) || (['when', 'who'] as const).some((of) => bothSaid(of, d, name, now, tongue).some((one) => plain(before).includes(plain(one))))
 /** In full, and in other words where they have just heard that. */
 function bothSaid(of: OfDeadline, d: Timed, name: string, now: number, tongue: Tongue): [string, string] {
   const { timesOf, itself } = itselfOf(d, name, tongue)

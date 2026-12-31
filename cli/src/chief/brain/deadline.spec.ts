@@ -221,6 +221,32 @@ describe('what an agent does by itself at a time is the time to answer it by', (
   })
 })
 
+// They spoke of one agent's cookies, which had no question open: "Who changed that deadline?" was answered of another's, whose question Chief had put before them (2026-12-31).
+describe('the time is of what is being talked of, and never of a question that only lies before them', () => {
+  const spoken = async (heard: string, said: string): Promise<void> => { wrote = `<say>${said}</say>`; await say(heard); wrote = '<say>Let me see.</say>' }
+  it.each<[string, boolean]>([['How long do I have to decide?', false], ['Who changed that deadline?', false], ["What's the deadline?", false], ['When do I have to answer?', false], ['Còn bao lâu để quyết định?', true], ['Ai đổi hạn đó vậy?', true]])('"%s", behind an answer of an agent with no question open: the model has it, and hears nothing of the other from code', async (heard, vi) => {
+    await put(asks(at(17), vi))
+    await (vi ? spoken('Tower cần gì vậy?', 'Tower cần chọn xe trước 8 giờ tối.') : spoken('What does Tower need for the vans?', 'Tower needs a van picked by 8 pm.'))
+    const from = seen.length, said = await say(heard)
+    expect([said, seen.length > from, devices.sends]).toEqual([expect.not.stringMatching(/Florist|5 pm|5 giờ/u), true, []])
+  })
+  it('and is theirs again as they come back to it', async () => {
+    await put(asks(at(17))); await spoken('What does Tower need for the vans?', 'Tower needs a van picked by 8 pm.')
+    expect(await say('What time does Florist need my answer?')).toMatch(/5 pm/)
+    expect(await say('Who changed that deadline?')).toMatch(/5 pm/)
+  })
+  it('nor of another matter of the same agent, whose question is on the table', async () => {
+    await put(asks(at(17))); await spoken('Did Florist paint the gate?', 'Florist painted the gate green.')
+    const from = seen.length, said = await say('Who changed that deadline?')
+    expect([said, seen.length > from]).toEqual([expect.not.stringMatching(/5 pm/u), true])
+  })
+  it('of two questions of one agent it is the one that they spoke of', async () => {
+    const vans = decisions.add({ kind: 'design', agent: florist.id, message: reader.write(florist, 'agent', 'Red van or blue van?').n, question: 'Red van or blue van for the delivery?', options: ['Red van', 'Blue van'], topic: 'Delivery van', facts: [], spoken: 'Red van, or blue van?', pick: 0, why: 'x', by: 'm', due: new Date(at(20)).toISOString() } as never)
+    await put(asks(at(17))); await spoken('Which delivery van did Florist mean?', 'Florist meant the red van or the blue van for the delivery.')
+    expect([await say('How long do I have to decide?'), decisions.get(vans.id)!.how]).toEqual([expect.stringContaining('8 pm'), undefined])
+  })
+})
+
 describe('no answer about the time is heard twice running', () => {
   it.each<[string, number | undefined, string | undefined]>([['How long do I have to decide?', undefined, 'The flower shop closes at 4 pm'], ['How long do I have to decide?', undefined, undefined], ['What time does Florist need my answer?', at(14, 30), undefined], ['Who changed that deadline?', at(14, 30), undefined], ['When do I have to answer?', at(14), undefined], ['Còn bao lâu để quyết định?', undefined, 'Tiệm hoa đóng cửa lúc 4 giờ chiều'], ['Mấy giờ phải trả lời?', at(14, 30), undefined], ['Còn bao lâu để quyết định?', undefined, undefined]])('"%s" (%s, %s)', async (heard, due, fact) => {
     const d = asks(due, /[ăâđêôơưàảãáạ]/iu.test(heard)); if (fact) decisions.get(d.id)!.facts.push(fact)
