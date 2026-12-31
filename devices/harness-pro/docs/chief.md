@@ -193,7 +193,7 @@ that is whole: until then the door gives on none of it, and tells the talk only 
 19. What cannot be taken back goes at a second, fresh yes: what deletes, pays, publishes, writes to people outside, gives access or turns off what protects
    (`brain/lasting.ts`, by the effect that is told; an ordinary merge or push is none). Whatever is thrown away whole is a delete, in any word for it: a file, a
    note, a draft, an old version, also the agent's own ("Bin the March photos", "Vứt mấy bài cũ đi"). It needs no word for it: "The doubles can go, let Magnet know." went at once, and is read back since
-   the question asks for leave to be gone, for what is needed no more and for a bill to be seen to (`testing/lastingCases.ts`, 85 such and 83 that only sound so). A part taken out of what stays, a step left out, a start
+   the question asks for leave to be gone, for what is needed no more and for a bill to be seen to; a row or a name in a list is such a thing, and a line of a text is a part (`testing/lastingCases.ts`, 142 such and 142 that only sound so). A part taken out of what stays, a step left out, a start
    without something, and what a machine here prints, cuts or plays go at once (`prompts/lasting.md`); said with "delete" or "xoá" a part does so only in the agent's
    own draft. A start without a check, a backup or a review is none of these: that is something that protects. So does what has something protect less than before,
    a check, a sign-in, a firewall, a backup, a limit, a lock, a review, also for one night only: words tell the plain ones ("turn off the firewall", "tắt sao lưu"), and for the rest the talk's model is asked just that beside
