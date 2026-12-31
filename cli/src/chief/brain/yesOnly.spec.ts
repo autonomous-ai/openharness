@@ -227,6 +227,34 @@ describe('Chief asks only whom they mean, and they say yes', () => {
     expect(got()).toEqual(['Garden', 'Kitchen'])
   })
   it.each([
+    ['Bảo Garden nghỉ chút, còn đứa kia làm tiếp đi.', 'Đứa kia là Kitchen đúng không?', 'Làm tiếp đi.', 'Ừ.'], ['Bảo đứa kia làm tiếp đi.', 'Là Kitchen phải không?', 'Làm tiếp đi.', 'Đúng rồi.'], ['Tell the other one to go on.', 'The other one is Kitchen, right?', 'Go on.', 'Yes.'], ['Tell the other one to go on.', "That's Kitchen, isn't it?", 'Go on.', 'Yes.'], ['Tell the other one to wait.', 'Is that Kitchen?', 'Wait.', 'Yes.'], ['Bảo đứa kia chờ đi.', 'Là Kitchen phải không?', 'Chờ.', 'Ừ.'],
+  ])('and so for one: "%s", "%s"', async (heard, question, message, yes) => {
+    await again(4); wrote = `<say>${question}</say>`; await say(heard)
+    expect(got()).toEqual([])
+    picks = ['Kitchen']; order = message; await say(yes)
+    expect(got()).toEqual(['Kitchen'])
+  })
+  it.each([
+    ['Bảo Garden nghỉ chút, còn đứa kia làm tiếp đi.', 'Nghỉ chút.', 'Đứa kia là Kitchen đúng không?', 'Làm tiếp.', 'Ừ.'], ['Tell Garden to rest and the other one to go on.', 'Rest.', 'The other one is Kitchen, right?', 'Go on.', 'Yes.'],
+    ['Tell Garden to rest and the other one to wait.', 'Rest.', 'The other one is Kitchen, right?', 'Wait.', 'Yes.'], ['Tell Garden to rest and the other one to wait.', 'Rest.', 'Is that Kitchen?', 'Wait.', 'Yes.'], ['Bảo Garden nghỉ chút, còn đứa kia chờ đi.', 'Nghỉ chút.', 'Đứa kia là Kitchen đúng không?', 'Chờ.', 'Ừ.'],
+    ['Tell Garden to rest and the other one to go on.', 'Rest.', 'Which of them is the other one?', 'Go on.', 'Kitchen.'], ['Bảo Garden nghỉ chút, còn đứa kia làm tiếp đi.', 'Nghỉ chút.', 'Đứa nào vậy?', 'Làm tiếp.', 'Kitchen.'],
+  ])('"%s", with the first part gone: a yes to whom the other is sends what waited for it', async (heard, first, question, message, yes) => {
+    await again(4); wrote = `<say>${question}</say>`; picks = ['Garden']; order = first; await say(heard)
+    expect(got()).toEqual(['Garden'])
+    picks = ['Kitchen']; order = message; await say(yes)
+    expect(got()).toEqual(['Garden', 'Kitchen'])
+  })
+  it('a limit that stood beside whom it is for is still not lost by that yes', async () => {
+    await again(4); wrote = '<say>Is that Kitchen?</say>'; await say('Tell the other one to wait until noon.')
+    picks = ['Kitchen']; order = 'Wait.'; await say('Yes.')
+    expect(got()).toEqual([])
+  })
+  it('what waits of an order is not kept with a question about something else', async () => {
+    await again(4); wrote = '<say>Kitchen asks: should it keep the old map?</say>'; picks = ['Garden']; order = 'Rest.'; await say('Tell Garden to rest, Kitchen is still busy.')
+    picks = ['Kitchen']; order = 'Kitchen is still busy.'; await say('Yes.')
+    expect(got()).toEqual(['Garden'])
+  })
+  it.each([
     ['one more is named', FIRST, 'Did you mean Garden, Kitchen or Shop?', KEEP], ['one of those it would go to is not', FIRST, 'Did you mean Garden?', KEEP], ['it asks for something else', FIRST, 'Should Garden and Kitchen delete their notes?', KEEP],
     ['the message is another one', FIRST, 'Did you mean Garden and Kitchen?', 'Delete your notes.'], ['the message leaves out their limit', 'Tell the first two to print the notes, but not before Monday.', 'Did you mean Garden and Kitchen?', 'Print the notes.'],
   ])('and nothing goes where %s', async (_, heard, question, message) => {

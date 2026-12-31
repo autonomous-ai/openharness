@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events'
-import { mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -54,7 +54,7 @@ describe('when the keyboard or the mouse was last touched', () => {
     const dir = mkdtempSync(join(tmpdir(), 'chief-desk-'))
     try {
       const door = join(dir, DEV_TOUCH), at = (version: string, platform: NodeJS.Platform = 'darwin'): void => { stop = watchDesk({ touched: (one) => touched.push(one), untold: () => { lost++ }, log: () => {} }, { platform, run: run as never, folder: dir, version }) }
-      const goes = async (when: number): Promise<void> => { writeFileSync(door, ''); utimesSync(door, when, when); await new Promise((done) => setTimeout(done, 1_200)) }
+      const goes = async (when: number): Promise<void> => { const made = join(dir, 'made'); writeFileSync(made, ''); utimesSync(made, when, when); renameSync(made, door); await new Promise((done) => setTimeout(done, 1_200)) }
       for (const version of ['0.9.12', '1.0.0']) { at(version); await goes(1_000); await goes(2_000); stop() }
       at('0.9.12-dev.7c0587b6ef', 'linux'); await goes(2_500); stop()
       expect(touched).toEqual([])
@@ -78,8 +78,9 @@ describe('when the keyboard or the mouse was last touched', () => {
     const dir = mkdtempSync(join(tmpdir(), 'chief-desk-')), file = join(dir, 'desk')
     try {
       watch('darwin', file)
-      writeFileSync(file, '')
-      utimesSync(file, 1_000, 1_000)
+      // Made elsewhere and put there with its time: made there, it could be seen a moment before it had it.
+      const made = join(dir, 'made')
+      writeFileSync(made, ''); utimesSync(made, 1_000, 1_000); renameSync(made, file)
       await vi.waitFor(() => expect(touched).toEqual([1_000_000]), 3_000)
       utimesSync(file, 2_000, 2_000)
       await vi.waitFor(() => expect(touched).toEqual([1_000_000, 2_000_000]), 3_000)

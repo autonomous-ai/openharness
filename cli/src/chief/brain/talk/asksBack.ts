@@ -17,7 +17,7 @@ import { isAsking } from './standing.js'
 import type { Marked } from '../offerMark.js'
 import { asksNow, asTold, yesSaid, yesTo, yesWords } from '../ownOffer.js'
 import { lastingOf } from '../lasting.js'
-import { behindAnswer, blindSaid, hasAll, isHeardWhole, isMore as saysMore, keyOf, limitsIt, limitToIdea, namesSaid, sureSaid, wholeSaid, type Second } from '../second.js'
+import { behindAnswer, blindSaid, goesOf, goesSaid, hasAll, isHeardWhole, isMore as saysMore, keyOf, limitsIt, limitToIdea, namesSaid, sureSaid, wholeSaid, yesInItsWords, type Second } from '../second.js'
 import { SessionFailed } from '../session.js'
 import { laterSaid, asksEither, askSaid, asksSaid, backSaid, bareOption, bothSaid, crowdSaid, few, hasThemDo, heardSaid, MOST_LETTERS, MOST_WHOLE, needlessSaid, notSentSaid, offerSaid, remindedOf, offersToAsk, optionsSaid, passesOn, questionsIn, SAID, sayable, sentences, takesYes, tellAsked, tellSaid, whatSaid } from '../speech.js'
 import { unsaidOfIdea } from '../unsaid.js'
@@ -249,6 +249,12 @@ export function openAsksBack(talk: Talking): AsksBack {
   const askWhole = (turn: Answering, d?: Decision): Promise<void> | undefined => {
     const said = turn.whole ?? turn.heard
     if (turn.second === undefined || agrees_(said) || !saysMore(said) || afterYes(said) !== said || isAllDoubted(said, turn.unsure)) return undefined
+    // "Friday.", to "should I tell Ledger: on Friday?": it may be Chief's own voice, heard again, and is no yes. The same long question once more was no talk.
+    const goes = goesOf(turn)
+    if (goes && yesInItsWords(`Yes, ${said}`, goes, turn.second.agents.map(talk.nameOf))) {
+      turn.code.push('they say what would go, and no yes: it is asked in short, and nothing goes by that')
+      return talk.finish(turn, goesSaid(goes, talk.tongue), { ...turn.stands, second: turn.second, ...(turn.put && { put: turn.put }), ...(d && { asks: d.id }), isAgain: true, heardBySession: true })
+    }
     return (async () => {
       if (await talk.saysYesTo(turn)) {
         turn.code.push('they say yes to what was read back, and a part of it: the same is asked once more, and nothing goes by that')

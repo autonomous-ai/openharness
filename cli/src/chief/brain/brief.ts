@@ -14,7 +14,7 @@ import { asksPast, followsPast } from './back.js'
 import { errorKind } from '../../lib/log.js'
 import { heedful, type Advised } from '../decide/advice.js'
 import type { ChiefAgent, ChiefMessage, Decision, Log, Reader } from '../types.js'
-import { naming } from './beside.js'
+import { namesIt, naming } from './beside.js'
 import { clash, type Plan } from './plans.js'
 import { isIdea } from './check.js'
 import type { Decisions } from './decisions.js'
@@ -23,7 +23,7 @@ import type { Turn } from './deliver.js'
 import { asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, asksWhy, content, doubts, isOrder, isQuestion, leavesIt, plain, wantsMore, type Put, type Tongue, type Advice } from './heard.js'
 import { asSaid } from './lead.js'
 import { mentioned, NAMED, named, namesOf, type Name } from './names.js'
-import { byPlace, inOrderOf, justOf, mayBe, mayName, saysWhom } from './saidWhom.js'
+import { byPlace, inOrderOf, justOf, whomTheyMean, mayName, saysWhom } from './saidWhom.js'
 import { changeOf, givesIt, slipOf } from './slip.js'
 import type { Notes } from './notes.js'
 import { isBehind, type Behind } from './speech.js'
@@ -70,6 +70,8 @@ export interface Exchange {
   isDoubted?: true
   /** An order for an agent is in it, though the words alone do not show it (orders.ts). */
   isOrder?: true
+  /** Of their order, the part for one who got nothing, where Chief asked whom that is. */
+  rest?: string
   /** [id]: it was not there yet, so its end is still to come, with what goes again if it never arrives. [asks]: that agent asks something first. */
   sent?: Array<{ agent: string; ok: boolean; /** Nobody knows whether it arrived. */ unknown?: true; held?: boolean; asks?: true; id?: string; text?: string; /** What it was told, the first line of it, for as long as it is asked about. */ went?: string; decision?: string; unwanted?: true }>
   ms?: number
@@ -446,6 +448,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       // What this turn needs stands right before what they said, where a small model heeds it.
       if (turn.points === 'last') text += `With this they point at what you said last, and at nothing else: "${turn.before}" Answer of that alone, in one short sentence, and not in the words that they have heard. It is about no other question that waits, and about nothing that they chose before. Where nothing more is known of it, say that, and do not ask what they mean. No tool.\n`
       else if (asked) text += `They were just asked ${asked.id}: "${asked.spoken}"\n${asked.advice ? `Behind it you said what you would do: "${asked.advice.said}" A bare yes is to that, and takes "${asked.options[asked.advice.option]}".\n` : ''}${isIdea(asked) ? 'That is your own idea: nobody asked for it, and nobody waits for it.\n' : ''}${asked.about ? `What it is: ${asked.about}\n` : ''}${asked.facts.length ? `What is known about it: ${asked.facts.join('; ')}.\n` : ''}`
+      if (turn.waits) text += `Before that you asked: "${turn.waits}" That still waits for their yes: nothing of it has gone to anybody, and it is what counts of all that they said on it before.\n`
       // "That one." is to this, and it was taken for the answer to a question of the talk before (2026-12-30).
       else if (turn.before.includes('?')) text += `You have just asked them: "${turn.before}"\n`
       if (background) {
@@ -481,8 +484,9 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       const spoken = byPlace(turn.heard) ? inOrderOf(agents, { before: turn.before, talk: turn.talk ?? [] }) : []
       const just = /(?:^| )(?:tell|ask|remind) (?:it|them|that one)(?= )/u.test(plain(turn.heard)) ? justOf(agents, { heard: turn.heard, before: turn.before, talk: turn.talk ?? [] }) : undefined, one = agents.find(({ id }) => id === just)
       if (one) text += `"It" and "them" are ${nameOf(one.id)}, the one that was just spoken of: do not ask which.\n`
+      const are = whomTheyMean(agents, { heard: turn.heard, before: turn.before, talk: turn.talk ?? [] }), isOpen_ = are.agents.length > are.n
       // Of three it went to the one that the model picked: "do not ask" is only for what can be one alone.
-      if (spoken.length > 1) text += `The agents that this talk was about, in the order they came up: ${spoken.map(nameOf).join(', ')}. ${spoken.length === 2 && !mayBe(agents, { heard: turn.heard, before: turn.before, talk: turn.talk ?? [] }).agents.length ? '"The first one", "the other one" and "the two" are said of these, unless their words are about a question or its options: say which by its name, and do not ask.' : '"The first one" and "the last one" go by that order: say which by its name. Where "the other one", "the two" or "both" may be more than one of these, ask which, with their names, and pick none.'}\n`
+      if (spoken.length > 1) text += `The agents that this talk was about, in the order they came up: ${spoken.map(nameOf).join(', ')}. ${spoken.length === 2 && !isOpen_ ? '"The first one", "the other one" and "the two" are said of these, unless their words are about a question or its options: say which by its name, and do not ask.' : '"The first one" and "the last one" go by that order: say which by its name. Where "the other one", "the two" or "both" may be more than one of these, ask which, with their names, and pick none.'}\n`
       // Its own pick is in nothing the model reads until they ask for it.
       const viewed = asked && (asksView(turn.heard) || leavesIt(turn.heard)) ? [asked] : asksView(turn.heard) ? waiting.slice(0, 3).map(heedful) : []
       if (viewed.length) text += `They ask what you would do. ${viewed.map((d) => `On ${d.id} your own view is "${d.options[d.pick]}"${d.why ? `: ${d.why}` : '. It goes by what they chose before, with ones like it, and you know no other reason: name none.'}`).join(' ')}\n`
@@ -507,7 +511,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       }
       if (turn.earlier) text += `You asked them back about this order of theirs: "${turn.earlier}". What they say now answers that. With it the order is whole: call tell.\n`
       if (written?.length && !isBare && !its?.isAll) {
-        text += `This is what search finds for what they ask, the newest last: where they just talk with you, it has nothing to do with it. "You" and "your" in an agent's words are the person's own.\n${written.map((line) => `- ${line}`).join('\n')}\n`
+        text += `This is what search finds for ${namesIt(turn.heard) ? 'what they ask' : 'what you had just told them'}, the newest last: where they just talk with you, it has nothing to do with it. "You" and "your" in an agent's words are the person's own.\n${written.map((line) => `- ${line}`).join('\n')}\n`
           + (isPast ? '' : 'Answer from it at once, with no tool: from the newest that tells it, as an older one may be over. Only where none of it tells what they ask, and nothing else you were given does, look further.\n')
       }
       if (isPast) text += 'They ask of days that are over, and the page has no more of those: call look_back once, with the words that matter and the days they mean. Say the day with what you tell, and nothing of it as if it were so now.\n'
