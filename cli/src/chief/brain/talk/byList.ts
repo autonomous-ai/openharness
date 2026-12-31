@@ -1,7 +1,8 @@
 /** What waits, as they speak of it: which of it they want now, which not, and what is left as it is. */
 import { oneLine } from '../brief.js'
-import { asksElse, isHum, isNo, letsItBe, shares } from '../heard.js'
-import { BUSY_MS, busyUntil, isBusy, isWait, opensIt, wantsIt, whenIn } from '../opening.js'
+import { asksElse, asksMore, isHum, isNo, letsItBe, shares } from '../heard.js'
+import { mentioned } from '../names.js'
+import { asksWhatSaid, asksWhichOnes, BUSY_MS, busyUntil, isBusy, isWait, opensIt, wantsIt, whenIn, whoseSaid } from '../opening.js'
 import { laterSaid, moreWaits, offSaid, pick, restSaid, whatWaits, whichTopicSaid } from '../picking.js'
 import { ownReport } from '../report.js'
 import { answersSaid, nothingSaid, SAID } from '../speech.js'
@@ -16,10 +17,12 @@ export interface ByList {
 }
 
 export function openByList(talk: Talking): ByList {
-  /** What was answered while they were away, for one who wants to hear it. */
-  const tellAnswers = (): string => {
-    const all = talk.finished.map(({ agent, asked, said }) => ({ who: talk.nameOf(agent.id), asked: oneLine(asked.text, 60).replace(/[.!?…]+$/, ''), says: ownReport({ order: asked.text.split('\n')[0], words: said.text, tongue: talk.tongue })?.what }))
-    talk.finished = []
+  /** Those that were counted and not named, else all. */
+  const counted = (): Talking['finished'] => { const done = talk.finished.filter(({ isDone }) => isDone), stopped = talk.finished.filter(({ isDone }) => !isDone); return done.length > 2 ? stopped.length > 2 ? talk.finished : done : stopped.length > 2 ? stopped : talk.finished }
+  /** What was answered while they were away, for one who wants to hear it: [of] these agents, or all. */
+  const tellAnswers = (of?: ReadonlySet<string>): string => {
+    const all = talk.finished.filter(({ agent }) => !of || of.has(agent.id)).map(({ agent, asked, said, isDone }) => ({ isDone, who: talk.nameOf(agent.id), asked: oneLine(asked.text, 60).replace(/[.!?…]+$/, ''), says: ownReport({ order: asked.text.split('\n')[0], words: said.text, tongue: talk.tongue })?.what }))
+    talk.finished = of ? talk.finished.filter(({ agent }) => !of.has(agent.id)) : []
     return answersSaid(all, talk.tongue)
   }
   /** What is before them stays in the list: only what they put off goes from it. Then what they had picked, or what else waits. */
@@ -33,6 +36,13 @@ export function openByList(talk: Talking): ByList {
     const { heard, asked, stands: { opens, picks, rest } } = turn
     const all = talk.waits(), got = pick(heard, [...all, ...talk.ideaRows()], { offered: picks, asked, queue: talk.queue, about: rest ?? (opens && { ids: opens }) }, talk.now())
     const some = (n: number): string => (n === 1 ? 'one' : String(n))
+    if (turn.stands.did && talk.finished.length) {
+      const { did: _, ...left } = turn.stands
+      if (asksWhichOnes(heard)) return did('they ask whose work that was', () => talk.finish(turn, whoseSaid([...new Set(counted().map(({ agent }) => talk.nameOf(agent.id)))], talk.tongue), { ...left, did: true }))
+      const named = mentioned(talk.reader.agents(), heard).map(({ agent }) => agent.id), isTold = named.length > 0 && named.every((id) => talk.finished.some(({ agent }) => agent.id === id))
+      // With a question beside it "what did it say?" may be of either: whose they mean, they say.
+      if (asksWhatSaid(heard) ? isTold || (!named.length && !opens) : asksMore(heard) && !opens) return did('they want to hear what was answered', () => talk.finish(turn, tellAnswers(isTold ? new Set(named) : undefined), { ...left, did: true }))
+    }
     /** The first of these now, and the others after it by themselves. */
     const go = (ids: string[], line: string): Promise<true> => did(line, async () => {
       // What they bring up themselves comes before what they had picked. A pick from the list is all they want of it.

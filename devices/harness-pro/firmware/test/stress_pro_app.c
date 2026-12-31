@@ -128,7 +128,6 @@ bool pro_cable_line(const char *op, const char *to)
 }
 bool pro_cable_connected(void) { return true; }
 bool pro_cable_send_open(const char *id, const char *row, bool swipe) { (void)id; (void)row; (void)swipe; return leaves(); }
-bool pro_cable_send_notif_read(const char *a, const char *t) { (void)a; (void)t; return leaves(); }
 bool pro_cable_request_library(int offset, uint32_t request) { atomic_store(&g_library_id, request); atomic_store(&g_library, offset); return leaves(); }
 bool pro_cable_library_supported(void) { return true; }
 bool pro_cable_needs_text(const char *id) { (void)id; return leaves(); }
@@ -215,7 +214,6 @@ void audio_silence(void) { atomic_store(&g_silenced, true); }
 void audio_speech_volume(unsigned percent) { if (percent > 100) abort(); atomic_store(&g_volume, percent); }
 bool audio_beep_active(void) { return atomic_load(&g_busy); }
 void audio_beep(void) { if (!audio_speaking()) atomic_store(&g_chime, true); }
-void audio_chime(void) { audio_beep(); }
 unsigned audio_speech_level(void) { return 40; }
 bool audio_speech_waits(void) { return rnd() % 8 == 0; }
 bool audio_speech_ready(void) { return rnd() % 8 != 0; }
@@ -425,7 +423,7 @@ static void questions(void)
 static void welcome(void)
 {
     pro_app_needs_on(true, false);
-    if (rnd() % 4) (void)pro_app_chief_ready(rnd() % 4, rnd() % 2);
+    if (rnd() % 4) pro_app_chief_ready(rnd() % 4, rnd() % 2);
     roster();
 }
 static void *computer(void *seed)
@@ -451,7 +449,7 @@ static void *computer(void *seed)
         }
         case 8: { const char *order[] = {id, g_ids[3], g_ids[9]}; pro_app_chief_keys(order, 3); break; }
         case 24: case 25: { const char *green[] = {id, g_ids[5], g_ids[rnd() % 120]}; pro_app_chief_news(green, (int)(rnd() % 4)); break; }
-        case 9: if (rnd() % 6 == 0) pro_app_chief_gone(); else (void)pro_app_chief_ready(rnd() % 4, rnd() % 2); break;
+        case 9: if (rnd() % 6 == 0) pro_app_chief_gone(); else pro_app_chief_ready(rnd() % 4, rnd() % 2); break;
         case 10: case 11: case 12:
             if (atomic_exchange(&g_replies, 0)) pro_app_voice_result(rnd() % 6 ? PRO_VOICE_OK : PRO_VOICE_ERROR, rnd() % 2 ? "" : id, NULL);
             break;
@@ -493,8 +491,8 @@ static bool until(bool (*met)(void), const char *what)
         nap(1000);
     }
     const struct pod_chief *c = &pro_app_test_pod()->model.chief;
-    fprintf(stderr, "stress_pro_app: after the storm: %s (ready %d quiet %d talk %d recording %d thinking %d speaking %d heard %d, voice %d waiting %d, screen %d, mic %d)\n",
-            what, c->ready, c->quiet, c->talk, c->recording, c->thinking, c->speaking, c->heard_at != 0, pro_voice_open(), pro_voice_waiting(),
+    fprintf(stderr, "stress_pro_app: after the storm: %s (ready %d talk %d recording %d thinking %d speaking %d heard %d, voice %d waiting %d, screen %d, mic %d)\n",
+            what, c->ready, c->talk, c->recording, c->thinking, c->speaking, c->heard_at != 0, pro_voice_open(), pro_voice_waiting(),
             pro_app_test_pod()->nav.screen, atomic_load(&g_mic));
     return false;
 }
@@ -536,8 +534,7 @@ int main(int argc, char **argv)
     pro_app_link(false, NULL);
     pro_app_link(true, "Mac");
     if (pro_app_asleep()) pro_app_wake(PRO_WAKE_TOUCH);
-    (void)pro_app_chief_ready(true, true);
-    if (C.quiet) contact(360, 350, 360, 350, 1400);
+    pro_app_chief_ready(true, true);
     // From wherever they are to the light; a talk is over by it, and then the glass goes back to where that began.
     for (int i = 0; i < 6 && !rests(); i++) {
         pro_app_button_press();

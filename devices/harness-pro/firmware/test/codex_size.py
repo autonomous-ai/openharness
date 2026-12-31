@@ -17,10 +17,6 @@ base = here / "codex_size_baseline.txt"
 TOL = 0.03
 # label: (screen, region x0 y0 x1 y1 in the 720 x 720 render)
 REGIONS = {
-    "look:be": ("look:be", (150, 180, 620, 480)),                    # working, a closer look
-    "look:cli": ("look:cli", (150, 180, 620, 480)),                  # asking; the "?" bubble is cream, not blue: never measured
-    "look:be:offline": ("look:be:offline", (150, 180, 620, 480)),    # rest
-    "look:docs": ("look:docs", (150, 180, 620, 480)),                # done
     "live": ("live", (492, 90, 684, 205)),                           # backend's key, at work
     "live:rest": ("live", (36, 300, 228, 415)),                      # and harness-cli's, at rest
 }

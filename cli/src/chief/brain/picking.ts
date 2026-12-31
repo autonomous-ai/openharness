@@ -14,7 +14,7 @@ import { thenSaid, timeIn, whenSaid } from './when.js'
 import type { ChiefAgent, Decision } from '../types.js'
 
 /** One that waits, as DECISIONS has it, in its order. */
-export interface Waits { id: string; topic: string; agent: string; question?: string; options?: string[] }
+export interface Waits { id: string; topic: string; agent: string; question?: string; options?: string[]; /** Its agent only told something, and asked nothing: that it is theirs to decide Chief found. */ isTold?: true }
 export interface Before {
   /** Those that were just named to them (`whatWaits`): a plain yes takes them, and "the first one" is the first of these. */
   offered?: string[]

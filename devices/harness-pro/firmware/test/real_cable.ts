@@ -210,7 +210,7 @@ export class World {
       voice: async () => this.speaker, start: () => ({ stop: () => {} }), connected: () => {}, left: () => {}, wakeDisplay: () => {}, look: async () => {}, soon: () => {}, here: () => {},
       talking: () => {}, mayBegin: () => true, volumes: { of: () => 10, set: () => {} },
       // The record every computer of the person's shares: it outlives Harness.
-      quiet: { isQuiet: () => this.quiet, held: (is) => { this.quiet = is; this.desk.quieted() }, told: () => { this.quiet = true; this.desk.quieted() } },
+      quiet: { isQuiet: () => this.quiet, told: () => { this.quiet = true; this.desk.quieted() } },
     })
     this.session = new CableSession(this.host(), new DialLog(this.folder), this.open)
     this.desk.list(this.rows)
@@ -394,7 +394,6 @@ export class World {
 
   private touch(down: number, x: number, y: number, ms: number): void { this.finger.push([down, x, y, this.t + ms]) }
   tap(x = 360, y = 354, ms = this.int(50, 160)): void { this.note(`> they tap at ${x}, ${y}`); this.touch(1, x, y, 0); this.touch(0, x, y, ms) }
-  hold(ms = 1_400): void { this.note('> they hold the light'); this.touch(1, 360, 354, 0); this.touch(1, 363, 355, 600); this.touch(0, 362, 353, ms) }
   swipe(isLeft: boolean): void {
     this.note(`> they swipe ${isLeft ? 'left' : 'right'}`)
     const [from, to] = isLeft ? [610, 110] : [110, 610]
@@ -514,7 +513,7 @@ export class World {
       // What was damaged may have been the one word of it: then the longer limits of both ends hold.
       if (ms > (this.t - this.hurtAt < 100_000 ? 95_000 : most)) throw new Broken(`${what} for ${ms} ms, since ${(from / 1000).toFixed(2)}`)
     }
-    // The one sentence that a hold gets is no talk to the computer.
+    // The one sentence that a touch gets while he is out is no talk to the computer.
     holds('a talk on the Pro alone', talk && !note && !computer?.talks && !computer?.clip?.own?.isAside, 2_000)
     holds('a talk on the computer alone', !talk && computer?.talks === true, 2_000)
     holds('a microphone open on the Pro alone', mic && !isOpen, 1_500)

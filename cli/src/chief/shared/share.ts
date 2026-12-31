@@ -59,8 +59,8 @@ const OPEN_BYTES = 4 * 1024 * 1024
 const ROUNDS = 10_000
 
 const pack = promisify(gzip), unpack = promisify(gunzip)
-/** One word on quiet: `q` counts them, each one more than the highest its computer held. */
-interface QuietLine { on: string; q: number; is: boolean; until?: string; by: 'hold' | 'said' }
+/** They said that Chief is to be quiet until then: `q` counts these, each one more than the highest its computer held. */
+interface QuietLine { on: string; q: number; until: string }
 /** setTimeout waits 24.8 days at most. */
 const LONGEST_TIMER_MS = 2 ** 31 - 1
 
@@ -184,8 +184,6 @@ export interface ShareDeps {
   over?(): void
   /** Whether Chief is to be quiet changed, at this computer or another, or its time ran out. */
   quiet?(): void
-  /** Stop reading pages here when the account's choice changes. */
-  history?(): void
   log(line: string): void
   now?: () => number
 }
@@ -295,7 +293,6 @@ export class Share {
   wrote(to?: string): void {
     if (isTime(to)) this.to = to
     this.begin()
-    this.book()?.news('settings', () => {})
     this.arm('soon', SOON_MS, () => { this.exchangeAll() })
   }
 
@@ -430,11 +427,6 @@ export class Share {
   /** The newest word on the log of Chief's steps (watch/store.ts), and that it is about to be done here. */
   private steps: { w: string; on: string; is: boolean; isToDo?: boolean } | undefined
   private setTo(line: Line): void {
-    if (typeof line.history === 'boolean') {
-      this.deps.history?.()
-      this.deps.tell({ shared: true })
-      return
-    }
     if (typeof line.steps === 'boolean') return this.setSteps(line, line.steps)
     const { on, w, pro, volume: level, mode } = line as Line & { pro: string; volume: number; mode?: string }, had = this.volumes.get(pro)
     if (mode !== undefined && !(this.mode && (this.mode.w > w || (this.mode.w === w && this.mode.on > on)))) this.mode = { w, on, is: mode }
@@ -476,37 +468,34 @@ export class Share {
    *  by minutes. A clock is only asked when it ends by itself. */
   private quietLine: QuietLine | undefined
   private heardQuiet(line: Line): void {
-    const { on, q, is, until, by } = line as Line & QuietLine, had = this.quietLine
+    // Until 2026-12-31 a hold of a light wrote one too, with no end: nothing would ever take that back.
+    if (line.by !== 'said') return
+    const { on, q, until } = line as Line & QuietLine, had = this.quietLine
     if (had && (had.q > q || (had.q === q && had.on >= on))) return
-    this.quietLine = { on, q, is, ...(until !== undefined && { until }), by }
+    this.quietLine = { on, q, until }
     clearTimeout(this.timers.get('quiet'))
     this.timers.delete('quiet')
-    const left = until === undefined ? 0 : Date.parse(until) - this.now()
+    const left = Date.parse(until) - this.now()
     // Past the longest a timer waits it is looked at again then.
-    if (is && left > 0 && !this.isStopped) this.timers.set('quiet', setTimeout(() => { this.timers.delete('quiet'); this.deps.quiet?.() }, Math.min(left, LONGEST_TIMER_MS)).unref())
+    if (left > 0 && !this.isStopped) this.timers.set('quiet', setTimeout(() => { this.timers.delete('quiet'); this.deps.quiet?.() }, Math.min(left, LONGEST_TIMER_MS)).unref())
     this.deps.quiet?.()
   }
 
-  /** Chief is to say nothing of its own: they asked so at one of their computers, for good or until a time that has not come. */
+  /** Chief is to say nothing of its own: they asked so at one of their computers, until a time that has not come. */
   get isQuiet(): boolean {
-    const line = this.quietLine
-    return line?.is === true && (line.until === undefined || Date.parse(line.until) > this.now())
+    return this.quietLine !== undefined && Date.parse(this.quietLine.until) > this.now()
   }
 
-  /** They held a Pro's light here: quiet, or no more. It wins over any quiet they said, whatever its time. */
-  held(is: boolean): Promise<void> { return this.setQuiet({ is, by: 'hold' }) }
-
-  /** They told Chief to be quiet until [until]. Never shortens a quiet that stands: one held, or one said for longer. */
-  told(until: string): Promise<void> { return this.setQuiet({ is: true, until, by: 'said' }) }
-
-  private async setQuiet(word: Omit<QuietLine, 'on' | 'q'>): Promise<void> {
+  /** They told Chief to be quiet until [until]. Never shortens a quiet that stands. */
+  async told(until: string): Promise<void> {
     await this.alone(() => {
       const book = this.book()
       // What another computer said of it before is read first.
       book?.readOn()
       const had = this.quietLine
-      if (word.by === 'said' && this.isQuiet && (had!.until === undefined || had!.until >= word.until!)) return
-      book?.write('quiet', { q: (had?.q ?? 0) + 1, ...word })
+      if (this.isQuiet && had!.until >= until) return
+      // `is` and `by` as a computer with an older Harness reads them.
+      book?.write('quiet', { q: (had?.q ?? 0) + 1, is: true, until, by: 'said' })
     })
     // The others are told at once: it cuts what they say.
     this.begin()

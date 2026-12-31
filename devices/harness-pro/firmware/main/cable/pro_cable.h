@@ -38,8 +38,6 @@ bool pro_cable_send_app_pick(const char *app);
 bool pro_cable_chief(const char *op, const char *what);
 // The same of a line (live-talk.md): `to`, the agent it is with. talk and next.
 bool pro_cable_line(const char *op, const char *to);
-// notif.read: this notification was read on the Pro. The daemon ignores one without a valid token, so a bad one is not sent (false).
-bool pro_cable_send_notif_read(const char *agent_id, const char *read_token);
 // player.library.get. `offset` 0..1000000. `request` is remembered: only the reply to the latest request is delivered.
 // Never waits (the render task sends it); false when it could not go out, and pro_app asks again.
 bool pro_cable_request_library(int offset, uint32_t request);

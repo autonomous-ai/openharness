@@ -4,7 +4,7 @@
  * question. All the rest is in its facts, for when they ask.
  */
 import { TONES, type Decision, type Tone } from '../types.js'
-import { buildersWords, plain, tongueOf, wrongTongue, type Tongue } from './heard.js'
+import { buildersWords, content, plain, tongueOf, wrongTongue, type Tongue } from './heard.js'
 import type { Answer } from './look.js'
 import { jsonIn } from './reason.js'
 import { AFTER_A_THING, BEFORE_A_THING, DOES_VI } from './words.js'
@@ -32,14 +32,22 @@ const WEIGHS = new RegExp(`\\b(?:${[
   'đồng ý', 'cho phép', 'xin phép', 'trái luật', 'luật cấm', 'dị ứng', 'số điện thoại', 'luật sư', 'phạm luật', '(?:bị|sẽ|có thể) kiện', 'kiện (?:mình|tụi|chúng|ra|tụng)', 'bị phạt', 'trẻ con', 'trẻ em', 'con nít', 'em bé', 'riêng tư', '(?:thông tin|dữ liệu|ảnh) cá nhân', 'địa chỉ nhà', 'mật khẩu',
   '(?:bị|làm|để) lộ', 'lộ (?:ra|mật|thông|tên|địa|số)', 'rò rỉ', 'khiếu nại', 'phàn nàn', 'nguy hiểm', 'chưa thử', 'chưa kiểm tra', 'chưa sao lưu', 'không có bản sao', '(?:anh|chị|bạn|em|mình|đã) (?:đã |có |từng )?(?:dặn|nói|bảo|kêu)',
 ].join('|')})(?=$|[^\\p{L}])`, 'iu')
+/** Beside these a question has words of its own. */
+const HELPS = /^(?:shall|should|could|would|can|want)$/u
 /** What a tap on a row says: they have just read its topic, and hear the question alone, with the topic before it where it names nothing ("The
  *  new price page: Put it up tonight?"). Twenty words before they could answer was too many (chief-brain.md, open 2). Never `question` in its
- *  place: a yes to that may mean the opposite of the spoken one. */
-export function tappedSaid(spoken: string, topic = ''): string {
+ *  place: a yes to that may mean the opposite of the spoken one. "Okay?" and "Try it?" say nothing by themselves, and nobody is sent to the screen for the rest: with
+ *  no topic they come with the sentence that says what it is about, by [does], what their yes would do. */
+export function tappedSaid(spoken: string, topic = '', does = ''): string {
   const asks = questionOf(spoken)
   if (!asks || asks === spoken.trim()) return spoken
   // A yes without it would be one to something they were not told.
   const final = sentences(spoken).filter((one) => one !== asks && (NO_WAY_BACK.test(one) || WEIGHS.test(one)))
+  if (!topic && content(asks).filter((word) => !HELPS.test(word)).length < 2) {
+    const before = sentences(spoken).slice(0, sentences(spoken).lastIndexOf(asks)), its = new Set(content(does)), near = before.map((one) => content(one).filter((word) => its.has(word)).length), most = Math.max(...near)
+    const from = most > 0 ? near.lastIndexOf(most) : before.length - 1
+    return [...before.filter((one, at) => at >= from || final.includes(one)), asks].join(' ')
+  }
   if (final.length) return [...final, asks].join(' ')
   if (!topic || saysWhat(asks, topic)) return asks
   return `${topic.charAt(0).toUpperCase()}${topic.slice(1)}: ${asks}`

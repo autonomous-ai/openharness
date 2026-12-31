@@ -132,7 +132,7 @@ import { PANE_TOLD_MS, PANE_WAIT_MS, SETTLE_WITHIN_MS } from '../cable/paneDeliv
 import { chiefFolder } from '../chief/folder.js'
 import { startChiefProcess } from '../chief/host.js'
 import { voiceAccess } from '../chief/model.js'
-import { DEVICES, STANDBY } from '../chief/standby.js'
+import { OUT, STANDBY } from '../chief/standby.js'
 
 /** A failed open's toast as the device reads it: its typed line's words (#5364). */
 const openedLine = (opened: unknown): unknown =>
@@ -1516,8 +1516,8 @@ describe('Chief at the devices', () => {
     // What is shared between their computers: chief/shared.
     expect(tell('chiefWrote')).toBeUndefined()
     expect(await tell('chiefTake', { id: 'd1' })).toEqual({ ok: true })
-    // Reading old sessions is off for a new account.
-    expect(await tell('chiefPast', { machine: core.machine.id(), limit: 5 })).toBe(NOT_NOW)
+    // What they answered in old sessions: chief/decide.
+    expect(await tell('chiefPast', { machine: core.machine.id(), limit: 5 })).toEqual({ answers: [], more: false })
     expect(await tell('chiefForget')).toMatchObject({ ok: expect.any(Boolean) })
   })
 
@@ -1682,7 +1682,7 @@ describe('Chief at the devices', () => {
     const all = STANDBY[lang]
     await eventually(() => expect(logs).toContain(`[chief] kept sentences · ${all.length} of ${all.length}`))
     // The one for a voice that is away first.
-    expect([asked, asked[0]]).toEqual([all, DEVICES.out[lang]])
+    expect([asked, asked[0]]).toEqual([all, OUT[lang]])
   })
 
   it('says the sentences for an hour without a voice from this computer, once they were made', async () => {

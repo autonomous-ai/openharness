@@ -6,7 +6,6 @@ import type { Decision, Mode } from '../../types.js'
 import { asHeard, takes } from '../../decide/advice.js'
 import { isGrave } from '../../decide/final.js'
 import { yesTo } from '../../decide/yesTo.js'
-import { asksHistory, HISTORY_ASKED } from '../../decide/history.js'
 import { asksMode, MODE_ASKED, MODE_SAID } from '../../decide/mode.js'
 import { type Exchange, LATELY_MS, type Stands, took } from '../brief.js'
 import { asksApproval, asksChanged, callsSaid, changeOf, isChange, isForNext, lastOf, stopping, wantsNone } from '../change.js'
@@ -541,36 +540,6 @@ export function openByCode(talk: Talking): ByCode {
       }
       return did(rest ? 'what else they said waits: it is no answer, and no order' : 'nothing else is said', () => talk.finish(turn, ''))
     }
-    const history = talk.history, historyWish = turn.forRoom || turn.mayBeCall ? undefined : asksHistory(heard)
-    if (history && (historyWish !== undefined || turn.stands.history)) {
-      const set = (on: boolean): Promise<true> => {
-        history.set(on)
-        const enabled = history.get()
-        return did('learning from old sessions: ' + (enabled ? 'on' : 'off'), () => talk.finish(turn, enabled
-          ? (talk.tongue === 'vi' ? 'Chief sẽ học từ các phiên cũ.' : 'I’ll learn from your old sessions.')
-          : (talk.tongue === 'vi' ? 'Chief không học từ các phiên cũ.' : 'I won’t learn from your old sessions.'), { asks: asked?.id }))
-      }
-      if (historyWish !== undefined) {
-        const whose = await whoseWish(turn)
-        if (turn.signal.aborted) return true
-        if (whose === 'others') {
-          talk.passesOver(turn)
-          turn.spoken = true
-          return did('another voice: nothing changes', () => talk.listenOn())
-        }
-        if (whose === 'unknown') return did('no verdict: nothing changes', () => talk.finish(turn, talk.tongue === 'vi' ? 'Chief chưa nghe rõ. Nói lại nhé?' : 'I couldn’t tell who spoke. Please repeat that.'))
-        if (!historyWish || history.get()) return set(historyWish)
-        return did('ask before learning from old sessions', () => talk.finish(turn, HISTORY_ASKED[talk.tongue], { history: true }))
-      }
-      if (!turn.forRoom && (isYesOrNo(heard) || agrees_(heard))) {
-        if (isNo(heard) || turn.broke || isShaky(heard, turn.unsure) || takenBack(heard, asked, turn.before)) {
-          return did('no permission to learn', () => talk.finish(turn, SAID.okay[talk.tongue], { asks: asked?.id }))
-        }
-        if (turn.isAmong && !turn.isByName) return did('a yes with no name', () => talk.askName(turn, [], { isChiefs: true }))
-        if (isYes(heard) && isYesOrNo(heard)) return set(true)
-        return did('no clear permission to learn', () => talk.finish(turn, SAID.okay[talk.tongue], { asks: asked?.id }))
-      }
-    }
     const newMode = turn.forRoom ? undefined : turn.stands.mode
     if (newMode && isNo(heard)) return did('no other mode, then', () => talk.finish(turn, SAID.okay[talk.tongue], { asks: asked?.id }))
     if (newMode && agrees_(heard)) {
@@ -593,7 +562,7 @@ export function openByCode(talk: Talking): ByCode {
     // It might send the other option: what was read back, or was to be confirmed, is refused, and that is all.
     if (turn.isAmong && (turn.second || stands.byName === 'yes') && (isNo(heard) || isOnlyNo(heard))) return did('a no to what was read back sends nothing', () => talk.finish(turn, SAID.unsaid[talk.tongue], { heardBySession: true }))
     // "Yes, Shop.", to "To confirm, say no, Shop", may confirm that no.
-    if (stands.byName === 'no' && turn.isByName && isYes(heard)) return did('they were asked for a no, and that is a yes: nothing goes, and it is asked again', () => talk.finish(turn, questionsIn(turn.before) || turn.before, { ...stands, byName: undefined, ...(asked && { asks: asked.id }) }))
+    if (stands.byName === 'no' && turn.isByName && isYes(heard)) return did('they were asked for a no, and that is a yes: nothing goes, and it is asked again', () => talk.finish(turn, turn.before, { ...stands, byName: undefined, ...(asked && { asks: asked.id }) }))
     const wasBack = turn.put?.how === 'back' || turn.isBack === true || putsOwn(stands)
     // They may have heard half of it, or none, and it may be minutes ago. What they choose by its own words is as clear as ever.
     if (turn.broke && !stands.opens && !stands.tells && (asked || wasBack || turn.second || asksIt) && (isYesOrNo(heard) || isHum(heard) || agrees_(heard) || isGladYes(heard) || wantsAsked(heard) || isRetry(heard) || (leadsWithYes(heard) && !shares(heard, `${turn.before} ${asked ? `${asked.question} ${asked.options.join(' ')}` : ''}`)))) {
@@ -1342,7 +1311,7 @@ export function openByCode(talk: Talking): ByCode {
         talk.queue = [asked.id, ...talk.queue.filter((id) => id !== asked.id)]
         return did('they want it told: it goes to that agent, and what they were asked comes again', () => talk.finish(turn, '', { goesOn: true }))
       }
-      if (given.ok) return sentThen(turn, 'they want it asked, or told: it goes to that agent in their own words', turn.rest || undefined, did, offer.isDoubted)
+      if (given.ok) return sentThen(turn, 'they want it asked, or told: it goes to that agent in their own words', turn.rest || offer.besides, did, offer.isDoubted)
       if (turn.asking) return await asks()
       if (given.over) return isOver(given.over)
       if (!given.ok && given.isClosed) return did('the agent that was asked about is no longer there: nothing is sent, and to no other', () => aside(SAID.closed[talk.tongue]))
@@ -1556,7 +1525,7 @@ export function openByCode(talk: Talking): ByCode {
       })
     }
     if (asksDecided(heard) || asksChanged(heard) || asksApproval(heard)) {
-      const answer = callsSaid(heard, [...talk.decisions.all(), ...(talk.history?.get() ? talk.decisions.past() : [])], talk.tongue, talk.past, talk.now())
+      const answer = callsSaid(heard, [...talk.decisions.all(), ...talk.decisions.past()], talk.tongue, talk.past, talk.now())
       if (answer) return did('they ask what they decided on this subject', () => talk.finish(turn, answer, { asks: asked?.id }))
     }
     if (asksDecided(heard) && !content(heard.replace(/[\p{L}]*(?:decid|quyết|answer|order)\p{L}*/giu, '')).length) {

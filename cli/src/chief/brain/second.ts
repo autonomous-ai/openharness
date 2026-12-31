@@ -67,6 +67,8 @@ const A_THING = /^(?:(?:the|a|an|my|your|our|their|his|her|its|this|that|these|t
 /** It breaks off: "when shop" of "when Shop is done", which nobody can keep to. It had been read back, and garden did it at once (2026-12-30). [names]: the agents'. */
 export function isHalfLimit(limit: string, names: string[]): boolean {
   const said = plain(limit).replace(LEADS_IN, ''), isName = (words: string): boolean => names.some((name) => plain(name) === words.replace(/^the /u, ''))
+  // "Only once" is how often, and whole.
+  if (/(?:^| )(?:only|just) once$/u.test(plain(limit))) return false
   if (said === '' || /(?:^| )(?:not|for|with|from|until|till|đừng|không|cho|với|đến)$/u.test(said) || stopsShort(limit.replace(/[\s.!…,;]+$/u, ''), names)) return true
   const rest = [OF_SENTENCE, OF_TIME].map((one) => (one.test(said) ? said.replace(one, '') : undefined))
   if (rest[0] !== undefined) return rest[0] === '' || isName(rest[0]) || (A_THING.test(rest[0]) && !SHORTLY.test(rest[0]))
@@ -151,6 +153,10 @@ export function repeatsLimit(heard: string, words: string): boolean {
  *  told too, which says the same. */
 const IS_SO = /^(?:the|an?|it|he|she|we|they|there|that|this|those|these|my|our|your|his|her|their|its|some|every|all) |^(?!(?:see|check|find|ask|tell|show|say|know) )(?:(?!(?:what|which|who|whether|if|that|where|how|when) )\p{L}+ ){1,3}(?:is|are|was|were|isn['’]t|aren['’]t|has|have|had|needs?|looks?|seems?|feels?|should|would|could|will|must) |^\p{L}+ (?:says|said|wants|wanted|asks|asked|thinks)(?=[ ,:])|^(?:\p{L}+ )+(?:quá|lắm)$|^(?:\p{L}+ ){1,5}(?:bị|vẫn|đang|cần|nên|hơi|chưa) /iu
 const isSo = (words: string, who: string): boolean => IS_SO.test(words.replace(/[.!?…]+$/u, '')) || words.toLowerCase().startsWith(`${who.toLowerCase()} `)
+/** "Đăng luôn đi": what is done, and nothing of what it is done to. Read back alone it says too little for what cannot be taken back. */
+const isBareAct = (words: string): boolean => { const rest = plain(words).split(' ').slice(1).join(' '); return rest === '' || CHATTER.test(rest) }
+/** What a question read back may take of what is said in one breath: behind it may stand how to confirm it, with the name, and what is longer loses its end, the question itself. */
+const ROOM = MOST_LETTERS - 45
 /** All that would be done, and by whom, as one question. */
 export function wholeSaid(who: string, { d, option, heard: all }: Whole, tongue: Tongue): string {
   const heard = partOf(all, who)
@@ -169,11 +175,11 @@ export function wholeSaid(who: string, { d, option, heard: all }: Whole, tongue:
   // What cannot be put as one order stands behind the question it answers: "Ask Mia", "Mia" of "who should get access?", "yes, but delete the old one first".
   const answers = (words: string): string => {
     const all = tongue === 'vi' ? `Với câu "${d!.question}", nói ${who}: ${words}, đúng không?` : `To "${d!.question}" should I tell ${who}: ${words}?`
-    if (all.length <= MOST_LETTERS) return all
+    if (all.length <= ROOM) return all
     // "Could you shorten it?" is nothing they can do about an agent's words: they hear that it is long, and how it ends.
     const ends = (question: string): string => (tongue === 'vi' ? `Câu hỏi dài, đoạn cuối là: "${question}" Bảo ${who}: ${words}, đúng không?` : `The question is long, and ends: "${question}" Should I tell ${who}: ${words}?`)
     const its = sentences(d!.question).slice(1)
-    while (its.length > 1 && ends(its.join(' ')).length > MOST_LETTERS) its.shift()
+    while (its.length > 1 && ends(its.join(' ')).length > ROOM) its.shift()
     return its.length ? ends(its.join(' ')) : all
   }
   if (d && option === undefined && !lastingOf(heard) && limitOf(heard) === undefined && afterYes(heard) === heard) return answers(inside(heard))
@@ -181,7 +187,7 @@ export function wholeSaid(who: string, { d, option, heard: all }: Whole, tongue:
   if (d && option === undefined && /^(?:no|nope|nah|không|thôi)(?!\p{L})/iu.test(heard.trim())) return answers(inside(heard))
   // An option of its own words is what is done; one that says no more than the question is that.
   const isIt = act !== undefined && (hasAll(act, said) || (/^\S+ (?:it|them|this|that|these|nó)$/iu.test(said) && plain(said).split(' ')[0] === plain(act).split(' ')[0]))
-  const own = lastingOf(said) && !isIt ? said : undefined, more = d ? beside(heard, `${act ?? ''} ${said}`) : '', isMoreIt = more !== '' && lastingOf(more) !== undefined && !JOINS.test(more)
+  const own = lastingOf(said) && !isIt ? said : undefined, more = d ? beside(heard, `${act ?? ''} ${said}`) : '', isMoreIt = more !== '' && lastingOf(more) !== undefined && !JOINS.test(more) && !isBareAct(more)
   if (d && !act && !own && !isMoreIt) return answers(option === undefined || (more && isYesOrNo(said)) ? inside(heard) : [said, more].filter(Boolean).join(', '))
   // The other way of two: "on Monday", of "publish it tonight, or on Monday?", and "the long title" to "Use the short title?".
   if (d && act && said && !own && !isYesOrNo(said) && !hasAll(act, said) && (hasAll(d.question, said) || (d.yes !== undefined && option !== d.yes))) return answers([said, more].filter(Boolean).join(', '))
@@ -197,11 +203,13 @@ export function wholeSaid(who: string, { d, option, heard: all }: Whole, tongue:
   const first = asked.replace(/^\p{Lu}/u, (one) => one.toLowerCase())
   return before ? `${before} ${asked}` : own && act && !IT.test(act) ? `${act.replace(/^\p{Ll}/u, (one) => one.toUpperCase())}: ${first}` : about ? `About ${about}: ${first}` : asked
 }
-/** [blind] cannot see what they ask, and say so: what a yes would do nobody knows, and they are told just that. [option]: the one that goes to [who]; without it [back], all of it as ever. */
-export const blindSaid = (blind: string, who: string, option: string | undefined, back: string, tongue: Tongue): string => {
-  const said = option === undefined ? '' : inside(bareOption(option)), isVi = tongue === 'vi'
+/** [blind] cannot see what they ask, and say so: what a yes would do nobody knows, and they are told just that. [goes]: what goes to [who]; without it [back], all of it as ever, and that alone where both are
+ *  too long. */
+export const blindSaid = (blind: string, who: string, goes: string | undefined, back: string, tongue: Tongue): string => {
+  const said = goes === undefined ? '' : inside(goes), isVi = tongue === 'vi'
   const asks = !said ? back : isYes(said) && isYesOrNo(said) ? (isVi ? 'Vẫn nói có nhé?' : 'Say yes anyway?') : isVi ? `Vẫn bảo ${who}: ${said}, đúng không?` : `Should I still tell ${who}: ${said}?`
-  return `${blind} ${isVi ? 'không thấy rõ mình đang đồng ý với cái gì.' : "can't see what it is saying yes to."} ${asks}`
+  const all = `${blind} ${isVi ? 'không thấy rõ mình đang đồng ý với cái gì.' : "can't see what it is saying yes to."} ${asks}`
+  return !said && all.length > ROOM ? back : all
 }
 /** What they said behind the yes, where it is something and no mere chatter. */
 export const isMore = (rest: string): boolean => rest !== '' && !CHATTER.test(plain(rest)) && !isYesOrNo(rest) && !isQuestion(rest) && !stopsShort(rest)
@@ -275,6 +283,8 @@ const SAYS_NOT = /(?:^| )(?:not|no|never|without|don|doesn|don t|doesn t|không|
 /** "Shall I tell Docs to cancel it and keep it in drafts?" is what their "No." was for. */
 const CALLS_OFF = /(?:^| )(?:cancel|call (?:it )?off|stop|keep|drop|hủy|huỷ|giữ|dừng|bỏ)(?= |$)/u
 const LEADS_LIMIT = /^(?:but|only|except|unless|until|nhưng|chỉ|trừ|miễn)(?= )/u
+/** They said a yes, and a limit beside it that no option says: it has to stand in what they are asked back. "They only take up space" is none. */
+export const limitsIt = (words: string): boolean => limitOf(words) !== undefined && words.split(/[,.;!?…]+|\s(?=(?:but|nhưng)\s)/iu).some((one) => LEADS_LIMIT.test(plain(one)))
 const LOST = /(?:^| )(?:(?:do not|don t|didn t|did not|can t|cannot) (?:really |quite )?(?:understand|get it|get that|follow|hear)|not sure i (?:understand|follow)|không hiểu|chưa hiểu|không nghe)(?: |$)/u
 const MARKS = new Set(content('never instead scrap except only wait hold leave later enough yet give tell cancel meant changed everyone everybody all them trừ chỉ khoan bảo nhắn tất cả nhưng'))
 export const takesIt = (words: string): boolean => /^(?:(?:yes|yeah|ok|okay|ừ|please|just) )*(?:do it|go ahead|go on|làm đi|ừa)$/u.test(plain(words))

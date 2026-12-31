@@ -237,17 +237,29 @@ for (const level of [900, 300, 120]) flow(`a voice as low as ${level}, which the
   await says(world, 6)
 })
 
-flow('a hold sets it quiet with no word, a tap works there, and a hold brings his voice back', async (world) => {
-  world.hold(); await world.run(2_800)
-  is(world, RESTS, 'a hold says nothing')
+flow('a press of any length is a press: it begins the talk, stops him, and ends the talk, and none sets him quiet', async (world) => {
+  const long = (): void => world.tap(360, 354, 1_500)
+  long(); await until(world, LISTENS, 2_500, 'a long press'); await world.run(700)
+  const answers = await says(world)
+  await until(world, THINKS, 3_000, 'after their words')
+  say(world, 1, 'A sentence of some length which they cut in its middle.', { answers })
+  await until(world, SPEAKS, 2_800, 'his answer'); await world.run(300)
+  long(); await until(world, LISTENS, 2_500, 'a long press while he speaks'); await world.run(800)
+  long(); await until(world, RESTS, 2_500, 'a long press while he listens'); await world.run(800)
+  if (world.log.some((line) => /"op":"(?:quiet|voice)"/.test(line))) throw new Broken('a touch set him quiet')
+  say(world, 2, 'He may begin.')
+  await until(world, SPEAKS, 1_500, 'and he does')
+})
+
+flow('he is to be quiet: he begins nothing, a tap works, and he may begin again once that is over', async (world) => {
+  world.quiet = true; world.desk.quieted(); await world.run(800)
   if (world.say(1, 'Nobody asked.')) throw new Broken('quiet, he begins a talk')
   await world.run(800)
   await begins(world)
   await says(world)
   await until(world, THINKS, 3_000, 'after their words'); await world.run(1_300)
   world.tap(); await until(world, RESTS, 400, 'a tap while it thinks'); await world.run(800)
-  world.hold(); await world.run(2_800)
-  is(world, RESTS, 'the second hold says nothing')
+  world.quiet = false; world.desk.quieted()
   say(world, 2, 'Now he may begin.')
   await until(world, SPEAKS, 1_500, 'not quiet any more')
 })
@@ -269,11 +281,11 @@ for (const what of ['his goodbye', 'what he says']) flow(`${what} is cut by the 
 
 // ── what breaks a talk ────────────────────────────────────────────────────────────────────────────────────────────
 
-for (const what of ['it listens', 'he speaks', 'it thinks']) for (const gone of [600, 3_500]) flow(`the cable is out for ${gone / 1_000} s while ${what}: he says so once, and the talk goes on`, async (world) => {
+for (const what of ['it listens', 'he speaks', 'it thinks']) for (const gone of [600, 3_500]) flow(`the cable is out for ${gone / 1_000} s while ${what}: the talk goes on, without a word`, async (world) => {
   if (what === 'he speaks') { say(world, 1, 'A longer sentence which the cable cuts in the middle of it all.'); await until(world, SPEAKS, 1_500, 'he begins'); await world.run(700) } else await begins(world)
   if (what === 'it thinks') { await says(world); await until(world, THINKS, 3_000, 'after their words') }
   world.plug(false); await world.run(gone); world.plug(true)
-  await until(world, SPEAKS, 9_000, 'back'); await until(world, LISTENS, 6_000, 'after his word on it')
+  await until(world, LISTENS, 9_000, 'back')
   await says(world)
 })
 
@@ -306,12 +318,12 @@ flow('his process ends as he says why he is not there: nothing more is waited fo
   await says(world)
 })
 
-for (const what of ['a tap ends the talk', 'a hold sets it quiet', 'his voice is refused']) flow(`their words take four seconds to be made out, and meanwhile ${what}: no talk is left on the computer alone`, async (world) => {
+for (const what of ['a tap ends the talk', 'his voice is refused']) flow(`their words take four seconds to be made out, and meanwhile ${what}: no talk is left on the computer alone`, async (world) => {
   world.slowMs = 4_000
   await begins(world)
   await world.run(world.speak(4).ms)
   await until(world, THINKS, 3_000, 'after their words'); await world.run(1_300)
-  if (what === 'a tap ends the talk') world.tap(); else if (what === 'a hold sets it quiet') world.hold(); else world.desk.isOut('voice', true)
+  if (what === 'a tap ends the talk') world.tap(); else world.desk.isOut('voice', true)
   await world.run(12_000)
   is(world, RESTS, 'the talk is over')
   if (world.computer!.talks) throw new Broken('the computer has a talk on')
@@ -560,7 +572,7 @@ function next(world: World): number {
   if (!world.isLight && (s.page !== 'live' || !AT_DESK || what > 0.97)) { if (what < 0.7) world.button = 'press'; else world.swipe(s.page === 'decisions'); return world.int(400, 2_500) }
   if (s.page === 'live') what = 0.78 + what * 0.14   // only what happens to them
   if (what < 0.45) { world.count('taps'); twice() }
-  else if (what < 0.5) { world.count('holds'); world.hold(world.int(1_260, 2_200)) }
+  else if (what < 0.5) { world.count('long presses'); world.tap(360, 354, world.int(600, 2_200)) }
   else if (what < 0.62) world.swipe(AT_DESK || world.is(0.5))
   else if (what < 0.7) begin()
   else if (what < 0.78) { world.rows = ROWS.filter(() => world.is(0.4)); world.desk.list(world.rows) }

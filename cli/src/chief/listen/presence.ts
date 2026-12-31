@@ -3,6 +3,7 @@
  * the devices say they did on a Pro, and by the lock of this computer. Each is told as it happens: nothing is asked for or
  * looked at, and one timer runs while they are there. And what is new since they went.
  */
+import { quotaStop } from '../../cable/quotaStop.js'
 import type { ChiefMessage, Decision, NewSince, Presence, Reader } from '../types.js'
 
 /** So long after the last thing they did they are there, and so long away makes their return a coming back. */
@@ -102,8 +103,12 @@ const NEWEST = 10
 
 /** What is new since [since], ISO: of [decisions], and of what the agents of [reader] finished that the person had asked for. */
 export async function newSince(reader: Pick<Reader, 'agents' | 'read'>, decisions: readonly Decision[], since: string): Promise<NewSince> {
-  const finished: NewSince['finished'] = []
+  const finished: NewSince['finished'] = [], broken: NewSince['broken'] = []
   for (const agent of [...reader.agents()]) {
+    if (agent.state === 'failed' && agent.person && agent.answered === agent.person && agent.last > agent.person && agent.at > since) {
+      const last = (await reader.read(agent.id, { limit: 1 })).at(-1)
+      if (last?.from === 'harness' && !quotaStop(last.text, Date.parse(last.at))) broken.push({ agent })
+    }
     // Done, and its newest order is the person's own: what an agent or a program asked it for is no news of theirs.
     if (agent.state !== 'idle' && agent.state !== 'stopped' || !agent.person || agent.answered !== agent.person || agent.last <= agent.person) continue
     const said = (await reader.read(agent.id, { limit: NEWEST })).findLast((message: ChiefMessage) => message.from === 'agent' && message.n > agent.person)
@@ -115,5 +120,6 @@ export async function newSince(reader: Pick<Reader, 'agents' | 'read'>, decision
     opened: decisions.filter(({ t, how }) => t > since && !how).sort((a, b) => a.t.localeCompare(b.t)),
     decided: decisions.filter(({ how, called }) => how === 'moved_on' && !!called && called > since),
     finished: finished.sort((a, b) => b.said.at.localeCompare(a.said.at)),
+    broken: broken.sort((a, b) => b.agent.at.localeCompare(a.agent.at)),
   }
 }

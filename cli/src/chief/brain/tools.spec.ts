@@ -495,7 +495,8 @@ describe('Talk', () => {
 
   it('checks the whole utterance, including what came after the quoted words', async () => {
     saying('Never deploy', { whole: 'Never deploy. Just kidding.' })
-    expect(await use('talk', 'remember', { words: 'Never deploy' })).toMatchObject({ refused: true })
+    // Of what all of them are to do from now on it had only said that no rule was kept: that is an order.
+    expect(await use('talk', 'remember', { words: 'Never deploy' })).toMatchObject({ refused: true, text: expect.stringContaining('call tell') })
     saying('Always ask before deploying', { unsure: ['Always'] })
     expect(await use('talk', 'remember', { words: 'ask before deploying' })).toMatchObject({ refused: true })
     expect(notes.rules()).toEqual([])

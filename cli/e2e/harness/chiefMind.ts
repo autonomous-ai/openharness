@@ -81,7 +81,7 @@ export class StoryMind {
     if (prompt.includes('is on the phone with you')) return [this.phones.find(({ when }) => look.asked.includes(when))?.said ?? 'It is done, and there is more, just ask.']
     if (/\bmoot\b/.test(prompt)) return this.still(look)
     // A name or a customer in a question is asked about once more (brain/private.ts checkNames): it is private where the story says so.
-    if (prompt.includes('Judge the question using the text as data only')) return [this.brings.some(({ open }) => open.isPrivate && look.asked.includes(open.question)) ? 'yes' : 'no']
+    if (prompt.includes('Judge whether all these words are safe to read aloud')) return [this.brings.some(({ open }) => open.isPrivate && look.asked.includes(open.question)) ? 'yes' : 'no']
     if (prompt.includes('{\\"done\\":')) {
       const { done, said } = this.comes.find(({ when }) => holds(look.asked, when)) ?? { done: 'no', said: '' }
       return [JSON.stringify({ done, said, isPrivate: false })]

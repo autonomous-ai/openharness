@@ -57,6 +57,14 @@ export function notWhom(agents: ChiefAgent[], { heard, earlier, to, isAll, who, 
 /** Those that they say it is not for: "all but Site". */
 export const leftOut = (agents: ChiefAgent[], heard: string): string[] => namesIn(agents, heard).not
 
+/** Of those that [heard] names in answer to "Which one?": whom it rules out, whom it may, and who of those that [asked] named is left. [picks]: asked only where more is said than the name. */
+export async function pickedIn(agents: ChiefAgent[], heard: string, asked: string, picks: (agent: string) => Promise<boolean | undefined>): Promise<{ named: string[]; out: string[]; unsure: string[]; left: string[] }> {
+  const { named, not } = namesIn(agents, heard), its = new Set(mentioned(agents, heard, () => true).filter(({ agent }) => named.includes(agent.id)).flatMap(({ agent, heard: word }) => plain(`${word} ${agent.name}`).split(' ')))
+  const said = await Promise.all(named.map(async (id) => ({ id, is: plain(heard).split(' ').every((word) => its.has(word)) || await picks(id) })))
+  const out = [...not, ...said.flatMap(({ id, is }) => (is === false ? [id] : []))]
+  return { named: named.filter((id) => !out.includes(id)), out, unsure: said.flatMap(({ id, is }) => (is === undefined ? [id] : [])), left: [...new Set(mentioned(agents, asked).filter(({ score }) => score >= NAMED).sort((a, b) => placeOf(plain(asked), plain(a.heard)) - placeOf(plain(asked), plain(b.heard))).map(({ agent }) => agent.id))].filter((id) => !out.includes(id)) }
+}
+
 /** Behind a name: it tells of that one, and has nothing for it to do. */
 const OF_IT = /^(?:is|was|s|has|had|did|does|says?|said|and|or|đang|đã|vừa|mới|bị|xong|nói|báo|hay|và|với)(?= |$)/u
 /** Those whose name begins words of its own that no order went with: "Bống làm chân trang, Cau nghỉ hôm nay" had gone to the first alone. [to]: who gets one. */
@@ -71,6 +79,8 @@ export function alsoCalled(agents: ChiefAgent[], heard: string, to: string[]): s
 /** What the model is told of names in their words that stand there as any other word may, in small letters or at the head of a sentence: "cau tìm lỗi đi" was asked back as an order for
  *  nobody it knew. Undefined: there is none. */
 export function mayName(agents: ChiefAgent[], heard: string): string | undefined {
-  const some = mentioned(agents, heard).filter(({ score }) => score >= NAMED && score < SURE), names = handles(agents)
-  return some.length ? `One of your agents may be meant by a word here: ${some.map(({ agent, heard: word }) => `"${word}" is ${names.get(agent.id)!}`).join(', ')}.` : undefined
+  const names = handles(agents), all = mentioned(agents, heard).filter(({ score }) => score >= NAMED), some = all.filter(({ agent, heard: word, score }) => score < SURE || (plain(word) === plain(agent.name) && !heard.includes(agent.name)))
+  // Told of one alone, the model took the other for nobody it knew: "Mực và Bống …", "Who is Bống?"
+  const others = [...new Set(all.filter((one) => !some.some(({ agent }) => agent.id === one.agent.id)).map(({ agent }) => names.get(agent.id)!))]
+  return some.length ? `One of your agents may be meant by a word here: ${some.map(({ agent, heard: word }) => `"${word}" is ${names.get(agent.id)!}`).join(', ')}.${others.map((one) => ` ${one} is one of them too.`).join('')}` : undefined
 }

@@ -20,15 +20,10 @@ const left = (name: string) => readdirSync(join(root, 'chief', name)).filter((fi
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'chief-forget-')); said = [] })
 afterEach(() => rmSync(root, { recursive: true, force: true }))
 
-it('sets one history choice by command and tells the devices', async () => {
-  const ask = vi.fn<ChiefCommandDeps['ask']>(async () => ({ ok: true }))
-  expect(await run(['history', 'on'], { ask })).toBe(0)
-  expect(await run(['history', 'off'], { ask })).toBe(0)
-  const choices: unknown[] = []
-  new Book(join(root, 'chief', 'a')).news('settings', line => choices.push(line.history))
-  expect(choices).toEqual([true, false])
-  expect(ask.mock.calls).toEqual([['chiefWrote'], ['chiefWrote']])
-  expect(await run(['history', 'maybe'])).toBe(2)
+it('does not offer a separate history switch', async () => {
+  expect(await run(['history', 'on'])).toBe(2)
+  expect(said.join(' ')).not.toContain('chief history')
+  expect(existsSync(join(root, 'chief', 'a', 'settings.jsonl'))).toBe(false)
 })
 
 it('asks the devices, says it once it is done, and names a computer that is told later', async () => {

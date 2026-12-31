@@ -69,8 +69,7 @@ stories in `cli/e2e` run in real time and slow down with the Mac. Two `golden.sh
    `pro_app.c`): the Pro's half.
 5. **The Mac is locked, an agent ends its turn, and the glass lights for a minute with "Waiting for Mac".** The older rule for alerts (#5553,
    `PRO_WAKE_ALERT` in `pro_app.c`). With Chief, who speaks after the unlock, it may be one thing too many. A decision about the product, not a bug.
-6. **Quiet is forgotten when the Pro is unplugged.** It lives in memory alone (`quiet` in `struct pod_chief`). *Next:* keep it in `config_store.c`.
-7. **Not measured on a board:** double taps and the hold of 1.2 s in many hands, how loud Chief is across a desk; what the new LIVE costs a picture (by this Mac's
+6. **Not measured on a board:** double taps in many hands, how loud Chief is across a desk; what the new LIVE costs a picture (by this Mac's
    time 3 ms for a key that calls, 21 of 33 for a talk with eight agents at work: `frames screen=live`); and in a real office whether "half as loud as they" tells the
    person from the next desk (`theirs` in `struct pod_chief`, `LINE_NEAR_MS` in `pro_app.c`). *See it:* an agent that is refused on its open line says `chief: clip N not taken`.
 8. **A press on another key of LIVE while they still speak loses about 25 ms of sound, 50 at worst.** The recording for the next agent begins when the last one has let go (4 ms after
@@ -85,7 +84,8 @@ stories in `cli/e2e` run in real time and slow down with the Mac. Two `golden.sh
 - **Volume over 60 of 100** (measured at 90): the board lost all power as Chief began to speak.
 - **Holding down his peaks alone on a weak port** (measured on two voices): one dB louder than turning him down, as the computer has pressed them flat already.
 - **A guard that watches the supply while he speaks** and turns him down: it is over within a millisecond, and the chip is read every 20.
-- **A hold of 0.55 s for quiet** (seen with a newcomer): a slow press set it quiet and nobody knew. 1.2 s now. **Three seconds for a tap** from before
+- **A hold of the light for quiet, and of a key of LIVE for a closer look**: a slow press did what nobody had asked for. A press of any length is a press (2026-12-31);
+  quiet is said, and lives on the computer alone. **Three seconds for a tap** from before
   Chief is there (measured): the first time ever he takes up to 9 s. Ten now.
 - **What a tap means by the light as the finger lifts**: a clip that ended under the finger turned "stop" into "end the talk". It
   counts what the glass showed as the finger came down, less the 0.4 s from the eye to the hand (`POD_SAW_MS`).

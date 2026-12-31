@@ -844,8 +844,8 @@ describe('a decision', () => {
     ["The personal trainer's page is done. Publish it?", 'Publish it?'], ['Everyone agreed on the colour. Print it?', 'Print it?'], ['The private room page is done. Publish it?', 'Publish it?'], ['The court booking page is done. Publish it?', 'Publish it?'], ["The children's menu is done. Print it?", 'Print it?'], ['Trang phụ kiện xong rồi. Đăng luôn nhé?', 'Đăng luôn nhé?'],
     ['Trang điều kiện xong rồi. Đăng luôn nhé?', 'Đăng luôn nhé?'], ['Bản đồ đại lộ xong rồi. In luôn nhé?', 'In luôn nhé?'],
   ])('and nothing that is no reason: "%s"', async (spoken, said) => {
-    open(site, 'Do it?', { spoken })
-    expect(await tap()).toMatchObject({ text: said })
+    open(site, 'Do it?', { spoken, topic: 'The old one' })
+    expect(await tap()).toMatchObject({ text: `The old one: ${said}` })
   })
 
   // "Cleaner is deleting the old pictures, so I'll tell it to leave the 2022 ones alone.": nothing went, nothing was asked, and they
@@ -864,11 +864,19 @@ describe('a decision', () => {
     expect(devices.sends).toEqual([])
   })
 
+  it.each([['Site thì cắt đoạn cuối à không đoạn đầu', true], ['Site thì cắt đoạn cuối, chừa đoạn đầu', false]])('is told what stands in place of what where they put themselves right: "%s"', async (words, isSlip) => {
+    mind = () => 'Dạ.'
+    await say(words)
+    expect(asked.find((one) => one.includes('They said: "'))!.includes('"đoạn đầu" stands in place of "đoạn cuối"')).toBe(isSlip)
+  })
+
   // Design part 5, rule 3: with the agent's words beside theirs the model asked in 8 of 10 where they clash, against 5 without.
   it.each([
     ['By the way, the old video was made for the fair.', 'Good to know, the fair is soon.', true],
     ['is the old video still needed?', 'Nobody has said yet.', false],
     ['Site did a fine job this week.', 'It did, the beta is nearly there.', false],
+    ['Site can have the old video for the fair.', 'Good to know.', false],
+    ['The old video was made for the fair, Docs did it well.', 'Good to know.', true],
   ])('has the words of an agent that works on what they tell it beside them: "%s"', async (words, answer, isBeside) => {
     reader.write(docs, 'agent', 'I am cutting the old video out of the start page now.')
     mind = () => answer
