@@ -18,9 +18,11 @@ const begin = async (): Promise<void> => {
   const session = { ask: async (text: string) => { asks++; put = text; if (found) Object.assign(talk.turn()!, { looks: ['read_agent'], hasFound: true }); return { text: `<say>${says.length > 1 ? says.shift()! : says[0]!}</say>`, tokens: 1 } }, close: async () => {} }
   talk = openTalk({
     book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices, fits: async () => 'so', settles: async () => 'send' }), devices, session, log: () => {},
-    orders: async () => isOrder, whom: async () => odds, claims: async ({ sentences }) => [...sentences], wroteSo: async ({ sentence, who, wrote }) => { read = { who, wrote }; return !made.includes(sentence) }, bears: async ({ sentences }) => sentences.filter(borne),
+    reads: async ({ d }) => (reading === undefined ? undefined : { options: d.options.map(() => 0.01), ways: { own: 0.01, later: 0.01, over: 0.01, else: 0.95 } }), orders: async () => isOrder, whom: async () => odds, claims: async ({ sentences }) => [...sentences], wroteSo: async ({ sentence, who, wrote }) => { read = { who, wrote }; return !made.includes(sentence) }, bears: async ({ sentences }) => sentences.filter(borne),
   })
 }
+let reading: 'else' | undefined
+beforeEach(() => { reading = undefined })
 let read: { who: readonly string[]; wrote: readonly string[] } | undefined
 beforeEach(() => { read = undefined })
 beforeEach(begin)
@@ -524,7 +526,67 @@ describe('a yes behind small talk that has a word of the question in it', () => 
   }
   it.each([['Is the shop open?', 'It is open until nine.'], ['Is the shop open?', 'Yes, it is open until nine.'], ['Is the museum open today?', 'The museum is open until five.'], ['What is on tonight?', 'There is a concert tonight.'],
     ['Is dinner ready?', 'It should be ready by now.'], ['Is coffee ready?', 'It is ready.'], ['Is Anna ready?', 'I can\'t tell.'], ['When does school open?', 'It opens on Monday.'],
-    ['Is there a pharmacy open tonight?', 'There is one open until ten.'], ['Which shops are open?', 'Two are open until nine.']])('"%s" "%s": nothing goes', async (asks, answer) => { expect(await yesBehind(asks, answer)).toBe(0) })
+    ['Is there a pharmacy open tonight?', 'There is one open until ten.'], ['Which shops are open?', 'Two are open until nine.'],
+    ['Is the pharmacy open?', 'No, it is closed today.'], ['Is the bakery still open?', 'It has closed already.'], ['Is the shop closed?', 'No, it is open until nine.']])('"%s" "%s": nothing goes', async (asks, answer) => { expect(await yesBehind(asks, answer)).toBe(0) })
   it.each([['Did the checks pass?', 'All 31 checks pass.'], ['Is the page ready?', 'It is ready, and all 31 checks pass.'], ['Is the beta open to everyone?', 'Only to the testers.'], ['Why tonight?', 'The testers are free then.'],
     ['Is the app ready?', 'It is ready.'], ['Did the tests pass?', 'They all pass.'], ['Is the start page checked?', 'It was checked today.'], ['Is Otter ready?', 'It is ready.'], ['Is everything ready?', 'All is ready.'], ['Is the front page ready?', 'It is ready.'], ['Which checks pass?', 'All 31 pass.'], ['Which tests pass?', 'They all pass.'], ['Is there a test that failed?', 'All 31 checks pass.']])('"%s" "%s" is of it, and it goes', async (asks, answer) => { expect(await yesBehind(asks, answer)).toBe(1) })
+})
+describe('a yes or a no alone behind something small they had asked is never met with silence', () => {
+  const ROUND = { question: 'Otter wants to make the buttons round. Make them round?', options: ['Make the buttons round.', 'Keep them square.'], topic: 'Buttons', yes: 0, no: 1 }
+  const settled = async (): Promise<void> => { await new Promise((done) => setTimeout(done, 80)); await vi.waitFor(() => { if (talk.turn()) throw new Error('it still answers') }, 2_000) }
+  const then = async (words: string): Promise<string> => { const { length } = devices.clips; talk.line({ heard: { id: randomUUID(), text: words } }); await settled(); return devices.clips.slice(length).map(({ text }) => text).join(' ') }
+  const asked = async (more: Partial<Decision> = {}): Promise<void> => { waits('Otter', 'Otter wants to make the buttons round. Make them round?', { ...ROUND, ...more }); talk.line({ touch: 'next', decision: decisions.open()[0]!.id }); await settled() }
+  const SMALL = [['What time is it?', 'Just past eight in the morning.'], ['What is Lamp doing?', 'Lamp is working on the guide, and has said nothing more since yesterday.'], ['Are you there?', ''], ['Is it raining?', 'It is, until noon.']]
+  // With the reader of answers, which says of each that it is no answer to what they were asked, and without one.
+  describe.each([['else'], [undefined]] as const)('the reader says %s', (reads) => {
+    beforeEach(() => { reading = reads })
+    it.each(SMALL.flatMap(([asks, answer]) => ['Yes.', 'Yeah.', 'Ừ.'].map((yes) => [asks!, answer!, yes] as const)))('"%s" "%s" "%s": it is put again, and the next yes sends', async (asks, answer, yes) => {
+      await asked()
+      says = [answer]
+      await say(asks)
+      expect([await then(yes), wentNow()]).toEqual([expect.stringMatching(/round\?$/), []])
+      reading = undefined
+      await then('Yes.')
+      expect(wentNow()).toEqual([expect.stringMatching(/^Make the buttons round/)])
+    })
+    it.each(SMALL)('"%s" "%s" "No.": that closes it, and it is not put again', async (asks, answer) => {
+      await asked()
+      says = [answer!]
+      await say(asks!)
+      expect(await then('No.')).not.toMatch(/round\?/)
+      expect([wentNow(), decisions.open().length]).toEqual([[expect.stringMatching(/^Keep them square/)], 0])
+    })
+    it('"Okay." is a nod there, and so is a yes right after something went', async () => {
+      await asked()
+      says = ['Just past eight in the morning.']
+      await say('What time is it?')
+      expect([await then('Okay.'), wentNow()]).toEqual(['', []])
+    })
+  })
+  it.each([['That is too expensive.', 'I hear you.'], ['What if we skip it?', 'Then they stay square.'], ['Is it raining?', 'No, it is dry.']])('"%s" and "No.": that may be to anything, and it is put again', async (words, answer) => {
+    await asked()
+    says = [answer]
+    await say(words)
+    expect([await then('No.'), wentNow()]).toEqual([expect.stringMatching(/round\?$/), []])
+  })
+  it('what cannot be undone is put again as well, and nothing goes by the first yes', async () => {
+    await asked({ question: 'Delete the 40 old drafts?', spoken: 'There are 40 old drafts, and no copy of them. Delete them?', options: ['Delete the 40 old drafts.', 'Keep them.'], topic: 'Old drafts' })
+    says = ['Lamp is working on the guide.']
+    await say('What is Lamp doing?')
+    // It is read back at once: two yeses are enough for it.
+    expect([await then('Yes.'), wentNow()]).toEqual([expect.stringMatching(/Otter.* delete the 40 old drafts\?$/i), []])
+    await then('Yes.')
+    expect(wentNow()).toEqual([expect.stringMatching(/^Delete the 40 old drafts/)])
+  })
+  it('with nothing open that stands before them, "Ừ." and "Yes." get nothing', async () => {
+    says = ['Just past eight in the morning.']
+    await say('What time is it?')
+    expect([await then('Ừ.'), await then('Yes.'), wentNow()]).toEqual(['', '', []])
+  })
+  it('"Ừ." behind what they were told of the question itself stays a nod: nothing goes', async () => {
+    await asked()
+    says = ['The buttons are square on every page now.']
+    await say('How are the buttons now?')
+    expect([await then('Ừ.'), wentNow()]).toEqual(['', []])
+  })
 })
