@@ -2,6 +2,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 // 16 kHz mono, the rate the speech models are trained on. It travels with the audio (`voice.begin` carries it as
@@ -19,6 +20,10 @@ int audio_capture_read(uint8_t *buf, int len);
 
 // Listen no more.
 void audio_capture_stop(void);
+
+// While nobody listens: one block of the room that is there already, without waiting. False where there is none, while a recording is open, a clip or a
+// chime plays, or the microphone is not open: this never opens it. The capture task's alone. On the round dial always false.
+bool audio_capture_room(int16_t *pcm, size_t samples);
 
 // DMA queue overflows since the current capture opened; a count above zero means lost samples.
 uint32_t audio_capture_overruns(void);

@@ -237,33 +237,31 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     expect(it.pro.waiting).toBe(2)
   })
 
-  story('“later” is an hour of quiet, and what nobody answered comes once more as they are back, and then lets them be', async (it) => {
+  story('“later” holds for ten minutes, whatever they touch or ask meanwhile; then Chief comes once, at a break, and lets them be', async (it) => {
     const [site, shop] = [await it.agent('site'), await it.agent('shop')]
     await it.plug()
+    await it.hands()
     it.pro.swipe('light')
     await it.goesOn(site, PHONE.words)
-    await it.pro.says(0, 110_000, 'Chief to begin')
-    // Nobody answers. Twenty minutes on they are back, and hear of it once more. Who comes and goes is not asked each time.
-    await until('the talk to be over', () => it.pro.talks[0].over, 30_000, 50)
-    await sleep(1_500)
-    await it.back(20 * MINUTE)
-    await until('Chief to begin as they are back', () => it.pro.talks.length === 2 || null, 90_000, 50)
-    await until('the talk to be over', () => it.pro.talks[1].over, 40_000, 50)
-    await sleep(1_500)
-    await it.back(20 * MINUTE)
-    await sleep(20_000)
-    expect(it.pro.talks).toHaveLength(2)
-    await it.goesOn(shop, BUTTON.words)
-    await until('Chief to begin with the new one', () => it.pro.talks.length === 3 || null, 110_000, 50)
+    await until('Chief to begin', async () => { await it.hands(); return begun(it) === 1 || null }, 110_000, 1_000)
     await until('it to listen', () => it.pro.isListening || null, 15_000, 20)
     expect(await goesOn(it, 'Not now, later.')).toMatch(SAYS_LATER)
     // Put off: the talk, not what waits.
-    await it.pro.light(2, 30_000)
-    it.later(30 * MINUTE)
+    await it.pro.light(1, 30_000)
+    await it.sits(6 * MINUTE)
+    // A touch, a prompt and a new question are moments for all else.
+    it.pro.swipe('decisions')
     it.pro.swipe('light')
-    await it.goesOn(site, MAC.words)
-    await sleep(35_000)
-    expect(it.pro.talks, 'begun within the hour').toHaveLength(3)
+    await it.goesOn(shop, BUTTON.words)
+    await it.pro.light(2, 30_000)
+    await it.hands()
+    await sleep(30_000)
+    expect(begun(it), 'begun within ten minutes').toBe(1)
+    await it.sits(28 * MINUTE, {}, () => begun(it) > 1)
+    expect(begun(it), 'come back at a break').toBe(2)
+    await until('the talk to be over', () => it.pro.talks.at(-1)!.over, 40_000, 50)
+    await it.sits(8 * MINUTE)
+    expect(begun(it), 'begun again within ten minutes').toBe(2)
   }, { clock: true, ms: 420_000 })
 
   // Four ways to be a nuisance (the lead, 2026-12-29): twice for one thing within the hour, over their words or right after "sent", with the
@@ -383,16 +381,17 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     expect(it.pro.heard.at(-1)!.text).toMatch(/phone prices/i)
   }, { ms: 300_000 })
 
-  story('Chief begins once in an hour for the same thing, whatever becomes of Harness and of the clock meanwhile', async (it) => {
+  story('Chief begins once in ten minutes for the same thing, whatever becomes of Harness and of the clock meanwhile', async (it) => {
     const site = await it.agent('site')
     await it.plug()
+    await it.hands()
     it.pro.swipe('light')
     await it.goesOn(site, PHONE.words)
-    await until('Chief to begin', () => begun(it) === 1 || null, 110_000, 50)
+    await until('Chief to begin', async () => { await it.hands(); return begun(it) === 1 || null }, 110_000, 1_000)
     await until('the talk to be over', () => it.pro.talks[0].over, 40_000, 50)
     const again = async (what: string, ms = 32_000) => {
       it.pro.swipe('decisions')
-      await sleep(ms)
+      for (let n = 0; n < ms; n += 4_000) { await it.hands(); await sleep(4_000) }
       expect(begun(it), what).toBe(1)
     }
     await it.daemon.stop()
@@ -405,50 +404,36 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     await again('begun again with the clock set back')
     it.later(9 * MINUTE)
     await again('begun again with the clock set right', 5_000)
-    // Forty minutes in which they are there all the time: who comes back after ten minutes away may hear it again.
-    for (let n = 0; n < 8; n++) await it.back(5 * MINUTE)
-    await again('begun again after forty minutes')
+    // They are there and at nothing: it comes once more after ten minutes, and then rests twenty.
+    await it.sits(24 * MINUTE)
+    expect(begun(it), 'begun again in half an hour').toBe(2)
   }, { clock: true, ms: 420_000 })
 
-  for (const isOld of [false, true]) story(`after “later” Chief comes back in an hour or more, once, and asks for a minute before it asks anything else${isOld ? ', also when they said it before an update' : ''}`, async (it) => {
+  story('after “later” Chief comes back once, at a break after ten minutes or more, and asks for a minute before it asks anything else', async (it) => {
     const site = await it.agent('site')
     await it.plug()
+    await it.hands()
     it.pro.swipe('light')
     await it.goesOn(site, PHONE.words)
-    await until('Chief to begin', () => begun(it) === 1 || null, 110_000, 50)
+    await until('Chief to begin', async () => { await it.hands(); return begun(it) === 1 || null }, 110_000, 1_000)
     await until('it to listen', () => it.pro.isListening || null, 15_000, 20)
     expect(await goesOn(it, 'Not now, later.')).toMatch(SAYS_LATER)
     await until('the talk to be over', () => it.pro.talks.at(-1)!.over, 40_000, 50)
-    if (isOld) {
-      // Until the afternoon of 29 December 2026 it was written down with no time.
-      await it.daemon.stop()
-      const talk = join(it.folder, 'talk.jsonl'), lines = readFileSync(talk, 'utf8')
-      expect(lines).toMatch(/"busy":"/)
-      writeFileSync(talk, lines.replace(/"busy":"[^"]*"/g, '"busy":true'))
-      await it.daemon.start()
-      await it.reconnect()
-    }
-    it.later(50 * MINUTE)
-    it.pro.swipe('decisions')
-    await sleep(30_000)
-    expect(begun(it), 'begun within the hour').toBe(1)
-    it.later(20 * MINUTE)
-    // One touch may be lost: a clock that jumps is a computer that slept, and its cables are opened anew.
-    for (let touch = 0; touch < 3 && begun(it) < 2; touch++) {
-      it.pro.passes(MINUTE)
-      it.pro.swipe('light')
-      await sleep(3_000)
-    }
-    await until('Chief to begin once more', () => begun(it) === 2 || null, 90_000, 50)
+    // Nine minutes on, with a clock that is ahead of the world's by what this took.
+    await it.sits(8 * MINUTE)
+    expect(begun(it), 'begun within ten minutes').toBe(1)
+    // They work on for twenty minutes, and stop.
+    await it.sits(20 * MINUTE, { keys: 5 })
+    expect(begun(it), 'begun while they type').toBe(1)
+    await it.sits(8 * MINUTE, {}, () => begun(it) > 1)
+    expect(begun(it), 'come back at a break').toBe(2)
     await until('it to listen', () => it.pro.isListening || null, 15_000, 20)
     const text = it.pro.heard.at(-1)!.text
     expect(text).toMatch(/\?/)
     expect(text, 'the question itself').not.toContain('Put them up today?')
     await until('the talk to be over', () => it.pro.talks.at(-1)!.over, 40_000, 50)
     // Nobody answered: not again in the next ten minutes.
-    it.later(9 * MINUTE)
-    it.pro.swipe('decisions')
-    await sleep(30_000)
+    await it.sits(8 * MINUTE)
     expect(begun(it), 'begun in ten minutes').toBe(2)
   }, { clock: true, ms: 420_000 })
 
@@ -457,20 +442,22 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
   story('says a new question as it comes while they take up what it begins with, and not before ten minutes where nobody does', async (it) => {
     const agents = [await it.agent('site'), await it.agent('shop'), await it.agent('docs')]
     await it.plug()
+    await it.hands()
     it.pro.swipe('light')
     await it.goesOn(agents[0], PHONE.words)
-    await until('Chief to begin', () => it.pro.talks.length === 1 || null, 110_000, 50)
+    await until('Chief to begin', async () => { await it.hands(); return it.pro.talks.length === 1 || null }, 110_000, 1_000)
     await until('it to listen', () => it.pro.isListening || null, 15_000, 20)
     expect(await goesOn(it, 'Yes.')).toContain('Put them up today?')
     expect(await goesOn(it, 'Yes, put them up.')).toMatch(SAYS_SENT)
     await until('the talk to be over', () => it.pro.talk === null || null, 40_000, 50)
     await it.goesOn(agents[1], BUTTON.words)
-    await until('Chief to begin with the new one', () => it.pro.talks.length === 2 || null, 110_000, 50)
+    await until('Chief to begin with the new one', async () => { await it.hands(); return it.pro.talks.length === 2 || null }, 110_000, 1_000)
     // Nobody says a word to that one.
     await until('the talk to be over', () => it.pro.talk === null || null, 40_000, 50)
     await it.goesOn(agents[2], MAC.words)
     await it.pro.light(2)
-    await sleep(110_000)
+    // They are there all the while, and at nothing.
+    for (let s = 0; s < 110; s += 10) { await it.hands(); await sleep(10_000) }
     expect(it.pro.talks.map(({ by, over }) => `${by}: ${over}`)).toEqual(['chief: silence', 'chief: silence'])
   }, { ms: 500_000 })
 

@@ -349,6 +349,8 @@ void pro_rec_person(unsigned level) { g_person = level; }
 unsigned pro_rec_near(void) { return voice_activity_near(&g_rec.activity, g_person); }
 unsigned pro_rec_since(void) { return voice_activity_since(&g_rec.activity); }
 unsigned pro_rec_loudness(void) { return g_rec.activity.loudness; }
+static bool g_room;   // the driver says whether people talk near it: the recorder's own ear is test_pro_recorder.py's
+bool pro_rec_room(void) { return g_room; }
 bool audio_capture_init(void) { return true; }
 // Only the simulated clock advances the speaker: how much of the clip there is, how far it is, and for how long it has been
 // dry. No PCM leaves the simulator.
@@ -981,6 +983,11 @@ static void timed(const cJSON *c, const cJSON *at_item)
         if (!cJSON_IsBool(speaker)) fail("speaker is a bool");
         g_speaker = cJSON_IsTrue(speaker);
         if (!g_speaker) audio_silence();
+    }
+    const cJSON *room = item(c, "room");
+    if (room) {
+        if (!cJSON_IsBool(room)) fail("room is a bool");
+        g_room = cJSON_IsTrue(room);
     }
     const cJSON *settling = item(c, "settling"), *supply = item(c, "supply");
     if (settling) g_settling = cJSON_IsTrue(settling);

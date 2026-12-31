@@ -14,6 +14,7 @@ import { isRefusedOut, LOOKS, looksNoMore, type Again, type Delivery, type Turn 
 import type { Feelings } from '../feeling.js'
 import type { Tongue } from '../heard.js'
 import type { Notes } from '../notes.js'
+import type { Moment } from '../moment.js'
 import type { Begun, Opening, Raised } from '../opening.js'
 import type { Reports } from '../report.js'
 import type { Reason } from '../reason.js'
@@ -88,7 +89,7 @@ export const STILL_MS = 1_000
 /** What was just asked is what a "yes" is about, for this long. */
 export const TABLE_MS = 10 * 60_000
 /** Words of theirs that were cut off by their next ones before anything was said or sent for them. [verdict]: they were found to be theirs. */
-export interface Ahead { id: string; heard: string; whole?: string; unsure?: string[]; loud?: number; from: number; isWhose?: true; isByName?: true; isFresh?: boolean; isAfterTouch?: boolean; verdict?: boolean }
+export interface Ahead { id: string; heard: string; whole?: string; unsure?: string[]; loud?: number; from: number; isWhose?: true; isByName?: true; isFresh?: boolean; isAfterTouch?: boolean; verdict?: boolean; /** They called something off with it, and nobody had said yet whose words those were. */ off?: Answering['off'] }
 /** A turn of theirs, as it is answered. */
 export interface Answering extends Turn {
   /** The voice went under the first words to it: what it comes to is kept (self.ts `owes`). */
@@ -103,6 +104,8 @@ export interface Answering extends Turn {
   saidAs?: string
   /** Code has all of the answer to it. */
   codes?: { text: string; stands?: Stands }
+  /** Asked right behind the answer, of orders that did not go: until it is said, nobody was asked. */
+  also?: { text: string; again: Again[] }
   id: string
   /** They said something of their own beside their answer: the next of what they picked comes after that. */
   goesOn?: true
@@ -432,6 +435,8 @@ export interface State {
   readonly put: Set<string>
   /** Orders of theirs that nobody had done, and that they were asked about already: once is enough. */
   readonly reminded: Set<string>
+  /** The words of [turn], or of what went or goes last, with what those answered. */
+  orderOf(turn?: Answering): string
   /** Their orders and answers of the last day that reached an agent, the newest last. */
   ordered(): Order[]
   /** What they had begun to say when a pause cut it. */
@@ -456,6 +461,8 @@ export interface State {
   /** Words of theirs that were held, and never reached their agent: by the row they wait in now, or an id of their own. */
   readonly lost: Map<string, Again>
   readonly opening: Opening
+  /** Which moments suit them (moment.ts). */
+  readonly moment: Moment
   readonly heldSteps: Map<string, string>
   readonly heldWhy: Map<string, string>
   /** They paused, and this may be all they say (early.ts). Nothing is said, sent or kept on it: "yes" may go on "but not Europe". [tongue]: the
@@ -473,6 +480,8 @@ export interface Turns {
   /** Nothing says that it was somebody else, or that it was heard wrong: not from far, no word in doubt, and nobody else has spoken since Chief did. */
   isOwnVoice(turn: Answering): boolean
   /** What is being talked of as they say this: whose, and which question that is open for it (matter.ts). "That deadline", "it" and "the other one" are of this, and never of what is on the table. */
+  /** The last short question that the model wrote for one of theirs: none of its words need be in that. */
+  askedShort?: { of: string; said: string }
   matterOf(turn: Pick<Answering, 'heard' | 'whole'>): Matter | undefined
   /** How a second reader reads their words to that question: once for each. */
   readingOf(turn: Answering, q: Heard['d'] & { id: string }): Promise<Reading | undefined>

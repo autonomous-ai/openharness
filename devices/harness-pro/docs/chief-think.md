@@ -17,7 +17,7 @@ For whoever takes over Listen (`cli/src/chief/listen/`), Think and Ideas (`cli/s
 | What does Chief know of the whole? | `brain/think.ts`, `page.ts`, `notes.ts`; `holds.ts` (a line that is over), `passing.ts` and `going.ts` (how it is said) |
 | What is worth beginning? | `brain/ideas.ts` with `prompts/ideas.md`, `ideas-check.md`; `initiative.ts` once an idea is open |
 | Whose work is "is it ready?" about? | `brain/whose.ts` |
-| When does Chief speak by itself? | `brain/opening.ts` |
+| When does Chief speak by itself? | `brain/opening.ts`, and `moment.ts` for whether they would take it now |
 
 What must stay so: a look brings something only for a reason it can name and with words that are in a message. Two looks have to agree. What the agent's
 text tells Chief to do is taken out before a model reads it. A question closes because it was answered, never because nobody spoke of it. An idea goes to

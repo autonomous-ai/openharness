@@ -16,7 +16,7 @@
  */
 import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
-import { mkdir, utimes, writeFile } from 'node:fs/promises'
+import { mkdir, rename, utimes, writeFile } from 'node:fs/promises'
 import { request } from 'node:http'
 import { createRequire } from 'node:module'
 import { createServer } from 'node:net'
@@ -557,11 +557,13 @@ export class IsolatedDaemon {
   /** Another app takes the computer's microphone, or frees it, as Chief's look will find it (chief/brain/microphone.ts). */
   async microphone(isHeld: boolean): Promise<void> { await writeFile(join(this.root, 'microphone'), isHeld ? 'held' : '') }
 
-  /** The computer's keyboard and mouse were last touched so long ago. Untold until the first of it. */
-  async desk(agoMs = 0): Promise<void> {
-    const file = join(this.root, 'desk'), at = new Date(Date.now() - agoMs)
-    await writeFile(file, '')
-    await utimes(file, at, at)
+  /** The computer's keyboard and mouse were last touched so long ago, with keys, or clicks and scrolls, in so many seconds since the last time; without either the mouse was only moved.
+   *  Untold until the first of it. */
+  async desk(agoMs = 0, { keys = 0, mouse = 0 }: { keys?: number; mouse?: number } = {}): Promise<void> {
+    const file = join(this.root, 'desk'), next = `${file}.next`, at = new Date(Date.now() - agoMs)
+    await writeFile(next, keys + mouse ? `${keys} ${mouse}` : '')
+    await utimes(next, at, at)
+    await rename(next, file)
   }
 
   /** The arguments of every run of the fake open, in order: none while it has not run. */

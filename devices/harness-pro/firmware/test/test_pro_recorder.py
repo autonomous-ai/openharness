@@ -62,6 +62,8 @@ static int64_t esp_timer_get_time(void) {
 }
 static void vTaskDelay(unsigned ms) { (void)ms; struct timespec t = {0, 10000}; nanosleep(&t, NULL); }
 static void sender(void *);
+static void capture(void *);
+static atomic_uint room_blocks, room_at_wake;   // blocks of the room it was given, and how many as a recording woke it
 // The test can park the sender at its idle wait, and stall it just after its next step under the lock, as a
 // preemption there would.
 static atomic_bool park, parked, stall, stalled;
@@ -78,6 +80,10 @@ static int ulTaskNotifyTake(int clear, int ticks) {
         while (atomic_load(&park)) sched_yield();
     }
     assert(self && clear == pdTRUE); assert(!pthread_mutex_lock(&self->lock));
+    if (self->function == capture) {   // idle, though it looks up ten times a second
+        assert(ticks == 100);
+        atomic_store(&self->forever, true);
+    }
     while (!self->pending && !self->quit) {
         if (ticks == portMAX_DELAY) {
             atomic_store(&self->forever, true); assert(!pthread_cond_wait(&self->wake, &self->lock));
@@ -89,12 +95,14 @@ static int ulTaskNotifyTake(int clear, int ticks) {
             assert(!result || result == ETIMEDOUT); if (result == ETIMEDOUT) break;
         }
     }
+    if (self->function == capture) atomic_store(&self->forever, false);
     const unsigned value = self->pending; self->pending = 0; const bool quit = self->quit;
     assert(!pthread_mutex_unlock(&self->lock)); if (quit) pthread_exit(NULL);
     return (int)value;
 }
 static void xTaskNotifyGive(TaskHandle_t task) {
     assert(task); assert(!pthread_mutex_lock(&task->lock)); task->pending++;
+    if (task->function == capture) atomic_store(&room_at_wake, atomic_load(&room_blocks));
     assert(!pthread_cond_signal(&task->wake)); assert(!pthread_mutex_unlock(&task->lock));
 }
 static unsigned uxTaskGetStackHighWaterMark(TaskHandle_t task) { (void)task; return 4096; }
@@ -129,9 +137,25 @@ static unsigned cancels_at_begin;
 static char expected[24], cancelled[24];
 static const char *expected_reply;   // the card's row a clip replies to; NULL: a plain message
 static const char *expected_to = "";   // whose line of Live it is on
-static bool audio_capture_start(void) { while (!atomic_load(&start_gate)) sched_yield(); return true; }
+// The room while nobody records: nothing (a clip plays), somebody who talks, the end of a clip each time and then a clip again, or an empty one.
+enum { ROOM_NONE, ROOM_VOICE, ROOM_CLIPS, ROOM_EMPTY };
+static atomic_uint room_is;
+static bool mic_open;   // the capture task's
+static bool audio_capture_room(int16_t *pcm, size_t samples) {
+    static unsigned calls;
+    const unsigned is = atomic_load(&room_is);
+    assert(!mic_open && samples == BLOCK && self->function == capture);
+    if (is == ROOM_NONE || (is == ROOM_CLIPS && calls++ % 13 == 0)) return false;
+    const int at = (int)atomic_fetch_add(&room_blocks, 1) * BLOCK;
+    for (int i = 0; i < BLOCK; i++) pcm[i] = desk_sample(desk_room(at + i) * 150 + (is == ROOM_EMPTY ? 0 : desk_voice(at + i) * 4000));
+    return true;
+}
+static bool audio_capture_start(void) {
+    assert(atomic_load(&room_blocks) - atomic_load(&room_at_wake) <= 12);   // at most the look at the room it was in the middle of
+    mic_open = true;
+    while (!atomic_load(&start_gate)) sched_yield(); return true; }
 static int audio_capture_read(uint8_t *out, int capacity);
-static void audio_capture_stop(void) {}
+static void audio_capture_stop(void) { mic_open = false; }
 static unsigned audio_capture_overruns(void) { return 0; }
 // The cable: what the daemon hears about each clip.
 static bool pro_cable_voice_begin(const char *agent, const char *lang, int rate, const char *upload, const char *reply, const char *to) {
@@ -172,6 +196,10 @@ static bool pro_cable_voice_pcm(const uint8_t *pcm, size_t n) {
     for (size_t i = 0; mode == DESK && i < n; i += 2) {
         int16_t v; memcpy(&v, pcm + i, sizeof v);
         assert(v < 32000 && v > -32000);   // the bang is not sent
+    }
+    for (size_t i = 0; mode != DESK && i < n; i += 2) {
+        int16_t v; memcpy(&v, pcm + i, sizeof v);
+        assert(v == 1000 || v == -1000);   // no sound of the room is sent
     }
     assert(!short_frames);   // a short frame was the clip's last
     if (n < VOICE_CHUNK) short_frames++;
@@ -250,6 +278,33 @@ static void a_note_says_what_ended_it(void) {
         wait_idle();
         assert(ends == 1 && (note ? !strcmp(ended_by, timed ? "time" : "tap") : !ended_by));
     }
+}
+static void room_goes(unsigned is, unsigned blocks) {
+    const unsigned from = atomic_load(&room_blocks);
+    atomic_store(&room_is, is);
+    while (atomic_load(&room_blocks) - from < blocks) sched_yield();
+}
+// People who talk near it are known while nobody records, and a recording neither ends that nor is a voice of the room.
+static void people_near(void) {
+    char id[24];
+    assert(!pro_rec_room());
+    room_goes(ROOM_EMPTY, 600);
+    room_goes(ROOM_CLIPS, 2000);
+    assert(!pro_rec_room());   // the end of a clip is Chief's own voice
+    room_goes(ROOM_VOICE, 1000);
+    assert(pro_rec_room());
+    for (int i = 0; i < 20; i++) {
+        start(HEALTHY, id); atomic_store(&start_gate, true); wait_idle();
+        assert(ends == 1 && !aborts && pcm_bytes == 65 * CAPTURE_SAMPLES * 2 && pro_rec_room());
+    }
+    room_goes(ROOM_EMPTY, 700);
+    assert(pro_rec_room());
+    room_goes(ROOM_EMPTY, 500);
+    while (pro_rec_room()) sched_yield();
+    room_goes(ROOM_VOICE, 1000);
+    assert(pro_rec_room());
+    atomic_store(&room_is, ROOM_NONE);   // a microphone that has failed: nobody is held to be talking for good
+    while (pro_rec_room()) sched_yield();
 }
 int main(void) {
     assert(pro_rec_init() && s_storage && s_capture_task && s_sender_task);
@@ -334,6 +389,7 @@ int main(void) {
         assert(ends == 2 && aborts == 1 && !end_fails);
     }
     a_note_says_what_ended_it();
+    people_near();
     for (int again = 0; again < 3; again++) {
         char desk[24];
         start(DESK, desk); atomic_store(&start_gate, true); wait_idle();

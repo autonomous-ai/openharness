@@ -30,7 +30,7 @@ const TOGETHER = /^(?:what|done|long|now|do|you|good|far|there|on|off|chief|em|a
 
 /** What it comes after, and what then says something: "okay" is a yes to a question, and "and then" goes on from the half they had said. */
 export type After = 'question' | 'half'
-const SAYS: Record<After, RegExp> = { question: AGREES, half: /^\s*(?:and|then|so|thì|mà|này)\b/iu }
+const SAYS: Record<After, RegExp> = { question: AGREES, half: /^\s*(?:and|then|so|thì|mà|này|vậy|thế)(?!\p{L})/iu }
 
 /** Their words without that; the same where nothing is left, or where the head makes them another. */
 export function withoutLead(words: string, after?: After): string {
@@ -83,6 +83,13 @@ export const bareWords = (words: string, after?: After): string => withoutEnd(wi
 
 /** [heard] as they said it, where only its lead and its end are missing: a part of what they said stays that part. */
 export const asSaid = ({ heard, whole }: { heard: string; whole?: string }): string => whole !== undefined && bareWords(whole) === bareWords(heard) ? whole : heard
+
+/** [heard] with the word that joins it to what was just said, where one was taken off: "And the other one?" asks on, and "the other one?" may be a choice. For whoever has to tell those apart. */
+export function withJoin({ heard, whole }: { heard: string; whole?: string }): string {
+  if (whole === undefined || bareWords(whole) !== bareWords(heard)) return heard
+  const its = bareWords(whole, 'half')
+  return its.length > heard.length ? its : heard
+}
 
 const calls = (words: string): number => plain(words).match(/(?:^| )chief(?= |$)/g)?.length ?? 0
 /** They said "Chief" to it, in what was taken off: that is for nobody else. */

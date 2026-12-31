@@ -188,6 +188,7 @@ export function openAsksBack(talk: Talking): AsksBack {
       const question = questionsIn(sayable(talk.feelings.words(said)))
       const fits = question !== '' && question.length <= 2 * BACK_LETTERS && !wrongTongue(question, talk.tongue)
       talk.trace({ id: step, ...(run && { runs: [run], ms: run.ms }), code: [fits ? 'one short question: it is said' : 'no short question in their language: code says it'] })
+      if (fits) talk.askedShort = { of: d.id, said: question }
       return fits ? question : undefined
     } catch (error) {
       if (!(error instanceof SessionFailed)) throw error
