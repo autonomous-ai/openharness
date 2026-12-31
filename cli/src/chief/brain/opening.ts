@@ -11,9 +11,8 @@
 import { beforeNo, doubts, hadEnough, has, isHum, isNo, isQuestion, isYes, letsItBe, ordersIt, plain, saysNot, type Tongue } from './heard.js'
 import { COUNTS, SAID } from './speech.js'
 import { AT_DESK_MS } from '../listen/presence.js'
-import { timeIn } from './when.js'
+import { clockSaid, timeIn } from './when.js'
 import type { Moment, Next, Waiting } from './moment.js'
-import { stamp } from './page.js'
 import { inWords, isMany, type Waits, topicIn } from './picking.js'
 import type { Presence } from '../types.js'
 import { led, SAYS_YES, ofATalk } from './words.js'
@@ -436,7 +435,7 @@ const ONE: Ways = {
 }
 const MANY: Ways = {
   en: [(topic, n) => `Got a minute? ${upper(n)} things, ${topic} first.`, (topic, n) => `Hey, ${n} things came up, ${topic} first. Got a minute?`, (topic, n) => `${upper(n)} things for you, ${topic} first. Good time?`],
-  vi: [(topic, n) => `Rảnh một phút không? Có ${n} việc, ${topic} trước.`, (topic, n) => `Có ${n} việc mới, ${topic} trước. Nghe chút nhé?`, (topic, n) => `${upper(n)} việc nhỏ thôi, ${topic} trước. Rảnh không?`],
+  vi: [(topic, n) => `Rảnh một phút không? Có ${n} việc, ${topic} trước.`, (topic, n) => `Có ${n} việc mới, ${topic} trước. Nghe chút nhé?`, (topic, n) => `${upper(n)} việc cần quyết, ${topic} trước. Rảnh không?`],
 }
 const BACK: Record<Tongue, string[]> = { en: ['Welcome back.', 'There you are.'], vi: ['Về rồi à!', 'Mừng về lại.'] }
 const named = (names: string[], tongue: Tongue): string => names.join(tongue === 'vi' ? ' và ' : ' and ')
@@ -488,10 +487,11 @@ export function openingSaid(all: Waits[], { done, stopped, broken = [], isBack, 
   if (news && by !== undefined && all.length) return [greeting, news, openingSaid(all, { times, tongue, by, now })].filter(Boolean).join(' ')
   if (by !== undefined && all.length) {
     const its = topicIn(all[0], tongue), topic = inWords(its, tongue), n = count(all.length, tongue)
-    const when = new Date(by).toDateString() === new Date(now).toDateString() ? stamp(by).slice(-5) : stamp(by)
+    const when = clockSaid(by, now, tongue)
+    if (all.length === 1 && isAgain && !all[0].isTold && isBare(its, all[0].agent)) return tongue === 'vi' ? `${all[0].agent} vẫn chờ trả lời trước ${when}.` : `${all[0].agent} still needs your answer by ${when}.`
     if (all.length === 1 && isBare(its, all[0].agent)) return tongue === 'vi' ? `${all[0].agent} ${all[0].isTold ? 'có chuyện muốn báo' : 'có câu hỏi'}, cần quyết định trước ${when}.` : `${all[0].agent} has ${all[0].isTold ? 'something' : 'a question'} for you, by ${when}.`
-    if (tongue === 'vi') return `${all.length > 1 ? `Có ${n} việc, ` : ''}${topic} cần quyết định trước ${when}.`
-    return `${all.length > 1 ? `${upper(n)} things need you, ${topic} first` : `${upper(topic)} ${isMany(topic) ? 'need' : 'needs'} you`} by ${when}.`
+    if (tongue === 'vi') return `${all.length > 1 ? `Có ${n} việc, ${topic}` : upper(topic)} ${isAgain ? 'vẫn ' : ''}cần quyết định trước ${when}.`
+    return `${all.length > 1 ? `${upper(n)} things ${isAgain ? 'still ' : ''}need you, ${topic} first,` : `${upper(topic)} ${isAgain ? 'still ' : ''}${isMany(topic) ? 'need' : 'needs'} you`} by ${when}.`
   }
   const n = all.length
   if (!n || isBack || news) return [greeting, news, n ? asksOf(all, broken, tongue) : ''].filter(Boolean).join(' ')

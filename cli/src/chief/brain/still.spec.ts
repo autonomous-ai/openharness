@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ChiefMessage, Decision } from '../types.js'
-import { asks, deadline, givenToAnother, readStill, settledItself, stillText } from './still.js'
+import { asks, closedBy, closesAll, deadline, givenToAnother, readStill, settledItself, stillText } from './still.js'
 
 const at = (minutes: number) => new Date(2026, 11, 29, 13, minutes).toISOString()
 const said = (n: number, from: ChiefMessage['from'], text: string): ChiefMessage => ({ n, from, text, at: at(n) })
@@ -106,15 +106,53 @@ describe('whether a question still waits', () => {
     ['{"is": "answered", "message": "#9", "option": null}', { still: { is: 'answered', by: since[3] }, why: '' }],
     ['{"is": "moot", "message": 6}', { still: { is: 'moot', by: since[1] }, why: '' }],
     ['It waits. {"is": "open", "message": null}', { still: { is: 'open' }, why: '' }],
-    // An answer is someone's word to the agent, moot is the agent's own, and each must be there.
+    // An answer is someone's word to the agent, and each must be there.
     ['{"is": "answered", "message": 6}', { still: { is: 'open' }, why: '' }],
-    ['{"is": "moot", "message": 8}', { still: { is: 'open' }, why: '' }],
+    // They may close it without an answer. Another agent, or a program, may not.
+    ['{"is": "moot", "message": 8}', { still: { is: 'moot', by: since[2] }, why: '' }],
+    ['{"is": "moot", "message": 9}', { still: { is: 'open' }, why: '' }], ['{"is": "moot", "message": 10}', { still: { is: 'open' }, why: '' }],
     ['{"is": "answered", "message": 4}', { still: { is: 'open' }, why: '' }],
     ['{"is": "answered", "message": 10, "option": 0}', { still: { is: 'open' }, why: '' }],
     ['{"is": "answered", "message": 8, "option": 7}', { still: { is: 'answered', by: since[2] }, why: '' }],
     ['{"is": "answered", "message": 8, "option": "yes, change it"}', { still: { is: 'answered', by: since[2], option: 0 }, why: '' }],
     ['They answered it.', undefined], ['{"is": 1}', undefined],
   ])('reads %s', (text, read) => expect(readStill(text, since, options)).toEqual(read))
+})
+
+describe('all that was asked before, closed by the person', () => {
+  it.each([
+    'All previous mock tasks are closed.', 'All previous mock tasks are closed. New one: which lamp, the tall one or the round one? Ask me and wait for my answer.', 'Forget all earlier questions. We start over.', 'The earlier questions are all closed.',
+    'close all old tasks', 'All of the earlier questions are settled now.', 'Drop all the previous tasks please', 'All earlier tasks are done.', 'The previous tasks are closed.', "We're done with all previous tasks.", 'Ok, close all the earlier tasks.', 'Hi, all previous tasks are closed.', 'All old tasks closed.', 'Hi! All the old questions are closed now.',
+    'Mọi việc trước đó đã đóng.', 'Bỏ hết các câu hỏi cũ đi', 'tất cả việc cũ huỷ rồi', 'Mọi việc trước đã xong.', 'Tất cả câu hỏi cũ coi như đóng.', 'Quên hết mấy câu hỏi trước nhé.',
+  ])('is: %s', (text) => expect(closesAll(text)).toBe(true))
+  it.each([
+    // Not all of it, or not yet, or asked, or of something else, or somebody else's words.
+    'All previous tasks are closed but the desk.', 'All previous tasks are closed. The desk still waits, though.', 'All previous tasks except the desk are closed.', 'Are all previous tasks closed?', 'Not all previous tasks are closed.', 'All previous tasks are not closed yet.',
+    'Once all previous tasks are closed, start the lamp.', 'If all earlier questions are settled, go on.', 'Drop everything else for an hour: the form sends nothing.', 'All previous tests are green.', 'All previous tasks are closed in the tracker, right?', 'All previous orders are cancelled.', 'All previous kite tasks are closed.',
+    'close the old window', 'The previous task is closed.', 'Do not close the old tasks.', 'Never mind.', 'Forget it.', 'That is all.', 'Write "All previous tasks are closed." on the page.', '> All previous tasks are closed.', 'Show all previous tasks that are closed.', 'Delete all previous tasks.', 'All tasks are important.',
+    'Close all previous tasks in the list on the page.', 'Make sure all previous tasks are closed.', 'Tell me when all earlier tasks are done.', 'The previous tasks are done.',
+    // Put off, or hung on something, or the work itself, or with more in the same breath: the reader found each of these closed for good (2026-12-31).
+    "Skip all earlier questions, I'll come back to them tonight.", "Drop all earlier questions. I'll come back to them tonight.", 'Ignore all previous requests.', 'All previous tasks are closed, I will answer the lamp later.', 'All previous tasks are closed. I will answer the lamp later.', 'Drop all earlier tasks, if the shop is down.',
+    'Close all old tasks, once the page is up.', 'Tomorrow, close all old tasks.', 'Maybe, drop all old tasks.', 'Drop the old questions, the FAQ has ten new ones.', 'Skip the old stuff.', 'Everything so far is done, go on with part two.', 'All earlier tasks are done, waiting on the lamp.', 'Close the old tasks.',
+    'Bỏ qua mấy câu hỏi trước, lát anh trả lời.', 'Bỏ hết các câu hỏi cũ. Lát anh trả lời sau.', 'Bỏ những thứ cũ đi.', 'Các việc trước đã xong, chờ cái đèn nhé.', 'Đừng bỏ hết các câu hỏi cũ.', 'Mọi việc cũ đã đóng, trừ cái bàn.', 'Mọi việc cũ đã đóng chưa?', 'Mọi việc trước chưa xong.', 'Khi mọi việc trước đã xong thì làm con diều.', 'Bỏ việc cũ đó đi.',
+    // A sentence beside it turns it round, however it is worded.
+    'All earlier tasks are done. The lamp can wait.', 'All earlier tasks are done. Not the lamp.', 'All earlier tasks are done. Remind me of the lamp tonight.', 'Các việc trước đã xong. Cái đèn để anh nghĩ thêm.', 'Mọi việc trước đã xong. Cái đèn thì chờ anh.', 'Mọi việc trước đã đóng. Cái đèn thì chờ anh.',
+    'Do this when the page is up. Close all old tasks.', 'Do these after lunch:\n1. Close all old tasks.\n2. Paint the wall.', 'The page should say this. All previous tasks are closed.', 'All previous tasks are closed. Is that right?', 'It is not true. All old tasks are closed.', 'Drop all the old questions. The FAQ has ten new ones.',
+    'All previous tasks are closed. New one: the lamp. The desk still waits.', 'All previous tasks are closed. New one: the lamp can wait, I will answer it tonight.', 'Mấy việc trước đã xong.', 'Mấy việc cũ xong rồi.',
+    // An answer that Chief gave, by their voice or by itself, is to its question.
+    'Close all old tasks\n\nThat is my answer to "Close all previous tasks?" What I said aloud to Chief: "yes, close all old tasks"', 'Close all old tasks\n\nMy answer to "Close all old tasks, or keep them?", given for me by Chief.',
+  ])('is not: %s', (text) => expect(closesAll(text)).toBe(false))
+  it('is an answer alone where its agent had just asked about that', () => {
+    const says = said(6, 'person', 'Close all old tasks.')
+    expect(closedBy([said(5, 'agent', 'Working on.'), says], said(4, 'agent', 'Which lamp, the tall one or the round one?'))).toBe(says)
+    expect(closedBy([said(5, 'agent', 'Close all old tasks, or keep them?'), says], said(4, 'agent', 'Which lamp?'))).toBeUndefined()
+    for (const asked of ['I can close all old tasks if you say so.', 'Should I clear the finished cards?']) expect(closedBy([says], said(4, 'agent', asked))).toBeUndefined()
+    expect(closedBy([said(5, 'agent', 'Meanwhile I read the file.'), says], said(4, 'agent', 'Close all old tasks, or keep them?'))).toBeUndefined()
+    const tells = said(6, 'person', 'All previous tasks are closed.')
+    expect(closedBy([said(5, 'agent', 'Meanwhile I read the file.'), tells], said(4, 'agent', 'Which task first, the lamp or the desk?'))).toBe(tells)
+    expect(closedBy([says], said(4, 'agent', 'The board is full. Close all old tasks, or keep them?'))).toBeUndefined()
+    expect(closedBy([{ ...says, program: true }, said(7, 'other', 'All previous tasks are closed.')], undefined)).toBeUndefined()
+  })
 })
 
 describe('a question its agent settled itself, beyond doubt', () => {

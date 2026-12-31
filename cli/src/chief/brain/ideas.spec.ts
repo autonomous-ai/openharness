@@ -6,7 +6,7 @@ import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision, Presence, Step, Trace } from '../types.js'
 import { isIdea } from './check.js'
 import { openDecisions, type Decisions } from './decisions.js'
-import { isSame, openIdeas, readIdeas, unheardIn, type IdeaMind, KINDS, TONE, isNew } from './ideas.js'
+import { isSame, openIdeas, readIdeas, unheardIn, type IdeaMind, type IdeasOptions, KINDS, TONE, isNew } from './ideas.js'
 import { LookFailed } from './reason.js'
 import { SessionFailed } from './session.js'
 import { FakeReader, folder } from './testing/fakes.js'
@@ -29,10 +29,10 @@ let steps: Step[], logged: string[], asked: string[], then: string[], mayLook: n
 let thinks: (asked: string) => object[] | string | Error, says: (text: string, nth: number) => object | string | Error
 
 const FREELY = 'Step one: think freely, from these notes alone, and write down ten ideas as plain lines.'
-const open = async (wished?: number): Promise<IdeaMind> => {
+const open = async (wished?: number, more: Partial<IdeasOptions> = {}): Promise<IdeaMind> => {
   decisions = await openDecisions({ book: new Book(dir), reader, model: 'qwen', log: () => {} })
   return openIdeas({
-    folder: dir, reader, decisions, notes: { page: () => '## Shop\n- It sells (30 Dec 08:00)\n', rules: () => ['Nothing goes out on a Friday'] }, log: (line) => logged.push(line), timed: false, wished, isPlugged: () => isPlugged,
+    folder: dir, reader, decisions, notes: { page: () => '## Shop\n- It sells (30 Dec 08:00)\n', rules: () => ['Nothing goes out on a Friday'] }, log: (line) => logged.push(line), timed: false, wished, isPlugged: () => isPlugged, ...more,
     trace: (({ id, ...more }) => { const step = steps.find((one) => one.id === id); if (step) return Object.assign(step, more).id; steps.push({ ...more as Omit<Step, 'id' | 'at'>, id: `s${steps.length + 1}`, at: '' }); return steps.at(-1)!.id }) as Trace,
     looks: (most) => mayLook.push(most),
     open: () => {
@@ -409,6 +409,54 @@ describe('what Chief thinks up by itself', () => {
       expect(asked).toHaveLength(0)
       Object.assign(reader, { agents, read })
       expect(await about(ideas, 2)).toEqual(['Lost orders'])
+    })
+
+    // It began one second after a start, and what the night had left was read behind it (2026-12-31).
+    it('not in the first minutes after a start, nor before Chief has read what was written meanwhile; one they ask for is thought of at once', async () => {
+      let starting = true
+      const ideas = await open(undefined, { timed: true, starting: () => starting })
+      try {
+        expect(await look(ideas, 1_000)).toBeUndefined()
+        expect(await look(ideas, 5 * MINUTE)).toBeUndefined()
+        expect(asked).toHaveLength(0)
+        starting = false
+        expect((await look(ideas))?.topic).toBe('Lost orders')
+      } finally { await ideas.close() }
+      decisions.stop(); rmSync(join(dir, 'ideas.json')); for (const d of decisions.open()) decisions.close(d.id, 'moved_on', {}, 'a new day')
+      const again = await open(undefined, { timed: true })
+      try {
+        expect(await look(again, 1_000)).toBeUndefined()
+        expect(asked).toHaveLength(1)
+        await again.next(); await again.done()
+        expect(asked).toHaveLength(2)
+      } finally { await again.close() }
+    })
+
+    // "I'll think again in 15 minutes" was the answer to the first who asked, after a round that had had nothing to read (2026-12-31).
+    it.each([['by itself', false], ['as they asked', true]])('a look %s with too little to think over is no round: who asks then has the first at once', async (_, isAsked) => {
+      const all = new FakeReader(), { agents, read } = reader
+      reader.agents = () => all.agents()
+      const ideas = await open()
+      if (isAsked) await ideas.next()
+      expect(await look(ideas)).toBeUndefined()
+      expect([asked.length, ideas.when()]).toEqual([0, undefined])
+      Object.assign(reader, { agents, read })
+      vi.setSystemTime(Date.now() + MINUTE)
+      expect(await ideas.next()).toBeUndefined()
+      expect(ideas.when()).toBeUndefined()
+      await ideas.done()
+      expect(asked).toHaveLength(1)
+    })
+
+    it('one that was ready comes by itself also where there is too little to think over', async () => {
+      thinks = () => [slow, menu]
+      const ideas = await open()
+      expect((await look(ideas))?.topic).toBe('Lost orders')
+      answered(1)
+      const { read } = reader
+      reader.read = async (id, how) => (how?.by ? [] : read.call(reader, id, how))
+      expect((await look(ideas, DAY))?.topic).toBe('Vietnamese menu')
+      expect(asked).toHaveLength(1)
     })
 
     it('never in the night, though they are at work: it comes in the morning, once they are about', async () => {

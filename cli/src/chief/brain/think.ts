@@ -32,7 +32,7 @@ import { SessionFailed, type Session } from './session.js'
 import { checkText, hadToCheck, openMemory, readCover, type Cover } from './unseen.js'
 import { languageOf, plain, tongueOf, type Tongue } from './heard.js'
 import { theirTongue } from './sound.js'
-import { asks, asksNoMore, deadline, namedTime, PART, plan, readStill, settledItself, stillText, writtenSince } from './still.js'
+import { asks, asksNoMore, closedBy, deadline, namedTime, PART, plan, readStill, settledItself, stillText, writtenSince } from './still.js'
 import { leaveSaid } from './speech.js'
 import { restriction } from './talk/warning.js'
 import { LEAVE } from '../shared/words.js'
@@ -893,7 +893,8 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     if (!read || !choice) return undefined
     const since = (await writtenSince(reader, l.agent.id, read.n, true)).filter((m) => m.from !== 'harness').slice(0, PART)
     if (!since.length) return undefined
-    const plain = settledItself(choice.options, since)
+    const plain = settledItself(choice.options, since), end = closedBy(since, l.about)
+    if (end) return { over: `They closed all that ${it.name} had asked before, in #${end.n}.` }
     const isTheirs = since.some(isWord)
     if (plain) return { over: `${it.name} settled it itself meanwhile, in #${plain.by.n}: ${plain.why}.` }
     const text = stillText({ name: it.name, decision: { id: '', ...choice }, asked: l.about, since }), began = Date.now()
@@ -1031,7 +1032,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
         return
       }
       log(`[chief] think: ${d.id} opened, ${d.kind}`)
-      const step = write(`Opened ${d.id} for ${it.name}: ${d.question}`, d.id, [...rules, `They hear, ${d.tone}: "${d.spoken}"`, `It is called "${d.topic}" in the list.${d.due ? ` It has to be settled by ${stamp(d.due)}.` : ''}`, `They can answer: ${d.options.join(' / ')}`, `If they ask why it is theirs: "${d.because}"`, `Chief would choose "${d.options[d.pick]}": "${d.why}"`])
+      const step = write(`Opened ${d.id} for ${it.name}: ${d.question}`, d.id, [...rules, `They hear, ${d.tone}: "${d.spoken}"`, `It is called "${d.topic}" in the list.${d.due ? ` It has to be settled by ${stamp(d.due)}.` : ''}`, `They can answer: ${d.options.join(' / ')}`, `If they ask why it is theirs: "${d.because}"`, d.options[d.pick] === undefined ? 'No look picked one of them, so Chief has no advice.' : `Chief would choose "${d.options[d.pick]}": "${d.why}"`])
       waits.weigh(d.id, agent.id, true)
       heldTo.set(d.id, isAsOf.heard)
       const isSaid = it.unlike?.words !== undefined && d.spoken === it.unlike.words.spoken

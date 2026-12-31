@@ -92,7 +92,7 @@ export function openLate(talk: Talking) {
   const ask = async (id: string) => {
     const reported = talk.decisions.get(id.slice('deadline:'.length))
     if (reported?.warning?.did && active(reported)) {
-      return { d: reported, text: warningSaid(reported, talk.nameOf(reported.agent), talk.tongue) }
+      return { d: reported, text: warningSaid(reported, talk.nameOf(reported.agent), talk.tongue, false, talk.now()) }
     }
     const d = talk.decisions.open().find((one) => key(one) === id)
     if (!d || !active(d) || !await talk.still(d.id, 3_000)) return undefined

@@ -6,7 +6,7 @@
 import { NONE_OF_THEM } from '../shared/saw.js'
 import type { ChiefAgent, ChiefMessage, Decision, Reader } from '../types.js'
 import { quoted, shown } from './describe.js'
-import { content, plain } from './heard.js'
+import { content, plain, shares } from './heard.js'
 import { stamp } from './page.js'
 import { jsonIn } from './reason.js'
 import { asDigits, clocksIn, dueToday, withoutDots } from './sound.js'
@@ -246,6 +246,43 @@ export async function asksOnceMore(reader: Pick<Reader, 'read'>, agent: string, 
 
 const NEEDS_NOT = /\b(?:no longer (?:need|needs|needed|matters?|relevant|open)|never ?mind|(?:my|the|that|this) question (?:is|was|has been) (?:settled|answered|closed|moot|gone)|(?:ignore|forget|skip) (?:my|the|that) (?:last |earlier )?question|(?:do not|don['’]t) need (?:your|an) (?:answer|word|decision|yes) any ?more)\b/i
 const TOOK = /\b(?:I(?:['’]ve| have|['’]ll| will)? (?:just |now )?(?:went|go|going|gone|took|take|taken|chose|choose|chosen|picked|pick|used|use|decided)|(?:went|going) with)\b/i
+// Only words for what they and the agent have before them: the orders and tickets of a shop's customers are its work, and so are its things.
+const MATTERS = '(?:(?:mock|test|trial|practice|demo|open|pending) )*(?:tasks|questions|topics|matters|to-?dos)', EARLIER = '(?:previous|earlier|prior|old|older|past|former)', CLOSED = '(?:closed|cancell?ed|dropped|settled|void|obsolete)', OVER = `(?:${CLOSED}|done|finished|over|completed?)`
+const ALL_BEFORE = `all (?:of )?(?:(?:the|my|your|our|those|these) )?${EARLIER} ${MATTERS}`, ARE = '(?:are|were|have been)(?: (?:now|already))*', NOW = '(?: (?:now|already|for good|please|thanks))*'
+const OLD_VI = '(?:việc|câu hỏi|chuyện)(?: thử)? (?:trước đó|trước đây|trước giờ|từ trước|trước|cũ)', ALL_VI = `(?:(?:tất cả|mọi|toàn bộ|hết|các|mấy|những) )+${OLD_VI}`, EVERY_VI = `(?:tất cả|mọi|toàn bộ|hết)(?: (?:các|mấy|những))? ${OLD_VI}`, NOW_VI = '(?: (?:rồi|hết|luôn|cả|đi|nhé|nha|ạ))*'
+/** The whole of a sentence, and nothing behind it: "close them, once the page is up" closes nothing yet. */
+const CLOSES = [
+  `${ALL_BEFORE}(?: ${ARE})? ${OVER}${NOW}`, `(?:(?:the|my|your|our|those|these) )?${EARLIER} ${MATTERS} ${ARE} (?:all ${OVER}|${CLOSED})${NOW}`,
+  `(?:please )?(?:close|drop|forget|cancel|discard|scrap|disregard)(?: about)? ${ALL_BEFORE}${NOW}`, `(?:we(?:'re| are)|i(?:'m| am)) (?:done|finished|through) with ${ALL_BEFORE}${NOW}`,
+  `${EVERY_VI}(?: (?:đã|đều|coi như|là))* xong${NOW_VI}`, `${ALL_VI}(?: (?:đã|đều|coi như|là))* (?:đóng|bỏ|hủy|huỷ)${NOW_VI}`, `(?:bỏ|quên|đóng|hủy|huỷ) (?:hết|tất cả|toàn bộ) ${ALL_VI}${NOW_VI}`, `(?:bỏ|quên|đóng|hủy|huỷ) (?=hết|tất cả|toàn bộ)${ALL_VI}${NOW_VI}`,
+].map((one) => new RegExp(`^${one}$`, 'u'))
+/** Something is kept of it: "New one: the lamp. The desk still waits, though." */
+const KEEPS_SOME = /(?<!\p{L})(?:can wait|waits|waiting|later|tonight|chờ|lát|but|except|besides|still|though|however|only|apart|keep|keeps|trừ|nhưng|vẫn|ngoài|riêng|giữ|còn)(?!\p{L})/iu
+const GREETS = /^(?:hi|hey|hello|ok|okay|so|well|right|note|chào|à|ừ)(?:$|[,.!] ?)/u, STARTS_OVER = /^(?:(?:we|let's|lets) )?start (?:over|fresh|anew)$|^(?:làm lại|bắt đầu lại)(?: từ đầu)?$/u, NEW_ONE = /^(?:(?:the )?(?:new|next) (?:one|question|task)|câu mới|việc mới) ?:/iu
+/** They tell an agent that all it had before is closed: "All previous tasks are closed." It answers no question of those, and one of them was read out as waiting and took an order
+ *  four minutes later (2026-12-31). Only where that is the whole of the message, or a new matter follows by name: any sentence beside it may turn it round ("The lamp can wait."), and
+ *  what is closed here is never heard of again. All else is for the model. */
+export function closesAll(text: string): boolean {
+  const all = [...sentences(text)].filter(Boolean), own = (one: string): string => one.toLowerCase().replaceAll('’', "'").replace(/[.!…\s]+$/u, '')
+  while (all.length && GREETS.test(own(all[0]!)) && own(all[0]!).replace(GREETS, '') === '') all.shift()
+  const [first, ...rest] = all
+  if (!first || !CLOSES.some((closes) => closes.test(own(first).replace(GREETS, '')))) return false
+  if (rest[0] && STARTS_OVER.test(own(rest[0]))) rest.shift()
+  return !rest.length || (NEW_ONE.test(rest[0]!) && !rest.some((one) => KEEPS_SOME.test(one)))
+}
+/** "Close all old tasks." is an order, and may be the answer to whoever offered it: "Shall I clear the finished cards?" */
+const IS_ORDER = /^(?:please )?(?:close|drop|forget|cancel|discard|scrap|disregard|bỏ|quên|đóng|hủy|huỷ)(?!\p{L})/u, OFFERS = /\b(?:shall|should|can|may) i\b|\b(?:do|would) you (?:want|like)\b|(?:nhé|không|chứ) ?\?/iu
+/** The message of the person's among [since] that closes all from before. Not where it answers its agent, [asked] being what came before those: "Close all old tasks." after
+ *  its "Close all old tasks, or keep them?" is of nothing else. */
+export function closedBy(since: ChiefMessage[], asked: ChiefMessage | undefined): ChiefMessage | undefined {
+  return since.find((m, at) => {
+    if (m.from !== 'person' || m.program || !closesAll(m.text)) return false
+    const before = [asked, ...since.slice(0, at)].filter((one) => one?.from === 'agent').map((one) => one!.text), last = before.at(-1) ?? ''
+    if (IS_ORDER.test(m.text.toLowerCase().trim().replace(GREETS, ''))) return !OFFERS.test(last) && !before.some((text) => shares(m.text, text))
+    return !asks(last) || !shares(m.text, last)
+  })
+}
+
 const letters = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
 /** Words of an option that do not tell it from another. */
 const ANY = new Set('and for from now off out the this that with use take keep put make let get have not yes'.split(' '))
@@ -283,7 +320,7 @@ export type Still = { is: 'open' } | { is: 'answered'; by: ChiefMessage; option?
 
 /**
  * What the model says of it, held to the messages: an answer is a message someone wrote to the agent since, and what makes
- * it moot is the agent's own. Whatever else it says, the question is open. Undefined when it says nothing that can be read.
+ * it moot is the agent's own, or the person's, who may close a matter without an answer. Whatever else it says, the question is open. Undefined when it says nothing that can be read.
  */
 export function readStill(text: string, since: ChiefMessage[], options: string[]): { still: Still; why: string } | undefined {
   const said = jsonIn(text)
@@ -297,6 +334,6 @@ export function readStill(text: string, since: ChiefMessage[], options: string[]
     const option = named >= 0 ? named : /^\d+$/.test(String(said.option ?? '').trim()) ? Number(said.option) : -1
     return { still: { is: 'answered', by, ...(option >= 0 && option < options.length && { option }) }, why }
   }
-  if (is === 'moot' && by?.from === 'agent') return { still: { is: 'moot', by }, why }
+  if (is === 'moot' && by && (by.from === 'agent' || (by.from === 'person' && !by.program))) return { still: { is: 'moot', by }, why }
   return { still: { is: 'open' }, why }
 }

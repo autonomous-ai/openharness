@@ -3,7 +3,7 @@
  * "everyone" is only for words that say all of them, and whom they leave out gets nothing.
  */
 import type { ChiefAgent } from '../types.js'
-import { afterYes, content, isQuestion, isYes, isYesOrNo, plain, tongueOf } from './heard.js'
+import { afterYes, content, isQuestion, isYes, isYesOrNo, plain, saysNot, tongueOf } from './heard.js'
 import { handles, mentioned, NAMED, SURE } from './names.js'
 import { questionsIn } from './speech.js'
 
@@ -171,8 +171,9 @@ const NOT_TOLD = /^(?:\S+ ){0,2}(?:don t|do not|never|đừng|khoan|chưa)(?= )|
 /** Chief asked for nothing but whom their order is ([question]), and they said a plain yes: whom it names, and what they are to do. Undefined: it asked which of them, or asked for more, or what
  *  they are to do cannot be told by code. */
 export function saidYesToWhom(agents: ChiefAgent[], order: string, question: string): { agents: string[]; message: string } | undefined {
-  const { named } = namesIn(agents, question), asks = plain(question)
-  if (!named.length || order.includes('…') || isQuestion(order) || NOT_TOLD.test(plain(order)) || !asksOnlyWhom(question, `${order} ${agents.map(({ name }) => name).join(' ')} ${[...handles(agents).values()].join(' ')}`)) return undefined
+  const { named, not } = namesIn(agents, question), asks = plain(question)
+  // "Not Site and Docs?" is of neither. "Site and Docs, not Shop?" is of these two.
+  if (!named.length || not.includes(inOrderIn(agents, question)[0]!) || order.includes('…') || isQuestion(order) || NOT_TOLD.test(plain(order)) || !asksOnlyWhom(question, `${order} ${agents.map(({ name }) => name).join(' ')} ${[...handles(agents).values()].join(' ')}`)) return undefined
   if (named.length > 1 && !/(?:^| )(?:and|both|all|và|với|lẫn|cả)(?= |$)/u.test(asks)) return undefined
   const [, tells, to, does] = FOR_WHOM.exec(order.trim()) ?? []
   if (does === undefined) return undefined
@@ -181,6 +182,18 @@ export function saidYesToWhom(agents: ChiefAgent[], order: string, question: str
   // "The other one looks nice." orders nothing.
   if (!tells && !to && !/^(?:còn|và|rồi)\s/iu.test(order.trim())) return undefined
   return { agents: named, message: `${what.charAt(0).toUpperCase()}${what.slice(1)}`.replace(/(?<![.!?…])$/u, '.') }
+}
+const PAIRED = /^\s*(?:,|&|and|và|với|lẫn|cùng)\s*$/iu
+/** Two of the agents side by side, each written as a name, and nothing denied: "Site and Docs were quick today." "We painted the kitchen" is of a room, and "Site or Docs" of neither. */
+export function namesTwo(agents: ChiefAgent[], words: string): boolean {
+  const all = mentioned(agents, words, () => true).filter(({ score }) => score >= NAMED).map(({ agent, heard }) => ({ id: agent.id, from: words.toLowerCase().indexOf(heard.toLowerCase()), size: heard.length })).sort((a, b) => a.from - b.from), [first, then] = all
+  return new Set(all.map(({ id }) => id)).size === 2 && all.length === 2 && first!.from >= 0 && !saysNot(words) && all.every(({ from }) => /^\p{Lu}/u.test(words.slice(from))) && PAIRED.test(words.slice(first!.from + first!.size, then!.from))
+}
+/** What they and Chief said, for whom an order means alone. Two that they named to somebody else just before ([remark]) stand beside what Chief said last: of others than these only they can say which. */
+export function talkOfWhom({ before = '', talk = [], remark }: { before?: string | undefined; talk?: Picked['talk'] | undefined; remark?: string | undefined }): { before: string; talk: NonNullable<Picked['talk']> } {
+  if (remark === undefined) return { before, talk }
+  const last = talk.at(-1)
+  return { before: '', talk: [...talk, { heard: [remark, last?.heard, last?.said, last?.said === before ? '' : before].filter(Boolean).join(' '), said: '' }] }
 }
 /** Where one part of an order ends and the next begins. */
 const PARTS = /(?<=[,;.!?])\s+|\s+(?=(?:and|but|then|còn|và|rồi|nhưng)\s)/iu

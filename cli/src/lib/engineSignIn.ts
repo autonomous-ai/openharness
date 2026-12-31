@@ -45,6 +45,8 @@ import { dirname, isAbsolute, join, normalize } from 'node:path'
 import { recordTrustIn, replaceConfigFile } from '../engines/kit/folderTrust.js'
 import { windowsPrograms } from '../engines/kit/launchExecutable.js'
 import { launchContract } from '../engines/launches.js'
+import { CLAUDE_ENV } from './engineAccount.js'
+import { engineEnvironment, engineProgram, isShellUnread, withShellNetwork } from './enginePath.js'
 import { engineInstallPaths, engineInstallRecipe } from './engineInstall.js'
 import { launchHomeOf, launchPersonalHome } from './engineHomes.js'
 import { projectsRoot } from './projectFolder.js'
@@ -244,15 +246,21 @@ export function loopbackRedirectOf(page: string): URL | null {
   }
 }
 
-/** [engine]'s executable here: where Harness installs it first (lib/engineInstall.ts), else the PATH's. On Windows each
+/** [engine]'s executable here, by its full path: as a launch finds it, on the PATH of the person's shell too
+ *  (lib/enginePath.ts). On Windows where Harness installs it first (lib/engineInstall.ts), else the PATH's: each
  *  path is looked for as a launch looks for it (kit/launchExecutable.ts): its `.exe`, or npm's `.cmd` shim, never the sh
  *  script npm writes beside the shim, which nothing on Windows runs; and past a Store app's alias, which is no engine
  *  (lib/windows/storeAppAlias.ts). There an engine found nowhere is not installed: never its bare name, which `spawn`
- *  looks for in the working folder before the PATH (docs/windows-rules.md; #5390). */
+ *  looks for in the working folder before the PATH (docs/windows-rules.md; #5390). Elsewhere the same, but that a shell
+ *  which said nothing is told as that: the engine may be on its PATH. */
 export function engineExecutable(engine: SignInEngine, exists: (path: string) => boolean = executable): string {
+  if (process.platform !== 'win32') {
+    const program = engineProgram(engine)
+    if (!program) throw new EngineSignInLine(isShellUnread() ? 'shellNotRead' : `${engine}NotInstalled`)
+    return program
+  }
   const recipe = engineInstallRecipe(engine)
   const installed = recipe ? engineInstallPaths(recipe, accountHome()).flatMap(windowsPrograms) : []
-  if (process.platform !== 'win32') return installed.find(exists) ?? engine
   const found = [...installed, ...windowsLaunchCandidates(engine)].find((path) => exists(path) && notStoreAppAlias(path))
   if (!found) throw new EngineSignInLine(`${engine}NotInstalled`)
   return found
@@ -313,7 +321,7 @@ const ACCOUNT: Record<SignInEngine, string> = { claude: 'Claude', codex: 'ChatGP
 /** The engine sign-in's area: a refused page, a login that ended unsigned, one that could not start, and an engine not
  *  here, by its engine. Never the login's own output, which mixes in other programs' words (#5366), nor an error's
  *  (#5390). */
-type EngineSignInLineKind = `${SignInEngine}${'PageRefused' | 'NotStarted' | 'NotInstalled'}` | SignInEngine | 'claudeNoPage'
+type EngineSignInLineKind = `${SignInEngine}${'PageRefused' | 'NotStarted' | 'NotInstalled'}` | SignInEngine | 'claudeNoPage' | 'shellNotRead'
 const ENGINE_SIGN_IN_LINES: KnownLines<EngineSignInLineKind> = {
   claudePageRefused: 'That sign-in page isn\'t Claude\'s. Try again.',
   codexPageRefused: 'That sign-in page isn\'t Codex\'s. Try again.',
@@ -324,7 +332,11 @@ const ENGINE_SIGN_IN_LINES: KnownLines<EngineSignInLineKind> = {
   codexNotStarted: 'Harness can\'t start Codex on this computer.',
   claudeNotInstalled: 'Claude Code isn\'t installed on this computer.',
   codexNotInstalled: 'Codex isn\'t installed on this computer.',
+  shellNotRead: 'Couldn\'t read your shell\'s setup. Try again.',
 }
+
+/** The person's shell said nothing, and an engine may be on its PATH alone. */
+export const SHELL_NOT_READ = { error: 'SHELL_NOT_READ', detail: lineOf(ENGINE_SIGN_IN_LINES, 'shellNotRead') }
 
 /** A line of the engine sign-in's own, thrown: its words are only ever the area's table's (#5378). */
 export class EngineSignInLine extends KnownLine<EngineSignInLineKind> {
@@ -475,12 +487,13 @@ export class EngineSignIns {
       if (!this.replace()) return BUSY
       const at: LoginAt | undefined = home === undefined ? undefined : input.device === true ? { home, device: true } : { home }
       try { job = this.job = this.begin(id, engine, at) } catch (error) {
-        // An engine found nowhere on Windows, its own line ([engineExecutable]); else a login Windows cannot start as
+        // An engine found nowhere, or a shell not read, its own line ([engineExecutable]); else a login Windows cannot start as
         // asked (lib/windows/launch.ts), or a batch file `spawn` refuses at once (EINVAL): a fixed line, as the error's
         // words name the program in the person's profile. The log names its kind (#5390).
         const { line, kind } = shownLine(error, lineOf(ENGINE_SIGN_IN_LINES, `${engine}NotStarted`))
         this.log(`[engine-sign-in] ${engine} · not started · ${kind}`)
         this.ended(engine, 'not_started')
+        if (kind === 'shellNotRead') return SHELL_NOT_READ
         return { error: error instanceof KnownLine ? 'ENGINE_UNAVAILABLE' : 'ENGINE_LAUNCH_REFUSED', detail: line }
       }
     }
@@ -714,7 +727,7 @@ export class EngineSignIns {
         counts(job.end ?? 'not_started')
       }
       if (cancelled(job)) return
-      job.result = { error: 'ENGINE_UNAVAILABLE', detail: lineOf(ENGINE_SIGN_IN_LINES, `${engine}NotInstalled`) }
+      job.result = { error: 'ENGINE_UNAVAILABLE', detail: lineOf(ENGINE_SIGN_IN_LINES, `${engine}NotStarted`) }
     })
     child.on('close', (status) => {
       this.unclosed.delete(job)
@@ -783,7 +796,7 @@ export function browserPageOf(written: string, platform: NodeJS.Platform): strin
  *  Claude Code hands BROWSER its localhost page on every platform, so BROWSER is a script that only writes it down, and
  *  no browser opens on this computer (#5460). Codex opens its default browser on macOS and Windows, as it does when run
  *  by hand; on Linux, with no display passed and BROWSER set, none opens. Claude Code's input stays open for a code;
- *  Codex asks for none. Throws for a login Windows cannot start: the engine found nowhere there, its own line
+ *  Codex asks for none. Throws for a login that cannot start: the engine found nowhere, its own line
  *  ([engineExecutable]), `WindowsLaunchRefused` (lib/windows/launch.ts), or `spawn`'s EINVAL for a batch file. [at]: the
  *  account it signs in; System default when left out. By its one-time code Codex opens no page itself. */
 export function startEngineLogin(engine: SignInEngine, platform: NodeJS.Platform = process.platform, at?: LoginAt): EngineLogin {
@@ -793,12 +806,17 @@ export function startEngineLogin(engine: SignInEngine, platform: NodeJS.Platform
   // as `spawn` with no shell runs neither that shim nor the sh script beside it (#5390). Not by lib/engineProcess.ts
   // `startEngine`, though a login may renew: what that starts is untied and never ended, where a sign-in stays tied and is
   // ended on purpose (a refused page, a replaced sign-in, its time up; above).
-  const [file, ...args] = windowsEngineArgv(engine, [engineExecutable(engine), ...login])
+  const program = engineExecutable(engine)
+  const [file, ...args] = windowsEngineArgv(engine, [program, ...login])
+  // Without what would take the sign-in's place: a key or another address the daemon was started with.
+  // Windows takes a name in any letter case.
+  const own = Object.fromEntries(Object.entries(env).filter(([name]) => !CLAUDE_ENV.includes(name.toUpperCase())))
+  const environment = engineEnvironment(program, withShellNetwork(engine, own))
   // Hidden, as a launch starts its engine (lib/engineProcess.ts): the daemon has no console, so on Windows the login
   // would get one of its own, flashing up as the phone starts a sign-in (docs/windows-rules.md, rule 1). Node reads
   // windowsHide on Windows alone.
   const spawn = (browsing: NodeJS.ProcessEnv = {}): ChildProcess =>
-    spawnTied(file!, args, { stdio: ['pipe', 'pipe', 'pipe'], env: { ...env, ...folderEnvironment(engine, at?.home), ...browsing }, windowsHide: true })
+    spawnTied(file!, args, { stdio: ['pipe', 'pipe', 'pipe'], env: { ...environment, ...folderEnvironment(engine, at?.home), ...browsing }, windowsHide: true })
   // Claude Code reads BROWSER on every platform: its localhost page comes through it, the one its opaque printed page is
   // sent beside (#5460; 2.1.347 run with a throwaway home on macOS, its npm builds to 2.1.100 read: BROWSER on win32
   // too, else `rundll32`; on Linux xdg-open honours it with no display, #4645). Codex reads it on Linux alone, where it

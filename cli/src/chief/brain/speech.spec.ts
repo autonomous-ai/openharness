@@ -109,7 +109,7 @@ describe('"nothing needs you"', () => {
     for (const left of some) for (const tongue of ['en', 'vi'] as const) for (const said of [nothingSaid(left, tongue), countSaid([], left, tongue)]) expect(said).not.toMatch(/nothing needs|không có gì cần/i)
     expect(nothingSaid(some[0], 'en')).toBe('Nothing so far. I am still reading 30 of your agents.')
     expect(nothingSaid(some[1], 'en')).toBe('Nothing so far. I am still reading your agents.')
-    expect(nothingSaid(some[3], 'en')).toBe('Nothing so far. I could not look at your agents since 10:05.')
+    expect(nothingSaid(some[3], 'en', Date.parse(some[3].since!))).toBe('Nothing so far. I could not look at your agents since 10:05.')
     expect(nothingSaid(some[0], 'vi')).toBe('Chưa có gì. Còn 30 agent chưa đọc xong.')
   })
   it('is no more said of the rest when some wait', () => {
@@ -175,6 +175,7 @@ it('its own view with no reason is said without one, and asked why it says what 
   const d = { options: ['Yes, open it tonight', 'No, wait'], pick: 0, why: '', facts: ['Thirty-one checks passed.'], spoken: 'The beta is ready. Open it tonight?', because: 'Only you may open it.' }
   expect(viewSaid(d, 'en')).toBe("[calm] I'd open it tonight.")
   expect(viewSaid({ ...d, options: ['Có, mở tối nay', 'Không, chờ đã'] }, 'vi')).toBe('[calm] Nên mở tối nay.')
+  expect(['en', 'vi'].map((tongue) => viewSaid({ ...d, pick: -1, why: '' }, tongue as 'en'))).toEqual(["[calm] I can't tell which is better.", '[calm] Chưa rõ cách nào hơn.'])
   // "I'd go with at seven." is no English.
   expect(['At seven', 'On the shady side', 'In the sunny bed', 'Paper bags', 'Onions'].map((one) => viewSaid({ ...d, options: [one, 'x'] }, 'en'))).toEqual(["[calm] I'd say at seven.", "[calm] I'd say on the shady side.", "[calm] I'd say in the sunny bed.", "[calm] I'd go with paper bags.", "[calm] I'd go with onions."])
   expect(whySaid(d, true, 'en')).toBe('[calm] It goes by what you chose before, with ones like it.')

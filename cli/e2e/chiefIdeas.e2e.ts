@@ -188,12 +188,10 @@ describe.skipIf(!REAL_CLAUDE)('The third mind', () => {
     const thinking = world.chiefPids().sessions
     await world.unplug()
     model.thinks = undefined
+    // They had asked, and heard "I'll come to you when I have one.": the other thinks as soon as the Pro is there, and nobody asks again.
+    const from = ideas.length
     await world.plug({ desk: second })
     await until('the third session of the first to be over', () => world.chiefPids().sessions.length < thinking.length || null, 60_000, 200)
-    await sleep(3_000)
-    const from = ideas.length
-    expect(await asks()).toMatch(/^(?:Nothing good enough yet|I had an idea)\./)
-    pro.hangUp()
     await until('one to be there', () => world.decisions(second).find((d) => d.kind === 'idea') ?? null, 90_000, 100)
     expect(ideas.length).toBeGreaterThan(from)
     await until('the first to know of it', () => world.decisions().find((d) => d.kind === 'idea') ?? null, 60_000, 100)

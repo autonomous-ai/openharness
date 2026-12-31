@@ -1827,7 +1827,7 @@ describe('Chief begins', () => {
     waits('Phone prices', { due: new Date(Date.now() + 30 * 60_000).toISOString() })
     await pass(15 * 60_000 + 100)
     expect(devices.clips).toHaveLength(1)
-    expect(last()).toMatch(/two things.*phone prices.*12:30\.$/i)
+    expect(last()).toMatch(/two things.*phone prices.*12:30 pm\.$/i)
     expect(last().match(/[.!?]/g)).toHaveLength(1)
   })
 

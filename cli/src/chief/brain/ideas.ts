@@ -133,6 +133,8 @@ export interface IdeasOptions {
   tongues?: () => Tongue[]
   /** A Pro is plugged in at one of their computers. */
   isPlugged: () => boolean
+  /** Chief has just started, and still reads what was written before. */
+  starting?: () => boolean
   trace: Trace
   log: Log
   now?: () => number
@@ -149,9 +151,10 @@ export interface IdeaMind extends Required<Ideas> {
   close(): Promise<void>
 }
 
-export function openIdeas({ folder, reader, decisions, notes, open: openMind, looks, ask, tongues = () => [], isPlugged, trace, log, now = Date.now, wished: before, timed = true }: IdeasOptions): IdeaMind {
+export function openIdeas({ folder, reader, decisions, notes, open: openMind, looks, ask, tongues = () => [], isPlugged, starting = () => false, trace, log, now = Date.now, wished: before, timed = true }: IdeasOptions): IdeaMind {
   const file = join(folder, FILE), found = readState(file, 'cache', (all) => JSON.parse(all) as Kept), stop = new AbortController(), { signal } = stop
   const kept: Kept = found.state === 'ok' && Array.isArray(found.value.ready) && Array.isArray(found.value.dropped) ? found.value : { at: '', ready: [], dropped: [] }
+  const opened = now()
   let running: Promise<void> | undefined
   /** Of another computer whose clock is ahead: no later than it is here, or no round would ever be after it. */
   let wished = before === undefined ? undefined : Math.min(before, now())
@@ -181,6 +184,8 @@ export function openIdeas({ folder, reader, decisions, notes, open: openMind, lo
     const { there, lastWord } = reader.presence(), at = Date.parse(lastWord), morning = new Date(now()).setHours(MORNING, 0, 0, 0)
     return now() >= morning && (there || (at >= morning && now() - at < AWAKE_MS))
   }
+  /** The day's round is one, and right after a start it would know little: it comes once Chief has read what is there. Whoever asks for one does not wait for that. */
+  const isEarly = (): boolean => (timed && now() - opened < TICK_MS) || starting()
   const runs = (agent: ChiefAgent): boolean => agent.state !== 'gone' && agent.state !== 'stopped'
 
   /** What Think has made of it all, and what the person wrote themselves: all that this mind is told. */
@@ -262,12 +267,10 @@ export function openIdeas({ folder, reader, decisions, notes, open: openMind, lo
   }
 
   /** One round: a mind of its own thinks over the notes, looks up what it wants to be sure of, and writes down the best. One that they [asked] for is not the day's. */
-  const over = async (asked: boolean): Promise<void> => {
-    const names = handles(reader.agents()), all = await told(names), began = now()
-    if (signal.aborted) return
+  const over = async (asked: boolean, all: string, names: Map<string, string>): Promise<void> => {
+    const began = now()
     kept.at = new Date(began).toISOString()
     kept.none = 'begun'
-    if (tokens(all) < LEAST_TOKENS) return
     const { day } = kept
     if (!asked) kept.day = kept.at
     // Before the round, not after it: one that a restart cuts off was paid for, and is not begun again.
@@ -356,9 +359,12 @@ export function openIdeas({ folder, reader, decisions, notes, open: openMind, lo
       if (signal.aborted || open(asked)) return
     }
     const isDue = asked || !hadOne()
-    if (isDue && (asked || !isToday(kept.day)) && now() >= begins()) {
+    const mayThink = isDue && (asked || (!isToday(kept.day) && !isEarly())) && now() >= begins(), names = handles(reader.agents()), all = mayThink ? await told(names) : ''
+    if (signal.aborted) return
+    // Too little to think over is no round: who asks a minute later waits for none to be over.
+    if (mayThink && tokens(all) >= LEAST_TOKENS) {
       isThinking = true
-      try { await over(asked) } finally { isThinking = false }
+      try { await over(asked, all, names) } finally { isThinking = false }
       // Whoever asked while it thought has had this round.
       if (kept.none === 'begun' && !signal.aborted) { kept.at = new Date(now()).toISOString(); delete kept.none; save() }
     }

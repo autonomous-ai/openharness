@@ -113,6 +113,38 @@ describe('an answer says what it is to, and its agent\'s computer holds it to th
     expect(devices.abouts).toEqual([{ conversation: 's1', asked: digest('Drop the video?'), read: [digest('Drop the video?')] }])
   })
 
+  // "Got it, the draft is saved.", written after they had heard the question: it still waited, and their answer to it was refused as to another, twice (2026-12-31).
+  it.each<[string, string, number | undefined, boolean]>([
+    ['nothing that asks, and it was found to wait still', 'Got it. The draft is saved, and I wait for your pick.', 2_000, true], ['the same question once more', 'Drop the video?', 2_000, true], ['that it waits for this one', 'Noted. Still waiting for your answer on the video.', 2_000, true], ['another behind that it waits', 'I wait for your pick, and please send me the letter.', 2_000, false], ['something it needs for another', 'Noted. I still need your answer on the letter.', 2_000, false], ['a question that says not of what', 'Shall I go ahead?', 2_000, false], ['nothing that asks, and nobody has looked yet', 'Got it. The draft is saved.', undefined, true], ['that something else is done', 'Done: the title is blue now, and the page is saved.', undefined, true],
+    ['nothing that asks, after that was looked at', 'Got it. The draft is saved.', 500, true], ['another question that nobody has looked at', 'Done. Send the letter out?', undefined, false], ['another question', 'Send the letter out?', 2_000, false], ['another, with no mark', 'Let me know which font you want.', 2_000, false],
+  ])('its agent wrote since: %s', async (_, wrote, still, isKnown) => {
+    reader.change(docs, { conversation: 's1' })
+    const { n } = reader.write(docs, 'agent', 'Drop the video?'), message = reader.said.get(docs.id)!.at(-1)!, tableAt = Date.now()
+    const video = decisions.add({ kind: 'ship', agent: docs.id, message: n, saw: sawOf(message, 's1'), question: 'Drop the video?', options: ['Yes', 'No'], facts: [], spoken: 'Drop the video?', pick: 1, why: 'x' })
+    reader.write(docs, 'agent', wrote)
+    Object.assign(reader.said.get(docs.id)!.at(-1)!, { at: new Date(tableAt + 1_000).toISOString() })
+    if (still !== undefined) decisions.stands(video.id, new Date(tableAt + still).toISOString())
+    await delivery.decide(turn('yes', { table: video.id, tableAt }), { decision: video.id, option: 'Yes', words: 'yes' })
+    expect(devices.abouts.at(-1)!.read.includes(digest(wrote))).toBe(isKnown || wrote === 'Drop the video?')
+  })
+
+  it.each<[string, string, string, 'person' | 'agent', number | undefined, boolean]>([
+    ['what they typed there, not looked at yet', 'Drop the video?', 'Not yet.', 'person', undefined, false], ['what they typed there, and it waits still', 'Drop the video?', 'The logo is fine.', 'person', 2_000, true],
+    ['a word of its agent before what cannot be taken back, not looked at yet', 'Delete the old videos for good?', 'Done: the title is blue.', 'agent', undefined, false], ['the same, and it waits still', 'Delete the old videos for good?', 'Done: the title is blue.', 'agent', 2_000, true],
+  ])('and %s', async (_, question, wrote, from, still, isKnown) => {
+    reader.change(docs, { conversation: 's1' })
+    const { n } = reader.write(docs, 'agent', question), message = reader.said.get(docs.id)!.at(-1)!, tableAt = Date.now()
+    const d = decisions.add({ kind: 'ship', agent: docs.id, message: n, saw: sawOf(message, 's1'), question, options: ['Yes', 'No'], facts: [], spoken: question, pick: 1, why: 'x' })
+    if (still !== undefined) decisions.stands(d.id, new Date(tableAt + still).toISOString())
+    reader.write(docs, from, wrote)
+    Object.assign(reader.said.get(docs.id)!.at(-1)!, { at: new Date(tableAt + 1_000).toISOString() })
+    // What cannot be taken back is read back first, and goes with the yes to that.
+    let second: object | undefined
+    const answers = (): ReturnType<Delivery['decide']> => delivery.decide(turn('yes', { table: d.id, tableAt, before: question, onSecond: (it) => { second = { ...it, at: tableAt } }, ...(second && { second: second as never }) }), { decision: d.id, option: 'Yes', words: 'yes' })
+    if (!(await answers()).ok) await answers()
+    expect(devices.abouts.at(-1)?.read.includes(digest(wrote)) ?? 'not sent').toBe(isKnown)
+  })
+
   it('one answered by its name while another is before them has not that one\'s time', async () => {
     const tableAt = Date.now() - 60_000
     reader.change(docs, { conversation: 's1' })

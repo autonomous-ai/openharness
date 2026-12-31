@@ -23,7 +23,7 @@ import type { Turn } from './deliver.js'
 import { asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, asksWhy, content, doubts, isOrder, isQuestion, leavesIt, plain, wantsMore, type Put, type Tongue, type Advice } from './heard.js'
 import { asSaid } from './lead.js'
 import { mentioned, NAMED, named, namesOf, type Name } from './names.js'
-import { byPlace, inOrderOf, justOf, whomTheyMean, mayName, saysWhom } from './saidWhom.js'
+import { byPlace, inOrderOf, justOf, whomTheyMean, mayName, saysWhom, talkOfWhom } from './saidWhom.js'
 import { changeOf, givesIt, slipOf } from './slip.js'
 import type { Notes } from './notes.js'
 import { isBehind, type Behind } from './speech.js'
@@ -161,6 +161,8 @@ export interface Stands {
   things?: TwoThings
   /** They asked whether it is ready, it could be the work of each of these, and it asked whose. */
   whose?: { agents: string[]; words: string }
+  /** They said a place in a list, or a yes, and these of one agent are open: it asked which (whichOpen.ts), and that goes to the one they name. [rest]: their words without a name. */
+  place?: { ids: string[]; words: string; rest: string }
   /** What did not arrive, and is sent again with their yes. */
   again?: Again[]
   /** It asked whether this decision is still needed: a yes lets go of it. */
@@ -485,15 +487,16 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
         if (named.length === 1 && named[0]!.brief !== named[0]!.text) text += `Your page on it:\n${named[0]!.text}\n`
       }
       // "Which of the two is further along?" was asked back, or answered of one that nobody had spoken of.
-      const spoken = byPlace(turn.heard) ? inOrderOf(agents, { before: turn.before, talk: turn.talk ?? [] }) : []
-      const just = /(?:^| )(?:tell|ask|remind) (?:it|them|that one)(?= )/u.test(plain(turn.heard)) ? justOf(agents, { heard: turn.heard, before: turn.before, talk: turn.talk ?? [] }) : undefined, one = agents.find(({ id }) => id === just)
+      const spoken = byPlace(turn.heard) ? inOrderOf(agents, talkOfWhom(turn)) : []
+      const just = /(?:^| )(?:tell|ask|remind) (?:it|them|that one)(?= )/u.test(plain(turn.heard)) ? justOf(agents, { heard: turn.heard, ...talkOfWhom(turn) }) : undefined, one = agents.find(({ id }) => id === just)
       if (one) text += `"It" and "them" are ${nameOf(one.id)}, the one that was just spoken of: do not ask which.\n`
-      const are = whomTheyMean(agents, { heard: turn.heard, before: turn.before, talk: turn.talk ?? [] }), isOpen_ = are.agents.length > are.n
+      const are = whomTheyMean(agents, { heard: turn.heard, ...talkOfWhom(turn) }), isOpen_ = are.agents.length > are.n
+      if (turn.remark !== undefined && are.agents.length === are.n && are.n > 1) text += `"${turn.heard}" is for ${are.agents.map(nameOf).join(' and ')}, whom they just named: do not ask.\n`
       // Of three it went to the one that the model picked: "do not ask" is only for what can be one alone.
       if (spoken.length > 1) text += `The agents that this talk was about, in the order they came up: ${spoken.map(nameOf).join(', ')}. ${spoken.length === 2 && !isOpen_ ? '"The first one", "the other one" and "the two" are said of these, unless their words are about a question or its options: say which by its name, and do not ask.' : '"The first one" and "the last one" go by that order: say which by its name. Where "the other one", "the two" or "both" may be more than one of these, ask which, with their names, and pick none.'}\n`
       // Its own pick is in nothing the model reads until they ask for it.
       const viewed = asked && (asksView(turn.heard) || leavesIt(turn.heard)) ? [asked] : asksView(turn.heard) ? waiting.slice(0, 3).map(heedful) : []
-      if (viewed.length) text += `They ask what you would do. ${viewed.map((d) => `On ${d.id} your own view is "${d.options[d.pick]}"${d.why ? `: ${d.why}` : '. It goes by what they chose before, with ones like it, and you know no other reason: name none.'}`).join(' ')}\n`
+      if (viewed.length) text += `They ask what you would do. ${viewed.map((d) => (d.options[d.pick] === undefined ? `On ${d.id} you have no view: say that you can't tell which is better, and advise nothing.` : `On ${d.id} your own view is "${d.options[d.pick]}"${d.why ? `: ${d.why}` : '. It goes by what they chose before, with ones like it, and you know no other reason: name none.'}`)).join(' ')}\n`
       if (asked && typeof turn.points === 'object') text += `${turn.points.length > 1 ? 'They ask of each of these' : 'With this they mean'} ${turn.points.map((one) => `"${asked.options[one]}"`).join(' and ')}, of ${asked.id}, and choose nothing by it. In one short sentence say what speaks for ${turn.points.length > 1 ? 'the one, and what for the other' : 'that one'}: only what is known about it, and nothing they have heard. Where nothing is known, say so. Speak of no other question that waits, and do not ask this one again. No tool.\n`
       if (asked && !isWhy && !background && turn.points === undefined && asksWhy(turn.heard)) text += `They ask why this is theirs to decide, and have heard: "${turn.before}" In one short sentence say what is behind it that they have not heard. Where nothing more is known, say so. No tool.\n`
       if (isWhy) text += `They ask why you would do that. They have heard: "${turn.before}" In one short sentence say what is behind it: only what is known about it, as a statement and never as a question with its answer, and nothing they have heard. Where nothing more is known, say so. No tool.\n`

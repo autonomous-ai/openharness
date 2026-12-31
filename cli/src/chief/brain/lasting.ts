@@ -200,7 +200,8 @@ const KEEPS: Array<[Lasting, RegExp]> = [
 /** What [d]'s [option] would have done, by its own words, else by what is asked and its kind; without one, what any of them would. */
 export function lastingIn(d: Pick<Decision, 'kind' | 'question' | 'spoken' | 'options'>, option?: number, agents: string[] = []): Lasting | undefined {
   if (option === undefined) return d.options.map((_, at) => lastingIn(d, at, agents)).find(Boolean)
-  const words = d.options[option]!, said = plain(words), own = lastingOfAct(words.replace(/^(?:yes|no|có|không)(?=\W)[\s,.:–-]*/iu, ''), agents)
+  if (d.options[option] === undefined) return undefined
+  const words = d.options[option], said = plain(words), own = lastingOfAct(words.replace(/^(?:yes|no|có|không)(?=\W)[\s,.:–-]*/iu, ''), agents)
   if (own) return own
   // "Keep the old photos?" "No."
   if (/^(?:no|không)(?: (?:just )?let (?:it|them) (?:go|out)(?: (?:out|through|now))*)?$/u.test(said)) return KEEPS.map(([is, how]) => (sentences(d.question).some((one) => how.test(plain(one))) ? is : undefined)).find(Boolean)

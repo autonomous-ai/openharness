@@ -1029,6 +1029,21 @@ describe('a decision', () => {
     expect(decisions.get(next.id)).not.toHaveProperty('afterView')
   })
 
+  it('advises nothing where nobody picked one of the ways', async () => {
+    const beta = open(site, 'Open the beta to the testers tonight?', { pick: -1, why: '' })
+    await tap()
+    expect((await say('what would you do')).text).toBe("I can't tell which is better.")
+    expect(asked).toHaveLength(0)
+    // "Do that" is to nothing then.
+    mind = () => 'Which one shall it be?'
+    await say('do that')
+    expect(devices.sends).toHaveLength(0)
+    mind = () => 'I can\'t tell which is better there.'
+    await say('what would you do about the Friday launch')
+    expect(asked.at(-1)).toContain(`On ${beta.id} you have no view: say that you can't tell which is better, and advise nothing.`)
+    expect(asked.at(-1)).not.toContain('undefined')
+  })
+
   it('keeps its own pick to itself until they ask for it', async () => {
     const beta = open(site, 'Open the beta to the testers tonight?')
     await tap()
@@ -1812,14 +1827,24 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
     await pass(15_000)
     expect(asked).toHaveLength(1)
     expect(devices.sends).toHaveLength(1)
-    expect(last()!.text).toMatch(/^I'm seeing to it\. (?:Sent to Site!|Done, Site has it\.|It is with Site now\.)$/)
+    expect(last()!.text).toMatch(/^One moment, please\. (?:Sent to Site!|Done, Site has it\.|It is with Site now\.)$/)
     // Nothing came at all: only then they are asked for it again.
     mind = never()
     hear('Site should wait until tomorrow')
     await pass(24_900)
     expect(devices.clips).toHaveLength(1)
     await pass(200)
-    expect(last()).toMatchObject({ text: `I nearly have it for you. I didn't send "Site should wait until tomorrow". Could you say the whole message again?` })
+    expect(last()).toMatchObject({ text: `Just a second. I didn't send "Site should wait until tomorrow". Could you say the whole message again?` })
+  })
+
+  // "I'm seeing to it. Should I ask Shop to put the new prices on the home page?" sounded as if it had begun (2026-12-31).
+  it.each([['Site should put the new prices on the home page', /^(?:One moment, please|Just a second)\. Should I ask Site to put the new prices on the home page\?$/], ['Site nên đăng bảng giá mới lên trang chủ', /^(?:Chờ chút nhé|Đợi một chút nhé)\. .*đăng bảng giá mới lên trang chủ.*\?$/i]])('nor one that says it is being done, where they are asked first: "%s"', async (heard, said) => {
+    const message = heard.replace(/^Site (?:should|nên) /, '')
+    mind = after(6_000, async () => ((await delivery.tell(talk.turn(), { agents: ['Site'], message, words: heard })).ok ? '' : ''))
+    hear(heard)
+    await pass(9_000)
+    expect(devices.sends).toEqual([])
+    expect(last()!.text).toMatch(said)
   })
 
   it('no few words when it has begun to write, and it is given a moment more', async () => {

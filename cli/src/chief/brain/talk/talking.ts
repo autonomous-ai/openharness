@@ -49,6 +49,7 @@ import type { Paused, Chances } from '../pause.js'
 import type { Answers } from './answer.js'
 import type { Overheard } from '../toWhom.js'
 import type { Missed } from '../saidWhom.js'
+import type { Matter } from '../matter.js'
 
 /** The clock of a turn, in ms from the end of their words. What measures whether an answer is right gives it more (talkScore.ts). */
 export interface Limits {
@@ -256,7 +257,7 @@ export interface Words extends Stands { text: string; answers?: string; from: st
 /** It put something of its own to them: a yes is to that, and not to the question before it. */
 export const putsOwn = ({ offer, crowd, things, again, leaves }: Stands = {}): boolean => [offer, crowd, things, again, leaves].some((one) => one !== undefined)
 /** What of a line stands for their next words. */
-export const standsOf = ({ went, put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, means, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, did, cameFor, picks, rest, queue, replyTo, near }: Stands): Stands => Object.fromEntries(Object.entries({ went, put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, means, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, did, cameFor, picks, rest, queue, replyTo, near }).filter(([, one]) => one !== undefined))
+export const standsOf = ({ went, put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, means, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, did, cameFor, picks, rest, queue, replyTo, near, place }: Stands): Stands => Object.fromEntries(Object.entries({ went, put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, means, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, did, cameFor, picks, rest, queue, replyTo, near, place }).filter(([, one]) => one !== undefined))
 
 /** They said more in the same breath, and nothing is before them for that. What Chief came for waits still. */
 export const onlyCameFor = ({ cameFor }: Stands): Stands => (cameFor ? { cameFor } : {})
@@ -461,6 +462,8 @@ export interface State {
 
 /** What brings a turn to its answer (talk.ts). */
 export interface Turns {
+  /** What is being talked of as they say this: whose, and which question that is open for it (matter.ts). "That deadline", "it" and "the other one" are of this, and never of what is on the table. */
+  matterOf(turn: Pick<Answering, 'heard' | 'whole'>): Matter | undefined
   /** How a second reader reads their words to that question: once for each. */
   readingOf(turn: Answering, q: Heard['d'] & { id: string }): Promise<Reading | undefined>
   raise(id: string, at: number, isMissed?: true): void
@@ -469,6 +472,10 @@ export interface Turns {
   whoHas(id: string): string
   /** Its question itself was said to them, and not only that there is one. */
   hasHeard(id: string | undefined): boolean
+  /** Which of an agent's open questions a place in a list, or a yes, is to (whichOpen.ts), of these agents or of whom they name: those it may be, where nobody can tell. */
+  whichFor(turn: Answering, agents?: string[]): Decision | Decision[] | undefined
+  /** Nothing goes, and they are asked which of these. */
+  askWhichOpen(turn: Answering, its: Decision[]): Promise<void>
   stayOn(): void
   iso(at: number): string
   /** What came of this order they were not told, or not when it was said to an empty room: that once more (opening.ts). */
