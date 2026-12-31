@@ -78,6 +78,7 @@ export const hooks: HookContract = {
     // about these again, as before.
     reviewed: {
       fileName: 'config.toml',
+      defaultHome: '.codex',
       table: 'hooks.state',
       key: 'trusted_hash',
       events: {
