@@ -75,6 +75,17 @@ export function whenAsked(told: (took: boolean) => void): () => void {
   return () => { asked.delete(told) }
 }
 
+/** Nobody was reached: no name, no way there, nobody who listens. One that is slow, or breaks off what it says, is there. */
+const isUnreached = (error: unknown): boolean => /(?:^| )(?:ENOTFOUND|EAI_AGAIN|ENETUNREACH|ENETDOWN|EHOSTUNREACH|EHOSTDOWN|ECONNREFUSED|ETIMEDOUT|UND_ERR_CONNECT_TIMEOUT)$/u.test(errorKind(error))
+/** When a call last came to nobody, and none has come through since. */
+let cutAt = -Infinity
+/** What became of a call to our server: [error], or it was answered, whatever the answer. */
+export const sawLine = (error?: unknown): void => { if (error === undefined) cutAt = -Infinity; else if (isUnreached(error)) cutAt = Date.now() }
+/** As long as a turn asks: what came to nobody before that says nothing of now. */
+const CUT_MS = 30_000
+/** Whether our server could not be reached a moment ago, and has not been since. */
+export const isCutOff = (): boolean => Date.now() - cutAt < CUT_MS
+
 /** One call. Rejects with LookFailed. */
 export function reason(asked: Reasoned): Promise<Reasoning> {
   return new Promise((resolve, reject) => {
@@ -162,7 +173,17 @@ const whileAsked = <T>(asked: Promise<T>, signal: AbortSignal): Promise<T> => ne
 })
 /** One request, with the key that is good now. Rejects with LookFailed where the model gives no answer; else with what fetch does. */
 async function send(access: LookAccess, path: string, body: object, signal: AbortSignal): Promise<Response> {
-  if (!access.isTheirs) return await sent(access, path, body, signal)
+  if (!access.isTheirs) {
+    try {
+      const response = await sent(access, path, body, signal)
+      sawLine()
+      return response
+    } catch (error) {
+      if (error instanceof LookFailed) sawLine()
+      else if (!signal.aborted) sawLine(error)
+      throw error
+    }
+  }
   try {
     const response = await sent(access, path, body, signal)
     access.heard?.('took')

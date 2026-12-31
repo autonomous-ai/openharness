@@ -315,10 +315,11 @@ const WENT_TO: Record<Tongue, Array<(who: string) => string>> = {
 }
 /** What was asked for in [words] did not go, and nobody knows what else to do with it. It says whose words it means: "That is not sent yet", behind an order
  *  that had just gone, was heard of that one, and who says it again sends it twice. */
-export function notSentSaid(words: string, tongue: Tongue): string {
+export function notSentSaid(words: string, tongue: Tongue, isCutOff = false): string {
   const all = sayable(words, 1_000).replace(/["“”.!…]+/gu, ' ').replace(/\s+/g, ' ').trim(), some = all.split(' ').slice(0, 12).join(' ')
-  if (!all) return SAID.unsent[tongue]
-  return `[sorry] ${tongue === 'vi' ? 'Chưa gửi lời nhắn' : "I didn't send"} "${some}${some === all ? '' : '…'}". ${questionsIn(SAID.unsent[tongue])}`
+  if (!all) return SAID[isCutOff ? 'offlineUnsent' : 'unsent'][tongue]
+  const said = `${tongue === 'vi' ? 'Chưa gửi lời nhắn' : "I didn't send"} "${some}${some === all ? '' : '…'}".`
+  return isCutOff ? `${SAID.offline[tongue]} ${said}` : `[sorry] ${said} ${questionsIn(SAID.unsent[tongue])}`
 }
 /** What became of a sending. `gone`: its agent has it. `busy`: its own program holds it for it. `waits`: that agent asks something first. `going`: typed,
  *  and nothing confirmed. `not gone`: it was let go of. */
