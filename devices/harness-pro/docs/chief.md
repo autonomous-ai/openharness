@@ -174,6 +174,9 @@ that is whole: until then the door gives on none of it, and tells the talk only 
      Chief offered to. It never goes to that agent as a message.
    - A yes with a limit never loses it: "Yes, but not before Monday." without the name is said back whole, `Shall I tell Shop: yes, but not
      before Monday? To confirm, say “yes, Shop.”`, and that goes.
+   - A yes that names fewer than were asked about is for those alone (`fewerOf` in `brain/byName.ts`): "Yes, only for Shop.", "Yes, give it to Shop.", "Yes, all but
+     Docs.", "Ừ, chỉ Shop thôi.", "Ừ, trừ Docs.", to an order for several and to a question that several ask. The others get nothing, and their question waits on. What
+     cannot be taken back is read back once more, with just these names, and goes with their next yes. Where others are about, "Yes, Shop." with nothing else in it tells only whose yes it is.
    - A private one is read to whoever asks to hear it by the name: "Let's hear Shop.", "What does Shop say?", "Shop nói gì đấy?".
    - What names its agent goes at once ("Tell Shop to print it"), and so does an answer in words of its own that only fits that
      question ("Yes, print it", "the short one").
