@@ -38,7 +38,7 @@ import type { Missed } from '../saidWhom.js'
 import { undoneIn, undoneSaid } from '../undone.js'
 import { loudness } from '../volume.js'
 import type { Unheard } from './early.js'
-import { BACK_LETTERS, heardFirst, goesNoFurther, inSay, STILL_MS, type Talking, type Answering } from './talking.js'
+import { BACK_LETTERS, heardFirst, goesNoFurther, inSay, STILL_MS, type Talking, type Answering, putsOwn } from './talking.js'
 
 /** Past the devices' own bound on a delivery: an agent that is slow to take it is waited for. */
 const DELIVERY_MS = 130_000
@@ -204,7 +204,7 @@ export function openByModel(talk: Talking): ByModel {
         if (leans !== undefined && d.id === asked?.id && leans !== leaving(d) && limitsIt(heard)) { turn.unclear = leans; return }
         const more = option !== undefined ? await talk.delivery.whole(turn, { decision: d.id, option }) : undefined
         if (more) return await talk.askSecond(turn, more)
-        if (option !== undefined && tongueOf(d.options[option]) === talk.tongue && bareOption(d.options[option]).length <= BACK_LETTERS) return void talk.finish(turn, heardSaid(d.options[option], talk.tongue), { asks: d.id, put: { of: d.id, option, how: 'back' }, heardBySession: true })
+        if (option !== undefined && tongueOf(d.options[option]) === talk.tongue && bareOption(d.options[option]).length <= BACK_LETTERS) return void talk.finish(turn, talk.backOf(d, d.options[option]), { asks: d.id, put: { of: d.id, option, how: 'back' }, heardBySession: true })
         const both = option === undefined && d.options.every((one) => tongueOf(one) === talk.tongue) ? d.options.length === 2 ? bothSaid(d.options, talk.tongue) : d.options.map(bareOption).join().length <= 2 * BACK_LETTERS ? optionsSaid(d.options, talk.tongue) : undefined : undefined
         if (both) return void talk.finish(turn, both, { asks: d.id, isBack: true, heardBySession: true })
         // In their language only the model can ask it: their yes is to the option all the same.
@@ -427,7 +427,7 @@ export function openByModel(talk: Talking): ByModel {
       const { soFar, besideTool } = written
       // Beside a tool, or with a decision before them, also one they have not heard yet, it may say what its tool then refuses: those are heard whole first.
       // While it is quiet it is read to its end first: what it offers behind it is left out.
-      if (turn.hush !== undefined || talk.isQuiet() || (!turn.isPlain && !isQuestion(heard) && mayNotBeAlone(heard)) || pastQuestion || namesPast(heard) || talk.brief.journal().length || turn.spoken || turn.words || besideTool || (((asked && !turn.isPlain) || acting || maybe || turn.isRefused) && !did()) || (turn.sent.length > 0 && !turn.left)) return
+      if (turn.hush !== undefined || talk.isQuiet() || (!isQuestion(heard) && (turn.second || turn.put || putsOwn(turn.stands))) || (!turn.isPlain && !isQuestion(heard) && mayNotBeAlone(heard)) || pastQuestion || namesPast(heard) || talk.brief.journal().length || turn.spoken || turn.words || besideTool || (((asked && !turn.isPlain) || acting || maybe || turn.isRefused) && !did()) || (turn.sent.length > 0 && !turn.left)) return
       if (hearsYes) turn.front = yesInFront(wholeSoFar(soFar).map((one) => talk.feelings.words(one)).join(' '))
       const first = wholeSoFar(soFar).map((one) => withoutAnswer(talk.feelings.words(one))).find((one) => /\p{L}/u.test(one) && !isAnswerAlone(one) && !asksForHands(one) && !isBareNoted(one) && !promisesReminder(one, ofReminding) && !promisedAsk(one, names_()) && !asksOnlyWhom(one, names_()) && readOf(one).isSo !== false)
       if (!first || !mayBegin(first)) return

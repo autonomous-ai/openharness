@@ -97,7 +97,7 @@ describe('what another Chief says beside this one', () => {
   // In one recording, as between desks: what the other said is taken off, and what is left was said by somebody.
   it.each([["I'm checking that for you. Yes, open it."], ["Yes, open it. I'm passing that on. It is with Docs now."], ["I'm passing that on. Sent to Docs! Yes, open it."]])('takes nothing from what their own person says in the same breath, which is asked back: "%s"', async (words) => {
     await puts()
-    expect(await heard(words)).toBe('Open it, yes?')
+    expect(await heard(words)).toBe('Open it, to Site?')
     expect(devices.sends).toEqual([])
     await heard('yes')
     expect(devices.sends).toHaveLength(1)

@@ -135,7 +135,7 @@ describe('a judge that is wrong as it can be', () => {
     const said = await say(words)
     expect([said, state(), devices.clips.length]).toEqual(['', was, clips]); odds = 6
     // To whoever asked last: after a question of the room's it is said back first.
-    if (words.endsWith('?')) expect([await say('yes'), state()]).toEqual(['Open it, yes?', was])
+    if (words.endsWith('?')) expect([await say('yes'), state()]).toEqual(['Open it, to Site?', was])
     expect(await say('yes')).toMatch(/^(?:Sent|Done|They have|[^.?!]+, sent to )/); expect(devices.sends.map((one) => one.text.split('\n')[0])).toEqual(['Yes, open it'])
   })
   // (4) One sentence of the room's makes no call of what they say next in their other language.

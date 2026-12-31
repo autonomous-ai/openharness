@@ -1100,6 +1100,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     turn.whichFor = (agents) => talk.whichFor(turn, agents)
     turn.matter = () => talk.matterOf({ heard: '' })?.agents
     turn.askedShort = talk.askedShort
+    turn.wasSaid = turn.stands.isAgain && turn.stands.offer?.isSaid ? turn.stands.offer.words : undefined
     turn.onWhichOpen = (its) => {
       if (turn.spoken || turn.asking) return
       turn.asking = talk.askWhichOpen(turn, its)

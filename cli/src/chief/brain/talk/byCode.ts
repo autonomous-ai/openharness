@@ -34,7 +34,7 @@ import { stamp } from '../page.js'
 import { readRule, type Clarification } from '../rules.js'
 import { nearTo } from '../near.js'
 import { afterPutOff, asksWhatSaid, asksOfItself, asksWhatsNew, BUSY_MS, busyUntil, enoughFor, enoughUntil, greetSaid, hasNoTime, isAtIt, isBackAgain, isGreeting, isOfItsVoice, isOfTheTalk, isWait, leadsWithYes, ofItselfSaid, quietSaid, setsTime, saysItself, wantsIt, whenIn, type OfItself } from '../opening.js'
-import { couldDo } from '../could.js'
+import { couldDo, wantsOf } from '../could.js'
 import { inTime } from '../orders.js'
 import { answersThem, justOf, isForMore, saidYesToWhom, saysAllDo } from '../saidWhom.js'
 import { CHANGE_MS, namesOther, othersNamed, yesOrNoIn, toldTo, whomTold, answeredLately } from '../other.js'
@@ -727,7 +727,7 @@ export function openByCode(talk: Talking): ByCode {
     }
     const goes = async (d: Decision, option: number | undefined, words: string): Promise<boolean> => {
       if (option === undefined) return did('that is the one they mean, and which way is not said: it is put to them', () => talk.finish(turn, d.spoken, { asks: d.id }))
-      Object.assign(turn, { asked: d, table: d.id, isOf: d.id, whole: turn.whole ?? heard, heard: words, read: { of: words, is: option } })
+      Object.assign(turn, { asked: d, table: d.id, isOf: d.id, whole: place ? words : turn.whole ?? heard, heard: words, read: { of: words, is: option } })
       const given = await talk.delivery.choose(turn, option)
       if (turn.asking) { await turn.asking; return true }
       if (given.ok) return sentThen(turn, `it is to the question they mean, and is "${d.options[option]}"`, turn.rest || undefined, did)
@@ -899,7 +899,7 @@ export function openByCode(talk: Talking): ByCode {
     if (asks) {
       if (is === 'own') return did('nobody is sure of it: what they said is said back once', () => talk.askWhether(turn, d, false))
       const option = d.options[is as number]!, isShort = tongueOf(option) === talk.tongue && bareOption(option).length <= BACK_LETTERS
-      return did('nobody is sure of it: it is asked once, short', () => talk.finish(turn, isShort ? backSaid(option, talk.tongue) : questionsIn(d.spoken) || d.spoken, { asks: d.id, put: { of: d.id, option: is as number, how: 'back', ...(turn.put?.to !== undefined && { to: turn.put.to }) } }))
+      return did('nobody is sure of it: it is asked once, short', () => talk.finish(turn, isShort ? (isIdea(d) ? backSaid(option, talk.tongue) : talk.backOf(d, option)) : questionsIn(d.spoken) || d.spoken, { asks: d.id, put: { of: d.id, option: is as number, how: 'back', ...(turn.put?.to !== undefined && { to: turn.put.to }) } }))
     }
     if (is === 'over') return did('they need it no more', () => letGo(turn, d.id))
     if (typeof is === 'number' || is === 'own') {
@@ -2108,6 +2108,13 @@ export function openByCode(talk: Talking): ByCode {
     if (could && !isPlain && !isTwice(could.agent, could.words)) {
       const { agent, words } = could
       return did('they say what an agent could do: they are asked whether it is told that', () => talk.finish(turn, tellSaid(talk.nameOf(agent), words, talk.tongue), { offer: { agent, words, ...(asked?.agent === agent && { decision: asked.id }) }, ...(asked && { asks: asked.id }) }))
+    }
+    const wants = could_ ? undefined : wantsOf(heard, talk.reader.agents())
+    if (wants && !shaky && await isPlainOrder(turn)) {
+      if (turn.signal.aborted) return true
+      const own = await talk.delivery.tell(turn, { agents: [wants.agent], isById: true, message: wants.words, words: heard })
+      if (turn.asking) return await asks()
+      if (own.ok) return did('they want something of an agent, by its name: that goes to it', () => talk.finish(turn, ''))
     }
     const theirs = chosenElsewhere(turn, named)
     if (theirs) {

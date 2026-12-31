@@ -7,7 +7,7 @@ import { asksWhatSaid, asksWhichOnes, BUSY_MS, busyUntil, isBusy, opensIt, setsT
 import { laterSaid, moreWaits, offSaid, pick, restSaid, topicIn, whatWaits, whichTopicSaid } from '../picking.js'
 import { ownReport } from '../report.js'
 import { placeChosen, READS, wantsOffered, wantsRead } from '../readOut.js'
-import { answersSaid, isUntold, MOST_LETTERS, nothingSaid, SAID } from '../speech.js'
+import { answersSaid, hasAnswerSaid, isUntold, MOST_LETTERS, nothingSaid, SAID } from '../speech.js'
 import { allReadSaid } from '../whichOpen.js'
 import { thenSaid } from '../when.js'
 import type { Decision } from '../../types.js'
@@ -22,6 +22,8 @@ export interface ByList {
   byList(turn: Answering, did: (line: string, doing: () => Promise<unknown>) => Promise<true>): Promise<boolean>
 }
 
+/** So long an answer of theirs is what they ask of, where its agent asks nothing new. */
+const ANSWERED_MS = 60 * 60_000
 const OF_WHAT_WAS_SAID = /^(?:(?:and|so|ok|okay|but|what about|how about|còn|thế còn|vậy còn) )*(?:(?:the|that) other(?: one)?|(?:that|this) one|(?:cái|con|đứa) (?:kia|đó|còn lại))(?: (?:then|thì sao|sao|thế nào))?$/u
 /** Behind an answer to something of theirs "And the other one?" is of that: they name nothing, and it picks nothing that waits. */
 export const isOfAnswer = ({ heard, asked, before, stands: { opens, picks, rest, tells } }: Answering, queue: string[]): boolean =>
@@ -88,6 +90,9 @@ export function openByList(talk: Talking): ByList {
         if (its.length > 1) return did('they want to hear all that one asks: each is read out', () => talk.finish(turn, allReadSaid(its, talk.tongue, MOST_LETTERS), { several: its.map(({ id }) => id) }))
       }
       const came = opens ? talk.openOf(opens) : [], one = [...(asked ? open.filter(({ id }) => id === asked.id) : []), ...came, ...rest].find((d) => !isIdea(d) && isOf(d))
+      // Its last one has its answer: read out once more it sounded as if it waited still (2026-12-31).
+      const last = one || read.of === undefined ? undefined : talk.decisions.all().filter((d) => isOf(d) && d.how === 'said' && d.called !== undefined && talk.now() - Date.parse(d.called) < ANSWERED_MS).at(-1), chosen = last && (typeof last.call === 'number' ? last.options[last.call] : last.words)
+      if (last && chosen) return did('they want to hear a question that they have answered: they are told so', () => talk.finish(turn, hasAnswerSaid(talk.nameOf(last.agent), chosen, talk.tongue), { heardBySession: true }))
       if (one) return go([one.id, ...came.map(({ id }) => id).filter((id) => id !== one.id)], 'they want to hear the question: it is read out', true)
     }
     // They ask for just what Chief has offered: the model had offered it once more.

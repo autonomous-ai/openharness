@@ -1064,7 +1064,7 @@ describe('a decision', () => {
     await tap()
     expect((await say('what would you do')).text).toMatch(/shady/)
     const back = (await say(words)).text
-    expect([back, asked]).toEqual(['Sunny at the gate, yes?', []])
+    expect([back, asked]).toEqual(['Sunny at the gate, to Site?', []])
     await say('yes')
     expect(decisions.get(ferns.id)).toMatchObject({ call: 1, how: 'said' })
   })
@@ -1122,7 +1122,7 @@ describe('a decision', () => {
     open(site, 'Approve the primer?', ros)
     await tap()
     mind = () => 'Phần mở đầu lên trước, đúng không?'
-    expect(await say('ừ làm đi')).toMatchObject({ text: 'Phần mở đầu lên trước, đúng không?' })
+    expect(await say('ừ làm đi')).toMatchObject({ text: 'Phần mở đầu lên trước, gửi Site nhé?' })
     expect(asked[0]).toContain('in Vietnamese')
     expect((await say('ừ')).text).toMatch(WENT_VI)
     expect(devices.sends[0].text).toMatch(/^Approve as proposed: one-screen primer up front, depth at the back\n/)
@@ -1131,7 +1131,7 @@ describe('a decision', () => {
       await tap()
       mind = () => (typeof answer === 'string' ? answer : answer())
       // Not in their language, no question, or not at once: code has words of its own.
-      expect((await say('ừ làm đi')).text).toBe('Approve as proposed, đúng không?')
+      expect((await say('ừ làm đi')).text).toBe('Approve as proposed, gửi Docs nhé?')
     }
     expect(devices.sends).toHaveLength(1)
   })
@@ -1172,7 +1172,7 @@ describe('a decision', () => {
     expect(asked[0]).toContain('What it wrote that needs them: "Primer first, or skip it?"')
     expect(asked[1]).toContain('That is what they have just heard')
     // It is still the same decision that they answer. Which of the two a yes to the new words is, nobody can tell.
-    expect((await say('yes')).text).toBe('Primer up front, yes?')
+    expect((await say('yes')).text).toBe('Primer up front, to Site?')
     expect((await say('yes')).text).toMatch(WENT)
     expect(devices.sends[0].text).toMatch(/^Primer up front\n/)
   })
@@ -2690,7 +2690,7 @@ describe('a yes that is hummed', () => {
   it('says what it thinks it heard when the words are none of the options, and sends none of them', async () => {
     open(site, 'Drop the label?', label)
     await tap()
-    expect(await say('Trouble label on rock.')).toMatchObject({ text: 'Drop the label?' })
+    expect(await say('Trouble label on rock.')).toMatchObject({ text: 'Drop the label, to Site?' })
     expect(devices.sends).toEqual([])
     expect((await say('Yup.')).text).toMatch(WENT)
     expect(devices.sends).toHaveLength(1)
