@@ -1,7 +1,7 @@
 /** One private installation per Chief. Only the verified executable is published. */
 import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
-import { createReadStream, createWriteStream } from 'node:fs'
+import { createReadStream, createWriteStream, existsSync } from 'node:fs'
 import { chmod, lstat, rename, rm, statfs, unlink } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
@@ -20,6 +20,10 @@ const FETCH_MS = 15 * 60_000
 const IDLE_MS = 60_000
 const UNPACK_MS = 2 * 60_000
 const RETRY_MS = [5_000, 10_000, 20_000, 30_000, 60_000, 120_000, 300_000, 600_000]
+/** The pin and the registry disagree: no wait of minutes mends that, and each try is the whole package again. */
+const WRONG = 3, WRONG_MS = 24 * 60 * 60_000
+/** Windows holds a program for as long as anything runs or reads it. */
+const HELD_MS = 60_000
 
 type Failure = 'network' | 'disk' | 'integrity' | 'cancelled' | 'unavailable'
 class InstallFailed extends Error {
@@ -99,10 +103,9 @@ async function download(pkg: EnginePackage, path: string, signal: AbortSignal): 
 
 /** Only after the archive matches its pin. Send one named entry to stdout so even a tar
  *  with links or other paths cannot write a file by a name of its own. */
-async function unpack(archive: string, file: string, pkg: EnginePackage, signal: AbortSignal): Promise<void> {
-  const tar = process.platform === 'win32' ? systemProgram('tar.exe') : '/usr/bin/tar'
+async function unpack(tar: string, archive: string, file: string, pkg: EnginePackage, signal: AbortSignal): Promise<void> {
   const until = AbortSignal.any([signal, AbortSignal.timeout(UNPACK_MS)])
-  const child = spawnTied(tar, ['-xOf', archive, 'package/' + pkg.binary], {
+  const child = spawnTied(tar, ['-xzOf', archive, 'package/' + pkg.binary], {
     stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, env: {},
   })
   const abort = () => { child.kill() }
@@ -163,11 +166,14 @@ export async function ensureEngine(folder: string, pkg: EnginePackage, { signal,
         if (await lstat(dirname(old)).then((info) => info.isDirectory(), () => false) && await verified(old, pkg.previous, signal)) previous(old)
       }
       if (await space(root) < MAX_ARCHIVE + pkg.bytes) throw new InstallFailed('disk')
+      // Before the fetch, which is for nothing without it. Alpine has it in /bin alone.
+      const tar = process.platform === 'win32' ? systemProgram('tar.exe') : ['/usr/bin/tar', '/bin/tar'].find((path) => existsSync(path))
+      if (!tar) throw new InstallFailed('unavailable')
       secureStateDirectory(stage)
       try {
         const archive = join(stage, 'package.tgz'), binary = join(stage, pkg.binary)
         await download(pkg, archive, signal)
-        await unpack(archive, binary, pkg, signal)
+        await unpack(tar, archive, binary, pkg, signal)
         await unlink(archive)
         if (process.platform !== 'win32') await chmod(binary, 0o700)
         signal.throwIfAborted()
@@ -193,8 +199,8 @@ export function openEngine({ folder, log, package: pinned, install }: {
   let state: EngineStatus = 'preparing', file: string | undefined
   let release!: () => void
   const ready = new Promise<void>((done) => { release = done })
-  let pending: Promise<void> | undefined, timer: NodeJS.Timeout | undefined, tries = 0
-  let previous: string | undefined, retiring: Promise<void> | undefined, taken = false
+  let pending: Promise<void> | undefined, timer: NodeJS.Timeout | undefined, tries = 0, wrong = 0
+  let previous: string | undefined, retiring: Promise<void> | undefined, held: NodeJS.Timeout | undefined, taken = false
   let users = 0
   const fetchOne = async (signal: AbortSignal): Promise<string> => {
     const pkg = pinned ?? await localPackage()
@@ -206,9 +212,14 @@ export function openEngine({ folder, log, package: pinned, install }: {
   // Chief holds the account folder for its lifetime. A new session must have taken the new
   // file and all children using the earlier one must have exited before it can be removed.
   const retire = () => {
-    if (!previous || !taken || retiring || users) return
+    if (!previous || !taken || retiring || users || stop.signal.aborted) return
+    clearTimeout(held)
     retiring = rm(dirname(previous), { recursive: true, force: true, maxRetries: 3, retryDelay: 50 })
-      .then(() => { previous = undefined }, () => log('[chief] earlier engine could not be removed'))
+      .then(() => { previous = undefined }, () => {
+        if (!held) log('[chief] earlier engine could not be removed yet, tried again each minute')
+        held = setTimeout(retire, HELD_MS)
+        held.unref()
+      })
       .finally(() => { retiring = undefined })
   }
   const start = (): void => {
@@ -222,7 +233,8 @@ export function openEngine({ folder, log, package: pinned, install }: {
     }, (error: unknown) => {
       if (stop.signal.aborted) return
       state = (error as InstallFailed)?.kind ?? 'unavailable'
-      const wait = RETRY_MS[Math.min(tries++, RETRY_MS.length - 1)]!
+      if (state === 'integrity') wrong++
+      const wait = state === 'integrity' && wrong >= WRONG ? WRONG_MS : RETRY_MS[Math.min(tries++, RETRY_MS.length - 1)]!
       log(`[chief] engine: ${state}, retry in ${wait / 1000} s`)
       timer = setTimeout(() => { timer = undefined; start() }, wait)
       timer.unref()
@@ -251,6 +263,7 @@ export function openEngine({ folder, log, package: pinned, install }: {
       clearTimeout(timer)
       await pending
       await retiring
+      clearTimeout(held)
     },
   }
 }

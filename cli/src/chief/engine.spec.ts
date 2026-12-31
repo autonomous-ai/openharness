@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import * as fs from 'node:fs'
+import * as fsp from 'node:fs/promises'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -8,9 +9,12 @@ import { join } from 'node:path'
 import { Writable } from 'node:stream'
 import { gzipSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as tied from '../lib/tied.js'
 import { enginePackage, ensureEngine, openEngine, type EnginePackage } from './engine.js'
 
 vi.mock('node:fs', async (original) => ({ ...await original<typeof import('node:fs')>() }))
+vi.mock('node:fs/promises', async (original) => ({ ...await original<typeof import('node:fs/promises')>() }))
+vi.mock('../lib/tied.js', async (original) => ({ ...await original<typeof import('../lib/tied.js')>() }))
 
 // A one-file npm archive. The bytes are never run, and the registry is loopback only.
 const shipped = Buffer.from('A new package for the desk.\n')
@@ -260,6 +264,48 @@ describe('Chief’s own engine', () => {
     } finally { sendNew?.(); await engine.close(); registry.mockRestore() }
   })
 
+  // Windows holds a program that still runs, or that a scanner reads.
+  it('takes the earlier version away later where it is still held as the new one has answered', async () => {
+    const old = await install(), previous = { ...pkg }
+    pkg = { ...pkg, version: '2.1.359', previous }
+    const current = await install()
+    const remove = fsp.rm
+    let held = true
+    const tries = vi.spyOn(fsp, 'rm').mockImplementation(async (path, options) => {
+      if (held && String(path).endsWith(previous.version)) throw Object.assign(new Error('held'), { code: 'EBUSY' })
+      return remove(path, options)
+    })
+    const said: string[] = []
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const engine = openEngine({ folder, log: (line) => said.push(line), package: pkg })
+    try {
+      engine.start()
+      await vi.waitFor(() => expect(engine.status()).toBe('ready'))
+      engine.using(current).answered()
+      await vi.waitFor(() => expect(said.join()).toContain('could not be removed'))
+      expect(existsSync(old)).toBe(true)
+      held = false
+      await vi.advanceTimersByTimeAsync(60_000)
+      await vi.waitFor(() => expect(existsSync(old)).toBe(false))
+      const before = tries.mock.calls.length
+      await vi.advanceTimersByTimeAsync(600_000)
+      expect(tries.mock.calls).toHaveLength(before)
+    } finally { await engine.close() }
+  })
+
+  it.skipIf(process.platform === 'win32')('unpacks with the tar of Alpine, and fetches nothing where there is none', async () => {
+    const real = fs.existsSync, spawn = tied.spawnTied
+    let hasTar = true
+    vi.spyOn(fs, 'existsSync').mockImplementation((path) => String(path).endsWith('/bin/tar') ? hasTar && path === '/bin/tar' : real(path))
+    const started = vi.spyOn(tied, 'spawnTied').mockImplementation((_file, args, options) => spawn('/usr/bin/tar', args, options))
+    await install()
+    expect(started.mock.calls[0]![0]).toBe('/bin/tar')
+    hasTar = false
+    pkg.version = '2.1.359'
+    await expect(install()).rejects.toMatchObject({ kind: 'unavailable' })
+    expect(requests).toHaveLength(1)
+  })
+
   it('never serves a changed previous version even with a new fetch in flight', async () => {
     const fetchFrom = fetch
     vi.spyOn(globalThis, 'fetch').mockImplementation((url, init) => {
@@ -295,6 +341,26 @@ describe('Chief’s own engine', () => {
       expect(engine.status()).toBe('ready')
       await vi.advanceTimersByTimeAsync(60_000)
       expect(install).toHaveBeenCalledTimes(2)
+    } finally { await engine.close() }
+  })
+
+  // What the registry gives stays what it is: fetched every ten minutes it was 20 GB a day.
+  it('rests for a day after three packages that were not the pinned one', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    let kind = 'integrity'
+    const install = vi.fn(async () => { throw Object.assign(new Error('wrong'), { kind }) })
+    const engine = openEngine({ folder, log: () => {}, install })
+    try {
+      engine.start()
+      await vi.advanceTimersByTimeAsync(5_000 + 10_000)
+      expect(install).toHaveBeenCalledTimes(3)
+      await vi.advanceTimersByTimeAsync(24 * 60 * 60_000 - 1)
+      expect(install).toHaveBeenCalledTimes(3)
+      kind = 'network'
+      await vi.advanceTimersByTimeAsync(1)
+      expect(install).toHaveBeenCalledTimes(4)
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(install).toHaveBeenCalledTimes(5)
     } finally { await engine.close() }
   })
 
