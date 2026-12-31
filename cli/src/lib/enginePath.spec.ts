@@ -212,9 +212,9 @@ describe.skipIf(process.platform === 'win32')('what is started with it', () => {
     const { path } = WAYS.nvm(engine), ran = join(root, 'ran'), proxy = `http://me:${PASSWORD}@127.0.0.1:9`
     put(join(path[0]!, engine), `#!/bin/sh\n/usr/bin/env > "${ran}.tmp"\nmv "${ran}.tmp" "${ran}"\nexec sleep 20\n`)
     const from = { HTTPS_PROXY: proxy, https_proxy: proxy, ALL_PROXY: proxy, all_proxy: proxy, NO_PROXY: 'a.example', no_proxy: 'a.example',
-      NODE_EXTRA_CA_CERTS: '/made/up/ca.pem', SSL_CERT_FILE: '/made/up/cert.pem' }
-    shellPath(path, `export http_proxy=${proxy} HTTP_PROXY=${proxy} SSL_CERT_DIR=/made/up ${Object.entries(from).map(([name, value]) => `${name}=${value}`).join(' ')}`)
-    for (const name of ['http_proxy', 'SSL_CERT_DIR', ...Object.keys(from)]) vi.stubEnv(name, undefined)
+      NODE_EXTRA_CA_CERTS: '/made/up/ca.pem', SSL_CERT_FILE: '/made/up/cert.pem', SSL_CERT_DIR: '/made/up' }
+    shellPath(path, `export http_proxy=${proxy} HTTP_PROXY=${proxy} ${Object.entries(from).map(([name, value]) => `${name}=${value}`).join(' ')}`)
+    for (const name of ['http_proxy', ...Object.keys(from)]) vi.stubEnv(name, undefined)
     vi.stubEnv('HTTP_PROXY', 'http://127.0.0.1:10')
     const signIn = await service()
     expect(await ask(signIn, engine)).toEqual({ ok: true, state: 'starting' })
@@ -222,7 +222,7 @@ describe.skipIf(process.platform === 'win32')('what is started with it', () => {
     const has = Object.fromEntries(readFileSync(ran, 'utf8').split('\n').map((line) => [line.split('=', 1)[0]!, line.slice(line.indexOf('=') + 1)]))
     await ask(signIn, engine, { cancel: true })
     expect(has).toMatchObject({ ...from, HTTP_PROXY: 'http://127.0.0.1:10' })
-    for (const name of ['http_proxy', 'SSL_CERT_DIR']) expect(has).not.toHaveProperty(name)
+    expect(has).not.toHaveProperty('http_proxy')
   })
 
   // Not tried with a real one: Codex is said not to sign in through such a proxy, so it goes on as it does today.
