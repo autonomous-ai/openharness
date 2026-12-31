@@ -229,6 +229,45 @@ it.skipIf(process.platform === 'win32')('reads the launch environment with no te
   expect(files()).toEqual(before)
 })
 
+// A full disk held every launch, a restart and a resume too, which had needed no file for this: the answer goes through the
+// shell's output then. `ulimit -f 0` lets a shell and what it runs make a file and write nothing to it, as a full disk does.
+describe.skipIf(process.platform === 'win32')('a launch environment with no file to write it to', () => {
+  const read = async (data: string, limit: string, worker = false, end = '') => {
+    await fixture()
+    process.execPath = execPath
+    vi.stubEnv('ADAPTER_DATA_DIR', join(root, data))
+    vi.resetModules()
+    const { enableOffThreadExec, resetOffThreadExec } = await import('../../lib/offThreadExec.js')
+    const { launchEnvironment } = await import('./launchExecutable.js')
+    const shell = join(root, 'bash'), starts = join(root, 'starts')
+    writeFileSync(shell, `#!/bin/sh\necho start >> '${starts}'\n${limit}\n${end}\nexec /bin/sh -c "$2"\n`, { mode: 0o700 })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      if (worker) enableOffThreadExec()
+      const environment = await launchEnvironment(shell)
+      return { environment, said: warn.mock.calls.flat(), starts: readFileSync(starts, 'utf8').split('\n').length - 1 }
+    } finally { warn.mockRestore(); resetOffThreadExec() }
+  }
+
+  it.each([true, false])('is read from the shell\'s output on a full disk, and says so, the probe worker on: %s', async (worker) => {
+    const { environment, said, starts } = await read('data', 'ulimit -f 0', worker)
+    expect(environment).toMatchObject({ HOME: root })
+    expect(said).toEqual([expect.stringMatching(/^\[launch\] /), 'the write failed'])
+    expect(starts).toBe(2)
+    expect(readdirSync(join(root, 'data', 'launch'))).toEqual([])
+  })
+
+  it('is read from it where the folder cannot be made', async () => {
+    const { environment, said } = await read('bash/data', '')
+    expect(environment).toMatchObject({ HOME: root })
+    expect(said).toEqual([expect.stringMatching(/^\[launch\] /), 'ENOTDIR'])
+  })
+
+  it('asks a shell that failed no second time', async () => {
+    expect(await read('data', '', false, 'exit 3')).toEqual({ environment: null, said: [], starts: 1 })
+  })
+})
+
 it.skipIf(!existsSync('/bin/tcsh'))('reads the launch environment of a shell that is not POSIX, as its startup file left it', async () => {
   const { launchEnvironment } = await fixture()
   process.execPath = execPath
