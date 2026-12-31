@@ -54,7 +54,7 @@ describe('when the keyboard or the mouse was last touched', () => {
     const dir = mkdtempSync(join(tmpdir(), 'chief-desk-'))
     try {
       const door = join(dir, DEV_TOUCH), at = (version: string, platform: NodeJS.Platform = 'darwin'): void => { stop = watchDesk({ touched: (one) => touched.push(one), untold: () => { lost++ }, log: () => {} }, { platform, run: run as never, folder: dir, version }) }
-      const goes = async (when: number): Promise<void> => { writeFileSync(door, ''); utimesSync(door, when, when); await new Promise((done) => setTimeout(done, 1_200)) }
+      const goes = async (when: number): Promise<void> => { const made = join(dir, 'made'); writeFileSync(made, ''); utimesSync(made, when, when); renameSync(made, door); await new Promise((done) => setTimeout(done, 1_200)) }
       for (const version of ['0.9.12', '1.0.0']) { at(version); await goes(1_000); await goes(2_000); stop() }
       at('0.9.12-dev.7c0587b6ef', 'linux'); await goes(2_500); stop()
       expect(touched).toEqual([])

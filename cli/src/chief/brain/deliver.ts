@@ -25,7 +25,7 @@ import { asSaid, bareWords } from './lead.js'
 import { findAgent, handles, mentioned, NAMED } from './names.js'
 import { byEar } from './nearName.js'
 import { holdsBoth } from './withChange.js'
-import { isToAll, justOf, leftOut, whomTheyMean, type Missed, missedIn, namesIn, pickedIn, saysAllDo, themIn, withoutAll, withoutWhom, partFor } from './saidWhom.js'
+import { isToAll, justOf, leftOut, whomTheyMean, type Missed, missedIn, namesIn, pickedIn, saysAllDo, themIn, withoutAll, withoutWhom, partFor, asksOnlyWhom } from './saidWhom.js'
 import { isGiven, isSame, mostly, readingSaid, type Reading, type Way } from './reads.js'
 import { agrees_, leaving, letsGo, saysDone, saysDoneBySelf } from './letgo.js'
 import type { Fit, Written } from './fits.js'
@@ -260,8 +260,6 @@ function unsaid(message: string, talk: string): ReturnType<typeof figures> {
 }
 /** What they call the telling itself. */
 const TELLING = new Set('tell telling told say send sending sent pass know knows hear hears mention share answer reply yourself us secret quiet nói báo gửi nhắn biết kể trả bảo lộ hé riêng kín mình'.split(' '))
-/** What a question may have beside a name that only asks whom an order is for. */
-const ASKS_WHOM = new Set(content('do did you mean is that this for the one agent right just both of them ý là cho con đó phải không hay chỉ một trong hai cả hả other isn t it that s đúng đứa kia rồi chứ'))
 /** What one answer may look up. Asked for the token limit, it searched 45 times in 44 s and never answered (2026-12-29). */
 const MOST_LOOKS = 2
 /** So many of an agent's messages are looked through for what was said last. */
@@ -507,9 +505,9 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     if (option !== undefined && turn.put?.option === picked && saysTheOther(turn.last ?? '')) return true
     // "Wait, not blue.", and "Shall I tell Docs: white instead?" says all of it.
     if (isChange(goes.words) && !holdsLimit(turn.last ?? '')) return true
-    const asks = questionsIn(question) || question, isWhom = turn.last !== undefined && content(asks).every((word) => ASKS_WHOM.has(word) || content(`${turn.last} ${ours().join(' ')}`).includes(word))
+    const asks = questionsIn(question) || question, isWhom = turn.last !== undefined && asksOnlyWhom(asks, `${turn.last} ${ours().join(' ')}`)
     // "Did you mean Site and Docs?", to "tell the first two to keep their notes short": the order is theirs, and "your notes" are the same.
-    if (isWhom && !d && goes.agents.length > 1 && areSame(goes.agents, namesIn(reader.agents(), asks).named)) {
+    if (isWhom && !d && goes.agents.length && areSame(goes.agents, namesIn(reader.agents(), asks).named)) {
       const its = withoutWhom(turn.last!), own = (words: string): string => plain(words).replace(/(?:^| )(?:their|they|them|its|it|your|you)(?= |$)/gu, ' ').trim()
       if (stands(own(goes.words), own(its), ours()) && !leavesOut(its, goes.words, ours())) return true
     }
@@ -1132,7 +1130,8 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       if (are?.agents.length) {
         const say = (ids: string[], and: string): string => ids.map((id) => names.get(id) ?? id).join(and), named = namesIn(reader.agents(), heard).named
         // "Yes, and tell the other one too": the yes is for the one that was offered.
-        const spared = new Set([...named, ...(afterYes(heard) !== heard ? namesIn(reader.agents(), questionsIn(before)).named : [])]), its = say(goesTo.filter((id) => spared.has(id)), ' and '), count = are.n === 1 ? 'one' : are.n === 2 ? 'two' : String(are.n)
+        const offered = namesIn(reader.agents(), questionsIn(before)).named, isLedByYes = afterYes(heard) !== heard && isYes(heard.slice(0, heard.length - afterYes(heard).length))
+        const spared = new Set([...named, ...(isLedByYes && offered.length <= are.n ? offered : [])]), its = say(goesTo.filter((id) => spared.has(id)), ' and '), count = are.n === 1 ? 'one' : are.n === 2 ? 'two' : String(are.n)
         if (are.agents.length > are.n && goesTo.some((id) => !spared.has(id))) {
           // With one named in the same breath the model asks, behind what it says of that one.
           if (!spared.size) said.turn.onWhich?.(input.message, are)
