@@ -267,14 +267,16 @@ describe('a look', () => {
   })
 
   it('goes on, whatever is said to its agent since, and the next question has a look of its own', async () => {
-    const stopped: string[] = []
+    const stopped: string[] = [], land: Array<() => void> = []
     const { go, looked } = open(kept({ shop: [[8, 'agent', 'Live tonight?'], [9, 'other', 'news'], [10, 'agent', 'Live tomorrow?']] }), {
-      looks: (text, signal) => new Promise((done) => signal!.addEventListener('abort', () => { stopped.push(agents(text)[0]!); done([]) })),
+      looks: (text, signal) => new Promise((done) => { land.push(() => done(three(0))); signal!.addEventListener('abort', () => { stopped.push(agents(text)[0]!); done([]) }) }),
     })
     for (let minute = 0; minute < 12; minute++) { go(minute); await new Promise(setImmediate) }
+    expect([looked.length, stopped]).toEqual([1, []])
+    land[0]!()
+    for (let i = 0; i < 20; i++) await new Promise(setImmediate)
     expect(looked).toHaveLength(2)
     expect(looked[1]).toMatch(/to judge is #3\.[^]*Live tomorrow\?/)
-    expect(stopped).toEqual([])
   })
 
   it('is taken a second time half an hour later when nobody answered, once, and must then be of one mind', async () => {
@@ -883,6 +885,54 @@ describe('looks at many agents at once', () => {
     expect(it_.looked[most]).toContain('Part 9 is there.')
     while (it_.looked.length < 10 || land.length) { land.shift()!(); await settle() }
     expect(new Set(it_.looked).size).toBe(10)
+  })
+  it('are one at a time of one agent, and the next has all that was written while it waited', async () => {
+    const land: Array<() => void> = []
+    const it_ = open(kept({ wall: [[-9, 'person', 'Go'], [0, 'agent', 'Paint the wall blue?'], [1, 'agent', 'Ship the shop tonight?'], [2, 'agent', 'The van is sold.']], door: [[-9, 'person', 'Go'], [1, 'agent', 'Sell the door?']] }), { looks: () => new Promise<Answer[]>((done) => { land.push(() => done(three(0))) }) })
+    const judged = () => it_.looked.map((text) => `${agents(text)[0]} ${/to judge is #(\d+)/.exec(text)![1]}`)
+    for (const minute of [0, 1, 2]) { it_.go(minute); await settle() }
+    expect(judged()).toEqual(['wall 2', 'door 2'])
+    land.shift()!(); await settle()
+    expect(judged()).toHaveLength(3)
+    for (let i = 0; i < 4; i++) { for (const go of land.splice(0)) go(); await settle() }
+    expect(judged().sort()).toEqual(['door 2', 'wall 2', 'wall 3', 'wall 4'])
+    expect(it_.looked.find((text) => text.includes('to judge is #3.'))).toContain('| The van is sold.')
+  })
+  /** Each round of [name]'s in turn, with looks that land one round after the other. */
+  const judged = (looked: string[], name = 'wall') => looked.filter((text) => text.includes(`=== ${name}`)).map((text) => Number(/to judge is #(\d+)/.exec(text)![1]))
+  it('are its newest words and three others of an agent that stopped again and again while they waited, and what asks before what only ends', async () => {
+    const land: Array<() => void> = [], stops = Array.from({ length: 8 }, (_, i): Said[] => [[i, 'agent', i === 2 ? 'Shall I sell the van?' : `Part ${i} is there.`], [i + 0.5, 'other', 'Go on.']]).flat().slice(0, -1)
+    const it_ = open(kept({ wall: [[-9, 'person', 'Go'], ...stops] }), { looks: () => new Promise<Answer[]>((done) => { land.push(() => done(three(0))) }) })
+    for (const [minute] of stops) { it_.go(minute); await settle() }
+    for (let i = 0; i < 8; i++) { for (const go of land.splice(0)) go(); await settle() }
+    // The oldest first, as it waited longest.
+    expect(judged(it_.looked)).toEqual([2, 6, 12, 14, 16])
+  })
+  it('leave out no end of a turn that is theirs without a question in it', async () => {
+    const land: Array<() => void> = []
+    const it_ = open(kept({ wall: [[-9, 'person', 'Go'], [0, 'agent', 'Part 0 is there.'], [0.5, 'other', 'Go on.'], [1, 'agent', 'The key of the server is missing, so I cannot go on.'], [1.5, 'other', 'Do the door.'], [2, 'agent', 'The door is done.']] }), {
+      looks: (text) => new Promise<Answer[]>((done) => { land.push(() => done(three(text.includes('to judge is #4') ? 3 : 0))) }),
+    })
+    for (const minute of [0, 0.5, 1, 1.5, 2]) { it_.go(minute); await settle() }
+    for (let i = 0; i < 4; i++) { for (const go of land.splice(0)) go(); await settle() }
+    await it_.turn(2)
+    expect([judged(it_.looked), it_.made.map((d) => d.message)]).toEqual([[2, 4, 6], [4]])
+  })
+  it('go to their end before the next of that agent begins', async () => {
+    const land: Array<() => void> = []
+    const it_ = open(kept({ wall: [[-600, 'person', 'Go'], [0, 'agent', 'Paint the wall blue?'], [1, 'agent', 'Ship the shop tonight?']] }), { looks: () => new Promise<Answer[]>((done) => { land.push(() => done(land.length > 1 ? [no, no, no] : [no, yes, yes])) }) })
+    it_.go(0); await settle(); it_.go(1); await settle()
+    land[0]!(); await settle()
+    // The two differ, and the third is asked before the next question.
+    expect(judged(it_.looked)).toEqual([2, 2])
+  })
+  it('are not held up by a second look at the same agent', async () => {
+    const it_ = open(kept({ wall: [[-9, 'person', 'Go'], [0, 'agent', 'The wall is dry.'], [32, 'agent', 'Put it live tonight?']] }), { looks: (text) => (text.includes('looked at when it stopped') ? new Promise<Answer[]>(() => {}) : three(0)) })
+    await it_.turn(0)
+    it_.go(31); void think!.turn(); await settle()
+    expect(it_.looked).toHaveLength(2)
+    it_.go(32); await settle()
+    expect(judged(it_.looked)).toEqual([2, 2, 3])
   })
   it('leave none of three questions out, and say so of a fourth', async () => {
     const land: Array<() => void> = [], busy = Object.fromEntries(Array.from({ length: 4 }, (_, i) => [`a${i}`, [[-300, 'person', 'Go'], [0, 'agent', `Part ${i} is there.`]] as Said[]]))

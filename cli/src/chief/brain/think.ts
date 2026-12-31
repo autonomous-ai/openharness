@@ -603,36 +603,38 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     return { text, theirs: l.theirs, its: read.filter((m) => m.from === 'agent').map((m) => m.text).join('\n') }
   }
 
-  /** Those that wait for a place, and how many have one. */
+  /** Those that wait for a place, and those that have one. */
   const line = new Set<{ l: Looked; go(): void }>()
-  let reading = 0
+  const reading = new Set<Looked>()
   /** The person waits for what it says. */
   const isFirst = ({ id }: ChiefAgent): boolean => { const a = reader.agent(id); return a !== undefined && (a.state === 'asking' || now() - (Date.parse(a.personAt) || 0) < THEIRS_MS) }
   const isAhead = (l: Looked): boolean => l.why !== 'again' && isFirst(l.agent)
-  /** Who is next: an agent the person waits for, then whose looks began already, then the newest; a second look after all others. */
-  const placeOf = ({ l }: { l: Looked }): number[] => [Number(l.why === 'again'), -Number(isAhead(l)), -Math.min(1, l.answers.length), -Date.parse(l.agent.at), -l.message]
+  /** Who is next: an agent the person waits for, then whose looks began already, then the newest, and of one agent what it asked first; a second look after all others. */
+  const placeOf = ({ l }: { l: Looked }): number[] => [Number(l.why === 'again'), -Number(isAhead(l)), -Math.min(1, l.answers.length), -Date.parse((reader.agent(l.agent.id) ?? l.agent).at), l.message]
   const nextInLine = (): void => {
     for (;;) {
       // The last place is kept for an agent the person waits for: four others may take minutes.
-      const able = [...line].filter(({ l }) => reading < READ_AT_ONCE - Number(!isAhead(l)))
+      // And of one agent one at a time: what it writes meanwhile is read with the next.
+      const able = [...line].filter(({ l }) => reading.size < READ_AT_ONCE - Number(!isAhead(l)) && ![...reading].some((one) => one.agent.id === l.agent.id && one.why !== 'again'))
       if (!able.length) return
       const next = able.reduce((a, b) => { const [x, y] = [placeOf(a), placeOf(b)]; return (x.map((n, i) => n - y[i]!).find((n) => n) ?? 0) <= 0 ? a : b })
       line.delete(next)
-      reading++
-      next.l.free = () => { next.l.free = undefined; reading--; nextInLine() }
+      reading.add(next.l)
+      next.l.free = () => { next.l.free = undefined; reading.delete(next.l); nextInLine() }
       next.go()
     }
   }
-  /** Resolves once [l] has a place, or nobody wants it any more. */
-  const inLine = (l: Looked, signal: AbortSignal) => new Promise<void>((done) => {
+  /** Resolves once [l] has a place, or nobody wants it any more. It keeps the one it has until its looks are done. */
+  const inLine = (l: Looked, signal: AbortSignal) => l.free ? undefined : new Promise<void>((done) => {
     const mine = { l, go: done }
     signal.addEventListener('abort', () => { line.delete(mine); done() }, { once: true })
     line.add(mine)
-    // Of one agent only its newest words and its newest questions wait to be read at all, however fast it writes.
+    // Of one agent only its newest words and three others wait to be read at all, however fast it writes: those that ask something, then the newest.
     const its = [...line].map((one) => one.l).filter((one) => one.agent.id === l.agent.id && one.why !== 'again' && !one.open && !one.step && !one.anew).sort((a, b) => b.message - a.message)
-    const last = its.find((one) => one.why === 'stopped')
-    for (const old of its.filter((one) => one !== last).slice(ASKED_MOST)) {
-      trace({ kind: 'look', title: `${nameOf(l.agent)} asks more than Chief reads: ${gist(news.get(l.agent.id)?.messages.find((m) => m.n === old.message)?.text ?? `#${old.message}`)}`, agent: l.agent.id, ...from(old.cause), code: [`${ASKED_MOST} newer ones of it wait to be looked at, so this one is not.`] })
+    const last = its.find((one) => one.why === 'stopped'), textOf = (one: Looked) => news.get(l.agent.id)?.messages.find((m) => m.n === one.message)?.text ?? ''
+    const isAsk = (one: Looked) => Number(one.why === 'asks' || asks(textOf(one)))
+    for (const old of its.filter((one) => one !== last).sort((a, b) => isAsk(b) - isAsk(a)).slice(ASKED_MOST)) {
+      trace({ kind: 'look', title: `${nameOf(l.agent)} asks more than Chief reads: ${gist(textOf(old)) || `#${old.message}`}`, agent: l.agent.id, ...from(old.cause), code: [`${ASKED_MOST} newer ones of it wait to be looked at, so this one is not.`] })
       drop(old)
     }
     nextInLine()
@@ -780,7 +782,6 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
           if (isSettled(l) && l.answers.length < LOOKS) enough.abort()
         },
       })
-      l.free?.()
       const took = { id: l.step, ms: Date.now() - since, runs }
       if (signal.aborted) {
         trace({ ...took, title: `Stopped looking at ${name}`, code: [stop.signal.aborted ? 'Chief stopped.' : 'Its agent is closed or gone, so nobody waits for what it asked.'] })
@@ -803,6 +804,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
         trace({ ...took, title: `Looked at ${name}: ${isNext.charAt(0).toLowerCase()}${isNext.slice(1)}`, code: l.code })
         continue
       }
+      l.free?.()
       // The replay has no time of its own to wait in: it asks three times.
       const isDone = isKnown || (!timed && tries >= 2)
       if (isDone) {

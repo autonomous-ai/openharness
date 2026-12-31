@@ -734,7 +734,9 @@ Chief to devices:
   of them cancelled (2026-12-31). Words older than a minute as they come are held until they stand still for two seconds, 15 at most, and then judged together as live ones are: the agent's last words, and
   up to three questions that nobody wrote to it after (`readOnce` in `brain/think.ts`). What someone answered since is not read.
 - **Four agents are read at once at most**, whatever happens (`READ_AT_ONCE`), and the fourth place is kept for one the person waits for: it asks, or they wrote to it in the last two hours. Behind them wait
-  those first, then the newest; of one agent only its last words and its three newest questions wait, and a step says which was left out. A computer whose clock is ahead brings old words that do not look old, and this bounds them.
+  those first, then the newest. Of one agent one is read at a time, what it
+  asked first before what came later, and the next reads what it wrote meanwhile. Only its last words and three more of it wait, those that ask before those that only end a turn; a step says which was
+  left out. A computer whose clock is ahead brings old words that do not look old, and this bounds them.
 - **One question is looked at once.** A look goes on, whatever is said to its agent meanwhile, and that is held against it as it opens (`tookBack`); it is taken anew only where nobody could tell
   what it was, or where it was said in the very moment of opening, three times at most (`lookAnew`). What an agent asks again in the very same words, with no step of its and no other word of theirs between, is not looked at while the first is or stands open (`askedBefore`), and of two
   messages of one moment that ask the same the last is. Where one agent asked another to put it to them, by a message that names it, and the check says it is the same, it stands at the one that puts it to
