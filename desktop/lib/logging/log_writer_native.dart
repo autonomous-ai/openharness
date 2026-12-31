@@ -98,7 +98,8 @@ class LogWriter {
   }
 
   /// Returns once what was handed over is written, or after [patienceAtQuit]:
-  /// for quitting, after which there is nothing left to write it.
+  /// for quitting, after which there is nothing left to write it. A write the
+  /// disk still holds then holds the end too: the engine waits for the thread.
   void finish() {
     if (_thread != null) _done.wait(_given, patienceAtQuit);
   }
