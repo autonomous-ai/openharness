@@ -81,6 +81,9 @@ describe('the answer to what Chief asked for them', () => {
     const from = devices.clips.length
     await pass(3_000); answers(answer); await pass(3_000)
     expect(clips(from)).toBe(said)
+    // Nor once more as that clip has come to its end.
+    await heardAll(); await pass(3_000)
+    expect(clips(from)).toBe(said)
   })
   it.each(ROWS)('is what they hear as they ask for it, and then not once more: "$what"', async ({ question, first, answer, said, what, order, message }) => {
     await asks(question, first)

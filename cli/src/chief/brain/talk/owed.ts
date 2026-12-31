@@ -27,7 +27,8 @@ export function openOwed(talk: Talking): OwedAnswers {
     if (isAtIt || talk.closed || !talk.talking || talk.isQuiet() || talk.current || talk.speaking || talk.guess || talk.voice.under()) return
     // What Chief has just asked them is answered first.
     if (talk.before?.text?.trimEnd().endsWith('?')) return
-    const rows = owedNow()
+    // One that Chief has begun a talk with is said, also while nobody has spoken a word to it.
+    const rows = owedNow().filter(({ id }) => !talk.begun.raised.has(id))
     if (!rows.length) return
     isAtIt = true
     void tells(rows).catch((error) => talk.log(`talk: the answer to what they had asked was not told: ${errorKind(error)}`)).finally(() => { isAtIt = false })

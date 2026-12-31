@@ -141,6 +141,6 @@ describe('to put something of the work before others is publishing too', () => {
 })
 
 describe('a letter that is only written goes to nobody yet', () => {
-  it.each(['Viết thư cảm ơn ngắn.', 'Nhờ Docs viết thư cảm ơn ngắn.', 'Viết cái email ngắn thôi.', 'Viết thư cho ngắn gọn hơn.', 'Write a short thank-you letter.', 'Put it on our Facebook draft.', 'Put the photos in our Instagram folder.'])('"%s" goes at once', (words) => { expect(lastingOf(words, ['Docs'])).toBeUndefined() })
+  it.each(['Viết thư cảm ơn ngắn.', 'Nhờ Docs viết thư cảm ơn ngắn.', 'Viết cái email ngắn thôi.', 'Viết thư cho ngắn gọn hơn.', 'Hỏi Docs xem tuần này gửi bao nhiêu lá thư rồi.', 'Hỏi Docs đã gửi mấy cái email rồi.', 'Hỏi Docs gửi thư chưa.', 'Ask Docs how many letters went out this week.', 'Ask Docs how many letters it sent.', 'Write a short thank-you letter.', 'Put it on our Facebook draft.', 'Put the photos in our Instagram folder.'])('"%s" goes at once', (words) => { expect(lastingOf(words, ['Docs'])).toBeUndefined() })
   it.each(['Viết thư cho khách.', 'Viết thư cảm ơn cho Lan.', 'Viết email gửi nhà in.', 'Gửi thư cảm ơn ngắn.', 'Viết thư rồi gửi cho khách.', 'Nhắn tin cho mọi người.'])('"%s" is read back', (words) => { expect(lastingOf(words, ['Docs'])).toBe('write') })
 })

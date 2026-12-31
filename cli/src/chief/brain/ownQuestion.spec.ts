@@ -197,3 +197,35 @@ describe('who thinks aloud', () => {
     expect(sent()).toEqual([])
   })
 })
+
+describe('a fact of an agent\'s matter that nobody has told', () => {
+  // The model offered to ask, in other words than theirs, and they were asked for a yes (2026-12-31).
+  it.each([
+    ['How many pages does Falcon have in the guide now?', "Falcon hasn't told a number. ", 'How many pages are in the current guide?', "I'm asking Falcon."],
+    ['Sách của Falcon bây giờ có bao nhiêu trang?', 'Falcon chưa nói số trang. ', 'Sách hiện có bao nhiêu trang tất cả?', 'Để hỏi Falcon.'],
+  ])('goes in their own words where the offer has others: "%s"', async (heard, first, offer, last) => {
+    says = `${first}<offer to="Falcon">${offer}</offer>`
+    const said = await say(heard)
+    expect([sent(), said.endsWith(last), said.includes('?')]).toEqual([[`Falcon: ${heard}`], true, false])
+  })
+  // "Shop finished at 9:00. It last said: …" was the answer to when it had changed the prices (2026-12-31).
+  it.each([['When did Falcon last change the price list?', "I'm asking Falcon."], ['How many letters did Falcon write?', "I'm asking Falcon."], ['Bảng giá của Falcon đổi lần cuối hôm nào?', 'Để hỏi Falcon.']])('goes to it where the model has nothing to say: "%s"', async (heard, last) => {
+    reader.write(falcon, 'agent', 'I am working on the price list.')
+    says = ''
+    const said = await say(heard)
+    expect([sent(), said.endsWith(last)]).toEqual([[`Falcon: ${heard}`], true])
+  })
+  it.each([
+    ['How many pages does Falcon have in the guide now?', 'Falcon has only said it is working on the guide, but it hasn\'t said how many pages.', "I'm asking Falcon."],
+    ['Sách của Falcon bây giờ có bao nhiêu trang?', 'Falcon mới chỉ nói là đang làm sách và thư, chưa nói bao nhiêu trang.', 'Để hỏi Falcon.'],
+  ])('goes to it where that stands behind what it did say: "%s"', async (heard, says_, last) => {
+    says = says_
+    expect([(await say(heard)).endsWith(last), sent()]).toEqual([true, [`Falcon: ${heard}`]])
+  })
+  it.each(['How is Falcon doing?', 'What is Falcon doing?', 'Falcon sao rồi?'])('and how it stands is told as before: "%s"', async (heard) => {
+    reader.write(falcon, 'agent', 'I am working on the price list.')
+    says = ''
+    await say(heard)
+    expect(sent()).toEqual([])
+  })
+})

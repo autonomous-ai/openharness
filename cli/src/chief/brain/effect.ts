@@ -7,7 +7,7 @@
  */
 import type { Decision } from '../types.js'
 import { isUndone, whoIn } from './lasting.js'
-import { has, plain } from './heard.js'
+import { asksFact, has, isOrder, plain } from './heard.js'
 import { asDigits } from './sound.js'
 import { prompt } from './prompts.js'
 import { redact } from '../listen/redact.js'
@@ -78,6 +78,11 @@ export async function guardOf(going: Going, access: LookAccess, signal: AbortSig
   return RAISES_LIMIT.test(words) && hasMoney(going.chosen, !SPENDING.test(words))
 }
 
+/** "How many letters went out this week?" changes nothing, and was read back to them for the letters in it (2026-12-31). */
+const onlyAsks = (words: string): boolean => {
+  const [line] = words.split('\n') as [string], asks = /\?\s*$/u.test(line) ? line : /^how (?:many|much|long|often) | bao nhiêu .*(?:rồi|chưa)[.\s]*$/iu.test(` ${line}`.replace(/^ (?=how )/iu, '')) ? `${line.replace(/[.\s]+$/u, '')}?` : ''
+  return /^[^?.!;,]+\?\s*$/u.test(asks) && asksFact(asks) && !isOrder(asks)
+}
 /** Both are asked at once, so that they wait for the slower of the two and no longer. It goes only where both say so. */
 export const lastsBy = (access: LookAccess, agents: () => string[] = () => []): Lasts => async (going, signal) => {
   const first = async (): Promise<boolean | undefined> => {
@@ -87,6 +92,7 @@ export const lastsBy = (access: LookAccess, agents: () => string[] = () => []): 
     const odds = await effectOf(going, access, signal, EFFECT_MS, agents())
     return odds === undefined ? undefined : odds > IS_GRAVE
   }
+  if (!going.d && !going.isNamed && onlyAsks(going.chosen)) return false
   const [lasts, guard] = await Promise.all([first(), guardOf(going, access, signal)])
   if (guard === 'blind') return guard
   return guard || lasts ? true : guard === undefined || lasts === undefined ? undefined : false
