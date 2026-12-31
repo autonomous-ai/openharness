@@ -7,7 +7,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { parseArgs } from 'node:util'
-import { ASKED_TOKENS, asksWhether, type How, openAskedFor, READS_MS, standsSaid } from '../askedFor.js'
+import { ASKED, asksWhether, type How, openAskedFor, standsSaid } from '../askedFor.js'
 import { tongueOf } from '../heard.js'
 import { reason } from '../reason.js'
 import { FakeReader } from './fakes.js'
@@ -25,7 +25,7 @@ async function main(): Promise<void> {
     const reader = new FakeReader(() => clock), tongue = tongueOf(question), what = asksWhether(question)
     for (const { name, messages, working } of agents) { const one = reader.add(name); for (const { from, text } of messages) { clock += 1_000; reader.write(one, from, text, { state: working ? 'working' : 'idle' }) } }
     if (what === undefined) console.log(`${n}  NOT KNOWN AS THE QUESTION  ${question}`)
-    const askedFor = openAskedFor({ reader, waits: () => [], log: () => {}, now: Date.now, reason: (asked) => reason({ ...asked, ...ASKED_TOKENS, access, timeoutMs: READS_MS, first: true }) })
+    const askedFor = openAskedFor({ reader, waits: () => [], log: () => {}, now: Date.now, reason: (asked) => reason({ ...asked, ...ASKED, access }) })
     const from = performance.now(), parts = await askedFor.parts(what ?? topic, { signal: new AbortController().signal, tongue })
     took.push(performance.now() - from)
     for (const { name, truth } of agents) {
