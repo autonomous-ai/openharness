@@ -8,7 +8,8 @@
 #define POD_AGENTS_MAX 100
 #define DEC_ROWS 1            // DECISIONS: one fills the glass
 #define DEC_PITCH 466
-#define POD_LIVE_TOP 0        // LIVE: no line of apps, and pages of six agents, each a whole glass
+#define POD_LIVE_BY_APP 1     // LIVE: one app, in the middle
+#define POD_LIVE_TOP 0        // … so no line of apps, and pages of six agents, each a whole glass
 #define POD_LIVE_COLS 6
 #define POD_LIVE_ROWS 1
 #define POD_LIVE_STEP 466

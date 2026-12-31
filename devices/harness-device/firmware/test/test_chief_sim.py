@@ -401,6 +401,7 @@ class Apps(Glass):
         for names in NAMES, long:
             d = self.live(MANY, 'warp', names)
             d.tap()
+            d('wait 1000')
             seen = set()
             for _ in range(3):
                 self.assertEqual(d.now['outside'], 0)
@@ -421,11 +422,11 @@ class Apps(Glass):
                 self.assertEqual(d.now['outside'], 0)
                 d.tap()
                 self.assertEqual(d.now['outside'], 0)
-                boxes = [h for h in d.now['hits'] if h['w'] < SIDE]
-                self.assertEqual(len(boxes), min(n, 7) if n > 1 else 0)
-                for i, a in enumerate(boxes):
+                boxes = [h for h in d.now['hits'] if h['w'] < SIDE]   # the one in the middle is of the whole glass, as is the dark
+                self.assertEqual(len(boxes), min(n - 1, 6))
+                for i, a in enumerate(boxes):   # their corners are bare, so those may meet
                     for b in boxes[:i]:
-                        self.assertTrue(abs(a['x'] - b['x']) >= a['w'] - 2 or abs(a['y'] - b['y']) >= a['h'], (a, b))
+                        self.assertGreater((a['x'] - b['x']) ** 2 + (a['y'] - b['y']) ** 2, 145 ** 2)
 
 
 if __name__ == '__main__':

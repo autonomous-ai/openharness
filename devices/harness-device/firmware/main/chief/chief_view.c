@@ -1,8 +1,9 @@
 // Chief's screens on the round dial, side by side as on the Pro: DECISIONS, the light, LIVE. The light is the Pro's own.
 #include <math.h>
+#include <string.h>
 
+#include "chief_live.h"
 #include "chief_views.h"
-#include "pod/pod_key.h"
 #include "pro_canvas.h"
 
 void chief_middle(ht_scene_t *s, int x, int cy, const ht_pro_font_t *face, unsigned ink, const char *line)
@@ -34,12 +35,12 @@ void ph_render(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_
     f->scene->background = ht_rgb(0x03060B);
     if (nav->screen == POD_LIGHT) ph_chief(f, m, now_ms);
     else if (nav->screen == POD_DECISIONS) chief_decisions(f, m, now_ms);
-    // LIVE is this dial's own view too. Until it is drawn its screen is dark.
+    else {
+        if (!nav->picking) chief_live_keys(f, nav, m, now_ms);   // the apps to pick from cover the whole glass
+        chief_live(f, nav, m);
+    }
+    if (nav->screen != POD_LIVE || nav->picking) memset(f->keys, 0, sizeof f->keys);   // as they come back to the keys none is on its way up
 }
-
-// What the Pro's files ask of LIVE's view. No key is drawn, so none blinks and none has a light on it.
-uint32_t ph_blink_ms(uint32_t now_ms) { (void)now_ms; return UINT32_MAX; }
-void pod_key_light(ht_scene_t *s, int cx, int cy, const ht_pro_bitmap_t *picture, unsigned much) { (void)s; (void)cx; (void)cy; (void)picture; (void)much; }
 
 // An update has today's page on this dial, and nobody calls pod_ui_ota.
 void ph_view_ota(pod_out_frame_t *f, const char *from, const char *to, int pct, bool restarting) { (void)f; (void)from; (void)to; (void)pct; (void)restarting; }
