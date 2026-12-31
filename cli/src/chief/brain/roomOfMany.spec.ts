@@ -90,6 +90,46 @@ describe('people beside the Pro', () => {
     })
   })
 
+  describe('how loud Chief is to be is done, whoever the judge thinks said it: it harms nobody, and they hear that it is so', () => {
+    const verdicts = [4, 1, -0.5, -5, undefined].flatMap((odds) => [-20, -32].map((loud) => [odds, loud] as const))
+    it.each(['Âm lượng mười', 'Âm lượng 10.', 'Volume ten.', 'Max volume.', 'Turn it up, please.', 'Nói to lên'])('%s', async (words) => {
+      await others(...CHAT)
+      for (const [verdict, loud] of verdicts) {
+        await say('how is Site')
+        devices.level = 5; odds = verdict; overheard = []
+        expect([verdict, loud, await say(words, loud)]).toEqual([verdict, loud, expect.stringMatching(/^(?:Âm lượng 10\.|Volume 10\.|That is as loud as I go\.|Louder now\.|Đây là to nhất rồi\.|To hơn rồi\.)$/)])
+        expect(devices.level).toBeGreaterThan(5)
+        expect(overheard).toEqual([])   // and nobody waits for a judge
+        odds = 4
+      }
+      expect(devices.sends).toEqual([])
+    })
+    it('with a question before them, which stays open', async () => {
+      await others(...CHAT)
+      const row = await puts('label')
+      devices.level = 5; odds = -5
+      expect(await say('Âm lượng mười')).toContain('Âm lượng 10.')
+      expect([devices.level, devices.sends, decisions.open().map(({ id }) => id)]).toEqual([10, [], [row.id]])
+    })
+    it('but not what Chief has just said itself: another one beside it says the same, and they would go on for ever', async () => {
+      await others(...CHAT)
+      for (const [words, said] of [['Volume ten.', 'Volume 10.'], ['Louder.', 'Louder now.']] as const) {
+        devices.level = 5
+        expect(await say(words)).toBe(said)
+        odds = -5
+        const level = devices.level
+        expect([await say(said, -21), devices.level]).toEqual(['', level])
+        odds = 4
+        await say('how is Site')
+      }
+    })
+    it.each(['I can\'t hear you', 'Không nghe rõ', 'nhỏ lại', 'to quá', 'tell Mia to turn it up', 'the volume was at ten all day'])('and what may be of anything else is the judge\'s: %s', async (words) => {
+      await others(...CHAT)
+      devices.level = 5; odds = -5
+      expect([await say(words, -21), devices.level]).toEqual(['', 5])
+    })
+  })
+
   describe('"Can you hear me?" in the middle of a talk is answered without a verdict', () => {
     it.each(['Can you hear me?', 'Hello, can you hear me?', 'Do you hear me?', 'Nghe không?', 'Nghe rõ không?', 'Can you still hear me?', 'Can you hear me okay?', 'Sorry, can you hear me?', 'Can you hear me? Hello?', 'Nghe được không?', 'Em nghe anh không?', 'Nghe không vậy?', 'Can you hear me? Can you hear me?', 'Can you hear me or not?', 'Nghe không đó?'] as const)('"%s", the judge: %s', async (words) => {
       await others(...CHAT)
