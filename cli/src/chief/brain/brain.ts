@@ -137,6 +137,8 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   let isMine: boolean | undefined
   let turning: Promise<void> = Promise.resolve()
   let isOver = false
+  /** The one that thinks may have no Pro of its own: its Chief opened last, and the Pro is at another. */
+  const needsProgram = (): void => { if (isMine && isPlugged) engine.start() }
   /** Of the person's computers with Chief at work one thinks. The others show what it finds, and talk with the person. */
   const thinks = (on: boolean, from?: string): void => {
     clearTimeout(alone)
@@ -144,6 +146,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     isMine = on
     if (!isOver) log(`think: ${on ? 'the Chief of this computer thinks' : 'another computer\'s Chief thinks'}`)
     decisions.thinks(on)
+    needsProgram()
     turning = turning.then(async () => {
       if (!on) {
         const was = think
@@ -285,6 +288,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
       else if ('talks' in told) giveWay(told.talks)
       else if ('plugged' in told) {
         isPlugged = told.plugged
+        needsProgram()
         // What they had asked for, or is due, waited for it.
         if (isPlugged) think?.ideas.look()
       }

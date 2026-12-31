@@ -46,8 +46,8 @@ beforeEach(async () => {
 })
 afterEach(async () => { await brain.close(); vi.useRealTimers() })
 
-it('only a Pro here starts the installer, even asleep; a listener and a remote Pro never do', async () => {
-  brain.line({ plugged: true })
+it('only a Pro here starts the installer, even asleep; a listener never does', async () => {
+  brain.line({ plugged: false })
   brain.line({ pro: false, quiet: false })
   brain.line({ thinks: true })
   await pass(30_000)
@@ -58,6 +58,18 @@ it('only a Pro here starts the installer, even asleep; a listener and a remote P
   expect(devices.clips).toEqual([])
   await brain.close()
   expect(engine.close).toHaveBeenCalledOnce()
+})
+
+// The computer whose Chief opened last thinks for all of them, also with the Pro at another: without its program nobody would.
+it.each([['told first that it thinks', [{ thinks: true }, { plugged: true }]], ['told first of the Pro', [{ plugged: true }, { thinks: true }]]] as const)('the one that thinks for a Pro at another computer has the program too, %s', (_, lines) => {
+  for (const line of lines) brain.line(line)
+  expect(engine.start).toHaveBeenCalled()
+})
+
+it('where another thinks, a Pro at that other starts nothing here', () => {
+  brain.line({ plugged: true })
+  brain.line({ thinks: false })
+  expect(engine.start).not.toHaveBeenCalled()
 })
 
 it('an awake local Pro starts the installer too, before the account’s presence is known', () => {
