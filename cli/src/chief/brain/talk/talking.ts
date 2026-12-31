@@ -4,7 +4,7 @@ import type { OtherTopic, Topics } from '../topics.js'
 import type { Book } from '../../shared/book.js'
 import type { Advised } from '../../decide/advice.js'
 import type { Modes } from '../../decide/mode.js'
-import type { ChiefMessage, Decision, Devices, Log, NewSince, Reader, Trace } from '../../types.js'
+import type { ChiefMessage, Decision, Devices, Log, NewSince, ProState, Reader, Trace } from '../../types.js'
 import type { Brief, Exchange, Stands } from '../brief.js'
 import type { Theirs } from '../toldChief.js'
 import type { Second } from '../second.js'
@@ -176,6 +176,8 @@ export interface Answering extends Turn {
   loud?: number
   /** Words were made out of a recording in which nobody speaks by its sound alone. */
   isSpeechless?: true
+  /** One word right behind Chief's last, as near as theirs are, that the judge has for the room's: made out wrongly, more often than not. */
+  isOneWord?: true
   /** Why these words are for somebody else in the room: nothing is said to them, and no model is asked. */
   forRoom?: string
   /** That is a doubt alone: nothing says whom they are for. */
@@ -254,7 +256,7 @@ export interface Words extends Stands { text: string; answers?: string; from: st
 /** It put something of its own to them: a yes is to that, and not to the question before it. */
 export const putsOwn = ({ offer, crowd, things, again, leaves }: Stands = {}): boolean => [offer, crowd, things, again, leaves].some((one) => one !== undefined)
 /** What of a line stands for their next words. */
-export const standsOf = ({ went, put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, did, cameFor, picks, rest, queue, replyTo, near }: Stands): Stands => Object.fromEntries(Object.entries({ went, put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, did, cameFor, picks, rest, queue, replyTo, near }).filter(([, one]) => one !== undefined))
+export const standsOf = ({ went, put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, means, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, did, cameFor, picks, rest, queue, replyTo, near }: Stands): Stands => Object.fromEntries(Object.entries({ went, put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, means, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, did, cameFor, picks, rest, queue, replyTo, near }).filter(([, one]) => one !== undefined))
 
 /** What a talk is opened with. */
 export interface TalkOptions {
@@ -402,7 +404,7 @@ export interface State {
   way: number
   /** The step of what they are saying now, there from the moment the microphone opened. */
   listening?: { step: string; at: number }
-  pro?: { pro: boolean; quiet: boolean; isMute?: true }
+  pro?: ProState
   /** They wanted quiet until then. It holds from their word on: the devices are set so only once that was said to them (`isTold`: it went out). `isOver`: so with
    *  its end, which holds against the devices' last word on it until they say it too. */
   hushed?: { until: number; isTold?: true; isOver?: true }

@@ -8,9 +8,9 @@ import { alike, checkOpen, FACTS, invented, isIdea, isOpen, SPOKEN_CHARS, terms,
 import type { Decisions } from './decisions.js'
 import { flat } from './describe.js'
 import type { Answer } from './look.js'
-import { content, tongueOf, wrongTongue, type Tongue } from './heard.js'
-import { lastingIn, lastingOf } from './lasting.js'
-import { namesTwoWays, needsWays, NO_WAY_BACK, questionOf, reasonOf, stiff, toneOf, WEIGHS } from './sound.js'
+import { content, isOtherPart, tongueOf, wrongTongue, type Tongue } from './heard.js'
+import { lastingIn, lastingOf, lastingOfAct } from './lasting.js'
+import { namesTwoWays, needsWays, NO_WAY_BACK, questionOf, reasonOf, stiff, toneOf, WEIGHS, SAYS_I, saysI } from './sound.js'
 import { findAgent, handles } from './names.js'
 import { bothSaid, isUntold, optionsSaid, sentences, waitsOnlySaid } from './speech.js'
 import { onItsScreen, shownIn } from './still.js'
@@ -22,9 +22,11 @@ const SAME = 0.6
 /** The same question of one agent: it may ask two that are like each other, and each waits. */
 const SAME_QUESTION = 0.85
 /** The first thing they ask back of a question whose agent does not stand still. */
-const WORKS_ON = 'Does it wait for this? When it asked, it worked on with the rest.'
+const WORKS_ON: Record<Tongue, string> = { en: 'Does it wait for this? When it asked, it worked on with the rest.', vi: 'Nó có đứng chờ việc này không? Lúc hỏi, nó vẫn làm tiếp phần còn lại.' }
 /** How long after its answer a question that comes again is that question, and not a new one like it. */
 const ANSWERED_MS = 60 * 60_000
+/** An agent that asks the same again within this of the answer has done nothing since, if it says nothing in between. */
+const AT_ONCE_MS = 60_000
 
 export interface Desk {
   reader: Reader
@@ -45,8 +47,6 @@ export interface Seen {
   brought?: string
   /** It has stood so for half an hour, and was looked at again. */
   again?: boolean
-  /** It is at work and goes in circles: nothing else gets on meanwhile. */
-  circles?: boolean
   /** The newest message the looks were shown: what was said to the agent until then is no answer. */
   upTo?: ChiefMessage
   /** The newest up to which they were shown all of it. */
@@ -77,9 +77,12 @@ export function shorter(spoken: string): string {
  * question they answer may have options that begin so: "tonight, or after the sale?" has none.
  */
 export function answers(options: string[], spoken: string): string[] {
-  const bare = namesTwoWays(spoken) ? options.map((o) => o.replace(/^(?:yes|no)\s*[,:–-]\s*(?=\S)/i, '')).map((o) => o.charAt(0).toUpperCase() + o.slice(1)) : options
+  // By the question, or by what the answers go on with. A name with a mark on it makes no English one Vietnamese.
+  const isVi = tongueOf(questionOf(spoken) || spoken) === 'vi' || isOtherPart(options.map((o) => o.replace(/^(?:yes|no)\s*[,:–-]\s*/iu, '')).join(' '), 'en')
+  const bare = namesTwoWays(spoken) ? options.map((o) => o.replace(/^(?:yes|no|có|không)\s*[,:–-]\s*(?=\S)/iu, '')).map((o) => o.charAt(0).toUpperCase() + o.slice(1))
+    : isVi ? options.map((o) => o.replace(/^(?:yes|no)(?=\s*(?:[,:–-]|$))/i, (word) => (word.toLowerCase() === 'yes' ? 'Có' : 'Không'))) : options
   const kept = [...new Map(bare.map((o) => [o.toLowerCase(), o])).values()].slice(0, 4)
-  return kept.length < 2 ? ['Yes', 'No'] : kept
+  return kept.length < 2 ? (isVi ? ['Có', 'Không'] : ['Yes', 'No']) : kept
 }
 
 /**
@@ -118,13 +121,38 @@ function allWays({ question, topic, need, options }: Answer, spoken: string, { t
   const isIt = (one: string): boolean => namesTwoWays(one) && tongueOf(one) === its && names(one) === options.length && own.flat().includes(content(one.split(/[\s,](?:or|hay|hoặc)\s/iu).at(-1)!)[0] ?? '')
   // Of what the agent wrote only its last question is the one it asks now. Its words are not said for it, as its "I" is not Chief's, so what must be heard whole stays as it is.
   const last = (wrote ?? '').split('\n').flatMap(sentences).findLast((one) => one.endsWith('?'))
-  const isAsked = isIt(asks), isWritten = !isAsked && !!topic && last !== undefined && isIt(last) && lastingOf(spoken) === undefined
+  const isAsked = isIt(asks), isWritten = !isAsked && !!topic && last !== undefined && isIt(last) && lastingOfAct(spoken) === undefined
   if (names(spoken) !== 1 || !(isAsked || isWritten)) return undefined
   // "Pay the plumber 400 euros now?" is not answered by "now" where only "now, or on Friday?" was heard.
   const keeps = (said: string): boolean => invented(spoken, [said]) === undefined && [NO_WAY_BACK, WEIGHS].every((one) => { const has = one.exec(spoken)?.[0]; return has === undefined || said.toLowerCase().includes(has.trim().toLowerCase()) })
   const both = (options.length === 2 ? bothSaid(options, its) : undefined) ?? optionsSaid(options, its), before = spoken.slice(0, spoken.lastIndexOf(put)), about = topic ? `${topic}: ` : ''
-  return [...(isAsked ? [asks, `${about}${asks}`] : []), `${about}${both}`].map((said) => `${before}${said}`).find((said) => keeps(said) && !unspeakable(said) && !stiff(said, { options, theirs, tongue, topic }))
+  return [...(isAsked ? [asks, `${about}${asks}`] : []), `${about}${both}`].map((said) => `${before}${said}`).find((said) => keeps(said) && !unspeakable(said) && [undefined, saysI(before) ? SAYS_I : undefined].includes(stiff(said, { options, theirs, tongue, topic })))
 }
+
+const ITEM = /^\s*(?:[-*•–]|\(?(?:\d|[a-d])[.)])\s+(?=\S)/i
+/** The ways that the agent names in [wrote], each by the words that no other has: those with an "or" between them in its last question, or else those of a list right beside it. */
+function waysIn(wrote: string): string[][] {
+  const lines = wrote.split('\n').filter((line) => line.trim()), at = lines.findLastIndex((line) => !ITEM.test(line) && line.includes('?')), asks = sentences(lines[at] ?? '').findLast((one) => one.endsWith('?')) ?? ''
+  // What stands before "shall I" is none of them: "The plan is drawn but for the tent, shall I put it on the hill or by the lake?"
+  const put = /\s(?:or|hay|hoặc)\s/iu.test(asks) ? asks.replace(/^.*[,;:]\s+(?=(?:shall|should|do|does|will|would|can|could|may|is|are)\s)/iu, '').split(/\s*,\s*(?:(?:or|hay|hoặc)\s+)?|\s+(?:or|hay|hoặc)\s+/iu) : []
+  let from = at, to = at + 1
+  while (from > 0 && ITEM.test(lines[from - 1]!)) from--
+  while (to < lines.length && ITEM.test(lines[to]!)) to++
+  const list = at < 0 ? [] : from < at ? lines.slice(from, at) : lines.slice(at + 1, to)
+  const all = [put, list.map((line) => line.replace(ITEM, ''))].map((some) => some.map(content).filter((words) => words.length)).find((some) => some.length > 1 && some.length <= 4) ?? []
+  return all.map((words, n) => words.filter((word) => !all.some((other, at) => at !== n && other.includes(word))))
+}
+/** How many of [ways] are not among [options], or are more than there were: "On the hill" and "By the lake" were left of three (2026-12-31). */
+function amiss(options: string[], ways: string[][]): number {
+  const own = options.map(content), lost = ways.filter((words) => words.length && !own.some((option) => option.some((word) => words.includes(word)))).length
+  return lost || (ways.length ? Math.abs(options.length - ways.length) : 0)
+}
+
+/** How many of its answers, and its topic, are in another language than its question. Those open on a [screen] stay as they are there. */
+const others = ({ spoken, options, topic }: Answer, screen: string[]): number => { const tongue = tongueOf(questionOf(spoken) || spoken); return [...(screen.length > 1 ? [] : options), topic ?? ''].filter((one) => isOtherPart(one, tongue)).length }
+
+/** [facts], and where one says "I" for the agent and another tells the same without it, with all its numbers, that one. */
+const withoutI = (facts: string[]): string[] => [...new Set(facts.map((fact) => (saysI(fact) ? facts.find((other) => !saysI(other) && alike(other, fact) >= SAME && (fact.match(/\d+/gu) ?? []).every((number) => other.includes(number))) ?? fact : fact)))]
 
 /** The looks' words for it, the best first: what a person would say so, then what a yes answers, then what the others would
  *  say too. With none a person would say, the shortest, until it is said better. */
@@ -132,9 +160,9 @@ export function wordings({ name, answers: looks, numbers, theirs, tongue, screen
   const would = looks.filter((a) => a.bring)
   const near = new Map(would.map((a) => [a, would.reduce((sum, b) => sum + (a === b ? 0 : alike(choice(a), choice(b))), 0)]))
   const rank = (a: Answer) => (unspeakable(a.spoken) ? 2 : stiff(a.spoken, { options: a.options, theirs, tongue, topic: a.topic }) ? 1 : 0)
-  const most = Math.max(...near.values())
+  const most = Math.max(...near.values()), ways = waysIn(wrote ?? '')
   /** What sets [a] apart from the best, in the order it counts: another choice than the others see is worse than a longer way to say it. */
-  const faults = (a: Answer) => [rank(a), ...(rank(a) === 0 ? [Number(near.get(a)! < most / 2), Number(!!needsWays(a.spoken, a.options)), -near.get(a)!] : [Number(!!tongue && wrongTongue(a.spoken, tongue)), Number(!a.spoken.replace(questionOf(a.spoken), '').trim())]), a.spoken.length]
+  const faults = (a: Answer) => [rank(a), ...(rank(a) === 0 ? [Number(near.get(a)! < most / 2), Number(!!needsWays(a.spoken, a.options)), -near.get(a)!, amiss(a.options, ways), others(a, screen)] : [Number(!!tongue && wrongTongue(a.spoken, tongue)), Number(!a.spoken.replace(questionOf(a.spoken), '').trim()), amiss(a.options, ways), others(a, screen)]), a.spoken.length]
   const best = would.toSorted((a, b) => { const [x, y] = [faults(a), faults(b)]; return x.map((n, i) => n - (y[i] ?? 0)).find((n) => n !== 0) ?? 0 })
   const waits = waitsOnlySaid(name)
   const look = (a: Answer) => `look ${numbers?.[looks.indexOf(a)] ?? looks.indexOf(a) + 1}`
@@ -164,7 +192,7 @@ export function wordings({ name, answers: looks, numbers, theirs, tongue, screen
       // In the language it is asked in: in the one they are thought to write a true one was no reason, and its stock sentence none for the question's.
       why: reasonOf([a, ...best.filter((b) => b !== a && alike(b.options[b.pick] ?? '', a.options[a.pick] ?? '') >= SAME)].map((b) => b.pick_why), 'pick', tongueOf(spoken)),
       because: reasonOf([a, ...best.filter((b) => b !== a)].map((b) => b.why), a.need, tongueOf(spoken)),
-      facts: [a, ...best.filter((b) => b !== a)].flatMap((b) => b.facts),
+      facts: withoutI([a, ...best.filter((b) => b !== a)].flatMap((b) => b.facts)),
       topic: a.topic, topics: best.flatMap((b) => (b !== a && b.topic) || []), tone: toneOf(a), due: [a, ...best].map((b) => b.due).find(Boolean) ?? '',
     }
   })
@@ -192,7 +220,8 @@ export function repeats(before: string, later: string): boolean {
 
 /**
  * The decision an agent asks for again although the person answered it: it did not read the answer, or was cut off. It did
- * nothing since, for one that worked on asks about something new, also in the same words.
+ * nothing since, for one that worked on asks about something new, also in the same words: "The next batch is in. Should I go on?"
+ * That it did tell its words after the answer, and the time that went by: what it ran is not kept.
  */
 async function answeredBefore({ agent, message }: Seen, { reader, decisions, now }: Desk): Promise<Decision | undefined> {
   const at = (d: Decision) => (d.agent === agent.id ? d.message : d.also?.find((a) => a.agent === agent.id)?.message)
@@ -201,7 +230,9 @@ async function answeredBefore({ agent, message }: Seen, { reader, decisions, now
   if (!last || now() - Date.parse(last.called ?? last.t) > ANSWERED_MS) return undefined
   const since = await reader.read(agent.id, { after: at(last)! - 1, before: message + 1, limit: 100 })
   const [asked, asks] = [since.find((m) => m.n === at(last)), since.find((m) => m.n === message)]
-  return asked && asks && !since.some((m) => m.from === 'tool') && repeats(asked.text, asks.text) ? last : undefined
+  const answeredAt = Date.parse(last.called ?? last.t)
+  const hasWorked = asks && (Date.parse(asks.at) - answeredAt > AT_ONCE_MS || since.some((m) => m.from === 'agent' && m.n < message && Date.parse(m.at) > answeredAt))
+  return asked && asks && !hasWorked && repeats(asked.text, asks.text) ? last : undefined
 }
 
 const lines = new WeakMap<Decisions, Promise<unknown>>()
@@ -228,9 +259,10 @@ async function openIt(seen: Seen, desk: Desk): Promise<Brought> {
   const despite = new Set<string>(), beside = new Set<string>()
   const read = seen.upTo?.n ?? message
   const shown = await shownIn(reader, agent, message), screen = shown?.options
-  // Its message is read once more only where a look has two ways and no "or" between them.
-  const namesOne = (a: Answer): boolean => a.bring && a.options.length > 1 && !a.options.some((option) => YES_OR_NO.test(option)) && !namesTwoWays(a.spoken) && !namesTwoWays(a.question)
-  const wrote = seen.answers.some(namesOne) ? (await reader.read(agent.id, { before: message + 1, limit: 1 })).find((m) => m.n === message)?.text : undefined
+  // Its message is read once more only where a look has two ways and no "or" between them, or one has more of them than another.
+  const hasWays = (a: Answer): boolean => a.bring && a.options.length > 1 && !a.options.some((option) => YES_OR_NO.test(option))
+  const namesOne = (a: Answer): boolean => hasWays(a) && !namesTwoWays(a.spoken) && !namesTwoWays(a.question), isUneven = new Set(seen.answers.filter(hasWays).map((a) => a.options.length)).size > 1
+  const wrote = isUneven || seen.answers.some(namesOne) ? (await reader.read(agent.id, { before: message + 1, limit: 1 })).find((m) => m.n === message)?.text : undefined
   for (const [i, a] of seen.answers.entries()) {
     const why = a.bring && unspeakable(a.spoken)
     if (why) code.push(`The words of look ${seen.numbers?.[i] ?? i + 1} cannot be said aloud: ${why}`)
@@ -250,8 +282,8 @@ async function openIt(seen: Seen, desk: Desk): Promise<Brought> {
           decisions.close(id, 'moved_on')
           code.push(`It takes the place of ${id}, which ${name} asked before.`)
         }
-        if (now_?.state === 'working' && !seen.circles) {
-          checked.decision.facts = [...checked.decision.facts.slice(0, 7), WORKS_ON]
+        if (now_?.state === 'working') {
+          checked.decision.facts = [...checked.decision.facts.slice(0, 7), WORKS_ON[tongueOf(questionOf(checked.decision.spoken) || checked.decision.spoken)]]
           code.push(`${name} works on meanwhile, and they are told so.`)
         }
         const { asks } = seen
@@ -306,7 +338,7 @@ const UNSHOWN = /\[(?:image|a picture|pasted|file)\b/i
 async function saidUpTo(reader: Desk['reader'], agent: string, n: number): Promise<string | undefined> {
   const all = await reader.read(agent, { before: n + 1, limit: BEFORE })
   if (all[0]?.n !== 1) return undefined
-  const said = all.filter((m) => m.from !== 'tool' && m.from !== 'harness')
+  const said = all.filter((m) => m.from !== 'harness')
   return said.some((m) => m.cut || UNSHOWN.test(m.text)) ? undefined : JSON.stringify(said.map((m) => [m.from, m.text.trim()]))
 }
 

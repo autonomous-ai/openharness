@@ -8,8 +8,6 @@ import { nearest } from '../listen/search.js'
 
 /** A message, as a model of others reads it: about five sentences. */
 export const OTHERS_LETTERS = 500
-/** What an agent ran: its first words. */
-export const RAN_LETTERS = 160
 export const CODE_LEFT_OUT = '[code left out]'
 export const CUT_END = '[the rest is cut]'
 export const CUT_START = '[the start is cut]'

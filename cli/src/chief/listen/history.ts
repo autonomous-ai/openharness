@@ -7,7 +7,6 @@ import { cutText } from '../../lib/cleanText.js'
 import { toolText } from '../../lib/sessionSearch/turns.js'
 import type { ChiefMessage } from '../types.js'
 import { authorOf } from './authors.js'
-import type { Turn } from './dates.js'
 import { redact, redactEnd, redactStart } from './redact.js'
 
 /** The most one message is: past it, its start and its end. */
@@ -17,13 +16,13 @@ const END = MESSAGE_MAX - START
 const GAP = '\n…\n'
 /** Read of a longer one: its keys are looked for in what may be kept, and a margin past it. */
 const SCANNED = 16_000
-/** A call that says what to ask later holds the prompt itself, to know it by when it comes (computer.ts). */
+/** A call that says what to ask later holds the prompt itself, to know it by when it comes (own/whose.ts). */
 const SCHEDULES = /cron|schedule|wakeup|trigger|remind/i
 const LINE_MAX = 600
 
 /** A message that has no number yet. */
 export interface Said {
-  from: ChiefMessage['from']
+  from: ChiefMessage['from'] | 'tool'
   text: string
   cut?: true
   /** Of `other`: a program's, a hook's or a schedule's, not an agent's. */
@@ -37,6 +36,10 @@ export interface Said {
   /** Not as its history has it, so never matched against that (kept.ts). */
   aside?: true
 }
+
+/** What is told of a conversation: all but the commands that ran. */
+export type Word = Said & { from: ChiefMessage['from'] }
+export const isWord = (one: Said): one is Word => one.from !== 'tool'
 
 /** A question as an agent asks it. `text` is its words with each choice on a line of its own (`- …`), as it is kept. */
 export interface Asked { words: string; options: string[]; text: string }
@@ -137,6 +140,9 @@ function answerIn(output: string): string | null {
   return found.join('\n') || null
 }
 
+/** A turn as the index has it, a long one in several, each with its own time. */
+export interface Turn { at: number; ask: string; answer: string; tools: string }
+
 /** A turn as the search index has it: what was asked, what was said and called, without the order of the last two. */
 export function saidInTurn({ ask, answer, tools }: Turn): Said[] {
   const said: Said[] = [], author = authorOf(ask), words = author && keptText(author.text), text = keptText(answer)
@@ -163,20 +169,34 @@ function doneTo(tool: string, output: string, isError: boolean): string | null {
 /** What the reader of Claude Code's history puts at the end of a thought it cut. */
 const CUT_THOUGHT = '[truncated]'
 
+/** Told the type of each event before it counts, lets those of [calls] go that get no result any more: the agent went on after the
+ *  prompt that followed them, as one that was shut at a question and started again does. */
+export function lettingGo(calls: Map<string, unknown>): (type: string | undefined) => ReadonlySet<string> {
+  const old = new Set<string>()
+  return (type) => {
+    if (type === 'user_message') for (const id of calls.keys()) old.add(id)
+    else if (type === 'text_delta' || type === 'tool_start') { for (const id of old) calls.delete(id); old.clear() }
+    return old
+  }
+}
+
 /**
  * [events] oldest first, as messages; and what the last turn stands at. [hasUpdates]: its engine is Claude Code, whose history has a
  * thought without its words, and with its words, as the same kind of block, what it tells the person between two calls: "The build is
  * green, now the docs." ("progress updates"). Chief knew nothing of a third of what agents told, the night's main news among it. A
  * thought that has its words all the same, of a model that is not Anthropic's, is cut for its length.
+ * Calls that get no result any more are let go (`lettingGo`).
  */
 export function saidIn(events: readonly HistoryEvent[], now: number, hasUpdates = false): { said: Said[]; standing?: Standing } {
   const said: Said[] = []
   const calls = new Map<string, { tool: string; input: unknown }>()
+  const letGo = lettingGo(calls)
   const add = (from: Said['from'], text: string, more: Partial<Said> = {}): void => {
     const kept = keptText(text)
     if (kept) said.push({ from, ...kept, ...more })
   }
   for (const { type, payload = {} } of events) {
+    letGo(type)
     if (type === 'user_message') {
       const prompt = string(payload.content), author = authorOf(prompt), hasPicture = Array.isArray(payload.images) && payload.images.length > 0
       if (author) add(author.from, `${author.text}${hasPicture && !author.text.includes('[Image') ? ' [a picture]' : ''}`, { prompt, ...(author.program ? { program: true } : {}) })

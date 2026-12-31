@@ -16,8 +16,7 @@ export function gist(text: string): string {
 }
 
 /** Why an agent is looked at or told of now. */
-export function stopTitle(agent: ChiefAgent, name: string, news: ChiefMessage[], circle?: number): string {
-  if (circle) return `${name} goes in circles: the same call ${circle} times`
+export function stopTitle(agent: ChiefAgent, name: string, news: ChiefMessage[]): string {
   const last = gist(agent.question?.text ?? news.findLast((m) => m.from === 'agent' || m.from === 'harness')?.text ?? '')
   const what = agent.state === 'asking' ? 'asks' : agent.state === 'failed' ? 'stopped on a failure' : agent.state === 'stopped' ? 'was closed' : last.endsWith('?') ? 'stopped and asks' : 'finished'
   return last ? `${name} ${what}: ${last}` : `${name} ${what}`

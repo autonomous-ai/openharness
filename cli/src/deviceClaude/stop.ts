@@ -29,6 +29,7 @@
  */
 import { closeSync, readSync } from 'node:fs'
 import { quotaStop, type QuotaReport } from '../cable/quotaStop.js'
+import { HEADLESS_SOURCES } from '../engines/codex/headless.js'
 import { NOTICE_SESSION } from '../lib/dialNotice.js'
 import { reminderCards, reminderLine } from '../lib/dialReminder.js'
 import { within } from '../lib/sessionSearch/externals/support.js'
@@ -84,9 +85,6 @@ const HEAD_CHUNK_BYTES = 16_384
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value)
-
-/** The `source` of a Codex session nobody is at: `codex exec`, and Codex run as another agent's MCP tool. */
-const HEADLESS_SOURCES = new Set(['exec', 'mcp'])
 
 /**
  * Whether the Codex rollout at [transcriptPath], a file of [codexHome]'s, is a headless run's: its first line is the

@@ -61,7 +61,7 @@ describe('what is new since the page', () => {
   it('names a computer it does not hear from, and leaves out the agents that are gone', () => {
     const agents = [agent('Shop'), agent('Old', { state: 'gone', last: 11 })]
     const fresh = freshFor({ agents, machines: [...here, { id: 'm2', name: 'Mac Studio', reachable: false }], marks: { read: { shop: 10 } } })
-    expect([fresh.news, fresh.away]).toEqual([[], ['Mac Studio']])
+    expect([fresh.news, fresh.away]).toEqual([[], [{ id: 'm2', name: 'Mac Studio', reachable: false }]])
   })
 })
 

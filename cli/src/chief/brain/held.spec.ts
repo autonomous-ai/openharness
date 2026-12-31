@@ -90,7 +90,7 @@ describe('an answer that was read back', () => {
 
 describe('an order that was read back', () => {
   it.each([
-    ['Nhờ Docs đăng bản nháp lên trang thử thôi.', 'Đăng bản nháp lên trang thử thôi.', 'Ừ.', /đăng bản nháp lên trang thử thôi/i],
+    ['Nhờ Docs đăng bản nháp lên trang chủ thôi.', 'Đăng bản nháp lên trang chủ thôi.', 'Ừ.', /đăng bản nháp lên trang chủ thôi/i],
     ['Tell Docs to publish only the draft page.', 'Publish only the draft page.', 'Yes.', /publish only the draft page/i],
   ])('"%s" goes at a plain yes', async (order, message, yes, goes) => {
     tells(message)

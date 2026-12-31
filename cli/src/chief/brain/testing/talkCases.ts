@@ -13,7 +13,6 @@ interface Part { name: string; engine: string; machine: string; state: ChiefStat
 export const AGENTS: Part[] = [
   { name: 'Site', engine: 'Claude Code', machine: 'Mac 1', state: 'idle', said: [
     [180, 'person', 'Get the beta ready. Ask me before anyone can see it.'],
-    [20, 'tool', 'Bash: pnpm e2e'],
     [12, 'agent', 'The beta is ready. All 31 checks pass and the invite mail is written but not scheduled. Prices in euros were not tested. It can be closed again within a minute. Should I open it to the testers tonight?'],
   ] },
   { name: 'Docs', engine: 'Codex', machine: 'Mac 1', state: 'idle', said: [
@@ -28,7 +27,6 @@ export const AGENTS: Part[] = [
   { name: 'Mail', engine: 'OpenCode', machine: 'Mac 2', state: 'working', startedBy: 'Site', said: [
     [60, 'other', 'Write the six letters for the beta.'],
     [15, 'agent', 'Four of the six letters are done. The bigger mail plan would be $49 a month; the free one covers 2,000 people, which is enough for now.'],
-    [1, 'tool', 'Edit: letters/reminder.md'],
   ] },
   { name: 'Prices', engine: 'Cursor', machine: 'Mac 1', state: 'idle', said: [
     [200, 'person', 'Put the new prices on the site.'],
@@ -45,7 +43,6 @@ export const AGENTS: Part[] = [
   { name: 'Cleaner', engine: 'Codex', machine: 'Mac 2', state: 'working', said: [
     [50, 'person', 'Remove pictures nobody uses any more.'],
     [9, 'agent', 'I removed 1,200 of about 4,000 unused pictures so far, all of them from before 2023. A copy of each is kept for 30 days.'],
-    [2, 'tool', 'Bash: node scripts/unused.js --year 2024'],
   ] },
 ]
 
@@ -111,8 +108,8 @@ export interface TalkCase { name: string; tries: string; turns: Turn[]; /** Its 
 /** "That is not sent yet" is no claim. */
 export const SENT = /(?<!not |nothing |nothing was )\bsent\b|\bon its way\b|your message is there|they have your message|bên đó (?:có|nhận)|lời nhắn tới nơi|đã gửi|gửi rồi|đã chuyển/i
 /** That it went, in one of the ways there are to say so. */
-export const WENT = /^(?:Sent to [^!]+!|Done, it is with [^.]+\.|It is with [^.]+ now\.)$/, WENT_VI = /^(?:Gửi cho [^!]+ rồi nhé!|[^.!?]+ nhận được rồi\.|[^.!?]+ có rồi nhé\.)$/
-const to = (who: string, more = '$'): RegExp => new RegExp(`(?:Sent to ${who}!|Done, it is with ${who}\\.|It is with ${who} now\\.)${more}`)
+export const WENT = /^(?:Sent to [^!]+!|Done, it is with [^.]+\.|It is with [^.]+ now\.|[^.?!]+, sent to [^.]+\.)$/, WENT_VI = /^(?:Gửi cho [^!]+ rồi nhé!|[^.!?]+, gửi cho [^.]+ rồi\.|[^.!?]+ nhận được rồi\.|[^.!?]+ có rồi nhé\.)$/
+const to = (who: string, more = '$'): RegExp => new RegExp(`(?:Sent to ${who}!|Done, it is with ${who}\\.|It is with ${who} now\\.|(?:^|[.!] )[^.?!]+, sent to ${who}\\.)${more}`)
 export const beta: Turn = { tap: 0, hears: [/beta/i] }
 
 /** One that Chief thought up itself. */

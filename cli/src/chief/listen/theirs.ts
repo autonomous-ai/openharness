@@ -16,6 +16,8 @@ const HEADER = /^(?:\[[^\]\n]{1,1200}\]|<[^>\n]{1,1200}>)\s*/
 /** The note on the agent's tab, which stands before the first message there (messages/model.ts). */
 const NOTE = /^\[Harness\] Agent Messages are on in /
 const MESSAGE = /^\[m[0-9a-z]{7} from /m
+/** The id of the message that [text] is, as it is kept; undefined for other words. */
+export const messageIn = (text: string): string | undefined => /^\[(m[0-9a-z]{7}) from /.exec(text)?.[1]
 /** What a line says that tells of an answer pressed by another agent, where that is found only after it was written. */
 export const PRESSED = '[another agent pressed that answer]'
 /** The same of a program's words, where those are kept of another agent, which had the conversation before. */

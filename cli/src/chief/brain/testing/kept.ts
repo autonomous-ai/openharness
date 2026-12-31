@@ -4,6 +4,7 @@
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { messageOf } from '../../listen/kept.js'
 import { searchIn } from '../../listen/search.js'
 import type { ChiefAgent, ChiefChange, ChiefMessage, ChiefState, Reader } from '../../types.js'
 
@@ -28,9 +29,7 @@ export function readKept(folder: string): Kept {
   for (const machine of readdirSync(events).filter((f) => statSync(join(events, f)).isDirectory())) {
     for (const file of readdirSync(join(events, machine)).filter((f) => f.endsWith('.jsonl'))) {
       const id = file.slice(0, -'.jsonl'.length)
-      const said = readFileSync(join(events, machine, file), 'utf8').split('\n').flatMap((line) => {
-        try { return line ? [JSON.parse(line) as ChiefMessage] : [] } catch { return [] /* a line cut short by a crash */ }
-      })
+      const said = readFileSync(join(events, machine, file), 'utf8').split('\n').flatMap((line) => messageOf(line) ?? [])
       if (!said.length) continue
       messages.set(id, said)
       agents.push(known.agents?.find((a) => a.id === id) ?? {
@@ -98,7 +97,7 @@ export function clock({ machines, agents, messages }: Kept, at = -Infinity): Clo
   const followers = new Set<(change: ChiefChange) => void>()
   const reader: Reader = {
     agents: standing,
-    presence: () => ({ there: true, since: new Date(0).toISOString() }) as ReturnType<Reader['presence']>, followPresence: () => () => {}, line: () => {}, waitsOn: () => {},
+    presence: () => ({ there: true, since: new Date(0).toISOString() }) as ReturnType<Reader['presence']>, followPresence: () => () => {}, line: () => {},
     agent: (id) => standing().find((a) => a.id === id),
     runs: async () => 0,
     // As Listen's own: with `after` the first ones past that number, else the newest.

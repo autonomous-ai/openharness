@@ -12,6 +12,7 @@ import { dirname } from 'node:path'
 import { errorKind } from '../../../lib/log.js'
 import { sqliteReadAll } from '../../../lib/sqliteRead.js'
 import type { Standing } from '../history.js'
+import { isAnothers } from './owner.js'
 import { storeChanged, storeReader, type Changed, type Read, type StoreReader } from './storeRead.js'
 import type { OpenStores, StoreConversation, StoreNews, Stores } from './types.js'
 
@@ -59,6 +60,7 @@ export const openStores: OpenStores = (deps) => {
       byKey.set(one.key, store)
       store.follow(one)
     },
+    caughtUp: async (key) => { await byKey.get(key)?.caughtUp() },
     leave,
     close: async () => {
       const all = [...stores.values()]
@@ -83,6 +85,7 @@ class Store {
   private isAsked = false
   private isClosed = false
   private hasSaidUnwatched = false
+  private hasSaidAnothers = false
   private soon: NodeJS.Timeout | null = null
   private later: NodeJS.Timeout | null = null
   private retry: NodeJS.Timeout | null = null
@@ -123,6 +126,11 @@ class Store {
     for (const key of [...this.followed.keys()]) this.leave(key)
     for (const timer of [this.soon, this.later, this.retry]) if (timer) clearTimeout(timer)
     this.unwatch()
+  }
+
+  async caughtUp(): Promise<void> {
+    this.look()
+    while (this.isLooking) await this.looking
   }
 
   private ask(): void {
@@ -191,6 +199,13 @@ class Store {
     // Taken before it is read: what is written meanwhile is a change still.
     const stamp = stampOf(this.path)
     if (stamp === null) return
+    // It may be gone since.
+    const info = statSync(this.path, { bigint: true, throwIfNoEntry: false })
+    if (info && isAnothers(info)) {
+      if (!this.hasSaidAnothers) this.deps.log(`${this.engine} store is another user's · it is not read`)
+      this.hasSaidAnothers = true
+      return
+    }
     if (stamp !== this.stamp) {
       this.lookedAt = performance.now()
       const all = [...this.followed.values()]

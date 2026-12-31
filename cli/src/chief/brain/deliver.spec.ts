@@ -92,7 +92,6 @@ describe('an answer says what it is to, and its agent\'s computer holds it to th
     reader.change(docs, { conversation: 's1' })
     const { n } = reader.write(docs, 'agent', 'Drop the video?'), message = reader.said.get(docs.id)!.at(-1)!
     const video = decisions.add({ kind: 'ship', agent: docs.id, message: n, saw: sawOf(message, 's1'), question: 'Drop the video?', options: ['Yes', 'No'], facts: [], spoken: 'Drop the video?', pick: 1, why: 'x' })
-    reader.write(docs, 'tool', 'Bash make')
     reader.write(docs, 'agent', 'The rest is done.')
     // It was cleared since: theirs was asked in the one before.
     reader.change(docs, { conversation: 's2' })
@@ -135,12 +134,12 @@ describe('an answer says what it is to, and its agent\'s computer holds it to th
     expect(devices.abouts[0]!.read).not.toContain(digest('Send the letter out?'))
   })
 
-  it('its last prompt is told too, however many calls came since', async () => {
+  it('its last prompt is told too, however much it wrote since', async () => {
     reader.change(docs, { conversation: 's1' })
     reader.write(docs, 'person', 'Tidy the page.')
     const { n } = reader.write(docs, 'agent', 'Drop the video?'), message = reader.said.get(docs.id)!.at(-1)!
     const video = decisions.add({ kind: 'ship', agent: docs.id, message: n, saw: sawOf(message, 's1'), question: 'Drop the video?', options: ['Yes', 'No'], facts: [], spoken: 'Drop the video?', pick: 1, why: 'x' })
-    for (let i = 0; i < 450; i++) reader.write(docs, 'tool', `Bash step ${i}`)
+    for (let i = 0; i < 450; i++) reader.write(docs, 'agent', `Step ${i} is done.`)
     await says('yes', video)
     expect(devices.abouts[0]!.read).toEqual(expect.arrayContaining([digest('Tidy the page.'), digest('Drop the video?')]))
   })
@@ -568,7 +567,7 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
     })
     // The next one came five seconds after it, once in a turn that took no answer for the first.
     it.each([
-      ['answered', [['person', 'Yes']], false], ['a tool in between', [['tool', 'Bash: ls']], false], ['nothing in between', [], false], ['its agent on to the next', [['agent', 'No answer, so I leave the roof. Next: the old orders.']], false],
+      ['answered', [['person', 'Yes']], false], ['nothing in between', [], false], ['its agent on to the next', [['agent', 'No answer, so I leave the roof. Next: the old orders.']], false],
       ['read off its screen and then in its conversation', [['agent', 'Shall I go ahead?\n- Yes\n- No'], ['agent', 'Next: the old orders.']], true], ['read off its screen, and answered', [['person', 'Yes']], true],
     ] as Array<[string, Array<[ChiefMessage['from'], string]>, boolean]>)('nor is one that was on its screen before, in the same words with the same choices: %s', async (_name, between, isOff) => {
       const go = { id: 'q8', text: 'Shall I go ahead?', options: ['Yes', 'No'] }, n = shows(go), d = decisions.add({ kind: 'design', agent: docs.id, message: n, question: 'Go ahead with the roof?', options: ['Yes', 'No'], facts: [], spoken: 'Go ahead with the roof?', pick: 0, why: 'x' })
@@ -648,7 +647,7 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
     })
     it('the one on the screen takes its own, under whichever id it is read, and with more written since', async () => {
       const n = shows(), pages = decisions.add({ kind: 'delete', agent: docs.id, message: n, question: 'Remove them?', options: remove.options, facts: [], spoken: 'Docs wants to delete the old garden pages. Shall it?', pick: 1, why: 'x' })
-      reader.write(docs, 'tool', 'Bash: ls')
+      reader.write(docs, 'agent', 'I look at the pages meanwhile.')
       reader.change(docs, { question: { ...remove, id: 'toolu_7' } })
       expect(await delivery.choose(turn('no', { table: pages.id }), 1)).toMatchObject({ ok: true, sent: [{ ok: true }] })
       expect(devices.sends).toMatchObject([{ agentId: docs.id }])

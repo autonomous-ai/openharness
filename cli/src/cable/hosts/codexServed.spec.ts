@@ -173,6 +173,29 @@ describe('codexServed', () => {
     expect(await codexServed([{ pid: 900, cwd: '/work/app' }], odd)).toEqual([{ client: { app: 'terminal-app', pid: 500 } }])
   })
 
+  /** Terminal's in one folder, and iTerm2's in /work/shed with those arguments. */
+  const told = (args: string, cwd: string) => {
+    const [app, login, shell] = ITERM_TUI
+    return deps([...TERMINAL_TUI, app, login, shell, row(600, 22, BREW, `codex ${args}`), row(900, 1, DAEMON_BIN, DAEMON_ARGS)], {
+      500: { tty: 'ttys005', cwd }, 600: { tty: 'ttys009', cwd: '/work/shed' },
+    })
+  }
+
+  it.each(['-C /work/made', '--cd /work/made', '--cd=/work/made', '-C ../made', '-m made-up -C ../made hello there'])(
+    'a TUI that was told its folder (%s) may be in that one too', async (args) => {
+      expect(await codexServed([{ pid: 900, cwd: '/work/made' }], told(args, '/work/made'))).toEqual([{ clients: [{ pid: 500 }, { pid: 600 }] }])
+    })
+
+  it('a folder with a space in it is one too', async () => {
+    expect(await codexServed([{ pid: 900, cwd: '/work/my own garden' }], told('--cd /work/my own garden and tell me', '/work/my own garden')))
+      .toEqual([{ clients: [{ pid: 500 }, { pid: 600 }] }])
+  })
+
+  it.each(['run make -C build and tell me', 'git -C ../made log', '-C /work/made'])('its own folder stays its own, whatever its prompt says (%s)', async (args) => {
+    expect(await codexServed([{ pid: 900, cwd: '/work/shed' }, { pid: 900, cwd: '/work/app' }], told(args, '/work/app')))
+      .toMatchObject([{ client: { app: 'iterm', pid: 600 } }, { client: { app: 'terminal-app', pid: 500 } }])
+  })
+
   it('matches the folder as the kernel resolved it', async () => {
     const d = deps([...TERMINAL_TUI, row(900, 1, DAEMON_BIN, DAEMON_ARGS)], { 500: { tty: 'ttys005', cwd: '/private/tmp/app' } })
     expect(await codexServed([{ pid: 900, cwd: '/tmp/app' }], d))

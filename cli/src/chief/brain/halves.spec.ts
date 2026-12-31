@@ -71,6 +71,12 @@ describe('orders for two in one breath', () => {
     expect(sent()).toEqual([`Docs: ${message}`])
     expect(read.at(-1)).toEqual({ agents: ['Shop'], heard: asked, isBeside: true })
   })
+  // "Well," was taken for somebody's name, and what stood behind it for words to them (2026-12-31).
+  it.each([...['Well,', 'Oh,', 'Hey,', 'Right,', 'Okay,', 'Also,', 'Then,', 'Now,', 'Next,', 'Plus,', 'Alright,', 'Yes,', 'Good,', 'Great,', 'Please,', 'Second,', 'Finally,', 'Meanwhile,', 'Besides,', 'So', 'And', 'On second thought,'].map((word) => `${word} tell Shop to shorten theirs too.`), 'Oh, and tell Shop to shorten theirs too.', 'À, bảo Shop rút ngắn luôn.', 'Rồi, bảo Shop rút ngắn luôn.', 'Xong, bảo Shop rút ngắn luôn.'])('however the second one begins: "%s"', async (second) => {
+    calls = [['Docs', 'Shorten the title.', 'Tell Docs to shorten the title']]
+    expect(await say(`Tell Docs to shorten the title. ${second}`)).toMatch(/What should I tell Shop\?|Nhắn gì cho Shop\?/)
+    expect(sent()).toEqual(['Docs: Shorten the title.'])
+  })
   it('the first of two that is left out is as well', async () => {
     calls = [['Shop', 'Số của tuần trước là bao nhiêu?', 'Nhớ hỏi Shop số của tuần trước.']]
     expect(await say('Bảo Docs kiểm tra tổng tiền. Nhớ hỏi Shop số của tuần trước.')).toContain('Nhắn gì cho Docs?')

@@ -7,7 +7,7 @@
  */
 import { open } from 'node:fs/promises'
 import type { ChiefAgent, ChiefMessage } from '../types.js'
-import { parseLine, shared, type Kept } from './kept.js'
+import { isCall, messageOf, shared, type Kept } from './kept.js'
 
 const LIMIT = 20
 const LIMIT_MAX = 200
@@ -44,8 +44,7 @@ export interface SearchOptions {
   /** What an agent would call it: "your printer", where they ask about "my printer". */
   called?: RegExp
 }
-/** Whoever writes in words. The names of files and commands hold any word: 29 of the 32 messages with the two words the person asked
- *  about were commands, and hid the two that told it (2026-12-29). */
+/** Whoever writes in words: a notice of Harness's may have any of them, and hides what was said. */
 export const WRITERS = ['person', 'agent', 'other'] as const
 /** [part]: how much of what was asked for it has, 1 for all: a rare word is more of it than a common one. */
 export interface Found { agent: ChiefAgent; message: ChiefMessage; part: number }
@@ -169,10 +168,10 @@ export async function search(kept: Kept, words: string, { agents, since = '', li
           end = from
           const whole = bytes.subarray(start)
           for (const { at, author, has, isCalled, inPassing, line } of linesWith(whole, needles, named, called)) {
-            if (at < since || (by && !by.includes(author as ChiefMessage['from']))) continue
+            if (at < since || isCall({ from: author }) || (by && !by.includes(author as ChiefMessage['from']))) continue
             newest.count(has)
             if (!newest.wants(has, at, isCalled, inPassing)) continue
-            const message = parseLine(line())
+            const message = messageOf(line())
             // Its author, its time and its number are in the line as well, and are none of its words.
             const its = message && (named | hasOf(wanted, message.text.toLowerCase()))
             if (!message || !its || (by && !by.includes(message.from))) continue

@@ -238,6 +238,16 @@ describe('an ended copy (docs/plans/2026-11-19-dial-claude-app-sessions-design.m
     expect(ids(new HostRegistry([listed, observed]))).toEqual(['o', 'e'])
   })
 
+  it('a source that is not on the list now adds no row, folds none and answers to no id, until it is', () => {
+    const observed = fakeSource('observed', [ended({ id: 'o', sessionId: 's' })])
+    const herdr: HostSource = { ...fakeSource('herdr', [agent({ id: 'x', sessionId: 's' })]), kept: (id) => id === 'k' ? agent({ id }) : undefined }
+    let isListed = false
+    const reg = new HostRegistry([observed, herdr], (source) => source !== herdr || isListed)
+    expect([ids(reg), reg.outside('x'), reg.kept('k')]).toEqual([['o'], undefined, undefined])
+    isListed = true
+    expect([ids(reg), reg.outside('x')?.id, reg.kept('k')?.source]).toEqual([['x'], 'x', herdr])
+  })
+
   it('each list is read once a call, with an ended copy or none', () => {
     const observed = counting('observed', [agent({ id: 'o', sessionId: 's' })])
     const herdr = counting('herdr', [agent({ id: 'x', sessionId: 't' })])

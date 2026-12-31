@@ -55,10 +55,11 @@ describe('the name need not stand right behind the yes', () => {
     expect([taken(heard, shop, OFFER), taken(heard, shop, 'Shop asks: Print it?')]).toEqual([undefined, undefined])
   })
   it.each([
-    'Ừ, gửi cho Cau lúc sáu giờ.', 'Đúng rồi, gửi cho Cau bản mới đi.', 'Ừ, Cau chưa làm.', 'Ừ, Cau không làm đâu.', 'Ừ, Cau làm rồi.', 'Đúng rồi, gửi cho Cau rồi.', 'Ừ, bảo Cau chờ Nhãn.', 'Ờ, Cau.', 'Ừ, để mai Cau làm.', 'Ừ, để anh nói với Cau.', 'Ừ, Cau có rồi.', 'Ừ, bảo Cau gửi đi.', 'Ừ, bảo Cau là', 'Bảo Cau cảm ơn nhé.', 'Cau làm được.', 'Đúng rồi, gửi cho Nhãn đi.',
+    'Ừ, gửi cho Cau lúc sáu giờ.', 'Đúng rồi, gửi cho Cau bản mới đi.', 'Ừ, Cau chưa làm.', 'Ừ, Cau không làm đâu.', 'Ừ, Cau làm rồi.', 'Đúng rồi, gửi cho Cau rồi.', 'Ừ, bảo Cau chờ Nhãn.', 'Ừ, để mai Cau làm.', 'Ừ, để anh nói với Cau.', 'Ừ, Cau có rồi.', 'Ừ, bảo Cau gửi đi.', 'Ừ, bảo Cau là', 'Bảo Cau cảm ơn nhé.', 'Cau làm được.', 'Đúng rồi, gửi cho Nhãn đi.',
   ])('nor is "%s"', (heard) => {
     expect([taken(heard, cau, OFFER_VI), taken(heard, cau, 'Cau hỏi: In luôn nhé?')]).toEqual([undefined, undefined])
   })
+  it('"Ờ, Cau." is one, as "Ừ, Cau." is', () => { expect(['Ờ, Cau.', 'Ừ, Cau.'].map((heard) => taken(heard, cau, OFFER_VI))).toEqual(['Ừ.', 'Ừ.']) })
   it('what was asked, said again, is a yes with one before it, and else the order that it is', () => {
     const does = 'Should I ask Shop to wait until tomorrow?', said = (heard: string): string | undefined => takeByName(heard, { whom: [shop], text: does, does }, reader.agents())?.heard
     expect(['Yes, tell Shop to wait until tomorrow.', 'Tell Shop to wait until tomorrow.', 'Yes, tell Shop to wait until Friday.', "Yes, tell Shop don't wait until tomorrow."].map(said)).toEqual(['Yes.', undefined, undefined, undefined])

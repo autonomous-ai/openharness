@@ -128,14 +128,24 @@ it('finds a message over the edge of what is read at once', async () => {
   expect((await find('hay 399'))[0].endsWith(' 399')).toBe(true)
 })
 
-it('finds what somebody wrote behind any number of commands with the same words', async () => {
+it('finds what somebody wrote behind any number of notices with the same words', async () => {
   write('a', [[1, 'Scores now: kitchen 74, garden 51'], [2, 'The kitchen score is the best so far']])
-  kept.append('m', 'a', Array.from({ length: 300 }, (_, i) => ({ at: new Date(START + (3 + i) * 3_600_000).toISOString(), from: i % 9 ? 'tool' as const : 'harness' as const, text: `cat kitchen-${i}.txt | score` })))
+  kept.append('m', 'a', Array.from({ length: 300 }, (_, i) => ({ at: new Date(START + (3 + i) * 3_600_000).toISOString(), from: 'harness' as const, text: `kitchen score ${i} not reached` })))
   expect(await find('kitchen score', { limit: 8 })).toHaveLength(8)
   expect(await find('kitchen score', { limit: 8, by: WRITERS })).toEqual(['a: The kitchen score is the best so far', 'a: Scores now: kitchen 74, garden 51'])
   // What the person said of it, behind any number of agents that wrote to one another.
   kept.append('m', 'a', [{ at: new Date(START + 400 * 3_600_000).toISOString(), from: 'person', text: 'The kitchen score is all I want to hear of' }, ...Array.from({ length: 60 }, (_, i) => ({ at: new Date(START + (401 + i) * 3_600_000).toISOString(), from: 'other' as const, text: `kitchen score ${i}` }))])
   expect(await find('kitchen score', { limit: 8, by: ['person'] })).toEqual(['a: The kitchen score is all I want to hear of'])
+})
+
+it('finds no command an agent ran, which files from before still have, nor counts one', async () => {
+  write('a', [[1, 'The kitchen score is the best so far']])
+  write('b', [[2, 'The kitchen is warm'], [3, 'The garden score is low']])
+  const part = async (): Promise<number[]> => (await search(kept, 'kitchen score', { agentOf })).map((one) => one.part), before = await part()
+  kept.append('m', 'a', Array.from({ length: 300 }, (_, i) => ({ at: new Date(START + (4 + i) * 3_600_000).toISOString(), from: 'tool' as 'agent', text: `cat kitchen-${i}.txt | score` })))
+  expect(await find('kitchen score')).toEqual(['a: The kitchen score is the best so far', 'b: The garden score is low', 'b: The kitchen is warm'])
+  expect(await part()).toEqual(before)
+  expect(await find('txt')).toEqual([])
 })
 
 it('shows nothing of an agent that is no longer known', async () => {

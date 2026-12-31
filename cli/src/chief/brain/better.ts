@@ -16,7 +16,7 @@ import { stamp } from './page.js'
 import { failureOf } from './reason.js'
 import type { OwnPick } from '../decide/own.js'
 import type { Better } from '../decide/recall.js'
-import { tongueOf } from './heard.js'
+import { isOtherPart, tongueOf, type Tongue } from './heard.js'
 import { readSaid, reasonOf, sayText, stiff, type Heard } from './sound.js'
 
 /** What its numbers are held to: so many messages of its agent's, up to the one it came from. */
@@ -37,6 +37,13 @@ const OWN = 'own'
 
 /** What is known of its words: `isSaid`, they say how it differs from one that was settled, and stay; `first`, what code says before them. */
 export type AsHeard = Pick<Heard, 'theirs' | 'tongue'> & { isSaid?: boolean; first?: string }
+
+/** The language that [d] is asked in: its question tells, or else its answers. Said anew in the one of the last they wrote to its agent, the line was in English and all they can choose in Vietnamese (2026-12-31). */
+function itsTongue({ question, options, screen }: Decision): Tongue | undefined {
+  // What is open on a screen is in the language of that program.
+  for (const words of screen === undefined ? [question, options.join(' ')] : []) for (const [its, other] of [['vi', 'en'], ['en', 'vi']] as const) if (isOtherPart(words, other)) return its
+  return undefined
+}
 
 export function openBetter({ reader, decisions, ask, recall, own, proposes, picked, trace, log, signal }: {
   reader: Reader
@@ -65,7 +72,7 @@ export function openBetter({ reader, decisions, ask, recall, own, proposes, pick
     const isFirst = first !== undefined && d.spoken.startsWith(`${first} `), bare = isFirst ? { ...d, spoken: d.spoken.slice(first.length + 1) } : d
     const why = stiff(bare.spoken, held)
     if (!why) return
-    const near = (await reader.read(d.agent, { before: d.message + 1, limit: NEAR })).filter((m) => m.from !== 'tool')
+    const near = await reader.read(d.agent, { before: d.message + 1, limit: NEAR })
     const text = sayText({ decision: bare, why, asked: near.at(-1)?.n === d.message ? shown(near.at(-1)!, SAID_CHARS) : undefined, tongue: heard.tongue })
     const step = trace({ kind: 'check', title: `Saying ${d.id} better`, agent: d.agent, decision: d.id, ...(cause && { from: [cause] }), in: text, prompt: SAY_PROMPT, code: [`It could be said better: ${why}.`] })
     const began = Date.now()
@@ -91,7 +98,7 @@ export function openBetter({ reader, decisions, ask, recall, own, proposes, pick
 
   /** What it is about is asked for twice at most; with neither good, the model says it when they ask. */
   const tellAbout = async (d: Decision, cause: string | undefined, { tongue = tongueOf(d.spoken) }: AsHeard): Promise<void> => {
-    const near = (await reader.read(d.agent, { before: d.message + 1, limit: NEAR })).filter((m) => m.from !== 'tool')
+    const near = await reader.read(d.agent, { before: d.message + 1, limit: NEAR })
     const text = aboutText(d, near, tongue), known = [...near.map((m) => `${m.text} ${stamp(m.at)}`), d.question, ...d.options, ...d.facts, d.spoken]
     const step = trace({ kind: 'check', title: `Writing down what ${d.id} is about`, agent: d.agent, decision: d.id, ...(cause && { from: [cause] }), in: text, prompt: ABOUT_PROMPT, code: ['It is for when they ask what that is, or what it is for.'] })
     const began = Date.now(), code: string[] = [], runs: NonNullable<Step['runs']> = []
@@ -199,7 +206,9 @@ export function openBetter({ reader, decisions, ask, recall, own, proposes, pick
 
   return {
     /** [d] was just opened, in the step [cause]. [heard]: what the person wrote of it, and in which language. */
-    begin(d: Decision, cause?: string, heard: AsHeard = {}): void {
+    begin(d: Decision, cause?: string, asked: AsHeard = {}): void {
+      // What code says before it is in the language they wrote in.
+      const tongue = (asked.first === undefined ? itsTongue(d) : undefined) ?? asked.tongue, heard = { ...asked, ...(tongue && { tongue }) }
       meanwhile(sayBetter(d, cause, heard))
       meanwhile(tellAbout(d, cause, heard))
       meanwhile(tellComes(d, cause, heard))

@@ -17,27 +17,65 @@ export const has = (words: string): RegExp => new RegExp(`(?:^| )(?:${words})(?=
 const whole = (words: string): RegExp => new RegExp(`^(?:${words})$`, 'u')
 
 const VIETNAMESE = /[ăâđêôơưàảãáạằẳẵắặầẩẫấậèẻẽéẹềểễếệìỉĩíịòỏõóọồổỗốộờởỡớợùủũúụừửữứựỳỷỹýỵ]/iu
+/** Vietnamese as many type it, without its marks. No English word is written so. */
+const UNMARKED = set('khong ko hok duoc dc nhung nguoi viec chua muon vay giup xong dang nhe thoi truoc sau roi voi nua phai sao nhieu lam mau trang sua kiem them gui viet doi dep cua neu tren duoi ngay gio moi cung bao tiep phan bang vang xanh gia khach loi vao muc tieng dung chay xoa thu minh chi anh cac nhanh cham het luon cho nen')
+/** Written so in both. */
+const EITHER_WAY = set('ten gap may sang di de la co ban cai dau mai nay gi nao ai em oi a nha hai ba mot tao bo hay o ra len lai tu ta to xem ok okay bi the tai can do me no so an on in')
+/** What English is held together by, but for what is a Vietnamese word too. One of these, and it is English that happens to have such words. */
+const ENGLISH = set('the is are was were be been am i you he she it we they my your his her its our their him us them and or but not yes of at for from with by this that these those does did could will would should have has had what where when who why how if then please go get let up out tell ask')
+/** Whether [text] is Vietnamese without a mark in it. A name says nothing of it: one that begins large, but for the first word of all. */
+function isUnmarked(text: string): boolean {
+  const words = text.normalize('NFC').split(/\s+/u).filter((word) => /\p{L}/u.test(word)).filter((word, at) => at === 0 || !/^[^\p{L}]*\p{Lu}/u.test(word)).map(plain)
+  const its = words.filter((word) => UNMARKED.has(word)).length, both = words.filter((word) => EITHER_WAY.has(word)).length
+  if (words.length === 1) return /^(?:khong|duoc|chua|roi)$/.test(words[0]!) && !/\p{Lu}{2}/u.test(text)
+  return !words.some((word) => ENGLISH.has(word)) && its > 0 && its + both >= Math.max(2, 0.4 * words.length)
+}
 /** Said in both languages, or in neither: the last language goes on. */
 const EITHER = whole('ok|okay|oke|chief|hey|hello|hi|uh|um|hmm')
 
 /** The language of [text], or [before] when its words are of both. */
 export function tongueOf(text: string, before: Tongue = 'en'): Tongue {
-  if (VIETNAMESE.test(text.normalize('NFC'))) return 'vi'
+  if (VIETNAMESE.test(text.normalize('NFC')) || isUnmarked(text)) return 'vi'
   return plain(text).split(' ').every((word) => !word || EITHER.test(word)) ? before : 'en'
 }
-/** The language that most of what they said to Chief was in, and the newest where it was as much in both. What it gave no answer to, the room
- *  may have said: somebody who speaks English with it was greeted in Vietnamese, for a call beside the Pro (2026-12-29). */
-export function usualTongue(past: ReadonlyArray<{ heard: string; said: string }>, otherwise: Tongue): Tongue {
-  const clear = past.filter(({ heard, said }) => heard && said).map(({ heard }) => [tongueOf(heard, 'en'), tongueOf(heard, 'vi')]).filter(([a, b]) => a === b).map(([tongue]) => tongue)
-  const more = 2 * clear.filter((tongue) => tongue === 'vi').length - clear.length
-  return more > 0 ? 'vi' : more < 0 ? 'en' : clear.at(-1) ?? otherwise
+/** A name inside an English sentence does not change its language. */
+export function languageOf(text: string): Tongue | undefined {
+  const words = wordsOf(text)
+  // A name addressed at the start of a sentence can be followed by a comma.
+  if (words.length > 1 && /^\p{Lu}.*,$/u.test(words[0]!)) words.shift()
+  if (words.some(saysVietnamese)) return 'vi'
+  return plain(words.join(' ')).split(' ').every((word) => !word || EITHER.test(word)) ? undefined : 'en'
+}
+
+/** The last answered words on each Pro outlive the short window of exchanges. Keep only a time and a language, even across a long talk elsewhere. */
+export function lastTongues() {
+  type Last = { t: string; tongue: Tongue }
+  const byPro = new Map<string, Last>()
+  let anywhere: Last | undefined
+  return {
+    remember({ t, device, heard, said }: { t: string; device?: string; heard: string; said: string }) {
+      if (!heard || !said) return
+      const tongue = languageOf(heard)
+      if (!tongue) return
+      const last = { t, tongue }
+      if (!anywhere || t >= anywhere.t) anywhere = last
+      if (!device || (byPro.get(device)?.t ?? '') > t) return
+      byPro.delete(device)
+      byPro.set(device, last)
+      if (byPro.size > 50) byPro.delete(byPro.keys().next().value!)
+    },
+    of(device: string | undefined, otherwise: Tongue): Tongue {
+      return (device ? byPro.get(device) : undefined)?.tongue ?? anywhere?.tongue ?? otherwise
+    },
+  }
 }
 /** Whether an answer is in the other language than [tongue]. A name or a title in it does not make it so. */
 export function wrongTongue(answer: string, tongue: Tongue): boolean {
   const words = plain(answer).split(' ').filter((word) => /\p{L}/u.test(word))
   const theirs = words.filter((word) => VIETNAMESE.test(word)).length
   // A few Vietnamese words can have no mark at all ("Site xong"); no English one has any.
-  return tongue === 'en' ? words.length >= 2 && theirs / words.length > 0.4 : words.length >= 4 && theirs === 0
+  // Without its marks it is no English, and nothing to be said aloud in Vietnamese either.
+  return tongue === 'en' ? words.length >= 2 && (theirs / words.length > 0.4 || (!theirs && isUnmarked(answer))) : words.length >= 4 && theirs === 0
 }
 
 /** English words that are written with a mark, and make no topic Vietnamese. */
@@ -53,12 +91,21 @@ const wordsOf = (text: string): string[] => text.split(/\s+/u).filter((word) => 
 /** A name says nothing of it: one that begins large, but for the first word of all. */
 const saysVietnamese = (word: string, at: number): boolean => VIETNAMESE.test(word.normalize('NFC')) && !LOANS.test(plain(word)) && !/['’]s$/u.test(word) && (at === 0 || !/^[^\p{L}]*\p{Lu}/u.test(word))
 
+/** What an answer in English is made of beside `ENGLISH`, and no Vietnamese word. */
+const TO_DO = set('which now tonight today tomorrow until keep leave wait open use delete remove send only both yes first later new old all')
+/** Whether an answer they can choose, or one sentence, is in the other language than [tongue]: "Yes, send it" among Vietnamese ones is too short for `wrongTongue`, and "Keep Hương" is English. */
+export function isOtherPart(part: string, tongue: Tongue): boolean {
+  const words = wordsOf(part), isEnglish = words.map(plain).some((word) => ENGLISH.has(word) || TO_DO.has(word))
+  if (tongue === 'vi') return wrongTongue(part, 'vi') || (words.length > 1 && isEnglish && !VIETNAMESE.test(part.normalize('NFC')))
+  return wrongTongue(part, 'en') && words.some((word) => saysVietnamese(word, 1)) && !(words.length < 12 && isEnglish)
+}
+
 const SOUNDS = set('uh um uhm umm hmm hm hmmm mm mmm ah oh er erm eh huh ờ à ơ ừm hừm ờm')
 const FILLER = set('chief hey hi ok okay oke um uh uhm er hmm hm ah oh so well please thanks yeah then now just nhé nha ạ ơi đi à ừm ờ dạ này thì')
 /** The words of [text] that say something, in order. */
 export const meant = (text: string): string[] => plain(text).replace(/(?:^| )thank you(?= |$)/g, ' ').split(' ').filter((word) => word && !FILLER.has(word))
-/** What a person hums for yes, as transcribers write it: "Mhmm.", "Mm-hmm", "Uh-huh", "Ừm". "Hmm" is thinking. */
-const HUM_YES = 'm+ ?h+m+|u+m+ ?h+[um]+|u+h+ ?h[um]+h*|a+h+ ?h+a+h*|ừ+m*|ừa|dạ'
+/** What a person hums for yes, as transcribers write it: "Mhmm.", "Mm-hmm", "Uh-huh", "Ừm", "Ờ". "Hmm" and "Ờm" are thinking. */
+const HUM_YES = 'm+ ?h+m+|u+m+ ?h+[um]+|u+h+ ?h[um]+h*|a+h+ ?h+a+h*|ừ+m*|ừa|ờ+|dạ'
 /** And for no. "Uh, uh" is thinking too, so this one is known by its dash. */
 const HUM_NO = /^\W*(?:n?uh+-uh+|unh+-unh+|mm+-mm+)\W*$/iu
 const IS_HUM = whole(HUM_YES)
@@ -151,11 +198,21 @@ export const NO_OPTION = /^(?:no|not|don t|không|đừng|chưa|khoan)(?= |$)/u
 /** "Okay, do that": whatever was just put forward. */
 const ASSENT = whole(`(?:(?:ok|okay|yes|yeah|alright|all right|fine|great|sure|right|then|good|perfect) )*(?:(?:do|let s do|go with|let s go with|take|go for) (?:that|it|this|so|the same|yours|that one|your (?:pick|idea|choice|suggestion|advice|way|plan|recommendation)|what you (?:said|say|suggest|suggested|think|would do|d do))|as you (?:say|said|suggest|think)|i agree|agree|agreed|works for me|makes sense|you re right|that works|that one|exactly|do as you (?:say|said|suggest))(?: then| please| now)?`
   + '|(?:(?:ok|ừ|được|vâng|rồi|thì) )*(?:làm (?:vậy|thế|như vậy|như thế|theo vậy|theo ý đó|cái đó)|theo (?:ý )?(?:đó|vậy|thế|em|chief)|như (?:vậy|thế)|vậy đi|thế đi|chốt (?:vậy|thế|cái đó)|được đó|hợp lý|chuẩn|đúng rồi|cái đó)(?: đi| nhé| luôn| nha)*')
+const PICKS = '(?:(?:um|oh|well|no|yes|yeah|actually|then|ừ|không|thôi) )*(?:(?:take|do|pick|choose|go (?:with|for)|let(?: u)? ?s (?:take|do|go with|go for)|i d (?:take|say|go with|pick|prefer)|i ll (?:take|go with|have)|i (?:want|like|prefer|pick|choose)|make it|lấy|chọn|làm|theo) )?', KINDLY = '(?: (?:please|then|after all|you said|you named|better|đi|nhé|nha|ạ|em))*'
 const NTH = [
-  whole('(?:the )?(?:first|1st|number one)(?: one| option)?|(?:cái |phương án )?(?:đầu tiên|đầu|thứ nhất|số một|số 1)'),
-  whole('(?:the )?(?:second|2nd|number two)(?: one| option)?|(?:cái |phương án )?(?:thứ hai|thứ 2|số hai|số 2)'),
-  whole('(?:the )?(?:third|3rd|number three)(?: one| option)?|(?:cái |phương án )?(?:thứ ba|thứ 3|số ba|số 3)'),
+  whole(`${PICKS}(?:(?:the )?(?:first|1st|number one)(?: one| option)?|the former|(?:cái |phương án )?(?:đầu tiên|đầu|thứ nhất|số một|số 1))${KINDLY}`),
+  whole(`${PICKS}(?:(?:the )?(?:second|2nd|number two)(?: one| option)?|(?:cái |phương án )?(?:thứ hai|thứ 2|số hai|số 2))${KINDLY}`),
+  whole(`${PICKS}(?:(?:the )?(?:third|3rd|number three)(?: one| option)?|(?:cái |phương án )?(?:thứ ba|thứ 3|số ba|số 3))${KINDLY}`),
 ]
+const LAST_ONE = whole(`${PICKS}(?:the last(?: one| option)?|the latter|cái (?:cuối|cuối cùng|sau|sau cùng))${KINDLY}`)
+/** The options in the order that [said] names them, each by a word that no other has. Undefined: one of them is not in it. */
+function inOrderOf(options: string[], said: string): number[] | undefined {
+  const heard = plain(said).split(' ').map(stem), own = options.map((option) => [...new Set(plain(option).split(' ').map(stem))])
+  const whole_ = options.map((option) => plain(said).indexOf(plain(option)))
+  const at = whole_.every((one) => one >= 0) && new Set(whole_).size === whole_.length ? whole_
+    : own.map((words, i) => heard.findIndex((word) => words.includes(word) && !COMMON.has(word) && own.every((others, other) => other === i || !others.includes(word))))
+  return at.some((one) => one < 0) ? undefined : options.map((_, i) => i).sort((a, b) => at[a]! - at[b]!)
+}
 const HAS_NTH = has('first|second|third|last|former|latter|đầu tiên|thứ nhất|thứ hai|thứ ba|cuối')
 const BEFORE = new RegExp(`^${led(['sounds', 'joins', 'calls', 'thinks'], 'let s go with|go with|i ll take|i pick|i choose|chọn|lấy')}`, 'u')
 const AFTER = /(?: (?:please|thanks|thank you|chief|then|nhé|nha|đi|ạ|luôn|em ơi|em))+$/u
@@ -339,7 +396,11 @@ const THAT_WAY = /(?:^| )(?:that|do so|(?:as|what|like) you|your|yours|theo (?:�
 /** Not to do it, said of the thing itself: a "no" by itself may be to Chief. */
 const NOT_IT = whole('(?:(?:um|oh|well|no|please|không|thôi) )*(?:(?:don t|do not|đừng)(?: (?:do it|open it|làm))?|(?:i d |i would |we d )?(?:rather|better) not|let s not|not yet|hold off|chưa(?: được)?)(?: (?:please|then|đi|nhé|nha))*')
 const JUST_WHEN = whole('(?:(?:yes|yeah|no|nope|right|do it|let s do it|ừ|không|thôi|làm) )*(now|today|tonight|bây giờ|hôm nay|tối nay)')
-const THE_OTHER = whole('(?:(?:um|oh|well|hmm?|no|không|thôi) )*(?:(?:rather|i d (?:rather|say|take|prefer)|take|let s (?:take|do)|lấy|chọn|làm) )?(?:the other(?: one| way| option)?|cái kia|cái còn lại|cách kia|ngược lại)(?: (?:please|then|instead|đi|nhé))*')
+const NOT_THAT_ONE = '(?:not (?:that|this)(?: one)?|(?:không phải|không lấy|đừng lấy) (?:cái )?(?:đó|này|vậy))'
+const THE_OTHER = whole(`(?:(?:um|oh|well|hmm?|no|sorry|actually|then|không|thôi|à|mà|${NOT_THAT_ONE}) )*(?:(?:rather|i (?:meant?|said|want|like|prefer|choose|pick|ll (?:take|go with|have))|i d (?:rather|say|take|prefer|like|go with|pick)|take|do|pick|choose|make it|go (?:with|for)|let(?: u)? ?s (?:take|do|go with|go for)|ý (?:mình|tôi|anh|chị|em) là|lấy|chọn|làm|thích|theo) )?(?:the other(?: one| way| option)?|cái kia|cái còn lại|cách kia|ngược lại)(?: (?:better|more|please|then|instead|hơn|đi|nhé|nha|ạ|em))*`)
+const ONLY_NOT_THAT = whole(`(?:(?:um|oh|well|hmm?|no|không|thôi) )*${NOT_THAT_ONE}(?: (?:please|then|đâu|em|nha|nhé))*`)
+/** Of two, the one that was not named, and nothing more: "not that one, the other one" sets no limit to it. */
+export const saysTheOther = (words: string): boolean => forms(words).some((form) => THE_OTHER.test(form) || ONLY_NOT_THAT.test(form))
 const LIKES_IT = new RegExp(`^\\s*(?:(?:that(?:['’]s| is) |sounds )?(?:${GLAD_WORDS})\\s*[,.!…]+\\s+)+(?=\\S)`, 'iu')
 export function understood(d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'> & { advice?: Advice; kind?: Decision['kind'] }, words: string, put?: Put, before = '', isBack = false): Choice | 'neither' | 'either' | undefined {
   const { options } = d, advice = put || isBack ? undefined : d.advice
@@ -349,6 +410,12 @@ export function understood(d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'
     const exact = optionOf(options, form)
     if (exact !== undefined) return { option: exact, sure: true }
   }
+  // "Keep them after all.", "give them away instead.": only that they have changed their mind stands beside it.
+  // "Give the old ones away" is "give them away", where it is the old ones that were asked about.
+  const asks = plain(d.spoken).split(' ')
+  const bare = plain(words).replace(/(?: (?:after all|instead|rather|please|then))+$/u, '').replace(/^(?:(?:actually|well|oh|wait|sorry) )*(?:tell (?:them|it) to )?/u, '')
+    .replace(/(?<= )the ((?:\p{L}+ )?)ones?(?= |$)/u, (all, which: string) => (which === '' || asks.includes(which.trim()) ? 'them' : all)), settled = bare === plain(words) ? undefined : optionOf(options, bare)
+  if (settled !== undefined) return { option: settled, sure: true }
   // "Perfect, print it.": they like it, and say what they want. "Cool, no." is said back, and "great, but not yet" is clear.
   const wish = words.replace(LIKES_IT, '')
   if (wish !== words && !isYes(words) && !ONLY_OKAY.test(plain(wish))) {
@@ -407,14 +474,14 @@ export function understood(d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'
     // A no to "Keep the old one?" does something: what of that they never heard is said back (isTold).
     return takes !== undefined ? { option: takes, sure: true, ...((rests === undefined || rests === takes) && { not: true }) } : skips !== undefined ? { option: skips, sure: false } : 'neither'
   }
-  const left = advice && forms(words).some((form) => THE_OTHER.test(form)) ? other(advice.option) : undefined
+  // What was put forward: behind the question, or as Chief's own view since ("What would you do?"): "The other one." had been asked "... what?" there.
+  const left = saysTheOther(words) ? other(advice?.option ?? put?.option) : undefined
   if (left !== undefined) return { option: left, sure: false, how: 'other' }
   // "Now.", of "open it now, or on Monday?": too common a word to tell anything elsewhere.
   const when = forms(words).map((form) => JUST_WHEN.exec(form)?.[1]).find((one) => one !== undefined), then = when === undefined ? undefined : only(options, (option) => ` ${option} `.includes(` ${when} `))
   if (then !== undefined) return { option: then, sure: true }
-  const nth = NTH.findIndex((one) => forms(words).some((form) => one.test(form)))
-  const inOrder = [before, d.spoken].some((said) => { const at = options.map((option) => plain(said).indexOf(plain(option))); return at.every((one, i) => one >= 0 && (i === 0 || one > at[i - 1])) })
-  if (nth >= 0 && nth < options.length && inOrder) return { option: nth, sure: true }
+  const nth = NTH.findIndex(says), order = nth >= 0 || says(LAST_ONE) ? inOrderOf(options, before) ?? inOrderOf(options, d.spoken) : undefined, at = order?.[nth >= 0 ? nth : order.length - 1]
+  if (at !== undefined) return { option: at, sure: true }
   // "Drop it", "keep it in": all that these words say is in one option alone.
   const named = got(words) || words, one = !HAS_NO.test(plain(words)) && !tellsOf(words) && plain(named).split(' ').length <= 5 ? inOne(named, options) : undefined
   return one === undefined ? undefined : { option: one, sure: put?.option === one || !isHalf(options[one]!, words) }
@@ -814,6 +881,8 @@ export function saysWhen(words: string): boolean {
 }
 const SO_MANY = '(?:an|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty|\\d{1,2}|một|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười)', LED_BY_YES = /^(?:yes|yeah|yep|yup|sure|definitely|absolutely|vâng|dạ|ừ+m*|ừa|có|được)(?: (?:please|but|then|sure|do it|em|nhưng|thì|làm|mà))* /u
 const IN_SO_LONG = new RegExp(`^(?:(?:in|after) (?:about |around |like |maybe )?(?:${SO_MANY} (?:minutes?|mins?|hours?)|half an hour)|(?:khoảng |tầm |chừng )?(?:${SO_MANY} (?:phút|tiếng|giờ)|nửa tiếng) nữa)(?: (?:please|or so|then|nhé|nha|em|ạ|đi|làm))*$`, 'u')
+/** Only a time, and nothing to do at it: "Tomorrow", "In five minutes". */
+export const onlyWhen = (words: string): boolean => IN_SO_LONG.test(plain(words)) || saysWhen(words)
 /** With one of these in it a time is none to do it at: "but not today", "maybe next month", "để mai". */
 export const NOT_THEN = has('not|no|maybe|perhaps|later|soon|another|other|không|chưa|đừng|chắc|sau|lát|tí|chút|khác|để')
 /** "Yes, tonight.", "yes, in five minutes.": a yes, and when, and nothing else. "In five minutes" by itself, "okay, five minutes" and "yes, one moment" want that time first. */
@@ -1004,6 +1073,8 @@ const VIEW = [
   /nghĩ (?:sao|gì|thế nào|như thế nào|ra sao|nên)/i, /thấy (?:sao|thế nào|nên)/i, /theo (?:em|bạn|mày|ý|chief|cậu|chú)/i,
   /(?:^|\s)nên\s.*(?:không|gì|nào|sao|\?)/i, /(?:ý kiến|khuyên|đề xuất|gợi ý|tư vấn)/i, /chọn (?:gì|cái nào|cái gì|giúp|bên nào)/i,
 ]
+/** "What would you look after first?", "where should I start?": what waits for them is an answer to that. */
+export const asksWhatFirst = (text: string): boolean => /^(?:(?:so|and|ok|okay|chief|well|then|now) )*(?:(?:what|which|who)(?: \p{L}+)? (?:would|should|do|comes?|goes|is|s|needs?)(?= ).* (?:first|most urgent|most important)|what s (?:first|most urgent|most important|urgent)|what comes first|where (?:would|should|do) (?:you|i|we) (?:start|begin)|(?:nên |phải )?(?:làm|lo|xem|bắt đầu).* (?:trước|từ đâu)|(?:cái|việc|chuyện) (?:gì|nào) (?:gấp|trước|quan trọng) ?(?:nhất|tiên)?)(?= |$)/u.test(plain(text))
 /** They ask what Chief would do: only then is it told its own pick. */
 export const asksView = (text: string): boolean => { const said = text.normalize('NFC'); return VIEW.some((one) => one.test(said)) }
 const LEFT = whole([
@@ -1031,7 +1102,7 @@ const PICTURE = new RegExp([
 const DAYS = '(?:on )?(?:mon|tues|wednes|thurs|fri|satur|sun)day', FOR_THAT = '(?: (?:a lot|so much|very much|again|for (?:(?:all )?(?:your|the) \\p{L}+|that|now|today|everything|all of (?:that|it))))*'
 /** What stands around a goodbye, and is none: "got it", "I'm good", "thanks for your help". */
 const BESIDE_BYE = `(?:ok|okay|alright|all right|right|great|good|cool|nice|lovely|excellent|perfect|well|so|yeah|yep|yes|no|nope|got it|i see|fine|then|now|chief|nothing else|for now|for today|(?:many )?thanks${FOR_THAT}|thank you${FOR_THAT}|(?:i m|i am|we re|we are) (?:all )?(?:good|fine|set)|have fun|ừ|rồi|cảm ơn|cám ơn|được rồi|nhiều|em|ơi|nhé|nha|ạ|đó|chào(?: (?:em|chief))?)`
-const A_BYE = `(?:that s (?:all|it|everything)(?: (?:for now|for today|i (?:need|needed|wanted)))?|that will be all|that ll be all|we re done|i m done|i m off|(?:good ?)?bye(?: bye)?|goodbye|good night|see (?:you|ya)(?: (?:later|soon|tomorrow|tonight|then|around|next week|at (?:lunch|dinner|work|home|\\p{N}+)|in (?:a (?:bit|while|minute)|the (?:morning|evening))|${DAYS}))?|(?:talk|speak) (?:to you )?(?:later|soon|tomorrow)|catch you later|take care|have a (?:good|nice|great) (?:one|day|night|evening|weekend)|cheers|thế thôi|vậy thôi|thôi nhé|thế là xong|xong rồi|hết rồi|tạm biệt|chào nhé|hẹn gặp lại|mai gặp(?: lại)?|(?:anh|chị|tôi|mình) đi (?:đây|nhé|trước))`
+const A_BYE = `(?:that s (?:all|it|everything)(?: (?:for now|for today|i (?:need|needed|wanted)))?|that will be all|that ll be all|we re done|i m done|i m off|(?:good ?)?bye(?: bye)?|goodbye|good night|see (?:you|ya)(?: (?:later|soon|tomorrow|tonight|then|around|next week|at (?:lunch|dinner|work|home|\\p{N}+)|in (?:a (?:bit|while|minute)|the (?:morning|evening))|${DAYS}))?|(?:talk|speak) (?:to you )?(?:later|soon|tomorrow)|catch you later|(?:i ll )?be (?:right )?back(?: (?:later|soon|tonight|tomorrow|then|in (?:a (?:bit|while|minute)|an hour)))?|i ll (?:check|come|drop|look|stop) (?:back|in|by)(?: in)?(?: with you)? (?:later|soon|tonight|tomorrow|in (?:a (?:bit|while)|an hour))|(?:lát|chút|tí)(?: nữa)? (?:quay lại|nói tiếp|ghé lại)|take care|have a (?:good|nice|great) (?:one|day|night|evening|weekend)|cheers|thế thôi|vậy thôi|thôi nhé|thế là xong|xong rồi|hết rồi|tạm biệt|chào nhé|hẹn gặp lại|mai gặp(?: lại)?|(?:anh|chị|tôi|mình) đi (?:đây|nhé|trước))`
 const BYE = new RegExp(`^(?:(?:${BESIDE_BYE}|${A_BYE})(?: |$))+$`, 'u'), HAS_BYE = new RegExp(`(?:^| )${A_BYE}(?= |$)`, 'u')
 const HUSH = '(?:stop|stop it|stop talking|be quiet|quiet|shut up|hush|enough|that s enough|im đi|im lặng|dừng|dừng lại|thôi đi)'
 /** That it hears nothing more, and lets them be. */

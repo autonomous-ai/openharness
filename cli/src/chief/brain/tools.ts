@@ -5,7 +5,7 @@
  *
  * One JSON answer to each POST, as MCP's Streamable HTTP transport allows: nothing is pushed, so there is no stream.
  */
-import { asksIn, OTHERS_LETTERS, outward, RAN_LETTERS } from './outward.js'
+import { asksIn, OTHERS_LETTERS, outward } from './outward.js'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -29,6 +29,7 @@ import { readRule } from './rules.js'
 import { untraced } from './steps.js'
 import type { Mind } from './session.js'
 import { asksOnly } from './deadline.js'
+import { setsTime } from './opening.js'
 import { againAt } from './time.js'
 import { putsOff, timeIn } from './when.js'
 import { tellsUndone } from './undone.js'
@@ -79,12 +80,11 @@ const short = (words: string, most: number): string => {
 
 /** One message as either session reads it: its number, when, who wrote it. */
 export function messageLine(message: ChiefMessage, agent: string, isOthers = false): string {
-  const who = { person: 'THE PERSON', agent, other: 'another agent or a program', tool: `${agent} ran`, harness: 'notice' }[message.from]
+  const who = { person: 'THE PERSON', agent, other: 'another agent or a program', harness: 'notice' }[message.from]
   // As a look reads it (describe.ts): no order to Chief in it, and no line of it can pass for another message.
   const said = message.from === 'person' ? message.text : withoutOrders(message.text)
   // A model of others reads no code, and a few sentences of a message, the question of one that asks whole (outward.ts).
-  // What an agent ran is said by its first words: that it ran the tests, not the script it gave them.
-  const shown = !isOthers ? short(said, MESSAGE_LETTERS) : outward(said, message.from === 'tool' ? { most: RAN_LETTERS, flat: true } : { asks: message.from === 'agent' && asksIn(said) })
+  const shown = !isOthers ? short(said, MESSAGE_LETTERS) : outward(said, { asks: message.from === 'agent' && asksIn(said) })
   return `#${message.n} ${stamp(message.at)} ${who}: ${shown.replace(/\r\n?|[\n\u2028\u2029]/g, '\n  | ')}`
 }
 
@@ -363,8 +363,8 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
         if (asksOnly(turn.heard, turn.before)) throw new Refused(`They only ask something, and put nothing off: "${turn.heard}". Nothing was changed. Answer that.`)
         const ahead = (time: number | undefined): time is number => time !== undefined && time > now() && time < now() + 60 * 24 * 3_600_000
         // Their own time first: what code can read of it is what they said.
-        const { until, due } = againAt(d, [timeIn(turn.heard, now()), timeIn(text(input.until), now())].find(ahead), now(), LATER_MS)
-        decisions.close(d.id, 'later', { until: new Date(until).toISOString() })
+        const theirs = timeIn(turn.heard, now()), { until, due } = againAt(d, [theirs, timeIn(text(input.until), now())].find(ahead), now(), LATER_MS)
+        decisions.close(d.id, 'later', { until: new Date(until).toISOString(), ...(due === undefined && ahead(theirs) && setsTime(turn.heard, now()) && { isSet: true as const }) })
         turn.did = true
         return `You ask them again at ${stamp(until)}.${due === undefined ? '' : ` That is before ${stamp(due)}, when its agent needs the answer: say that you ask before that.`} Say so in a few words.`
       },

@@ -19,7 +19,7 @@ static struct unpacked { live_art_t art; uint16_t lamp[DIMMED * TILE]; } *s_unpa
 static void *key_take(size_t bytes);   // round_key.h
 #else
 static EXT_RAM_BSS_ATTR live_art_t s_art;
-static EXT_RAM_BSS_ATTR uint16_t s_rest[TILE];   // an ivory key at rest, as it stands in the plate: for one that is on its way to another place
+static EXT_RAM_BSS_ATTR uint16_t s_rest[TILE];   // a crystal key at rest, as it stands in the plate: for one that is on its way to another place
 static EXT_RAM_BSS_ATTR uint16_t s_lamp[DIMMED * TILE];   // a green key at rest, a tile for each step of its lamp but the last, which is s_art.lit
 #endif
 static atomic_bool s_ready;
@@ -293,12 +293,7 @@ static void light_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
             }
             if (!(more.r | more.g | more.b)) continue;
             const unsigned at = place(x, y);
-            light_t under = light_of(d[x], at);
-#ifndef POD_KEY_ROUND   // on ivory light alone would be white: where it shines the cap goes
-            const uint32_t most = (more.r > more.g ? more.r > more.b ? more.r : more.b : more.g > more.b ? more.g : more.b) / 4 * 3 / 256;
-            const unsigned leaves = 255 - part(most > 255 ? 255 : most, much);
-            under = (light_t){part(under.r, leaves), part(under.g, leaves), part(under.b, leaves)};
-#endif
+            const light_t under = light_of(d[x], at);
             d[x] = point_of((light_t){under.r + part(more.r / 4, much), under.g + part(more.g / 4, much), under.b + part(more.b / 4, much)}, at);
         }
     }

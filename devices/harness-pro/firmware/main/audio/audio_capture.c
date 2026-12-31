@@ -32,6 +32,7 @@
 #include "chief_codecs.h"
 #include "small_speaker.h"
 #else
+#include "audio/port_usual.h"
 #include "board_pins.h"
 #endif
 
@@ -224,6 +225,11 @@ bool audio_capture_init(void)
 // board has lost it at 70 too. Panel, chip and amplifier share one input limit, and past it the supply falls in about a
 // millisecond. At 60 it never has on a good port. What a weak one bears is speech_power.h's.
 #define FADE_SAMPLES (AUDIO_SAMPLE_RATE / 100)       // 10 ms
+#ifdef AUDIO_LENT
+#define BEGIN_SAMPLES FADE_SAMPLES
+#else
+#define BEGIN_SAMPLES (AUDIO_SAMPLE_RATE / 10)       // a clip comes up over 100 ms: both that took the power on 31 December did it with their first words
+#endif
 #define RISE_SAMPLES (AUDIO_SAMPLE_RATE * 3 / 10)    // on a weak port he comes up to his volume over 300 ms
 static atomic_uint s_speech_volume = SPEECH_MOST;
 void audio_speech_volume(unsigned percent) { atomic_store(&s_speech_volume, percent * SPEECH_MOST / 60); }   // the computer's loudest is 60
@@ -249,6 +255,16 @@ bool audio_supply(unsigned *mv, unsigned *volume, bool *took_power)
     *took_power = atomic_load(&s_took_power);
     return audio_speech_ready() && *mv;
 }
+
+#ifdef AUDIO_LENT
+static unsigned bears(unsigned wanted, unsigned mv) { return speech_power_volume(&s_power, wanted, mv); }
+static void power_kept(void) { config_save_speech(speech_power_kept(&s_power)); }
+#else
+static port_usual_t s_port;                             // the speaker's task alone, too
+static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
+static unsigned bears(unsigned wanted, unsigned mv) { return port_usual_volume(&s_port, speech_power_volume(&s_power, wanted, mv), mv, now_ms()); }
+static void power_kept(void) { config_save_speech(speech_power_kept(&s_power) | (uint64_t)port_usual_kept(&s_port) << 56); }   // the byte that speech_power.h leaves free
+#endif
 
 static void rests_at(unsigned mv)
 {
@@ -457,7 +473,7 @@ static bool play_words(void)
     supply_low_t low = {0};
     (void)supply_falls(&low, 0);   // where it stands before the amplifier draws
     if (!low.lost && (!mv || low.vbus_first < mv)) mv = low.vbus_first;
-    if (mv) volume = speech_power_volume(&s_power, wanted, mv);
+    if (mv) volume = bears(wanted, mv);
     if (wanted && !volume) {
         ESP_LOGW(TAG, "chief is not heard: no voice is safe at %u mV", mv);
         return false;
@@ -469,11 +485,18 @@ static bool play_words(void)
     mic_hears(&before);   // the last tenth of a second of the room
     // Said before a sample leaves, and the volume kept in the crumb: a power loss then names its cause.
     sound_heard(&sound, atomic_load(&s_have));
-    ESP_LOGI(TAG, "chief plays volume=%u vbus_mv=%u peak=%u rms=%u ms=%u", volume, mv, sound.peak, sound.rms, sound.seen / (AUDIO_SAMPLE_RATE / 1000));
-    if (mv && volume && speech_power_begins(&s_power, volume, mv)) config_save_speech(speech_power_kept(&s_power));
+    char why[24] = "";
+#ifndef AUDIO_LENT
+    if (mv && volume < speech_power_volume(&s_power, wanted, mv)) snprintf(why, sizeof why, " usual_mv=%u", s_port.usual);   // softer for that; 0: not known yet
+#endif
+    ESP_LOGI(TAG, "chief plays volume=%u vbus_mv=%u peak=%u rms=%u ms=%u%s", volume, mv, sound.peak, sound.rms, sound.seen / (AUDIO_SAMPLE_RATE / 1000), why);
+#ifndef AUDIO_LENT
+    if (mv && wanted) port_usual_begun(&s_port, mv, now_ms());
+#endif
+    if (mv && volume && speech_power_begins(&s_power, volume, mv)) power_kept();
     bool ok;
     if (!speaker_on(volume, &ok)) {
-        if (speech_power_over(&s_power, mv, false)) config_save_speech(speech_power_kept(&s_power));
+        if (speech_power_over(&s_power, mv, false)) power_kept();
         return false;
     }
     char crumb[12];
@@ -483,7 +506,7 @@ static bool play_words(void)
     ok = ok && speaker_comes_up();
 #endif
     const int64_t on_us = esp_timer_get_time();
-    size_t offset = 0, faded = 0;   // the sound comes in over 10 ms, at the start and after each time it ran dry
+    size_t offset = 0, faded = 0;   // the sound comes in at the start, and over 10 ms after each time it ran dry
 #ifdef AUDIO_LENT
     small_speaker_t small;   // the words are made for it as they are written, 3 ms late: a clip's last 3 are not heard
 #endif
@@ -514,7 +537,8 @@ static bool play_words(void)
         unsigned energy = 0;
         for (size_t i = 0; i < count; i++) {
             int sample = s_clip[offset + i];
-            if (offset + i - faded < FADE_SAMPLES) sample = sample * (int)(offset + i - faded) / FADE_SAMPLES;
+            const size_t in = offset + i - faded, over = faded ? FADE_SAMPLES : BEGIN_SAMPLES;
+            if (in < over) sample = sample * (int)in / (int)over;
             if (weak && offset + i < RISE_SAMPLES) sample = sample * (int)(2 * RISE_SAMPLES + 3 * (offset + i)) / (5 * RISE_SAMPLES);
             s_tone[i] = (int16_t)sample;
             energy += (unsigned)(sample < 0 ? -sample : sample);
@@ -555,7 +579,13 @@ static bool play_words(void)
     for (size_t quiet = 0; all && quiet < DMA_FRAMES * DMA_DESCRIPTORS + TONE_BLOCK_SAMPLES; quiet += TONE_BLOCK_SAMPLES)
         all = !words_cut() && speaker_write(TONE_BLOCK_SAMPLES);
     all = speaker_off() && all && !words_cut();
-    if (speech_power_over(&s_power, mv, all) || turned) config_save_speech(speech_power_kept(&s_power));
+#ifndef AUDIO_LENT
+    if (turned) port_usual_fell(&s_port, now_ms());
+#else
+    (void)turned;
+#endif
+    (void)speech_power_over(&s_power, mv, all);
+    power_kept();   // written only where it is news
     rests_at(mv);
     ESP_LOGI(TAG, "chief played=%u total=%u ok=%d volume=%u peak=%u rms=%u dry_ms=%u vbus_mv=%u vbus_min_mv=%u vsys_mv=%u vsys_min_mv=%u "
              "limited=%u reads=%u lost=%d mic_before=%u mic=%u", (unsigned)offset, sound.seen, all, volume, sound.peak, sound.rms, dry_ms,
@@ -588,11 +618,18 @@ static void supply_starts(void)
 {
     const esp_reset_reason_t why = esp_reset_reason();
     s_awake_us = esp_timer_get_time();
-    if (speech_power_starts(&s_power, config_load_speech(), why == ESP_RST_POWERON || why == ESP_RST_BROWNOUT)) {
+    const uint64_t kept = config_load_speech();
+#ifndef AUDIO_LENT
+    port_usual_starts(&s_port, (uint8_t)(kept >> 56));
+#endif
+    if (speech_power_starts(&s_power, kept, why == ESP_RST_POWERON || why == ESP_RST_BROWNOUT)) {
+#ifndef AUDIO_LENT
+        port_usual_fell(&s_port, now_ms());
+#endif
         atomic_store(&s_took_power, true);
         ESP_LOGW(TAG, "the power went as chief spoke, at %u mV: no louder than %u there", s_power.mv, s_power.most);
     }
-    config_save_speech(speech_power_kept(&s_power));
+    power_kept();
 }
 
 static void codecs_open(void)

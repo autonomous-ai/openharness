@@ -263,6 +263,8 @@ const VOICE_WAIT_MS = 65_000
  *  agent within the dial's wait. */
 const VOICE_RETRY_BY_MS = VOICE_WAIT_MS - 10_000
 /** And a note to Chief, whose microphone is shut meanwhile: it takes 1.3 to 1.8 s. */
+/** From so much speech on Chief asks for it again where no word was made out of it. One word is 200 to 360 ms. */
+const CHIEF_UNREAD_MS = 600
 const CHIEF_RETRY_MS = 2_500
 /** The Pro tells of a pause 0.45 s after the last voice that its ear knew of, and the end of that word may be in the first tenth; this
  *  computer 0.9 s after the last word. Where somebody speaks in the rest of it, they were missed and cut off: more than one short sound.
@@ -4123,7 +4125,8 @@ export class CableSession {
       // nothing said; that one is told apart at a second, under which segments upload none (voiceSegments.ts, #6372).
       decide({ outcome: 'failed', code: level.speech ? 'speech_no_words' : seconds < 1 ? 'too_short' : 'silent', agentId: turn.agentId })
       cancelOthers()
-      if (tooMany) await toChief('', undefined, true)
+      // Two seconds of speech to Chief came back as no word, and they heard nothing (2026-12-31): it asks for them once more. A cough, or one word, is shorter.
+      if (tooMany || (note && note.to === undefined && level.speech && level.spoken >= CHIEF_UNREAD_MS)) await toChief('', undefined, true)
       else await reply({ t: 'voice.error', message: "Didn't catch that" })
       return
     }

@@ -3,9 +3,10 @@
  * asked. One had told of the question in its own words, that was taken for a claim that something went, and they heard nothing for 14 s (2026-12-31).
  */
 import { plain } from './heard.js'
+import { heardAs } from './nearName.js'
 import { handles, mentioned, NAMED } from './names.js'
 import type { ChiefAgent } from '../types.js'
-import { led } from './words.js'
+import { isEveryday, led } from './words.js'
 
 const HEAD = `^${led(['sounds', 'joins', 'calls', 'kind', 'okays', 'yes', 'stops'], 'go (?:on|ahead)|of course|go for it|i (?:want|d like|would like)(?: you)? to|(?:let|have) (?:me|us|s)|would you|will you|được rồi|cho(?: (?:anh|chị|em|tôi|mình|tui))?|anh|chị|em|tôi|mình|muốn|để')}`
 const TAIL = '(?: (?:please|now|then|again|out|aloud|loud|out loud|to me|to us|for me|chief|thanks|whole|in full|đi|nhé|nha|nào|xem|xem nào|với|lại|lên|coi|vậy|thế|đó|đấy|ạ|giúp|cho|nghe|anh|chị|em|tôi|mình|tui|luôn))*$'
@@ -22,6 +23,28 @@ const IT = new RegExp(`${HEAD}(?:${[
   '(?:đọc|nói|kể|nghe)(?: (?:cho|anh|chị|em|tôi|mình|tui|nghe|xem|đi|lên|thử))*', '(?:cái |chuyện |việc |có )?(?:gì|chuyện gì|việc gì)', '@ (?:đang )?(?:cần|muốn(?: hỏi)?|nói)(?: (?:cái )?gì)?', '(?:có )?hỏi gì(?: (?:thì )?hỏi)?',
 ].join('|')})${TAIL}`, 'u')
 
+/** They ask about whoever Chief has just offered to tell of, or what it was to be about, [#]: "What's going on with Shop?", "Tell me about the bread bags." Or they choose, and have not heard between what: "Go with the second one." */
+const OFFERED = new RegExp(`${HEAD}(?:${[
+  'what(?: (?:is|was|s|does|did))? (?:going on|up|happening|new|the matter|wrong|the news|it|that)(?: (?:with|at|from|about|for))? (?:@|#)', 'what (?:about|of) (?:@|#|it|that)', '(?:tell me|let s hear|let me hear|hear|talk)(?: (?:more|all))? (?:about|of|from) (?:@|#|it|that)', '(?:what|which)(?: (?:is|are|were|s))? (?:the |my )?(?:options|choices|two)', '#', 'what does (?:@|it) (?:need|want)(?: .*)?',
+  '(?:@ )?(?:i ll |i will |let s |we ll )?(?:go with|take|pick|choose|do) (?:the )?(?:first|second|third|last|other)(?: (?:one|option|choice))?', '(?:@ )?(?:the )?(?:first|second|third|last)(?: (?:one|option|choice))',
+  '@ (?:đang )?(?:có )?(?:chuyện|việc|vụ)(?: (?:gì|sao))?', '(?:có )?(?:chuyện|việc) (?:gì|sao) (?:với|bên) @', '(?:nói|kể|nghe)(?: (?:cho|anh|chị|em|mình|nghe|xem))* (?:về|chuyện|vụ) (?:@|#)', '(?:@ )?(?:chọn|lấy) (?:cái|câu|phương án) (?:đầu|đầu tiên|thứ (?:nhất|hai|ba)|cuối|kia)',
+].join('|')})${TAIL}`, 'u')
+/** What [heard] is to the offer to hear of [of], about [topic]. "Shah, go with the second one." calls that one, by its sound. */
+export function wantsOffered(heard: string, agents: ChiefAgent[], { of, topic = '' }: { of: string; topic?: string }): boolean {
+  const own = handles(agents).get(of) ?? '', called = /^(\p{Lu}\p{L}+), (?=\S)/u.exec(heard.trim())?.[1], isCalled = called !== undefined && !isEveryday(called.toLowerCase()) && heardAs(called, own) >= CALLED
+  const words = isCalled ? heard.trim().slice(called.length + 2) : heard, named = mentioned(agents, words).filter(({ score }) => score >= NAMED)
+  if (named.some(({ agent }) => agent.id !== of)) return false
+  const about = plain(topic), said = named.reduce((text, one) => text.replace(` ${plain(one.heard)} `, ' @ ').replace(` ${plain(one.heard)}s `, ' @ '), ` ${plain(words)} `)
+  return OFFERED.test((about ? said.replace(` ${about} `, ' # ').replace(' the # ', ' # ') : said).trim())
+}
+const CALLED = 0.66
+/** They choose among the options of what they have not heard, by place alone: which of [count] that is. "Shop. Go with the second option." */
+export function placeChosen(heard: string, count: number): number | undefined {
+  const [, first, last] = CHOOSES.exec(plain(heard)) ?? [], at = last ? count - 1 : first ? PLACES.findIndex((one) => one.split(' ').includes(first.split(' ').at(-1)!)) : -1
+  return at >= 0 && at < count ? at : undefined
+}
+const PLACES = ['first đầu nhất', 'second hai', 'third ba']
+const CHOOSES = /^(?:\S+ ){0,3}?(?:(?:go|going) with|take|pick|choose|chọn|lấy) (?:the |cái |phương án )?(?:(first|second|third|đầu|thứ (?:nhất|hai|ba))|(last|cuối))(?: tiên)?(?: (?:one|option|choice))?(?: (?:please|then|for me|đi|nha|nhé))*$/u
 /** To read is of the very words of it. */
 export const READS = /(?:^|\s)(?:read|đọc)(?!\p{L})/iu
 

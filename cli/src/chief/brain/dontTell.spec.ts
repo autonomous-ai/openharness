@@ -173,6 +173,73 @@ describe('where the reader of answers was late to an offer', () => {
     expect(sent().length).toBe(goes)
   })
 })
+describe('a yes with more, of which nobody can tell whether it is to be told', () => {
+  it('has the offer asked once more, and a plain yes to that sends it', async () => {
+    settles = () => 'later'
+    expect(await say('Tell Attic to print the poster.')).toBe('Tell Attic now?')
+    settles = () => 'unsure'; reading = { options: [1, 0], ways }
+    expect(await say('In blue would be good. Keep it to yourself for now.')).toBe('Tell Attic now?')
+    expect(sent()).toEqual([])
+    await say('Yes.')
+    expect(sent().join()).toContain('rint the poster')
+  })
+})
+describe('an idea of Chief\'s, and words of their own to it', () => {
+  const idea = async (): Promise<Decision> => {
+    const d = decisions.add({ kind: 'idea', agent: attic.id, message: 0, question: 'Shall Attic sort the photos?', options: ['Yes, do it', 'No, leave it'], facts: [], spoken: 'The photos are in no order. Shall I have Attic sort them?', order: 'Sort the photos.', because: 'It is your album.', about: 'The photos are in no order.', yes: 0, no: 1, pick: 0, why: '', isPrivate: false } as unknown as Parameters<Decisions['add']>[0])
+    const from = devices.clips.length
+    talk.line({ touch: 'next', decision: d.id }); await devices.until(() => devices.clips.length > from)
+    return d
+  }
+  // Whatever its reader makes of them, and whoever is asked first or a second time.
+  it.each((['unsure', 'open', 'hold', 'later', 'none'] as const).flatMap((how) => ([['own', own], ['yes', { options: [1, 0], ways }], ['else', { options: [0, 0], ways: { ...ways, else: 1 } }], ['nobody', undefined]] as const).map(([name, is]) => [how, name, is] as const)))('by the judge %s, by the reader %s: nothing goes', async (how, _name, is) => {
+    const d = await idea()
+    reading = is as Reading | undefined; settles = () => { if (how === 'none') throw new Error('no answer'); return how }
+    await say('Yes, by date maybe, but not a word to Attic yet.')
+    expect([sent(), isOpen(d)]).toEqual([[], true])
+  })
+  it('and a sure one goes', async () => {
+    await idea()
+    reading = own; settles = () => 'send'
+    await say('Yes, by date, please.')
+    expect(sent()).toHaveLength(1)
+  })
+})
+describe('an order in which they put a word right', () => {
+  const told = async (heard: string, message: string): Promise<unknown> => {
+    await say('Hello.')
+    return await delivery.tell({ heard, before: '', step: '', since: Date.now(), signal: new AbortController().signal, sent: [], done: new Map() } as unknown as Turn, { agents: ['Attic'], message, words: heard })
+  }
+  // The model wrote both in one message, and by the question in it nothing was decided: the order went to nobody, one time of five (2026-12-31).
+  it.each([
+    ['Have Attic use the old letters again. What were they called?', 'Use the old letters again. What were they called?', 'Use the old letters again.'],
+    ['Cho Attic dùng lại phông cũ. Phông đó tên gì nhỉ?', 'Dùng lại phông cũ nhé. Phông đó tên gì?', 'Dùng lại phông cũ nhé.'],
+  ])('an order with a question behind it is judged by the order, and both go: "%s"', async (heard, message, order) => {
+    settles = ({ message: is }) => (is!.includes('?') ? 'open' : 'send')
+    expect([await told(heard, message), asked.map((one) => one.message), sent()]).toEqual([expect.objectContaining({ ok: true }), expect.arrayContaining([order]), [message]])
+  })
+  it.each([
+    ['Tell Attic to draft an invitation for ten. Sorry. Eleven in the morning.', 'Draft an invitation for ten. Sorry — eleven in the morning.'],
+    ['Tell Attic to draft an invitation for ten, sorry, eleven.', 'Draft an invitation for ten, sorry, eleven.'],
+    ['Tell Attic to use blue, I mean green.', 'Use blue, I mean green.'],
+    // The ear often writes no commas.
+    ['tell attic to draft an invitation for ten sorry eleven in the morning', 'Draft an invitation for ten sorry eleven in the morning.'],
+    ['tell attic to print 20 no wait 30 copies', 'Print 20 no wait 30 copies.'], ['tell attic to open on monday i mean tuesday', 'Open on Monday I mean Tuesday.'],
+    ['bảo attic đặt bàn mười giờ à không mười một giờ', 'Đặt bàn mười giờ à không mười một giờ.'],
+    ['Bảo Attic đặt bàn mười giờ, à không, mười một giờ.', 'Đặt bàn mười giờ, à không, mười một giờ.'],
+  ])('is written again with the last of it alone: "%s"', async (heard, message) => {
+    expect([await told(heard, message), sent()]).toEqual([expect.objectContaining({ ok: false, why: expect.stringContaining('right in the same breath') }), []])
+  })
+  it.each([
+    ['Tell Attic to draft an invitation for ten. Sorry. Eleven in the morning.', 'Draft an invitation for eleven in the morning.'],
+    ['Tell Attic to write that we are late, sorry, and will call.', 'Write that we are late, sorry, and will call.'],
+    ['Tell Attic to say sorry to the guests.', 'Say sorry to the guests.'], ['tell attic to tell the ten sorry guests at eleven', 'Tell the ten sorry guests at eleven.'],
+    ['Tell Attic to write: we open at ten, sorry for the wait.', 'Write: we open at ten, sorry for the wait.'],
+    ['Tell Attic to close with: thanks, and sorry for the wait.', 'Close with: thanks, and sorry for the wait.'],
+  ])('and what holds no such word goes: "%s"', async (heard, message) => {
+    expect([await told(heard, message), sent().length]).toEqual([expect.objectContaining({ ok: true }), 1])
+  })
+})
 describe('a yes or a no that ends as a question', () => {
   it.each([['No?', 1, 'No.', 'No, wait'], ['Yes?', 0, 'Yes.', 'Yes, open it'], ['Okay?', 0, 'Yes.', 'Yes, open it'], ['Nope?', 1, 'No.', 'No, wait']] as const)('"%s" is asked back, whatever the reader makes of it, and goes once it is said', async (words, is, then, goes) => {
     const question = 'Open the sale tonight?', options = ['Yes, open it', 'No, wait']
@@ -229,6 +296,12 @@ describe('there is one door, and each way to an agent goes through it', () => {
     change: () => { const { id } = d({ pick: 1 }); decisions.took(id, 1, [{ agent: attic.id, ok: true }]); return delivery.change(turnOf(), id, { option: 0 }) },
     handOver: () => { const { id } = d(); return delivery.handOver(turnOf({ table: id }), id) },
     entrust: () => { const { id } = d({ kind: 'idea', order: 'Draw circles.', yes: 0, no: 1 }); return delivery.entrust(turnOf({ table: id }), id, reader.agents()[1]!.id) },
+    'handOver, an idea': () => { const { id } = d({ kind: 'idea', message: 0, order: 'Draw circles.', yes: 0, no: 1 } as Partial<Decision>); return delivery.handOver(turnOf({ table: id }), id) },
+    'choose, an idea': () => { const { id } = d({ kind: 'idea', message: 0, order: 'Draw circles.', yes: 0, no: 1 } as Partial<Decision>); return delivery.choose(turnOf({ table: id }), 0) },
+    'decide, an idea in their own words': () => { const { id } = d({ kind: 'idea', message: 0, order: 'Draw circles.', yes: 0, no: 1 } as Partial<Decision>); return delivery.decide(turnOf({ table: id }), { decision: id, words }) },
+    'decide, an idea that was offered': () => { const { id } = d({ kind: 'idea', message: 0, order: 'Draw circles.', yes: 0, no: 1 } as Partial<Decision>); return delivery.decide(turnOf({ table: id, isOffered: true, earlier: 'Draw circles.' }), { decision: id, words: 'Draw circles.' }) },
+    'tell, a plan': () => delivery.tell(turnOf({ isOffered: true, earlier: 'Draw circles.', currentFact: () => true }), { agents: ['Attic'], message: 'Draw circles.', words }),
+    'tell, a warning': () => { const { id } = d(); return delivery.tell(turnOf({ isOffered: true, earlier: 'Draw circles.' }), { agents: ['Attic'], message: 'Draw circles.', words, warning: id }) },
     tell: () => delivery.tell(turnOf(), { agents: ['Attic'], message: 'Circles.', words }),
     'tell, offered': () => delivery.tell(turnOf({ isOffered: true, earlier: 'Draw circles.' }), { agents: ['Attic'], message: 'Draw circles.', words }),
     'tell, several': () => delivery.tell(turnOf({ isOffered: true, earlier: 'Draw circles.' }), { agents: ['Attic', 'Kettle'], message: 'Draw circles.', words, isSure: true }),
@@ -238,6 +311,8 @@ describe('there is one door, and each way to an agent goes through it', () => {
       settles = () => how
       expect([how, (await WAYS[way]!()).ok, sent()]).toEqual([how, false, []])
     }
+    settles = () => { throw new Error('no answer') }
+    expect([(await WAYS[way]!()).ok, sent()]).toEqual([false, []])
     expect(asked.length).toBeGreaterThan(0)
   })
 })

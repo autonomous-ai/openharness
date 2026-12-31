@@ -88,8 +88,8 @@ describe('a line of the page', () => {
     expect(await one.look()).toEqual([])
   })
 
-  it('is held against nothing that was said before it, in its own minute, by a tool, or with no word of it', async () => {
-    const one = open({ baker: [...oven.baker!.slice(0, 2), [-49.5, 'agent', 'The oven timer is mended.'], [-30, 'tool', 'Bash: ring the oven timer'], [-20, 'agent', 'Flour is here.']] }, { Shop: [[-50, 'The oven timer rings too early, mended by three']] }, isMended)
+  it('is held against nothing that was said before it, in its own minute, or with no word of it', async () => {
+    const one = open({ baker: [...oven.baker!.slice(0, 2), [-49.5, 'agent', 'The oven timer is mended.'], [-20, 'agent', 'Flour is here.']] }, { Shop: [[-50, 'The oven timer rings too early, mended by three']] }, isMended)
     expect(await one.look()).toEqual([])
     expect(one.quick).toEqual([])
   })

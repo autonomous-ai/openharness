@@ -440,6 +440,41 @@ describe('the lane for the account\'s dials', () => {
     expect(hellos(server).map((hello) => hello.dials)).toEqual([0, 1, 0])
   })
 
+  // A dial plugged in as the daemon started ends the send hold while that socket is still opening: the dial's own opening
+  // failed with it, and nothing tried again until the next restart (2026-12-31).
+  it.each(['before', 'after'] as const)('opens for a dial while the socket held for sending is still opening, the hold let go %s it asks', async (order) => {
+    const { server, link } = await lane({ dials: () => 1 })
+    const held = link.holdForSend(true).catch(() => {}), socket = () => (link as unknown as { ws: { readyState: number } | null }).ws
+    while (!socket()) await new Promise((next) => setImmediate(next))
+    expect(socket()!.readyState).toBe(0)
+    let online: Promise<void>
+    if (order === 'before') {
+      await link.holdForSend(false)
+      online = link.online()
+    } else {
+      online = link.online()
+      await link.holdForSend(false)
+    }
+    await online
+    await held
+    await until('the full socket', () => hellos(server).some((hello) => hello.dials === 1))
+    expect(laneOf(server.urls.at(-1)!)).toBeNull()
+    expect(link.status()).toBe('ready')
+  })
+
+  it('leaves a dial that failed by itself to its one next try, whoever joined it', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    try {
+      const { server, link } = await lane({ refuse: (nth) => (nth === 1 ? 429 : null) })
+      const both = await Promise.allSettled([link.holdForSend(true), link.online()])
+      expect(both.map(({ status }) => status)).toEqual(['rejected', 'rejected'])
+      expect([server.urls.length, vi.getTimerCount()]).toEqual([1, 1])
+      await vi.advanceTimersByTimeAsync(1_000)
+      await settles('the next try', () => hellos(server).length === 1)
+      expect(server.urls).toHaveLength(2)
+    } finally { vi.useRealTimers() }
+  })
+
   it('lets go of a send-only socket no longer held', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
     try {

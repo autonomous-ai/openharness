@@ -710,6 +710,26 @@ describe('Chief begins a talk', () => {
       expect(said).toEqual([{ ids: ['a'] }])
     })
 
+    // One lay there past its time: a talk had begun a few minutes before, and nobody had answered that one (2026-12-31).
+    it('a near one is not held back as Chief began a talk within ten minutes, though nobody had answered that', async () => {
+      opens('b')
+      await pass(20_100)
+      expect(said).toEqual([{ ids: ['b'] }])
+      deadlines.set('a', Date.now() + 7 * MINUTE)
+      open = ['b', 'a']; opening.changed()
+      await pass(20_100)
+      expect(said.at(-1)?.ids).toEqual(['a'])
+      expect(said).toHaveLength(2)
+    })
+    it('and one that is far off waits those ten minutes', async () => {
+      opens('b')
+      await pass(20_100)
+      deadlines.set('a', Date.now() + 47 * MINUTE)
+      open = ['b', 'a']; opening.changed()
+      await pass(9 * MINUTE)
+      expect(said).toEqual([{ ids: ['b'] }])
+    })
+
     it('gives the full fifteen minutes when the agent gave twenty minutes notice', async () => {
       due('a', 20)
       await pass(5 * MINUTE - 1)

@@ -1321,13 +1321,23 @@ describe('what is not a Chief\'s', () => {
     expect([pack.lines.talk!.length, pack.lines.journal, chief.more]).toEqual([1, [], undefined])
   })
 
-  it('a Harness from before this is asked once, and again when it is next back', async () => {
+  it('one that could not answer yet as it began is asked again, without its coming back', async () => {
+    const [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
+    laptop.isOld = true
+    await desk.plug()
+    desk.write('one')
+    laptop.isOld = false
+    await pass(60_000)
+    expect(laptop.talk).toEqual(['one'])
+  })
+
+  it('a Harness from before this is asked less and less often, and at once when it is next back', async () => {
     const [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
     laptop.isOld = true
     await desk.plug()
     desk.write('one')
     await pass(AGAIN_MS * 2)
-    expect(sent).toHaveLength(1)
+    expect(sent.length).toBeLessThan(14)
     expect(desk.lines).toEqual(['[chief] share: a computer has no Chief to share with'])
     laptop.isOld = false
     desk.share.back('laptop')

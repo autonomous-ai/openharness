@@ -33,6 +33,8 @@ export interface OutsideHoldsDeps {
   /** Runs `run` once after `ms` and returns its cancel: one timer for every hold, armed for the earliest deadline. */
   after(ms: number, run: () => void): () => void
   log(line: string): void
+  /** Whether that source's agents are on the device's list now. */
+  isListed(source: HostSource): boolean
   /** Marks words on their way to that agent around a held send, as around the first; returns its end. */
   sending?(entry: HostEntry, what: SendKind): () => void
   /** Words came or went: how long the last of them may still wait, 0 with none. A restart would lose them. */
@@ -106,6 +108,11 @@ export class OutsideHolds {
     return { ok: true, queued: true }
   }
 
+  /** Other sources are on the device's list now: what waits for an agent of one that left ends as where the agent itself goes. */
+  listChanged(): void {
+    for (const source of [...this.watching.keys()]) this.guard(() => this.changed(source))
+  }
+
   private watch(source: HostSource): void {
     if (this.watching.has(source) || !source.onChange) return
     // Run inside the source's own telling, which guards none of its listeners (observed.ts emit): a throw stops here.
@@ -127,7 +134,7 @@ export class OutsideHolds {
 
   /** The source's list changed: each hold whose agent is at its prompt is sent; one whose agent left is dropped. */
   private changed(source: HostSource): void {
-    const listed = new Map(source.list().map((a) => [a.id, a]))
+    const listed = new Map(this.deps.isListed(source) ? source.list().map((a) => [a.id, a]) : [])
     for (const hold of this.holds.filter((h) => h.source === source)) {
       if (this.sending.has(hold.agentId) || !this.holds.includes(hold)) continue
       const agent = listed.get(hold.agentId)

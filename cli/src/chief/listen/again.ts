@@ -32,10 +32,7 @@ export function beginningOf(text: string): string {
   return beginning.length < SHORT ? '' : beginning
 }
 
-/** Whether prompts that begin like [text], and came to one agent at [times], are a program's. */
-export const comesByItself = (text: string, times: readonly number[]): boolean => timesByItself(text, times).length > 0
-
-/** Those of [times] that tell so, the first first: any three in a day, and the last ones where they are even. None: it is no program's. */
+/** Those of [times], at which prompts that begin like [text] came to one agent, that tell they are a program's, the first first: any three in a day, and the last ones where they are even. None: it is no program's. */
 export function timesByItself(text: string, times: readonly number[]): number[] {
   const all = [...times].sort((a, b) => a - b), isLong = oneLine(text).length >= LONG, even = lastEven(all)
   const isThird = (i: number): boolean => all[i] - all[i - TIMES + 1] <= DAY_MS

@@ -1,10 +1,7 @@
 /**
- * Computers for Listen's specs. Only the line to them is made up: a conversation is Claude Code's own transcript lines,
- * read by Harness's own reader and dated by its own search index, as a daemon answers `session_get` and `session_tail`.
+ * Computers for Listen's specs: the line to their daemon is made up, and a conversation is Claude Code's own transcript lines.
  */
 import { AgentClientError, type Daemon, type PushedEvent } from '../../../agentClient/daemon.js'
-import { lineToEvents, messagesToEvents, newTurnState, windowRawLines } from '../../../engines/claude/normalize.js'
-import { TurnCollector } from '../../../lib/sessionSearch/turns.js'
 
 let ids = 0
 const id = (): string => `u${++ids}`
@@ -23,33 +20,16 @@ export class FakeComputer {
   isOn = true
   /** Whether a tool may watch: a relay carries none. */
   watches = true
-  guests = new Set<string>()
-  /** Agents its `who` says nothing of yet. */
-  unknown = new Set<string>()
+  /** Those that the registry has as a guest's. */
+  readonly guests = new Set<string>()
   /** `agent_messages history` rows. */
   messages: Array<Record<string, unknown>> = []
-  /** Share's invitations by agent (`harness_share_list`), each with who held control under it, as sharing/owner.ts answers. */
-  shares = new Map<string, Array<{ id: string; permission: 'read' | 'write'; spans: Array<{ at: number; until: number | null }> }>>()
-  /** Share does not answer: it failed, or was too slow. */
-  /** What the daemon answers for Share in place of its list, as it does when it has none or Share does not answer. */
-  shareRefusal: Record<string, unknown> | null = null
   questions = new Map<string, Record<string, unknown>>()
-  screens = new Map<string, Record<string, unknown>>()
-  hasWho = true
   /** What its accounts service answers. */
   accounts: Record<string, unknown> = { labels: true, engines: [] }
   /** Agents in no list, which their computer knows all the same: one that waits to be started again. */
   held: FakeAgent[] = []
-  broken = new Set<string>()
-  /** Cloud agents' conversations, by agent. */
-  readonly cloud = new Map<string, Array<{ id: string; from: string; text: string; at: string }>>()
-  /** A page of more events than this is too large for a reply. */
-  largest = Infinity
   now = Date.parse('2026-12-29T09:00:00.000Z')
-  running = 0
-  mostRunning = 0
-  /** Holds every `session_get` until it is resolved. */
-  gate: Promise<void> | null = null
   /** Holds every line that is opened until it is resolved. */
   door: Promise<void> | null = null
 
@@ -76,33 +56,15 @@ export class FakeComputer {
     agent.row.activity = { state: 'working' }
   }
 
-  /** A Stop hook sends the agent back to work with [words]: a prompt in its history, and in the index only when the turn
-   *  had ended by its own words. */
-  sentBack(agent: FakeAgent, words: string): void {
-    this.write(agent, { type: 'attachment', attachment: { type: 'hook_additional_context', hookEvent: 'Stop', content: [words] } })
-  }
-
-  /** One a schedule of the agent's own fires, which its history does not mark. */
-  scheduled(agent: FakeAgent, text: string): void { this.prompt(agent, text, { isMeta: true, promptSource: 'system', origin: undefined }) }
-
   say(agent: FakeAgent, text: string, isLast = true): void {
     this.write(agent, { type: 'assistant', message: { role: 'assistant', stop_reason: isLast ? 'end_turn' : 'tool_use', content: [{ type: 'text', text }] } })
     if (isLast) agent.row.activity = { state: 'idle' }
-  }
-
-  /** What Claude Code tells the person between two calls: a thought that has its words. */
-  update(agent: FakeAgent, text: string): void {
-    this.write(agent, { type: 'assistant', message: { role: 'assistant', stop_reason: 'tool_use', content: [{ type: 'thinking', thinking: text, signature: 'x' }] } })
   }
 
   call(agent: FakeAgent, tool: string, input: unknown): string {
     const call = id()
     this.write(agent, { type: 'assistant', message: { role: 'assistant', stop_reason: 'tool_use', content: [{ type: 'tool_use', id: call, name: tool, input }] } })
     return call
-  }
-
-  result(agent: FakeAgent, call: string, content: string, isError = false): void {
-    this.write(agent, { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: call, content, is_error: isError }] } })
   }
 
   push(agent: FakeAgent, type: string, payload: Record<string, unknown> = {}): void {
@@ -118,15 +80,6 @@ export class FakeComputer {
   }
 
   stop(agent: FakeAgent): void { agent.row.status = 'stopped'; delete agent.row.activity }
-
-  /** The agent begins another conversation (`/clear`), and its computer answers for the one it left no more, but for the
-   *  search index. */
-  clear(agent: FakeAgent): void {
-    this.left.push({ ...agent, row: {} })
-    agent.sessionId = String(agent.row.sessionId = `${agent.sessionId}-next`)
-    agent.lines = []
-  }
-  private readonly left: FakeAgent[] = []
 
   /** Another agent's message that waits for no prompt: given at the next tool call, by the hook, and in no history. */
   hand(agent: FakeAgent, from: string, text: string, fyi = true): void {
@@ -151,62 +104,17 @@ export class FakeComputer {
   /** Every line falls, as when a relay lets go. */
   drop(): void { for (const line of [...this.lines]) line.end() }
 
-  /** Every line there is goes on without a word: nothing on it is answered, and nothing says that it fell. */
-  deafen(): void { for (const line of this.lines) line.isDeaf = true }
-
   asked(type: string): Array<Record<string, unknown>> { return this.requests.filter((request) => request.type === type).map(({ payload }) => payload) }
 
   async answer(type: string, payload: Record<string, unknown>): Promise<Record<string, unknown>> {
     this.requests.push({ type, payload })
     if (type === 'agents_list') return { agents: structuredClone([...this.agents.values()].map(({ row }) => row).filter((row) => payload.includeStopped === true || row.status !== 'stopped')) }
     if (type === 'accounts_list') return this.accounts
-    if (type === 'harness_share_list') {
-      if (this.shareRefusal) return this.shareRefusal
-      const shares = this.shares.get(String(payload.agentId)) ?? []
-      const shown = shares.find((share) => share.id === payload.history)
-      return { shares: shares.map(({ id, permission, spans }) => ({ id, permission, hasHistory: spans.length > 0 })),
-        ...(payload.history === undefined ? {} : { history: shown ? { id: shown.id, spans: shown.spans.map((span) => ({ ...span, end: span.until === null ? null : 'released' })) } : null }) }
-    }
-    if (type === 'session_search') {
-      const ended = [...this.agents.values(), ...this.left].flatMap(({ id, sessionId, lines }) => (lines.length ? [{ agentId: id, sessionId, at: Date.parse(JSON.parse(lines.at(-1)!).timestamp) }] : []))
-      return { hits: ended.filter(({ at }) => at >= Number(payload.from) && at <= Number(payload.to)).sort((a, b) => b.at - a.at).slice(0, Number(payload.limit)) }
-    }
     if (type === 'agents_watch') return this.watches ? { ok: true } : { error: 'UNSUPPORTED' }
-    if (type === 'agent_close') return this.screens.get(String(payload.agentId)) ?? { activity: 'working' }
-    if (type === 'agent_messages' && payload.action === 'who') {
-      if (!this.hasWho) return { error: 'DIRECTORY_UNAVAILABLE' }
-      return { agents: (payload.agentIds as string[]).flatMap((agentId): Array<Record<string, unknown>> => {
-        const row = this.agents.get(agentId)?.row
-        return !row || row.status === 'stopped' || this.unknown.has(agentId) ? [] : this.guests.has(agentId) ? [{ agentId, guest: true }] : [{ agentId, state: (row.activity as { state?: string } | undefined)?.state ?? 'unknown' }]
-      }) }
-    }
-    if (type === 'cloud_transcript') {
-      const all = this.cloud.get(String(payload.agentId)) ?? []
-      return { messages: all.slice(Number(payload.after)), total: all.length }
-    }
+    if (type === 'agent_messages' && payload.action === 'delivered') return { messages: this.messages.filter((row) => (payload.ids as string[]).includes(String(row.id)) && (row.statuses as Array<{ agentId: string; state: string }>).some(({ agentId, state }) => agentId === payload.agentId && state === 'delivered')).map(({ id }) => ({ id })), others: [] }
     if (type === 'agent_messages') return { messages: this.messages.filter((row) => !payload.tabId || row.tabId === payload.tabId).slice(-Number(payload.limit)) }
-    const agent = [...this.agents.values(), ...this.held].find((one) => one.sessionId === payload.sessionId || one.id === payload.sessionId)
-    if (type === 'session_tail') return this.tail(agent ?? this.left.find((one) => one.sessionId === payload.sessionId), payload)
-    if (!agent) return { error: 'NOT_FOUND' }
-    if (type === 'session_get' && this.broken.has(agent.id)) return { error: 'ENGINE_TRANSCRIPT_REFUSED', retryable: false }
-    this.running++
-    this.mostRunning = Math.max(this.mostRunning, this.running)
-    try {
-      await (this.gate ?? new Promise<void>((done) => { setImmediate(done) }))
-      const { window, hasMore, oldestCursor } = windowRawLines(agent.lines, { limit: Number(payload.limit), ...(payload.before ? { before: String(payload.before) } : {}) })
-      const events = messagesToEvents(window)
-      return events.length > this.largest ? { error: 'ENGINE_REPLY_TOO_LARGE', retryable: false } : { events, hasMore, oldestCursor }
-    } finally { this.running-- }
-  }
-
-  private tail(agent: FakeAgent | undefined, { beforeTurn = Infinity, maxChars }: Record<string, unknown>): Record<string, unknown> {
-    if (!agent) return { error: 'NOT_INDEXED' }
-    const turns = new TurnCollector(0), state = newTurnState()
-    for (const [offset, line] of agent.lines.entries()) turns.feed(lineToEvents(line, state), offset, Date.parse(JSON.parse(line).timestamp))
-    const { closed, open } = turns.finish(), all = [...closed, ...(open ? [open] : [])].filter(({ turn }) => turn < Number(beforeTurn))
-    let size = 0
-    const rows = all.reverse().filter(({ ask, answer, tools }, i) => (size += ask.length + answer.length + tools.length) <= Number(maxChars) || i === 0).reverse()
-    return { rows, hasMore: rows.length > 0 && rows[0].turn > 0 }
+    if (type !== 'session_get') return { error: 'UNSUPPORTED' }
+    return [...this.agents.values(), ...this.held].some((one) => one.sessionId === payload.sessionId || one.id === payload.sessionId) ? { events: [], hasMore: false } : { error: 'NOT_FOUND' }
   }
 }
 
@@ -215,18 +123,13 @@ class FakeLine implements Daemon {
   heard: ((agentId: string, event: PushedEvent) => void) | null = null
   private lost: ((error: AgentClientError) => void) | undefined
   private isClosed = false
-  isDeaf = false
 
   constructor(private readonly computer: FakeComputer) {}
 
   get machineId(): string { return this.computer.machineId }
 
-  async request(type: string, payload: Record<string, unknown> = {}, timeoutMs = 20_000): Promise<Record<string, unknown>> {
+  async request(type: string, payload: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
     if (this.isClosed) throw new AgentClientError('DISCONNECTED', 'closed')
-    if (this.isDeaf) {
-      await new Promise((done) => { setTimeout(done, timeoutMs) })
-      throw new AgentClientError(this.isClosed ? 'DISCONNECTED' : 'TIMEOUT', 'no answer')
-    }
     const reply = await this.computer.answer(type, payload)
     if (this.isClosed) throw new AgentClientError('DISCONNECTED', 'closed')
     return reply

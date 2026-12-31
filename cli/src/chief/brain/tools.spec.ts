@@ -6,10 +6,11 @@ import type { ChiefAgent } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Turn } from './deliver.js'
 import { openNotes, type Notes } from './notes.js'
-import { CODE_LEFT_OUT, CUT_END, CUT_MIDDLE, OTHERS_LETTERS } from './outward.js'
+import { CODE_LEFT_OUT, CUT_MIDDLE, OTHERS_LETTERS } from './outward.js'
 import { sectionsOf, stamp } from './page.js'
 import { openTools, type ToolServer } from './tools.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { redact } from '../listen/redact.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, notes: Notes, tools: ToolServer
 let docs: ChiefAgent
@@ -114,12 +115,11 @@ it('shows no order to Chief in an agent\'s words, and no line of them that passe
   }
 })
 
-it('gives a model of others no key, no code, the first words of a command and a few sentences of a message, and the question of one that asks whole', async () => {
+it('gives a model of others no key, no code and a few sentences of a message, and the question of one that asks whole', async () => {
   // Each key on a line of its own: a SendGrid key's id, which is no secret, stays, and shares letters with others.
   const written = KEYS.map(([name, key]) => ({ name, key, n: reader.write(site, 'agent', `The cart is set with ${key} now.`).n }))
   reader.write(site, 'other', `The cart needs this:\n\`\`\`sh\nexport CART_TOKEN=${KEYS[0]![1]}\n\`\`\``)
   reader.write(site, 'agent', `The cart setup:\n\`\`\`sh\n${Array.from({ length: 80 }, (_, i) => `echo "setup step ${i}" && make cart-${i}`).join('\n')}\n\`\`\`\nDone.`)
-  reader.write(site, 'tool', `Bash: CART_KEY=${KEYS[1]![1]} npm test -- cart ${'--seed 19 '.repeat(30)}`)
   reader.write(site, 'agent', `The cart total:\n    const total = items.reduce((a, b) => a + b, 0);\n    return total;\n${'The cart now keeps what was put in it. '.repeat(20)}Shall I ship the cart?`)
   tools.looks(4)
   for (const session of ['talk', 'ideas'] as const) {
@@ -137,10 +137,9 @@ it('gives a model of others no key, no code, the first words of a command and a 
     expect(read).toContain('Shall I ship the cart?')
     expect(read).toMatch(new RegExp(`The cart total:\\n {2}\\| \\${CODE_LEFT_OUT.slice(0, -1)}\\]\\n {2}\\| The cart now keeps`))
     expect(read).toContain(CUT_MIDDLE)
-    expect(read).toMatch(new RegExp(`Site ran: Bash: CART_KEY=\\[secret\\] npm test -- cart (?:--seed 19 )+${CUT_END.replace(/[[\]]/g, '\\$&')}`))
   }
   // Think, on Harness's own model, reads it whole.
-  expect((await use('think', 'read_agent', { agent: 'Site', limit: 60 })).text).toMatch(/(?:--seed 19 ){29}[\s\S]*reduce/)
+  expect((await use('think', 'read_agent', { agent: 'Site', limit: 60 })).text).toMatch(/setup step 9[\s\S]*reduce/)
 })
 
 describe('who may use what', () => {
@@ -150,6 +149,12 @@ describe('who may use what', () => {
     expect(await quietly({})).toEqual(['It is quiet from here on. Write nothing.', 60])
   })
 
+  it.each(['think', 'talk', 'ideas'] as const)('nothing in what the tools say of themselves is masked as a secret: %s', async (session) => {
+    const all: string[] = []
+    JSON.stringify((await post(session, 'tools/list')).body.result.tools, (_, value: unknown) => { if (typeof value === 'string') all.push(value); return value })
+    expect(all.length).toBeGreaterThan(5)
+    expect(all.filter((one) => redact(one) !== one)).toEqual([])
+  })
   it('gives each session its own tools alone', async () => {
     const names = async (session: 'think' | 'talk') => (await post(session, 'tools/list')).body.result.tools.map((tool: { name: string }) => tool.name)
     expect(await names('think')).toEqual(['read_agent', 'search', 'write_page', 'open_decision', 'close_decision', 'set_outcome'])
@@ -243,17 +248,16 @@ describe('looking things up for one answer', () => {
 describe('reading', () => {
   it('shows who wrote what, the newest last, within its room', async () => {
     reader.write(site, 'person', 'Get the beta ready')
-    reader.write(site, 'tool', 'npm test')
     reader.write(site, 'agent', 'The beta is ready.')
     const { text } = await use('talk', 'read_agent', { agent: 'site' })
-    expect(text).toMatch(/^Site: Claude Code on Mac 1, idle, last changed .*\n#1 .* THE PERSON: Get the beta ready\n#2 .* Site ran: npm test\n#3 .* Site: The beta is ready\.$/)
-    expect((await use('talk', 'read_agent', { agent: 'Site', before: '3', limit: '1' })).text).toMatch(/\n#2 [^\n]*$/)
+    expect(text).toMatch(/^Site: Claude Code on Mac 1, idle, last changed .*\n#1 .* THE PERSON: Get the beta ready\n#2 .* Site: The beta is ready\.$/)
+    expect((await use('talk', 'read_agent', { agent: 'Site', before: '2', limit: '1' })).text).toMatch(/\n#1 [^\n]*$/)
     for (let i = 0; i < 60; i++) reader.write(site, 'agent', `${i} ${'long '.repeat(300)}`)
     const talk = (await use('talk', 'read_agent', { agent: 'Site', limit: 60 })).text
     const think = (await use('think', 'read_agent', { agent: 'Site', limit: 60 })).text
     expect(talk.length).toBeLessThan(6_500)
     expect(think.length).toBeGreaterThan(talk.length)
-    expect(talk).toContain('#63 ')
+    expect(talk).toContain('#62 ')
   })
 
   // The sentence for "nothing" had changed, and a search that found nothing counted as a find: then it is never said that nothing was seen.
@@ -276,24 +280,21 @@ describe('reading', () => {
     expect(await use('talk', 'read_agent', { agent: 'Someone else' })).toMatchObject({ refused: true })
   })
 
-  // "What is the score of the ...?": the numbers stood in two messages of the evening before, behind 29 commands with both words
-  // in a file's name, and Chief said that nobody had told them (2026-12-29).
-  it('finds the numbers that an agent told, not the commands that hold the same words', async () => {
+  // "What is the score of the ...?": the numbers stood in two messages of the evening before, and Chief said that
+  // nobody had told them (2026-12-29).
+  it('finds the numbers that an agent told, before a message that has the same words apart', async () => {
     const report = `The kitchen is done and so is the rest. ${'More on that below. '.repeat(60)}| Room | Score | | --- | --- | | Garden | 51 | | Kitchen | 74 | ${'And more. '.repeat(60)}`
     reader.write(site, 'agent', report)
     reader.write(site, 'agent', 'A score of people came by, and much later on somebody asked for a tour, ' + 'which took the whole of the day and then some. '.repeat(9) + 'It ended in the kitchen.')
-    for (let i = 0; i < 40; i++) reader.write(site, 'tool', `cat kitchen-${i}.txt | score`)
     const found = (await use('talk', 'search', { words: 'score kitchen' })).text.split('\n')
     expect(found).toHaveLength(2)
     expect(found[0]).toContain('| Room | Score | | --- | --- | | Garden | 51 | | Kitchen | 74 |')
     expect(found[1]).toContain('A score of people')
   })
 
-  it('says what was written twice once, and finds a command where nobody wrote of it', async () => {
+  it('says what was written twice once', async () => {
     for (let i = 0; i < 5; i++) reader.write(site, 'other', 'The rule of the house: ask before you order paint.')
     expect((await use('talk', 'search', { words: 'paint' })).text.split('\n')).toHaveLength(1)
-    reader.write(site, 'tool', 'npm run brew (one) [two]')
-    expect((await use('talk', 'search', { words: 'BREW (one)' })).text).toContain('Site ran: npm run brew (one) [two]')
   })
 })
 
@@ -433,10 +434,16 @@ describe('Talk', () => {
     decisions.close(d.id, 'moved_on')
     const e = open()
     saying('ask me tomorrow at nine', { table: e.id })
+    expect(decisions.get(d.id)!.isSet).toBeUndefined()
     // Theirs, and not what the model makes of it.
     expect(await use('talk', 'later', { until: new Date(Date.now() + 50 * 24 * 3_600_000).toISOString() })).toMatchObject({ refused: false })
     const until = new Date(decisions.get(e.id)!.until!)
     expect([until.getHours(), until.getTime() - Date.now() < 48 * 3_600_000]).toEqual([9, true])
+    // A time of theirs, and one that only the model wrote down.
+    expect(decisions.get(e.id)!.isSet).toBe(true); decisions.close(e.id, 'moved_on')
+    const f = open(); saying('not now', { table: f.id })
+    expect(await use('talk', 'later', { until: new Date(Date.now() + 3 * 3_600_000).toISOString() })).toMatchObject({ refused: false })
+    expect(decisions.get(f.id)!.isSet).toBeUndefined()
   })
 
   // The request says that there is none (door.ts). A model called one all the same, and Chief kept the rule "Can you see the printer" (2026-12-30).
