@@ -12,6 +12,7 @@
  * Each step is written down for whoever watches (steps.ts), and nothing waits for that.
  */
 import { meantBy, nearIn, withName } from './nearName.js'
+import { openTopics } from './topics.js'
 import { asksMode } from '../decide/mode.js'
 import { errorKind } from '../../lib/log.js'
 import { newSince } from '../listen/presence.js'
@@ -39,7 +40,7 @@ import { asksOfItself, isWait, hasNoTime, isBusy, isNear, leadsWithYes, newsAndS
 import { whenTaken } from './microphone.js'
 import { openPause } from './pause.js'
 import { reportQuestion, warningOf } from './talk/warning.js'
-import { asksWhatWaits, inWords, wantsTopic } from './picking.js'
+import { asksWhatWaits, topicsSaid, wantsTopic } from './picking.js'
 import { holdLooks } from './reason.js'
 import { openReports, reportSaid, type Report } from './report.js'
 import { callsSomebody, forWhom, isCall, isChiefs, orderBeside, withoutChiefs, withoutMachines } from './room.js'
@@ -156,9 +157,10 @@ const MOST_JUDGED = 12
 /** While it is put together. */
 type Mutable<T> = { -readonly [K in keyof T]: T[K] }
 
-export function openTalk({ book, reader, decisions, notes, delivery, devices, session, report, ordinary, standing, log, now = Date.now, limits = LIMITS, trace: write = untraced, about = () => undefined, behind = () => ({ agents: 0, starting: false }), still = async () => true, isUrgent = () => false, isOut = () => false, checkOut = async () => isOut(), isCutOff = () => false, whom = async () => undefined, through = async () => undefined, aside = async () => undefined, reads, bears, isDone, ends, isWork, isQuietOver, claims, orders, called, isMisheard, ideas, isElsewhere = false, isTheirs, tryNow = () => {}, ended = () => {}, onLive = () => false, heardThere = () => false, modes = { get: () => 'ask', set: () => {} }, isMicHeld, watchMic = () => () => {} }: TalkOptions): Talk {
+export function openTalk({ book, reader, decisions, notes, delivery, devices, session, report, ordinary, standing, log, now = Date.now, limits = LIMITS, trace: write = untraced, about = () => undefined, behind = () => ({ agents: 0, starting: false }), still = async () => true, isUrgent = () => false, isOut = () => false, checkOut = async () => isOut(), isCutOff = () => false, whom = async () => undefined, through = async () => undefined, aside = async () => undefined, reads, bears, isDone, ends, isWork, isQuietOver, claims, orders, called, isMisheard, topicElse, ideas, isElsewhere = false, isTheirs, tryNow = () => {}, ended = () => {}, onLive = () => false, heardThere = () => false, modes = { get: () => 'ask', set: () => {} }, isMicHeld, watchMic = () => () => {} }: TalkOptions): Talk {
   const talk = {
     book, reader, decisions, notes, delivery, devices, session, report, standing, log, now, limits, write, about, behind, still, isUrgent, isOut, checkOut, isCutOff, whom, through, aside, reads, bears, isDone, ends, isQuietOver, claims, orders, called, isMisheard, ideas, isElsewhere, isTheirs, tryNow, ended, onLive, heardThere, modes,
+    topics: openTopics(topicElse),
     endedAt: 0,
     isQuiet: (): boolean => !talk.current?.speaksUp && !talk.hushed?.isOver && (talk.pro?.quiet === true || (talk.hushed !== undefined && now() < talk.hushed.until)),
     toldTheirs: false,
@@ -1068,7 +1070,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       if (isBreach(d)) told.push(`deadline:${d.id}`)
     }
     const publicRows = read ? [] : talk.waits().filter(({ id }) => !covered.some(d => d.id === id))
-    const summary = publicRows.length ? countSaid(publicRows.map(({ topic }) => inWords(topic, talk.tongue)), talk.behind(), talk.tongue) : ''
+    const summary = publicRows.length ? countSaid(topicsSaid(publicRows, talk.tongue), talk.behind(), talk.tongue) : ''
     await talk.finish(turn, [summary, screenAll([...notices], talk.tongue)].filter(Boolean).join(' '), { tells: true, told, reads: offered })
     return true
   }
@@ -1490,7 +1492,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       const publicNews = hidden ? told.filter(one => !privateNews.includes(one)) : []
       const publicRows = hidden ? needs.filter(({ id }) => !privateRows.some(d => d.id === id)) : []
       const otherNews = publicNews.length ? reportSaid(publicNews, handles(talk.reader.agents()), tongue) : ''
-      const otherRows = publicRows.length ? countSaid(publicRows.map(({ topic }) => inWords(topic, tongue)), talk.behind(), tongue) : ''
+      const otherRows = publicRows.length ? countSaid(topicsSaid(publicRows, tongue), talk.behind(), tongue) : ''
       const said = hidden ? [greeting, meanwhileSaid(became, tongue), otherNews, otherRows, screenAll(notices, tongue)].filter(Boolean).join(' ') : again?.text ?? (promised ? talk.decisions.get(needs[0].id)!.spoken : isQuietOver ? quietOverSaid({ asks: needs.length, first, leave: leaveText, leaves: leaves.length, tongue: talk.tongue }) : bright && !back?.finished ? ideaOpening(bright.topic, { times: talk.begun.times, isBack, tongue: tongueOf(talk.decisions.get(bright.id)?.spoken ?? bright.topic, talk.tongue) }) : told.length || leaves.length || lateNews.length ? newsAndSaid([meanwhile, answers?.text, told.length ? reportSaid(told, handles(talk.reader.agents()), talk.tongue, MOST_LETTERS - also) : '', leaveText].filter(Boolean).join(' '), needs, { isBack, tongue: talk.tongue }) : [openingSaid(needs, { isBack, isAgain: isAgain(ids), isHeard: hasHeard(needs[0]?.id), ...became, times: talk.begun.times, tongue: talk.tongue, by, now: n }), answers?.text].filter(Boolean).join(' '))
       const from = [...told.map(({ step }) => step), ...ids.map((id) => talk.about(id))].filter((one) => one !== undefined)
       const { clip, taken } = talk.voice.say({ text: said, from, decision: asks.length === 1 ? talk.decisions.get(asks[0])?.id : undefined })
@@ -1759,7 +1761,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     mayBeHeard: talk.mayBeHeard,
     covered: talk.covered,
     talking: () => talk.talking?.step,
-    changed() { privacy.refresh(); void readAsks(); talk.opening.changed() },
+    // What waits in the other language than they talk in gets a name in theirs before it is needed.
+    changed() { talk.waits(); privacy.refresh(); void readAsks(); talk.opening.changed() },
     model: talk.model,
     isNew: talk.isNew,
     meets: talk.meets,
@@ -1772,6 +1775,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       cut()
       letGo()
       unwatchMic?.()
+      talk.topics.close()
       talk.unfollow()
       talk.opening.close()
       privacy.close()

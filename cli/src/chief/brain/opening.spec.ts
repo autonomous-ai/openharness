@@ -881,7 +881,7 @@ describe('the words it begins with', () => {
   const [one, two, three] = [1, 2, 3].map((n) => ['a', 'b', 'c'].slice(0, n).map((id) => ({ id, topic: topics[id], agent: id })))
   it('names an untitled question in Vietnamese on the first and the next opening', () => {
     const rows = [{ id: 'a', topic: "Nhãn's question", agent: 'Nhãn' }]
-    expect(openingSaid(rows, { times: 0, tongue: 'vi' })).toBe('Rảnh một phút không? Về câu hỏi của Nhãn.')
+    expect(openingSaid(rows, { times: 0, tongue: 'vi' })).toBe('Nhãn có câu hỏi. Nghe luôn không?')
     expect(openingSaid(rows, { times: 0, tongue: 'vi', isAgain: true })).toBe('Nhãn vẫn đang chờ trả lời. Nghe câu hỏi nhé?')
   })
   it.each([
@@ -894,6 +894,18 @@ describe('the words it begins with', () => {
     expect(openingSaid([{ id: 'a', topic: 'the beta', agent: 'Site', isTold: true }], { times: 0, tongue: 'en', isAgain: true })).toBe('Back to the beta. Got a minute now?')
   })
   it('are warm and short, name what it is about, and are never the same twice in a row', () => {
+    const other = [{ id: 'a', topic: 'Giá điện thoại', agent: 'Shop', question: 'Đổi giá điện thoại?' }], more = [...other, { id: 'b', topic: 'Kệ sách', agent: 'Site', question: 'Sắp lại kệ sách?' }]
+    for (const times of [0, 1, 2]) {
+      expect(openingSaid(other, { times, tongue: 'en' })).toBe('Shop has a question for you. Want to hear it?')
+      expect(openingSaid([{ ...other[0]!, topic: 'Phone prices', question: 'Shall I change the phone prices?' }], { times, tongue: 'vi' })).toBe('Shop có câu hỏi. Nghe luôn không?')
+      expect(openingSaid(more, { times, tongue: 'en' })).toMatch(/two things.*Shop's question first/i)
+      expect(openingSaid(more, { times, tongue: 'en', isAgain: true })).toMatch(/two things.*Shop's question first/i)
+    }
+    expect(openingSaid(other, { times: 0, isBack: true, tongue: 'en', done: ['Docs'] })).toBe('Welcome back. Docs is done. Shop has a question for you. Want to hear it?')
+    expect(openingSaid([{ ...other[0]!, isTold: true }], { times: 0, tongue: 'en' })).toBe('Shop has something for you. Want to hear it?')
+    const at = new Date(2026, 5, 1, 18).getTime()
+    expect(openingSaid(other, { times: 0, tongue: 'en', by: at, now: at - 3_600_000 })).toBe('Shop has a question for you, by 18:00.')
+    expect(newsAndSaid('Docs is done.', other, { tongue: 'en' })).toBe('Docs is done. And Shop has a question for you. Got a minute?')
     expect(openingSaid(one, { times: 0, tongue: 'en' })).toBe("Hey, got a minute? It's about phone prices.")
     expect(openingSaid(three, { times: 0, tongue: 'en' })).toBe('Got a minute? Three things, phone prices first.')
     expect(openingSaid(one, { times: 0, tongue: 'vi' })).toBe('Rảnh một phút không? Về Phone prices.')

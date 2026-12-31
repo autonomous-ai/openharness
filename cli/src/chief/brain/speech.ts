@@ -157,6 +157,8 @@ export const promisesReminder = (said: string, heard = ''): boolean => sentences
 /** Only what [text] asks them. */
 export const questionsIn = (text: string): string => sentences(text).filter((one) => one.endsWith('?')).join(' ')
 
+/** Two of one agent are named once: "Shop's questions". */
+export const eachOnce = (topics: readonly string[]): string[] => [...new Set(topics)].map((one) => (topics.filter((other) => other === one).length > 1 ? one.replace(/(?<=['’]s question)$/u, 's').replace(/^câu hỏi của /u, 'các câu hỏi của ') : one))
 const list = (names: string[], and: string): string => names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} ${and} ${names.at(-1)}`
 const some = (names: string[], and: string, others: (n: number) => string): string =>
   names.length <= 3 ? list(names, and) : `${names.slice(0, 2).join(', ')} ${and} ${others(names.length - 2)}`
@@ -337,7 +339,7 @@ export const nothingSaid = (b: Behind, tongue: Tongue): string => isBehind(b) ? 
 export function countSaid(topics: string[], b: Behind, tongue: Tongue): string {
   const n = topics.length
   if (n === 0) return isBehind(b) ? nothingSaid(b, tongue) : tongue === 'vi' ? 'Không có gì cần quyết.' : 'Nothing needs you.'
-  const more = behindSaid(b, tongue), count = COUNTS[tongue][n] ?? String(n), which = list(topics, tongue === 'vi' ? 'và' : 'and')
+  const more = behindSaid(b, tongue), count = COUNTS[tongue][n] ?? String(n), which = list(eachOnce(topics), tongue === 'vi' ? 'và' : 'and')
   if (tongue === 'vi') return `${more ? 'Mới có' : 'Có'} ${count} việc cần quyết${n <= 3 ? `: ${which}` : `, gấp nhất là ${topics[0]}`}.${more ? ` ${more}` : ''}`
   const waits = `${n === 1 ? 'One thing waits' : `${count.replace(/^./, (first) => first.toUpperCase())} wait`} ${more ? 'so far' : 'for you'}`
   return `${waits}${n <= 3 ? `: ${which}` : `, ${topics[0]} first`}.${more ? ` ${more}` : ''}`

@@ -19,7 +19,7 @@ import { isSame, mostly } from '../reads.js'
 import { isAsking } from './standing.js'
 import { isGreeting } from '../opening.js'
 import { remindsOf } from '../when.js'
-import { asksFirst, inWords, stuckSaid, wantsTopic } from '../picking.js'
+import { asksFirst, stuckSaid, topicsSaid, wantsTopic } from '../picking.js'
 import { othersNamed } from '../other.js'
 import { SessionFailed, type Run } from '../session.js'
 import { limitsIt } from '../second.js'
@@ -484,7 +484,7 @@ export function openByModel(talk: Talking): ByModel {
     // How many wait for them comes first, and from what is there: the model spoke of other things with five waiting.
     if (isPicture && !acting) onceTheirs(() => {
       code.push('they ask for the whole picture: how many decisions wait is said first, counted by code')
-      talk.begin(turn, countSaid(talk.waits().map(({ topic }) => inWords(topic, talk.tongue)), talk.behind(), talk.tongue))
+      talk.begin(turn, countSaid(topicsSaid(talk.waits(), talk.tongue), talk.behind(), talk.tongue))
     })
     const { theirs } = talk.brief.cannot()
     if (asksStuck(heard) && theirs.length && !acting) onceTheirs(() => {
