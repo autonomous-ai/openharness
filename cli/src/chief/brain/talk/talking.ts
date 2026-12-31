@@ -112,6 +112,8 @@ export interface Answering extends Turn {
   codes?: { text: string; stands?: Stands }
   /** Asked right behind the answer, of orders that did not go: until it is said, nobody was asked. [stands]: what a yes to it is to, where it had been read back before. */
   also?: { text: string; again: Again[]; stands?: Stands }
+  /** What was before them, and is once they are through (`lapsed`). */
+  lapses?: State['lapsed']
   id: string
   /** They said something of their own beside their answer: the next of what they picked comes after that. */
   goesOn?: true
@@ -282,6 +284,11 @@ export const putsOwn = ({ offer, crowd, things, again, leaves }: Stands = {}): b
 /** What of a line stands for their next words. */
 export const standsOf = ({ went, put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, means, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, did, cameFor, picks, rest, queue, replyTo, near, place, several, isPast }: Stands): Stands => Object.fromEntries(Object.entries({ went, put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, means, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, did, cameFor, picks, rest, queue, replyTo, near, place, several, isPast }).filter(([, one]) => one !== undefined))
 
+/** What Chief said that it would do of what it asked, or read back as theirs. */
+export const wouldDo = (last: Before | undefined): number | undefined => last?.put?.option ?? last?.advice?.option
+/** Whether [last] left them something to answer. */
+export const isAskedBy = (last: Before | undefined): boolean => last !== undefined && (putsOwn(last) || last.second !== undefined || last.put !== undefined || last.opens !== undefined || last.text.includes('?'))
+
 /** They said more in the same breath, and nothing is before them for that. What Chief came for waits still. */
 export const onlyCameFor = ({ cameFor }: Stands): Stands => (cameFor ? { cameFor } : {})
 
@@ -409,7 +416,9 @@ export interface State {
   /** [kept]: put off as they want time for it, and what Chief said to that, '' once it was put to them again. In this talk they may still have it. */
   table?: { id: string; at: number; kept?: string; /** The line to them broke since. */ broke?: true }
   /** What the talk before this one had asked last, or what was put to them since they spoke: a yes is not to that, and it is put to them again. */
-  askedLast?: { id: string; at: number }
+  askedLast?: { id: string; at: number; /** What Chief said that it would do. */ would?: number }
+  /** What was read back or offered, and is before them no more: they were silent since, or cut it off before its end. A yes is not to that, and it is put to them again, once. */
+  lapsed?: Before & { /** They asked something else since. */ isBehind?: true; /** Its agent was asked something of it first: what comes meanwhile leaves it so. */ isAsked?: true }
   /** When a call beside the Pro was last heard. */
   callAt?: number
   before?: Before

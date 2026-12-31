@@ -113,6 +113,8 @@ const IS_HUM = whole(HUM_YES)
 export const isHum = (text: string): boolean => IS_HUM.test(plain(text)) || HUM_NO.test(text)
 /** One with no word in it at all, which may be anybody's in the room: "Mhmm.", "uh-huh", "uh-uh". "Ừ" and "dạ" are words. */
 export const isBareHum = (text: string): boolean => isHum(text) && !/^(?:ừ+|ừa|dạ)$/u.test(plain(text))
+/** A yes to something that is before them no more. "Mm-hm" may be to anybody, "ừ" is a word. */
+export const isYesAnew = (text: string): boolean => !isBareHum(text) && (isHum(text) || (isYes(text) && isYesOrNo(text)))
 /** A sound, not a turn: nobody expects an answer to it. */
 export const isNoise = (text: string): boolean => !isHum(text) && !ONE_SOUND.test(text) && plain(text).split(' ').every((word) => !word || SOUNDS.has(word))
 
