@@ -8,9 +8,9 @@ each person on an open Qwen, made with Hugging Face TRL and PEFT. In no Harness 
 ([on one person's calls](#with-many-calls)).
 
 ```sh
-./setup.sh                                          # once: all it installs is in home/
+./setup.sh                                          # once: all it installs is in home/. As root, where it is to serve
 home/venv/bin/python sweep.py quick                 # does it all work here
-home/venv/bin/python serve.py                       # takes each person's calls, learns from them, and answers with their own model
+sudo ./service.sh gpu-2                             # one more GPU server: from now on it learns people's calls and answers with their own models
 home/venv/bin/python score.py decisions.jsonl       # how often Chief's own pick is their call; needs no card
 home/venv/bin/python dataset.py decisions.jsonl     # how many there are, and how they divide
 ```
@@ -21,40 +21,63 @@ One night alone, by hand: `home/venv/bin/python nightly.py people/kim --zone Asi
 ## A night
 
 1. The decisions come in on standard input. The run works on a copy in the person's folder, which only its owner can open,
-   and removes it when it ends, also when it fails or is stopped. It has no way out to the network.
-2. The newest two fifths of their calls are held out. Under 40 of those (100 calls) it says "not enough yet" and trains
-   nothing.
-3. It trains an adapter on the newest 2,500 of the rest, each shown once (up to three times where there are few), and asks
+   and removes it when it ends, also when it fails or is stopped. The model is on the disk, and nothing is fetched.
+2. The newest two fifths of the calls that they made without having heard Chief's pick judge it, a thousand at most, and all since the first of these is held out.
+   What they decided after they had heard Chief's pick is learned from, and judges nobody. What they decided in a way of their own, with none of the options, is
+   learned from and held out like the rest, and judges only the bar (5): no pick can be right about it. Under 40 that judge (100 calls) it says "not enough yet" and trains nothing.
+3. It trains an adapter on all of the rest, each shown once (up to three times where there are few), and asks
    for the held-out calls: that one, and recalling: Chief's own pick where it was made with past calls beside it, else the
    untrained model with the same. Beside them stands what needs no model: what the agent proposes, always the first, the most
    common.
 4. Training is used where it had more of those calls right than recalling, and more than each of the others. What is used is
-   then trained the same way once more, on all their calls: the newest say most of what they are like now.
+   then trained the same way once more, on all their calls: the newest say most of what they are like now. The one that was judged stays
+   beside it, in its folder (`adapter/judged`), where there is a bar (5).
 5. It finds from how sure on Chief may decide alone, on those of the held-out calls that it could ever take: its answer is what
    the agent proposes, nothing in it is final, and the reading of it is sure (`read` 0.95 or more). From the surest down, as
-   far as nine in ten were right, over 50 at least; else there is no such bar.
+   far as nine in ten holds: by the lower end of where the true share lies, nine times in ten it is no less. All of 15 right is the
+   least that says so; else there is no such bar. Where they went a way of their own its answer is a wrong one. The bar holds for the
+   model that it was found with, so that one says how sure: on 507 calls that none had seen, 56 pairs of two models each, another model
+   took from 0 to 75 in 100 by it, 83 in 100 of them right, and its own 21 in 100, 88 right, 84 in the worst pair (2026-12-31),
+   before what cannot be undone was left out.
 6. It prints one line, "recalled 20, trained 26 of the same 40 calls (6 to 0, p 0.03): trained is used", and writes its
-   numbers to `runs.jsonl`. None of their words are in either. The same decisions again are "nothing new".
+   numbers to `runs.jsonl`, also how it did on the held-out calls that they made after they heard Chief's pick (`seen`),
+   and on those where they went against what the agent proposed (`against`), all of calls with an option; and how many of those that
+   judged the bar were in a way of their own (`own`). None of their words are in either. The same decisions again are "nothing new".
 
-One night at a time on a computer, five hours at most, one adapter a person.
+One night at a time on a card, two hours and a minute more for every 40 calls, eight hours at most, one adapter a person, or two with a bar, 160 MB each. First comes who never
+had one, then whose last one is longest ago: nobody has more of the cards than others, however often they send. One that is cut off by a restart is begun again, once.
 
 ## When Chief asks
 
-`serve.py` keeps the base on a card and answers for each person with their adapter, as long as their last night says that
-trained is used. The calls they send are learned from on the second card where there is one, one person after the other, and
-are gone from there once it has ended. It knows a person by their key alone, and a new key makes a new person, 100 at most:
-it listens on its own computer only (`--address`), and belongs behind a server that lets nobody in but Chief
-([what is said over HTTP](../docs/decision-model.md#the-card-over-http)). A question is asked once for each order of its
+`serve.py` keeps the base on the first card and answers for each person with their adapter, as long as their last night says that
+trained is used. Each further card learns from the calls that people send, for one person at a time. That takes
+two cards of 24 GB, or one of 48 that does both: one alone with less than 40 does not start, and says so.
+Only one runs for each name: a second one ends at once with `gpu-1 runs already`, and touches nothing.
+The calls are gone from there once it has learned. It listens to nobody: it asks the Harness server for its work, by a key of its
+own, and knows a person by an id alone ([how, and how there can be more of
+them](../docs/decision-model.md#where-it-learns-any-number-of-gpu-servers)). A question is asked once for each order of its
 options, all at once, and answered in 0.3 s (a 4090 at the other end of the tunnel). The first after a new adapter takes
-longer than the 5 s Chief gives it, and recalling's pick stands for that one. Nothing asked is kept or logged. Asked so, by
+longer than the 5 s Chief gives it, and recalling's pick stands for that one. What waited 5 s for the card is read for nobody. Nothing asked is kept or logged. Where the night has a bar the same
+question goes to the one that was judged too, and the answer is `{"letters": …, "judged": …, "alone": 0.853}`: Chief may decide alone where both pick the same and the
+judged one is as sure as the bar. Without a bar, or without that model, it is `{"letters": …, "alone": null}`. Five orders took 140 ms, and twice that for both. Asked so, by
 Chief's own code (`cli/src/chief/decide/own.ts`), it chose as in the test before on 177 of 178 calls: all but that first one,
-which a start now asks itself.
+which a start now asks itself. One question at a time for each person, 26 orders at most, 12,000 letters in one and 60,000 in all.
+
+Whose Chief has not asked for thirty days is forgotten, and whose calls no night could read 14 days after anything in their folder last changed.
+
+What goes between Chief and here goes through Harness's server. Where that changes it is released first, then these files on every GPU
+server (`systemctl restart chief-decide`), then the computers: each may then send what the next one takes.
+
+A card that learns has twenty hours a day for people's nights, and each person counts with the minutes of their last one, half an hour
+at least and two hours at most: that is the room a server says it has. One more card, or one more server, is all there is to do for more people.
 
 ## What the model is asked
 
 Kind, day and hour, question, options, what the agent itself proposes, facts and what Chief said, as they stood before the
 person answered. It answers with one letter, once for each order of the options, and what is likeliest over all of them is
-its answer: where an option stands says nothing. `dataset.py` lists the fields that go in, so a field added to a decision
+its answer: where an option stands says nothing. Behind the options stands one that is ours, `OWN_WAY`: "None of these: something of their own". It
+turns with the others, is the letter to learn where they went a way of their own, and is never the answer; how sure an answer is, is its share of all, this one
+among them. So a question has 25 options at most. `dataset.py` lists the fields that go in, so a field added to a decision
 later stays out until someone puts it in. Chief's `pick` stays out: shown it, the model would copy it. The tests change every
 other field and compare the prompts, and let a simple reader look for the answer in them where a coin decided it.
 
@@ -150,6 +173,43 @@ On the 507 two runs of the same training differ by up to 4. By that measure none
 - what they had said to their agents just before, beside the question (389);
 - each call learned twice, once with the end of what the agent wrote beside it (405, and 404 of the 500: 809 in place of 807);
 - and with those two thousand more of their answers, to whatever an agent wrote, as "goes along" or "wants it otherwise" (403).
+
+### What they answered in a way of their own
+
+Of the 6,493 answers of theirs that settle something 2,439 took an option. The others were left out of all that is above, and a model that never sees them believes
+that people always take one of the options. Learned from and asked with `OWN_WAY` behind the options (2026-12-31), two models, 1,607 calls that neither had seen:
+
+| | 780 calls | 827 calls |
+|---|---|---|
+| Which option, where they took one | 397 of 507 | 411 of 500 |
+| What the agent had proposed, and they went along with in their own words | 89 of 93 | 108 of 115 |
+| Of the tenth of all calls it was surest of, right | **0.91** | **0.88** |
+| The same with a model that knows of options alone | 0.76 | 0.84 |
+| Of the surest fifth, right | 0.84 | 0.81 |
+
+Learned twice, once with the end of what the agent wrote beside it, it is the same: 397 and 403.
+
+What they want in place of the options is not guessed: their own words were right in 11 of 136, and options written by a model that knows their past calls held what
+they wanted in 39 of 168, those of one that knows nothing of them in 36.
+
+`made_up.py --elsewhere` writes the decisions of somebody who never takes an option with one kind of thing.
+
+### What Auto takes
+
+898 of the 1,607 are left to the person by their kind or a plain word (`decide/final.ts`), and 254 of the other 709 as the model says "ask". 455 small ones are left,
+28 in 100 of all. Where the pick was not what they said, Qwen4 read, with thought, what they wrote: whether they would have minded that the agent went ahead (turned
+it down, wanted another thing, or had it stopped), only wanted to see or change a part first, or would have been content with it.
+
+| Auto says yes to a small thing where the pick is the agent's own and | of all calls | just what they said | not what they said, and fine to them | they would have minded | see or change a part first |
+|---|---|---|---|---|---|
+| nine in ten hold, as it is built | 1 in 100 (19 of 780, none of 827) | 0.84 | 0.00 | 0.05 | 0.11 |
+| eight in ten hold | 2 in 100 (32, none) | 0.72 | 0.04 | 0.12 | 0.12 |
+| three in four hold | 12 in 100 (71, 117) | 0.75 | 0.02 | 0.18 | 0.05 |
+| nothing else | 26 in 100 (172, 238) | 0.63 | 0.06 | 0.19 | 0.12 |
+
+Which small thing they would have minded can hardly be told beforehand: how sure their own model is tells two of them apart 61 and 57 times in 100 (50 is a coin),
+Qwen4 with thought, the agent's whole message and the 16 nearest past answers 49 and 52, a score learned from eleven things known of the call 57 and 56. It is no
+matter of a larger model.
 
 ## What they ask for with it
 

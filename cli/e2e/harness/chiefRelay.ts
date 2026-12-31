@@ -13,7 +13,6 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import type { ChiefTrainer } from './chiefTrainer.js'
 
 export interface ModelTool { name: string; input_schema?: Record<string, unknown> }
 export interface ModelRequest {
@@ -81,8 +80,6 @@ export class ChiefRelay {
   /** How DeepSeek fails, where it does: it refuses, never answers, answers and then says nothing, or breaks off before its first word; or does either of
    *  these two once it has said so much. */
   elsewhere?: { status: number } | 'hangs' | 'is silent' | 'breaks' | { says: string; then: 'is silent' | 'breaks' }
-  /** The server that teaches a model of the person's own, at `/own`: without it the relay has no such path. */
-  trainer?: ChiefTrainer
   /** So often it was asked, however it took that. */
   elsewhereAsked = 0
   /** A model, or a server between, that calls its tools also where the request says that it has none to choose (brain/door.ts). */
@@ -171,12 +168,10 @@ export class ChiefRelay {
     for await (const chunk of req) chunks.push(chunk as Buffer)
     const body = Buffer.concat(chunks).toString('utf8')
     this.sent.push(`${req.method} ${req.url}\n${JSON.stringify(req.headers)}\n${body}`)
-    const path = req.url!.split('?')[0]!, isOwn = path.startsWith('/own/')
-    // To the training server their own key goes too, made of this one: whose model it is.
-    const keys = [req.headers['x-api-key'], req.headers['xi-api-key'], ...(isOwn ? [] : [req.headers.authorization?.replace(/^Bearer /, '')])].filter((key) => key)
+    const path = req.url!.split('?')[0]!
+    const keys = [req.headers['x-api-key'], req.headers['xi-api-key'], req.headers.authorization?.replace(/^Bearer /, '')].filter((key) => key)
     for (const key of keys) this.keys.add(String(key))
     if (this.isKeyRefused || !keys.length) { res.writeHead(401, { 'content-type': 'application/json' }).end(JSON.stringify({ type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } })); return }
-    if (isOwn && this.trainer) return this.trainer.answer(req, res, path.slice('/own'.length), body)
     if (path.includes('/text-to-speech/')) return this.speak(body, res, /\/text-to-speech\/([^/]+)/.exec(path)![1]!)
     if (path.endsWith('/count_tokens')) { res.end('{"input_tokens":100}'); return }
     if (path.endsWith('/chat/completions') && this.says) {

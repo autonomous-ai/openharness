@@ -4,7 +4,7 @@ Chief, a small talking device on a desk, has put a question to a person, and the
 own: they settle it, but not by one of the ways as it stands: another thing, number, day, time, place or condition, or somebody else who is to decide it.
 later: they want to think, to look first, or to be asked again.
 over: the question is gone: it was done already, or nobody needs it any more.
-else: they settle nothing: they ask something, want to hear more, tell something, take note of what Chief told them, speak of another matter or to somebody else, or answer something else that Chief asked since.
+else: they settle nothing: they ask something, want to hear more, tell something, take note of what Chief told them, speak of another matter or to somebody else, or answer something else that Chief asked since. So does a sentence that stops before it says what they want.
 
 A short yes, as "yes", "okay", "sure", "right", "mhm" or "ừ", says yes to what Chief said last, and a short no says no to that. So look there first: what would come of the question by that? Where Chief said behind the question what it would do itself, a short yes is to that. Where Chief told them something last and asked nothing, a short word settles nothing.
 
@@ -32,12 +32,14 @@ So it is with the question "Order the chairs?" and the ways 1: Yes, order them, 
 "my back hurts on that chair" else
 "ask Paul for the key" else
 "I have to be home at eight" else
+"yes but the" else
 "okay" 1
 Chief: "Order the chairs? I'd wait." "okay" 2
 Chief: "Order the chairs? I'd wait." "no, order them" 1
 Chief: "They are brown. Order them?" "okay" 1
 Chief: "They are six, and come on Monday. I order them, yes?" "right" 1
 Chief: "They are brown." "okay" else
+Chief: "Take your time.", as they wanted to think: "yes, that is good" else
 Chief: "So no chairs?" "yes" 2
 Chief: "So no chairs?" "fine" 2
 Chief: "So no chairs?" "no, order them" 1
@@ -45,5 +47,10 @@ Chief: "Ask you again tonight?" "sure" later
 Chief: "I couldn't make that out. Once more?" "okay" else
 Chief: "Shall I tell Paul to wait?" "no, he can go on" else
 Chief: "Order them?", though they had said yes: "I said so already" 1
+
+With "The round table, or the long one?" and the ways 1: The round one, 2: The long one:
+"okay, do it" else
+"yes, the round one" 1
+Chief: "I'd take the long one." "okay, do it" 2
 
 A word that a way has too is no choice of it. Write one word, or one number.
