@@ -54,7 +54,9 @@ it.skipIf(!REAL_CLAUDE || !OLD)('what an agent tells between two calls is known 
     const all = kept(site), said = all.map(({ text }) => text)
     console.log(said.map((text, i) => `${all[i]!.n} ${all[i]!.from}: ${text.replace(/\n/g, ' / ').slice(0, 90)}`).join('\n'))
     expect(all.slice(0, before.length), 'what was known stands as it was').toEqual(before)
-    expect(texts(shop), 'nothing of the other is told again').toEqual(others)
+    // One that it said in passing may come now: the build of before kept none of those.
+    expect(texts(shop).slice(0, others.length), 'nothing of the other is lost').toEqual(others)
+    expect(texts(shop).slice(others.length).filter((text) => others.includes(text)), 'nothing of the other is told again').toEqual([])
     expect(new Set(all.map(({ n }) => n)).size, 'one number for each').toBe(all.length)
     const steps = ['The new pipe is in place.', 'The water runs again.', 'The floor is dry.', 'The tap is new. All of it works.', 'I went home.']
     for (const words of [...steps, 'The sink is mended.', 'The tap drips less.', 'The pipe is cut.', 'The drain is open.']) expect(said.filter((text) => text === words).length, `“${words}” is there`).toBe(steps.includes(words) || words === 'The sink is mended.' ? 1 : said.filter((text) => text === words).length ? 1 : 0)
