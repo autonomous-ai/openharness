@@ -27,7 +27,7 @@ describe('what they hear of it', () => {
     reader.add('Site'); docs = reader.add('Docs')
     decisions = await ordinaryDesk({ book, reader, model: 'm', log: () => {} })
     const session: Session = { close: async () => {}, ask: async () => { const out = await answer(); return { text: out, tokens: 1, run: { out, ms: 1 } } } }
-    talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, session, log: () => {}, whom: async () => odds, isCutOff: () => isCut, isTheirs })
+    talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, session, log: () => {}, whom: async () => odds, isCutOff: () => isCut, claims: async ({ sentences }) => (isCut ? [] : [...sentences]), isTheirs })
     decisions.follow(() => talk.changed())
     talk.line({ pro: true, quiet: false }); talk.line({ locked: false })
     talk.line({ touch: 'talk' }); await pass(50)

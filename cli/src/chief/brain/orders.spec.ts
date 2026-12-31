@@ -173,10 +173,10 @@ describe('in the talk', () => {
     expect(await say(heard)).toMatch(answer)
     expect([devices.sends, asks]).toEqual([[], 0])
   })
-  it('and a question alone still has its offer', async () => {
+  it('and a question alone goes to who may know it', async () => {
     verdict = async () => false; says = ['</say><offer code="CODE" to="Otter">What is the old font called?</offer><say>']
-    expect(await say('The old font, Otter has it. What was it called?')).toMatch(/Otter.*What is the old font called/i)
-    expect([devices.sends, asks]).toEqual([[], 1])
+    expect(await say('The old font, Otter has it. What was it called?')).toBe("I'm asking Otter.")
+    expect([devices.sends.map((one) => one.text.split('\n')[0]), asks]).toEqual([['What is the old font called?'], 1])
   })
   it('and where it does nothing with it twice, they hear that', async () => {
     says = ['Nothing new from Ribbon.']
@@ -226,15 +226,15 @@ describe('in the talk', () => {
     expect(devices.sends).toEqual([])
   })
   // "Mực nói tổng tiền bị sai." was offered to Mực itself, four times of four (2026-12-31).
-  it.each([['Otter says the count is off.', 'Otter'], ['Otter nói tổng bị sai.', 'Otter'], ['Otter vừa báo là tổng bị sai.', 'Otter']])('what an agent said is not offered to that one, though the model would tell it: "%s"', async (heard, to) => {
-    verdict = async () => false; asks = 1; says = ['']; tells = { agents: [to], message: heard.replace(/^Otter (?:says|nói|vừa báo là) /, '') }
+  it.each([['Otter says the count is off.', 'Otter'], ['Otter nói tổng bị sai.', 'Otter'], ['Otter vừa báo là tổng bị sai.', 'Otter']])('what an agent said does not go to that one, where it is read as nothing they want told: "%s"', async (heard, to) => {
+    verdict = async () => false; fits = async () => 'more'; asks = 1; says = ['']; tells = { agents: [to], message: heard.replace(/^Otter (?:says|nói|vừa báo là) /, '') }
     expect(await say(heard)).not.toMatch(/(?:tell|to|Nói|Bảo) Otter.*\?$/iu)
     expect(devices.sends).toEqual([])
   })
-  it.each(['Otter nói nhỏ thôi nhé.', 'Otter báo lại tổng đi.', 'Otter nói Ribbon tổng bị sai.', 'Emojis are out for Otter.'])('and what may be an order to it still is: "%s"', async (heard) => {
+  it.each(['Otter nói nhỏ thôi nhé.', 'Otter báo lại tổng đi.', 'Otter nói Ribbon tổng bị sai.', 'Emojis are out for Otter.'])('and what is read as an order to it goes: "%s"', async (heard) => {
     verdict = async () => false; asks = 1; says = ['']; tells = { agents: ['Otter'], message: heard }
-    expect(await say(heard)).toMatch(/Otter.*\?$/u)
-    expect(devices.sends).toEqual([])
+    await say(heard)
+    expect(devices.sends).toHaveLength(1)
   })
   // "We bought a clover green sofa": that word is no agent there, and "I didn't send that" is no answer to it.
   it('of a thing that has the name of one, nothing is said where only a claim would be', async () => {

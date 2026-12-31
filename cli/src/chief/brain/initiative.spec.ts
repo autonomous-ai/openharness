@@ -95,7 +95,7 @@ describe('a yes', () => {
   it('that its agent did not take waits, and "again" sends the very same', async () => {
     const d = idea(); await put(d)
     devices.taking = async () => ({ ok: false })
-    expect(await say('Yes.')).toBe('That did not reach Timer.')
+    expect(await say('Yes.')).toMatch(/did not reach Timer.*again\?$/)
     expect(decisions.get(d.id)!.how).toBeUndefined()
     devices.taking = async () => ({ ok: true })
     await say('Yes.')

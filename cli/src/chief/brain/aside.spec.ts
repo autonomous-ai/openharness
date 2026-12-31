@@ -57,7 +57,7 @@ beforeEach(async () => {
   ;[reader, devices, writes, given, steps, voices] = [new FakeReader(), new FakeDevices(), [], [], [], 0]
   ;[van] = ['Van', 'Shelf'].map((name) => reader.add(name))
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
-  delivery = openDelivery({ reader, decisions, devices })
+  delivery = openDelivery({ reader, decisions, devices, fits: async ({ message }) => (/shed/.test(message) ? 'more' : 'so') })
   talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, trace: ({ id, ...more }) => {
     const was = steps.find((one) => one.id === id)
     if (was) return Object.assign(was, more).id

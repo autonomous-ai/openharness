@@ -87,6 +87,12 @@ describe('a yes goes once, at the first', () => {
     const said = await say(yes)
     expect([said, isDone(said), went().length]).toEqual([said, true, 4])
   })
+  it('and what is plainly for all of them goes to all of them at once', async () => {
+    for (const name of ['Shop', 'Mail']) reader.add(name)
+    mind = async () => { await delivery.tell(talk.turn(), { agents: ['everyone'], message: 'Save your work.', words: talk.turn()!.heard }); return '<say></say>' }
+    const said = await say('Everybody saves their work.')
+    expect([said, isDone(said), went().length]).toEqual([said, true, 4])
+  })
   it.each(YES)('and to what cannot be taken back, asked once more: "%s"', async (yes) => {
     lasts = () => true
     await put(asks('The old photos take much room. Delete them?', ['Yes, delete them', 'No, keep them']))

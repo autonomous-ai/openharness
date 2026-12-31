@@ -86,7 +86,7 @@ describe('a no, or what is not about it, stops nobody', () => {
   })
 })
 describe('what cannot be undone goes with their yes alone', () => {
-  it('it stood behind the first line of what they said: lost, it does not go again unasked', async () => {
+  it('it stood behind the first line of what they said, and Chief asked for that line alone: lost, that line alone goes again', async () => {
     each(HELD, { ok: true })
     mind = async () => { await delivery.tell(talk.turn(), { agents: ['Docs'], message: 'Tidy the folder.', words: talk.turn()!.heard }); return '<say></say>' }
     const first = await say('Docs should tidy the folder and delete the old photos')
@@ -94,9 +94,8 @@ describe('what cannot be undone goes with their yes alone', () => {
     expect([first, n]).toEqual([first, 0])
     await say('Yes.')
     expect(devices.sends).toHaveLength(1)
-    const sent = devices.sends[0]!.text
     await ends({ again: true })
-    expect([first, sent, judged, devices.sends.length]).toEqual([first, sent, judged, 1])
+    expect(devices.sends.map(({ text }) => text)).toEqual(['Tidy the folder.', 'Tidy the folder.'])
   })
   it('the other of two, which deletes: the judge has the question beside it', async () => {
     const d = decisions.add({ kind: 'design', agent: docs.id, message: reader.write(docs, 'agent', 'Delete the old photos, or keep them?').n, question: 'Which one shall I delete?', options: ['The drafts', 'The photos'], facts: [], spoken: 'Which one shall I delete, the drafts or the photos?', pick: 0, why: 'x' })

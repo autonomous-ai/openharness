@@ -76,7 +76,9 @@ export function openLost(talk: Talking): Lost {
     // "The logo is new. Don't tell Docs." is about the logo.
     const said = pieces(heard), notTo = said.filter((one) => NOT_TO.exec(one)?.[1] === plain(talk.nameOf(agent)))
     if (!sent?.length && notTo.length && said.every((one) => notTo.includes(one) || NO_MORE.test(one))) return true
-    return NO_MORE.test(plain(heard)) && talk.lost.size === 1 && !talk.past[i - 1]?.said.trim().endsWith('?')
+    // Said alone it is to what went last: an older order, or one to another, is none of that.
+    const last = talk.past.slice(0, i).findLast((line) => line.sent?.length)
+    return NO_MORE.test(plain(heard)) && talk.lost.size === 1 && !talk.past[i - 1]?.said.trim().endsWith('?') && (!last || last.sent!.some((one) => one.agent === agent && (one.went === undefined || order(one.went) === order(text))))
   })
   const lostRows = (): Waits[] => {
     for (const row of [...talk.lost]) if (!row[1].decision && isSettled(row)) talk.lost.delete(row[0])
@@ -118,7 +120,8 @@ export function openLost(talk: Talking): Lost {
     // Since they said it, and not since it was lost: they may have typed it while it was held.
     const key = d?.id ?? `lost:${id}`, said = talk.past.find((line) => line.sent?.some((to) => to.id === id))
     // Only what surely never got there, and may the next time, goes by itself: else its agent could have it twice, and nobody would hear of it.
-    const isAsked = said?.again === true || !mayAgain, isUnknown = unknown === true
+    // Nor where so much was said since that nobody knows what came after it.
+    const isAsked = said?.again === true || !said || !mayAgain, isUnknown = unknown === true
     loses(key, { agent: agentId, text: one.text, ...(mayAgain && { mayAgain }), ...(d && { decision: d.id }) }, said ? Date.parse(said.t) : talk.now(), undefined, { isAsked, isUnknown })
     talk.trace({ kind: 'sent', title: `${talk.nameOf(agentId)} never got what was held for it`, agent: agentId, ...(d && { decision: d.id }), code: [said?.again ? 'it had gone once more by itself: they are asked' : isUnknown ? 'nobody knows whether it arrived: they are asked' : isAsked ? 'it would not get there the next time either: they are asked' : 'it goes once more by itself'] })
     if (isAsked) return await ask(key)
@@ -148,13 +151,21 @@ export function openLost(talk: Talking): Lost {
       return true
     }
     // Something of theirs was for that agent since, whatever became of it, the next they said was a no or a wait, or it is a word to stop, that would stop what came after: they are asked.
-    const next = talk.past.find((line) => line.heard && Date.parse(line.t) > at)
-    if (!one.mayAgain || hasNewer(id) || talk.past.some(({ t, sent, again: isAgain }) => !isAgain && Date.parse(t) > at && sent?.some((to) => to.agent === one.agent && order(to.went ?? '') !== order(one.text))) || (next && wantsNone(next.heard)) || isChange(one.text.split('\n')[0]!)) return false
+    const isOver = (): boolean => {
+      const next = talk.past.find((line) => line.heard && Date.parse(line.t) > at)
+      return hasNewer(id) || talk.past.some(({ t, sent, again: isAgain }) => !isAgain && Date.parse(t) > at && sent?.some((to) => to.agent === one.agent && order(to.went ?? '') !== order(one.text))) || (next !== undefined && wantsNone(next.heard))
+    }
+    if (!one.mayAgain || isOver() || isChange(one.text.split('\n')[0]!)) return false
     const turn: Turn = { heard: one.text.split('\n')[0]!, before: '', signal: new AbortController().signal, sent: [], done: new Map(), step: '' }
     // What cannot be taken back is asked about first, as is what nobody could tell that of: what was said around their yes is long over.
     const d = one.decision === undefined ? undefined : talk.decisions.get(one.decision)
     const lasting = await Promise.all([talk.delivery.whole(turn, { agents: [one.agent], words: one.text }), d && typeof d.call === 'number' ? talk.delivery.whole(turn, { decision: d.id, option: d.call }) : undefined])
-    if (lasting.some(Boolean) || talk.lost.get(id) !== one || hasNewer(id) || talk.current || talk.speaking || talk.guess) return false
+    // They may have taken it back while that was looked at.
+    if (!one.decision && isSettled([id, one])) {
+      talk.lost.delete(id)
+      return true
+    }
+    if (lasting.some(Boolean) || talk.lost.get(id) !== one || isOver() || talk.current || talk.speaking || talk.guess) return false
     const own = { agent: one.agent, from: talk.now(), to: Infinity }
     byItself.push(own)
     byItself.splice(0, byItself.length - TAKEN)

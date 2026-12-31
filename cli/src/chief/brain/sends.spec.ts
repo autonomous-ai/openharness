@@ -453,16 +453,13 @@ describe('words that went without the person (the review, 2026-12-29)', () => {
     expect(asked).toBe(0)
   })
 
-  it('what did not arrive goes again as the very same where they say so, never at an okay, and never as the other answer', async () => {
+  it('a yes to what did not arrive sends the very same again, and never the other answer', async () => {
     beta()
     await tap()
     devices.taking = async () => ({ ok: false, reason: 'It has stopped.' })
-    expect(await say('no')).toBe('That did not reach Site. It has stopped.')
+    expect(await say('no')).toBe('That did not reach Site. It has stopped. Send it again?')
     devices.taking = async () => ({ ok: true })
-    // They were asked nothing, and what goes again goes by their word.
     await say('okay')
-    expect(firsts()).toEqual(['Site: Keep it closed'])
-    await say('send it again')
     expect(firsts()).toEqual(['Site: Keep it closed', 'Site: Keep it closed'])
     expect(asked).toBe(0)
   })
@@ -971,9 +968,9 @@ describe('words that were all doubted go to nobody before they were said back', 
   const firsts = (): string[] => devices.sends.map((one) => one.text.split('\n')[0]!)
   it('nor by the model, with a clear name', async () => {
     tries = async () => { await delivery.tell(talk.turn(), { agents: ['Docs'], message: 'Wait until tomorrow.', words: talk.turn()!.heard }) }
-    await doubt('tell them to wait until tomorrow')
-    // The order is from before, and it is said back with whom it is for now.
-    expect(await say('Docs')).toBe('Shall I tell Docs: wait until tomorrow?')
+    // Nobody was spoken of, and the words may be others: they are asked for all of it, and a name alone sends nothing.
+    expect(await doubt('tell them to wait until tomorrow')).toMatch(/\?$/)
+    expect(await say('Docs')).toMatch(/\?$/)
     expect(devices.sends).toEqual([])
   })
   it('the third time is counted in one talk', async () => {

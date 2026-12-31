@@ -13,7 +13,7 @@ import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, docs: ChiefAgent, voices: number, isWeighty: boolean
-/** What the model does with their words and says, and what the second reader takes them for. */
+/** What the model does with their words and says, and what the one reader takes them for. */
 let model: (() => Promise<unknown>) | undefined, reply: string, takes: number | Way | undefined
 beforeEach(async () => {
   voices = 0; isWeighty = false; model = undefined; reply = 'I see.'; takes = undefined
@@ -71,10 +71,10 @@ describe('a clear answer', () => {
     picks(await ask(asks, yes, no), is); takes = is; isWeighty = true
     expect([await say(says), sent()]).toEqual([expect.stringMatching(/\?/), []])
   })
-  it.each(CLEAR.filter(([, , , , is]) => is === 0))('"%s" (%s / %s), "%s": where the second reader takes it for the other, nothing goes', async (asks, yes, no, says, is) => {
+  it.each(CLEAR.filter(([, , , , is]) => is === 0))('"%s" (%s / %s), "%s": what the one reader takes it for is what goes, whatever the model makes of it', async (asks, yes, no, says, is) => {
     picks(await ask(asks, yes, no), is); takes = 1
     await say(says)
-    expect(sent()).toEqual([])
+    expect(sent()).toEqual([no])
   })
 })
 
@@ -85,8 +85,8 @@ it.each(['Sure, tidy it.', "I'd love that.", 'Oh, definitely. It was time.'])('a
 it('a no in words of its own goes as the no of the question, whatever the words by themselves would be taken for', async () => {
   delivery = openDelivery({ reader, decisions, devices, lasts: async ({ chosen }) => chosen.startsWith('không không') })
   const d = await ask('Lá muốn dùng dữ liệu mẫu để thử trang phiếu. Cho dùng nhé?', 'Dùng dữ liệu mẫu để thử trang phiếu.', 'Không dùng dữ liệu mẫu để thử trang phiếu.')
-  const turn = { signal: new AbortController().signal, heard: 'không không dùng dữ liệu mẫu', asked: d, table: d.id, before: d.spoken, sent: [], done: new Map(), reading: async () => ({ options: [0, 0.9], ways: { own: 0, later: 0, over: 0, else: 0 } }) }
-  expect(await delivery.decide(turn as never, { decision: d.id, words: turn.heard })).toMatchObject({ ok: true })
+  takes = 1
+  expect(await say('không không dùng dữ liệu mẫu')).not.toMatch(/\?/)
   expect(sent()).toEqual([d.options[1]])
 })
 
@@ -123,7 +123,7 @@ describe('an order, once they were asked for whom it is', () => {
 })
 
 describe('thinking aloud', () => {
-  it.each(['else', 'later'] as const)('the model makes a guess of it, and the second reader takes it for none (%s): no guess is asked, and no yes sends one', async (way) => {
+  it.each(['else', 'later'] as const)('the model makes a guess of it, and the reader takes it for none (%s): no guess is asked, and no yes sends one', async (way) => {
     await ask('Keep the old shelf plan for the attic?', 'Keep the old shelf plan for the attic.', "Don't keep the old shelf plan for the attic.")
     takes = way; reply = 'Sounds like a no, then. Shall I tell Docs to drop the old shelf plan?'
     expect(await say('The attic. Who even goes up to the attic.')).not.toMatch(/\?/)
