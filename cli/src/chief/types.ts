@@ -13,10 +13,9 @@ export interface ChiefMessage {
   at: string
   /**
    * `person`: the person's own words, typed or spoken. `agent`: this agent's. `other`: another agent's words to it, or a
-   * program's, never the person's. `tool`: a call it made, in one line; never the result. `harness`: a notice, such as
-   * a limit reached.
+   * program's, never the person's. `harness`: a notice, such as a limit reached. What an agent ran is no message.
    */
-  from: 'person' | 'agent' | 'other' | 'tool' | 'harness'
+  from: 'person' | 'agent' | 'other' | 'harness'
   /** Keys and tokens already taken out. */
   text: string
   /** It was longer than a message may be here: this is its start and its end. */

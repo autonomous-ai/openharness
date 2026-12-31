@@ -367,7 +367,7 @@ describe('bringing it', () => {
   // "Would you like me to put the menu there?" is of the left here and of the right there. Found by the review.
   it('nor where what was said to one of them, or by it, before it asked is not the very same', async () => {
     const all = `The demo needs a currency. ${both}`
-    const said = (n: number, from: 'agent' | 'person' | 'tool', text: string) => ({ n, at: new Date(NOW + n).toISOString(), from, text })
+    const said = (n: number, from: 'agent' | 'person' | 'harness', text: string) => ({ n, at: new Date(NOW + n).toISOString(), from, text })
     const two = (one: ReturnType<typeof said>[], other: ReturnType<typeof said>[]) => {
       const agents = desk({ shop: all, site: all }), messages = new Map([['shop', one], ['site', other]])
       return { ...agents, reader: { ...agents.reader, read: async (id: string, { before = Infinity, after = 0, limit = 50 } = {}) => messages.get(id)!.filter((m) => m.n < before && m.n > after).slice(-limit) } }
@@ -376,12 +376,12 @@ describe('bringing it', () => {
       const n = 4, d = at.decisions.add({ ...money, agent: 'shop', message: n, why: 'x', facts: [] } as unknown as NewDecision)
       return (await join({ ...seen(at as never, 'site', [money]), message: n }, d, at as never)).decision !== undefined
     }
-    const told = [said(1, 'person', 'Get the demo ready'), said(2, 'tool', 'Bash: ls'), said(3, 'agent', 'It has two pages.'), said(4, 'agent', all)]
-    expect(await it_(two(told, told.map((m) => (m.from === 'tool' ? { ...m, text: 'Bash: pwd' } : m))))).toBe(true)
+    const told = [said(1, 'person', 'Get the demo ready'), said(2, 'harness', 'A limit was reached'), said(3, 'agent', 'It has two pages.'), said(4, 'agent', all)]
+    expect(await it_(two(told, told))).toBe(true)
     expect(await it_(two(told, told.map((m) => (m.n === 3 ? { ...m, text: 'It has one page.' } : m))))).toBe(false)
     expect(await it_(two(told, told.map((m) => (m.n === 1 ? { ...m, text: 'Get the shop ready' } : m))))).toBe(false)
     // Notes of its app are none of what was said.
-    expect(await it_(two(told, told.map((m) => (m.n === 2 ? { ...m, from: 'harness' as never, text: 'Resumed' } : m))))).toBe(true)
+    expect(await it_(two(told, told.map((m) => (m.n === 2 ? { ...m, text: 'Resumed' } : m))))).toBe(true)
     // Nor where what differs is not in the words that are kept: the middle of a long one, and what a picture shows.
     for (const n of [1, 3, 4]) expect([n, await it_(two(told, told.map((m) => (m.n === n ? { ...m, cut: true as const } : m))))]).toEqual([n, false])
     for (const what of ['[Image #1]', '[a picture]', '[Pasted text #2 +40 lines]']) {

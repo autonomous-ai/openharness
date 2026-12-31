@@ -63,7 +63,7 @@ const worksOn = async (first: string, more: Partial<ChiefAgent> = {}): Promise<v
   reader.write(lead, 'person', 'Get the new version ready.', { state: 'working', ...more })
   await pass(1)
   reader.write(lead, 'agent', first)
-  for (let i = 0; i < 12; i++) { await pass(1); reader.write(lead, 'tool', `Bash: step ${i}`) }
+  for (let i = 0; i < 12; i++) { await pass(1); reader.write(lead, 'agent', `Step ${i} is done.`) }
   await pass(1)
   expect(told(first)).toBe(1)
 }
@@ -73,7 +73,7 @@ const read = (words: string): number => looked.filter((one) => one.includes(word
 it('N1 one that stops with not a word more, once its last was told, is looked at all the same', async () => {
   await worksOn('The first half is done.')
   reader.write(lead, 'agent', 'The printer shows a code. Typed in here, the rest goes on.')
-  await pass(11); reader.write(lead, 'tool', 'Bash: a last check'); await pass(3)
+  await pass(11); reader.write(lead, 'agent', 'One more look at it.'); await pass(3)
   expect(told('The printer shows a code.')).toBe(1)
   reader.change(lead, { state: 'idle' })
   await pass(3)
@@ -93,11 +93,11 @@ it.each([true, false])('N3 one that stops while the news is put together is told
   const more: Partial<ChiefAgent> = isLooked ? {} : { startedBy: 'other-agent' }
   reader.write(lead, isLooked ? 'person' : 'other', 'Get the new version ready.', { state: 'working', ...more })
   await pass(1); reader.write(lead, 'agent', 'The first half is done.')
-  for (let i = 0; i < 9; i++) { await pass(1); reader.write(lead, 'tool', `Bash: step ${i}`) }
+  for (let i = 0; i < 9; i++) { await pass(1); reader.write(lead, 'agent', `Step ${i} is done.`) }
   // Just as it is read for the news, it stops.
   const { read: reads } = reader; let isOver = false
   reader.read = async function (this: FakeReader, id, how) { const found = await reads.call(this, id, how); if (!isOver && asked.length === 0) { isOver = true; reader.write(lead, 'agent', 'All of it is done, with one thing left open.', { state: 'idle' }) } return found }
-  await pass(1); reader.write(lead, 'tool', 'Bash: the last step')
+  await pass(1); reader.write(lead, 'agent', 'On to the last step.')
   await pass(6)
   expect(isOver).toBe(true)
   expect([told('The first half is done.'), told('with one thing left open.')]).toEqual([1, 1])
@@ -105,21 +105,14 @@ it.each([true, false])('N3 one that stops while the news is put together is told
 it('N3b and that it is over is told too, where it ends without a word just then', async () => {
   reader.write(lead, 'other', 'Get the new version ready.', { state: 'working', startedBy: 'other-agent' })
   await pass(1); reader.write(lead, 'agent', 'The first half is done.')
-  for (let i = 0; i < 9; i++) { await pass(1); reader.write(lead, 'tool', `Bash: step ${i}`) }
+  for (let i = 0; i < 9; i++) { await pass(1); reader.write(lead, 'agent', `Step ${i} is done.`) }
   const { read: reads } = reader; let isOver = false
   reader.read = async function (this: FakeReader, id, how) { const found = await reads.call(this, id, how); if (!isOver && asked.length === 0) { isOver = true; reader.change(lead, { state: 'idle' }) } return found }
-  await pass(1); reader.write(lead, 'tool', 'Bash: the last step')
+  await pass(1); reader.write(lead, 'agent', 'On to the last step.')
   await pass(6)
   expect(told('The first half is done.')).toBe(1)
   expect(asked.at(-1)).toMatch(/=== Lead [^\n]*\nfinished its turn/)
   const n = asked.length; await pass(20); expect(asked).toHaveLength(n)
-})
-it('N4 what it wrote is told however many steps it took since', async () => {
-  reader.write(lead, 'person', 'Get the new version ready.', { state: 'working' })
-  await pass(1); reader.write(lead, 'agent', 'The first half is done.')
-  for (let i = 0; i < 130; i++) { await pass(0.1); reader.write(lead, 'tool', `Bash: step ${i}`) }
-  await pass(1)
-  expect(told('The first half is done.')).toBe(1)
 })
 it('N5 after a restart the look at its end still has what was told before it, and none of that is told twice', async () => {
   await worksOn('The first half is done. It waits for the code on the printer.')
@@ -140,7 +133,7 @@ it('N7 where Think gives no answer it is told again, whole and once, also when i
   answers = async () => { if (fails-- > 0) throw new Error('no answer'); return 'ok' }
   reader.write(lead, 'person', 'Get the new version ready.', { state: 'working' })
   await pass(1); reader.write(lead, 'agent', 'The first half is done.')
-  for (let i = 0; i < 12; i++) { await pass(1); reader.write(lead, 'tool', `Bash: step ${i}`) }
+  for (let i = 0; i < 12; i++) { await pass(1); reader.write(lead, 'agent', `Step ${i} is done.`) }
   reader.write(lead, 'agent', 'And the rest too.', { state: 'idle' })
   await pass(30)
   expect(fails).toBeLessThan(0)

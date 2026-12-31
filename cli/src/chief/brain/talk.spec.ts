@@ -1133,7 +1133,6 @@ describe('a decision', () => {
 
   it('is explained when they do not know what it is about, and is not said again word for word', async () => {
     reader.write(site, 'person', 'Get the robot course ready for the summer school.')
-    reader.write(site, 'tool', 'Bash: open course.md')
     open(site, 'Primer first, or skip it?', { kind: 'design', spoken: 'ROS keeps theory at the back. Put a one-screen primer before the first command, or skip it?', options: ['Primer up front', 'Skip the primer'], facts: ['New students ask what a node is.'] })
     await tap()
     const said = ['ROS keeps the theory at the back. Put a one-screen primer before the first command, or skip it?', 'Site is writing the robot course for your summer school. New students get lost at the first command. Explain the basics on one screen first?']

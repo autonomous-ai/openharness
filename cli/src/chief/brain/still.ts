@@ -44,7 +44,7 @@ export async function shownIn(reader: Pick<Reader, 'read'>, agent: ChiefAgent | 
   const [asked, ...since] = await from(reader, agent.id, message)
   if (asked?.n !== message || !isAskedIn(question, asked)) return undefined
   const at = since.findIndex((one) => isAskedIn(question, one)), isLast = !since.slice(at + 1).some((one) => isAskedIn(question, one))
-  return at < 0 || (isLast && asked.onScreen && !since[at]!.onScreen && since.slice(0, at).every((one) => one.from === 'agent' || one.from === 'tool')) ? question : undefined
+  return at < 0 || (isLast && asked.onScreen && !since[at]!.onScreen && since.slice(0, at).every((one) => one.from === 'agent')) ? question : undefined
 }
 const isAskedIn = (question: Question, one: ChiefMessage): boolean => one.from === 'agent' && isWritten(question, one.text)
 /** "Should I open it?" in its text is "Open it?" on its screen. */
@@ -65,7 +65,7 @@ export async function onItsScreen(reader: Pick<Reader, 'read'>, agent: ChiefAgen
   // Whatever was said between the two, by its agent or to it, may have made another matter of the same words.
   const [asked, ...since] = message ? await from(reader, agent.id, message) : []
   if (asked?.n !== message || isAskedIn(question, asked)) return undefined
-  const at = since.findIndex((one) => isAskedIn(question, one)), isNext = since.slice(0, at < 0 ? undefined : at).every((one) => one.from === 'tool')
+  const at = since.findIndex((one) => isAskedIn(question, one)), isNext = at === 0 || !since.length
   return isNext && (at < 0 || await shownIn(reader, agent, since[at]!.n)) ? question : undefined
 }
 

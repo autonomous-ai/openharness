@@ -92,7 +92,7 @@ export function openWaits({ reader, decisions, ask, nameOf, isLooking, trace, lo
       if (!message) return true
       // A delivery settles only the question it was sent for, in called(). Never offer it as a keyboard answer here.
       const said = (await writtenSince(reader, agent, message, isFresh)).filter((m) =>
-        m.from !== 'tool' && m.from !== 'harness' && !decisions.sentByUs(agent, m))
+        m.from !== 'harness' && !decisions.sentByUs(agent, m))
       const from = said.findIndex((m) => (read ? m.n > read : !d.still || m.at > d.still))
       if (from < 0 || said.slice(from).every((m) => isAnothers(d, m))) return true
       const part = said.slice(from, from + PART)

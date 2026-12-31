@@ -23,7 +23,7 @@ const LINE_MAX = 600
 
 /** A message that has no number yet. */
 export interface Said {
-  from: ChiefMessage['from']
+  from: ChiefMessage['from'] | 'tool'
   text: string
   cut?: true
   /** Of `other`: a program's, a hook's or a schedule's, not an agent's. */
