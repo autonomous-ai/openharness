@@ -300,7 +300,7 @@ export function openAsksBack(talk: Talking): AsksBack {
     if (turn.currentFact && stands.offer) stands.offer.fact = turn.stands.offer?.fact
     // With a limit of theirs it may not be so.
     const comes = d?.comes && option === d.comes.option && !isMore && !wrongTongue(d.comes.said, talk.tongue) && text.length + d.comes.said.length < MOST_WHOLE ? d.comes.said : undefined
-    const all: Stands = { ...stands, second: { key, agents, ...(comes && { comes }), ...(turn.rest && { rest: turn.rest }), at: (decision !== undefined && turn.second?.key.startsWith(`${decision}|`) ? turn.second.at : undefined) ?? (decision === undefined || turn.table === decision ? turn.tableAt : turn.putAt?.(decision)) ?? turn.from }, ...(asks && { asks: asks.id }) }
+    const all: Stands = { ...stands, second: { key, agents, ...(comes && { comes }), at: (decision !== undefined && turn.second?.key.startsWith(`${decision}|`) ? turn.second.at : undefined) ?? (decision === undefined || turn.table === decision ? turn.tableAt : turn.putAt?.(decision)) ?? turn.from }, ...(asks && { asks: asks.id }) }
     // Ordered of both, and of one of them once more, it is in what they are asked already.
     const asked = new Set(content(words_)), isIn = (one: { agents: string[]; words: string }): boolean => one.agents.every((id) => agents.includes(id)) && content(one.words).every((word) => asked.has(word))
     const later = [...new Set((turn.seconds?.all ?? []).slice(1).filter((one) => !isIn(one)).flatMap((one) => one.agents))].map(talk.nameOf)
