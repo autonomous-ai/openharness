@@ -285,6 +285,8 @@ export interface TalkOptions {
   orders?: (asked: MaybeOrder, signal: AbortSignal) => Promise<boolean | undefined>
   /** Whether what stands where a name does is an agent's, misheard, or a word of its own (nearName.ts). Left out, nobody could say. */
   isMisheard?: (asked: MaybeName, signal: AbortSignal) => Promise<boolean | undefined>
+  /** A decision as its agent wrote it, where [decisions] has it in the language they talk in (inTheirs.ts). */
+  asWritten?: (d: Decision) => Decision
   /** What a question is called in the language they talk in, where its own is another (topics.ts). Left out, nobody could say. */
   topicElse?: (asked: OtherTopic, signal: AbortSignal) => Promise<string | undefined>
   /** Whether they call somebody in the room by name, and say it to that one (toWhom.ts). Left out, nobody could say. */
