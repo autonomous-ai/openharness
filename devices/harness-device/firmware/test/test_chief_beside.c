@@ -20,7 +20,8 @@ int main(void)
 {
     ht_character_t c = {0};
     assert(ht_character_select(&c, HT_CHARACTER_FOCUS));
-    static ht_need_t rows[2] = {{.id = "n1", .agent = "a", .text = "Run it now?"}, {.id = "n2", .agent = "b", .text = "Or later?"}};
+    static ht_need_t rows[2] = {{.id = "n1", .agent = "a", .text = "Run it now?", .kind = HT_NEED_PANE},
+                                    {.id = "n2", .agent = "b", .text = "Or later?", .kind = HT_NEED_PANE}};
     ht_needs_replace(&needs, rows, 2, 2, 1000);
     for (unsigned n = 0; n < 60; n++) {
 #ifdef CHIEF

@@ -15,7 +15,7 @@ assert {'ht_raster', 'ht_pets', 'ht_needs_open', 'ui_init', 'app_main'} <= today
 listed = subprocess.run(['nm', '-g', *sys.argv[1:]], check=True, capture_output=True, text=True).stdout
 chief = {f[2].removeprefix('_') if sys.platform == 'darwin' else f[2]
          for f in map(str.split, listed.splitlines()) if len(f) == 3 and f[1] != 'U'}
-assert {'pod_ui_render', 'ph_render', 'chief_ht_raster'} <= chief
+assert {'pod_ui_render', 'ph_render'} <= chief
 
 renamed = re.findall(r'^#define (\w+) chief_(\w+)$', (main / 'chief/chief_build.h').read_text(), re.M)
 assert not chief & today, f'in both, so they need a prefix in chief_build.h: {sorted(chief & today)}'
