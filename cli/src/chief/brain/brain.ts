@@ -32,6 +32,7 @@ import { openReach } from './reach.js'
 import { prompt } from './prompts.js'
 import { pickBeside } from '../decide/recall.js'
 import { openOwn } from '../decide/own.js'
+import { openWrote, type WroteLast } from '../decide/wrote.js'
 import { proposes } from '../decide/proposes.js'
 import { openAway } from './away.js'
 import { holdLooks, isCutOff, LookFailed, reason, takesKey, untilFree, whenAsked } from './reason.js'
@@ -110,7 +111,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   const lasts = lastsBy(word, () => reader.agents().map(({ name }) => name))
   const theirs = openInTheirs(decisions, { ask: (of, tongue, signal) => writeTheirs(of, tongue, accessFor('think'), signal), tongue: () => talk?.tongue() })
   const delivery = openDelivery({ reader, decisions: theirs.decisions, asWritten: theirs.asWritten, devices, trace: inTalk, lasts, fits: (written, signal) => fitOf(written, word, signal), settles: (wanting, signal) => settledOf(wanting, word, signal), isOpen: (picked, signal) => isOpenWhich(picked, word, signal), needs: needsBy(word, log), picks: picksBy(word) })
-  let think: { think: Think; session: Session; past: Past; trainer?: Trainer; ideas: IdeaMind } | undefined
+  let think: { think: Think; session: Session; past: Past; wrote: WroteLast; trainer?: Trainer; ideas: IdeaMind } | undefined
   /** When they last asked for an idea and there was none, on whichever computer: for the Chief that thinks after this one, too. */
   let wished: number | undefined
   const reach = openReach({
@@ -153,18 +154,18 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
       if (!on) {
         const was = think
         think = undefined
-        await Promise.all([was?.think.close(), was?.session.close(), was?.past.close(), was?.trainer?.close(), was?.ideas.close()])
+        await Promise.all([was?.think.close(), was?.session.close(), was?.past.close(), was?.wrote.close(), was?.trainer?.close(), was?.ideas.close()])
         return
       }
       const own = openSession({ name: 'think', engine, system: prompt('think'), tools: tools.access('think'), model: thinkDoor.model, folder, log, onFresh: () => think?.think.fresh(), thinks: THINKS, waits: () => engine.file() ? untilFree() : engine.ready, trace, took: (is) => { if (!isTheirs('think')) took(is) } })
-      const trained = model.decide && openOwn(model.decide)
+      const trained = model.decide && openOwn(model.decide), wrote = openWrote(reader, log)
       const past = openPast({ book, reader, decisions, access: accessFor('think'), checks: model, log, trace, pace: write.pace, told: () => think?.trainer?.look() })
       think = {
         session: own,
         think: openThink({
           folder, reader, decisions, notes, session: own, ask: asking(accessFor('think')), log, trace, from,
-          recall: (d, all, signal) => pickBeside(d, [...decisions.past(), ...all], accessFor('think'), { signal }),
-          own: trained && ((d, all, signal) => trained(d, [...decisions.past(), ...all], signal)),
+          recall: (d, all, signal) => pickBeside(d, [...decisions.past(), ...all], wrote.before(d.t), accessFor('think'), { signal }),
+          own: trained && ((d, all, signal) => trained(d, [...decisions.past(), ...all], wrote.before(d.t), signal)),
           proposes: (asked, signal) => proposes(asked, model, signal),
           // Also where the pick stayed what it was: what is brought to them, or taken, waited for it.
           picked: (id) => { decisions.weighed(); auto?.look(id) },
@@ -176,6 +177,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
           },
         }),
         past,
+        wrote,
         trainer: model.decide && openTrainer({ book, decisions, past, decide: model.decide, log, trace }),
         // The third mind: a Claude Code of its own for each round, on a smarter model where there is one. It waits for nobody, and nobody for it.
         ideas: openIdeas({

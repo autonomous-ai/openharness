@@ -16,6 +16,7 @@ import { prompt } from '../brain/prompts.js'
 import { redact } from '../listen/redact.js'
 import { chancesOf, LookFailed, reason, type LookAccess } from '../brain/reason.js'
 import { isHandedOver } from './handedOver.js'
+import type { Wrote } from './wrote.js'
 
 const NEAREST = 12
 /** About 900 tokens. */
@@ -145,13 +146,17 @@ function told({ question, options, proposed, call, words, reason: because }: Dec
   return `- ${clip(question, 160)}${offered === undefined ? '' : ` Proposed: ${clip(offered, 80)}.`} They took: ${took}.${theirs && ` "${theirs}"`}`
 }
 
-/** What stands before a question: the past calls most like it, and the last ones of the same hours, of those they had answered when it was opened. [count]: how many of them there are. */
-export function beside(asked: Asked, all: readonly Decision[], zone = HERE): { text: string; count: number } {
+/** What they wrote last to their agents (wrote.ts), as it stands before a question: which of it, and how. */
+const wroteTo = ({ t }: Asked, wrote: readonly Wrote[]): string => wrote.filter(({ at }) => Date.parse(at) < Date.parse(t)).map(({ to, text }) => `- To ${clip(to, 30)}: "${clip(text, 200)}"`).join('\n')
+
+/** What stands before a question: the past calls most like it, the last ones of the same hours, of those they had answered when it was opened, and what they had written last to their agents. [count]: how many
+ *  calls there are. Without any nothing does. The nights know of no messages (training/dataset.py `beside`). */
+export function beside(asked: Asked, all: readonly Decision[], wrote: readonly Wrote[], zone = HERE): { text: string; count: number } {
   const past = known(asked, all), like = nearest(asked, past, zone), opened = Date.parse(asked.t)
   if (!like.length) return { text: '', count: 0 }
-  const last = past.slice(-LAST).filter((d) => opened - answeredAt(d) <= LAST_MS)
-  const lines = (some: readonly Decision[]): string => some.map(told).join('\n')
-  return { text: `What they chose before:\n\n${lines(like)}${last.length ? `\n\nWhat they decided last, the newest last:\n\n${lines(last)}` : ''}\n\nWhat they are asked now:\n\n`, count: new Set([...like, ...last]).size }
+  const last = past.slice(-LAST).filter((d) => opened - answeredAt(d) <= LAST_MS), lines = (some: readonly Decision[]): string => some.map(told).join('\n')
+  const parts = [['What they chose before:', lines(like)], ['What they decided last, the newest last:', lines(last)], ['What they wrote last to their agents, the newest last:', wroteTo(asked, wrote)]]
+  return { text: `${parts.filter(([, its]) => its).map((part) => part.join('\n\n')).join('\n\n')}\n\nWhat they are asked now:\n\n`, count: new Set([...like, ...last]).size }
 }
 
 /** The first fact of all, where it is known: no other says as much of what they will choose. */
@@ -188,10 +193,10 @@ export function likeliest(mean: readonly number[]): { pick: number; best: number
   return { pick: options.indexOf(best), best, isOther: mean.at(-1)! > best }
 }
 
-/** Chief's pick for a decision that is open, with the person's past calls beside it: the likeliest of its options over every order of them and
+/** Chief's pick for a decision that is open, with the person's past calls and their last words beside it: the likeliest of its options over every order of them and
  *  [OWN_WAY], a second in all. Undefined when there are none, or the model gave no answer: then the look's stands. */
-export async function pickBeside(decision: Decision, all: readonly Decision[], access: LookAccess, { signal }: { signal?: AbortSignal } = {}): Promise<Better | undefined> {
-  const before = beside(decision, all), options = decision.options.length, count = options + 1, until = signal ?? new AbortController().signal
+export async function pickBeside(decision: Decision, all: readonly Decision[], wrote: readonly Wrote[], access: LookAccess, { signal }: { signal?: AbortSignal } = {}): Promise<Better | undefined> {
+  const before = beside(decision, all, wrote), options = decision.options.length, count = options + 1, until = signal ?? new AbortController().signal
   if (!before.count || options < 2 || options > MOST_OPTIONS || until.aborted) return undefined
   const words = Array.from({ length: count }, (_, i) => letterOf(i).toLowerCase())
   const logs = await Promise.all(orders(count).map(async (order) => (await chancesOf({ system: prompt(PICK_PROMPT), text: put(decision, before.text, HERE, order), access, words, timeoutMs: PICK_MS, signal: until })).map((one) => Math.log(Math.max(one, LEAST)))))

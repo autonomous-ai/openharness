@@ -189,6 +189,9 @@ const dayOf = (at: number): string => new Date(at).toISOString().slice(0, 10)
 /** What a timer's words have in common, though it counts. Undefined for short ones. */
 const alike = ({ at, words }: Pick<Row, 'at' | 'words'>): string | undefined => (words.length > SHORT_LETTERS ? `${dayOf(at)} ${words.replace(/\d+/g, '#').slice(0, 80)}` : undefined)
 
+/** The project of a folder on any computer: its name. */
+export const projectOf = (folder: string): string => folder.split(/[\\/]/).findLast(Boolean) ?? ''
+
 /** Goes through what a session tells, from its beginning on, and has what they answered in it. [mayBeGuest]: what was typed between two times. */
 function answersOf(times: Times, mayBeGuest: (from: number, to: number) => boolean): { rows: Row[]; take(line: Line, said?: Place): void; asked: ReadonlySet<string> } {
   const rows: Row[] = [], forms = new Map<string, Question & { said: Row['said'] }>(), asked = new Set<string>(), typed = new Set<string>()
@@ -206,7 +209,7 @@ function answersOf(times: Times, mayBeGuest: (from: number, to: number) => boole
     rows, asked,
     take(line, place) {
       const { at, cwd, agent, person, waited, asks = [], chosen } = line
-      if (cwd) project = cwd.split(/[\\/]/).findLast(Boolean) ?? ''
+      if (cwd) project = projectOf(cwd)
       if (agent?.trim()) {
         said = place ?? clean(agent).slice(-SAID_LETTERS)
         spoke = at

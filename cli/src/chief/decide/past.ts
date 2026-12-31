@@ -14,7 +14,7 @@
  * The person's talk goes before all of it, and what Chief looks at now goes before it in the line (brain/reason.ts). While the model is slow nothing is
  * read: on the day this was made it wrote 25 tokens a second in place of 110.
  */
-import { basename, join } from 'node:path'
+import { join } from 'node:path'
 import { setImmediate as others, setTimeout as sleep } from 'node:timers/promises'
 import { errorKind } from '../../lib/log.js'
 import { atomicWriteFile, jsonObject, readState } from '../../lib/secureState.js'
@@ -24,7 +24,7 @@ import { isOpen } from '../brain/check.js'
 import type { Decisions } from '../brain/decisions.js'
 import { type LookAccess, LookFailed } from '../brain/reason.js'
 import { GIVEN_BY_CHIEF } from '../listen/again.js'
-import { BEGAN_LETTERS, clean, SAID_LETTERS, theirs } from './collect.js'
+import { BEGAN_LETTERS, clean, projectOf, SAID_LETTERS, theirs } from './collect.js'
 import { isHandedOver, isSecretAlone } from './handedOver.js'
 import { isOlder, LOOK, type None, PASS, pastId, read as readOne } from './read.js'
 import { flat, isSameCall } from './recall.js'
@@ -235,7 +235,7 @@ export function openPast({ book, reader, decisions, access, checks = access, log
         before = message
         const words = GIVEN_BY_CHIEF.test(message.text) || (book.forgot && message.at <= book.forgot.w) ? '' : theirs(message.text)
         const said = words ? (await reader.read(id, { before: message.n, limit: 1, by: 'agent' }))[0] : undefined
-        const [answer] = !said || isOwn({ agent: id, message: said.n, words, at: Date.parse(message.at) }) ? [] : readable({ agent: id, machine, project: basename(folder), at: message.at, said: clean(said.text).slice(-SAID_LETTERS), began, words })
+        const [answer] = !said || isOwn({ agent: id, message: said.n, words, at: Date.parse(message.at) }) ? [] : readable({ agent: id, machine, project: projectOf(folder), at: message.at, said: clean(said.text).slice(-SAID_LETTERS), began, words })
         yield { ...(answer && !have.has(pastId(answer)) && !old.has(at(words, message.at)) && { answer, message: said!.n }), done }
       }
       // Nothing of theirs is left there, or they had typed nothing since then.

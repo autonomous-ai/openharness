@@ -263,7 +263,7 @@ describe.skipIf(!REAL_CLAUDE)('Their own model builds itself', () => {
       expect(typed.message).toBeGreaterThan(0)
       expect(past(world)).toHaveLength(131)
       expect(await pickOf(world, story, site, 1_001)).toEqual({ by: 'own', pick: 1 })
-      for (const text of trainer.asked.at(-1)!.texts) expect(text.split('What they decided last, the newest last:')[1]).toMatch(/- Which wood for shelf 201\? Proposed: Oak\. They took: Pine\. "Pine for shelf 201\."\n\nWhat they are asked now:/)
+      for (const text of trainer.asked.at(-1)!.texts) expect(text.split('What they decided last, the newest last:')[1]).toMatch(/- Which wood for shelf 201\? Proposed: Oak\. They took: Pine\. "Pine for shelf 201\."\n\nWhat they wrote last to their agents, the newest last:\n\n- To [^:\n]+: "Pine for shelf 201\."\n\nWhat they are asked now:/)
       await until('the night', () => trainer.nights.length || null, 240_000, 100)
       expect(trainer.nights[0]!.calls.filter(({ words }) => words === answered(201))).toHaveLength(1)
       expect(world.log).toContain('[chief] past: 1 answers of today looked at, 1 kept')

@@ -130,11 +130,13 @@ it('their own model is asked with what was read out of old sessions, as with wha
   book.write('decisions', said('d1-aaa', 30, 'The new poster?') as never)
   const decide: DecideAccess = async (what, body) => { if (what === 'pick') texts.push(...(body as { asked: Array<Array<{ content: string }>> }).asked.map((order) => order.at(-1)!.content)); return {} }
   brain = await openBrain({ book: new Book(at), reader, devices, model: { ...model, decide }, log: () => {} })
+  reader.write(site, 'person', 'No new poster before the weekend.')
   brain.line({ thinks: true })
   await pass(0)
-  await opens.own!({ ...asked, id: 'd2-aaa', t: new Date(START).toISOString(), question: 'And the poster on the door?' }, opens.decisions.all(), new AbortController().signal)
+  for (let n = 0; n < 20; n++) await new Promise((go) => { setImmediate(go) })
+  await opens.own!({ ...asked, id: 'd2-aaa', t: new Date(START + 60_000).toISOString(), question: 'And the poster on the door?' }, opens.decisions.all(), new AbortController().signal)
   expect(texts).toHaveLength(3)
-  for (const text of texts) expect(text).toMatch(/^What they chose before:\n\n- The old poster\? They took: Dates\. "dates"\n- The new poster\? They took: Dates\. "dates"\n\nWhat they are asked now:/)
+  for (const text of texts) expect(text).toMatch(/^What they chose before:\n\n- The old poster\? They took: Dates\. "dates"\n- The new poster\? They took: Dates\. "dates"\n\nWhat they wrote last to their agents, the newest last:\n\n- To Site: "No new poster before the weekend\."\n\nWhat they are asked now:/)
 })
 
 describe('who thinks', () => {

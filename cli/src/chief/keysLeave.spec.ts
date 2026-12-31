@@ -103,8 +103,8 @@ const ROUTES: ReadonlyArray<readonly [route: string, send: (text: string) => Pro
   ['one word, of the second server', (text) => word({ ...wordly(), instead: { baseUrl: `${base}/ours`, model: 'ours', away: { is: () => true } as Away } }, text)],
   ['one word, of our own model', (text) => word(accessOf(chosen(), 'think'), text)],
   ['one word, of a model of theirs', (text) => word(accessOf(theirs(), 'talk'), text)],
-  ['a pick, by the model of their own calls', (text) => ownPick(call(text), [], async (_, body) => { got.push({ url: 'pick', body: JSON.stringify(body) }) })],
-  ['what they decided before, beside such a pick', (text) => ownPick({ ...call('Shall I?'), t: '2026-12-30T12:00:00.000Z' }, [{ ...call(text), called: '2026-12-30T10:00:00.000Z', proposed: 0, reason: text }], async (_, body) => { got.push({ url: 'pick', body: JSON.stringify(body) }) })],
+  ['a pick, by the model of their own calls', (text) => ownPick(call(text), [], [], async (_, body) => { got.push({ url: 'pick', body: JSON.stringify(body) }) })],
+  ['what they decided before, beside such a pick', (text) => ownPick({ ...call('Shall I?'), t: '2026-12-30T12:00:00.000Z' }, [{ ...call(text), called: '2026-12-30T10:00:00.000Z', proposed: 0, reason: text }], [{ at: '2026-12-30T11:00:00.000Z', to: text, text }], async (_, body) => { got.push({ url: 'pick', body: JSON.stringify(body) }) })],
   // As it stands in the file, where a Chief of before may have kept it with an older mask.
   ['their calls, for that model to learn from', async (text) => { got.push({ url: 'calls', body: gunzipSync(await packed(JSON.stringify({ on: 'aaaaaaaa', n: 1, w: call(text).t, ...call(text) }), [call(text)], { zone: 'UTC', knew: 1 })).toString('utf8') }) }],
   ['the voice', async (text) => { setBackend(base.replace('http', 'ws')); for await (const _ of (await voiceAccess(log, key))!.speak(text, signal())) { /* It speaks. */ } }],
@@ -134,8 +134,8 @@ describe('no key leaves this computer', () => {
 
   // Half a key is no shape that a mask knows: what is shortened is masked first. Each step moves the cut by one letter of the key.
   it.each([
-    ['a pick', 100, 700, (text) => ownPick(call(text), [], async (_, body) => { got.push({ url: 'pick', body: JSON.stringify(body) }) })],
-    ['a past call beside a pick', 40, 320, (text) => ownPick({ ...call('Shall I?'), t: '2026-12-30T12:00:00.000Z' }, [{ ...call(text), called: '2026-12-30T10:00:00.000Z', proposed: 0 }], async (_, body) => { got.push({ url: 'pick', body: JSON.stringify(body) }) })],
+    ['a pick', 100, 700, (text) => ownPick(call(text), [], [], async (_, body) => { got.push({ url: 'pick', body: JSON.stringify(body) }) })],
+    ['a past call beside a pick', 40, 320, (text) => ownPick({ ...call('Shall I?'), t: '2026-12-30T12:00:00.000Z' }, [{ ...call(text), called: '2026-12-30T10:00:00.000Z', proposed: 0 }], [{ at: '2026-12-30T11:00:00.000Z', to: text, text }], async (_, body) => { got.push({ url: 'pick', body: JSON.stringify(body) }) })],
     ['whether the quiet is over', 370, 400, (text) => isQuietOver({ wish: text, heard: text }, wordly(), signal())],
   ] as ReadonlyArray<readonly [string, number, number, (text: string) => Promise<unknown>]>)('nor half of one, where a text is cut short for %s', async (_, from, to, send) => {
     const [, one] = KEYS.find(([name]) => name === 'Notion')!

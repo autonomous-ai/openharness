@@ -139,7 +139,7 @@ function items(now: number): Item[] {
   const seven: Item[] = set.decisions.filter((d) => d.how !== 'later' && d.how !== 'moved_on' && Number.isInteger(d.call) && d.options[d.call!] !== undefined).flatMap((d) => {
     const { call, words: _w, how: _h, called: _c, sent: _s, outcome: _o, ...open } = d
     if (!nearest(open, known(open, set.decisions)).length) return []
-    return [{ check: 7 as const, id: d.id, expect: String(call), ask: async (access: LookAccess) => { const found = await pickBeside(open as Decision, set.decisions, access, { signal: signal() }); return found && String(found.pick) } }]
+    return [{ check: 7 as const, id: d.id, expect: String(call), ask: async (access: LookAccess) => { const found = await pickBeside(open as Decision, set.decisions, [], access, { signal: signal() }); return found && String(found.pick) } }]
   })
   return [...six, ...kinds, ...four, ...seven]
 }

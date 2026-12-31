@@ -72,7 +72,7 @@ export async function rehearse({ kept, start, times, rules = [], model, log, ses
   const tools = await openTools({ reader, decisions, notes, log, now })
   const session = open({ name: 'think', thinks: THINKS, system: prompt('think'), tools: tools.access('think'), model, folder, log, onFresh: () => think.fresh() })
   const toldChief = talked.length ? openToldChief({ book, folder, now }) : undefined
-  const think = openThink({ folder, reader, decisions, notes, session, ask, recall: (d, all, signal) => pickBeside(d, all, model, { signal }), log, now, timed: false, toldChief })
+  const think = openThink({ folder, reader, decisions, notes, session, ask, recall: (d, all, signal) => pickBeside(d, all, [], model, { signal }), log, now, timed: false, toldChief })
   let spoken = 0
   const moments: Moment[] = []
   try {

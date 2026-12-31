@@ -102,7 +102,7 @@ export class ChiefRelay {
   proposes?: (question: string) => string
   /** Which of the options the person would choose, by what they chose before, where Chief asks the model for its letter once for each order of
    *  them (decide/recall.ts). Without it the server has no such question, as before. */
-  recalls?: (options: string[]) => string
+  recalls?: (options: string[], asked: string) => string
   /** What it makes of a word that sounds like an agent's name (brain/nearName.ts): that name, a word of their own, or nothing in time. */
   nearName: 'name' | 'word' | 'hangs' = 'word'
   /** The one word it says to what Chief asks with [system], as reading an old answer does (decide/read.ts). Left out, or undefined: as below. */
@@ -302,7 +302,7 @@ export class ChiefRelay {
   }
   /** The letter that its option has in this order. */
   private recall(body: string, res: ServerResponse): void {
-    const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }, laid = [...messages.at(-1)!.content.matchAll(/^([A-Z])\. (.*)$/gm)], likes = this.recalls!(laid.map(([, , option]) => option!))
+    const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }, laid = [...messages.at(-1)!.content.matchAll(/^([A-Z])\. (.*)$/gm)], likes = this.recalls!(laid.map(([, , option]) => option!), messages.at(-1)!.content)
     const top = laid.map(([, token, option]) => ({ token: token!, logprob: option === likes ? -0.05 : -3.5 })).sort((a, b) => b.logprob - a.logprob)
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: top[0]!.token }, logprobs: { content: [{ ...top[0], top_logprobs: top }] } }] }))
   }

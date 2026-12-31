@@ -147,6 +147,10 @@ their own, Auto brings it to them (`other`). What is picked among the options is
 - **Recalling** (`decide/recall.ts`), from the first day, and wherever their own model is not there, not trained yet or slow: Chief's own model, asked the
   same with the 12 past calls most like it beside the question, of the same kind first and then by the words they share, and the last five of the same six hours: each a line
   with what its agent proposed, what they took and what they said (`beside`). Its pick is kept beside the other's (`recalled`), which tells every day which of the two is right more often.
+- **What they wrote last to their agents** stands behind those calls, in front of both (`decide/wrote.ts`): "no release yet, we test it first" to one agent decides what the next asks, and answers
+  no question, so it is no decision. The last ten messages of the six hours before the question was opened, to any agent on any computer, each with its project. With them recalling had 243 of the
+  318 with an option, and 240 without, and 58 and 51 of the 130 that they answered in a way of their own. They are kept in memory alone, 200 at most, as they come: to look through ten agents of
+  40,000 messages took 230 ms, which is done once, as Chief begins to think. A nightly run knows no messages and learns without them.
 - **What the agent itself proposes** is the first fact in both, before all others, as it says more than any other: who goes by it alone has 513 of the 678
   right. It is asked by itself (`decide/proposes.ts`): one word, and where that is not sure two thoughts with the options in opposite orders.
 - Its why is a call of its own after that, which is shown no past call. A pick of their own model has none: asked why, Chief says that it goes by what

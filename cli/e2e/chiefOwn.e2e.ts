@@ -192,5 +192,18 @@ describe.skipIf(!REAL_CLAUDE)('A model of the person\'s own', () => {
     Object.assign(own, { isDown: false, status: undefined, says: undefined, answerMs: 0 })
   }, 400_000)
 
+  it('has what they wrote last to another agent in front of the question, and so has recalling', async () => {
+    failure()
+    world.backend.decides = own
+    const docs = await world.agent('docs'), before = own.asked.length, recalled: string[] = [], recalls = world.relay.recalls
+    world.relay.recalls = (options, text) => { recalled.push(text); return recalls!(options, text) }
+    await world.desk.window.turn(docs, 'No release yet, we test it first.')
+    const { topic } = await asks()
+    await until('its pick to be written down, and recalling\'s beside it', () => its(topic).recalled !== undefined || null, 15_000, 20)
+    const { texts } = own.asked.slice(before).find(({ question }) => question === `Print ${topic}?`)!
+    for (const text of [...texts, ...recalled.filter((one) => one.includes(`Print ${topic}?`))]) expect(text).toMatch(/\n\nWhat they wrote last to their agents, the newest last:\n\n(?:- To .*\n)*- To [^:\n]+: "No release yet, we test it first\."\n\nWhat they are asked now:/)
+    expect(recalled.some((one) => one.includes(`Print ${topic}?`))).toBe(true)
+    expect(world.log, 'their words in the log').not.toContain('No release yet')
+  })
   it('has broken no word of the contract', () => { expect(world.pro.broken).toEqual([]) })
 })
