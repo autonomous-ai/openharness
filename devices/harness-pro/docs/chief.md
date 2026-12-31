@@ -378,12 +378,14 @@ agent to agent to see what waits, is what it is there for (owner, 2026-12-29). `
   agent still needs answered can begin a talk. Chief checks again before asking and says how long it has waited where
   that is known. If the agent says it chose A, Chief says so once. If the outcome is unclear, Chief says that once.
   Both come with other news on return or when asked. Chief never repeats the expired promise as though the time were ahead.
+- It begins with who asks and about what, and then asks for the moment: "Garden has a question about the cover colour. Got a minute?" Of several it says how many, and the first of them: "Two things need your attention.
+  First, Garden asks about the cover colour." A yes to that has it read, though it ends in no question. What has no topic in the language they speak is "a question" alone.
 - Again, for as long as an ordinary question waits: an hour after it was last put to them, then two, four and so on up to a day. One question alone comes back as
-  "Site's still waiting for an answer. Want to hear the question again?", without "again" where they never heard it, and a yes tells it. With one that is
-  brought again come all that are brought again within the hour: of several, one opening, never one each. "Later" and
-  "not now" are an hour, a time they say is that time ("one second" is two minutes, "next month" the 1st, `brain/when.ts`): then it comes
+  "Site's still waiting for an answer. Want to hear the question again?", every other time as "Site still needs your answer. Want to hear it again?", without "again" where they never heard it, and a yes tells it. With one that is
+  brought again come all that are brought again within the hour: of several, one opening, never one each. "Not now" to
+  an opening is an hour, "later" to a question they heard is two, and they hear which ("I'll ask again in two hours.", `hoursSaid`), a time they say is that time ("one second" is two minutes, "next month" the 1st, `brain/when.ts`): then it comes
   back by itself. Of several that they gave a minute for, "later" is to the one before them, and the next comes with it.
-- What has a time of its own is said with it as a clock says it, and with its day (`clockSaid`): "Phone prices need you by 6:30 pm.", "by 9 am tomorrow", and "still need you" where they heard that before. Of anything but
+- What has a time of its own is said with it as a clock says it, and with its day (`clockSaid`): "Shop needs your answer about phone prices by 6:30 pm.", "by 9 am tomorrow", and "still needs" where they heard that before. Of anything but
   about an hour no hour is said: 47 minutes are "in 47 minutes". What was, or ends, on another day has its day too: "Shop finished last night at 9:40."
 - "Not now, how's the shop?" is an answer to that alone, and Chief begins none for an hour.
 - "Enough for now", "I have to go", "the rest later" and "not now" in the middle of several (`saysEnough`, words.ts) end the talk: nothing

@@ -66,7 +66,7 @@ describe('what they hear', () => {
     const offer = async (): Promise<void> => {
       decisions.add({ kind: 'design', agent: shop.id, message: 1, question: PRICES, options: ['Paper bags', 'Cloth bags'], facts: [], spoken: PRICES, pick: 0, why: 'x', topic: 'Bread bags' })
       const said = await opens()
-      expect(said).toMatch(/Want to hear it\?$|got a minute/)
+      expect(said).toMatch(/Want to hear it\?$|got a minute/i)
       // As the model did: it says the offer once more.
       writes = `<say>${said}</say>`
     }

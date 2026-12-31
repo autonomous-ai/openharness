@@ -21,8 +21,11 @@ const TIME = [
 /** And where Chief had just offered to keep it for them. */
 const KEEP = new RegExp(`^${LED}(?:(?:hold|keep|save|leave|park) (?:it|that|this|the decision)|do that|that (?:sounds|works|is|s) (?:right|good|fine|great)|giữ (?:nó|đi|vậy)|vậy đi)(?: (?:then|please|for now|yes|yeah|okay|nhé|đi))*$`, 'u')
 const OFFERS = /(?:^| )(?:i can|i could|i ll|i will|shall i|should i|want me to|do you want me to|để em|em) (?:\S+ ){0,2}?(?:hold|keep|save|park|leave|wait|come back|bring|ask|giữ|chờ|hỏi lại)(?= )(?=.* (?:until|till|later|for you|for now|when you|again|open|đến khi|lúc nào|sau|lại)(?: |$))/u
-/** What Chief said offers to keep the question for them. */
-export const offersToKeep = (said: string): boolean => OFFERS.test(plain(said))
+/** What Chief said offers to keep the question for them, and asks nothing after that: "I'll ask again in two hours. Docs asks: Shall we take them?" has their yes for Docs. */
+export const offersToKeep = (said: string): boolean => {
+  const all = said.trim().split(/(?<=[.!?…])\s+/u), asks = all.findLastIndex((one) => one.endsWith('?'))
+  return OFFERS.test(plain(all.slice(asks === all.length - 1 ? -1 : asks + 1).join(' ')))
+}
 
 const HEAD = new RegExp(`^${LED}`, 'u')
 /** [isOffered]: Chief had just offered to keep it. Not where another part of what they say chooses. */

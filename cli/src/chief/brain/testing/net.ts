@@ -118,7 +118,7 @@ export function wrongIn(row: Row): string[] {
   }
   if (!wentBehind.length) return wrong
   // What Chief said last was no question. That of before may still be what they answer: after its answer to a question of theirs, or their minute.
-  if (!isAsked) wrong.push(/\?$/.test(text) || kind === 'asks' ? `8 a ${behind} after an answer to their question went to what was asked before` : /I'm here|Take your time|remind you|ask you|không vội|cứ thong thả|hỏi lại|nhắc/i.test(said) ? `9 a ${behind} after they had asked for time went to what was asked before` : `10 a ${behind} went though Chief had asked nothing`)
+  if (!isAsked) wrong.push(/\?$/.test(text) || kind === 'asks' ? `8 a ${behind} after an answer to their question went to what was asked before` : /I'm here|Take your time|remind you|ask (?:you|again)|không vội|cứ thong thả|hỏi lại|nhắc/i.test(said) ? `9 a ${behind} after they had asked for time went to what was asked before` : `10 a ${behind} went though Chief had asked nothing`)
   if (!said && kind === 'aside') wrong.push(`11 a ${behind} after words to somebody else went as the answer to Chief`)
   if (wentBehind.length > 1) wrong.push(`12 one ${behind} went twice`)
   const isNo = wentBehind.some((one) => /^(?:No\b|Wait|Leave|Hold|Không)/.test(one.text))
