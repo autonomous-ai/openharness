@@ -7,7 +7,7 @@ code, with "(from firmware x.y.z)": both ends are built from it.
 
 **Images.** 0.1.6437 runs on a board since 30 December. 0.1.6440 (a weak port), 0.1.6441 (the new look of LIVE) and 0.1.6442 (back and forth on it) were
 built that evening, and no board had shown them yet. From 0.1.6431 to 0.1.6455 all are without main's USB driver (#6439); it is in every one since 0.1.6456 and stays: on a board
-in daily use 435 frames were lost and five watchdog restarts came in 4.9 hours without it, and none of either in 3.7 hours with it (31 December). Never put 0.1.6429 or 0.1.6430 on a Pro, and read point 1 before you put
+in daily use 435 frames were lost and four watchdog restarts came in 4.9 hours without it, and none of either in 3.7 hours with it (31 December). Never put 0.1.6429 or 0.1.6430 on a Pro, and read point 1 before you put
 on any other.
 
 ## Where things are (`main/`)
