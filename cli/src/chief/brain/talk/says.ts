@@ -923,7 +923,7 @@ export function openSays(talk: Talking): Says {
     if (!text.includes('?')) told.push(...forget(turn, text))
     // What an agent answered is told where it is said, and not where its name is.
     // "What did Docs come up with?": what they hear to that is what it was, in whatever words. To any other question it is told where it is said. What came behind their words nobody had seen.
-    const words = turn.whole ?? turn.heard, isIts = !text.includes('?') && isCame(words, text), ofWhom = new Set([...namedIn(talk.reader.agents(), text).map(({ id }) => id), ...mentioned(talk.reader.agents(), words).filter(({ score }) => score >= NAMED).map(({ agent }) => agent.id)])
+    const itsWords = turn.whole ?? turn.heard, isIts = !text.includes('?') && isCame(itsWords, text), ofWhom = new Set([...namedIn(talk.reader.agents(), text).map(({ id }) => id), ...mentioned(talk.reader.agents(), itsWords).filter(({ score }) => score >= NAMED).map(({ agent }) => agent.id)])
     told.push(...talk.owedNow(true).filter(({ agent, news, since }) => { const own = content(news.what), said = new Set(content(text)); return ofWhom.has(agent) && ((isIts && Date.parse(since) <= turn.since) || (own.length > 0 && own.filter((word) => said.has(word)).length * 2 > own.length)) }).map(({ id }) => id))
     told.push(...talk.reports.rows().filter(({ id }) => told.includes(id)).map(({ agent, since }) => finishOf(agent, since)))
     talk.keep({ ...exchange(turn, behind(text)), ms: talk.now() - turn.since, ...(view && { view: true }), ...(busy ? { busy: talk.iso(busy) } : notNow && { notNow }), ...(after !== undefined && { hush: true }), ...(told.length && { told }), stands: its }, heardBySession)
