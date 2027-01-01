@@ -3,6 +3,7 @@
  * pictures that Garden asks about had got the reason for a tea, as Bakery's question was still the last that was put to them; "And the other
  * one?" had got the list of all that waits, and once more where others were still to come behind that question (2026-12-31).
  */
+import { namesTwoWays, withDigits } from './sound.js'
 import { isOfThemselves } from './quickOne.js'
 import { bareOption, INSIDE, sentences } from './speech.js'
 import { hasAll } from './second.js'
@@ -45,6 +46,9 @@ export function isAllTold(d: Pick<Decision, 'options'>, text: string, name: stri
   return at.length > 1 && at.every((one, i) => one >= 0 && (i === 0 || one > at[i - 1]!))
 }
 
+/** Each way of [d] is named in [text], in whatever order. */
+export const isAllNamed = (d: Pick<Decision, 'options'>, text: string, name: string): boolean => toldIn(d.options, text, name).length === d.options.length
+
 /** Chief says itself which it would take: "I'd say the close-up." */
 const PICKS = /^(?:(?:and|so|but|then|well|to me|for me) )*(?:i (?:d|would)(?: (?:say|go|pick|take|choose|use|suggest|recommend|lean|keep|have))|i (?:suggest|recommend|prefer|like|lean)|my (?:pick|choice|vote)|(?:chief|em|mình) (?:chọn|nghiêng|thích)|nên)(?= )/u
 /** "I'd load them after the rain.", of "Load them after the rain": put forward in the option's own verb, which no list has. */
@@ -68,6 +72,19 @@ const ofTwo = (d: Pick<Decision, 'options'>, points: 'that' | 'other', one: numb
 export function meantOf(d: Pick<Decision, 'options'>, heard: string, name: string): number | undefined {
   const told = toldIn(d.options, heard, name)
   return told.length === 1 && within(heard, `${d.options[told[0]!]} one mean meant please sorry actually cái ý mình là`) ? told[0] : undefined
+}
+/** The same with each number as digits: "only the two oldest", of "Delete only the 2 oldest". */
+export const meantInDigits = (d: Pick<Decision, 'options'>, heard: string, name: string): number | undefined => meantOf({ options: d.options.map(withDigits) }, withDigits(heard), name)
+const NOT_THAT = /^\s*(?:(?:no|nope|sorry|actually|wait|không|thôi|à|khoan)(?:[,.]\s*| (?=(?:just|only|chỉ)(?= ))))+/iu, ONLY = /^(?:just|only|chỉ)(?= )/u
+/** "Only the two oldest.", as "Delete all 12 old recipes" was just read back to them, [before], or as both were put to them: it is that way, and no limit to another. Which of the ways of [d], and undefined where it is none of them by name. */
+export function otherWay(d: Pick<Decision, 'options'>, heard: string, before: string, name: string): number | undefined {
+  const said = heard.replace(NOT_THAT, ''), stood = withDigits(before), at = isQuestion(heard) ? undefined : meantInDigits(d, plain(said).replace(PICKED, ''), name)
+  // "Keep the last one." is less than "Keep them": every word of theirs stands in that option.
+  const its = at === undefined ? [] : withDigits(d.options[at]!).split(' ')
+  if (at === undefined || !before.trimEnd().endsWith('?') || !withDigits(plain(said).replace(PICKED, '')).split(' ').every((word) => its.includes(word) || /^(?:the|just|only|chỉ|cái)$/u.test(word))) return undefined
+  if (isAllNamed(d, before, name)) return namesTwoWays(before) && ONLY.test(plain(said)) ? at : undefined
+  const was = d.options.findIndex((one) => stood.includes(withDigits(bareOption(one))))
+  return was >= 0 && at !== was && !stood.includes(withDigits(d.options[at]!)) ? at : undefined
 }
 /** What leads up to the name of the one they pick, and what ends it. All else stays beside the name: "Let the cloth pouch go." and "Just one cloth pouch." are not plainly that one. */
 const TO_PICK = /^(?:(?:um|oh|well|actually|so|then|and|ok|okay|oke|alright|all right|right|fine|sure|great|good|perfect|yes|yeah|yep|chief|sorry|please|just|ừm?|vâng|dạ|rồi|vậy|thế|thì|cứ) )*(?:(?:i ll|i will|we ll|we will|i d|i would|let s|lets|let us|i|we|em|mình) )?(?:just )?(?:(?:go (?:with|for)|take|pick|choose|use|do|want|chọn|lấy|dùng|chốt|theo) )?(?:(?:cái|con|tấm) )?/u

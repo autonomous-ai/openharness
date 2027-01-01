@@ -117,19 +117,24 @@ describe('two questions of one agent are open', () => {
   })
 })
 describe('one of them is meant', () => {
-  it.each(PLACES.filter(([heard]) => !heard.includes('other')))('"%s", right behind the one that was read alone: that one goes', async (heard, is) => {
+  it.each(PLACES.filter(([heard]) => !/other|yes/iu.test(heard)))('"%s", right behind the one that was read alone: that one goes', async (heard, is) => {
     await read(add(SHELF)); await read(add(GATE)); takes = is; await say(heard)
     expect(sent()).toEqual([GATE.options[is]])
   })
-  it.each(PLACES_VI.filter(([heard]) => !heard.includes('kia')))('"%s" too', async (heard, is) => {
+  it.each(PLACES_VI.filter(([heard]) => !/kia|ừ/iu.test(heard)))('"%s" too', async (heard, is) => {
     await read(add(KE)); await read(add(CONG)); takes = is; await say(heard)
     expect(sent()).toEqual([CONG.options[is]])
+  })
+  it.each([['Mill, yes.', SHELF, GATE], ['Yes, Mill.', SHELF, GATE], ['Ừ, Mill.', KE, CONG]] as const)('"%s", right behind "this, or that?", picks neither: it is asked which of the ways', async (heard, older, newer) => {
+    await read(add(older)); await read(add(newer)); takes = 0
+    const said = await say(heard)
+    expect([newer.options.every((one) => said.toLowerCase().includes(one.toLowerCase())), sent()]).toEqual([true, []])
   })
   it.each([['Mill, paper stars.', 'Paper stars', undefined], ['Mill, go with the paper stars.', 'Paper stars', undefined], ['Mill, go with the toy boat.', 'A toy boat', 1], ['The second one for the fair gate, Mill.', 'Paper stars', 1], ['Mill, the clay jug for the shelf.', 'A clay jug', 0]])('"%s" names the thing, and goes at once', async (heard, goes, is) => {
     await EN(); takes = is; await say(heard)
     expect(sent()).toEqual([goes])
   })
-  it.each(PLACES.filter(([heard]) => heard.includes('Mill') && !heard.includes('other')))('"%s", where it is all that Mill asks: at once, also with one of Docs open', async (heard, is) => {
+  it.each(PLACES.filter(([heard]) => heard.includes('Mill') && !/other|yes/iu.test(heard)))('"%s", where it is all that Mill asks: at once, also with one of Docs open', async (heard, is) => {
     await read(add(GATE)); add(SHELF, reader.agents().find(({ name }) => name === 'Docs')!); takes = is; await say(heard)
     expect(sent()).toEqual([GATE.options[is]])
   })
@@ -237,5 +242,46 @@ describe('a way that begins as a limit does is that way, and goes at once', () =
   it('and behind what cannot be taken back it is read back first', async () => {
     await read(add({ topic: 'Old pages', spoken: 'Shall I delete the old pages, or keep them?', options: ['Delete the old pages', 'Keep them'] })); takes = 0
     expect([await say('Delete the old pages, but not the ones from May.'), sent()]).toEqual(['Should I ask Mill to delete the old pages, but not the ones from May?', []])
+  })
+})
+
+// Real models, 2027-01-01: the one reader takes a bare yes for the first way, and that was read back, or sent.
+describe('a bare yes to two ways picks neither', () => {
+  const none = { yes: undefined, no: undefined }
+  const CUT = { topic: 'Công thức cũ', spoken: 'Xóa cả 12 công thức cũ, hay chỉ 2 cái cũ nhất?', options: ['Xóa cả 12 công thức cũ', 'Chỉ xóa 2 cái cũ nhất'], ...none } as Asked
+  const CUT_EN = { topic: 'Old recipes', spoken: 'Delete all 12 old recipes, or only the 2 oldest?', options: ['Delete all 12 old recipes', 'Delete only the 2 oldest'], ...none } as Asked
+  const TEA = { topic: 'Thực đơn', spoken: 'Thực đơn ghi trà gừng, hay trà sen?', options: ['Trà gừng', 'Trà sen'], ...none } as Asked
+  const both = (said: string, of: Asked): boolean => /\?$/.test(said) && !/đúng không|right\?/iu.test(said) && of.options.every((one) => said.toLowerCase().includes(one.toLowerCase().split(' ').at(-1)!))
+  it.each([...['Ừ.', 'Ừm.', 'Vâng.', 'Dạ.', 'Được.', 'Ok.', 'Có.', 'Ừ, được.', 'Đồng ý.'].flatMap((words) => [[words, CUT], [words, TEA]] as const), ...['Yes.', 'Yeah.', 'Okay.', 'Sure.', 'Do it.'].map((words) => [words, CUT_EN] as const)])('"%s" is asked which: %#', async (words, of) => {
+    await read(add(of)); takes = 0
+    const said = await say(words)
+    expect([said, both(said, of), sent()]).toEqual([said, true, []])
+  })
+  it.each([[CUT, 'Ừ.', 'Chỉ 2 cái cũ nhất.'], [CUT, 'Ừ.', 'Chỉ hai cái cũ nhất.'], [CUT_EN, 'Yes.', 'Only the 2 oldest.'], [CUT_EN, 'Yes.', 'Only the two oldest.']] as const)('and what they say then is the way they take: %#', async (of, yes, words) => {
+    await read(add(of)); takes = 0; await say(yes); takes = 1
+    const said = await say(words)
+    expect(said).not.toMatch(/12/); expect(sent().join()).not.toMatch(/12/)
+    if (!sent().length) { takes = undefined; await say(yes) }
+    expect(sent()).toEqual([of.options[1]])
+  })
+  it.each([[CUT, 'Xóa cả 12 cái.', 'Chỉ 2 cái cũ nhất.', 'Ừ.'], [CUT, 'Xóa cả 12 cái.', 'Chỉ hai cái cũ nhất.', 'Ừ.'], [CUT, 'Xóa cả 12 cái.', 'Không, chỉ 2 cái cũ nhất thôi.', 'Ừ.'], [CUT_EN, 'Delete all 12.', 'Only the 2 oldest.', 'Yes.'], [CUT_EN, 'Delete all 12.', 'No, only the two oldest.', 'Yes.']] as const)('the other way behind one that was read back takes its place: %#', async (of, first, then, yes) => {
+    await read(add(of)); takes = 0
+    expect(await say(first)).toMatch(/12/); expect(sent()).toEqual([]); takes = 1
+    expect(await say(then)).not.toMatch(/12/); expect(sent().join()).not.toMatch(/12/)
+    if (!sent().length) { takes = undefined; await say(yes) }
+    expect(sent()).toEqual([of.options[1]])
+  })
+  const LEAVE = { topic: 'Old folders', spoken: 'Should I delete the old folders?', options: ['Delete them', 'Leave them'], yes: 0, no: 1 } as Asked
+  const GIU = { topic: 'Thư mục cũ', spoken: 'Xóa thư mục cũ nhé?', options: ['Xóa đi', 'Giữ lại'], yes: 0, no: 1 } as Asked
+  it.each([['So leave the old folders, or delete them?', 'Yes.', 0], ['So leave the old folders, or delete them?', 'Yes.', 1], ['So delete the old folders, or leave them?', 'Okay.', 1], ['Vậy giữ thư mục cũ, hay xóa đi?', 'Ừ.', 1], ['Vậy giữ thư mục cũ, hay xóa đi?', 'Ừ.', 0]] as const)('so behind one that the model put itself: "%s" "%s" %i', async (asks, words, is) => {
+    await read(add(/^Vậy/u.test(asks) ? GIU : LEAVE)); reply = asks; await say("I'm not so sure about that."); reply = 'I see.'; takes = is
+    expect(devices.clips.at(-1)!.text).toContain(asks)
+    const said = await say(words)
+    expect([said, /\?$/.test(said), sent()]).toEqual([said, true, []]); expect(said).not.toMatch(/right\?|đúng không/iu)
+  })
+  it.each(['Keep the last one.', 'Keep the ones from May.', 'Just keep two of them.'])('"%s" behind what was read back is no "Keep them."', async (words) => {
+    await read(add({ ...LEAVE, options: ['Delete them', 'Keep them'] })); takes = 0; await say('Delete them.'); takes = undefined
+    await say(words)
+    expect(sent()).not.toContain('Keep them')
   })
 })
