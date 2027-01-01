@@ -14,6 +14,7 @@ import { errorKind } from '../lib/log.js'
 import { atomicWriteJson, jsonObject, readState } from '../lib/secureState.js'
 import { answerTo, labelOf, type OpenQuestion, type QuestionAnswer } from './chiefQuestion.js'
 import { isAbout, isShort, REASONS, type Became } from './chiefSend.js'
+import type { Stopped } from './chiefStop.js'
 
 export const CHIEF_ANSWERS_FILE = 'chief-answers.json'
 export const KEPT_MS = 24 * 3_600_000
@@ -44,8 +45,8 @@ export interface Place {
   grewAt?: number
 }
 
-/** The person's words for an agent of this computer. [decision]: the one they answer. [rests]: Chief's own, in Auto (chiefSend.ts). */
-export interface Send { id: string; agentId: string; text: string; decision?: string; about?: About; rests?: true }
+/** The person's words for an agent of this computer. [decision]: the one they answer. [rests]: Chief's own, in Auto (chiefSend.ts). [stops]: the turn that is on is stopped first. */
+export interface Send { id: string; agentId: string; text: string; decision?: string; about?: About; rests?: true; stops?: true }
 
 export interface ChiefAnswersDeps {
   file: string
@@ -61,6 +62,8 @@ export interface ChiefAnswersDeps {
   asksOutside(agentId: string): string | undefined
   /** Undefined when that question was open no more, and nothing was typed. */
   answer(agentId: string, answer: QuestionAnswer): Promise<Became | undefined>
+  /** Stops its turn, where it is at work (chiefStop.ts). */
+  stop(agentId: string): Promise<Stopped>
   /** As a new prompt. */
   words(send: Send): Promise<Became>
   now(): number
@@ -101,8 +104,8 @@ const shownOf = (open: OpenQuestion): string | undefined => {
 }
 
 const isSend = (value: unknown): value is Send => {
-  const { id, agentId, text, decision, about, rests } = (value ?? {}) as Record<string, unknown>
-  return isShort(id) && isShort(agentId, 128) && isShort(text, TEXT_MAX) && (decision === undefined || isShort(decision)) && (about === undefined || isAbout(about)) && (rests === undefined || rests === true)
+  const { id, agentId, text, decision, about, rests, stops } = (value ?? {}) as Record<string, unknown>
+  return isShort(id) && isShort(agentId, 128) && isShort(text, TEXT_MAX) && (decision === undefined || isShort(decision)) && (about === undefined || isAbout(about)) && (rests === undefined || rests === true) && (stops === undefined || stops === true)
 }
 const isKept = (value: unknown): value is Kept => {
   const { id, agent, about, at, became } = (value ?? {}) as Record<string, unknown>
@@ -200,7 +203,10 @@ export class ChiefAnswers {
 
   private async type(send: Send, answer: QuestionAnswer | undefined): Promise<Became> {
     // It is gone since that look: answered at the keyboard, or by another.
-    return answer ? await this.deps.answer(send.agentId, answer) ?? over('closed') : this.deps.words(send)
+    if (answer) return await this.deps.answer(send.agentId, answer) ?? over('closed')
+    // Words that are held and go later stop nothing: what it is at by then began since.
+    const { stops, ...words } = send, { stop, inApp } = stops ? await this.deps.stop(send.agentId) : {} as Stopped, became = await this.deps.words(words)
+    return { ...became, ...(stop && { stop }), ...(inApp !== undefined && became.ok && became.held && { inApp }) }
   }
 
   /** Whether they go, and how; noted before they do. [after], [restsIn]: that is known only then, and looked at again. */

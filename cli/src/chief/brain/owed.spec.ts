@@ -377,6 +377,81 @@ describe('the answer to what Chief asked for them', () => {
     expect(devices.sends).toEqual([])
     expect(devices.clips.at(-1)!.text).toMatch(/Falcon.*\?$/)
   })
+  // A busy agent had "stop" only as it was through, and a delete ran to its end (2027-01-02).
+  describe('interrupts what it is at', () => {
+    /** What came of each word to stop, by its agent. */
+    const became = (of: Record<string, object>): void => { devices.taking = async ({ agentId, stops }) => (stops ? { ok: true, held: false, ...of[agentId] } : { ok: true, held: false }) }
+    const order = async (message: string): Promise<void> => {
+      const words = `Tell Falcon to ${message[0]!.toLowerCase()}${message.slice(1)}`
+      says = ''; does = async () => { await delivery.tell(talk.turn()!, { agents: ['Falcon'], message, words }) }
+      await say(words); does = undefined; await heardAll()
+      if (!devices.sends.length) { await say('Yes.'); await heardAll() }
+      await pass(1_000)
+    }
+    it.each<[string, object, string]>([
+      ['Stop Falcon.', { stop: 'over' }, 'Falcon has stopped.'],
+      ['Stop Falcon.', { ok: false, reason: 'x', stop: 'over' }, 'Falcon has stopped.'],
+      ['Stop Falcon.', { held: true, id: 'w1', stop: 'on' }, 'Falcon did not stop. It is still at work.'],
+      ['Stop Falcon.', { held: true, id: 'w1', inApp: 'Cursor' }, "I can't interrupt Falcon in Cursor. It gets your stop when it finishes."],
+      ['Stop Falcon.', {}, 'I told Falcon to stop.'],
+      ['Dừng Falcon lại.', { stop: 'over' }, 'Falcon đã dừng.'],
+      ['Dừng Falcon lại.', { held: true, id: 'w1', stop: 'on' }, 'Falcon chưa dừng, vẫn đang làm.'],
+      ['Dừng Falcon lại.', { held: true, id: 'w1', inApp: 'Cursor' }, 'Không ngắt được Falcon trong Cursor. Làm xong thì Falcon mới nhận được lời dừng.'],
+    ])('"%s" by its name, and what came of it is said: %j', async (words, came, said) => {
+      became({ [falcon.id]: came })
+      expect(await say(words)).toBe(said)
+      expect(devices.stopping).toEqual([falcon.id])
+    })
+    it('where nobody knows yet whether it stopped, what it says is told as soon as it is there', async () => {
+      await say('Stop Falcon.'); await heardAll()
+      reader.write(falcon, 'person', devices.sends.at(-1)!.text, { state: 'working' }); await pass(1_000)
+      const from = devices.clips.length
+      wrote = '{"done":"yes","said":"it has stopped, and three maps are deleted"}'
+      answers('I stopped. Three maps are deleted.'); talk.line({ speaking: true }); await pass(12_000)
+      expect(clips(from)).toMatch(/^Falcon .*(?:stopped|Three maps are deleted)/)
+    })
+    it('of two each is said as it is', async () => {
+      became({ [falcon.id]: { stop: 'over' }, [harbor.id]: { held: true, id: 'w1', stop: 'on' } })
+      expect(await say('Stop Falcon and Harbor.')).toBe('Falcon has stopped. Harbor did not stop. It is still at work.')
+      became({ [falcon.id]: { stop: 'over' }, [harbor.id]: { stop: 'over' } }); await heardAll()
+      expect(await say('Stop Falcon and Harbor.')).toBe('Falcon and Harbor have stopped.')
+      became({ [falcon.id]: { stop: 'over' } }); await heardAll()
+      expect(await say('Stop Falcon and Harbor.')).toBe('Falcon has stopped. I told Harbor to stop.')
+    })
+    it.each(['Delete the old maps.', 'Publish the map.'].flatMap((message) => ['Stop!', 'No, stop.'].map((words) => [message, words] as const)))('a bare stop behind what cannot be taken back: "%s" "%s"', async (message, words) => {
+      became({ [falcon.id]: { stop: 'over' } }); await order(message)
+      expect(devices.stopping).toEqual([])
+      expect(await say(words)).toBe('Falcon has stopped.')
+      expect(devices.stopping).toEqual([falcon.id])
+    })
+    it('the same with the question of another before them, which is asked again', async () => {
+      became({ [falcon.id]: { stop: 'over' } }); await wentAndAsked('Should I delete the old maps?', 'Delete them')
+      expect(await say('Stop!')).toBe('Falcon has stopped. Should I print the menu?')
+      expect(devices.stopping).toEqual([falcon.id])
+    })
+    it.each([['Yes.', 1], ['Stop.', 1], ['No.', 0]] as const)('behind an everyday order it is asked first, and "%s" stops %d', async (words, n) => {
+      became({ [falcon.id]: { stop: 'over' } }); await order('Print the map.')
+      expect(await say('Stop.')).toBe('Stop Falcon?')
+      expect(devices.stopping).toEqual([]); await heardAll()
+      const said = await say(words)
+      expect(devices.stopping).toEqual(Array(n).fill(falcon.id))
+      if (n) expect(said).toBe('Falcon has stopped.')
+    })
+    it('a name made out unsurely, or one who may not be them, is asked first', async () => {
+      talk.line({ heard: { id: 'shaky', text: 'Stop Falcon.', unsure: ['Falcon.'] } }); await pass(1_000)
+      expect(devices.stopping).toEqual([])
+      expect(devices.clips.at(-1)!.text).toMatch(/Falcon.*\?$/)
+    })
+    it('no other word does, whoever wrote it: the model\'s own, a taking back of an everyday order, or what was not meant for it', async () => {
+      await order('Print the map.')
+      await say('Stop that.'); await heardAll()
+      expect(devices.sends).toHaveLength(2)
+      says = ''; does = async () => { await delivery.tell(talk.turn()!, { agents: ['Falcon'], message: 'Stop the press at six.', words: 'Tell Falcon to stop the press at six.' }) }
+      await say('Tell Falcon to stop the press at six.')
+      expect(devices.sends).toHaveLength(3)
+      expect(devices.stopping).toEqual([])
+    })
+  })
   it('"Wait." long after is no more to what Chief had said', async () => {
     says = 'Harbor is fine.'; await say('How is Harbor?'); await heardAll(); await pass(20_000)
     const asked = given.length

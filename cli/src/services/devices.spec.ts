@@ -1779,6 +1779,23 @@ describe('Chief at the devices', () => {
     expect(core.turns.deliver).toHaveBeenCalledOnce()
   })
 
+  it('a word to stop presses the core\'s Stop where that agent is at work, and is typed once it rests', async () => {
+    const shows = { activity: 'working' }
+    const { became, core, tell } = begin({ line: daemon([], { agent_close: shows }) })
+    vi.mocked(core.turns.stop).mockImplementation(async () => { expect(core.turns.deliver).not.toHaveBeenCalled(); shows.activity = 'idle'; return true })
+    const sent = tell('chiefSend', { agentId: 'a1', text: 'Please stop.', stops: true })
+    await eventually(() => expect(core.turns.deliver).toHaveBeenCalledOnce())
+    became('started')
+    expect(await sent).toEqual({ ok: true, held: false, stop: 'over' })
+    expect(vi.mocked(core.turns.stop).mock.calls).toEqual([['a1', 'device']])
+    // At rest no key goes to it.
+    const again = tell('chiefSend', { agentId: 'a1', text: 'Please stop.', stops: true })
+    await eventually(() => expect(core.turns.deliver).toHaveBeenCalledTimes(2))
+    became('started')
+    expect(await again).toEqual({ ok: true, held: false })
+    expect(core.turns.stop).toHaveBeenCalledOnce()
+  })
+
   it('is off the Pro within the clip whose voice was refused, and back at the touch after which it speaks again', async () => {
     let isRefused = true
     const { frames, lines, open, pro, tell } = begin({ voice: async () => ({ async *speak() {

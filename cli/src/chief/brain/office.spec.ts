@@ -206,11 +206,11 @@ it('says no sentence twice in one clip, whoever wrote it', async () => {
 it('a yes before a full stop is the yes to what was said back, and what comes after it is heard on', async () => {
   decisions.close(note.id, 'later', {}, 'x')
   talk.line({ over: 'silence' }); talk.line({ touch: 'talk' })
-  expect(await say('Tell Shelf to stop', ['stop'])).toMatch(/Shelf: stop\?$/)
-  expect(await say('Yes. You know what?')).toBe('Told Shelf: stop.')
-  expect(devices.sends).toMatchObject([{ text: expect.stringMatching(/^Stop\./) }])
+  expect(await say('Tell Shelf to wait', ['wait'])).toMatch(/Shelf: wait\?$/)
+  expect(await say('Yes. You know what?')).toBe('Told Shelf: wait.')
+  expect(devices.sends).toMatchObject([{ text: expect.stringMatching(/^Wait\./) }])
   // What is something by itself is done as well.
-  expect(await say('Tell Van to stop', ['stop'])).toMatch(/Van: stop\?$/)
+  expect(await say('Tell Van to wait', ['wait'])).toMatch(/Van: wait\?$/)
   mind = () => '<say>[cheerful] Shelf has stopped.</say>'
   expect(await say('Yes. And what is Shelf doing?')).toMatch(/Van.*Shelf has stopped\.$/)
   expect(devices.sends).toHaveLength(2)

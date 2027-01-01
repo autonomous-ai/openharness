@@ -146,7 +146,7 @@ describe('one of the two is answered, and its agent says that this is done', () 
   /** Both stand on the agent's own computer, which holds each answer to its question. */
   const gated = (): ReturnType<typeof vi.fn> => {
     const typed = vi.fn(async () => ({ ok: true as const, held: false })), gate = new ChiefAnswers({
-      file: join(folder(), 'answers.json'), refresh: async () => {}, now: () => clock, log: () => {}, question: () => undefined, asked: async () => undefined, asksOutside: () => undefined, answer: typed, words: typed,
+      file: join(folder(), 'answers.json'), refresh: async () => {}, now: () => clock, log: () => {}, stop: async () => ({}), question: () => undefined, asked: async () => undefined, asksOutside: () => undefined, answer: typed, words: typed,
       place: async () => ({ conversation: 's1', said: reader.said.get(mill.id)!.map(({ from, text }) => ({ from: from === 'agent' ? 'agent' as const : 'to' as const, words: digest(text) })), turn: String(reader.agent(mill.id)!.answered), rests: true }),
     })
     devices.send = async (to) => { const became = await gate.take({ ...to, id: `w${++voices}` }); if (became.ok) { devices.sends.push({ agentId: to.agentId, text: to.text }); clock += 100; reader.write(mill, 'person', to.text) } return became }

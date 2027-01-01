@@ -290,11 +290,18 @@ describe('nothing of another agent stands behind an answer, whoever would put it
     expect(await say("Don't send that to Garden.")).not.toMatch(/^Nothing sent\.$/)
     expect(devices.sends).toHaveLength(0)
   })
-  it.each(['Stop Site.', 'Leave it to Site.', 'Leave that to Site.', "It doesn't matter to Site.", 'Để đó cho Site.', 'Dừng Site lại.', "Don't cancel that request to Site."])('words with its name that call no message off are no such no: "%s"', async (words) => {
+  it.each(['Leave it to Site.', 'Leave that to Site.', "It doesn't matter to Site.", 'Để đó cho Site.', "Don't cancel that request to Site."])('words with its name that call no message off are no such no: "%s"', async (words) => {
     tells = 'Delete the old picnic draft.'
     expect(await say('Tell Site to delete the old picnic draft.')).toMatch(/\?$/)
     expect(await say(words, '[calm] Let me see.')).not.toMatch(/Nothing sent|Chưa gửi gì/)
     expect(devices.sends).toHaveLength(0)
+  })
+  it.each(['Stop Site.', 'Dừng Site lại.'])('nor is a stop by its name: it goes, and a yes behind it deletes nothing: "%s"', async (words) => {
+    tells = 'Delete the old picnic draft.'
+    expect(await say('Tell Site to delete the old picnic draft.')).toMatch(/\?$/)
+    expect(await say(words)).not.toMatch(/Nothing sent|Chưa gửi gì/)
+    await say('Yes.')
+    expect(devices.sends.map(({ text }) => text.split('\n')[0])).toEqual([expect.stringMatching(/^(?:Please stop what you are doing|Dừng việc đang làm nhé)\.$/)])
   })
   it.each(["Don't send that to Site yet.", 'Stop that message to Site.', 'Skip that for Site.', 'Đừng gửi tin đó cho Site.'])('and these are: "%s"', async (words) => {
     tells = 'Delete the old picnic draft.'

@@ -42,6 +42,7 @@ import { VoiceWatch } from '../cable/chiefVoice.js'
 import { chiefFolder } from '../chief/folder.js'
 import { STANDBY } from '../chief/standby.js'
 import { createChiefSend, knowsNothing, REASONS } from '../cable/chiefSend.js'
+import { stopTurn } from '../cable/chiefStop.js'
 import { ChiefWaits, seenWith } from '../cable/chiefWaits.js'
 import { createChiefWords } from '../cable/chiefWords.js'
 import type { ChiefAnswers } from '../cable/chiefAnswer.js'
@@ -2116,6 +2117,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       if (became?.ok) openQuestions.closed(agentId, answer.requestId)
       return became
     },
+    stop: async (agentId) => {
+      const inApp = cableHost.appOutside(asListed(agentId))
+      if (inApp !== undefined) return { inApp }
+      const stop = paneAgent(core.agents, agentId) && await stopTurn({ look: () => chiefLine.look(core.machine.id(), agentId, Date.now()), press: () => core.turns.stop(agentId, 'device') })
+      return stop ? { stop } : {}
+    },
     words: chiefWords,
     now: Date.now,
     log,
@@ -2166,6 +2173,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     ask: (machineId, chief, timeoutMs) => laneAsks(fleet)(machineId, 'notice_post', { chief }, timeoutMs),
     look: (machineId, agentId, since) => chiefLine.look(machineId, agentId, since),
     plain: async (agentId, text) => (await fleet?.sendTurn(agentId, text))?.ok === true,
+    press: async (agentId) => await fleet?.stopTurn(agentId) === true,
     question: (agentId) => openQuestions.of(agentId),
     answer: async (agentId, { requestId, answers }) => await fleet?.answer(agentId, requestId, answers) === true,
     follow: ({ id, agentId, text, machine }, { at, said }) => chiefHeld.follow({ id, agentId, words: text, at, said, ...(!(machine === core.machine.id() && cableHost.runsOutside(asListed(agentId))) && { machine }) }),

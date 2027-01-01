@@ -294,7 +294,7 @@ describe('what Chief sends', () => {
     expect(landed.at(-1)).toEqual([])
   })
 
-  const sent = (answer: Awaited<ReturnType<typeof askDevices>>, why?: string, more: { machine?: string; rests?: true } = {}) => {
+  const sent = (answer: Awaited<ReturnType<typeof askDevices>>, why?: string, more: { machine?: string; rests?: true; stops?: true } = {}) => {
     const asked: unknown[] = []
     const ask: typeof askDevices = async (_dir, message, options) => {
       asked.push(message, options?.timeoutMs)
@@ -309,8 +309,14 @@ describe('what Chief sends', () => {
     expect(await result).toEqual({ ok: true, held: false })
     expect(asked).toEqual([{ type: 'chiefSend', agentId: 'a1', text: 'Ship it.' }, SEND_WAIT_MS])
     expect(sent({ ok: true }, undefined, { machine: 'm2' }).asked[0]).toEqual({ type: 'chiefSend', agentId: 'a1', text: 'Ship it.', machine: 'm2' })
+    expect(sent({ ok: true }, undefined, { stops: true }).asked[0]).toEqual({ type: 'chiefSend', agentId: 'a1', text: 'Ship it.', stops: true })
     expect(sent({ ok: true }, undefined, { rests: true }).asked[0]).toEqual({ type: 'chiefSend', agentId: 'a1', text: 'Ship it.', rests: true })
     expect(await sent({ ok: true, held: true }).result).toEqual({ ok: true, held: true })
+    // Whether the agent's turn was stopped, and the app that nobody can stop it in.
+    expect(await sent({ ok: true, held: false, stop: 'over' }).result).toEqual({ ok: true, held: false, stop: 'over' })
+    expect(await sent({ ok: false, reason: 'It did not take them.', stop: 'over' }).result).toEqual({ ok: false, reason: 'It did not take them.', stop: 'over' })
+    expect(await sent({ ok: true, held: true, inApp: 'Cursor' }).result).toEqual({ ok: true, held: true, inApp: 'Cursor' })
+    expect(await sent({ ok: true, held: true, stop: 'maybe', inApp: 'x'.repeat(41) }).result).toEqual({ ok: true, held: true })
     expect(await sent({ ok: false, reason: 'It has a question open.' }).result).toEqual({ ok: false, reason: 'It has a question open.' })
   })
 

@@ -65,7 +65,7 @@ import {
 import type { ReminderCard } from '../lib/dialReminder.js'
 import { isQuotaStop, type QuotaStop } from '../cable/quotaStop.js'
 import { NOTICE_TAKE_MS } from '../cable/noticePosts.js'
-import { isAbout } from '../cable/chiefSend.js'
+import { isAbout, type ChiefWords, type Sent } from '../cable/chiefSend.js'
 import { isLevel } from '../cable/chiefVolume.js'
 import type { PastPage } from '../chief/decide/collect.js'
 import { type ChiefRead, MODES, type About, type ChiefClip, type ChiefLine, type ChiefRow, type Mode, type ProState, ROW_ICONS, type RowIcon } from '../chief/types.js'
@@ -1236,7 +1236,7 @@ export interface ChiefActs {
   volume(level?: number): number | undefined
   /** [machine]: the computer that agent is on, where Chief knows it. [decision]: the one the person answered. [rests]: Chief's own, only while
    *  that agent rests. */
-  send(words: { agentId: string; text: string; machine?: string; decision?: string; about?: About; rests?: true }): Promise<{ ok: true; held: boolean; asks?: true; id?: string } | { ok: false; reason: string; unknown?: true; id?: string }>
+  send(words: ChiefWords): Promise<Sent>
   /** Chief wrote in its files. [to]: it has thought about everything until then. */
   wrote(to?: string): void
   wordsWritten(): void
@@ -1341,9 +1341,9 @@ export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefNews
       maxBytes: CHIEF_SEND_MAX_BYTES,
       perSecond,
       answerMs: CHIEF_SEND_MS,
-      handle: ({ agentId, text, machine, decision, about, rests }) => isAgentId(agentId, 128) && isChiefText(text) && (machine === undefined || isAgentId(machine, 128))
-        && (decision === undefined || isDecisionId(decision)) && (about === undefined || isAbout(about)) && (rests === undefined || rests === true)
-        ? chief.send({ agentId, text, ...(machine !== undefined && { machine }), ...(decision !== undefined && { decision }), ...(about !== undefined && { about }), ...(rests && { rests }) }) : REFUSED,
+      handle: ({ agentId, text, machine, decision, about, rests, stops }) => isAgentId(agentId, 128) && isChiefText(text) && (machine === undefined || isAgentId(machine, 128))
+        && (decision === undefined || isDecisionId(decision)) && (about === undefined || isAbout(about)) && (rests === undefined || rests === true) && (stops === undefined || stops === true)
+        ? chief.send({ agentId, text, ...(machine !== undefined && { machine }), ...(decision !== undefined && { decision }), ...(about !== undefined && { about }), ...(rests && { rests }), ...(stops && { stops }) }) : REFUSED,
     },
     chiefWords: {
       maxBytes: 64, perSecond,

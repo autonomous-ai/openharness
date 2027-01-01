@@ -3712,7 +3712,7 @@ describe('when the agent’s computer refuses an answer after the read-back', ()
     const open = screen ? { requestId: 's2', permission: false, questions: [{ key: later, q: later, options, multi: false, canText: true }] } : undefined
     const type = vi.fn(async () => ({ ok: true as const, held: false }))
     const gate = new ChiefAnswers({
-      file: join(dir, 'answers.json'), refresh: async () => {}, now: Date.now, log: () => {},
+      file: join(dir, 'answers.json'), refresh: async () => {}, now: Date.now, log: () => {}, stop: async () => ({}),
       place: async () => ({ conversation: 's1', said: [{ from: 'agent', words: digest(question) }], turn: '7', rests: true }),
       question: () => open, asked: async () => open, asksOutside: () => undefined, answer: type, words: type,
     })

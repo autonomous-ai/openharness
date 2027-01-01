@@ -243,8 +243,8 @@ describe('a yes after a sentence of Chief\'s own', () => {
  *  closed that. Found in the net: 83 of its readings. */
 describe('an order for another agent, with a question before them', () => {
   it.each([
-    ['tell Shelf to stop', 'Stop.'], ['tell Shelf to stop until tomorrow', 'Stop until tomorrow.'], ['tell Shelf to remove the old label', 'Remove the old label.'], ['tell Shelf to cancel the meeting', 'Cancel the meeting.'], ['tell Shelf to end each line with a full stop', 'End each line with a full stop.'],
-    ['bảo Shelf dừng lại', 'Dừng lại.'], ['bảo Shelf bỏ dấu phẩy ở tiêu đề', 'Bỏ dấu phẩy ở tiêu đề.'], ['Shelf should stop now', 'Stop now.'],
+    ['tell Shelf to stop', 'Please stop what you are doing.'], ['tell Shelf to stop until tomorrow', 'Stop until tomorrow.'], ['tell Shelf to remove the old label', 'Remove the old label.'], ['tell Shelf to cancel the meeting', 'Cancel the meeting.'], ['tell Shelf to end each line with a full stop', 'End each line with a full stop.'],
+    ['bảo Shelf dừng lại', 'Dừng việc đang làm nhé.'], ['bảo Shelf bỏ dấu phẩy ở tiêu đề', 'Bỏ dấu phẩy ở tiêu đề.'], ['Shelf should stop now', 'Stop now.'],
   ])('goes there, and the question stands: "%s"', async (words, goes) => {
     await ask(ASKS.give)
     await say(words)

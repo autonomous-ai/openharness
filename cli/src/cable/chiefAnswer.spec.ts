@@ -26,7 +26,7 @@ function setup(over: Partial<ChiefAnswersDeps> = {}, at: { place?: Place; open?:
   const now = { place: at.place ?? PLACE, open: at.open }, log: string[] = [], file = over.file ?? join(mkdtempSync(join(tmpdir(), 'chief-answers-')), 'chief-answers.json')
   const deps = {
     file, refresh: async () => {}, place: vi.fn(async () => now.place as Place | undefined), question: () => now.open, asked: vi.fn(async () => now.open), asksOutside: () => undefined,
-    answer: vi.fn<ChiefAnswersDeps['answer']>(async () => SENT), words: vi.fn<ChiefAnswersDeps['words']>(async () => SENT),
+    answer: vi.fn<ChiefAnswersDeps['answer']>(async () => SENT), words: vi.fn<ChiefAnswersDeps['words']>(async () => SENT), stop: vi.fn<ChiefAnswersDeps['stop']>(async () => ({ stop: 'over' })),
     now: Date.now, log: (line: string) => { log.push(line) }, ...over,
   }
   return { now, deps, log, file, gate: new ChiefAnswers(deps) }
@@ -34,6 +34,44 @@ function setup(over: Partial<ChiefAnswersDeps> = {}, at: { place?: Place; open?:
 let n = 0
 const yes = (about?: About, more: object = {}) => ({ id: `s${++n}`, agentId: 'a1', text: 'Yes', ...(about && { about }), ...more })
 const over = (what: string) => ({ ok: false, over: what, reason: expect.any(String) })
+
+describe('a word to stop', () => {
+  const stop = (more: object = {}) => yes(undefined, { text: 'Please stop.', stops: true, ...more })
+  it.each<[string, Awaited<ReturnType<ChiefAnswersDeps['stop']>>, Became, Became]>([
+    ['it has stopped', { stop: 'over' }, SENT, { ...SENT, stop: 'over' }],
+    ['it has stopped, and its box takes no words', { stop: 'over' }, { ok: false, reason: REASONS.draft }, { ok: false, reason: REASONS.draft, stop: 'over' }],
+    ['it did not stop', { stop: 'on' }, { ok: true, held: true, follow: 'held' }, { ok: true, held: true, follow: 'held', stop: 'on' }],
+    ['nobody knows', {}, SENT, SENT],
+    ['another app holds the words', { inApp: 'Cursor' }, { ok: true, held: true, follow: 'held' }, { ok: true, held: true, follow: 'held', inApp: 'Cursor' }],
+    ['another app took them', { inApp: 'Cursor' }, SENT, SENT],
+  ])('interrupts first, and the words come behind it: %s', async (_name, stopped, became, want) => {
+    const went: string[] = []
+    const words = vi.fn<ChiefAnswersDeps['words']>(async () => { went.push('words'); return became }), { gate } = setup({ stop: async () => { went.push('stop'); return stopped }, words })
+    expect(await gate.take(stop())).toEqual(want)
+    expect(went).toEqual(['stop', 'words'])
+    // Held and sent again later, they stop nothing that began since.
+    expect(words.mock.calls[0]![0]).not.toHaveProperty('stops')
+  })
+  it('stops nothing where its agent waits on a question, and so does no other word', async () => {
+    const asking = setup({}, { open: asks('q1') })
+    expect(await asking.gate.take(stop())).toEqual({ ok: false, reason: REASONS.question })
+    expect(asking.deps.stop).not.toHaveBeenCalled()
+    const other = setup()
+    await other.gate.take(yes())
+    expect(other.deps.stop).not.toHaveBeenCalled()
+  })
+  it('asked for twice under one id interrupts once', async () => {
+    const { deps, gate } = setup(), one = stop()
+    await gate.take(one); await gate.take(one)
+    expect(deps.stop).toHaveBeenCalledOnce()
+  })
+  it('goes as another computer sends it, and only as that', async () => {
+    const { deps, gate } = setup()
+    expect(await gate.heard({ send: stop() })).toEqual({ became: { ...SENT, stop: 'over' } })
+    expect(await gate.heard({ send: stop({ stops: 'yes' }) })).toEqual({ error: 'BAD_REQUEST' })
+    expect(deps.stop).toHaveBeenCalledOnce()
+  })
+})
 
 describe('a yes is for one question', () => {
   it('asked in words: it goes while its agent stands where Chief had read it', async () => {

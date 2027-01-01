@@ -237,7 +237,7 @@ describe('in a talk', () => {
     mind = async () => '<say>The bread bags, paper or cloth: Shop waits for that.</say>'
     expect(await say(words)).toMatch(/bread bags/)
   })
-  it.each([['Ask the first one whether it can go on by itself.', 'Ask Shop whether it can go on by itself.'], ['Tell the other one to stop.', 'Tell Shop to stop.'], ['And ask the second one if it needs anything.', 'And ask Docs if it needs anything.'], ['Ask that one if it can go on.', 'Ask Docs if it can go on.'], ['The first one — ask it whether it can go on by itself.', 'Ask Shop whether it can go on by itself.'], ['The second one, ask them if they need anything.', 'Ask Docs if they need anything.']])('"%s" is heard as "%s"', async (words, as) => {
+  it.each([['Ask the first one whether it can go on by itself.', 'Ask Shop whether it can go on by itself.'], ['Tell the other one to wait for the rain.', 'Tell Shop to wait for the rain.'], ['And ask the second one if it needs anything.', 'And ask Docs if it needs anything.'], ['Ask that one if it can go on.', 'Ask Docs if it can go on.'], ['The first one — ask it whether it can go on by itself.', 'Ask Shop whether it can go on by itself.'], ['The second one, ask them if they need anything.', 'Ask Docs if they need anything.']])('"%s" is heard as "%s"', async (words, as) => {
     let told = ''
     mind = async () => '<say>Shop has the list.</say>'; await say('How is Shop?')
     mind = async () => '<say>Docs has two pages.</say>'; await say('And Docs?')

@@ -77,6 +77,9 @@ export interface Sent {
   reason?: string
   /** They named one that does not run: nothing was sent to it. */
   resting?: true
+  /** It was to stop what it is at: whether it rests by then or is at work still, and the app in which nothing stops it. */
+  stop?: 'over' | 'on'
+  inApp?: string
 }
 
 /** What the person said, while Chief answers it. */
@@ -105,6 +108,8 @@ export interface Turn {
   currentFact?: () => boolean
   /** They were asked about these very words, and said them again. */
   saidTwice?: true
+  /** These words are theirs to stop an agent: whoever gets them now is stopped at what it is at (`Devices.send`). Only code sets it, and no longer than while they go. */
+  stopsBy?: string
   /** It is answered from what stands before the model, with no tool (door.ts): nothing can be sent. */
   isPlain?: boolean
   /** The model has begun to write: the door says so before the first of it is given on. */
@@ -603,11 +608,13 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     const machine = reader.agent(agent)?.machine
     turn.goes = true
     turn.onSending?.()
-    const answer = await devices.send({ agentId: agent, text, ...(machine && { machine }), ...(decision && { decision }), ...(about && { about }) }).catch((): Awaited<ReturnType<Devices['send']>> => ({ ok: false }))
-    const sent: Sent = { agent, text, ...(decision && { decision }), ok: answer.ok === true, ...(answer.ok && answer.held && { held: true }), ...(answer.ok && answer.asks && { asks: true as const }), ...(!answer.ok && answer.unknown && { unknown: true as const }), ...(!answer.ok && answer.again && { mayAgain: true as const }), ...(answer.id && { id: answer.id }), ...(!answer.ok && answer.over && { over: answer.over }), ...(!answer.ok && answer.reason && { reason: answer.reason }) }
+    const came = await devices.send({ agentId: agent, text, ...(machine && { machine }), ...(decision && { decision }), ...(about && { about }), ...(turn.stopsBy !== undefined && turn.stopsBy === whole.split('\n\n')[0] && { stops: true as const }) }).catch((): Awaited<ReturnType<Devices['send']>> => ({ ok: false }))
+    // It rests, and that is what they wanted: whether it took the words behind that is nothing to ask them about.
+    const answer: typeof came = came.stop === 'over' && !came.ok ? { ok: true, stop: came.stop } : came
+    const sent: Sent = { agent, text, ...(decision && { decision }), ok: answer.ok === true, ...(answer.ok && answer.held && { held: true }), ...(answer.ok && answer.asks && { asks: true as const }), ...(!answer.ok && answer.unknown && { unknown: true as const }), ...(!answer.ok && answer.again && { mayAgain: true as const }), ...(answer.id && { id: answer.id }), ...(!answer.ok && answer.over && { over: answer.over }), ...(!answer.ok && answer.reason && { reason: answer.reason }), ...(answer.stop && { stop: answer.stop }), ...(answer.inApp !== undefined && { inApp: answer.inApp }) }
     turn.sent.push(sent)
     trace({
-      id: step, ms: Date.now() - since, title: sent.asks ? `${who} asks something first, and gets it after that` : sent.held ? `${who} is busy, and gets it when its turn ends` : sent.ok ? `${who} took it` : `${who} did not take it`,
+      id: step, ms: Date.now() - since, title: sent.stop ? `${who} ${sent.stop === 'over' ? 'has stopped' : 'did not stop, and is at work still'}` : sent.asks ? `${who} asks something first, and gets it after that` : sent.held ? `${who} is busy, and gets it when its turn ends` : sent.ok ? `${who} took it` : `${who} did not take it`,
       code: [sent.ok && !sent.held ? 'the agent took it, so "sent" may be said and the light turns green' : sent.held ? 'it is held, so "sent" is not said yet' : `so "sent" is not said${sent.reason ? `: ${sent.reason}` : ''}`],
     })
     return sent
@@ -655,8 +662,8 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     if (option !== undefined && (picked === d!.no || isResting(option))) return true
     // "Not that one, the other one." is all in "Sunny at the gate, yes?".
     if (option !== undefined && turn.put?.option === picked && saysTheOther(turn.last ?? '')) return true
-    // "Wait, not blue.", and "Shall I tell Docs: white instead?" says all of it.
-    if (isChange(goes.words) && !holdsLimit(turn.last ?? '')) return true
+    // "Wait, not blue.", and "Shall I tell Docs: white instead?" says all of it. So does "Stop Docs?".
+    if ((isChange(goes.words) || turn.stopsBy === goes.words) && !holdsLimit(turn.last ?? '')) return true
     const asks = questionsIn(question) || question, isWhom = turn.last !== undefined && asksOnlyWhom(asks, `${turn.last} ${ours().join(' ')}`)
     // "Did you mean Site and Docs?", to "tell the first two to keep their notes short": the order is theirs, and "your notes" are the same.
     if (isWhom && !d && goes.agents.length && areSame(goes.agents, namesIn(reader.agents(), asks).named)) {

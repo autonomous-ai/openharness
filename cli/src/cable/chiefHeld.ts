@@ -44,6 +44,8 @@ export interface Seen {
   state: 'working' | 'waits' | 'draft' | 'rests' | 'stopped' | 'gone'
   /** Words are on their way to it, wait there until they can be typed (chiefWaits.ts), or were typed and not taken yet: its screen may still read at rest. */
   coming?: true
+  /** Its screen could not be read: it is taken for one at work. */
+  isUnread?: true
   /** Every prompt in its conversation since the words were sent, by this computer's clock; `at` is missing where its engine
    *  writes no times. None where its computer cannot say. */
   asked?: ReadonlyArray<{ ask: string; at?: number }>

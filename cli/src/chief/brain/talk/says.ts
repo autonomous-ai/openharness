@@ -11,6 +11,7 @@ import type { ChiefAgent, Decision } from '../../types.js'
 import type { Exchange, Stands } from '../brief.js'
 import { limitsIt } from '../behindIt.js'
 import { shorter } from '../bring.js'
+import { isStopping } from '../change.js'
 import { isInApp } from '../../blocked.js'
 import { onItsScreen } from '../still.js'
 import { leavesUntold } from '../untold.js'
@@ -41,7 +42,7 @@ import { LIKELY } from '../toWhom.js'
 import { placeChosen } from '../readOut.js'
 import { restOf } from '../saidWhom.js'
 import { namesNoPart } from '../someStay.js'
-import { namesSaid, whatToDoSaid, andKnowsSaid, INSIDE, bareOption, askSaid, hasThemDo, offersToAsk, passesOn, saysUntold, endsUntold, answerSaid, alongSaid, besideSaid, wentSaid, chosenSaid, isBareNoted, waitsSaid, asksThemAgain, behindSaid, askedSaid, offersToDo, askingSaid, bothSaid, few, FEW, MOST_WHOLE, hardToSay, isUntold, MORE, MOST_LETTERS, nothingSaid, notSentSaid, offersLater, once, optionsSaid, othersWaitSaid, outcomeSaid, questionsIn, SAID, sayable, sentences, takesYes, promisedAsk, untoldWhat, withYes, sendItSaid, nothingWentSaid, list } from '../speech.js'
+import { namesSaid, whatToDoSaid, andKnowsSaid, INSIDE, bareOption, askSaid, hasThemDo, offersToAsk, passesOn, saysUntold, endsUntold, answerSaid, alongSaid, besideSaid, wentSaid, chosenSaid, isBareNoted, waitsSaid, asksThemAgain, behindSaid, askedSaid, offersToDo, askingSaid, bothSaid, few, FEW, MOST_WHOLE, hardToSay, isUntold, MORE, MOST_LETTERS, nothingSaid, notSentSaid, offersLater, once, optionsSaid, othersWaitSaid, outcomeSaid, questionsIn, SAID, sayable, sentences, takesYes, promisedAsk, untoldWhat, withYes, sendItSaid, nothingWentSaid, list, stoppedSaid } from '../speech.js'
 import { OF_THAT } from './asksBack.js'
 import { GOT, MOMENTS } from '../../standby.js'
 import type { Clip } from '../voice.js'
@@ -445,7 +446,8 @@ export function openSays(talk: Talking): Says {
     const withMore = (line: string, isAnswer = false): string => { const all = besideSaid(line, told[0]?.text ?? '', went, talk.tongue, isAnswer); return unsayable(all) ? line : all }
     const along = [...new Set(told.flatMap(({ ok, text = '' }) => (ok && wentAlong(text, turn.before)) || []))].join(' ')
     const withAlong = (line: string, isOrder: boolean): string => (along ? alongSaid(line, along, talk.tongue, { isOrder, isAloud: !unsayable(along) }) : line)
-    const became = isTheirQuestion ? askingSaid(told.map((one) => names.get(one.agent) ?? 'it'), talk.tongue)
+    const became = told.some((one) => one.stop || one.inApp !== undefined) || (told.length > 0 && told.every((one) => isStopping(one.text?.split('\n\n')[0]))) ? stoppedSaid(told.map((one) => ({ ...one, who: names.get(one.agent) ?? 'it' })), talk.tongue, true)
+      : isTheirQuestion ? askingSaid(told.map((one) => names.get(one.agent) ?? 'it'), talk.tongue)
       : took && told.every((one) => !one.held) ? took
       : turn.others && told.length && told.every((one) => one.ok && !one.held) ? othersWaitSaid(told.map((one) => names.get(one.agent) ?? 'it'), turn.others.ids.map(talk.nameOf), talk.tongue)
       : isForAloud ? withMore(answer, true)

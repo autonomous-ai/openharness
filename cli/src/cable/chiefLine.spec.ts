@@ -207,7 +207,7 @@ describe('a look at an agent on another computer', () => {
     expect(await line.look('m2', 'a1', 0)).toEqual({ state: 'gone' })
     // One in the cloud has no screen, and no conversation here.
     state.agents = [{ id: 'a1', location: 'cloud' }]
-    expect(await line.look('m2', 'a1', 0)).toEqual({ state: 'working' })
+    expect(await line.look('m2', 'a1', 0)).toEqual({ state: 'working', isUnread: true })
   })
 
   it('at a computer that is off or breaks off is none, and the next goes on a new line', async () => {

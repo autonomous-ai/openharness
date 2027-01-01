@@ -14,7 +14,7 @@ import { thenSaid, wasSaid } from './when.js'
 import { withoutOffers } from './offerMark.js'
 
 /** What came of words for one agent, with the name the person knows it by. */
-export interface Told { who: string; ok: boolean; held?: boolean; asks?: true; unknown?: true; reason?: string; resting?: true; over?: Over; /** They answered a question of its. */ decision?: string }
+export interface Told { who: string; ok: boolean; held?: boolean; asks?: true; unknown?: true; reason?: string; resting?: true; over?: Over; /** They answered a question of its. */ decision?: string; /** Whether its turn was stopped first (`Devices.send`). */ stop?: 'over' | 'on'; inApp?: string }
 
 /** The capital a sentence begins with, where it goes on inside another. "I" keeps its own. */
 export const INSIDE = /^(?!I(?:['’\s]|$))\p{Lu}(?=\p{Ll}|\s)/u
@@ -318,8 +318,20 @@ export function sendingSaid(state: Sending, to: string | string[], tongue: Tongu
     case 'not gone': return SAID.unsaid[tongue]
   }
 }
+/** One that the word to stop did not stop: it is at work still, or in an app where nothing stops it. */
+const wentOnSaid = ({ who, inApp }: Told, tongue: Tongue): string => (inApp === undefined ? (tongue === 'vi' ? `[concerned] ${who} chưa dừng, vẫn đang làm.` : `[concerned] ${who} did not stop. It is still at work.`)
+  : tongue === 'vi' ? `[sorry] Không ngắt được ${who}${inApp && ` trong ${inApp}`}. Làm xong thì ${who} mới nhận được lời dừng.` : `[sorry] I can't interrupt ${who}${inApp && ` in ${inApp}`}. It gets your stop when it finishes.`)
 /** They took back what these had already, and each was told to stop: what became of that ([told]). [isBeside]: who gets it instead is said behind it. */
 export function stoppedSaid(told: Told[], tongue: Tongue, isBeside = false): string {
+  const known = told.filter((one) => one.stop || one.inApp !== undefined)
+  if (known.length) {
+    const names = known.filter((one) => one.stop === 'over').map(({ who }) => who), rest = told.filter((one) => !known.includes(one))
+    return [
+      names.length ? (tongue === 'vi' ? `[calm] ${list(names, 'và')} đã dừng.` : `[calm] ${list(names, 'and')} ${names.length === 1 ? 'has' : 'have'} stopped.`) : '',
+      ...known.filter((one) => one.stop !== 'over').map((one) => wentOnSaid(one, tongue)),
+      rest.length ? stoppedSaid(rest, tongue, isBeside) : '',
+    ].filter(Boolean).join(' ').replace(/(?<=.)\[\w+\] /gu, '')
+  }
   const isVi = tongue === 'vi', all = [...new Set(told.map((one) => one.who))], who = some(all, isVi ? 'và' : 'and', (n) => `${n} ${isVi ? 'agent khác' : 'others'}`)
   const hadIt = isVi ? `[calm] Lời đã tới ${who} rồi` : `[calm] It had reached ${who} already`
   if (isBeside && told.every((one) => one.ok && !one.held)) return isVi ? `[calm] Đã nhắn ${who} dừng lại.` : `[calm] I told ${who} to stop.`

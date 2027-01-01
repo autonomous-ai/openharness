@@ -243,6 +243,9 @@ export const meantSaid = (words: string, tongue: Tongue): string => `${tongue ==
 /** What tells an agent to stop what was just sent, and how they are asked. */
 export const stopping = (who: string, tongue: Tongue): { words: string; said: string } => ({ words: tongue === 'vi' ? 'Dừng việc vừa rồi nhé, đổi ý rồi.' : 'Please stop that: I changed my mind.', said: tongue === 'vi' ? `[curious] Dừng ${who} nhé?` : `[curious] Stop ${who}?` })
 
+/** Whether [words] are one of those two, as "Stop Site?" has them go. */
+export const isStopping = (words: string | undefined): boolean => (['en', 'vi'] as const).some((tongue) => words === stopWork(tongue) || words === stopping('', tongue).words)
+
 /** The same, to one who got what was meant for another of its name. */
 export const notForIt = (tongue: Tongue): string => (tongue === 'vi' ? 'Dừng việc vừa rồi nhé, gửi nhầm rồi.' : 'Please stop that: it was not meant for you.')
 

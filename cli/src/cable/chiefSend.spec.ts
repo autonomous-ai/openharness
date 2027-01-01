@@ -90,13 +90,60 @@ function setup(over: Partial<ChiefSendDeps> = {}) {
     here: () => 'm1', machineOf: () => 'm1', machine: () => ({ name: 'studio', off: false }),
     take: vi.fn<ChiefSendDeps['take']>(async () => SENT), ask: vi.fn<ChiefSendDeps['ask']>(async (_machine, chief) => 'ready' in chief ? READY : { became: SENT }),
     look: vi.fn<ChiefSendDeps['look']>(async () => ({ state: 'rests' })), plain: vi.fn<ChiefSendDeps['plain']>(async () => true),
-    question: vi.fn<ChiefSendDeps['question']>(() => undefined), answer: vi.fn<ChiefSendDeps['answer']>(async () => true),
+    question: vi.fn<ChiefSendDeps['question']>(() => undefined), answer: vi.fn<ChiefSendDeps['answer']>(async () => true), press: vi.fn<ChiefSendDeps['press']>(async () => true),
     follow: vi.fn<ChiefSendDeps['follow']>(), wait: vi.fn<ChiefSendDeps['wait']>(() => true), waits: vi.fn<ChiefSendDeps['waits']>(() => false), taken: vi.fn(), log: (line: string) => { logged.push(line.replace(/ · \d+ms$/, ' · ms')) }, ...over,
   }
   return { deps: vi.mocked(deps as ChiefSendDeps), logged, send: createChiefSend(deps) }
 }
 const READY = { ready: true }
 const ID = expect.stringMatching(/^[0-9a-f-]{36}$/)
+
+describe('a word to stop', () => {
+  const STOP = { ...TO, text: 'Please stop.', stops: true as const }
+  it('goes as that to the computer its agent is on, and what came of it is told', async () => {
+    const own = setup({ take: async () => ({ ok: true, held: false, stop: 'over' }) })
+    expect(await own.send(STOP)).toEqual({ ok: true, held: false, stop: 'over' })
+    expect(own.logged).toEqual(['[chief] send · taken · stop over · ms'])
+    const far = setup({ ask: vi.fn(async (_machine, chief) => 'ready' in chief ? READY : { became: { ok: true, held: true, follow: 'held', inApp: 'Cursor' } }) })
+    expect(await far.send({ ...STOP, machine: 'm2' })).toEqual({ ok: true, held: true, inApp: 'Cursor', id: ID })
+    expect(far.deps.ask.mock.calls[1]![1]).toEqual({ send: { id: ID, ...STOP } })
+    expect(far.logged).toEqual(['[chief] send · held · stop in app · ms'])
+  })
+  it('what another computer makes up of it is neither told nor logged', async () => {
+    const far = setup({ ask: vi.fn(async (_machine, chief) => 'ready' in chief ? READY : { became: { ok: true, held: false, stop: 'their words', inApp: 7 } as never }) })
+    expect(await far.send({ ...STOP, machine: 'm2' })).toEqual({ ok: true, held: false })
+    expect(far.logged).toEqual(['[chief] send · taken · ms'])
+  })
+  it('that waits behind a question interrupts nothing once it goes', async () => {
+    const { deps, send } = setup({ take: async () => ({ ok: false, reason: REASONS.question }) })
+    expect(await send(STOP)).toEqual({ ok: true, held: true, asks: true, id: ID })
+    expect(deps.wait.mock.calls[0]![0]).not.toHaveProperty('stops')
+  })
+  describe('to a computer whose Harness knows nothing of Chief', () => {
+    const older = (over: Partial<ChiefSendDeps>) => setup({ ask: async () => ({ error: 'BAD_REQUEST' }), ...over })
+    const asked = [{ ask: STOP.text }]
+    it('presses the Stop that it has, and the words come once its agent rests', async () => {
+      vi.useFakeTimers()
+      let isOver = false
+      const { deps, send } = older({ look: vi.fn(async () => (isOver ? { state: 'rests' as const, asked } : { state: 'working' as const })), press: vi.fn(async () => { isOver = true; return true }) })
+      deps.plain.mockImplementation(async () => { expect(isOver).toBe(true); return true })
+      const sent = send({ ...STOP, machine: 'm2' })
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(await sent).toEqual({ ok: true, held: false, stop: 'over' })
+      expect(deps.press).toHaveBeenCalledWith('a1')
+    })
+    it('says that it did not stop, and presses nothing for other words or for one at rest', async () => {
+      const on = older({ look: async () => ({ state: 'working' }), press: async () => false })
+      expect(await on.send({ ...STOP, machine: 'm2' })).toEqual({ ok: true, held: true, stop: 'on', id: ID })
+      const other = older({ look: async () => ({ state: 'working' }) })
+      await other.send({ ...TO, machine: 'm2' })
+      expect(other.deps.press).not.toHaveBeenCalled()
+      const rests = older({ look: async () => ({ state: 'rests', asked }) })
+      expect(await rests.send({ ...STOP, machine: 'm2' })).toEqual({ ok: true, held: false })
+      expect(rests.deps.press).not.toHaveBeenCalled()
+    })
+  })
+})
 
 describe('what became of words Chief sends', () => {
   it('is said by the computer the agent is on, which is told what they answer', async () => {

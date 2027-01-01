@@ -16,7 +16,7 @@ import { REST } from './self.js'
 import { asSaid, bareWords, callsChief, withJoin } from '../lead.js'
 import { SURELY } from '../toWhom.js'
 import { type Exchange, LATELY_MS, type Stands, took } from '../brief.js'
-import { callsSaid, changeOf, meantSaid, isChange, isDismay, isForNext, isNoAfterAll, lastOf, mayLeave, needless, neverMinds, notForIt, onlyNo, saysWait, startles, STOP_MS, stopping, stopsThat, stopsWhom, stopWork, wantsNone, isOnlyHowMany } from '../change.js'
+import { callsSaid, changeOf, meantSaid, isChange, isDismay, isForNext, isNoAfterAll, isStopping, lastOf, mayLeave, needless, neverMinds, notForIt, onlyNo, saysWait, startles, STOP_MS, stopping, stopsThat, stopsWhom, stopWork, wantsNone, isOnlyHowMany } from '../change.js'
 import { asBehind, behindOf, forOther, goesOn, otherMeant, turnsRound } from '../behindIt.js'
 import { isBreach, isIdea, isOpen } from '../check.js'
 import { choiceOf, goesAhead } from '../choice.js'
@@ -782,10 +782,11 @@ export function openByCode(talk: Talking): ByCode {
     // The question may take a while to be heard out. Put to them later, by itself, it is the one they stop.
     return turn.from - Math.max(orderedAt(), talk.saidLast?.at ?? 0) < STOP_MS && turn.from - orderedAt() < 3 * STOP_MS
   }
+  /** What they were asked is "Stop Falcon?". */
+  const isToStop = (asks: { words: string } | undefined): boolean => isStopping(asks?.words)
   /** "Stop.", "Yes, stop it." or "Stop Falcon." to "Stop Falcon?" is a yes to it: taken for "enough", it left Falcon at work (2027-01-02). */
   const saysToStop = ({ stands: { offer, crowd } }: Answering, heard: string): boolean => {
-    const asks = offer ?? crowd
-    if (!asks || !(['en', 'vi'] as const).some((tongue) => stopping('', tongue).words === asks.words)) return false
+    if (!isToStop(offer ?? crowd)) return false
     const who = (offer ? [offer.agent] : crowd!.agents).map((id) => ` ${plain(talk.nameOf(id))}`), words = plain(heard).replace(/^(?:(?:yes|yeah|yep|i said|có|ừ|vâng) )+/u, '')
     const named = who.find((one) => words.includes(one)), said = named === undefined || who.length > 1 ? words : words.replace(named, '')
     return !isNo(words.split(' ')[0]!) && (saysStop(said) || stopsThat(said)) && !/\?\s*$/.test(heard)
@@ -811,14 +812,19 @@ export function openByCode(talk: Talking): ByCode {
     talk.passesOver(turn)
     return did('right after something went, and said to somebody in the room: nothing goes, and nothing is said', () => talk.leave(turn, { as: 'room' }))
   }
-  /** These have it, and they want it no more: that is an order to stop, and it goes. [isBeside]: it was meant for another, who gets it now. */
-  const stops = async (turn: Answering, agents: string[], ids: Array<string | undefined>, isSure = false, isBeside = false, words = isBeside ? notForIt(talk.tongue) : stopping('', talk.tongue).words): Promise<{ said: string; stands?: Stands }> => {
+  /** [words] go to whom they want stopped, which interrupts it: it had them only as it was through with the delete (2027-01-02). */
+  const interrupting = async <T>(turn: Answering, words: string, goes: () => Promise<T>): Promise<T> => {
+    turn.stopsBy = words
+    try { return await goes() } finally { turn.stopsBy = undefined }
+  }
+  /** These have it, and they want it no more: that is an order to stop, and it goes. [isBeside]: it was meant for another, who gets it now. [isNow]: they are interrupted. */
+  const stops = async (turn: Answering, agents: string[], ids: Array<string | undefined>, { isSure = false, isBeside = false, isNow = false, words = isBeside ? notForIt(talk.tongue) : stopping('', talk.tongue).words }: { isSure?: boolean; isBeside?: boolean; isNow?: boolean; words?: string } = {}): Promise<{ said: string; stands?: Stands }> => {
     if (!isSure && await howToStop(turn) !== 'goes') return askToStop(agents)
     if (turn.signal.aborted) return { said: '' }
     // These ([ids]) go no more, should they be lost: whatever becomes of the word to stop. What was said before them is wanted still.
     const waits = ids.filter((id): id is string => { const one = id === undefined ? undefined : talk.underWay.get(id); return one !== undefined && !one.unwanted && !isChange(one.went ?? one.text ?? '') })
     if (waits.length) talk.unwant(waits)
-    const given = await talk.delivery.takeBack(turn, agents, words)
+    const goes = () => talk.delivery.takeBack(turn, agents, words), given = isNow ? await interrupting(turn, words, goes) : await goes()
     if (!given.ok) return { said: '' }
     // All of it is said here: what became of their first words, and of these.
     turn.told = turn.sent.length
@@ -831,7 +837,7 @@ export function openByCode(talk: Talking): ByCode {
     const asks = (): Promise<true> => did('what went was for another of that name, or it seems so: they are asked whether that one is told', () => talk.finish(turn, tellSaid(talk.nameOf(agent), words, talk.tongue), { offer: { agent, words } }))
     if (how === 'asks') return asks()
     const off = id !== undefined && talk.underWay.has(id) ? await unsend([id]) : []
-    turn.unsent = off[0]?.isOff ? canceledSaid([talk.nameOf(first)], [], talk.tongue) : (await stops(turn, [first], [id], true, true)).said
+    turn.unsent = off[0]?.isOff ? canceledSaid([talk.nameOf(first)], [], talk.tongue) : (await stops(turn, [first], [id], { isSure: true, isBeside: true })).said
     if (turn.signal.aborted) return true
     const given = await talk.delivery.tell(turn, { agents: [agent], isById: true, message: words, words: turn.heard })
     return given.ok ? did('what went was for another of that name: that one gets it, and the first is told so', () => talk.finish(turn, '')) : asks()
@@ -857,15 +863,15 @@ export function openByCode(talk: Talking): ByCode {
     if (is === 'other' && other) {
       const was = mentioned(talk.reader.agents(), first.heard).find(({ agent }) => agents.includes(agent.id)), words = was && forOther(first.heard, was.heard, rest!, talk.nameOf(other.agent.id))
       if (words) {
-        turn.unsent = (await stops(turn, agents, ids, true)).said
+        turn.unsent = (await stops(turn, agents, ids, { isSure: true })).said
         Object.assign(turn, { heard: words, whole: undefined, corrects: undefined })
         return await byCode(turn)
       }
     }
-    if (isOff || is === 'stops') return await did('they took it back in the same breath, and the first of it had gone: that agent is told to stop', async () => talk.finish(turn, (await stops(turn, agents, ids, true)).said))
+    if (isOff || is === 'stops') return await did('they took it back in the same breath, and the first of it had gone: that agent is told to stop', async () => talk.finish(turn, (await stops(turn, agents, ids, { isSure: true })).said))
     if (rest === undefined) {
       const others = mentioned(talk.reader.agents(), turn.heard).flatMap(({ agent, score }) => (score >= NAMED ? agent.id : []))
-      if (others.length && !others.some((id) => agents.includes(id))) turn.unsent = (await stops(turn, agents, ids, true)).said
+      if (others.length && !others.some((id) => agents.includes(id))) turn.unsent = (await stops(turn, agents, ids, { isSure: true })).said
       return false
     }
     // Nobody read it in time: it may take that order back, and nothing is added to what went. What goes on from it does not ("but not in Europe").
@@ -877,9 +883,10 @@ export function openByCode(talk: Talking): ByCode {
     }
     return await did('the same recording has more behind what went: it is read back to them first', () => talk.finish(turn, tellSaid(namesSaid(agents.map(talk.nameOf), talk.tongue), words, talk.tongue, true), agents.length === 1 ? { offer: { agent: agents[0]!, words } } : { crowd: { agents, message: words, words } }))
   }
-  const askToStop = (agents: string[]): { said: string; stands: Stands } => {
-    const { words, said } = stopping(namesSaid(agents.map(talk.nameOf), talk.tongue), talk.tongue)
-    return { said, stands: agents.length === 1 ? { offer: { agent: agents[0]!, words } } : { crowd: { agents, message: words, words } } }
+  /** What the question says is all there is to hear of it: with a word in doubt, their yes had it said back a second time (2027-01-02). */
+  const askToStop = (agents: string[], words = stopping('', talk.tongue).words): { said: string; stands: Stands } => {
+    const { said } = stopping(namesSaid(agents.map(talk.nameOf), talk.tongue), talk.tongue)
+    return { said, stands: agents.length === 1 ? { offer: { agent: agents[0]!, words, isSaid: true } } : { crowd: { agents, message: words, words } } }
   }
   /** Drops them, and says what came of it. [isRest]: they said more than that, and what its agent still asks is not told here. */
   const dropped = async (turn: Answering, ids: string[], isRest: boolean): Promise<{ said: string; stands?: Stands }> => {
@@ -1927,7 +1934,7 @@ export function openByCode(talk: Talking): ByCode {
     if (stopped.length) {
       // A clear order by name: nobody is asked about it, but where the words or whose they are is in doubt.
       const isSure = !turn.forRoom && !mayBeOthers(turn), ids = [...talk.underWay].filter(([, one]) => stopped.includes(one.agent)).map(([id]) => id), isNext = asked !== undefined && !stopped.includes(asked.agent)
-      const { said, stands: its } = isSure ? await stops(turn, stopped, ids, true, true, stopWork(talk.tongue)) : askToStop(stopped)
+      const { said, stands: its } = isSure ? await stops(turn, stopped, ids, { isSure: true, isBeside: true, isNow: true, words: stopWork(talk.tongue) }) : askToStop(stopped, stopWork(talk.tongue))
       if (isNext && !its) talk.queue = [asked!.id, ...talk.queue.filter((id) => id !== asked!.id)]
       return did('they stop an agent by its name: it is told at once, or they are asked where that may not be their word', () => talk.finish(turn, said, { ...(its ?? { went: true }), ...(isNext && { goesOn: true, ...(its && { asks: asked!.id, ...(its.offer && { offer: { ...its.offer, goesOn: true as const } }) }) }) }))
     }
@@ -1935,7 +1942,7 @@ export function openByCode(talk: Talking): ByCode {
       const { sent } = wentLast()!, gone = [...new Set(sent!.filter((one) => one.ok).map(({ agent }) => agent))]
       turn.isStop = true
       if (await howToStop(turn) === 'others') return isRooms(turn, did)
-      const stop = gone.length ? await stops(turn, gone, sent!.map(({ id }) => id)) : undefined
+      const stop = gone.length ? await stops(turn, gone, sent!.map(({ id }) => id), { isNow: true }) : undefined
       if (stop) {
         if (!stop.stands) talk.queue = [asked.id, ...talk.queue.filter((id) => id !== asked.id)]
         return did('they stop what cannot be taken back, and the question behind it is asked again', () => talk.finish(turn, stop.said, { ...stop.stands, ...(stop.stands && { asks: asked.id }), ...(stop.stands?.offer && { offer: { ...stop.stands.offer, goesOn: true as const } }), goesOn: true }))
@@ -1949,7 +1956,7 @@ export function openByCode(talk: Talking): ByCode {
       const of = (is: (one: NonNullable<Exchange['sent']>[number]) => boolean | undefined): string[] => [...new Set(after.sent!.filter(is).map(({ agent }) => agent))]
       if (saysWait(whole)) return did('they say wait, right after something went: nothing goes, and Chief listens for what comes', () => talk.leave(turn, { as: 'heard' }))
       if (await howToStop(turn) === 'others') return isRooms(turn, did)
-      const gone = of((one) => one.ok), lost = of((one) => one.unknown || one.unwanted), isOnlyNo = !turn.isStop && onlyNo(whole), stop = gone.length && !isOnlyNo ? mayLeave(whole) || (hushed && !lasts(after)) ? askToStop(gone) : await stops(turn, gone, after.sent!.map(({ id }) => id)) : undefined
+      const gone = of((one) => one.ok), lost = of((one) => one.unknown || one.unwanted), isOnlyNo = !turn.isStop && onlyNo(whole), stop = gone.length && !isOnlyNo ? mayLeave(whole) || (hushed && !lasts(after)) ? askToStop(gone) : await stops(turn, gone, after.sent!.map(({ id }) => id), { isNow: lasts(after) }) : undefined
       const said = [lost.length ? sendingSaid('unknown', lost.map(talk.nameOf), talk.tongue) : '', stop?.said, isOnlyNo && gone.length ? arrivedSaid({ who: gone.map(talk.nameOf), how: after.sent!.every((one) => one.held) ? 'held' : 'has' }, talk.tongue) : ''].filter(Boolean).join(' ') || sendingSaid('not gone', '', talk.tongue)
       return did(isOnlyNo ? 'a no, right after something went: nothing goes by it, and they hear where that stands' : 'they want no more of what was just sent: who has it is told to stop, or they are asked', () => talk.finish(turn, said, stop?.stands ?? { went: true }))
     }
@@ -2473,7 +2480,7 @@ export function openByCode(talk: Talking): ByCode {
       const how = await howToStop(turn)
       if (how === 'others') return isRooms(turn, did)
       if (how === 'goes' && (change.isStop || (change.isSure && await talk.delivery.whole(turn, change.of ?? { agents, words }) === undefined))) {
-        const stop = change.isStop ? await stops(turn, agents, last!.sent!.map(({ id }) => id)) : undefined
+        const stop = change.isStop ? await stops(turn, agents, last!.sent!.map(({ id }) => id), { isNow: lasts(last!) }) : undefined
         if (!change.isStop) await talk.delivery.takeBack(turn, agents, words)
         if (asked) talk.queue = [asked.id, ...talk.queue.filter((id) => id !== asked.id)]
         return did('they change what was just sent: that agent is told at once', () => talk.finish(turn, stop?.said ?? '', { ...stop?.stands, ...(asked && { goesOn: true }) }))
@@ -2729,7 +2736,8 @@ export function openByCode(talk: Talking): ByCode {
       const { agents, message } = crowd
       // What the question said goes, and not what they had said around it.
       turn.earlier = message
-      if ((await talk.delivery.tell(turn, { agents, isById: true, message, words: heard, isSure: true })).ok) return sentThen(turn, `they said yes to all ${agents.length}: it goes to each`, turn.rest || undefined, did)
+      const goes = () => talk.delivery.tell(turn, { agents, isById: true, message, words: heard, isSure: true })
+      if ((isToStop(crowd) ? await interrupting(turn, message, goes) : await goes()).ok) return sentThen(turn, `they said yes to all ${agents.length}: it goes to each`, turn.rest || undefined, did)
       if (turn.asking) return await asks()
     } else if (crowd && (isNo(heard) || NONE.test(plain(heard)))) return did('they do not want it sent to all of them', () => aside(SAID.okay[talk.tongue]))
     // Whose work they meant. A name says only that, and is no order, whatever they had been asked back about before.
@@ -2749,11 +2757,11 @@ export function openByCode(talk: Talking): ByCode {
       turn.isOffered = true
       turn.offeredAt = offer.advice
       if (offer.isChiefs) Object.assign(turn, { isChiefs: true, isOwnVoice: talk.isOwnVoice(turn) })
-      const given = offer.decision ? await talk.delivery.decide(turn, { decision: offer.decision, words: offer.words }) : await talk.delivery.tell(turn, { agents: [offer.agent], isById: true, message: offer.words, words: heard, warning: offer.warning })
+      const goes = () => (offer.decision ? talk.delivery.decide(turn, { decision: offer.decision, words: offer.words }) : talk.delivery.tell(turn, { agents: [offer.agent], isById: true, message: offer.words, words: heard, warning: offer.warning })), given = isToStop(offer) ? await interrupting(turn, offer.words, goes) : await goes()
       if (given.ok && offer.warning) talk.decisions.close(offer.warning, 'typed', { words: offer.words })
       // Left open, it came back, and a yes had both do it. What more than one had asked stays for the others.
       await closeInstead(turn, offer.instead === undefined ? undefined : { agent: offer.agent, words: offer.words, of: offer.instead })
-      if (given.ok && asked && offer.goesOn) {
+      if (given.ok && asked && offer.goesOn && !turn.rest) {
         talk.queue = [asked.id, ...talk.queue.filter((id) => id !== asked.id)]
         return did('they want it told: it goes to that agent, and what they were asked comes again', () => talk.finish(turn, '', { goesOn: true }))
       }
@@ -2766,7 +2774,7 @@ export function openByCode(talk: Talking): ByCode {
     } else if (offer && beginsNo(heard) && !isInstead(heard.replace(AFTER_NO, ''))) {
       // An order of theirs is let go of; to "Shall I ask Docs?" they only turn down what Chief offers.
       // Nor is "nothing sent" so of what they had asked whether to stop.
-      const said = isQuestion(offer.words) || isChange(offer.words) ? SAID.okay[talk.tongue] : sendingSaid('not gone', talk.nameOf(offer.agent), talk.tongue)
+      const said = isQuestion(offer.words) || isToStop(offer) || isChange(offer.words) ? SAID.okay[talk.tongue] : sendingSaid('not gone', talk.nameOf(offer.agent), talk.tongue)
       // Was it their answer to what they were asked, that one is still being talked over, and is put to them again. Any other question they have heard: it waits,
       // and is read again as they ask for it, or as its time is nearly up.
       if (asked && offer.decision === asked.id && sinceAsked(turn).length <= 1) return did('they do not want that as their answer: they are asked again', () => talk.finish(turn, `${said} ${questionsIn(asked.spoken) || asked.spoken}`, { asks: asked.id }))

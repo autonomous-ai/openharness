@@ -5,6 +5,7 @@
  * throws: with no devices there is no Pro, a clip is not taken, and words are not sent.
  */
 import { MODES, type ChiefClip, type ChiefLine, type ChiefRow, type Devices, type Mode, type Over, type PastAnswer, type Reader } from '../chief/types.js'
+import { stoppedOf } from '../cable/chiefStop.js'
 import { askDevices, streamDevices, tellDevices } from './listenerClient.js'
 
 /** A stream that ends or does not open is opened again 1 s later, the wait doubling to 30 s while it does not open, as the
@@ -234,13 +235,13 @@ export function createChiefClient(dataDir: string, deps: {
       const answer = await ask(dataDir, { type: 'chiefDrop', id })
       return object(answer) && typeof answer.ok === 'boolean' ? answer.ok : undefined
     },
-    async send({ agentId, text, machine, decision, about, rests }) {
+    async send({ agentId, text, machine, decision, about, rests, stops }) {
       // A choice that is cut is none: then all they said goes.
       const { option, ...its } = about ?? {}, of = about && { ...its, ...(option !== undefined && option.length <= CHOICE_MAX && { option }) }
       let why: string | undefined
-      const answer = await ask(dataDir, { type: 'chiefSend', agentId, text, ...(machine !== undefined && { machine }), ...(decision !== undefined && { decision }), ...(of && { about: of }), ...(rests && { rests }) }, { timeoutMs: SEND_WAIT_MS, why: (said) => { why = said } })
+      const answer = await ask(dataDir, { type: 'chiefSend', agentId, text, ...(machine !== undefined && { machine }), ...(decision !== undefined && { decision }), ...(of && { about: of }), ...(rests && { rests }), ...(stops && { stops }) }, { timeoutMs: SEND_WAIT_MS, why: (said) => { why = said } })
       if (!object(answer)) return { ok: false, reason: unsent(answer, why), ...(why?.startsWith('timeout') && { unknown: true }) }
-      const followed = typeof answer.id === 'string' && { id: answer.id }
+      const followed = { ...(typeof answer.id === 'string' && { id: answer.id }), ...stoppedOf(answer) }
       if (answer.ok === true) return { ok: true, held: answer.held === true, ...(answer.asks === true && { asks: true }), ...followed }
       return { ok: false, reason: typeof answer.reason === 'string' && answer.reason ? answer.reason : unsent(null, why), ...(answer.unknown === true && { unknown: true }), ...(isOver(answer.over) && { over: answer.over }), ...followed }
     },

@@ -310,4 +310,26 @@ describe.skipIf(!REAL_CLAUDE)('One Chief on two computers', () => {
     const book = JSON.parse(readFileSync(join(world.folderOn(second), 'book.json'), 'utf8')) as { forgot: { w: string } }
     expect(book.forgot.w).toBe((JSON.parse(readFileSync(join(world.folder, 'book.json'), 'utf8')) as typeof book).forgot.w)
   })
+
+  // "Stop!" behind a delete had come to the agent as it was through with it: a busy one takes words only as its turn ends (2027-01-02).
+  story('an agent that they stop by its name is interrupted at its work, on either computer, and has the words behind it; a question of its own stays open', async (world, second) => {
+    const { desk } = world, [site, bar, docs] = [await world.agent('site', desk), await world.agent('bar', desk), await world.agent('docs', second)]
+    const pressed = ({ daemon }: Desk): number => { const file = join(daemon.root, 'interrupts'); return existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').length : 0 }
+    await world.plug()
+    for (const [agent, at] of [[site, desk], [docs, second]] as const) {
+      at.window.send('message', { agentId: agent, content: '!slow 600000' })
+      await world.given(agent, '!slow', at)
+    }
+    desk.window.send('message', { agentId: bar, content: '!ask' })
+    await desk.window.waitFor((f) => f.type === 'commander_question' && f.agentId === bar, 45_000, 'its question')
+    for (const [agent, name, at] of [[site, 'Site', desk], [docs, 'Docs', second]] as const) {
+      expect(await heard(world, `Stop ${name}.`)).toMatch(new RegExp(`\\b${name} has stopped\\.$`, 'i'))
+      expect(pressed(at)).toBe(1)
+      await world.given(agent, 'Please stop what you are doing.', at)
+      expect(times(world, agent, at, 'Please stop')).toBe(1)
+    }
+    expect(await heard(world, 'Stop Bar.')).not.toMatch(/stopped/)
+    await new Promise((done) => setTimeout(done, 3_000))
+    expect([pressed(desk), times(world, bar, desk, 'Please stop')]).toEqual([1, 0])
+  })
 })

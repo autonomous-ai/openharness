@@ -218,7 +218,7 @@ async function look(line: Line, agentId: string, since: number): Promise<Seen> {
   const stopped = row ? undefined : await stoppedRow(line, agentId), sessionId = (row ?? stopped)?.sessionId
   const told = sessionId ? await asksSince(line, sessionId, since) : undefined
   const screen = seen?.screen, state = !row ? (stopped ? 'stopped' : 'gone') : screen === 'needs_input' ? 'waits' : screen === 'idle' ? 'rests' : screen === 'draft' ? 'draft' : 'working'
-  return { state, ...(seen?.coming && { coming: true }), ...told }
+  return { state, ...(state === 'working' && screen !== 'working' && { isUnread: true as const }), ...(seen?.coming && { coming: true }), ...told }
 }
 
 /** The prompts of a conversation since then, and whether it was read back to before that, as its computer's search index has them, each with its time: one taken in the

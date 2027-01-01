@@ -45,5 +45,5 @@ it('an agent that is called as the thing they are asked about takes no answer to
   await say('hold the beta launch until Friday')
   expect(sends()).toEqual(['web-shop: hold the beta launch until Friday'])
   await say('tell beta to stop')
-  expect(sends().at(-1)).toBe('beta-0000-4000: Stop.')
+  expect(sends().at(-1)).toBe('beta-0000-4000: Please stop what you are doing.')
 })

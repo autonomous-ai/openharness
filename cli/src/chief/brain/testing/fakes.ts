@@ -159,7 +159,7 @@ export class FakeDevices implements Devices {
   /** And how often of those they were not listened to for longer: noise, or words for somebody else. */
   missed = 0
   /** What the agent does with words: takes them, unless a spec says otherwise. */
-  taking: (to: { agentId: string; text: string }) => ReturnType<Devices['send']> = async () => ({ ok: true })
+  taking: (to: { agentId: string; text: string; stops?: true }) => ReturnType<Devices['send']> = async () => ({ ok: true })
   private waiting: Array<() => void> = []
   private seen = 0
 
@@ -236,10 +236,13 @@ export class FakeDevices implements Devices {
   outUntil: number | undefined
   /** Of each that was sent, whether it was to go only while its agent rests. */
   readonly resting: Array<true | undefined> = []
+  /** Those whose turn was to be stopped first. */
+  readonly stopping: string[] = []
   async send(to: Parameters<Devices['send']>[0]): ReturnType<Devices['send']> {
     this.sends.push({ agentId: to.agentId, text: to.text })
     this.abouts.push(to.about)
     this.resting.push(to.rests)
+    if (to.stops) this.stopping.push(to.agentId)
     this.wake()
     const took = await this.taking(to)
     if (took.asks && took.id) this.waiting_.add(took.id)

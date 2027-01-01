@@ -351,8 +351,10 @@ export interface Devices {
    *  `unknown`: nobody knows whether they arrived. [id]: they are not there yet, or nobody knows; a `sent` line under it
    *  tells their end. [about]: the question they answer; [over]: it was not open any more, and nothing was typed. Without it
    *  they are an order. Of one `asks`: that agent asks something on its screen, and gets it by itself once that is answered or gone.
-   *  [rests]: only while that agent rests and nobody types to it, and refused else: held for later, Chief's own answer would come behind theirs. */
-  send(to: { agentId: string; text: string; machine?: string; decision?: string; about?: About; rests?: true }): Promise<{ ok: boolean; held?: boolean; asks?: true; unknown?: true; again?: true; id?: string; over?: Over; reason?: string }>
+   *  [rests]: only while that agent rests and nobody types to it, and refused else: held for later, Chief's own answer would come behind theirs.
+   *  [stops]: they want what it is at stopped: its turn is, as by the Stop of a dial, and the words come behind that. `stop`: whether it rests by then (`over`) or is at work still (`on`);
+   *  none where it was at nothing, or nobody knows. `inApp`: it is at work in that app, where nothing stops it. */
+  send(to: { agentId: string; text: string; machine?: string; decision?: string; about?: About; rests?: true; stops?: true }): Promise<{ ok: boolean; held?: boolean; asks?: true; unknown?: true; again?: true; id?: string; over?: Over; reason?: string; stop?: 'over' | 'on'; inApp?: string }>
   /** They want an order that waits so no more. False: it went already, or is going. Undefined: nobody knows. */
   drop(id: string): Promise<boolean | undefined>
   /** Words for that decision are about to go: it leaves the light of the other Pros. False when they answered it at one of those. [forThem]: they are Chief's own, in the

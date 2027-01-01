@@ -103,7 +103,7 @@ it.each([...['open it, but not in Europe', 'only for the painters', 'wait until 
 })
 
 // Whoever has just asked something: an order with another agent's name is for that one.
-it.each([['tell Docs to stop', 'Stop.'], ['ask Docs to stop it', 'Stop it.'], ['bảo Docs dừng lại', 'Dừng lại.'], ['tell Docs to wait', 'Wait.'], ['please tell Docs to stop', 'Stop.']])('N1 "%s", right after a question of Site\'s', async (words, message) => {
+it.each([['tell Docs to stop', 'Please stop what you are doing.'], ['ask Docs to stop it', 'Please stop what you are doing.'], ['bảo Docs dừng lại', 'Dừng việc đang làm nhé.'], ['tell Docs to wait', 'Wait.'], ['please tell Docs to stop', 'Please stop what you are doing.']])('N1 "%s", right after a question of Site\'s', async (words, message) => {
   await talk.close(); const d = waits('Beta', { question: 'Open the beta to the testers?', options: ['Yes, open it', 'Keep it closed'], spoken: 'The beta is ready. Open it to the testers tonight?', yes: 0, no: 1, pick: 0 } as Partial<Decision>); await start()
   talk.line({ touch: 'talk' }); await say('how is Docs'); talk.line({ touch: 'next', decision: d.id }); await pass(50)
   await say(words)

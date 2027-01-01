@@ -972,6 +972,12 @@ export class DaemonCableHost implements CableHost {
     return agent?.state === 'needs-you' ? waitsInApp(agent.name, openedInName(agent)) : undefined
   }
 
+  /** The app that an agent outside Harness is in, where no Stop of ours reaches it: '' where nobody knows which. */
+  appOutside(agentId: string): string | undefined {
+    const agent = this.outside(agentId)
+    return agent && openedInName(agent)
+  }
+
   capsOf(agentId: string, opts: { apps?: boolean } = {}): string | undefined {
     const on = this.onMachine(agentId, opts)
     return on && capsLetters(on.source.capabilities(on.agent))

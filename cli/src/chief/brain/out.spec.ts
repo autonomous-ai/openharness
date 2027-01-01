@@ -152,10 +152,18 @@ it('says nothing in the morning of ten minutes at night, whoever was there then'
   }
 })
 
+it('a stop by its name needs no model', async () => {
+  isOut = true
+  went(true)
+  expect(await say('tell Docs to stop')).toBe('I told Docs to stop.')
+  expect(devices.sends).toMatchObject([{ text: expect.stringMatching(/^Please stop what you are doing\./) }])
+  expect(devices.stopping).toEqual([devices.sends[0]!.agentId])
+})
+
 it('an order, which only the model can read, is told as not sent', async () => {
   isOut = true
   went(true)
-  expect(await say('tell Docs to stop')).toBe("That is not sent. I can't think right now.")
+  expect(await say('tell Docs to wait')).toBe("That is not sent. I can't think right now.")
   expect(await say('ask the one with the pages whether the second one could be a little shorter')).toMatch(/^That is not sent either\.$|^I still can't think\.$/)
   expect(devices.sends).toEqual([])
   expect(asked).toEqual([])
