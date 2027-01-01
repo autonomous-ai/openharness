@@ -31,6 +31,25 @@ export interface PageCase extends Pick<Case, 'name' | 'tries' | 'times' | 'start
 
 export const PAGE_CASES: PageCase[] = [
   ...LONG_CASES,
+  // "On all three now" was read as out in the world, and for one line that was too long the five beside it lost most of their words (2027-01-01).
+  {
+    name: 'a fresh reader is on all three', kind: 'source', tries: 'who looks at three changes, which are in use nowhere yet, on a page of six full lines',
+    page: { 'Museum guide': [
+      ['Six rooms have their sound again: whoever holds the guide up to a picture hears its story within a second, in both languages, and it stops by itself once they walk on to the next one', -200],
+      ['Still wrong: in the two small rooms at the end the guide tells the story of the painting beside the one they hold it to, where the frames hang closer than half a metre; the cause is not known', -170],
+      ['The story of the blue vase was held back, as the guide asked visitors a question that nobody could answer: what it asks there is being written anew, and until then the guide says nothing at the vase', -140],
+      ['Three changes for the small rooms, the stop button and the pause between two stories are being made, and go onto the twelve guides together once all three are ready', -90],
+      ['A guide that fell down works again after a restart, and no story is told twice for it any more', -75],
+      ['Next: the stories for children, in the summer, if the museum finds somebody who reads them aloud', -60],
+    ] },
+    agents: [
+      { name: 'guide lead', engine: 'Claude Code', folder: 'museum-guide', said: [
+        [-95, 'person', 'Get the small rooms right, and put it on the guides when it is good.'],
+        [-3, 'agent', 'The three changes are whole: the small rooms (a41f), the stop button (b07c) and the pause between two stories (c93e), 212 checks green on each. In the small rooms the guide now waits until it has been held still for half a second and takes the picture in the middle, so that the frame beside it is not heard any more; with two people before one picture it takes the one that is nearer. A fresh reader is on all three now, and the pack waits for that.'],
+      ] },
+    ],
+    tells: [{ news: 'The three changes are ready and are being looked over.', of: 'Museum guide' }],
+  },
   // Two numbers, two times or two sides that are easily turned round: the English and the Vietnamese line have to say the same.
   {
     name: 'asked twice, sent once', kind: 'tongues', tries: 'two counts of one thing, the smaller of them what is wrong',

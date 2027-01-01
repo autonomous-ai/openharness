@@ -11,7 +11,7 @@ export const PAGE_BYTES = 8 * 1024
 /** Of the page, whole. */
 export const PAGE_MOST = 2 * PAGE_BYTES
 const SECTION_LINES = 6
-const LINE_CHARS = 240
+export const LINE_CHARS = 240
 /** A line this old says nothing about now. Three days, so Monday morning still knows of Friday. */
 export const OLD_MS = 72 * 60 * 60_000
 /** A clock read a little ahead of ours. */
@@ -208,12 +208,13 @@ export function writeSection(page: string, project: string, said: string | strin
 
 /** Those of the points that stood there ([had]) of which none of [now] tells, where there is room for one more. A point tells of one that stood there: of the one
  *  most like it, with at least half of its words. */
-export function noMoreIn(had: readonly string[], now: readonly string[]): string[] {
-  if (now.length >= SECTION_LINES) return []
-  const gone = new Map(had.map((line) => [bare(line), line])), free = now.filter((line) => !gone.delete(bare(line))).map((line) => new Set(content(bare(line))))
-  const pairs = [...gone].flatMap(([said, line]) => { const its = content(said); return free.map((words) => ({ said, line, words, like: its.filter((word) => words.has(word)).length / (its.length || 1) })) })
-  for (const { said, words, like } of pairs.sort((a, b) => b.like - a.like)) if (like >= 0.5 && gone.has(said) && free.includes(words)) { gone.delete(said); free.splice(free.indexOf(words), 1) }
-  return [...gone.values()]
+export const noMoreIn = (had: readonly string[], now: readonly string[]): string[] => (now.length >= SECTION_LINES ? [] : stoodFor(had, now).gone)
+/** In place of which point of [had] each of [now] stands ([was]), and the points for which none does. */
+export function stoodFor(had: readonly string[], now: readonly string[]): { gone: string[]; was: Map<string, string> } {
+  const was = new Map<string, string>(), gone = new Map(had.map((line) => [bare(line), line])), free = now.filter((line) => !gone.delete(bare(line))).map((line) => ({ line, words: new Set(content(bare(line))) }))
+  const pairs = [...gone].flatMap(([said, line]) => { const its = content(said); return free.map((one) => ({ said, line, one, like: its.filter((word) => one.words.has(word)).length / (its.length || 1) })) })
+  for (const { said, line, one, like } of pairs.sort((a, b) => b.like - a.like)) if (like >= 0.5 && gone.has(said) && free.includes(one)) { gone.delete(said); was.set(one.line, line); free.splice(free.indexOf(one), 1) }
+  return { gone: [...gone.values()], was }
 }
 
 /** The first of [lines] that stands in one of [sections] word for word, with the time of its fact, and the project there. */

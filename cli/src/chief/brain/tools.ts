@@ -26,7 +26,7 @@ import { withoutTags } from './offerMark.js'
 import { findAgent, handles, madeBy } from './names.js'
 import { foundWithoutKept, veiled, veiledFound, VEILED_BY, withoutKept } from './notAloud.js'
 import type { Notes } from './notes.js'
-import { linesOf, nameIn, noMoreIn, sectionsOf, stamp, standsIn, writeSection, type Section } from './page.js'
+import { LINE_CHARS, linesOf, nameIn, noMoreIn, sectionsOf, stamp, standsIn, stoodFor, writeSection, type Section } from './page.js'
 import { readRule } from './rules.js'
 import { untraced } from './steps.js'
 import type { Mind } from './session.js'
@@ -205,28 +205,38 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
     },
   })
 
+  /** Of the project written last, each line, and what stood in its place. One that is too long waits to come shorter: the others are written. */
+  let given: { round: Round | undefined; project: string; lines: Array<{ text: string; was?: string }> } | undefined
+  const isLong = ({ text }: { text: string }): boolean => text.length > LINE_CHARS
+
   const think: Tool[] = [
     {
       name: 'write_page',
       description: 'Replace one project\'s lines on the page. Give all of its lines each time; none takes the project off.',
       properties: {
         project: { type: 'string', description: 'The project\'s name.' },
-        text: { type: 'string', description: 'Its lines, at most 6, one fact each, ending with the time of the message it is from, such as (29 Dec 14:05).' },
+        text: { type: 'string', description: 'Its lines, at most 6, one fact each in at most 200 letters, ending with the time of the message it is from, such as (29 Dec 14:05).' },
       },
       required: ['project', 'text'],
       async run(input) {
-        const all = linesOf(Array.isArray(input.text) ? input.text.map(text) : text(input.text)), kept = all.filter((line) => !tellsUndone(line)), isCut = kept.length < all.length
+        const all = linesOf(Array.isArray(input.text) ? input.text.map(text) : text(input.text)), said = all.filter((line) => !tellsUndone(line)), isCut = said.length < all.length
         const cut = 'What the person ordered and nobody did is no news, and no fault of an agent\'s: the part of you that talks to them sees to it.'
-        if (isCut && !kept.length) return `Not written. ${cut}`
+        if (isCut && !said.length) return `Not written. ${cut}`
         const its = (one: Section): boolean => one.project.toLowerCase() === nameIn(text(input.project)).toLowerCase(), other = notes.unread().find(its)
         // It came from another computer since this session was given the page: written over, that computer's lines were gone and Think knew nothing of them.
         if (other) { notes.give([other]); return `Not written: another computer wrote it too. There it says:\n${other.lines.join('\n')}\nWrite it again with what holds of both.` }
-        const stands = sectionsOf(notes.page(), now()), had = stands.find(its), twice = had ? undefined : standsIn(stands, kept)
+        const stands = sectionsOf(notes.page(), now()), had = stands.find(its), project = nameIn(text(input.project)).toLowerCase()
+        // Of some that were too long it gives the shorter ones alone, as it was told to.
+        const open = given?.project === project && given.round === round() ? given.lines : [], waits = open.filter(isLong), isRest = said.length > 0 && said.length <= waits.length
+        const was = stoodFor(had?.lines ?? [], said).was, lines = isRest ? open.map((line) => { const at = waits.indexOf(line); return at >= 0 && said[at] !== undefined ? { ...line, text: said[at] } : line }) : said.map((line) => ({ text: line, ...(was.has(line) && { was: was.get(line)! }) }))
+        const kept = lines.map((line) => line.text), long = lines.filter(isLong), stays = lines.flatMap((line) => (isLong(line) ? line.was ?? [] : line.text))
+        const twice = had ? undefined : standsIn(stands, kept)
         // Named by the agent that told of it, a project got a second place with all its lines, and the first stood still (2027-01-01).
         if (twice) throw new Refused(`Not written: "${twice.line}" stands under ${twice.project}. Where this is the same work, write all of it there. Where it is another, leave out what stands there. To give it another name, take ${twice.project} off first.`)
-        const page = writeSection(notes.page(), text(input.project), kept.join('\n'), now())
+        const page = writeSection(notes.page(), text(input.project), (stays.length ? stays : kept).join('\n'), now())
         if (!page.ok) throw new Refused(page.why)
         notes.writePage(page.page)
+        given = { round: round(), project, lines }
         // As it stands there: masked.
         notes.give(sectionsOf(notes.page(), now()).filter(its))
         // It keeps nothing of the rounds before but the page: what it leaves out by writing of other news is known to nobody any more. Once a round, or it would
@@ -235,7 +245,8 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
         const gone = kept.length ? noMoreIn(had?.lines ?? [], kept).filter((line) => !named.has(line) && !over.some((one) => one.line === line)) : []
         for (const line of gone) named.add(line)
         const left = gone.length ? ` This stood there and is given no more:\n${gone.join('\n')}\nWhere it still holds, write the project again with it beside the others.` : ''
-        return `${isCut ? `Written, but for ${all.length - kept.length} of its lines. ${cut}` : 'Written.'}${left}`
+        if (long.length) return `Written, but for ${long.length === 1 ? `one line of ${long[0]!.text.length} letters` : `${long.length} lines of ${long.map((line) => line.text.length).join(' and ')} letters`}, where ${LINE_CHARS} are the most: ${long.map((line) => `"${line.text.slice(0, 60)}…"`).join(', ')}${long.some((line) => line.was) ? ` What stood in ${long.length === 1 ? 'its' : 'their'} place stands there still.` : ''} Give ${long.length === 1 ? 'that one' : 'those'} alone, in fewer words: the others stay as they are.${left}`
+        return `${isCut ? `Written, but for ${all.length - said.length} of its lines. ${cut}` : 'Written.'}${left}`
       },
     },
     {

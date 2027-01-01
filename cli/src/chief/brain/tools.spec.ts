@@ -406,6 +406,49 @@ describe('Think', () => {
     expect((await use('think', 'write_page', { project: 'Gamma', text: [at('The calendar of free berths is done'), at('The sign-in works again for both skippers')].join('\n') })).text).toBe('Written.')
     expect((await use('think', 'write_page', { project: 'Gamma', text: '' })).text).toBe('Written.')
   })
+  // For one line of 254 letters all six went back, and came again with a fifth of their words (2027-01-01).
+  describe('of which one line is too long', () => {
+    const at = (text: string, ago = 0): string => `${text} (${stamp(Date.now() - ago * 60_000)})`, write = async (...lines: string[]) => await use('think', 'write_page', { project: 'Gamma', text: lines.join('\n') })
+    const points = (): string[] => sectionsIn(notes.page(), Date.now()).find(({ project }) => project === 'Gamma')?.lines ?? []
+    const [card, boat, news] = ['Berths are paid by card', 'A new boat came', 'The calendar of free berths shows the whole summer now'], was = 'The calendar of free berths shows one week'
+    const long = `The calendar of free berths shows the whole summer, ${'and every skipper sees at once which place is free, '.repeat(5)}on each phone`
+    it('has the others written, and what stood in its place stays until it comes shorter, alone', async () => {
+      await write(at(card, 9), at(was, 8), at(boat, 7))
+      const { refused, text } = await write(at(card, 9), at(long), at(boat, 7))
+      expect(refused).toBe(false)
+      expect(text).toBe(`Written, but for one line of ${at(long).length} letters, where ${240} are the most: "${long.slice(0, 60)}…" What stood in its place stands there still. Give that one alone, in fewer words: the others stay as they are.`)
+      expect(points()).toEqual([at(card, 9), at(was, 8), at(boat, 7)].map((line) => `- ${line}`))
+      expect((await write(at(news))).text).toBe('Written.')
+      expect(points()).toEqual([at(card, 9), at(news), at(boat, 7)].map((line) => `- ${line}`))
+      // Behind that it is as ever: what is given is all there is.
+      await write(at(boat))
+      expect(points()).toEqual([`- ${at(boat)}`])
+    })
+    it('has its own place where nothing stood in it, and is given no less with all the others again', async () => {
+      await write(at(card, 9))
+      expect((await write(at(card, 9), at(long), at(boat, 7))).text).toContain('Written, but for one line')
+      expect(points()).toEqual([at(card, 9), at(boat, 7)].map((line) => `- ${line}`))
+      await write(at(news))
+      expect(points()).toEqual([at(card, 9), at(news), at(boat, 7)].map((line) => `- ${line}`))
+      await write(at(card, 9), at(long), at(boat, 7))
+      expect((await write(at(card, 9), at(news), at(boat, 7))).text).toBe('Written.')
+      expect(points()).toEqual([at(card, 9), at(news), at(boat, 7)].map((line) => `- ${line}`))
+    })
+    it('and too long once more changes nothing; where it is all that is given, nothing is written', async () => {
+      await write(at(card, 9), at(was, 8))
+      await write(at(card, 9), at(long))
+      expect((await write(at(long))).text).toContain('but for one line')
+      expect(points()).toEqual([at(card, 9), at(was, 8)].map((line) => `- ${line}`))
+      expect((await write(at(news))).text).toBe('Written.')
+      expect(points()).toEqual([at(card, 9), at(news)].map((line) => `- ${line}`))
+      expect(await use('think', 'write_page', { project: 'Delta', text: at(long) })).toMatchObject({ refused: true })
+      expect(notes.page()).not.toContain('Delta')
+    })
+    it('and the model is told before how long a line may be', async () => {
+      const { body } = await post('think', 'tools/list')
+      expect(body.result.tools.find(({ name }: { name: string }) => name === 'write_page').inputSchema.properties.text.description).toMatch(/at most 200 letters/)
+    })
+  })
   it('takes the lines as a list too, or as one written out', async () => {
     const lines = ['Berths are paid by card', 'A new boat came'].map((one) => `${one} (${stamp(Date.now())})`)
     for (const text of [lines, JSON.stringify(lines), lines.join('\n')]) {
