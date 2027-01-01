@@ -484,7 +484,8 @@ terminal to see.
   shape tells: to what is asked of a door, a safe, an alarm, a wifi or a login, a bare number, something to type or a few odd words are on the screen ("What do I type at the side door?" "7314."), and a count, a price, a
   time, a phone number or a name is told (`looksLikeKey`). By itself, as the answer to a question and to "What is the password?" or "Read it to me" they hear "Lamp has it ready, on its
   screen." / "Nó ở trên màn hình của Lamp.", on LIVE "It's ready, on my screen.", and of one that could not "Lamp could not do it. More on its screen." The model that talks is not given the words (`veiled`). In doubt
-  it is taken for one: to look at a screen is a small thing. A keyword, a pin board, a key lime pie and a password field are none. "The key is missing." and "I don't know." hold none and are told. An order about one ("Tell Lamp to change the wifi password.") is an order as any.
+  it is taken for one: to look at a screen is a small thing. A keyword, a pin board, a key lime pie and a password field are none. "The key is missing." and "I don't know." hold none and are told. An order about one ("Tell Lamp to change the wifi password.") is an order as any, and where its agent only
+  writes that it is done they hear "Lamp has done it." What is kept once is kept in all that the model of the talk reads behind it, and "What do I type?" hears the same again.
 - Once the agent's turn is over, its newest order is that one, and nothing it started still runs: no command (one that is
   left on, a server, holds it back for ten minutes) and no agent of its own at work. Of one in another app nobody can tell what still
   runs: there the end of its turn is the end (`still.ts` `isQuiet`). Never of a failed turn or a question of

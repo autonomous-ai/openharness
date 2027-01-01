@@ -74,7 +74,7 @@ const asksFor = (text: string, what: string): boolean => {
 /** How it stands with one of them. `silent`: not a word since. `nothing`: it wrote, and none of it is of that. `unclear`: it may be done, and no words
  *  of its bear that out. `unread`: nobody could read what it wrote. */
 export type How = News['how'] | 'waits' | 'not yet' | 'at it' | 'unclear' | 'unread' | 'silent' | 'nothing'
-export interface Part { agent: string; ask: string; at: number; how: How; what?: string; /** Of what is never said aloud (notAloud.ts). */ isKept?: true }
+export interface Part { agent: string; ask: string; at: number; how: How; what?: string; /** Of what is never said aloud (notAloud.ts). */ isKept?: News['isKept'] }
 
 /** What they ask the state of, where it is no agent of theirs: whoever is called that is asked for by name (plain.ts). */
 export function asksOfWork(heard: string, agents: ChiefAgent[]): string | undefined {
@@ -119,7 +119,7 @@ export function openAskedFor({ reader, waits, reason, log, trace, now }: { reade
     const stop = new AbortController(), gone = new Promise<undefined>((done) => { late = setTimeout(() => { stop.abort(); done(undefined) }, READS_MS) })
     try {
       const its = reason && await Promise.race([gone, writeReport({ who: handles(reader.agents()).get(agent.id) ?? agent.name ?? 'It', heard: firstLine(message.text), given: message.text, since: given.map(({ text }) => withoutOrders(text)), isOfKey, tongue }, { reason, signal: AbortSignal.any([signal, stop.signal]), log, agent: agent.id, trace, isAsked: true })])
-      const of: Pick<Part, 'how' | 'what' | 'isKept'> | undefined = its?.news?.isKept ? { how: its.news.how, isKept: true } : its?.news ? { how: its.news.how, what: its.news.what } : its?.not === 'not done' ? { how: 'not yet' } : its?.not === 'nothing' ? { how: 'nothing' } : its?.not === 'part' || its?.not === 'cannot' ? { how: its.not } : its?.not ? { how: 'unclear' } : undefined
+      const of: Pick<Part, 'how' | 'what' | 'isKept'> | undefined = its?.news?.isKept ? { how: its.news.how, isKept: its.news.isKept } : its?.news ? { how: its.news.how, what: its.news.what } : its?.not === 'not done' ? { how: 'not yet' } : its?.not === 'nothing' ? { how: 'nothing' } : its?.not === 'part' || its?.not === 'cannot' ? { how: its.not } : its?.not ? { how: 'unclear' } : undefined
       if (!of) return { how: 'unread' }
       if (read.size >= KEPT) read.delete(read.keys().next().value!)
       read.set(key, of)
@@ -166,7 +166,7 @@ export function standsSaid(all: Part[], names: ReadonlyMap<string, string>, tong
         : isVi ? `${who} có viết, nhưng chưa rõ đã xong chưa.` : `${who} has written since, and I can't tell from it yet.`
       case 'silent': return isVi ? `${namesSaid(quiet('silent'), tongue)} chưa báo gì.` : `I've heard nothing from ${namesSaid(quiet('silent'), tongue)} yet.`
       case 'nothing': return isVi ? `${namesSaid(quiet('nothing'), tongue)} chưa nói gì về việc đó.` : `${namesSaid(quiet('nothing'), tongue)} said nothing about it.`
-      default: if (part.isKept) return keptSaid(part.how, who, tongue)
+      default: if (part.isKept) return keptSaid(part.how, who, tongue, part.isKept)
         return `${who} ${HOW[part.how][tongue]}${part.what === undefined ? '' : `: ${part.what}`}.`
     }
   }
