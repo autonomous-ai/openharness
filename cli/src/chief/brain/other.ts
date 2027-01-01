@@ -69,6 +69,12 @@ export function givenTo(words_: string, order: string, its: string, agents: Chie
   const things = left.split(' ').filter((word) => word !== '' && !SMALL.test(word) && !new RegExp(`^${UNIT}$`, 'u').test(word)), isWhole = !isMany || spelt(order).split(' ').slice(1).every((word) => SMALL.test(word) || things.includes(word))
   return things.every((word) => has.has(word)) && (things.length === 0 || isWhole) ? { id: one.id, ...(isFirst && { isFirst }) } : unclear
 }
+/** What they say to "Who should do it, Walnut or Harbor?" ([before]), as a no that names who does it. "Not Walnut." leaves Harbor. */
+export function whoSaid(heard: string, before: string, asker: string, agents: ChiefAgent[]): string {
+  const named = mentioned(agents, heard), other = mentioned(agents, before).find((one) => one.agent.id !== asker)
+  const isNotAsker = named.length === 1 && named[0]!.agent.id === asker && /(?:^| )(?:not|anyone but|anybody but|n t|đừng|không|trừ)(?= |$)/u.test(plain(heard))
+  return isNotAsker && other ? `No, ${other.agent.name}.` : isNo(heard) ? heard : `No, ${heard}`
+}
 /** Of those, whom it is told to: "tell Site to ask Garden for the list" is Site's alone. */
 export function toldTo(words: string, agents: ChiefAgent[]): string[] {
   const to = whomTold(words, agents)

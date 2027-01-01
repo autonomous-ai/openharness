@@ -102,7 +102,11 @@ describe('a no that names who is to do it', () => {
     await ask(spoken, yes, no); expect(await say(words)).toMatch(much); await say(tongueVi(words) ? 'Ừ.' : 'Yes.')
     expect([to(), much.test(sent()[0]!)]).toEqual([['Shop'], true])
   })
-  it.each(['Not Docs.', "Docs shouldn't.", 'Anyone but Docs.', 'Yes.'])('"%s" to who is to do it is not Docs', async (words) => {
+  it.each(['Not Docs.', "Docs shouldn't.", 'Anyone but Docs.', 'No, not Docs.'])('"%s" to who is to do it leaves the other, and is read back for that one', async (words) => {
+    await ask(...TWINS); await say('No, let Shop count them.')
+    expect([await say(words), sent()]).toEqual([expect.stringMatching(/Should I ask Shop to delete the forty doubles\?$/), []])
+  })
+  it.each(['Yes.'])('"%s" to who is to do it is not Docs', async (words) => {
     await ask(...TWINS); await say('No, let Shop count them.')
     expect(await say(words)).not.toMatch(/ask Docs/); expect(sent()).toEqual([])
   })
@@ -118,7 +122,7 @@ describe('a no that names who is to do it', () => {
     expect(back).not.toBe(''); expect(back).not.toContain(spoken.split('. ').at(-1)!); expect(sent().filter((one) => !/^(?:No|Không)/.test(one))).toEqual([])
   })
   it.each(['No, Shop paid it.', 'No, Shop already pays it.', 'No, not Shop.', 'Did Shop pay it?', "No, don't let Shop pay it.", 'Ask Shop.', 'No, ask Shop about it.', 'Shop trả rồi.', 'Không, Shop trả rồi.'])('"%s" gives it to nobody', async (words) => {
-    await ask(...(words.includes('trả') ? FLOWERS_VI : FLOWERS)); expect(await say(words)).not.toMatch(/ask Shop to pay|Bảo Shop/); expect(to()).not.toContain('Shop')
+    const [spoken, yes, no] = words.includes('trả') ? FLOWERS_VI : FLOWERS; await ask(spoken, yes, no); expect(await say(words)).not.toMatch(/ask Shop to pay|Bảo Shop/); expect(to()).not.toContain('Shop')
   })
 })
 
