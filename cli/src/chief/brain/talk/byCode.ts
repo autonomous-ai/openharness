@@ -776,7 +776,7 @@ export function openByCode(talk: Talking): ByCode {
     const { asked, stands: { offer, crowd, opens, later, leaves } } = turn, last = wentLast()
     if (!asked || turn.second || offer || crowd || opens || later || leaves || talk.saidLast?.isNews || !stopsThat(words) || !last?.sent?.length || !lasts(last)) return false
     // "Should I stop the press?" is answered by it.
-    if (optionOf(asked.options, words) !== undefined || [asked.question, asked.spoken, ...asked.options].some((one) => /(?:^| )(?:stop|dừng|ngừng)/u.test(plain(one)))) return false
+    if (optionOf(asked.options, words) !== undefined || [asked.question, asked.spoken, ...asked.options].some((one) => /(?:^| )(?:stop|halt|pause|dừng|ngừng|ngưng)/u.test(plain(one)))) return false
     // The question may take a while to be heard out. Put to them later, by itself, it is the one they stop.
     return turn.from - Math.max(orderedAt(), talk.saidLast?.at ?? 0) < STOP_MS && turn.from - orderedAt() < 3 * STOP_MS
   }
@@ -1061,6 +1061,8 @@ export function openByCode(talk: Talking): ByCode {
     }
     const it = talk.isOut() ? undefined : talk.putTo(turn)
     if (!it) return undefined
+    // "Stop!" behind a delete that went, and "Stop." to "Stop Garden?", are no answers to read: read as a no, or as none, the delete ran on (2027-01-02).
+    if (saysToStop(turn, turn.heard) || (turn.heard === 'Yes.' && saysToStop(turn, turn.whole ?? '')) || stopsForGood(turn, turn.whole ?? turn.heard)) return undefined
     // What was before them no more is asked anew at their yes, whatever a reader makes of it: taken for no answer, the order was gone from what was asked, and the next yes sent nothing.
     if (turn.broke && it.own && isYesTo({ ...turn.stands, text: turn.before }, turn.heard)) return undefined
     // Read as no answer, the open question was gone from before them, and every yes behind it met silence.
