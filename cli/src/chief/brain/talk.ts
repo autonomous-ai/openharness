@@ -1043,7 +1043,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       if (last) last = { ...last, asks: ofIts, advice: undefined }
     }
     // "Ừ", to "Docs?": what they had said, with that name in it.
-    const isNoName = last?.near !== undefined && isOther(last.near, talk.reader.agents(), whole ?? heard), meant = last?.near && !isNoName ? meantBy(last.near, talk.reader.agents(), whole ?? heard) : undefined
+    const isNoName = last?.near !== undefined && !last.near.isIt && isOther(last.near, talk.reader.agents(), whole ?? heard), meant = last?.near && !isNoName ? meantBy(last.near, talk.reader.agents(), whole ?? heard) : undefined
+    const named_ = last?.near?.isIt ? meant : undefined
     if (meant !== undefined) {
       const near = last!.near!, word = plain(near.word), { talking } = talk, limit = besideName(whole ?? heard, talk.nameOf(meant))
       // From here on that word is that one, and it is asked for no more.
@@ -1101,7 +1102,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       talk: talk.past.filter((one, i, all) => i >= all.length - EXCHANGES || saidHere().includes(one)),
       justFrom: [saidHere()[0]?.t, talk.iso(talk.now() - TABLE_MS)].filter((one) => one !== undefined).sort()[0]!, ...askerOf(last),
       isKept: (agent) => { const names = [talk.nameOf(agent), talk.reader.agent(agent)?.name ?? ''], now = whole ?? heard; return !wantsItAsked(now, names) && isKeptFrom([...talk.past, { heard: now, said: '' }], names, { others: talk.reader.agents().map(({ id }) => talk.nameOf(id)), agent }) },
-      hadQuestion: talk.hadQuestion, signal: abort.signal, abort, sent: [], done: new Map(), spoken: false, words: '', told: 0, code: whyDoubted?.id === id && unsure?.length ? [whyDoubted.why] : [], runs: [], release: [], ...(isGuess && { isGuess }), ...(lapses && { lapses }), ...(notThem && { notThem }),
+      hadQuestion: talk.hadQuestion, signal: abort.signal, abort, sent: [], done: new Map(), spoken: false, words: '', told: 0, code: whyDoubted?.id === id && unsure?.length ? [whyDoubted.why] : [], runs: [], release: [], ...(isGuess && { isGuess }), ...(lapses && { lapses }), ...(notThem && { notThem }), ...(named_ !== undefined && { named: named_ }),
       ...(speechless?.id === id && speechless.loud === loud && { isSpeechless: true as const }),
       ...(by && { isByName: true as const }), ...(by?.only && { only: by.only }), ...(others && { others }),
       step: talk.listening?.step ?? '',

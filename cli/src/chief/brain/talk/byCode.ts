@@ -42,7 +42,7 @@ import { nearTo } from '../near.js'
 import { afterPutOff, asksWhatSaid, asksOfItself, asksWhatsNew, BUSY_MS, busyUntil, enoughFor, enoughUntil, greetSaid, hasNoTime, isAtIt, isBackAgain, isGreeting, isOfItsVoice, isOfTheTalk, isWait, leadsWithYes, ofItselfSaid, quietSaid, setsTime, saysItself, wantsIt, whenIn, type OfItself } from '../opening.js'
 import { couldDo, wantsOf } from '../could.js'
 import { inTime } from '../orders.js'
-import { answersThem, justOf, isForMore, saidYesToWhom, saysAllDo } from '../saidWhom.js'
+import { answersThem, justOf, isForMore, notItsAsker, saidYesToWhom, saysAllDo, talkOfWhom } from '../saidWhom.js'
 import { givenTo, CHANGE_MS, namesOther, othersNamed, yesOrNoIn, whomTold, takesYesBack, isLimit, isMoreOfIt, isOfTheYes, isToOther, limitNaming, yesAnd, yesForOther, answeredLately, whoSaid } from '../other.js'
 import { asksWhatWaits, inWords, leftSaid, moreWaits, offSaid, stillOpenSaid, stuckSaid, topicIn, wantsTopic } from '../picking.js'
 import { asksOfWork, asksWhether, openAskedFor, standsSaid } from '../askedFor.js'
@@ -873,6 +873,9 @@ export function openByCode(talk: Talking): ByCode {
       if (given.over) return isOver(given.over)
       return did('it could not go: it is put to them', () => talk.finish(turn, ofIts.d.spoken, { asks: ofIts.d.id }))
     }
+    // "Which one, Garden or Shop?" "Yes." had answered what Docs had asked before that.
+    const { near } = turn.stands
+    if (near?.isIt && isYesOrNo(turn.heard)) return isNo(turn.heard) ? did('a no to which one that is: none, and nothing is sent', () => talk.finish(turn, SAID.okay[talk.tongue], turn.asked && { asks: turn.asked.id })) : did('a yes says not which one that is: they are asked once more', () => talk.finish(turn, turn.before, { near }))
     const it = talk.isOut() ? undefined : talk.putTo(turn)
     if (!it) return undefined
     // What was before them no more is asked anew at their yes, whatever a reader makes of it: taken for no answer, the order was gone from what was asked, and the next yes sent nothing.
@@ -907,11 +910,18 @@ export function openByCode(talk: Talking): ByCode {
     const read = plainly ?? await talk.said(turn, it), said = plainly ?? (read && await stated(turn, it.q, read))
     // "Correct." behind "Told Docs" had answered what Docs had asked two orders before: a yes or a no alone is none to that, whoever reads it (2027-01-01). A nod is for what they
     // heard and gets no word, as the older question had come again at each of those; a yes or a no has it put again.
-    if (!it.own && asked && read && read.is !== 'else' && !turn.signal.aborted && !turn.before.includes('?') && talk.past.at(-1)?.sent?.some(({ ok, decision }) => ok && decision !== asked!.id)) {
-      // "Forget it." there had told site that its question is not needed any more: of what just went it may be, and code knows that by itself (walk 2212).
-      if (drops(plain(turn.heard)) || onlyNo(turn.heard) && !isYesOrNo(turn.heard)) { turn.code.push('they turn down what Chief said last: nothing older is let go of by that'); return undefined }
+    if (!it.own && asked && !turn.signal.aborted && !turn.before.includes('?') && talk.past.at(-1)?.sent?.some(({ ok, decision }) => ok && decision !== asked!.id)) {
       if (/^(?:(?:yes|yeah|ừ|vâng) )?(?:correct|right|exactly|precisely|(?:that|this) (?:is|s) (?:right|correct|it)|đúng(?: (?:rồi|vậy|thế))*|chính xác)(?: (?:em|ạ|nhé|nha))*$/u.test(plain(turn.heard))) return did('a nod behind something else that went: nothing older is answered', () => talk.leave(turn, { as: 'heard' }))
-      if (isYesOrNo(turn.heard)) return did('a yes or a no behind something else that went: what was asked before is put again', () => talk.askWhether(turn, asked!, true))
+      // "Forget it." there had told site that its question is not needed any more: of what just went it may be, and code knows that by itself (walk 2212).
+      if (read && read.is !== 'else' && (drops(plain(turn.heard)) || (onlyNo(turn.heard) && !isYesOrNo(turn.heard)))) { turn.code.push('they turn down what Chief said last: nothing older is let go of by that'); return undefined }
+      if (read && read.is !== 'else' && isYesOrNo(turn.heard)) return did('a yes or a no behind something else that went: what was asked before is put again', () => talk.askWhether(turn, asked!, true))
+    }
+    // "Are Site and Docs still working?" "Both are." "Tell it to stop.", read as an answer, had gone to Shop, whose question was open still, and closed that (2027-01-01).
+    const over = !it.own && asked && turn.passed === asked.agent && !/^(?:it|nó|this one|that one) /u.test(plain(turn.heard)) ? notItsAsker(talk.reader.agents(), { heard: turn.heard, passed: turn.passed, ...talkOfWhom(turn) }) : undefined
+    if (over && !turn.signal.aborted) {
+      if (over.just === undefined) return did('others came up since that question, and no name says who "it" is: nothing is sent, and they are asked which', () => talk.askWhich(turn, turn.heard, over.came.length > 1 ? { agents: over.came, n: 1 } : undefined))
+      turn.code.push('others came up since that question, and "it" is one of those: that is no answer')
+      return undefined
     }
     if (telling && !turn.signal.aborted && said !== 'back') {
       const how = await telling, to = it.own?.agents ?? [asked!.agent]
