@@ -64,7 +64,7 @@ describe('all of it stays', () => {
     ['the quote has a word that they did not say', 'tell docs to sort the list nina come here', 'tell docs to sort this list', 'Sort the list.'],
     ['its words stand there twice', 'Sort the list. Nina, come here. Docs, sort the list.', 'sort the list', 'Sort the list.'],
     ['the rest names who gets it', 'Tell Docs to sort the list, and tell Docs to keep the title.', 'Tell Docs to sort the list', 'Sort the list.'],
-    ['the quote ends in the middle of a number', 'Tell Docs to raise it to 5,000. Nina, come here.', 'Tell Docs to raise it to 5', 'Raise it to 5.'],
+    ['the quote ends in the middle of a number', 'Tell Docs to raise the limit to 5,000. Nina, come here.', 'Tell Docs to raise the limit to 5', 'Raise the limit to 5.'],
     ['the quote ends in the middle of a time', 'Tell Docs to wait until 5:30. Nina, come here.', 'Tell Docs to wait until 5', 'Wait until 5.'],
     ['they told the same agent something before', 'Tell Docs to stop. Tell Docs to sort the list.', 'sort the list', 'Sort the list.'],
     ['the order says more than the quote', 'Docs, sort the list by date, okay?', 'Docs', 'Sort the list by date.'],

@@ -155,7 +155,7 @@ describe('what may protect less', () => {
     await ask("I can't read the box. Shall I go ahead?", { question: 'Shall I go ahead?', also: [{ agent: shop.id, message: wrote.n }] } as Partial<Decision>)
     expect(await say('Yes.')).toMatch(/^Docs can't see what it is saying yes to\. .*Docs and Shop/)
   })
-  it.each([['Tell Docs to skip them.', 'Skip them.'], ['Tell Docs to use the short title.', 'Use the short title.']])('of an order only what goes is judged: %s', async (words, chosen) => {
+  it.each([['Tell Docs to skip the slow checks.', 'Skip the slow checks.'], ['Tell Docs to use the short title.', 'Use the short title.']])('of an order only what goes is judged: %s', async (words, chosen) => {
     await say(words); expect(asked.map((one) => one.chosen.replace(/\.$/u, ''))).toEqual([chosen.replace(/\.$/u, '')])
   })
   it('the same words after another message are another question', async () => {

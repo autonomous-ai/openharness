@@ -1301,6 +1301,11 @@ export function openByModel(talk: Talking): ByModel {
       code.push(speaks ? 'they speak of what Chief has just said, with a name out of it: that is for Chief, so the model is asked for an answer' : 'that was for Chief, and the model had nothing to say to it: it is asked for an answer')
       reply = await askPlain(`They speak to you${speaks ? `, of what you have just said: "${turn.before}"` : `: "${asSaid(turn)}"`} If an agent is to do something, offer that, with the mark. Else say one short sentence to what they said${speaks ? '' : ', and where you do not know it, say so'}. Answer ${inSay(talk.tongue)}`)
       if (!reply.text && !isYesOrNo(heard) && await isToOpen() && (!isToDo || await isOfIt(asked!))) return await saysOpen(asked!)
+      // Its offer was all that came of it: "Noted." in its place lost that, and a yes to "Noted." met silence (2027-01-01).
+      if (!reply.text && isBareOffer && (!reply.mark || reply.mark === 'broken' || talk.isBareMark(turn, reply.mark))) {
+        code.push('it has nothing but an offer that does not say what it is about: they are asked what')
+        return await talk.finish(turn, whichThingSaid(mark.words), { heardBySession: true })
+      }
       if (!reply.text) code.push('and nothing again: they hear what code knows of it')
       reply.text ||= await lastWord(turn, isChat, unseen)
     }

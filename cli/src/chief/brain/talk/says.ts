@@ -702,8 +702,9 @@ export function openSays(talk: Talking): Says {
     // Whatever was asked of the model in between: no yes can be to such an offer.
     if (mark && mark !== 'broken' && talk.isBareMark(turn, mark)) {
       turn.code.push('what it offers does not say what it is about: it is not asked')
+      // "Noted." was all that came of it, and a yes to that met silence: with nothing else for them they are asked what (2027-01-01).
+      if (!said_ && !turn.words && !turn.sent.length) { said_ = whichThingSaid(mark.words); isModels = false }
       mark = undefined
-      if (!said_ && !turn.words && !turn.sent.length) said_ = SAID.okay[talk.tongue]
     }
     // "When does the shop close? And tell Garden to publish the map.": the answer, where it is there in time, and then the question. It had been lost without a word (2027-01-01).
     const { answer } = turn

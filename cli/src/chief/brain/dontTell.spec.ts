@@ -273,7 +273,7 @@ describe('an order in which they put a word right', () => {
   it.each([
     ['Tell Attic to draft an invitation for ten. Sorry. Eleven in the morning.', 'Draft an invitation for ten. Sorry — eleven in the morning.'],
     // One of the two pairs code puts right by itself, and the other stands there still.
-    ['Tell Attic to draft it for ten, sorry, eleven, and use blue, I mean green.', 'Draft it for ten, sorry, eleven, and use blue, I mean green.'],
+    ['Tell Attic to draft the card for ten, sorry, eleven, and use blue, I mean green.', 'Draft the card for ten, sorry, eleven, and use blue, I mean green.'],
     ['Tell Attic to use blue, I mean green.', 'Use blue, I mean green.'],
     // The ear often writes no commas.
     ['tell attic to print 20 no wait 30 copies', 'Print 20 no wait 30 copies.'],

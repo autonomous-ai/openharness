@@ -133,9 +133,10 @@ describe('an offer of Chief\'s with people about', () => {
   })
   it.each([['Delete the old releases.', 1], ['Delete them all.', 0]])('what cannot be taken back goes at a yes of theirs where all of it was read, and where the thing has no name they are asked what it is: "%s"', async (words, goes) => {
     reply = `<offer to="Docs">${words}</offer>`
-    await say('nobody needs the old releases')
+    expect(await say('nobody needs the old releases')).toBe(goes ? 'Should I tell Docs to delete the old releases?' : 'Delete what?')
     reply = 'I see.'
-    if (!goes) expect(await named('Yes.')).toContain('Delete what?')
+    // "Noted." was heard in place of that question, and the yes met silence (2027-01-01).
+    if (!goes) expect(await named('Yes.')).not.toBe('')
     await named('Yes.')
     expect(sent()).toHaveLength(goes)
   })

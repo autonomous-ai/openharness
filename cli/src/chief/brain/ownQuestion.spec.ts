@@ -713,7 +713,7 @@ describe('an order that only points goes with what Chief had just told them', ()
     ])('"%s" has no such line: %s', async (words) => {
       says = 'Harbor found two wrong prices.'; await say('What is new?'); says = 'Okay.'; await say(words); expect(given).not.toContain('at your first call')
     })
-    it.each([['Tell Falcon to fix them.', 'Fix them.', 'Fix what?'], ['Bảo Falcon sửa nó đi.', 'Sửa nó đi.', 'Sửa cái gì?']])('"%s" with nothing told before: they are asked what, whatever the model says', async (words, bare, which) => {
+    it.each([['Tell Falcon to fix them.', 'Fix them.', 'Fix what?'], ['Bảo Falcon sửa nó đi.', 'Sửa nó đi.', 'Sửa cái gì?'], ['Tell Falcon to skip them.', 'Skip them.', 'Skip what?'], ['Tell Falcon to raise it to 5,000. Nina, come here.', 'Raise it to 5.', 'Raise what?'], ['Tell Falcon to draft it for ten, sorry, eleven, and use blue, I mean green.', 'Draft it for ten, sorry, eleven, and use blue, I mean green.', 'Draft what?']])('"%s" with nothing told before: they are asked what, whatever the model says', async (words, bare, which) => {
       for (const model of [which, '', 'Okay.']) { says = model; expect(await tell(words, bare, bare)).toBe(which) }
       expect(given).toContain(`ask only "${which}"`); expect(sent()).toEqual([])
     })
