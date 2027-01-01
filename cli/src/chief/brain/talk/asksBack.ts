@@ -25,6 +25,7 @@ import { STANDS } from '../refused.js'
 import { narrows, wantsAll } from '../narrows.js'
 import { askedIn, asksNow, asTold, isRemark, yesSaid, yesTo, yesWords } from '../ownOffer.js'
 import { lastingIn, lastingOf } from '../lasting.js'
+import { eachSaid, joined, splitFor } from '../eachOwn.js'
 import { justOf, saysIt, saysThem, talkOfWhom } from '../saidWhom.js'
 import { isUnnamed, pointsAt, whichThingSaid } from '../thatOne.js'
 import { lowered, REMOVES, staysOf, withLimit, saysWhatStays, behindAnswer, blindSaid, goesOf, goesSaid, hasAll, isHalfLimit, isHeardWhole, isMore as saysMore, keyOf, limitsIt, limitToIdea, namesSaid, sureSaid, wholeSaid, yesInItsWords, type Second } from '../second.js'
@@ -341,7 +342,7 @@ export function openAsksBack(talk: Talking): AsksBack {
     // Another one gets what the first told of the money with the order (second.ts insteadOf): both are said.
     const read = (heard: string, option?: number): string => { const all = instead === undefined ? [] : sentences(heard), order = all.pop(); return order === undefined || !all.length ? one(heard, option) : `${all.map((each) => each.trim()).join(' ')} ${one(order.trim(), option)}` }
     // Of an idea they hear once more what it asks, as what they said to it goes with it anyway.
-    const quote = turn.stands.quote, whole_ = idea ? sureSaid(asksIt!, talk.tongue) : quote && agents.length === 1 && agents[0] === quote.agent && words_ === yesWords(quote.words, talk.tongue) ? yesSaid(who, quote.words, talk.tongue) : read(words_, option_)
+    const quote = turn.stands.quote, isEach = agents.length > 1 && !d && Boolean(splitFor(talk.reader.agents(), words_, agents)), whole_ = idea ? sureSaid(asksIt!, talk.tongue) : isEach ? eachSaid(words_, talk.tongue) : quote && agents.length === 1 && agents[0] === quote.agent && words_ === yesWords(quote.words, talk.tongue) ? yesSaid(who, quote.words, talk.tongue) : read(words_, option_)
     // One short sentence, with what cannot be taken back in it: nobody listens to a page of it, and what goes are their own words.
     const isLong = (text: string): boolean => !isHeardWhole(text), said__ = d && option_ !== undefined ? bareOption(d.options[option_]!) : words_
     const act = isLong(whole_) ? sentences(said__).find((one) => lastingOf(one) !== undefined) ?? sentences(said__)[0] ?? said__ : undefined
@@ -481,6 +482,15 @@ export function openAsksBack(talk: Talking): AsksBack {
     return words === undefined ? 'unsure' : { key: keyOf(second.agents, words, second.decision), agents: second.agents, words, ...(second.decision !== undefined && { decision: second.decision }), ...(second.instead !== undefined && { instead: second.instead }) }
   }
   const withPart = ({ option: _, ...rest }: Second, lead: string, part: string): Second => { const words = withLimit(lead, lowered(part)); return { ...rest, key: keyOf(rest.agents, words, rest.decision), words } }
+  /** Two orders of one breath, each for another: both are in one question, each with its name, and one yes is for both (eachOwn.ts). Asked for fewer of them, what is for the others is out of it. */
+  const inPairs = (turn: Answering, second: Second): Second => {
+    if (second.decision !== undefined || second.instead !== undefined || second.blind) return second
+    const agents = talk.reader.agents(), its = splitFor(agents, second.words, second.agents)
+    if (its?.length === 1) return { ...second, key: keyOf(second.agents, its[0]!.message), words: its[0]!.message }
+    if (its || turn.second) return second
+    const all = [second, ...(turn.seconds?.all ?? []).slice(1)], to = all.flatMap((one) => one.agents), said = new Set(to).size === to.length ? joined(agents, all, talk.nameOf) : undefined
+    return said === undefined || !isHeardWhole(eachSaid(said, talk.tongue)) ? second : { key: keyOf(to, said), agents: to, words: said }
+  }
   /** What they said to the question that is open, where the model left it out of what it wanted to send: "Everything but the soups." had "Delete the old dishes." read back, and the yes to that deleted
    *  them all (2027-01-01). Whoever takes it for what, it is read back with the order; and what keeps all of it is read back with none. */
   const withTheirs = (turn: Answering, second: Second): Second | 'unsure' => {
@@ -518,12 +528,15 @@ export function openAsksBack(talk: Talking): AsksBack {
       const again = asBefore(turn, d, words_)
       if (again) return again()
     }
-    const { text, stands } = secondOf(turn, second)
+    const all_ = inPairs(turn, second)
+    // "Yes, but the menu in blue.", and what the model made of it says nothing of blue.
+    if (turn.mustHave !== undefined) { const has = new Set(content([all_.words, ...turn.sent.filter(({ ok }) => ok).flatMap(({ agent, text }) => [talk.nameOf(agent), text ?? ''])].join(' '))); if (content(turn.mustHave).some((word) => !has.has(word))) return sayNotIn(turn) }
+    const { text, stands } = secondOf(turn, all_)
     turn.code.push('that needs a second yes: the whole of it is read back first, and goes with their next yes')
     const whole = plain(text) === plain(turn.before) ? askWhole(turn, decision === undefined ? undefined : talk.decisions.get(decision)) : undefined
     if (whole) return whole
     // Ordered of both, and of one of them once more, it is in what they are asked already.
-    const asked = new Set(content(words_)), isIn = (one: { agents: string[]; words: string }): boolean => one.agents.every((id) => agents.includes(id)) && content(one.words).every((word) => asked.has(word))
+    const asked = new Set(content(all_.words)), isIn = (one: { agents: string[]; words: string }): boolean => one.agents.every((id) => all_.agents.includes(id)) && content(one.words).every((word) => asked.has(word))
     const later = [...new Set((turn.seconds?.all ?? []).slice(1).filter((one) => !isIn(one)).flatMap((one) => one.agents))].map(talk.nameOf)
     return talk.finish(turn, later.length ? `${laterSaid(namesSaid(later, talk.tongue), talk.tongue, [...agents, ...turn.sent.map(({ agent }) => agent)].some((one) => later.includes(talk.nameOf(one))))} ${text}` : text, { ...stands, heardBySession: true })
   }

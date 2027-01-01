@@ -156,6 +156,8 @@ export interface Answering extends Turn {
   /** They are being asked what a second reader was not sure of. */
   asking?: Promise<void>
   /** What waits of all that the model ordered in one message: the first is asked about. */
+  /** How they want otherwise what was read back for several, each its own: what the model makes of it has that in it. */
+  mustHave?: string
   seconds?: { of: Turn['calls']; all: Array<Pick<Second, 'agents' | 'words'>> }
   /** These words are for Chief, as far as code can tell: an answer, an order, or about what it follows. */
   isOurs: boolean
@@ -546,6 +548,10 @@ export interface Turns {
   askWhichOpen(turn: Answering, its: Decision[]): Promise<void>
   /** Whom an order has gone to since that was asked, where nothing in their words is of the question: it may change the order. */
   ofOrder(turn: Answering, d: Decision): string[] | undefined
+  /** Whom Chief has just told something, where nothing was asked since and these words name nobody: they are of that first, and not of what waits. */
+  justTold(turn: Answering): string[] | undefined
+  /** They are asked whether it is for those. */
+  askBehind(turn: Answering, agents: string[]): Promise<void>
   stayOn(): void
   iso(at: number): string
   /** What came of this order they were not told, or not when it was said to an empty room: that once more (opening.ts). */

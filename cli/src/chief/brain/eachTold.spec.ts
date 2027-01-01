@@ -1,0 +1,167 @@
+/** Several agents in one breath, each with its own order: each gets its own alone, and one yes is for both. Made-up sentences. */
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { Book } from '../shared/book.js'
+import { openDecisions, type Decisions } from './decisions.js'
+import { openDelivery, type Delivered, type Delivery } from './deliver.js'
+import { openNotes } from './notes.js'
+import type { AskOptions, Calls } from './session.js'
+import { openTalk, type Talk } from './talk.js'
+import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+
+type Tell = [to: string, message: string]
+let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, voices: number, clock: number
+/** What the model writes, one message after the other, and what it was answered. */
+let writes: Tell[][], answers: Delivered[], yes: 'yes' | 'perhaps' | 'else'
+beforeEach(async () => {
+  clock = Date.now(); voices = 0; writes = []; answers = []; yes = 'yes'
+  const now = (): number => clock, book = new Book(folder(), now)
+  reader = new FakeReader(now); devices = new FakeDevices()
+  for (const name of ['Garden', 'Bakery', 'Harbor', 'Docs']) reader.add(name)
+  decisions = await openDecisions({ book, reader, model: 'm', log: () => {}, now })
+  delivery = openDelivery({ reader, decisions, devices })
+  const ask = async (_: string, options?: AskOptions): Promise<{ text: string; tokens: number }> => {
+    const did = writes.length > 0
+    for (let tells = writes.shift(); tells; tells = answers.at(-1)?.ok === false ? writes.shift() : undefined) {
+      const calls: Calls = { all: tells.map(() => ({ name: 'tell', input: {} })), whole: Promise.resolve(), begun: 0 }
+      options?.onCalls?.(calls)
+      for (const [to, message] of tells) { calls.begun++; answers.push(await delivery.tell(talk.turn(), { agents: to.split(','), message, words: talk.turn()!.heard })); calls.over = (calls.over ?? 0) + 1; calls.onOver?.() }
+    }
+    return { text: did ? '<say></say>' : '<say>I see.</say>', tokens: 1 }
+  }
+  talk = openTalk({
+    book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, log: () => {}, now, whom: async () => 4, session: { ask, close: async () => {} },
+    reads: async ({ d }) => (yes === 'yes' ? undefined : { options: d.options.map((_, at) => (at === 0 && yes === 'perhaps' ? 0.5 : 0)), ways: { own: 0, later: 0, over: 0, else: yes === 'else' ? 0.95 : 0 } }),
+  })
+  talk.line({ touch: 'talk' })
+})
+afterEach(async () => { await talk.close(); decisions.stop() })
+const say = async (text: string): Promise<string> => {
+  const from = devices.clips.length, ends = devices.ends + devices.missed, last = devices.clips.at(-1)
+  if (last) talk.line({ said: { id: last.id!, ok: true } })
+  clock += 2_000
+  talk.line({ heard: { id: `v${++voices}`, text } })
+  await devices.until(() => devices.clips.length > from || devices.ends + devices.missed > ends)
+  while (talk.turn()) await new Promise((done) => setImmediate(done))
+  return devices.clips.slice(from).map((clip) => clip.text.replace(/\[\w+\] ?/g, '')).join(' ')
+}
+const went = (isWhole = false): string[] => devices.sends.map((one) => `${reader.agent(one.agentId)!.name}: ${isWhole ? one.text.replace(/\s+/gu, ' ') : one.text.split('\n')[0]!}`).sort()
+
+const TWO = 'Ask Garden to publish the trail map and Bakery to publish the muffin menu.', EACH: Tell[] = [['Garden', 'Publish the trail map.'], ['Bakery', 'Publish the muffin menu.']]
+const ASKED = 'Should I ask Garden to publish the trail map, and Bakery to publish the muffin menu?', BOTH = ['Bakery: Publish the muffin menu.', 'Garden: Publish the trail map.']
+
+describe('what cannot be taken back, for two at once', () => {
+  it.each<[string, Tell[][]]>([
+    ['one order with both in it, and then one each', [[['Garden,Bakery', 'Publish the trail map. Publish the muffin menu.']], EACH]],
+    ['one order that says whose is whose', [[['Garden,Bakery', 'Garden: publish the trail map. Bakery: publish the muffin menu.']]]],
+    ['one order as they said it', [[['Garden,Bakery', TWO]]]],
+    ['one each', [EACH]],
+  ])('%s: both are in one question, one yes sends each its own', async (_, all) => {
+    writes = all
+    expect([await say(TWO), went()]).toEqual([ASKED, []])
+    await say('Yes.')
+    expect(went()).toEqual(BOTH)
+  })
+  it.each(['perhaps', 'else'] as const)('and where the reader of their yes says "%s"', async (is) => {
+    writes = [EACH]; await say(TWO); yes = is; await say('Yes.')
+    expect(went().filter((one) => !BOTH.includes(one))).toEqual([])
+  })
+  it.each([TWO, 'Garden should publish the trail map and Bakery should publish the muffin menu.', 'Ask Garden to draw the trail map and Bakery to write the muffin menu.'])('the model lets it lie: they are asked for all of it, each its own, "%s"', async (heard) => {
+    writes = [[['Garden,Bakery', 'Publish the trail map. Publish the muffin menu.']]]
+    expect(await say(heard)).toMatch(/^Should I ask Garden to (?:publish|draw) the trail map, and Bakery to (?:publish|write) the muffin menu\?$/)
+    expect(went()).toEqual([])
+    await say('Yes.')
+    expect(went().map((one) => one.replace(/(?:Write|Draw)/, 'Publish'))).toEqual(BOTH)
+  })
+  it('"Garden to …, and Bakery the menu": the model lets it lie, and nobody gets all of it', async () => {
+    writes = [[['Garden,Bakery', 'Publish the trail map and the muffin menu.']]]; await say('Tell Garden to publish the trail map, and Bakery the muffin menu.'); await say('Yes.')
+    expect(went()).toEqual([])
+  })
+  it('one of them runs no more as they say yes: the other has its own alone, and they hear of both', async () => {
+    writes = [EACH]; await say(TWO)
+    reader.change(reader.agents().find(({ name }) => name === 'Bakery')!, { state: 'gone' })
+    const said = await say('Yes.')
+    expect([went(), /Garden/.test(said), /Bakery is not running/.test(said)]).toEqual([['Garden: Publish the trail map.'], true, true])
+  })
+  it('a no sends nothing to either', async () => { writes = [EACH]; await say(TWO); await say('No.'); expect(went()).toEqual([]) })
+  it('a yes for one of them: nobody gets what is for the other', async () => {
+    writes = [EACH]; await say(TWO)
+    const back = await say('Yes, but only Garden.')
+    if (back.endsWith('?')) await say('Yes.')
+    expect(went().filter((one) => one !== 'Garden: Publish the trail map.')).toEqual([])
+  })
+  it.each(['Yes, but not before six.', 'Only the map.', 'Yes, Bakery.', 'Yes, and tell Harbor to rest.', 'Why?', 'Yes, but the menu in blue.'])('"%s": nobody gets what is for the other', async (heard) => {
+    writes = [EACH]; await say(TWO); await say(heard); await say('Yes.'); await say('Yes.')
+    expect(went().filter((one) => (one.startsWith('Garden') && /menu/.test(one)) || (one.startsWith('Bakery') && /map/.test(one)))).toEqual([])
+  })
+  it.each<[string, string, string[]]>([
+    ['Yes, but not before six.', 'Should I ask Garden to publish the trail map, but not before six, and Bakery to publish the muffin menu, but not before six?', ['Bakery: Publish the muffin menu, but not before six.', 'Garden: Publish the trail map, but not before six.']],
+    ['Yes, but Bakery should wait until Friday.', 'Should I ask Garden to publish the trail map, and Bakery to publish the muffin menu, but wait until Friday?', ['Bakery: Publish the muffin menu, but wait until Friday.', 'Garden: Publish the trail map.']],
+    ['Yes, but Bakery in blue.', 'Should I ask Garden to publish the trail map, and Bakery to publish the muffin menu, but in blue?', ['Bakery: Publish the muffin menu, but in blue.', 'Garden: Publish the trail map.']],
+    ['Yes, but the menu in blue.', 'Should I ask Garden to publish the trail map, and Bakery to publish the muffin menu, but the menu in blue?', ['Bakery: Publish the muffin menu, but the menu in blue.', 'Garden: Publish the trail map.']],
+  ])('"%s": it is read back with that, for whom it is', async (heard, asked, goes) => {
+    writes = [EACH, EACH]; await say(TWO)
+    expect([await say(heard), went()]).toEqual([asked, []])
+    await say('Yes.')
+    expect(went()).toEqual(goes)
+  })
+  it.each([[true], [false]])('one of them is to do something else instead: that one is told, and they hear so, and the other is read back (told last: %s)', async (isLast) => {
+    writes = [EACH]; await say(TWO); const both: Tell[] = [['Garden', 'Publish the trail map.'], ['Bakery', 'Wait until Friday.']]; writes = [isLast ? both : both.toReversed()]
+    expect(await say('Garden can publish the trail map, and Bakery should wait until Friday.')).toMatch(/Bakery.*ask Garden to publish the trail map\?$/)
+    expect(went().filter((one) => one.startsWith('Garden'))).toEqual([])
+    await say('Yes.')
+    expect(went()).toEqual(['Bakery: Wait until Friday.', 'Garden: Publish the trail map.'])
+  })
+  it('a limit that the model leaves out is asked for, and nothing goes', async () => {
+    writes = [EACH, EACH]; await say(TWO); const back = await say('Yes, but Bakery and Garden in blue.'); await say('Yes.')
+    expect([back.includes('Should I ask Garden to publish the trail map, and Bakery'), went()]).toEqual([false, []])
+  })
+  it('of three', async () => {
+    writes = [[...EACH, ['Harbor', 'Publish the boat list.']]]
+    expect(await say('Ask Garden to publish the trail map, Bakery to publish the muffin menu and Harbor to publish the boat list.')).toBe('Should I ask Garden to publish the trail map, Bakery to publish the muffin menu, and Harbor to publish the boat list?')
+    await say('Yes.')
+    expect(went()).toEqual([...BOTH, 'Harbor: Publish the boat list.'])
+  })
+  it('in Vietnamese', async () => {
+    writes = [[['Garden', 'Đăng bản đồ.'], ['Bakery', 'Đăng thực đơn.']]]
+    expect(await say('Bảo Garden đăng bản đồ, còn Bakery đăng thực đơn.')).toBe('Bảo Garden đăng bản đồ, còn Bakery đăng thực đơn, đúng không?')
+    await say('Ừ.')
+    expect(went()).toEqual(['Bakery: Đăng thực đơn.', 'Garden: Đăng bản đồ.'])
+  })
+  it('one of them everyday: that goes at once, and the other is asked', async () => {
+    writes = [[['Garden', 'Publish the trail map.'], ['Bakery', 'Write the muffin menu.']]]
+    expect(await say('Ask Garden to publish the trail map and Bakery to write the muffin menu.')).toMatch(/Should I ask Garden to publish the trail map\?$/)
+    expect(went()).toEqual(['Bakery: Write the muffin menu.'])
+  })
+})
+describe('everyday things go at once, each to its own', () => {
+  const HEARD = 'Tell Garden to draw the trail map, Bakery to write the muffin menu, and Harbor to run the tests.', ALONE = ['Bakery: Write the muffin menu.', 'Garden: Draw the trail map.', 'Harbor: Run the tests.'], ONES: Tell[] = [['Garden', 'Draw the trail map.'], ['Bakery', 'Write the muffin menu.'], ['Harbor', 'Run the tests.']]
+  it.each<[string, Tell[][]]>([['one order with all in it', [[['Garden,Bakery,Harbor', 'Draw the trail map, write the muffin menu and run the tests.']], ONES]], ['one order that says whose is whose', [[['Garden,Bakery,Harbor', 'Garden: Draw the trail map. Bakery: Write the muffin menu. Harbor: Run the tests.']], ONES]], ['one each', [ONES]]])('%s', async (_, all) => {
+    writes = all
+    expect(await say(HEARD)).not.toMatch(/\?/)
+    expect(went()).toEqual(ALONE)
+  })
+  it('of what they said aloud each reads its own part', async () => {
+    writes = [ONES]; await say(HEARD)
+    expect(went(true).map((one) => ['map', 'menu', 'tests'].filter((word) => one.includes(word)))).toEqual([['menu'], ['map'], ['tests']])
+  })
+  it('nobody can tell whose it is: nothing goes', async () => {
+    writes = [[['Garden,Bakery', 'Draw the map.']]]; await say('Tell Garden to draw the map, and Bakery.')
+    expect([went(), answers[0]!.ok]).toEqual([[], false])
+  })
+})
+describe('one thing for both is one order', () => {
+  it.each<[string, string, string]>([
+    ['Ask Garden and Bakery to publish the hours.', 'Publish the hours.', 'Should I ask Garden and Bakery to publish the hours?'], ['Ask both Garden and Bakery to publish the hours.', 'Ask both Garden and Bakery to publish the hours.', 'Should I ask Garden and Bakery to publish the hours?'],
+    ['Garden and Bakery should each publish the hours.', 'Garden and Bakery should each publish the hours.', 'Should I ask Garden and Bakery to publish the hours?'], ['Bảo Garden với Bakery đăng giờ mở cửa.', 'Bảo Garden với Bakery đăng giờ mở cửa.', 'Bảo Garden và Bakery đăng giờ mở cửa, đúng không?'],
+  ])('"%s"', async (heard, message, asked) => {
+    writes = [[['Garden,Bakery', message]]]
+    expect(await say(heard)).toBe(asked)
+    const isVi = asked.startsWith('Bảo'), what = isVi ? 'Đăng giờ mở cửa.' : 'Publish the hours.'
+    await say(isVi ? 'Ừ.' : 'Yes.')
+    expect(went()).toEqual([`Bakery: ${what}`, `Garden: ${what}`])
+  })
+  it('two that do the same, and a third another thing', async () => {
+    writes = [[['Garden,Harbor', 'Rest.'], ['Bakery', 'Write the menu.']]]; await say('Tell Garden and Harbor to rest, and Bakery to write the menu.')
+    expect(went()).toEqual(['Bakery: Write the menu.', 'Garden: Rest.', 'Harbor: Rest.'])
+  })
+})

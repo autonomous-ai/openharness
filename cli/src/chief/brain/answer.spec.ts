@@ -7,7 +7,7 @@ import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import type { Heard, Reading, Way } from './reads.js'
 import { openTalk, type Talk } from './talk.js'
-import { openAnswers } from './talk/answer.js'
+import { openAnswers, sinceOwn } from './talk/answer.js'
 import { coded, FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, kitchen: ChiefAgent, garden: ChiefAgent, voices: number, asked: Heard[], lasts: (chosen: string) => boolean
@@ -188,6 +188,12 @@ describe('what an agent reads of an idea', () => {
     table['Okay, do it, but only on the new ones.'] = 'own'
     expect(isDone(await say('Okay, do it, but only on the new ones.'))).toBe(true)
     expect(went()).toEqual([[`Kitchen: I said yes to this idea of Chief's: "${SPOKEN}"`, `I asked: "${ASKS[0]}" Chief said: "An owner says it aloud, and the oven plays the tune. Should I have Kitchen add it?"`, 'I said: "Okay, do it, but only on the new ones."'].join('\n')])
+  })
+  it('and nothing of what was for another agent in between', async () => {
+    const { since } = openAnswers({ past: [], talking: { at: 0 } } as never), at = (n: number): string => new Date(n).toISOString()
+    const past = [{ t: at(1), heard: '', said: SPOKEN, stands: { asks: 'd1' } }, { t: at(2), heard: 'Tell Shop to bake three loaves.', said: 'Told Shop: bake three loaves.', sent: [{ agent: 'shop', ok: true }] }, { t: at(3), heard: 'How so?', said: 'They say it aloud.' }]
+    const all = openAnswers({ past, talking: { at: 0 } } as never).since({ talk: past } as never, { id: 'd1', question: 'x', options: [], spoken: SPOKEN })
+    expect([all.map(({ to }) => to), sinceOwn(all, 'kitchen').map(({ heard }) => heard), sinceOwn(all, 'shop').length, since({} as never, { id: 'd1', question: 'x', options: [], spoken: SPOKEN })]).toEqual([[['shop'], undefined], ['How so?'], 2, []])
   })
   it('and not twice what Chief put to them, where it had asked for a minute first', () => {
     const at = (n: number): string => new Date(n).toISOString()

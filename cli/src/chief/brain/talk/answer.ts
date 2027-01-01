@@ -17,10 +17,14 @@ export interface Standing { q: Heard['d'] & { id: string }; own?: { agents: stri
 /** What their words are to it. [asks]: it is sure of nothing, and they are asked once whether it is that. */
 export interface Said { is: number | Way; asks?: true }
 
+/** [to]: who was told something in it. */
+export type Since = Pick<Exchange, 'heard' | 'said'> & { to?: string[] }
+/** What [agent] may read of it: nothing that was for another alone. "Only the five oldest." for Attic had "Tell Baker to bake the loaves." beneath it (2027-01-01). */
+export const sinceOwn = (since: readonly Since[], agent: string): Since[] => since.filter(({ to }) => !to || to.includes(agent))
 export interface Answers {
   putTo(turn: Answering): Standing | undefined
   /** What was said since that question was first put to them, in this talk. */
-  since(turn: Answering, q: Heard['d'] & { id: string }): Array<Pick<Exchange, 'heard' | 'said'>>
+  since(turn: Answering, q: Heard['d'] & { id: string }): Since[]
   /** The first part of their words, where behind it they ask something or tell another agent: that is heard by itself afterwards. */
   parted(turn: Answering, it: Standing): { first: string; then: string } | undefined
   /** Their words need a reader: they are no plain answer to that. */
@@ -54,7 +58,7 @@ export function openAnswers(talk: Talking): Answers {
     const isHere = ({ of }: (typeof here)[number]): boolean => !of || Date.parse(of.t) >= from
     // From when it was put in its own words: "Got a minute?" had begun with it before that.
     const put = here.findIndex((one) => isHere(one) && q.spoken !== '' && one.said.includes(q.spoken)), first = put >= 0 ? put : here.findIndex((one) => isHere(one) && (one.of?.stands?.asks === q.id || one.of?.began?.includes(q.id) === true))
-    return first < 0 ? [] : here.slice(first + 1).map(({ heard, said }) => ({ heard, said }))
+    return first < 0 ? [] : here.slice(first + 1).map(({ heard, said, of }) => { const to = of?.sent?.filter(({ ok }) => ok).map(({ agent }) => agent); return { heard, said, ...(to?.length && { to }) } })
   }
   const parted: Answers['parted'] = (turn, { q, own }) => {
     const agents = talk.reader.agents(), its = own?.agents ?? [turn.asked!.agent, ...turn.asked!.also?.map(({ agent }) => agent) ?? []], isBack = takenBack(turn.heard, turn.asked, turn.before), both = isBack ? undefined : yesAnd(turn.heard, agents, its, own ? questionsIn(turn.before) || turn.before : `${q.question} ${q.options.join(' ')}`), two = both?.isMixed ? undefined : both

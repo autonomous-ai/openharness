@@ -1,4 +1,5 @@
 /** What only the model can answer, held to what was done: nothing of it is said that code did not see happen. */
+import { eachIn, joined, splitFor } from '../eachOwn.js'
 import { isUntold } from '../speech.js'
 import { lastingOf } from '../lasting.js'
 import { isAllTold, isUnnamed, whichThingSaid } from '../thatOne.js'
@@ -32,7 +33,7 @@ import { asksForIdea } from '../initiative.js'
 import { asksFirst, asksWhatWaits, stuckSaid, topicsSaid, wantsTopic } from '../picking.js'
 import { onlyNames, othersNamed, whomTold } from '../other.js'
 import { SessionFailed, type Run } from '../session.js'
-import { limitsIt } from '../second.js'
+import { keyOf, limitsIt } from '../second.js'
 import { namesTwoWays, questionOf } from '../sound.js'
 import { ADVISES } from './says.js'
 import { wantsAll, wantsRead } from '../readOut.js'
@@ -210,7 +211,8 @@ export function openByModel(talk: Talking): ByModel {
         code.push('what became of it is said at once')
         if (missed.length && !turn.left) wantsMissed = findMissed(missed)
         // What the model would add is only that it was sent.
-        if (!turn.left && !missed.length && !ordersIt(other, mentioned(talk.reader.agents(), other).map((one) => one.heard))) return void talk.finish(turn, '', { heardBySession: true })
+        // Another order of this breath needs their yes: what went is said, and that is asked behind it. It had been lost without a word (2027-01-01).
+        if (!turn.left && !missed.length && !turn.seconds && !ordersIt(other, mentioned(talk.reader.agents(), other).map((one) => one.heard))) return void talk.finish(turn, '', { heardBySession: true })
         if (talk.isClosed(turn)) return
         const became = talk.outcome(turn)
         turn.told = turn.sent.length
@@ -254,6 +256,12 @@ export function openByModel(talk: Talking): ByModel {
         const besides = message.trimEnd().endsWith('?') ? undefined : asksWith()
         void talk.finish(turn, agents.length === 1 ? tellSaid(talk.nameOf(agents[0]), message, talk.tongue) : crowdSaid(agents.length, message, talk.tongue), { ...(agents.length === 1 ? { offer: { agent: agents[0], words: message, ...(besides && { besides }) } } : { crowd: { agents, message, words } }), heardBySession: true })
       }
+      const told = talk.justTold(turn)
+      if (told && !(told.length === 1 && talk.isTwice(turn, told[0]!, heard))) turn.behind = { agents: told, asks: () => {
+        if (turn.spoken) return
+        code.push('they name nobody, and the model gives it to another than the one that has just got an order: they are asked, and nothing is sent')
+        void talk.askBehind(turn, told)
+      } }
       turn.onWhich = (message, some) => {
         if (turn.spoken) return
         code.push('they left it open which agent they mean: nothing is sent, and they are asked which one')
@@ -800,7 +808,17 @@ export function openByModel(talk: Talking): ByModel {
     /** Nothing carried it, or it was refused: they hear so, and are asked for just that order. False: whom it is for is not plain, or they were asked for it already.
      *  [answer]: to what they asked in the same breath. */
     const asksOrder = async (answer = ''): Promise<boolean> => {
-      if ((!told_.length && !isToAsk) || did() || turn.spoken || turn.mayBeCall) return false
+      if (did() || turn.spoken || turn.mayBeCall) return false
+      // Each has its own: all of it had been offered for the first alone.
+      const some = eachIn(talk.reader.agents(), heard), each = some && some !== 'unsure' ? splitFor(talk.reader.agents(), heard, [...new Set(some.each.flatMap(({ agents }) => agents))]) : undefined
+      const words = each ? joined(talk.reader.agents(), each.map((one) => ({ agents: one.agents, words: one.message })), talk.nameOf) : undefined
+      if (each && words !== undefined) {
+        code.push('each was told something of its own, and nothing went: they are asked for all of it')
+        const agents = each.flatMap((one) => one.agents)
+        await talk.askSecond(turn, { key: keyOf(agents, words), agents, words })
+        return true
+      }
+      if (some || (!told_.length && !isToAsk)) return false
       // A question that was answered is no part of it.
       const said = answer ? ordered() : heard, from = clauses(said).find((one) => said.includes(one) && whomTold(one, talk.reader.agents()).length), whole = from === undefined ? said : said.slice(said.indexOf(from))
       // "Tell Shop to send the sign to Docs" is for Shop, though it names both.
