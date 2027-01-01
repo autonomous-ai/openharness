@@ -9,7 +9,7 @@ import type { ChiefAgent } from '../types.js'
 import { afterYes, asksToHear, isLedByAnswer, isNo, isOrder, isQuestion, isYes, isYesOrNo, plain, shares } from './heard.js'
 import { whenIn } from './opening.js'
 import { holdsLimit } from './second.js'
-import { isItsName, mentioned, NAMED, namesOf, SURE } from './names.js'
+import { isItsName, mentioned, NAMED, namesOf, soundsLike, SURE } from './names.js'
 import { prompt } from './prompts.js'
 import { chancesOf, type LookAccess } from './reason.js'
 import { isEveryday } from './words.js'
@@ -62,6 +62,21 @@ export function heardAs(a: string, b: string): number {
 }
 /** So near it may be meant: in Vietnamese more words of its own are as near. And so much nearer than the next that it alone is asked for. */
 const NEAR = 0.72, NEAR_ENGLISH = 0.66, CLEAR = 0.08
+
+/** So near that one may be heard as the other whatever its letters are, "Otter" as "Order"; and so near where their letters sound alike too, "Shop" as "Ship". Of 20 agents none to three have such a one beside them (measured with made-up names, 2027-01-01). */
+const SAME = 0.9, ALIKE = 0.75
+/** Whether another that is open has a name so near to [agent]'s that a doubt about it may be one about which of them they said. */
+export function hasNear(agents: ChiefAgent[], agent: ChiefAgent, but: readonly ChiefAgent[] = []): boolean {
+  // One called as a word of theirs is said as "agent Ship", and heard as "Ship".
+  const names = namesOf(agents), bare = (one: ChiefAgent): string => (names.get(one.id)?.say ?? one.name).replace(/^agent /iu, ''), numberOf = (name: string): string => name.replace(/\D+/gu, ' ').trim(), its = bare(agent)
+  return agents.some((one) => {
+    if (one.id === agent.id || one.state === 'gone' || one.state === 'stopped' || but.some(({ id }) => id === one.id)) return false
+    const other = bare(one), near = Math.max(heardAs(its, other), heardAs(other, its))
+    // "Builder07" is no "Builder13", though the rest is the same.
+    if (numberOf(its) !== numberOf(other)) return false
+    return near >= SAME || (near >= ALIKE && soundsLike(plain(its), plain(other)))
+  })
+}
 
 /** Whom or what one speaks of, and no agent by any sound: people of a Vietnamese house, and what English points with. */
 const KIN = new Set('that this these those anh chị em cô chú bác cậu dì ông bà mẹ má ba bố con cháu vợ chồng bạn sếp khách ai họ nó tụi bọn mấy đứa hai cả tất mọi hết'.split(' '))

@@ -431,6 +431,13 @@ describe('what Chief asks back is what their yes is to', () => {
     for (let i = 0; i < 3; i++) await say(yes)
     expect(devices.sends).toHaveLength(1)
   })
+  it.each(['Docs.', 'No, Docs.'])('"%s" alone gives it back to Docs too, whose question is over with their yes', async (back) => {
+    const d = await ask('The printer sent a bill of 80 dollars. Pay it?', 'Pay the bill.', 'Not yet.'); await say('Yes, ask Shop.'); expect(await say(back)).not.toContain('Shop'); expect(sent()).toEqual([]); await say('Yes.')
+    expect([devices.sends.map(({ agentId }) => reader.agent(agentId)!.name), decisions.get(d.id)!.how !== undefined]).toEqual([['Docs'], true])
+  })
+  it('"No, Mail." to that is no new order for Mail, with the bill still open', async () => {
+    await ask('The printer sent a bill of 80 dollars. Pay it?', 'Pay the bill.', 'Not yet.'); await say('Yes, ask Shop.'); expect(await say('No, Mail.')).not.toMatch(/Mail.*\?$/); expect(sent()).toEqual([])
+  })
   it.each(["Yes, but not Docs' one.", 'Yes, but not Docs.'])('"%s" behind what was read back for Shop is still for Shop', async (but) => {
     await ask('The printer sent a bill of 80 dollars. Pay it?', 'Pay the bill.', 'Not yet.'); await say('Yes, ask Shop.')
     expect(await say(but)).not.toMatch(/ask Docs|to the printer/); expect(sent()).toEqual([])

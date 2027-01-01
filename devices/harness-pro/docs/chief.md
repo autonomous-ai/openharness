@@ -106,7 +106,7 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    is put to them again.
 11. What they ordered and nobody did is Chief's own open work, and no news of an agent's failure: that agent is told
    again, once, and they hear so (`brain/undone.ts`). Of what cannot be taken back they are asked.
-12. An answer that rests on a word the recognizer itself doubts (`unsure`) is asked back in a few words, and not sent. A sure
+12. An answer that rests on a word the recognizer itself doubts (`unsure`) is asked back in a few words, and not sent. A doubt about an agent's name alone stops no order, but where another that is open sounds near it: "Shall I tell Otter: print the menu?", with one called Order beside it (`hasNear` in `brain/nearName.ts`). "No, Order." to that is asked for that one (`onlyOther` in `brain/other.ts`). A sure
    yes stays one ([Heard right](#heard-right)).
 13. What is for Chief never ends in silence. Where code is sure whose the words are, or the model that is asked says that they are
    for Chief (`brain/toWhom.ts`), the talk's model is asked once more when it gave nothing to be heard, and with no tool to choose

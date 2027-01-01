@@ -7,6 +7,7 @@ import { openDelivery, type Delivery } from './deliver.js'
 import { barOf, byEar, heardAs, type MaybeName, nearIn } from './nearName.js'
 import { openNotes } from './notes.js'
 import type { Heard, Reading } from './reads.js'
+import { onlyOther } from './other.js'
 import { openTalk, type Talk } from './talk.js'
 import { coded, FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
@@ -33,7 +34,7 @@ const begin = async (n: number): Promise<void> => {
   reader.add('Tower')
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {}, now })
   delivery = openDelivery({ reader, decisions, devices, lasts: async ({ chosen }) => (judges.lasts ? await judges.lasts() : lasts && /delete|xoá/iu.test(chosen)), settles: async () => await judges.settles?.() ?? 'send', fits: async () => (judges.fits ? await judges.fits() : 'so') })
-  const ask = async (asked: string): Promise<{ text: string; tokens: number }> => { seen.push(asked); const turn = talk.turn(); if (order && turn) { const message = order; order = ''; await delivery.tell(turn, { agents: picks ?? all.map(({ name }) => name), message, words: turn.heard }) } return { text: coded(wrote, asked), tokens: 1 } }
+  const ask = async (asked: string): Promise<{ text: string; tokens: number }> => { seen.push(asked); const turn = talk.turn(); if (order && turn && (!turn.mayAct || await turn.mayAct)) { const message = order; order = ''; await delivery.tell(turn, { agents: picks ?? all.map(({ name }) => name), message, words: turn.heard }) } return { text: coded(wrote, asked), tokens: 1 } }
   talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask, close: async () => {} }, log: () => {}, now, whom: async () => odds, isMisheard: async (one) => { judged.push(one); return is }, claims: async ({ sentences }) => [...sentences], reads: async (one) => { read.push(one); return reading(one) }, ends: async () => ({ gone: 0, back: 0 }), trace: (step) => step.id ?? 's' })
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false }); talk.line({ touch: 'talk' })
 }
@@ -151,6 +152,41 @@ describe('an order for a name that is none here, and sounds like one', () => {
   it('a name that is written right is not asked back for a doubt about it, and any other word is', async () => {
     const tells = async (unsure: string[]): Promise<string[]> => { await four(); wrote = '<say></say>'; picks = ['Shop']; order = 'Draft a sign for the market.'; doubt = unsure; await say('Tell Shop to draft a sign for the market.'); doubt = undefined; return got() }
     expect([await tells(['Shop']), await tells(['Shop', 'to']), await tells(['market'])]).toEqual([['Shop'], ['Shop'], []])
+  })
+  // It went at once to whoever the word is written as, and that is the one place where one misheard name is another's (2027-01-01).
+  it.each([['Otter', 'Order'], ['Shop', 'Ship'], ['Dock', 'Docs']])('a doubted %s is read back with the name where %s is open too, and their yes sends it', async (name, other) => {
+    await again(0); for (const one of [name, other, 'Garden']) reader.write(reader.add(one), 'agent', 'I am at it now.')
+    wrote = '<say></say>'; order = 'Print the menu.'; picks = [name]; doubt = [name]
+    talk.line({ perhaps: { id: `t${voices + 1}`, text: `Tell ${name} to print the menu` } })
+    const said = await say(`Tell ${name} to print the menu.`); doubt = undefined
+    expect([said, got()]).toEqual([expect.stringMatching(new RegExp(`${name}.*print the menu\\?$`, 'iu')), []])
+    await say('Yes.')
+    expect(got()).toEqual([name])
+  })
+  // The name alone was read as a yes, or as a no to all of it: one of two that sound alike would have had what was for the other.
+  it.each(['Order.', 'No, Order.', 'No, tell Order.', 'No, I said Order.', 'Không, Order.'])('and "%s" to that is asked for that one, and sent to it with their yes', async (words) => {
+    await again(0); for (const one of ['Otter', 'Order', 'Garden']) reader.write(reader.add(one), 'agent', 'I am at it now.')
+    wrote = '<say></say>'; order = 'Print the menu.'; picks = ['Otter']; doubt = ['Otter']
+    await say('Tell Otter to print the menu.'); doubt = undefined
+    expect([await say(words), got()]).toEqual([expect.stringMatching(/Order.*print the menu.*\?$/iu), []])
+    await say('Yes.')
+    expect(got()).toEqual(['Order'])
+  })
+  it.each([['Print it.', undefined], ['Order too.', undefined], ['Also Order.', undefined], ['No, Order said so.', undefined], ['Order?', undefined], ['No, Otter.', undefined], ['Order and Garden.', undefined], ['Order.', 'Order'], ['No, tell Order instead.', 'Order']])('"%s" names %s alone, and no other', (words, name) => {
+    const some = ['Otter', 'Order', 'Garden', 'Print'].map((one) => reader.add(one))
+    expect(onlyOther(words, some, [some[0]!.id])).toEqual(name === undefined ? undefined : { agents: [some[1]!.id], isPlain: false })
+  })
+  it('and a bare no sends nothing', async () => {
+    await again(0); for (const one of ['Otter', 'Order', 'Garden']) reader.write(reader.add(one), 'agent', 'I am at it now.')
+    wrote = '<say></say>'; order = 'Print the menu.'; picks = ['Otter']; doubt = ['Otter']
+    await say('Tell Otter to print the menu.'); doubt = undefined; await say('No.')
+    expect(got()).toEqual([])
+  })
+  it.each([['no doubt about it', 'Otter', undefined], ['a doubt about one that none sounds like', 'Garden', ['Garden']], ['a doubt about one of which another has the number alone', 'Painter7', ['Painter7']]])('and with %s it goes at once as before', async (_, who, unsure) => {
+    await again(0); for (const one of ['Otter', 'Order', 'Garden', 'Painter7', 'Painter12']) reader.write(reader.add(one), 'agent', 'I am at it now.')
+    wrote = '<say></say>'; order = 'Print the menu.'; picks = [who]; doubt = unsure
+    await say(`Tell ${who} to print the menu.`); doubt = undefined
+    expect(got()).toEqual([who])
   })
   it('one that has stopped is no other one that sounds like it', async () => {
     await again(4); const some = [...all, { ...reader.add('Dock'), state: 'stopped' as const }]
