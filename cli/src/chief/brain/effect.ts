@@ -78,6 +78,13 @@ export async function guardOf(going: Going, access: LookAccess, signal: AbortSig
   return RAISES_LIMIT.test(words) && hasMoney(going.chosen, !SPENDING.test(words))
 }
 
+/** The agent says that it pays for what they pick. "In which order" and "the book" buy nothing. */
+const BUYS = has('(?:i|we|you|ll|will|to|and|then|now|can|please|shall|should) (?:(?:will|then|now|just|already|can|shall|should) )*(?:buy|order|book|reserve|purchase|pay|rent|hire|donate|transfer|subscribe|renew|upgrade)'
+  + '|(?:is|are|be|been|get|gets|got) (?:bought|ordered|booked|reserved|paid|rented|renewed)|(?:buying|ordering|booking|reserving|paying|renting|subscribing|renewing)|(?:place|send|make) (?:the|an|your|our) order|(?:the|your|our) order goes|check(?:ed)? ?out|(?:the|your|our) (?:cart|basket)|get (?:the |your |our )?tickets|(?:do|shall|should|can|may|will|ll) (?:i|we) (?:get|fetch|grab)|(?:i|we) (?:ll |will |can |could )?(?:get|fetch|grab) (?:it|them|one|you|us|that)|sign (?:you|us|me) up|sign up for|register (?:you|us|me|for)'
+  + '|mua|đặt (?:mua|vé|phòng|bàn|chỗ|cọc|hàng|tiệc)|lên đơn|chốt đơn|trả tiền|chuyển khoản|thanh toán|gia hạn|đăng ký|thuê')
+/** One is picked that costs something, and the agent buys it then, by its question or by what it wrote before that: no model weighs it. Of 150 of them one had gone at once (2027-01-01). */
+export const buysIt = ({ d, chosen, wrote = '' }: Going): boolean => d !== undefined && (/\d/u.test(chosen) || hasMoney(chosen, true) || hasMoney(d.spoken, true)) && BUYS.test(plain(`${wrote.slice(-WROTE)} ${d.spoken} ${d.question}`))
+
 /** "How many letters went out this week?" changes nothing, and was read back to them for the letters in it (2026-12-31). */
 const onlyAsks = (words: string): boolean => {
   const [line] = words.split('\n') as [string], asks = /\?\s*$/u.test(line) ? line : /^how (?:many|much|long|often) | bao nhiêu .*(?:rồi|chưa)[.\s]*$/iu.test(` ${line}`.replace(/^ (?=how )/iu, '')) ? `${line.replace(/[.\s]+$/u, '')}?` : ''
@@ -87,7 +94,7 @@ const onlyAsks = (words: string): boolean => {
 export const lastsBy = (access: LookAccess, agents: () => string[] = () => []): Lasts => async (going, signal) => {
   const first = async (): Promise<boolean | undefined> => {
     // What code knows by its words no model takes back: "delete the drafts at six" was taken for a draft of the agent's own, and went (2026-12-31).
-    if (going.isNamed) return true
+    if (going.isNamed || (!going.isLeft && buysIt(going))) return true
     if (going.isLeft || (!going.d && isUndone(going.chosen))) return false
     const odds = await effectOf(going, access, signal, EFFECT_MS, agents())
     return odds === undefined ? undefined : odds > IS_GRAVE
