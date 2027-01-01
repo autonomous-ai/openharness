@@ -132,10 +132,13 @@ export function eachIn(agents: ChiefAgent[], said_: string): Each | 'unsure' | u
     if (isThe && !(lead && !lead.ends && TELLS.has(lead.is)) && !DOES.has(words[at + many]?.is ?? '')) return false
     if (!lead || lead.ends) return true
     // "To ask Bakery" is what the one before is to do. "Nói với Bakery" tells Bakery.
+    if (isCan(at - (isThe ? 2 : 1))) return true
     if (TELLS.has(lead.is)) { const first = words[at - (isThe ? 3 : 2)]; return !first || first.ends || !/^(?:to|đi|phải|nên)$/u.test(first.is) }
     if (lead.is === 'với') return TELLS.has(words[at - 2]?.is ?? '')
     return TURNS.has(lead.is) || (!OF_IT.has(lead.is) && DOES.has(words[at + many]?.is ?? ''))
   }
+  /** "Can Garden publish it, and can Bakery delete them?": it stands before the name, at the start of their part. */
+  const isCan = (at: number): boolean => /^(?:can|could|would|will)$/u.test(words[at]?.is ?? '') && !words[at]!.ends && (at === 0 || words[at - 1]!.ends || TURNS.has(words[at - 1]!.is))
   const groups: Array<{ agents: string[]; from: number; to: number }> = []
   for (let at = 0; at < words.length; at++) {
     const one = found.get(at)
@@ -155,17 +158,22 @@ export function eachIn(agents: ChiefAgent[], said_: string): Each | 'unsure' | u
   }
   if (IN_ORDER.test(plain(heard)) && groups.some((one) => one.agents.length > 1)) return 'unsure'
   const each: Own[] = [], all: string[] = [], first = groups[0]
+  /** Those parts that are asked for so, and what follows them without it: "Could Garden publish it and Bakery delete them?" */
+  const asks = new Set(groups.flatMap((one, n) => (isCan(one.from - 1) || isCan(groups[0]!.from - 1) ? [n] : [])))
   for (const [n, group] of groups.entries()) {
     let to = groups[n + 1]?.from ?? words.length
-    // "…, and tell the" leads up to the next.
-    if (n + 1 < groups.length) while (to > group.to && !(words[to - 1]!.ends && TURNS.has(words[to - 1]!.is)) && ([TURNS, TELLS, THE].some((some) => some.has(words[to - 1]!.is)) || (words[to - 1]!.is === 'với' && TELLS.has(words[to - 2]!.is)) || isOff(to) || (words[to - 1]!.is === 'except' && words[to]?.is === 'that'))) to--
+    // "…, and I need" and "…, and tell the" lead up to the next.
+    if (n + 1 < groups.length && to - 2 > group.to && /^(?:(?:i|we) (?:need|want)|(?:anh|em|mình|tôi) (?:cần|muốn))$/u.test(words.slice(to - 2, to).map(({ is }) => is).join(' '))) to -= 2
+    if (n + 1 < groups.length) while (to > group.to && !(words[to - 1]!.ends && TURNS.has(words[to - 1]!.is)) && ([TURNS, TELLS, THE].some((some) => some.has(words[to - 1]!.is)) || (words[to - 1]!.is === 'với' && TELLS.has(words[to - 2]!.is)) || isCan(to - 1) || isOff(to) || (words[to - 1]!.is === 'except' && words[to]?.is === 'that'))) to--
     let from = group.to
+    // "Garden has to publish it": publish it.
+    if (/^(?:(?:has|have|needs?|ought) to|có thể) /u.test(words.slice(from, to).map(({ is }) => is).join(' '))) from += 2
     while (from < to && /^(?:to|should|must|can|could|may|phải|nên|cần|hãy|thì|là)$/u.test(words[from]!.is)) from++
     if (n + 1 === groups.length && n > 0) {
       const last = words.slice(from, to - 1).findLastIndex(({ ends }) => ends) + from + 1
       if (last > from && OF_ALL.test(words.slice(last, to).map(({ is }) => is).join(' '))) { all.push(heard.slice(words[last]!.at, words[to - 1]!.to).replace(/[\s,.;:!…]+$/u, '')); to = last }
     }
-    const cut = (start: number): string => (start < to ? heard.slice(words[start]!.at, words[to - 1]!.to).replace(/[\s,.;:!…]+$/u, '') : ''), its = from === group.to ? bareVerb(cut(from)) : cut(from), said = plain(its)
+    const cut = (start: number): string => (start < to ? heard.slice(words[start]!.at, words[to - 1]!.to).replace(/[\s,.;:!…]+$/u, '') : ''), its = (from === group.to ? bareVerb(cut(from)) : cut(from)).replace(asks.has(n) ? /\s*\?+$/u : /$^/u, ''), said = plain(its)
     if (!group.agents.length) { all.push(its); continue }
     if (n + 1 < groups.length && RIGHTS.test(said)) return content(its.replace(/\p{L}+$/u, '')).length ? 'unsure' : undefined
     const before = each.at(-1)
@@ -177,7 +185,7 @@ export function eachIn(agents: ChiefAgent[], said_: string): Each | 'unsure' | u
     if (again) { again.words = `${again.words}, ${its}`; again.said = `${again.said}, ${its}`; continue }
     each.push({ agents: [...group.agents], words: its, said: cut(group.from), ...((BUT.has(words[group.from - 1]?.is ?? '') || isOff(group.from) || KEEPS.test(said)) && { isBut: true as const }) })
   }
-  const lead = /[^.!?…]*$/u.exec(heard.slice(0, first ? words[first.from]!.at : 0))![0].trim(), does = plain(lead).split(' ').filter((word) => !TELLS.has(word) && !TURNS.has(word) && !COUNTS.has(word)).join(' '), isLead = startsDoing(does, tongueOf(lead)) || content(does).length > 0
+  const lead = /[^.!?…]*$/u.exec(heard.slice(0, first ? words[first.from]!.at : 0))![0].trim(), does = plain(lead).split(' ').filter((word) => !TELLS.has(word) && !TURNS.has(word) && !COUNTS.has(word) && !(asks.has(0) && /^(?:can|could|would|will)$/u.test(word))).join(' '), isLead = startsDoing(does, tongueOf(lead)) || content(does).length > 0
   // "… and Bakery the menu. No, Bakery not yet."
   const own = alone(each).map((one) => ({ ...one, agents: one.agents.filter((id) => !none.includes(id)) })).filter(({ agents: its }) => its.length)
   return own.length > 1 ? { each: own, all: all.join(', '), lead: isLead ? lead : '' } : undefined
@@ -229,6 +237,7 @@ const TOLD = /(?:^|[\s,])(ask|tell|have|let|get|bảo|nhờ|nhắn|kêu|hỏi|n�
 const TELLS_SELF = /(?:(?<!(?<![\p{L}])you\s)(?<![\p{L}])(?:will|can|should|could|would|might|must|may|shall|i|we|they|he|she|let me|let us|let['’]s|sẽ|tự|anh|chị|tôi|mình|để(?:\s+\p{L}+)?)|['’](?:ll|d|m|ve))(?:\s+(?:just|also|then))?\s*$/iu
 /** What stands behind a name that is told nothing: "Bakery will fold it", "Bakery should be fine", "Bakery để mai". "Bakery should fold it" may be an order. */
 const IS_SO = /^\s*,?\s*(?:(?:already|just|also|still|then|thì)\s+)*(?:will|can|could|(?:should|must|ought to|has to|needs to) (?:be|have|know)|would|may|might|shall|is|are|was|were|be|has(?! to)|had|does|did|knows|needs(?! to)|wants|gets|got|seems|sẽ|đã|đang|để|biết|là|có|cũng|được|tốt|khỏi|thôi|(?:mặc )?kệ|ổn|xong|rồi|chưa|không|vẫn)(?![\p{L}\p{M}])|^\s*['’](?:s|ll|d)(?![\p{L}])|^\s*(?:[.!?;]|$)/iu
+const ABLE = /^\s+(?:can|could|should|must|(?:has|have|needs?|ought) to|có thể|phải|nên|cần)\s+(?!(?:be|have|know|phải|là|có)(?![\p{L}\p{M}]))\p{L}/iu
 const GOES_ON = /(?:^|,|(?<![\p{L}\p{M}])(?:and|but|so|also|và|còn))\s*(?:(?:and|but|so|also|please|the|both|con|bên|cả|và|còn|nhớ|remember to|don['’]?t forget to|(?:can|could|would|will) you|you can|em)\s+)*$/iu
 /** Whether what [heard] has for the one of [id] is an order to it, and may go as it is. 'plain': "tell Garden to … and (tell) Bakery to …", and no time or condition in it. 'open': it may be one, and only they can
  *  tell, so that they are asked. Undefined: it tells how things are, or who does it. Where the model had rightly told Garden alone, "and Bakery will fold it" sent Bakery "Will fold it." (2027-01-01). */
@@ -237,9 +246,13 @@ export function orderedOf(agents: ChiefAgent[], heard: string, id: string): 'pla
   const own = named.filter((one) => one.id === id).map((one) => one.heard)
   if (!own.length) return 'open'
   const its = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}])(?:${pattern(own)})(?![\p{L}\p{M}\p{N}])`, 'giu'), more = new RegExp(String.raw`^(?:\s*(?:,|and|và|với)?\s*(?:${pattern(named.map((one) => one.heard))})(?![\p{L}\p{M}\p{N}]))+`, 'iu')
+  // "Garden can publish the report, and Bakery can delete the orders.": a thing to do for each of them, and they are asked. "Bakery can fold it", beside an order to Garden, tells how it goes on.
+  const ables = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}])(${pattern(named.map((one) => one.heard))})${ABLE.source.slice(1)}`, 'giu'), able = new Set([...heard.matchAll(ables)].map(({ 1: name }) => plain(name!)))
+  const areAble = new Set(named.map((one) => one.id)).size > 1 && named.every((one) => able.has(one.heard))
   let is: 'open' | undefined
   for (const sentence of heard.split(/(?<=[.!?;])\s+/u)) for (const { index, 0: name } of sentence.matchAll(its)) {
     const before = sentence.slice(0, index), behind = sentence.slice(index + name.length).replace(more, ''), told = TOLD.exec(before), lead = told ? before.slice(0, told.index + (/^[\s,]/u.test(told[0]) ? 1 : 0)) : before
+    if (!told && areAble && ABLE.test(behind)) { is = 'open'; continue }
     if (told ? TELLS_SELF.test(lead) : IS_SO.test(behind) || /(?<![\p{L}\p{M}])(?:để|so that|so)\s+$/iu.test(before)) continue
     is = 'open'
     const isVi = told ? /^(?:bảo|nhờ|nhắn|kêu|hỏi|nói với)$/iu.test(told[1]!) : /(?<![\p{L}\p{M}])(?:bảo|nhờ|nhắn|kêu|hỏi|nói với)(?![\p{L}\p{M}])/iu.test(before)

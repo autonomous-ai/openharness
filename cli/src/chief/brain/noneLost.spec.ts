@@ -156,7 +156,7 @@ describe('what code may send by itself', () => {
     'Tell garden to print the map so bakery can fold it.', 'Tell garden to print the map, and bakery will fold it.', 'Tell garden to print the map, bakery should be fine.', 'Tell garden to print the map, and bakery should be fine.',
     'Tell garden to print the map, and bakery knows already.', 'Tell garden to print the map, and bakery is done.', 'Tell garden to print the map, and bakery has it already.', 'Tell garden to print the map, and bakery would love that.', 'Tell garden to print the map, and we can tell bakery later.',
     'Tell garden to print the map. My brother will tell bakery to bake the muffins.', 'Tell garden to print the map, and bakery might fold it.',
-    'Bảo garden in bản đồ, và bakery biết rồi.', 'Bảo garden in bản đồ, còn bakery để mai.', 'Bảo garden in bản đồ, còn bakery để anh bảo.', 'Bảo garden in bản đồ, để anh bảo bakery.', 'Bảo garden in bản đồ, bakery sẽ gấp lại.', 'Bảo garden in bản đồ, còn bakery thì ổn rồi.', 'Bảo garden in bản đồ để bakery gấp lại.', 'Bảo garden in bản đồ, bakery đang nướng bánh.', 'Bảo garden in bản đồ, bakery thì kệ.', 'Bảo garden in bản đồ, còn bakery mặc kệ.',
+    'Bảo garden in bản đồ, và bakery biết rồi.', 'Bảo garden in bản đồ, còn bakery để mai.', 'Bảo garden in bản đồ, còn bakery để anh bảo.', 'Bảo garden in bản đồ, để anh bảo bakery.', 'Bảo garden in bản đồ, bakery sẽ gấp lại.', 'Bảo garden in bản đồ, còn bakery thì ổn rồi.', 'Bảo garden in bản đồ để bakery gấp lại.', 'Bảo garden in bản đồ, bakery đang nướng bánh.', 'Bảo garden in bản đồ, bakery thì kệ.', 'Tell garden to print the map, and bakery can fold it later.', 'Tell garden to print the map. Bakery can take its time.', 'Bảo garden in bản đồ, còn bakery mặc kệ.',
   ])('nothing of "%s", where no order for bakery stands in it, and nobody is asked', async (heard) => {
     tells = first(heard)
     const said = await say(heard)
@@ -172,6 +172,20 @@ describe('what code may send by itself', () => {
     tells = first(heard)
     const said = await say(heard)
     expect([said, /bakery.*\?$/u.test(said), went().map((one) => one.split(':')[0])]).toEqual([said, true, ['garden']])
+  })
+  // "Can" behind a name told how things are, and the one that the model left out was lost without a word. Where each of them has a thing to do so, both stand in the read-back.
+  const forms: Array<[string, string, string]> = [
+    ...['can', 'could', 'should', 'must', 'has to', 'needs to'].map((how): [string, string, string] => [`Garden ${how} publish the roof report, and Bakery ${how} delete the old orders.`, 'publish the roof report', 'delete the old orders']),
+    ['I need Garden to publish the roof report and I need Bakery to delete the old orders.', 'publish the roof report', 'delete the old orders'],
+    ['Can Garden publish the roof report, and can Bakery delete the old orders?', 'publish the roof report', 'delete the old orders'], ['Could Garden publish the roof report and Bakery delete the old orders?', 'publish the roof report', 'delete the old orders'],
+    ['Garden có thể đăng báo cáo, còn Bakery có thể xóa đơn cũ.', 'đăng báo cáo', 'xóa đơn cũ'],
+  ]
+  it.each(forms.flatMap(([heard, one, other]) => (['garden', 'bakery', 'both'] as const).map((whom) => [heard, whom, one, other] as const)))('"%s", and the model calls for %s: both are in the read-back, and both go at one yes', async (heard, whom, one, other) => {
+    tells = ([['garden', one], ['bakery', other]] as Tell[]).filter(([to]) => whom === 'both' || to === whom)
+    const said = (await say(heard)).toLowerCase()
+    expect([said, said.includes(one), said.includes(other), said.endsWith('?'), went()]).toEqual([said, true, true, true, []])
+    await say(/[ạ-ỹ]/u.test(heard) ? 'Ừ.' : 'Yes.')
+    expect(went().map((its) => its.toLowerCase().replace(/\.$/u, ''))).toEqual([`bakery: ${other}`, `garden: ${one}`])
   })
   // "Should I ask bakery to fold it?", and a yes had it folded at once.
   it.each([
