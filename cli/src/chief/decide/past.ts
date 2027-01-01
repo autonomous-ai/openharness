@@ -35,11 +35,10 @@ export const AT_ONCE = 4
 export const PAGE = 200
 /** While the model is slow it looks so often whether it still is. */
 const SLOW_MS = 30_000
-/** It goes on later where the model gives no answer, or a computer is out of reach. An answer that the model fails at so often is left out. */
-const AGAIN_MS = 10 * 60_000
+/** So long after the model gave no answer, or a computer was out of reach, it goes on, and twice as long after each time in a row that nothing was read, up to the second. */
+const SOON_MS = 10_000, AGAIN_MS = 10 * 60_000
+/** An answer that the model fails at so often is left out. */
 const TRIES = 3
-/** The first times after a start: no other computer is within reach at the moment that Chief begins, and one that has just come on still reads what it has. */
-const SOON_MS = 10_000, SOON = 3
 /** A computer that was not there for so long is not waited for. */
 const GONE_MS = 7 * 24 * 60 * 60_000
 /** What they typed is read so long after: Chief's own look at it, and what they answer to that, come first. */
@@ -106,8 +105,11 @@ export function openPast({ book, reader, decisions, access, checks = access, log
   }
   const save = (): void => { atomicWriteFile(file, JSON.stringify(is), 'cache') }
 
-  /** The model gives no answer, a computer is out of reach, or it is to stop: what is left is looked at later. */
+  /** The model gives no answer, as its message says, a computer is out of reach, or it is to stop: what is left is looked at later. */
   class Later extends Error {}
+  /** How often in a row each of the two stopped with nothing read since the last time. */
+  const empty = { back: 0, on: 0 }
+  const waits = (which: keyof typeof empty): number => Math.min(againMs, soonMs * 2 ** empty[which]++)
 
   /** How many answers may be under way: none while the model is slow, or does not answer. */
   const room = (): number => { const its = pace?.(); return its === 'usual' ? AT_ONCE : its === undefined ? 1 : 0 }
@@ -124,7 +126,7 @@ export function openPast({ book, reader, decisions, access, checks = access, log
       if (!(error instanceof LookFailed)) throw error
       const id = pastId(answer), isIts = ['timeout', 'model', 'unreadable'].includes(error.kind)
       if (isIts) tries.set(id, (tries.get(id) ?? 0) + 1)
-      if ((tries.get(id) ?? 0) < TRIES) throw new Later()
+      if ((tries.get(id) ?? 0) < TRIES) throw new Later(error.kind)
       return false
     }
   }
@@ -250,7 +252,7 @@ export function openPast({ book, reader, decisions, access, checks = access, log
     if (is.isAll || !reader.past) return
     const left = (): Array<{ id: string; reachable: boolean }> => reader.machines().filter(({ id }) => is.machines[id] !== ALL)
     const ids = left().filter(({ reachable }) => reachable).map(({ id }) => id)
-    if (await through(newest(ids), (isKept) => { is.looked++; if (isKept) told?.() })) for (const id of ids) if (!silent.has(id)) is.machines[id] = ALL
+    if (await through(newest(ids), (isKept) => { is.looked++; empty.back = 0; if (isKept) told?.() })) for (const id of ids) if (!silent.has(id)) is.machines[id] = ALL
     if (stop.signal.aborted) return
     if (left().length && now() - Date.parse(is.began) < GONE_MS) { save(); throw new Later() }
     is.isAll = true
@@ -265,7 +267,7 @@ export function openPast({ book, reader, decisions, access, checks = access, log
   const goOn = async (): Promise<void> => {
     isDue = false
     let looked = 0, count = 0, first = Infinity
-    try { await through(since((at) => { first = Math.min(first, at) }), (isKept) => { looked++; if (isKept) count++ }) } finally {
+    try { await through(since((at) => { first = Math.min(first, at) }), (isKept) => { looked++; empty.on = 0; if (isKept) count++ }) } finally {
       if (!stop.signal.aborted) {
         if (looked) log(`[chief] past: ${looked} answers of today looked at, ${count} kept`)
         if (count) told?.()
@@ -275,9 +277,9 @@ export function openPast({ book, reader, decisions, access, checks = access, log
   }
 
   /** The look back, and what they type: never at once. */
-  let working: Promise<void> = Promise.resolve(), said: string | undefined, soon = SOON
+  let working: Promise<void> = Promise.resolve(), said: string | undefined
   /** A round is in line already: it reads all that is there by then. */
-  let isDue = false, next: NodeJS.Timeout | undefined
+  let isDue = false, next: NodeJS.Timeout | undefined, nextAt = 0
   const begin = (): void => {
     working = working.then(() => (stop.signal.aborted ? undefined : lookBack())).catch((error: unknown) => {
       if (stop.signal.aborted) return
@@ -286,7 +288,7 @@ export function openPast({ book, reader, decisions, access, checks = access, log
       // Once: a laptop may be off for days.
       if (line !== said) log(line)
       said = line
-      again = setTimeout(begin, isAway && soon-- > 0 ? soonMs : againMs)
+      again = setTimeout(begin, isAway ? waits('back') : againMs)
     })
   }
   const round = (): void => {
@@ -294,11 +296,19 @@ export function openPast({ book, reader, decisions, access, checks = access, log
     isDue = true
     working = working.then(() => (stop.signal.aborted ? undefined : goOn())).catch((error: unknown) => {
       if (stop.signal.aborted) return
-      if (!(error instanceof Later)) log(`[chief] past: what they typed is read later (${errorKind(error)})`)
-      later(againMs)
+      const isFirst = !empty.on, isAway = error instanceof Later, ms = isAway ? waits('on') : againMs
+      // Once, until something is read again.
+      if (isFirst || !isAway) log(`[chief] past: what they typed goes on in ${Math.round(ms / 1000)} s: ${isAway ? `the model gave no answer (${error.message})` : errorKind(error)}`)
+      later(ms)
     })
   }
-  const later = (ms: number): void => { if (!stop.signal.aborted) next ??= setTimeout(() => { next = undefined; round() }, Math.max(0, ms)) }
+  const later = (ms: number): void => {
+    const at = now() + Math.max(0, ms)
+    if (stop.signal.aborted || (next && nextAt <= at)) return
+    clearTimeout(next)
+    nextAt = at
+    next = setTimeout(() => { next = undefined; round() }, at - now())
+  }
   const unfollow = reader.follow(({ messages }) => { if (messages.some(({ from }) => from === 'person')) later(afterMs) })
   begin()
   // What came while Chief was not there.
