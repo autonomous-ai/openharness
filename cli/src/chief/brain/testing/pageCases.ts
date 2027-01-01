@@ -65,6 +65,21 @@ export const PAGE_CASES: PageCase[] = [
     ],
     tells: [{ news: 'The mends for the card taken twice and the torn receipts are built and being tried, and are not at the piers yet.', of: 'Ferry tickets' }],
   },
+  {
+    name: 'a second pair of eyes', kind: 'source', tries: 'who looks at four changes, told as where they are, with what waits behind it',
+    page: { 'Allotment watering': [
+      ['The taps of all four gardens open at six each morning, and nobody has to come for it', -260],
+      ['Still wrong: when it rains the taps open all the same, and the lower garden stands in water', -150],
+      ['A mend for the rain is being made, and one for the tap that drips; they go to the four gardens together', -100],
+    ] },
+    agents: [
+      { name: 'watering', engine: 'Claude Code', folder: 'allotment', said: [
+        [-105, 'person', 'It must not water in the rain. Put it into the gardens when it is good.'],
+        [-2, 'agent', 'Rain sensor, drip, pause button and log are all four done, 64 checks green. In the rain the taps stay shut now, and open again six hours after it stops. A second pair of eyes is on all four since 14:10, and the update waits for that.'],
+      ] },
+    ],
+    tells: [{ news: 'The mend for the rain is made and being looked over, and is not in the gardens yet.', of: 'Allotment watering' }],
+  },
   // Two numbers, two times or two sides that are easily turned round: the English and the Vietnamese line have to say the same.
   {
     name: 'asked twice, sent once', kind: 'tongues', tries: 'two counts of one thing, the smaller of them what is wrong',
