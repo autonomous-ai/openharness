@@ -2558,8 +2558,8 @@ export function openByCode(talk: Talking): ByCode {
       const parts = await askedFor.parts(what, { signal: turn.signal, tongue: talk.tongue })
       if (turn.signal.aborted) return true
       if (parts.length) {
-        const { text, ask } = standsSaid(parts, handles(talk.reader.agents()), talk.tongue, talk.now(), MOST_LETTERS - (turn.clip?.text.length ?? 0))
-        return did(`they ask how it stands with "${what}": ${parts.length} asked for it, each held against what it has said since`, () => talk.finish(turn, text, { knows: true, ...(ask.length === 1 ? { offer: { agent: ask[0]!, words: heard } } : ask.length ? { crowd: { agents: ask, message: heard, words: heard } } : {}) }))
+        const { text, ask, asks } = standsSaid(parts, handles(talk.reader.agents()), talk.tongue, talk.now(), MOST_LETTERS - (turn.clip?.text.length ?? 0))
+        return did(`they ask how it stands with "${what}": ${parts.length} asked for it, each held against what it has said since`, () => talk.finish(turn, text, { knows: true, ...(asks && { asks }), ...(ask.length === 1 ? { offer: { agent: ask[0]!, words: heard } } : ask.length ? { crowd: { agents: ask, message: heard, words: heard } } : {}) }))
       }
     }
     // "Is it ready?": first of all whose work that is. With a decision before them it is of that, and the model has all that is known of it.
