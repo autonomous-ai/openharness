@@ -145,8 +145,6 @@ export interface Turn {
   /** Aborted by a cut-in: nothing more is sent. */
   /** What they said in all, where [heard] is less of it. */
   whole?: string
-  /** What stands beside an order that nothing more is to come of: it is of what they said yes to, and is read back with that. */
-  beside?: string[]
   signal: AbortSignal
   /** Their time for an answer is up: they hear what went by then, and nothing goes behind that. */
   over?: Pick<AbortController, 'signal'>
@@ -1486,7 +1484,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
           const its = withoutAll(isAll ? one.replace(/^\s*(?:have|let|get|cho|để)\s/iu, '') : one)
           return lastingOf(its, ours()) !== undefined || endsUnasked(its, undefined, named)
         }
-        if (!isFinal(message) && sentences(theirs_).filter((one) => !said.turn.beside?.includes(one)).flatMap(clauses).some((one) => isFinal(one) && (isOrder(one) || startsDoing(one, tongueOf(one)) || readsAsWish(one))) && !lines.at(-1)?.sent?.length) {
+        if (!isFinal(message) && sentences(theirs_).flatMap(clauses).some((one) => isFinal(one) && (isOrder(one) || startsDoing(one, tongueOf(one)) || readsAsWish(one))) && !lines.at(-1)?.sent?.length) {
           const bare = sentences(theirs_).flatMap(clauses).map((one) => to.reduce((left, agent) => partOf(left, nameOf(agent)), one)).find((one) => isFinal(one) && isUnnamed(one))
           if (bare) {
             // The same act with the thing by its name, "Delete the old imports.", says all of it: that is what they hear, and what goes.
